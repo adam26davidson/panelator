@@ -119,7 +119,7 @@ spec 020's tests do. *Transient error* is spec 015's definition (its section
 implements it. The *outage* of an agent is the record of its consecutive
 transient failures, kept in its state file (AC-2).
 
-- AC-1. **Classification.** A failed attempt of a standing agent is
+- AC-1. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-2: a failed run whose harness login failed (a 401 included) is transient, with the label `HARNESS_AUTH`. **Classification.** A failed attempt of a standing agent is
   *transient* when either holds, and *genuine* otherwise:
   - the run's judgement has outcome `failed`, its `apiErrorStatus` is `null`
     or from 500 to 599, and either `apiErrorStatus` is from 500 to 599 or

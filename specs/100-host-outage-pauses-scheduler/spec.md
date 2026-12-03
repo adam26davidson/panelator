@@ -164,7 +164,7 @@ of a stamp is now minus the stamp minus the downtime between them.
   `code` or first line (spec 093's `failureCause`). Tests cover: all pass;
   space low (`ENOSPC`, no request made); `EAI_AGAIN` on the first host; a 403
   and a 500 response (pass); a `TimeoutError`.
-- AC-2. Amended by [114-full-state-volume-does-not-stop-scheduler](../114-full-state-volume-does-not-stop-scheduler/spec.md) AC-2: the scheduler also pauses, without a failed step, when the state volume is under the write floor, and the pause holds in memory when `host.json` cannot be saved (its AC-3). **A host failure pauses the scheduler and counts nothing.** The
+- AC-2. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-3: a run whose harness login failed is such a transient step, and for it the host probe is followed by the harness probe. Amended by [114-full-state-volume-does-not-stop-scheduler](../114-full-state-volume-does-not-stop-scheduler/spec.md) AC-2: the scheduler also pauses, without a failed step, when the state volume is under the write floor, and the pause holds in memory when `host.json` cannot be saved (its AC-3). **A host failure pauses the scheduler and counts nothing.** The
   monitor's `onTransient(cause, error)` runs the probe at most once per tick
   (later calls in the same tick reuse the result). Given a driver step that
   rejects with a transient error (spec 015 AC-5's path, spec 059 AC-3's
@@ -199,7 +199,7 @@ of a stamp is now minus the stamp minus the downtime between them.
   `claimed`, `released` and `standing` are empty. A chain or standing run in
   flight when the pause began runs to its end; its result is applied as
   today (a transient rejection takes AC-2 and keeps the pause).
-- AC-4. **Re-probe on a backoff, resume on the tick that passes.** Given a
+- AC-4. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-4: a pause of cause `HARNESS_AUTH` ends only when the harness probe passes too. **Re-probe on a backoff, resume on the tick that passes.** Given a
   paused tick with `next_probe_at` reached, when the probe fails again, then
   `probes` is one more and `next_probe_at` is `outageBackoffS(probes)` after
   now (60 s doubling, capped at 1800 s); the cause recorded is the first
@@ -210,7 +210,7 @@ of a stamp is now minus the stamp minus the downtime between them.
   startable at once (no `retry_at`), a standing agent that failed during it
   is due as its events and schedule say, and the liveness check in that tick
   already sees the interval (AC-6).
-- AC-5. Amended by [114-full-state-volume-does-not-stop-scheduler](../114-full-state-volume-does-not-stop-scheduler/spec.md) AC-4: the notification is sent first, and each part of the notice is retried by itself after a failure for want of space. **One notice for a long pause.** Given a paused tick whose pause is
+- AC-5. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-5: a pause of cause `HARNESS_AUTH` is told at once, with the sign-in steps and the alarm kind `harness_auth`. Amended by [114-full-state-volume-does-not-stop-scheduler](../114-full-state-volume-does-not-stop-scheduler/spec.md) AC-4: the notification is sent first, and each part of the notice is retried by itself after a failure for want of space. **One notice for a long pause.** Given a paused tick whose pause is
   `HOST_NOTICE_MS` (2 h, wall clock: a pause that spans a sleep is still a
   pause) or more old and `notified` false, or whose cause is `ENOSPC` on the
   first paused tick, then the monitor sets `notified`, logs `{ kind:
