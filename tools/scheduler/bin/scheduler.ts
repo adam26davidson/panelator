@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import {readBoard} from '../src/firmware/board.ts';
+import {readReleases} from '../src/firmware/releases.ts';
 import {startTelegram,telegramCheck} from '../src/service/telegram-start.ts';
 import {startFailureExit,unhandledRejectionHandler,waitForStateSpace} from '../src/service/start-gate.ts';
 import {telegramCredentials} from '../src/telegram/credentials.ts';
@@ -202,14 +204,30 @@ if(args[0]==='aws-check'||args[0]==='aws') {
     process.exit(out.exitCode);
   }catch(e){console.error((e as Error).message);process.exit(1);}
 }
-if(['param','agent','action','cred','contacts'].includes(args[0])) {
+if(['param','agent','action','cred','contacts','board','firmware'].includes(args[0])) {
   let client:GitHubClient|undefined;
   const remote=async()=>client??=new GitHubClient(createAppClient(cfg.app,await appPrivateKey(cfg,credStore)).octokit,cfg.repo);
   const ctx={paths,parameters,log:actionLog,levels,now:()=>new Date(),aws:awsContext,gh:{rerunWorkflowRun:async(id:number)=>(await remote()).rerunWorkflowRun(id),cancelWorkflowRun:async(id:number)=>(await remote()).cancelWorkflowRun(id)},
    credentials:{store:credStore,catalogue,probe:{store:credStore,app:cfg.app,now:()=>new Date(),aws:awsForCheck},configPaths:{'github-app-key':cfg.app.private_key_path,'telegram-bot':cfg.telegram!.credentials_path}}};
   try {
     const [command,verb,name,value]=args;
-    if(command==='param'&&verb==='list')console.log(JSON.stringify(await parameters.all(),null,2));
+    // Spec 070 AC-12: the two views write nothing; the commands are action kinds.
+    // The positional words, so a trailing --config or --agents-dir is not read as part of the command.
+    const flags=['--config','--agents-dir'];
+    const words=args.filter((a,i)=>!flags.includes(a)&&!flags.includes(args[i-1]));
+    const [,sub,target]=words;
+    if(command==='board'&&!sub)console.log(JSON.stringify(await readBoard(paths),null,2));
+    else if(command==='firmware'&&!sub)console.log(JSON.stringify(await readReleases(paths),null,2));
+    else if(command==='board'||command==='firmware') {
+      const kind=command==='board'&&(sub==='back'||sub==='bricked')?`board_${sub}`:command==='firmware'&&(sub==='promote'||sub==='demote')?`firmware_${sub}`:null;
+      if(!kind)throw new Error('usage: board [back|bricked <reason>]; firmware [promote <tag>|demote <tag> <reason>]');
+      const kindArgs:Record<string,unknown>=kind==='board_back'?{}:kind==='board_bricked'?{reason:words.slice(2).join(' ')}:kind==='firmware_promote'?{tag:target}:{tag:target,reason:words.slice(3).join(' ')};
+      const log=(rec:Record<string,unknown>)=>new ServiceLog(paths.serviceLog).write(rec);
+      const firmware=cfg.firmware&&command==='firmware'?{gh:{setReleasePrerelease:async(tag:string,prerelease:boolean)=>(await remote()).setReleasePrerelease(tag,prerelease)},telegram:kind==='firmware_promote'?await startTelegram(cfg,log,undefined,credStore).catch(()=>null):null}:undefined;
+      const row=await applyAction({...ctx,firmware,repoDir:repoRoot,serviceLog:log},{agent:'maintainer',run_id:'command',kind,args:kindArgs,why:`Maintainer command line ${command} ${sub} request`},'maintainer');
+      if(row.status!=='applied')throw new Error(row.reason);console.log(JSON.stringify(row));
+    }
+    else if(command==='param'&&verb==='list')console.log(JSON.stringify(await parameters.all(),null,2));
     else if(command==='agent'&&verb==='list')console.log(JSON.stringify(Object.fromEntries(Object.entries(await listAgentStates(paths)).map(([name,state])=>[name,{...state,pending_event_count:state.pending_events.length}])),null,2));
     else if(command==='cred') {
       const readStdin=async()=>{let text='';for await(const chunk of process.stdin)text+=chunk;return text;};
@@ -233,7 +251,7 @@ if(['param','agent','action','cred','contacts'].includes(args[0])) {
       if(row.status!=='applied')throw new Error(row.reason);console.log(JSON.stringify(row));
     } else if(command==='action'&&verb==='undo') {
       const row=await undoAction(ctx,name,'maintainer');if(row.status!=='applied')throw new Error(row.reason);console.log(JSON.stringify(row));
-    } else throw new Error('usage: param list|set <name> <value>|mode <name> auto|locked; agent list|pause|resume|run <name>; action list [--since time]|undo <id>; contacts list|remove <party>|log [--since time]; cred set|list|check|import|remove; quota');
+    } else throw new Error('usage: param list|set <name> <value>|mode <name> auto|locked; agent list|pause|resume|run <name>; action list [--since time]|undo <id>; contacts list|remove <party>|log [--since time]; cred set|list|check|import|remove; quota; board [back|bricked <reason>]; firmware [promote <tag>|demote <tag> <reason>]');
     process.exit(0);
   }catch(e){console.error((e as Error).message);process.exit(1);}
 }

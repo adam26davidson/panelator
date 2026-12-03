@@ -1,0 +1,77 @@
+import { execFileSync } from "node:child_process";
+import type { FirmwareConfig } from "../config.ts";
+import { recordChecks } from "../events/ci.ts";
+import type { GitHubClient } from "../github/client.ts";
+import type { StatePaths } from "../state/paths.ts";
+import { boardHeld, readBoard } from "./board.ts";
+import { failureLines, latestRun, parseHil, takeResult } from "./hil.ts";
+import { isFirmwarePr } from "./paths.ts";
+
+/** What stops a firmware PR's chain from verifying at all (AC-3, AC-5). */
+export type FirmwareBlock =
+  | { block: "workflow"; path: string; files: string[]; main_sha: string }
+  | { block: "board"; status: string; bricked: boolean; main_sha: string };
+
+export type HilVerdict =
+  | { hil: "pass" }
+  | { hil: "pending" }
+  | { hil: "failed"; id: number; log: string };
+
+export interface GateInput {
+  cfg: FirmwareConfig;
+  paths: StatePaths;
+  gh: Pick<GitHubClient, "checkRunsNamed">;
+  now: () => Date;
+  worktree: string;
+  issue: number;
+  pr: { number: number; head_sha: string };
+  files: string[];
+  mainSha: () => Promise<string>;
+}
+
+function headHas(worktree: string, sha: string, path: string): boolean {
+  try {
+    execFileSync("git", ["cat-file", "-e", `${sha}:${path}`], { cwd: worktree, stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Spec 070 AC-2, AC-3, AC-5: the board gate of one verify; null for a PR that is not a firmware PR. */
+export async function boardGate(i: GateInput): Promise<FirmwareBlock | HilVerdict | null> {
+  if (!isFirmwarePr(i.files, i.cfg.paths)) return null;
+  const sha = i.pr.head_sha;
+  const path = `.github/workflows/${i.cfg.hil_workflow}`;
+  if (!headHas(i.worktree, sha, path)) return { block: "workflow", path, files: i.files.filter((f) => isFirmwarePr([f], i.cfg.paths)).slice(0, 10), main_sha: await i.mainSha() };
+  const run = latestRun(await i.gh.checkRunsNamed(sha, i.cfg.hil_check));
+  const done = run?.status === "completed" ? run : null;
+  let read: Awaited<ReturnType<typeof takeResult>> | null = null;
+  if (done) {
+    const name = i.cfg.hil_check;
+    await recordChecks(i.paths, i.now(), { sha, pr: i.pr.number }, { status: "green", runs: [{ name, id: done.id, status: done.status, conclusion: done.conclusion, details_url: null }], failed: [] });
+    read = await takeResult(i.paths, i.now(), done, { sha, pr: i.pr.number, issue: i.issue });
+  }
+  const outcome = read?.parsed.ok ? read.parsed.result.outcome : null;
+  const board = await readBoard(i.paths);
+  if (boardHeld(board)) return { block: "board", status: board.status, bricked: !read?.seen && outcome === "bricked", main_sha: await i.mainSha() };
+  // A brick or absence already acted on, with the board back since: the re-run of AC-6 has yet to report.
+  if (!done || !read || (read.seen && (outcome === "bricked" || outcome === "absent"))) return { hil: "pending" };
+  if (done.conclusion === "success" && outcome === "pass") return { hil: "pass" };
+  return { hil: "failed", id: done.id, log: failureLines(read.parsed) };
+}
+
+/**
+ * AC-6: the workflow run to re-run after a board block, when the last HIL check on the head saw no board. The board is
+ * back, so that result says nothing of it now: it is marked read without being applied to the board (it may have
+ * completed while the chain was blocked, read by nobody), and verify waits for the re-run's result.
+ */
+export async function hilRunToRepeat(i: Pick<GateInput, "paths" | "gh" | "now" | "issue" | "pr">, check: string): Promise<number | null> {
+  const sha = i.pr.head_sha;
+  const run = latestRun(await i.gh.checkRunsNamed(sha, check));
+  if (run?.status !== "completed") return null;
+  const parsed = parseHil(run.output_text);
+  if (!parsed.ok || (parsed.result.outcome !== "bricked" && parsed.result.outcome !== "absent")) return null;
+  await takeResult(i.paths, i.now(), run, { sha, pr: i.pr.number, issue: i.issue }, { apply: false });
+  return parsed.result.run_id;
+}

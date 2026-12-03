@@ -20,6 +20,10 @@ import {credImportKind} from './cred-import.ts';
 import {credRemoveKind} from './cred-remove.ts';
 import {renewCredentialKind} from './renew-credential.ts';
 import {awsScaleKind} from './aws-scale.ts';
+import {boardBackKind} from './board-back.ts';
+import {boardBrickedKind} from './board-bricked.ts';
+import {firmwarePromoteKind} from './firmware-promote.ts';
+import {firmwareDemoteKind} from './firmware-demote.ts';
 import type {AwsContext} from '../aws/context.ts';
 import type {ShimOptions} from '../credentials/shims.ts';
 import type {CredentialStore} from '../credentials/store.ts';
@@ -33,6 +37,8 @@ export interface ActionContext {
  credentials?:{store:CredentialStore;catalogue:Record<string,CredentialEntry>;probe:CheckContext;secret?:()=>Promise<string>;onResult?:(name:string,result:CheckResult)=>void;shim?:ShimOptions;onRenewFailure?:(name:string,reason:string)=>void;configPaths:{'github-app-key':string;'telegram-bot':string}};
  /** Spec 068 AC-7: the one AwsContext the scheduler builds, for `aws_scale`. */
  aws?:AwsContext;
+ /** Spec 070 AC-12: the release edit and the notice's channel; absent while firmware handling is off. */
+ firmware?:{gh:Pick<GitHubClient,'setReleasePrerelease'>;telegram?:{sendReply(text:string):Promise<number>}|null};
  repoDir?:string; serviceLog?:(rec:Record<string,unknown>)=>void; activeIssues?:()=>number[]; onSweep?:(r:SweepResult)=>void;
 }
 export interface ActionKind {
@@ -40,7 +46,7 @@ export interface ActionKind {
  check(args:Record<string,unknown>,ctx:ActionContext):Promise<string|null>;
  apply(args:Record<string,unknown>,ctx:ActionContext):Promise<{undo:Inverse|null; undoes?:string; reason?:string}>;
 }
-export const KINDS:Record<string,ActionKind>={set_parameter:setParameterKind,pause_agent:pauseAgentKind,resume_agent:resumeAgentKind,run_agent:runAgentKind,rerun_workflow:rerunWorkflowKind,undo:undoKind,sweep_volume:sweepVolumeKind,cred_set:credSetKind,cred_check:credCheckKind,cred_import:credImportKind,cred_remove:credRemoveKind,renew_credential:renewCredentialKind,aws_scale:awsScaleKind};
+export const KINDS:Record<string,ActionKind>={set_parameter:setParameterKind,pause_agent:pauseAgentKind,resume_agent:resumeAgentKind,run_agent:runAgentKind,rerun_workflow:rerunWorkflowKind,undo:undoKind,sweep_volume:sweepVolumeKind,cred_set:credSetKind,cred_check:credCheckKind,cred_import:credImportKind,cred_remove:credRemoveKind,renew_credential:renewCredentialKind,aws_scale:awsScaleKind,board_back:boardBackKind,board_bricked:boardBrickedKind,firmware_promote:firmwarePromoteKind,firmware_demote:firmwareDemoteKind};
 export function loadActionLevels(path:string):Record<string,1|2> {
  const file=parse(readFileSync(path,'utf8')) as Record<string,{level:1|2;description:string}>;
  if(!file||typeof file!=='object'||Array.isArray(file))throw new Error(`${path}: expected action map`);

@@ -1,0 +1,126 @@
+import { record } from "../events/store.ts";
+import { withStateLock } from "../parameters/store.ts";
+import { validate } from "../schema/validate.ts";
+import type { StatePaths } from "../state/paths.ts";
+import type { HilResult } from "./hil.ts";
+import { readJson, writeJson } from "./json.ts";
+
+export type BoardStatus = "ok" | "absent" | "bricked" | "unknown";
+export interface BoardState {
+  status: BoardStatus; since: string | null; reason: string | null; check_run_id: number | null; pr: number | null;
+  confirmed_at: string | null; confirmed_by: "maintainer" | null;
+}
+
+/** Spec 070 section 8; the project's own steps replace these with the firmware work. */
+export const RECOVERY_STEPS = [
+  "1. Unplug and replug the board's USB cable.",
+  "2. Hold BOOT while pressing RESET to enter download mode.",
+  "3. Run the restore command the firmware work provides, which flashes the last-good image from the runner's cache.",
+  "4. Wait for the boot banner on the serial console.",
+  "5. Run `panelator-scheduler board back`.",
+].join("\n");
+const ABSENT_STEPS = "Connect the board's USB cable to the laptop.";
+const CLOSING = "When the board is back, run `panelator-scheduler board back` on the laptop. Firmware work waits until then; other work continues.";
+export const REMINDER_MS = 24 * 3_600_000;
+
+const UNKNOWN: BoardState = { status: "unknown", since: null, reason: null, check_run_id: null, pr: null, confirmed_at: null, confirmed_by: null };
+
+export async function readBoard(p: StatePaths): Promise<BoardState> {
+  const state = await readJson<BoardState>(p.board, UNKNOWN);
+  const v = validate("board-state", state);
+  if (!v.ok) throw new Error(`invalid board.json: ${v.errors.join("; ")}`);
+  return state;
+}
+
+/** Whether firmware work is paused (AC-5). */
+export const boardHeld = (b: Pick<BoardState, "status">): boolean => b.status === "bricked" || b.status === "absent";
+
+/** The one writer: reads, decides and writes under a lock (the command line and the service both change the board). */
+function change(p: StatePaths, at: Date, decide: (old: BoardState) => BoardState | null): Promise<BoardState> {
+  return withStateLock(p.board, async () => {
+    const old = await readBoard(p);
+    const next = decide(old);
+    if (!next || next.status === old.status) return old;
+    const v = validate("board-state", next);
+    if (!v.ok) throw new Error(`invalid board state: ${v.errors.join("; ")}`);
+    await writeJson(p.board, next);
+    await record(p, "board.changed", at, { from: old.status, to: next.status, reason: next.reason, check_run_id: next.check_run_id });
+    return next;
+  });
+}
+
+/** AC-4: what one HIL result does to the board. `bricked` is never left here. */
+export function applyResult(p: StatePaths, at: Date, result: HilResult, who: { check_run_id: number; pr: number | null }): Promise<BoardState> {
+  return change(p, at, (old) => {
+    if (old.status === "bricked") return null;
+    const status: BoardStatus | null = result.outcome === "bricked" ? "bricked" : result.outcome === "absent" ? "absent" : result.board.status === "ok" ? "ok" : null;
+    if (!status) return null;
+    return {
+      status, since: at.toISOString(), reason: result.reason ?? `HIL result: ${status === "ok" ? "the board is seen" : status}`,
+      check_run_id: who.check_run_id, pr: who.pr, confirmed_at: old.confirmed_at, confirmed_by: old.confirmed_by,
+    };
+  });
+}
+
+/** The `board_back` kind's write, the only way out of `bricked`. From `ok` or `unknown` nothing changes. */
+export function confirmBoardBack(p: StatePaths, at: Date): Promise<{ before: BoardStatus }> {
+  let before: BoardStatus = "unknown";
+  return change(p, at, (old) => {
+    before = old.status;
+    if (!boardHeld(old)) return null;
+    return { status: "ok", since: at.toISOString(), reason: "confirmed by the maintainer", check_run_id: null, pr: null, confirmed_at: at.toISOString(), confirmed_by: "maintainer" };
+  }).then(() => ({ before }));
+}
+
+/** The `board_bricked` kind's write. */
+export function markBricked(p: StatePaths, at: Date, reason: string): Promise<BoardState> {
+  return change(p, at, (old) => ({ ...old, status: "bricked", since: at.toISOString(), reason, check_run_id: null, pr: null }));
+}
+
+export function alertText(b: BoardState, repo: string): string {
+  return [
+    `The test board is ${b.status}.`,
+    `Reason: ${b.reason ?? "(none given)"}`,
+    ...(b.pr === null ? [] : [`PR #${b.pr}`]),
+    ...(b.check_run_id === null ? [] : [`Check run: https://github.com/${repo}/runs/${b.check_run_id}`]),
+    "",
+    b.status === "absent" ? ABSENT_STEPS : RECOVERY_STEPS,
+    "",
+    CLOSING,
+  ].join("\n");
+}
+
+export interface AlertDeps {
+  paths: StatePaths;
+  repo: string;
+  now: () => Date;
+  telegram?: { sendReply(text: string, replyTo?: number): Promise<number> } | null;
+  log: (rec: Record<string, unknown>) => void;
+}
+
+interface Alerted { status: BoardStatus; since: string | null; alerted_at: string; reminded_at: string | null }
+
+/** AC-7: the message owed for the board's present state, if any: one per change, one reminder after 24 hours. */
+export function sendBoardAlert(d: AlertDeps): Promise<void> {
+  return withStateLock(d.paths.firmwareAlert + ".send", async () => {
+    const board = await readBoard(d.paths);
+    if (!boardHeld(board)) return;
+    const sent = await readJson<Alerted | null>(d.paths.firmwareAlert, null);
+    const same = sent?.status === board.status && sent.since === board.since;
+    const at = d.now();
+    if (same && (sent.reminded_at || at.getTime() - Date.parse(sent.alerted_at) < REMINDER_MS)) return;
+    const text = alertText(board, d.repo);
+    // In every case in the service log, whether or not the chat takes it; a failed send is tried again next time.
+    d.log({ kind: "board-alert", status: board.status, text });
+    if (d.telegram) {
+      try {
+        await d.telegram.sendReply(text);
+      } catch (e) {
+        d.log({ kind: "board-alert-failed", error: (e as Error).message });
+        return;
+      }
+    }
+    await writeJson(d.paths.firmwareAlert, same ? { ...sent, reminded_at: at.toISOString() } : { status: board.status, since: board.since, alerted_at: at.toISOString(), reminded_at: null });
+    await record(d.paths, "maintainer.contact", at, { channel: d.telegram ? "telegram" : "log", kind: "notification", label: `board-${board.status}`, text });
+  });
+}

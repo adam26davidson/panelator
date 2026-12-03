@@ -52,3 +52,15 @@
   max: 24h
   mode: auto
   description: Length of a Claude subscription session window, from its first run (spec 013).
+- name: firmware.soak_hours
+  type: duration
+  default: 72h
+  min: 12h
+  max: 30d
+  mode: auto
+  description: How long a beta firmware build soaks on the test board before it may be promoted to stable (spec 070 AC-10).
+- name: firmware.promotion_enabled
+  type: boolean
+  default: true
+  mode: auto
+  description: Promote beta firmware to stable when the criteria of spec 070 AC-10 hold; set false to hold promotion.

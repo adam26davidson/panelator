@@ -8,6 +8,9 @@ import { appendFindings, onFindingsQueued } from "../state/findings.ts";
 import { livenessGate } from "../gates/index.ts";
 import { ensureWorktree, uncommittedPatch } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
+import { boardHeld, readBoard } from "../firmware/board.ts";
+import { boardTick, firmwareHold, releaseTick } from "../firmware/tick.ts";
+import type { FirmwareTick } from "../firmware/promote.ts";
 import {eventsWake,initializeAgents,readAgentState,runningUnits} from '../standing/state.ts';
 import {parseDuration} from '../standing/registry.ts';
 import {runStandingAgent} from '../standing/run.ts';
@@ -101,6 +104,9 @@ export interface TickInfo {
   restartPending: boolean;
   /** Spec 022 AC-10: the AWS step's figures, or why AWS is off. */
   aws?: AwsTickField;
+  /** Spec 070 AC-10, AC-11: the board and the release channels; absent while firmware handling is off. */
+  board?: { status: string; since: string | null };
+  firmware?: FirmwareTick;
 }
 
 /**
@@ -174,6 +180,8 @@ export class Scheduler {
     // Spec 100: the monitor the loop, the driver and the standing runner share; without a probe the host always passes.
     deps.host ??= new HostMonitor({ paths: deps.paths, now: () => deps.now(), write: (rec) => deps.serviceLog.write(rec), notifier: deps.notifier, emitEvent: (event, payload, exclude) => deps.emitEvent?.(event, payload, exclude) ?? Promise.resolve(), probe: deps.probeHost ?? (() => Promise.resolve(null)) });
     this.#drive = opts.driveChain ?? defaultDriveChain;
+    // Spec 070 AC-1: said once, when the service starts.
+    if (!deps.cfg.firmware) deps.serviceLog.write({ kind: "firmware", state: "off" });
   }
 
   get active(): number {
@@ -594,6 +602,8 @@ export class Scheduler {
   async #blockHolds(rec: BlockedRecord, head: string): Promise<{ holds: boolean; rec: BlockedRecord }> {
     const d = this.#deps;
     const c = rec.condition;
+    // Spec 070 AC-6: a board block resumes once the board is back.
+    if (c.kind === "board") return { holds: !boardHeld(await readBoard(d.paths)), rec };
     if (c.kind === "paths") {
       if (head === c.main_sha) return { holds: false, rec };
       if (!c.main_sha) return { holds: true, rec };
@@ -826,6 +836,12 @@ export class Scheduler {
       // Spec 022: the identity, the due pull and the forecast, after the resumes and before the standing agents; a failure never stops the tick.
       if (d.aws) info.aws = await awsTick({ ...d.aws, emitEvent: d.emitEvent }).catch((e) => { info.errors.push(`aws: ${(e as Error).message}`); return { off: (e as Error).message }; });
 
+      // Spec 070 AC-8 to AC-10: the releases, the HIL results and promotion; a failure never stops the tick.
+      if (d.cfg.firmware) {
+        const firmware = await releaseTick({ cfg: d.cfg.firmware, paths: d.paths, gh: d.gh, repoDir: d.repoDir, now: d.now, log: (rec) => d.serviceLog.write(rec), fetchOrigin: d.fetchOrigin, parameters: d.parameters, telegram: d.telegram ?? null }, info.errors);
+        if (firmware) info.firmware = firmware;
+      }
+
       const dueStanding: { def: StandingDefinition; state: NonNullable<Awaited<ReturnType<typeof readAgentState>>> }[] = [];
       if (d.registry && d.parameters) {
         const states = await Promise.all(Object.values(d.registry).map(async (def) => ({ def, state: (await readAgentState(d.paths, def.name))! })));
@@ -879,6 +895,7 @@ export class Scheduler {
             info.errors.push(`relabel ${issue.number}: ${(e as Error).message}`);
           }
         }
+        if (d.cfg.firmware) ctx.firmwareHold = await firmwareHold(d.paths, d.gh, d.cfg.firmware.paths);
         const sel = selectEligible(issues!, ctx);
         specProblems = sel.specProblems;
         designProblems = sel.designProblems;
@@ -955,6 +972,11 @@ export class Scheduler {
       const hostSummary = d.host!.summary();
       // Spec 051 AC-3: the console's snapshot, after the tick's work; a failure is logged by the pusher and never waits on anything.
       if (d.console) void d.console.pusher.tick().catch(() => {});
+      // Spec 070 AC-7, AC-11: after the tick's reads, so a change they made is told now.
+      if (d.cfg.firmware) {
+        info.board = await boardTick({ paths: d.paths, repo: d.cfg.repo, now: d.now, telegram: d.telegram ?? null, log: (rec) => d.serviceLog.write(rec) })
+          .catch((e: Error) => { info.errors.push(`board: ${e.message}`); return undefined; });
+      }
       d.serviceLog.tick({ ...info, active: [...this.#active.keys()], ...(quota ? { quota } : {}), ...(hostSummary ? { host: hostSummary } : {}) });
       if (this.#restartPending && this.active === 0) d.requestRestart();
     }

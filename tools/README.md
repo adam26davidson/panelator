@@ -66,6 +66,35 @@ Wiping the state directory forgets every claim but leaves their `in-progress` la
 
 The shipped profiles are `backend`, `design`, `security` and `spec`. A plan whose domain names any other profile fails, and the firmware HIL check of spec section 8 has no owner until the firmware profile spec.
 
+## Firmware: the test board and the release channels (spec 070)
+
+The `firmware` block of `agents/scheduler.yaml` turns firmware handling on; without it the service logs
+`firmware: off` once and does none of this. Its keys and defaults: `paths` (`["firmware/**"]`), `hil_check`
+(`hil`), `hil_workflow` (`hil.yml`), `release_tag_prefix` (`firmware-v`). `bounds.board_bricks` (2) is how often
+one issue's firmware may brick the board before the issue is abandoned. The block is read at service start.
+
+- **The gate.** A PR touching `paths` passes verify only when the HIL check passed on its head. A head without
+  the HIL workflow waits for `main` to gain it.
+- **Releases.** A GitHub Release tagged `firmware-v<version>` is beta while it is a prerelease. The scheduler
+  follows the board's results and promotes it to stable when the criteria of spec 070 AC-10 hold. Parameters:
+  `firmware.soak_hours` (72h) and `firmware.promotion_enabled` (true).
+- **State.** `board.json` and `firmware/` in the state directory. Each tick's service-log line carries `board`
+  and `firmware` (the stable tag, and what the next build waits on).
+
+Commands, on the laptop:
+
+- `panelator-scheduler board` prints the board's state; `board back` confirms the board is back;
+  `board bricked <reason>` marks it bricked by hand (for instance after unplugging it).
+- `panelator-scheduler firmware` prints the releases with their channel, HIL state, soak and criteria;
+  `firmware promote <tag>` promotes a beta release whatever the criteria; `firmware demote <tag> <reason>` sets
+  it back to beta, and the scheduler never promotes it again.
+
+**When the board alert arrives** (Telegram, and `board-alert` in the service log): for `absent`, connect the
+board's USB cable to the laptop. For `bricked`, follow the steps in the message (unplug and replug, enter
+download mode with BOOT and RESET, restore the last-good image, wait for the boot banner). Then run
+`panelator-scheduler board back`. Firmware work waits until then; other work continues. One reminder follows
+after 24 hours.
+
 ## Credentials (specs 030 and 069)
 
 - The `credentials` block of `agents/scheduler.yaml` (both keys optional): `dir`

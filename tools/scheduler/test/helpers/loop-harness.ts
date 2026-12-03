@@ -53,7 +53,7 @@ export async function setup(rs: Route[], slots = 1, drive?: Drive, specFile = sp
   let now = new Date("2026-10-12T12:00:00Z");
   let mono = 0;
   let probeCause: string | null = null;
-  const cfg = { ...loadConfig(defaultConfigPath), repo: "o/r", slots, state_dir: paths.root, poll_interval_s: 5 };
+  const cfg = { ...loadConfig(defaultConfigPath), firmware: undefined, repo: "o/r", slots, state_dir: paths.root, poll_interval_s: 5 };
   const deps: SchedulerDeps = {
     cfg, paths, gh: new GitHubClient(new Octokit({ auth: "x", throttle: { enabled: false }, request: { fetch: gh.fetch } }), "o/r", { settleDelaysMs: [0, 0, 0] }),
     notifier: { notify: async (n) => { notifications.push(n); } },

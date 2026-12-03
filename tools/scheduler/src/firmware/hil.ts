@@ -1,0 +1,76 @@
+import { record } from "../events/store.ts";
+import type { HilCheckRun } from "../github/types.ts";
+import { withStateLock } from "../parameters/store.ts";
+import { validate } from "../schema/validate.ts";
+import type { StatePaths } from "../state/paths.ts";
+import { applyResult } from "./board.ts";
+import { readJson, writeJson } from "./json.ts";
+
+export interface HilResult {
+  outcome: "pass" | "fail" | "bricked" | "absent";
+  kind: "pr" | "main" | "soak";
+  sha: string;
+  run_id: number;
+  board: { status: "ok" | "bricked" | "absent"; firmware_sha: string | null; uptime_s: number | null; resets: number | null; free_heap: number | null; free_psram: number | null };
+  tests: { name: string; status: "pass" | "fail" | "skip"; duration_ms: number; message?: string }[];
+  reason?: string;
+  log: string;
+}
+
+/** One entry of `firmware/hil-read.json` (AC-9). */
+export interface HilRead {
+  check_run_id: number; sha: string; kind: HilResult["kind"] | null; conclusion: string | null; completed_at: string;
+  outcome: HilResult["outcome"] | null; firmware_sha: string | null; resets: number | null;
+}
+
+export type ParsedHil = { ok: true; result: HilResult } | { ok: false; error: string };
+
+export function parseHil(text: string | null): ParsedHil {
+  let data: unknown;
+  try {
+    data = JSON.parse(text ?? "");
+  } catch (e) {
+    return { ok: false, error: text ? (e as Error).message : "the check run has no output text" };
+  }
+  const v = validate("hil-result", data);
+  return v.ok ? { ok: true, result: data as HilResult } : { ok: false, error: v.errors[0]! };
+}
+
+/** AC-2: the failed-check lines of a HIL result (spec 056). */
+export function failureLines(parsed: ParsedHil): string {
+  if (!parsed.ok) return `HIL result invalid: ${parsed.error}`;
+  const tests = parsed.result.tests.filter((t) => t.status === "fail").map((t) => `${t.name}: ${t.message ?? ""}`);
+  return [...tests, ...parsed.result.log.replace(/\n$/, "").split("\n").slice(-200)].join("\n");
+}
+
+/** The latest HIL check run of a commit, or null. */
+export const latestRun = (runs: HilCheckRun[]): HilCheckRun | null => runs.reduce<HilCheckRun | null>((a, b) => (a && a.id > b.id ? a : b), null);
+
+export const readHilReads = (p: StatePaths): Promise<HilRead[]> => readJson<HilRead[]>(p.firmwareHilRead, []);
+
+/**
+ * Reads one completed HIL check run. The first read applies the result to the board (before anything else), records
+ * `hil.result` and appends its entry; a later read of the same run does none of these (`seen`).
+ * With `apply: false` the first read leaves the board alone (AC-6: a result whose run is being re-run after the board came back).
+ */
+export function takeResult(p: StatePaths, at: Date, run: HilCheckRun, ref: { sha: string; pr: number | null; issue?: number }, opts: { apply: boolean } = { apply: true }): Promise<{ parsed: ParsedHil; seen: boolean }> {
+  return withStateLock(p.firmwareHilRead + ".take", async () => {
+    const parsed = parseHil(run.output_text);
+    const entries = await readHilReads(p).catch((e) => { throw new Error(`hil-read.json: ${(e as Error).message}`); });
+    if (entries.some((e) => e.check_run_id === run.id)) return { parsed, seen: true };
+    const r = parsed.ok ? parsed.result : null;
+    if (r) {
+      if (opts.apply) await applyResult(p, at, r, { check_run_id: run.id, pr: ref.pr });
+      const { log: _log, ...payload } = r;
+      await record(p, "hil.result", at, payload, ref.issue === undefined ? {} : { issue: ref.issue });
+    }
+    const entry: HilRead = {
+      check_run_id: run.id, sha: ref.sha, kind: r?.kind ?? null, conclusion: run.conclusion, completed_at: run.completed_at ?? at.toISOString(),
+      outcome: r?.outcome ?? null, firmware_sha: r?.board.firmware_sha ?? null, resets: r?.board.resets ?? null,
+    };
+    const v = validate("firmware-release", entry, "hil-read");
+    if (!v.ok) throw new Error(`invalid hil-read entry: ${v.errors.join("; ")}`);
+    await writeJson(p.firmwareHilRead, [...entries, entry]);
+    return { parsed, seen: false };
+  });
+}

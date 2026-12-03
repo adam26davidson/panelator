@@ -1,5 +1,6 @@
 import { ABANDONED_LABEL, CLAIM_LABEL } from "../chain/machine.ts";
 import type { Config } from "../config.ts";
+import { specNamesFirmware } from "../firmware/paths.ts";
 import {
   authorityGate, specPresentGate, uiDesignGate, validatedGate, VALIDATED_LABEL, type GateResult,
 } from "../gates/index.ts";
@@ -15,6 +16,8 @@ export interface SelectContext {
   /** Reads any repo-relative file on main (specs and their parent designs); null when absent. */
   readSpec: (path: string) => string | null;
   listDesign: (specPath: string) => string[];
+  /** Spec 070 AC-5: present while the test board is bricked or absent. */
+  firmwareHold?: { issues: Set<number>; paths: string[] };
 }
 
 export interface Decision {
@@ -43,6 +46,9 @@ export function selectEligible(issues: IssueData[], ctx: SelectContext): Selecti
   for (const issue of issues) {
     if (ctx.claimed.has(issue.number)) continue;
     if (issue.labels.includes(CLAIM_LABEL) || issue.labels.includes(BLOCKED) || issue.labels.includes(ABANDONED_LABEL) || issue.labels.some((l) => l.startsWith(SKIP_PREFIX))) continue;
+
+    const hold = ctx.firmwareHold;
+    if (hold && (hold.issues.has(issue.number) || specNamesFirmware(specText(issue, ctx) ?? "", hold.paths))) continue;
 
     const steps: [string, () => GateResult][] = [
       ["authority", () => authorityGate(issue, ctx.appBot, ctx.maintainer, VALIDATED_LABEL)],

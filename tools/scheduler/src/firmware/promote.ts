@@ -1,0 +1,128 @@
+import { openIndex } from "../events/index.ts";
+import { record } from "../events/store.ts";
+import type { GitHubClient } from "../github/client.ts";
+import { withStateLock, type ParameterStore } from "../parameters/store.ts";
+import { parseDuration } from "../standing/registry.ts";
+import type { StatePaths } from "../state/paths.ts";
+import { readBoard, type BoardStatus } from "./board.ts";
+import { isAncestor, readReleases, writeReleases, type FirmwareRelease } from "./releases.ts";
+
+export interface PromoteDeps {
+  paths: StatePaths;
+  gh: Pick<GitHubClient, "setReleasePrerelease">;
+  repoDir: string;
+  now: () => Date;
+  log: (rec: Record<string, unknown>) => void;
+  parameters?: Pick<ParameterStore, "read">;
+  telegram?: { sendReply(text: string): Promise<number> } | null;
+}
+
+export interface CriteriaInput {
+  release: FirmwareRelease;
+  releases: FirmwareRelease[];
+  soakMs: number;
+  board: BoardStatus;
+  /** Whether the board left `ok` since the soak started. */
+  boardLeftOk: boolean;
+  descends: (newer: string, older: string) => boolean;
+}
+
+/** AC-10's six criteria, each with its value. */
+export function criteria(i: CriteriaInput): Record<string, boolean> {
+  const { release: r } = i;
+  const s = r.soak;
+  return {
+    hil_passed: r.hil?.conclusion === "success",
+    soaked: !!s?.last_at && Date.parse(s.last_at) - Date.parse(s.started_at) >= i.soakMs && s.results >= 2,
+    soak_clean: !!s && s.clean && s.resets === 0,
+    board_ok: i.board === "ok" && !i.boardLeftOk,
+    latest: !i.releases.some((o) => o.tag !== r.tag && o.sha !== r.sha && o.channel === "beta" && o.hil?.conclusion === "success" && i.descends(o.sha, r.sha)),
+    not_demoted: r.demoted_at === null,
+  };
+}
+
+function leftOkSince(paths: StatePaths, since: string): boolean {
+  const db = openIndex(paths);
+  try {
+    return !!db.prepare("SELECT 1 FROM events WHERE kind = 'board.changed' AND json_extract(payload, '$.from') = 'ok' AND at >= ? LIMIT 1").get(new Date(since).toISOString());
+  } finally {
+    db.close();
+  }
+}
+
+async function evaluate(d: PromoteDeps, release: FirmwareRelease, releases: FirmwareRelease[]): Promise<Record<string, boolean>> {
+  const soakHours = String((await d.parameters?.read("firmware.soak_hours"))?.value ?? "72h");
+  return criteria({
+    release, releases, soakMs: parseDuration(soakHours), board: (await readBoard(d.paths)).status,
+    boardLeftOk: release.soak ? leftOkSince(d.paths, release.soak.started_at) : false,
+    descends: (newer, older) => isAncestor(d.repoDir, older, newer),
+  });
+}
+
+const locked = <T>(p: StatePaths, work: () => Promise<T>): Promise<T> => withStateLock(p.firmwareReleases, work);
+
+/** The release edit, then the records: nothing is written unless the edit succeeded. */
+async function promote(d: PromoteDeps, releases: FirmwareRelease[], r: FirmwareRelease, by: "scheduler" | "maintainer"): Promise<void> {
+  await d.gh.setReleasePrerelease(r.tag, false);
+  const at = d.now();
+  Object.assign(r, { channel: "stable", promoted_at: at.toISOString(), promoted_by: by });
+  for (const o of releases) {
+    if (o !== r && o.channel === "beta" && o.promoted_by === null && o.sha !== r.sha && isAncestor(d.repoDir, o.sha, r.sha)) o.promoted_by = "superseded";
+  }
+  await writeReleases(d.paths, releases);
+  await record(d.paths, "firmware.promoted", at, { tag: r.tag, sha: r.sha, by, criteria: r.criteria ?? {} });
+  const text = `Firmware ${r.tag} was promoted to stable by the ${by}. Nothing to do.`;
+  d.log({ kind: "firmware-promoted", tag: r.tag, text });
+  if (d.telegram) await d.telegram.sendReply(text).catch((e: Error) => d.log({ kind: "firmware-notice-failed", error: e.message }));
+  await record(d.paths, "maintainer.contact", at, { channel: d.telegram ? "telegram" : "log", kind: "notification", label: "firmware-promoted", text });
+}
+
+export interface FirmwareTick { stable: string | null; next: { tag: string; waiting_on: string[] } | null }
+
+/** AC-10: evaluates every beta release, promotes at most one, and says where the channels stand. */
+export function promotionStep(d: PromoteDeps): Promise<FirmwareTick> {
+  return locked(d.paths, async () => {
+    const releases = await readReleases(d.paths);
+    const onMain = releases.filter((r) => isAncestor(d.repoDir, r.sha, "origin/main"));
+    const candidates = onMain.filter((r) => r.channel === "beta" && r.promoted_by === null).sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+    for (const r of candidates) r.criteria = await evaluate(d, r, onMain);
+    if (candidates.length) await writeReleases(d.paths, releases);
+    const enabled = (await d.parameters?.read("firmware.promotion_enabled"))?.value ?? true;
+    const ready = candidates.find((r) => Object.values(r.criteria!).every(Boolean));
+    if (ready && enabled === true) {
+      try {
+        await promote(d, releases, ready, "scheduler");
+      } catch (e) {
+        d.log({ kind: "firmware-promotion-failed", tag: ready.tag, error: (e as Error).message });
+      }
+    }
+    const stable = releases.filter((r) => r.channel === "stable").sort((a, b) => Date.parse(b.promoted_at ?? b.published_at) - Date.parse(a.promoted_at ?? a.published_at))[0]?.tag ?? null;
+    const next = candidates.find((r) => r.channel === "beta" && r.promoted_by === null);
+    return { stable, next: next ? { tag: next.tag, waiting_on: Object.entries(next.criteria!).filter(([, ok]) => !ok).map(([name]) => name) } : null };
+  });
+}
+
+/** The `firmware_promote` kind: whatever the criteria, which are recorded as evaluated. */
+export function promoteByHand(d: PromoteDeps, tag: string): Promise<void> {
+  return locked(d.paths, async () => {
+    const releases = await readReleases(d.paths);
+    const r = releases.find((x) => x.tag === tag);
+    if (!r || r.channel !== "beta") throw new Error(`${tag} is not a recorded beta release`);
+    r.criteria = await evaluate(d, r, releases);
+    await promote(d, releases, r, "maintainer");
+  });
+}
+
+/** The `firmware_demote` kind: back to beta, never promoted again by the scheduler. */
+export function demoteByHand(d: Pick<PromoteDeps, "paths" | "gh" | "now">, tag: string, reason: string): Promise<void> {
+  return locked(d.paths, async () => {
+    const releases = await readReleases(d.paths);
+    const r = releases.find((x) => x.tag === tag);
+    if (!r) throw new Error(`${tag} is not a recorded release`);
+    await d.gh.setReleasePrerelease(tag, true);
+    const at = d.now();
+    Object.assign(r, { channel: "beta", demoted_at: at.toISOString() });
+    await writeReleases(d.paths, releases);
+    await record(d.paths, "firmware.demoted", at, { tag, sha: r.sha, reason });
+  });
+}
