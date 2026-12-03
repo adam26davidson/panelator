@@ -110,6 +110,8 @@ export function sendBoardAlert(d: AlertDeps): Promise<void> {
     const at = d.now();
     if (same && (sent.reminded_at || at.getTime() - Date.parse(sent.alerted_at) < REMINDER_MS)) return;
     const text = alertText(board, d.repo);
+    // In every case in the service log, whether or not the chat takes it; a failed send is tried again next time.
+    d.log({ kind: "board-alert", status: board.status, text });
     if (d.telegram) {
       try {
         await d.telegram.sendReply(text);
@@ -118,7 +120,6 @@ export function sendBoardAlert(d: AlertDeps): Promise<void> {
         return;
       }
     }
-    d.log({ kind: "board-alert", status: board.status, text });
     await writeJson(d.paths.firmwareAlert, same ? { ...sent, reminded_at: at.toISOString() } : { status: board.status, since: board.since, alerted_at: at.toISOString(), reminded_at: null });
     await record(d.paths, "maintainer.contact", at, { channel: d.telegram ? "telegram" : "log", kind: "notification", label: `board-${board.status}`, text });
   });

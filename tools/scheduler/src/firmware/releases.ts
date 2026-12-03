@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import type { FirmwareConfig } from "../config.ts";
 import { record } from "../events/store.ts";
 import type { GitHubClient } from "../github/client.ts";
+import { withStateLock } from "../parameters/store.ts";
 import { validate } from "../schema/validate.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { readHilReads, takeResult, type HilRead } from "./hil.ts";
@@ -66,9 +67,15 @@ export function derive(release: FirmwareRelease, reads: HilRead[]): Pick<Firmwar
 }
 
 /** AC-8, AC-9: at most once every 600 seconds, records new releases, reads the HIL results and derives each beta release. */
-export async function readStep(d: ReleaseDeps): Promise<void> {
+export function readStep(d: ReleaseDeps): Promise<void> {
+  return withStateLock(d.paths.firmwareReleases, () => readLocked(d));
+}
+
+async function readLocked(d: ReleaseDeps): Promise<void> {
   const listed = await readJson<{ at: string } | null>(d.paths.firmwareListed, null);
   if (listed && d.now().getTime() - Date.parse(listed.at) < LIST_EVERY_MS) return;
+  // Written first: a listing that fails is tried again in 600 seconds, not at the next tick.
+  await writeJson(d.paths.firmwareListed, { at: d.now().toISOString() });
   const published = (await d.gh.listReleases()).filter((r) => !r.draft && r.tag_name.startsWith(d.cfg.release_tag_prefix));
   await d.fetchOrigin();
   const releases = await readReleases(d.paths);
@@ -91,5 +98,4 @@ export async function readStep(d: ReleaseDeps): Promise<void> {
   }
   const reads = await readHilReads(d.paths);
   await writeReleases(d.paths, releases.map((r) => (r.channel === "beta" && isAncestor(d.repoDir, r.sha, "origin/main") ? { ...r, ...derive(r, reads) } : r)));
-  await writeJson(d.paths.firmwareListed, { at: d.now().toISOString() });
 }

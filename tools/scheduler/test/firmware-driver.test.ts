@@ -68,6 +68,7 @@ describe("the board gate in verify (spec 070 AC-2, AC-3, AC-5, AC-6)", () => {
     const w = await world({ "firmware/main/x.c": "x\n" });
     expect((await once(w)).state.stage).toBe("blocked");
     expect((await listBlocked(w.paths))[0]!.condition).toMatchObject({ kind: "paths", paths: [HIL_WORKFLOW] });
+    expect(JSON.stringify(w.gh.calls.find((c) => c.url.endsWith("/issues/7/comments"))!.body)).toContain("cannot be tested on the board yet");
     const finding = readFileSync(w.paths.findingsQueue, "utf8");
     expect(finding).toContain("firmware PR #9 cannot be tested on the board: .github/workflows/hil.yml does not exist");
     expect(finding).toContain("firmware/main/x.c");
