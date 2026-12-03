@@ -20,7 +20,7 @@ import { git } from "./helpers/repo-pair.ts";
 import type { Route } from "./helpers/mock-github.ts";
 
 const FIRMWARE = loadConfig(defaultConfigPath).firmware!;
-const firmwareSpec = spec.replace("`backend/crates/thing/src/lib.rs`", "`firmware/main/thing.c`");
+const firmwareSpec = readFileSync(join(import.meta.dirname, "fixtures", "specs", "good-firmware.md"), "utf8");
 const logged = (path: string) => readFileSync(path, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
 interface Published { tag_name: string; prerelease: boolean; draft: boolean; published_at: string }

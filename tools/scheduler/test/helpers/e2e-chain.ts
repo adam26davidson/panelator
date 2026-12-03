@@ -119,7 +119,7 @@ export const serviceRecords = (w: ChainWorld) => readFileSync(w.paths.serviceLog
 // (helpers/test-tmpdir.ts), and vitest.config.ts runs the check after every other file has finished.
 
 /** The e2e files whose worlds the event-kind check reads; the check fails when one of them left no record. */
-export const E2E_FILES = ["e2e-1", "e2e-2", "e2e-3", "e2e-4", "e2e-5", "e2e-6", "e2e-7", "e2e-8", "e2e-9", "e2e-10"];
+export const E2E_FILES = ["e2e-1", "e2e-2", "e2e-3", "e2e-4", "e2e-5", "e2e-6", "e2e-7", "e2e-8", "e2e-9", "e2e-10", "e2e-firmware"];
 const worldsDir = () => join(tmpdir(), "e2e-worlds");
 
 /** Called once at the top of each e2e file: after its last test, writes the state paths of the worlds it recorded. */
