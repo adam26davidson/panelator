@@ -1,5 +1,5 @@
 import { fixBound, fixLoopGate, MAX_CONFLICT_ROUNDS, readyGate, type ScopeResult } from "../gates/index.ts";
-import type { AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, SpecMode } from "../types.ts";
+import type { Finding, AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, SpecMode } from "../types.ts";
 import { checkRequest } from "./question.ts";
 import type { Action, BlockCondition, ChainEvent, ChainStage, ChainState, ClosedWork } from "./types.ts";
 
@@ -22,7 +22,7 @@ export const MAX_INCOMPLETE_REQUESTS = 1;
 /** Spec 060 AC-6: blocks on main per issue; past it a failed check on a spec or design PR runs the fix loop as before. */
 export const MAX_BLOCKS = 3;
 /** Spec 029 AC-4: the configured bound (`bounds.design_revisions`) is passed to `transition`; this is its default. */
-export interface Bounds { designRevisions: number }
+export interface Bounds { designRevisions: number; /** Spec 070 AC-5; 2 when absent. */ boardBricks?: number }
 export const DEFAULT_BOUNDS: Bounds = { designRevisions: 2 };
 /** C7: releases for repeated chain errors; the next one abandons the issue. */
 export const MAX_CHAIN_ERRORS = 1;
@@ -45,6 +45,8 @@ export type LedgerCounts = Pick<
   designRevisions?: number;
   /** Spec 060: written only once non-zero, like `designRevisions`. */
   blocks?: number;
+  /** Spec 070: written only once non-zero. */
+  board_bricks?: number;
   /** Spec 067: written only once non-zero, like `designRevisions`. */
   incompleteRequests?: number;
   /** 2026-11-22: the branch a rescue is in effect on, written only while one is, so a re-claim keeps the rescue. */
@@ -63,6 +65,7 @@ export function ledgerOf(state: LedgerSource): LedgerCounts {
     pendingAnswer: state.pendingAnswer ?? null, chainFailures: state.chainFailures ?? null, chainErrors: state.chainErrors ?? 0,
     ...(state.designRevisions ? { designRevisions: state.designRevisions } : {}),
     ...(blocks ? { blocks } : {}),
+    ...(state.board_bricks ? { board_bricks: state.board_bricks } : {}),
     ...(state.incompleteRequests ? { incompleteRequests: state.incompleteRequests } : {}),
     ...(state.rescueOn ? { rescueOn: state.rescueOn } : {}),
     ...(state.closedWork?.length ? { closedWork: state.closedWork.map((c) => ({ ...c })) } : {}),
@@ -313,7 +316,7 @@ function designToSpecRevise(s: ChainState, reason: string): Step | null {
 }
 
 function boundsText(s: ChainState): string {
-  return `fix ${s.fixes}/${prFixBound(s)}, conflict round ${s.conflictRounds}/${MAX_CONFLICT_ROUNDS}, design revision ${s.designRevisions}, rescue ${s.rescues}/${MAX_RESCUES}, spec-track rescue ${s.specRescues}/${MAX_SPEC_RESCUES}, re-plan ${s.replans}/${MAX_REPLANS}, spec revision ${s.specRevisions}/${MAX_SPEC_REVISIONS}, chain-error release ${s.chainErrors}/${MAX_CHAIN_ERRORS}, block ${s.blocked?.blocks ?? 0}/${MAX_BLOCKS}, incomplete request ${s.incompleteRequests}/${MAX_INCOMPLETE_REQUESTS}`;
+  return `fix ${s.fixes}/${prFixBound(s)}, conflict round ${s.conflictRounds}/${MAX_CONFLICT_ROUNDS}, design revision ${s.designRevisions}, rescue ${s.rescues}/${MAX_RESCUES}, spec-track rescue ${s.specRescues}/${MAX_SPEC_RESCUES}, re-plan ${s.replans}/${MAX_REPLANS}, spec revision ${s.specRevisions}/${MAX_SPEC_REVISIONS}, chain-error release ${s.chainErrors}/${MAX_CHAIN_ERRORS}, block ${s.blocked?.blocks ?? 0}/${MAX_BLOCKS}, incomplete request ${s.incompleteRequests}/${MAX_INCOMPLETE_REQUESTS}${s.board_bricks ? `, board bricks ${s.board_bricks}` : ""}`;
 }
 
 /** Informational only: no @ anywhere (AC-5, C11), the newest history entries that fit. The driver appends the run-record paths. */
@@ -746,7 +749,7 @@ function lastCheckFailure(s: ChainState): { name: string | null; entry: string }
  * Spec 060 AC-4: a pause without a question. The state is `blocked` (the claim goes, the worktree stays), one finding
  * carries the cause to the filer, the issue is told, and the driver writes the record. The driver fills `since`.
  */
-function block(state: ChainState, condition: BlockCondition, cause?: string): Step {
+function block(state: ChainState, condition: Exclude<BlockCondition, { kind: "board" }>, cause?: string, own?: Finding): Step {
   const { name, entry } = lastCheckFailure(state);
   const check = condition.kind === "main_green" ? condition.check : name;
   const track = state.track;
@@ -763,7 +766,7 @@ function block(state: ChainState, condition: BlockCondition, cause?: string): St
     actions: [
       {
         type: "finding", stage: "fix",
-        finding: {
+        finding: own ?? {
           what: `required check ${check ?? "(unnamed)"} fails on a ${track} PR for a cause outside its scope`, where,
           evidence: [entry, cause].filter(Boolean).join("\n\n") || state.history.slice(-1).join("\n"),
           noticed_how: `verify of PR #${state.pr?.number ?? "?"} on the ${track} track`,
@@ -772,6 +775,32 @@ function block(state: ChainState, condition: BlockCondition, cause?: string): St
       },
       { type: "comment", text: text.replaceAll("@", "(at)") },
       { type: "notify", gate: "infra", label: "", text: `Issue #${state.issue}: the ${track} PR waits for main (${where}).` },
+      { type: "block", condition },
+    ],
+  };
+}
+
+/** Spec 070 AC-3, AC-5: the blocks of a firmware PR at the board gate. */
+function firmwareBlock(state: ChainState, stop: NonNullable<Extract<ChainEvent, { type: "checks" }>["firmware"]>, bounds: Bounds): Step {
+  if (stop.block === "workflow") {
+    return block(state, { kind: "paths", paths: [stop.path], main_sha: stop.main_sha }, undefined, {
+      what: `firmware PR #${state.pr?.number} cannot be tested on the board: ${stop.path} does not exist`,
+      where: stop.path,
+      evidence: `Spec 070 section 8 (the HIL job contract) says what the workflow must do. The PR's firmware files:\n${stop.files.join("\n")}`,
+      noticed_how: `verify of PR #${state.pr?.number}`,
+    });
+  }
+  let s = state;
+  if (stop.bricked) {
+    const bricks = (state.board_bricks ?? 0) + 1;
+    s = { ...state, board_bricks: bricks };
+    if (bricks >= (bounds.boardBricks ?? 2)) return abandon(note(s, `the PR's firmware bricked the test board ${bricks} times`), "fix");
+  }
+  const condition: BlockCondition = { kind: "board", main_sha: stop.main_sha };
+  return {
+    state: { ...s, stage: "blocked", pendingFixInput: null, pendingSince: null, blocked: { on: condition, since: null, check: null, main_sha: stop.main_sha, blocks: s.blocked?.blocks ?? 0 } },
+    actions: [
+      { type: "comment", text: `This PR changes firmware and waits for the test board, which is ${stop.status}. The chain keeps the PR on its branch and verifies it again once the board is back.` },
       { type: "block", condition },
     ],
   };
@@ -790,8 +819,9 @@ function neverReported(pr: number, names: string): Question {
   };
 }
 
-function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "checks" }>): Step {
+function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "checks" }>, bounds: Bounds): Step {
   const checked = { ...state, sensitive: event.sensitive };
+  if (event.firmware) return firmwareBlock(checked, event.firmware, bounds);
   if (event.status === "pending") {
     const since = checked.pendingSince ?? event.at;
     // Spec 097 AC-1: GitHub runs no workflow on a PR that conflicts with main, so its checks are not waited on. The branch is
@@ -1127,7 +1157,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       }
       break;
     case "verify":
-      if (event.type === "checks") return verifyChecks(state, event);
+      if (event.type === "checks") return verifyChecks(state, event, bounds);
       break;
     case "merge":
       if (event.type === "merge_result") {
@@ -1151,7 +1181,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       if (event.type === "unblocked") {
         return {
           state: { ...state, stage: "verify", attempt: 1, blocked: state.blocked && { ...state.blocked, on: null, since: null }, checkRerun: null, unchangedWithoutVerdict: false, pendingSince: null },
-          actions: [{ type: "rebase_push" }, { type: "verify" }],
+          actions: [{ type: "rebase_push" }, ...(state.blocked?.on?.kind === "board" && state.pr ? [{ type: "rerun_hil" as const, head: state.pr.head_sha }] : []), { type: "verify" }],
         };
       }
       break;

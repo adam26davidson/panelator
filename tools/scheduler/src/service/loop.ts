@@ -8,6 +8,7 @@ import { appendFindings, onFindingsQueued } from "../state/findings.ts";
 import { livenessGate } from "../gates/index.ts";
 import { ensureWorktree, uncommittedPatch } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
+import { boardHeld, readBoard } from "../firmware/board.ts";
 import {eventsWake,initializeAgents,readAgentState,runningUnits} from '../standing/state.ts';
 import {parseDuration} from '../standing/registry.ts';
 import {runStandingAgent} from '../standing/run.ts';
@@ -594,6 +595,8 @@ export class Scheduler {
   async #blockHolds(rec: BlockedRecord, head: string): Promise<{ holds: boolean; rec: BlockedRecord }> {
     const d = this.#deps;
     const c = rec.condition;
+    // Spec 070 AC-6: a board block resumes once the board is back.
+    if (c.kind === "board") return { holds: !boardHeld(await readBoard(d.paths)), rec };
     if (c.kind === "paths") {
       if (head === c.main_sha) return { holds: false, rec };
       if (!c.main_sha) return { holds: true, rec };

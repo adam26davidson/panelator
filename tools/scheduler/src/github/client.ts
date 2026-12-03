@@ -205,7 +205,7 @@ export class GitHubClient {
   }
 
   /** `required` empty means every check run on the sha must succeed; a required name not yet reported is pending. */
-  async checks(sha: string, required: string[]): Promise<CheckSummary> {
+  async checks(sha: string, required: string[], exclude?: string): Promise<CheckSummary> {
     let total = 0;
     const raw = await this.octokit.paginate("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", { ...this.base, ref: sha, per_page: 100 }, (response) => {
       total = response.data.total_count;
@@ -213,7 +213,7 @@ export class GitHubClient {
     });
     const runs: CheckRun[] = raw.map((r) => ({ name: r.name, id: Number(r.id), status: r.status, conclusion: r.conclusion ?? null, details_url: r.details_url ? String(r.details_url) : null }));
     if (runs.length !== total) throw new Error(`check runs incomplete: got ${runs.length}, server reports ${total}`);
-    const considered = required.length ? runs.filter((r) => required.includes(r.name)) : runs;
+    const considered = required.length ? runs.filter((r) => required.includes(r.name)) : runs.filter((r) => r.name !== exclude);
     const missing = required.filter((n) => !runs.some((r) => r.name === n));
     const failed = considered.filter((r) => r.status === "completed" && r.conclusion !== "success" && r.conclusion !== "skipped" && r.conclusion !== "neutral").map((r) => ({ name: r.name, id: r.id }));
     if (failed.length) return { status: "failed", runs, failed };

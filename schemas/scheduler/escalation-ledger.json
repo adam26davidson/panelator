@@ -38,6 +38,11 @@
       "minimum": 0,
       "description": "Spec 060: blocks on main for this issue."
     },
+    "board_bricks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Spec 070: times this issue's head bricked the test board."
+    },
     "closedWork": {
       "type": "array",
       "description": "Spec 113: the PRs an abandonment closed; written only while there are any.",
