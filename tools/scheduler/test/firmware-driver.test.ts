@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { step } from "../src/chain/driver.ts";
 import { ledgerOf, transition, initialChainState, normalizeChainState } from "../src/chain/machine.ts";
-import { confirmBoardBack, readBoard } from "../src/firmware/board.ts";
+import { confirmBoardBack, markBricked, readBoard } from "../src/firmware/board.ts";
 import type { HilCheckRun } from "../src/github/types.ts";
 import { validate } from "../src/schema/validate.ts";
 import { listBlocked } from "../src/state/blocked.ts";
@@ -101,6 +101,31 @@ describe("the board gate in verify (spec 070 AC-2, AC-3, AC-5, AC-6)", () => {
     expect(final.state.stage).toBe("abandoned");
     expect(final.state.history.at(-1)).toBe("the PR's firmware bricked the test board 2 times");
   }, 60_000);
+
+  it("does not apply a result that ended while the chain was blocked with its HIL run pending (AC-6)", async () => {
+    for (const outcome of ["bricked", "absent"] as const) {
+      const w = await world(firmware);
+      // The maintainer marks the board bricked while this PR's HIL run is still in progress.
+      await markBricked(w.paths, new Date(), "unplugged");
+      w.runs.push({ ...hilRun(11, "pass"), status: "in_progress", conclusion: null, completed_at: null });
+      expect((await once(w)).state.stage).toBe("blocked");
+      const [rec] = await listBlocked(w.paths);
+      expect(rec!.state.board_bricks).toBeUndefined();
+      // The run ends against the missing board; nobody reads it. Then the board comes back.
+      w.runs[0] = hilRun(11, outcome, { run_id: 556 });
+      await confirmBoardBack(w.paths, new Date());
+      const resumed = await once(w, { ...w.claim, state: rec!.state, pendingEvent: { type: "unblocked", main_sha: "m" } });
+      expect(w.logs).toContainEqual({ kind: "hil-rerun", issue: 7, run_id: 556 });
+      const waiting = await once(w, resumed);
+      expect(waiting.state.stage).toBe("verify");
+      expect(waiting.state.board_bricks).toBeUndefined();
+      expect((await readBoard(w.paths)).status).toBe("ok");
+      expect(events(w.paths).filter((e) => e.kind === "board.changed").map((e) => e.payload.to)).toEqual(["bricked", "ok"]);
+      expect(events(w.paths).filter((e) => e.kind === "hil.result")).toHaveLength(1);
+      w.runs.push(hilRun(12, "pass"));
+      expect((await once(w, waiting)).state.stage).toBe("review");
+    }
+  }, 120_000);
 
   it("blocks without counting when the board is already held, and reads old state with defaults", async () => {
     const w = await world(firmware);

@@ -1467,7 +1467,7 @@ async function rerunHil(deps: DriverDeps, claim: Claim, head: string): Promise<v
   const fw = deps.cfg.firmware;
   if (!fw || claim.pendingEvent || claim.state.pr?.head_sha !== head) return;
   try {
-    const runId = await hilRunToRepeat(deps.gh, fw.hil_check, head);
+    const runId = await hilRunToRepeat({ paths: deps.paths, gh: deps.gh, now: deps.now, issue: claim.issue, pr: claim.state.pr }, fw.hil_check);
     if (runId === null) return;
     await deps.gh.rerunWorkflowRun(runId);
     deps.log({ kind: "hil-rerun", issue: claim.issue, run_id: runId });

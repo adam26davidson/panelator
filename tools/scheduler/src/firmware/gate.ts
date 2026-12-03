@@ -61,10 +61,17 @@ export async function boardGate(i: GateInput): Promise<FirmwareBlock | HilVerdic
   return { hil: "failed", id: done.id, log: failureLines(read.parsed) };
 }
 
-/** AC-6: the workflow run to re-run after a board block, when the last HIL check on the head saw no board. */
-export async function hilRunToRepeat(gh: Pick<GitHubClient, "checkRunsNamed">, check: string, sha: string): Promise<number | null> {
-  const run = latestRun(await gh.checkRunsNamed(sha, check));
+/**
+ * AC-6: the workflow run to re-run after a board block, when the last HIL check on the head saw no board. The board is
+ * back, so that result says nothing of it now: it is marked read without being applied to the board (it may have
+ * completed while the chain was blocked, read by nobody), and verify waits for the re-run's result.
+ */
+export async function hilRunToRepeat(i: Pick<GateInput, "paths" | "gh" | "now" | "issue" | "pr">, check: string): Promise<number | null> {
+  const sha = i.pr.head_sha;
+  const run = latestRun(await i.gh.checkRunsNamed(sha, check));
   if (run?.status !== "completed") return null;
   const parsed = parseHil(run.output_text);
-  return parsed.ok && (parsed.result.outcome === "bricked" || parsed.result.outcome === "absent") ? parsed.result.run_id : null;
+  if (!parsed.ok || (parsed.result.outcome !== "bricked" && parsed.result.outcome !== "absent")) return null;
+  await takeResult(i.paths, i.now(), run, { sha, pr: i.pr.number, issue: i.issue }, { apply: false });
+  return parsed.result.run_id;
 }

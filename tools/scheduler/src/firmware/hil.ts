@@ -51,15 +51,16 @@ export const readHilReads = (p: StatePaths): Promise<HilRead[]> => readJson<HilR
 /**
  * Reads one completed HIL check run. The first read applies the result to the board (before anything else), records
  * `hil.result` and appends its entry; a later read of the same run does none of these (`seen`).
+ * With `apply: false` the first read leaves the board alone (AC-6: a result whose run is being re-run after the board came back).
  */
-export function takeResult(p: StatePaths, at: Date, run: HilCheckRun, ref: { sha: string; pr: number | null; issue?: number }): Promise<{ parsed: ParsedHil; seen: boolean }> {
+export function takeResult(p: StatePaths, at: Date, run: HilCheckRun, ref: { sha: string; pr: number | null; issue?: number }, opts: { apply: boolean } = { apply: true }): Promise<{ parsed: ParsedHil; seen: boolean }> {
   return withStateLock(p.firmwareHilRead + ".take", async () => {
     const parsed = parseHil(run.output_text);
     const entries = await readHilReads(p).catch((e) => { throw new Error(`hil-read.json: ${(e as Error).message}`); });
     if (entries.some((e) => e.check_run_id === run.id)) return { parsed, seen: true };
     const r = parsed.ok ? parsed.result : null;
     if (r) {
-      await applyResult(p, at, r, { check_run_id: run.id, pr: ref.pr });
+      if (opts.apply) await applyResult(p, at, r, { check_run_id: run.id, pr: ref.pr });
       const { log: _log, ...payload } = r;
       await record(p, "hil.result", at, payload, ref.issue === undefined ? {} : { issue: ref.issue });
     }
