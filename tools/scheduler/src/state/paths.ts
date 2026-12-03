@@ -2,6 +2,13 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export interface StatePaths {
+  /** Spec 070 AC-4: the test board's state. */
+  board: string;
+  /** Spec 070 AC-7: which board change was alerted and reminded; AC-8: the releases; AC-9: the HIL results read; and the last listing. */
+  firmwareAlert: string;
+  firmwareReleases: string;
+  firmwareHilRead: string;
+  firmwareListed: string;
   /** Spec 072 AC-4: when the plain-credential-file reminder last went out, and for which files. */
   plainFilesReminder: string;
   /** Spec 100: the host monitor's state (pause, last tick seen, downtime log). */
@@ -72,6 +79,11 @@ export interface StatePaths {
 export function statePaths(root: string): StatePaths {
   return {
     root,
+    board: join(root, "board.json"),
+    firmwareAlert: join(root, "firmware", "alert.json"),
+    firmwareReleases: join(root, "firmware", "releases.json"),
+    firmwareHilRead: join(root, "firmware", "hil-read.json"),
+    firmwareListed: join(root, "firmware", "listed.json"),
     host: join(root, 'host.json'),
     telegramOffset:join(root,'telegram','offset.json'),
     plainFilesReminder: join(root, "plain-files-reminder.json"),
@@ -121,5 +133,5 @@ export function statePaths(root: string): StatePaths {
 }
 
 export async function ensureStateDirs(p: StatePaths): Promise<void> {
-  for (const d of [dirname(p.telegramOffset), p.claims, p.runs, p.usage, p.patches, p.findingsRejected, p.log, p.worktrees, p.paused, p.blocked, p.escalations, dirname(p.questionsLog), dirname(p.parametersHistory), dirname(p.actionsLog), dirname(p.designRelabelled), dirname(p.childrenFailures), p.agents, p.events, p.reflections, dirname(p.eligibleMarks), dirname(p.awsCost), dirname(p.notifySent), dirname(p.consoleChanges)]) await mkdir(d, { recursive: true });
+  for (const d of [dirname(p.telegramOffset), p.claims, p.runs, p.usage, p.patches, p.findingsRejected, p.log, p.worktrees, p.paused, p.blocked, p.escalations, dirname(p.questionsLog), dirname(p.parametersHistory), dirname(p.actionsLog), dirname(p.designRelabelled), dirname(p.childrenFailures), p.agents, p.events, p.reflections, dirname(p.eligibleMarks), dirname(p.awsCost), dirname(p.notifySent), dirname(p.consoleChanges), dirname(p.firmwareReleases)]) await mkdir(d, { recursive: true });
 }

@@ -40,7 +40,12 @@
             "reflection.plan",
             "metrics.snapshot",
             "aws.cost",
-            "aws.reserve"
+            "aws.reserve",
+            "hil.result",
+            "board.changed",
+            "firmware.published",
+            "firmware.promoted",
+            "firmware.demoted"
           ]
         },
         "issue": {
@@ -607,6 +612,117 @@
             ]
           }
         }
+      },
+      "hil.result": {
+        "type": "object",
+        "properties": {
+          "outcome": true,
+          "kind": true,
+          "sha": true,
+          "run_id": true,
+          "board": true,
+          "tests": true,
+          "reason": true,
+          "log": false
+        },
+        "required": [
+          "outcome",
+          "kind",
+          "sha",
+          "run_id",
+          "board",
+          "tests"
+        ]
+      },
+      "board.changed": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "check_run_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "reason",
+          "check_run_id"
+        ]
+      },
+      "firmware.published": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "sha",
+          "channel"
+        ]
+      },
+      "firmware.promoted": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "criteria": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "tag",
+          "sha",
+          "by",
+          "criteria"
+        ]
+      },
+      "firmware.demoted": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "sha",
+          "reason"
+        ]
       }
     }
   },
@@ -1113,6 +1229,111 @@
         "properties": {
           "payload": {
             "$ref": "reflection-plan.json"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "hil.result"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/hil.result"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "board.changed"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/board.changed"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "firmware.published"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/firmware.published"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "firmware.promoted"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/firmware.promoted"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "firmware.demoted"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/firmware.demoted"
           }
         },
         "type": "object"

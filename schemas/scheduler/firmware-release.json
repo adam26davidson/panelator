@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "firmware-release.json",
+  "type": "object",
+  "required": [
+    "tag",
+    "sha",
+    "published_at",
+    "channel",
+    "hil",
+    "soak",
+    "promoted_at",
+    "promoted_by",
+    "demoted_at",
+    "criteria"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "tag": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sha": {
+      "type": "string"
+    },
+    "published_at": {
+      "type": "string"
+    },
+    "channel": {
+      "enum": [
+        "beta",
+        "stable"
+      ]
+    },
+    "hil": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "conclusion",
+        "check_run_id",
+        "at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "conclusion": {
+          "type": "string"
+        },
+        "check_run_id": {
+          "type": "integer"
+        },
+        "at": {
+          "type": "string"
+        }
+      }
+    },
+    "soak": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "started_at",
+        "results",
+        "last_at",
+        "resets",
+        "clean"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "started_at": {
+          "type": "string"
+        },
+        "results": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resets": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "clean": {
+          "type": "boolean"
+        }
+      }
+    },
+    "promoted_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "promoted_by": {
+      "enum": [
+        "scheduler",
+        "maintainer",
+        "superseded",
+        null
+      ]
+    },
+    "demoted_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "criteria": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": "boolean"
+      }
+    }
+  },
+  "$defs": {
+    "hil-read": {
+      "type": "object",
+      "required": [
+        "check_run_id",
+        "sha",
+        "kind",
+        "conclusion",
+        "completed_at",
+        "outcome",
+        "firmware_sha",
+        "resets"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "check_run_id": {
+          "type": "integer"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "pr",
+            "main",
+            "soak",
+            null
+          ]
+        },
+        "conclusion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "completed_at": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "pass",
+            "fail",
+            "bricked",
+            "absent",
+            null
+          ]
+        },
+        "firmware_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resets": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

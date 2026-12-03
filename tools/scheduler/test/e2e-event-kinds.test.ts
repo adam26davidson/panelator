@@ -10,7 +10,7 @@ import { E2E_FILES, recordedWorlds } from "./helpers/e2e-chain.ts";
 
 describe("every event kind is recorded across the recorded chains (spec 026 AC-2)", () => {
   /** Every kind has a producer now: spec 027 added `metrics.snapshot`, spec 028 `reflection.plan`. */
-  const NOT_YET_PRODUCED: string[] = [];
+  const NOT_YET_PRODUCED: string[] = ["hil.result", "board.changed", "firmware.published", "firmware.promoted", "firmware.demoted"];
   /** The AWS kinds (spec 022) are produced only with an `aws` block, and are asserted in aws.test.ts; the F2 contact kinds are not asserted either. */
   const RESERVED = ["aws.cost", "aws.reserve"];
   it("finds each kind at least once in the events/ files the runs above left", () => {
