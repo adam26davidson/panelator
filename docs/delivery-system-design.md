@@ -410,8 +410,14 @@ Rules:
   Reflection flags designs with children missing a spec and specs with no
   implementation. *(author's call: findings, not automatic rewrites)*
 
-This document's own children are specs A to G below (F split into F1 and F2); E is expected to become
-a sub-design (design stage, console) when it is written. The existing specs
+This document's own children are specs A to G below (F split into F1 and F2;
+E into spec 029, the design stage, and spec 051, the console, both children
+of this document). *(author's call: this sentence describes the breakdown,
+as the `## Children` section does)* Agents keep the sentence before this
+one in line with the `## Children` section through ordinary reviewed PRs;
+that permission covers that sentence only, and every other unmarked
+statement of this section stays the maintainer's
+(maintainer answer, question #6819390363). The existing specs
 001 to 005 get `Parent: docs/delivery-system-design.md` as part of B.
 
 ## 11. Breaking it into specs
@@ -429,7 +435,8 @@ likewise, and the existing notify interface logs both (spec 006). B (spec
 006) is built by hand in a supervised session, not through the pipeline,
 because under the old gates the pipeline would stop on it for the maintainer.
 Then A,
-and the rest in table order (each depends on the ones before). F is split so
+and the rest in the order C, D, F1, E, F2, G (each depends on the ones
+before). F is split so
 that the AWS account and cap enforcement exist before E hosts the console in
 that account. *(author's call: the split)*
 
