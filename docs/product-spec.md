@@ -354,15 +354,23 @@ The predecessor repo `char-matrix-dashboard` is frozen with a pointer here.
 ## Children
 
 - `docs/designs/product-v0-build.md` (issue #422; sections 3 to 13 as ordered work: milestones 1 to 3 as spec-sized children, and one child that breaks down the rest of v0 after the runtime spike)
-- planned: hardware-carrier-pcb
-  title: Move the carrier PCB into hardware/ under CERN-OHL-S and point the frozen predecessor repository here
-  brief: Product spec sections 2 and 14. Bring the custom carrier PCB (schematic, layout, fabrication
-    outputs and its notes on level shifters, protection and the keyed HUB75 header) from the predecessor
-    repository `char-matrix-dashboard` into `hardware/` with the CERN-OHL-S licence text and a README
-    naming the board, the panel and the pin mapping the firmware's board definition uses, and state the
-    licences (hardware CERN-OHL-S, software Apache-2.0) in the root README. Then freeze the predecessor
-    with a pointer to this repository. The App's token reaches neither a read nor a write there: ask for
-    the files or read access, and for the freeze, as capability questions with their requests; the
-    maintainer may do the freeze by hand. It changes no firmware, and depends on no milestone; everything
-    else in the product spec is covered by `docs/designs/product-v0-build.md`.
+- `specs/119-hardware-carrier-pcb/spec.md` (issue #427; product spec sections 2 and 14: the carrier design moves into `hardware/` under CERN-OHL-S v2 with its README and pin mapping, and the root README states both licences)
+- planned: predecessor-freeze
+  title: Ask the maintainer to freeze char-matrix-dashboard with a pointer here, and record the freeze in the root README
+  brief: Product spec section 14, last sentence ("The predecessor repo `char-matrix-dashboard` is frozen
+    with a pointer here"), the half of issue #427 that can only happen once the carrier design is on
+    `main`. The maintainer answered on issue #427 (question #7076041741) that they add the notice and
+    archive the predecessor by hand after the hardware PR merges, and want to be asked then; the option
+    they chose says completion requires their confirmation of the freeze. So this child's spec stage
+    first asks, as a capability question with a `first_contact` request (party `github:adam26davidson`,
+    channel `github`, message the pointer block of `specs/119-hardware-carrier-pcb/spec.md` section 4 in
+    full, with `hardware/` on `main` checked to hold the carrier design before asking): put the block at
+    the top of the predecessor's `README.md`, then archive the repository (Settings, "Archive this
+    repository"), and reply when both are done. No agent reads or writes the predecessor and no
+    credential is requested for it. Once the maintainer has confirmed, the spec has the root README's
+    "Predecessor" section say that the repository is frozen (archived, read-only, pointing here) and
+    extends the test of `tools/hardware-check/` to hold that sentence in place. It changes nothing
+    under `hardware/` or `firmware/`; everything about the files, the licences and the pin mapping is
+    spec 119's.
+  after: specs/119-hardware-carrier-pcb/spec.md
   class: class:product
