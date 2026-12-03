@@ -291,7 +291,7 @@ AC-10 second sentence, AC-13)
 
 **Questions for the maintainer**
 
-- AC-12. Amended by [067-incomplete-request-is-sent-back-for-completion](../067-incomplete-request-is-sent-back-for-completion/spec.md) AC-3: the check also returns incomplete, with the fields named, when a credential, funds or first-contact question carries no request of its type; the asking stage then runs again to complete it. Amended by [062-capability-answer-settles-nothing](../062-capability-answer-settles-nothing/spec.md) AC-1: the check's answered questions are the issue's product and technical answers; capability answers are listed apart as reported actions and settle a question only if their action was carried out (AC-2). **Every question is checked first.** Given a stage produces a question
+- AC-12. Amended by [121-protected-statement-answer-is-recorded](../121-protected-statement-answer-is-recorded/spec.md) AC-1: on send the check also says whether the question asks to change a recorded maintainer decision (protected_change); the kind is still the asking stage's, and that field, not the kind, routes the answer to such a question (AC-3). Amended by [067-incomplete-request-is-sent-back-for-completion](../067-incomplete-request-is-sent-back-for-completion/spec.md) AC-3: the check also returns incomplete, with the fields named, when a credential, funds or first-contact question carries no request of its type; the asking stage then runs again to complete it. Amended by [062-capability-answer-settles-nothing](../062-capability-answer-settles-nothing/spec.md) AC-1: the check's answered questions are the issue's product and technical answers; capability answers are listed apart as reported actions and settle a question only if their action was carried out (AC-2). **Every question is checked first.** Given a stage produces a question
   (a review escalation, the spec stage's `question` verdict, an escalation on a
   plan, implement or fix result, or the verify bound of AC-17), other than a
   follow-up (AC-15), then the question check stage runs first, in a fresh
@@ -423,7 +423,7 @@ AC-10 second sentence, AC-13)
   check never reported"), with verify as the asking stage, through the
   question check. Its only option is the one agents cannot take: the
   maintainer fixes the cause outside the repository.
-- AC-18. **Answers are recorded before the chain continues.** Every recorded
+- AC-18. Amended by [121-protected-statement-answer-is-recorded](../121-protected-statement-answer-is-recorded/spec.md) AC-3: the answer to a question the check marked as asking to change a recorded maintainer decision is a decision whatever the question's kind, capability included, and is recorded as a product answer is. **Answers are recorded before the chain continues.** Every recorded
   answer is marked where it is written with
   `(maintainer answer, question #<question comment id>)`. Given the
   maintainer's answer to a `product` question, then it is written into
@@ -517,7 +517,7 @@ AC-10 second sentence, AC-13)
   are saved as a patch, every open PR from it is closed with a comment, and
   the branch is deleted on GitHub, so the stage's push and PR start clean.
 
-  **Scope.** Amended by [052-spec-pr-lists-its-new-sub-design](../052-spec-pr-lists-its-new-sub-design/spec.md) AC-1: when the parent is under docs/designs/, the list also allows the Children section of the top design it descends from. Amended by [039-spec-pr-marks-superseded-text](../039-spec-pr-marks-superseded-text/spec.md) AC-1: the list also allows the spec.md of another spec the new spec links to, for the marks of its AC-5. The scope check of AC-22 holds the spec PR to:
+  **Scope.** Amended by [121-protected-statement-answer-is-recorded](../121-protected-statement-answer-is-recorded/spec.md) AC-4: the top designs are also allowed in full while the chain records a maintainer's answer that changes a protected statement. Amended by [052-spec-pr-lists-its-new-sub-design](../052-spec-pr-lists-its-new-sub-design/spec.md) AC-1: when the parent is under docs/designs/, the list also allows the Children section of the top design it descends from. Amended by [039-spec-pr-marks-superseded-text](../039-spec-pr-marks-superseded-text/spec.md) AC-1: the list also allows the spec.md of another spec the new spec links to, for the marks of its AC-5. The scope check of AC-22 holds the spec PR to:
   - the spec's directory;
   - `docs/designs/`;
   - `docs/decisions/`;
