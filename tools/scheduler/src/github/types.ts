@@ -21,6 +21,23 @@ export interface CheckRun {
   details_url: string | null;
 }
 
+/** Spec 070: one HIL check run with its output. */
+export interface HilCheckRun {
+  id: number;
+  status: string;
+  conclusion: string | null;
+  completed_at: string | null;
+  html_url: string | null;
+  output_text: string | null;
+}
+
+export interface Release {
+  tag_name: string;
+  prerelease: boolean;
+  draft: boolean;
+  published_at: string | null;
+}
+
 export interface CheckSummary {
   status: "green" | "failed" | "pending";
   runs: CheckRun[];

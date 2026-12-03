@@ -1,6 +1,6 @@
 import type { Octokit } from "octokit";
 import type { IssueData, LabelEvent } from "../types.ts";
-import type { CheckRun, CheckSummary, IssueComment, IssueState, PullRequestInfo } from "./types.ts";
+import type { CheckRun, CheckSummary, HilCheckRun, Release, IssueComment, IssueState, PullRequestInfo } from "./types.ts";
 import { cleanJobLog } from "./job-log.ts";
 
 type Rec = Record<string, unknown>;
@@ -219,6 +219,50 @@ export class GitHubClient {
     if (failed.length) return { status: "failed", runs, failed };
     if (missing.length || considered.some((r) => r.status !== "completed") || considered.length === 0) return { status: "pending", runs, failed };
     return { status: "green", runs, failed };
+  }
+
+  /** Spec 070 AC-9: every check run of one name on a commit (not only the latest), with its output. */
+  async checkRunsNamed(sha: string, name: string): Promise<HilCheckRun[]> {
+    let total = 0;
+    const raw = await this.octokit.paginate("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", { ...this.base, ref: sha, check_name: name, filter: "all" as const, per_page: 100 }, (response) => {
+      total = response.data.total_count;
+      return response.data;
+    });
+    if (raw.length !== total) throw new Error(`check runs incomplete: got ${raw.length}, server reports ${total}`);
+    return raw.filter((r) => r.name === name).map((r) => ({
+      id: Number(r.id), status: r.status, conclusion: r.conclusion ?? null, completed_at: r.completed_at ?? null,
+      html_url: r.html_url ?? null, output_text: r.output?.text ?? null,
+    }));
+  }
+
+  async listReleases(): Promise<Release[]> {
+    const raw = (await this.octokit.paginate("GET /repos/{owner}/{repo}/releases", { ...this.base, per_page: 100 })) as Rec[];
+    return raw.map((r) => ({ tag_name: String(r.tag_name), prerelease: Boolean(r.prerelease), draft: Boolean(r.draft), published_at: r.published_at ? String(r.published_at) : null }));
+  }
+
+  /** The commit a tag points at, an annotated tag peeled. */
+  async tagCommit(tag: string): Promise<string> {
+    let object = rec((await this.octokit.request("GET /repos/{owner}/{repo}/git/ref/{+ref}", { ...this.base, ref: `tags/${tag}` })).data).object as Rec;
+    while (object.type === "tag") {
+      object = rec((await this.octokit.request("GET /repos/{owner}/{repo}/git/tags/{tag_sha}", { ...this.base, tag_sha: String(object.sha) })).data).object as Rec;
+    }
+    return String(object.sha);
+  }
+
+  async setReleasePrerelease(tag: string, prerelease: boolean): Promise<void> {
+    const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/releases/tags/{tag}", { ...this.base, tag });
+    await this.octokit.request("PATCH /repos/{owner}/{repo}/releases/{release_id}", { ...this.base, release_id: data.id, prerelease, request: { retries: 0 } });
+  }
+
+  /** Spec 070 AC-5: every open pull request with its head branch and all its files. */
+  async openPullRequestsFiles(): Promise<{ number: number; head_ref: string; files: string[] }[]> {
+    const prs = (await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "open", per_page: 100 })) as Rec[];
+    const out: { number: number; head_ref: string; files: string[] }[] = [];
+    for (const pr of prs) {
+      const files = (await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", { ...this.base, pull_number: Number(pr.number), per_page: 100 })) as Rec[];
+      out.push({ number: Number(pr.number), head_ref: String(rec(pr.head).ref ?? ""), files: files.map((f) => String(f.filename)) });
+    }
+    return out;
   }
 
   async jobLogExcerpt(jobId: number, lines = 200): Promise<string> {
