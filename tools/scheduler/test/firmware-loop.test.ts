@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { applyResult, confirmBoardBack, readBoard } from "../src/firmware/board.ts";
@@ -130,7 +129,7 @@ describe("the loop with firmware (spec 070)", () => {
   it("supersedes an older build, holds while promotion is disabled, and never promotes one off main", async () => {
     const w = await world();
     const older = w.head();
-    execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "next"], { cwd: w.pair.repo });
+    git(w.pair.repo, "commit", "-q", "--allow-empty", "-m", "next");
     git(w.pair.repo, "push", "-q", "origin", "main");
     git(w.pair.repo, "fetch", "-q", "origin");
     const newer = w.head();
