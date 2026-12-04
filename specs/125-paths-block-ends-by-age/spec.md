@@ -179,11 +179,10 @@ state is configured).
   the block of spec 060 AC-6 (`outOfScopeVerdict`), then its condition is
   `{ kind: "paths", paths, main_sha, source: "fix" }`. Given the block of
   spec 070 AC-3 (`firmwareBlock` for a missing workflow), then its condition
-  carries `source: "gate"`. `schemas/scheduler/blocked.json`, the `block`
-  action in `schemas/scheduler/action.json` and the chain state's
-  `blocked.on` in `schemas/scheduler/claim.json` accept the field with those
-  two values and no other. A record or claim written before this change has
-  no `source` and still validates.
+  carries `source: "gate"`. `schemas/scheduler/blocked.json` and the chain
+  state's `blocked.on` in `schemas/scheduler/claim.json` accept the field
+  with those two values and no other. A record or claim written before this
+  change has no `source` and still validates.
 - AC-2. **A fix block holds by age.** `BLOCK_PATHS_MAX_S = 86400` is
   exported from `tools/scheduler/src/service/loop.ts` beside
   `BLOCK_RECHECK_S`. Given a fix block, when the loop tests its condition
@@ -348,8 +347,8 @@ follows an age resume.
   service-log record and the `block.ended` payload (AC-3). The running age
   reads the downtime log through the loop's host dependency, as the
   driver's pending window does.
-- `schemas/scheduler/blocked.json`, `schemas/scheduler/action.json`,
-  `schemas/scheduler/claim.json`: the fields of AC-1, AC-3 and AC-4,
+- `schemas/scheduler/blocked.json` and `schemas/scheduler/claim.json`: the
+  fields of AC-1, AC-3 and AC-4,
   regenerated or edited as the schema tooling requires; the event schema's
   `block.ended` payload accepts `by` if it restricts payload fields.
 - Tests: `tools/scheduler/test/chain.test.ts` (AC-1, AC-4, AC-6, AC-7's
