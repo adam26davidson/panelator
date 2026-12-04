@@ -1,4 +1,5 @@
-/* Portable logic of the firmware: the console lines and the reset-count rule.
+/* Portable logic of the firmware: the boot and status lines and the reset-count rule (the panel's own
+ * logic is in the pc_*.h headers beside this one).
  * Includes no ESP-IDF header, so it builds and is tested on the host. */
 #ifndef PANELATOR_CORE_H
 #define PANELATOR_CORE_H
@@ -12,7 +13,7 @@ extern "C" {
 #endif
 
 /* A line is never longer than this, terminator included (the longest commit is 40 hex + "-dirty"). */
-#define PC_LINE_MAX 256U
+#define PC_LINE_MAX 384U
 
 /* The reset reasons, in the component's own numbering (the glue maps esp_reset_reason_t). */
 typedef enum {
@@ -52,6 +53,12 @@ typedef struct {
   int32_t resets; /* -1 when the count could not be read or written */
   uint32_t free_heap;
   uint32_t free_psram;
+  /* The content loop (spec 123 AC-11); all 0 when the panel did not start. */
+  uint64_t frames;        /* presented since boot */
+  uint64_t late;          /* skipped since boot */
+  uint32_t window_frames; /* presented since the previous status line */
+  uint64_t window_us;     /* the time since then; fps is the one over the other */
+  uint32_t frame_us_max;  /* longest draw plus present since the previous status line */
 } pc_status_t;
 
 /* Both write one line without a newline into buf (size bytes, terminator included) and return its

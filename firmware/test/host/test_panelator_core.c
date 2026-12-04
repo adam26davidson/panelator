@@ -34,16 +34,52 @@ static void test_banner_exact(void) {
 
 static void test_status_exact(void) {
   char buf[PC_LINE_MAX];
-  pc_status_t s = {SHA40, 15, 2, 214000, 8300000};
+  pc_status_t s = {.sha = SHA40,
+                   .uptime_s = 15,
+                   .resets = 2,
+                   .free_heap = 214000,
+                   .free_psram = 8300000,
+                   .frames = 899,
+                   .late = 1,
+                   .window_frames = 300,
+                   .window_us = 5000400,
+                   .frame_us_max = 2100};
   int n = pc_format_status(buf, sizeof buf, &s);
-  const char* want = "panelator status sha=" SHA40 " uptime_s=15 resets=2 free_heap=214000 free_psram=8300000";
+  const char* want = "panelator status sha=" SHA40
+                     " uptime_s=15 resets=2 free_heap=214000 free_psram=8300000 frames=899 late=1 fps=60.00 frame_us_max=2100";
   TEST_ASSERT_EQUAL_STRING(want, buf);
   TEST_ASSERT_EQUAL_INT((int)strlen(want), n);
 }
 
+/* A panel that did not start: the four fields are zero (spec 123 AC-11). */
+static void test_status_without_panel(void) {
+  char buf[PC_LINE_MAX];
+  pc_status_t s = {.sha = SHA40, .window_us = 5000000};
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_status(buf, sizeof buf, &s));
+  TEST_ASSERT_NOT_NULL(strstr(buf, " free_psram=0 frames=0 late=0 fps=0.00 frame_us_max=0"));
+  s.window_us = 0;
+  s.window_frames = 5;
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_status(buf, sizeof buf, &s));
+  TEST_ASSERT_NOT_NULL(strstr(buf, " fps=0.00 "));
+}
+
+static void test_status_fps_rounds(void) {
+  char buf[PC_LINE_MAX];
+  pc_status_t s = {.sha = SHA40, .window_frames = 299, .window_us = 5000000};
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_status(buf, sizeof buf, &s));
+  TEST_ASSERT_NOT_NULL(strstr(buf, " fps=59.80 "));
+  s.window_frames = 1;
+  s.window_us = 3000000;
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_status(buf, sizeof buf, &s));
+  TEST_ASSERT_NOT_NULL(strstr(buf, " fps=0.33 "));
+  s.window_frames = 2;
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_status(buf, sizeof buf, &s));
+  TEST_ASSERT_NOT_NULL(strstr(buf, " fps=0.67 "));
+}
+
 static void test_status_unreadable_count(void) {
   char buf[PC_LINE_MAX];
-  pc_status_t s = {SHA40, 0, -1, 0, 0};
+  pc_status_t s = {.sha = SHA40, .resets = -1};
   TEST_ASSERT_GREATER_THAN_INT(0, pc_format_status(buf, sizeof buf, &s));
   TEST_ASSERT_NOT_NULL(strstr(buf, " resets=-1 "));
 }
@@ -53,14 +89,32 @@ static void test_maximal_values_fit(void) {
   const char* sha = SHA40 "-dirty";
   pc_banner_t b = {sha, "v5.5.6-1234-gabcdef0123-dirty", UINT32_MAX, UINT32_MAX, PC_RESET_TASK_WDT};
   TEST_ASSERT_GREATER_THAN_INT(0, pc_format_banner(buf, sizeof buf, &b));
-  pc_status_t s = {sha, UINT64_MAX, INT32_MIN, UINT32_MAX, UINT32_MAX};
+  pc_status_t s = {.sha = sha,
+                   .uptime_s = UINT64_MAX,
+                   .resets = INT32_MIN,
+                   .free_heap = UINT32_MAX,
+                   .free_psram = UINT32_MAX,
+                   .frames = UINT64_MAX,
+                   .late = UINT64_MAX,
+                   .window_frames = UINT32_MAX,
+                   .window_us = 1,
+                   .frame_us_max = UINT32_MAX};
   int n = pc_format_status(buf, sizeof buf, &s);
   TEST_ASSERT_GREATER_THAN_INT(0, n);
   TEST_ASSERT_LESS_THAN_INT((int)PC_LINE_MAX, n);
 }
 
 static void test_tight_buffers_never_overflow(void) {
-  pc_status_t s = {SHA40 "-dirty", UINT64_MAX, INT32_MAX, UINT32_MAX, UINT32_MAX};
+  pc_status_t s = {.sha = SHA40 "-dirty",
+                   .uptime_s = UINT64_MAX,
+                   .resets = INT32_MAX,
+                   .free_heap = UINT32_MAX,
+                   .free_psram = UINT32_MAX,
+                   .frames = UINT64_MAX,
+                   .late = UINT64_MAX,
+                   .window_frames = UINT32_MAX,
+                   .window_us = 1,
+                   .frame_us_max = UINT32_MAX};
   pc_banner_t b = {SHA40 "-dirty", "v5.5.6", 16, 8, PC_RESET_SW};
   char full[PC_LINE_MAX];
   int sn = pc_format_status(full, sizeof full, &s);
@@ -127,6 +181,8 @@ int main(void) {
   RUN_TEST(test_reset_names);
   RUN_TEST(test_banner_exact);
   RUN_TEST(test_status_exact);
+  RUN_TEST(test_status_without_panel);
+  RUN_TEST(test_status_fps_rounds);
   RUN_TEST(test_status_unreadable_count);
   RUN_TEST(test_maximal_values_fit);
   RUN_TEST(test_tight_buffers_never_overflow);

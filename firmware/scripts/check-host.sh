@@ -7,7 +7,8 @@ build="${PANELATOR_HOST_BUILD:-$here/build/host}"
 cd "$here"
 
 echo "check-host: clang-format"
-find . \( -path ./build -o -path '*/third_party' \) -prune -o \( -name '*.c' -o -name '*.h' \) -print0 |
+find . \( -path ./build -o -path ./managed_components -o -path '*/third_party' \) -prune -o \
+  \( -name '*.c' -o -name '*.h' -o -name '*.cpp' -o -name '*.hpp' \) -print0 |
   xargs -0 clang-format-18 --dry-run --Werror
 
 echo "check-host: host build"
@@ -15,7 +16,8 @@ cmake -S test/host -B "$build" -DCMAKE_BUILD_TYPE=Debug >/dev/null
 cmake --build "$build"
 
 echo "check-host: clang-tidy"
-find components test/host -path test/host/third_party -prune -o -name '*.c' -print0 |
+# The portable components and their tests only: the ESP-IDF glue is not in the host compile database.
+find components/panelator_core test/host -path test/host/third_party -prune -o -name '*.c' -print0 |
   xargs -0 clang-tidy-18 -p "$build" --quiet
 
 echo "check-host: ctest"
