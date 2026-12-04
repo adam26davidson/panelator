@@ -161,3 +161,95 @@ describe("CI runs the design package's lint (spec 055)", () => {
     expect(checkLint(steps, withoutScript).length).toBeGreaterThan(0);
   });
 });
+
+describe("CI runs the design package's typecheck (spec 122)", () => {
+  type TypecheckStep = { run?: string; if?: unknown; "continue-on-error"?: unknown };
+  type Tsconfig = { compilerOptions?: { strict?: unknown }; include?: unknown };
+  const TYPECHECK_RUN = "pnpm -F @panelator/design-stage typecheck";
+  const GLOBS = ["src/**/*.ts", "test/**/*.ts", "test/**/*.tsx", ".storybook/**/*.ts"];
+
+  function checkTypecheck(steps: TypecheckStep[], scripts: Record<string, string>, tsconfig: Tsconfig): string[] {
+    const problems: string[] = [];
+    const found = steps.filter((s) => s.run === TYPECHECK_RUN);
+    if (found.length !== 1) problems.push(`expected exactly one typecheck step, found ${found.length}`);
+    const [step] = found;
+    if (step !== undefined) {
+      const frozen = steps.findIndex((s) => s.run === "pnpm install --frozen-lockfile");
+      if (frozen < 0 || steps.indexOf(step) < frozen) {
+        problems.push("the typecheck step must come after the frozen install");
+      }
+      if (step.if !== undefined) problems.push("the typecheck step must not be conditional");
+      if (step["continue-on-error"] !== undefined) problems.push("the typecheck step must fail the job");
+    }
+    const script = scripts.typecheck;
+    if (script === undefined) {
+      problems.push("the package has no typecheck script");
+    } else {
+      const words = script.split(/\s+/);
+      const tsc = words.indexOf("tsc");
+      if (tsc < 0 || words.indexOf("--noEmit", tsc + 1) < 0) {
+        problems.push("the typecheck script lacks tsc --noEmit in order");
+      }
+    }
+    if (tsconfig.compilerOptions?.strict !== true) problems.push("tsconfig.json is not strict");
+    const include = Array.isArray(tsconfig.include) ? (tsconfig.include as unknown[]) : [];
+    for (const glob of GLOBS) {
+      if (!include.includes(glob)) problems.push(`tsconfig.json does not include ${glob}`);
+    }
+    return problems;
+  }
+
+  const steps = (parse(readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8")) as {
+    jobs: { test: { steps: TypecheckStep[] } };
+  }).jobs.test.steps;
+  const scripts = (
+    JSON.parse(readFileSync(join(root, "tools", "design-stage", "package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+    }
+  ).scripts;
+  const tsconfig = JSON.parse(readFileSync(join(root, "tools", "design-stage", "tsconfig.json"), "utf8")) as {
+    compilerOptions: Record<string, unknown>;
+    include: string[];
+  };
+
+  it("has the typecheck step after the install, the script and its coverage", () => {
+    expect(checkTypecheck(steps, scripts, tsconfig)).toEqual([]);
+  });
+
+  it("fails when the step, the script or the coverage goes away", () => {
+    const { typecheck: _typecheck, ...withoutScript } = scripts;
+    const variants: [string, string[]][] = [
+      ["step removed", checkTypecheck(steps.filter((s) => s.run !== TYPECHECK_RUN), scripts, tsconfig)],
+      [
+        "step with continue-on-error",
+        checkTypecheck(
+          steps.map((s) => (s.run === TYPECHECK_RUN ? { ...s, "continue-on-error": true } : s)),
+          scripts,
+          tsconfig,
+        ),
+      ],
+      ["script removed", checkTypecheck(steps, withoutScript, tsconfig)],
+      [
+        "script without --noEmit",
+        checkTypecheck(steps, { ...scripts, typecheck: "tsc -p tsconfig.json" }, tsconfig),
+      ],
+      [
+        "strict false",
+        checkTypecheck(steps, scripts, {
+          ...tsconfig,
+          compilerOptions: { ...tsconfig.compilerOptions, strict: false },
+        }),
+      ],
+      [
+        "test/**/*.tsx dropped",
+        checkTypecheck(steps, scripts, {
+          ...tsconfig,
+          include: tsconfig.include.filter((g) => g !== "test/**/*.tsx"),
+        }),
+      ],
+    ];
+    for (const [label, problems] of variants) {
+      expect(problems.length, label).toBeGreaterThan(0);
+    }
+  });
+});
