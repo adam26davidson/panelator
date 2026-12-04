@@ -318,7 +318,7 @@ configured `app.id`, returning `{ id: <app.id>, slug: <bot slug> }`; any
 other request to `GET /app` gets 401. *Store directory*, *index*: spec 030
 AC-1's, built by AC-7.
 
-- AC-1. **The catalogue's `check` has a form for each kind of entry.**
+- AC-1. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-6: the builtin `claude-auth-status` joins the two named here, and it reads no stored secret. **The catalogue's `check` has a form for each kind of entry.**
   `agents/credentials.yaml`'s `check` is either a string (an entry with a
   `wrapper`: the command run through the wrapper, exit 0 meaning the
   credential works, as spec 030 AC-2 says) or `{ builtin: <name> }` (an

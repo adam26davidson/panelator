@@ -89,6 +89,8 @@ item 2).
 
 ## 2. Out of scope
 
+> Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-2: a failed run whose harness login failed is transient even when its status is a 4xx.
+
 - The Claude adapter's own judgement of a connection drop (open issue #117)
   and the pi adapter's judgement of one: this spec reads the judgement as
   `transientRun` defines it and changes no adapter.
@@ -164,7 +166,7 @@ that label.
   `recovered-commits`, no `stale-branch-dropped`, `HEAD` at the held head.
   Given no commits off `origin/main`, nothing is held and `heldWork` is
   unchanged.
-- AC-4. **Genuine runs are unchanged.** A run with outcome `failed` whose
+- AC-4. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-2: a failed run whose harness login failed (a 401 included) is transient, not `stage_failed`. **Genuine runs are unchanged.** A run with outcome `failed` whose
   `apiErrorStatus` is a 4xx (a 401 whose reason names `ECONNRESET`
   included), or `null` with a reason naming no transient cause (`exit 1`),
   and a run with outcome `timeout` or `bounds`, become `stage_failed` as

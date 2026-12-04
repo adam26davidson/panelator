@@ -3,8 +3,13 @@
 Status: written 2026-12-03 from the delivery-system design for issue #548;
 specs derived from that design need no maintainer approval (design section 11).
 Amends [100-host-outage-pauses-scheduler](../100-host-outage-pauses-scheduler/spec.md)
-AC-2, AC-4 and AC-5 and
+AC-2, AC-4 and AC-5,
 [045-standing-agent-waits-out-network-outage](../045-standing-agent-waits-out-network-outage/spec.md)
+AC-1,
+[092-chain-stage-waits-out-network-outage](../092-chain-stage-waits-out-network-outage/spec.md)
+section 2 and AC-4,
+[030-beyond-github](../030-beyond-github/spec.md) AC-1 and AC-4 and
+[069-github-app-key-check-signs-with-the-stored-key](../069-github-app-key-check-signs-with-the-stored-key/spec.md)
 AC-1 (marked as section 4 records).
 Class: bug. Domain: backend.
 Parent: docs/delivery-system-design.md
@@ -91,7 +96,8 @@ again. The maintainer must also be warned before the login ends.
    pause ends when a probe run authenticates.
 4. **The maintainer is told at once** (AC-5), with the sign-in steps.
 5. **The login joins the credential catalogue** as `claude-login`, with a
-   check that reads `claude auth status --json` and records the expiry (AC-6),
+   check that reads `claude auth status --json`, writes the credential's index
+   entry (there is no secret to `cred set`) and records the expiry (AC-6),
    so the credential check's existing warning arrives `warn_days` before the
    login ends.
 
@@ -272,24 +278,65 @@ message ids replaced.
   `loggedIn` is not `true`; `failed: login ended <ISO time>` when
   `loginExpiresAt` parses and is at or before now; `failed: auth status
   unreadable` when the command fails or prints no JSON object; else `ok`.
-  When `loginExpiresAt` parses, the check writes it to the index with
-  `store.writeExpiry("claude-login", <ISO time>, false)`, else
-  `writeExpiry("claude-login", null, false)`, as the `aws-sso` check does
-  (spec 068 AC-1). No other field of the status (the account's email and
-  organisation among them) is read, logged or stored. The store holds no
-  secret for the entry: the check reads none, and `panelator-scheduler cred
-  set claude-login` exits non-zero with a line saying the login is held by
-  the `claude` CLI. `panelator-scheduler claude login-expiry` prints the ISO
-  time, or exits 1 with the check's reason. Given the index holds an
-  `expires_at` for `claude-login` within `warn_days`, then the existing path
-  applies unchanged: `expiryEvents` emits `credential_expiry` (spec 099
-  AC-3), the credential check lists the warning, and the scheduler sends one
-  `credential-expiry` notification per day with the entry's `renew_steps`
-  (spec 099 AC-12 and AC-13, spec 068 AC-2). Tests: the check over each of
-  the four outputs above and the index it leaves; the catalogue loads with
-  the entry; a standing test in which the index holds an expiry five days
-  out and the agent's result lists the warning sends one notification of
-  gate `credential-expiry`, label `claude-login`, carrying the steps.
+  No other field of the status (the account's email and organisation among
+  them) is read, logged or stored.
+  - **The index entry.** The store holds no secret for `claude-login`, so
+    `writeSecret`, today the only writer of a new index entry, never runs for
+    it. `CredentialStore` gains `recordHeld(name)`: given no entry for the
+    name, it creates the store directory with mode `0700` if absent and
+    writes `{ name, created_at: <now>, set_by: "maintainer", expires_at:
+    null, last_checked_at: null, last_check: null }` (the maintainer made
+    the login); given an entry, it changes nothing. It writes no blob. The
+    builtin calls it when `loggedIn` is `true`, before it records the expiry.
+  - **The expiry.** Whenever the status object was read, the builtin calls
+    `store.writeExpiry("claude-login", <ISO time>, false)` when
+    `loginExpiresAt` parses and `writeExpiry("claude-login", null, false)`
+    when it does not. Given the status is unreadable, it calls neither
+    `recordHeld` nor `writeExpiry`: an expiry already recorded stays.
+  - **What follows from the entry.** `runCheck` then records
+    `last_checked_at` and `last_check` through `writeCheck`, as for any
+    entry. `writeExpiry` and `writeCheck` are unchanged and still leave a
+    name with no entry alone, so before the first check that finds
+    `loggedIn: true` the index has nothing for `claude-login`: `cred list`
+    shows it `missing`, the credential check's input has `set: false`, and
+    the check's result is still in that input's `checks`. From then on
+    `cred list` shows it `set` with the expiry and last check, the input has
+    `set: true`, `expires_at` and `days_left`, and a later logout leaves the
+    entry, with `last_check` `failed: not logged in`. The index schema is
+    unchanged.
+  - **The commands.** `panelator-scheduler cred set claude-login` is refused
+    by the `cred_set` kind's check (an entry whose builtin is
+    `claude-auth-status`): nothing is stored, and the command exits non-zero
+    with a line saying the login is held by the `claude` CLI and to run
+    `claude auth login`. `cred remove claude-login` removes the index entry
+    only and does not sign out; the next check that finds the login writes
+    it again. `panelator-scheduler claude login-expiry` prints the ISO time,
+    or exits 1 with the check's reason (or `login has no expiry`), and
+    writes nothing.
+
+  Given the index holds an `expires_at` for `claude-login` within
+  `warn_days`, then the existing path applies unchanged: `expiryEvents` emits
+  `credential_expiry` (spec 099 AC-3), the credential check lists the
+  warning, and the scheduler sends one `credential-expiry` notification per
+  day with the entry's `renew_steps` (spec 099 AC-12 and AC-13, spec 068
+  AC-2).
+
+  Tests use a real `CredentialStore` over a temporary directory and the
+  repository catalogue's entry, and none writes the index by hand. From an
+  empty index, `runCheck` over each status leaves: `loggedIn: false`, no
+  entry; unreadable, no entry; `loggedIn: true` with a past time, the entry
+  with that `expires_at` and `last_check: "failed: login ended <ISO time>"`;
+  `ok`, exactly the entry `{ name, created_at, set_by: "maintainer",
+  expires_at: <the time>, last_checked_at, last_check: "ok" }` and no
+  `claude-login.cred`. After an `ok`, an unreadable status keeps
+  `expires_at` and `loggedIn: false` sets it to `null`, each recording its
+  `last_check`. The catalogue loads with the entry; `cred set claude-login`
+  is refused and leaves the index as it was. A standing test starts from an
+  empty index with a status whose time is five days out: the credential
+  check's input shows `set: true` and `days_left: 5`, `expiryEvents` over the
+  same store emits `claude-login`, and a run whose result lists the warning
+  sends one notification of gate `credential-expiry`, label `claude-login`,
+  carrying the steps.
 - AC-7. **The outage of 2026-11-26, end to end.** A recorded world with two
   slots, three eligible issues and the findings filer due, in which every
   harness run returns the recorded stream and the harness probe returns
@@ -331,11 +378,21 @@ message ids replaced.
 - Spec 045 AC-1 is marked `Amended by [118] AC-2`: a failed run whose harness
   login failed (a 401 included) is transient, with the label `HARNESS_AUTH`.
   Spec 092 AC-1 defines a transient run by `transientRun` and is not marked.
+- Spec 092 section 2 and AC-4 are marked `Amended by [118] AC-2`: a 4xx, or
+  any other failed run, whose harness login failed is transient and not
+  `stage_failed`. Every other 4xx stays genuine, so the existing tests of
+  AC-4 keep their assertions unless their fake run sets `authFailed`, which
+  none does.
+- Spec 030 AC-1 is marked `Amended by [118] AC-6`: a credential may have an
+  index entry and no `<name>.cred` blob. Spec 030 AC-4 is marked `Amended by
+  [118] AC-6`: `cred set claude-login` is refused.
+- Spec 069 AC-1 is marked `Amended by [118] AC-6`: the builtin
+  `claude-auth-status` joins the two it names, and it reads no stored secret.
 - Spec 100 section 2 ("Probing the model provider's hosts" is out of scope)
   stands for the host probe; the harness probe is this spec's, for one cause.
   Spec 050 AC-3's list gains `harness_auth` by its own rule. The catalogue
-  entry is an addition under spec 030 AC-2's rule; no criterion of specs 030,
-  068, 069 or 099 changes.
+  entry is an addition under spec 030 AC-2's rule; no criterion of spec 068
+  or 099 changes.
 
 ## 5. Interfaces and files
 
@@ -366,8 +423,10 @@ message ids replaced.
 - `agents/credentials.yaml`: the `claude-login` entry.
   `tools/scheduler/src/credentials/catalogue.ts` and
   `schemas/scheduler/credential-catalogue.json`: the builtin's name.
-  `tools/scheduler/src/credentials/check.ts`: the builtin and its seam
-  (AC-6).
+  `tools/scheduler/src/credentials/check.ts`: the builtin and its seam.
+  `tools/scheduler/src/credentials/store.ts`: `recordHeld`.
+  `tools/scheduler/src/actions/cred-set.ts`: the refusal. The index's type
+  and `schemas/scheduler/credential-index.json` are unchanged (AC-6).
 - `agents/standing/infra-health.md`: one line on `harness_auth` (AC-5).
 - Tests: `tools/scheduler/test/adapters.test.ts` or the file that holds the
   Claude adapter's tests (AC-1), `transient.test.ts` (AC-2),
@@ -378,8 +437,11 @@ message ids replaced.
   `tools/scheduler/test/helpers/e2e-routes.ts` and `loop-harness.ts` (a
   `harnessProbe` option on the worlds, a function of the tick, default
   `null`).
-- Marks of section 4 on `specs/100-host-outage-pauses-scheduler/spec.md` and
-  `specs/045-standing-agent-waits-out-network-outage/spec.md`;
+- Marks of section 4 on `specs/100-host-outage-pauses-scheduler/spec.md`,
+  `specs/045-standing-agent-waits-out-network-outage/spec.md`,
+  `specs/092-chain-stage-waits-out-network-outage/spec.md`,
+  `specs/030-beyond-github/spec.md` and
+  `specs/069-github-app-key-check-signs-with-the-stored-key/spec.md`;
   `docs/delivery-system-design.md`: this spec under `## Children`.
 
 `tools/scheduler/` and `agents/` are sensitive paths, so the implementation PR
@@ -404,10 +466,11 @@ contacted.
 - A grep of `tools/scheduler/src` shows `probeHarness` called only from
   `service/host.ts` and built only in `bin/scheduler.ts` and the test deps.
 - After the merge and the scheduler's self-restart: `panelator-scheduler cred
-  check claude-login` prints `check ok`, and the credential index holds the
+  check claude-login` prints `check ok`, and the credential index, which had
+  no `claude-login` before, holds the entry with `set_by: maintainer` and the
   `expires_at` that `claude auth status --json` reports as `loginExpiresAt`.
   The next credential check run lists `claude-login` among its entries with
-  `days_left` set.
+  `set: true` and `days_left` set.
 
 ## 7. Open decisions
 
