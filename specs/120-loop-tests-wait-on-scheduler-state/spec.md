@@ -221,7 +221,10 @@ only:
 - `tools/scheduler/test/loop-1.test.ts`: lines 52, 290, 296 and 301 as AC-4
   says (the file imports the helper); lines 60, 241 and 264 as AC-6 says.
 
-`loop-7.test.ts` has no wait and does not change.
+`loop-7.test.ts` has no wait and does not change. `firmware-loop.test.ts`
+(spec 070, on `main` since this spec was first written) also imports the
+harness; it has no fixed wait and does not use `settle`, so it does not
+change either.
 
 The spec PR itself adds
 `specs/120-loop-tests-wait-on-scheduler-state/spec.md` and lists it under
