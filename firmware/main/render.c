@@ -1,5 +1,7 @@
 #include "render.h"
 
+#include <stdio.h>
+
 #include "console.h"
 #include "esp_err.h"
 #include "esp_timer.h"
@@ -61,8 +63,12 @@ static void render_task(void* arg) {
   for (;;) {
     const uint64_t start = now_us();
     pc_pattern_draw(s_setup.fb, frame);
+    const uint64_t drawn = now_us();
     panel_present(s_setup.fb);
     const uint64_t end = now_us();
+    if (frame % 60U == 0U) {
+      printf("render timing draw_us=%llu present_us=%llu\n", (unsigned long long)(drawn - start), (unsigned long long)(end - drawn));
+    }
 
     const pc_pace_t next = pc_pace_next(grid, (pc_pace_done_t){.now_us = end, .last_frame = frame});
     count_frame((uint32_t)(end - start), next.skipped);
