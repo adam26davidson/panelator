@@ -344,14 +344,19 @@ async function recordsAnswer(worktree: string, questionIds: number[], start: str
 /**
  * C8, spec 062 AC-1: the issue's answered questions for the question check, split by the logged question's kind: decisions
  * (product, technical, or not logged) may settle the new question; capability answers are reported actions, which settle
- * one only if the action was carried out.
+ * one only if the action was carried out. Spec 121 AC-5: a question the check marked as a protected change is a decision
+ * whatever its kind.
  */
 async function issueAnswers(deps: DriverDeps, issue: number): Promise<{ answered: string; reported: string }> {
   const entries = await answeredForIssue(deps.paths, issue);
   const text = (e: (typeof entries)[number]) => `Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${oneLine(e.answer ?? "")}`;
-  const reported = entries.filter((e) => e.question?.kind === "capability");
-  const decisions = entries.filter((e) => e.question?.kind !== "capability");
-  const kindOf = (e: (typeof entries)[number]) => (e.question?.kind === "product" || e.question?.kind === "technical" ? e.question.kind : "unknown");
+  const isReported = (e: (typeof entries)[number]) => e.question?.kind === "capability" && e.question.protected_change !== true;
+  const reported = entries.filter(isReported);
+  const decisions = entries.filter((e) => !isReported(e));
+  const kindOf = (e: (typeof entries)[number]) => {
+    if (e.question?.protected_change === true) return `${e.question.kind}, protected change`;
+    return e.question?.kind === "product" || e.question?.kind === "technical" ? e.question.kind : "unknown";
+  };
   return {
     answered: decisions.length ? decisions.map((e) => `#${e.question_comment_id} (${kindOf(e)}): ${text(e)}`).join("\n") : "(none)",
     reported: reported.length ? reported.map((e) => `#${e.question_comment_id} (capability, answered ${e.at}): ${text(e)}`).join("\n") : "(none)",
@@ -399,6 +404,7 @@ async function specTrackScope(deps: DriverDeps, claim: Claim, diff: string[], sp
       after: await readFile(join(claim.worktree, topPath), "utf8").catch(() => ""),
     };
   }
+  // The top designs are open while the chain records a product answer, which a protected-change answer is (spec 121 AC-4).
   return specScopeGate(diff, specPath, parent, before, after, claim.state.answerKind === "product", text, top);
 }
 

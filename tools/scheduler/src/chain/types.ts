@@ -82,16 +82,16 @@ export interface ChainState {
   askingStage: AskingStage | null;
   /** The maintainer's replies not yet spent, each prefixed "Question #<id>: " (T3: a follow-up chain accumulates them). */
   answer: string | null;
-  /** The newest answered question; `answerQuestionIds` holds every id of the chain, and `answerKind` the strongest kind. */
+  /** The newest answered question; `answerQuestionIds` holds every id of the chain, and `answerKind` the strongest kind that routed (spec 121 AC-3: a protected-change answer's is product). */
   answerQuestionId: number | null;
   answerQuestionIds: number[];
   answerKind: Question["kind"] | null;
-  /** T4: a product or technical answer not yet recorded on main; part of the ledger, so a release keeps it. */
+  /** T4: a product or technical answer (spec 121 AC-3: or a protected-change one, as product) not yet recorded on main; part of the ledger, so a release keeps it. */
   pendingAnswer: PendingAnswer | null;
   /** C3, CM2: the question the check sent back to decide, while decide mode lasts; a new blocker is checked against it. */
   decidedQuestion: Question | null;
   /**
-   * TI1: the answered product or technical questions not yet recorded by a successful run, and their strongest kind.
+   * TI1: the answered product, technical or protected-change questions not yet recorded by a successful run, and their strongest kind.
    * `answerQuestionIds` is the history of the chain's answers; these are the ones a recording run must still mark.
    */
   recordIds: number[];

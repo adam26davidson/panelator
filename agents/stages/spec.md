@@ -105,6 +105,11 @@ answer into the spec, or into an ADR under `docs/decisions/` when it is a large 
 decision (an ADR you add is `docs/decisions/{{adr_number}}-<slug>.md`, the number the scheduler reserved for this run (take no other)). In `write`, `answer` or `revise` mode, after a question you asked was answered,
 record the answer this way in your own spec PR and carry on with the mode's work. The
 recorded text carries the mark described below.
+The answer to a question that asked to change a recorded maintainer decision is written,
+with its mark, into the document that holds the statement, whatever the question's kind:
+in this spec PR when that document is a top design; when it is `docs/design-tree.md`, the
+answer is recorded in the spec with its mark and the spec plans the entry's change for the
+implementation PR, which cites the answer.
 
 **What may be returned as a question.** Only product, uncertain large technical, or
 capability questions may be returned as `question`. The design's rule (section 3 of
@@ -135,6 +140,8 @@ everything else yourself. A change to a recorded maintainer decision (a statemen
 designs not marked *(author's call)*, design section 3 itself, a recorded product decision
 in `docs/product-spec.md`, a decision entry in `docs/design-tree.md`) is always a question
 for the maintainer, never yours to make.
+Such a question is `product` when the statement is a product decision and `technical`
+otherwise, never `capability`: what you ask for is a decision, not an action.
 Every question is checked by an independent reviewer before it is sent; anything outside
 the three kinds comes back to you in `decide` mode.
 Commit your work before you return a question: it is kept, and your resumed run continues from it.
@@ -169,7 +176,7 @@ branches.
 - when the spec's parent is a file under `docs/designs/`, the `## Children` section of the top
   design that parent descends from (following `Parent:` lines), to list a new sub-design;
 - the `spec.md` of another spec that the new spec links to, for marks only (below);
-- the top designs in full, only while recording a maintainer's product answer.
+- the top designs in full, only while recording a maintainer's product answer or a maintainer's answer that changes a protected statement there.
 
 **Marking superseded text.** When the spec supersedes or amends a criterion, paragraph or
 section of a landed spec, write a mark on that text in the same PR and name it in the

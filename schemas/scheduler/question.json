@@ -60,6 +60,10 @@
       "type": "boolean",
       "description": "C3: in decide mode, a blocker other than the question sent back to decide."
     },
+    "protected_change": {
+      "type": "boolean",
+      "description": "Spec 121 AC-2: set by the scheduler from the question check only."
+    },
     "request": {
       "type": "object",
       "required": [
