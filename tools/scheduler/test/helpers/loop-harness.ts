@@ -141,7 +141,15 @@ export const grantLog = () => {
   const grants: string[] = [];
   const held = new Map<string, () => void>();
   const hold = (key: string) => new Promise<void>((r) => { grants.push(key); held.set(key, r); });
-  const release = async (key: string) => { held.get(key)?.(); held.delete(key); await settle(); };
+  /** Spec 120 AC-3: lets a held run go and waits until it has left `s`'s active set; a key not held is a no-op. */
+  const release = async (key: string, s: { readonly active: number }) => {
+    const done = held.get(key);
+    if (!done) return;
+    const before = s.active;
+    done();
+    held.delete(key);
+    await settled(s, before - 1);
+  };
   const drive: Drive = async (_d, claim) => { await hold(`chain:${claim.issue}`); return claim; };
   return { grants, hold, release, drive };
 };

@@ -16,7 +16,7 @@ import { listPaused, writePaused } from "../src/state/paused.ts";
 import type { Route } from "./helpers/mock-github.ts";
 import { git } from "./helpers/repo-pair.ts";
 import { awsWorld } from "./helpers/aws.ts";
-import { issue, routes, setup, claimedPayloads, pausedState, record, waiting, firstStep, waitFor, settle, logLines, labelCalls, serviceRecords, type Harness, rmClaim, holdingDrive, grantLog, readyClaim, withStanding, answeredRoutes, recordingInhibitor } from "./helpers/loop-harness.ts";
+import { issue, routes, setup, claimedPayloads, pausedState, record, waiting, firstStep, waitFor, settled, logLines, labelCalls, serviceRecords, type Harness, rmClaim, holdingDrive, grantLog, readyClaim, withStanding, answeredRoutes, recordingInhibitor } from "./helpers/loop-harness.ts";
 
 describe("Scheduler.tick: fair slot scheduling, failure and crash windows (spec 016)", () => {
   it("claims no second issue in the same grant when the first claim's label fails after its claim file (AC-7, AC-8)", async () => {
@@ -25,7 +25,7 @@ describe("Scheduler.tick: fair slot scheduling, failure and crash windows (spec 
     const h = await setup([failLabel, ...routes([issue(1), issue(2)])], 1, log.drive);
     h.allowErrors(/^claim 1: /);
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s);
     expect(t.claimed).toEqual([]);
     expect(t.errors).toEqual([expect.stringContaining("claim 1:")]);
     expect((await listClaims(h.paths)).map((c) => c.issue)).toEqual([1]);
@@ -43,16 +43,16 @@ describe("Scheduler.tick: fair slot scheduling, failure and crash windows (spec 
       pendingEvent: { type: "answered", answer: "Use the file store.", questionId: 500 },
     });
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(t.standing).toEqual([]);
     expect(log.grants).toEqual(["chain:9"]);
     await rmClaim(h, 9);
-    await log.release("chain:9");
+    await log.release("chain:9", h.s);
     // The answered start did not take a turn: the standing agent still goes first.
     await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(log.grants).toEqual(["chain:9", "standing"]);
-    await log.release("standing");
+    await log.release("standing", h.s);
   }, 30_000);
 });
 describe("Scheduler.run", () => {
@@ -227,20 +227,20 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
     await block(h, { kind: "paths", paths: [".github/workflows/ci.yml", "docs/"], main_sha: base });
     // The slot is free for other work, but issue 7 is not offered as a new claim.
     const first = await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(first.held).toBe(0);
     expect(first.claimed).toEqual([8]);
-    await log.release("chain:8");
+    await log.release("chain:8", h.s);
     await rmClaim(h, 8);
     moveMain(h, { "README.md": "x\n" });
     expect((await h.s.tick()).claimed).not.toContain(7);
-    await settle();
+    await settled(h.s, 1);
     expect(await listBlocked(h.paths)).toHaveLength(1);
-    await log.release("chain:8");
+    await log.release("chain:8", h.s);
     await rmClaim(h, 8).catch(() => {});
     moveMain(h, { ".github/workflows/ci.yml": "x\n" });
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(t.claimed).toContain(7);
     expect(log.grants).toContain("chain:7");
     expect(await listBlocked(h.paths)).toEqual([]);
@@ -248,7 +248,7 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
     expect(claim.pendingEvent).toEqual({ type: "unblocked", main_sha: mainHead(h) });
     expect(claimedPayloads(h.paths, 7)).toStrictEqual([{}]); // spec 095 AC-1
     expect(serviceRecords(h.paths).find((r) => r.kind === "unblocked")).toMatchObject({ issue: 7, condition: { kind: "paths" } });
-    await log.release("chain:7");
+    await log.release("chain:7", h.s);
   }, 30_000);
 
   it("a directory path covers files under it; a plain path does not (AC-7)", async () => {
@@ -299,17 +299,17 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
     await block(h, { kind: "paths", paths: ["a.txt"], main_sha: "0".repeat(40) }, { issue: 3, state: blockedState({ issue: 3 }) });
     await writePaused(h.paths, record());
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(t.claimed).toEqual([7]);
     expect(log.grants).toEqual(["chain:7"]);
     expect(await listBlocked(h.paths)).toHaveLength(1);
     await rmClaim(h, 7);
-    await log.release("chain:7");
+    await log.release("chain:7", h.s);
     const t2 = await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(t2.claimed).toEqual([3]);
     expect(log.grants).toEqual(["chain:7", "chain:3"]);
-    await log.release("chain:3");
+    await log.release("chain:3", h.s);
   }, 30_000);
 
   it("removes a claim a crash left next to a blocked record (AC-4)", async () => {
@@ -387,15 +387,15 @@ describe("Scheduler: sleep inhibitor while runs are in flight", () => {
     h.deps.runStanding = async (...a) => { heldAtStart.push(rec.inhibitor.held); return standing(...a); };
     await readyClaim(h, 3);
     await h.s.tick();
-    await settle();
+    await settled(h.s, 2);
     expect(log.grants.sort()).toEqual(["chain:3", "standing"]);
     expect(heldAtStart).toEqual([true, true]);
     expect(rec.spawned).toEqual(["standing action-audit"]);
     await rmClaim(h, 3);
-    await log.release("chain:3");
+    await log.release("chain:3", h.s);
     expect(rec.inhibitor.held).toBe(true);
     expect(rec.killed).toEqual([]);
-    await log.release("standing");
+    await log.release("standing", h.s);
     expect(rec.inhibitor.held).toBe(false);
     expect(rec.killed).toEqual(["standing action-audit"]);
     expect(rec.logged.map((r) => r.kind)).toEqual(["inhibit-acquired", "inhibit-released"]);
@@ -408,16 +408,16 @@ describe("Scheduler: sleep inhibitor while runs are in flight", () => {
     h.deps.inhibitor = rec.inhibitor;
     await withStanding(h, log);
     await h.s.tick();
-    await settle();
-    await log.release("standing");
+    await settled(h.s, 1);
+    await log.release("standing", h.s);
     expect(rec.inhibitor.held).toBe(false);
     let ticks = 0;
     const tick = h.s.tick.bind(h.s);
     h.s.tick = async () => { const t = await tick(); if (++ticks === 1) h.s.stop("SIGTERM"); return t; };
     const running = h.s.run();
-    for (let i = 0; i < 200 && log.grants.length < 2; i++) await settle();
+    await waitFor({ 'two standing grants': () => log.grants.length >= 2 }, 20_000);
     expect(rec.inhibitor.held).toBe(true);
-    await log.release("standing");
+    await log.release("standing", h.s);
     await running;
     expect(rec.inhibitor.held).toBe(false);
     expect(rec.spawned).toEqual(["standing action-audit", "standing action-audit"]);
