@@ -88,6 +88,8 @@ everything else yourself. A change to a recorded maintainer decision (a statemen
 designs not marked *(author's call)*, design section 3 itself, a recorded product decision
 in `docs/product-spec.md`, a decision entry in `docs/design-tree.md`) is always a question
 for the maintainer, never yours to make.
+Such a question is `product` when the statement is a product decision and `technical`
+otherwise, never `capability`: what you ask for is a decision, not an action.
 Every question is checked by an independent reviewer before it is sent; anything outside
 the three kinds comes back to you in `decide` mode.
 Commit your work before you return a question: it is kept, and your resumed run continues from it.
