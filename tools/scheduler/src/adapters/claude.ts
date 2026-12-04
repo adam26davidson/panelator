@@ -70,10 +70,27 @@ export function claudeApiRetries(events: unknown[]): ApiRetries | undefined {
   };
 }
 
+const AUTH_FAILED = "authentication_failed";
+
 function judge(events: unknown[], exitCode: number | null, timedOut: boolean): Judgement {
   const j = judgeOutcome(events, exitCode, timedOut);
   const apiRetries = claudeApiRetries(events);
-  return apiRetries ? { ...j, apiRetries } : j;
+  // Spec 118 AC-1: the three shapes in which the harness says it could not authenticate.
+  const authFailed = j.outcome === "failed" && (j.apiErrorStatus === 401 || apiRetries?.last.error === AUTH_FAILED
+    || events.map(rec).some((e) => e.type === "assistant" && e.error === AUTH_FAILED));
+  return { ...j, ...(apiRetries ? { apiRetries } : {}), ...(authFailed ? { authFailed: true as const } : {}) };
+}
+
+/** Spec 118 AC-4: the harness probe's prompt, written to the child's stdin. */
+export const HARNESS_PROBE_PROMPT = "Reply with the word ok.";
+
+/** Spec 118 AC-4: one turn, no tool, nothing of the maintainer's desktop. */
+function probeCommand(model: string): Command {
+  const argv = [
+    "claude", "-p", "--output-format", "stream-json", "--verbose", "--model", model, "--max-turns", "1",
+    "--permission-mode", "dontAsk", "--strict-mcp-config", "--setting-sources", "project", "--tools", "",
+  ];
+  return { argv, stdin: HARNESS_PROBE_PROMPT, env: { CI: "true" } };
 }
 
 function judgeOutcome(events: unknown[], exitCode: number | null, timedOut: boolean): Judgement {
@@ -161,4 +178,4 @@ export function claudeHostRefusal(events: unknown[]): string | null {
   return DISK_FULL;
 }
 
-export const claudeAdapter: Adapter = { harness: "claude", buildCommand, judge, usage, hostRefusal: claudeHostRefusal };
+export const claudeAdapter: Adapter = { harness: "claude", buildCommand, judge, usage, hostRefusal: claudeHostRefusal, probeCommand };

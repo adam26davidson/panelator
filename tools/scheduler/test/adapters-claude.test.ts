@@ -175,3 +175,38 @@ describe("claudeHostRefusal (spec 059 AC-2)", () => {
     expect(claudeHostRefusal([])).toBeNull();
   });
 });
+
+describe("a login that failed (spec 118 AC-1)", () => {
+  const retry = (status: number, error: string) => ({ type: "system", subtype: "api_retry", attempt: 1, error_status: status, error });
+  const failedResult = (status: number | null) => ({ type: "result", subtype: "success", is_error: true, api_error_status: status, result: "API Error" });
+
+  it("judges the recorded stream as failed with the harness's message, a null status and authFailed", async () => {
+    const j = claudeAdapter.judge(await fx("claude-auth-failed.jsonl"), 1, false);
+    expect(j).toMatchObject({ outcome: "failed", apiErrorStatus: null, authFailed: true, reason: expect.stringMatching(/^Failed to authenticate: this login reached its time limit/) });
+    expect(j.reason).toBe(j.finalText);
+  });
+  it("reads a 401 on the result or the last retry, and the last retry's error", () => {
+    expect(claudeAdapter.judge([retry(401, "authentication_failed")], 1, false)).toMatchObject({ outcome: "failed", reason: "no result event", authFailed: true });
+    expect(claudeAdapter.judge([failedResult(401)], 1, false).authFailed).toBe(true);
+    expect(claudeAdapter.judge([retry(500, "authentication_failed")], 1, false).authFailed).toBe(true);
+    expect(claudeAdapter.judge([retry(401, "authentication_failed"), retry(529, "overloaded")], 1, false).authFailed).toBeUndefined();
+  });
+  it("is absent on any other failure, an ok run, a timeout and a bounds outcome", () => {
+    const ok = { type: "result", subtype: "success", is_error: false, result: "done" };
+    const bounds = { type: "result", subtype: "error_max_turns", is_error: true };
+    const auth = { type: "assistant", error: "authentication_failed", message: { content: [] } };
+    for (const j of [
+      claudeAdapter.judge([failedResult(400)], 1, false),
+      claudeAdapter.judge([retry(401, "authentication_failed"), ok], 0, false),
+      claudeAdapter.judge([auth], 0, true),
+      claudeAdapter.judge([auth, bounds], 1, false),
+    ]) expect(j).not.toHaveProperty("authFailed");
+  });
+  it("builds the probe command: one turn, no tool, the prompt on stdin", () => {
+    expect(claudeAdapter.probeCommand!("claude-haiku-5-5")).toEqual({
+      argv: ["claude", "-p", "--output-format", "stream-json", "--verbose", "--model", "claude-haiku-5-5", "--max-turns", "1", "--permission-mode", "dontAsk", "--strict-mcp-config", "--setting-sources", "project", "--tools", ""],
+      stdin: "Reply with the word ok.",
+      env: { CI: "true" },
+    });
+  });
+});
