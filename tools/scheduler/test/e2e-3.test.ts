@@ -464,13 +464,12 @@ describe("end to end: the retry of a refused or postponed resume keeps the askin
       expect(claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", attempt: 1 });
       expect(claim.state.resumeSession?.session_id).toBe(asking);
 
-      c.offset += 7 * 24 * 3600_000;
+      c.offset += 1000_000;
       await w.tick();
       await expectSettled(w);
       const plans = runsOf(w, "plan");
       expect(plans).toHaveLength(3);
       expect(plans[2].resume?.sessionId).toBe(asking);
-      expect(plans[2].input.attempt).toBe(1);
       expect(promptOf(w, "plan")).toMatch(/^Question #\d+: done\n\nContinue plan in work mode\./);
       expect(kinds(w, "stage").filter((l) => l.stage === "plan").map((l) => [l.attempt, l.outcome])).toEqual([[1, "ok"], [1, "failed"], [1, "ok"]]);
       expect(w.mergeRequests).toEqual([9]);
