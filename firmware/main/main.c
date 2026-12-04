@@ -172,7 +172,13 @@ static void start_panel(void) {
     panel_failed((pc_panel_failure_t){PC_PANEL_ERR_CONFIG, refused});
     return;
   }
-  if (!pc_fb_alloc(&fb, pc_panel_fb_width(&config), config.height)) {
+  fb.width = pc_panel_fb_width(&config);
+  fb.height = config.height;
+  /* The validated size is bounded by PC_FB_MAX_LEDS. Prefer internal RAM: scanning RGB in 40 MHz
+   * PSRAM on every present needlessly spends the content deadline on external-memory reads. */
+  fb.pixels = heap_caps_calloc_prefer((size_t)fb.width * fb.height, PC_FB_BYTES_PER_LED, 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (fb.pixels == NULL) {
     panel_failed((pc_panel_failure_t){PC_PANEL_ERR_ALLOC, "framebuffer"});
     return;
   }
