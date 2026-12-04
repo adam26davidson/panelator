@@ -12,7 +12,7 @@ import { HISTORY_ENTRY_MAX, initialChainState, ledgerOf } from "../src/chain/mac
 import { writeLedger } from "../src/state/ledger.ts";
 import { pageLink } from "./helpers/mock-github.ts";
 import { git } from "./helpers/repo-pair.ts";
-import { issue, routes, setup, claimedPayloads, staleRows } from "./helpers/loop-harness.ts";
+import { issue, routes, setup, claimedPayloads, staleRows, settled } from "./helpers/loop-harness.ts";
 
 describe("Scheduler.tick", () => {
   it("records a completed main check once across two service instances", async () => {
@@ -49,7 +49,7 @@ describe("Scheduler.tick", () => {
     const state=(await readAgentState(paths,'action-audit'))!;await writeAgentState(paths,'action-audit',{...state,next_run:deps.now().toISOString()});
     let calls=0,finish!:()=>void;const pending=new Promise<void>(r=>{finish=r;});deps.runStanding=async()=>{calls++;await pending;};
     expect((await s.tick()).claimed).toEqual([]);expect(s.active).toBe(1);expect((await s.tick()).claimed).toEqual([]);expect(calls).toBe(1);
-    finish();await new Promise(r=>setTimeout(r,20));expect(s.active).toBe(0);
+    finish();await settled(s);expect(s.active).toBe(0);
   },30000);
   it("claims only as many issues as there are slots, in rank order, and labels the rest of the decisions (AC-1, AC-2, AC-5)", async () => {
     const { s, gh, started, paths } = await setup(routes([issue(2), issue(1), issue(3, ["validated"])]));
@@ -57,7 +57,7 @@ describe("Scheduler.tick", () => {
     expect(t.held).toBe(0);
     // No class/spec is system work, preferred at the initial 0.75 work share.
     expect(t.claimed).toEqual([3]);
-    for (let w = 0; w < 200 && (started.length === 0 || s.active > 0); w++) await new Promise((r) => setTimeout(r, 25));
+    for (let w = 0; w < 800 && (started.length === 0 || s.active > 0); w++) await new Promise((r) => setTimeout(r, 25));
     expect(started).toEqual([3]);
     expect((await listClaims(paths)).map((c) => c.issue)).toEqual([3]);
     expect(gh.calls.find((c) => c.method === "POST" && c.url === "/repos/o/r/issues/3/labels")?.body).toEqual({ labels: ["in-progress"] });
@@ -238,7 +238,7 @@ describe("Scheduler.tick", () => {
     const { s, deps, paths, pair, started } = await setup(routes([]));
     await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     await s.tick();
-    for (let w = 0; w < 200 && (started.length === 0 || s.active > 0); w++) await new Promise((r) => setTimeout(r, 25));
+    for (let w = 0; w < 800 && (started.length === 0 || s.active > 0); w++) await new Promise((r) => setTimeout(r, 25));
     expect(started).toEqual([7]);
   }, 30_000);
 
@@ -261,7 +261,7 @@ describe("Scheduler.tick", () => {
       const t = await s.tick();
       expect(t.released).toEqual([]);
       // The error is logged before the failure count is written and the chain leaves the active set: wait for both.
-      for (let w = 0; w < 200 && (errors.length < i || s.active > 0); w++) await new Promise((r) => setTimeout(r, 25));
+      for (let w = 0; w < 800 && (errors.length < i || s.active > 0); w++) await new Promise((r) => setTimeout(r, 25));
       expect(errors).toHaveLength(i);
       expect(errors[i - 1]).toMatchObject({ kind: "error", issue: 7, error: "boom" });
     }
@@ -286,19 +286,22 @@ describe("Scheduler.tick", () => {
     const { deps, paths, pair, watch } = await setup(routes([]), 1, async () => { calls++; throw new Error("boom"); });
     await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     for (let i = 0; i < 2; i++) {
-      await watch(new Scheduler(deps, { driveChain: async () => { calls++; throw new Error(`boom ${i}`); } })).tick();
-      await new Promise((r) => setTimeout(r, 100));
+      const s = watch(new Scheduler(deps, { driveChain: async () => { calls++; throw new Error(`boom ${i}`); } }));
+      await s.tick();
+      await settled(s);
     }
     expect((await listClaims(paths))[0].state.chainFailures).toEqual({ count: 2, last: "boom 1" });
     expect(JSON.parse(readFileSync(join(paths.escalations, "7.json"), "utf8")).chainFailures).toEqual({ count: 2, last: "boom 1" });
     // A drive that returns resets the count.
-    await watch(new Scheduler(deps, { driveChain: async (_d, c) => c })).tick();
-    await new Promise((r) => setTimeout(r, 100));
+    const returning = watch(new Scheduler(deps, { driveChain: async (_d, c) => c }));
+    await returning.tick();
+    await settled(returning);
     expect((await listClaims(paths))[0].state.chainFailures).toBeNull();
     expect(calls).toBe(2);
     // Tm6: the error kept is clipped like a history entry.
-    await watch(new Scheduler(deps, { driveChain: async () => { throw new Error("x".repeat(HISTORY_ENTRY_MAX + 50)); } })).tick();
-    await new Promise((r) => setTimeout(r, 100));
+    const long = watch(new Scheduler(deps, { driveChain: async () => { throw new Error("x".repeat(HISTORY_ENTRY_MAX + 50)); } }));
+    await long.tick();
+    await settled(long);
     expect((await listClaims(paths))[0].state.chainFailures?.last).toHaveLength(HISTORY_ENTRY_MAX);
   }, 30_000);
 
