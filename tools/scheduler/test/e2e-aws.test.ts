@@ -175,7 +175,7 @@ describe("end to end: the aws-sso credential (spec 068 AC-10)", () => {
     if (opts.account) w.write("identity.json", { Account: opts.account, Arn: "arn:x" });
     const store = new CredentialStore({ dir: join(w.pair.root, "cred-store"), systemdCreds: FAKE_CREDS });
     const cat = catalogue();
-    const probe = { store, app: w.deps.cfg.app, now: () => w.deps.now(), aws: { config: w.aws.config, cli: (profile: string) => awsCli({ profile, region: CONFIG.region }, { command: fakeAwsCommand, env: w.env }), env: w.env } };
+    const probe = { store, app: w.deps.cfg.app, now: () => w.deps.now(), claudeAuthStatus: async () => JSON.stringify({ loggedIn: true, loginExpiresAt: "2099-01-01T00:00:00.000Z" }), aws: { config: w.aws.config, cli: (profile: string) => awsCli({ profile, region: CONFIG.region }, { command: fakeAwsCommand, env: w.env }), env: w.env } };
     Object.assign(w.deps, { catalogue: cat, checkContext: probe, credentials: { store, catalogue: cat, warnDays: 7 }, scope: async () => ({ status: "ok" as const }) });
     // `cred set aws-sso`: the secret goes in the store, then the entry's check runs (it reads the expiry too).
     if (opts.set !== false) await store.writeSecret("aws-sso", "panelator-delivery\n", "maintainer");

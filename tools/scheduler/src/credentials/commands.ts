@@ -42,8 +42,8 @@ export async function credCommand(verb: string, name: string | undefined, deps: 
   if (verb === "set") {
     if (!name) return { lines: ["usage: cred set <name> < secret"], exitCode: 1 };
     if (!known()) return { lines: [`unknown credential ${name}`], exitCode: 1 };
-    const text = await deps.readStdin();
-    cr.secret = async () => text;
+    // Read only once the kind has accepted the name: a refused `set` (claude-login) must not wait for input.
+    cr.secret = () => deps.readStdin();
     try { await run("cred_set", name); } finally { cr.secret = undefined; }
   } else if (verb === "check") {
     if (name !== undefined && !known()) return { lines: [`unknown credential ${name}`], exitCode: 1 };

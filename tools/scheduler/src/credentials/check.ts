@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { createPrivateKey } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -19,7 +20,12 @@ export interface CheckContext {
   now: () => Date;
   /** Spec 068 AC-1: what a `provider: aws` entry's check needs; absent `config` means AWS is off. */
   aws?: { config?: AwsConfig; cli: (profile: string) => AwsCli; env: NodeJS.ProcessEnv };
+  /** Spec 118 AC-6: what `claude auth status --json` prints; rejects when the command fails. The real command when unset. */
+  claudeAuthStatus?: () => Promise<string>;
 }
+
+export const CLAUDE_LOGIN = "claude-login";
+const CLAUDE_STATUS_TIMEOUT_MS = 30_000;
 
 const failed = (reason: string): CheckResult => ({ status: "failed", reason });
 
@@ -62,7 +68,67 @@ async function telegramGetMe(ctx: CheckContext): Promise<CheckResult> {
   }
 }
 
-const PROBES: Record<(typeof BUILTINS)[number], (ctx: CheckContext) => Promise<CheckResult>> = { "github-app": githubApp, "telegram-get-me": telegramGetMe };
+/** The object in `text`, or null when it is no JSON object. */
+function jsonObject(text: string): Record<string, unknown> | null {
+  try {
+    const v: unknown = JSON.parse(text);
+    return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Spec 118 AC-6: without a shell, fixed arguments. Its output holds the account's details, so no error carries it. */
+function runClaudeAuthStatus(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile("claude", ["auth", "status", "--json"], { timeout: CLAUDE_STATUS_TIMEOUT_MS, killSignal: "SIGKILL" }, (error, stdout) => {
+      // Logged out, the command exits 1 and still prints its object: that is an answer, not a failure.
+      if (!error || (error.code === 1 && jsonObject(stdout)?.loggedIn === false)) resolve(stdout);
+      else reject(new Error("claude auth status failed"));
+    });
+    child.stdin?.end();
+  });
+}
+
+/** Spec 118 AC-6: the two fields read from the status, and no other; null when the status could not be read. */
+async function claudeLogin(ctx: Pick<CheckContext, "claudeAuthStatus">): Promise<{ loggedIn: boolean; expiresAt: string | null } | null> {
+  let status: Record<string, unknown> | null;
+  try {
+    status = jsonObject(await (ctx.claudeAuthStatus ?? runClaudeAuthStatus)());
+  } catch {
+    return null;
+  }
+  if (!status) return null;
+  const at = typeof status.loginExpiresAt === "string" ? Date.parse(status.loginExpiresAt) : NaN;
+  return { loggedIn: status.loggedIn === true, expiresAt: Number.isNaN(at) ? null : new Date(at).toISOString() };
+}
+
+function loginResult(login: Awaited<ReturnType<typeof claudeLogin>>, now: Date): CheckResult {
+  if (!login) return failed("auth status unreadable");
+  if (!login.loggedIn) return failed("not logged in");
+  if (login.expiresAt && Date.parse(login.expiresAt) <= now.getTime()) return failed(`login ended ${login.expiresAt}`);
+  return { status: "ok" };
+}
+
+/** Spec 118 AC-6: the harness's own login. The store holds no secret for it, so this writes its index entry and expiry. */
+async function claudeAuth(ctx: CheckContext): Promise<CheckResult> {
+  const login = await claudeLogin(ctx);
+  if (login) {
+    if (login.loggedIn) await ctx.store.recordHeld(CLAUDE_LOGIN);
+    await ctx.store.writeExpiry(CLAUDE_LOGIN, login.expiresAt, false);
+  }
+  return loginResult(login, ctx.now());
+}
+
+/** Spec 118 AC-6: `claude login-expiry`; writes nothing. */
+export async function claudeLoginExpiry(ctx: Pick<CheckContext, "claudeAuthStatus" | "now">): Promise<{ expires_at: string } | { error: string }> {
+  const login = await claudeLogin(ctx);
+  const result = loginResult(login, ctx.now());
+  if (result.status !== "ok") return { error: result.reason };
+  return login?.expiresAt ? { expires_at: login.expiresAt } : { error: "login has no expiry" };
+}
+
+const PROBES: Record<(typeof BUILTINS)[number], (ctx: CheckContext) => Promise<CheckResult>> = { "github-app": githubApp, "telegram-get-me": telegramGetMe, "claude-auth-status": claudeAuth };
 
 /** Spec 068 AC-1: the `aws-sso` check, through src/aws/cli.ts with the stored profile; then the expiry from the CLI's cache. */
 async function awsProvider(entry: CredentialEntry, ctx: CheckContext): Promise<CheckResult> {

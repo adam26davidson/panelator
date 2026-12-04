@@ -54,7 +54,8 @@ async function setup(routes?: Route[], withTelegram = false) {
   const gh = mockGitHub(routes ?? [appRouteSignedBy(keys.pub, APP_ID, "panelator-pipeline")]);
   const tg = withTelegram ? await fakeTelegram() : undefined;
   if (tg) closers.push(() => tg.close());
-  const probe: CheckContext = { store, app, fetch: gh.fetch, now: () => new Date(), telegramBaseUrl: tg?.url };
+  // Spec 118 AC-6: the status seam, so no test runs the real `claude`.
+  const probe: CheckContext = { store, app, fetch: gh.fetch, now: () => new Date(), telegramBaseUrl: tg?.url, claudeAuthStatus: async () => JSON.stringify({ loggedIn: true, loginExpiresAt: "2099-01-01T00:00:00.000Z" }) };
   const catalogue = repoCatalogue();
   const ctx: ActionContext = {
     paths, parameters, log, levels: loadActionLevels(join(agentsDir, "actions.yaml")), now: () => new Date(),
@@ -70,7 +71,7 @@ const entry = (c: Record<string, ReturnType<typeof repoCatalogue>[string]>, n: s
 describe("catalogue (AC-1, AC-8)", () => {
   it("loads the repository file with the two forms of check and validates against the schema", () => {
     const c = repoCatalogue();
-    expect(Object.keys(c)).toEqual(["github-app-key", "telegram-bot", "aws-sso"]);
+    expect(Object.keys(c)).toEqual(["github-app-key", "telegram-bot", "aws-sso", "claude-login"]);
     expect(c["github-app-key"].check).toEqual({ builtin: "github-app" });
     expect(c["telegram-bot"].check).toEqual({ builtin: "telegram-get-me" });
     expect(c["aws-sso"].check).toBe("aws sts get-caller-identity");
@@ -218,7 +219,7 @@ describe("cred set and cred check (AC-3, AC-5, AC-10, AC-11)", () => {
     expect((await t.cred("remove", "telegram-bot")).lines).toEqual(["telegram-bot: removed"]);
     expect((await t.store.readIndex())["telegram-bot"]).toBeUndefined();
     const rows = await t.log.list();
-    expect(rows.map((r) => r.kind)).toEqual(["cred_set", "cred_set", "cred_check", "cred_check", "cred_check", "cred_import", "cred_import", "cred_remove"]);
+    expect(rows.map((r) => r.kind)).toEqual(["cred_set", "cred_set", "cred_check", "cred_check", "cred_check", "cred_check", "cred_import", "cred_import", "cred_remove"]);
     for (const r of rows) expect(r).toMatchObject({ agent: "maintainer", args: { name: expect.any(String) }, status: "applied", undo: null });
     for (const r of rows) expect(Object.keys(r.args)).toEqual(["name"]);
     const undone = await undoAction(t.ctx, rows[0].id, "maintainer");
@@ -291,6 +292,67 @@ describe("the App key at start-up (AC-9)", () => {
     expect((err as Error).message).toMatch(/github-app-key/);
     expect((err as Error).message).toMatch(/cred set/);
     expect((err as Error).message).not.toContain(bodyLine(keys.priv));
+  });
+});
+
+describe("the claude-login credential (spec 118 AC-6)", () => {
+  const LATER = "2099-01-01T00:00:00.000Z";
+  const PAST = "2026-01-01T00:00:00.000Z";
+  const status = (loggedIn: boolean, loginExpiresAt: string | null) => async () => JSON.stringify({ loggedIn, loginExpiresAt, email: "someone@example.invalid", orgName: "Some Org" });
+  const unreadable: (() => Promise<string>)[] = [async () => { throw new Error("failed"); }, async () => "not json", async () => "[]"];
+  const check = async (t: Awaited<ReturnType<typeof setup>>, claudeAuthStatus: () => Promise<string>) => {
+    const result = await runCheck(t.catalogue["claude-login"]!, { ...t.probe, claudeAuthStatus });
+    return { result, index: (await t.store.readIndex())["claude-login"] };
+  };
+
+  it("is in the repository catalogue with its builtin and steps", () => {
+    const e = repoCatalogue()["claude-login"]!;
+    expect(e).toMatchObject({ provider: "anthropic", used_by: ["scheduler"], wrapper: "none", check: { builtin: "claude-auth-status" }, renew: "manual", expiry: { probe: "panelator-scheduler claude login-expiry" } });
+    expect(e.access).toEqual(["the maintainer's Claude subscription, through the claude CLI's login on the laptop"]);
+    for (const steps of [e.setup, e.renew_steps!]) {
+      expect(steps.join(" ")).toContain("claude auth login");
+      expect(steps.join(" ")).toContain("cred check claude-login");
+      expect(steps).toHaveLength(3);
+    }
+  });
+  it("writes no entry from an empty index unless the status says logged in", async () => {
+    const t = await setup();
+    expect(await check(t, status(false, null))).toEqual({ result: { status: "failed", reason: "not logged in" }, index: undefined });
+    for (const s of unreadable) expect(await check(t, s)).toEqual({ result: { status: "failed", reason: "auth status unreadable" }, index: undefined });
+  });
+  it("records an ended login with its time", async () => {
+    const t = await setup();
+    const { result, index } = await check(t, status(true, PAST));
+    expect(result).toEqual({ status: "failed", reason: `login ended ${PAST}` });
+    expect(index).toMatchObject({ expires_at: PAST, last_check: `failed: login ended ${PAST}` });
+  });
+  it("writes the entry of a working login, with no blob and nothing else of the status, then follows later statuses", async () => {
+    const t = await setup();
+    expect((await t.cred("list", undefined)).lines).toContain("claude-login: missing, expiry probe, last check never");
+    const { result, index } = await check(t, status(true, LATER));
+    expect(result).toEqual({ status: "ok" });
+    expect(index).toEqual({ name: "claude-login", created_at: expect.any(String), set_by: "maintainer", expires_at: LATER, last_checked_at: expect.any(String), last_check: "ok" });
+    expect(statSync(t.store.dir).mode & 0o777).toBe(0o700);
+    expect(existsSync(join(t.store.dir, "claude-login.cred"))).toBe(false);
+    expect(readFileSync(join(t.store.dir, "index.json"), "utf8")).not.toMatch(/example\.invalid|Some Org/);
+    expect((await t.cred("list", undefined)).lines).toContain(`claude-login: set, expiry ${LATER}, last check ok`);
+    expect((await check(t, unreadable[0]!)).index).toMatchObject({ expires_at: LATER, last_check: "failed: auth status unreadable" });
+    expect((await check(t, status(false, null))).index).toMatchObject({ created_at: index!.created_at, expires_at: null, last_check: "failed: not logged in" });
+  });
+  it("refuses `cred set`, and `cred remove` drops only the entry until the next passing check", async () => {
+    const t = await setup();
+    await check(t, status(true, LATER));
+    const before = await t.store.readIndex();
+    let read = false;
+    const out = await credCommand("set", "claude-login", { ctx: t.ctx, readStdin: async () => { read = true; return "x"; } });
+    expect(out.exitCode).toBe(1);
+    expect(out.lines.join("\n")).toMatch(/held by the `claude` CLI.*claude auth login/);
+    expect(read).toBe(false);
+    expect(await t.store.readIndex()).toEqual(before);
+    expect(existsSync(join(t.store.dir, "claude-login.cred"))).toBe(false);
+    expect(await t.cred("remove", "claude-login")).toEqual({ lines: ["claude-login: removed"], exitCode: 0 });
+    expect((await t.store.readIndex())["claude-login"]).toBeUndefined();
+    expect((await check(t, status(true, LATER))).index).toMatchObject({ expires_at: LATER });
   });
 });
 
