@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
@@ -9,12 +9,12 @@ import { listClaims } from "../src/state/claims.ts";
 import { listPaused } from "../src/state/paused.ts";
 import type { Question } from "../src/types.ts";
 import { readAgentState } from '../src/standing/state.ts';
-import { chainWorld, HOST_REFUSED, type ChainWorld } from "./helpers/e2e-routes.ts";
+import { chainWorld, HOST_REFUSED, RATE_LIMITED, type ChainWorld } from "./helpers/e2e-routes.ts";
 import { checkedPaths } from "../src/runner/host-space.ts";
 import { git } from "./helpers/repo-pair.ts";
 import { fileDesignChildren } from "../src/children/scan.ts";
 import { loadDesignTree } from "../src/gates/design-tree.ts";
-import { BOT, PARENT, CHARTER, specOf, repoFiles, FAIL, PLAN, APPROVE, CHANGES, ask, SEND, agents, expectSettled, inputsOf, runsOf, pausedRecord, rev, asksAfterPushing, kinds, serviceRecords, recordWorlds } from "./helpers/e2e-chain.ts";
+import { BOT, PARENT, CHARTER, specOf, repoFiles, FAIL, PLAN, APPROVE, CHANGES, ask, SEND, agents, expectSettled, inputsOf, runsOf, pausedRecord, rev, asksAfterPushing, kinds, serviceRecords, recordWorlds, connectTelegram, ESCALATE } from "./helpers/e2e-chain.ts";
 
 // Leaves this file's worlds for e2e-event-kinds.test.ts (spec 026 AC-2).
 recordWorlds("e2e-3");
@@ -383,6 +383,99 @@ describe("end to end: a full volume postpones runs (spec 059 AC-6)", () => {
     expect(w.adapter.ran).toEqual(["plan", "implement", "review", "fix", "fix", "fix", "review"]);
     expect(runsOf(w, "fix").at(-1)!.model).toBe(w.cfg.rescue_model);
     expect(w.mergeRequests).toEqual([9]);
+  }, 180_000);
+});
+// ---------------------------------------------------------------------------------------------------------------
+// Spec 124 AC-6: a refused or postponed resumed run keeps the asking session for its retry.
+
+describe("end to end: the retry of a refused or postponed resume keeps the asking session (spec 124 AC-6)", () => {
+  /** A clock the test moves past a retry_at or a reset. */
+  const clock = (w: ChainWorld) => {
+    const c = { offset: 0 };
+    w.deps.now = () => new Date(Date.now() + c.offset);
+    return c;
+  };
+  async function reply(w: ChainWorld, text: string): Promise<void> {
+    const u = { update_id: 1, message: { message_id: 1000, date: Math.floor(Date.now() / 1000) + 1, chat: { id: 42 }, text } };
+    await w.scheduler.handleTelegramUpdate(u);
+    await w.scheduler.confirmTelegramUpdate(u);
+  }
+  const promptOf = (w: ChainWorld, stage: string) => {
+    const dir = readdirSync(w.paths.runs).filter((d) => d.startsWith(`7-${stage}-`)).sort((a, b) => statSync(join(w.paths.runs, a)).mtimeMs - statSync(join(w.paths.runs, b)).mtimeMs).at(-1)!;
+    return readFileSync(join(w.paths.runs, dir, "prompt.md"), "utf8");
+  };
+
+  it("a resumed fix run with every shell command refused is followed, after the outage, by a resume of the asking session (run 39-fix-1-20261101T090136)", async () => {
+    let w!: ChainWorld;
+    const a = agents(() => w);
+    w = await chainWorld({
+      files: repoFiles(),
+      results: {
+        plan: [PLAN], implement: [a.implement(9)], review: [CHANGES, APPROVE, APPROVE], "question-check": [SEND],
+        fix: [{ escalation: ask("technical", "Which cache?") }, HOST_REFUSED, a.adr()],
+      },
+    });
+    const server = await connectTelegram(w);
+    try {
+      const c = clock(w);
+      await w.tick();
+      const paused = pausedRecord(w);
+      expect(paused).toMatchObject({ phase: "paused", asking_stage: "fix" });
+      const asking = paused.session!.session_id;
+      const before = paused.state;
+      await reply(w, "Use option one");
+      await w.tick();
+      expect(kinds(w, "stage-host-refused")).toEqual([expect.objectContaining({ issue: 7, stage: "fix", cause: "ENOSPC" })]);
+      const claim = (await listClaims(w.paths))[0];
+      expect(claim.state.resumeSession?.session_id).toBe(asking);
+      expect(claim.state).toMatchObject({ stage: "fix", fixes: before.fixes, attempt: before.attempt, rescues: before.rescues });
+      expect(claim.state.history.filter((h) => /^fix attempt \d+ failed/.test(h))).toEqual([]);
+
+      c.offset += 1000_000;
+      await w.tick();
+      await expectSettled(w);
+      const fixes = runsOf(w, "fix");
+      expect(fixes).toHaveLength(3);
+      expect(fixes[2].resume?.sessionId).toBe(asking);
+      expect(promptOf(w, "fix")).toMatch(/^Question #\d+: Use option one\n\nContinue fix in work mode\./);
+      expect(kinds(w, "stage-host-refused")).toHaveLength(1);
+      expect(w.onMain("docs/decisions/0001-x.md")).toContain("maintainer answer");
+      expect(w.mergeRequests).toEqual([9]);
+    } finally {
+      await server.close();
+    }
+  }, 180_000);
+
+  it("a resumed plan run postponed on a rate limit resumes the asking session after the wait", async () => {
+    let w!: ChainWorld;
+    const a = agents(() => w);
+    w = await chainWorld({
+      files: repoFiles(),
+      results: { plan: [{ escalation: ask("capability", "Enable it?") }, RATE_LIMITED, PLAN], implement: [a.implement(9)], review: [APPROVE], "question-check": [SEND] },
+    });
+    const server = await connectTelegram(w);
+    try {
+      const c = clock(w);
+      await w.tick();
+      const asking = pausedRecord(w).session!.session_id;
+      await reply(w, "done");
+      await w.tick();
+      const claim = (await listClaims(w.paths))[0];
+      expect(claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", attempt: 1 });
+      expect(claim.state.resumeSession?.session_id).toBe(asking);
+
+      c.offset += 1000_000;
+      await w.tick();
+      await expectSettled(w);
+      const plans = runsOf(w, "plan");
+      expect(plans).toHaveLength(3);
+      expect(plans[2].resume?.sessionId).toBe(asking);
+      expect(promptOf(w, "plan")).toMatch(/^Question #\d+: done\n\nContinue plan in work mode\./);
+      expect(kinds(w, "stage").filter((l) => l.stage === "plan").map((l) => [l.attempt, l.outcome])).toEqual([[1, "ok"], [1, "failed"], [1, "ok"]]);
+      expect(w.mergeRequests).toEqual([9]);
+    } finally {
+      await server.close();
+    }
   }, 180_000);
 });
 // ---------------------------------------------------------------------------------------------------------------

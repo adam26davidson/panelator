@@ -934,7 +934,8 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   const beforeIndex=state.conversation?await gitOut(claim.worktree,'diff','--cached','--binary'):'';
   const attempt = state.attempt;
   const resumeBefore = state.resumeSession;
-  const exec = async (model?: string, harness?: Harness, tag?: string): Promise<StageOutcome> => {
+  /** `fresh`: a run that never resumes the asking session, although the claim still carries it (spec 124 AC-3). */
+  const exec = async (model?: string, harness?: Harness, tag?: string, fresh = false): Promise<StageOutcome> => {
     const h = harness ?? def.harness;
     // I2: the real run id, persisted before the run, so a restart can find the run's scope unit. A rescue or a
     // fallback, or a run in the same second as an earlier one, gets its own id so no run record is overwritten.
@@ -951,7 +952,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
         },
         { def, input, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,
-          resume:state.resumeSession&&(state.resumeSession.harness===h||state.resumeSession.harness===deps.adapterFor(h).harness)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model}:undefined }, 
+          resume:!fresh&&state.resumeSession&&(state.resumeSession.harness===h||state.resumeSession.harness===deps.adapterFor(h).harness)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model}:undefined }, 
       );
       // I2: a killed run can leave processes behind in its scope; stop the unit (best-effort).
       if ((out.outcome === "timeout" || out.outcome === "bounds") && deps.systemdScope) await deps.stopUnit(stageUnit(runId)).catch(() => {});
@@ -959,7 +960,6 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
         const r=out.result as {escalation?:unknown;question?:unknown};
         if(r.escalation||r.question)claim.asking_session={harness:out.usage.harness,model:out.usage.model,session_id:out.sessionId,worktree:claim.worktree};
       }
-      state.resumeSession=null;
       return out;
     } finally {
       // Persisted, not only in memory: a throw here or later in the step must not leave a run "in flight" on disk (AC-15).
@@ -979,7 +979,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   };
   /**
    * Spec 092 AC-1 to AC-3 (and spec 118 AC-3 for a login that failed): a run whose harness could not reach the model API is no result of the work: undo, keep an implement
-   * run's commits, restore the session, log, and reject the step as a transient error (spec 015 AC-5's path).
+   * run's commits, log, and reject the step as a transient error (spec 015 AC-5's path).
    */
   const rejectTransient = async (r: StageOutcome): Promise<void> => {
     const cause = transientRun(r.judgement);
@@ -991,7 +991,6 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
       const branch = `issue-${claim.issue}`;
       state.heldWork = [...state.heldWork.filter((h) => h.branch !== branch), { branch, head, carried: reason }];
     }
-    state.resumeSession = resumeBefore;
     deps.log({ kind: "stage-transient", issue: claim.issue, stage, attempt, run_id: r.runId, cause });
     await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
     // Spec 118 AC-3: no `status`, since a 4xx on the error would make `transientCause` call it genuine.
@@ -1010,9 +1009,12 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
       await discardUncommitted(claim.worktree);await gitOut(claim.worktree,'reset','--hard',start);
       if(beforePatch){const path=join(deps.paths.patches,`conversation-${randomUUID()}.patch`);await writeFile(path,beforePatch);await gitOut(claim.worktree,'apply',path);}
       if(beforeIndex){const path=join(deps.paths.patches,`conversation-index-${randomUUID()}.patch`);await writeFile(path,beforeIndex);await gitOut(claim.worktree,'apply','--cached',path);}
+      // Spec 124 AC-4: the turn is taken here and below; only a taken run ends the asking session.
+      state.resumeSession=null;
       return {type:'stage_failed',stage,reason:'conversation: worktree changed'};
     }
     await rejectTransient(out);
+    state.resumeSession=null;
     return out.outcome==='ok'?{type:'stage_ok',stage,result:out.result} as ChainEvent:{type:'stage_failed',stage,reason:out.reason??out.outcome};
   }
   // Issue #467: whether the run judged below ran on a quota fallback (the book's launch decision or the 429 retry).
@@ -1032,13 +1034,12 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
       if (retry.kind === "postpone") return postponed(out.reason ?? out.outcome);
       if (retry.kind === "fallback" && state.fallbackWrongKind) {
         // Issue #467: a fallback already returned a conversation turn for this stage; it is not run again before the reset.
-        state.resumeSession = resumeBefore;
         deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, reason: "fallback returned a conversation turn before; waiting for the primary" });
         return postponed(out.reason ?? out.outcome);
       }
       if (retry.kind === "fallback") {
         if (retry.model === toModel) deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: toModel, key: out.limit?.key });
-        out = await exec(retry.model, retry.harness, state.rescueRun ? "rescue-fallback" : "fallback");
+        out = await exec(retry.model, retry.harness, state.rescueRun ? "rescue-fallback" : "fallback", true);
         onFallback = true;
         deps.log({ kind: "stage", issue: claim.issue, stage, attempt, outcome: out.outcome, reason: out.reason, run_id: out.runId, rescue: state.rescueRun || undefined, fallback: retry.model });
         await rejectHostRefused(out);
@@ -1055,7 +1056,6 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
     // A limit pauses (spec 013): the stage waits for the primary's reset, no attempt is spent, and the asking session is
     // kept so the run after the reset resumes it with the answer.
     // Once per wait: until a run on the primary meets no limit, the stage waits for the reset instead of running a fallback.
-    state.resumeSession = resumeBefore;
     state.fallbackWrongKind = true;
     deps.log({ kind: "fallback-wrong-kind", issue: claim.issue, stage, attempt, run_id: out.runId, resume_session: resumeBefore?.session_id ?? null });
     return postponed(out.reason ?? out.outcome);
@@ -1065,14 +1065,21 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
     const reason = out.reason ?? out.outcome;
     // Spec 053 AC-1: a run the harness stopped before its result keeps the commits it left for the retry or the rescue.
     if (stage === "implement" && out.stopped && state.pr === null && (await commitsPatch(claim.worktree, "origin/main")).trim()) {
-      return { type: "stage_failed", stage, reason, head: await holdWork(deps, claim, stage, reason) };
+      const held = await holdWork(deps, claim, stage, reason);
+      // Spec 124 AC-4: the failure is taken only once nothing before the return can throw.
+      state.resumeSession = null;
+      return { type: "stage_failed", stage, reason, head: held };
     }
+    state.resumeSession = null;
     return { type: "stage_failed", stage, reason };
   }
 
   // Spec 015 AC-10: on disk before the result is checked, so a throw from here on checks it again rather than running again.
-  claim.stageRun = { stage, attempt, run_id: out.runId, result: out.result, start, security, sensitive };
-  await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
+  // Spec 124 AC-4: the same write takes the run and ends the asking session; a write that fails leaves it on disk.
+  const stageRun = { stage, attempt, run_id: out.runId, result: out.result, start, security, sensitive };
+  await writeClaim(deps.paths, { ...claim, state: { ...state, resumeSession: null }, stageRun, last_activity_at: deps.now().toISOString() });
+  state.resumeSession = null;
+  claim.stageRun = stageRun;
   if (stage === "review") {
     const r = out.result as ReviewResult;
     await record(deps.paths, "review.result", deps.now(), {

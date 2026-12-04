@@ -6,7 +6,8 @@ import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
 import { transientCause } from "../src/chain/transient.ts";
-import { initialChainState, transition } from "../src/chain/machine.ts";
+import { initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
+import { writeLedger } from "../src/state/ledger.ts";
 import type { Action, ChainState } from "../src/chain/types.ts";
 import { driveChain, step, type DriverDeps } from "../src/chain/driver.ts";
 import { GitHubClient } from "../src/github/client.ts";
@@ -807,6 +808,161 @@ describe("driver: a full volume postpones runs (spec 059)", () => {
     expect(adapter.ran).toHaveLength(1);
     // The usage record was written: the tokens were spent.
     expect(readdirSync(paths.usage)).toHaveLength(1);
+  }, 60_000);
+
+  it("keeps the asking session of a host-refused resumed run, and the next step resumes it (spec 124 AC-1)", async () => {
+    const { deps, claim, paths, sha } = await setup(() => ({}), undefined, prBehindMain);
+    const base = scriptedAdapter({ review: [approve, approve] });
+    const resumes: StageRun["resume"][] = [];
+    const record: typeof base = { ...base, buildCommand: (run) => { resumes.push(run.resume); return base.buildCommand(run); } };
+    deps.adapterFor = () => ({ ...record, hostRefusal: () => "ENOSPC" });
+    const logs: Record<string, unknown>[] = [];
+    deps.log = (r) => { logs.push(r); };
+    const session = { harness: "fake" as const, model: "m", session_id: "asking-session", worktree: claim.worktree };
+    const c = at(claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: sha }, answer: "Question #1: done", resumeSession: session });
+    await writeClaim(paths, c);
+    await writeLedger(paths, 7, ledgerOf(c.state));
+    const ledgerBefore = readFileSync(ledgerFile(paths), "utf8");
+    await expect(step(deps, c)).rejects.toMatchObject({ code: "ENOSPC" });
+    expect(c.state.resumeSession).toEqual(session);
+    const saved = (await readClaim(paths, 7))!;
+    expect(saved.state.resumeSession).toEqual(session);
+    expect(saved.state).toMatchObject({ attempt: c.state.attempt, rescueRun: false });
+    expect(saved.state.conversation ?? null).toBeNull();
+    expect(saved.stageRun).toBeUndefined();
+    expect(saved.run_id).toBeNull();
+    expect(readFileSync(ledgerFile(paths), "utf8")).toBe(ledgerBefore);
+    expect(logs.filter((l) => l.kind === "stage-host-refused")).toHaveLength(1);
+    const refusedRun = (logs.find((l) => l.kind === "stage-host-refused") as { run_id: string }).run_id;
+
+    deps.adapterFor = () => record;
+    logs.length = 0;
+    await step(deps, saved);
+    expect(resumes.map((r) => r?.sessionId)).toEqual(["asking-session", "asking-session"]);
+    const runId = (logs.find((l) => l.kind === "stage") as { run_id: string }).run_id;
+    expect(runId).not.toBe(refusedRun);
+    expect(readFileSync(join(paths.runs, runId, "prompt.md"), "utf8")).toMatch(/^Question #1: done\n\nContinue review in work mode\./);
+    const usage = readdirSync(paths.usage).map((f) => JSON.parse(readFileSync(join(paths.usage, f), "utf8")));
+    expect(usage.find((u) => u.run_id === runId)).toMatchObject({ resumed_session_id: "asking-session" });
+    // The resumed preparation: no rebase onto the moved main, so none to undo.
+    expect(head(claim.worktree)).toBe(sha);
+    expect(logs.filter((l) => l.kind === "rebase-undone" || l.kind === "worktree-synced")).toEqual([]);
+  }, 60_000);
+
+  /** Spec 124: a claim with an asking session; `resumes` records what each run was given. */
+  async function resumed(adapter: ReturnType<typeof scriptedAdapter>, patch: Partial<ChainState> = {}) {
+    const w = await setup(() => ({}), undefined, prBehindMain);
+    const resumes: StageRun["resume"][] = [];
+    const record: typeof adapter = { ...adapter, buildCommand: (run) => { resumes.push(run.resume); return adapter.buildCommand(run); } };
+    w.deps.adapterFor = () => record;
+    const logs: Record<string, unknown>[] = [];
+    w.deps.log = (r) => { logs.push(r); };
+    const session = { harness: "fake" as const, model: "m", session_id: "asking-session", worktree: w.claim.worktree };
+    const c = at(w.claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: w.sha }, answer: "Question #1: done", resumeSession: session, ...patch });
+    await writeClaim(w.paths, c);
+    return { ...w, c, session, resumes, logs, record };
+  }
+
+  it("keeps the session of a host-refused conversation turn, and the next turn resumes it (spec 124 AC-1)", async () => {
+    const w = await resumed(scriptedAdapter({ plan: [settled, settled] }));
+    const q: Question = { kind: "product", question: "Which layout?", options: [{ label: "second", cost: "none" }], recommendation: "second" };
+    const paused = { ...w.c.state, stage: "paused" as const, question: q, askingStage: "plan" as const };
+    const c = { ...w.c, state: transition(paused, { type: "answered", answer: "second", questionId: 1 }).state };
+    expect(c.state.conversation).toBeTruthy();
+    await writeClaim(w.paths, c);
+    w.deps.adapterFor = () => ({ ...w.record, hostRefusal: () => "ENOSPC" });
+    await expect(step(w.deps, c)).rejects.toMatchObject({ code: "ENOSPC" });
+    expect(c.state.resumeSession).toEqual(w.session);
+    const saved = (await readClaim(w.paths, 7))!;
+    expect(saved.state.resumeSession).toEqual(w.session);
+    expect(saved.state.conversation?.retried).toBeFalsy();
+    w.deps.adapterFor = () => w.record;
+    const r = await step(w.deps, saved);
+    expect(w.resumes.map((x) => x?.sessionId)).toEqual(["asking-session", "asking-session"]);
+    expect(r.claim.state.resumeSession).toBeNull();
+  }, 60_000);
+
+  /** An implement run (standard tier, with a fallback) whose resume meets a 429, so a fresh quota fallback run follows. */
+  const IMPL = { stage: "implement" as const, pr: null };
+
+  it("gives the quota fallback run no resume and keeps the session when it is host-refused (spec 124 AC-3)", async () => {
+    const w = await resumed(scriptedAdapter({}), IMPL);
+    let before: Claim | undefined;
+    const base = rateLimited({ implement: [undefined, () => { before = JSON.parse(readFileSync(join(w.paths.claims, "7.json"), "utf8")) as Claim; return impl(w.sha); }] });
+    let runs = 0;
+    const resumes: StageRun["resume"][] = [];
+    w.deps.adapterFor = () => ({ ...base, buildCommand: (run) => { resumes.push(run.resume); return base.buildCommand(run); }, hostRefusal: () => (++runs === 2 ? "ENOSPC" : null) });
+    await expect(step(w.deps, w.c)).rejects.toMatchObject({ code: "ENOSPC" });
+    expect(resumes.map((x) => x?.sessionId)).toEqual(["asking-session", undefined]);
+    expect(before?.state.resumeSession).toEqual(w.session);
+    expect((await readClaim(w.paths, 7))?.state.resumeSession).toEqual(w.session);
+  }, 60_000);
+
+  it("ends the session when the quota fallback run is taken (spec 124 AC-3, AC-4)", async () => {
+    const w = await resumed(scriptedAdapter({}), IMPL);
+    const base = rateLimited({ implement: [undefined, impl(w.sha)] });
+    const resumes: StageRun["resume"][] = [];
+    w.deps.adapterFor = () => ({ ...base, buildCommand: (run) => { resumes.push(run.resume); return base.buildCommand(run); } });
+    const r = await step(w.deps, w.c);
+    expect(resumes.map((x) => x?.sessionId)).toEqual(["asking-session", undefined]);
+    expect(r.claim.state.resumeSession).toBeNull();
+    expect((await readClaim(w.paths, 7))?.state.resumeSession ?? null).toBeNull();
+  }, 60_000);
+
+  it("keeps the session when the step rejects after the run and before it is taken (spec 124 AC-4)", async () => {
+    const w = await resumed(scriptedAdapter({ review: [approve, approve] }));
+    w.deps.log = (r) => { if (r.kind === "stage") throw new Error("log failed"); };
+    await expect(step(w.deps, w.c)).rejects.toThrow("log failed");
+    const saved = (await readClaim(w.paths, 7))!;
+    expect(saved.state.resumeSession).toEqual(w.session);
+    expect(saved.stageRun).toBeUndefined();
+    w.deps.log = () => {};
+    await step(w.deps, saved);
+    expect(w.resumes.map((x) => x?.sessionId)).toEqual(["asking-session", "asking-session"]);
+  }, 60_000);
+
+  it("ends the session in the write that records stageRun, and the kept result is checked without a run (spec 124 AC-4)", async () => {
+    const w = await resumed(scriptedAdapter({}), { stage: "implement", pr: null });
+    const adapter = scriptedAdapter({ implement: [impl(w.sha)] });
+    w.deps.adapterFor = () => adapter;
+    const read = w.deps.gh.pullRequest.bind(w.deps.gh);
+    // The step throws after the stageRun write, while the result is checked (the PR binding).
+    w.deps.gh.pullRequest = async () => { throw dnsFailure(); };
+    await expect(step(w.deps, w.c)).rejects.toThrow("fetch failed");
+    const saved = (await readClaim(w.paths, 7))!;
+    expect(saved.stageRun?.stage).toBe("implement");
+    expect(saved.state.resumeSession).toBeNull();
+    w.deps.gh.pullRequest = read;
+    await step(w.deps, saved);
+    expect(w.logs.some((l) => l.kind === "stage-result-kept")).toBe(true);
+    expect(adapter.ran).toHaveLength(1);
+  }, 60_000);
+
+  it("a genuine failure of a resumed run ends the session, and the retry is fresh (spec 124 AC-4)", async () => {
+    const w = await resumed(scriptedAdapter({ review: [undefined, approve] }));
+    const r = await step(w.deps, w.c);
+    expect(r.claim.state).toMatchObject({ stage: "review", attempt: 2, resumeSession: null });
+    await step(w.deps, r.claim);
+    expect(w.resumes.map((x) => x?.sessionId)).toEqual(["asking-session", undefined]);
+  }, 60_000);
+
+  it("a failed resumed conversation turn ends the session (spec 124 AC-4)", async () => {
+    const w = await resumed(scriptedAdapter({ plan: [undefined] }));
+    const q: Question = { kind: "product", question: "Which layout?", options: [{ label: "second", cost: "none" }], recommendation: "second" };
+    const paused = { ...w.c.state, stage: "paused" as const, question: q, askingStage: "plan" as const };
+    const c = { ...w.c, state: transition(paused, { type: "answered", answer: "second", questionId: 1 }).state };
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(r.claim.state.conversation?.retried).toBe(true);
+    expect(r.claim.state.resumeSession).toBeNull();
+  }, 60_000);
+
+  it("leaves a claim with no asking session without one through a host-refused run (spec 124 AC-4)", async () => {
+    const w = await resumed(scriptedAdapter({ review: [approve] }), { resumeSession: null, answer: null });
+    w.deps.adapterFor = () => ({ ...w.record, hostRefusal: () => "ENOSPC" });
+    await expect(step(w.deps, w.c)).rejects.toMatchObject({ code: "ENOSPC" });
+    expect((await readClaim(w.paths, 7))?.state.resumeSession ?? null).toBeNull();
+    expect(w.resumes).toEqual([undefined]);
   }, 60_000);
 });
 describe("driver: a run that cannot reach the API waits out the outage (spec 092)", () => {
