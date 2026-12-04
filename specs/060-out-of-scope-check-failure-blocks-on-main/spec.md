@@ -204,7 +204,7 @@ is the state of section 3's AC-4.
   runs as today, with the whole excerpt as `fixInput` (spec 056 AC-4) and
   the fix's input gaining, on these two tracks, the paragraph of AC-5. A new
   head (a fix's or a rebase's) clears `checkRerun`.
-- AC-4. Amended by [070-test-board](../070-test-board/spec.md) AC-3 and AC-5: a block for a missing HIL workflow or on the test board carries the actions those criteria name instead of this finding and notification, and a board block does not increase `blocks`. Amended by [063-pipeline-stopping-finding-ranks-first](../063-pipeline-stopping-finding-ranks-first/spec.md) AC-6: the finding carries stops_pipeline: true. **A block is a pause without a question.** Given the machine blocks,
+- AC-4. Amended by [125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md) AC-6: the comment of a block on paths a fix verdict named also says the chain verifies again after 24 hours of running time. Amended by [070-test-board](../070-test-board/spec.md) AC-3 and AC-5: a block for a missing HIL workflow or on the test board carries the actions those criteria name instead of this finding and notification, and a board block does not increase `blocks`. Amended by [063-pipeline-stopping-finding-ranks-first](../063-pipeline-stopping-finding-ranks-first/spec.md) AC-6: the finding carries stops_pipeline: true. **A block is a pause without a question.** Given the machine blocks,
   then the state's stage is `blocked`, the state carries `blocked: { on:
   <condition>, since, check, main_sha, blocks }` (`blocks` counting this
   issue's blocks, kept in the ledger beside the other counters), and the
@@ -224,7 +224,7 @@ is the state of section 3's AC-4.
   (spec 006 AC-13's rule for a paused record). Liveness does not apply: there
   is no claim. A crash between the steps is completed on the next tick from
   the record, as a pause is.
-- AC-5. **The fix stage may say the cause is outside the PR.** Given the
+- AC-5. Amended by [125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md) AC-5: after a block that ended by age, the fix input gains a paragraph naming the earlier paths. **The fix stage may say the cause is outside the PR.** Given the
   fix stage runs on a spec- or design-track PR for a failed check, then its
   input ends with a paragraph telling it that, when the failing test or job
   fails for a cause that no file inside this PR's scope can change, it must
@@ -236,7 +236,7 @@ is the state of section 3's AC-4.
   `paths` a non-empty array of strings); `FixResult` gains the field;
   `agents/stages/fix.md` documents it in a few lines. The paragraph is not
   added on the issue track.
-- AC-6. Amended by [101-out-of-scope-check-failure-costs-nothing](../101-out-of-scope-check-failure-costs-nothing/spec.md) AC-5: the block sets fixes to 0 and returns the rescue the verdict's run spent. **An out-of-scope verdict blocks instead of counting.** Given a
+- AC-6. Amended by [125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md) AC-1: the verdict's condition carries source: "fix". Amended by [101-out-of-scope-check-failure-costs-nothing](../101-out-of-scope-check-failure-costs-nothing/spec.md) AC-5: the block sets fixes to 0 and returns the rescue the verdict's run spent. **An out-of-scope verdict blocks instead of counting.** Given a
   `stage_ok` for `fix` on the spec or design track whose result carries
   `out_of_scope`, whose `head_sha` equals the PR's head, and whose every
   path is outside the PR's scope, when `state.blocked?.blocks ?? 0` (the
@@ -253,7 +253,7 @@ is the state of section 3's AC-4.
   the verdict is applied as a fix that changed nothing (the fix is counted,
   verify runs, and today's path follows), with the history noting `block
   bound reached`.
-- AC-7. Amended by [070-test-board](../070-test-board/spec.md) AC-6: a `board` condition holds when the test board's state is `ok` or `unknown`. **The loop resumes a blocked issue when its condition holds.** Given
+- AC-7. Amended by [125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md) AC-2 and AC-3: a paths condition a fix verdict named also holds once the record is 24 hours of running time old, so that record has a time ceiling. Amended by [070-test-board](../070-test-board/spec.md) AC-6: a `board` condition holds when the test board's state is `ok` or `unknown`. **The loop resumes a blocked issue when its condition holds.** Given
   a `blocked/<issue>.json` record, when a tick runs after its fetch of
   `origin/main`, then the loop tests the condition against main's head:
   `main_green` holds when main's head differs from `main_sha` or the record
@@ -271,7 +271,7 @@ is the state of section 3's AC-4.
   answered resumes and before standing agents. Given it does not hold, then
   nothing is written beyond the record's check time and the tick goes on;
   a blocked record has no time ceiling (the finding is the recovery path).
-- AC-8. Amended by [097-verify-rebases-conflicting-pr](../097-verify-rebases-conflicting-pr/spec.md) AC-2: verify applies `rebase_push` too, to a PR that conflicts with main, and a pushed head clears `pendingSince`. Amended by [070-test-board](../070-test-board/spec.md) AC-6: after a `board` block whose head did not change, the HIL workflow run is re-run before verify. **The resume rebases, pushes and verifies.** Given the chain's first
+- AC-8. Amended by [125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md) AC-4: a resume by age adds a history line and keeps the condition's paths in the state as agedPaths. Amended by [097-verify-rebases-conflicting-pr](../097-verify-rebases-conflicting-pr/spec.md) AC-2: verify applies `rebase_push` too, to a PR that conflicts with main, and a pushed head clears `pendingSince`. Amended by [070-test-board](../070-test-board/spec.md) AC-6: after a `board` block whose head did not change, the HIL workflow run is re-run before verify. **The resume rebases, pushes and verifies.** Given the chain's first
   step applies `unblocked` at stage `blocked`, then the state's stage is
   `verify`, `blocked` keeps `blocks` and drops the condition, `checkRerun`
   is cleared, and the actions are `{ type: "rebase_push" }` then `verify`.

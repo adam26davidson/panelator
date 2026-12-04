@@ -164,7 +164,7 @@ the one test board, with its state in `board.json` (AC-4).
   read of the HIL check is a `ci.check` event (spec 026 AC-2) and each HIL
   result read is one `hil.result` event whose payload is the result without
   `log`.
-- AC-3. **A firmware PR without the HIL workflow waits for `main` to gain
+- AC-3. Amended by [125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md) AC-1 and AC-2: the condition carries source: "gate", and such a block is not resumed by age. **A firmware PR without the HIL workflow waits for `main` to gain
   one.** Given firmware on and a chain reaching verify with a firmware PR
   whose head has no file `.github/workflows/<firmware.hil_workflow>`, then
   the chain blocks (spec 060 AC-4) with condition `{ kind: "paths", paths:
