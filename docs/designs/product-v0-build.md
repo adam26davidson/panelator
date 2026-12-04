@@ -113,20 +113,7 @@ spike's result can move all of it.
 ## Children
 
 - `specs/106-firmware-project-and-hil/spec.md` (issue #428)
-- planned: firmware-panel-driver
-  title: Firmware: board definition, HUB75 panel driver and a full RGB framebuffer showing a test pattern
-  brief: Milestone 1 (product spec 2, 3). On the project of `firmware-project-and-hil`, add the one board
-    definition that holds every pin and peripheral of the devkit and the carrier PCB, the HUB75 DMA panel
-    driver with panel geometry, chain length and driver chip as configuration (128×64 HUB75E, 1/32 scan
-    is the configured value, never a constant), boot at USB-safe brightness, a full RGB framebuffer the
-    panel refreshes independently of content, and the two-core task layout (rendering pinned to one core,
-    networking to the other) with a 60 Hz content loop that draws a test pattern. Add HIL tests for boot
-    and frame rate. The pin mapping, the panel driver settings and the brightness lesson come from the
-    predecessor firmware in `char-matrix-dashboard` (or from `hardware/` once the carrier is there); the
-    App's token cannot read that repository, so ask for the files or the access as a capability question.
-    WASM, layers and the compositor are `firmware-wasm-runtime`.
-  after: specs/106-firmware-project-and-hil/spec.md
-  class: class:product
+- `specs/123-firmware-panel-driver/spec.md` (issue #429)
 - `specs/107-widget-abi-and-rust-sdk/spec.md` (issue #430)
 - planned: firmware-wasm-runtime
   title: Firmware: WAMR runs the spike widgets on retained layers under a native 60 Hz compositor
@@ -139,7 +126,7 @@ spike's result can move all of it.
     are milestone 2). Record frame time, fps, free heap and free PSRAM where a HIL test can read them, and
     add HIL tests that the board's frames equal the golden frames. The measurement and the choice of mode
     are `runtime-spike-measurement`.
-  after: firmware-panel-driver, specs/107-widget-abi-and-rust-sdk/spec.md
+  after: specs/123-firmware-panel-driver/spec.md, specs/107-widget-abi-and-rust-sdk/spec.md
   class: class:product
 - `specs/111-backend-workspace-and-relay-stub/spec.md` (issue #432)
 - planned: firmware-relay-client
@@ -150,7 +137,7 @@ spike's result can move all of it.
     with backoff. Rendering keeps its rate while traffic flows and while the connection is down. HIL tests
     cover connect, traffic and reconnect; the rig's WiFi credentials are a capability request if the
     runner does not have them. Message families and their decoders are `firmware-screen-config`.
-  after: firmware-panel-driver, specs/111-backend-workspace-and-relay-stub/spec.md
+  after: specs/123-firmware-panel-driver/spec.md, specs/111-backend-workspace-and-relay-stub/spec.md
   class: class:product
 - `specs/112-web-app-skeleton/spec.md` (issue #434)
 - `specs/115-simulator-engine/spec.md` (issue #435)
