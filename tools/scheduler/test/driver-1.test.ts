@@ -179,13 +179,15 @@ describe("driver: quota (spec 013)", () => {
   const SESSION = "You've hit your session limit · resets 8:10am (Europe/Berlin)";
   const FABLE = "You've reached your Fable limit. Switch to another model, or manage usage credits at https://claude.ai/settings/usage, to continue.";
   /** Each model answers from its own list: a string is a 429 with that message, `{ crash: r }` writes r and exits 1, any other object a result. */
-  function quotaAdapter(answers: Record<string, unknown[]>): Adapter & { ran: string[] } {
+  function quotaAdapter(answers: Record<string, unknown[]>): Adapter & { ran: string[]; resumes: (string | undefined)[] } {
     const ran: string[] = [];
+    const resumes: (string | undefined)[] = [];
     let last: unknown;
     return {
-      harness: "fake", quotaHarness: "claude", ran,
+      harness: "fake", quotaHarness: "claude", ran, resumes,
       buildCommand: (run) => {
         ran.push(`${run.stage}:${run.model}`);
+        resumes.push(run.resume?.sessionId);
         last = answers[run.model]?.shift();
         const crash = typeof last === "object" && last !== null && "crash" in last;
         const argv = [process.execPath, script, events, run.resultPath, typeof last === "string" ? "2" : crash ? "1" : "0", "0"];
@@ -328,6 +330,63 @@ describe("driver: quota (spec 013)", () => {
       expect(w.adapter.ran).toEqual(["implement:claude-sonnet-5-5", "implement:openai/gpt-6.1-sol"]);
       expect(r.claim.state.history.at(-1)).toBe("implement attempt 1 failed: result: invalid: conversation turn outside a conversation");
       expect(w.logs.filter((l) => l.kind === "fallback-wrong-kind")).toEqual([]);
+    }, 60_000);
+  });
+
+  describe("a postponed run keeps the asking session (spec 124 AC-2, AC-5)", () => {
+    const CAP: Question = { kind: "capability", question: "Can you renew the SSO login?", options: [{ label: "done", cost: "a login" }], recommendation: "done" };
+    const asking = (worktree: string, harness: "fake" | "pi" = "fake") => ({ harness, model: "claude-fable-5-2", session_id: "asking-session", worktree });
+    /** A plan (strong tier) that asked a capability question in its own session, answered. */
+    function answeredPlan(claim: Claim, harness: "fake" | "pi" = "fake"): Claim {
+      const paused = { ...claim.state, stage: "paused" as const, question: CAP, askingStage: "plan" as const, resumeSession: asking(claim.worktree, harness) };
+      return { ...claim, state: transition(paused, { type: "answered", answer: "done", questionId: 1 }).state };
+    }
+    const lastPrompt = (paths: ReturnType<typeof statePaths>) =>
+      readFileSync(join(paths.runs, readdirSync(paths.runs).filter((d) => d.startsWith("7-plan-")).sort().at(-1)!, "prompt.md"), "utf8");
+
+    for (const c of [
+      { name: "a strong-tier resume that meets the session limit", answers: { "claude-fable-5-2": [SESSION, plan] }, before: ["asking-session"] },
+      // The model-only limit takes the next-best model, and that run meets a limit too: afterFallback postpones.
+      { name: "a quota fallback run that is postponed", answers: { "claude-fable-5-2": [FABLE, plan], "claude-opus-5-5": [SESSION] }, before: ["asking-session", undefined] },
+    ]) {
+      it(`waits with the session after ${c.name}, and resumes it after the wait`, async () => {
+        const w = await world(c.answers, "2026-10-29T02:58:53Z");
+        const claim = answeredPlan(w.claim);
+        await writeClaim(w.paths, claim);
+        let r = await step(w.deps, claim);
+        expect(w.adapter.resumes).toEqual(c.before);
+        expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", resumeSession: asking(w.claim.worktree), attempt: 1, rescues: 0 });
+        expect(r.claim.state.history).toEqual(claim.state.history);
+        expect((await readClaim(w.paths, 7))?.state.resumeSession).toEqual(asking(w.claim.worktree));
+        // A commit on origin's main that a fresh preparation would sync the worktree to.
+        git(w.pair.repo, "commit", "--allow-empty", "-q", "-m", "marker");
+        git(w.pair.repo, "push", "-q", "origin", "HEAD:main");
+        const before = head(w.claim.worktree);
+        w.setNow(new Date(Date.parse(r.claim.state.postponedUntil!) + 60_000).toISOString());
+        for (let i = 0; i < 3 && w.adapter.resumes.length === c.before.length; i++) r = await step(w.deps, r.claim);
+        expect(w.adapter.resumes).toEqual([...c.before, "asking-session"]);
+        expect(lastPrompt(w.paths)).toMatch(/^Question #1: done\n\nContinue plan in work mode\./);
+        expect(head(w.claim.worktree)).toBe(before);
+        expect(r.claim.state.resumeSession).toBeNull();
+      }, 60_000);
+    }
+
+    it("a run that is fresh because the harness changed keeps the session when it is postponed or host-refused (AC-5)", async () => {
+      const w = await world({ "claude-fable-5-2": [SESSION, plan] }, "2026-10-29T02:58:53Z");
+      const claim = answeredPlan(w.claim, "pi");
+      await writeClaim(w.paths, claim);
+      const r = await step(w.deps, claim);
+      expect(w.logs.some((l) => l.kind === "resume-fresh")).toBe(true);
+      expect(w.adapter.resumes).toEqual([undefined]);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeSession: asking(w.claim.worktree, "pi") });
+
+      const refused = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T02:58:53Z");
+      const claim2 = answeredPlan(refused.claim, "pi");
+      await writeClaim(refused.paths, claim2);
+      refused.deps.adapterFor = () => ({ ...refused.adapter, hostRefusal: () => "ENOSPC" });
+      await expect(step(refused.deps, claim2)).rejects.toMatchObject({ code: "ENOSPC" });
+      expect(refused.adapter.resumes).toEqual([undefined]);
+      expect((await readClaim(refused.paths, 7))?.state.resumeSession).toEqual(asking(refused.claim.worktree, "pi"));
     }, 60_000);
   });
 
