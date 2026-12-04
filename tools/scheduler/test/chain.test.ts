@@ -2507,3 +2507,66 @@ describe("chain: the answer to a protected-change question is a decision (spec 1
     expect(tech.state).toMatchObject({ recordKind: "technical", answerKind: "technical", history: [] });
   });
 });
+
+describe("spec 125: a block on paths the fix stage named ends by age", () => {
+  const sha = "9".repeat(40);
+  const FAILED = "A required check failed:\ntest\nFAIL x";
+  const fixing = (over: Partial<ChainState> = {}) => at("fix", { track: "spec", pr: pr8, fixes: 1, pendingFixInput: FAILED, ...over });
+  const verdictEvent = (paths = [".github/workflows/ci.yml"]): ChainEvent => ({ type: "stage_ok", stage: "fix", scope: { ok: true }, mainSha: sha, outOfScope: { ok: true }, result: { head_sha: pr8.head_sha, addressed: [], out_of_scope: { cause: "c", paths } } } as ChainEvent);
+  const commentOf = (actions: Action[]) => (actions.find((a) => a.type === "comment") as Extract<Action, { type: "comment" }>).text;
+  const firmwareStop = (): ChainEvent => ({ type: "checks", status: "pending", sensitive: false, at: AT, firmware: { block: "workflow", path: ".github/workflows/hil.yml", files: ["firmware/main/x.c"], main_sha: sha } } as ChainEvent);
+  const aged = (main_sha = sha): ChainEvent => ({ type: "unblocked", main_sha, by: "age" });
+
+  it("AC-1: a verdict's condition says fix and the board gate's missing workflow says gate", () => {
+    expect(transition(fixing(), verdictEvent()).state.blocked?.on).toEqual({ kind: "paths", paths: [".github/workflows/ci.yml"], main_sha: sha, source: "fix" });
+    const gate = transition(at("verify", { track: "issue", pr: pr3 }), firmwareStop());
+    expect(gate.state.blocked?.on).toEqual({ kind: "paths", paths: [".github/workflows/hil.yml"], main_sha: sha, source: "gate" });
+  });
+
+  it("AC-4: a resume by age notes the paths in the history and keeps them as agedPaths", () => {
+    const blocked = transition(fixing(), verdictEvent([".github/workflows/ci.yml", "docs/"])).state;
+    const r = transition(blocked, aged("8".repeat(40)));
+    expect(r.state).toMatchObject({ stage: "verify", checkRerun: null, attempt: 1, blocked: { on: null, since: null, blocks: 1, agedPaths: [".github/workflows/ci.yml", "docs/"] } });
+    expect(r.state.history.at(-1)).toBe(`block ended by age: main did not change .github/workflows/ci.yml, docs/ in 24 h of running time; verifying again on origin/main ${"8".repeat(40)}`);
+    expect(r.actions).toEqual([{ type: "rebase_push" }, { type: "verify" }]);
+    expect(ledgerOf(r.state)).toMatchObject({ blocks: 1 });
+    expect(JSON.stringify(ledgerOf(r.state))).not.toContain("agedPaths");
+    expect(normalizeChainState(JSON.parse(JSON.stringify(r.state))).blocked?.agedPaths).toEqual([".github/workflows/ci.yml", "docs/"]);
+    const claim = { issue: 1, state: r.state, worktree: "/w", started_at: AT, last_activity_at: AT, run_id: null, pendingEvent: aged() };
+    expect(validate("claim", claim)).toEqual({ ok: true });
+  });
+
+  it("AC-4: a resume without by keeps no agedPaths, and a later block drops them", () => {
+    const blocked = transition(fixing(), verdictEvent()).state;
+    const plain = transition(blocked, { type: "unblocked", main_sha: sha });
+    expect(plain.state.blocked?.agedPaths ?? null).toBeNull();
+    expect(plain.state.history).toEqual(blocked.history);
+    const resumed = transition(blocked, aged()).state;
+    const again = transition({ ...resumed, stage: "fix", pendingFixInput: FAILED }, verdictEvent(["package.json"]));
+    expect(again.state.blocked).toMatchObject({ on: { paths: ["package.json"] }, blocks: 2 });
+    expect(again.state.blocked).not.toHaveProperty("agedPaths");
+  });
+
+  it("AC-6: a fix block's comment says when it ends at the latest; main_green and gate comments do not", () => {
+    const one = commentOf(transition(fixing(), verdictEvent()).actions);
+    expect(one.endsWith(` If main has not changed it after 24 hours of scheduler running time, the chain rebases and verifies again anyway (block 1 of ${MAX_BLOCKS}).`)).toBe(true);
+    const two = commentOf(transition(fixing({ blocked: { on: null, since: null, check: null, main_sha: null, blocks: 1 } }), verdictEvent(["a", "b"])).actions);
+    expect(two.endsWith(` If main has not changed any of them after 24 hours of scheduler running time, the chain rebases and verifies again anyway (block 2 of ${MAX_BLOCKS}).`)).toBe(true);
+    const green = commentOf(transition(at("verify", { track: "spec", pr: pr8 }), { type: "checks", status: "failed", log: "test\nx", sensitive: false, at: AT, failedId: 41, main: { sha, failed: ["test"] } }).actions);
+    expect(green.endsWith("The cause has been filed as a finding.")).toBe(true);
+    const gate = commentOf(transition(at("verify", { track: "issue", pr: pr3 }), firmwareStop()).actions);
+    expect(gate.endsWith("This has been filed as a finding.")).toBe(true);
+  });
+
+  it("AC-7: three blocks, each ended by age, then the verdict is a counted fix with the bound noted", () => {
+    let state = fixing();
+    for (let n = 1; n <= MAX_BLOCKS; n++) {
+      const blocked = transition({ ...state, stage: "fix", pendingFixInput: FAILED }, verdictEvent()).state;
+      expect(blocked).toMatchObject({ stage: "blocked", fixes: 0, blocked: { blocks: n } });
+      state = transition(blocked, aged()).state;
+    }
+    const last = transition({ ...state, stage: "fix", pendingFixInput: FAILED }, verdictEvent());
+    expect(last.state).toMatchObject({ stage: "verify", fixes: 1, blocked: { blocks: MAX_BLOCKS } });
+    expect(last.state.history.at(-1)).toBe("block bound reached");
+  });
+});

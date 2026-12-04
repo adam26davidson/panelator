@@ -494,3 +494,30 @@ describe("spec 113 closedWork (AC-6)", () => {
     expect(validate("claim", claim({ ...s, closedWork: [{ branch: "spec-7", head: "a" }] })).ok).toBe(false);
   });
 });
+
+describe("spec 125: the blocked record and claim schemas", () => {
+  const paths = (over: Record<string, unknown> = {}) => ({ kind: "paths" as const, paths: ["a"], main_sha: "a".repeat(40), ...over });
+  const rec = (condition: unknown) => validate("blocked", { issue: 7, state: {}, worktree: "/w", since: "2026-10-12T00:00:00Z", condition, pr: { number: 8, head_sha: "a".repeat(40) } }).ok;
+  const claim = (blocked: Record<string, unknown>, pendingEvent?: unknown) => validate("claim", {
+    issue: 7, state: { ...initialChainState(7), blocked: { on: null, since: null, check: null, main_sha: null, blocks: 1, ...blocked } },
+    worktree: "/w", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null, ...(pendingEvent ? { pendingEvent } : {}),
+  }).ok;
+
+  it("accepts source fix or gate or none, and no other value (AC-1)", () => {
+    for (const over of [{}, { source: "fix" }, { source: "gate" }]) {
+      expect(rec(paths(over))).toBe(true);
+      expect(claim({ on: paths(over) })).toBe(true);
+    }
+    expect(rec(paths({ source: "board" }))).toBe(false);
+    expect(claim({ on: paths({ source: "board" }) })).toBe(false);
+  });
+
+  it("accepts agedPaths and by: age, and no other by (AC-3, AC-4)", () => {
+    expect(claim({ agedPaths: ["a"] })).toBe(true);
+    expect(claim({ agedPaths: null })).toBe(true);
+    expect(claim({ agedPaths: [1] })).toBe(false);
+    const ev = { type: "unblocked", main_sha: "a".repeat(40) };
+    expect(claim({}, { ...ev, by: "age" })).toBe(true);
+    expect(claim({}, { ...ev, by: "path" })).toBe(false);
+  });
+});
