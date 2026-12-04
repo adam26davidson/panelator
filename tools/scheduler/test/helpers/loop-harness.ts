@@ -113,7 +113,6 @@ export async function waitFor(conditions: Record<string, () => boolean | Promise
 /** Spec 120 AC-1: waits until the scheduler's active set holds exactly `held` runs (and any further conditions). */
 export const settled = (s: { readonly active: number }, held = 0, more: Record<string, () => boolean | Promise<boolean>> = {}) =>
   waitFor({ [`active runs: ${held}`]: () => s.active === held, ...more }, 20_000);
-export const settle = () => new Promise((r) => setTimeout(r, 100));
 export const logLines = (paths: { questionsLog: string }) => { try { return readFileSync(paths.questionsLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 export const labelCalls = (gh: { calls: { method: string; url: string; body: unknown }[] }, n: number) =>
   gh.calls.filter((c) => c.url.startsWith(`/repos/o/r/issues/${n}/labels`)).map((c) => (c.method === "POST" ? `+${(c.body as { labels: string[] }).labels.join(",")}` : `-${decodeURIComponent(c.url.split("/").pop()!)}`));
