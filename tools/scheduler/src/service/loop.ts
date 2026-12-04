@@ -25,6 +25,7 @@ import {record} from '../events/store.ts';
 import {backfillEvents} from '../events/backfill.ts';
 import { rankIssues, classifyWork, classOf } from "../shortlist/rank.ts";
 import type { IssueData } from "../types.ts";
+import type { BlockCondition } from "../chain/types.ts";
 import { selectEligible } from "../shortlist/select.ts";
 import { listClaims, readClaim, removeClaim, writeClaim, type Claim, type Outage } from "../state/claims.ts";
 import { CEILING_MIN_FAILURES, CEILING_MIN_SPAN_MS, DISK_FULL, forgiveTransientChainErrors, outageBackoffS, OUTAGE_ALARM_MS, OUTAGE_CEILING_MS, PAST_CEILING, failureCause, outageAgeMs, transientCause } from "../chain/transient.ts";
@@ -90,6 +91,9 @@ export interface SchedulerDeps extends DriverDeps {
 
 /** Spec 060 AC-7: main's checks are read for a blocked record at most this often while main's head stays the same. */
 export const BLOCK_RECHECK_S = 1800;
+
+/** Spec 125 AC-2: a block on paths a fix named ends once it is this old in running time, whatever main did. */
+export const BLOCK_PATHS_MAX_S = 86400;
 
 /** I3: a token this close to expiry is refreshed at the start of a tick. */
 export const TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;
@@ -579,18 +583,18 @@ export class Scheduler {
         const heldNow = new Set([...(await listClaims(d.paths)).map((c) => c.issue), ...this.#active.keys()]).size + this.#activeStanding.size;
         if (heldNow >= slots) continue;
         const head = execFileSync("git", ["rev-parse", "origin/main"], { cwd: d.repoDir, encoding: "utf8" }).trim();
-        const { holds, rec: next } = await this.#blockHolds(rec, head);
+        const { holds, rec: next, by } = await this.#blockHolds(rec, head);
         if (next !== rec) await writeBlocked(d.paths, next);
         if (!holds) continue;
         const now = d.now().toISOString();
         const claim: Claim = {
           issue: rec.issue, state: rec.state, worktree: rec.worktree, started_at: now, last_activity_at: now, run_id: null,
-          pendingEvent: { type: "unblocked", main_sha: head },
+          pendingEvent: { type: "unblocked", main_sha: head, ...(by ? { by } : {}) },
         };
         await writeClaim(d.paths, claim);
         await removeBlocked(d.paths, rec.issue);
-        d.serviceLog.write({ kind: "unblocked", issue: rec.issue, condition: rec.condition, main_sha: head });
-        await record(d.paths, "block.ended", d.now(), { kind: rec.condition.kind, main_sha: head }, { issue: rec.issue });
+        d.serviceLog.write({ kind: "unblocked", issue: rec.issue, condition: rec.condition, main_sha: head, ...(by ? { by } : {}) });
+        await record(d.paths, "block.ended", d.now(), { kind: rec.condition.kind, main_sha: head, ...(by ? { by } : {}) }, { issue: rec.issue });
         await record(d.paths, "issue.claimed", d.now(), {}, { issue: rec.issue });
         info.claimed.push(rec.issue);
         this.#start(claim);
@@ -600,24 +604,36 @@ export class Scheduler {
     }
   }
 
+  /** Spec 060 AC-7: whether main changed, since the block, a file equal to or under one of the condition's paths. */
+  #pathsChanged(issue: number, c: Extract<BlockCondition, { kind: "paths" }>, head: string): boolean {
+    const d = this.#deps;
+    if (head === c.main_sha) return false;
+    if (!c.main_sha) return true;
+    let changed: string[];
+    try {
+      changed = execFileSync("git", ["diff", "--name-only", c.main_sha, head], { cwd: d.repoDir, encoding: "utf8" }).split("\n").filter(Boolean);
+    } catch (e) {
+      // A base the checkout no longer has: the chain verifies again rather than wait for ever.
+      d.serviceLog.write({ kind: "blocked-diff-failed", issue, error: (e as Error).message });
+      return true;
+    }
+    return changed.some((f) => c.paths.some((p) => f === p || (p.endsWith("/") && f.startsWith(p))));
+  }
+
   /** Whether a record's condition holds on main's head; the record comes back changed when a read was made. */
-  async #blockHolds(rec: BlockedRecord, head: string): Promise<{ holds: boolean; rec: BlockedRecord }> {
+  async #blockHolds(rec: BlockedRecord, head: string): Promise<{ holds: boolean; rec: BlockedRecord; by?: "age" }> {
     const d = this.#deps;
     const c = rec.condition;
     // Spec 070 AC-6: a board block resumes once the board is back.
     if (c.kind === "board") return { holds: !boardHeld(await readBoard(d.paths)), rec };
     if (c.kind === "paths") {
-      if (head === c.main_sha) return { holds: false, rec };
-      if (!c.main_sha) return { holds: true, rec };
-      let changed: string[];
-      try {
-        changed = execFileSync("git", ["diff", "--name-only", c.main_sha, head], { cwd: d.repoDir, encoding: "utf8" }).split("\n").filter(Boolean);
-      } catch (e) {
-        // A base the checkout no longer has: the chain verifies again rather than wait for ever.
-        d.serviceLog.write({ kind: "blocked-diff-failed", issue: rec.issue, error: (e as Error).message });
-        return { holds: true, rec };
-      }
-      return { holds: changed.some((f) => c.paths.some((p) => f === p || (p.endsWith("/") && f.startsWith(p)))), rec };
+      if (this.#pathsChanged(rec.issue, c, head)) return { holds: true, rec };
+      // Spec 125 AC-2: the board gate's path is a fact it read; a fix's paths are a guess, so that block also ends by age.
+      if (c.source === "gate") return { holds: false, rec };
+      const at = d.now().getTime();
+      // Running time only (spec 100 AC-7); a `since` that is no time gives NaN, and the chain verifies again.
+      const age = at - Date.parse(rec.since) - d.host!.downtimeMs(rec.since, at);
+      return Number.isNaN(age) || age >= BLOCK_PATHS_MAX_S * 1000 ? { holds: true, rec, by: "age" } : { holds: false, rec };
     }
     const now = d.now();
     const moved = head !== (rec.checked_sha ?? c.main_sha);

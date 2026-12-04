@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { agentsDir } from "../src/config.ts";
-import { BLOCK_RECHECK_S, Scheduler, type SchedulerDeps } from "../src/service/loop.ts";
+import { BLOCK_PATHS_MAX_S, BLOCK_RECHECK_S, Scheduler, type SchedulerDeps } from "../src/service/loop.ts";
+import { recordDowntime } from "../src/service/host.ts";
+import { openIndex } from "../src/events/index.ts";
 import { listClaims, readClaim, writeClaim } from "../src/state/claims.ts";
 import { statePaths } from "../src/state/paths.ts";
 import { initialChainState } from "../src/chain/machine.ts";
@@ -319,6 +321,101 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
     await h.s.tick();
     expect(await readClaim(h.paths, 7)).toBeNull();
     expect(await listBlocked(h.paths)).toHaveLength(1);
+  }, 30_000);
+
+  const SINCE = "2026-10-12T12:00:00.000Z";
+  const after = (s: number) => new Date(Date.parse(SINCE) + s * 1000);
+  const ageRoutes = () => routes([waiting(["validated", "class:product", "in-progress"])]);
+  const eventsOf = (h: Harness, kind: string) => {
+    const db = openIndex(h.paths);
+    const rows = db.prepare("SELECT payload FROM events WHERE issue = 7 AND kind = ? ORDER BY at, rowid").all(kind) as { payload: string }[];
+    db.close();
+    return rows.map((r) => JSON.parse(r.payload));
+  };
+  const expectAgeResume = async (h: Harness, main: string) => {
+    expect(await listBlocked(h.paths)).toEqual([]);
+    expect((await readClaim(h.paths, 7))!.pendingEvent).toStrictEqual({ type: "unblocked", main_sha: main, by: "age" });
+    expect(serviceRecords(h.paths).find((r) => r.kind === "unblocked")).toMatchObject({ issue: 7, condition: { kind: "paths" }, main_sha: main, by: "age" });
+    expect(eventsOf(h, "block.ended")).toStrictEqual([{ kind: "paths", main_sha: main, by: "age" }]);
+  };
+
+  it.each([
+    ["main unmoved", { source: "fix" as const }, false],
+    ["main moved on an unnamed file", { source: "fix" as const }, true],
+    ["a record with no source", {}, false],
+  ])("spec 125 AC-2, AC-3: %s: a paths block holds by age at 24 h and not before", async (_name, source, move) => {
+    const h = await setup(ageRoutes(), 1, holdingDrive().drive);
+    await block(h, { kind: "paths", paths: ["a.txt.never"], main_sha: mainHead(h), ...source }, { since: SINCE });
+    if (move) moveMain(h, { "README.md": "x\n" });
+    await h.s.tick();
+    h.setNow(after(BLOCK_PATHS_MAX_S - 1));
+    const [before] = await listBlocked(h.paths);
+    expect((await h.s.tick()).claimed).toEqual([]);
+    expect(await listBlocked(h.paths)).toStrictEqual([before]);
+    h.setNow(after(BLOCK_PATHS_MAX_S));
+    expect((await h.s.tick()).claimed).toEqual([7]);
+    await expectAgeResume(h, mainHead(h));
+  }, 30_000);
+
+  it("spec 125 AC-3: a named file changed after 24 h resumes by the path, with no by", async () => {
+    const h = await setup(ageRoutes(), 1, holdingDrive().drive);
+    await block(h, { kind: "paths", paths: ["a.txt.named"], main_sha: mainHead(h), source: "fix" }, { since: SINCE });
+    h.setNow(after(BLOCK_PATHS_MAX_S));
+    moveMain(h, { "a.txt.named": "x\n" });
+    expect((await h.s.tick()).claimed).toEqual([7]);
+    expect((await readClaim(h.paths, 7))!.pendingEvent).toStrictEqual({ type: "unblocked", main_sha: mainHead(h) });
+    expect(serviceRecords(h.paths).find((r) => r.kind === "unblocked")).not.toHaveProperty("by");
+    expect(eventsOf(h, "block.ended")).toStrictEqual([{ kind: "paths", main_sha: mainHead(h) }]);
+  }, 30_000);
+
+  it("spec 125 AC-2: downtime inside the wait postpones the age resume by as much", async () => {
+    const h = await setup(ageRoutes(), 1, holdingDrive().drive);
+    await block(h, { kind: "paths", paths: ["a.txt.never"], main_sha: mainHead(h), source: "fix" }, { since: SINCE });
+    await recordDowntime(h.paths, { from: after(3600).toISOString(), to: after(3 * 3600).toISOString(), reason: "sleep" });
+    h.setNow(after(BLOCK_PATHS_MAX_S + 2 * 3600 - 1));
+    expect((await h.s.tick()).claimed).toEqual([]);
+    h.setNow(after(BLOCK_PATHS_MAX_S + 2 * 3600));
+    expect((await h.s.tick()).claimed).toEqual([7]);
+    await expectAgeResume(h, mainHead(h));
+  }, 30_000);
+
+  it("spec 125 AC-2: a since that is not a time holds by age", async () => {
+    const h = await setup(ageRoutes(), 1, holdingDrive().drive);
+    await block(h, { kind: "paths", paths: ["a.txt.never"], main_sha: mainHead(h), source: "fix" }, { since: "unknown" });
+    expect((await h.s.tick()).claimed).toEqual([7]);
+    await expectAgeResume(h, mainHead(h));
+  }, 30_000);
+
+  it("spec 125 AC-2: neither a gate block nor a main_green block is ended by age", async () => {
+    const world = { calls: [] as string[], conclusion: "failure" as string | null, status: "completed" };
+    const h = await setup([...ageRoutes(), checkRoute(world)], 1, holdingDrive().drive);
+    h.deps.cfg.required_checks = ["test"];
+    for (const condition of [{ kind: "paths", paths: ["a.txt.never"], main_sha: mainHead(h), source: "gate" }, { kind: "main_green", check: "test", main_sha: mainHead(h) }] as const) {
+      await block(h, condition as BlockedRecord["condition"], { since: SINCE });
+      h.setNow(after(2 * BLOCK_PATHS_MAX_S));
+      expect((await h.s.tick()).claimed).toEqual([]);
+      expect(await listBlocked(h.paths)).toHaveLength(1);
+    }
+    expect(world.calls).toHaveLength(1);
+  }, 30_000);
+
+  it("spec 125 AC-2: full slots test nothing; the first tick with a free slot resumes by age", async () => {
+    const log = grantLog();
+    const h = await setup(routes([waiting(["validated", "class:product", "in-progress"]), issue(4, ["validated", "class:product", "in-progress"])]), 1, log.drive);
+    // The clock is moved first, so the claim in the slot is fresh and not judged stalled.
+    h.setNow(after(BLOCK_PATHS_MAX_S));
+    await readyClaim(h, 4);
+    await block(h, { kind: "paths", paths: ["a.txt.never"], main_sha: mainHead(h), source: "fix" }, { since: SINCE });
+    await h.s.tick();
+    await settled(h.s, 1);
+    expect(await listBlocked(h.paths)).toHaveLength(1);
+    await rmClaim(h, 4);
+    await log.release("chain:4", h.s);
+    const t = await h.s.tick();
+    await settled(h.s, 1);
+    expect(t.claimed).toEqual([7]);
+    await expectAgeResume(h, mainHead(h));
+    await log.release("chain:7", h.s);
   }, 30_000);
 
   it("drops the record of a closed issue", async () => {
