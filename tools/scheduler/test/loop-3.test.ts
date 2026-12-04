@@ -6,7 +6,7 @@ import { listClaims, writeClaim } from "../src/state/claims.ts";
 import { initialChainState, ledgerOf } from "../src/chain/machine.ts";
 import { writeLedger } from "../src/state/ledger.ts";
 import { watchTickErrors } from "./helpers/tick-errors.ts";
-import { issue, routes, setup, settle, dns, serviceRecords, outageSetup } from "./helpers/loop-harness.ts";
+import { issue, routes, setup, settled, dns, serviceRecords, outageSetup } from "./helpers/loop-harness.ts";
 
 describe("Scheduler.tick: transient failures (spec 015)", () => {
 
@@ -19,7 +19,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     const waits: number[] = [];
     for (let i = 1; i <= MAX_CHAIN_FAILURES + 2; i++) {
       const tick = await t.s.tick();
-      await settle();
+      await settled(t.s);
       expect(tick.released).toEqual([]);
       expect(calls).toBe(i);
       const c = await t.claim();
@@ -30,7 +30,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       // Not started again before retry_at.
       t.advance(waits.at(-1)! - 1);
       await t.s.tick();
-      await settle();
+      await settled(t.s);
       expect(calls).toBe(i);
       t.advance(1);
     }
@@ -44,7 +44,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     expect(serviceRecords(t.paths).find((r) => r.kind === "chain-error")).toBeUndefined();
     failing = false;
     await t.s.tick();
-    await settle();
+    await settled(t.s);
     expect((await t.claim()).outage).toBeUndefined();
     expect(serviceRecords(t.paths).filter((r) => r.kind === "transient-outage-over")).toEqual([
       expect.objectContaining({ issue: 7, since: "2026-10-12T12:00:00.000Z", failures: MAX_CHAIN_FAILURES + 2 }),
@@ -57,7 +57,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     const counts: (number | null)[] = [];
     for (let i = 0; i < 6; i++) {
       await t.s.tick();
-      await settle();
+      await settled(t.s);
       const c = await t.claim();
       if (!c) break;
       counts.push(c.state.chainFailures?.count ?? null);
@@ -74,7 +74,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     const t = await outageSetup(async () => { throw dns(); });
     for (let i = 0; i < 12; i++) {
       await t.s.tick();
-      await settle();
+      await settled(t.s);
       t.advance(1800);
     }
     const c = await t.claim();
@@ -95,7 +95,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     const t = await outageSetup(async () => { throw diskFull(); });
     for (let i = 0; i < 3; i++) {
       await t.s.tick();
-      await settle();
+      await settled(t.s);
       t.advance(600);
     }
     const c = await t.claim();
@@ -117,7 +117,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     const t = await outageSetup(async () => { throw script.shift() ?? diskFull(); });
     for (let i = 0; i < 2; i++) {
       await t.s.tick();
-      await settle();
+      await settled(t.s);
       if (i === 0) expect((await t.claim()).outage).toMatchObject({ count: 1, alarmed: false });
       t.advance(600);
     }
@@ -138,7 +138,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     // spanning at least 30 minutes, still count nothing.
     for (let i = 1; i <= 2; i++) {
       await t.s.tick();
-      await settle();
+      await settled(t.s);
       const c = await t.claim();
       expect(c.state.chainFailures).toBeNull();
       expect(c.outage).toMatchObject({ since, count: 40 + i, past_ceiling: { failures: i } });
@@ -147,7 +147,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     }
     for (let i = 1; i <= MAX_CHAIN_FAILURES; i++) {
       expect((await t.s.tick()).released).toEqual([]);
-      await settle();
+      await settled(t.s);
       const c = await t.claim();
       expect(c.state.chainFailures).toEqual({ count: i, last: LAST });
       expect(c.outage).toMatchObject({ since, count: 42 + i, ceiling: true });
@@ -158,7 +158,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     const findings = readFileSync(t.paths.findingsQueue, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(findings.filter((f) => f.finding.what.startsWith("transient failures outlast the retry ceiling while the host probe passes: "))).toHaveLength(1);
     expect((await t.s.tick()).released).toEqual([7]);
-    await settle();
+    await settled(t.s);
     expect(serviceRecords(t.paths).filter((r) => r.kind === "chain-error")).toHaveLength(1);
     const ledger = JSON.parse(readFileSync(join(t.paths.escalations, "7.json"), "utf8"));
     expect(ledger.chainErrors).toBe(1);
@@ -166,7 +166,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     // Claimed again: the release past the ceiling is not forgiven, so the next one abandons the issue.
     open = true;
     const reclaim = await t.s.tick();
-    await settle();
+    await settled(t.s);
     expect(reclaim).toMatchObject({ claimed: [7] });
     const again = (await listClaims(t.paths)).find((c) => c.issue === 7)!;
     expect(again.state.chainErrors).toBe(1);
@@ -180,7 +180,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     await writeClaim(t.paths, { ...c0, pendingEvent: { type: "chain_error", error: "boom" }, outage: { since, count: 40, last: "getaddrinfo EAI_AGAIN api.github.com", retry_at: since, alarmed: true } });
     for (let i = 0; i < 6; i++) {
       await t.s.tick();
-      await settle();
+      await settled(t.s);
       t.advance(1800);
     }
     expect(t.notifications.filter((n) => n.gate === "chain_error")).toHaveLength(1);
@@ -209,7 +209,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       t.deps.fetchOrigin = async () => { throw dns(); };
       w2.allow(/freshness/);
       await s.tick();
-      await settle();
+      await settled(s);
       expect(flushes).toBe(2);
       reject = true;
       t.advance(30);
@@ -239,7 +239,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       w2.allow(/freshness/);
       t.setProbe("EAI_AGAIN");
       await s.tick();
-      await settle();
+      await settled(s);
       t.advance(30 * 3600);
       await s.tick();
       await s.tick();
@@ -256,7 +256,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       t.setProbe(null);
       t.advance(1800);
       await s.tick();
-      await settle();
+      await settled(s);
       expect(serviceRecords(t.paths).filter((r) => r.kind === "host-resumed")).toHaveLength(1);
       expect(sent).toHaveLength(1);
       expect(sent[0]).toMatch(/^infra: host\nqueued \S+, cleared \S+\n\nThe scheduler is paused: the host cannot work \(EAI_AGAIN\)/);
@@ -284,7 +284,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     const t = await outageSetup(async () => { throw dns(); });
     for (let i = 0; i < 4; i++) {
       const tick = await t.s.tick();
-      await settle();
+      await settled(t.s);
       expect(tick.released).toEqual([]);
       t.advance(5400);
     }
