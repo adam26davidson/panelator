@@ -38,8 +38,12 @@ describe("a flashing run (AC-12)", () => {
     const res = await runHil(input(), r.deps);
     expect(res).toMatchObject({
       outcome: "pass", kind: "pr", sha: SHA, run_id: 9,
-      board: { status: "ok", firmware_sha: SHA, uptime_s: 5, resets: 0, free_heap: 200000, free_psram: 8000000 },
-      tests: [{ name: "boot-banner", status: "pass" }],
+      board: { status: "ok", firmware_sha: SHA, uptime_s: 15, resets: 0, free_heap: 200000, free_psram: 8000000 },
+      tests: [
+        { name: "boot-banner", status: "pass" },
+        { name: "panel-boot", status: "pass" },
+        { name: "frame-rate", status: "pass" },
+      ],
     });
     expect(r.flasher.calls.filter((c) => c.startsWith("flash"))).toHaveLength(1);
     expect(r.serial.opens[0]).toEqual({ port: BOARD, options: { reset: true } });

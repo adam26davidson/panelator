@@ -220,8 +220,9 @@ void app_main(void) {
   }
 
   const int32_t resets = update_reset_count(reason);
+  /* The panel first: the first status line then covers start-up, and every later window a running loop. */
+  start_panel();
   if (!task_create(&k_tasks[TASK_STATUS], status_task, (void*)(intptr_t)resets, NULL)) {
     ESP_LOGE(TAG, "status task not created");
   }
-  start_panel();
 }
