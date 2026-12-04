@@ -31,7 +31,7 @@ sdk/rust/            Widget SDK (primary)
 sdk/assemblyscript/  Widget SDK (secondary)
 widgets/             Built-in widgets, written against the SDK
 schemas/             JSON Schema generated from Rust types
-hardware/            Carrier PCB (CERN-OHL-S)
+hardware/            Carrier board design (CERN-OHL-S v2)
 ```
 
 ## Running the web app
@@ -40,11 +40,14 @@ Start it with `pnpm -F @panelator/web dev`; `web/README.md` lists its checks.
 
 ## Licence
 
-Software: Apache-2.0 (see [LICENSE](LICENSE)). Hardware under `hardware/`:
-CERN-OHL-S, added when the hardware files move in.
+Software: Apache-2.0 (see [LICENSE](LICENSE)). Everything under `hardware/`:
+CERN-OHL-S v2 (see [hardware/LICENSE](hardware/LICENSE) and
+[hardware/README.md](hardware/README.md)).
 
 ## Predecessor
 
 Panelator grows out of
 [char-matrix-dashboard](https://github.com/adam26davidson/char-matrix-dashboard),
 a desktop dashboard that streamed 1-bit frames to the same panel over UDP.
+
+The carrier design that began there now lives in `hardware/`.
