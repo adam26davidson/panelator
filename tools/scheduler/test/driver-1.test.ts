@@ -344,11 +344,12 @@ describe("driver: quota (spec 013)", () => {
     const lastPrompt = (paths: ReturnType<typeof statePaths>) =>
       readFileSync(join(paths.runs, readdirSync(paths.runs).filter((d) => d.startsWith("7-plan-")).sort().at(-1)!, "prompt.md"), "utf8");
 
-    for (const c of [
+    const cases: { name: string; answers: Record<string, unknown[]>; before: (string | undefined)[] }[] = [
       { name: "a strong-tier resume that meets the session limit", answers: { "claude-fable-5-2": [SESSION, plan] }, before: ["asking-session"] },
       // The model-only limit takes the next-best model, and that run meets a limit too: afterFallback postpones.
       { name: "a quota fallback run that is postponed", answers: { "claude-fable-5-2": [FABLE, plan], "claude-opus-5-5": [SESSION] }, before: ["asking-session", undefined] },
-    ]) {
+    ];
+    for (const c of cases) {
       it(`waits with the session after ${c.name}, and resumes it after the wait`, async () => {
         const w = await world(c.answers, "2026-10-29T02:58:53Z");
         const claim = answeredPlan(w.claim);
