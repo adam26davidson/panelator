@@ -1,0 +1,95 @@
+menu "Panelator panel"
+
+    config PANELATOR_PANEL_WIDTH
+        int "LEDs across one panel"
+        range 1 65536
+        default 128
+
+    config PANELATOR_PANEL_HEIGHT
+        int "LEDs down one panel"
+        range 2 65536
+        default 64
+
+    config PANELATOR_PANEL_CHAIN
+        int "Panels chained side by side"
+        range 1 65536
+        default 1
+
+    config PANELATOR_PANEL_SCAN
+        int "Rows per scan group (32 means 1/32 scan)"
+        range 1 32768
+        default 32
+        help
+            Must be half the panel's height: the only scan the library's standard driver drives.
+
+    choice PANELATOR_PANEL_DRIVER
+        prompt "Driver chip"
+        default PANELATOR_PANEL_DRIVER_FM6126A
+
+        config PANELATOR_PANEL_DRIVER_SHIFTREG
+            bool "shiftreg"
+        config PANELATOR_PANEL_DRIVER_FM6124
+            bool "fm6124"
+        config PANELATOR_PANEL_DRIVER_FM6126A
+            bool "fm6126a"
+        config PANELATOR_PANEL_DRIVER_ICN2038S
+            bool "icn2038s"
+        config PANELATOR_PANEL_DRIVER_MBI5124
+            bool "mbi5124"
+        config PANELATOR_PANEL_DRIVER_DP3246
+            bool "dp3246"
+    endchoice
+
+    choice PANELATOR_PANEL_CLOCK
+        prompt "Pixel clock"
+        default PANELATOR_PANEL_CLOCK_8M
+
+        config PANELATOR_PANEL_CLOCK_8M
+            bool "8 MHz"
+        config PANELATOR_PANEL_CLOCK_10M
+            bool "10 MHz"
+        config PANELATOR_PANEL_CLOCK_16M
+            bool "16 MHz"
+        config PANELATOR_PANEL_CLOCK_20M
+            bool "20 MHz"
+    endchoice
+
+    config PANELATOR_PANEL_CLOCK_HZ
+        int
+        default 8000000 if PANELATOR_PANEL_CLOCK_8M
+        default 10000000 if PANELATOR_PANEL_CLOCK_10M
+        default 16000000 if PANELATOR_PANEL_CLOCK_16M
+        default 20000000 if PANELATOR_PANEL_CLOCK_20M
+
+    config PANELATOR_PANEL_CLKPHASE
+        bool "Clock edge (the library's clkphase)"
+        default n
+
+    config PANELATOR_PANEL_LATCH_BLANKING
+        int "Clocks blanked around the latch"
+        range 1 8
+        default 3
+
+    config PANELATOR_PANEL_COLOR_DEPTH
+        int "Bits a channel in the driver"
+        range 2 12
+        default 8
+
+    config PANELATOR_PANEL_MIN_REFRESH_HZ
+        int "The refresh rate the driver must reach"
+        range 1 1000
+        default 60
+
+    config PANELATOR_BOOT_BRIGHTNESS
+        int "Brightness at boot (0 to 255)"
+        range 0 255
+        default 15
+        help
+            The panel boots at this value and nothing raises it. 15 is safe with the board powered from USB alone.
+
+    config PANELATOR_CONTENT_HZ
+        int "Content frames per second"
+        range 1 120
+        default 60
+
+endmenu

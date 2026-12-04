@@ -37,3 +37,22 @@ describe("the board definition (AC-1)", () => {
     expect(outside).toEqual([]);
   });
 });
+
+describe("the panel configuration is read in one place (AC-2)", () => {
+  it("names the panel's Kconfig symbols in panel_config.c only", () => {
+    const using = filesMatching(/CONFIG_PANELATOR_(PANEL_|BOOT_BRIGHTNESS|CONTENT_HZ)/);
+    expect(using).toEqual(["firmware/components/panel/panel_config.c"]);
+  });
+});
+
+describe("the HUB75 library is behind one file (AC-4)", () => {
+  it("is included by panel_hub75.cpp only", () => {
+    expect(filesMatching(/#\s*include\s*[<"][^<>"]*(ESP32-HUB75|ESP32-VirtualMatrixPanel)/)).toEqual(["firmware/components/panel/panel_hub75.cpp"]);
+  });
+
+  it("is pinned by a full commit hash", () => {
+    const manifest = read("firmware/components/panel/idf_component.yml");
+    expect(manifest).toMatch(/ESP32-HUB75-MatrixPanel-DMA:\n\s+git: https:\/\/github\.com\/mrfaptastic\/\S+\n\s+version: [0-9a-f]{40}\b/);
+    expect(read("firmware/dependencies.lock")).toContain(/version: ([0-9a-f]{40})/.exec(manifest)![1]);
+  });
+});
