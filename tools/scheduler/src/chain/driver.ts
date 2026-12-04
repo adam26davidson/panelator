@@ -53,7 +53,7 @@ import type {
   AgentStageName, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
 import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, branchOf, heldOn, initialChainState, ledgerOf, transition } from "./machine.ts";
-import { transientRun } from "./transient.ts";
+import { HARNESS_AUTH, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker } from "./question.ts";
 import type { Action, ChainEvent, ChainState } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
@@ -978,7 +978,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
     throw Object.assign(new Error(`host refused every shell command in run ${r.runId}`), { code: DISK_FULL });
   };
   /**
-   * Spec 092 AC-1 to AC-3: a run whose harness could not reach the model API is no result of the work: undo, keep an implement
+   * Spec 092 AC-1 to AC-3 (and spec 118 AC-3 for a login that failed): a run whose harness could not reach the model API is no result of the work: undo, keep an implement
    * run's commits, restore the session, log, and reject the step as a transient error (spec 015 AC-5's path).
    */
   const rejectTransient = async (r: StageOutcome): Promise<void> => {
@@ -994,6 +994,8 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
     state.resumeSession = resumeBefore;
     deps.log({ kind: "stage-transient", issue: claim.issue, stage, attempt, run_id: r.runId, cause });
     await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
+    // Spec 118 AC-3: no `status`, since a 4xx on the error would make `transientCause` call it genuine.
+    if (cause === HARNESS_AUTH) throw Object.assign(new Error(`run ${r.runId} could not authenticate the harness: ${reason}`), { code: HARNESS_AUTH });
     const status = r.judgement.apiErrorStatus;
     throw Object.assign(new Error(`run ${r.runId} could not reach the model API: ${reason}`), status !== null && status >= 500 && status <= 599 ? { status } : {});
   };

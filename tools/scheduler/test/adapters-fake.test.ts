@@ -12,6 +12,13 @@ describe("fakeAdapter", () => {
     expect(a.judge([], 1, false).outcome).toBe("failed");
     expect(a.judge([], 0, true).outcome).toBe("timeout");
   });
+  it("scripts authFailed on a failed judgement only (spec 118 AC-1)", () => {
+    const auth = fakeAdapter({ events: [], scriptPath: "/s.ts", authFailed: true });
+    expect(auth.judge([], 1, false).authFailed).toBe(true);
+    expect(auth.judge([], 0, false).authFailed).toBeUndefined();
+    expect(auth.judge([], 0, true).authFailed).toBeUndefined();
+    expect(a.judge([], 1, false).authFailed).toBeUndefined();
+  });
   it("counts turns only when turnEndType is set", () => {
     expect(a.isTurnEnd).toBeUndefined();
     const t = fakeAdapter({ events: [], scriptPath: "/s.ts", turnEndType: "turn_end" });

@@ -43,6 +43,7 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
 - An `infra_alarm` of kind `network_outage`: it is the outage alarm. An outage that continues past
   that alarm is a finding, not an action.
 - An `infra_alarm` of kind `host_outage`: the scheduler's own pause notice. Its host probe failed (GitHub unreachable), so it paused all work and resumes by itself when the probe passes. Take no action; an outage that continues is a finding, not an action.
+- An `infra_alarm` of kind `harness_auth`: the scheduler's own pause notice for an ended Claude login. The maintainer has the sign-in steps; take no action.
 - An `infra_alarm` of kind `aws_forecast_over_cap` (payload `{forecast_usd, cap_usd, actual_usd,
   reserved_usd, days_to_cap}`): the month's forecast is over the cap. Request `aws_scale {reservation_id,
   direction: "down"}` for the open reservations in `aws.reservations` whose `scale.state` is `up`,

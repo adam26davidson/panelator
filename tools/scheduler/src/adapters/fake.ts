@@ -9,6 +9,8 @@ export interface FakeOptions {
   eventsFile?: string;
   /** When set, records of this type count as turn ends (lets runner tests exercise max_turns). */
   turnEndType?: string;
+  /** Spec 118 AC-1: a failed run is judged as one whose harness could not authenticate. */
+  authFailed?: boolean;
 }
 
 const rec = (e: unknown): Record<string, unknown> => (typeof e === "object" && e !== null ? (e as Record<string, unknown>) : {});
@@ -30,7 +32,7 @@ export function fakeAdapter(opts: FakeOptions): Adapter & { opts: FakeOptions; r
     },
     judge(_events, exitCode, timedOut) {
       if (timedOut) return { outcome: "timeout", reason: "stage timeout", apiErrorStatus: null, finalText: null };
-      if (exitCode !== 0) return { outcome: "failed", reason: `exit ${exitCode}`, apiErrorStatus: null, finalText: null };
+      if (exitCode !== 0) return { outcome: "failed", reason: `exit ${exitCode}`, apiErrorStatus: null, finalText: null, ...(opts.authFailed ? { authFailed: true as const } : {}) };
       return { outcome: "ok", reason: null, apiErrorStatus: null, finalText: "fake" };
     },
     usage() {

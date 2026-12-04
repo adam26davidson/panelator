@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { RequestError } from "octokit";
-import { forgiveTransientChainErrors, outageBackoffS, OUTAGE_ALARM_MS, OUTAGE_CEILING_MS, failureCause, transientCause, transientRun } from "../src/chain/transient.ts";
+import { join } from "node:path";
+import { claudeAdapter } from "../src/adapters/claude.ts";
+import { readJsonlFile } from "../src/adapters/jsonl.ts";
+import { forgiveTransientChainErrors, outageBackoffS, OUTAGE_ALARM_MS, OUTAGE_CEILING_MS, failureCause, transientCause, transientRun, HARNESS_AUTH } from "../src/chain/transient.ts";
 import { ledgerOf, initialChainState, POSTPONE_WAIT_S } from "../src/chain/machine.ts";
 
 const errno = (code: string, message = `${code} x`) => Object.assign(new Error(message), { code });
@@ -178,5 +181,25 @@ describe("outageAgeMs (spec 100 AC-8)", () => {
     const { outageAgeMs } = await import("../src/chain/transient.ts");
     expect(outageAgeMs("2026-11-01T00:00:00Z", Date.parse("2026-11-02T06:00:00Z"), 29 * 3600_000)).toBe(3600_000);
     expect(outageAgeMs("2026-11-01T00:00:00Z", Date.parse("2026-11-01T01:00:00Z"), 5 * 3600_000)).toBe(0);
+  });
+});
+
+describe("a run whose harness login failed (spec 118 AC-2)", () => {
+  const failed = (apiErrorStatus: number | null, over: object = {}) => ({ outcome: "failed" as const, reason: "no", apiErrorStatus, finalText: null, ...over });
+  it("is transient with HARNESS_AUTH for the recorded stream and for a 401", async () => {
+    const records = (await readJsonlFile(join(import.meta.dirname, "fixtures", "streams", "claude-auth-failed.jsonl"))).records;
+    expect(HARNESS_AUTH).toBe("HARNESS_AUTH");
+    expect(transientRun(claudeAdapter.judge(records, 1, false))).toBe(HARNESS_AUTH);
+    expect(transientRun(failed(401, { authFailed: true }))).toBe(HARNESS_AUTH);
+  });
+  it("leaves every other 4xx genuine", () => {
+    expect(transientRun(failed(400))).toBeNull();
+    expect(transientRun(failed(429))).toBeNull();
+    expect(transientRun(failed(401))).toBeNull();
+  });
+  it("is a transient cause by the error's code only, never by a message or stderr that holds the word", () => {
+    expect(transientCause(errno(HARNESS_AUTH, "run x could not authenticate the harness: y"))).toBe(HARNESS_AUTH);
+    expect(transientCause(new Error("the label HARNESS_AUTH in a message"))).toBeNull();
+    expect(transientCause(Object.assign(new Error("x"), { stderr: "HARNESS_AUTH" }))).toBeNull();
   });
 });

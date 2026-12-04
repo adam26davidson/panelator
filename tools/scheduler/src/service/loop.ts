@@ -84,6 +84,8 @@ export interface SchedulerDeps extends DriverDeps {
   console?: { pusher: ConsolePusher; view: { issues: Map<number, { title: string; class: string }>; next: number[] } };
   /** Spec 100: the host probe the default monitor uses (null when the host can work, else the cause); test seam, bin supplies a monitor with the real probe. */
   probeHost?: () => Promise<string | null>;
+  /** Spec 118 AC-4: the harness probe of the default monitor (null when a run can authenticate); test seam, passing when unset. */
+  probeHarness?: () => Promise<string | null>;
 }
 
 /** Spec 060 AC-7: main's checks are read for a blocked record at most this often while main's head stays the same. */
@@ -178,7 +180,7 @@ export class Scheduler {
       onFindingsQueued(deps.paths,(count,offset,exclude)=>emit(deps.paths,deps.registry!,'finding_queued',{count,offset},deps.now(),exclude));
     }
     // Spec 100: the monitor the loop, the driver and the standing runner share; without a probe the host always passes.
-    deps.host ??= new HostMonitor({ paths: deps.paths, now: () => deps.now(), write: (rec) => deps.serviceLog.write(rec), notifier: deps.notifier, emitEvent: (event, payload, exclude) => deps.emitEvent?.(event, payload, exclude) ?? Promise.resolve(), probe: deps.probeHost ?? (() => Promise.resolve(null)) });
+    deps.host ??= new HostMonitor({ paths: deps.paths, now: () => deps.now(), write: (rec) => deps.serviceLog.write(rec), notifier: deps.notifier, emitEvent: (event, payload, exclude) => deps.emitEvent?.(event, payload, exclude) ?? Promise.resolve(), probe: deps.probeHost ?? (() => Promise.resolve(null)), probeHarness: deps.probeHarness, renewSteps: () => deps.credentials?.catalogue["claude-login"]?.renew_steps });
     this.#drive = opts.driveChain ?? defaultDriveChain;
     // Spec 070 AC-1: said once, when the service starts.
     if (!deps.cfg.firmware) deps.serviceLog.write({ kind: "firmware", state: "off" });

@@ -208,7 +208,7 @@ describe('requests, alerts and the credential check (spec 099 section 6)', () =>
     const store = new CredentialStore({ dir: join(w.pair.root, 'cred-store'), systemdCreds: FAKE_CREDS });
     await store.writeSecret('telegram-bot', JSON.stringify({ bot_token: '123:abc', chat_id: 42 }), 'maintainer');
     w.deps.catalogue = loadCatalogue(join(agentsDir, 'credentials.yaml'), { profiles: profileNames(agentsDir), agents: Object.keys(w.deps.registry ?? {}).concat(['action-audit', 'charter-reflection', 'credential-check', 'delivery-reflection', 'findings-filer', 'infra-health', 'meta-reflection']) });
-    w.deps.checkContext = { store, app: w.deps.cfg.app, telegramBaseUrl: server.url, now: () => new Date() };
+    w.deps.checkContext = { store, app: w.deps.cfg.app, telegramBaseUrl: server.url, now: () => new Date(), claudeAuthStatus: async () => JSON.stringify({ loggedIn: true, loginExpiresAt: '2099-01-01T00:00:00.000Z' }) };
     return { w, server };
   }
   const press = async (w: ChainWorld, server: Awaited<ReturnType<typeof fakeTelegram>>, n: number) => {

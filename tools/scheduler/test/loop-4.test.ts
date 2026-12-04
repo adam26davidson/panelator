@@ -56,6 +56,34 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       expect(calls).toBe(1);
     }, 60_000);
 
+    const noLogin = () => Object.assign(new Error("run 7-spec-1 could not authenticate the harness: Failed to authenticate"), { code: "HARNESS_AUTH" });
+
+    it("pauses on an ended login the harness probe confirms, writes no outage and counts nothing (spec 118 AC-3)", async () => {
+      const t = await outageSetup(async () => { throw noLogin(); });
+      t.setHarness("HARNESS_AUTH");
+      await t.s.tick();
+      await settled(t.s);
+      const c = await t.claim();
+      expect(c.outage).toBeUndefined();
+      expect(c.state.chainFailures).toBeNull();
+      expect(existsSync(join(t.paths.escalations, "7.json"))).toBe(false);
+      expect(hostFile(t.paths).paused).toMatchObject({ cause: "HARNESS_AUTH", probes: 1, notified: false });
+      expect(logs(t.paths, "host-paused")).toEqual([expect.objectContaining({ cause: "HARNESS_AUTH" })]);
+      expect(logs(t.paths, "transient-outage")).toEqual([]);
+      expect(t.harnessProbes.count).toBe(1);
+    }, 60_000);
+
+    it("backs off as any transient failure while the harness probe passes (spec 118 AC-3, AC-8)", async () => {
+      const t = await outageSetup(async () => { throw noLogin(); });
+      await t.s.tick();
+      await settled(t.s);
+      const c = await t.claim();
+      expect(c.outage).toMatchObject({ count: 1 });
+      expect(c.state.chainFailures).toBeNull();
+      expect(logs(t.paths, "transient-outage")).toEqual([expect.objectContaining({ cause: "HARNESS_AUTH" })]);
+      expect(logs(t.paths, "host-paused")).toEqual([]);
+    }, 60_000);
+
     it("leaves an outage the claim already has as it was (AC-2)", async () => {
       const t = await outageSetup(async () => { throw dns(); });
       const c0 = await t.claim();

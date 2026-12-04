@@ -14,7 +14,7 @@ import { emit } from '../src/standing/events.ts';
 import { runStandingAgent } from '../src/standing/run.ts';
 import { readJsonLines, type TriageEntry } from '../src/filer/input.ts';
 import { openIndex } from "../src/events/index.ts";
-import { chainWorld, standingWorld, RATE_LIMITED, NETWORK_DOWN, UNREACHABLE_REASON } from "./helpers/e2e-routes.ts";
+import { chainWorld, standingWorld, RATE_LIMITED, NETWORK_DOWN, UNREACHABLE_REASON, AUTH_FAILED } from "./helpers/e2e-routes.ts";
 import { BOT, repoFiles, ask, SEND, inputsOf, recordWorlds } from "./helpers/e2e-chain.ts";
 
 // Leaves this file's worlds for e2e-event-kinds.test.ts (spec 026 AC-2).
@@ -122,6 +122,27 @@ const FAILED_TWICE='standing agent findings-filer failed twice';
   expect(log.kinds('findings-filer','standing-outage-over')).toMatchObject([{since:T0,failures:2}]);
   expect(log.kinds('findings-filer','standing-error')).toHaveLength(0);
   expect(filerRunWords(w)).toHaveLength(3);expect(await readJsonLines(w.paths.findingsQueue)).toHaveLength(0);expect(w.notifications).toHaveLength(0);
+ },60000);
+ it('takes a run whose login failed as transient: one run, no fallback or repair, nothing counted (spec 118 AC-3)',async()=>{
+  const w=await standingWorld({'findings-filer':[AUTH_FAILED,{summary:'triaged',decisions:[]}]});
+  const log=capture(w);await dueNow(w,'findings-filer');
+  await tickAt(w,T0);
+  expect(await readAgentState(w.paths,'findings-filer')).toMatchObject({failures:0,next_run:T0,last_run:null,postponed_until:'2026-10-01T00:01:00.000Z',outage:{since:T0,count:1}});
+  expect(log.kinds('findings-filer','standing-outage')).toMatchObject([{cause:'HARNESS_AUTH'}]);
+  expect(w.adapter.ran).toEqual(['findings-filer']);expect(filerRunWords(w)).toHaveLength(1);
+  expect(log.kinds('findings-filer','standing-repair')).toHaveLength(0);expect(log.kinds('findings-filer','quota-fallback')).toHaveLength(0);
+  expect(await readJsonLines(w.paths.findingsQueue)).toHaveLength(0);expect(w.notifications).toHaveLength(0);
+ },60000);
+ it('pauses on an ended login the harness probe confirms and leaves the agent alone (spec 118 AC-3)',async()=>{
+  const w=await standingWorld({'findings-filer':[AUTH_FAILED]});
+  const log=capture(w);await dueNow(w,'findings-filer');w.setHarness('HARNESS_AUTH');
+  const before=(await readAgentState(w.paths,'findings-filer'))!;
+  await tickAt(w,T0);
+  const st=(await readAgentState(w.paths,'findings-filer'))!;
+  expect(st).toMatchObject({failures:0,next_run:before.next_run,last_run:null,pending_events:before.pending_events});
+  expect(st.outage).toBeUndefined();expect(st.postponed_until).toBeUndefined();
+  expect(log.kinds('findings-filer','standing-host-paused')).toMatchObject([{cause:'HARNESS_AUTH'}]);
+  expect(w.harnessProbes.count).toBe(1);expect(await readJsonLines(w.paths.findingsQueue)).toHaveLength(0);
  },60000);
  it('postpones a standing agent whose input build is cut off by the network (spec 045 AC-1, AC-7)',async()=>{
   const w=await standingWorld({'findings-filer':[{summary:'triaged',decisions:[]}]});

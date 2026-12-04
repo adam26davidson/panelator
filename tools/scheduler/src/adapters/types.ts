@@ -47,6 +47,8 @@ export interface Judgement {
   finalText: string | null;
   /** Spec 061 AC-2: present only when the stream holds an `api_retry` record. */
   apiRetries?: ApiRetries;
+  /** Spec 118 AC-1: present only on a `failed` run whose harness could not authenticate. */
+  authFailed?: true;
 }
 
 export interface Command {
@@ -75,6 +77,8 @@ export interface Adapter {
    */
   hostRefusal?(events: unknown[]): string | null;
   resultInText?(stage: AgentStageName): boolean;
+  /** Spec 118 AC-4: the command of the smallest run that shows whether the harness can authenticate; only Claude has one. */
+  probeCommand?(model: string): Command;
 }
 
 export type { RunOutcome };

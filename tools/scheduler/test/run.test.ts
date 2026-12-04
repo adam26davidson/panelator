@@ -120,6 +120,16 @@ describe("runStage", () => {
     expect(outcome).toMatchObject({ apiErrorStatus: null, apiRetries });
     expect(out.usage).not.toHaveProperty("apiRetries");
   });
+  it("records authFailed in outcome.json as a boolean (spec 118 AC-1)", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    const a = ctx.adapter;
+    const read = (id: string) => JSON.parse(readFileSync(join(paths.runs, id, "outcome.json"), "utf8")).authFailed;
+    const ok = await runStage(ctx, req);
+    expect(read(ok.runId)).toBe(false);
+    const out = await runStage({ ...ctx, adapter: { ...a, judge: (e, x, t) => ({ ...a.judge(e, x, t), outcome: "failed" as const, reason: "no login", authFailed: true as const }) } }, { ...req, runId: "7-plan-1-auth" });
+    expect(read(out.runId)).toBe(true);
+  });
   it("fails with result: invalid when the result file is missing", async () => {
     const { paths, ctx, req } = setup({});
     await ensureStateDirs(paths);

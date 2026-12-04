@@ -69,6 +69,18 @@ export class CredentialStore {
     index[name] = { name, created_at: this.now().toISOString(), set_by: setBy, expires_at: null, last_checked_at: null, last_check: null };
     await this.saveIndex(index);
   }
+  /**
+   * Spec 118 AC-6: the index entry of a credential the store holds no secret for (a login the maintainer made through
+   * its own CLI). No blob is written; an existing entry is left as it is.
+   */
+  async recordHeld(name: string): Promise<void> {
+    this.blob(name);
+    const index = await this.readIndex();
+    if (index[name]) return;
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    index[name] = { name, created_at: this.now().toISOString(), set_by: "maintainer", expires_at: null, last_checked_at: null, last_check: null };
+    await this.saveIndex(index);
+  }
   /** Spec 099 AC-13: the expiry a renewal's probe read; a name with no entry is left alone. */
   async writeExpiry(name: string, expires_at: string | null, renewable?: boolean): Promise<void> {
     const index = await this.readIndex();

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -189,6 +189,113 @@ describe("HostMonitor", () => {
     expect(await m.probeIfDue()).toBe(true);
     expect(log).toContainEqual({ kind: "error", error: "notify clear: nope" });
     expect(m.paused).toBeNull();
+  });
+});
+
+describe("an ended harness login (spec 118)", () => {
+  const T = Date.parse("2026-11-01T00:00:00Z");
+  const world = (opts: { host?: string | null; harness?: string | null; steps?: string[] } = {}) => {
+    const clock = { t: T };
+    const cause = { host: opts.host ?? null, harness: opts.harness === undefined ? "HARNESS_AUTH" : opts.harness };
+    const log: Record<string, unknown>[] = [];
+    const notes: { text: string }[] = [];
+    const events: [string, unknown][] = [];
+    const probe = vi.fn(async () => cause.host);
+    const probeHarness = vi.fn(async () => cause.harness);
+    const m = new HostMonitor({ paths: statePaths(root), now: () => new Date(clock.t), write: (r) => log.push(r), notifier: { notify: async (n) => { notes.push(n); } }, emitEvent: async (e, p) => { events.push([e, p]); }, probe, probeHarness, renewSteps: () => opts.steps });
+    return { m, clock, cause, log, notes, events, probe, probeHarness };
+  };
+  const ERR = "run 7-spec-1 could not authenticate the harness: Failed to authenticate\nsecond line";
+
+  it("pauses when the host passes and the harness probe cannot authenticate, probing once for two callers in a tick (AC-3)", async () => {
+    const w = world();
+    await w.m.beginTick();
+    expect(await Promise.all([w.m.onTransient("HARNESS_AUTH", ERR), w.m.onTransient("HARNESS_AUTH", ERR)])).toEqual([true, true]);
+    expect(await w.m.onTransient("HARNESS_AUTH", ERR)).toBe(true);
+    expect(w.probeHarness).toHaveBeenCalledTimes(1);
+    expect(w.m.paused).toEqual({ since: new Date(T).toISOString(), cause: "HARNESS_AUTH", probes: 1, next_probe_at: new Date(T + 60_000).toISOString(), notified: false });
+    expect(w.log).toEqual([{ kind: "host-paused", cause: "HARNESS_AUTH", error: ERR }]);
+  });
+  it("takes the host probe's cause when the host probe fails, without a harness probe (AC-3)", async () => {
+    const w = world({ host: "EAI_AGAIN" });
+    await w.m.beginTick();
+    expect(await w.m.onTransient("HARNESS_AUTH", ERR)).toBe(true);
+    expect(w.m.paused!.cause).toBe("EAI_AGAIN");
+    expect(w.probeHarness).not.toHaveBeenCalled();
+  });
+  it("returns false when the harness probe authenticated or could not tell, once per tick (AC-3)", async () => {
+    for (const harness of [null, "harness-probe-failed"]) {
+      const w = world({ harness });
+      await w.m.beginTick();
+      expect(await w.m.onTransient("HARNESS_AUTH", ERR)).toBe(false);
+      expect(await w.m.onTransient("HARNESS_AUTH", ERR)).toBe(false);
+      expect(w.probeHarness).toHaveBeenCalledTimes(1);
+      await w.m.beginTick();
+      await w.m.onTransient("HARNESS_AUTH", ERR);
+      expect(w.probeHarness).toHaveBeenCalledTimes(2);
+      expect(w.m.paused).toBeNull();
+    }
+  });
+  it("never runs the harness probe for another cause, nor to end a pause of another cause (AC-3, AC-4)", async () => {
+    const w = world();
+    await w.m.beginTick();
+    expect(await w.m.onTransient("EAI_AGAIN", "e")).toBe(false);
+    w.cause.host = "EAI_AGAIN";
+    await w.m.beginTick();
+    expect(await w.m.onTransient("EAI_AGAIN", "e")).toBe(true);
+    w.cause.host = null;
+    w.clock.t += 60_000;
+    expect(await w.m.probeIfDue()).toBe(true);
+    expect(w.probeHarness).not.toHaveBeenCalled();
+  });
+  it("resumes only when both probes pass, backing off with the cause unchanged (AC-4)", async () => {
+    const w = world();
+    await w.m.beginTick();
+    await w.m.onTransient("HARNESS_AUTH", ERR);
+    const waits: number[] = [];
+    for (const [host, harness] of [[null, "HARNESS_AUTH"], ["EAI_AGAIN", null], [null, "harness-probe-failed"]] as const) {
+      Object.assign(w.cause, { host, harness });
+      w.clock.t = Date.parse(w.m.paused!.next_probe_at);
+      expect(await w.m.probeIfDue()).toBe(false);
+      waits.push((Date.parse(w.m.paused!.next_probe_at) - w.clock.t) / 1000);
+      expect(w.m.paused!.cause).toBe("HARNESS_AUTH");
+    }
+    expect(waits).toEqual([120, 240, 480]);
+    expect(w.m.paused!.probes).toBe(4);
+    Object.assign(w.cause, { host: null, harness: null });
+    w.clock.t = Date.parse(w.m.paused!.next_probe_at);
+    expect(await w.m.probeIfDue()).toBe(true);
+    expect(w.m.paused).toBeNull();
+    expect(w.log.filter((r) => r.kind === "host-resumed")).toHaveLength(1);
+    expect((await readHostState(statePaths(root))).downtime).toEqual([{ from: new Date(T).toISOString(), to: new Date(w.clock.t).toISOString(), reason: "host" }]);
+  });
+  it("tells the maintainer on the first paused tick, once, with the sign-in steps and the alarm harness_auth (AC-5)", async () => {
+    const w = world({ steps: ["step one", "step two"] });
+    await w.m.beginTick();
+    await w.m.onTransient("HARNESS_AUTH", ERR);
+    await w.m.noticeIfDue();
+    w.clock.t += 3 * 3600_000;
+    await w.m.noticeIfDue();
+    expect(w.notes).toMatchObject([{ gate: "infra", issue: 0, label: "host" }]);
+    const text = w.notes[0]!.text;
+    expect(text).toContain("paused: the Claude harness's login on the laptop has ended");
+    expect(text).toContain("could not authenticate the harness: Failed to authenticate\n1. step one\n2. step two\n");
+    expect(text).not.toContain("second line");
+    expect(text).toContain("at most 30 minutes later");
+    expect(text).toContain("Nothing is counted against any issue meanwhile");
+    expect(w.events).toMatchObject([["infra_alarm", { kind: "harness_auth", cause: "HARNESS_AUTH" }]]);
+    const findings = readFileSync(statePaths(root).findingsQueue, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(findings).toHaveLength(1);
+    expect(JSON.stringify(findings[0])).toContain("host outage pauses the scheduler: HARNESS_AUTH");
+    expect(JSON.stringify(findings[0])).toContain('"stops_pipeline":true');
+  });
+  it("names the one sign-in command when the catalogue is not loaded (AC-5)", async () => {
+    const w = world();
+    await w.m.beginTick();
+    await w.m.onTransient("HARNESS_AUTH", ERR);
+    await w.m.noticeIfDue();
+    expect(w.notes[0]!.text).toContain("\n1. Run `claude auth login` on the laptop as the user the scheduler runs as\n");
+    expect(w.notes[0]!.text).not.toContain("\n2. ");
   });
 });
 

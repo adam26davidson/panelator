@@ -202,6 +202,8 @@ describe("end to end: the chain keeps its work (spec 015 AC-12)", () => {
     const t = await w.tick();
     expect(t.released).toEqual([7]);
     expect(serviceRecords(w).filter((r) => r.kind === "chain-error")).toHaveLength(1);
+    // Spec 118 AC-8: an issue's own failure never asks the harness.
+    expect(w.harnessProbes.count).toBe(0);
     expect(serviceRecords(w).find((r) => r.kind === "transient-outage")).toBeUndefined();
     // The release comment carries the genuine error; the issue is claimed again later in the same tick, as today.
     const released = w.comments.filter((c) => c.body.startsWith("Claim released: the scheduler failed on this issue repeatedly."));
