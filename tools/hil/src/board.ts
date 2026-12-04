@@ -9,6 +9,9 @@ export interface Board {
   config: BoardConfig;
   /** Every line read so far. */
   lines(): readonly string[];
+  /** The monotonic time in milliseconds, and when the line at `index` of lines() arrived. */
+  now(): number;
+  arrivedAt(index: number): number;
   /** The first line matching `pattern` that arrives (or was read but not yet consumed) within `timeoutMs`, else null. */
   waitForLine(pattern: RegExp, timeoutMs: number): Promise<string | null>;
 }
@@ -25,6 +28,7 @@ export class Log {
 
 export class LiveBoard implements Board {
   private read: string[] = [];
+  private times: number[] = [];
   private cursor = 0;
   private session: SerialSession;
   private clock: Clock;
@@ -44,6 +48,14 @@ export class LiveBoard implements Board {
     return this.read;
   }
 
+  now(): number {
+    return this.clock.now();
+  }
+
+  arrivedAt(index: number): number {
+    return this.times[index]!;
+  }
+
   async waitForLine(pattern: RegExp, timeoutMs: number): Promise<string | null> {
     const deadline = this.clock.now() + timeoutMs;
     for (;;) {
@@ -57,6 +69,7 @@ export class LiveBoard implements Board {
       if (line === null) return null;
       const clean = line.replace(/\r?\n$/, "").replace(/\r$/, "");
       this.read.push(clean);
+      this.times.push(this.clock.now());
       this.log.add(clean);
     }
   }

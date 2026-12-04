@@ -23,8 +23,19 @@ export class FakeClock implements Clock {
 
 export const banner = (sha: string, o = { flash: 16, psram: 8 }) =>
   `panelator boot sha=${sha} idf=v5.5.6 flash_mb=${o.flash} psram_mb=${o.psram} reset=ext`;
-export const status = (sha: string, up = 5) => `panelator status sha=${sha} uptime_s=${up} resets=0 free_heap=200000 free_psram=8000000`;
-export const bootLines = (sha: string) => ["ESP-ROM:esp32s3-20210327", banner(sha), status(sha)];
+export const status = (sha: string, up = 5, over: { frames?: number; late?: number; fps?: string; frame_us_max?: number } = {}) => {
+  const f = { frames: up * 60, late: 0, fps: "60.00", frame_us_max: 2000, ...over };
+  return `panelator status sha=${sha} uptime_s=${up} resets=0 free_heap=200000 free_psram=8000000 frames=${f.frames} late=${f.late} fps=${f.fps} frame_us_max=${f.frame_us_max}`;
+};
+export const panelLine = (over: Record<string, string | number> = {}) => {
+  const fields = {
+    board: "devkit_carrier_a1", w: 128, h: 64, chain: 1, scan: 32, driver: "fm6126a", clk_hz: 8000000, depth: 8,
+    refresh_hz: 84, brightness: 15, content_hz: 60, render_core: 1, net_core: 0, ...over,
+  };
+  return `panelator panel ${Object.entries(fields).map(([k, v]) => `${k}=${v}`).join(" ")}`;
+};
+/** A healthy boot: the banner, the first status line, the panel line and two more status lines. */
+export const bootLines = (sha: string) => ["ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), status(sha, 10), status(sha, 15)];
 
 export class FakeSerial implements Serial {
   opens: { port: string; options: SerialOptions }[] = [];

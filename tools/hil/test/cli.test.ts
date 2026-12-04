@@ -45,7 +45,7 @@ describe("the check run (AC-10)", () => {
     const file = readFileSync(join(t.dir, "hil-result.json"), "utf8");
     expect(done.body.output.text).toBe(file);
     expect(done.body.output.title).toBe("hil: pass");
-    expect(done.body.output.summary).toBe("boot-banner: pass");
+    expect(done.body.output.summary).toBe("boot-banner: pass\npanel-boot: pass\nframe-rate: pass");
     const result = JSON.parse(file) as HilResult;
     expect(schemaErrors(result)).toBeNull();
     expect(result).toMatchObject({ outcome: "pass", kind: "pr", sha: SHA, run_id: 77 });

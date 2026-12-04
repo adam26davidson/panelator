@@ -1,5 +1,7 @@
 import type { Board } from "../board.ts";
 import { bootBanner } from "./boot-banner.ts";
+import { frameRate } from "./frame-rate.ts";
+import { panelBoot } from "./panel-boot.ts";
 
 export type TestOutcome =
   | { status: "pass" }
@@ -12,4 +14,4 @@ export interface HilTest {
 }
 
 /** The suite: one module per test. Every later firmware child adds its tests here. */
-export const suite: HilTest[] = [bootBanner];
+export const suite: HilTest[] = [bootBanner, panelBoot, frameRate];

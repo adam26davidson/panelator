@@ -1,6 +1,6 @@
 # Firmware
 
-The ESP-IDF project for the ESP32-S3-N16R8 (16 MB flash, 8 MB octal PSRAM), and the way it is built, checked and tested on the board (spec 106). Today the image only boots, prints a banner and reports its health.
+The ESP-IDF project for the ESP32-S3-N16R8 (16 MB flash, 8 MB octal PSRAM), and the way it is built, checked and tested on the board (spec 106). The image drives the configured HUB75 panel with a native RGB test pattern at 60 content frames per second (spec 123). DMA refreshes the last presented frame independently of the content task.
 
 ## Build
 
@@ -12,9 +12,68 @@ PANELATOR_COMMIT=$(git rev-parse HEAD) firmware/scripts/build.sh
 
 `PANELATOR_COMMIT` (40 hex digits) is the commit the image carries. Unset, CMake asks `git rev-parse HEAD` and appends `-dirty` when the work tree differs; inside a git worktree whose `.git` lies outside the mounted tree, set it yourself. The result is in `firmware/build/`: `panelator.bin`, `bootloader/bootloader.bin`, `partition_table/partition-table.bin` and `flasher_args.json`. To change the ESP-IDF version, change the one line of `idf-image.txt` in its own PR.
 
+## Board and panel configuration
+
+`components/board/include/board.h` selects the one board definition through the Kconfig choice `PANELATOR_BOARD`. `boards/devkit_carrier_a1.h` holds all fourteen HUB75 pins and the console UART pins of the ESP32-S3-N16R8 in carrier A1 (also the predecessor's pin-for-pin devkit wiring). Its HUB75 pins are checked against `hardware/README.md`. GPIO48 (B) also drives the devkit RGB LED: do not use that LED. GPIO45 (A) is a strapping pin: configure no pull and drive it only after boot.
+
+To add a board, add a header under `components/board/boards/`, a Kconfig choice entry, and the selection in `board.h`; keep every pin there. Adapt the board static test and HIL expectations for the selected hardware. Other firmware includes `board.h`, never a GPIO number.
+
+The **Panelator panel** Kconfig menu holds the build configuration. Only `panel_config_from_build()` reads it; the portable `pc_panel_config_t` carries it everywhere else.
+
+| Option (prefix `PANELATOR_`) | Default | Meaning |
+| --- | --- | --- |
+| `PANEL_WIDTH` | 128 | LEDs across one panel |
+| `PANEL_HEIGHT` | 64 | LEDs down one panel |
+| `PANEL_CHAIN` | 1 | panels side by side |
+| `PANEL_SCAN` | 32 | 1/32 scan; must be half the height |
+| `PANEL_DRIVER` | fm6126a | shiftreg, fm6124, fm6126a, icn2038s, mbi5124 or dp3246 |
+| `PANEL_CLOCK_HZ` | 8000000 | pixel clock choice: 8, 10, 16 or 20 MHz |
+| `PANEL_CLKPHASE` | n | clock edge |
+| `PANEL_LATCH_BLANKING` | 3 | clocks blanked around latch |
+| `PANEL_COLOR_DEPTH` | 8 | driver bits per channel |
+| `PANEL_MIN_REFRESH_HZ` | 60 | requested minimum DMA refresh |
+| `BOOT_BRIGHTNESS` | 15 | brightness, 0 to 255 |
+| `CONTENT_HZ` | 60 | content frames per second, 1 to 120 |
+
+For example, to build for 64×32 chain 1, set `CONFIG_PANELATOR_PANEL_WIDTH=64`, `CONFIG_PANELATOR_PANEL_HEIGHT=32`, `CONFIG_PANELATOR_PANEL_CHAIN=1` and `CONFIG_PANELATOR_PANEL_SCAN=16` in the build's `firmware/sdkconfig`, then use `build.sh`. A fresh build takes defaults from `sdkconfig.defaults`; an existing `sdkconfig` overrides those defaults. Change the HIL `board.json` expectations to match hardware actually attached. Zero dimensions, more than 65,536 framebuffer LEDs, unsupported scan, invalid brightness and content rate are refused by name, not silently misdriven. Other geometries must check their own power budget.
+
+The component manager fetches `mrfaptastic/ESP32-HUB75-MatrixPanel-DMA`, release **3.1.3**, commit `4f0cb20b727cc5780857be44a80a8e2b379a0e45`, from the panel component's `idf_component.yml`. `dependencies.lock` is committed; fetched `managed_components/` is git-ignored. Adafruit GFX is disabled. `panel_hub75.cpp` alone knows the library: it copies RGB888 pixels into its back buffer and flips; the library's S3 flip waits for safe DMA handover before returning the old front buffer for drawing. Two shadow buffers avoid re-encoding unchanged pixels. No content task is involved in DMA refresh; if rendering stalls, the last frame stays on the panel.
+
+### Brightness and the test pattern
+
+Both DMA buffers are black before the library enables output. `panel_start` then applies boot brightness through `panel_set_brightness` before any lit frame is presented. Nothing here raises it afterwards. A board cannot know whether USB alone or a panel supply powers it: **15 of 255** is the predecessor's USB-safe boot value; only a later deliberate command may raise it. This pattern stays mostly dark (at most 20% of all-white channel sum over every frame at the three tested geometries), rather than using power-hungry full colour bars.
+
+Content draws only into a full, row-major RGB888 framebuffer, allocated once, with three bytes per LED (24,576 bytes at the default geometry). The portable test pattern depends only on framebuffer size and frame number:
+
+- One-LED white outer border shows geometry, offset and missing edges.
+- Inside it, corner squares (side height/8) are red, green, blue and white, clockwise positions top-left, top-right, bottom-left and bottom-right: rotation, mirroring and swapped channels are apparent.
+- Three central horizontal ramps, red then green then blue, show colour depth and stuck data lines.
+- A white vertical line moves one LED right per frame, wrapping inside the border, to expose tearing and uneven motion (it overlays corners and ramps as it passes).
+- Everything else is black. Below 16×8 the appearance is unspecified, but writes remain bounded.
+
+### Tasks and timing
+
+`main/tasks.h` is the task table: `status` runs on core 0 at priority 1 with a 4096-byte stack; `render` runs on core 1 at priority 5 with a 6144-byte stack. `tasks.c` is the sole pinned-task creation wrapper. ESP-IDF's main task and future networking belong on core 0. No other firmware task goes on core 1. Rendering blocks on an `esp_timer` notification between frames; idle-task watchdog checks stay enabled on both cores.
+
+Deadlines are `t0 + floor(n * 1000000 / content_hz)` in monotonic microseconds, not a repeatedly rounded period. Missed deadlines are skipped and counted in `late`, never caught up in a burst. Counter snapshots across cores use a short critical section.
+
+Once after the banner, when the render task actually runs, it prints:
+
+```text
+panelator panel board=<name> w=<n> h=<n> chain=<n> scan=<n> driver=<name> clk_hz=<n> depth=<n> refresh_hz=<n> brightness=<n> content_hz=<n> render_core=<n> net_core=<n>
+```
+
+Width and height describe one panel. Depth and refresh are reported by the driver; `render_core` is measured on the running task. On configuration, allocation or start failure, no render task starts and the line is instead:
+
+```text
+panelator panel error=<config|alloc|driver> detail=<token>
+```
+
+The board keeps printing its banner and health/status lines on these failures, so HIL can report a failed test rather than a missing board. HIL reads the console only: it does not establish that the LEDs show the pattern, and no agent sees the panel. Host tests establish the pixels handed to the driver; a person looking at the panel can check its physical picture.
+
 ## Host checks
 
-`firmware/scripts/check-host.sh` needs `cmake`, a C compiler, `clang-format-18` and `clang-tidy-18`. It runs clang-format over every `.c` and `.h` (outside `build/` and `third_party/`), builds `test/host/` with `-Wall -Wextra -Werror` and the address and undefined-behaviour sanitizers, runs clang-tidy over the portable components and their tests, and runs `ctest` (Unity, vendored under `test/host/third_party/unity/`). Logic goes in components that include no ESP-IDF header (`components/panelator_core/`), where this covers it; `main/` stays thin glue.
+`firmware/scripts/check-host.sh` needs `cmake`, a C compiler, `clang-format-18` and `clang-tidy-18`. It runs clang-format over every `.c`, `.h`, `.cpp` and `.hpp` (outside `build/`, `third_party/` and `managed_components/`), builds `test/host/` with `-Wall -Wextra -Werror` and the address and undefined-behaviour sanitizers, runs clang-tidy over the portable components and their tests, and runs `ctest` (Unity, vendored under `test/host/third_party/unity/`). Logic goes in components that include no ESP-IDF header (`components/panelator_core/`), where this covers it; `main/` stays thin glue.
 
 ## What the board prints
 
@@ -27,16 +86,16 @@ panelator boot sha=<commit> idf=<IDF version> flash_mb=<n> psram_mb=<n> reset=<r
 then every 5 seconds:
 
 ```
-panelator status sha=<commit> uptime_s=<n> resets=<n> free_heap=<bytes> free_psram=<bytes>
+panelator status sha=<commit> uptime_s=<n> resets=<n> free_heap=<bytes> free_psram=<bytes> frames=<n> late=<n> fps=<n.nn> frame_us_max=<n>
 ```
 
-`reset` is `poweron`, `ext`, `sw`, `panic`, `int_wdt`, `task_wdt`, `wdt`, `deepsleep`, `brownout`, `sdio`, `usb`, `jtag` or `unknown`. `resets` counts the unexpected resets (`panic`, `int_wdt`, `task_wdt`, `wdt`, `brownout`, `unknown`) since this image was flashed, kept in NVS (`diag`/`sha`, `diag`/`resets`); it is `-1` when NVS fails. The console is UART0 with USB Serial/JTAG as secondary output; the firmware reads no console input. Later work may add fields at the end of the status line, never reorder or remove one.
+`reset` is `poweron`, `ext`, `sw`, `panic`, `int_wdt`, `task_wdt`, `wdt`, `deepsleep`, `brownout`, `sdio`, `usb`, `jtag` or `unknown`. `resets` counts the unexpected resets (`panic`, `int_wdt`, `task_wdt`, `wdt`, `brownout`, `unknown`) since this image was flashed, kept in NVS (`diag`/`sha`, `diag`/`resets`); it is `-1` when NVS fails. `frames` counts presented frames since boot; `late` counts skipped deadlines since boot. `fps` is the frames presented in the status window divided by its monotonic duration, to two decimals using integer arithmetic. `frame_us_max` is the longest draw-through-present duration in microseconds in that window (not including the wait between frames). The first window starts at boot. If the panel did not start, these fields are `0`, `0`, `0.00`, `0`. The console is UART0 with USB Serial/JTAG as secondary output; the firmware reads no console input. Later work may add fields at the end of the status line, never reorder or remove one.
 
 ## The HIL workflow
 
 `.github/workflows/hil.yml` tests the image on the board attached to the laptop's self-hosted runner. Its `build` job builds with `build.sh`; its `board` job runs the harness of `tools/hil/` and posts the check run `hil` with one `hil-result.json` (uploaded as the artifact `hil-result`).
 
-- **On a pull request** that touches `firmware/`, `tools/hil/` or the workflow, from this repository (a fork's run never reaches the laptop): the build is flashed, the board is reset and the suite runs (today one test, `boot-banner`: the banner with the commit under test, 16 MB flash and 8 MB PSRAM, then a status line). The last-good image is then flashed back, so between runs the board runs `main`'s last passing image.
+- **On a pull request** that touches `firmware/`, `tools/hil/` or the workflow, from this repository (a fork's run never reaches the laptop): the build is flashed, the board is reset and the suite runs (`boot-banner`: the banner with the commit under test, 16 MB flash and 8 MB PSRAM, then a status line; `panel-boot`: the driver started with the expected board, geometry, settings, brightness and cores; `frame-rate`: two steady-state status windows at the configured content rate, with bounded draw/present time and skipped frames). The last-good image is then flashed back, so between runs the board runs `main`'s last passing image.
 - **On a push to `main`**: the same; a passing run stores the flashed image as the last-good image.
 - **On a schedule** (every six hours, and by `workflow_dispatch` with `soak`): a soak run reads one status line from the board without flashing, resetting or touching download mode.
 - **`workflow_dispatch` without `soak`** flashes the dispatched ref like a pull request (like `main` when the ref is `main`).

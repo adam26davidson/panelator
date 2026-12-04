@@ -1,0 +1,22 @@
+dependencies:
+  ESP32-HUB75-MatrixPanel-DMA:
+    component_hash: b3ee0c771fb6f3b516dd389e4e4330711e2a9acd01ddc180b58b80a901d57198
+    dependencies:
+    - name: idf
+      require: public
+      version: '>=5.0,<7.0'
+    source:
+      git: https://github.com/mrfaptastic/ESP32-HUB75-MatrixPanel-DMA.git
+      path: .
+      type: git
+    version: 4f0cb20b727cc5780857be44a80a8e2b379a0e45
+  idf:
+    source:
+      type: idf
+    version: 5.5.6
+direct_dependencies:
+- ESP32-HUB75-MatrixPanel-DMA
+- idf
+manifest_hash: 40ed896c003c6379bdfbee8d46cfd327d029264098800cc44b6566ec2d0b85f6
+target: esp32s3
+version: 2.0.0

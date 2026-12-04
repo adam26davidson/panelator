@@ -1,5 +1,24 @@
 {
-  "expected": { "flash_mb": 16, "psram_mb": 8 },
+  "expected": {
+    "flash_mb": 16,
+    "psram_mb": 8,
+    "panel": {
+      "board": "devkit_carrier_a1",
+      "w": 128,
+      "h": 64,
+      "chain": 1,
+      "scan": 32,
+      "driver": "fm6126a",
+      "depth": 8,
+      "min_refresh_hz": 60,
+      "brightness_max": 15,
+      "content_hz": 60,
+      "fps_tolerance": 0.5,
+      "max_late": 3,
+      "render_core": 1,
+      "net_core": 0
+    }
+  },
   "port_prefixes": ["usb-Espressif_", "usb-Silicon_Labs_CP21", "usb-1a86_"],
-  "timeouts_s": { "banner": 30, "status": 10, "soak": 20, "lock": 900, "download_mode": 60, "flash": 300 }
+  "timeouts_s": { "banner": 30, "status": 10, "soak": 20, "lock": 900, "download_mode": 60, "flash": 300, "panel": 10, "frame_rate": 30 }
 }

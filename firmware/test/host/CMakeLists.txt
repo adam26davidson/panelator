@@ -16,9 +16,14 @@ target_include_directories(unity PUBLIC third_party/unity)
 target_compile_options(unity PRIVATE -Wno-error)
 
 # Every portable component: no ESP-IDF header, compiled here with the host compiler.
-add_library(panelator_core STATIC ../../components/panelator_core/panelator_core.c)
+set(CORE ../../components/panelator_core)
+add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${CORE}/pc_fb.c ${CORE}/pc_pacing.c ${CORE}/pc_pattern.c)
 target_include_directories(panelator_core PUBLIC ../../components/panelator_core/include)
 
 add_executable(test_panelator_core test_panelator_core.c)
 target_link_libraries(test_panelator_core PRIVATE panelator_core unity)
 add_test(NAME panelator_core COMMAND test_panelator_core)
+
+add_executable(test_panelator_panel test_panelator_panel.c)
+target_link_libraries(test_panelator_panel PRIVATE panelator_core unity)
+add_test(NAME panelator_panel COMMAND test_panelator_panel)

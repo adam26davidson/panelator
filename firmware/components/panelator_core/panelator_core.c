@@ -58,8 +58,16 @@ int pc_format_status(char* buf, size_t size, const pc_status_t* status) {
     buf[0] = '\0';
     return -1;
   }
-  int n = snprintf(buf, size, "panelator status sha=%s uptime_s=%" PRIu64 " resets=%" PRId32 " free_heap=%" PRIu32 " free_psram=%" PRIu32,
-                   status->sha, status->uptime_s, status->resets, status->free_heap, status->free_psram);
+  /* Frames per second in hundredths, rounded, in integers. */
+  uint64_t fps_x100 = 0U;
+  if (status->window_us > 0U) {
+    fps_x100 = ((uint64_t)status->window_frames * 100000000U + status->window_us / 2U) / status->window_us;
+  }
+  int n = snprintf(buf, size,
+                   "panelator status sha=%s uptime_s=%" PRIu64 " resets=%" PRId32 " free_heap=%" PRIu32 " free_psram=%" PRIu32
+                   " frames=%" PRIu64 " late=%" PRIu64 " fps=%" PRIu64 ".%02" PRIu64 " frame_us_max=%" PRIu32,
+                   status->sha, status->uptime_s, status->resets, status->free_heap, status->free_psram, status->frames, status->late,
+                   fps_x100 / 100U, fps_x100 % 100U, status->frame_us_max);
   return finish(buf, size, n);
 }
 

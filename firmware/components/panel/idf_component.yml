@@ -1,0 +1,6 @@
+## The HUB75 DMA library, pinned by the full commit hash of its release tag (spec 123 AC-4).
+dependencies:
+  idf: ">=5.5"
+  ESP32-HUB75-MatrixPanel-DMA:
+    git: https://github.com/mrfaptastic/ESP32-HUB75-MatrixPanel-DMA.git
+    version: 4f0cb20b727cc5780857be44a80a8e2b379a0e45 # release 3.1.3

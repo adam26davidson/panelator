@@ -8,3 +8,14 @@ CONFIG_SPIRAM_MODE_OCT=y
 # Console on UART0, the USB Serial/JTAG port as secondary output.
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
+# The HUB75 library without Adafruit GFX (and so without Arduino).
+CONFIG_ESP32_HUB75_USE_GFX=n
+# Copying a frame into the driver's DMA format is bit work per LED: it needs the full clock and an optimised build to
+# fit a 60 Hz frame.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+# Two cores (spec 123 AC-8): ESP-IDF's main task, and networking with it, on core 0; rendering on core 1. The task
+# watchdog watches the idle task of both.
+CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
