@@ -249,7 +249,7 @@ credentials file of AC-1 is present and valid at service start.
 
   Given the question has no `session` (verify's, AC-12), then the spec 006
   row applies at once, as it does with Telegram off.
-- AC-14. **A session that cannot be resumed falls back to a fresh one.**
+- AC-14. Amended by [124-refused-or-postponed-resume-keeps-asking-session](../124-refused-or-postponed-resume-keeps-asking-session/spec.md) AC-2: every run of an answered stage that is postponed, host-refused or otherwise not taken as the stage's result keeps the asking session on the claim, not only the wrong-kind fallback, and the run after the wait resumes it. **A session that cannot be resumed falls back to a fresh one.**
   Given the resume fails before any agent turn (the harness exits with an
   error naming the session, or no init event appears), then one fresh
   session runs in the same attempt, in the same mode (work or conversation
