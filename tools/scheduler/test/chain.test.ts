@@ -2414,3 +2414,96 @@ describe("spec 113: a retried chain starts from the closed PR's work", () => {
     }
   });
 });
+
+describe("chain: the answer to a protected-change question is a decision (spec 121)", () => {
+  const kinds = ["capability", "technical", "product"] as const;
+  const protectedQ = (kind: Question["kind"]): Question => ({ ...q, kind, question: "Replace the protected sentence?", protected_change: true });
+  const ENTRY = "question #5 asked to change a protected statement: its answer is recorded in the document that holds the statement, and the spec PR that records it may edit a top design in full";
+  const sends = (extra: { protected_change?: boolean; question?: Question } = {}) => ({ type: "stage_ok" as const, stage: "question-check" as const, result: { verdict: "send" as const, reasoning: "r", ...extra } });
+
+  it("on send with protected_change the paused question carries it, with the asking stage's kind and the check's wording (AC-2)", () => {
+    const worded: Question = { kind: "product", question: "Replace it?", options: [{ label: "yes", cost: "none" }], recommendation: "yes" };
+    for (const question of [undefined, worded]) {
+      const r = transition(at("question-check", { question: qCapability, askingStage: "spec", track: "spec" }), sends({ protected_change: true, question }));
+      const sent = { ...(question ?? qCapability), kind: "capability", protected_change: true };
+      expect(r.actions).toEqual([{ type: "pause", question: sent, asking: "spec" }]);
+      expect(r.state.question).toEqual(sent);
+    }
+  });
+  it("on send without protected_change, or with false, the paused question has none, whatever the wording carries (AC-2)", () => {
+    for (const extra of [{}, { protected_change: false }, { question: protectedQ("product") }, { protected_change: false, question: protectedQ("product") }]) {
+      const r = transition(at("question-check", { question: qCapability, askingStage: "plan" }), sends(extra));
+      expect(r.state.stage).toBe("paused");
+      expect(r.state.question).not.toHaveProperty("protected_change");
+      expect((r.actions[0] as { question: Question }).question).not.toHaveProperty("protected_change");
+    }
+  });
+  it("a verdict other than send ignores the field (AC-1)", () => {
+    const r = transition(at("question-check", { question: qCapability, askingStage: "plan" }), { type: "stage_ok", stage: "question-check", result: { verdict: "decide_yourself", reasoning: "r", protected_change: true } });
+    expect(r.state).toMatchObject({ stage: "plan", question: null });
+    expect(r.state.decidedQuestion).not.toHaveProperty("protected_change");
+  });
+  it("a stage's own protected_change is dropped, and the run is not failed (AC-2)", () => {
+    const own = protectedQ("capability");
+    const results = [
+      transition(at("spec", { track: "spec", specMode: "write" }), specOk({ verdict: "question", question: own })),
+      transition(at("design", { track: "design" }), { type: "stage_ok", stage: "design", result: { verdict: "question", question: own }, head: HEAD }),
+      transition(at("plan"), { type: "stage_ok", stage: "plan", result: { escalation: own }, head: HEAD }),
+      transition(at("implement", { plan }), { type: "stage_ok", stage: "implement", result: { escalation: own }, head: HEAD }),
+      transition(at("fix", { pr: pr3 }), { type: "stage_ok", stage: "fix", result: { escalation: own }, head: HEAD }),
+      transition(at("review", { pr: pr3 }), reviewEscalates(own)),
+    ];
+    for (const r of results) {
+      expect(r.state.stage).toBe("question-check");
+      expect(r.state.question).toEqual({ ...q, kind: "capability", question: own.question });
+      expect(r.state.question).not.toHaveProperty("protected_change");
+    }
+    const other = transition(at("spec", { track: "spec", specMode: "write" }), specOk({ verdict: "question", question: protectedQ("other") }));
+    expect(other.state.decidedQuestion).not.toHaveProperty("protected_change");
+    const otherDesign = transition(at("design", { track: "design" }), { type: "stage_ok", stage: "design", result: { verdict: "question", question: protectedQ("other") }, head: HEAD });
+    expect(otherDesign.state.decidedQuestion).not.toHaveProperty("protected_change");
+  });
+  it("a follow-up pauses without the field, from a stage result and from a conversation turn (AC-2)", () => {
+    const follow: Question = { ...protectedQ("capability"), follow_up: true, reply_quote: "which sentence do you mean?" };
+    const replied = { answer: "Question #5: which sentence do you mean?", answerQuestionId: 5, answerQuestionIds: [5] };
+    const direct = transition(at("implement", { plan, ...replied }), { type: "stage_ok", stage: "implement", result: { escalation: follow }, head: HEAD });
+    const turn = transition(
+      at("implement", { plan, ...replied, conversation: { asking: "implement", retried: false, next: at("implement", { plan }), actions: [] } }),
+      { type: "stage_ok", stage: "implement", result: { escalation: follow } as never },
+    );
+    for (const r of [direct, turn]) {
+      expect(r.state.stage).toBe("paused");
+      expect(r.state.question).not.toHaveProperty("protected_change");
+      expect((r.actions.find((a) => a.type === "pause") as { question: Question }).question).not.toHaveProperty("protected_change");
+    }
+  });
+  it.each(kinds)("a %s protected-change answer to the spec stage is to record as a product answer (AC-3)", (kind) => {
+    const r = transition(at("paused", { question: protectedQ(kind), askingStage: "spec", track: "spec", specMode: "write" }), answered());
+    expect(r.actions).toEqual([{ type: "run_stage", stage: "spec", attempt: 1 }]);
+    expect(r.state).toMatchObject({ specMode: "write", recordIds: [5], recordKind: "product", answerKind: "product", pendingAnswer: { ids: [5], kind: "product" } });
+    expect(r.state.history).toEqual([ENTRY]);
+  });
+  it("asked by implement under capability it enters the spec stage in record mode (AC-3)", () => {
+    const r = transition(at("paused", { question: protectedQ("capability"), askingStage: "implement", plan }), answered());
+    expect(r.actions).toEqual([{ type: "run_stage", stage: "spec", attempt: 1 }]);
+    expect(r.state).toMatchObject({ stage: "spec", specMode: "record", track: "spec", recordIds: [5], recordKind: "product", answerKind: "product" });
+    expect(r.state.history).toContain(ENTRY);
+  });
+  it("asked by review on an issue PR under capability it parks the PR (AC-3)", () => {
+    const r = transition(at("paused", { question: protectedQ("capability"), askingStage: "review", pr: pr3 }), answered());
+    expect(r.state).toMatchObject({ stage: "spec", specMode: "record", parkedPr: pr3, pr: null, recordIds: [5], recordKind: "product" });
+  });
+  it("a follow-up answered while the first protected-change answer is to record records both as product (AC-3)", () => {
+    const first = transition(at("paused", { question: protectedQ("capability"), askingStage: "implement", plan }), answered("which one?", 5));
+    const asked = { ...first.state, stage: "paused" as const, question: { ...qCapability, follow_up: true, reply_quote: "which one?" }, askingStage: "spec" as const };
+    const second = transition(asked, answered("the second", 6));
+    expect(second.state).toMatchObject({ recordIds: [5, 6], recordKind: "product", answerKind: "product", pendingAnswer: { ids: [5, 6], kind: "product" } });
+    expect(second.state.history.filter((h) => h.includes("protected statement"))).toEqual([ENTRY]);
+  });
+  it("without the field a capability answer records nothing and a technical one stays technical (AC-3)", () => {
+    const cap = transition(at("paused", { question: qCapability, askingStage: "implement", plan }), answered());
+    expect(cap.state).toMatchObject({ stage: "implement", recordIds: [], recordKind: null, pendingAnswer: null, history: [] });
+    const tech = transition(at("paused", { question: q, askingStage: "implement", plan }), answered());
+    expect(tech.state).toMatchObject({ recordKind: "technical", answerKind: "technical", history: [] });
+  });
+});

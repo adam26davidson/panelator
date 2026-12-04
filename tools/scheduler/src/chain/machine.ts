@@ -473,12 +473,20 @@ function isFollowUp(state: ChainState, q: Question): boolean {
   return quote.length >= FOLLOW_UP_QUOTE_MIN && asks && squash(latestReply(state.answer)).includes(quote);
 }
 
+/** Spec 121 AC-2: `protected_change` is the question check's word alone, so a stage's own value is dropped. */
+function ownQuestion(question: Question): Question {
+  const own = { ...question };
+  delete own.protected_change;
+  return own;
+}
+
 /**
  * A stage's result carries a question (AC-12, AC-14, AC-15, AC-17). Decide mode comes first (Tm1): only a question marked
  * `new_blocker` goes on, to the question check, which sees the question sent back (CM2); anything else fails the run.
  * Otherwise a follow-up pauses at once, and any other question goes to the check.
  */
-function ask(state: ChainState, stage: Stuck, question: Question, head?: string): Step {
+function ask(state: ChainState, stage: Stuck, asked: Question, head?: string): Step {
+  const question = ownQuestion(asked);
   if (state.decideInput !== null) {
     if (question.new_blocker !== true) return failedInDecideMode(state, stage);
     const incomplete = checkRequest(question);
@@ -680,7 +688,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
         if (r.question.kind !== "other") return ask(state, "spec", r.question, event.head);
         // AC-14: kind other is not sent to the check; in decide mode it is a failed run like any question.
         if (state.decideInput !== null) return failedInDecideMode(state, "spec");
-        return decideYourself({ ...state, rescueRun: false, ...heldPatch(state, "spec", event.head) }, "spec", KIND_OTHER_REASONING, r.question);
+        return decideYourself({ ...state, rescueRun: false, ...heldPatch(state, "spec", event.head) }, "spec", KIND_OTHER_REASONING, ownQuestion(r.question));
       }
       if (r.pr_number === undefined || r.head_sha === undefined) throw new Error(`spec revised without a PR (issue ${state.issue})`);
       const scope = scopeOf(state, event);
@@ -699,7 +707,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
         if (!r.question) throw new Error(`design question without a question object (issue ${state.issue})`);
         if (r.question.kind !== "other") return ask(state, "design", r.question, event.head);
         if (state.decideInput !== null) return failedInDecideMode(state, "design");
-        return decideYourself({ ...state, rescueRun: false, ...heldPatch(state, "design", event.head) }, "design", KIND_OTHER_REASONING, r.question);
+        return decideYourself({ ...state, rescueRun: false, ...heldPatch(state, "design", event.head) }, "design", KIND_OTHER_REASONING, ownQuestion(r.question));
       }
       if (r.pr_number === undefined || r.head_sha === undefined) throw new Error(`design designed without a PR (issue ${state.issue})`);
       const scope = scopeOf(state, event);
@@ -718,7 +726,9 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (event.result.verdict === "send") {
         // C10: the strong-tier check's wording is what the maintainer reads; the kind stays the asking stage's, which routes the answer.
         const worded = event.result.question;
-        return pause(state, worded ? { kind: question.kind, question: worded.question, options: worded.options, recommendation: worded.recommendation } : question, askingStage);
+        const sent = worded ? { kind: question.kind, question: worded.question, options: worded.options, recommendation: worded.recommendation } : ownQuestion(question);
+        // Spec 121 AC-2: the check's own field, never one inside its wording.
+        return pause(state, event.result.protected_change === true ? { ...sent, protected_change: true } : sent, askingStage);
       }
       return decideYourself(state, askingStage, event.result.reasoning);
     }
@@ -944,10 +954,13 @@ function answered(state: ChainState, event: Extract<ChainEvent, { type: "answere
   const reply = `Question #${id}: ${event.answer}`;
   const ids = [...state.answerQuestionIds, id];
   const answer = state.answer === null ? reply : `${state.answer}\n\n${reply}`;
+  // Spec 121 AC-3: the answer to a question the check marked as asking to change a recorded maintainer decision is a
+  // decision whatever its kind, and routes as a product answer does.
+  const routed = question.protected_change === true ? "product" : question.kind;
   // TI1: a product or technical answer must be recorded, and so must a follow-up's answer while the decision it
   // completes is unrecorded. The kind that routes is the strongest of the answers still to record, not of answers
   // already recorded: a later capability answer on a spec PR is not a decision to record.
-  const decisionKind = question.kind === "product" || question.kind === "technical" ? question.kind : null;
+  const decisionKind = routed === "product" || routed === "technical" ? routed : null;
   const recordable = decisionKind !== null || (question.follow_up === true && state.recordIds.length > 0);
   const recordKind = recordable ? (strongest(state.recordKind, decisionKind ?? state.recordKind!) as "product" | "technical") : state.recordKind;
   const recordIds = recordable ? [...new Set([...state.recordIds, id])] : state.recordIds;
@@ -960,12 +973,16 @@ function answered(state: ChainState, event: Extract<ChainEvent, { type: "answere
     }
     : state.pendingAnswer;
   // Tm2: an answer ends decide mode; the stage runs again with the answer, not the earlier reasoning.
-  const s: ChainState = {
-    ...state, answer, answerQuestionId: id, answerQuestionIds: ids, answerKind: strongest(state.answerKind, question.kind), recordIds, recordKind,
+  const next: ChainState = {
+    ...state, answer, answerQuestionId: id, answerQuestionIds: ids, answerKind: strongest(state.answerKind, routed), recordIds, recordKind,
     pendingAnswer, question: null, decideInput: null, decidedQuestion: null,
   };
+  const s = question.protected_change === true
+    ? note(next, `question #${id} asked to change a protected statement: its answer is recorded in the document that holds the statement, and the spec PR that records it may edit a top design in full`)
+    : next;
   if (asking === "spec") return resume(s, "spec", {}, s.specMode === "decide" ? "write" : undefined);
-  // A capability answer is not a decision: the asking stage runs again with it, and nothing is recorded.
+  // A capability answer is not a decision unless it changes a protected statement (spec 121 AC-3): the asking stage
+  // runs again with it, and nothing is recorded.
   if (!recordable) return resume(s, asking);
   const decision = `${question.question}\nAnswer: ${event.answer}`;
   const marks = recordIds.map((r) => `(maintainer answer, question #${r})`).join(", ");
@@ -1042,7 +1059,7 @@ export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAU
  if(state.conversation&&(event.type==='stage_ok'||event.type==='stage_failed')){
   const c=state.conversation;
   const result=event.type==='stage_ok'?event.result as unknown as {conversation?:string;decision?:string;escalation?:Question}:null;
-  if(result?.escalation&&isFollowUp(state,result.escalation))return pause({...state,conversation:null},result.escalation,c.asking);
+  if(result?.escalation&&isFollowUp(state,result.escalation))return pause({...state,conversation:null},ownQuestion(result.escalation),c.asking);
   if(result?.conversation==='settled'||c.retried){
    const decision=result?.conversation==='settled'?result.decision??null:null;
    return {state:{...c.next,decision,conversation:null,resumeSession:null},actions:[{type:'thread_reply',text:decision?`Settled: ${decision.split('\n')[0]}; recording it next`:'Settled: continuing with your answer'},...c.actions]};
