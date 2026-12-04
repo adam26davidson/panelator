@@ -133,6 +133,17 @@ const FAILED_TWICE='standing agent findings-filer failed twice';
   expect(log.kinds('findings-filer','standing-repair')).toHaveLength(0);expect(log.kinds('findings-filer','quota-fallback')).toHaveLength(0);
   expect(await readJsonLines(w.paths.findingsQueue)).toHaveLength(0);expect(w.notifications).toHaveLength(0);
  },60000);
+ it('pauses on an ended login the harness probe confirms and leaves the agent alone (spec 118 AC-3)',async()=>{
+  const w=await standingWorld({'findings-filer':[AUTH_FAILED]});
+  const log=capture(w);await dueNow(w,'findings-filer');w.setHarness('HARNESS_AUTH');
+  const before=(await readAgentState(w.paths,'findings-filer'))!;
+  await tickAt(w,T0);
+  const st=(await readAgentState(w.paths,'findings-filer'))!;
+  expect(st).toMatchObject({failures:0,next_run:before.next_run,last_run:null,pending_events:before.pending_events});
+  expect(st.outage).toBeUndefined();expect(st.postponed_until).toBeUndefined();
+  expect(log.kinds('findings-filer','standing-host-paused')).toMatchObject([{cause:'HARNESS_AUTH'}]);
+  expect(w.harnessProbes.count).toBe(1);expect(await readJsonLines(w.paths.findingsQueue)).toHaveLength(0);
+ },60000);
  it('postpones a standing agent whose input build is cut off by the network (spec 045 AC-1, AC-7)',async()=>{
   const w=await standingWorld({'findings-filer':[{summary:'triaged',decisions:[]}]});
   const log=capture(w);await dueNow(w,'findings-filer');

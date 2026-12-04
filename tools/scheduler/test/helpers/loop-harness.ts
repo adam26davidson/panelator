@@ -53,6 +53,8 @@ export async function setup(rs: Route[], slots = 1, drive?: Drive, specFile = sp
   let now = new Date("2026-10-12T12:00:00Z");
   let mono = 0;
   let probeCause: string | null = null;
+  let harnessCause: string | null = null;
+  const harnessProbes = { count: 0 };
   const cfg = { ...loadConfig(defaultConfigPath), firmware: undefined, repo: "o/r", slots, state_dir: paths.root, poll_interval_s: 5 };
   const deps: SchedulerDeps = {
     cfg, paths, gh: new GitHubClient(new Octokit({ auth: "x", throttle: { enabled: false }, request: { fetch: gh.fetch } }), "o/r", { settleDelaysMs: [0, 0, 0] }),
@@ -66,13 +68,15 @@ export async function setup(rs: Route[], slots = 1, drive?: Drive, specFile = sp
     scanChildren: async () => {},
     // Spec 100: the host probe; a test fails it with setProbe(cause).
     probeHost: async () => probeCause,
+    // Spec 118: the harness probe; passing unless a test fails it with setHarness(cause).
+    probeHarness: async () => { harnessProbes.count++; return harnessCause; },
     fastForward: async () => ({ moved: false, changedPaths: [] }), sleep: async () => {}, monotonic: () => mono, requestRestart: () => { started.push(-1); },
   };
   const s = new Scheduler(deps, { driveChain: drive ?? (async (_d, claim) => { started.push(claim.issue); return { ...claim, state: { ...claim.state, stage: "verify" } }; }) });
   const watcher = watchTickErrors(s);
   onTestFinished(() => watcher.check());
   const watch = (scheduler: Scheduler) => { const w = watchTickErrors(scheduler); onTestFinished(() => w.check()); return scheduler; };
-  return { s, deps, gh, notifications, setProbe: (c: string | null) => { probeCause = c; }, allowErrors: watcher.allow, watch, started, paths, pair, setNow: (d: Date) => { now = d; }, setMono: (m: number) => { mono = m; } };
+  return { s, deps, gh, notifications, setProbe: (c: string | null) => { probeCause = c; }, setHarness: (c: string | null) => { harnessCause = c; }, harnessProbes, allowErrors: watcher.allow, watch, started, paths, pair, setNow: (d: Date) => { now = d; }, setMono: (m: number) => { mono = m; } };
 }
 
 export function claimedPayloads(paths: ReturnType<typeof statePaths>, issue: number): unknown[] {

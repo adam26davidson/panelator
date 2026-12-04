@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { checkHostSpace, isSpaceFailure, type FreeSpace } from "../runner/host-space.ts";
-import { DISK_FULL, failureCause, outageBackoffS, transientCause } from "../chain/transient.ts";
+import { DISK_FULL, HARNESS_AUTH, failureCause, outageBackoffS, transientCause } from "../chain/transient.ts";
 import { validate } from "../schema/validate.ts";
 import { appendFindings } from "../state/findings.ts";
 import type { StatePaths } from "../state/paths.ts";
@@ -120,17 +120,25 @@ export interface HostMonitorDeps {
   emitEvent?: (event: string, payload: unknown, exclude?: string) => Promise<void>;
   /** The host probe: null when the host can work, else the cause. */
   probe: () => Promise<string | null>;
+  /** Spec 118 AC-4: the harness probe, run only for the cause HARNESS_AUTH; absent means passing. */
+  probeHarness?: () => Promise<string | null>;
+  /** Spec 118 AC-5: the catalogue's steps for renewing the harness's login, when the catalogue is loaded. */
+  renewSteps?: () => string[] | undefined;
 }
+
+const LOGIN_STEP = "Run `claude auth login` on the laptop as the user the scheduler runs as";
 
 type NoticePart = "notify" | "log" | "finding" | "alarm" | "save";
 /** Spec 114 AC-4: what the notice of one pause has done, in memory, and the values its texts are built from. */
-interface NoticeState { since: string; due: Date; done: Set<NoticePart>; cause: string; probes: number; lastError: string }
+interface NoticeState { since: string; due: Date; done: Set<NoticePart>; cause: string; probes: number; lastError: string; steps: string[] }
 
 export class HostMonitor {
   #d: HostMonitorDeps;
   #s: HostState | null = null;
   #tick = 0;
   #memo: { tick: number; cause: string | null } | null = null;
+  /** Spec 118 AC-3: the tick's one harness probe, shared by callers that arrive while it runs. */
+  #harnessMemo: { tick: number; result: Promise<string | null> } | null = null;
   #lastError = "unknown";
   #first = true;
   #queue: Promise<unknown> = Promise.resolve();
@@ -186,13 +194,23 @@ export class HostMonitor {
       result = await this.#d.probe();
       this.#memo = { tick: this.#tick, cause: result };
     }
-    if (result === null) return false;
-    // A pause begun by a concurrent caller while the probe ran keeps its own record.
-    const cur = await this.#state();
-    if (cur.paused) return true;
+    if (result === null) {
+      // Spec 118 AC-3: a host that is reachable may still not authenticate; only that label asks the harness.
+      if (cause !== HARNESS_AUTH) return false;
+      if (this.#harnessMemo?.tick !== this.#tick) this.#harnessMemo = { tick: this.#tick, result: this.#probeHarness() };
+      if ((await this.#harnessMemo.result) !== HARNESS_AUTH) return false;
+      result = HARNESS_AUTH;
+    }
+    // A pause begun by a concurrent caller while a probe ran keeps its own record. Read without an await between the
+    // check and the begin, so two callers sharing one probe record one pause.
+    if (this.#s!.paused) return true;
     // The cause recorded is the probe's: what the host cannot do, not the label of the one failure that asked.
-    await this.#begin(cur, result, error);
+    await this.#begin(this.#s!, result, error);
     return true;
+  }
+
+  #probeHarness(): Promise<string | null> {
+    return this.#d.probeHarness?.() ?? Promise.resolve(null);
   }
 
   /** Spec 114 AC-2: pauses without a probe, for a cause the caller has measured (a state volume under the write floor). */
@@ -217,15 +235,20 @@ export class HostMonitor {
     if (!p) return false;
     const now = this.#d.now();
     if (now.getTime() < Date.parse(p.next_probe_at)) return false;
-    const result = await this.#d.probe();
+    let result = await this.#d.probe();
+    // Spec 118 AC-4: a pause for the login ends only when a run can authenticate again; the recorded cause stays.
+    if (result === null && p.cause === HARNESS_AUTH) result = await this.#probeHarness();
+    // The harness probe may take a minute: what was written meanwhile (a sleep's downtime) is kept.
+    const s2 = this.#s!;
     if (result !== null) {
       const probes = p.probes + 1;
-      await this.#save({ ...s, paused: { ...p, probes, next_probe_at: new Date(now.getTime() + outageBackoffS(probes) * 1000).toISOString() } });
+      await this.#save({ ...s2, paused: { ...p, probes, next_probe_at: new Date(now.getTime() + outageBackoffS(probes) * 1000).toISOString() } });
       return false;
     }
     const interval: Downtime = { from: p.since, to: now.toISOString(), reason: "host" };
-    await this.#save({ ...withDowntime(s, interval, now.getTime()), paused: null });
+    await this.#save({ ...withDowntime(s2, interval, now.getTime()), paused: null });
     this.#memo = { tick: this.#tick, cause: null };
+    this.#harnessMemo = { tick: this.#tick, result: Promise.resolve(null) };
     this.#d.write({ kind: "host-resumed", since: p.since, cause: p.cause, probes: p.probes, paused_ms: now.getTime() - Date.parse(p.since) });
     // Spec 114 AC-4: the last attempt at the parts of the notice that are still outstanding.
     await this.#finishNotice(p.since);
@@ -252,8 +275,8 @@ export class HostMonitor {
     if (!st) {
       if (p.notified) return;
       const ms = now.getTime() - Date.parse(p.since);
-      if (!(ms >= HOST_NOTICE_MS || p.cause === DISK_FULL)) return;
-      st = this.#notice = { since: p.since, due: now, done: new Set(), cause: p.cause, probes: p.probes, lastError: this.#lastError };
+      if (!(ms >= HOST_NOTICE_MS || p.cause === DISK_FULL || p.cause === HARNESS_AUTH)) return;
+      st = this.#notice = { since: p.since, due: now, done: new Set(), cause: p.cause, probes: p.probes, lastError: this.#lastError, steps: this.#d.renewSteps?.() ?? [] };
     }
     await this.#runNotice(st, now, false);
   }
@@ -262,8 +285,14 @@ export class HostMonitor {
     const ms = now.getTime() - Date.parse(st.since);
     const minutes = Math.floor(ms / 60_000);
     const age = minutes >= 120 ? `${Math.floor(minutes / 60)} h` : `${minutes} min`;
+    // Spec 118 AC-5: an ended login says what the maintainer does about it.
+    const steps = st.steps.length ? st.steps : [LOGIN_STEP];
+    const text = st.cause === HARNESS_AUTH
+      ? `The scheduler is paused: the Claude harness's login on the laptop has ended. The run reported: ${st.lastError.split("\n")[0]}\n${steps.map((x, i) => `${i + 1}. ${x}`).join("\n")}\nThe scheduler resumes by itself at its next probe after the sign-in, at most 30 minutes later. Nothing is counted against any issue meanwhile.`
+      : `The scheduler is paused: the host cannot work (${st.cause}). It has been paused for ${age} (since ${st.since}) and resumes by itself when the host probe passes. Nothing is counted against any issue meanwhile.`;
+    const alarmKind = st.cause === DISK_FULL ? "disk_full" : st.cause === HARNESS_AUTH ? "harness_auth" : "host_outage";
     const parts: [NoticePart, () => Promise<void>][] = [
-      ["notify", async () => { await this.#d.notifier.notify({ issue: 0, gate: "infra", label: "host", text: `The scheduler is paused: the host cannot work (${st.cause}). It has been paused for ${age} (since ${st.since}) and resumes by itself when the host probe passes. Nothing is counted against any issue meanwhile.` }); }],
+      ["notify", async () => { await this.#d.notifier.notify({ issue: 0, gate: "infra", label: "host", text }); }],
       ["log", async () => { this.#d.write({ kind: "host-paused-notice", since: st.since, cause: st.cause, probes: st.probes }); }],
       ["finding", async () => {
         await appendFindings(this.#d.paths, { issue: 0, stage: "scheduler", run_id: "host-probe", timestamp: st.due.toISOString() }, [{
@@ -272,7 +301,7 @@ export class HostMonitor {
           noticed_how: "scheduler host probe", stops_pipeline: true,
         }]);
       }],
-      ["alarm", async () => { await this.#d.emitEvent?.("infra_alarm", { kind: st.cause === DISK_FULL ? "disk_full" : "host_outage", since: st.since, probes: st.probes, cause: st.cause }); }],
+      ["alarm", async () => { await this.#d.emitEvent?.("infra_alarm", { kind: alarmKind, since: st.since, probes: st.probes, cause: st.cause }); }],
       ["save", async () => {
         const cur = await this.#state();
         if (!resuming && cur.paused?.since === st.since && !cur.paused.notified) await this.#save({ ...cur, paused: { ...cur.paused, notified: true } });
