@@ -610,7 +610,7 @@ function outOfScopeVerdict(
     ...(returnRescue ? { rescueOn: null, rescueFirstRun: false, ...(state.track === "spec" ? { specRescues: state.specRescues - 1 } : { rescues: state.rescues - 1 }) } : {}),
   };
   noted = note(noted, returnRescue ? `block: returned ${returnedFixes} fixes and the rescue spent on main's failure` : `block: returned ${returnedFixes} fixes`);
-  return block(noted, { kind: "paths", paths: verdict.paths, main_sha: event.mainSha ?? "" }, verdict.cause);
+  return block(noted, { kind: "paths", paths: verdict.paths, main_sha: event.mainSha ?? "", source: "fix" }, verdict.cause);
 }
 
 function stageOk(state: ChainState, event: StageOk): Step {
@@ -764,14 +764,20 @@ function block(state: ChainState, condition: Exclude<BlockCondition, { kind: "bo
   const check = condition.kind === "main_green" ? condition.check : name;
   const track = state.track;
   const where = condition.kind === "paths" ? condition.paths.join(", ") : `origin/main ${condition.main_sha}`;
+  const blocks = (state.blocked?.blocks ?? 0) + 1;
+  const them = condition.kind === "paths" && condition.paths.length > 1 ? "any of them" : "it";
   const why = condition.kind === "paths"
-    ? `a change to ${condition.paths.join(", ")} on main (${condition.paths.length > 1 ? "any of them" : "it"})`
+    ? `a change to ${condition.paths.join(", ")} on main (${them})`
     : `check ${condition.check} to be green on origin/main`;
   const text = `The required check${check ? ` \`${check}\`` : ""} fails on this ${track} PR for a cause outside its scope, so the chain spends no fix on it. The PR stays open on its branch; the chain waits for ${why}, then rebases the PR and verifies again. The cause has been filed as a finding.`;
+  // Spec 125 AC-6: paths a fix named are a guess, so the comment says when the block ends at the latest.
+  const latest = condition.kind === "paths" && condition.source === "fix"
+    ? ` If main has not changed ${them} after 24 hours of scheduler running time, the chain rebases and verifies again anyway (block ${blocks} of ${MAX_BLOCKS}).`
+    : "";
   return {
     state: {
       ...state, stage: "blocked", pendingFixInput: null, pendingSince: null,
-      blocked: { on: condition, since: null, check, main_sha: condition.main_sha, blocks: (state.blocked?.blocks ?? 0) + 1 },
+      blocked: { on: condition, since: null, check, main_sha: condition.main_sha, blocks },
     },
     actions: [
       {
@@ -784,7 +790,7 @@ function block(state: ChainState, condition: Exclude<BlockCondition, { kind: "bo
         },
       },
       // Spec 070 AC-3: no check failed here, so the comment says what is missing.
-      { type: "comment", text: (own ? `This PR changes firmware and cannot be tested on the board yet: ${own.where} does not exist on its branch. The PR stays open; the chain waits for main to gain it, then rebases the PR and verifies again. This has been filed as a finding.` : text).replaceAll("@", "(at)") },
+      { type: "comment", text: (own ? `This PR changes firmware and cannot be tested on the board yet: ${own.where} does not exist on its branch. The PR stays open; the chain waits for main to gain it, then rebases the PR and verifies again. This has been filed as a finding.` : text + latest).replaceAll("@", "(at)") },
       { type: "notify", gate: "infra", label: "", text: `Issue #${state.issue}: the ${track} PR waits for main (${where}).` },
       { type: "block", condition },
     ],
@@ -794,7 +800,7 @@ function block(state: ChainState, condition: Exclude<BlockCondition, { kind: "bo
 /** Spec 070 AC-3, AC-5: the blocks of a firmware PR at the board gate. */
 function firmwareBlock(state: ChainState, stop: NonNullable<Extract<ChainEvent, { type: "checks" }>["firmware"]>, bounds: Bounds): Step {
   if (stop.block === "workflow") {
-    return block(state, { kind: "paths", paths: [stop.path], main_sha: stop.main_sha }, undefined, {
+    return block(state, { kind: "paths", paths: [stop.path], main_sha: stop.main_sha, source: "gate" }, undefined, {
       what: `firmware PR #${state.pr?.number} cannot be tested on the board: ${stop.path} does not exist`,
       where: stop.path,
       evidence: `Spec 070 section 8 (the HIL job contract) says what the workflow must do. The PR's firmware files:\n${stop.files.join("\n")}`,
@@ -1197,8 +1203,12 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
     case "blocked":
       // Spec 060 AC-8: the loop found the condition true; the PR is rebased and pushed, then verified again. Nothing is counted.
       if (event.type === "unblocked") {
+        // Spec 125 AC-4: a resume by age is noted, and the paths are kept for the next fix run's input.
+        const on = state.blocked?.on;
+        const aged = event.by === "age" && on?.kind === "paths" ? on.paths : null;
+        const s = aged ? note(state, `block ended by age: main did not change ${aged.join(", ")} in 24 h of running time; verifying again on origin/main ${event.main_sha}`) : state;
         return {
-          state: { ...state, stage: "verify", attempt: 1, blocked: state.blocked && { ...state.blocked, on: null, since: null }, checkRerun: null, unchangedWithoutVerdict: false, pendingSince: null },
+          state: { ...s, stage: "verify", attempt: 1, blocked: s.blocked && { ...s.blocked, on: null, since: null, ...(aged ? { agedPaths: aged } : {}) }, checkRerun: null, unchangedWithoutVerdict: false, pendingSince: null },
           actions: [{ type: "rebase_push" }, ...(state.blocked?.on?.kind === "board" && state.pr ? [{ type: "rerun_hil" as const, head: state.pr.head_sha }] : []), { type: "verify" }],
         };
       }

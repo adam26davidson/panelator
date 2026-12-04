@@ -11,7 +11,8 @@ export type ChainStage =
 /** Spec 060 AC-4: what a blocked chain waits for on origin/main. */
 export type BlockCondition =
   | { kind: "main_green"; check: string; main_sha: string }
-  | { kind: "paths"; paths: string[]; main_sha: string }
+  /** Spec 125 AC-1: `source` says who named the paths; a record without it is a fix verdict's. */
+  | { kind: "paths"; paths: string[]; main_sha: string; source?: "fix" | "gate" }
   /** Spec 070 AC-5: the test board is bricked or absent. */
   | { kind: "board"; main_sha: string };
 
@@ -113,7 +114,7 @@ export interface ChainState {
   /** Spec 101 AC-4: the last fix for a failed required check returned the head unchanged without an `out_of_scope` verdict; the next fix's input says so. */
   unchangedWithoutVerdict: boolean;
   /** Spec 060 AC-4: the block's condition while blocked; `blocks` counts this issue's blocks and is kept in the ledger. */
-  blocked: { on: BlockCondition | null; since: string | null; check: string | null; main_sha: string | null; blocks: number } | null;
+  blocked: { on: BlockCondition | null; since: string | null; check: string | null; main_sha: string | null; blocks: number; /** Spec 125 AC-4: the paths of a block that ended by age; the next fix input names them. */ agedPaths?: string[] | null } | null;
   /** Spec 011 AC-1, spec 040: the branch and head a stage left when its result carried a question, one entry per branch; an entry is kept until a PR is bound on its branch or the attempt is discarded. */
   /** Spec 053: `carried` is the failure reason of an implement run that stopped before it finished; the entry is that run's work, not a question's hold. */
   /** Spec 065 AC-1, AC-2: the spec and ADR numbers the scheduler reserved for this chain's next runs; null when none. */
@@ -161,7 +162,7 @@ export type ChainEvent =
   /** The PR head moved after verify and review; valid only in stage merge, which goes back to verify. */
   | { type: "head_moved"; head_sha: string }
   /** Spec 060 AC-8: the loop found the block's condition true on origin/main. */
-  | { type: "unblocked"; main_sha: string }
+  | { type: "unblocked"; main_sha: string; by?: "age" }
   | { type: "answered"; answer: string; questionId: number }
   | { type: "liveness_expired" }
   /** C7: the driver failed MAX_CHAIN_FAILURES times in a row on this chain; `error` is the last error. */

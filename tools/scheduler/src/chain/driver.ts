@@ -144,6 +144,8 @@ const stageUnit = (runId: string) => `panelator-stage-${runId}`;
 
 /** Spec 060 AC-5: added to the fix input of a failed required check on a spec or design PR. */
 export const OUT_OF_SCOPE_PARAGRAPH = "If the failing test or job fails for a cause that no file inside this PR's scope can change, do not widen the diff: return your head unchanged with `out_of_scope: { cause, paths }` in your result. `cause` is one paragraph naming the failing test or step and why it is main's; `paths` are the repository files, outside this PR's scope, whose change would clear it (at least one). The chain then waits for main to change one of them instead of counting this as a fix.";
+/** Spec 125 AC-5: follows OUT_OF_SCOPE_PARAGRAPH after a block that ended by age, so the earlier guess is not just repeated. */
+export const AGED_PATHS_PARAGRAPH = (paths: string[]): string => `An earlier fix run on this PR said the cause was outside the PR and named these paths: ${paths.join(", ")}. The chain waited 24 hours of running time and main did not change them. If the check still fails for a cause outside this PR, find from the failing lines and main's current files where a repair would land, and name those paths; do not repeat the earlier list unless the evidence still points there.`;
 
 export { defaultAdapterFor };
 
@@ -466,6 +468,7 @@ async function buildInput(
   if (fixInput?.includes(ROOT)) fixInput = `${CHARTER_REVERT_LINE}\n${fixInput}`;
   if (fixInput !== undefined && s.stage === "fix" && (s.track === "spec" || s.track === "design") && fixInput.includes("A required check failed:")) {
     fixInput = `${fixInput}\n\n${OUT_OF_SCOPE_PARAGRAPH}`;
+    if (s.blocked?.agedPaths?.length) fixInput = `${fixInput}\n\n${AGED_PATHS_PARAGRAPH(s.blocked.agedPaths)}`;
     if (s.unchangedWithoutVerdict) fixInput = `${UNCHANGED_WITHOUT_VERDICT_PARAGRAPH}\n\n${fixInput}`;
   }
   // The question a resumed stage answers: on the state while it is asked, from the log's answered entry once it is answered (AC-15).

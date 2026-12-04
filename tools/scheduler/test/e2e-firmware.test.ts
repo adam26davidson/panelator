@@ -59,6 +59,19 @@ describe("end to end: firmware (spec 070)", () => {
     expect(w.mergeRequests).toEqual([9]);
   }, 120_000);
 
+  it("does not end the wait for the HIL workflow by age (spec 125 AC-2, AC-8)", async () => {
+    const { w } = await world({ workflow: false });
+    let offset = 0;
+    w.deps.now = () => new Date(Date.now() + offset);
+    await w.tick();
+    const [rec] = await listBlocked(w.paths);
+    expect(rec!.condition).toMatchObject({ kind: "paths", paths: [HIL_WORKFLOW], source: "gate" });
+    offset = 48 * 3_600_000;
+    await w.tick();
+    expect(await listBlocked(w.paths)).toStrictEqual([rec]);
+    expect(readFileSync(w.paths.serviceLog, "utf8")).not.toContain('"unblocked"');
+  }, 120_000);
+
   it("pauses firmware work on a brick while other work merges", async () => {
     const { w, results, hil, onPr, sent, alerts } = await world();
     hil.runs = onPr(() => [hilRun(11, "bricked")]);
