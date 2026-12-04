@@ -150,7 +150,7 @@ unknown and it is listed as today); a *reported action* is one whose logged
 question has kind `capability`. `oneLine` is the driver's existing
 whitespace-collapsing helper.
 
-- AC-1. **The check's input lists decisions and reported actions apart.**
+- AC-1. Amended by [121-protected-statement-answer-is-recorded](../121-protected-statement-answer-is-recorded/spec.md) AC-5: an answered question the check marked as a protected change is a decision whatever its kind, listed under answered_questions. **The check's input lists decisions and reported actions apart.**
   Given a question check run for an issue, when the driver builds its
   input, then `answered_questions` holds the issue's decisions, oldest
   first, one line each: `#<id> (<kind>): Question: <oneLine question>
