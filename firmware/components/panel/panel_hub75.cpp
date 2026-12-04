@@ -6,27 +6,17 @@
 #include <new>
 
 #include "ESP32-HUB75-MatrixPanel-I2S-DMA.h"
-#include "esp_err.h"
 #include "esp_heap_caps.h"
-#include "esp_timer.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "panel.h"
 
 namespace {
 
 constexpr int kBuffers = 2;
-constexpr int64_t kReleaseMarginUs = 200;
 
 MatrixPanel_I2S_DMA* s_driver = nullptr;
 // What each of the driver's two buffers holds, so that present rewrites only the LEDs that differ.
 uint8_t* s_shadow[kBuffers] = {nullptr, nullptr};
 int s_back = 0;
-// After a flip the DMA may read the old buffer until its pass over the frame ends: not drawn into before then.
-int64_t s_release_us = 0;
-int64_t s_sweep_us = 0;
-SemaphoreHandle_t s_released = nullptr;
-esp_timer_handle_t s_release_timer = nullptr;
 
 HUB75_I2S_CFG::shift_driver library_driver(pc_driver_t driver) {
   switch (driver) {
@@ -47,28 +37,6 @@ HUB75_I2S_CFG::shift_driver library_driver(pc_driver_t driver) {
   }
 }
 
-// The clock the library's ESP32-S3 backend really sets for a requested speed (its divider of the 160 MHz source).
-uint32_t real_pixel_clock_hz(uint32_t requested_hz) {
-  if (requested_hz <= 10000000U) {
-    return 10000000U;
-  }
-  return requested_hz < 20000000U ? 16000000U : 160000000U / 7U;
-}
-
-void on_released(void* arg) {
-  (void)xSemaphoreGive(static_cast<SemaphoreHandle_t>(arg));
-}
-
-// Blocks, without spinning, until the back buffer is no longer read by the DMA.
-void wait_for_back_buffer() {
-  const int64_t wait_us = s_release_us - esp_timer_get_time();
-  if (wait_us <= 0) {
-    return;
-  }
-  ESP_ERROR_CHECK(esp_timer_start_once(s_release_timer, static_cast<uint64_t>(wait_us)));
-  (void)xSemaphoreTake(s_released, portMAX_DELAY);
-}
-
 bool allocate(size_t bytes) {
   for (auto& shadow : s_shadow) {
     // Black, as the driver's buffers are after begin().
@@ -78,15 +46,7 @@ bool allocate(size_t bytes) {
       return false;
     }
   }
-  s_released = xSemaphoreCreateBinary();
-  if (s_released == nullptr) {
-    return false;
-  }
-  esp_timer_create_args_t args = {};
-  args.callback = on_released;
-  args.arg = s_released;
-  args.name = "panel_release";
-  return esp_timer_create(&args, &s_release_timer) == ESP_OK;
+  return true;
 }
 
 }  // namespace
@@ -124,9 +84,6 @@ extern "C" pc_panel_failure_t panel_start(const pc_panel_config_t* config, const
 
   info->depth = driver->getCfg().getPixelColorDepthBits();
   info->refresh_hz = static_cast<uint32_t>(driver->calculated_refresh_rate);
-  const pc_sweep_t sweep = {pc_panel_fb_width(config), config->height / 2U, info->depth,
-                            static_cast<uint32_t>(driver->get_lsbMsbTransitionBit()), real_pixel_clock_hz(config->clock_hz)};
-  s_sweep_us = static_cast<int64_t>(pc_panel_sweep_us(&sweep)) + kReleaseMarginUs;
   return {PC_PANEL_OK, ""};
 }
 
@@ -134,7 +91,6 @@ extern "C" void panel_present(const pc_fb_t* fb) {
   if (s_driver == nullptr) {
     return;
   }
-  wait_for_back_buffer();
   uint8_t* shadow = s_shadow[s_back];
   const uint8_t* source = fb->pixels;
   const int width = static_cast<int>(fb->width);
@@ -147,8 +103,9 @@ extern "C" void panel_present(const pc_fb_t* fb) {
       }
     }
   }
+  // The pinned S3 backend blocks on a semaphore until EOF of the TARGET chain proves the old
+  // buffer is no longer read. No additional sweep delay is needed (or safe for our content rate).
   s_driver->flipDMABuffer();
-  s_release_us = esp_timer_get_time() + s_sweep_us;
   s_back ^= 1;
 }
 
