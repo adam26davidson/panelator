@@ -1,5 +1,7 @@
 #include "pc_pattern.h"
 
+#include <stddef.h>
+
 static const pc_rgb_t k_black = {0, 0, 0};
 static const pc_rgb_t k_white = {255, 255, 255};
 static const pc_rgb_t k_red = {255, 0, 0};
@@ -14,9 +16,20 @@ typedef struct {
 } rect_t;
 
 static void rect(pc_fb_t* fb, rect_t r, pc_rgb_t color) {
-  for (int32_t y = r.top; y < r.top + r.height; y++) {
-    for (int32_t x = r.left; x < r.left + r.width; x++) {
-      pc_fb_set(fb, x, y, color);
+  /* Clip once per rectangle, not per pixel. All offsets below are inside the RGB buffer. */
+  const int32_t left = r.left > 0 ? r.left : 0;
+  const int32_t top = r.top > 0 ? r.top : 0;
+  const int32_t right = r.left + r.width < (int32_t)fb->width ? r.left + r.width : (int32_t)fb->width;
+  const int32_t bottom = r.top + r.height < (int32_t)fb->height ? r.top + r.height : (int32_t)fb->height;
+  if (left >= right || top >= bottom) {
+    return;
+  }
+  for (int32_t y = top; y < bottom; y++) {
+    uint8_t* p = &fb->pixels[((size_t)y * fb->width + (size_t)left) * PC_FB_BYTES_PER_LED];
+    for (int32_t x = left; x < right; x++) {
+      *p++ = color.r;
+      *p++ = color.g;
+      *p++ = color.b;
     }
   }
 }

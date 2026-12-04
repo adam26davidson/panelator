@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "pc_panel.h"
 
@@ -41,6 +42,10 @@ static size_t offset(const pc_fb_t* fb, int32_t x, int32_t y) {
 }
 
 void pc_fb_fill(pc_fb_t* fb, pc_rgb_t color) {
+  if (color.r == color.g && color.g == color.b) {
+    memset(fb->pixels, color.r, led_count(fb) * PC_FB_BYTES_PER_LED);
+    return;
+  }
   uint8_t* p = fb->pixels;
   for (size_t i = 0; i < led_count(fb); i++) {
     *p++ = color.r;

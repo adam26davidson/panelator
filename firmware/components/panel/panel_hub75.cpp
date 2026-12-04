@@ -2,7 +2,6 @@
 //
 // Black before brightness (AC-5): the library's begin() clears both DMA buffers before it starts the DMA output, so
 // until panel_set_brightness runs the panel shows black at the library's default brightness, and no LED is lit.
-#include <cstring>
 #include <new>
 
 #include "ESP32-HUB75-MatrixPanel-I2S-DMA.h"
@@ -97,8 +96,11 @@ extern "C" void panel_present(const pc_fb_t* fb) {
   const int height = static_cast<int>(fb->height);
   for (int y = 0; y < height; y++) {
     for (int x = 0; x < width; x++, source += PC_FB_BYTES_PER_LED, shadow += PC_FB_BYTES_PER_LED) {
-      if (std::memcmp(shadow, source, PC_FB_BYTES_PER_LED) != 0) {
-        std::memcpy(shadow, source, PC_FB_BYTES_PER_LED);
+      // Avoid two out-of-line libc calls for each three-byte pixel on the Xtensa target.
+      if (shadow[0] != source[0] || shadow[1] != source[1] || shadow[2] != source[2]) {
+        shadow[0] = source[0];
+        shadow[1] = source[1];
+        shadow[2] = source[2];
         s_driver->drawPixelRGB888(static_cast<int16_t>(x), static_cast<int16_t>(y), source[0], source[1], source[2]);
       }
     }
