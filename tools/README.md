@@ -106,8 +106,12 @@ after 24 hours.
   for the fake under `test/helpers/`).
 - `agents/credentials.yaml` is the catalogue. `check` has two forms: a command run through the entry's
   wrapper (exit 0 means it works; reported `skipped: wrapper not built` until the shims exist), or
-  `{ builtin: github-app | telegram-get-me }` for a `wrapper: none` entry, a probe the scheduler runs over the
-  stored secret. `github-app` signs an App JWT with the stored key and calls `GET /app`; it passes only when
+  `{ builtin: github-app | telegram-get-me | claude-auth-status }` for a `wrapper: none` entry, a probe the scheduler
+  runs, the first two over the stored secret. `claude-auth-status` (the entry `claude-login`, the harness's own login)
+  has no stored secret: it runs `claude auth status --json`, reads only `loggedIn` and `loginExpiresAt`, and writes the
+  index entry and expiry itself, so the `credential-expiry` warning arrives `warn_days` before the login ends.
+  `cred set claude-login` is refused; sign in with `claude auth login`. `cred remove claude-login` drops the index entry
+  and does not sign out. `github-app` signs an App JWT with the stored key and calls `GET /app`; it passes only when
   GitHub answers with the configured `app.id`, and it mints no installation token.
 - `panelator-scheduler cred set <name>` reads the secret from stdin, stores it, then runs the check. Exit 0:
   the stored secret works. Exit 1: it was stored but failed its check (the reason and the setup steps are
@@ -151,6 +155,12 @@ aws:
   ok only for the configured `account_id`) and `cred exec aws-sso -- aws <args>` (the shim infra health's `aws` takes;
   `--profile`, `--region` and `--output` are refused, the output is the parsed JSON). Without an `aws` block the check
   is `skipped` ("aws: off") and nothing warns.
+- `panelator-scheduler claude login-expiry` prints the time the Claude harness's login ends, or exits 1 with the reason
+  (`not logged in`, `login ended <time>`, `auth status unreadable` or `login has no expiry`). It writes nothing.
+- An ended harness login pauses the scheduler with cause `HARNESS_AUTH` (spec 118). A run that cannot authenticate
+  counts against no issue or agent; one small run of the harness (`claude-haiku-5-5`, one turn, no tool) confirms it,
+  the maintainer is told once with the sign-in steps, and the scheduler resumes by itself at its next probe after the
+  sign-in, at most 30 minutes later.
 - `panelator-scheduler aws sso-expiry [--profile <name>]` prints the time a login is needed by, read from the AWS CLI's
   cache (`~/.aws/sso/cache/<sha1 of the session name>.json`; `AWS_CONFIG_FILE` and `AWS_SSO_CACHE_DIR` override the paths
   for tests): for an `sso_session` profile whose cache holds a refresh token, the cached `registrationExpiresAt` (the CLI

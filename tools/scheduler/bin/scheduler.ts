@@ -20,6 +20,8 @@ import { SleepInhibitor } from "../src/service/inhibit.ts";
 import { ServiceLog } from "../src/service/log.ts";
 import { Scheduler } from "../src/service/loop.ts";
 import { probeHost } from "../src/service/host.ts";
+import { probeHarness } from "../src/service/harness-probe.ts";
+import { claudeLoginExpiry } from "../src/credentials/check.ts";
 import { statfsFreeSpace } from "../src/runner/host-space.ts";
 import { systemdStopUnit, systemdUnitActive } from "../src/service/units.ts";
 import { loadStageDefinitions } from "../src/stages/definition.ts";
@@ -170,6 +172,14 @@ if(args[0]==='aws'&&args[1]==='sso-expiry') {
   console.log(ssoExpiryText(r));
   process.exit(0);
 }
+if(args[0]==='claude') {
+  // Spec 118 AC-6: when the harness's login ends, from `claude auth status`; nothing is written.
+  if(args[1]!=='login-expiry'){console.error('usage: claude login-expiry');process.exit(1);}
+  const r=await claudeLoginExpiry({now:()=>new Date()});
+  if('error' in r){console.error(r.error);process.exit(1);}
+  console.log(r.expires_at);
+  process.exit(0);
+}
 if(args[0]==='console'&&args[1]==='state') {
   // Spec 051 AC-3: the laptop fallback; the snapshot as the console would receive it.
   const {buildConsoleState}=await import('../src/console/state.ts');
@@ -251,7 +261,7 @@ if(['param','agent','action','cred','contacts','board','firmware'].includes(args
       if(row.status!=='applied')throw new Error(row.reason);console.log(JSON.stringify(row));
     } else if(command==='action'&&verb==='undo') {
       const row=await undoAction(ctx,name,'maintainer');if(row.status!=='applied')throw new Error(row.reason);console.log(JSON.stringify(row));
-    } else throw new Error('usage: param list|set <name> <value>|mode <name> auto|locked; agent list|pause|resume|run <name>; action list [--since time]|undo <id>; contacts list|remove <party>|log [--since time]; cred set|list|check|import|remove; quota; board [back|bricked <reason>]; firmware [promote <tag>|demote <tag> <reason>]');
+    } else throw new Error('usage: param list|set <name> <value>|mode <name> auto|locked; agent list|pause|resume|run <name>; action list [--since time]|undo <id>; contacts list|remove <party>|log [--since time]; cred set|list|check|import|remove; claude login-expiry; quota; board [back|bricked <reason>]; firmware [promote <tag>|demote <tag> <reason>]');
     process.exit(0);
   }catch(e){console.error((e as Error).message);process.exit(1);}
 }
@@ -329,6 +339,8 @@ const scheduler: Scheduler = new Scheduler({
   aws: awsContext, botLogin, serviceLog, inhibitor, console: consoleDep,
   // Spec 100: the real host probe (GitHub's hosts over the global fetch, statfs); the scheduler builds its host monitor around it.
   probeHost: () => probeHost({ paths, fetch: globalThis.fetch, freeSpace: statfsFreeSpace, log: (rec) => serviceLog.write(rec) }),
+  // Spec 118: the real harness probe, run by the monitor only for a login that failed.
+  probeHarness: () => probeHarness({ adapter: adapterFor("claude"), log: (rec) => serviceLog.write(rec) }),
   fastForward: () => fastForwardMain(repoRoot), sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   monotonic: () => Number(process.hrtime.bigint() / 1_000_000n),
   // Called on every idle tick while a restart is pending; only the first call acts.

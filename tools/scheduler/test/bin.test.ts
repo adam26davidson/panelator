@@ -99,6 +99,36 @@ describe("panelator-scheduler aws sso-expiry (spec 068 AC-2)", () => {
   }, 60_000);
 });
 
+describe("panelator-scheduler claude login-expiry (spec 118 AC-6)", () => {
+  function run(output: string, exit = 0) {
+    const root = mkdtempSync(join(tmpdir(), "bin-claude-"));
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({
+      repo: "o/r", maintainer: "m", state_dir: join(root, "state"),
+      app: { id: 1, installation_id: 1, private_key_path: join(root, "key.pem"), bot_login: "bot[bot]" },
+      credentials: { dir: join(root, "credentials") }, telegram: { credentials_path: join(root, "telegram.json") },
+    }));
+    // A fake `claude` first on PATH: it answers `auth status --json` only.
+    const fake = join(root, "claude");
+    writeFileSync(join(root, "status.json"), output);
+    writeFileSync(fake, `#!/bin/sh\n[ "$*" = "auth status --json" ] || exit 2\ncat '${join(root, "status.json")}'\nexit ${exit}\n`, { mode: 0o755 });
+    const r = spawnSync(process.execPath, [bin, "claude", "login-expiry", "--config", config], { encoding: "utf8", timeout: 25_000, env: { ...process.env, PATH: `${root}:${process.env.PATH}` } });
+    expect(existsSync(join(root, "credentials", "index.json"))).toBe(false);
+    expect(r.stdout + r.stderr).not.toContain("example.invalid");
+    return [r.status, r.stdout.trim(), r.stderr.trim()];
+  }
+  const status = (loggedIn: boolean, loginExpiresAt: string | null) => JSON.stringify({ loggedIn, loginExpiresAt, email: "someone@example.invalid" });
+  it("prints the time, or exits 1 with the check's reason, and writes nothing", () => {
+    expect(run(status(true, "2099-01-02T06:23:48.163Z"))).toEqual([0, "2099-01-02T06:23:48.163Z", ""]);
+    // The real command exits 1 when logged out and still prints its object.
+    expect(run(status(false, null), 1)).toEqual([1, "", "not logged in"]);
+    expect(run(status(true, null))).toEqual([1, "", "login has no expiry"]);
+    expect(run(status(true, "2026-01-01T00:00:00.000Z"))).toEqual([1, "", "login ended 2026-01-01T00:00:00.000Z"]);
+    expect(run(status(true, "2099-01-01T00:00:00.000Z"), 1)).toEqual([1, "", "auth status unreadable"]);
+    expect(run("boom", 3)).toEqual([1, "", "auth status unreadable"]);
+  }, 90_000);
+});
+
 describe("cred-exec for a provider: aws entry (spec 068 AC-1)", () => {
   const credExec = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "cred-exec.ts");
   const helpers = join(dirname(fileURLToPath(import.meta.url)), "helpers");
