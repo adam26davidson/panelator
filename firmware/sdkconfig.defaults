@@ -14,3 +14,8 @@ CONFIG_ESP32_HUB75_USE_GFX=n
 # fit a 60 Hz frame.
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
+# Two cores (spec 123 AC-8): ESP-IDF's main task, and networking with it, on core 0; rendering on core 1. The task
+# watchdog watches the idle task of both.
+CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y

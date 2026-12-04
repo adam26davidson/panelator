@@ -1,9 +1,10 @@
-/* The image's one job: boot, print the banner naming its commit, report health every few seconds.
- * All line text and the reset-count rule live in panelator_core; this file is the ESP-IDF glue. */
+/* Boot, print the banner naming the image's commit, start the panel and its render task, report health every few
+ * seconds. All line text and the reset-count rule live in panelator_core; this file is the ESP-IDF glue. */
 #include <inttypes.h>
 #include <stdint.h>
-#include <stdio.h>
 
+#include "board.h"
+#include "console.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -14,7 +15,11 @@
 #include "freertos/task.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "panel.h"
 #include "panelator_core.h"
+#include "pc_fb.h"
+#include "render.h"
+#include "tasks.h"
 
 #define STATUS_PERIOD_MS 5000U
 #define NVS_NAMESPACE "diag"
@@ -54,11 +59,6 @@ static pc_reset_reason_t map_reset_reason(esp_reset_reason_t reason) {
     default:
       return PC_RESET_UNKNOWN;
   }
-}
-
-static void print_line(const char* line) {
-  printf("%s\n", line);
-  (void)fflush(stdout);
 }
 
 /* Applies the reset-count rule against NVS; returns the count to report, or -1 when NVS fails. */
@@ -129,18 +129,74 @@ static int32_t update_reset_count(pc_reset_reason_t reason) {
 static void status_task(void* arg) {
   const int32_t resets = (int32_t)(intptr_t)arg;
   char line[PC_LINE_MAX];
+  uint64_t window_start_us = 0; /* the first line's window is since boot */
   for (;;) {
+    const render_counters_t render = render_take_counters();
+    const uint64_t now_us = (uint64_t)esp_timer_get_time();
     pc_status_t status = {
         .sha = PANELATOR_COMMIT,
         .uptime_s = (uint64_t)(esp_timer_get_time() / 1000000),
         .resets = resets,
         .free_heap = (uint32_t)esp_get_free_heap_size(),
         .free_psram = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+        .frames = render.frames,
+        .late = render.late,
+        .window_frames = render.window_frames,
+        .window_us = now_us - window_start_us,
+        .frame_us_max = render.frame_us_max,
     };
+    window_start_us = now_us;
     if (pc_format_status(line, sizeof line, &status) > 0) {
-      print_line(line);
+      console_line(line);
     }
     vTaskDelay(pdMS_TO_TICKS(STATUS_PERIOD_MS));
+  }
+}
+
+static void panel_failed(pc_panel_failure_t failure) {
+  char line[PC_LINE_MAX];
+  if (pc_format_panel_error(line, sizeof line, &failure) > 0) {
+    console_line(line);
+  }
+}
+
+/* Starts the panel and the render task, or says why not; the firmware keeps running either way (spec 123 AC-6). */
+static void start_panel(void) {
+  /* The render task keeps pointers to these. */
+  static pc_panel_config_t config;
+  static pc_fb_t fb;
+
+  config = panel_config_from_build();
+  const char* refused = pc_panel_config_check(&config);
+  if (refused != NULL) {
+    panel_failed((pc_panel_failure_t){PC_PANEL_ERR_CONFIG, refused});
+    return;
+  }
+  if (!pc_fb_alloc(&fb, pc_panel_fb_width(&config), config.height)) {
+    panel_failed((pc_panel_failure_t){PC_PANEL_ERR_ALLOC, "framebuffer"});
+    return;
+  }
+  const board_hub75_pins_t pins = board_hub75_pins();
+  panel_info_t info = {0};
+  const pc_panel_failure_t failure = panel_start(&config, &pins, &info);
+  if (failure.error != PC_PANEL_OK) {
+    panel_failed(failure);
+    return;
+  }
+  const render_setup_t setup = {
+      .fb = &fb,
+      .line =
+          {
+              .board = BOARD_NAME,
+              .config = &config,
+              .depth = info.depth,
+              .refresh_hz = info.refresh_hz,
+              .brightness = config.boot_brightness,
+              .net_core = NET_CORE,
+          },
+  };
+  if (!render_start(&setup)) {
+    panel_failed((pc_panel_failure_t){PC_PANEL_ERR_ALLOC, "render_task"});
   }
 }
 
@@ -160,11 +216,12 @@ void app_main(void) {
   };
   char line[PC_LINE_MAX];
   if (pc_format_banner(line, sizeof line, &banner) > 0) {
-    print_line(line);
+    console_line(line);
   }
 
   const int32_t resets = update_reset_count(reason);
-  if (xTaskCreate(status_task, "status", 4096, (void*)(intptr_t)resets, 1, NULL) != pdPASS) {
+  if (!task_create(&k_tasks[TASK_STATUS], status_task, (void*)(intptr_t)resets, NULL)) {
     ESP_LOGE(TAG, "status task not created");
   }
+  start_panel();
 }

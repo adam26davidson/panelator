@@ -56,3 +56,9 @@ describe("the HUB75 library is behind one file (AC-4)", () => {
     expect(read("firmware/dependencies.lock")).toContain(/version: ([0-9a-f]{40})/.exec(manifest)![1]);
   });
 });
+
+describe("tasks are created in one place (AC-8)", () => {
+  it("calls xTaskCreate in the file of the creating function only", () => {
+    expect(filesMatching(/xTaskCreate/)).toEqual(["firmware/main/tasks.c"]);
+  });
+});
