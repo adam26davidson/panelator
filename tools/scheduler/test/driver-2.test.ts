@@ -6,7 +6,8 @@ import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
 import { transientCause } from "../src/chain/transient.ts";
-import { initialChainState, transition } from "../src/chain/machine.ts";
+import { initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
+import { writeLedger } from "../src/state/ledger.ts";
 import type { Action, ChainState } from "../src/chain/types.ts";
 import { driveChain, step, type DriverDeps } from "../src/chain/driver.ts";
 import { GitHubClient } from "../src/github/client.ts";
@@ -807,6 +808,45 @@ describe("driver: a full volume postpones runs (spec 059)", () => {
     expect(adapter.ran).toHaveLength(1);
     // The usage record was written: the tokens were spent.
     expect(readdirSync(paths.usage)).toHaveLength(1);
+  }, 60_000);
+
+  it("keeps the asking session of a host-refused resumed run, and the next step resumes it (spec 124 AC-1)", async () => {
+    const { deps, claim, paths, sha } = await setup(() => ({}), undefined, prBehindMain);
+    const base = scriptedAdapter({ review: [approve, approve] });
+    const resumes: StageRun["resume"][] = [];
+    const record: typeof base = { ...base, buildCommand: (run) => { resumes.push(run.resume); return base.buildCommand(run); } };
+    deps.adapterFor = () => ({ ...record, hostRefusal: () => "ENOSPC" });
+    const logs: Record<string, unknown>[] = [];
+    deps.log = (r) => { logs.push(r); };
+    const session = { harness: "fake" as const, model: "m", session_id: "asking-session", worktree: claim.worktree };
+    const c = at(claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: sha }, answer: "Question #1: done", resumeSession: session });
+    await writeClaim(paths, c);
+    await writeLedger(paths, 7, ledgerOf(c.state));
+    const ledgerBefore = readFileSync(ledgerFile(paths), "utf8");
+    await expect(step(deps, c)).rejects.toMatchObject({ code: "ENOSPC" });
+    expect(c.state.resumeSession).toEqual(session);
+    const saved = (await readClaim(paths, 7))!;
+    expect(saved.state.resumeSession).toEqual(session);
+    expect(saved.state).toMatchObject({ attempt: c.state.attempt, rescueRun: false });
+    expect(saved.state.conversation ?? null).toBeNull();
+    expect(saved.stageRun).toBeUndefined();
+    expect(saved.run_id).toBeNull();
+    expect(readFileSync(ledgerFile(paths), "utf8")).toBe(ledgerBefore);
+    expect(logs.filter((l) => l.kind === "stage-host-refused")).toHaveLength(1);
+    const refusedRun = (logs.find((l) => l.kind === "stage-host-refused") as { run_id: string }).run_id;
+
+    deps.adapterFor = () => record;
+    logs.length = 0;
+    await step(deps, saved);
+    expect(resumes.map((r) => r?.sessionId)).toEqual(["asking-session", "asking-session"]);
+    const runId = (logs.find((l) => l.kind === "stage") as { run_id: string }).run_id;
+    expect(runId).not.toBe(refusedRun);
+    expect(readFileSync(join(paths.runs, runId, "prompt.md"), "utf8")).toMatch(/^Question #1: done\n\nContinue review in work mode\./);
+    const usage = readdirSync(paths.usage).map((f) => JSON.parse(readFileSync(join(paths.usage, f), "utf8")));
+    expect(usage.find((u) => u.run_id === runId)).toMatchObject({ resumed_session_id: "asking-session" });
+    // The resumed preparation: no rebase onto the moved main, so none to undo.
+    expect(head(claim.worktree)).toBe(sha);
+    expect(logs.filter((l) => l.kind === "rebase-undone" || l.kind === "worktree-synced")).toEqual([]);
   }, 60_000);
 });
 describe("driver: a run that cannot reach the API waits out the outage (spec 092)", () => {

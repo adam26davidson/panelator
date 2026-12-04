@@ -8,6 +8,9 @@ import type { StageRun } from "../../src/adapters/types.ts";
 import { listClaims } from "../../src/state/claims.ts";
 import { listPaused, type PausedRecord } from "../../src/state/paused.ts";
 import type { Question } from "../../src/types.ts";
+import { TelegramClient } from "../../src/telegram/client.ts";
+import { telegramChannel } from "../../src/telegram/channel.ts";
+import { fakeTelegram } from "./fake-telegram.ts";
 import type { StatePaths } from "../../src/state/paths.ts";
 import { worldPaths, type ChainWorld } from "./e2e-routes.ts";
 import { git } from "./repo-pair.ts";
@@ -136,4 +139,11 @@ export function recordedWorlds(): Record<string, StatePaths[]> {
   if (!existsSync(worldsDir())) return out;
   for (const f of readdirSync(worldsDir()).filter((f) => f.endsWith(".json"))) out[f.slice(0, -".json".length)] = JSON.parse(readFileSync(join(worldsDir(), f), "utf8"));
   return out;
+}
+
+/** Turns Telegram on in the world: a fake server the caller closes. */
+export async function connectTelegram(w: ChainWorld) {
+  const server = await fakeTelegram();
+  w.deps.telegram = telegramChannel(new TelegramClient("SECRET", 42, server.url));
+  return server;
 }
