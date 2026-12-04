@@ -199,6 +199,17 @@ describe("spec 006 schemas", () => {
     expect(validate("question-check-result", { verdict: "send" }).ok).toBe(false);
   });
 
+  it("question-check-result and question carry an optional boolean protected_change (spec 121 AC-1, AC-2)", () => {
+    const check = (verdict: string, protected_change: unknown) => validate("question-check-result", { verdict, reasoning: "r", protected_change }).ok;
+    expect(check("send", true)).toBe(true);
+    expect(check("decide_yourself", true)).toBe(true);
+    expect(check("incomplete", true)).toBe(true);
+    expect(check("send", "yes")).toBe(false);
+    expect(validate("question", { ...q, protected_change: true }).ok).toBe(true);
+    expect(validate("question", { ...q, protected_change: "yes" }).ok).toBe(false);
+    expect(validate("spec-result", { verdict: "question", question: { ...q, protected_change: true } }).ok).toBe(true);
+  });
+
   it("question-check-result accepts incomplete without a question (spec 067 AC-3)", () => {
     expect(validate("question-check-result", { verdict: "incomplete", reasoning: "a credential request must give name, provider, access, setup" }).ok).toBe(true);
   });

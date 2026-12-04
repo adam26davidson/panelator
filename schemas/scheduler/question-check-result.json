@@ -19,6 +19,10 @@
       "type": "string",
       "minLength": 1
     },
+    "protected_change": {
+      "type": "boolean",
+      "description": "Spec 121 AC-1: on send, the question asks to change a recorded maintainer decision."
+    },
     "question": {
       "$ref": "question.json",
       "description": "C10: on send, the question as the check words it for the maintainer; it replaces the asking stage's wording."
