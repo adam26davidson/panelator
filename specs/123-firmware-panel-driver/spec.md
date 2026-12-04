@@ -5,9 +5,10 @@ Status: written 2026-12-04 for issue #429, the planned child
 parent design needs no maintainer approval (delivery-system design section
 11). Section 4 records the maintainer's answer to question #7096795056
 (where the predecessor's pin mapping, driver settings and brightness notes
-are read from). It marks no earlier spec: the status-line fields it adds are
-the addition [spec 106](../106-firmware-project-and-hil/spec.md) section 7
-allows.
+are read from). It marks one criterion of an earlier spec,
+[spec 106](../106-firmware-project-and-hil/spec.md) AC-6, as amended (AC-4:
+the files the format check covers). The status-line fields it adds need no
+mark: they are the addition spec 106 section 7 allows.
 Class: product. Domain: firmware (no sensitive path: no workflow file
 changes).
 Parent: docs/designs/product-v0-build.md
@@ -165,12 +166,17 @@ configuration")
   and gives the rest of the firmware a C interface, `panel.h`:
   `panel_start(config, board pins, info out)`, `panel_present(framebuffer)`
   and `panel_set_brightness(value)`. A static test fails when any other file
-  includes a header of the library. `panel_start` passes the library every
+  under `firmware/main/` or `firmware/components/` includes a header of the
+  library. `panel_start` passes the library every
   value of the panel configuration and the fourteen pins of the board
   definition, and enables the library's double buffering; it fills `info`
   with what the driver then reports: the colour depth it runs at and the
   refresh rate it calculated. `scripts/check-host.sh`'s clang-format check
-  covers `.cpp` and `.hpp` files as it covers `.c` and `.h`.
+  covers `.cpp` and `.hpp` files as it covers `.c` and `.h`, and leaves out
+  `firmware/managed_components/` (the library's sources are not the
+  project's) as it leaves out `build/` and `third_party/`. Its clang-tidy
+  run stays on the sources spec 106 AC-6 names, those of the portable
+  components and their tests.
 - AC-5. **The panel boots at the USB-safe brightness.** Given the firmware
   boots, when the panel is started, then both of the driver's buffers are
   black from the moment its output starts until the brightness has been set
@@ -216,7 +222,8 @@ configuration")
   where ESP-IDF runs its own main task (pinned there in `sdkconfig.defaults`)
   and where spec 106's status reporting stays. Every task the firmware
   creates is created pinned, through one function that takes a table entry;
-  a static test fails when `xTaskCreate` appears outside the file that
+  a static test fails when `xTaskCreate` appears in a file under
+  `firmware/main/` or `firmware/components/` other than the one that
   implements it. Nothing but the render task is put on core 1. The render
   task blocks between frames and does not spin, so the idle task of its core
   runs and the task watchdog stays enabled on both cores.
@@ -250,8 +257,13 @@ configuration")
      about two seconds, and tearing or an uneven rate is visible in it;
   5. every other LED black.
   The function depends on the framebuffer's size and the frame number only.
-  For every frame, the sum of all channel values is at most 20% of that of
-  an all-white framebuffer (section 5, "The pattern is mostly dark"). Host
+  At the three configurations of AC-3, for every frame, the sum of all
+  channel values is at most 20% of that of an all-white framebuffer (section
+  5, "The pattern is mostly dark"). At other sizes no such bound holds (on a
+  small framebuffer the border alone exceeds it) and none is enforced: the
+  pattern is drawn all the same and the configuration check of AC-2 refuses
+  nothing on its account. Below 16×8 what the picture looks like is not
+  specified; the function still writes nothing outside the framebuffer. Host
   tests assert, at the three configurations of AC-3: the border, the four
   corner colours, each ramp's end values and that it never falls from left
   to right, the line's column for frame numbers 0, 1 and one full wrap, that
@@ -408,7 +420,9 @@ is in this section, in AC-2 and in `hardware/README.md`.
   conventional colour-bar pattern lights about half of everything and would
   draw several times what that content did at the same brightness. The
   bound of AC-10 keeps the pattern in the predecessor's range, so the
-  USB-safe value stays USB-safe for the picture this firmware shows.
+  USB-safe value stays USB-safe for the picture this firmware shows. It is
+  stated for the three configurations of AC-3, v0's panel among them; a
+  build for another geometry has to look at its own power.
 - **Late frames are skipped, not caught up.** Product spec 3.2 skips a
   widget's frame on overrun; the loop does the same with a whole frame, so
   an overrun costs motion once and never a burst that overruns again.
@@ -437,7 +451,8 @@ The implementation's file scope:
 - `firmware/sdkconfig.defaults` (the main task's core; what the library
   needs), `firmware/dependencies.lock` (new), `firmware/.gitignore`
   (`managed_components/`), `firmware/scripts/check-host.sh` (the format
-  check's file types), `firmware/test/host/` (the new tests and sources),
+  check's file types and excluded directory; clang-tidy kept to the portable
+  sources), `firmware/test/host/` (the new tests and sources),
   `firmware/README.md`.
 - `tools/hil/`: `board.json`, `src/lines.ts`, `src/config.ts` (the new
   expected values and timeouts), `src/suite/panel-boot.ts`,
