@@ -1,4 +1,4 @@
-import { OUT_OF_SCOPE_PARAGRAPH, UNCHANGED_WITHOUT_VERDICT_PARAGRAPH, specMoveReason } from "../src/chain/driver.ts";
+import { AGED_PATHS_PARAGRAPH, OUT_OF_SCOPE_PARAGRAPH, UNCHANGED_WITHOUT_VERDICT_PARAGRAPH, specMoveReason } from "../src/chain/driver.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -1116,8 +1116,8 @@ describe("driver: a check failing outside the PR's scope (spec 060)", () => {
   const failedRun: Record<string, unknown> = { id: 41, name: "test", status: "completed", conclusion: "failure", details_url: "https://github.com/o/r/actions/runs/500/job/600" };
   const logRoute: Route = { method: "GET", path: /^\/repos\/o\/r\/actions\/jobs\/\d+\/logs$/, reply: () => ({ body: "FAIL tools/design-stage/test/render.test.ts\n" }) };
   /** ghRoutes for spec-7 whose check-runs answer per sha: `byRef(sha)` returns the runs or a status to fail with. */
-  const routesFor = (sha: string, byRef: (ref: string) => unknown[] | number, rerequest = 201): Route[] => [
-    ...ghRoutes(sha, { headRef: "spec-7", prs: { 9: { headRef: "spec-7" } } }).filter((r) => !/check-runs|rerequest/.test(String(r.path))),
+  const routesFor = (sha: string, byRef: (ref: string) => unknown[] | number, rerequest = 201, branch = "spec-7"): Route[] => [
+    ...ghRoutes(sha, { headRef: branch, prs: { 9: { headRef: branch } } }).filter((r) => !/check-runs|rerequest/.test(String(r.path))),
     {
       method: "GET", path: /^\/repos\/o\/r\/commits\/([0-9a-f]+)\/check-runs$/,
       reply: (m) => { const r = byRef(m[1]); return typeof r === "number" ? { status: r, body: { message: "boom" } } : { body: { total_count: r.length, check_runs: r } }; },
@@ -1213,6 +1213,41 @@ describe("driver: a check failing outside the PR's scope (spec 060)", () => {
     expect(input.fix_input.startsWith("A required check failed:\ntest\nFAIL x")).toBe(true);
     expect(input.fix_input).toContain(OUT_OF_SCOPE_PARAGRAPH);
     expect(pair.root).toBeTruthy();
+  }, 60_000);
+
+  const FAILED_INPUT = "A required check failed:\ntest\nFAIL x";
+  const fixInputFor = async (over: Partial<ChainState>) => {
+    const branch = `${over.track ?? "spec"}-7`;
+    const onBranch = (_pair: ReturnType<typeof repoPair>, wt: string) => {
+      if (git(wt, "branch", "--show-current").trim() !== branch) git(wt, "checkout", "-q", "-b", branch);
+      commitIn(wt, { "specs/010-thing/notes.md": "notes\n" }, "work");
+      git(wt, "push", "-q", "-u", "origin", branch);
+    };
+    const { deps, claim, paths } = await setup((sha) => ({ fix: [{ head_sha: sha, addressed: [] }] }), (sha) => routesFor(sha, () => [failedRun], 201, branch), onBranch);
+    const head = git(claim.worktree, "rev-parse", "HEAD").trim();
+    const base = verifyingSpec(claim, head);
+    await step({ ...deps, gh: deps.gh }, { ...base, state: { ...base.state, stage: "fix", pendingFixInput: FAILED_INPUT, checkRerun: head, ...over } }).catch(() => {});
+    const fixRun = readdirSync(paths.runs).find((d) => d.startsWith("7-fix-"))!;
+    return JSON.parse(readFileSync(join(paths.runs, fixRun, "input.json"), "utf8")).fix_input as string;
+  };
+  const aged = (agedPaths?: string[] | null) => ({ on: null, since: null, check: "test", main_sha: null, blocks: 1, ...(agedPaths === undefined ? {} : { agedPaths }) });
+  const PARAGRAPH = "An earlier fix run on this PR said the cause was outside the PR and named these paths: .github/workflows/ci.yml, docs/. The chain waited 24 hours of running time and main did not change them. If the check still fails for a cause outside this PR, find from the failing lines and main's current files where a repair would land, and name those paths; do not repeat the earlier list unless the evidence still points there.";
+
+  it.each(["spec", "design"] as const)("spec 125 AC-5: after a block that ended by age the %s fix input names the earlier paths, right after spec 060's paragraph", async (track) => {
+    const input = await fixInputFor({ track, blocked: aged([".github/workflows/ci.yml", "docs/"]), unchangedWithoutVerdict: true });
+    expect(AGED_PATHS_PARAGRAPH([".github/workflows/ci.yml", "docs/"])).toBe(PARAGRAPH);
+    expect(input).toContain(`${OUT_OF_SCOPE_PARAGRAPH}\n\n${PARAGRAPH}`);
+    expect(input.startsWith(`${UNCHANGED_WITHOUT_VERDICT_PARAGRAPH}\n\n`)).toBe(true);
+  }, 60_000);
+
+  it.each([
+    ["absent", { blocked: aged() }],
+    ["null", { blocked: aged(null) }],
+    ["empty", { blocked: aged([]) }],
+    ["on the issue track", { track: "issue" as const, blocked: aged(["a"]) }],
+    ["for a fix that is not for a failed check", { pendingFixInput: "Diff touches files outside the plan's file scope:\n- x", blocked: aged(["a"]) }],
+  ])("spec 125 AC-5: no paragraph when agedPaths is %s", async (_name, over) => {
+    expect(await fixInputFor(over)).not.toContain("An earlier fix run on this PR");
   }, 60_000);
 
   const unblocked = (claim: Claim, head: string): Claim => ({
