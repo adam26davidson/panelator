@@ -7,7 +7,7 @@ import { listClaims } from "../src/state/claims.ts";
 import { readAgentState, writeAgentState } from '../src/standing/state.ts';
 import { chainWorld, type ChainWorld } from "./helpers/e2e-routes.ts";
 import { git } from "./helpers/repo-pair.ts";
-import { specOf, repoFiles, FAIL, PLAN, APPROVE, CHANGES, ask, ESCALATE, SEND, agents, expectSettled, inputsOf, runsOf, patchesOf, pausedRecord, QUESTION_MARKER, recordWorlds } from "./helpers/e2e-chain.ts";
+import { PARENT, specOf, repoFiles, FAIL, PLAN, APPROVE, CHANGES, ask, ESCALATE, SEND, agents, expectSettled, inputsOf, runsOf, patchesOf, pausedRecord, QUESTION_MARKER, recordWorlds } from "./helpers/e2e-chain.ts";
 
 // Leaves this file's worlds for e2e-event-kinds.test.ts (spec 026 AC-2).
 recordWorlds("e2e-2");
@@ -149,6 +149,60 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
       { event: "maintainer_reply", payload: { issue: 7, question_id: question.id }, at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
       { event: "merge", payload: { issue: 7, pr: 9, sha: expect.stringMatching(/^[0-9a-f]{40}$/) }, at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
     ]);
+  }, 120_000);
+
+  it.each([true, false])("a capability question that changes a protected statement, answered, recorded in the top design, merged (spec 121 AC-7): protected_change %s", async (protectedChange) => {
+    let w!: ChainWorld;
+    const a = agents(() => w);
+    const TOP = "docs/delivery-system-design.md";
+    const protectedSentence = "E is expected to become a sub-design.";
+    const topText = (sentence: string, children: string) => `# Delivery design\n\nParent: docs/charter.md\n\n## Decisions\n\n${sentence}\n\n## Children\n\n${children}`;
+    const child = "- `specs/010-thing/spec.md`\n";
+    const specText = specOf().replace(`Parent: ${PARENT}`, `Parent: ${TOP}`);
+    const q = ask("capability", `May the sentence "${protectedSentence}" be replaced?`);
+    const mark = () => `(maintainer answer, question #${w.questions()[0].id})`;
+    const record = (run: StageRun) => a.spec(12, { "specs/010-thing/spec.md": specText, [TOP]: topText(`Agents break E down ${mark()}.`, child) })(run);
+    w = await chainWorld({
+      files: { ...repoFiles({ spec: null }), [TOP]: topText(protectedSentence, "") },
+      results: {
+        spec: [{ verdict: "question", question: q }, record],
+        "question-check": [protectedChange ? { ...SEND, protected_change: true } : SEND],
+        // Without the field the gate refuses the sentence, and the fix puts it back.
+        fix: protectedChange ? [] : [a.fix({ [TOP]: topText(protectedSentence, child) })],
+        // The spec PR touches a top design: the spec review, then the security review; then the implementation's review.
+        review: [APPROVE, APPROVE, APPROVE],
+        plan: [PLAN],
+        implement: [a.implement(13)],
+      },
+    });
+    await w.tick();
+    const sent = protectedChange ? { ...q, protected_change: true } : q;
+    expect(pausedRecord(w)).toMatchObject({ phase: "paused", asking_stage: "spec" });
+    expect(pausedRecord(w).question).toEqual(sent);
+    const id = w.questions()[0].id;
+
+    w.reply("Option 1: correct the sentence.");
+    await w.tick();
+    await expectSettled(w);
+
+    const violation = `${TOP}: changes outside its Children section`;
+    const log = readFileSync(w.paths.questionsLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(log.map((e) => e.event)).toEqual(["asked", "checked", "sent", "answered"]);
+    expect(log[3].question).toEqual(sent);
+    expect(w.mergeRequests).toEqual([12, 13]);
+    if (!protectedChange) {
+      expect(inputsOf(w, "fix")[0].fix_input).toContain(violation);
+      expect(inputsOf(w, "review")[0].history).toContain(violation);
+      expect(w.onMain(TOP)).toContain(protectedSentence);
+      return;
+    }
+    expect(w.adapter.ran).toEqual(["spec", "question-check", "spec", "review", "review", "plan", "implement", "review"]);
+    expect(runsOf(w, "review").slice(0, 2).map((r) => r.profile)).toEqual(["spec", "security"]);
+    const securityInput = inputsOf(w, "review")[1];
+    expect(securityInput.answered_questions).toContain(`#${id}: verified`);
+    expect(securityInput.history).toContain(`question #${id} asked to change a protected statement`);
+    expect(securityInput.history).not.toContain("outside the spec PR's scope");
+    expect(w.onMain(TOP)).toContain(`Agents break E down (maintainer answer, question #${id}).`);
   }, 120_000);
 
   it("a reply that asks back, a follow-up, recorded, merged (spec 006 AC-28)", async () => {
