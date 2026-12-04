@@ -20,6 +20,12 @@ notify_rate_limit_hours: 4
 notify_repeat_hours: 24
 bounds:
   design_revisions: 2        # design stage reruns after a merge whose gate still fails (spec 029 AC-4)
+  board_bricks: 2            # times one issue's firmware may brick the test board before it is abandoned (spec 070 AC-5)
+firmware:                    # spec 070 AC-1: the board gate and stable promotion; without this block firmware handling is off
+  paths: ["firmware/**"]
+  hil_check: hil
+  hil_workflow: hil.yml
+  release_tag_prefix: firmware-v
 required_checks: [test]
 state_dir: ~/.local/state/panelator-scheduler
 labels:

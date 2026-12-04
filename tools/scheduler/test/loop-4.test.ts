@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { writeClaim } from "../src/state/claims.ts";
-import { routes, setup, settle, dns, serviceRecords, outageSetup } from "./helpers/loop-harness.ts";
+import { routes, setup, settled, dns, serviceRecords, outageSetup } from "./helpers/loop-harness.ts";
 
 describe("Scheduler.tick plain files (spec 072)", () => {
   it("checks on the first tick, not at +30 minutes, again at +1 hour, and survives a failing check", async () => {
@@ -42,7 +42,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       const t = await outageSetup(async () => { calls++; throw dns(); });
       t.setProbe("EAI_AGAIN");
       await t.s.tick();
-      await settle();
+      await settled(t.s);
       const c = await t.claim();
       expect(c.outage).toBeUndefined();
       expect(c.state.chainFailures).toBeNull();
@@ -63,7 +63,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       await writeClaim(t.paths, { ...c0, outage });
       t.setProbe("ENETUNREACH");
       await t.s.tick();
-      await settle();
+      await settled(t.s);
       expect((await t.claim()).outage).toEqual(outage);
     }, 60_000);
 
@@ -74,7 +74,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       t.allowErrors(/freshness/);
       t.setProbe("EAI_AGAIN");
       const info = await t.s.tick();
-      await settle();
+      await settled(t.s);
       expect(info).toMatchObject({ eligible: 0, claimed: [], released: [], standing: [] });
       expect(calls).toBe(0);
       expect(hostFile(t.paths).paused).toMatchObject({ cause: "EAI_AGAIN", probes: 1 });
@@ -92,13 +92,13 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       const t = await outageSetup(async (_d, c) => { calls++; if (failing) throw dns(); return c; });
       t.setProbe("EAI_AGAIN");
       await t.s.tick();
-      await settle();
+      await settled(t.s);
       expect(calls).toBe(1);
       const since = t.deps.now().getTime();
       // Not due yet: nothing is probed, nothing runs, the tick line carries the pause.
       t.advance(30);
       const info = await t.s.tick();
-      await settle();
+      await settled(t.s);
       expect(info).toMatchObject({ eligible: 0, claimed: [], released: [], standing: [] });
       expect(calls).toBe(1);
       const tickLine = logs(t.paths, "tick").at(-1)!;
@@ -125,7 +125,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       failing = false;
       t.advance(1800);
       const resumed = await t.s.tick();
-      await settle();
+      await settled(t.s);
       expect(resumed.released).toEqual([]);
       expect(calls).toBe(2);
       expect(logs(t.paths, "host-resumed")).toEqual([expect.objectContaining({ cause: "EAI_AGAIN", paused_ms: expect.any(Number) })]);
@@ -142,7 +142,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       const t = await outageSetup(async () => { throw dns(); });
       t.setProbe("ENOSPC");
       await t.s.tick();
-      await settle();
+      await settled(t.s);
       await t.s.tick();
       expect(logs(t.paths, "host-paused-notice")).toHaveLength(1);
       expect(t.events).toEqual([{ event: "infra_alarm", payload: expect.objectContaining({ kind: "disk_full", cause: "ENOSPC" }) }]);
@@ -155,7 +155,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       await writeClaim(t.paths, { ...c0, last_activity_at: new Date(now - 10 * 3600_000).toISOString() });
       writeFileSync(t.paths.host, JSON.stringify({ paused: null, last_seen_at: new Date(now - 10 * 3600_000).toISOString(), downtime: [] }));
       expect((await t.s.tick()).released).toEqual([]);
-      await settle();
+      await settled(t.s);
       expect(logs(t.paths, "downtime")).toEqual([expect.objectContaining({ reason: "stopped", ms: 10 * 3600_000 })]);
       expect(hostFile(t.paths).last_seen_at).toBe(t.deps.now().toISOString());
       expect(await t.claim()).toBeTruthy();
@@ -170,7 +170,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       await writeClaim(t.paths, { ...c0, last_activity_at: new Date(now - 3 * 3600_000).toISOString() });
       t.deps.fastForward = async () => ({ moved: true, changedPaths: ["tools/scheduler/src/x.ts"] });
       const first = await t.s.tick();
-      await settle();
+      await settled(t.s);
       expect(first.restartPending).toBe(true);
       expect(first.released).toEqual([]);
       expect(hostFile(t.paths).restart_pending_since).toBe(t.deps.now().toISOString());
@@ -178,7 +178,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       t.deps.fastForward = async () => ({ moved: false, changedPaths: [] });
       t.advance(3600);
       const later = await t.s.tick();
-      await settle();
+      await settled(t.s);
       expect(later.released).toEqual([]);
       expect(calls).toBe(0);
       expect(await t.claim()).toBeTruthy();
@@ -197,7 +197,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       const since = new Date(now - (2 * 3600 + 55 * 60) * 1000).toISOString();
       writeFileSync(t.paths.host, JSON.stringify({ paused: null, last_seen_at: new Date(now - 30_000).toISOString(), downtime: [], restart_pending_since: since }));
       const tick = await t.s.tick();
-      await settle();
+      await settled(t.s);
       expect(tick.released).toEqual([]);
       expect(calls).toBe(1);
       const state = hostFile(t.paths);
@@ -250,7 +250,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       const iv = { from: new Date(now - 29.5 * 3600_000).toISOString(), to: new Date(now - 0.5 * 3600_000).toISOString(), reason: "host" };
       writeFileSync(t.paths.host, JSON.stringify({ paused: null, last_seen_at: null, downtime: [iv] }));
       await t.s.tick();
-      await settle();
+      await settled(t.s);
       const c = await t.claim();
       expect(c.outage).toMatchObject({ since, count: 6 });
       expect(c.outage?.past_ceiling).toBeUndefined();

@@ -41,6 +41,7 @@ import { classifyWork } from '../shortlist/rank.ts';
 import { appendMerge } from "../state/merges.ts";
 import { record } from "../events/store.ts";
 import { recordChecks } from "../events/ci.ts";
+import { boardGate, hilRunToRepeat } from "../firmware/gate.ts";
 import { writeBlocked } from "../state/blocked.ts";
 import { emptyTelegram, writePaused, type PausedRecord } from "../state/paused.ts";
 import { savePatch } from "../state/patches.ts";
@@ -343,14 +344,19 @@ async function recordsAnswer(worktree: string, questionIds: number[], start: str
 /**
  * C8, spec 062 AC-1: the issue's answered questions for the question check, split by the logged question's kind: decisions
  * (product, technical, or not logged) may settle the new question; capability answers are reported actions, which settle
- * one only if the action was carried out.
+ * one only if the action was carried out. Spec 121 AC-5: a question the check marked as a protected change is a decision
+ * whatever its kind.
  */
 async function issueAnswers(deps: DriverDeps, issue: number): Promise<{ answered: string; reported: string }> {
   const entries = await answeredForIssue(deps.paths, issue);
   const text = (e: (typeof entries)[number]) => `Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${oneLine(e.answer ?? "")}`;
-  const reported = entries.filter((e) => e.question?.kind === "capability");
-  const decisions = entries.filter((e) => e.question?.kind !== "capability");
-  const kindOf = (e: (typeof entries)[number]) => (e.question?.kind === "product" || e.question?.kind === "technical" ? e.question.kind : "unknown");
+  const isReported = (e: (typeof entries)[number]) => e.question?.kind === "capability" && e.question.protected_change !== true;
+  const reported = entries.filter(isReported);
+  const decisions = entries.filter((e) => !isReported(e));
+  const kindOf = (e: (typeof entries)[number]) => {
+    if (e.question?.protected_change === true) return `${e.question.kind}, protected change`;
+    return e.question?.kind === "product" || e.question?.kind === "technical" ? e.question.kind : "unknown";
+  };
   return {
     answered: decisions.length ? decisions.map((e) => `#${e.question_comment_id} (${kindOf(e)}): ${text(e)}`).join("\n") : "(none)",
     reported: reported.length ? reported.map((e) => `#${e.question_comment_id} (capability, answered ${e.at}): ${text(e)}`).join("\n") : "(none)",
@@ -398,6 +404,7 @@ async function specTrackScope(deps: DriverDeps, claim: Claim, diff: string[], sp
       after: await readFile(join(claim.worktree, topPath), "utf8").catch(() => ""),
     };
   }
+  // The top designs are open while the chain records a product answer, which a protected-change answer is (spec 121 AC-4).
   return specScopeGate(diff, specPath, parent, before, after, claim.state.answerKind === "product", text, top);
 }
 
@@ -1247,11 +1254,19 @@ async function mainChecks(deps: DriverDeps, issue: number): Promise<{ sha: strin
 async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`verify without a PR (issue ${claim.issue})`);
-  const summary = await deps.gh.checks(pr.head_sha, deps.cfg.required_checks);
+  const fw = deps.cfg.firmware;
+  // Spec 070 AC-2: the HIL check is the board gate's to judge, never one of the generic checks.
+  const summary = await deps.gh.checks(pr.head_sha, deps.cfg.required_checks, fw?.hil_check);
   await recordChecks(deps.paths, deps.now(), { sha: pr.head_sha, pr: pr.number }, summary);
   // R1: judge sensitivity on the pushed head (after head_moved the local copy is stale).
   await syncWorktree(deps, claim);
-  const sensitive = isSensitive(await diffFilesAgainstBase(claim.worktree), readSensitiveGlobs(deps.agentsDir)).length > 0;
+  const files = await diffFilesAgainstBase(claim.worktree);
+  const sensitive = isSensitive(files, readSensitiveGlobs(deps.agentsDir)).length > 0;
+  const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps) }) : null;
+  if (gate && "block" in gate) return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmware: gate };
+  if (summary.status !== "failed" && gate?.hil === "failed") {
+    return { type: "checks", status: "failed", log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString() };
+  }
   if (summary.status === "failed") {
     const first = summary.failed[0];
     const log = await deps.gh.jobLogExcerpt(first.id).catch(() => `(no log for ${first.name})`);
@@ -1259,11 +1274,12 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     if (claim.state.track === "issue") return failed;
     return { ...failed, main: await mainChecks(deps, claim.issue) };
   }
-  if (summary.status === "pending") {
+  if (summary.status === "pending" || gate?.hil === "pending") {
     const required = deps.cfg.required_checks;
     const pending = required.length
       ? required.filter((n) => summary.runs.find((r) => r.name === n)?.status !== "completed")
-      : summary.runs.filter((r) => r.status !== "completed").map((r) => r.name);
+      : summary.runs.filter((r) => r.status !== "completed" && r.name !== fw?.hil_check).map((r) => r.name);
+    if (gate?.hil === "pending") pending.push(fw!.hil_check);
     // Spec 097 AC-1: a required check with no run may be a PR GitHub runs no workflow on, one that conflicts with main.
     // Only then is the PR read; `mergeable: null` (still computing) is not a conflict.
     const noRun = required.length ? required.some((n) => !summary.runs.some((r) => r.name === n)) : summary.runs.length === 0;
@@ -1275,7 +1291,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     const downtime_ms = since ? deps.host?.downtimeMs(since, at.getTime()) ?? 0 : 0;
     return { type: "checks", status: "pending", sensitive, at: at.toISOString(), pending, downtime_ms, ...(conflicts ? { conflicts } : {}) };
   }
-  return { type: "checks", status: summary.status, sensitive, at: deps.now().toISOString() };
+  return { type: "checks", status: "green", sensitive, at: deps.now().toISOString() };
 }
 
 /** AC-4: after a spec PR merges, spec-present (with the parent checks) and the UI-design gate run again on origin/main. */
@@ -1452,6 +1468,20 @@ async function rebasePush(deps: DriverDeps, claim: Claim): Promise<void> {
   deps.log({ kind: "rebase-pushed", issue: claim.issue, from: before, to: after });
 }
 
+/** Spec 070 AC-6: the chain's own step, not the `rerun_workflow` action kind. A refusal is logged; verify then waits for a run. */
+async function rerunHil(deps: DriverDeps, claim: Claim, head: string): Promise<void> {
+  const fw = deps.cfg.firmware;
+  if (!fw || claim.pendingEvent || claim.state.pr?.head_sha !== head) return;
+  try {
+    const runId = await hilRunToRepeat({ paths: deps.paths, gh: deps.gh, now: deps.now, issue: claim.issue, pr: claim.state.pr }, fw.hil_check);
+    if (runId === null) return;
+    await deps.gh.rerunWorkflowRun(runId);
+    deps.log({ kind: "hil-rerun", issue: claim.issue, run_id: runId });
+  } catch (e) {
+    deps.log({ kind: "hil-rerun-error", issue: claim.issue, sha: head, error: (e as Error).message });
+  }
+}
+
 /** AC-17: re-run, once, each pending required check that has a run; a refusal or a missing run is logged (the fix input names them). */
 async function rerunChecks(deps: DriverDeps, claim: Claim, sha: string): Promise<void> {
   const summary = await deps.gh.checks(sha, deps.cfg.required_checks);
@@ -1580,6 +1610,9 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
       case "rebase_push":
         await rebasePush(deps, claim);
         break;
+      case "rerun_hil":
+        await rerunHil(deps, claim, a.head);
+        break;
       case "block":
         await blockIssue(deps, claim, a);
         status = "ended";
@@ -1670,7 +1703,7 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   }
 
   const before = claim.state;
-  const next = transition(before, event, { designRevisions: deps.cfg.bounds.design_revisions });
+  const next = transition(before, event, { designRevisions: deps.cfg.bounds.design_revisions, boardBricks: deps.cfg.bounds.board_bricks });
   // Tm3: a transition that went through is progress: the count of consecutive chain errors starts again.
   const state = next.state.chainFailures === null ? next.state : { ...next.state, chainFailures: null };
   const actions = next.actions;

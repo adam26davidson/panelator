@@ -274,7 +274,7 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     const t = read("spec");
     expect(t).toMatch(/Whenever a maintainer answer is present \(in any mode\),\s+write it where it belongs/);
     expect(t).toMatch(/product answer into `docs\/product-spec\.md` or the top design/);
-    expect(t).toMatch(/the top designs in full, only while recording a maintainer's product answer\./);
+    expect(t).toMatch(/the top designs in full, only while recording a maintainer's product answer or a maintainer's answer that changes a protected statement there\./);
     expect(t).not.toMatch(/in `record`\s+mode\./);
   });
   it("question-check.md quotes the narrowed rule and always sends a change to a recorded decision", () => {
@@ -283,6 +283,20 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(t).not.toMatch(/a user would notice/i);
     expect(t).toMatch(/recorded maintainer decision.*always.*send/s);
     for (const p of ["{{question}}", "{{spec}}", "{{history}}"]) expect(t).toContain(p);
+  });
+  it("question-check.md says when to set protected_change (spec 121 AC-6)", () => {
+    const t = read("question-check");
+    expect(t).toContain('"protected_change": true');
+    expect(t).toContain("whatever kind the question carries");
+  });
+  it.each(["spec", "design"])("%s.md never asks to change a protected statement as a capability question (spec 121 AC-6)", (n) => {
+    expect(read(n)).toContain("never `capability`");
+  });
+  it("spec.md and the spec review criteria open the top designs to a protected-change answer (spec 121 AC-6)", () => {
+    const phrase = "a maintainer's answer that changes a protected statement there";
+    expect(read("spec")).toContain(phrase);
+    expect(read("spec")).toContain("the document that holds the statement");
+    expect(readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8")).toContain(phrase);
   });
   it("every committed prompt renders with a full StageInput", () => {
     for (const d of Object.values(loadStageDefinitions(`${agentsDir}/stages`))) expect(() => renderPrompt(d.prompt, full)).not.toThrow();

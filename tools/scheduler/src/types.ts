@@ -81,6 +81,8 @@ export interface Question {
   reply_quote?: string;
   /** C3: in decide mode, a blocker other than the one sent back to decide. */
   new_blocker?: boolean;
+  /** Spec 121 AC-2: asks to change a recorded maintainer decision; set by the scheduler from the question check only. */
+  protected_change?: boolean;
   /** Spec 030 AC-6, spec 067: the request of a credential, funds or first-contact question; every field but `type` may be missing. */
   request?: Request;
 }
@@ -140,6 +142,8 @@ export interface QuestionCheckResult {
   reasoning: string;
   /** C10: on `send`, the question as the strong-tier check words it for the maintainer. */
   question?: Question;
+  /** Spec 121 AC-1: on `send`, the question asks to change a recorded maintainer decision. */
+  protected_change?: boolean;
   findings?: Finding[];
 }
 

@@ -11,7 +11,9 @@ export type ChainStage =
 /** Spec 060 AC-4: what a blocked chain waits for on origin/main. */
 export type BlockCondition =
   | { kind: "main_green"; check: string; main_sha: string }
-  | { kind: "paths"; paths: string[]; main_sha: string };
+  | { kind: "paths"; paths: string[]; main_sha: string }
+  /** Spec 070 AC-5: the test board is bricked or absent. */
+  | { kind: "board"; main_sha: string };
 
 export interface ChainState {
   resumeSession?:import('../state/paused.ts').AskingSession|null;
@@ -80,16 +82,16 @@ export interface ChainState {
   askingStage: AskingStage | null;
   /** The maintainer's replies not yet spent, each prefixed "Question #<id>: " (T3: a follow-up chain accumulates them). */
   answer: string | null;
-  /** The newest answered question; `answerQuestionIds` holds every id of the chain, and `answerKind` the strongest kind. */
+  /** The newest answered question; `answerQuestionIds` holds every id of the chain, and `answerKind` the strongest kind that routed (spec 121 AC-3: a protected-change answer's is product). */
   answerQuestionId: number | null;
   answerQuestionIds: number[];
   answerKind: Question["kind"] | null;
-  /** T4: a product or technical answer not yet recorded on main; part of the ledger, so a release keeps it. */
+  /** T4: a product or technical answer (spec 121 AC-3: or a protected-change one, as product) not yet recorded on main; part of the ledger, so a release keeps it. */
   pendingAnswer: PendingAnswer | null;
   /** C3, CM2: the question the check sent back to decide, while decide mode lasts; a new blocker is checked against it. */
   decidedQuestion: Question | null;
   /**
-   * TI1: the answered product or technical questions not yet recorded by a successful run, and their strongest kind.
+   * TI1: the answered product, technical or protected-change questions not yet recorded by a successful run, and their strongest kind.
    * `answerQuestionIds` is the history of the chain's answers; these are the ones a recording run must still mark.
    */
   recordIds: number[];
@@ -119,6 +121,8 @@ export interface ChainState {
   heldWork: { branch: string; head: string; carried?: string; /** Spec 113: the closed PR whose work this hold carries. */ pr?: number }[];
   /** Spec 113: the PRs an abandonment closed, kept in the ledger for a retried chain. */
   closedWork: ClosedWork[];
+  /** Spec 070 AC-5: how often this issue's own head bricked the test board; absent until it has; kept in the ledger. */
+  board_bricks?: number;
 }
 
 /** Spec 113: a PR closed at abandonment; `patch` is the saved `closed-pr` patch's path and `at` the time the driver closed it. */
@@ -145,6 +149,8 @@ export type ChainEvent =
       main?: { sha: string; failed: string[] }; failedId?: number;
       /** Spec 097 AC-1: on a pending result with no run for a required check, GitHub reports the PR not mergeable (`mergeable: false`). */
       conflicts?: boolean;
+      /** Spec 070 AC-3, AC-5: the board gate stops the chain; the rest of the event is not read. */
+      firmware?: import("../firmware/gate.ts").FirmwareBlock;
       /** Spec 100 AC-7: on a pending result, the downtime (scheduler not running or paused) between `pendingSince` and `at`, which the six-hour bound does not count. */
       downtime_ms?: number }
   /** `specGate`: on the spec and design tracks, spec-present and the UI-design gate run again on origin/main after the merge (AC-4). */
@@ -183,4 +189,6 @@ export type Action =
   /** Spec 060: re-request one failed check run, and the block and resume of a chain waiting on main. */
   | { type: "rerun_check"; id: number }
   | { type: "block"; condition: BlockCondition }
-  | { type: "rebase_push" };
+  | { type: "rebase_push" }
+  /** Spec 070 AC-6: after a board block's rebase, re-run the head's HIL run if the head is still `head`. */
+  | { type: "rerun_hil"; head: string };

@@ -20,7 +20,10 @@ export interface Config {
   notify_rate_limit_hours: number;
   /** Spec 102 AC-5: the collapse window of a lasting-condition gate. */
   notify_repeat_hours: number;
-  bounds: { design_revisions: number };
+  /** Spec 070 AC-1: `board_bricks` defaults to 2 when absent. */
+  bounds: { design_revisions: number; board_bricks?: number };
+  /** Spec 070 AC-1: firmware handling; absent means it is off. */
+  firmware?: FirmwareConfig;
   /** check-run names the verify stage waits on; [] means every check run on the head SHA */
   required_checks: string[];
   state_dir: string;
@@ -38,6 +41,23 @@ export interface Config {
   aws?: AwsConfig;
   /** Spec 051 AC-1: the maintainer console; absent means the console is off. */
   console?: ConsoleConfig;
+}
+
+export interface FirmwareConfig { paths: string[]; hil_check: string; hil_workflow: string; release_tag_prefix: string }
+
+function loadFirmware(raw: unknown): FirmwareConfig | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("config firmware must be an object");
+  const f = raw as Record<string, unknown>;
+  if (Object.keys(f).some((k) => !["paths", "hil_check", "hil_workflow", "release_tag_prefix"].includes(k))) throw new Error("config firmware unknown key");
+  const paths = f.paths ?? ["firmware/**"];
+  if (!Array.isArray(paths) || !paths.length || !paths.every((p) => typeof p === "string" && p)) throw new Error("config firmware paths must be a non-empty list of globs");
+  const name = (k: string, d: string): string => {
+    const v = f[k] ?? d;
+    if (typeof v !== "string" || !v) throw new Error(`config firmware ${k} must be a non-empty string`);
+    return v;
+  };
+  return { paths: paths as string[], hil_check: name("hil_check", "hil"), hil_workflow: name("hil_workflow", "hil.yml"), release_tag_prefix: name("release_tag_prefix", "firmware-v") };
 }
 
 export interface ConsoleConfig { url: string; credentials_path: string; github_client_id: string; push_min_s: number; long_poll_s: number }
@@ -120,6 +140,11 @@ export function loadConfig(path: string): Config {
   if (typeof designRevisions !== "number" || !Number.isInteger(designRevisions) || designRevisions < 1) {
     throw new Error("config bounds.design_revisions must be a positive integer");
   }
+  const boardBricks = (bounds as Record<string, unknown>).board_bricks ?? 2;
+  if (typeof boardBricks !== "number" || !Number.isInteger(boardBricks) || boardBricks < 1) {
+    throw new Error("config bounds.board_bricks must be a positive integer");
+  }
+  const firmware = loadFirmware(raw.firmware);
   const cfg: Config = {
     telegram:{credentials_path:expandHome(String(tg.credentials_path??'~/.config/panelator/telegram.json')),long_poll_timeout_s:timeout},
     repo: str("repo"),
@@ -138,7 +163,8 @@ export function loadConfig(path: string): Config {
     rescue_model: typeof raw.rescue_model === "string" && raw.rescue_model ? raw.rescue_model : "claude-fable-5-2",
     notify_rate_limit_hours: num("notify_rate_limit_hours", 4),
     notify_repeat_hours: num("notify_repeat_hours", 24),
-    bounds: { design_revisions: designRevisions },
+    bounds: { design_revisions: designRevisions, board_bricks: boardBricks },
+    ...(firmware ? { firmware } : {}),
     required_checks: Array.isArray(raw.required_checks) ? (raw.required_checks as string[]) : [],
     state_dir: expandHome(String(raw.state_dir ?? "~/.local/state/panelator-scheduler")),
     labels: {

@@ -6,7 +6,7 @@ import { initialChainState } from "../src/chain/machine.ts";
 import { listPaused, writePaused } from "../src/state/paused.ts";
 import type { Claim } from "../src/state/claims.ts";
 import { git } from "./helpers/repo-pair.ts";
-import { issue, routes, setup, ME, BOT_LOGIN, comment, pausedState, record, waiting, firstStep, settle, labelCalls, type Harness, FUTURE, PAST, writeWaiting, rmClaim, holdingDrive, grantLog, readyClaim, withStanding, answeredRoutes } from "./helpers/loop-harness.ts";
+import { issue, routes, setup, ME, BOT_LOGIN, comment, pausedState, record, waiting, firstStep, settled, labelCalls, type Harness, FUTURE, PAST, writeWaiting, rmClaim, holdingDrive, grantLog, readyClaim, withStanding, answeredRoutes } from "./helpers/loop-harness.ts";
 
 describe("Scheduler.tick: a postponed chain holds its slot (spec 009)", () => {
   it("claims nothing while a waiting claim holds the only slot, and starts the chain once postponedUntil passes (AC-1)", async () => {
@@ -22,7 +22,7 @@ describe("Scheduler.tick: a postponed chain holds its slot (spec 009)", () => {
     // Past the liveness window as well as the reset: the claim was last active at 12:00 (spec 023).
     h.setNow(new Date("2026-10-12T14:30:00Z"));
     const t2 = await h.s.tick();
-    await settle();
+    await settled(h.s);
     expect(h.started).toEqual([7]);
     expect(t2.claimed).toEqual([]);
     expect(t2.released).toEqual([]);
@@ -70,7 +70,7 @@ describe("Scheduler.tick: a postponed chain holds its slot (spec 009)", () => {
     await writeWaiting(h, 3, FUTURE);
     await writePaused(h.paths, record());
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s);
     expect(t.claimed).toEqual([7]);
     expect(labelCalls(h.gh, 8)).toEqual([]);
   }, 30_000);
@@ -87,7 +87,7 @@ describe("Scheduler.tick: a postponed chain holds its slot (spec 009)", () => {
     expect((await listClaims(h.paths)).map((c) => c.issue)).toEqual(order);
     await rmClaim(h, order[0]);
     st.release();
-    await settle();
+    await settled(h.s);
     const t2 = await h.s.tick();
     expect(t2.held).toBe(2);
     expect(t2.claimed).toEqual([]);
@@ -118,7 +118,7 @@ describe("Scheduler.tick: a waiting claim is not stalled (spec 023)", () => {
     await waitingClaim(h, 15, "2026-10-12T12:00:00Z", "2026-10-12T09:48:00Z", { track: "spec", resumeStage: "spec", pr: { number: 73, head_sha: "abc" } });
     h.setNow(new Date("2026-10-12T12:00:11Z"));
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s);
     expect(t.errors).toEqual([]);
     expect(t.released).toEqual([]);
     expect(h.started).toEqual([15]);
@@ -132,7 +132,7 @@ describe("Scheduler.tick: a waiting claim is not stalled (spec 023)", () => {
     await waitingClaim(h, 15, "2026-10-10T17:00:00Z", "2026-10-10T14:57:00Z");
     h.setNow(new Date("2026-10-12T12:00:00Z"));
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s);
     expect(t.released).toEqual([]);
     expect(h.started).toEqual([15]);
     expect(releaseCalls(h, 15)).toEqual([]);
@@ -156,7 +156,7 @@ describe("Scheduler.tick: a waiting claim is not stalled (spec 023)", () => {
     expect(releaseCalls(h, 7)).toEqual([]);
     await rmClaim(h, 3);
     st.release();
-    await settle();
+    await settled(h.s);
     const t = await h.s.tick();
     expect(t.released).toEqual([]);
     expect(t.claimed).toEqual([]);
@@ -168,7 +168,7 @@ describe("Scheduler.tick: a waiting claim is not stalled (spec 023)", () => {
     const h = await setup(routes([], { 7: ["validated"] }));
     await waitingClaim(h, 7, until, "2026-10-12T11:59:00Z");
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s);
     expect(t.released).toEqual([7]);
     expect(h.started).toEqual([]);
     expect(await listClaims(h.paths)).toEqual([]);
@@ -191,7 +191,7 @@ describe("Scheduler.tick: a waiting claim is not stalled (spec 023)", () => {
     await writeClaim(h.paths, { issue: 7, state: { ...initialChainState(7), stage: "waiting", resumeStage: "plan", postponedUntil: "2026-10-12T12:00:00Z" }, worktree: wt, started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T09:48:00Z", run_id: null });
     h.setNow(new Date("2026-10-12T12:00:11Z"));
     expect((await h.s.tick()).released).toEqual([]);
-    await settle();
+    await settled(h.s);
     const stepped = await readClaim(h.paths, 7);
     expect(stepped?.state.stage).toBe("plan");
     expect(stepped?.last_activity_at).toBe("2026-10-12T12:00:11.000Z");
@@ -206,16 +206,16 @@ describe("Scheduler.tick: fair slot scheduling (spec 016)", () => {
     await readyClaim(h, 3);
     await writePaused(h.paths, record());
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(t.claimed).toEqual([7]);
     expect(log.grants).toEqual(["chain:7"]);
     expect(h.s.active).toBe(1);
     await rmClaim(h, 7);
-    await log.release("chain:7");
+    await log.release("chain:7", h.s);
     await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(log.grants).toEqual(["chain:7", "chain:3"]);
-    await log.release("chain:3");
+    await log.release("chain:3", h.s);
   }, 30_000);
 
   it("resumes an answered question while a postponed claim holds the slot, and claims nothing new (AC-2)", async () => {
@@ -224,21 +224,21 @@ describe("Scheduler.tick: fair slot scheduling (spec 016)", () => {
     await writeWaiting(h, 3, FUTURE);
     await writePaused(h.paths, record());
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(t.claimed).toEqual([7]);
     expect(t.held).toBe(2);
     expect(labelCalls(h.gh, 8)).toEqual([]);
     h.setNow(new Date("2026-10-12T14:00:00Z"));
     expect((await h.s.tick()).claimed).toEqual([]);
-    await settle();
+    await settled(h.s, 1);
     expect(log.grants).toEqual(["chain:7"]);
     await rmClaim(h, 7);
-    await log.release("chain:7");
+    await log.release("chain:7", h.s);
     await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(log.grants).toEqual(["chain:7", "chain:3"]);
     expect(labelCalls(h.gh, 8)).toEqual([]);
-    await log.release("chain:3");
+    await log.release("chain:3", h.s);
   }, 30_000);
 
   it("waits for a running slot, then resumes the answer before a claim, a standing agent or the shortlist (AC-3)", async () => {
@@ -247,7 +247,7 @@ describe("Scheduler.tick: fair slot scheduling (spec 016)", () => {
     await withStanding(h, log, false);
     await readyClaim(h, 3);
     await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(log.grants).toEqual(["chain:3"]);
     await writePaused(h.paths, record());
     await withStanding(h, log, true);
@@ -255,14 +255,14 @@ describe("Scheduler.tick: fair slot scheduling (spec 016)", () => {
     expect(await listPaused(h.paths)).toEqual([expect.objectContaining({ issue: 7 })]);
     await rmClaim(h, 3);
     await readyClaim(h, 4);
-    await log.release("chain:3");
+    await log.release("chain:3", h.s);
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(t.claimed).toEqual([7]);
     expect(t.standing).toEqual([]);
     expect(log.grants).toEqual(["chain:3", "chain:7"]);
     expect(labelCalls(h.gh, 8)).toEqual([]);
-    await log.release("chain:7");
+    await log.release("chain:7", h.s);
   }, 30_000);
 
   it("runs a due standing agent although claims on disk fill the held count, then the first claim (AC-4, AC-8)", async () => {
@@ -271,18 +271,18 @@ describe("Scheduler.tick: fair slot scheduling (spec 016)", () => {
     await withStanding(h, log);
     for (const n of [5, 6, 7]) await readyClaim(h, n);
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(t.held).toBe(3);
     expect(t.standing).toEqual(["action-audit"]);
     expect(log.grants).toEqual(["standing"]);
     expect(h.s.active).toBe(1);
-    await log.release("standing");
+    await log.release("standing", h.s);
     const t2 = await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(t2.standing).toEqual([]);
     expect(log.grants).toEqual(["standing", "chain:5"]);
     expect(h.s.active).toBe(1);
-    await log.release("chain:5");
+    await log.release("chain:5", h.s);
   }, 30_000);
 
   it("alternates an always-due standing agent with ready chains (AC-5, AC-8)", async () => {
@@ -293,9 +293,9 @@ describe("Scheduler.tick: fair slot scheduling (spec 016)", () => {
     await readyClaim(h, 6);
     for (let i = 0; i < 4; i++) {
       await h.s.tick();
-      await settle();
+      await settled(h.s, 1);
       expect(h.s.active).toBe(1);
-      await log.release(log.grants[log.grants.length - 1]);
+      await log.release(log.grants[log.grants.length - 1], h.s);
     }
     expect(log.grants).toEqual(["standing", "chain:5", "standing", "chain:5"]);
   }, 30_000);
@@ -306,25 +306,25 @@ describe("Scheduler.tick: fair slot scheduling (spec 016)", () => {
     await withStanding(h, log);
     await writeWaiting(h, 3, FUTURE);
     await h.s.tick();
-    await settle();
-    await log.release("standing");
+    await settled(h.s, 1);
+    await log.release("standing", h.s);
     // The turn favours a chain now, but the only claim waits into the future.
     await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(log.grants).toEqual(["standing", "standing"]);
-    await log.release("standing");
+    await log.release("standing", h.s);
 
     const log2 = grantLog();
     const h2 = await setup(routes([]), 1, log2.drive);
     await withStanding(h2, log2, false);
     await readyClaim(h2, 4);
     await h2.s.tick();
-    await settle();
+    await settled(h2.s, 1);
     expect(log2.grants).toEqual(["chain:4"]);
     await rmClaim(h2, 4);
-    await log2.release("chain:4");
+    await log2.release("chain:4", h2.s);
     const t = await h2.s.tick();
-    await settle();
+    await settled(h2.s);
     expect(log2.grants).toEqual(["chain:4"]);
     expect(t.standing).toEqual([]);
     expect(h2.s.active).toBe(0);
@@ -336,21 +336,21 @@ describe("Scheduler.tick: fair slot scheduling (spec 016)", () => {
     await withStanding(h, log);
     await writeWaiting(h, 3, FUTURE);
     const t = await h.s.tick();
-    await settle();
+    await settled(h.s, 1);
     expect(t.standing).toEqual(["action-audit"]);
     expect(t.claimed).toEqual([]);
     expect(t.held).toBe(1);
-    await log.release("standing");
+    await log.release("standing", h.s);
 
     const log2 = grantLog();
     const h2 = await setup(routes([issue(2), issue(1)]), 2, log2.drive);
     await withStanding(h2, log2);
     const t2 = await h2.s.tick();
-    await settle();
+    await settled(h2.s, 2);
     expect(t2.standing).toEqual(["action-audit"]);
     expect(t2.claimed).toEqual([1]);
     expect(h2.s.active).toBe(2);
-    await log2.release("standing");
-    await log2.release("chain:1");
+    await log2.release("standing", h2.s);
+    await log2.release("chain:1", h2.s);
   }, 30_000);
 });

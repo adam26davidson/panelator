@@ -37,3 +37,15 @@ renew_credential:
 aws_scale:
   level: 1
   description: Move a ledger reservation between the two states its launcher described, within the AWS cap.
+board_back:
+  level: 1
+  description: Confirm the test board is back (maintainer command only).
+board_bricked:
+  level: 1
+  description: Mark the test board bricked by hand (maintainer command only).
+firmware_promote:
+  level: 1
+  description: Promote a beta firmware release to stable whatever the criteria (maintainer command only).
+firmware_demote:
+  level: 1
+  description: Set a firmware release back to beta for good (maintainer command only).

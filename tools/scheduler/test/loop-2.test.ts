@@ -15,11 +15,11 @@ import type { Claim } from "../src/state/claims.ts";
 import type { Question } from "../src/types.ts";
 import { ALL, matches } from "./helpers/markers.ts";
 import { git } from "./helpers/repo-pair.ts";
-import { issue, routes, type Drive, setup, claimedPayloads, Q, ME, BOT_LOGIN, comment, pausedState, record, waiting, firstStep, waitFor, settle, logLines, labelCalls } from "./helpers/loop-harness.ts";
+import { issue, routes, type Drive, setup, claimedPayloads, Q, ME, BOT_LOGIN, comment, pausedState, record, waiting, firstStep, waitFor, settled, logLines, labelCalls } from "./helpers/loop-harness.ts";
 
 describe('Telegram answers and watchdog fallback',()=>{
  it('wake interrupts the watchdog sleep without waiting for its timer',async()=>{
-  const {s,deps}=await setup(routes([]));let ticks=0;deps.sleep=()=>new Promise<void>(()=>{});s.tick=async()=>{ticks++;if(ticks===2)s.stop('test');return {eligible:0,claimed:[],released:[],held:0,standing:[],errors:[],restartPending:false};};const running=s.run();await new Promise(r=>setTimeout(r,10));expect(ticks).toBe(1);s.wake();await running;expect(ticks).toBe(2);
+  const {s,deps}=await setup(routes([]));let ticks=0;let slept=false;deps.sleep=()=>{slept=true;return new Promise<void>(()=>{});};s.tick=async()=>{ticks++;if(ticks===2)s.stop('test');return {eligible:0,claimed:[],released:[],held:0,standing:[],errors:[],restartPending:false};};const running=s.run();await waitFor({'the run loop is in its watchdog sleep':()=>slept},20_000);expect(ticks).toBe(1);s.wake();await running;expect(ticks).toBe(2);
  },30000);
  const tgRecord=(issue=7):PausedRecord=>({...record(),issue,nonce:`nonce-${issue}`,telegram:{...emptyTelegram(),message_id:issue*10,sent:true,sent_at:'2026-10-10T00:00:00Z',thread_message_ids:[issue*10]}});
  const message=(id:number,text:string)=>({update_id:id,message:{message_id:1000+id,date:Date.parse('2026-10-12T11:00:00Z')/1000,chat:{id:42},text}});
@@ -55,7 +55,7 @@ describe('Telegram answers and watchdog fallback',()=>{
  },30000);
  it('reminds on Telegram, keeps issue comments as an answer path, rejects a later button',async()=>{
   const comments:unknown[]=[];const {s,deps,paths,gh}=await setup(routes([waiting()],{}, {7:comments}),1,firstStep);const server=await fakeTelegram();deps.telegram=telegramChannel(new TelegramClient('secret',42,server.url));
-  try{await writePaused(paths,{...tgRecord(),asked_at:'2026-10-10T00:00:00Z'});await s.tick();expect(server.sent).toHaveLength(1);expect(server.sent[0].reply_to_message_id).toBe(70);expect(gh.calls.filter(c=>c.method==='POST'&&c.url.endsWith('/comments'))).toHaveLength(0);comments.push(comment(501,ME,'2026-10-12T11:00:00Z','Use file'));await s.tick();await settle();await s.handleTelegramUpdate({update_id:5,callback_query:{id:'late',data:'q:nonce-7:1',message:{message_id:70,date:1,chat:{id:42}}}});expect(server.sent.at(-1)?.text).toContain('already answered on issue');expect(logLines(paths).filter(e=>e.event==='answered')[0].channel).toBe('issue');}finally{await server.close();}
+  try{await writePaused(paths,{...tgRecord(),asked_at:'2026-10-10T00:00:00Z'});await s.tick();expect(server.sent).toHaveLength(1);expect(server.sent[0].reply_to_message_id).toBe(70);expect(gh.calls.filter(c=>c.method==='POST'&&c.url.endsWith('/comments'))).toHaveLength(0);comments.push(comment(501,ME,'2026-10-12T11:00:00Z','Use file'));await s.tick();await settled(s);await s.handleTelegramUpdate({update_id:5,callback_query:{id:'late',data:'q:nonce-7:1',message:{message_id:70,date:1,chat:{id:42}}}});expect(server.sent.at(-1)?.text).toContain('already answered on issue');expect(logLines(paths).filter(e=>e.event==='answered')[0].channel).toBe('issue');}finally{await server.close();}
  },30000);
  it('retries a failed send just once, then waits on the issue',async()=>{
   const {s,deps,paths}=await setup(routes([waiting()]));const server=await fakeTelegram();deps.telegram=telegramChannel(new TelegramClient('secret',42,server.url));try{await writePaused(paths,{...record(),telegram:{...emptyTelegram(),send_failures:1}});server.fail('sendMessage',500);await s.tick();await s.tick();expect(server.requests.filter(r=>r.method==='sendMessage')).toHaveLength(1);expect((await listPaused(paths))[0].telegram?.send_failures).toBe(2);}finally{await server.close();}
@@ -67,7 +67,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     const { s, gh, paths, deps } = await setup(rs, 1, firstStep);
     await writePaused(paths, record());
     const t = await s.tick();
-    await settle();
+    await settled(s);
     expect(t.claimed).toEqual([7]);
     expect((await listClaims(paths)).map((c) => c.issue)).toEqual([7]);
     expect(labelCalls(gh, 7)).toEqual(["+in-progress", "-needs-decision"]);
@@ -86,7 +86,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     const { s, paths } = await setup(rs, 1, firstStep);
     await writePaused(paths, record());
     expect((await s.tick()).claimed).toEqual([7]);
-    await settle();
+    await settled(s);
     expect("slot" in JSON.parse(readFileSync(join(paths.claims, "7.json"), "utf8"))).toBe(false);
     expect(claimedPayloads(paths, 7)).toStrictEqual([{}]); // spec 095 AC-1
   }, 30_000);
@@ -102,7 +102,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     const capQ: Question = { kind: "capability", question: "Grant the App security advisories write?", options: [{ label: "grant", cost: "two minutes" }], recommendation: "grant" };
     await writePaused(paths, record({ question: capQ, asking_stage: "spec", state: { ...pausedState(), askingStage: "spec", question: capQ } }));
     const t = await s.tick();
-    await settle();
+    await settled(s);
     expect(t.claimed).toEqual([]);
     expect(await listClaims(paths)).toEqual([]);
     expect(await listPaused(paths)).toEqual([]);
@@ -120,7 +120,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     const { s, gh, paths } = await setup(rs, 1, firstStep);
     await writePaused(paths, record({ asking_stage: "spec", state: { ...pausedState(), askingStage: "spec" } }));
     const t = await s.tick();
-    await settle();
+    await settled(s);
     expect(t.claimed).toEqual([7]);
     expect(gh.calls.filter((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7")).toEqual([]);
     expect(logLines(paths).filter((e) => e.event === "answered")).toEqual([expect.objectContaining({ answer: "Yes, build the fallback." })]);
@@ -173,7 +173,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     await writePaused(paths, record({ phase: "pausing" }));
     await writeClaim(paths, { issue: 7, state: pausedState(), worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: "2026-10-01T00:00:00Z", run_id: null });
     const t = await s.tick();
-    await settle();
+    await settled(s);
     expect(started).toEqual([]);
     expect(t.released).toEqual([]);
     expect(await listClaims(paths)).toEqual([]);
@@ -185,7 +185,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     await writePaused(paths, record());
     await writeClaim(paths, { issue: 7, state: pausedState(), worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     await s.tick();
-    await settle();
+    await settled(s);
     expect(started).toEqual([]);
     expect(await listClaims(paths)).toEqual([]);
     expect(await listPaused(paths)).toHaveLength(1);
@@ -201,7 +201,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     await writeClaim(paths, { issue: 7, state: pausedState(), worktree: wt, started_at: "2026-10-01T00:00:00Z", last_activity_at: "2026-10-01T00:00:00Z", run_id: null, pendingEvent: { type: "answered", answer: "Use the file store.", questionId: 500 } });
     await appendQuestionLog(paths, { issue: 7, at: "2026-10-12T11:00:00Z", event: "answered", asking_stage: "plan", question_comment_id: 500, reply_comment_id: 501, answer: "Use the file store.", question: Q });
     const t = await s.tick();
-    await settle();
+    await settled(s);
     expect(t.claimed).toEqual([7]);
     expect(seen.map((c) => c.started_at)).toEqual(["2026-10-01T00:00:00Z"]);
     expect(logLines(paths).filter((e) => e.event === "answered")).toHaveLength(1);
@@ -216,7 +216,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     const { s, paths } = await setup(routes([waiting()]), 1, firstStep);
     await writePaused(paths, record({ phase: "resuming", answer: "Use the file store.", reply_comment_id: 501 }));
     await s.tick();
-    await settle();
+    await settled(s);
     expect(logLines(paths).filter((e) => e.event === "answered")).toEqual([expect.objectContaining({ question_comment_id: 500, reply_comment_id: 501, question: Q })]);
     expect((await listClaims(paths))[0].state.stage).toBe("spec");
   }, 30_000);
@@ -235,7 +235,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     expect((await listClaims(paths)).map((c) => c.issue)).toEqual([3]);
     await (await import("node:fs/promises")).unlink(join(paths.claims, "3.json"));
     hold();
-    await settle();
+    await settled(s);
     expect((await s.tick()).claimed).toEqual([7]);
     hold();
   }, 30_000);
@@ -246,7 +246,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     git(pair.repo, "worktree", "add", "-q", "-B", "issue-7", wt, "origin/main");
     await writeClaim(paths, { issue: 7, state: pausedState(), worktree: wt, started_at: "2026-10-01T00:00:00Z", last_activity_at: "2026-10-01T00:00:00Z", run_id: null, pendingEvent: { type: "answered", answer: "Use the file store.", questionId: 500 } });
     const t = await s.tick();
-    await settle();
+    await settled(s);
     expect(t.released).toEqual([]);
     const [c] = await listClaims(paths);
     expect(c.pendingEvent).toBeUndefined();
@@ -264,7 +264,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     for (let i = 0; i < MAX_CHAIN_FAILURES + 1; i++) {
       const t = await s.tick();
       expect(t.released).toEqual([]);
-      await settle();
+      await settled(s);
     }
     expect(calls).toBe(MAX_CHAIN_FAILURES + 1);
     expect((await listClaims(paths)).map((c) => c.issue)).toEqual([7]);

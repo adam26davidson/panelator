@@ -99,6 +99,12 @@ agent's own investigation and the choice turns on the maintainer's priorities or
 A question that asks to change a recorded maintainer decision (one of the protected
 statements above, or text marked `(maintainer answer, question #<id>)`) is always `send`,
 whatever else you conclude.
+When you return `send` for a question that asks to change a recorded maintainer decision,
+on that ground or any other, also set `"protected_change": true` at the top level of the
+result (not inside `question`), whatever kind the question carries; the scheduler then
+treats the maintainer's answer as a decision and lets it be written into the document that
+holds the statement. Leave it out in every other case: a question that only mentions a
+protected statement, or asks how to read one, is not a request to change it.
 
 Issue {{issue}}
 
@@ -170,7 +176,8 @@ and keeps the asking agent's kind. Leave `question` out on `decide_yourself` and
 option who carries it out (the maintainer, or agents and how) and what reply ends the wait.
 
 Write the JSON result to {{result_path}}:
-{ "verdict": "send" | "decide_yourself" | "incomplete", "reasoning": "...", "question": { "kind": "product" | "technical" | "capability", "question": "...", "options": [{ "label": "...", "cost": "..." }], "recommendation": "..." }, "findings": [] }
+{ "verdict": "send" | "decide_yourself" | "incomplete", "reasoning": "...", "protected_change": true, "question": { "kind": "product" | "technical" | "capability", "question": "...", "options": [{ "label": "...", "cost": "..." }], "recommendation": "..." }, "findings": [] }
+`protected_change` is optional and belongs only to a `send`, as described above.
 If you have no tool that can write files, give the result instead as the last thing in your
 final message: the JSON object alone, with nothing after it. The scheduler reads it from there.
 

@@ -410,8 +410,14 @@ Rules:
   Reflection flags designs with children missing a spec and specs with no
   implementation. *(author's call: findings, not automatic rewrites)*
 
-This document's own children are specs A to G below (F split into F1 and F2); E is expected to become
-a sub-design (design stage, console) when it is written. The existing specs
+This document's own children are specs A to G below (F split into F1 and F2;
+E into spec 029, the design stage, and spec 051, the console, both children
+of this document). *(author's call: this sentence describes the breakdown,
+as the `## Children` section does)* Agents keep the sentence before this
+one in line with the `## Children` section through ordinary reviewed PRs;
+that permission covers that sentence only, and every other unmarked
+statement of this section stays the maintainer's
+(maintainer answer, question #6819390363). The existing specs
 001 to 005 get `Parent: docs/delivery-system-design.md` as part of B.
 
 ## 11. Breaking it into specs
@@ -429,7 +435,8 @@ likewise, and the existing notify interface logs both (spec 006). B (spec
 006) is built by hand in a supervised session, not through the pipeline,
 because under the old gates the pipeline would stop on it for the maintainer.
 Then A,
-and the rest in table order (each depends on the ones before). F is split so
+and the rest in the order C, D, F1, E, F2, G (each depends on the ones
+before). F is split so
 that the AWS account and cap enforcement exist before E hosts the console in
 that account. *(author's call: the split)*
 
@@ -499,7 +506,7 @@ are stale and are corrected as part of B.
 - `specs/023-waiting-claim-is-not-stalled/spec.md`
 - `specs/024-rebase-respects-merged-main/spec.md`
 - `specs/025-filer-results-and-wakes/spec.md`
-- `specs/029-design-stage/spec.md` (row E, issue #38)
+- `specs/029-design-stage/spec.md` (row E, the design stage, issue #38)
 - `specs/030-beyond-github/spec.md` (row F2, issue #39, abandoned 2026-11-05 with its work unmerged; its store, catalogue, App-key rule and `cred` commands (AC-1, AC-2, AC-3's key rule, AC-4) are built by issue #131 through spec 069; its remaining criteria are built by issue #257 through spec 099)
 - `specs/031-design-files-children/spec.md`
 - `specs/032-spec-008-lists-advisory-lookup/spec.md`
@@ -579,3 +586,7 @@ are stale and are corrected as part of B.
 - `specs/113-retried-chain-starts-from-closed-pr/spec.md` (issue #256; the abandonment records each PR it closes (number, branch, head, patch) in the chain state and the fresh ledger and names it in its comment; a chain retried at the spec or design stage holds that stage's branch at the closed PR's head, restored from the local repository or `refs/pull/<pr>/head`, and is told whose work it is; a closed implementation PR is pointed to, not restored; marks on spec 006 AC-5 and AC-7, spec 011 section 2, AC-4 and AC-5, spec 040 AC-4 and spec 085 AC-1 and AC-2)
 - `specs/114-full-state-volume-does-not-stop-scheduler/spec.md` (issue #509; a state volume under the write floor (64 MiB, 100 inodes) pauses the scheduler as spec 100 does, read at the start of each tick, and the pause holds when `host.json` cannot be saved; the service log never throws: an unwritten record goes to stderr and is appended, with its own time, when the volume takes writes again; the pause notice and the sweep's alarm send the Telegram message first and retry each other part by itself; a scheduler started on a full state volume waits before its first write, sends one message, and records `start-waited` and a finding afterwards; a space failure during start exits 75; `withStateLock` leaves no lock or handle behind when its write fails; marks on spec 100 AC-2 and AC-5 and spec 064 AC-2)
 - `specs/118-expired-harness-login-pauses-scheduler/spec.md` (issue #548; a run the Claude harness could not authenticate is the host's failure, not the issue's: it is rejected as a transient step with the label `HARNESS_AUTH`, a harness probe run confirms it, the scheduler pauses as spec 100 does with the sign-in steps sent at once, and it resumes when a probe run authenticates; the login joins the credential catalogue as `claude-login` with the expiry `claude auth status` reports, so the warning comes before the login ends)
+- `specs/117-design-text-records-row-e-split/spec.md` (issue #103; section 10 says row E was split into spec 029, the design stage, and spec 051, the console, and its breakdown sentence is agents' to keep current by the maintainer's answer on that issue; section 11's Order paragraph names the order it read from the removed table; the implementation PR edits both paragraphs)
+- `specs/121-protected-statement-answer-is-recorded/spec.md` (issue #264; the question check marks a `send` that asks to change a recorded maintainer decision with `protected_change`, the scheduler carries that on the paused question and takes it from the check only, and the answer is then a decision whatever kind the asking stage gave the question: it is recorded as a product answer is, in a spec PR that may edit the top design holding the statement; the check's list of earlier answers shows it as a decision; marks on spec 006 AC-12, AC-18 and AC-21 and spec 062 AC-1)
+- `specs/122-design-stage-typecheck-runs-in-ci/spec.md` (issue #265; one step in `ci.yml` runs `pnpm -F @panelator/design-stage typecheck` directly after the package's lint, leaving the job's first ten steps as spec 115 AC-18 pins them; a test in `workspace-config.test.ts` guards the step, the script and the `strict` setting and `include` globs of the package's `tsconfig.json`; the spec records that the script covers the package's own files and not the stories under `specs/*/design/`)
+- `specs/120-loop-tests-wait-on-scheduler-state/spec.md` (issue #263; the loop tests stop waiting a fixed time for the runs a tick starts: the harness's 100 ms `settle()` and the 10, 20 and 100 ms sleeps become waits on `Scheduler.active` reaching the count the test holds, bounded at 20 s and failing by name, and the three 5 s polls get spec 101's 20 s bound; test files only, no assertion changes)

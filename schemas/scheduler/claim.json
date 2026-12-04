@@ -312,6 +312,10 @@
         "checksRerun": {
           "type": "boolean"
         },
+        "board_bricks": {
+          "type": "integer",
+          "minimum": 0
+        },
         "checkRerun": {
           "type": ["string", "null"]
         },
@@ -339,7 +343,13 @@
               "required": ["kind", "paths", "main_sha"],
               "additionalProperties": false,
               "properties": { "kind": { "const": "paths" }, "paths": { "type": "array", "minItems": 1, "items": { "type": "string" } }, "main_sha": { "type": "string" } }
-            }
+            },
+                  {
+                    "type": "object",
+                    "required": ["kind", "main_sha"],
+                    "additionalProperties": false,
+                    "properties": { "kind": { "const": "board" }, "main_sha": { "type": "string" } }
+                  }
           ]
         } ] },
                 "since": { "type": ["string", "null"] },

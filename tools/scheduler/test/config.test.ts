@@ -47,6 +47,21 @@ describe("loadConfig", () => {
       expect(() => loadConfig(p), block).toThrow(/console/);
     }
   });
+  it("reads the firmware block with defaults, off when absent, and rejects bad ones (spec 070 AC-1)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cfg-"));
+    const p = join(dir, "s.yaml");
+    const base = "repo: a/b\nmaintainer: a\napp: {bot_login: bot}\n";
+    writeFileSync(p, base);
+    expect(loadConfig(p).firmware).toBeUndefined();
+    expect(loadConfig(p).bounds.board_bricks).toBe(2);
+    writeFileSync(p, base + "firmware: {}\n");
+    expect(loadConfig(p).firmware).toEqual({ paths: ["firmware/**"], hil_check: "hil", hil_workflow: "hil.yml", release_tag_prefix: "firmware-v" });
+    for (const block of ["firmware: {extra: 1}", "firmware: {paths: []}", "firmware: {hil_check: ''}", "firmware: {hil_workflow: ''}", "firmware: {release_tag_prefix: ''}", "firmware: []", "bounds: {board_bricks: 0}"]) {
+      writeFileSync(p, base + block + "\n");
+      expect(() => loadConfig(p), block).toThrow(/firmware|board_bricks/);
+    }
+    expect(loadConfig(defaultConfigPath).firmware?.hil_check).toBe("hil");
+  });
   it("loads the committed agents/scheduler.yaml with defaults", () => {
     const c = loadConfig(defaultConfigPath);
     expect(c.repo).toBe("adam26davidson/panelator");

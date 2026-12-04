@@ -1,6 +1,6 @@
 Workspace packages for automation and CI scripts. One directory per tool.
 
-- `design-stage/`: the design package of spec 029 (the charter's "design-specific tools"). `pnpm -F @panelator/design-stage storybook` serves a Storybook of every `specs/*/design/*.stories.tsx` with Tailwind and the base tokens of `src/tokens.css`. `pnpm -F @panelator/design-stage render <spec dir> [--screen <name>]` builds that Storybook, opens each named screen's stories with Playwright at `mobile` 390x844, `tablet` 820x1180 and `desktop` 1440x900 (device scale 2) and writes `<screen>.png` (desktop), `<screen>.mobile.png`, `<screen>.tablet.png` and `<screen>--<state>.png` with their siblings beside the stories. It is the only way renders are made: each PNG carries a `panelator-render` tEXt chunk (viewport, story id, commit), and the design review rejects one without it. The toolchain versions live in the `catalog:` of `pnpm-workspace.yaml`, so `console/` and `web/` reuse them with one bump; `pnpm -F @panelator/design-stage lint` runs Biome and knip over the package, and CI runs it after the scheduler typecheck. Chromium comes from `@playwright/browser-chromium`, whose install script is approved in `allowBuilds`. `pnpm test` builds and renders a fixture spec in a temporary directory, so a toolchain break fails CI.
+- `design-stage/`: the design package of spec 029 (the charter's "design-specific tools"). `pnpm -F @panelator/design-stage storybook` serves a Storybook of every `specs/*/design/*.stories.tsx` with Tailwind and the base tokens of `src/tokens.css`. `pnpm -F @panelator/design-stage render <spec dir> [--screen <name>]` builds that Storybook, opens each named screen's stories with Playwright at `mobile` 390x844, `tablet` 820x1180 and `desktop` 1440x900 (device scale 2) and writes `<screen>.png` (desktop), `<screen>.mobile.png`, `<screen>.tablet.png` and `<screen>--<state>.png` with their siblings beside the stories. It is the only way renders are made: each PNG carries a `panelator-render` tEXt chunk (viewport, story id, commit), and the design review rejects one without it. The toolchain versions live in the `catalog:` of `pnpm-workspace.yaml`, so `console/` and `web/` reuse them with one bump; `pnpm -F @panelator/design-stage lint` runs Biome and knip over the package, and CI runs it after the scheduler typecheck. `pnpm -F @panelator/design-stage typecheck` type-checks the package's own files (`src/`, `test/` and `.storybook/`, under `strict`), not the stories under `specs/*/design/`, and CI runs it after the lint. Chromium comes from `@playwright/browser-chromium`, whose install script is approved in `allowBuilds`. `pnpm test` builds and renders a fixture spec in a temporary directory, so a toolchain break fails CI.
 - `hil/`: the hardware-in-the-loop harness of spec 106 (spec 070 section 8). The workflow `.github/workflows/hil.yml` runs it with `node tools/hil/src/cli.ts start|run|complete-failed` (flags `--sha`, `--soak`, `--build-dir`, `--build-failed`, `--check-name`, `--result`, `--state`; the GitHub variables of the job come from the environment); `pnpm -F @panelator/hil run restore` flashes the last-good image from `$PANELATOR_HIL_CACHE` (default `~/.cache/panelator-hil`) back onto the board; `pnpm -F @panelator/hil typecheck` for types. `esptool` and the serial reader run from the image of `firmware/idf-image.txt` with `docker run --device`. Tests run from the root `pnpm test` with fakes and need no board. See `firmware/README.md`.
 - `scheduler/`: the deterministic scheduler of spec 001. `pnpm -F @panelator/scheduler typecheck` for types; tests run from the root `pnpm test`.
   Install the service: `mkdir -p ~/.config/systemd/user && ln -sf "$PWD/tools/scheduler/systemd/panelator-scheduler.service" ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now panelator-scheduler`. Logs: `~/.local/state/panelator-scheduler/log/service.jsonl` and `journalctl --user -u panelator-scheduler`. Self-update exits 75 so `Restart=on-failure` restarts it.
@@ -65,6 +65,35 @@ Security findings are routed to draft repository advisories, never public issues
 Wiping the state directory forgets every claim but leaves their `in-progress` labels on GitHub; remove those by hand, or the issues are never picked up again.
 
 The shipped profiles are `backend`, `design`, `security` and `spec`. A plan whose domain names any other profile fails, and the firmware HIL check of spec section 8 has no owner until the firmware profile spec.
+
+## Firmware: the test board and the release channels (spec 070)
+
+The `firmware` block of `agents/scheduler.yaml` turns firmware handling on; without it the service logs
+`firmware: off` once and does none of this. Its keys and defaults: `paths` (`["firmware/**"]`), `hil_check`
+(`hil`), `hil_workflow` (`hil.yml`), `release_tag_prefix` (`firmware-v`). `bounds.board_bricks` (2) is how often
+one issue's firmware may brick the board before the issue is abandoned. The block is read at service start.
+
+- **The gate.** A PR touching `paths` passes verify only when the HIL check passed on its head. A head without
+  the HIL workflow waits for `main` to gain it.
+- **Releases.** A GitHub Release tagged `firmware-v<version>` is beta while it is a prerelease. The scheduler
+  follows the board's results and promotes it to stable when the criteria of spec 070 AC-10 hold. Parameters:
+  `firmware.soak_hours` (72h) and `firmware.promotion_enabled` (true).
+- **State.** `board.json` and `firmware/` in the state directory. Each tick's service-log line carries `board`
+  and `firmware` (the stable tag, and what the next build waits on).
+
+Commands, on the laptop:
+
+- `panelator-scheduler board` prints the board's state; `board back` confirms the board is back;
+  `board bricked <reason>` marks it bricked by hand (for instance after unplugging it).
+- `panelator-scheduler firmware` prints the releases with their channel, HIL state, soak and criteria;
+  `firmware promote <tag>` promotes a beta release whatever the criteria; `firmware demote <tag> <reason>` sets
+  it back to beta, and the scheduler never promotes it again.
+
+**When the board alert arrives** (Telegram, and `board-alert` in the service log): for `absent`, connect the
+board's USB cable to the laptop. For `bricked`, follow the steps in the message (unplug and replug, enter
+download mode with BOOT and RESET, restore the last-good image, wait for the boot banner). Then run
+`panelator-scheduler board back`. Firmware work waits until then; other work continues. One reminder follows
+after 24 hours.
 
 ## Credentials (specs 030 and 069)
 

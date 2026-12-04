@@ -53,7 +53,7 @@ export async function setup(rs: Route[], slots = 1, drive?: Drive, specFile = sp
   let now = new Date("2026-10-12T12:00:00Z");
   let mono = 0;
   let probeCause: string | null = null;
-  const cfg = { ...loadConfig(defaultConfigPath), repo: "o/r", slots, state_dir: paths.root, poll_interval_s: 5 };
+  const cfg = { ...loadConfig(defaultConfigPath), firmware: undefined, repo: "o/r", slots, state_dir: paths.root, poll_interval_s: 5 };
   const deps: SchedulerDeps = {
     cfg, paths, gh: new GitHubClient(new Octokit({ auth: "x", throttle: { enabled: false }, request: { fetch: gh.fetch } }), "o/r", { settleDelaysMs: [0, 0, 0] }),
     notifier: { notify: async (n) => { notifications.push(n); } },
@@ -110,7 +110,9 @@ export async function waitFor(conditions: Record<string, () => boolean | Promise
   if (left.length) expect.fail(`timed out after ${timeoutMs} ms waiting for: ${left.join(", ")}`);
 }
 
-export const settle = () => new Promise((r) => setTimeout(r, 100));
+/** Spec 120 AC-1: waits until the scheduler's active set holds exactly `held` runs (and any further conditions). */
+export const settled = (s: { readonly active: number }, held = 0, more: Record<string, () => boolean | Promise<boolean>> = {}) =>
+  waitFor({ [`active runs: ${held}`]: () => s.active === held, ...more }, 20_000);
 export const logLines = (paths: { questionsLog: string }) => { try { return readFileSync(paths.questionsLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 export const labelCalls = (gh: { calls: { method: string; url: string; body: unknown }[] }, n: number) =>
   gh.calls.filter((c) => c.url.startsWith(`/repos/o/r/issues/${n}/labels`)).map((c) => (c.method === "POST" ? `+${(c.body as { labels: string[] }).labels.join(",")}` : `-${decodeURIComponent(c.url.split("/").pop()!)}`));
@@ -138,7 +140,15 @@ export const grantLog = () => {
   const grants: string[] = [];
   const held = new Map<string, () => void>();
   const hold = (key: string) => new Promise<void>((r) => { grants.push(key); held.set(key, r); });
-  const release = async (key: string) => { held.get(key)?.(); held.delete(key); await settle(); };
+  /** Spec 120 AC-3: lets a held run go and waits until it has left `s`'s active set; a key not held is a no-op. */
+  const release = async (key: string, s: { readonly active: number }) => {
+    const done = held.get(key);
+    if (!done) return;
+    const before = s.active;
+    done();
+    held.delete(key);
+    await settled(s, before - 1);
+  };
   const drive: Drive = async (_d, claim) => { await hold(`chain:${claim.issue}`); return claim; };
   return { grants, hold, release, drive };
 };

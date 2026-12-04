@@ -497,6 +497,21 @@ describe("driver: questions (spec 006 AC-12, AC-13, AC-17)", () => {
     expect(prompt).not.toContain("#801");
   }, 60_000);
 
+  it("lists an answered protected-change question as a decision whatever its kind (spec 121 AC-5)", async () => {
+    const { deps, claim, paths } = await setup(() => ({ "question-check": [{ verdict: "send", reasoning: "x" }] }));
+    const log = (id: number, at: string, answer: string, kind: Question["kind"], extra: Partial<Question> = {}) =>
+      appendQuestionLog(paths, { issue: 7, at, event: "answered", asking_stage: "spec", question_comment_id: id, reply_comment_id: id + 1, answer, question: { ...Q, kind, question: `Q${id}?`, ...extra } });
+    await log(701, "2026-10-20T01:00:00Z", "correct\nit", "capability", { protected_change: true });
+    await log(703, "2026-10-20T02:00:00Z", "reclaim space", "capability");
+    await log(705, "2026-10-20T03:00:00Z", "p", "product");
+    const c = at(claim, { stage: "question-check", question: Q, askingStage: "plan" });
+    await writeClaim(paths, c);
+    await step(deps, c);
+    const input = inputOf(paths, "7-question-check-");
+    expect(input.answered_questions).toBe(["#701 (capability, protected change): Question: Q701? Answer: correct it", "#705 (product): Question: Q705? Answer: p"].join("\n"));
+    expect(input.reported_actions).toBe("#703 (capability, answered 2026-10-20T02:00:00Z): Question: Q703? Answer: reclaim space");
+  }, 60_000);
+
   it("logs a follow-up as asked when it pauses without the check (T-minor 5)", async () => {
     const fu = { ...Q, follow_up: true, reply_quote: "Which store do you mean?" };
     const { deps, claim, paths } = await setup(() => ({ plan: [{ escalation: fu }] }));
@@ -820,6 +835,32 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
     const r = await step(env.deps, c);
     expect(r.claim.state.stage).not.toBe("fix");
     expect(r.claim.state.pendingFixInput ?? "").not.toContain(top);
+  }, 60_000);
+
+  it.each([true, false])("opens a top design to the spec PR that records a capability answer only when it changes a protected statement (spec 121 AC-4): %s", async (protectedChange) => {
+    let wt = "";
+    const top = "docs/delivery-system-design.md";
+    const topText = (sentence: string) => `Parent: docs/charter.md\n\n## Decisions\n\n${sentence}\n\n## Children\n\n- \`specs/010-thing/spec.md\`\n`;
+    const parented = spec.replace(/^Parent:.*$/m, `Parent: ${top}`);
+    const files = { "a.txt": "a\n", "specs/010-thing/spec.md": parented, [top]: topText("E is expected to become a sub-design.") };
+    const edit = (run: StageRun) => revised(commitIn(run.worktree, {
+      "specs/010-thing/spec.md": `${parented}\nRecorded.\n`,
+      [top]: topText("Agents break E down (maintainer answer, question #5)."),
+    }));
+    const env = await setup(() => ({ spec: [edit], fix: [] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "spec-7", head: () => head(wt), body: "Refs #7" } } }), (_p, w) => { wt = w; }, files);
+    const question: Question = { ...Q, kind: "capability", ...(protectedChange ? { protected_change: true } : {}) };
+    const paused = at(env.claim, { stage: "paused", track: "spec", specMode: "write", question, askingStage: "spec" });
+    const c = at(env.claim, transition(paused.state, { type: "answered", answer: "correct it", questionId: 5 }).state);
+    await writeClaim(env.paths, c);
+    const r = await step(env.deps, c);
+    const violation = `${top}: changes outside its Children section`;
+    if (protectedChange) {
+      expect(r.claim.state.history.join("\n")).not.toContain("outside the spec PR's scope");
+      expect(r.claim.state.stage).toBe("verify");
+    } else {
+      expect(r.claim.state.history.join("\n")).toContain(violation);
+      expect(r.claim.state.stage).toBe("fix");
+    }
   }, 60_000);
 
   it("finds the top design by following Parent: lines, and none on a loop (spec 052 AC-4)", async () => {
