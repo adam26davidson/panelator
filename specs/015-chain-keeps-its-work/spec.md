@@ -146,7 +146,7 @@ claim is the record of its consecutive transient failures.
 
 ### Transient infrastructure failures (#29)
 
-- AC-4. Amended by [059-full-disk-postpones-runs](../059-full-disk-postpones-runs/spec.md) AC-1: the code `ENOSPC` and the message "No space left on device" are transient causes too. **Classification.** `transientCause(error)` returns a short label
+- AC-4. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-2: the code `HARNESS_AUTH` is a transient cause too. Amended by [059-full-disk-postpones-runs](../059-full-disk-postpones-runs/spec.md) AC-1: the code `ENOSPC` and the message "No space left on device" are transient causes too. **Classification.** `transientCause(error)` returns a short label
   for a transient error (the code, `HTTP <status>` or the matched git
   message) and `null` for a genuine one, looking through `cause` up to five
   levels deep. Tests cover each class with a mocked error: Node's DNS error

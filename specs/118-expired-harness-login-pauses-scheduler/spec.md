@@ -4,6 +4,7 @@ Status: written 2026-12-03 from the delivery-system design for issue #548;
 specs derived from that design need no maintainer approval (design section 11).
 Amends [100-host-outage-pauses-scheduler](../100-host-outage-pauses-scheduler/spec.md)
 AC-2, AC-4 and AC-5,
+[015-chain-keeps-its-work](../015-chain-keeps-its-work/spec.md) AC-4,
 [045-standing-agent-waits-out-network-outage](../045-standing-agent-waits-out-network-outage/spec.md)
 AC-1,
 [092-chain-stage-waits-out-network-outage](../092-chain-stage-waits-out-network-outage/spec.md)
@@ -357,13 +358,20 @@ message ids replaced.
   abandoned and the filer fails twice).
 - AC-8. **An issue's own failure is still counted.** Given the default test
   deps (the harness probe passing and never scripted to fail), then no
-  existing test's assertions change: a failed run with a 400, an `exit 1`, a
+  existing test of a failed stage run or standing run changes its assertions:
+  a failed run with a 400, an `exit 1`, a
   `result: invalid` or a `stage_failed` takes the escalation path as today
   and the harness probe is not called (asserted by a call count of zero in
   spec 015 AC-12's third chain). Given a chain whose stage run returns the
   recorded stream four times while the harness probe returns `null`, then
   the claim records an outage with cause `HARNESS_AUTH` and backs off as
   spec 015 AC-5 says, nothing is counted, and there is no `host-paused`.
+  The catalogue's fourth entry (AC-6) does change two existing assertions in
+  `tools/scheduler/test/credentials.test.ts`: the repository catalogue's key
+  list gains `claude-login`, and the rows of the test "writes one row per
+  credential for check, import and remove" gain one `cred_check`. A test setup
+  that checks the whole repository catalogue supplies AC-6's status seam, so
+  that no test runs the real `claude`.
 
 ## 4. Amendments to earlier specs
 
@@ -375,6 +383,9 @@ message ids replaced.
 - Spec 100 AC-5 is marked `Amended by [118] AC-5`: a pause of cause
   `HARNESS_AUTH` is told at once, with the sign-in steps and the alarm kind
   `harness_auth`.
+- Spec 015 AC-4 is marked `Amended by [118] AC-2`: the code `HARNESS_AUTH` is
+  a transient cause too, so a step rejected with it is not a genuine error and
+  AC-7 of spec 015 does not count it.
 - Spec 045 AC-1 is marked `Amended by [118] AC-2`: a failed run whose harness
   login failed (a 401 included) is transient, with the label `HARNESS_AUTH`.
   Spec 092 AC-1 defines a transient run by `transientRun` and is not marked.
@@ -438,6 +449,7 @@ message ids replaced.
   `harnessProbe` option on the worlds, a function of the tick, default
   `null`).
 - Marks of section 4 on `specs/100-host-outage-pauses-scheduler/spec.md`,
+  `specs/015-chain-keeps-its-work/spec.md`,
   `specs/045-standing-agent-waits-out-network-outage/spec.md`,
   `specs/092-chain-stage-waits-out-network-outage/spec.md`,
   `specs/030-beyond-github/spec.md` and
