@@ -20,7 +20,7 @@ import {applyAction,loadActionLevels} from '../actions/index.ts';
 import {appendFindings} from '../state/findings.ts';
 import {buildFilerInput,type FilerDeps} from '../filer/input.ts';
 import {applyFilerResult,type FilerResult} from '../filer/apply.ts';
-import {transientCause,transientRun,outageBackoffS,OUTAGE_ALARM_MS,OUTAGE_CEILING_MS,outageAgeMs,CEILING_MIN_FAILURES,CEILING_MIN_SPAN_MS,PAST_CEILING,failureCause} from '../chain/transient.ts';
+import {transientCause,transientRun,HARNESS_AUTH,outageBackoffS,OUTAGE_ALARM_MS,OUTAGE_CEILING_MS,outageAgeMs,CEILING_MIN_FAILURES,CEILING_MIN_SPAN_MS,PAST_CEILING,failureCause} from '../chain/transient.ts';
 import {checkHostSpace} from '../runner/host-space.ts';
 import {HISTORY_ENTRY_MAX} from '../chain/machine.ts';
 import {buildAuditInput} from './audit-input.ts';
@@ -101,9 +101,11 @@ export async function runStandingAgent(d:StandingDeps,def:StandingDefinition,sta
   let ran={harness:moved?.harness??def.harness,model:moved?.model??def.model};
   let result=moved?await runStage({...context,adapter:d.adapterFor(moved.harness)},{...req,model:moved.model,harness:moved.harness,runId:runId+'-fallback'}):await runStage(context,req);
   logLimit(result);
-  if(moved) {
+  // Spec 118 AC-3: a run whose login failed is classified before the retry rules: no fallback run and no repair turn follows it.
+  const authFailed=transientRun(result.judgement)===HARNESS_AUTH;
+  if(!authFailed&&moved) {
    if(afterFallback(def as unknown as StageDefinition,result.judgement).kind==='postpone')await postpone('rate limited (429)');
-  } else {
+  } else if(!authFailed) {
    const toModel=modelLimitFallback(await readBook(d.paths),{tier:def.tier,harness:def.harness,model:def.model},quota,d.now());
    const retry=retryDecision(def as unknown as StageDefinition,result.judgement,result.usage.cost_usd??0,d.cfg.retry_cost_limit_usd,toModel);
    if(retry.kind==='fallback') {
@@ -117,7 +119,7 @@ export async function runStandingAgent(d:StandingDeps,def:StandingDefinition,sta
   }
   // Spec 025 AC-3 to AC-5: one repair turn in the session that did the work, on the first attempt only, so a wake
   // costs at most three runs: the attempt, its repair, and the one fresh retry of spec 008 AC-3.
-  if(attempt===1&&result.judgement.reason==='result: invalid') {
+  if(!authFailed&&attempt===1&&result.judgement.reason==='result: invalid') {
    const repairId=runId+'-repair';
    d.log({kind:'standing-repair',agent:def.name,run_id:result.runId,errors:result.resultErrors.length});
    await updateAgentState(d.paths,def.name,s=>({...s,running:{run_id:repairId,started_at:d.now().toISOString()}}));
@@ -125,7 +127,7 @@ export async function runStandingAgent(d:StandingDeps,def:StandingDefinition,sta
    logLimit(result);
   }
   // Spec 013 AC-7: a run still rate limited is postponed whatever the tier, never counted as a failure.
-  if(result.judgement.outcome==='failed'&&result.judgement.apiErrorStatus===429)await postpone('rate limited (429)');
+  if(!authFailed&&result.judgement.outcome==='failed'&&result.judgement.apiErrorStatus===429)await postpone('rate limited (429)');
   if(result.judgement.outcome==='failed')transient=transientRun(result.judgement);
   if(result.outcome!=='ok'||!result.result){judged=true;throw new Error(result.reason??result.resultErrors.join('; '));}
   const body=result.result as {summary:string;actions?:{kind:string;args:Record<string,unknown>;why:string}[];findings?:unknown[]};

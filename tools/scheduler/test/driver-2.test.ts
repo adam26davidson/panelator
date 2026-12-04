@@ -897,6 +897,32 @@ describe("driver: a run that cannot reach the API waits out the outage (spec 092
     expect(b.logs.some((l) => l.kind === "held-work")).toBe(false);
   }, 120_000);
 
+  const authFailed = (results: Parameters<typeof judgedAs>[0], status: number | null = null) => {
+    const a = judgedAs(results, status, "Failed to authenticate");
+    return { ...a, judge: ((e, exit, t) => ({ ...a.judge(e, exit, t), ...(exit === 0 ? {} : { authFailed: true as const }) })) as typeof a.judge };
+  };
+
+  it("a stage, rescue or implement run whose login failed rejects with HARNESS_AUTH, spends nothing and is not run again (spec 118 AC-3)", async () => {
+    for (const patch of [{ stage: "review" }, { stage: "review", rescueRun: true }] as Partial<ChainState>[]) {
+      // A 401 too: the error carries no status, so it stays transient.
+      const adapter = authFailed({ review: [undefined, approve] }, 401);
+      const { deps, c, logs, paths, sha, claim } = await run(adapter, patch);
+      const error = await step(deps, c).catch((e: unknown) => e as Error & { status?: number; code?: string });
+      const line = logs.find((l) => l.kind === "stage-transient") as { run_id: string };
+      expect(error).toMatchObject({ code: "HARNESS_AUTH", message: `run ${line.run_id} could not authenticate the harness: Failed to authenticate` });
+      expect((error as { status?: number }).status).toBeUndefined();
+      expect(transientCause(error)).toBe("HARNESS_AUTH");
+      expect(logs.filter((l) => l.kind === "stage-transient")).toEqual([expect.objectContaining({ cause: "HARNESS_AUTH" })]);
+      expect(head(claim.worktree)).toBe(sha);
+      expect((await readClaim(paths, 7))?.state).toMatchObject({ attempt: c.state.attempt, rescues: c.state.rescues, history: [] });
+      expect(adapter.ran).toHaveLength(1);
+    }
+    const withCommit = authFailed({ implement: [(r: StageRun) => { commitIn(r.worktree, { "w.txt": "w\n" }); return undefined; }] });
+    const a = await run(withCommit, { stage: "implement", pr: null });
+    await expect(step(a.deps, a.c)).rejects.toMatchObject({ code: "HARNESS_AUTH" });
+    expect((await readClaim(a.paths, 7))!.state.heldWork).toEqual([expect.objectContaining({ branch: "issue-7" })]);
+  }, 120_000);
+
   describe("a conversation turn (AC-2)", () => {
     const q: Question = { kind: "product", question: "Which layout?", options: [{ label: "second", cost: "none" }], recommendation: "second" };
     async function turn(script: Scripted) {
@@ -913,6 +939,13 @@ describe("driver: a run that cannot reach the API waits out the outage (spec 092
       expect(readFileSync(join(w.claim.worktree, "a.txt"), "utf8")).toBe("kept\n");
       expect(r.claim.state.conversation?.retried).toBe(true);
       expect(w.logs.some((l) => l.kind === "stage-transient")).toBe(false);
+    }, 60_000);
+
+    it("a turn whose login failed rejects the step and does not spend the retry (spec 118 AC-3)", async () => {
+      const w = await turn(() => undefined);
+      w.deps.adapterFor = () => authFailed({ plan: [undefined] });
+      await expect(step(w.deps, w.c)).rejects.toMatchObject({ code: "HARNESS_AUTH" });
+      expect((await readClaim(w.paths, 7))?.state.conversation?.retried).toBeFalsy();
     }, 60_000);
 
     it("a transient turn that changed nothing rejects the step and does not spend the retry", async () => {

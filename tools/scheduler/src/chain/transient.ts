@@ -10,6 +10,12 @@ import { POSTPONE_WAIT_S, type LedgerCounts } from "./machine.ts";
 /** Spec 059 AC-1: the label of a full disk, shared by the loop, the driver and the adapter. */
 export const DISK_FULL = "ENOSPC";
 
+/**
+ * Spec 118 AC-2: the label of a run whose harness could not authenticate. Read from a judgement's `authFailed` or an
+ * error's `code` only, never from message text.
+ */
+export const HARNESS_AUTH = "HARNESS_AUTH";
+
 const CODES = new Set([
   "EAI_AGAIN", "ENOTFOUND", "ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "ETIMEDOUT", "EPIPE", "ENETUNREACH", "ENETDOWN", "EHOSTUNREACH",
   "ENOSPC", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT",
@@ -36,7 +42,7 @@ export function transientCause(error: unknown): string | null {
     if (typeof e !== "object") return null;
     const o = e as { code?: unknown; status?: unknown; message?: unknown; stderr?: unknown; cause?: unknown; name?: unknown };
     if (typeof o.status === "number" && o.status >= 400 && o.status <= 499) return null;
-    if (typeof o.code === "string" && CODES.has(o.code)) return o.code;
+    if (typeof o.code === "string" && (CODES.has(o.code) || o.code === HARNESS_AUTH)) return o.code;
     if (typeof o.name === "string" && ABORT_NAMES.has(o.name)) return o.name;
     if (typeof o.status === "number" && o.status >= 500 && o.status <= 599) {
       // Octokit reports a fetch that never got a response as a 500 whose message is the cause's: name the cause when it is there.
@@ -77,10 +83,12 @@ const CLAUDE_UNREACHABLE = /can[\u0027\u2019]t reach the api server/i;
 
 /**
  * Spec 045 AC-1: the label of a transient failed run of a standing agent (spec 045) or of a chain stage run (spec 092), else null. A judgement is transient when it
- * failed with no HTTP status (and its reason names the network) or a 5xx; a 4xx (a 429 included) is never transient.
+ * failed with no HTTP status (and its reason names the network) or a 5xx; a 4xx (a 429 included) is never transient,
+ * unless the harness could not authenticate (spec 118 AC-2).
  */
 export function transientRun(judgement: Judgement): string | null {
   if (judgement.outcome !== "failed") return null;
+  if (judgement.authFailed) return HARNESS_AUTH;
   const status = judgement.apiErrorStatus;
   if (status === null) return transientCause(new Error(judgement.reason ?? ""));
   if (status >= 500 && status <= 599) return transientCause(new Error(judgement.reason ?? "")) ?? `HTTP ${status}`;

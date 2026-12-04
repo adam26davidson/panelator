@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Octokit } from "octokit";
-import { claudeHostRefusal } from "../../src/adapters/claude.ts";
+import { claudeAdapter, claudeHostRefusal } from "../../src/adapters/claude.ts";
 import type { FreeSpace } from "../../src/runner/host-space.ts";
 import type { Adapter, StageRun } from "../../src/adapters/types.ts";
 import { agentsDir, defaultConfigPath, loadConfig } from "../../src/config.ts";
@@ -64,6 +64,9 @@ export const MERGE_MAIN_FIX = (file: string) => (run: StageRun) => {
 export const RATE_LIMITED = Symbol("rate-limited");
 /** A scripted run whose harness could not reach the API (spec 045): the fake harness exits 3 and `judge` reports the live reason with no status. */
 export const NETWORK_DOWN = Symbol("network-down");
+/** Spec 118: a run whose harness login has ended: the fake harness replays the recorded stream and exits 4, and the Claude adapter judges it. */
+export const AUTH_FAILED = Symbol("auth-failed");
+const authEvents = join(import.meta.dirname, "..", "fixtures", "streams", "claude-auth-failed.jsonl");
 /** A scripted run whose every shell command the host refused for a full disk (spec 059): the recorded refusal events and a capability escalation. */
 export const HOST_REFUSED = Symbol("host-refused");
 const refusedEvents = join(import.meta.dirname, "..", "fixtures", "enospc-events.jsonl");
@@ -100,11 +103,11 @@ export function scripted(results: Record<string, Scripted[]>): Adapter & { ran: 
       const next = results[run.stage]?.shift();
       const r = typeof next === "function" ? (next as (run: StageRun) => unknown)(run) : next;
       const refused = r === HOST_REFUSED;
-      const argv = [process.execPath, script, refused ? refusedEvents : events, run.resultPath, r === RATE_LIMITED ? "2" : r === NETWORK_DOWN ? "3" : r === undefined ? "1" : "0", "0"];
-      if (r !== undefined && r !== RATE_LIMITED && r !== NETWORK_DOWN) argv.push(JSON.stringify(refused ? refusedResult : r));
+      const argv = [process.execPath, script, refused ? refusedEvents : r === AUTH_FAILED ? authEvents : events, run.resultPath, r === AUTH_FAILED ? "4" : r === RATE_LIMITED ? "2" : r === NETWORK_DOWN ? "3" : r === undefined ? "1" : "0", "0"];
+      if (r !== undefined && r !== RATE_LIMITED && r !== NETWORK_DOWN && r !== AUTH_FAILED) argv.push(JSON.stringify(refused ? refusedResult : r));
       return { argv, env: {} };
     },
-    judge: (_e, exit, t) => t ? { outcome: "timeout", reason: "t", apiErrorStatus: null, finalText: null } : exit === 0 ? { outcome: "ok", reason: null, apiErrorStatus: null, finalText: "x" } : exit === 2 ? { outcome: "failed", reason: "429", apiErrorStatus: 429, finalText: null } : exit === 3 ? { outcome: "failed", reason: UNREACHABLE_REASON, apiErrorStatus: null, finalText: null } : { outcome: "failed", reason: "exit", apiErrorStatus: null, finalText: null },
+    judge: (e, exit, t) => exit === 4 ? claudeAdapter.judge(e, exit, t) : t ? { outcome: "timeout", reason: "t", apiErrorStatus: null, finalText: null } : exit === 0 ? { outcome: "ok", reason: null, apiErrorStatus: null, finalText: "x" } : exit === 2 ? { outcome: "failed", reason: "429", apiErrorStatus: 429, finalText: null } : exit === 3 ? { outcome: "failed", reason: UNREACHABLE_REASON, apiErrorStatus: null, finalText: null } : { outcome: "failed", reason: "exit", apiErrorStatus: null, finalText: null },
     hostRefusal: claudeHostRefusal,
     usage: () => ({ cost_usd: 0.1, input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0 }),
   };
