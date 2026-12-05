@@ -133,7 +133,10 @@ static int32_t pn_random_u32(wasm_exec_env_t env) {
 }
 
 /* The registration table: name, function, WAMR signature (i is i32, I is i64). WAMR keeps and sorts it. */
+/* Releases of clang-format 18 lay this one macro out differently. */
+/* clang-format off */
 #define IMPORT(name, signature) {#name, (void*)pn_##name, signature, NULL}
+/* clang-format on */
 static NativeSymbol s_imports[] = {
     IMPORT(layer_width, "()i"),   IMPORT(layer_height, "()i"),   IMPORT(draw_fill, "(i)"),         IMPORT(draw_pixel, "(iii)"),
     IMPORT(draw_line, "(iiiii)"), IMPORT(draw_rect, "(iiiiii)"), IMPORT(draw_circle, "(iiiii)"),   IMPORT(draw_text, "(iiiiii)i"),
