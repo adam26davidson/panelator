@@ -398,6 +398,10 @@ describe("spec 060 schemas", () => {
     const base = { issue: 7, state: {}, worktree: "/w", since: "2026-11-14T00:00:00Z", pr: { number: 8, head_sha: "f".repeat(40) } };
     expect(validate("blocked", { ...base, condition: { kind: "main_green", check: "test", main_sha: "a" } })).toEqual({ ok: true });
     expect(validate("blocked", { ...base, condition: { kind: "paths", paths: ["a"], main_sha: "a" }, last_check: null })).toEqual({ ok: true });
+    const green = { ...base, condition: { kind: "main_green", check: "test", main_sha: "a" } };
+    expect(validate("blocked", { ...green, check_pending: true })).toEqual({ ok: true });
+    expect(validate("blocked", { ...green, check_pending: false })).toEqual({ ok: true });
+    expect(validate("blocked", { ...green, check_pending: "yes" }).ok).toBe(false);
     expect(validate("blocked", { ...base, condition: { kind: "other" } }).ok).toBe(false);
     expect(validate("blocked", { ...base, condition: { kind: "paths", paths: [], main_sha: "a" } }).ok).toBe(false);
   });

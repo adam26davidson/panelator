@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { agentsDir } from "../src/config.ts";
-import { BLOCK_PATHS_MAX_S, BLOCK_RECHECK_S, Scheduler, type SchedulerDeps } from "../src/service/loop.ts";
+import { BLOCK_PATHS_MAX_S, BLOCK_PENDING_RECHECK_S, BLOCK_RECHECK_S, Scheduler, type SchedulerDeps } from "../src/service/loop.ts";
 import { recordDowntime } from "../src/service/host.ts";
 import { openIndex } from "../src/events/index.ts";
 import { listClaims, readClaim, writeClaim } from "../src/state/claims.ts";
@@ -214,10 +214,11 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
     git(dir, "commit", "-q", "-m", "move main");
     git(dir, "push", "-q", "origin", "main");
   };
-  const checkRoute = (state: { calls: string[]; conclusion: string | null; status: string }): Route => ({
+  const checkRoute = (state: { calls: string[]; conclusion: string | null; status: string; noRun?: boolean }): Route => ({
     method: "GET", path: /^\/repos\/o\/r\/commits\/([0-9a-f]+)\/check-runs$/,
     reply: (m) => {
       state.calls.push(m[1]);
+      if (state.noRun) return { body: { total_count: 0, check_runs: [] } };
       return { body: { total_count: 1, check_runs: [{ id: 5, name: "test", status: state.status, conclusion: state.conclusion }] } };
     },
   });
@@ -293,6 +294,79 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
     await block(h, { kind: "main_green", check: "test", main_sha: "0".repeat(40) });
     await h.s.tick();
     expect(await listBlocked(h.paths)).toHaveLength(1);
+  }, 30_000);
+
+  const T0 = Date.parse("2026-10-12T12:00:00Z");
+  const later = (s: number) => new Date(T0 + s * 1000);
+  const pendingWorld = async (world: { calls: string[]; conclusion: string | null; status: string; noRun?: boolean }) => {
+    const h = await setup([...routes([waiting(["validated", "class:product", "in-progress"])]), checkRoute(world)], 1, holdingDrive().drive);
+    h.deps.cfg.required_checks = ["test"];
+    return h;
+  };
+  const recordText = (h: Harness) => readFileSync(join(h.paths.blocked, "7.json"), "utf8");
+
+  it.each([
+    ["in progress", false],
+    ["without a run", true],
+  ])("spec 126 AC-3, AC-5: a check %s on main's head is read once per BLOCK_PENDING_RECHECK_S", async (_, noRun) => {
+    const world = { calls: [] as string[], conclusion: null as string | null, status: "in_progress", noRun };
+    const h = await pendingWorld(world);
+    await block(h, { kind: "main_green", check: "test", main_sha: mainHead(h) });
+    await h.s.tick();
+    expect(world.calls).toHaveLength(1);
+    const first = recordText(h);
+    h.setNow(later(BLOCK_PENDING_RECHECK_S - 1));
+    await h.s.tick();
+    expect(world.calls).toHaveLength(1);
+    expect(recordText(h)).toBe(first);
+    h.setNow(later(BLOCK_PENDING_RECHECK_S));
+    await h.s.tick();
+    expect(world.calls).toHaveLength(2);
+    expect((await listBlocked(h.paths))[0]).toMatchObject({ check_pending: true, checked_sha: mainHead(h), last_check: later(BLOCK_PENDING_RECHECK_S).toISOString() });
+    Object.assign(world, { noRun: false, status: "completed", conclusion: "success" });
+    h.setNow(later(2 * BLOCK_PENDING_RECHECK_S));
+    expect((await h.s.tick()).claimed).toEqual([7]);
+    expect(world.calls).toHaveLength(3);
+    expect(await listBlocked(h.paths)).toEqual([]);
+  }, 30_000);
+
+  it("spec 126 AC-3: main moving while the check is pending on the old head reads the new head at once", async () => {
+    const world = { calls: [] as string[], conclusion: null as string | null, status: "in_progress" };
+    const h = await pendingWorld(world);
+    const old = mainHead(h);
+    await block(h, { kind: "main_green", check: "test", main_sha: old });
+    await h.s.tick();
+    moveMain(h, { "fix.txt": "x\n" });
+    await h.s.tick();
+    expect(mainHead(h)).not.toBe(old);
+    expect(world.calls).toEqual([old, mainHead(h)]);
+    expect((await listBlocked(h.paths))[0].checked_sha).toBe(mainHead(h));
+  }, 30_000);
+
+  it("spec 126 AC-4: a record the old code left without checked_sha is read once", async () => {
+    const world = { calls: [] as string[], conclusion: null as string | null, status: "in_progress" };
+    const h = await pendingWorld(world);
+    await block(h, { kind: "main_green", check: "test", main_sha: mainHead(h) }, { last_check: later(0).toISOString() });
+    await h.s.tick();
+    await h.s.tick();
+    expect(world.calls).toHaveLength(1);
+  }, 30_000);
+
+  it("spec 126 AC-4: an old record whose checked_sha is main's head waits BLOCK_RECHECK_S", async () => {
+    const world = { calls: [] as string[], conclusion: "failure" as string | null, status: "completed" };
+    const h = await pendingWorld(world);
+    await block(h, { kind: "main_green", check: "test", main_sha: mainHead(h) }, { last_check: later(0).toISOString(), checked_sha: mainHead(h) });
+    h.setNow(later(BLOCK_RECHECK_S - 1));
+    await h.s.tick();
+    expect(world.calls).toHaveLength(0);
+    h.setNow(later(BLOCK_RECHECK_S));
+    await h.s.tick();
+    expect(world.calls).toHaveLength(1);
+    expect((await listBlocked(h.paths))[0].check_pending).toBe(false);
+    // Failed on this head: the pending interval does not apply.
+    h.setNow(later(BLOCK_RECHECK_S + BLOCK_PENDING_RECHECK_S));
+    await h.s.tick();
+    expect(world.calls).toHaveLength(1);
   }, 30_000);
 
   it("takes a free slot only: a full slot leaves the record, and answered resumes come first (AC-4, AC-7)", async () => {
