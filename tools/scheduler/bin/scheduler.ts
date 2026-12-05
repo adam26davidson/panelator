@@ -186,6 +186,23 @@ if(args[0]==='console'&&args[1]==='state') {
   console.log(JSON.stringify(await buildConsoleState({cfg,paths,parameters,log:actionLog,registry,metrics,now:()=>new Date()}),null,2));
   process.exit(0);
 }
+if(args[0]==='console'&&args[1]==='check') {
+  // Spec 129 AC-4: the deployed console, checked from the laptop; the API key is read here and printed nowhere.
+  try {
+    const url=flag('--url')??cfg.console?.url;
+    if(!url)throw new Error('no console URL: pass --url or add a console block to agents/scheduler.yaml');
+    const {checkConsole}=await import('../src/console/check.ts');
+    const {readApiKey}=await import('../src/console/push.ts');
+    const {buildConsoleState}=await import('../src/console/state.ts');
+    const {cursor}=await import('../src/console/apply.ts');
+    const credentialsPath=cfg.console?.credentials_path??expandHome('~/.config/panelator/console.json');
+    const out=await checkConsole({url,clientId:flag('--client-id')??cfg.console?.github_client_id??'',fetch:globalThis.fetch,readKey:()=>readApiKey(credentialsPath),
+      build:()=>buildConsoleState({cfg,paths,parameters,log:actionLog,registry,metrics,now:()=>new Date()}),
+      cursor:()=>cursor({paths} as import('../src/actions/index.ts').ActionContext)});
+    for(const line of out.lines)console.log(line);
+    process.exit(out.ok?0:1);
+  } catch(e) {console.error(`panelator-scheduler: ${(e as Error).message}`);process.exit(1);}
+}
 if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
   // Spec 051 AC-7: the hosting goes through spec 022's reservation and `aws` wrapper.
   const {deployConsole,destroyConsole}=await import('../src/console/deploy.ts');

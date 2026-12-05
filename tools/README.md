@@ -239,6 +239,10 @@ permission set (added to its inline policy) so the pipeline can deploy, check an
 - A failed `cloudformation deploy` prints each resource that failed with its reason. When it was a first create that left
   no stack (or one in `ROLLBACK_COMPLETE`), the reservation that run made is released. The next `console deploy` deletes
   a `ROLLBACK_COMPLETE` stack before it deploys.
+- `panelator-scheduler console check [--url <url>] [--client-id <id>]` (each defaulting to the block's value) checks a
+  deployed console: the site answers with HTML, `/state` is refused without a session, a push with the API key is taken,
+  the pending changes are listed (none is applied) and sign-in redirects to GitHub with the client id (or answers 503
+  before there is one). One `ok` or `failed` line each; it exits non-zero when any failed and prints the key nowhere.
 - `panelator-scheduler console destroy` deletes the stack, then releases the reservation. It fails with the reservation kept unless `describe-stacks` answers or says the stack does not exist.
 - A custom domain is not supported (spec 129): `console deploy` refuses `--domain` and `--hosted-zone` before any `aws` call.
 

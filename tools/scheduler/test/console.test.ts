@@ -362,6 +362,7 @@ import { createHash } from "node:crypto";
 import { parse as parseYaml } from "yaml";
 import { CONSOLE_MONTHLY_USD, CONSOLE_WHAT, deployConsole, destroyConsole } from "../src/console/deploy.ts";
 import { awsWorld } from "./helpers/aws.ts";
+import { checkConsole } from "../src/console/check.ts";
 
 const stackJson = { Stacks: [{ Outputs: [{ OutputKey: "BucketName", OutputValue: "bkt" }, { OutputKey: "DistributionId", OutputValue: "DIST1" }, { OutputKey: "FunctionName", OutputValue: "fn" }, { OutputKey: "ConsoleUrl", OutputValue: "https://d.example" }] }] };
 
@@ -704,4 +705,76 @@ describe("a failed console deploy (spec 129 AC-3)", () => {
     expect(t.commands()).toContain("ssm describe-parameters");
     expect(t.commands().filter((c) => c.startsWith("ssm get-"))).toEqual([]);
   });
+});
+
+describe("console check (spec 129 AC-4)", () => {
+  const url = "https://c.example";
+  type Answers = Partial<Record<"index" | "anonymous" | "put" | "changes" | "login", () => Response>>;
+  const redirect = (clientId: string) => new Response(null, { status: 302, headers: { location: `https://github.com/login/oauth/authorize?client_id=${clientId}&state=x` } });
+  const run = async (o: { clientId?: string; answers?: Answers; readKey?: () => Promise<string> } = {}) => {
+    const clientId = o.clientId ?? "cid";
+    const calls: { url: string; init: RequestInit }[] = [];
+    const defaults: Required<Answers> = {
+      index: () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } }),
+      anonymous: () => new Response("sign in", { status: 401 }),
+      put: () => new Response('{"ok":true}'),
+      changes: () => new Response(JSON.stringify({ changes: [{ id: 8 }] })),
+      login: () => (clientId ? redirect(clientId) : new Response("sign-in is not configured", { status: 503 })),
+    };
+    const answers = { ...defaults, ...o.answers };
+    const fetch = async (u: string, init: RequestInit = {}) => {
+      calls.push({ url: u, init });
+      const path = new URL(u).pathname;
+      if (path === "/") return answers.index();
+      if (path === "/state") return init.method === "PUT" ? answers.put() : answers.anonymous();
+      return path === "/changes" ? answers.changes() : answers.login();
+    };
+    const out = await checkConsole({ url, clientId, fetch, readKey: o.readKey ?? (async () => SECRET), build: async () => ({ generated_at: "now" }), cursor: async () => 7 });
+    expect(out.lines.join("\n")).not.toContain(SECRET);
+    expect(calls.map((c) => c.url).join("\n")).not.toContain(SECRET);
+    return { ...out, calls };
+  };
+  const failed = (lines: string[]) => lines.flatMap((l, i) => (l.startsWith("failed") ? [i + 1] : []));
+
+  it("passes all five checks, sending the key only where the scheduler's routes take it", async () => {
+    const out = await run();
+    expect(out.ok).toBe(true);
+    expect(out.lines).toHaveLength(5);
+    expect(out.lines.every((l) => l.startsWith("ok  "))).toBe(true);
+    const auth = out.calls.map((c) => (c.init.headers as Record<string, string> | undefined)?.authorization);
+    expect(auth).toEqual([undefined, undefined, `Bearer ${SECRET}`, `Bearer ${SECRET}`, undefined]);
+    expect(out.calls[3]!.url).toBe(`${url}/changes?after=7&wait=1`);
+    expect(out.calls[4]!.init.redirect).toBe("manual");
+  });
+  it("reports sign-in as not configured yet without a client id", async () => {
+    const out = await run({ clientId: "" });
+    expect(out.ok).toBe(true);
+    expect(out.lines[4]).toBe("ok  GET /auth/login: 503 (sign-in not configured yet)");
+  });
+  it.each<[number, string, Answers]>([
+    [1, "the site is not HTML", { index: () => new Response("{}", { headers: { "content-type": "application/json" } }) }],
+    [2, "an anonymous request gets the snapshot", { anonymous: () => new Response('{"snapshot":{}}') }],
+    [3, "the push is refused", { put: () => new Response("key required", { status: 401 }) }],
+    [4, "the changes are not a list", { changes: () => new Response("{}") }],
+    [5, "sign-in sends another client id", { login: () => redirect("other") }],
+  ])("fails check %i when %s", async (n, _what, answers) => {
+    const out = await run({ answers });
+    expect(out.ok).toBe(false);
+    expect(failed(out.lines)).toEqual([n]);
+  });
+  it("fails checks 3 and 4 without a key file, and keeps the key out of a thrown error", async () => {
+    const none = await run({ readKey: async () => { throw new Error("ENOENT console.json"); } });
+    expect(failed(none.lines)).toEqual([3, 4]);
+    expect(none.lines[2]).toContain("no API key: ENOENT console.json");
+    const thrown = await run({ answers: { put: () => { throw new Error(`bad header Bearer ${SECRET}`); } } });
+    expect(thrown.lines[2]).toBe("failed  PUT /state: bad header Bearer <key>");
+  });
+  it("the command exits non-zero without a URL from the flag or the block", async () => {
+    const root = mkdtempSync(join(tmpdir(), "console-check-"));
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({ repo: "o/r", maintainer: "m", state_dir: join(root, "state"), app: { id: 1, installation_id: 1, private_key_path: join(root, "key.pem"), bot_login: "bot[bot]" }, credentials: { dir: join(root, "credentials") } }));
+    const r = spawnSync(process.execPath, ["tools/scheduler/bin/scheduler.ts", "console", "check", "--config", config], { encoding: "utf8", timeout: 25_000, env: { ...process.env, HOME: root } });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("no console URL");
+  }, 30_000);
 });
