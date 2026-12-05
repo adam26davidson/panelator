@@ -11,8 +11,10 @@ an `aot` run; AC-12 and AC-13 here) and
 [spec 123](../123-firmware-panel-driver/spec.md) AC-14 (the status lines
 `frame-rate` takes and what it judges when the widgets run; AC-17 here).
 Class: product. Domain: firmware (sensitive paths:
-`.github/workflows/ci.yml` and `.github/workflows/hil.yml`, under `.github/`;
-process-spec section 5).
+`.github/workflows/ci.yml` and `.github/workflows/hil.yml`, under `.github/`,
+and the WASM sandbox host, `firmware/components/wasm/`,
+`firmware/components/panelator_core/wasm/` and `firmware/main/wasm/`, under
+`firmware/**/wasm/**`; process-spec section 5).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
 sections 3 and 4 ("Geometry is configuration", "One ABI, three hosts",
@@ -127,8 +129,14 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
 
 **The widget host** (the document; design section 4, "One ABI, three hosts")
 
-- AC-3. **A portable component.** `firmware/components/widget_host/` includes
-  WAMR's embedding header and no ESP-IDF header. What it needs from the
+- AC-3. **A portable component.** The widget host is the component
+  `firmware/components/wasm/`. It includes WAMR's embedding header and no
+  ESP-IDF header. It is the sandbox boundary, so every call into WAMR and
+  every read or write of a module's memory is in it, the loader's checks
+  (AC-4), the import glue and the range rule (AC-5) and the budget (AC-8)
+  among them; a static test fails when a file of `firmware/main/` or
+  `firmware/components/` outside this directory includes a WAMR header. The
+  device's implementation of the platform table is in `firmware/main/wasm/`. What it needs from the
   platform it is given as a table of functions: allocate and free memory for
   layers and for WAMR, the monotonic clock in microseconds, the wall clock
   and offset, 32 random bits, and arm and cancel the budget alarm of AC-8.
@@ -162,7 +170,10 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   unsigned, no wrapping); outside the memory the call traps. A static test
   reads the document's import table and the host's registration table and
   fails on any difference in name or signature. The drawing, text and
-  composition code is in `panelator_core` and knows nothing of WAMR.
+  composition code is in `panelator_core` and knows nothing of WAMR; the
+  part of it that an import calls with a module's arguments (the layer's
+  drawing, text and image blit) is in
+  `firmware/components/panelator_core/wasm/`.
 - AC-6. **Fonts and assets come from the suite's files.** The glyphs of
   fonts 1 and 2 are generated at build time from
   `sdk/conformance/fonts/spleen-5x8.bdf` and `spleen-8x16.bdf` by a
@@ -246,7 +257,10 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   pattern, kept for bringing up a panel). With `widgets`, each frame of
   spec 123 AC-9's loop is: step the live scene at the frame's number
   (AC-7), compose into the framebuffer, present. WAMR is initialised and
-  called on the render task only; the render task's stack in the task
+  called on the render task only, with one exception: the request that
+  terminates a running instance whose budget (AC-8) or guard (AC-10) has
+  ended is made from the alarm's context, which is not the render task. No
+  module code runs anywhere but on the render task. The render task's stack in the task
   table grows to what WAMR needs, and nothing else is put on core 1. Layers
   and WAMR's memory come from PSRAM by default
   (`PANELATOR_WASM_MEM`: `psram` or `internal`, one allocator function), so
@@ -442,13 +456,14 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
 
 The implementation's file scope:
 
-- `firmware/`: `wamr-commit.txt`; `components/widget_host/` (new: its
-  `idf_component.yml` with the WAMR dependency, the loader and checks, the
-  import glue, the placement and scene stepping, the budget);
-  `components/panelator_core/` (new portable sources: layer, raster, font,
-  composition, the due rule, SHA-256, the new line texts and status
-  fields); `main/` (`render.c`, `tasks.h`, the platform table, the Kconfig
-  options of AC-2, AC-8, AC-9, AC-10 and AC-11); `scripts/build.sh`,
+- `firmware/`: `wamr-commit.txt`; `components/wasm/` (new, the widget
+  host: its `idf_component.yml` with the WAMR dependency, the loader and
+  checks, the import glue and range rule, the placement and scene stepping,
+  the budget); `components/panelator_core/` (new portable sources:
+  composition, the due rule, SHA-256, the new line texts and status fields,
+  and under `wasm/` the layer, raster, font and image blit); `main/`
+  (`render.c`, `tasks.h`, the Kconfig options of AC-2, AC-8, AC-9, AC-10
+  and AC-11, and under `wasm/` the platform table); `scripts/build.sh`,
   `scripts/check-host.sh`, `scripts/build-wamrc.sh`, the AOT compile
   script and the generators (new); `sdkconfig.defaults`,
   `sdkconfig.defaults.aot` (new); `dependencies.lock`; `test/host/` (the
@@ -460,11 +475,22 @@ The implementation's file scope:
 - `tools/hil/`: `board.json`, `src/lines.ts`, `src/cli.ts` and `src/run.ts`
   (`--mode`), `src/suite/` (`runtime-boot.ts`, `golden-frames.ts`,
   `call-budget.ts`, `runtime-steady.ts`, `frame-rate.ts`, `index.ts`),
-  `test/` (the harness tests, the static tests of AC-1, AC-5 and AC-13).
+  `test/` (the harness tests, the static tests of AC-1, AC-3, AC-5 and
+  AC-13).
 - `.github/workflows/ci.yml` and `.github/workflows/hil.yml` (AC-13), both
   sensitive paths: the security review checks that no step of `test` is
   removed or weakened and that the `board` job's permissions and fork rule
   are as before.
+- The WASM sandbox host, `firmware/components/wasm/`,
+  `firmware/components/panelator_core/wasm/` and `firmware/main/wasm/`, all
+  sensitive paths (`firmware/**/wasm/**`): the security review checks that
+  no module is run before it passes AC-4's checks; that no import beyond
+  the document's table is registered; that every pointer and length from a
+  module is range-checked before use, with no wrapping; that no argument of
+  a module makes drawing read or write outside its layer, font or asset;
+  and that a call over its budget or guard is ended and its instance never
+  called again. A later change keeps code with these jobs under these
+  paths.
 - `tools/README.md`; `dev-logs/` (the implementation's log).
 
 Interfaces other work builds on: the widget host's functions to load a
@@ -479,7 +505,7 @@ end, never reordered); `PANELATOR_WASM_MODE`, `build-wamrc.sh` and the
 ## 6. Verification
 
 - `pnpm test` passes, with the harness tests and static tests of AC-1,
-  AC-5, AC-13 and AC-15 to AC-17.
+  AC-3, AC-5, AC-13 and AC-15 to AC-17.
 - CI's `test` job passes on the implementation PR with `check-host.sh`
   (AC-14) and both firmware builds (AC-13); the PR's description quotes the
   log lines that show the 31 host frames matching and both builds
