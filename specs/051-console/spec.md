@@ -70,6 +70,8 @@ parameter or metric appears without a console change.
 
 ## 2. Out of scope
 
+> Amended by [129-console-deploy](../129-console-deploy/spec.md) AC-5: for the cloud deploy, whatever only the maintainer can lift (AWS off, a refused reservation, missing permissions, the OAuth app) is asked as a capability question, and the PR does not state "deploys nothing" in its place.
+
 - The look of the screens: spec 029's design stage decides it in
   `specs/051-console/design/`, within direction A and section 7 here.
 - Hosting anywhere but the delivery account. Given AWS off (spec 022 AC-2),
@@ -112,7 +114,7 @@ AC-4.
   behaviour of earlier specs is unchanged (the recorded chains in
   `tools/scheduler/test/e2e.test.ts` pass unchanged). A test asserts the key
   appears in no log line, run record or stage environment.
-- AC-2. **The snapshot.** `buildConsoleState(ctx)` in
+- AC-2. Amended by [129-console-deploy](../129-console-deploy/spec.md) section 5: the snapshot also carries `repo`, the repository the scheduler serves. **The snapshot.** `buildConsoleState(ctx)` in
   `tools/scheduler/src/console/state.ts` returns `console-state`
   (`schemas/scheduler/console-state.json`):
   - `generated_at`, and `tick_s` (the poll interval, so the app can judge
@@ -204,7 +206,7 @@ AC-4.
   `POST /changes/<id>/result`); the key never works for browser routes and
   the cookie never for scheduler routes. `POST /changes` also requires a
   same-origin `Origin` header. `POST /auth/logout` deletes the session.
-- AC-6. **The API.** One DynamoDB table holds the latest snapshot, the
+- AC-6. Amended by [129-console-deploy](../129-console-deploy/spec.md) section 5: `GET /state` also returns the session's `login`. **The API.** One DynamoDB table holds the latest snapshot, the
   change queue with outcomes, and sessions. `GET /state` returns the latest
   snapshot and its age; `POST /changes` (session) checks the kind is one of
   AC-4's five, appends the change with a new, increasing id and `by` set to
@@ -217,7 +219,7 @@ AC-4.
   against its SHA-256 hash, a stack parameter. Handlers are plain functions
   in `console/api/` tested with an in-memory table; the Lambda entry points
   wrap them.
-- AC-7. **Deployed by the scheduler, inside the cap.**
+- AC-7. Amended by [129-console-deploy](../129-console-deploy/spec.md) AC-2 and AC-3: the stack has no domain, hosted zone or certificate, and a deploy that fails reports the failed resources, releases a reservation it made when the first create failed, and a `ROLLBACK_COMPLETE` stack is cleared before the next deploy. **Deployed by the scheduler, inside the cap.**
   `console/infra/stack.yaml` is one CloudFormation stack (S3 bucket,
   CloudFront distribution, HTTP API, Lambda functions, the table, their IAM
   role, and with a domain the Route 53 records and ACM certificate).
@@ -366,6 +368,8 @@ AC-4.
 
 ## 5. Interfaces and files
 
+> Amended by [129-console-deploy](../129-console-deploy/spec.md) section 5: the API's handlers are one `api/handlers.ts` beside `table.ts` and `lambda.ts`, and `tools/scheduler/src/console/` also holds `watch.ts` (the pushes outside the tick) and `check.ts`.
+
 - `console/` (workspace package `@panelator/console`, toolchain from the
   `catalog:` of `pnpm-workspace.yaml`, spec 029 AC-6): `src/` (the app,
   Feature-Sliced Design, TanStack Router and Query, Tailwind with the tokens
@@ -403,6 +407,8 @@ are sensitive paths, so the security review runs on the PR as spec 006 AC-9
 says.
 
 ## 6. Verification
+
+> Amended by [129-console-deploy](../129-console-deploy/spec.md) AC-6: the cloud deploy, its checks, the `console` block and the dev-log are made under spec 129, which has no "built and untested in the cloud" outcome; a sign-in and a change round trip are the maintainer's first use.
 
 - `pnpm test` passes and `pnpm -F @panelator/scheduler typecheck` is clean,
   including: the recorded chains unchanged with no `console` block; a tick
@@ -445,6 +451,8 @@ artifacts (stories, `tokens.html`, three renders per screen) live in
 None.
 
 ## 9. Setup the maintainer does (the capabilities this spec needs)
+
+> Superseded by [129-console-deploy](../129-console-deploy/spec.md) section 8:
 
 Four things are the maintainer's alone (design section 3, item 3). The
 implement stage raises them as `capability` questions through the question
