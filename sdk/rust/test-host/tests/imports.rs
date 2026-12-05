@@ -505,3 +505,75 @@ fn a_bad_pointer_is_a_trap_for_draw_text_draw_image_and_config_read() {
         .is_ok()
     );
 }
+
+/// One call on a module of one page, with the config `{"a":1}` and no assets: the import's result,
+/// or `None` for a trap. `prep` runs before the call; the data `AB` is at 16.
+fn call(prep: &str, expr: &str) -> Option<i32> {
+    let init = format!(
+        "{prep}
+         (call $draw_pixel (i32.const 0) (i32.const 0) {expr})"
+    );
+    match run_init(&module(b"AB", &init), 4, 4, Assets::new(), r#"{"a":1}"#) {
+        Ok(i) => Some(i.layer().get(0, 0).unwrap().cast_signed()),
+        Err(e) => {
+            assert!(e.contains("outside the module's memory"), "{expr}: {e}");
+            None
+        }
+    }
+}
+
+fn expr(name: &str, args: &[i32]) -> String {
+    let args: Vec<String> = args.iter().map(|a| format!("(i32.const {a})")).collect();
+    format!("(call ${name} {})", args.join(" "))
+}
+
+/// The rows of spec 116 AC-7.
+#[test]
+fn every_range_at_the_end_of_memory_returns_or_traps_as_the_document_says() {
+    const C: i32 = -1;
+    let rows: [(&str, &[i32], Option<i32>); 20] = [
+        ("draw_text", &[1, 0, 0, 65536, 0, C], Some(0)),
+        ("draw_text", &[1, 0, 0, 65537, 0, C], None),
+        ("draw_text", &[1, 0, 0, 70000, 0, C], None),
+        ("draw_text", &[1, 0, 0, -1, 0, C], None),
+        ("draw_text", &[1, 0, 0, 16, -1, C], None),
+        ("draw_text", &[9, 0, 0, 70000, 0, C], None),
+        ("text_width", &[1, 65536, 0], Some(0)),
+        ("text_width", &[1, 65537, 0], None),
+        ("text_width", &[1, 16, -1], None),
+        ("draw_image", &[65536, 0, 0, 0, 0], Some(-1)),
+        ("draw_image", &[65537, 0, 0, 0, 0], None),
+        ("draw_image", &[16, -1, 0, 0, 0], None),
+        ("config_read", &[65536, 0], Some(0)),
+        ("config_read", &[65537, 0], None),
+        ("config_read", &[65530, 6], Some(6)),
+        ("config_read", &[65530, 7], None),
+        ("config_read", &[16, -4], Some(0)),
+        ("config_read", &[65537, -1], Some(0)),
+        ("config_read", &[-1, -1], Some(0)),
+        ("config_read", &[16, i32::MIN], Some(0)),
+    ];
+    for (name, args, want) in rows {
+        assert_eq!(call("", &expr(name, args)), want, "{name}{args:?}");
+    }
+}
+
+#[test]
+fn a_negative_cap_leaves_the_buffer_unchanged() {
+    for (offset, want) in [(16, b'A'), (17, b'B')] {
+        assert_eq!(
+            call(
+                &format!("(drop {})", expr("config_read", &[16, -4])),
+                &format!("(i32.load8_u (i32.const {offset}))")
+            ),
+            Some(i32::from(want))
+        );
+    }
+}
+
+#[test]
+fn the_memory_size_is_the_one_at_the_time_of_the_call() {
+    let text = expr("draw_text", &[1, 0, 0, 70000, 0, -1]);
+    assert_eq!(call("", &text), None);
+    assert_eq!(call("(drop (memory.grow (i32.const 1)))", &text), Some(0));
+}
