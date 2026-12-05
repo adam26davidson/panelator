@@ -123,7 +123,7 @@ text for the other hosts and this section is what the document must say.
   host's, or whose minor is greater than the host's, when the host loads it,
   then the load fails with an error naming both versions and no export other
   than the declarations has been called. The host's version is 0.1.
-- AC-3. **Module form.** A widget is one core WebAssembly module (no
+- AC-3. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-1: a module's memory declares a maximum of at most 4 pages, and a host refuses a module whose memory declares none or a larger one. **Module form.** A widget is one core WebAssembly module (no
   component model). It imports nothing but functions of AC-6 to AC-10 from
   the import module `panelator`; it exports its one linear memory as
   `memory`; it has no start function. It uses only the WebAssembly features

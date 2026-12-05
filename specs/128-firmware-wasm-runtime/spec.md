@@ -143,7 +143,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   The host project builds it with WAMR for Linux in interpreter mode, under
   the sanitizers and clang-tidy as spec 106 AC-5 and AC-6 hold portable
   code; the device builds the same sources.
-- AC-4. **Loading follows the document.** Given a module, the host loads it
+- AC-4. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: the host also refuses, with the token `memory`, a module whose memory declares no maximum or one over 4 pages. **Loading follows the document.** Given a module, the host loads it
   only when: `pn_abi_version` has the host's major (0) and a minor of at
   most 1; every import is a function of the import table, from `panelator`,
   with the table's signature; the exports are exactly `memory` and the six
@@ -313,7 +313,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
 
 **Tests**
 
-- AC-14. **On the host, in CI.** Under `ctest` with the sanitizers:
+- AC-14. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: item 7 gains the fixtures listed there, and every fixture that is to load declares a maximum of at most 4 pages. **On the host, in CI.** Under `ctest` with the sanitizers:
   1. the four scenes of the suite, run by the widget host with the built
      modules, give for every captured tick the hash in
      `golden/<scene>/frames.json` (31 frames);
