@@ -189,8 +189,12 @@ export async function chainWorld(opts: {
   const cfg = { ...loadConfig(defaultConfigPath), firmware: undefined as Config["firmware"], repo: "o/r", required_checks: ["test"], state_dir: paths.root, slots: opts.slots ?? 1, rescue_model: "claude-rescue-test" };
   // A rescue model distinct from every stage model, so a run shows whether it was the rescue (AC-1).
   const labels = new Set(opts.labels ?? ["validated", "class:product"]);
+  // Spec 126 AC-6: #8 has its own labels, so what a claim or a block puts on #7 does not make #8 ineligible.
+  const secondLabels = new Set(labels);
+  const labelsOf = (n: string) => (n === "7" ? labels : n === "8" ? secondLabels : null);
   const labelLog: string[] = [];
   const comments: MockComment[] = [];
+  const secondComments: MockComment[] = [];
   /** Spec 060: what a commit's required `test` check reports; green unless a test sets it. */
   let checkFor: (sha: string) => { status: string; conclusion: string | null } = () => ({ status: "completed", conclusion: "success" });
   const rerequested: number[] = [];
@@ -230,7 +234,7 @@ export async function chainWorld(opts: {
     created_at: "2026-10-01T00:00:00Z", updated_at: new Date().toISOString(),
   });
   const secondIssue = () => ({
-    number: 8, title: "Other thing", body: secondBody, user: { login: BOT, type: "Bot" }, labels: [...labels].map((name) => ({ name })), state: "open",
+    number: 8, title: "Other thing", body: secondBody, user: { login: BOT, type: "Bot" }, labels: [...secondLabels].map((name) => ({ name })), state: "open",
     created_at: "2026-10-01T00:00:00Z", updated_at: new Date().toISOString(),
   });
   const logLabel = (n: number, entry: string) => labelLog.push(n === 7 ? entry : `#${n} ${entry}`);
@@ -256,7 +260,7 @@ export async function chainWorld(opts: {
     {
       method: "POST", path: /^\/repos\/o\/r\/issues\/(\d+)\/labels$/, reply: (m, b) => {
         for (const l of (b as { labels: string[] }).labels) {
-          if (m[1] === "7") labels.add(l);
+          labelsOf(m[1])?.add(l);
           logLabel(Number(m[1]), `+${l}`);
         }
         return { body: [] };
@@ -265,18 +269,20 @@ export async function chainWorld(opts: {
     {
       method: "DELETE", path: /^\/repos\/o\/r\/issues\/(\d+)\/labels\/([^/]+)$/, reply: (m) => {
         const name = decodeURIComponent(m[2]);
-        if (m[1] === "7") labels.delete(name);
+        labelsOf(m[1])?.delete(name);
         logLabel(Number(m[1]), `-${name}`);
         return { body: {} };
       },
     },
     { method: "GET", path: /^\/repos\/o\/r\/issues\/7\/comments$/, reply: (_m, _b, url) => ({ body: comments.map(commentJson), headers: pageLink(url, 1, 1) }) },
+    { method: "GET", path: /^\/repos\/o\/r\/issues\/8\/comments$/, reply: (_m, _b, url) => ({ body: secondComments.map(commentJson), headers: pageLink(url, 1, 1) }) },
     {
       method: "POST", path: /^\/repos\/o\/r\/issues\/(\d+)\/comments$/, reply: (m, b) => {
         const body = (b as { body: string }).body;
         const c: MockComment = { id: nextId++, author: BOT, body, at: new Date().toISOString() };
         if (m[1] === "7") comments.push(c);
         else prComments.push({ pr: Number(m[1]), body });
+        if (m[1] === "8") secondComments.push(c);
         return { status: 201, body: commentJson(c) };
       },
     },

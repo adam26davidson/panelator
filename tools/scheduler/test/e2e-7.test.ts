@@ -210,7 +210,19 @@ describe("end to end: a check failing outside the PR's scope waits for main (spe
   it("main red on the same check: no fix, one finding, one comment, a record and no claim; after main is green the chain rebases, pushes and reaches review with nothing counted", async () => {
     let w!: ChainWorld;
     const a = agents(() => w);
-    w = await chainWorld({ files: repoFiles({ spec: null }), results: { ...rest(), spec: [a.spec(12, specFiles)], implement: [a.implement(13, { "a.txt": "pr 13\n" })] } });
+    // Spec 126 AC-6: issue #8's run records the claims as they stand while it holds the one slot, then asks, so it pauses
+    // and gives the slot back without moving main.
+    let during: Record<string, boolean> = {};
+    const secondSpec = () => {
+      during = { record7: blockedRecord(w) !== null, claim7: existsSync(join(w.paths.claims, "7.json")), claim8: existsSync(join(w.paths.claims, "8.json")) };
+      return { verdict: "question", question: ask("technical", "Which cache?") };
+    };
+    w = await chainWorld({
+      files: repoFiles({ spec: null }), second: { body: "Do the other thing." }, slots: 1,
+      results: { ...rest(), spec: [a.spec(12, specFiles), secondSpec], "question-check": [SEND], implement: [a.implement(13, { "a.txt": "pr 13\n" })] },
+    });
+    /** The stages that ran for issue #7, whose branches are spec-7 and issue-7. */
+    const ran7 = () => w.adapter.runs.filter((r) => /-7$/.test(r.branch)).map((r) => r.stage);
     w.setChecks(() => FAILED);
     await w.tick();
 
@@ -227,6 +239,15 @@ describe("end to end: a check failing outside the PR's scope waits for main (spe
     expect(w.prs.get(12)!.state).toBe("open");
     expect(w.rerequested).toEqual([]);
 
+    // Main is still red: the slot #7 gave up goes to issue #8.
+    const second = await w.tick();
+    expect(second.claimed).toEqual([8]);
+    expect(runsOf(w, "spec").map((r) => r.branch)).toEqual(["spec-7", "spec-8"]);
+    expect(during).toEqual({ record7: true, claim7: false, claim8: true });
+    expect(blockedRecord(w)).not.toBeNull();
+    expect((await listClaims(w.paths)).map((c) => c.issue)).not.toContain(7);
+    expect(ran7()).toEqual(["spec"]);
+
     // Main moves and the check is green there; the PR's old head is still red until it is rebased and pushed.
     const oldHead = rec.pr.head_sha;
     const main = w.moveMain({ "fix.txt": "main is fixed\n" });
@@ -234,7 +255,7 @@ describe("end to end: a check failing outside the PR's scope waits for main (spe
     await w.tick();
 
     expect(w.logs.filter((r) => r.kind === "error")).toEqual([]);
-    expect(w.adapter.ran).toEqual(["spec", "review", "plan", "implement", "review"]);
+    expect(ran7()).toEqual(["spec", "review", "plan", "implement", "review"]);
     expect(blockedRecord(w)).toBeNull();
     expect(w.mergeRequests).toEqual([12, 13]);
     expect(w.onMain("fix.txt")).toBe("main is fixed\n");
@@ -352,6 +373,33 @@ describe("end to end: a check failing outside the PR's scope waits for main (spe
     expect(blockedRecord(w)).toBeNull();
     expect(w.labelLog).toContain("+abandoned");
     expect(w.comments.at(-1)!.body).toContain("block bound reached");
+  }, 120_000);
+
+  it("spec 126 AC-7: with the block bound spent, a check also red on main is re-run once and then fixed, not blocked", async () => {
+    let w!: ChainWorld;
+    const a = agents(() => w);
+    w = await chainWorld({ files: repoFiles({ spec: null }), results: { spec: [a.spec(12, specFiles)], fix: [a.fix({ "specs/010-thing/spec.md": `${specOf()}\nFixed.\n` })] } });
+    await writeLedger(w.paths, 7, { ...ledgerOf(initialChainState(7)), blocks: MAX_BLOCKS });
+    w.setChecks(() => FAILED);
+    const noBlock = async () => {
+      expect(blockedRecord(w)).toBeNull();
+      expect(queued(w)).toEqual([]);
+      expect(w.comments.filter((c) => c.body.includes("outside its scope"))).toEqual([]);
+      expect(w.notifications.filter((n) => n.gate === "infra")).toEqual([]);
+      expect((await listClaims(w.paths)).map((c) => c.issue)).toEqual([7]);
+    };
+    await w.tick();
+    expect(w.adapter.ran).toEqual(["spec"]);
+    expect(w.rerunFailedJobs).toEqual([500]);
+    await noBlock();
+
+    // The re-run fails again: the fix runs, and the history says why the chain did not block.
+    await w.tick();
+    expect(w.adapter.ran.slice(0, 2)).toEqual(["spec", "fix"]);
+    expect(runsOf(w, "fix")[0].input.fix_input).toContain("A required check failed:\ntest");
+    await noBlock();
+    const main = git(w.pair.repo, "rev-parse", "origin/main").trim();
+    expect((await listClaims(w.paths))[0].state.history).toContain(`check test also fails on origin/main ${main}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`);
   }, 120_000);
 
   it("an issue-track fix that returns out_of_scope is ignored: counted as a fix, verify runs", async () => {
