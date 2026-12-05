@@ -141,19 +141,20 @@ implementation's file scope:
     probeCommand?(model: string): Command;
   ```
 
-The spec PR itself adds
-`specs/127-result-in-text-doc-comment-on-its-method/spec.md` and lists it
-under `## Children` in `docs/delivery-system-design.md`.
+The spec PR itself adds this spec and lists it under `## Children` in the
+delivery-system design; the implementation PR touches neither.
 
-`tools/scheduler/` is a sensitive path (`agents/sensitive-paths.txt`); the
-security review applies to the implementation PR (spec 006 AC-9). The one
-sensitive file this spec's implementation touches is named above. The change
-moves comment lines inside one interface; it touches no gate, bound, label
-rule, permission or token handling. This spec plans no change to the charter,
-to a protected maintainer decision, to the sensitive-path list, to the
-security review criteria or instructions, or to what decides that a sensitive
-diff gets the security review, that both reviews must approve, or that a
-sensitive path must be listed in the spec.
+Everything under the scheduler's directory is a sensitive path (the
+sensitive-path list in the agents directory), so the security review applies
+to the implementation PR (spec 006 AC-9). The one sensitive file this spec's
+implementation touches is named above; this section names no other path and
+no directory, so the scope gate accepts no other sensitive file for this
+spec. The change moves comment lines inside one interface; it touches no
+gate, bound, label rule, permission or token handling. This spec plans no
+change to the charter, to a protected maintainer decision, to the
+sensitive-path list, to the security review criteria or instructions, or to
+what decides that a sensitive diff gets the security review, that both
+reviews must approve, or that a sensitive path must be listed in the spec.
 
 ## 5. Verification
 
