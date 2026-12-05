@@ -28,8 +28,10 @@ bool wh_import_known(const char* name, wasm_func_type_t type);
 /* The signature of a function as one character per parameter, then ":" and the results: i32 is i, i64 is I. */
 bool wh_signature_is(wasm_func_type_t type, const char* expected);
 
-/* The static checks of a loaded module: imports, exports and no start function. */
+/* The static checks of a loaded module: imports, exports, no start function and the initial memory. */
 wh_error_t wh_check_module(wasm_module_t module);
+/* The size of its memory at the start, in bytes. */
+uint64_t wh_initial_memory_bytes(wasm_module_t module);
 /* Whether the module has a start function. */
 bool wh_has_start(wasm_module_t module);
 
