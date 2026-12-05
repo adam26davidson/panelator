@@ -376,7 +376,8 @@ describe("console deploy (spec 051 AC-7)", () => {
   it("is refused at cap 0 and with AWS off, deploying and calling nothing but the identity check", async () => {
     const w = await awsWorld({ cap: 0 });
     await expect(deployConsole(opts(w))).rejects.toThrow(/cap is 0|aws_cap_usd is 0/);
-    expect(w.calls().every((c) => c[0] === "sts")).toBe(true);
+    // Spec 129 AC-3: the read-only secret check comes before the reservation is asked for.
+    expect(w.calls().filter((c) => c[1] !== "describe-parameters").every((c) => c[0] === "sts")).toBe(true);
     const off = await awsWorld({ config: null });
     await expect(deployConsole(opts(off))).rejects.toThrow(/aws is off/);
     expect(off.calls()).toEqual([]);
@@ -622,5 +623,85 @@ describe("console/infra/pipeline-policy.json (spec 129 AC-1)", () => {
       if (region) expect(region, arn).toBe(aws.region);
       if (account) expect(account, arn).toBe(aws.account_id);
     }
+  });
+});
+
+describe("a failed console deploy (spec 129 AC-3)", () => {
+  const ev = (id: string, logical: string, status: string, reason?: string) => ({ EventId: id, Timestamp: "2026-11-10T12:00:01Z", ResourceType: "AWS::IAM::Role", LogicalResourceId: logical, ResourceStatus: status, ResourceStatusReason: reason });
+  const events = { StackEvents: [
+    ev("4", "panelator-console", "ROLLBACK_COMPLETE"),
+    ev("3", "Table", "CREATE_FAILED", "Resource creation cancelled"),
+    ev("2", "ApiRole", "CREATE_FAILED", "not authorized to perform: iam:CreateRole"),
+    ev("1", "OldThing", "CREATE_FAILED", "an earlier attempt"),
+  ] };
+  const stackWith = (status: string) => JSON.stringify({ Stacks: [{ StackStatus: status, Outputs: stackJson.Stacks[0].Outputs }] });
+  const world = async () => {
+    const w = await awsWorld({ cap: 100 });
+    const printed: string[] = [];
+    const fixture = (name: string, text = "") => writeFileSync(join(w.dir, "fixtures", name), text);
+    const deploy = (clientId = "") => deployConsole({ ctx: w.ctx, maintainer: "me", clientId, credentialsPath: join(w.dir, "cred", "console.json"), templatePath: "t.yaml", build: async () => ({ appDir: "/tmp/app", lambdaZip: "/tmp/l.zip" }), print: (l) => printed.push(l) });
+    const open = () => (existsSync(w.ctx.paths.awsLedger) ? (JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8")).reservations as { released_at: string | null }[]).filter((r) => r.released_at === null).length : 0);
+    const commands = () => w.calls().map((c) => c.slice(0, 2).join(" "));
+    return { w, printed, fixture, deploy, open, commands };
+  };
+
+  it.each([["no stack", null], ["a ROLLBACK_COMPLETE stack", "ROLLBACK_COMPLETE"]])("prints the failed resource and releases the reservation it made when the first create leaves %s", async (_n, after) => {
+    const t = await world();
+    t.fixture("fail-deploy");
+    t.fixture("events.json", JSON.stringify({ StackEvents: events.StackEvents.slice(0, 3) }));
+    if (after) t.fixture("stack-after.json", stackWith(after));
+    await expect(t.deploy()).rejects.toThrow(/cloudformation deploy failed/);
+    expect(t.printed).toEqual(["CREATE_FAILED: AWS::IAM::Role ApiRole: not authorized to perform: iam:CreateRole"]);
+    expect(t.open()).toBe(0);
+  });
+
+  it("keeps a reservation that existed before, and lists only this attempt's events", async () => {
+    const t = await world();
+    t.fixture("stack.json", stackWith("CREATE_COMPLETE"));
+    await t.deploy();
+    t.printed.length = 0;
+    t.fixture("fail-deploy");
+    t.fixture("events-before.json", JSON.stringify({ StackEvents: [events.StackEvents[3]] }));
+    t.fixture("events.json", JSON.stringify(events));
+    await expect(t.deploy()).rejects.toThrow();
+    expect(t.printed).toEqual(["CREATE_FAILED: AWS::IAM::Role ApiRole: not authorized to perform: iam:CreateRole"]);
+    expect(t.open()).toBe(1);
+  });
+
+  it("keeps the reservation when the failure leaves the stack in another state", async () => {
+    const t = await world();
+    t.fixture("fail-deploy");
+    t.fixture("events.json", JSON.stringify(events));
+    t.fixture("stack-after.json", stackWith("UPDATE_ROLLBACK_COMPLETE"));
+    await expect(t.deploy()).rejects.toThrow();
+    expect(t.open()).toBe(1);
+  });
+
+  it("prints the deploy's own error when the events cannot be read", async () => {
+    const t = await world();
+    t.fixture("fail-deploy");
+    await expect(t.deploy()).rejects.toThrow(/Failed to create/);
+    expect(t.printed).toHaveLength(1);
+    expect(t.printed[0]).toContain("Failed to create/update the stack.");
+  });
+
+  it("deletes a ROLLBACK_COMPLETE stack and waits before it deploys", async () => {
+    const t = await world();
+    t.fixture("stack.json", stackWith("ROLLBACK_COMPLETE"));
+    await t.deploy();
+    const c = t.commands();
+    expect(c.indexOf("cloudformation delete-stack")).toBeGreaterThan(-1);
+    expect(c.indexOf("cloudformation wait")).toBeGreaterThan(c.indexOf("cloudformation delete-stack"));
+    expect(c.indexOf("cloudformation deploy")).toBeGreaterThan(c.indexOf("cloudformation wait"));
+  });
+
+  it("refuses a client id while the secret is not stored, changing nothing and never reading it", async () => {
+    const t = await world();
+    t.fixture("no-secret");
+    await expect(t.deploy("cid")).rejects.toThrow(/client secret is not stored.*aws ssm put-parameter --name \/panelator\/console\/github_client_secret --type SecureString.*--profile panelator-delivery --region us-east-2/s);
+    expect(t.open()).toBe(0);
+    expect(t.commands().filter((c) => c.startsWith("cloudformation"))).toEqual([]);
+    expect(t.commands()).toContain("ssm describe-parameters");
+    expect(t.commands().filter((c) => c.startsWith("ssm get-"))).toEqual([]);
   });
 });

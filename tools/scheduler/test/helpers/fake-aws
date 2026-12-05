@@ -2,7 +2,7 @@
 // A stand-in for the `aws` CLI (spec 022 section 6): answers `sts get-caller-identity` and `ce get-cost-and-usage` from
 // fixture files in $FAKE_AWS_DIR (identity.json, ce.json) and appends every invocation's argv to calls.log.
 // A file named fail-sts or fail-ce makes that call exit 255 with a message that carries a fake secret.
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const dir = process.env.FAKE_AWS_DIR;
 const args = process.argv.slice(2);
@@ -10,11 +10,26 @@ appendFileSync(join(dir, "calls.log"), JSON.stringify(args) + "\n");
 const service = args[0] + " " + args[1];
 const SCALE = { "lambda put-function-concurrency": 1, "cloudfront get-distribution-config": 1, "cloudfront update-distribution": 1, "dynamodb update-table": 1 };
 // Spec 051: the console's deploy commands. describe-stacks answers from stack.json (absent: the stack does not exist); the rest print nothing.
-if (["cloudformation", "s3", "lambda", "cloudfront"].includes(args[0]) && !SCALE[service]) {
+if (["cloudformation", "s3", "lambda", "cloudfront", "ssm"].includes(args[0]) && !SCALE[service]) {
   if (service === "cloudformation describe-stacks") {
     if (existsSync(join(dir, "fail-cf"))) { console.error("An error occurred (ExpiredToken): the SSO session has expired"); process.exit(255); }
     if (!existsSync(join(dir, "stack.json"))) { console.error("An error occurred (ValidationError): Stack does not exist"); process.exit(255); }
     process.stdout.write(readFileSync(join(dir, "stack.json"), "utf8"));
+  } else if (service === "cloudformation describe-stack-events") {
+    // Spec 129 AC-3: events.json once a deploy has failed, events-before.json until then; absent: the call fails.
+    const file = join(dir, existsSync(join(dir, "deploy-ran")) ? "events.json" : "events-before.json");
+    if (!existsSync(file)) { console.error("An error occurred (AccessDenied): not authorized to describe stack events"); process.exit(255); }
+    process.stdout.write(readFileSync(file, "utf8"));
+  } else if (service === "cloudformation deploy" && existsSync(join(dir, "fail-deploy"))) {
+    // The stack is left as stack-after.json says, or absent without that file.
+    appendFileSync(join(dir, "deploy-ran"), "");
+    if (existsSync(join(dir, "stack-after.json"))) writeFileSync(join(dir, "stack.json"), readFileSync(join(dir, "stack-after.json")));
+    else rmSync(join(dir, "stack.json"), { force: true });
+    console.error("Failed to create/update the stack.");
+    process.exit(255);
+  } else if (service === "ssm describe-parameters") {
+    const found = existsSync(join(dir, "no-secret")) ? [] : [{ Name: "/panelator/console/github_client_secret", Type: "SecureString" }];
+    process.stdout.write(JSON.stringify({ Parameters: found }));
   } else if (args[0] === "s3" || service === "cloudformation deploy" || service === "cloudformation wait") process.stdout.write("done\n");
   else process.stdout.write("{}");
   process.exit(0);

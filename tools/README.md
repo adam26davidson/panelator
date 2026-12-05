@@ -235,6 +235,10 @@ permission set (added to its inline policy) so the pipeline can deploy, check an
   `console/infra/stack.yaml`, uploads the function and the app, invalidates CloudFront and writes the API key to
   `credentials_path`. A second deploy keeps the reservation and the key. The GitHub client secret is read by the sign-in
   function from the SSM parameter `/panelator/console/github_client_secret`; it never appears on a command line.
+  With a client id, the deploy is refused before anything changes unless that parameter exists (its value is never read).
+- A failed `cloudformation deploy` prints each resource that failed with its reason. When it was a first create that left
+  no stack (or one in `ROLLBACK_COMPLETE`), the reservation that run made is released. The next `console deploy` deletes
+  a `ROLLBACK_COMPLETE` stack before it deploys.
 - `panelator-scheduler console destroy` deletes the stack, then releases the reservation. It fails with the reservation kept unless `describe-stacks` answers or says the stack does not exist.
 - A custom domain is not supported (spec 129): `console deploy` refuses `--domain` and `--hosted-zone` before any `aws` call.
 
