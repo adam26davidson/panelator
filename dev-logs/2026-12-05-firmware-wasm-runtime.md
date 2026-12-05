@@ -83,3 +83,59 @@ panelator status sha=ae7cc8f0c68ebdb60530a0bca30d35903405756c uptime_s=20 resets
 ```
 
 `fps` 29.34 and 28.54, `late` 164 then 321, `frame_us_max` 38,676 and 38,675: spec 123 AC-14's rule **not met**.
+
+## After review: the native stack floor and memory protection
+
+Two defects the review of the PR found, both in `aot`. The sections above are of images without these changes.
+
+- **Native stack.** AOT code keeps its frames on the render task's stack and compares the stack pointer with a floor WAMR takes from its ESP-IDF port, which returns none unless `CONFIG_FREERTOS_USE_TRACE_FACILITY` is set. So nothing stopped a module that recursed too deep. The platform table now gives the floor (8 KB above the end of the task's stack), and the widget host sets it on every instance. The host tests gained a recursion fixture; they run `interp`, where the wasm stack catches it anyway, and a second test shows the floor reaches WAMR.
+- **Memory protection.** `sdkconfig.defaults.aot` turned `CONFIG_ESP_SYSTEM_MEMPROT_FEATURE` off. It is not needed, since AOT code is loaded into PSRAM: the line is removed, and `aot` runs on the board with the protection on (below).
+- A build directory with an old `build/sdkconfig.aot` keeps the old setting; delete it.
+
+`panelator.bin` built locally from 0020151 (the same firmware sources as 72b4c12): `interp` 0x88880 = 559,232 bytes, `aot` 0x910d0 = 594,128 bytes.
+
+### Recursion on the board, `aot`
+
+A temporary commit, b6f074d (reverted by 72b4c12), ran a scene of the `recursion` fixture beside the live clock placement after the conformance run, with a 100 ms budget so that an overrun could not be mistaken for the trap, and printed the first three ticks it stepped. Dispatched `aot` run: `hil-aot` success, all seven tests passed. <https://github.com/adam26davidson/panelator/actions/runs/47581098557>
+
+```
+panelator runtime wamr=2.4.6 mode=aot mem=psram budget_us=4000 placements=3
+panelator conformance scenes=4 frames=31 errors=0 ms=8970
+panelator probe recursion tick=0 state=trap overruns=0 other=ok us=8981
+panelator probe recursion tick=60 state=trap overruns=0 other=ok us=8662
+panelator probe recursion tick=120 state=trap overruns=0 other=ok us=8761
+panelator budget budget_us=4000 ended_us=4493 result=overrun
+panelator status sha=b6f074de6be830615196ae640abe4ed245fd64ad uptime_s=20 resets=0 free_heap=8069727 free_psram=7947052 frames=366 late=286 fps=33.73 frame_us_max=38678 frame_us_avg=29333 widgets_us_max=22670 compose_us_max=2447 overruns=326 stopped=0
+```
+
+The call ended in a trap at tick 0, the board did not reset, and the other placement ran on. The later two lines show the placement staying in error.
+
+### `aot` on 72b4c12
+
+`hil-aot` success, all seven tests passed. <https://github.com/adam26davidson/panelator/actions/runs/47581841328>
+
+```
+panelator runtime wamr=2.4.6 mode=aot mem=psram budget_us=4000 placements=3
+panelator conformance scenes=4 frames=31 errors=0 ms=9070
+panelator budget budget_us=4000 ended_us=4487 result=overrun
+panelator status sha=72b4c12ff87b82cc5439bfc74fdea8c83810eff1 uptime_s=10 resets=0 free_heap=7983587 free_psram=7861112 frames=27 late=23 fps=5.40 frame_us_max=38617 frame_us_avg=29988 widgets_us_max=17655 compose_us_max=2448 overruns=25 stopped=0
+panelator status sha=72b4c12ff87b82cc5439bfc74fdea8c83810eff1 uptime_s=15 resets=0 free_heap=7983587 free_psram=7861112 frames=196 late=154 fps=33.73 frame_us_max=38634 frame_us_avg=29335 widgets_us_max=22712 compose_us_max=2560 overruns=175 stopped=0
+panelator status sha=72b4c12ff87b82cc5439bfc74fdea8c83810eff1 uptime_s=20 resets=0 free_heap=8069839 free_psram=7947052 frames=365 late=285 fps=33.73 frame_us_max=38635 frame_us_avg=29335 widgets_us_max=22724 compose_us_max=2702 overruns=325 stopped=0
+```
+
+`fps` 33.73, `late` 154 then 285, spec 123 AC-14's rule **not met**, as before. The runs read the console; no one saw the panel.
+
+### `interp` on 72b4c12
+
+`hil` success, all seven tests passed. <https://github.com/adam26davidson/panelator/actions/runs/47581846857>
+
+```
+panelator runtime wamr=2.4.6 mode=interp mem=psram budget_us=4000 placements=3
+panelator conformance scenes=4 frames=31 errors=0 ms=9492
+panelator budget budget_us=4000 ended_us=4515 result=overrun
+panelator status sha=72b4c12ff87b82cc5439bfc74fdea8c83810eff1 uptime_s=10 resets=0 free_heap=8159311 free_psram=8034108 frames=10 late=10 fps=2.00 frame_us_max=38613 frame_us_avg=32092 widgets_us_max=18430 compose_us_max=2395 overruns=10 stopped=0
+panelator status sha=72b4c12ff87b82cc5439bfc74fdea8c83810eff1 uptime_s=15 resets=0 free_heap=8159311 free_psram=8034108 frames=157 late=163 fps=29.34 frame_us_max=38634 frame_us_avg=33756 widgets_us_max=23850 compose_us_max=2407 overruns=150 stopped=0
+panelator status sha=72b4c12ff87b82cc5439bfc74fdea8c83810eff1 uptime_s=20 resets=0 free_heap=8072411 free_psram=7947520 frames=300 late=321 fps=28.54 frame_us_max=38629 frame_us_avg=34815 widgets_us_max=24002 compose_us_max=2403 overruns=289 stopped=0
+```
+
+`fps` 29.34 and 28.54, spec 123 AC-14's rule **not met**.
