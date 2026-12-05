@@ -462,7 +462,7 @@ describe("console/infra/stack.yaml routing", () => {
     for (const p of ["/auth/*", "/state", "/changes*"]) expect(yaml).toContain(`PathPattern: ${p}`);
     expect(yaml).toContain("sign-in-refused");
   });
-  it("stays inside the IAM actions of spec 051 section 9 step 2", () => {
+  it("needs no managed policy and keeps its log permissions inline", () => {
     const yaml = readFileSync("console/infra/stack.yaml", "utf8");
     expect(yaml).not.toContain("ManagedPolicyArns"); // would need iam:AttachRolePolicy
     expect(yaml).toContain("logs:PutLogEvents");
@@ -565,5 +565,62 @@ describe("current claims and agent cost (spec 051 AC-2)", () => {
     const q = { kind: "product", question: "Which?", options: [{ label: "Wait", cost: "a day" }, { label: "Ship now", cost: "risk" }], recommendation: "Ship now, because it is cheap" };
     writeFileSync(paths.questionsLog, JSON.stringify({ issue: 5, at: "2026-11-20T00:00:00Z", event: "asked", asking_stage: "plan", question_comment_id: 11, question: q }) + "\n");
     expect((await buildConsoleState(base)).questions[0].options).toEqual([{ label: "Wait", cost: "a day", recommended: false }, { label: "Ship now", cost: "risk", recommended: true }]);
+  });
+});
+
+interface Statement { Sid: string; Effect: string; Action: string | string[]; Resource: string | string[]; Condition?: Record<string, Record<string, string>> }
+const list = (v: string | string[]) => (Array.isArray(v) ? v : [v]);
+const SERVICE_OF: Record<string, string> = { S3: "s3", CloudFront: "cloudfront", DynamoDB: "dynamodb", IAM: "iam", Lambda: "lambda", ApiGatewayV2: "apigateway" };
+
+describe("console/infra/pipeline-policy.json (spec 129 AC-1)", () => {
+  const policy = () => (JSON.parse(readFileSync("console/infra/pipeline-policy.json", "utf8")) as { Version: string; Statement: Statement[] });
+  const allows = () => policy().Statement.filter((s) => s.Effect === "Allow");
+  const granted = () => new Set(allows().flatMap((s) => list(s.Action).map((a) => a.split(":")[0])));
+  const serviceOf = (type: string) => SERVICE_OF[type.split("::")[1]!];
+
+  it("names the service of every resource type in the stack", () => {
+    const types = [...readFileSync("console/infra/stack.yaml", "utf8").matchAll(/^\s*Type:\s*(AWS::\S+)/gm)].map((m) => m[1]!);
+    expect(types.length).toBeGreaterThan(10);
+    for (const type of types) {
+      expect(serviceOf(type), `${type} is outside the table`).toBeDefined();
+      expect(granted(), type).toContain(serviceOf(type));
+    }
+    expect(serviceOf("AWS::SQS::Queue")).toBeUndefined();
+  });
+
+  it("has a statement for every service deploy.ts calls", () => {
+    const source = readFileSync("tools/scheduler/src/console/deploy.ts", "utf8");
+    // The first word of each argument list handed to the aws wrapper.
+    const called = new Set([...source.matchAll(/(?:\.run|\.runText)\(\[\s*"([a-z0-9-]+)"/g)].map((m) => m[1]!));
+    expect([...called]).toEqual(expect.arrayContaining(["cloudformation", "s3", "lambda", "cloudfront"]));
+    for (const service of [...called, "ssm"]) expect(granted(), service).toContain(service);
+  });
+
+  it("holds no wildcard, scopes IAM to the console's role and never reads the secret", () => {
+    for (const s of policy().Statement) {
+      const actions = list(s.Action);
+      for (const a of actions) {
+        expect(["*", "iam:*"]).not.toContain(a);
+        // An action pattern that would match either read of the client secret.
+        const pattern = new RegExp(`^${a.replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
+        for (const read of ["ssm:GetParameter", "ssm:GetParameters"]) expect(pattern.test(read), `${s.Sid}: ${a}`).toBe(false);
+      }
+      if (actions.some((a) => a.startsWith("iam:"))) {
+        for (const r of list(s.Resource)) expect(r).toMatch(/^arn:aws:iam::\d{12}:role\/panelator-console\*$/);
+      }
+      if (actions.includes("iam:PassRole")) expect(s.Condition).toEqual({ StringEquals: { "iam:PassedToService": "lambda.amazonaws.com" } });
+    }
+    expect(allows().some((s) => list(s.Action).includes("iam:PassRole"))).toBe(true);
+  });
+
+  it("names the account and region of agents/scheduler.yaml", () => {
+    const aws = (parseYaml(readFileSync("agents/scheduler.yaml", "utf8")) as { aws: { account_id: string; region: string } }).aws;
+    const arns = policy().Statement.flatMap((s) => list(s.Resource)).filter((r) => r.startsWith("arn:"));
+    expect(arns.length).toBeGreaterThan(5);
+    for (const arn of arns) {
+      const [, , , region, account] = arn.split(":");
+      if (region) expect(region, arn).toBe(aws.region);
+      if (account) expect(account, arn).toBe(aws.account_id);
+    }
   });
 });

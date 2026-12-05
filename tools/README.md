@@ -226,6 +226,9 @@ console:
 
 An unknown key is a config error. The maintainer login is the top-level `maintainer`.
 
+`console/infra/pipeline-policy.json` is the list of permissions the maintainer grants to the `PanelatorDelivery`
+permission set (added to its inline policy) so the pipeline can deploy, check and destroy the console (spec 129).
+
 - `panelator-scheduler console state` prints the snapshot (`console-state`) as the console would receive it.
 - `panelator-scheduler console deploy [--client-id <id>]` reserves 2 USD a month with
   `reserveSpend` (refused at cap 0, over the cap or with AWS off: nothing is deployed and the command exits non-zero), deploys
