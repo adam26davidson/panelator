@@ -143,7 +143,7 @@ spike's result can move all of it.
     AOT does). Confirm the browser engine runs the identical modules. If neither mode passes, change
     nothing downstream and return the question to the maintainer: R2.Q8 says the runtime decision then
     changes. The firmware keeps only the chosen mode as its default after this child.
-  after: firmware-wasm-runtime, firmware-relay-client, specs/115-simulator-engine/spec.md
+  after: firmware-wasm-runtime, specs/129-firmware-relay-client/spec.md, specs/115-simulator-engine/spec.md
   class: class:product
 - planned: screen-config-and-type-sharing
   title: Screen config and relay message types in Rust, emitted as JSON Schema, TypeScript types and CBOR fixtures
