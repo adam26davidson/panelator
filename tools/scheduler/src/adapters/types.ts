@@ -68,14 +68,14 @@ export interface Adapter {
   /** True for a record that ends one agent turn; the runner counts these against bounds.max_turns. */
   isTurnEnd?(event: unknown): boolean;
   /**
-   * True for a stage whose run has no tool that writes files on this harness: when its result file is missing, the
-   * runner takes the result from the last JSON object in the final assistant text instead (final review T1).
-   */
-  /**
    * Spec 059 AC-2: a label (`ENOSPC`) when the harness refused every shell command of the run for a host resource, else
    * null. Not defined for a harness whose refusal message is not known.
    */
   hostRefusal?(events: unknown[]): string | null;
+  /**
+   * True for a stage whose run has no tool that writes files on this harness: when its result file is missing, the
+   * runner takes the result from the last JSON object in the final assistant text instead (final review T1).
+   */
   resultInText?(stage: AgentStageName): boolean;
   /** Spec 118 AC-4: the command of the smallest run that shows whether the harness can authenticate; only Claude has one. */
   probeCommand?(model: string): Command;
