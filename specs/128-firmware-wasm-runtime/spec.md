@@ -4,11 +4,12 @@ Status: written 2026-12-05 for issue #431, the planned child
 `firmware-wasm-runtime` of the v0 build design; a spec derived from its
 parent design needs no maintainer approval (delivery-system design section
 11). It marks as amended
-[spec 106](../106-firmware-project-and-hil/spec.md) AC-1, AC-7 and AC-8 (what
-`build.sh` does before the container, the two builds in CI, one more
-dispatch input and two more steps in `hil.yml`; AC-12 and AC-13 here) and
+[spec 106](../106-firmware-project-and-hil/spec.md) AC-1, AC-7, AC-8 and
+AC-12 (what `build.sh` does before the container, the two builds in CI, one
+more dispatch input and two more steps in `hil.yml`, no last-good image from
+an `aot` run; AC-12 and AC-13 here) and
 [spec 123](../123-firmware-panel-driver/spec.md) AC-14 (the status lines
-`frame-rate` takes; AC-17 here).
+`frame-rate` takes and what it judges when the widgets run; AC-17 here).
 Class: product. Domain: firmware (sensitive paths:
 `.github/workflows/ci.yml` and `.github/workflows/hil.yml`, under `.github/`;
 process-spec section 5).
@@ -182,22 +183,24 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   composes every tick whether or not a layer changed. A trap ends that
   placement only: state `error`, token `trap`, its layer no longer
   composed; the others run on.
-- AC-8. **A call over its budget has that frame skipped** (product spec 3.2).
-  Every call of `pn_init` and `pn_update` has a budget of
-  `PANELATOR_WIDGET_BUDGET_US` microseconds (default 4000, a draft: the
-  published budget is the measurement's). A call draws into a copy of the
+- AC-8. **A call over its budget has that frame skipped** (product spec
+  3.2). In the live scene every call of `pn_update` has a budget of
+  `PANELATOR_WIDGET_BUDGET_US` microseconds (default 4000) and every call of
+  `pn_init`, which runs once for an instance, one of
+  `PANELATOR_WIDGET_INIT_BUDGET_US` (default 100000); both are drafts: the
+  published budget is the measurement's. A call draws into a copy of the
   placement's layer; when it returns in time the copy becomes the layer.
   Given the call is still running when the budget ends, then the host ends
-  it from outside the module (WAMR's termination of a running instance,
-  with whatever build and `wamrc` options make running code notice it in
-  that mode), the copy is discarded so the layer shows what it showed
-  before, the placement's `overruns` count rises by one, and the instance is
-  replaced by a fresh one of the same module, whose `pn_init` is called
-  before its next due update. The interrupted instance is never called
-  again: its memory and stack pointer stopped mid-call. Given `pn_init`
-  overruns, the placement's state is `error`, token `budget`. The other
-  placements and the compositor are not delayed by more than the budget
-  plus the time ending takes (AC-16 bounds it on the board).
+  it from outside the module (WAMR's termination of a running instance, with
+  whatever build and `wamrc` options make running code notice it in that
+  mode), the copy is discarded so the layer shows what it showed before, the
+  placement's `overruns` count rises by one, and the instance is replaced by
+  a fresh one of the same module, whose `pn_init` is called before its next
+  due update. The interrupted instance is never called again: its memory and
+  stack pointer stopped mid-call. Given `pn_init` overruns, the placement's
+  state is `error`, token `budget`. The other placements and the compositor
+  are not delayed by more than the budget plus the time ending takes (AC-16
+  bounds it on the board).
 - AC-9. **The compiled-in table.** A generator in `firmware/scripts/` turns
   scene files of the suite into C tables at build time: the four scenes
   for AC-10, and the live scene, named by `PANELATOR_LIVE_SCENE` (default
@@ -217,21 +220,24 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   writes to `target/widgets/`, embedded unchanged (or their AOT files);
   none is committed.
 - AC-10. **The conformance run.** Given `PANELATOR_CONFORMANCE` is on
-  (default on; a child that ships images to users decides its default
-  then), when the render task has printed the panel line and before the
-  content loop starts, then it runs each of the four scenes as the
-  document's "conformance profile" says (the scene's own panel size, clock
-  and seeds), in an off-screen frame, and prints for every captured tick
-  `panelator frame scene=<name> tick=<n> sha256=<64 hex>`, the hash of the
-  frame's raw RGB bytes. A placement that ends in error prints its
-  placement line (AC-11) and the scene's remaining frames are still
-  printed. It ends with one line
-  `panelator conformance scenes=<n> frames=<n> errors=<n> ms=<n>`. Then, on
-  the same task, the budget check: a fixture module whose `pn_update` never
-  returns is called once, and the firmware prints
-  `panelator budget budget_us=<n> ended_us=<n> result=<overrun|returned|error>`,
-  `ended_us` the time from the call's start to control being back. The
-  SHA-256 is a portable function tested against the standard's vectors.
+  (default on; a child that ships images to users decides its default then),
+  when the render task has printed the panel line and before the content
+  loop starts, then it runs each of the four scenes as the document's
+  "conformance profile" says (the scene's own panel size, clock and seeds),
+  in an off-screen frame. The budgets of AC-8 do not apply here: golden
+  frames check what is drawn, not how fast, so each call of a scene has only
+  a guard of 1 s (a call still running then is ended and its placement is in
+  error, token `budget`), in either mode and in the host tests of AC-14. It
+  prints for every captured tick `panelator frame scene=<name> tick=<n>
+  sha256=<64 hex>`, the hash of the frame's raw RGB bytes. A placement that
+  ends in error prints its placement line (AC-11) and the scene's remaining
+  frames are still printed. It ends with one line `panelator conformance
+  scenes=<n> frames=<n> errors=<n> ms=<n>`. Then, on the same task, the
+  budget check: a fixture module whose `pn_update` never returns is called
+  once, and the firmware prints `panelator budget budget_us=<n> ended_us=<n>
+  result=<overrun|returned|error>`, `ended_us` the time from the call's
+  start to control being back. The SHA-256 is a portable function tested
+  against the standard's vectors.
 
 **On the device** (product spec 3, 3.2)
 
@@ -248,7 +254,8 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   prints `panelator runtime wamr=<version> mode=<mode> mem=<psram|internal> budget_us=<n> placements=<n>`,
   and, when the live scene is loaded, one line per placement
   `panelator placement scene=<name> i=<n> module=<name> x=<n> y=<n> w=<n> h=<n> z=<n> opacity=<n> hz=<n> state=<running|error> detail=<token>`
-  (`detail=ok` when running). A placement that later ends in error prints
+  (`detail=ok` when running). With `pattern` no live scene is loaded and no
+  placement line is printed. A placement that later ends in error prints
   the line again with its token and `tick=<n>` at the end. Given WAMR cannot
   start, the line is `panelator runtime error=<token>`, the pattern is drawn
   instead and the firmware keeps running. All texts are portable functions.
@@ -275,10 +282,18 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   its `build` job gains a step that installs the Rust toolchain
   (`rustup toolchain install`, as `ci.yml` has it) and the same cache step,
   and passes the mode to `build.sh`; the `board` job passes the mode to the
-  harness. Every other trigger builds `interp`. A dispatched `aot` run
-  posts its check under the name `hil-aot` (the `--check-name` of spec 106
-  AC-10), so the `hil` check on a commit always speaks of the default
-  image. Triggers, permissions, the fork rule and concurrency are
+  harness. Every other trigger builds `interp`. A dispatched flashing `aot`
+  run posts its check under the name `hil-aot` (the `--check-name` of spec
+  106 AC-10, passed to every harness step that takes it), so no `aot` run
+  writes the `hil` check. Amending spec 106 AC-12 step 6: a run with mode
+  `aot` never stores a last-good image, whatever its kind; as a `pr` run
+  does, it flashes the last-good image back when the board booted and one
+  exists. So the stored image is always an `interp` one, and it is what
+  later runs restore and soak runs read. (With no last-good image at all,
+  the `aot` image stays on the board until the next flashing run.) A
+  dispatch with `soak` flashes nothing, ignores `mode` and posts `hil`. A
+  harness test asserts that an `aot` run of kind `main` that passed leaves
+  the stored image unchanged and flashes it back. Triggers, permissions, the fork rule and concurrency are
   unchanged. The static workflow tests assert the new facts and keep the
   old ones.
 
@@ -337,13 +352,22 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   given a conformance line was seen, `frame-rate` sets aside the first
   status line after it instead of the first after the banner, and waits
   for its lines until the `frame_rate` timeout counted from the
-  conformance line; an image that prints no conformance line (the pattern
-  build) is judged as before. Its pass rule is unchanged: with the widgets
-  running the board holds `content_hz` within the tolerance, each frame
-  inside one period. The new test `runtime-steady`, last in the suite,
+  conformance line. Given no placement line was seen (the pattern, in a
+  pattern build or after `runtime error=`), the pass rule is spec 123's,
+  unchanged. Given a placement line was seen (the widgets run), the test
+  judges no speed: it passes when both lines carry the status fields of
+  spec 123 AC-11 and of AC-18, `frames` rose from the first to the second,
+  and `fps` is in neither above `content_hz` plus `fps_tolerance` (the
+  loop never runs ahead of its rate). `fps` below `content_hz`,
+  `frame_us_max` of a period or more and any rise of `late` do not fail
+  it: whether a mode holds 60 Hz with headroom is
+  `runtime-spike-measurement`'s judgment. The pass carries a message with
+  the two lines, led, when spec 123's rule would have failed them, by what
+  it would have said. The new test `runtime-steady`, last in the suite,
   takes the same two status lines and passes when `stopped` is 0 in both
-  and `overruns` did not rise between them; one placement line for each
-  live placement was seen with `state=running`.
+  and one placement line for each live placement was seen with
+  `state=running` and none with `state=error`. A rise of `overruns`
+  between the lines does not fail it; its pass message gives both counts.
 - AC-18. **The numbers** (the issue: frame time, fps, free heap and free
   PSRAM where a HIL test can read them). The status line keeps every field
   it has, in order, and gains at its end
@@ -355,20 +379,23 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   the pattern, or before the loop starts, they are 0.
 - AC-19. **Documents and the record.** `firmware/README.md` gains: the two
   modes and how each is built, `wamrc` and its cache, what
-  `sdkconfig.defaults.aot` changes and why, the widget host and the
-  platform table, the live scene and how to change it, the budget and what
-  an overrun does, the new lines and status fields, the conformance run
-  and how to turn it off. `tools/README.md` names the new tests and
-  `--mode`. The implementation's dev-log records, with the check runs'
-  URLs: the `hil` check on the PR's head (`interp`) and one dispatched
-  `aot` run of the PR's branch (`hil-aot`), each with its runtime,
-  conformance and budget lines and three status lines; the size of
-  `panelator.bin` in each mode; how long `build-wamrc.sh` took from an
-  empty cache; and where the time of a frame goes (widgets, composition,
-  present), since spec 123's log shows `frame_us_max` near one period with
-  the pattern alone. It says that the runs read the console and that no
-  one saw the panel. Given a run did not report within 30 minutes, the log
-  and the PR say so and claim no board result for it.
+  `sdkconfig.defaults.aot` changes and why, the widget host and the platform
+  table, the live scene and how to change it, the budget and what an overrun
+  does, the new lines and status fields, the conformance run and how to turn
+  it off. `tools/README.md` names the new tests and `--mode`. The
+  implementation's dev-log records, with the check runs' URLs: the `hil`
+  check on the PR's head (`interp`) and one dispatched `aot` run of the PR's
+  branch (`hil-aot`), each with its runtime, conformance and budget lines
+  and three status lines; for each mode, from those lines, `fps`, `late`,
+  `frame_us_max`, the AC-18 fields and whether the mode met spec 123 AC-14's
+  rule (a mode that did not is recorded as such, with no conclusion drawn
+  about the choice of mode); the size of `panelator.bin` in each mode; how
+  long `build-wamrc.sh` took from an empty cache; and where the time of a
+  frame goes (widgets, composition, present), since spec 123's log shows
+  `frame_us_max` near one period with the pattern alone. It says that the
+  runs read the console and that no one saw the panel. Given a run did not
+  report within 30 minutes, the log and the PR say so and claim no board
+  result for it.
 
 ## 4. Design notes *(agent's calls)*
 
@@ -399,6 +426,13 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   so a self-run at boot is how a HIL test reaches it; it delays the first
   live frame by the run's length, which `ms=` reports, and is one Kconfig
   option to turn off.
+- **Speed is reported here and judged later.** The pattern alone used
+  nearly the whole period (spec 123's log), so the one-period rule on the
+  widgets would make this child's merge depend on the result that
+  `runtime-spike-measurement` exists to find, and a failed spike could
+  never reach it. The pattern build keeps the strict rule. For the same
+  reason a live overrun is counted and not failed, and the conformance run
+  is not held to the draft budget.
 - **Every tick is composed.** Skipping unchanged frames would hide the cost
   the spike exists to measure.
 - **Imports check their own ranges.** WAMR's automatic pointer checks follow
@@ -452,10 +486,11 @@ end, never reordered); `PANELATOR_WASM_MODE`, `build-wamrc.sh` and the
   succeeding, and the output of `pnpm test`.
 - On the board: the `hil` check on the PR's head concludes `success` with
   `golden-frames`, `call-budget`, `frame-rate` and `runtime-steady` passed
-  in `interp`, and a dispatched `aot` run concludes `success` under
+  (the last two by AC-17's rules, which judge no speed) in `interp`, and a dispatched `aot` run concludes `success` under
   `hil-aot`; the dev-log of AC-19 records both. Given the `aot` run fails
   on the board after the implementation's own attempts, the PR is not
-  ready: both modes running is this child's result, and
+  ready: both modes running is this child's result (running, not holding 60 Hz:
+  a mode that is slow passes and is recorded, AC-17 and AC-19), and
   `runtime-spike-measurement` cannot start without it.
 
 ## 7. Open decisions
