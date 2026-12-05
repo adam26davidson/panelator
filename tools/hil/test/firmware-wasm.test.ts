@@ -74,4 +74,8 @@ describe("the image's memory layout (AC-2, AC-11)", () => {
     expect(read("firmware/main/CMakeLists.txt")).toMatch(new RegExp(`foreach\\(f [^)]*\\b${name}\\b`));
     expect(read("firmware/main/wasm/pn_aot_memory.c")).toContain(`__wrap_${name}(`);
   });
+
+  it("builds WAMR without strict aliasing, which its Xtensa relocator breaks", () => {
+    expect(read("firmware/CMakeLists.txt")).toMatch(/target_compile_options\(\$\{wamr_lib\} PRIVATE -fno-strict-aliasing\)/);
+  });
 });
