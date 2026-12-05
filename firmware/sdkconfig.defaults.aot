@@ -4,6 +4,3 @@ CONFIG_PANELATOR_WASM_MODE_AOT=y
 # The AOT runtime and no interpreter.
 CONFIG_WAMR_ENABLE_AOT=y
 CONFIG_WAMR_ENABLE_INTERP=n
-# AOT code is loaded into memory and executed there: memory protection would make every such allocation fail, because
-# it leaves no heap that is both writable and executable (MALLOC_CAP_EXEC).
-CONFIG_ESP_SYSTEM_MEMPROT_FEATURE=n

@@ -35,6 +35,11 @@ typedef struct {
   bool (*alarm_arm)(void* ctx, uint64_t us, void (*fire)(void* arg), void* arg);
   /* Cancels the alarm; on return fire is neither running nor going to run. */
   void (*alarm_cancel)(void* ctx);
+  /* The lowest address the calling task's native stack may reach under a module call, with the room the platform keeps
+   * below it for what the call uses unchecked (imports, WAMR's own functions, interrupt frames). A call that would go
+   * lower traps: AOT code keeps its frames on the native stack and is checked against this. NULL leaves WAMR's own
+   * answer, which is no check at all where its port cannot tell where the stack ends (ESP-IDF's default). */
+  uint8_t* (*stack_floor)(void* ctx);
 } wh_platform_t;
 
 /* Why a placement is in error; WH_OK while it runs. */

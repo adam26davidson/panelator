@@ -6,6 +6,7 @@
 
 uint32_t host_random_calls = 0;
 uint32_t host_time_calls = 0;
+uint8_t* host_stack_floor = NULL;
 
 /* One alarm at a time: a thread that waits for the deadline or for the cancel, which joins it. */
 static struct {
@@ -100,6 +101,11 @@ static uint32_t random_u32(void* ctx) {
   return ++host_random_calls;
 }
 
+static uint8_t* stack_floor(void* ctx) {
+  (void)ctx;
+  return host_stack_floor;
+}
+
 const wh_platform_t* host_platform(void) {
   static const wh_platform_t k_platform = {.alloc = host_alloc,
                                            .realloc = host_realloc,
@@ -109,6 +115,7 @@ const wh_platform_t* host_platform(void) {
                                            .utc_offset_s = utc_offset_s,
                                            .random_u32 = random_u32,
                                            .alarm_arm = alarm_arm,
-                                           .alarm_cancel = alarm_cancel};
+                                           .alarm_cancel = alarm_cancel,
+                                           .stack_floor = stack_floor};
   return &k_platform;
 }

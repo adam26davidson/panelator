@@ -7,6 +7,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "sdkconfig.h"
 
@@ -15,6 +16,10 @@
 #else
 #define MEMORY_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 #endif
+
+/* Kept at the end of the calling task's stack, below what a module's frames may use: the imports, WAMR's functions
+ * (setting a trap formats a message) and interrupt frames run there unchecked. */
+#define STACK_RESERVE_BYTES (8U * 1024U)
 
 static int64_t s_start_unix_ms;
 static int32_t s_utc_offset_s;
@@ -59,6 +64,12 @@ static int32_t utc_offset_s(void* ctx) {
 static uint32_t random_u32(void* ctx) {
   (void)ctx;
   return esp_random();
+}
+
+/* Of the task that calls, which is the render task. */
+static uint8_t* stack_floor(void* ctx) {
+  (void)ctx;
+  return pxTaskGetStackStart(NULL) + STACK_RESERVE_BYTES;
 }
 
 /* In the esp_timer task, not the render task: fire only asks WAMR to terminate the running instance. The deadline
@@ -109,7 +120,8 @@ const wh_platform_t* pn_platform(int64_t start_unix_ms, int32_t offset_s) {
                                            .utc_offset_s = utc_offset_s,
                                            .random_u32 = random_u32,
                                            .alarm_arm = alarm_arm,
-                                           .alarm_cancel = alarm_cancel};
+                                           .alarm_cancel = alarm_cancel,
+                                           .stack_floor = stack_floor};
   s_start_unix_ms = start_unix_ms;
   s_utc_offset_s = offset_s;
   const esp_timer_create_args_t args = {.callback = on_timer, .name = "budget"};

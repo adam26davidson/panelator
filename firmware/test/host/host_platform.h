@@ -8,6 +8,8 @@
 
 extern uint32_t host_random_calls;
 extern uint32_t host_time_calls;
+/* What the table's stack_floor returns; NULL leaves WAMR's own. */
+extern uint8_t* host_stack_floor;
 
 const wh_platform_t* host_platform(void);
 
