@@ -1,6 +1,6 @@
 /* The loader's checks (spec 128 AC-4), made through WAMR's inspection of the loaded module before it is
- * instantiated, so no export of a refused module has run. The memory limit and the declarations are checked on the
- * instance (wh_scene.c). */
+ * instantiated, so no export of a refused module has run. The declarations are checked on the instance
+ * (wh_scene.c). */
 #include <string.h>
 
 #include "wh_internal.h"
@@ -83,5 +83,8 @@ wh_error_t wh_check_module(wasm_module_t module) {
   if (!exports_ok(module)) {
     return WH_ERR_EXPORT;
   }
-  return wh_has_start(module) ? WH_ERR_START : WH_OK;
+  if (wh_has_start(module)) {
+    return WH_ERR_START;
+  }
+  return wh_initial_memory_bytes(module) > (uint64_t)WH_MAX_PAGES * WH_PAGE_BYTES ? WH_ERR_MEMORY : WH_OK;
 }

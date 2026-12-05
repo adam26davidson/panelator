@@ -112,6 +112,13 @@ static void each_rule_refuses_with_its_token(void) {
   wh_scene_destroy(scene);
 }
 
+static void a_huge_initial_memory_is_refused_by_its_rule(void) {
+  const wh_placement_def_t placement = placement_of("memory-huge");
+  wh_scene_t* scene = scene_of(&placement, 1);
+  TEST_ASSERT_EQUAL_STRING("memory", wh_error_token(wh_scene_state(scene, 0).error));
+  wh_scene_destroy(scene);
+}
+
 static bool all_black(const pc_fb_t* fb) {
   for (size_t i = 0; i < (size_t)fb->width * fb->height * 3U; i++) {
     if (fb->pixels[i] != 0U) {
@@ -232,6 +239,7 @@ int main(void) {
   RUN_TEST(the_suite_gives_the_golden_frames);
   RUN_TEST(the_range_rule);
   RUN_TEST(each_rule_refuses_with_its_token);
+  RUN_TEST(a_huge_initial_memory_is_refused_by_its_rule);
   RUN_TEST(memory_grows_to_four_pages_and_no_further);
   RUN_TEST(an_out_of_range_argument_traps_and_the_layer_is_not_composed);
   RUN_TEST(a_call_over_its_budget_has_that_frame_skipped);

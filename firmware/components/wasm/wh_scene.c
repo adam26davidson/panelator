@@ -148,12 +148,6 @@ static wh_error_t make_instance(placement_t* placement) {
   if (placement->instance == NULL) {
     return WH_ERR_LOAD;
   }
-  /* The size is read from the instance: WAMR may give a module's initial memory as one large page. */
-  wasm_memory_inst_t memory = wasm_runtime_get_default_memory(placement->instance);
-  if (memory == NULL ||
-      wasm_memory_get_cur_page_count(memory) * wasm_memory_get_bytes_per_page(memory) > (uint64_t)WH_MAX_PAGES * WH_PAGE_BYTES) {
-    return WH_ERR_MEMORY;
-  }
   placement->env = wasm_runtime_create_exec_env(placement->instance, WASM_STACK_BYTES);
   if (placement->env == NULL) {
     return WH_ERR_LOAD;
