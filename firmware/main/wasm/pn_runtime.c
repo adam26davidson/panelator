@@ -1,7 +1,6 @@
 #include "pn_runtime.h"
 
 #include <stddef.h>
-#include <stdio.h>
 #include <string.h>
 
 #include "console.h"
@@ -83,42 +82,8 @@ static bool load_live_scene(void) {
 #endif
 
 #if CONFIG_PANELATOR_CONFORMANCE
-/* TEMPORARY, reverted in the next commit: unbounded recursion on the board, beside a second placement. */
-static void probe_recursion(void) {
-  static wh_placement_def_t placements[2];
-  for (size_t i = 0; i < pn_module_count; i++) {
-    if (strcmp(pn_modules[i].name, "recursion") == 0) {
-      placements[0] = (wh_placement_def_t){.module_name = "recursion", .module = pn_modules[i].data, .module_len = pn_modules[i].len,
-                                           .width = 4, .height = 4, .opacity = 255, .config = "{}", .config_len = 2};
-    }
-  }
-  placements[1] = pn_live_scene.def.placements[0];
-  static wh_scene_def_t def;
-  def = (wh_scene_def_t){.placements = placements, .count = 2, .assets = pn_live_scene.def.assets,
-                         .asset_count = pn_live_scene.def.asset_count};
-  static const wh_scene_options_t k_options = {.init_budget_us = CONFIG_PANELATOR_WIDGET_INIT_BUDGET_US,
-                                               .update_budget_us = CONFIG_PANELATOR_WIDGET_INIT_BUDGET_US};
-  wh_scene_t* scene = wh_scene_create(&def, &k_options);
-  if (scene == NULL) {
-    return;
-  }
-  for (uint64_t tick = 0; tick < 3U; tick++) {
-    const int64_t start = esp_timer_get_time();
-    wh_scene_step(scene, tick * 60U);
-    const wh_placement_state_t down = wh_scene_state(scene, 0);
-    const wh_placement_state_t other = wh_scene_state(scene, 1);
-    char line[PC_LINE_MAX];
-    (void)snprintf(line, sizeof line, "panelator probe recursion tick=%u state=%s overruns=%u other=%s us=%u", (unsigned)(tick * 60U),
-                   wh_error_token(down.error), (unsigned)down.overruns, wh_error_token(other.error),
-                   (unsigned)(esp_timer_get_time() - start));
-    console_line(line);
-  }
-  wh_scene_destroy(scene);
-}
-
 static void run_conformance(void) {
   wh_conformance_run(pn_conformance_scenes, pn_conformance_count, print_line, NULL);
-  probe_recursion();
   const pn_blob_t* fixture = NULL;
   for (size_t i = 0; i < pn_module_count; i++) {
     if (strcmp(pn_modules[i].name, "overrun") == 0) {
