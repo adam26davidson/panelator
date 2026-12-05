@@ -866,9 +866,12 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
     if (state.track === "spec" || state.track === "design") {
       const name = log.split("\n")[0];
       const failed = note(moved, checkFailureEntry(log));
-      // Spec 060 AC-2: failed on main too, so the PR cannot clear it.
-      if (event.main?.failed.includes(name)) {
-        return block(note(failed, `check ${name} also fails on origin/main ${event.main.sha}; blocked until main is green on it`), { kind: "main_green", check: name, main_sha: event.main.sha });
+      // Spec 060 AC-2: failed on main too, so the PR cannot clear it. Spec 126 AC-1: at MAX_BLOCKS the chain does not block
+      // again; the re-run and the fix below run, so every path still ends.
+      const main = event.main?.failed.includes(name) ? event.main : null;
+      const atBound = (state.blocked?.blocks ?? 0) >= MAX_BLOCKS;
+      if (main && !atBound) {
+        return block(note(failed, `check ${name} also fails on origin/main ${main.sha}; blocked until main is green on it`), { kind: "main_green", check: name, main_sha: main.sha });
       }
       // AC-3: one re-run per head before the fix.
       const head = state.pr?.head_sha ?? null;
@@ -878,7 +881,8 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
           actions: [{ type: "rerun_check", id: event.failedId }, { type: "wait", seconds: PENDING_WAIT_S }],
         };
       }
-      return toFix(failed, `A required check failed:\n${log}`);
+      const bounded = main ? note(failed, `check ${name} also fails on origin/main ${main.sha}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`) : failed;
+      return toFix(bounded, `A required check failed:\n${log}`);
     }
     return toFix(note(moved, checkFailureEntry(log)), `A required check failed:\n${log}`);
   }

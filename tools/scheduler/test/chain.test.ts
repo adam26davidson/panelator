@@ -1786,6 +1786,60 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
     expect(r.actions[0]).toMatchObject({ type: "run_stage", stage: "fix" });
   });
 
+  const spent = (blocks: number) => ({ blocked: { on: null, since: null, check: null, main_sha: null, blocks } });
+  const red = { main: { sha, failed: ["test"] } };
+  const boundLine = `check test also fails on origin/main ${sha}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`;
+  const noBlock = (actions: { type: string }[]) => {
+    for (const t of ["finding", "comment", "notify", "block"]) expect(actions.map((a) => a.type)).not.toContain(t);
+  };
+
+  it("spec 126 AC-1: at MAX_BLOCKS a check also red on main takes the one re-run, not a block", () => {
+    for (const track of ["spec", "design"] as const) {
+      const r = transition(verifying(track, spent(MAX_BLOCKS)), failedEvent(red));
+      expect(r.state).toMatchObject({ stage: "verify", checkRerun: pr8.head_sha, fixes: 0, blocked: { blocks: MAX_BLOCKS } });
+      expect(r.actions).toEqual([{ type: "rerun_check", id: 41 }, { type: "wait", seconds: 60 }]);
+      expect(r.state.history.at(-1)).toBe("check test failed; re-run requested once");
+    }
+  });
+
+  it("spec 126 AC-1: at or past MAX_BLOCKS, with the re-run spent or impossible, the fix runs and the history says why", () => {
+    for (const track of ["spec", "design"] as const) {
+      for (const [blocks, over, event] of [
+        [MAX_BLOCKS, { checkRerun: pr8.head_sha }, failedEvent(red)],
+        [MAX_BLOCKS, {}, failedEvent({ ...red, failedId: undefined })],
+        [MAX_BLOCKS + 1, { checkRerun: pr8.head_sha }, failedEvent(red)],
+      ] as const) {
+        const r = transition(verifying(track, { ...spent(blocks), ...over }), event);
+        expect(r.state).toMatchObject({ stage: "fix", blocked: { blocks } });
+        expect(r.actions[0]).toMatchObject({ type: "run_stage", stage: "fix", fixInput: `A required check failed:\n${failedLog}` });
+        noBlock(r.actions);
+        expect(r.state.history.slice(-2)).toEqual([expect.stringContaining("A required check failed:\ntest\nFAIL"), boundLine]);
+        // Counted as any fix: the same as a failure that is not red on main.
+        expect(r.state.fixes).toBe(transition(verifying(track, { ...spent(blocks), ...over }), failedEvent({ failedId: undefined })).state.fixes);
+      }
+    }
+  });
+
+  it("spec 126 AC-2: the block at MAX_BLOCKS - 1 is the last; after the resume the same failure takes the re-run", () => {
+    for (const track of ["spec", "design"] as const) {
+      const last = transition(verifying(track, spent(MAX_BLOCKS - 1)), failedEvent(red));
+      expect(last.state).toMatchObject({ stage: "blocked", blocked: { blocks: MAX_BLOCKS } });
+      expect(types(last.actions)).toEqual(["finding", "comment", "notify", "block"]);
+      expect(last.state.history.at(-1)).toBe(`check test also fails on origin/main ${sha}; blocked until main is green on it`);
+      const resumed = transition(last.state, { type: "unblocked", main_sha: "8".repeat(40) }).state;
+      const next = transition(resumed, failedEvent(red));
+      expect(next.state).toMatchObject({ stage: "verify", blocked: { blocks: MAX_BLOCKS } });
+      expect(types(next.actions)).toEqual(["rerun_check", "wait"]);
+    }
+  });
+
+  it("spec 126 AC-2: the issue track at MAX_BLOCKS fixes as before, with no bound line", () => {
+    const r = transition(verifying("issue", { pr: pr3, ...spent(MAX_BLOCKS) }), failedEvent(red));
+    expect(r.state.stage).toBe("fix");
+    expect(r.actions[0]).toMatchObject({ type: "run_stage", stage: "fix" });
+    expect(r.state.history.some((h) => h.includes("block bound reached"))).toBe(false);
+  });
+
   it("AC-3: the first failure on a head re-requests the check once, the second goes to the fix with the whole excerpt, a new head clears it", () => {
     const first = transition(verifying("spec"), failedEvent({ main: { sha, failed: [] } }));
     expect(first.state).toMatchObject({ stage: "verify", checkRerun: pr8.head_sha, fixes: 0 });
