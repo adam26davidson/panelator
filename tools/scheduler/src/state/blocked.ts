@@ -15,8 +15,10 @@ export interface BlockedRecord {
   pr: { number: number; head_sha: string };
   /** AC-7: when main's checks were last read for a `main_green` condition. */
   last_check?: string | null;
-  /** AC-7: the head of main the last settled read was made on. */
+  /** AC-7: the head of main the last read was made on. */
   checked_sha?: string | null;
+  /** Spec 126 AC-3: whether that read found the check pending or without a run on `checked_sha`. */
+  check_pending?: boolean;
 }
 
 const file = (p: StatePaths, issue: number) => join(p.blocked, `${issue}.json`);

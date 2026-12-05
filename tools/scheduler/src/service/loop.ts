@@ -92,6 +92,9 @@ export interface SchedulerDeps extends DriverDeps {
 /** Spec 060 AC-7: main's checks are read for a blocked record at most this often while main's head stays the same. */
 export const BLOCK_RECHECK_S = 1800;
 
+/** Spec 126 AC-3: the same head is read again this soon while the record's check is pending there or has no run. */
+export const BLOCK_PENDING_RECHECK_S = 300;
+
 /** Spec 125 AC-2: a block on paths a fix named ends once it is this old in running time, whatever main did. */
 export const BLOCK_PATHS_MAX_S = 86400;
 
@@ -636,15 +639,16 @@ export class Scheduler {
       return Number.isNaN(age) || age >= BLOCK_PATHS_MAX_S * 1000 ? { holds: true, rec, by: "age" } : { holds: false, rec };
     }
     const now = d.now();
-    const moved = head !== (rec.checked_sha ?? c.main_sha);
-    const stale = rec.last_check == null || now.getTime() - Date.parse(rec.last_check) >= BLOCK_RECHECK_S * 1000;
-    if (!moved && !stale) return { holds: false, rec };
+    // Spec 126 AC-3: a head not yet read is read at once; the same head is paced by what the last read found there.
+    const interval = rec.check_pending ? BLOCK_PENDING_RECHECK_S : BLOCK_RECHECK_S;
+    const due = rec.last_check == null || head !== rec.checked_sha || now.getTime() - Date.parse(rec.last_check) >= interval * 1000;
+    if (!due) return { holds: false, rec };
     const summary = await d.gh.checks(head, d.cfg.required_checks);
     await recordChecks(d.paths, now, { sha: head }, summary);
     const run = summary.runs.find((r) => r.name === c.check);
     const failed = summary.failed.some((f) => f.name === c.check);
     const pending = !run || run.status !== "completed";
-    return { holds: !failed && !pending, rec: { ...rec, last_check: now.toISOString(), checked_sha: pending ? rec.checked_sha : head } };
+    return { holds: !failed && !pending, rec: { ...rec, last_check: now.toISOString(), checked_sha: head, check_pending: pending } };
   }
 
   /** Spec 064 AC-1, AC-2: the scheduler's own sweep of the temp and state volumes; a failure never stops the tick. */
