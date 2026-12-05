@@ -41,3 +41,11 @@ set(WAMR_BUILD_BULK_MEMORY 1)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(panelator)
+
+# WAMR's Xtensa relocator (put_imm16_to_addr) writes an int16 through a pointer into a buffer it reads back as int32.
+# Under strict aliasing GCC drops the write whenever the field is not at address 3 mod 4, so AOT code runs with its
+# literal loads unrelocated. WAMR is third-party C: build all of it without the assumption, in aot builds only.
+if(CONFIG_WAMR_ENABLE_AOT)
+  idf_component_get_property(wamr_lib wasm-micro-runtime COMPONENT_LIB)
+  target_compile_options(${wamr_lib} PRIVATE -fno-strict-aliasing)
+endif()
