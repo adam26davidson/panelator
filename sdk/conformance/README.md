@@ -21,6 +21,9 @@ same sources that conforms must produce the same frames.
 
 ## Using it from another host
 
+A host refuses a module whose memory declares no maximum or one over 4 pages, as the document's
+"Module form and limits" says.
+
 1. Read a scene. Load each placement's module by name (`spike-clock` is `spike-clock.wasm`),
    give it a layer of the placement's size and the config in the document's canonical form, and
    call `pn_init` and then `pn_update` as the document's stepping rules say, with the clock and the
