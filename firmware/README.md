@@ -71,6 +71,39 @@ panelator panel error=<config|alloc|driver> detail=<token>
 
 The board keeps printing its banner and health/status lines on these failures, so HIL can report a failed test rather than a missing board. HIL reads the console only: it does not establish that the LEDs show the pattern, and no agent sees the panel. Host tests establish the pixels handed to the driver; a person looking at the panel can check its physical picture.
 
+## Widgets (spec 128)
+
+The board is a host of widget ABI 0.1 (`docs/widget-abi.md`). WAMR 2.4.6, pinned by the commit in `wamr-commit.txt` (the component manifest with `dependencies.lock`, the host project and `build-wamrc.sh` all use that commit), runs the modules; it is built with the features the document names and no others. The thread manager is compiled in only so that a running instance can be terminated.
+
+### The two execution modes
+
+`firmware/scripts/build.sh` takes `PANELATOR_WASM_MODE` (`interp`, the default, or `aot`; anything else fails) and builds on the host, before the container, the spike widgets and the fixture modules.
+
+- `interp`: WAMR's fast interpreter, no AOT loader, the modules embedded as `.wasm`.
+- `aot`: the AOT runtime, no interpreter, each module compiled from the same `.wasm` by `wamrc` (`scripts/compile-aot.sh` holds all its flags). `sdkconfig.defaults.aot` is applied only here: it selects the mode and the runtime, and turns off `CONFIG_ESP_SYSTEM_MEMPROT_FEATURE`, because with memory protection no heap is both writable and executable and AOT code cannot be loaded. The aot build keeps its sdkconfig in `build/sdkconfig.aot`.
+
+`wamrc` is built by `scripts/build-wamrc.sh` from the pinned commit with WAMR's `wamr-compiler/build_llvm_xtensa.sh` (the released binaries have no Xtensa backend, and Espressif releases no LLVM libraries to link against), into `${PANELATOR_WAMRC_DIR:-$HOME/.cache/panelator-wamrc}/<commit>/`, only when it is not there. It needs git, CMake, a C++ compiler that builds LLVM 18, Python 3 with `venv` and zlib; CI's `ubuntu-24.04` has them. GCC 16 does not build LLVM 18: on such a machine run the script in an `ubuntu:24.04` container. CI and the HIL build job cache the directory, keyed by the pin and the script. The script changes one thing in WAMR's compiler: 2.4.6 emits the check that lets AOT code notice termination only for a module with a shared memory, which the ABI excludes, so the condition is removed. The change is in the script itself.
+
+### The widget host and the platform table
+
+`components/wasm/` is the widget host and the sandbox boundary: every call into WAMR and every access to a module's memory is in it (the loader's checks, the sixteen imports, the one range check of `wh_range.h`, stepping, the budget). The drawing and text an import calls are in `components/panelator_core/wasm/`; composition and the due rule are beside them in `panelator_core`. The host is portable. What it needs from the platform it takes from `wh_platform_t`: memory, the monotonic and wall clocks, the timezone offset, random numbers and the budget alarm. The device's table is `main/wasm/pn_platform.c`; layers and WAMR's memory come from PSRAM, or internal RAM with `PANELATOR_WASM_MEM=internal`. One fact the loader needs that WAMR's embedding API does not give, whether a module has a start function, is read from WAMR's module structure (`wh_inspect.c`).
+
+The render task initialises and calls WAMR; it is a pthread, because WAMR's ESP-IDF port asks for `pthread_self`. The one call from elsewhere is the termination request, from the `esp_timer` task.
+
+### The live scene
+
+`PANELATOR_LIVE_SCENE` (default `spike`) names a file of `sdk/conformance/scenes/`; its placements, configs and assets are compiled in by `scripts/gen_tables.py` (configs in canonical form). To change what the board shows, change the option, or the scene file. The panel's size is the panel configuration's. `time_unix_ms` is the scene's `start_unix_ms` plus the time since the content loop started. `PANELATOR_CONTENT=pattern` draws the test pattern instead, for bringing up a panel.
+
+### The budget
+
+Each live `pn_update` has `PANELATOR_WIDGET_BUDGET_US` (4000) and each `pn_init` `PANELATOR_WIDGET_INIT_BUDGET_US` (100000); both are drafts until the runtime measurement. A call draws into a copy of its layer. When it overruns, the host terminates it, discards the copy (the layer keeps what it showed), counts the overrun and destroys the instance; a fresh one runs `pn_init` before the next due update. A `pn_init` that overruns leaves the placement in error `budget`.
+
+WAMR notices a termination request at branches. In `interp` and `aot` a loop is ended; a module that spends its time in recursion without any loop is bounded by the stack, not by the budget.
+
+### Conformance at boot
+
+With `PANELATOR_CONFORMANCE` (default on; turn it off in `menuconfig`) the board runs the four scenes of the suite off-screen before the content loop, with a 1 s guard on each call, prints the SHA-256 of every captured frame, then calls a module whose `pn_update` never returns and prints how soon it was ended. It delays the first live frame by the `ms=` it reports.
+
 ## Host checks
 
 `firmware/scripts/check-host.sh` needs `cmake`, a C compiler, `clang-format-18` and `clang-tidy-18`. It runs clang-format over every `.c`, `.h`, `.cpp` and `.hpp` (outside `build/`, `third_party/` and `managed_components/`), builds `test/host/` with `-Wall -Wextra -Werror` and the address and undefined-behaviour sanitizers, runs clang-tidy over the portable components and their tests, and runs `ctest` (Unity, vendored under `test/host/third_party/unity/`). Logic goes in components that include no ESP-IDF header (`components/panelator_core/`), where this covers it; `main/` stays thin glue.
@@ -90,6 +123,23 @@ panelator status sha=<commit> uptime_s=<n> resets=<n> free_heap=<bytes> free_psr
 ```
 
 `reset` is `poweron`, `ext`, `sw`, `panic`, `int_wdt`, `task_wdt`, `wdt`, `deepsleep`, `brownout`, `sdio`, `usb`, `jtag` or `unknown`. `resets` counts the unexpected resets (`panic`, `int_wdt`, `task_wdt`, `wdt`, `brownout`, `unknown`) since this image was flashed, kept in NVS (`diag`/`sha`, `diag`/`resets`); it is `-1` when NVS fails. `frames` counts presented frames since boot; `late` counts skipped deadlines since boot. `fps` is the frames presented in the status window divided by its monotonic duration, to two decimals using integer arithmetic. `frame_us_max` is the longest draw-through-present duration in microseconds in that window (not including the wait between frames). The first window starts at boot. If the panel did not start, these fields are `0`, `0`, `0.00`, `0`. The console is UART0 with USB Serial/JTAG as secondary output; the firmware reads no console input. Later work may add fields at the end of the status line, never reorder or remove one.
+
+### The runtime's lines and status fields (spec 128)
+
+```
+panelator runtime wamr=<version> mode=<interp|aot> mem=<psram|internal> budget_us=<n> placements=<n>
+panelator runtime error=<token>
+panelator placement scene=<name> i=<n> module=<name> x=<n> y=<n> w=<n> h=<n> z=<n> opacity=<n> hz=<n> state=<running|error> detail=<token> [tick=<n>]
+panelator frame scene=<name> tick=<n> sha256=<64 hex>
+panelator conformance scenes=<n> frames=<n> errors=<n> ms=<n>
+panelator budget budget_us=<n> ended_us=<n> result=<overrun|returned|error>
+```
+
+A placement's error tokens are `version`, `import`, `export`, `start`, `memory`, `declaration`, `load`, `trap` and `budget`. The status line ends with `frame_us_avg` (mean draw plus present since the previous line), `widgets_us_max` (longest one tick's widget calls), `compose_us_max` (longest composition), `overruns` (since boot) and `stopped` (live placements in error); all 0 with the pattern or before the loop.
+
+## The image carries Spleen
+
+The image embeds the glyphs of Spleen 5x8 and 8x16 (release 2.3.0, Copyright (c) 2018-2026 Frederic Cambus, BSD 2-Clause; the licence is `sdk/conformance/fonts/LICENSE-spleen`), generated at build time from the BDF files there.
 
 ## The HIL workflow
 
