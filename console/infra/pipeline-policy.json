@@ -1,29 +1,82 @@
-{ "Version": "2012-10-17", "Statement": [
-  { "Sid": "ConsoleStack", "Effect": "Allow", "Action": "cloudformation:*",
-    "Resource": "arn:aws:cloudformation:us-east-2:849692148420:stack/panelator-console/*" },
-  { "Sid": "ConsoleTemplate", "Effect": "Allow",
-    "Action": ["cloudformation:GetTemplateSummary", "cloudformation:ValidateTemplate"], "Resource": "*" },
-  { "Sid": "ConsoleBucket", "Effect": "Allow", "Action": "s3:*",
-    "Resource": ["arn:aws:s3:::panelator-console-*", "arn:aws:s3:::panelator-console-*/*"] },
-  { "Sid": "ConsoleCdn", "Effect": "Allow", "Action": "cloudfront:*", "Resource": "*" },
-  { "Sid": "ConsoleFunction", "Effect": "Allow", "Action": "lambda:*",
-    "Resource": "arn:aws:lambda:us-east-2:849692148420:function:panelator-console*" },
-  { "Sid": "ConsoleApi", "Effect": "Allow", "Action": "apigateway:*",
-    "Resource": ["arn:aws:apigateway:us-east-2::/apis", "arn:aws:apigateway:us-east-2::/apis/*",
-                 "arn:aws:apigateway:us-east-2::/tags/*"] },
-  { "Sid": "ConsoleTable", "Effect": "Allow", "Action": "dynamodb:*",
-    "Resource": "arn:aws:dynamodb:us-east-2:849692148420:table/panelator-console" },
-  { "Sid": "ConsoleLogs", "Effect": "Allow",
-    "Action": ["logs:DescribeLogStreams", "logs:GetLogEvents", "logs:FilterLogEvents", "logs:DeleteLogGroup"],
-    "Resource": ["arn:aws:logs:us-east-2:849692148420:log-group:/aws/lambda/panelator-console*",
-                 "arn:aws:logs:us-east-2:849692148420:log-group:/aws/lambda/panelator-console*:*"] },
-  { "Sid": "ConsoleRole", "Effect": "Allow",
-    "Action": ["iam:CreateRole", "iam:GetRole", "iam:DeleteRole", "iam:PutRolePolicy", "iam:GetRolePolicy",
-               "iam:DeleteRolePolicy"],
-    "Resource": "arn:aws:iam::849692148420:role/panelator-console*" },
-  { "Sid": "ConsolePassRole", "Effect": "Allow", "Action": "iam:PassRole",
-    "Resource": "arn:aws:iam::849692148420:role/panelator-console*",
-    "Condition": { "StringEquals": { "iam:PassedToService": "lambda.amazonaws.com" } } },
-  { "Sid": "ConsoleSecretStore", "Effect": "Allow", "Action": "ssm:PutParameter",
-    "Resource": "arn:aws:ssm:us-east-2:849692148420:parameter/panelator/console/github_client_secret" },
-  { "Sid": "ConsoleSecretPresent", "Effect": "Allow", "Action": "ssm:DescribeParameters", "Resource": "*" } ] }
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ConsoleStack",
+      "Effect": "Allow",
+      "Action": "cloudformation:*",
+      "Resource": "arn:aws:cloudformation:us-east-2:849692148420:stack/panelator-console/*"
+    },
+    {
+      "Sid": "ConsoleTemplate",
+      "Effect": "Allow",
+      "Action": ["cloudformation:GetTemplateSummary", "cloudformation:ValidateTemplate"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ConsoleBucket",
+      "Effect": "Allow",
+      "Action": "s3:*",
+      "Resource": ["arn:aws:s3:::panelator-console-*", "arn:aws:s3:::panelator-console-*/*"]
+    },
+    { "Sid": "ConsoleCdn", "Effect": "Allow", "Action": "cloudfront:*", "Resource": "*" },
+    {
+      "Sid": "ConsoleFunction",
+      "Effect": "Allow",
+      "Action": "lambda:*",
+      "Resource": "arn:aws:lambda:us-east-2:849692148420:function:panelator-console*"
+    },
+    {
+      "Sid": "ConsoleApi",
+      "Effect": "Allow",
+      "Action": "apigateway:*",
+      "Resource": [
+        "arn:aws:apigateway:us-east-2::/apis",
+        "arn:aws:apigateway:us-east-2::/apis/*",
+        "arn:aws:apigateway:us-east-2::/tags/*"
+      ]
+    },
+    {
+      "Sid": "ConsoleTable",
+      "Effect": "Allow",
+      "Action": "dynamodb:*",
+      "Resource": "arn:aws:dynamodb:us-east-2:849692148420:table/panelator-console"
+    },
+    {
+      "Sid": "ConsoleLogs",
+      "Effect": "Allow",
+      "Action": ["logs:DescribeLogStreams", "logs:GetLogEvents", "logs:FilterLogEvents", "logs:DeleteLogGroup"],
+      "Resource": [
+        "arn:aws:logs:us-east-2:849692148420:log-group:/aws/lambda/panelator-console*",
+        "arn:aws:logs:us-east-2:849692148420:log-group:/aws/lambda/panelator-console*:*"
+      ]
+    },
+    {
+      "Sid": "ConsoleRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:GetRole",
+        "iam:DeleteRole",
+        "iam:PutRolePolicy",
+        "iam:GetRolePolicy",
+        "iam:DeleteRolePolicy"
+      ],
+      "Resource": "arn:aws:iam::849692148420:role/panelator-console*"
+    },
+    {
+      "Sid": "ConsolePassRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::849692148420:role/panelator-console*",
+      "Condition": { "StringEquals": { "iam:PassedToService": "lambda.amazonaws.com" } }
+    },
+    {
+      "Sid": "ConsoleSecretStore",
+      "Effect": "Allow",
+      "Action": "ssm:PutParameter",
+      "Resource": "arn:aws:ssm:us-east-2:849692148420:parameter/panelator/console/github_client_secret"
+    },
+    { "Sid": "ConsoleSecretPresent", "Effect": "Allow", "Action": "ssm:DescribeParameters", "Resource": "*" }
+  ]
+}

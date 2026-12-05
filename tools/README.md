@@ -106,12 +106,14 @@ after 24 hours.
   for the fake under `test/helpers/`).
 - `agents/credentials.yaml` is the catalogue. `check` has two forms: a command run through the entry's
   wrapper (exit 0 means it works; reported `skipped: wrapper not built` until the shims exist), or
-  `{ builtin: github-app | telegram-get-me | claude-auth-status }` for a `wrapper: none` entry, a probe the scheduler
+  `{ builtin: github-app | telegram-get-me | claude-auth-status | console-sign-in }` for a `wrapper: none` entry, a probe the scheduler
   runs, the first two over the stored secret. `claude-auth-status` (the entry `claude-login`, the harness's own login)
   has no stored secret: it runs `claude auth status --json`, reads only `loggedIn` and `loginExpiresAt`, and writes the
   index entry and expiry itself, so the `credential-expiry` warning arrives `warn_days` before the login ends.
   `cred set claude-login` is refused; sign in with `claude auth login`. `cred remove claude-login` drops the index entry
-  and does not sign out. `github-app` signs an App JWT with the stored key and calls `GET /app`; it passes only when
+  and does not sign out. `console-sign-in` (the entry `console-github-oauth`, the console's OAuth app) has no stored secret
+  either: given the `console` block's `github_client_id` it checks that `<url>/auth/login` redirects to GitHub with that id,
+  else it is skipped; `cred set console-github-oauth` is refused, the client secret being an SSM parameter. `github-app` signs an App JWT with the stored key and calls `GET /app`; it passes only when
   GitHub answers with the configured `app.id`, and it mints no installation token.
 - `panelator-scheduler cred set <name>` reads the secret from stdin, stores it, then runs the check. Exit 0:
   the stored secret works. Exit 1: it was stored but failed its check (the reason and the setup steps are
