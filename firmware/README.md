@@ -98,7 +98,7 @@ The render task initialises and calls WAMR; it is a pthread, because WAMR's ESP-
 
 Each live `pn_update` has `PANELATOR_WIDGET_BUDGET_US` (4000) and each `pn_init` `PANELATOR_WIDGET_INIT_BUDGET_US` (100000); both are drafts until the runtime measurement. A call draws into a copy of its layer. When it overruns, the host terminates it, discards the copy (the layer keeps what it showed), counts the overrun and destroys the instance; a fresh one runs `pn_init` before the next due update. A `pn_init` that overruns leaves the placement in error `budget`.
 
-WAMR notices a termination request at branches. In `interp` and `aot` a loop is ended; a module that spends its time in recursion without any loop is bounded by the stack, not by the budget.
+WAMR's code notices a termination request at branches and calls (read in its sources for both modes). The host tests exercise a loop that never ends; no test covers a long recursion.
 
 ### Conformance at boot
 
