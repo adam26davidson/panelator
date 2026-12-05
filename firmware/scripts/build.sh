@@ -18,7 +18,7 @@ embed="$root/target/firmware"
 "$root/sdk/rust/build-widgets.sh"
 (cd "$root" && cargo run -q -p panelator-assemble-fixtures -- firmware/test/host/fixtures "$embed/fixtures")
 mkdir -p "$embed/modules"
-cp "$root"/target/widgets/spike-{clock,scroll,image}.wasm "$embed/fixtures/overrun.wasm" "$embed/fixtures/recursion.wasm" "$embed/modules/"
+cp "$root"/target/widgets/spike-{clock,scroll,image}.wasm "$embed/fixtures/overrun.wasm" "$embed/modules/"
 if [ "$mode" = aot ]; then
   "$here/scripts/build-wamrc.sh"
   commit="$(tr -d '[:space:]' <"$here/wamr-commit.txt")"
