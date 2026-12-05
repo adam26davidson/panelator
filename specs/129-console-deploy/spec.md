@@ -358,8 +358,10 @@ marked instead.
 
 - AC-2: the snapshot also carries `repo` (section 5 here).
 - AC-6: `GET /state` also returns the session's `login` (section 5 here).
-- AC-7: the stack has no domain, zone or certificate, and a failed deploy
-  cleans up after itself (AC-2 and AC-3 here; the mark names AC-2).
+- AC-7: the stack has no domain, zone or certificate (AC-2 here); a failed
+  deploy reports the failed resources and releases a reservation it made when
+  the first create failed, and a `ROLLBACK_COMPLETE` stack is cleared before
+  the next deploy (AC-3 here).
 - Section 2: its hosting bullet's fallback is replaced by AC-5 here.
 - Section 5: the API's handlers are `api/handlers.ts` and the scheduler side
   has `console/watch.ts` and `console/check.ts` (section 5 here).

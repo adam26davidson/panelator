@@ -219,7 +219,7 @@ AC-4.
   against its SHA-256 hash, a stack parameter. Handlers are plain functions
   in `console/api/` tested with an in-memory table; the Lambda entry points
   wrap them.
-- AC-7. Amended by [129-console-deploy](../129-console-deploy/spec.md) AC-2: the stack has no domain, hosted zone or certificate, and a deploy that fails reports the failed resources and leaves no reservation or failed stack behind. **Deployed by the scheduler, inside the cap.**
+- AC-7. Amended by [129-console-deploy](../129-console-deploy/spec.md) AC-2 and AC-3: the stack has no domain, hosted zone or certificate, and a deploy that fails reports the failed resources, releases a reservation it made when the first create failed, and a `ROLLBACK_COMPLETE` stack is cleared before the next deploy. **Deployed by the scheduler, inside the cap.**
   `console/infra/stack.yaml` is one CloudFormation stack (S3 bucket,
   CloudFront distribution, HTTP API, Lambda functions, the table, their IAM
   role, and with a domain the Route 53 records and ACM certificate).
