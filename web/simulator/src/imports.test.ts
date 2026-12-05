@@ -6,7 +6,7 @@ import { SimulatorError } from "./errors.ts";
 import { suite } from "./files.ts";
 import type { Asset, Scene } from "./scene.ts";
 import { fixedEnv, fonts, sceneOf } from "./scenehelp.ts";
-import { call, callv, emit, i32c, ld8, NAMES } from "./testwasm.ts";
+import { call, callv, emit, grow, i32c, ld8, NAMES } from "./testwasm.ts";
 import { decodeUtf8, MALFORMED } from "./utf8.ts";
 
 const bytes = (s: string): number[] => [...new TextEncoder().encode(s)];
@@ -158,9 +158,61 @@ describe("text (AC-5)", () => {
   });
 
   it("reads the memory afresh after it grows", async () => {
-    const grow = [...i32c(1), 0x40, 0, 0x1a];
-    await expect(run([...grow, ...emit(0, callv("text_width", 1, 70000, 1))])).resolves.toBeDefined();
+    await expect(run([...grow(1), ...emit(0, callv("text_width", 1, 70000, 1))])).resolves.toBeDefined();
     await expect(run([...emit(0, callv("text_width", 1, 70000, 1))])).rejects.toBeInstanceOf(SimulatorError);
+  });
+});
+
+describe("ranges at the end of memory (spec 116 AC-2, AC-3, AC-7)", () => {
+  const C = -1;
+  // The result is the import's, or "trap".
+  const rows: [string, number[], number | "trap"][] = [
+    ["draw_text", [1, 0, 0, 65536, 0, C], 0],
+    ["draw_text", [1, 0, 0, 65537, 0, C], "trap"],
+    ["draw_text", [1, 0, 0, 70000, 0, C], "trap"],
+    ["draw_text", [1, 0, 0, -1, 0, C], "trap"],
+    ["draw_text", [1, 0, 0, 16, -1, C], "trap"],
+    ["draw_text", [9, 0, 0, 70000, 0, C], "trap"],
+    ["text_width", [1, 65536, 0], 0],
+    ["text_width", [1, 65537, 0], "trap"],
+    ["text_width", [1, 16, -1], "trap"],
+    ["draw_image", [65536, 0, 0, 0, 0], -1],
+    ["draw_image", [65537, 0, 0, 0, 0], "trap"],
+    ["draw_image", [16, -1, 0, 0, 0], "trap"],
+    ["config_read", [65536, 0], 0],
+    ["config_read", [65537, 0], "trap"],
+    ["config_read", [65530, 6], 6],
+    ["config_read", [65530, 7], "trap"],
+    ["config_read", [16, -4], 0],
+    ["config_read", [65537, -1], 0],
+    ["config_read", [-1, -1], 0],
+    ["config_read", [16, -2147483648], 0],
+  ];
+  const outcome = async (init: number[]): Promise<number | "trap"> => {
+    try {
+      return results(await run(init, { config: { a: 1 }, data: [{ offset: 16, bytes: bytes("AB") }] }), 1)[0] as number;
+    } catch (e) {
+      expect((e as Error).message).toContain("outside the");
+      return "trap";
+    }
+  };
+
+  for (const [name, args, want] of rows) {
+    it(`${name}(${args.join(", ")}) gives ${want}`, async () => {
+      expect(await outcome(emit(0, callv(name, ...args)))).toBe(want);
+    });
+  }
+  it("a negative cap leaves the bytes at the pointer unchanged", async () => {
+    for (const [at, want] of [
+      [16, 65],
+      [17, 66],
+    ] as const)
+      expect(await outcome([...call("config_read", 16, -4), ...emit(0, ld8(at))])).toBe(want);
+  });
+  it("takes the memory's size at the time of the call, after memory.grow", async () => {
+    const text = emit(0, callv("draw_text", 1, 0, 0, 70000, 0, C));
+    expect(await outcome(text)).toBe("trap");
+    expect(await outcome([...grow(1), ...text])).toBe(0);
   });
 });
 
@@ -229,9 +281,9 @@ describe("images (AC-6)", () => {
 });
 
 describe("config, time and random (AC-6)", () => {
-  it("serves the UTF-8 bytes of JSON.stringify of the config, {} when there is none", async () => {
-    const cfg = { t: "é" };
-    const json = [...new TextEncoder().encode(JSON.stringify(cfg))];
+  it("serves the config's canonical form (names sorted, UTF-8), {} when there is none", async () => {
+    const cfg = { u: 1, t: "é" };
+    const json = [...new TextEncoder().encode('{"t":"é","u":1}')];
     const s = await run(
       [
         ...emit(0, callv("config_len")),

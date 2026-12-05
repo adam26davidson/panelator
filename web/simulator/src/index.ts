@@ -1,3 +1,4 @@
+export { canonicalConfig } from "./config.ts";
 export {
   type ConformanceFiles,
   type ConformanceScene,
