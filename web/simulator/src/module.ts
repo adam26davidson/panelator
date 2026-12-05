@@ -18,8 +18,6 @@ export interface LoadedModule {
   readonly updateHz: number;
   readonly width: number;
   readonly height: number;
-  /** True when the browser bounds `memory.grow`, because the module declares a maximum of at most 4 pages. */
-  readonly growthBounded: boolean;
 }
 
 const fail = (rule: string, detail: string): never => {
@@ -97,8 +95,17 @@ export async function loadModule(bytes: Uint8Array): Promise<LoadedModule> {
   const memory = sec.memories[0];
   if (!memory) fail("memory", "the memory is not defined by the module");
   const limits = memory as { min: number; max: number | undefined };
-  if (limits.min > MAX_PAGES)
-    fail("memory", `initial size ${limits.min} pages is over the limit of ${MAX_PAGES} pages`);
+  // The declared maximum is the only cap on `memory.grow` the browser enforces, so a module must declare one.
+  if (limits.max === undefined)
+    fail(
+      "memory",
+      `the memory declares initial ${limits.min} page(s) and no maximum, it must declare a maximum of at most ${MAX_PAGES} pages`,
+    );
+  else if (limits.max > MAX_PAGES)
+    fail(
+      "memory",
+      `the memory declares initial ${limits.min} and maximum ${limits.max} pages, the limit is a maximum of ${MAX_PAGES} pages`,
+    );
   if (sec.start !== undefined) fail("start function", `the module has a start function (function ${sec.start})`);
 
   // The declarations are called once, after instantiation and before pn_init; none of them calls an import.
@@ -132,12 +139,5 @@ export async function loadModule(bytes: Uint8Array): Promise<LoadedModule> {
   const height = call(DECLARATIONS[3]);
   if (!(height >= 1 && height <= 4096)) fail("declarations", `pn_height is ${height}, outside 1 to 4096`);
 
-  return {
-    module,
-    abi,
-    updateHz,
-    width,
-    height,
-    growthBounded: limits.max !== undefined && limits.max <= MAX_PAGES,
-  };
+  return { module, abi, updateHz, width, height };
 }
