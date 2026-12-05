@@ -104,8 +104,10 @@ to stay in the suite once the lines are in place.
 - AC-3. **Only the four lines move.** Given the implementation PR, when its
   diff against `main` is read, then it changes
   `tools/scheduler/src/adapters/types.ts` and no other file; in that file
-  four lines are removed and the same four lines are added two lines further
-  down, so the file holds exactly the lines it held on `main`, in a different
+  the four lines of the comment of AC-1 are removed from above the
+  `hostRefusal` comment and the same four lines are added below the
+  `hostRefusal` declaration, directly above the `resultInText` declaration,
+  so the file holds exactly the lines it held on `main`, in a different
   order. The members of `Adapter` are declared in the order they have on
   `main` (`harness`, `quotaHarness`, `buildCommand`, `judge`, `usage`,
   `isTurnEnd`, `hostRefusal`, `resultInText`, `probeCommand`), with the same
