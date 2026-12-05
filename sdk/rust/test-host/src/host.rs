@@ -116,6 +116,8 @@ pub struct Info {
     pub imports: Vec<String>,
     /// The memory's declared initial size in pages.
     pub memory_pages: u64,
+    /// The memory's declared maximum in pages, at most [`MAX_PAGES`].
+    pub memory_max_pages: u64,
 }
 
 /// A loaded, instantiated module with its layer.
@@ -210,7 +212,32 @@ fn sig_of(params: &[ValType], results: &[ValType]) -> String {
     format!("({})->{r}", p.join(","))
 }
 
-fn check_shape(module: &Module) -> Result<(u64, Vec<String>), LoadError> {
+/// The declared limits `(initial, maximum)` of the module's memory, refusing a memory that
+/// declares no maximum or one over [`MAX_PAGES`].
+fn memory_limits(initial: u64, maximum: Option<u64>) -> Result<(u64, u64), LoadError> {
+    match maximum {
+        Some(max) if max <= MAX_PAGES => Ok((initial, max)),
+        Some(max) => Err(bad(
+            "memory",
+            format!(
+                "the memory declares initial {initial} and maximum {max} pages, the limit is a \
+                 maximum of {MAX_PAGES} pages"
+            ),
+        )),
+        None => Err(bad(
+            "memory",
+            format!(
+                "the memory declares initial {initial} page(s) and no maximum, it must declare a \
+                 maximum of at most {MAX_PAGES} pages"
+            ),
+        )),
+    }
+}
+
+/// The memory's declared initial size and maximum, and the imports.
+type Shape = ((u64, u64), Vec<String>);
+
+fn check_shape(module: &Module) -> Result<Shape, LoadError> {
     let mut imports = vec![];
     for imp in module.imports() {
         let id = format!("{}.{}", imp.module(), imp.name());
@@ -241,22 +268,13 @@ fn check_shape(module: &Module) -> Result<(u64, Vec<String>), LoadError> {
         }
         imports.push(id);
     }
-    let mut memory_pages = None;
+    let mut limits = None;
     let mut seen = vec![];
     for exp in module.exports() {
         let name = exp.name();
         match exp.ty() {
             wasmi::ExternType::Memory(mt) if name == "memory" => {
-                if mt.minimum() > MAX_PAGES {
-                    return Err(bad(
-                        "memory",
-                        format!(
-                            "the module declares {} pages, the limit is {MAX_PAGES}",
-                            mt.minimum()
-                        ),
-                    ));
-                }
-                memory_pages = Some(mt.minimum());
+                limits = Some(memory_limits(mt.minimum(), mt.maximum())?);
             }
             wasmi::ExternType::Func(ft) => {
                 let Some(def) = EXPORTS.iter().find(|d| d.name == name) else {
@@ -293,13 +311,13 @@ fn check_shape(module: &Module) -> Result<(u64, Vec<String>), LoadError> {
             ));
         }
     }
-    let pages = memory_pages.ok_or_else(|| {
+    let limits = limits.ok_or_else(|| {
         bad(
             "memory",
             "the module does not export its memory as `memory`",
         )
     })?;
-    Ok((pages, imports))
+    Ok((limits, imports))
 }
 
 fn trap(msg: impl Into<String>) -> Error {
@@ -513,7 +531,7 @@ impl Instance {
     /// versions.
     pub fn new(wasm: &[u8], setup: Setup) -> Result<Instance, LoadError> {
         let (engine, module) = compile(wasm)?;
-        let (memory_pages, imports) = check_shape(&module)?;
+        let ((memory_pages, memory_max_pages), imports) = check_shape(&module)?;
         let fonts = Rc::new(Fonts::builtin());
         let mut linker = Linker::<State>::new(&engine);
         register(&mut linker).map_err(|e| bad("imports", e.to_string()))?;
@@ -593,6 +611,7 @@ impl Instance {
                 height: height.cast_unsigned(),
                 imports,
                 memory_pages,
+                memory_max_pages,
             },
             fuel: setup.fuel,
         })
