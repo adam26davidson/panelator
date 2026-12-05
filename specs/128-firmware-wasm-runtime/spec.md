@@ -107,7 +107,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   exception handling, no memory64, no tail calls. WAMR's sources are not the
   project's: they are not formatted, linted or held to the project's
   warnings.
-- AC-2. **Two modes, chosen at build time.** The Kconfig choice
+- AC-2. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: before `wamrc` compiles a module, the AOT compile script checks the memory limits its `.wasm` declares and fails the build on one that breaks the rule. **Two modes, chosen at build time.** The Kconfig choice
   `PANELATOR_WASM_MODE` is `interp` (default: product spec 3.1 prefers the
   interpreter until the measurement says otherwise) or `aot`. `build.sh`
   takes it from the environment variable `PANELATOR_WASM_MODE` (unset:
@@ -143,7 +143,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   The host project builds it with WAMR for Linux in interpreter mode, under
   the sanitizers and clang-tidy as spec 106 AC-5 and AC-6 hold portable
   code; the device builds the same sources.
-- AC-4. **Loading follows the document.** Given a module, the host loads it
+- AC-4. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: the host also refuses, with the token `memory`, a module whose memory declares no maximum or one over 4 pages (in `aot` mode the build refuses it before compiling it). **Loading follows the document.** Given a module, the host loads it
   only when: `pn_abi_version` has the host's major (0) and a minor of at
   most 1; every import is a function of the import table, from `panelator`,
   with the table's signature; the exports are exactly `memory` and the six
@@ -313,7 +313,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
 
 **Tests**
 
-- AC-14. **On the host, in CI.** Under `ctest` with the sanitizers:
+- AC-14. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: item 7 gains the fixtures listed there, and every fixture that is to load declares a maximum of at most 4 pages. **On the host, in CI.** Under `ctest` with the sanitizers:
   1. the four scenes of the suite, run by the widget host with the built
      modules, give for every captured tick the hash in
      `golden/<scene>/frames.json` (31 frames);
