@@ -180,7 +180,7 @@ is the state of section 3's AC-4.
   the driver cannot make never blocks a chain. Given the issue track, or a
   green or pending summary, then the event is as on `main` today, without
   `main`.
-- AC-2. **Main red on the same check blocks the chain.** Given a `checks`
+- AC-2. Amended by [126-main-red-block-bound-and-pending-main-read](../126-main-red-block-bound-and-pending-main-read/spec.md) AC-1: with blocks at MAX_BLOCKS the chain does not block; the re-run and the fix of AC-3 follow. **Main red on the same check blocks the chain.** Given a `checks`
   event with `status: "failed"`, `log` naming check `<name>`, and
   `main.failed` containing `<name>`, on the spec or design track, when the
   machine processes it, then no fix runs: the history gains the entry of
@@ -253,7 +253,7 @@ is the state of section 3's AC-4.
   the verdict is applied as a fix that changed nothing (the fix is counted,
   verify runs, and today's path follows), with the history noting `block
   bound reached`.
-- AC-7. Amended by [125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md) AC-2 and AC-3: a paths condition a fix verdict named also holds once the record is 24 hours of running time old, so that record has a time ceiling. Amended by [070-test-board](../070-test-board/spec.md) AC-6: a `board` condition holds when the test board's state is `ok` or `unknown`. **The loop resumes a blocked issue when its condition holds.** Given
+- AC-7. Amended by [126-main-red-block-bound-and-pending-main-read](../126-main-red-block-bound-and-pending-main-read/spec.md) AC-3: a head of main not yet read is read at once, the same head again after 300 s while its check is pending and after BLOCK_RECHECK_S once it failed. Amended by [125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md) AC-2 and AC-3: a paths condition a fix verdict named also holds once the record is 24 hours of running time old, so that record has a time ceiling. Amended by [070-test-board](../070-test-board/spec.md) AC-6: a `board` condition holds when the test board's state is `ok` or `unknown`. **The loop resumes a blocked issue when its condition holds.** Given
   a `blocked/<issue>.json` record, when a tick runs after its fetch of
   `origin/main`, then the loop tests the condition against main's head:
   `main_green` holds when main's head differs from `main_sha` or the record
