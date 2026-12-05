@@ -1,0 +1,64 @@
+// Static checks of the widget runtime (spec 128 AC-1, AC-3, AC-5).
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+const read = (path: string) => readFileSync(join(root, path), "utf8");
+
+function files(dir: string): string[] {
+  return readdirSync(join(root, dir)).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(join(root, path)).isDirectory() ? files(path) : [path];
+  });
+}
+
+describe("WAMR is pinned once (AC-1)", () => {
+  const commit = read("firmware/wamr-commit.txt").trim();
+
+  it("names a full commit hash", () => {
+    expect(commit).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("is the commit of the component manifest and the lock", () => {
+    const manifest = read("firmware/components/wasm/idf_component.yml");
+    expect(/wasm-micro-runtime:\s+git: \S+\s+version: ([0-9a-f]+)/.exec(manifest)?.[1]).toBe(commit);
+    const lock = read("firmware/dependencies.lock");
+    expect(/\n {2}wasm-micro-runtime:[\s\S]*?\n {4}version: ([0-9a-f]+)/.exec(lock)?.[1]).toBe(commit);
+  });
+
+  it.each(["firmware/test/host/CMakeLists.txt", "firmware/scripts/build-wamrc.sh"])("is read from the file by %s", (path) => {
+    const text = read(path);
+    expect(text).toContain("wamr-commit.txt");
+    // No second pin: no other 40-digit hash in the file.
+    expect(text.match(/\b[0-9a-f]{40}\b/g)).toBeNull();
+  });
+});
+
+describe("the widget host is the only code that touches WAMR (AC-3)", () => {
+  it("no other file of main/ or components/ includes a WAMR header", () => {
+    const wamrHeader = /#\s*include\s*[<"](wasm_export|wasm_c_api|lib_export|wasm_runtime\w*|wasm|aot\w*|bh_\w+)\.h[>"]/;
+    const offenders = [...files("firmware/main"), ...files("firmware/components")]
+      .filter((f) => /\.(c|h|cpp|hpp)$/.test(f) && !f.startsWith("firmware/components/wasm/"))
+      .filter((f) => wamrHeader.test(read(f)));
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("the registered imports are the document's (AC-5)", () => {
+  const valtype: Record<string, string> = { i32: "i", i64: "I" };
+
+  it("has the same names and signatures", () => {
+    const table = read("docs/widget-abi.md").split("## Imports")[1]!.split("\n## ")[0]!;
+    const documented = [...table.matchAll(/^\| `panelator` \| `(\w+)` \|([^|]*)\|([^|]*)\|/gm)].map(([, name, params, result]) => {
+      const types = (cell: string) => [...cell.matchAll(/\bi(?:32|64)\b/g)].map((m) => valtype[m[0]]).join("");
+      return `${name} (${types(params!)})${types(result!)}`;
+    });
+    const registered = [...read("firmware/components/wasm/wh_imports.c").matchAll(/\bIMPORT\((\w+), "([^"]*)"\)/g)].map(
+      ([, name, signature]) => `${name} ${signature}`,
+    );
+    expect(documented).toHaveLength(16);
+    expect(registered).toEqual(documented);
+  });
+});
