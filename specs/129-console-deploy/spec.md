@@ -21,8 +21,10 @@ AC-7 the stack and `console deploy`, sections 5, 6 and 9);
 (`reserveSpend`, and that no `aws` process is spawned outside
 `tools/scheduler/src/aws/`) and section 8 (the `PanelatorDelivery` permission
 set and the pattern for setup only the maintainer can do);
-[030-beyond-github](../030-beyond-github/spec.md) AC-6 (a capability question
-for a credential or funds carries a `request` object);
+[030-beyond-github](../030-beyond-github/spec.md) AC-2 (the credential
+catalogue) and AC-6 (a capability question for a credential or funds carries
+a `request` object, and a request under a new name has its catalogue entry
+added by the implementing PR);
 [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md)
 AC-9 (a permission added to the `PanelatorDelivery` set is asked for as a
 `credential` request named `aws-sso`).
@@ -209,9 +211,8 @@ no test and are shown by the dev-log of AC-8.
   3. `panelator-scheduler console check --url <the printed URL>` passes,
      check 5 reporting sign-in not configured.
   4. The second question: `credential`, `name: console-github-oauth`,
-     `provider: github`, `access` "an OAuth app owned by the maintainer's
-     account; sign-in requests the `read:user` scope and reads only the
-     login", `setup` section 8 step 2 with the URL filled in. The answer is
+     `provider: github`, `access` and `setup` those of the catalogue entry
+     of AC-9 with the URL filled in. The answer is
      the client id. A client id is not a secret; the client secret is never
      asked for in a reply.
   5. `panelator-scheduler console deploy --client-id <id>` (AC-3 refuses it
@@ -245,6 +246,45 @@ no test and are shown by the dev-log of AC-8.
   maintainer's browser and the block on `main`); and that `panelator-scheduler
   console destroy` undoes the deploy and releases the reservation. It holds
   no API key, no client secret and no session id.
+
+**The credential catalogue**
+
+- AC-9. **Both requests name a catalogue entry.** Spec 030 AC-6 has the
+  implementing PR add the entry of a credential asked for under a new name,
+  and the catalogue lists what each credential may reach. In
+  `agents/credentials.yaml`:
+  - the `aws-sso` entry's `access` gains one line, "the statements of
+    `console/infra/pipeline-policy.json` (deploying, checking and destroying
+    the maintainer console, spec 129)", so the list has one source; the
+    assertion of the entry's `access` in
+    `tools/scheduler/test/credentials.test.ts` gains the line;
+  - a new entry `console-github-oauth`: `provider: github`; `purpose` "The
+    GitHub OAuth app the maintainer console signs in with (spec 051 AC-5);
+    its client secret is an SSM parameter of the delivery account, never in
+    the store"; `access` one line, "an OAuth app owned by the maintainer's
+    account; sign-in requests the `read:user` scope and reads only the
+    login"; `used_by: [scheduler]`; `wrapper: none`; `expiry: none`; `check:
+    { builtin: console-sign-in }`; `renew: manual`; `setup` the three steps
+    of section 8 step 2, with `<url>` standing for the console's URL.
+
+  `console-sign-in` joins `BUILTINS` in
+  `tools/scheduler/src/credentials/catalogue.ts`, the `builtin` enum of
+  `schemas/scheduler/credential-catalogue.json` and `PROBES` in `check.ts`,
+  whose context gains the `console` block: given no block or no
+  `github_client_id`, then the result is `skipped` with the reason "console
+  sign-in is not configured"; otherwise it makes check 5 of AC-4 (the same
+  function `console check` calls), `ok` on the 302 carrying the configured
+  client id and `failed` with the status otherwise. It reads nothing from
+  the store, which holds no secret for this entry, as for `claude-login`
+  (spec 118): on `ok` the probe records the entry as held
+  (`store.recordHeld`), as the `claude-auth-status` probe does, so the
+  entry is not reported as a credential that was never set; and
+  `panelator-scheduler cred set console-github-oauth` is refused as it is
+  for `claude-login` (`tools/scheduler/src/actions/cred-set.ts`), with the
+  reason "the client secret is an SSM parameter of the delivery account;
+  see the entry's setup". Tests cover the refusal, the
+  probe's three results and that the catalogue in `agents/credentials.yaml`
+  loads.
 
 ## 4. Design notes and amendments (agent's calls)
 
@@ -280,6 +320,15 @@ so the set gets `ssm:PutParameter` on that one parameter and
 `ssm:DescribeParameters` (names and types only) so the deploy can tell a
 missing secret from a stored one; it gets no action that reads the value.
 The function's role reads it under the account's default `aws/ssm` key.
+
+**The OAuth app is a catalogue entry with a probe.** The second question
+needs a `credential` request (spec 030 AC-6), and a request under a new name
+needs its entry. An entry with `wrapper: none` must have a builtin check, so
+the entry gets the one probe that needs no secret: the sign-in redirect that
+`console check` already makes. That also means a deleted or re-created OAuth
+app shows up in the credential check as a failed entry rather than as a
+maintainer who cannot sign in. The permissions go under the existing
+`aws-sso` entry, as spec 068 AC-9 did for `aws_scale`.
 
 **The domain.** With a domain, spec 051 AC-7 puts the ACM certificate in the
 one stack. CloudFront takes certificates from us-east-1 only, the delivery
@@ -336,6 +385,13 @@ marked instead.
 - `tools/README.md`: the console section (the policy file, `console check`,
   no domain, the block's real example).
 - `agents/scheduler.yaml`: the `console` block (AC-7).
+- `agents/credentials.yaml`: the `aws-sso` line and the
+  `console-github-oauth` entry (AC-9).
+  `tools/scheduler/src/credentials/catalogue.ts` and `check.ts`,
+  `schemas/scheduler/credential-catalogue.json` and
+  `tools/scheduler/src/actions/cred-set.ts`: the `console-sign-in` builtin,
+  its context wherever a check is run, and the `cred set` refusal.
+  `tools/scheduler/test/credentials.test.ts`: its tests.
 - `dev-logs/<date>-console-deploy.md` (AC-8).
 
 As built by #101 and recorded here for spec 051's text: the API's handlers
@@ -347,7 +403,8 @@ serves, so the app can build GitHub links) and `GET /state` returns `login`
 additions are in `schemas/scheduler/console-state.json` and the handler's
 tests on `main`.
 
-No file outside `console/infra/`, `tools/`, `agents/scheduler.yaml` and
+No file outside `console/infra/`, `tools/`, `agents/scheduler.yaml`,
+`agents/credentials.yaml`, `schemas/scheduler/credential-catalogue.json` and
 `dev-logs/` is changed by the implementation. `tools/scheduler/` and
 `agents/` are sensitive paths, so the security review runs on the PR as spec
 006 AC-9 says.
@@ -361,8 +418,9 @@ No file outside `console/infra/`, `tools/`, `agents/scheduler.yaml` and
   earlier reservation alone; a deploy over a `ROLLBACK_COMPLETE` stack
   deleting it first; a deploy with a client id and no stored secret refused
   before reserving; `console check` passing, and failing on each of its five
-  checks in turn, with the key in no output; the recorded chains of
-  `e2e.test.ts` unchanged.
+  checks in turn, with the key in no output; the `console-sign-in` probe
+  skipped without a client id, `ok` on the redirect and `failed` otherwise;
+  the recorded chains of `e2e.test.ts` unchanged.
 - The console is deployed in the delivery account and `console check --url
   <url> --client-id <id>` passes, its output in the dev-log and the PR.
 - `agents/scheduler.yaml` carries the block and `config.test.ts` accepts it.
