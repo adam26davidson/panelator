@@ -173,6 +173,51 @@ describe("a scene (AC-7)", () => {
     expect(err).toMatchObject({ placement: 0, module: "boom", export: "pn_init", tick: 0 });
   });
 
+  it("holds a panel to 1 to 16384 and a placement to 1 to 4096 a side, naming the field (spec 116 AC-4)", async () => {
+    const file = (panel: number[], place: number[]) => ({
+      abi: "0.1",
+      panel: { width: panel[0], height: panel[1] },
+      start_unix_ms: 0,
+      utc_offset_s: 0,
+      ticks: [0],
+      assets: [],
+      placements: [
+        { module: "m", x: 0, y: 0, width: place[0], height: place[1], z: 0, opacity: 255, config: {}, seed: 1 },
+      ],
+    });
+    for (const [size, field] of [
+      [[0, 1], "panel.width"],
+      [[16385, 1], "panel.width"],
+      [[1, 16385], "panel.height"],
+    ] as const) {
+      await expect(sceneOf({ width: size[0], height: size[1] }, [])).rejects.toThrow(field);
+      expect(() => readScene(file([...size], [1, 1]))).toThrow(field);
+    }
+    for (const [size, field] of [
+      [[0, 1], "placements[0].width"],
+      [[4097, 1], "placements[0].width"],
+      [[1, 4097], "placements[0].height"],
+    ] as const) {
+      const place = { width: size[0], height: size[1], spec: {} };
+      await expect(sceneOf({ width: 1, height: 1 }, [place])).rejects.toThrow(field);
+      expect(() => readScene(file([1, 1], [...size]))).toThrow(field);
+    }
+    for (const [width, height] of [
+      [16384, 1],
+      [1, 16384],
+    ] as const) {
+      await expect(sceneOf({ width, height }, [])).resolves.toBeDefined();
+      expect(readScene(file([width, height], [1, 1])).panel).toEqual({ width, height });
+    }
+    for (const [width, height] of [
+      [4096, 1],
+      [1, 4096],
+    ] as const) {
+      await expect(sceneOf({ width: 1, height: 1 }, [{ width, height, spec: {} }])).resolves.toBeDefined();
+      expect(readScene(file([1, 1], [width, height])).placements[0]).toMatchObject({ width, height });
+    }
+  });
+
   it("refuses a panel or a layer that is not a positive integer", async () => {
     await expect(sceneOf({ width: 0, height: 1 }, [])).rejects.toBeInstanceOf(SimulatorError);
     await expect(sceneOf({ width: 1, height: 1.5 }, [])).rejects.toBeInstanceOf(SimulatorError);

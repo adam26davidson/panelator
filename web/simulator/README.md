@@ -12,6 +12,9 @@ and the clock as arguments.
 ## Public functions
 
 - `loadModule(bytes)`: checks the module's form (signatures, memory, start function, version, declarations).
+- `canonicalConfig(config)`: the bytes a module reads as its placement's config, which are the document's canonical
+  form (RFC 8785) whatever order the object's members are in. `createScene` and `readScene` refuse a config that is not
+  JSON data, and a panel or a placement outside the document's size bounds.
 - `parseFont(bdfText)`: the engine holds no font data; it parses the two BDF files it is given.
 - `createScene({ panel, fonts, assets, placements, environment })`, then `scene.step(tick?)`,
   `scene.tick`, `scene.frame`, `scene.panel`, `scene.placements`.

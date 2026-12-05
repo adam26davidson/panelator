@@ -1,4 +1,5 @@
 import { IMPORT_MODULE, MAX_PAGES, PAGE_BYTES } from "./abi.ts";
+import { canonicalConfig } from "./config.ts";
 import { Layer } from "./draw.ts";
 import { SimulatorError } from "./errors.ts";
 import type { Font } from "./font.ts";
@@ -66,7 +67,35 @@ interface Running {
   update: (tick: bigint) => void;
 }
 
-const isPositiveInt = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+/** The document's size bounds: a panel's width and height, and a layer's. */
+export const MAX_PANEL_SIDE = 16384;
+export const MAX_LAYER_SIDE = 4096;
+
+const isSide = (n: unknown, max: number): boolean =>
+  typeof n === "number" && Number.isSafeInteger(n) && n >= 1 && n <= max;
+
+function checkSize(size: { width: number; height: number }, max: number, field: string, placement?: number): void {
+  for (const k of ["width", "height"] as const) {
+    if (!isSide(size[k], max))
+      throw new SimulatorError(`scene: ${field}.${k} is ${size[k]}, not an integer from 1 to ${max}`, {
+        rule: "scene",
+        placement,
+      });
+  }
+}
+
+function configOf(spec: PlacementSpec, index: number): Uint8Array {
+  try {
+    return canonicalConfig(spec.config ?? {});
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    throw new SimulatorError(`scene: placements[${index}].config: ${detail}`, {
+      rule: "config",
+      placement: index,
+      cause,
+    });
+  }
+}
 
 export class Scene {
   readonly panel: { width: number; height: number };
@@ -193,10 +222,7 @@ const bucket = (t: number, hz: number): bigint => (BigInt(t) * BigInt(hz)) / 60n
 /** Builds a scene: instantiates every placement, gives it a layer of its size and calls `pn_init` in the given order. */
 export async function createScene(init: SceneInit): Promise<Scene> {
   const { panel, assets, placements, environment } = init;
-  if (!isPositiveInt(panel.width) || !isPositiveInt(panel.height))
-    throw new SimulatorError(`scene: the panel ${panel.width} by ${panel.height} is not two positive integers`, {
-      rule: "scene",
-    });
+  checkSize(panel, MAX_PANEL_SIDE, "panel");
   for (const a of assets) {
     if (a.bytes.length !== a.width * a.height * 3 * a.frames)
       throw new SimulatorError(
@@ -208,14 +234,10 @@ export async function createScene(init: SceneInit): Promise<Scene> {
   const runs: Running[] = [];
   let scene: Scene | undefined;
   for (const [index, spec] of placements.entries()) {
-    if (!isPositiveInt(spec.width) || !isPositiveInt(spec.height))
-      throw new SimulatorError(`scene: placement ${index} has the size ${spec.width} by ${spec.height}`, {
-        rule: "scene",
-        placement: index,
-      });
+    checkSize(spec, MAX_LAYER_SIDE, `placements[${index}]`, index);
     const name = spec.name ?? `module ${index}`;
     const layer = new Layer(spec.width, spec.height);
-    const config = encodeUtf8(JSON.stringify(spec.config ?? {}));
+    const config = configOf(spec, index);
     const random = environment.random(index);
     const holder = { memory: undefined as unknown as WebAssembly.Memory };
     // Read afresh on every call: growing the memory replaces its buffer.

@@ -1,0 +1,144 @@
+//! A placement's config as a module reads it (the document's "Config"): the canonical form of
+//! RFC 8785, the JSON Canonicalization Scheme.
+
+use std::fmt::Write;
+
+use serde_json::{Map, Value};
+
+/// The bytes `config_len` counts and `config_read` copies: no whitespace, the members of every
+/// object in ascending order of their names as UTF-16 code units, strings and numbers written as
+/// ECMAScript writes them. The order the map holds its members in does not matter.
+///
+/// # Errors
+/// If a number is not a finite double, so the document is not a config.
+pub fn canonical(config: &Map<String, Value>) -> Result<Vec<u8>, String> {
+    let mut out = String::new();
+    object(&mut out, config)?;
+    Ok(out.into_bytes())
+}
+
+fn object(out: &mut String, map: &Map<String, Value>) -> Result<(), String> {
+    let mut members: Vec<(&String, &Value)> = map.iter().collect();
+    members.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+    out.push('{');
+    for (i, (name, v)) in members.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        string(out, name);
+        out.push(':');
+        value(out, v)?;
+    }
+    out.push('}');
+    Ok(())
+}
+
+fn value(out: &mut String, v: &Value) -> Result<(), String> {
+    match v {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => {
+            // An integer becomes the nearest double too.
+            let x = n
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| format!("the number {n} is outside the range of a double"))?;
+            number(out, x);
+        }
+        Value::String(s) => string(out, s),
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                value(out, item)?;
+            }
+            out.push(']');
+        }
+        Value::Object(map) => object(out, map)?,
+    }
+    Ok(())
+}
+
+fn string(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{c}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            '\0'..='\u{1f}' => {
+                // Writing to a String cannot fail.
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// The shortest decimal digits that give `x` (positive, finite) back, and the power of ten of the
+/// first. Of two equally near candidates ECMAScript takes the even one: exact formatting rounds
+/// half to even, Rust's shortest form need not, so the exact rounding is taken when it gives `x`
+/// back.
+fn digits(x: f64) -> (String, i32) {
+    let shortest = format!("{x:e}");
+    let count = shortest
+        .chars()
+        .take_while(|c| *c != 'e')
+        .filter(char::is_ascii_digit)
+        .count();
+    let exact = format!("{x:.*e}", count.saturating_sub(1));
+    let round_trips = exact
+        .parse::<f64>()
+        .is_ok_and(|y| y.to_bits() == x.to_bits());
+    let text = if round_trips { exact } else { shortest };
+    let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+    let mut digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    digits.truncate(digits.trim_end_matches('0').len());
+    (digits, exponent.parse().unwrap_or(0))
+}
+
+/// ECMAScript's `Number::toString` of a finite double.
+fn number(out: &mut String, x: f64) {
+    if x == 0.0 {
+        // -0 too.
+        out.push('0');
+        return;
+    }
+    if x < 0.0 {
+        out.push('-');
+    }
+    let (digits, exponent) = digits(x.abs());
+    let k = i32::try_from(digits.len()).unwrap_or(i32::MAX);
+    // The value is 0.<digits> times ten to the n.
+    let n = exponent + 1;
+    let zeros = |count: i32| "0".repeat(usize::try_from(count).unwrap_or(0));
+    if k <= n && n <= 21 {
+        out.push_str(&digits);
+        out.push_str(&zeros(n - k));
+    } else if 0 < n && n <= 21 {
+        let (whole, fraction) = digits.split_at(usize::try_from(n).unwrap_or(0));
+        out.push_str(whole);
+        out.push('.');
+        out.push_str(fraction);
+    } else if -6 < n && n <= 0 {
+        out.push_str("0.");
+        out.push_str(&zeros(-n));
+        out.push_str(&digits);
+    } else {
+        let (first, rest) = digits.split_at(1);
+        out.push_str(first);
+        if !rest.is_empty() {
+            out.push('.');
+            out.push_str(rest);
+        }
+        // Writing to a String cannot fail.
+        let _ = write!(out, "e{:+}", n - 1);
+    }
+}
