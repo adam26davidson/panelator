@@ -196,6 +196,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "panelator-assemble-fixtures"
+version = "0.1.0"
+dependencies = [
+ "wat",
+]
+
+[[package]]
 name = "panelator-test-host"
 version = "0.1.0"
 dependencies = [

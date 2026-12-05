@@ -1,0 +1,244 @@
+/* The widget host with WAMR on Linux (spec 128 AC-14 items 1, 6, 7, 8, 9). */
+#include <stdio.h>
+#include <string.h>
+
+#include "golden_generated.h"
+#include "host_platform.h"
+#include "pc_lines.h"
+#include "pn_tables.h"
+#include "unity.h"
+#include "wh_range.h"
+
+#define BUDGET_US 20000U
+
+void setUp(void) {
+}
+void tearDown(void) {
+}
+
+static char s_lines[64][256];
+static size_t s_count;
+
+static void collect(void* ctx, const char* line) {
+  (void)ctx;
+  TEST_ASSERT_TRUE(s_count < 64U);
+  (void)snprintf(s_lines[s_count++], sizeof s_lines[0], "%s", line);
+}
+
+static void the_suite_gives_the_golden_frames(void) {
+  s_count = 0;
+  wh_conformance_run(pn_conformance_scenes, pn_conformance_count, collect, NULL);
+  const size_t golden = sizeof k_golden_lines / sizeof k_golden_lines[0];
+  TEST_ASSERT_EQUAL_UINT(31, golden);
+  TEST_ASSERT_EQUAL_UINT(golden + 1U, s_count);
+  for (size_t i = 0; i < golden; i++) {
+    printf("%s\n", s_lines[i]);
+    TEST_ASSERT_EQUAL_STRING(k_golden_lines[i], s_lines[i]);
+  }
+  printf("%s\n", s_lines[golden]);
+  TEST_ASSERT_EQUAL_INT(0, strncmp(s_lines[golden], "panelator conformance scenes=4 frames=31 errors=0 ms=", 53));
+}
+
+static void the_range_rule(void) {
+  const uint64_t page = 65536;
+  const struct {
+    int32_t ptr;
+    int32_t n;
+    bool ok;
+  } rows[] = {{65536, 0, true},  {65537, 0, false},     {70000, 0, false},      {-1, 0, false},         {16, -1, false}, {65530, 6, true},
+              {65530, 7, false}, {0, INT32_MAX, false}, {-1, INT32_MAX, false}, {16, INT32_MIN, false}, {0, 65536, true}};
+  for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+    TEST_ASSERT_EQUAL_MESSAGE(rows[i].ok, wh_range_ok(rows[i].ptr, rows[i].n, page), "row");
+  }
+}
+
+static const pn_blob_t* module_named(const char* name) {
+  for (size_t i = 0; i < pn_module_count; i++) {
+    if (strcmp(pn_modules[i].name, name) == 0) {
+      return &pn_modules[i];
+    }
+  }
+  TEST_FAIL_MESSAGE(name);
+  return NULL;
+}
+
+static wh_placement_def_t placement_of(const char* name) {
+  const pn_blob_t* blob = module_named(name);
+  return (wh_placement_def_t){.module_name = name,
+                              .module = blob->data,
+                              .module_len = blob->len,
+                              .width = 4,
+                              .height = 4,
+                              .opacity = 255,
+                              .config = "{}",
+                              .config_len = 2,
+                              .seed = 1};
+}
+
+static uint64_t s_error_tick;
+static uint32_t s_errors;
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the callback's signature
+static void on_error(void* ctx, size_t index, uint64_t tick) {
+  (void)ctx;
+  (void)index;
+  s_error_tick = tick;
+  s_errors++;
+}
+
+static const wh_scene_options_t k_live = {.init_budget_us = BUDGET_US * 5U, .update_budget_us = BUDGET_US, .on_error = on_error};
+
+static wh_scene_t* scene_of(const wh_placement_def_t* placements, size_t count) {
+  static wh_scene_def_t def;
+  def = (wh_scene_def_t){.placements = placements, .count = count};
+  s_errors = 0;
+  wh_scene_t* scene = wh_scene_create(&def, &k_live);
+  TEST_ASSERT_NOT_NULL(scene);
+  return scene;
+}
+
+static void each_rule_refuses_with_its_token(void) {
+  const char* const names[] = {"version", "import", "export", "start", "memory", "declaration", "load"};
+  for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+    const wh_placement_def_t placement = placement_of(names[i]);
+    wh_scene_t* scene = scene_of(&placement, 1);
+    TEST_ASSERT_EQUAL_STRING(names[i], wh_error_token(wh_scene_state(scene, 0).error));
+    wh_scene_destroy(scene);
+  }
+  wh_placement_def_t missing = placement_of("version");
+  missing.module = NULL;
+  wh_scene_t* scene = scene_of(&missing, 1);
+  TEST_ASSERT_EQUAL_STRING("load", wh_error_token(wh_scene_state(scene, 0).error));
+  wh_scene_destroy(scene);
+}
+
+static bool all_black(const pc_fb_t* fb) {
+  for (size_t i = 0; i < (size_t)fb->width * fb->height * 3U; i++) {
+    if (fb->pixels[i] != 0U) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static void memory_grows_to_four_pages_and_no_further(void) {
+  const wh_placement_def_t placement = placement_of("grow");
+  wh_scene_t* scene = scene_of(&placement, 1);
+  /* pn_init traps unless the first grow succeeds and the one past 4 pages returns -1. */
+  TEST_ASSERT_EQUAL_STRING("ok", wh_error_token(wh_scene_state(scene, 0).error));
+  TEST_ASSERT_EQUAL_UINT8(255, wh_scene_layer(scene, 0)[1]);
+  wh_scene_destroy(scene);
+}
+
+static void an_out_of_range_argument_traps_and_the_layer_is_not_composed(void) {
+  const char* const names[] = {"text-range", "config-range"};
+  for (size_t i = 0; i < 2U; i++) {
+    const wh_placement_def_t placement = placement_of(names[i]);
+    wh_scene_t* scene = scene_of(&placement, 1);
+    uint8_t pixels[4 * 4 * 3];
+    pc_fb_t fb = {.width = 4, .height = 4, .pixels = pixels};
+    wh_scene_compose(scene, &fb);
+    TEST_ASSERT_FALSE(all_black(&fb)); /* pn_init filled the layer red */
+    wh_scene_step(scene, 0);
+    TEST_ASSERT_EQUAL_STRING("trap", wh_error_token(wh_scene_state(scene, 0).error));
+    TEST_ASSERT_EQUAL_UINT(1, s_errors);
+    wh_scene_compose(scene, &fb);
+    TEST_ASSERT_TRUE(all_black(&fb));
+    wh_scene_destroy(scene);
+  }
+}
+
+static void a_call_over_its_budget_has_that_frame_skipped(void) {
+  const wh_placement_def_t placements[] = {placement_of("overrun"), placement_of("counter")};
+  host_random_calls = 0;
+  host_time_calls = 0;
+  wh_scene_t* scene = scene_of(placements, 2);
+  uint8_t before[4 * 4 * 4];
+  memcpy(before, wh_scene_layer(scene, 0), sizeof before);
+  TEST_ASSERT_EQUAL_UINT(1, host_random_calls); /* the first pn_init */
+  for (uint64_t tick = 0; tick < 3U; tick++) {
+    wh_scene_step(scene, tick);
+    TEST_ASSERT_EQUAL_MEMORY(before, wh_scene_layer(scene, 0), sizeof before);
+    TEST_ASSERT_EQUAL_UINT32(tick + 1U, wh_scene_state(scene, 0).overruns);
+    /* A fresh instance's pn_init ran before each update after the first. */
+    TEST_ASSERT_EQUAL_UINT32(tick + 1U, host_random_calls);
+    TEST_ASSERT_EQUAL_UINT32(tick + 1U, host_time_calls);
+    TEST_ASSERT_EQUAL_STRING("ok", wh_error_token(wh_scene_state(scene, 0).error));
+  }
+  wh_scene_destroy(scene);
+}
+
+static void a_pn_init_over_its_budget_ends_the_placement(void) {
+  const wh_placement_def_t placement = placement_of("init-overrun");
+  wh_scene_t* scene = scene_of(&placement, 1);
+  TEST_ASSERT_EQUAL_STRING("budget", wh_error_token(wh_scene_state(scene, 0).error));
+  wh_scene_destroy(scene);
+}
+
+static void the_budget_check_line(void) {
+  s_count = 0;
+  const pn_blob_t* blob = module_named("overrun");
+  wh_budget_check(blob->data, blob->len, BUDGET_US, collect, NULL);
+  TEST_ASSERT_EQUAL_UINT(1, s_count);
+  printf("%s\n", s_lines[0]);
+  TEST_ASSERT_EQUAL_INT(0, strncmp(s_lines[0], "panelator budget budget_us=20000 ended_us=", 42));
+  TEST_ASSERT_NOT_NULL(strstr(s_lines[0], " result=overrun"));
+}
+
+static void the_line_texts(void) {
+  char line[256];
+  const pc_runtime_line_t runtime = {.wamr = "2.4.6", .mode = "interp", .mem = "psram", .budget_us = 4000, .placements = 3};
+  pc_format_runtime(line, sizeof line, &runtime);
+  TEST_ASSERT_EQUAL_STRING("panelator runtime wamr=2.4.6 mode=interp mem=psram budget_us=4000 placements=3", line);
+  pc_format_runtime_error(line, sizeof line, "start");
+  TEST_ASSERT_EQUAL_STRING("panelator runtime error=start", line);
+  pc_placement_line_t placement = {.scene = "spike",
+                                   .module = "spike-clock",
+                                   .i = 1,
+                                   .x = -1,
+                                   .y = 2,
+                                   .w = 64,
+                                   .h = 32,
+                                   .z = 1,
+                                   .opacity = 200,
+                                   .hz = 1,
+                                   .detail = "ok",
+                                   .tick = -1};
+  pc_format_placement(line, sizeof line, &placement);
+  TEST_ASSERT_EQUAL_STRING(
+      "panelator placement scene=spike i=1 module=spike-clock x=-1 y=2 w=64 h=32 z=1 opacity=200 hz=1 state=running detail=ok", line);
+  placement.detail = "trap";
+  placement.tick = 60;
+  pc_format_placement(line, sizeof line, &placement);
+  TEST_ASSERT_EQUAL_STRING(
+      "panelator placement scene=spike i=1 module=spike-clock x=-1 y=2 w=64 h=32 z=1 opacity=200 hz=1 state=error detail=trap tick=60",
+      line);
+  pc_format_frame(line, sizeof line, "spike", 599, "ab");
+  TEST_ASSERT_EQUAL_STRING("panelator frame scene=spike tick=599 sha256=ab", line);
+  const pc_conformance_line_t conformance = {.scenes = 4, .frames = 31, .errors = 0, .ms = 812};
+  pc_format_conformance(line, sizeof line, &conformance);
+  TEST_ASSERT_EQUAL_STRING("panelator conformance scenes=4 frames=31 errors=0 ms=812", line);
+  pc_format_budget(line, sizeof line, 4000, 4100, "overrun");
+  TEST_ASSERT_EQUAL_STRING("panelator budget budget_us=4000 ended_us=4100 result=overrun", line);
+  TEST_ASSERT_EQUAL_INT(-1, pc_format_budget(line, 10, 4000, 4100, "overrun"));
+  TEST_ASSERT_EQUAL_STRING("", line);
+}
+
+int main(void) {
+  if (!wh_start(host_platform())) {
+    return 1;
+  }
+  UNITY_BEGIN();
+  RUN_TEST(the_suite_gives_the_golden_frames);
+  RUN_TEST(the_range_rule);
+  RUN_TEST(each_rule_refuses_with_its_token);
+  RUN_TEST(memory_grows_to_four_pages_and_no_further);
+  RUN_TEST(an_out_of_range_argument_traps_and_the_layer_is_not_composed);
+  RUN_TEST(a_call_over_its_budget_has_that_frame_skipped);
+  RUN_TEST(a_pn_init_over_its_budget_ends_the_placement);
+  RUN_TEST(the_budget_check_line);
+  RUN_TEST(the_line_texts);
+  const int failed = UNITY_END();
+  wh_stop();
+  return failed;
+}
