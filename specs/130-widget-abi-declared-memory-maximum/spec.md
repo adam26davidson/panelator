@@ -5,15 +5,16 @@ design needs no maintainer approval (delivery-system design section 11).
 Marks [spec 107](../107-widget-abi-and-rust-sdk/spec.md) AC-3,
 [spec 115](../115-simulator-engine/spec.md) AC-3 (the criterion and its
 Growth paragraph), AC-7, AC-13 and AC-19, and
-[spec 128](../128-firmware-wasm-runtime/spec.md) AC-4 and AC-14 (amended;
-the Growth paragraph superseded).
+[spec 128](../128-firmware-wasm-runtime/spec.md) AC-2, AC-4 and AC-14
+(amended; the Growth paragraph is spec 115's and is superseded).
 Class: bug. Domain: backend *(agent's call, as in
 [spec 116](../116-widget-abi-host-rules/spec.md): the work lies in `docs/`,
 `sdk/`, `web/simulator/` and, in AC-6's first case, the firmware's widget
 host, and the plan stage picks the implementation profile by where it lies;
 this line says `backend` because the spec changes no pixel of any frame and
 no page, so it has no screen to name)*. Sensitive path, in AC-6's first case
-only: the WASM sandbox host `firmware/components/wasm/`, under
+only: the WASM sandbox host `firmware/components/wasm/` and the build's
+check and compile scripts in `firmware/scripts/wasm/`, both under
 `firmware/**/wasm/**` (process-spec section 5).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
@@ -52,7 +53,9 @@ module to behave the same in all three.
 
 After this spec the limit is a rule of the module's form: a module's memory
 declares a maximum, and the maximum is at most 4 pages. Every host reads
-that from the module at load and refuses one without it, naming the rule.
+that from the module at load and refuses one without it, naming the rule;
+the firmware built ahead of time (spec 128's `aot` mode), which holds no
+module's bytes to read, has its build refuse the module instead (AC-6).
 `memory.grow` past the declared maximum then returns -1 by WebAssembly's own
 rule, in every engine, with no help from the host. The engine's "end the
 run" branch and its "known limit" go away, and each host has a test of the
@@ -201,16 +204,40 @@ memory section gives. *A page* is 65536 bytes.
 
 - AC-6. **The firmware host follows AC-1.** Given `firmware/components/wasm/`
   is on `main` when this is implemented (the pull request of issue #431 has
-  merged), then the same pull request changes it:
-  - a module whose memory declares no maximum, or one over 4 pages, is
-    refused with the token `memory` of spec 128 AC-4, in both execution
-    modes, and no export other than the four declarations has been called;
-  - the maximum the check reads is the one the module's memory section
-    declares. Given WAMR's inspection reports something else for some
-    module (a default in place of "no maximum", or limits its loader
-    rewrote for a module that holds no `memory.grow`), then the loader
-    reads the two limits from the module's bytes itself, as the engine
-    does;
+  merged), then the same pull request changes it. In both modes of spec 128
+  AC-2 the rule is applied to the limits the memory section of the module's
+  `.wasm` declares; the modes differ in where that file can be read:
+  - **`interp`** (the image holds the `.wasm`): the loader refuses a module
+    whose memory declares no maximum, or one over 4 pages, with the token
+    `memory` of spec 128 AC-4, and no export other than the four
+    declarations has been called. Given WAMR's inspection reports something
+    other than what the section declares (a default in place of "no
+    maximum", or limits its loader rewrote for a module that holds no
+    `memory.grow`), then the loader reads the two limits from the module's
+    bytes itself, as the engine does;
+  - **`aot`** (the image holds only the file `wamrc` made): the build
+    refuses. The device has no memory section to read, and `wamrc` loads a
+    module with WAMR's loader, so the AOT file need not carry the declared
+    limits. The AOT compile script of spec 128 AC-2 therefore reads the two
+    limits from each `.wasm` it is given and checks them before `wamrc`
+    runs on it. Given a module that breaks the rule, then the script exits
+    non-zero with a message naming the file, the token `memory` and the
+    declared limits, `wamrc` is not run on that module, and `build.sh`
+    fails, so no image is made. Every module of an `aot` image passes
+    through this script (spec 128 AC-2, AC-9 and AC-12: they are all
+    compiled at build time), so such an image holds no module the other
+    hosts refuse. The loader's inspection check on the device may stay as a
+    second bound; it must load every module that passed the build's check;
+  - the check of the `aot` case is a program of Python's standard library
+    only, and it and the compile script are in `firmware/scripts/wasm/`
+    *(agent's call: the check is part of the sandbox boundary, so it and
+    the call to it sit under a sensitive path, as spec 128 section 5 asks
+    of such code)*;
+  - a host test under `ctest`, with no `wamrc` build, runs the compile
+    script itself with a stand-in for `wamrc` that records its calls: for
+    each of the three refused fixtures below the script fails with
+    `memory` in its message and the stand-in is not called; for a fixture
+    declaring `1 4` the script succeeds and the stand-in is called for it;
   - the host tests of spec 128 AC-14 item 7 gain fixtures refused with
     `memory`: one declaring no maximum that calls `memory.grow`, one
     declaring no maximum that holds no `memory.grow` instruction, and one
@@ -222,8 +249,8 @@ memory section gives. *A page* is 65536 bytes.
 
   Given `firmware/components/wasm/` is not on `main` then, the pull request
   changes the document, the host and the engine only, and the firmware host
-  arrives following spec 128 as marked: its AC-4 and AC-14 point here, and
-  this criterion's list is then part of that work.
+  arrives following spec 128 as marked: its AC-2, AC-4 and AC-14 point
+  here, and this criterion's list is then part of that work.
 
 **Builders and the suite**
 
@@ -272,6 +299,14 @@ maximum required, "initial over 4" is always also "no maximum" or "maximum
 over 4" (or not valid WebAssembly). One rule, one message that gives both
 declared limits.
 
+**Why `aot` is checked at build time.** The rule is about the `.wasm`, and
+in `aot` mode the build is the last place that has it: the image carries
+spec 128's compiled files, into which WAMR's loader may have written a
+maximum of its own. Today every module of an image is fixed at build time,
+so a refusal there turns away the same modules as a refusal at load, only
+earlier. A later child that brings an `aot` board a module by another way
+has to apply the rule to the `.wasm` before compiling it.
+
 **Why the version stays 0.1.** AC-2 gives the reasons; ADR 0021 decision 3
 records them. The document's rule that a breaking change bumps the major
 stands and is not reworded.
@@ -300,9 +335,14 @@ Changed:
   the other tests under `web/simulator/src/` that assemble a memory of
   their own, `web/simulator/README.md` (AC-5).
 - In AC-6's first case: `firmware/components/wasm/` (the loader's memory
-  check; a sensitive path, so the diff gets the security review) and
-  `firmware/test/host/` (the fixtures under
-  `firmware/test/host/fixtures/` and the test that names them).
+  check) and `firmware/scripts/wasm/` (the build's memory check, new, and
+  the AOT compile script, moved there from `firmware/scripts/`), both
+  sensitive paths, so the diff gets the security review;
+  `firmware/scripts/build.sh` and whatever else names the compile script's
+  path (`firmware/README.md`, the static tests under `tools/hil/test/`);
+  and `firmware/test/host/` (the fixtures under
+  `firmware/test/host/fixtures/`, the test that names them, the test of
+  the compile script and its entry in the CMake project).
 - `sdk/rust/README.md`, `sdk/conformance/README.md` (AC-7).
 
 `LoadedModule` (the engine's public type) loses `growthBounded`; nothing in
@@ -318,7 +358,7 @@ first case.
 Marks made by this spec's pull request: spec 107 AC-3 (`Amended by [130]
 AC-1`); spec 115 AC-3 (`Amended by [130] AC-5`), its Growth paragraph
 (`Superseded by [130] AC-5`), AC-7 (`AC-5`), AC-13 (`AC-5`) and AC-19
-(`AC-5`); spec 128 AC-4 (`AC-6`) and AC-14 (`AC-6`).
+(`AC-5`); spec 128 AC-2 (`AC-6`), AC-4 (`AC-6`) and AC-14 (`AC-6`).
 
 ## 6. Verification
 
@@ -329,7 +369,9 @@ AC-1`); spec 115 AC-3 (`Amended by [130] AC-5`), its Growth paragraph
 - The tests of AC-4 and AC-5 (and of AC-6 in its first case) fail when the
   rule is broken: the implementation says which test went red when the
   check for a missing maximum was removed locally, and which when `<= 4`
-  was made `<= 5`, in each host it changed.
+  was made `<= 5`, in each host it changed; for the firmware that is the
+  loader's check and the build's check, each broken on its own, and also
+  the compile script's call of the check removed.
 - `git diff --stat main -- sdk/conformance/golden sdk/conformance/scenes sdk/conformance/assets sdk/conformance/fonts sdk/conformance/config .cargo widgets sdk/rust/panelator-widget`
   is empty (AC-8).
 - `panelator-test-host inspect target/widgets/spike-clock.wasm` prints an

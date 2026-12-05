@@ -40,7 +40,12 @@ stands and is unbounded in a browser.
    or one over 4 pages**, naming the rule. `memory.grow` past the declared
    maximum then returns -1 by WebAssembly's own rule, in every engine; no
    host caps growth itself, and the browser engine's check after each call
-   goes away.
+   goes away. One host refuses earlier than load: firmware built ahead of
+   time (spec 128's `aot` mode) holds compiled files and no `.wasm`, and
+   WAMR's loader, which the compiler runs too, rewrites the maximum of a
+   module that holds no `memory.grow`. Its build therefore applies the
+   rule to each `.wasm` before compiling it, and makes no image from one
+   that breaks it.
 3. **The version stays 0.1.** The document calls the memory limit a draft
    in the bullet that states it, so 0.1 did not fix it. Every module in the
    repository, and every module built with the SDK's settings, conforms
@@ -84,7 +89,8 @@ stands and is unbounded in a browser.
 - The memory cap can be read from a module's bytes without running it, so
   the backend's check of an upload (product spec 9.1) is the same rule.
 - When `runtime-spike-measurement` publishes the widget budget, the number
-  changes in one place per host: the load check.
+  changes in one place per host: the load check (in the firmware, the
+  loader's and the `aot` build's).
 - The reference host's store limit and the firmware's instantiation cap
   become a second bound that the load check makes unreachable; a host may
   keep it.
