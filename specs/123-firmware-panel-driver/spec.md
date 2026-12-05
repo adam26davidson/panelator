@@ -303,7 +303,7 @@ configuration")
   `min_refresh_hz`. Any difference, an `error=` line, or no line fails the
   test with the line seen (or with what was waited for). Given no banner was
   seen, the test is skipped with a message; `boot-banner` already failed.
-- AC-14. **HIL test `frame-rate`.** Given a flashing run in which the panel
+- AC-14. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-17: given a conformance line was seen, the status line set aside is the first after it, and the timeout counts from it. **HIL test `frame-rate`.** Given a flashing run in which the panel
   line was seen, then the test reads status lines until the `frame_rate`
   timeout, sets aside the first one after the banner (it covers start-up),
   and takes the next two. It passes when, in both, `fps` is within
