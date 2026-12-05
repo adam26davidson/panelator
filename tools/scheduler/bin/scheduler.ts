@@ -190,12 +190,14 @@ if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
   // Spec 051 AC-7: the hosting goes through spec 022's reservation and `aws` wrapper.
   const {deployConsole,destroyConsole}=await import('../src/console/deploy.ts');
   try {
+    // Spec 129 AC-2: refused before any `aws` call and before reserving, rather than deploying without the domain.
+    if(args[1]==='deploy'&&args.some(a=>/^--(domain|hosted-zone)(=|$)/.test(a)))throw new Error('a custom domain is not supported (spec 129, specs/129-console-deploy/spec.md); deploy without --domain and --hosted-zone');
     if(args[1]==='destroy')await destroyConsole(awsContext);
     else {
       const {execSync}=await import('node:child_process');
       const consoleDir=join(repoRoot,'console');
       const credentialsPath=cfg.console?.credentials_path??expandHome('~/.config/panelator/console.json');
-      await deployConsole({ctx:awsContext,maintainer:cfg.maintainer,clientId:cfg.console?.github_client_id??flag('--client-id')??'',credentialsPath,domain:flag('--domain'),hostedZoneId:flag('--hosted-zone'),
+      await deployConsole({ctx:awsContext,maintainer:cfg.maintainer,clientId:cfg.console?.github_client_id??flag('--client-id')??'',credentialsPath,
         templatePath:join(consoleDir,'infra','stack.yaml'),print:l=>console.log(l),
         build:async()=>{
           execSync('pnpm -F @panelator/console build',{cwd:repoRoot,stdio:'inherit'});

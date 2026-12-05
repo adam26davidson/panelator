@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -417,7 +418,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 });
 
-describe("console destroy and domain (spec 051 AC-7)", () => {
+describe("console destroy (spec 051 AC-7) and the refused domain", () => {
   const w0 = async () => {
     const w = await awsWorld({ cap: 100 });
     writeFileSync(join(w.dir, "fixtures", "stack.json"), JSON.stringify(stackJson));
@@ -439,11 +440,19 @@ describe("console destroy and domain (spec 051 AC-7)", () => {
     expect(w.calls().some((c) => c[1] === "delete-stack")).toBe(false);
     expect(open(w)).toBe(0);
   });
-  it("refuses a domain outside us-east-1 before reserving anything", async () => {
-    const w = await awsWorld({ cap: 100 });
-    await expect(deployConsole({ ctx: w.ctx, maintainer: "me", clientId: "c", domain: "x.example", credentialsPath: join(w.dir, "c.json"), templatePath: "t", build: async () => ({ appDir: "a", lambdaZip: "z" }), print: () => {} })).rejects.toThrow(/us-east-1/);
-    expect(w.calls()).toEqual([]);
-  });
+  it.each([["--domain", "x.example"], ["--hosted-zone", "Z123"]])("refuses `console deploy %s` before any aws call or reservation (spec 129 AC-2)", (name, value) => {
+    const root = mkdtempSync(join(tmpdir(), "console-bin-"));
+    const state = join(root, "state");
+    const marker = join(root, "aws-called");
+    writeFileSync(join(root, "aws"), `#!/bin/sh\necho "$@" >> '${marker}'\n`, { mode: 0o755 });
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({ repo: "o/r", maintainer: "m", state_dir: state, app: { id: 1, installation_id: 1, private_key_path: join(root, "key.pem"), bot_login: "bot[bot]" }, credentials: { dir: join(root, "credentials") }, aws: { profile: "p", account_id: "123456789012", region: "us-east-2" } }));
+    const r = spawnSync(process.execPath, ["tools/scheduler/bin/scheduler.ts", "console", "deploy", name, value, "--config", config], { encoding: "utf8", timeout: 25_000, env: { ...process.env, HOME: root, PATH: `${root}:${process.env.PATH}` } });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("a custom domain is not supported (spec 129");
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(join(state, "aws", "ledger.json"))).toBe(false);
+  }, 30_000);
 });
 
 describe("console/infra/stack.yaml routing", () => {
@@ -453,11 +462,10 @@ describe("console/infra/stack.yaml routing", () => {
     for (const p of ["/auth/*", "/state", "/changes*"]) expect(yaml).toContain(`PathPattern: ${p}`);
     expect(yaml).toContain("sign-in-refused");
   });
-  it("stays inside the IAM actions of spec 051 section 9 step 2 and creates the domain's hosted zone", () => {
+  it("stays inside the IAM actions of spec 051 section 9 step 2", () => {
     const yaml = readFileSync("console/infra/stack.yaml", "utf8");
     expect(yaml).not.toContain("ManagedPolicyArns"); // would need iam:AttachRolePolicy
     expect(yaml).toContain("logs:PutLogEvents");
-    expect(yaml).toContain("AWS::Route53::HostedZone");
   });
 });
 
@@ -466,7 +474,12 @@ describe("console/infra/stack.yaml", () => {
     const yaml = readFileSync("console/infra/stack.yaml", "utf8");
     const t = parseYaml(yaml, { customTags: ["!Ref", "!Sub", "!GetAtt", "!If", "!Not", "!Equals"].map((tag) => ({ tag, resolve: (v: unknown) => v })) as never }) as { Parameters: Record<string, Record<string, unknown>>; Resources: Record<string, { Type: string }> };
     const types = Object.values(t.Resources).map((r) => r.Type);
-    for (const need of ["AWS::S3::Bucket", "AWS::CloudFront::Distribution", "AWS::ApiGatewayV2::Api", "AWS::Lambda::Function", "AWS::DynamoDB::Table", "AWS::IAM::Role", "AWS::Route53::RecordSet", "AWS::CertificateManager::Certificate"]) expect(types).toContain(need);
+    for (const need of ["AWS::S3::Bucket", "AWS::CloudFront::Distribution", "AWS::ApiGatewayV2::Api", "AWS::Lambda::Function", "AWS::DynamoDB::Table", "AWS::IAM::Role"]) expect(types).toContain(need);
+    // Spec 129 AC-2: no domain in the stack.
+    expect(types.filter((x) => /^AWS::(Route53|CertificateManager)::/.test(x))).toEqual([]);
+    for (const gone of ["HostedZone", "Certificate", "DnsRecord"]) expect(t.Resources).not.toHaveProperty(gone);
+    expect(Object.keys(t.Parameters)).toEqual(["MaintainerLogin", "GithubClientId", "ApiKeyHash"]);
+    expect(yaml).toContain("CloudFrontDefaultCertificate: true");
     expect(t.Parameters.ApiKeyHash.NoEcho).toBe(true);
     expect(existsSync("console/infra/stack.yaml")).toBe(true);
   });

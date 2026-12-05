@@ -10,12 +10,10 @@ import type { ConsoleConfig } from "../config.ts";
 /**
  * What the console costs a month, in USD (spec 051 AC-7). CloudFront, S3, Lambda, API Gateway and DynamoDB at one user's
  * traffic sit in or near the free tiers; the held change poll is the largest line: about 3,000 requests a day at 25 s each,
- * each reading DynamoDB every 2 seconds (about 40,000 reads a day, on-demand, well under 0.50 USD a month), plus a hosted
- * zone at 0.50 USD when a domain is used, plus the rest of the lines rounded up. The reservation holds the ledger to it.
+ * each reading DynamoDB every 2 seconds (about 40,000 reads a day, on-demand, well under 0.50 USD a month), plus the rest of
+ * the lines rounded up. The reservation holds the ledger to it.
  */
 export const CONSOLE_MONTHLY_USD = 2;
-/** The Route 53 hosted zone a domain adds, in USD a month (added to the reservation). */
-export const DOMAIN_MONTHLY_USD = 0.5;
 export const CONSOLE_WHAT = "maintainer console (CloudFront, Lambda, DynamoDB)";
 export const STACK_NAME = "panelator-console";
 
@@ -26,8 +24,6 @@ export interface DeployOptions {
   maintainer: string;
   clientId: string;
   credentialsPath: string;
-  domain?: string;
-  hostedZoneId?: string;
   templatePath: string;
   /** Builds the app and the Lambda bundle; returns the directory of the app and the zip of the function. */
   build: () => Promise<{ appDir: string; lambdaZip: string }>;
@@ -65,16 +61,14 @@ async function outputs(ctx: AwsContext): Promise<Record<string, string> | null> 
 export async function deployConsole(o: DeployOptions): Promise<{ url: string }> {
   const { ctx } = o;
   if (!ctx.cli) throw new Error("aws is off: no aws block in agents/scheduler.yaml");
-  // CloudFront takes certificates only from us-east-1 and the console is one stack, so a domain needs that region.
-  if (o.domain && ctx.config?.region !== "us-east-1") throw new Error(`a domain needs the aws region us-east-1 (CloudFront takes certificates only from there); the configured region is ${ctx.config?.region ?? "unset"}`);
   let reservation = await held(ctx);
   if (!reservation) {
-    const r = await reserveSpend(ctx, { what: CONSOLE_WHAT, expected_monthly_usd: CONSOLE_MONTHLY_USD + (o.domain ? DOMAIN_MONTHLY_USD : 0), why: "The charter requires a secure, hosted, mobile-friendly interface for the maintainer; the console is that interface.", by: "console deploy" });
+    const r = await reserveSpend(ctx, { what: CONSOLE_WHAT, expected_monthly_usd: CONSOLE_MONTHLY_USD, why: "The charter requires a secure, hosted, mobile-friendly interface for the maintainer; the console is that interface.", by: "console deploy" });
     if (!r.ok) throw new Error(`reservation refused: ${r.reason}`);
     reservation = r.id;
   }
   const key = (await readKey(o.credentialsPath)) ?? randomBytes(32).toString("hex");
-  const overrides = [`MaintainerLogin=${o.maintainer}`, `GithubClientId=${o.clientId}`, `ApiKeyHash=${hashOf(key)}`, ...(o.domain ? [`DomainName=${o.domain}`, `HostedZoneId=${o.hostedZoneId ?? ""}`] : [])];
+  const overrides = [`MaintainerLogin=${o.maintainer}`, `GithubClientId=${o.clientId}`, `ApiKeyHash=${hashOf(key)}`];
   await ctx.cli.runText(["cloudformation", "deploy", "--stack-name", STACK_NAME, "--template-file", o.templatePath, "--capabilities", "CAPABILITY_NAMED_IAM", "--no-fail-on-empty-changeset", "--parameter-overrides", ...overrides], { timeoutMs: 30 * 60_000 });
   const out = await outputs(ctx);
   if (!out?.BucketName || !out.DistributionId || !out.FunctionName || !out.ConsoleUrl) throw new Error("the stack did not report its outputs");

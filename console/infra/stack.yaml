@@ -13,18 +13,6 @@ Parameters:
     Type: String
     NoEcho: true
     Description: SHA-256 hex of the scheduler's API key.
-  DomainName:
-    Type: String
-    Default: ""
-    Description: Optional domain; with it the stack adds a certificate and a Route 53 record. CloudFront certificates must live in us-east-1, so deploy the stack there when a domain is used.
-  HostedZoneId:
-    Type: String
-    Default: ""
-    Description: An existing Route 53 hosted zone of the domain; empty, the stack creates one (point the registrar's name servers at it).
-
-Conditions:
-  HasDomain: !Not [!Equals [!Ref DomainName, ""]]
-  CreateZone: !And [!Not [!Equals [!Ref DomainName, ""]], !Equals [!Ref HostedZoneId, ""]]
 
 Resources:
   SiteBucket:
@@ -170,21 +158,6 @@ Resources:
           return r;
         }
 
-  HostedZone:
-    Type: AWS::Route53::HostedZone
-    Condition: CreateZone
-    Properties:
-      Name: !Ref DomainName
-
-  Certificate:
-    Type: AWS::CertificateManager::Certificate
-    Condition: HasDomain
-    Properties:
-      DomainName: !Ref DomainName
-      ValidationMethod: DNS
-      DomainValidationOptions:
-        [{ DomainName: !Ref DomainName, HostedZoneId: !If [CreateZone, !Ref HostedZone, !Ref HostedZoneId] }]
-
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -193,11 +166,7 @@ Resources:
         DefaultRootObject: index.html
         HttpVersion: http2and3
         PriceClass: PriceClass_100
-        Aliases: !If [HasDomain, [!Ref DomainName], !Ref "AWS::NoValue"]
-        ViewerCertificate: !If
-          - HasDomain
-          - { AcmCertificateArn: !Ref Certificate, SslSupportMethod: sni-only, MinimumProtocolVersion: TLSv1.2_2021 }
-          - { CloudFrontDefaultCertificate: true }
+        ViewerCertificate: { CloudFrontDefaultCertificate: true }
         Origins:
           - Id: site
             DomainName: !GetAtt SiteBucket.RegionalDomainName
@@ -244,17 +213,8 @@ Resources:
                 [{ EventType: viewer-request, FunctionARN: !GetAtt ForwardHost.FunctionMetadata.FunctionARN }],
             }
 
-  DnsRecord:
-    Type: AWS::Route53::RecordSet
-    Condition: HasDomain
-    Properties:
-      HostedZoneId: !If [CreateZone, !Ref HostedZone, !Ref HostedZoneId]
-      Name: !Ref DomainName
-      Type: A
-      AliasTarget: { DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2 }
-
 Outputs:
   BucketName: { Value: !Ref SiteBucket }
   DistributionId: { Value: !Ref Distribution }
   FunctionName: { Value: !Ref ApiFunction }
-  ConsoleUrl: { Value: !If [HasDomain, !Sub "https://${DomainName}", !Sub "https://${Distribution.DomainName}"] }
+  ConsoleUrl: { Value: !Sub "https://${Distribution.DomainName}" }

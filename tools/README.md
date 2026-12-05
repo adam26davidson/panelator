@@ -227,13 +227,13 @@ console:
 An unknown key is a config error. The maintainer login is the top-level `maintainer`.
 
 - `panelator-scheduler console state` prints the snapshot (`console-state`) as the console would receive it.
-- `panelator-scheduler console deploy [--client-id <id>] [--domain <name> --hosted-zone <id>]` reserves 2 USD a month with
+- `panelator-scheduler console deploy [--client-id <id>]` reserves 2 USD a month with
   `reserveSpend` (refused at cap 0, over the cap or with AWS off: nothing is deployed and the command exits non-zero), deploys
   `console/infra/stack.yaml`, uploads the function and the app, invalidates CloudFront and writes the API key to
   `credentials_path`. A second deploy keeps the reservation and the key. The GitHub client secret is read by the sign-in
   function from the SSM parameter `/panelator/console/github_client_secret`; it never appears on a command line.
 - `panelator-scheduler console destroy` deletes the stack, then releases the reservation. It fails with the reservation kept unless `describe-stacks` answers or says the stack does not exist.
-- A domain needs the configured aws region `us-east-1` (CloudFront takes certificates only from there, and the console is one stack); `console deploy --domain` refuses before reserving otherwise.
+- A custom domain is not supported (spec 129): `console deploy` refuses `--domain` and `--hosted-zone` before any `aws` call.
 
 Changes made on the console are applied as the `maintainer` actor through the same paths as `param set`, `param mode` and
 `agent pause|resume`; an action row's `run_id` is `console:<change id>` and every change with its outcome is recorded in
