@@ -1,0 +1,6 @@
+## WAMR 2.4.6, its own ESP-IDF component, pinned by the full commit hash of firmware/wamr-commit.txt (spec 128 AC-1).
+dependencies:
+  idf: ">=5.5"
+  wasm-micro-runtime:
+    git: https://github.com/bytecodealliance/wasm-micro-runtime.git
+    version: 0fa421193212b3fb45c7f59ec53662cc2851fcc7 # release WAMR-2.4.6

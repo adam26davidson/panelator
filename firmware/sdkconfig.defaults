@@ -19,3 +19,16 @@ CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
+# The image holds WAMR and the embedded modules: ESP-IDF's stock large single-app table, no custom one (spec 128 AC-11).
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+# WAMR with the features of the widget ABI and no others (spec 128 AC-1): the fast interpreter and no AOT loader (the
+# aot build turns them round), no WASI, built-in libc, pthread library, shared memory or multi-module.
+CONFIG_WAMR_ENABLE_INTERP=y
+CONFIG_WAMR_INTERP_FAST=y
+CONFIG_WAMR_ENABLE_AOT=n
+CONFIG_WAMR_ENABLE_REF_TYPES=y
+CONFIG_WAMR_ENABLE_LIB_PTHREAD=n
+CONFIG_WAMR_ENABLE_LIBC_BUILTIN=n
+CONFIG_WAMR_ENABLE_LIBC_WASI=n
+CONFIG_WAMR_ENABLE_MULTI_MODULE=n
+CONFIG_WAMR_ENABLE_SHARED_MEMORY=n
