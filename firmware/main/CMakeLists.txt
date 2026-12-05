@@ -1,10 +1,18 @@
 set(tables "${CMAKE_CURRENT_BINARY_DIR}/pn_tables_generated.c")
-idf_component_register(SRCS "main.c" "render.c" "tasks.c" "wasm/pn_platform.c" "wasm/pn_runtime.c" "${tables}"
+idf_component_register(SRCS "main.c" "render.c" "tasks.c" "wasm/pn_platform.c" "wasm/pn_runtime.c" "wasm/pn_aot_memory.c"
+                            "${tables}"
                        INCLUDE_DIRS "." "wasm"
                        REQUIRES board panel panelator_core wasm nvs_flash esp_psram esp_timer spi_flash esp_system heap pthread
-                                esp_hw_support)
+                                esp_hw_support esp_mm soc)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE PANELATOR_COMMIT="${PANELATOR_COMMIT}")
+
+# AOT code on the ESP32-S3: wasm/pn_aot_memory.c replaces these functions of WAMR's ESP-IDF port, and says why.
+if(CONFIG_PANELATOR_WASM_MODE_AOT)
+  foreach(f os_mmap os_munmap os_get_dbus_mirror os_dcache_flush)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${f}" "-Wl,--undefined=__wrap_${f}")
+  endforeach()
+endif()
 
 # What the image embeds (spec 128 AC-6, AC-9, AC-12): build.sh puts the modules under target/firmware/ before the build.
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)

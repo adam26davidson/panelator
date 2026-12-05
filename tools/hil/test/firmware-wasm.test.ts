@@ -62,3 +62,16 @@ describe("the registered imports are the document's (AC-5)", () => {
     expect(registered).toEqual(documented);
   });
 });
+
+describe("the image's memory layout (AC-2, AC-11)", () => {
+  it("keeps ESP-IDF's default partition table, which the image fits", () => {
+    for (const file of ["firmware/sdkconfig.defaults", "firmware/sdkconfig.defaults.aot"]) {
+      expect(read(file)).not.toContain("CONFIG_PARTITION_TABLE");
+    }
+  });
+
+  it.each(["os_mmap", "os_munmap", "os_get_dbus_mirror", "os_dcache_flush"])("replaces WAMR's %s for AOT code", (name) => {
+    expect(read("firmware/main/CMakeLists.txt")).toMatch(new RegExp(`foreach\\(f [^)]*\\b${name}\\b`));
+    expect(read("firmware/main/wasm/pn_aot_memory.c")).toContain(`__wrap_${name}(`);
+  });
+});
