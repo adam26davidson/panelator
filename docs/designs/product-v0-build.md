@@ -129,16 +129,7 @@ spike's result can move all of it.
   after: specs/123-firmware-panel-driver/spec.md, specs/107-widget-abi-and-rust-sdk/spec.md
   class: class:product
 - `specs/111-backend-workspace-and-relay-stub/spec.md` (issue #432)
-- planned: firmware-relay-client
-  title: Firmware: an outbound WebSocket over TLS on the networking core, with reconnect and backoff
-  brief: Milestone 1 (product spec 4, 12.1). On the networking core, join WiFi with credentials given at
-    build or flash time (provisioning is milestone 3), hold an outbound WebSocket over TLS to a configured
-    backend URL, exchange CBOR messages with the stub of `backend-workspace-and-relay-stub`, and reconnect
-    with backoff. Rendering keeps its rate while traffic flows and while the connection is down. HIL tests
-    cover connect, traffic and reconnect; the rig's WiFi credentials are a capability request if the
-    runner does not have them. Message families and their decoders are `firmware-screen-config`.
-  after: specs/123-firmware-panel-driver/spec.md, specs/111-backend-workspace-and-relay-stub/spec.md
-  class: class:product
+- `specs/129-firmware-relay-client/spec.md` (issue #433)
 - `specs/112-web-app-skeleton/spec.md` (issue #434)
 - `specs/115-simulator-engine/spec.md` (issue #435)
 - `specs/116-widget-abi-host-rules/spec.md` (issue #522; a correction to the ABI document of spec 107 and to its two hosts, no new part of this design)
