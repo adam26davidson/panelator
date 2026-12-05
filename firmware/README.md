@@ -80,7 +80,7 @@ The board is a host of widget ABI 0.1 (`docs/widget-abi.md`). WAMR 2.4.6, pinned
 `firmware/scripts/build.sh` takes `PANELATOR_WASM_MODE` (`interp`, the default, or `aot`; anything else fails) and builds on the host, before the container, the spike widgets and the fixture modules.
 
 - `interp`: WAMR's fast interpreter, no AOT loader, the modules embedded as `.wasm`.
-- `aot`: the AOT runtime, no interpreter, each module compiled from the same `.wasm` by `wamrc` (`scripts/compile-aot.sh` holds all its flags). `sdkconfig.defaults.aot` is applied only here: it selects the mode and the runtime, and turns off `CONFIG_ESP_SYSTEM_MEMPROT_FEATURE`, because with memory protection no heap is both writable and executable and AOT code cannot be loaded. The aot build keeps its sdkconfig in `build/sdkconfig.aot`.
+- `aot`: the AOT runtime, no interpreter, each module compiled from the same `.wasm` by `wamrc` (`scripts/compile-aot.sh` holds all its flags). `sdkconfig.defaults.aot` is applied only here: it selects the mode and the runtime. The chip's memory protection stays on, as in `interp`: AOT code is loaded into PSRAM, not into executable internal RAM. The aot build keeps its sdkconfig in `build/sdkconfig.aot`.
 
 `wamrc` is built by `scripts/build-wamrc.sh` from the pinned commit with WAMR's `wamr-compiler/build_llvm_xtensa.sh` (the released binaries have no Xtensa backend, and Espressif releases no LLVM libraries to link against), into `${PANELATOR_WAMRC_DIR:-$HOME/.cache/panelator-wamrc}/<commit>/`, only when it is not there. It needs git, CMake, a C++ compiler that builds LLVM 18, Python 3 with `venv` and zlib; CI's `ubuntu-24.04` has them. GCC 16 does not build LLVM 18: on such a machine run the script in an `ubuntu:24.04` container. CI and the HIL build job cache the directory, keyed by the pin and the script. The script changes one thing in WAMR's compiler: 2.4.6 emits the check that lets AOT code notice termination only for a module with a shared memory, which the ABI excludes, so the condition is removed. The change is in the script itself.
 
@@ -90,7 +90,7 @@ Both images fit ESP-IDF's default single-app partition table (a 1 MB app partiti
 
 ### The widget host and the platform table
 
-`components/wasm/` is the widget host and the sandbox boundary: every call into WAMR and every access to a module's memory is in it (the loader's checks, the sixteen imports, the one range check of `wh_range.h`, stepping, the budget). The drawing and text an import calls are in `components/panelator_core/wasm/`; composition and the due rule are beside them in `panelator_core`. The host is portable. What it needs from the platform it takes from `wh_platform_t`: memory, the monotonic and wall clocks, the timezone offset, random numbers and the budget alarm. The device's table is `main/wasm/pn_platform.c`; layers and WAMR's memory come from PSRAM, or internal RAM with `PANELATOR_WASM_MEM=internal`. Two facts the loader needs that WAMR's embedding API does not give, whether a module has a start function and its initial memory, are read from WAMR's module structure (`wh_inspect.c`).
+`components/wasm/` is the widget host and the sandbox boundary: every call into WAMR and every access to a module's memory is in it (the loader's checks, the sixteen imports, the one range check of `wh_range.h`, stepping, the budget). The drawing and text an import calls are in `components/panelator_core/wasm/`; composition and the due rule are beside them in `panelator_core`. The host is portable. What it needs from the platform it takes from `wh_platform_t`: memory, the monotonic and wall clocks, the timezone offset, random numbers, the budget alarm and the native stack floor. The device's table is `main/wasm/pn_platform.c`; layers and WAMR's memory come from PSRAM, or internal RAM with `PANELATOR_WASM_MEM=internal`. Two facts the loader needs that WAMR's embedding API does not give, whether a module has a start function and its initial memory, are read from WAMR's module structure (`wh_inspect.c`).
 
 The render task initialises and calls WAMR; it is a pthread, because WAMR's ESP-IDF port asks for `pthread_self`. The one call from elsewhere is the termination request, from the `esp_timer` task.
 
@@ -102,7 +102,11 @@ The render task initialises and calls WAMR; it is a pthread, because WAMR's ESP-
 
 Each live `pn_update` has `PANELATOR_WIDGET_BUDGET_US` (4000) and each `pn_init` `PANELATOR_WIDGET_INIT_BUDGET_US` (100000); both are drafts until the runtime measurement. A call draws into a copy of its layer. When it overruns, the host terminates it, discards the copy (the layer keeps what it showed), counts the overrun and destroys the instance; a fresh one runs `pn_init` before the next due update. A `pn_init` that overruns leaves the placement in error `budget`.
 
-WAMR's code notices a termination request at branches and calls (read in its sources for both modes). The host tests exercise a loop that never ends; no test covers a long recursion.
+WAMR's code notices a termination request at branches and calls (read in its sources for both modes).
+
+### The stack
+
+A module that recurses too deep traps, and its placement is in error `trap`. In `interp` its frames are on the 16 KB wasm stack of its instance. In `aot` they are on the render task's own stack, and the code compares the stack pointer with a floor the platform table gives: 8 KB above the end of the task's stack (`STACK_RESERVE_BYTES`, `main/wasm/pn_platform.c`), kept for imports, WAMR's functions and interrupt frames. Without that floor WAMR's ESP-IDF port checks nothing in its default configuration. The host tests run `interp` only: they cover the recursion and that the floor reaches WAMR, not the compiled check.
 
 ### Conformance at boot
 

@@ -155,6 +155,31 @@ static void an_out_of_range_argument_traps_and_the_layer_is_not_composed(void) {
   }
 }
 
+static void unbounded_recursion_traps_and_the_others_run_on(void) {
+  const wh_placement_def_t placements[] = {placement_of("recursion"), placement_of("counter")};
+  host_time_calls = 0;
+  wh_scene_t* scene = scene_of(placements, 2);
+  for (uint64_t tick = 0; tick < 3U; tick++) {
+    wh_scene_step(scene, tick);
+    TEST_ASSERT_EQUAL_STRING("trap", wh_error_token(wh_scene_state(scene, 0).error));
+    TEST_ASSERT_EQUAL_STRING("ok", wh_error_token(wh_scene_state(scene, 1).error));
+    TEST_ASSERT_EQUAL_UINT32(tick + 1U, host_time_calls); /* the other placement's pn_update */
+  }
+  TEST_ASSERT_EQUAL_UINT32(0, wh_scene_state(scene, 0).overruns);
+  TEST_ASSERT_EQUAL_UINT(1, s_errors);
+  wh_scene_destroy(scene);
+}
+
+static void a_module_is_held_to_the_platforms_stack_floor(void) {
+  /* A floor above all of the stack: no call has room. */
+  host_stack_floor = (uint8_t*)UINTPTR_MAX;
+  const wh_placement_def_t placement = placement_of("counter");
+  wh_scene_t* scene = scene_of(&placement, 1);
+  TEST_ASSERT_EQUAL_STRING("trap", wh_error_token(wh_scene_state(scene, 0).error));
+  wh_scene_destroy(scene);
+  host_stack_floor = NULL;
+}
+
 static void a_call_over_its_budget_has_that_frame_skipped(void) {
   const wh_placement_def_t placements[] = {placement_of("overrun"), placement_of("counter")};
   host_random_calls = 0;
@@ -242,6 +267,8 @@ int main(void) {
   RUN_TEST(a_huge_initial_memory_is_refused_by_its_rule);
   RUN_TEST(memory_grows_to_four_pages_and_no_further);
   RUN_TEST(an_out_of_range_argument_traps_and_the_layer_is_not_composed);
+  RUN_TEST(unbounded_recursion_traps_and_the_others_run_on);
+  RUN_TEST(a_module_is_held_to_the_platforms_stack_floor);
   RUN_TEST(a_call_over_its_budget_has_that_frame_skipped);
   RUN_TEST(a_pn_init_over_its_budget_ends_the_placement);
   RUN_TEST(the_budget_check_line);

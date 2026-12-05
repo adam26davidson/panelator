@@ -152,6 +152,10 @@ static wh_error_t make_instance(placement_t* placement) {
   if (placement->env == NULL) {
     return WH_ERR_LOAD;
   }
+  uint8_t* const floor = s_platform->stack_floor(s_platform->ctx);
+  if (floor != NULL) {
+    wasm_runtime_set_native_stack_boundary(placement->env, floor);
+  }
   wasm_runtime_set_user_data(placement->env, &placement->state);
   return WH_OK;
 }
