@@ -115,19 +115,7 @@ spike's result can move all of it.
 - `specs/106-firmware-project-and-hil/spec.md` (issue #428)
 - `specs/123-firmware-panel-driver/spec.md` (issue #429)
 - `specs/107-widget-abi-and-rust-sdk/spec.md` (issue #430)
-- planned: firmware-wasm-runtime
-  title: Firmware: WAMR runs the spike widgets on retained layers under a native 60 Hz compositor
-  brief: Milestone 1 (product spec 3.1, 3.2, 3.3, 12.1). Embed WAMR in the firmware, buildable in both
-    execution modes (fast interpreter, and AOT with modules compiled by `wamrc` at build time), and
-    implement the host imports of the ABI document of `widget-abi-and-rust-sdk`. Each placement owns an
-    RGB layer buffer of its own size; a native compositor blits all layers at 60 Hz with z-order and
-    alpha; a widget is called at its declared rate; a call over its budget has that frame skipped. The
-    three spike modules are embedded in the image and placed by a compiled-in table (stored screen configs
-    are milestone 2). Record frame time, fps, free heap and free PSRAM where a HIL test can read them, and
-    add HIL tests that the board's frames equal the golden frames. The measurement and the choice of mode
-    are `runtime-spike-measurement`.
-  after: specs/123-firmware-panel-driver/spec.md, specs/107-widget-abi-and-rust-sdk/spec.md
-  class: class:product
+- `specs/128-firmware-wasm-runtime/spec.md` (issue #431)
 - `specs/111-backend-workspace-and-relay-stub/spec.md` (issue #432)
 - planned: firmware-relay-client
   title: Firmware: an outbound WebSocket over TLS on the networking core, with reconnect and backoff
@@ -152,7 +140,7 @@ spike's result can move all of it.
     AOT does). Confirm the browser engine runs the identical modules. If neither mode passes, change
     nothing downstream and return the question to the maintainer: R2.Q8 says the runtime decision then
     changes. The firmware keeps only the chosen mode as its default after this child.
-  after: firmware-wasm-runtime, firmware-relay-client, specs/115-simulator-engine/spec.md
+  after: specs/128-firmware-wasm-runtime/spec.md, firmware-relay-client, specs/115-simulator-engine/spec.md
   class: class:product
 - planned: screen-config-and-type-sharing
   title: Screen config and relay message types in Rust, emitted as JSON Schema, TypeScript types and CBOR fixtures

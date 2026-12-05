@@ -89,7 +89,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
 
 **The project**
 
-- AC-1. **One pinned ESP-IDF, in the official container.** The image file
+- AC-1. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-12: before the container runs, `build.sh` builds the widget modules on the host and, in `aot` mode, compiles them with `wamrc`. **One pinned ESP-IDF, in the official container.** The image file
   holds one line, `espressif/idf:v5.5.6@sha256:<64 hex>`: ESP-IDF v5.5.6
   (section 5, "ESP-IDF v5.5.6"), pinned by tag and by the digest Docker Hub
   gives that tag when the implementation is written. Given a checkout and
@@ -156,7 +156,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   AC-5 does not build, when `clang-tidy-18`, run with the host project's
   compile database over every source of the portable components and their
   tests, reports anything, or when `ctest` fails; otherwise it exits 0.
-- AC-7. Amended by [115-simulator-engine](../115-simulator-engine/spec.md) AC-18: the step that installs the Rust toolchain and the step that restores the Cargo cache come before `pnpm test`, and the order test pins the job's first ten steps. **The required check covers the firmware.** `.github/workflows/ci.yml`'s
+- AC-7. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: the firmware build step builds both execution modes, after a step that restores the `wamrc` cache. Amended by [115-simulator-engine](../115-simulator-engine/spec.md) AC-18: the step that installs the Rust toolchain and the step that restores the Cargo cache come before `pnpm test`, and the order test pins the job's first ten steps. **The required check covers the firmware.** `.github/workflows/ci.yml`'s
   `test` job, pinned to `ubuntu-24.04`, gains steps that install the two
   clang tools when missing, run `firmware/scripts/check-host.sh` on every
   run, and run `firmware/scripts/build.sh` with `PANELATOR_COMMIT` set on
@@ -170,7 +170,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
 
 **The HIL workflow** (spec 070 section 8)
 
-- AC-8. **The workflow file.** `.github/workflows/hil.yml` exists with:
+- AC-8. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: `workflow_dispatch` gains the input `mode`, and the `build` job gains a Rust toolchain step and the `wamrc` cache step. **The workflow file.** `.github/workflows/hil.yml` exists with:
   triggers `pull_request` and `push` to `main`, both with `paths` holding
   `firmware/**` (spec 070's `firmware.paths` default) and, beyond the
   contract, `tools/hil/**` and the workflow file itself; `schedule` every six
@@ -235,7 +235,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   command when no `hil-result.json` was written. Only a runner that is
   offline or a cancelled job leaves a commit without a completed `hil` check,
   which is spec 070 AC-2's "never reported" case.
-- AC-12. **A flashing run, and what each outcome means.** Given a run of kind
+- AC-12. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: in step 6 a run with mode `aot` never stores a last-good image, and flashes the stored one back as a `pr` run does. **A flashing run, and what each outcome means.** Given a run of kind
   `pr` or `main`, the harness, in order:
   1. finds the board's port (AC-14). Given none, then `outcome: absent`,
      `board.status: absent`, nothing flashed, `reason` saying what was looked
