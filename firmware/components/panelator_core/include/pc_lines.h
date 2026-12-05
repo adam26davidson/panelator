@@ -1,0 +1,55 @@
+/* The console lines of the widget runtime (spec 128 AC-10, AC-11). Each writes one line without a newline into buf and
+ * returns its length, or -1 when it does not fit (buf then holds an empty string). Portable. */
+#ifndef PANELATOR_PC_LINES_H
+#define PANELATOR_PC_LINES_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+  const char* wamr;
+  const char* mode; /* interp or aot */
+  const char* mem;  /* psram or internal */
+  uint32_t budget_us;
+  uint32_t placements;
+} pc_runtime_line_t;
+
+typedef struct {
+  const char* scene;
+  const char* module;
+  uint32_t i;
+  int32_t x;
+  int32_t y;
+  uint32_t w;
+  uint32_t h;
+  int32_t z;
+  uint32_t opacity;
+  uint32_t hz;
+  const char* detail; /* "ok" while running, else the error's token */
+  int64_t tick;       /* of a later error; -1 leaves it out */
+} pc_placement_line_t;
+
+typedef struct {
+  uint32_t scenes;
+  uint32_t frames;
+  uint32_t errors;
+  uint32_t ms;
+} pc_conformance_line_t;
+
+int pc_format_runtime(char* buf, size_t size, const pc_runtime_line_t* line);
+int pc_format_runtime_error(char* buf, size_t size, const char* token);
+int pc_format_placement(char* buf, size_t size, const pc_placement_line_t* line);
+int pc_format_frame(char* buf, size_t size, const char* scene, uint64_t tick, const char* sha256);
+int pc_format_conformance(char* buf, size_t size, const pc_conformance_line_t* line);
+/* result is overrun, returned or error. */
+int pc_format_budget(char* buf, size_t size, uint32_t budget_us, uint32_t ended_us, const char* result);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

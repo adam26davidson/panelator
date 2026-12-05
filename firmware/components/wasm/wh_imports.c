@@ -1,0 +1,172 @@
+/* The sixteen imports of widget ABI 0.1. Every pointer and length from a module goes through memory_at before
+ * anything else the import does; WAMR's own pointer checks, whose rules differ, are not used. */
+#include <string.h>
+
+#include "pc_text.h"
+#include "wh_internal.h"
+#include "wh_range.h"
+
+static wh_call_state_t* state_of(wasm_exec_env_t env) {
+  return (wh_call_state_t*)wasm_runtime_get_user_data(env);
+}
+
+/* The host's address of the module's n bytes at ptr; NULL, with the trap set, when they are not inside its memory.
+ * An empty range at the very end gives a valid pointer that must not be read. */
+static uint8_t* memory_at(wasm_exec_env_t env, int32_t ptr, int32_t n) {
+  static uint8_t empty;
+  wasm_module_inst_t instance = wasm_runtime_get_module_inst(env);
+  wasm_memory_inst_t memory = wasm_runtime_get_default_memory(instance);
+  uint64_t size = 0;
+  uint8_t* base = NULL;
+  if (memory != NULL) {
+    size = wasm_memory_get_cur_page_count(memory) * wasm_memory_get_bytes_per_page(memory);
+    base = (uint8_t*)wasm_memory_get_base_address(memory);
+  }
+  if (!wh_range_ok(ptr, n, size)) {
+    wasm_runtime_set_exception(instance, "out of bounds memory access");
+    return NULL;
+  }
+  return base == NULL || n == 0 ? &empty : base + (uint32_t)ptr;
+}
+
+static int32_t pn_layer_width(wasm_exec_env_t env) {
+  return (int32_t)state_of(env)->layer.width;
+}
+
+static int32_t pn_layer_height(wasm_exec_env_t env) {
+  return (int32_t)state_of(env)->layer.height;
+}
+
+static void pn_draw_fill(wasm_exec_env_t env, int32_t color) {
+  pc_layer_fill(&state_of(env)->layer, (uint32_t)color);
+}
+
+static void pn_draw_pixel(wasm_exec_env_t env, int32_t x, int32_t y, int32_t color) {
+  pc_layer_pixel(&state_of(env)->layer, x, y, (uint32_t)color);
+}
+
+static void pn_draw_line(wasm_exec_env_t env, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color) {
+  pc_layer_line(&state_of(env)->layer, x0, y0, x1, y1, (uint32_t)color);
+}
+
+static void pn_draw_rect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, int32_t color, int32_t filled) {
+  pc_layer_rect(&state_of(env)->layer, x, y, w, h, (uint32_t)color, filled != 0);
+}
+
+static void pn_draw_circle(wasm_exec_env_t env, int32_t cx, int32_t cy, int32_t r, int32_t color, int32_t filled) {
+  pc_layer_circle(&state_of(env)->layer, cx, cy, r, (uint32_t)color, filled != 0);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the import's signature
+static int32_t pn_draw_text(wasm_exec_env_t env, int32_t font, int32_t x, int32_t y, int32_t ptr, int32_t len, int32_t color) {
+  const uint8_t* text = memory_at(env, ptr, len);
+  if (text == NULL) {
+    return 0;
+  }
+  return pc_text(&state_of(env)->layer, font, x, y, text, (size_t)len, (uint32_t)color);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the import's signature
+static int32_t pn_text_width(wasm_exec_env_t env, int32_t font, int32_t ptr, int32_t len) {
+  const uint8_t* text = memory_at(env, ptr, len);
+  if (text == NULL) {
+    return 0;
+  }
+  return pc_text(NULL, font, 0, 0, text, (size_t)len, 0);
+}
+
+static int32_t pn_font_height(wasm_exec_env_t env, int32_t font) {
+  (void)env;
+  return pc_font_height(font);
+}
+
+static int32_t pn_draw_image(wasm_exec_env_t env, int32_t name_ptr, int32_t name_len, int32_t frame, int32_t x, int32_t y) {
+  const uint8_t* name = memory_at(env, name_ptr, name_len);
+  if (name == NULL) {
+    return 0;
+  }
+  wh_call_state_t* state = state_of(env);
+  return pc_layer_image(&state->layer, pc_asset_find(state->assets, state->asset_count, name, (size_t)name_len), frame, x, y);
+}
+
+static int32_t pn_config_len(wasm_exec_env_t env) {
+  return (int32_t)state_of(env)->config_len;
+}
+
+static int32_t pn_config_read(wasm_exec_env_t env, int32_t ptr, int32_t cap) {
+  if (cap < 0) {
+    return 0; /* names no buffer */
+  }
+  uint8_t* buffer = memory_at(env, ptr, cap);
+  if (buffer == NULL) {
+    return 0;
+  }
+  const wh_call_state_t* state = state_of(env);
+  const size_t count = (size_t)cap < state->config_len ? (size_t)cap : state->config_len;
+  if (count > 0U) {
+    memcpy(buffer, state->config, count);
+  }
+  return (int32_t)count;
+}
+
+static int64_t pn_time_unix_ms(wasm_exec_env_t env) {
+  const wh_call_state_t* state = state_of(env);
+  return state->conformance ? state->unix_ms : wh_platform()->unix_ms(wh_platform()->ctx);
+}
+
+static int32_t pn_time_utc_offset_s(wasm_exec_env_t env) {
+  const wh_call_state_t* state = state_of(env);
+  return state->conformance ? state->utc_offset_s : wh_platform()->utc_offset_s(wh_platform()->ctx);
+}
+
+static int32_t pn_random_u32(wasm_exec_env_t env) {
+  wh_call_state_t* state = state_of(env);
+  if (!state->conformance) {
+    return (int32_t)wh_platform()->random_u32(wh_platform()->ctx);
+  }
+  uint32_t x = state->random;
+  x ^= x << 13U;
+  x ^= x >> 17U;
+  x ^= x << 5U;
+  state->random = x;
+  return (int32_t)x;
+}
+
+/* The registration table: name, function, WAMR signature (i is i32, I is i64). WAMR keeps and sorts it. */
+#define IMPORT(name, signature) {#name, (void*)pn_##name, signature, NULL}
+static NativeSymbol s_imports[] = {
+    IMPORT(layer_width, "()i"),   IMPORT(layer_height, "()i"),   IMPORT(draw_fill, "(i)"),         IMPORT(draw_pixel, "(iii)"),
+    IMPORT(draw_line, "(iiiii)"), IMPORT(draw_rect, "(iiiiii)"), IMPORT(draw_circle, "(iiiii)"),   IMPORT(draw_text, "(iiiiii)i"),
+    IMPORT(text_width, "(iii)i"), IMPORT(font_height, "(i)i"),   IMPORT(draw_image, "(iiiii)i"),   IMPORT(config_len, "()i"),
+    IMPORT(config_read, "(ii)i"), IMPORT(time_unix_ms, "()I"),   IMPORT(time_utc_offset_s, "()i"), IMPORT(random_u32, "()i"),
+};
+#define IMPORT_COUNT (sizeof s_imports / sizeof s_imports[0])
+
+bool wh_register_imports(void) {
+  return wasm_runtime_register_natives("panelator", s_imports, IMPORT_COUNT);
+}
+
+/* "(ii)i" against a function type. */
+static bool signature_matches(wasm_func_type_t type, const char* signature) {
+  char expected[16];
+  size_t at = 0;
+  for (const char* c = signature; *c != '\0' && at + 1U < sizeof expected; c++) {
+    if (*c == ')') {
+      expected[at++] = ':';
+    } else if (*c != '(') {
+      expected[at++] = *c;
+    }
+  }
+  expected[at] = '\0';
+  return wh_signature_is(type, expected);
+}
+
+/* Whether an import of this name and type is in the table. */
+bool wh_import_known(const char* name, wasm_func_type_t type) {
+  for (size_t i = 0; i < IMPORT_COUNT; i++) {
+    if (strcmp(s_imports[i].symbol, name) == 0) {
+      return signature_matches(type, s_imports[i].signature);
+    }
+  }
+  return false;
+}
