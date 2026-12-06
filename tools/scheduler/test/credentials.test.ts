@@ -659,3 +659,35 @@ describe("the console-github-oauth credential (spec 129 AC-9)", () => {
     expect(existsSync(join(t.store.dir, "console-github-oauth.cred"))).toBe(false);
   });
 });
+
+describe("the aws_scale policy in tools/README.md (spec 143 AC-3)", () => {
+  it("scopes Lambda and DynamoDB by name and CloudFront to the delivery account's distributions", () => {
+    const readme = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "tools", "README.md");
+    const text = readFileSync(readme, "utf8");
+    const start = text.indexOf("The six policy actions `aws_scale` needs");
+    expect(start).toBeGreaterThanOrEqual(0);
+    const fence = text.indexOf("```json", start);
+    expect(fence).toBeGreaterThan(start);
+    const bodyStart = text.indexOf("\n", fence) + 1;
+    const bodyEnd = text.indexOf("```", bodyStart);
+    const policy = JSON.parse(text.slice(bodyStart, bodyEnd)) as {
+      Statement: { Action: string[]; Resource: string[] }[];
+    };
+    expect(policy.Statement).toHaveLength(1);
+    expect(policy.Statement[0]!.Action).toEqual([
+      "lambda:PutFunctionConcurrency",
+      "lambda:DeleteFunctionConcurrency",
+      "cloudfront:GetDistributionConfig",
+      "cloudfront:UpdateDistribution",
+      "dynamodb:DescribeTable",
+      "dynamodb:UpdateTable",
+    ]);
+    expect(policy.Statement[0]!.Resource).toEqual([
+      "arn:aws:lambda:*:*:function:panelator-*",
+      "arn:aws:cloudfront::*:distribution/*",
+      "arn:aws:dynamodb:*:*:table/panelator-*",
+    ]);
+    const between = text.slice(start, fence).replace(/\s+/g, " ");
+    expect(between).toContain("the CloudFront actions on the delivery account's distributions");
+  });
+});
