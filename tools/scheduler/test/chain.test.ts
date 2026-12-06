@@ -2669,8 +2669,8 @@ describe("the question check hands the asking stage back its own attempt (spec 1
   const chk = (verdict: string, reasoning: string) => ({ type: "stage_ok", stage: "question-check", result: { verdict, reasoning } }) as unknown as ChainEvent;
   const failed = { type: "stage_failed", stage: "question-check", reason: "timeout" } as ChainEvent;
   const asked = (stage: "review" | "spec" | "design"): ChainEvent =>
-    stage === "review" ? ({ type: "stage_ok", stage: "review", result: { escalation: qCapability } } as unknown as ChainEvent)
-      : ({ type: "stage_ok", stage, result: { verdict: "question", question: qCapability } } as unknown as ChainEvent);
+    stage === "review" ? ({ type: "stage_ok", stage: "review", result: { ...approve, verdict: "escalate", escalation: qCapability }, security: false } as unknown as ChainEvent)
+      : ({ type: "stage_ok", stage, result: { verdict: "question", question: qCapability }, scope: { ok: true }, head: "d".repeat(40) } as unknown as ChainEvent);
   const start = (stage: "review" | "spec" | "design") =>
     stage === "review" ? at("review", { pr: pr3, attempt: 1 }) : stage === "spec" ? at("spec", { track: "spec", specMode: "write", attempt: 1 }) : at("design", { track: "spec", attempt: 1 });
   for (const stage of ["review", "spec", "design"] as const) {
@@ -2706,7 +2706,7 @@ describe("the question check hands the asking stage back its own attempt (spec 1
   it("ask() records the asking attempt and verify's entry clears it", () => {
     const out = transition(at("review", { pr: pr3, attempt: 2 }), asked("review"));
     expect(out.state).toMatchObject({ stage: "question-check", attempt: 1, askingAttempt: 2 });
-    const v = transition(at("verify", { pr: pr3, pendingSince: AT, askingAttempt: 1 }), { type: "checks", status: "pending", sensitive: false, at: plusH(6), pending: ["ci/test"], conflicts: false });
+    const v = transition(at("verify", { pr: pr3, pendingSince: AT, askingAttempt: 1, checksRerun: true }), { type: "checks", status: "pending", sensitive: false, at: plusH(6), pending: ["ci/test"], conflicts: false });
     expect(v.state).toMatchObject({ stage: "question-check", askingStage: "verify", askingAttempt: null });
   });
 });
