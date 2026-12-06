@@ -71,12 +71,12 @@ const entry = (c: Record<string, ReturnType<typeof repoCatalogue>[string]>, n: s
 describe("catalogue (AC-1, AC-8)", () => {
   it("loads the repository file with the two forms of check and validates against the schema", () => {
     const c = repoCatalogue();
-    expect(Object.keys(c)).toEqual(["github-app-key", "telegram-bot", "aws-sso", "claude-login"]);
+    expect(Object.keys(c)).toEqual(["github-app-key", "telegram-bot", "aws-sso", "claude-login", "console-github-oauth"]);
     expect(c["github-app-key"].check).toEqual({ builtin: "github-app" });
     expect(c["telegram-bot"].check).toEqual({ builtin: "telegram-get-me" });
     expect(c["aws-sso"].check).toBe("aws sts get-caller-identity");
     expect(c["aws-sso"]).toMatchObject({ provider: "aws", used_by: ["infra-health"], wrapper: { command: "aws", env: "AWS_PROFILE" }, expiry: { probe: "panelator-scheduler aws sso-expiry" }, renew: "manual" });
-    expect(c["aws-sso"].access).toEqual(["sts:GetCallerIdentity", "ce:GetCostAndUsage", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency", "cloudfront:GetDistributionConfig", "cloudfront:UpdateDistribution", "dynamodb:DescribeTable", "dynamodb:UpdateTable"]);
+    expect(c["aws-sso"].access).toEqual(["sts:GetCallerIdentity", "ce:GetCostAndUsage", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency", "cloudfront:GetDistributionConfig", "cloudfront:UpdateDistribution", "dynamodb:DescribeTable", "dynamodb:UpdateTable", "the statements of `console/infra/pipeline-policy.json` (deploying, checking and destroying the maintainer console, spec 129)"]);
     expect(validate("credential-catalogue", parse(readFileSync(join(agentsDir, "credentials.yaml"), "utf8"))).ok).toBe(true);
     expect(c["github-app-key"].setup.at(-1) + c["github-app-key"].setup.join("")).toContain("cred set github-app-key <");
   });
@@ -208,6 +208,7 @@ describe("cred set and cred check (AC-3, AC-5, AC-10, AC-11)", () => {
     const checked = await t.cred("check", undefined);
     expect(checked.exitCode).toBe(0);
     expect(checked.lines).toContain("aws-sso: check skipped: aws: off: no aws block in agents/scheduler.yaml");
+    expect(checked.lines).toContain("console-github-oauth: check skipped: console sign-in is not configured");
     expect((await t.store.readIndex())["aws-sso"]).toBeUndefined();
     writeFileSync(t.ctx.credentials!.configPaths["github-app-key"], keys.priv);
     const imported = await t.cred("import", undefined);
@@ -219,7 +220,7 @@ describe("cred set and cred check (AC-3, AC-5, AC-10, AC-11)", () => {
     expect((await t.cred("remove", "telegram-bot")).lines).toEqual(["telegram-bot: removed"]);
     expect((await t.store.readIndex())["telegram-bot"]).toBeUndefined();
     const rows = await t.log.list();
-    expect(rows.map((r) => r.kind)).toEqual(["cred_set", "cred_set", "cred_check", "cred_check", "cred_check", "cred_check", "cred_import", "cred_import", "cred_remove"]);
+    expect(rows.map((r) => r.kind)).toEqual(["cred_set", "cred_set", "cred_check", "cred_check", "cred_check", "cred_check", "cred_check", "cred_import", "cred_import", "cred_remove"]);
     for (const r of rows) expect(r).toMatchObject({ agent: "maintainer", args: { name: expect.any(String) }, status: "applied", undo: null });
     for (const r of rows) expect(Object.keys(r.args)).toEqual(["name"]);
     const undone = await undoAction(t.ctx, rows[0].id, "maintainer");
@@ -596,5 +597,65 @@ describe("the aws-sso check (spec 068 AC-1, AC-2)", () => {
     await t.store.writeExpiry("aws-sso", soon, false);
     await t.store.writeHeadsUp("aws-sso", soon);
     expect(await run()).toHaveLength(1); // not renewable: daily as before
+  });
+});
+
+describe("the console-github-oauth credential (spec 129 AC-9)", () => {
+  const console_ = { url: "https://c.example", github_client_id: "cid" };
+  const answer = (status: number, clientId = "cid") => {
+    const seen: string[] = [];
+    const f = (async (url: string) => {
+      seen.push(url);
+      return new Response(null, { status, headers: status === 302 ? { location: `https://github.com/login/oauth/authorize?client_id=${clientId}` } : {} });
+    }) as unknown as typeof fetch;
+    return { seen, fetch: f };
+  };
+  const check = async (t: Awaited<ReturnType<typeof setup>>, patch: Partial<CheckContext>) => {
+    const result = await runCheck(t.catalogue["console-github-oauth"]!, { ...t.probe, ...patch });
+    return { result, index: (await t.store.readIndex())["console-github-oauth"] };
+  };
+
+  it("is in the repository catalogue with its builtin and three steps", () => {
+    const e = repoCatalogue()["console-github-oauth"]!;
+    expect(e).toMatchObject({ provider: "github", used_by: ["scheduler"], wrapper: "none", expiry: "none", check: { builtin: "console-sign-in" }, renew: "manual" });
+    expect(e.purpose).toBe("The GitHub OAuth app the maintainer console signs in with (spec 051 AC-5); its client secret is an SSM parameter of the delivery account, never in the store.");
+    expect(e.access).toEqual(["an OAuth app owned by the maintainer's account; sign-in requests the `read:user` scope and reads only the login"]);
+    expect(e.setup).toHaveLength(3);
+    expect(e.setup[0]).toContain("<url>/auth/callback");
+    expect(e.setup[1]).toContain("aws ssm put-parameter --name /panelator/console/github_client_secret");
+  });
+  it("is skipped without a console block or a client id, making no request", async () => {
+    const t = await setup();
+    const net = answer(302);
+    for (const c of [undefined, { ...console_, github_client_id: "" }]) {
+      expect(await check(t, { console: c, fetch: net.fetch })).toEqual({ result: { status: "skipped", reason: "console sign-in is not configured" }, index: undefined });
+    }
+    expect(net.seen).toEqual([]);
+  });
+  it("is ok on the redirect with the configured client id, and recorded as held with no blob", async () => {
+    const t = await setup();
+    const net = answer(302);
+    const { result, index } = await check(t, { console: console_, fetch: net.fetch });
+    expect(result).toEqual({ status: "ok" });
+    expect(net.seen).toEqual(["https://c.example/auth/login"]);
+    expect(index).toMatchObject({ name: "console-github-oauth", last_check: "ok" });
+    expect(existsSync(join(t.store.dir, "console-github-oauth.cred"))).toBe(false);
+  });
+  it("is failed with the status otherwise", async () => {
+    const t = await setup();
+    const down = await check(t, { console: console_, fetch: answer(503).fetch });
+    expect(down.result).toEqual({ status: "failed", reason: "503, expected a 302 to GitHub" });
+    expect(down.index).toBeUndefined();
+    expect((await check(t, { console: console_, fetch: answer(302, "other").fetch })).result).toEqual({ status: "failed", reason: "302, the redirect carries another client id" });
+  });
+  it("refuses `cred set`, reading nothing and storing nothing", async () => {
+    const t = await setup();
+    let read = false;
+    const out = await credCommand("set", "console-github-oauth", { ctx: t.ctx, readStdin: async () => { read = true; return "x"; } });
+    expect(out.exitCode).toBe(1);
+    expect(out.lines.join("\n")).toContain("the client secret is an SSM parameter of the delivery account; see the entry's setup");
+    expect(read).toBe(false);
+    expect((await t.store.readIndex())["console-github-oauth"]).toBeUndefined();
+    expect(existsSync(join(t.store.dir, "console-github-oauth.cred"))).toBe(false);
   });
 });

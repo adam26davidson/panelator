@@ -106,12 +106,14 @@ after 24 hours.
   for the fake under `test/helpers/`).
 - `agents/credentials.yaml` is the catalogue. `check` has two forms: a command run through the entry's
   wrapper (exit 0 means it works; reported `skipped: wrapper not built` until the shims exist), or
-  `{ builtin: github-app | telegram-get-me | claude-auth-status }` for a `wrapper: none` entry, a probe the scheduler
+  `{ builtin: github-app | telegram-get-me | claude-auth-status | console-sign-in }` for a `wrapper: none` entry, a probe the scheduler
   runs, the first two over the stored secret. `claude-auth-status` (the entry `claude-login`, the harness's own login)
   has no stored secret: it runs `claude auth status --json`, reads only `loggedIn` and `loginExpiresAt`, and writes the
   index entry and expiry itself, so the `credential-expiry` warning arrives `warn_days` before the login ends.
   `cred set claude-login` is refused; sign in with `claude auth login`. `cred remove claude-login` drops the index entry
-  and does not sign out. `github-app` signs an App JWT with the stored key and calls `GET /app`; it passes only when
+  and does not sign out. `console-sign-in` (the entry `console-github-oauth`, the console's OAuth app) has no stored secret
+  either: given the `console` block's `github_client_id` it checks that `<url>/auth/login` redirects to GitHub with that id,
+  else it is skipped; `cred set console-github-oauth` is refused, the client secret being an SSM parameter. `github-app` signs an App JWT with the stored key and calls `GET /app`; it passes only when
   GitHub answers with the configured `app.id`, and it mints no installation token.
 - `panelator-scheduler cred set <name>` reads the secret from stdin, stores it, then runs the check. Exit 0:
   the stored secret works. Exit 1: it was stored but failed its check (the reason and the setup steps are
@@ -217,23 +219,35 @@ console is off (logged once at start) and nothing else changes.
 
 ```yaml
 console:
-  url: https://dxxxx.cloudfront.net   # the API base: the console's own URL
-  credentials_path: ~/.config/panelator/console.json   # {"api_key": "..."}, mode 0600, written by `console deploy`
-  github_client_id: Iv1.abc           # not a secret; the OAuth app of spec 051 section 9
-  push_min_s: 30                      # at least 5: the debounce of event pushes and the longest gap between pushes
-  long_poll_s: 25                     # 1 to 28: how long one change poll is held before it reconnects
+  url: https://d23ypwyb4ornjx.cloudfront.net   # the API base: the console's own URL
+  github_client_id: Ov23liJmgHXwCbEffisp   # not a secret; the OAuth app of spec 129 section 8
+  # Defaults, left out of agents/scheduler.yaml:
+  # credentials_path: ~/.config/panelator/console.json   # {"api_key": "..."}, mode 0600, written by `console deploy`
+  # push_min_s: 30     # at least 5: the debounce of event pushes and the longest gap between pushes
+  # long_poll_s: 25    # 1 to 28: how long one change poll is held before it reconnects
 ```
 
 An unknown key is a config error. The maintainer login is the top-level `maintainer`.
 
+`console/infra/pipeline-policy.json` is the list of permissions the maintainer grants to the `PanelatorDelivery`
+permission set (added to its inline policy) so the pipeline can deploy, check and destroy the console (spec 129).
+
 - `panelator-scheduler console state` prints the snapshot (`console-state`) as the console would receive it.
-- `panelator-scheduler console deploy [--client-id <id>] [--domain <name> --hosted-zone <id>]` reserves 2 USD a month with
+- `panelator-scheduler console deploy [--client-id <id>]` reserves 2 USD a month with
   `reserveSpend` (refused at cap 0, over the cap or with AWS off: nothing is deployed and the command exits non-zero), deploys
   `console/infra/stack.yaml`, uploads the function and the app, invalidates CloudFront and writes the API key to
   `credentials_path`. A second deploy keeps the reservation and the key. The GitHub client secret is read by the sign-in
   function from the SSM parameter `/panelator/console/github_client_secret`; it never appears on a command line.
+  With a client id, the deploy is refused before anything changes unless that parameter exists (its value is never read).
+- A failed `cloudformation deploy` prints each resource that failed with its reason. When it was a first create that left
+  no stack (or one in `ROLLBACK_COMPLETE`), the reservation that run made is released. The next `console deploy` deletes
+  a `ROLLBACK_COMPLETE` stack before it deploys.
+- `panelator-scheduler console check [--url <url>] [--client-id <id>]` (each defaulting to the block's value) checks a
+  deployed console: the site answers with HTML, `/state` is refused without a session, a push with the API key is taken,
+  the pending changes are listed (none is applied) and sign-in redirects to GitHub with the client id (or answers 503
+  before there is one). One `ok` or `failed` line each; it exits non-zero when any failed and prints the key nowhere.
 - `panelator-scheduler console destroy` deletes the stack, then releases the reservation. It fails with the reservation kept unless `describe-stacks` answers or says the stack does not exist.
-- A domain needs the configured aws region `us-east-1` (CloudFront takes certificates only from there, and the console is one stack); `console deploy --domain` refuses before reserving otherwise.
+- A custom domain is not supported (spec 129): `console deploy` refuses `--domain` and `--hosted-zone` before any `aws` call.
 
 Changes made on the console are applied as the `maintainer` actor through the same paths as `param set`, `param mode` and
 `agent pause|resume`; an action row's `run_id` is `console:<change id>` and every change with its outcome is recorded in

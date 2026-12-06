@@ -4,7 +4,10 @@ import {runCheck} from '../credentials/check.ts';
 export const credSetKind:ActionKind={changesMode:false,
  async check(a,c){exact(a,['name']);if(c.actor!=='maintainer')return 'maintainer only';const e=c.credentials?.catalogue[String(a.name)];if(!e)return `unknown credential ${a.name}`;
   // Spec 118 AC-6: the login is not a secret the store can hold.
-  return typeof e.check!=='string'&&e.check.builtin==='claude-auth-status'?`the login is held by the \`claude\` CLI; run \`claude auth login\``:null;},
+  if(typeof e.check==='string')return null;
+  if(e.check.builtin==='claude-auth-status')return `the login is held by the \`claude\` CLI; run \`claude auth login\``;
+  // Spec 129 AC-9.
+  return e.check.builtin==='console-sign-in'?`the client secret is an SSM parameter of the delivery account; see the entry's setup`:null;},
  async apply(a,c){
   const cr=c.credentials!,name=String(a.name);
   if(!cr.secret)throw new Error('no secret supplied');

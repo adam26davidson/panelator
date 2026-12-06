@@ -186,16 +186,35 @@ if(args[0]==='console'&&args[1]==='state') {
   console.log(JSON.stringify(await buildConsoleState({cfg,paths,parameters,log:actionLog,registry,metrics,now:()=>new Date()}),null,2));
   process.exit(0);
 }
+if(args[0]==='console'&&args[1]==='check') {
+  // Spec 129 AC-4: the deployed console, checked from the laptop; the API key is read here and printed nowhere.
+  try {
+    const url=flag('--url')??cfg.console?.url;
+    if(!url)throw new Error('no console URL: pass --url or add a console block to agents/scheduler.yaml');
+    const {checkConsole}=await import('../src/console/check.ts');
+    const {readApiKey}=await import('../src/console/push.ts');
+    const {buildConsoleState}=await import('../src/console/state.ts');
+    const {cursor}=await import('../src/console/apply.ts');
+    const credentialsPath=cfg.console?.credentials_path??expandHome('~/.config/panelator/console.json');
+    const out=await checkConsole({url,clientId:flag('--client-id')??cfg.console?.github_client_id??'',fetch:globalThis.fetch,readKey:()=>readApiKey(credentialsPath),
+      build:()=>buildConsoleState({cfg,paths,parameters,log:actionLog,registry,metrics,now:()=>new Date()}),
+      cursor:()=>cursor({paths} as import('../src/actions/index.ts').ActionContext)});
+    for(const line of out.lines)console.log(line);
+    process.exit(out.ok?0:1);
+  } catch(e) {console.error(`panelator-scheduler: ${(e as Error).message}`);process.exit(1);}
+}
 if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
   // Spec 051 AC-7: the hosting goes through spec 022's reservation and `aws` wrapper.
   const {deployConsole,destroyConsole}=await import('../src/console/deploy.ts');
   try {
+    // Spec 129 AC-2: refused before any `aws` call and before reserving, rather than deploying without the domain.
+    if(args[1]==='deploy'&&args.some(a=>/^--(domain|hosted-zone)(=|$)/.test(a)))throw new Error('a custom domain is not supported (spec 129, specs/129-console-deploy/spec.md); deploy without --domain and --hosted-zone');
     if(args[1]==='destroy')await destroyConsole(awsContext);
     else {
       const {execSync}=await import('node:child_process');
       const consoleDir=join(repoRoot,'console');
       const credentialsPath=cfg.console?.credentials_path??expandHome('~/.config/panelator/console.json');
-      await deployConsole({ctx:awsContext,maintainer:cfg.maintainer,clientId:cfg.console?.github_client_id??flag('--client-id')??'',credentialsPath,domain:flag('--domain'),hostedZoneId:flag('--hosted-zone'),
+      await deployConsole({ctx:awsContext,maintainer:cfg.maintainer,clientId:cfg.console?.github_client_id??flag('--client-id')??'',credentialsPath,
         templatePath:join(consoleDir,'infra','stack.yaml'),print:l=>console.log(l),
         build:async()=>{
           execSync('pnpm -F @panelator/console build',{cwd:repoRoot,stdio:'inherit'});
@@ -218,7 +237,7 @@ if(['param','agent','action','cred','contacts','board','firmware'].includes(args
   let client:GitHubClient|undefined;
   const remote=async()=>client??=new GitHubClient(createAppClient(cfg.app,await appPrivateKey(cfg,credStore)).octokit,cfg.repo);
   const ctx={paths,parameters,log:actionLog,levels,now:()=>new Date(),aws:awsContext,gh:{rerunWorkflowRun:async(id:number)=>(await remote()).rerunWorkflowRun(id),cancelWorkflowRun:async(id:number)=>(await remote()).cancelWorkflowRun(id)},
-   credentials:{store:credStore,catalogue,probe:{store:credStore,app:cfg.app,now:()=>new Date(),aws:awsForCheck},configPaths:{'github-app-key':cfg.app.private_key_path,'telegram-bot':cfg.telegram!.credentials_path}}};
+   credentials:{store:credStore,catalogue,probe:{store:credStore,app:cfg.app,now:()=>new Date(),aws:awsForCheck,console:cfg.console},configPaths:{'github-app-key':cfg.app.private_key_path,'telegram-bot':cfg.telegram!.credentials_path}}};
   try {
     const [command,verb,name,value]=args;
     // Spec 070 AC-12: the two views write nothing; the commands are action kinds.
@@ -330,7 +349,7 @@ if(cfg.console){
 }else serviceLog.write({kind:'console',status:'off'});
 const scheduler: Scheduler = new Scheduler({
   cfg, paths, gh, telegram: null,registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
-  stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck },
+  stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console },
   adapterFor: (h) => adapterFor(h), systemdScope: cfg.systemd.scope, now: () => new Date(),
   unitActive: (unit) => systemdUnitActive(unit, { enabled: cfg.systemd.scope }),
   stopUnit: (unit) => systemdStopUnit(unit, { enabled: cfg.systemd.scope }),

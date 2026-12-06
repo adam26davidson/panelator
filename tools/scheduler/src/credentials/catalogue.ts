@@ -34,7 +34,7 @@ export function validateSchema(name: string, data: unknown): Validation {
   return { ok: false, errors };
 }
 
-export const BUILTINS = ["github-app", "telegram-get-me", "claude-auth-status"] as const;
+export const BUILTINS = ["github-app", "telegram-get-me", "claude-auth-status", "console-sign-in"] as const;
 export type Builtin = (typeof BUILTINS)[number];
 
 export interface CredentialEntry {
