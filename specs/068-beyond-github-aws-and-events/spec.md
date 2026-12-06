@@ -193,7 +193,7 @@ AC-3's definitions; "Telegram on" is spec 007's; *store directory* and
 **The `aws-sso` credential** (design section 8, "Credentials"; spec 030
 section 2, first bullet)
 
-- AC-1. **The catalogue knows the SSO session.** `agents/credentials.yaml`
+- AC-1. Amended by [144-scheduler-used-by-in-the-marks](../144-scheduler-used-by-in-the-marks/spec.md) AC-3: the field does not name the scheduler's own use of the profile because `scheduler` is a valid `used_by` only for a `wrapper: none` entry (spec 069 AC-8), and `aws-sso` has a wrapper. **The catalogue knows the SSO session.** `agents/credentials.yaml`
   gains the entry `aws-sso`: `provider: aws`; `purpose` "the AWS CLI SSO
   session of the delivery-system account (spec 022 section 8)"; `access` the
   policy actions the pipeline's permission set grants, as a list: the two of

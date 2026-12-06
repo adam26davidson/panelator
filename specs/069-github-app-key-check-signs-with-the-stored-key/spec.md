@@ -521,6 +521,8 @@ spec 030 writes them; section 1, "How this reaches `main`")
 
 ## 4. Amendments to earlier specs
 
+> Amended by [144-scheduler-used-by-in-the-marks](../144-scheduler-used-by-in-the-marks/spec.md) AC-2: spec 069 also amended spec 030 AC-2's `used_by` rule (AC-8: `scheduler` is a valid `used_by` for a `wrapper: none` entry the scheduler uses itself), which spec 144 marks on spec 030 AC-2.
+
 - Spec 030 AC-2 is marked `Amended by
   [069-github-app-key-check-signs-with-the-stored-key](../069-github-app-key-check-signs-with-the-stored-key/spec.md)
   AC-1: a `wrapper: none` entry's `check` is `{ builtin: <name> }`, a probe
