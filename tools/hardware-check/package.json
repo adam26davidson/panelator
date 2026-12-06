@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Holds hardware/ (licence, README, pin mapping, moved files) and the root README's licence statement in place (spec 119).",
+  "description": "Holds hardware/ (licence, README, pin mapping, moved files) and the root README's licence statement in place (spec 119) and the root README's predecessor record (spec 142).",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },

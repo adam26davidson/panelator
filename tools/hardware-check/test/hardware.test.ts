@@ -127,3 +127,15 @@ describe("root README (spec 119)", () => {
     expect(readme).not.toContain("added when the hardware files move in");
   });
 });
+
+describe("root README (spec 142)", () => {
+  const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+  it("records that the predecessor is frozen", () => {
+    const predecessor = section(read("README.md"), "Predecessor");
+    const paragraph = `char-matrix-dashboard is frozen: the repository is archived and read-only,
+and its README points here. Issues and pull requests belong in panelator.`;
+    expect(flat(predecessor)).toContain(flat(paragraph));
+    expect(predecessor).toContain("https://github.com/adam26davidson/char-matrix-dashboard");
+  });
+});
