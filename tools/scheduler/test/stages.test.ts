@@ -259,6 +259,19 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
   it("plan.md hands its questions to the spec stage", () => {
     expect(read("plan")).not.toMatch(/for the maintainer/);
   });
+  it("fix.md says the head is the pull request's pushed rebase (spec 149 AC-6)", () => {
+    const t = readFileSync(join(agentsDir, "stages", "fix.md"), "utf8");
+    const para = [
+      "The worktree is on the pull request's head. When `main` had moved, the",
+      "scheduler rebased the branch onto `origin/main` and pushed that rebase",
+      "to the pull request before this run, so the head you start from is",
+      "already on the remote branch: commit on it and push with a plain `git",
+      "push`. Never force-push. If your push is still rejected, the branch moved",
+      "while you worked: push nothing, return the head you have, and say so in",
+      "`findings`.",
+    ].join("\n");
+    expect(t).toContain(`\n\n${para}\n\nAddress each item`);
+  });
   it("fix.md marks a recorded ADR", () => {
     expect(read("fix")).toContain("(maintainer answer, question #");
   });
