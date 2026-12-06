@@ -5,6 +5,8 @@ import { agentsDir } from "../src/config.ts";
 import { loadStageDefinitions, parseStageDefinition } from "../src/stages/definition.ts";
 import { implementationProfiles, resolveProfile } from "../src/profiles/resolve.ts";
 import { renderReplyPrompt,renderPrompt } from "../src/stages/prompt.ts";
+import { validate } from "../src/schema/validate.ts";
+import { checkRequest } from "../src/chain/question.ts";
 
 const minimal = `---
 name: review
@@ -398,5 +400,31 @@ describe("{{pr_body}} (spec 080)", () => {
     expect(out.indexOf("Pull request: #9")).toBeGreaterThan(-1);
     expect(out.indexOf("BODY-TEXT")).toBeGreaterThan(out.indexOf("Pull request: #9"));
     expect(out.indexOf("BODY-TEXT")).toBeLessThan(out.indexOf("CI summary"));
+  });
+});
+
+describe("the request paragraph names the type and the shapes (spec 146 AC-2)", () => {
+  const range = (n: string): string => {
+    const lines = readFileSync(join(agentsDir, "stages", `${n}.md`), "utf8").split("\n");
+    const start = lines.findIndex((l) => l.startsWith("**A request for a credential"));
+    const end = lines.findIndex((l, i) => i >= start && l.endsWith("failed run."));
+    return lines.slice(start, end + 1).join("\n");
+  };
+  it.each(["plan", "implement", "fix", "review", "spec", "design"])("%s carries the spec paragraph, type, shapes and a valid example (spec 146 AC-2)", (n) => {
+    const text = range(n);
+    expect(text).toBe(range("spec"));
+    const flat = text.replace(/\s+/g, " ");
+    expect(flat).toContain("always has a `type` key, `credential`, `funds` or `first_contact`");
+    expect(flat).toContain("`access` and `setup` are arrays of strings");
+    expect(flat).toContain("`amount_usd` is a number");
+    const blocks = [...text.matchAll(/```json\n([\s\S]*?)\n```/g)];
+    expect(blocks).toHaveLength(1);
+    const example = JSON.parse(blocks[0]![1]!);
+    expect(example.type).toBe("credential");
+    expect(Array.isArray(example.access)).toBe(true);
+    expect(Array.isArray(example.setup)).toBe(true);
+    const wrapped = { kind: "capability", question: "q", options: [{ label: "a", cost: "b" }], recommendation: "r", request: example };
+    expect(validate("question", wrapped)).toEqual({ ok: true });
+    expect(checkRequest(wrapped as never)).toBeNull();
   });
 });
