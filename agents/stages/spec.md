@@ -185,7 +185,13 @@ smallest unit it applies to (a criterion, after its `AC-n.` and before its text 
 title; a titled paragraph inside a criterion, after its bold title; a section, as a block
 quote under its heading) and reads `Superseded by [NNN-slug](../NNN-slug/spec.md) AC-k:` or
 `Amended by [NNN-slug](../NNN-slug/spec.md) AC-k: <one clause>.`, where `NNN-slug` is the new
-spec and `AC-k` (or `section k`) is where it says what applies. The earlier text stays
+spec and `AC-k` (or `section k`) is where it says what applies. When the marked spec is not
+yet built (its building issue is open) and the new spec's own build carries out the amended
+text, the mark carries `, applying once NNN is built` after `AC-k`, written out as
+`Amended by [NNN-slug](../NNN-slug/spec.md) AC-k, applying once NNN is built: <one clause>.` or
+`Superseded by [NNN-slug](../NNN-slug/spec.md) AC-k, applying once NNN is built:`, and the status
+line says the marked spec is not yet built. When the marked spec's own build is to carry out the
+amendment, write the plain mark and say so in the new spec's text. The earlier text stays
 unchanged after the mark. The new spec may still explain the amendment in its own text; the
 mark points to that explanation. The new spec must link to the spec it marks.
 

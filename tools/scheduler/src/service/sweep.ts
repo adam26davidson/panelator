@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { lstat, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { lstat, readdir, rename, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { ActionLog } from "../actions/log.ts";
 import { applyAction, loadActionLevels, type ActionContext } from "../actions/index.ts";
@@ -11,6 +11,7 @@ import { listWorktrees } from "../runner/worktree.ts";
 import { readAgentState } from "../standing/state.ts";
 import { readClaim } from "../state/claims.ts";
 import { appendFindings } from "../state/findings.ts";
+import { readJsonFile } from "../state/json-file.ts";
 import type { StatePaths } from "../state/paths.ts";
 
 /**
@@ -165,12 +166,7 @@ export async function holders(volume: string, deps: { paths: StatePaths }): Prom
 export const holderText = (h: Holder): string => `${h.name} (${h.cut ? ">=" : ""}${h.inodes} inodes, mtime ${h.mtime})`;
 
 export async function readDiskSweep(paths: StatePaths): Promise<DiskSweep | null> {
-  try {
-    return JSON.parse(await readFile(paths.diskSweep, "utf8")) as DiskSweep;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw e;
-  }
+  return readJsonFile<DiskSweep>(paths.diskSweep);
 }
 
 export async function writeDiskSweep(paths: StatePaths, report: DiskSweep): Promise<void> {

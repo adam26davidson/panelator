@@ -618,6 +618,48 @@ it('066 AC-5: a crash after the create posts the missing comment once',async()=>
  const y=await setup();found(y);y.gh.listComments.mockResolvedValue([botComment('Blocked until #4.\n\n<!-- panelator-blocked-by:4 -->')] as never);
  await applyFilerResult(y.d,'new',y.input,{summary:'s',decisions:[fileBlocked(blockedIssue([4]))]});expect(y.gh.comment).not.toHaveBeenCalled();
 });
+describe('135: the crash path posts the filtered block and records it',()=>{
+ const found=async(blocked=true,comments:unknown[]=[])=>{
+  const x=await setup();x.gh.listOpenIssuesByAuthor.mockResolvedValue([bot(9,blocked?['blocked']:[],'<!-- panelator-finding:old:1 -->')] as never);
+  x.gh.listComments.mockResolvedValue(comments as never);return x;
+ };
+ const rows=(x:Awaited<ReturnType<typeof setup>>)=>readJsonLines<TriageEntry>(x.paths.findingsTriage);
+ it('AC-2: drops a done number, posts one filtered comment and sets the row',async()=>{
+  const x=await found();x.gh.listIssues.mockResolvedValue([dep(4,'open'),dep(5,'closed')]);
+  await applyFilerResult(x.d,'new',x.input,{summary:'s',decisions:[fileBlocked(blockedIssue([4,5]))]});
+  expect(x.gh.createIssue).not.toHaveBeenCalled();expect(x.gh.comment).toHaveBeenCalledTimes(1);
+  expect(x.gh.comment).toHaveBeenCalledWith(9,'Blocked until #4 are done.\n\n<!-- panelator-blocked-by:4 -->');
+  const row=(await rows(x))[0];expect(row.blocked_by).toEqual([4]);expect(row.issue).toBe(9);expect(row.reason.endsWith(' (blocked_by #5 is done)')).toBe(true);
+ });
+ it('AC-2: drops an unknown number and logs it',async()=>{
+  const x=await found();const log=vi.fn();x.d.log=log;x.gh.listIssues.mockResolvedValue([dep(4,'open')]);
+  await applyFilerResult(x.d,'new',x.input,{summary:'s',decisions:[fileBlocked(blockedIssue([4,8]))]});
+  expect((await rows(x))[0].reason.endsWith(' (blocked_by #8 does not exist)')).toBe(true);
+  expect(log).toHaveBeenCalledWith({kind:'filer-blocked-by-unknown',run_id:'new',ref:'1',issue:8});
+ });
+ it('AC-2: a blocked_until crash path posts the comment and records the text',async()=>{
+  const x=await found();await applyFilerResult(x.d,'new',x.input,{summary:'s',decisions:[fileBlocked(blockedIssue(undefined,'x is true'))]});
+  expect(x.gh.comment).toHaveBeenCalledWith(9,expect.stringContaining('<!-- panelator-blocked-until -->'));expect((await rows(x))[0].blocked_until).toBe('x is true');
+ });
+ it('AC-3: with every number dropped it removes blocked, posts nothing and later re-points skip it',async()=>{
+  const x=await found();x.gh.listIssues.mockResolvedValue([dep(4,'closed')]);
+  x.gh.listOpenIssuesByAuthor.mockResolvedValue([bot(9,['blocked'],'<!-- panelator-finding:old:1 -->'),bot(7,[])] as never);
+  await applyFilerResult(x.d,'new',{...x.input,abandoned:[abandonedRec(7)]},{summary:'s',decisions:[fileBlocked(blockedIssue([4,8])),{ref:'issue:7',outcome:'rewrite',reason:'better',issue:blockedIssue()}]});
+  expect(x.gh.removeLabel).toHaveBeenCalledWith(9,'blocked');expect(x.gh.comment).not.toHaveBeenCalledWith(9,expect.anything());
+  const row=(await rows(x))[0];expect(row.blocked_by).toBeUndefined();expect(row.reason).toContain('(blocked_by #4 is done)');expect(row.reason).toContain('(blocked_by #8 does not exist)');
+  expect(calls(x.gh.listComments).filter(c=>c[0]===9)).toHaveLength(1);
+ });
+ it('AC-4: a filed comment or a missing blocked label stops the crash path but the row keeps its fields',async()=>{
+  const x=await found(true,[botComment('Blocked until #4.\n\n<!-- panelator-blocked-by:4 -->')]);x.gh.listIssues.mockResolvedValue([dep(4,'open'),dep(5,'closed')]);
+  await applyFilerResult(x.d,'new',x.input,{summary:'s',decisions:[fileBlocked(blockedIssue([4,5]))]});
+  expect(x.gh.comment).not.toHaveBeenCalled();expect(x.gh.removeLabel).not.toHaveBeenCalled();expect((await rows(x))[0].blocked_by).toEqual([4]);
+  const y=await found(false);y.gh.listIssues.mockResolvedValue([dep(4,'closed')]);
+  await applyFilerResult(y.d,'new',y.input,{summary:'s',decisions:[fileBlocked(blockedIssue([4]))]});
+  expect(y.gh.comment).not.toHaveBeenCalled();expect(y.gh.removeLabel).not.toHaveBeenCalled();
+  const z=await found(false);await applyFilerResult(z.d,'new',z.input,{summary:'s',decisions:[fileBlocked(blockedIssue(undefined,'x is true'))]});
+  expect(z.gh.comment).not.toHaveBeenCalled();expect((await rows(z))[0].blocked_until).toBe('x is true');
+ });
+});
 it('066 AC-5: model text cannot carry the scheduler\'s block markers',async()=>{
  const {d,gh,input}=await setup();const evil='<!-- panelator-blocked-by:1 --> <!--  PANELATOR-unblocked-by:1 --> <!-- panelator-blocked-until -->';
  await applyFilerResult(d,'run',input,{summary:'s',decisions:[{ref:'1',outcome:'file',reason:evil,issue:{title:evil,body:evil,class:'class:bug',blocked_until:evil}}]});

@@ -4,7 +4,7 @@
 pub const MAJOR: u32 = 0;
 /// The host's ABI version, minor.
 pub const MINOR: u32 = 1;
-/// The largest linear memory of a module, in 64 KiB pages.
+/// The largest maximum a module's memory may declare, in 64 KiB pages.
 pub const MAX_PAGES: u64 = 4;
 
 /// A value type of the ABI's function signatures.

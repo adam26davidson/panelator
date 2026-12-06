@@ -83,7 +83,7 @@ export function initialChainState(issue: number, specProblem: string | null = nu
     issue, stage: "claimed", attempt: 1, fixes: 0, scopeViolations: 0, planFailures: 0, implementFailures: 0,
     sensitive: false, pr: null, plan: null, pendingFixInput: null, postponedUntil: null, resumeStage: null, conflictPending: false, conflictRounds: 0, conflictRound: false,
     track: "issue", rescues: 0, specRescues: 0, replans: 0, specRevisions: 0, designRevisions: 0, specAnswers: 0, decideReturns: 0, incompleteRequests: 0, history: [],
-    rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
+    rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, askingAttempt: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
     pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false,
     chainFailures: null, chainErrors: 0, heldWork: [], checkRerun: null, unchangedWithoutVerdict: false, blocked: null, reserved: { spec: null, adr: null },
     closedWork: [],
@@ -491,12 +491,12 @@ function ask(state: ChainState, stage: Stuck, asked: Question, head?: string): S
     if (question.new_blocker !== true) return failedInDecideMode(state, stage);
     const incomplete = checkRequest(question);
     if (incomplete !== null) return incompleteRequest(state, stage, incomplete, heldPatch(state, stage, head));
-    return run({ ...state, rescueRun: false }, "question-check", {}, { question, askingStage: stage, ...heldPatch(state, stage, head) });
+    return run({ ...state, rescueRun: false }, "question-check", {}, { question, askingStage: stage, askingAttempt: state.attempt, ...heldPatch(state, stage, head) });
   }
   const incomplete = checkRequest(question);
   if (incomplete !== null) return incompleteRequest(state, stage, incomplete, heldPatch(state, stage, head));
   if (isFollowUp(state, question)) return pause({ ...state, rescueRun: false, ...heldPatch(state, stage, head) }, question, stage);
-  return run({ ...state, rescueRun: false }, "question-check", {}, { question, askingStage: stage, ...heldPatch(state, stage, head) });
+  return run({ ...state, rescueRun: false }, "question-check", {}, { question, askingStage: stage, askingAttempt: state.attempt, ...heldPatch(state, stage, head) });
 }
 
 /** AC-1: the work a stage left when its result carried a question; review and verify run with a PR bound and hold nothing. */
@@ -722,15 +722,15 @@ function stageOk(state: ChainState, event: StageOk): Step {
     case "question-check": {
       const { question, askingStage } = state;
       if (!question || !askingStage) throw new Error(`question check without a question (issue ${state.issue})`);
-      if (event.result.verdict === "incomplete") return incompleteRequest(state, askingStage, event.result.reasoning);
+      if (event.result.verdict === "incomplete") return incompleteRequest({ ...state, attempt: state.askingAttempt ?? 1 }, askingStage, event.result.reasoning);
       if (event.result.verdict === "send") {
-        // C10: the strong-tier check's wording is what the maintainer reads; the kind stays the asking stage's, which routes the answer.
+        // C10, spec 138: the check words only question, options and recommendation; the asking stage's kind, request and other fields are kept.
         const worded = event.result.question;
-        const sent = worded ? { kind: question.kind, question: worded.question, options: worded.options, recommendation: worded.recommendation } : ownQuestion(question);
+        const sent = worded ? { ...ownQuestion(question), question: worded.question, options: worded.options, recommendation: worded.recommendation } : ownQuestion(question);
         // Spec 121 AC-2: the check's own field, never one inside its wording.
         return pause(state, event.result.protected_change === true ? { ...sent, protected_change: true } : sent, askingStage);
       }
-      return decideYourself(state, askingStage, event.result.reasoning);
+      return decideYourself({ ...state, attempt: state.askingAttempt ?? 1 }, askingStage, event.result.reasoning);
     }
   }
 }
@@ -856,7 +856,7 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
       const next = toFix(checked, input, { checksRerun: true, pendingSince: null });
       return { state: next.state, actions: [{ type: "rerun_checks", sha }, ...next.actions] };
     }
-    return run(checked, "question-check", {}, { question: neverReported(checked.pr.number, names), askingStage: "verify", pendingSince: null });
+    return run(checked, "question-check", {}, { question: neverReported(checked.pr.number, names), askingStage: "verify", askingAttempt: null, pendingSince: null });
   }
   // Verify moves on: the window closes, and a reply that resumed verify is no longer an input (AC-18).
   const moved: ChainState = { ...checked, pendingSince: null, checksRerun: false, answer: null, securityPass: false };
@@ -1154,7 +1154,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
         if (!s.askingStage) throw new Error(`question check without an asking stage (issue ${state.issue})`);
         if (s.attempt === 1) return run(s, "question-check", {}, { attempt: 2 });
         // AC-12: a bound hit for the stage that asked.
-        return escalateAsker(s, s.askingStage, `question check failed twice: ${event.reason}`, s.question);
+        return escalateAsker({ ...s, attempt: s.askingAttempt ?? 1 }, s.askingStage, `question check failed twice: ${event.reason}`, s.question);
       }
       default:
         invalid(state, event);

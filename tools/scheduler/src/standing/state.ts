@@ -1,6 +1,7 @@
-import {readFile,writeFile,rename,readdir,unlink} from 'node:fs/promises';
+import {writeFile,rename,readdir,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import type {StatePaths} from '../state/paths.ts';
+import {readJsonFile} from '../state/json-file.ts';
 import type {StandingDefinition} from '../types.ts';
 import {withStateLock,type ParameterStore} from '../parameters/store.ts';
 import {validate} from '../schema/validate.ts';
@@ -48,7 +49,7 @@ export async function updateAgentState(paths:StatePaths,name:string,fn:(state:Ag
 }
 export async function readAgentState(paths:StatePaths,name:string):Promise<AgentState|null> {
  if(!/^[a-z][a-z0-9-]*$/.test(name))throw new Error('invalid agent name');
- try{return JSON.parse(await readFile(join(paths.agents,`${name}.json`),'utf8'));}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return null;throw e;}
+ return readJsonFile<AgentState>(join(paths.agents,`${name}.json`));
 }
 export async function writeAgentState(paths:StatePaths,name:string,state:AgentState):Promise<void> {
  if(!/^[a-z][a-z0-9-]*$/.test(name))throw new Error('invalid agent name');

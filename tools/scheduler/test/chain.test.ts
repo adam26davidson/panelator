@@ -1144,6 +1144,37 @@ describe("chain: the question check words the question (final review C10)", () =
   });
 });
 
+describe("chain: a worded question keeps the asking stage's request (spec 138)", () => {
+  const credential = { type: "credential", name: "NPM_TOKEN", provider: "npm", access: "publish", setup: "1. Open npm. 2. Create a token." };
+  const wording = { kind: "technical", question: "Please create the npm token?", options: [{ label: "yes", cost: "none" }], recommendation: "yes" };
+  const checkEvent = (q: object, extra: object = {}): ChainEvent =>
+    ({ type: "stage_ok", stage: "question-check", result: { verdict: "send", reasoning: "r", question: q, ...extra } }) as unknown as ChainEvent;
+
+  it("AC-1: a worded send keeps the request", () => {
+    const own = { kind: "capability", question: "Need an npm token", options: [{ label: "provide", cost: "a step" }], recommendation: "provide", request: credential } as unknown as Question;
+    const r = transition(at("question-check", { question: own, askingStage: "plan" }), checkEvent(wording));
+    const sent = { ...own, question: wording.question, options: wording.options, recommendation: wording.recommendation };
+    expect(r.actions).toEqual([{ type: "pause", question: sent, asking: "plan" }]);
+    expect(r.state.stage).toBe("paused");
+    expect(r.state.question).toEqual(sent);
+    const body = questionBody(sent as Question, "m");
+    expect(body).toContain("Request (credential):");
+    for (const f of ["name", "provider", "access", "setup"]) expect(body).toContain(`- ${f}: ${(credential as Record<string, string>)[f]}`);
+    expect(body.split("\n").filter((l) => l.startsWith("- name:"))).toEqual(questionBody(own, "m").split("\n").filter((l) => l.startsWith("- name:")));
+  });
+
+  it("AC-2: the other unworded fields are kept and the wording's are not", () => {
+    const own = { kind: "capability", question: "Need an npm token", options: [{ label: "provide", cost: "a step" }], recommendation: "provide", request: credential, follow_up: true, reply_quote: "can you say more?", new_blocker: true } as unknown as Question;
+    const w = { ...wording, request: { type: "funds" }, follow_up: false, protected_change: true };
+    const r = transition(at("question-check", { question: own, askingStage: "plan" }), checkEvent(w));
+    const sent = { ...own, question: w.question, options: w.options, recommendation: w.recommendation };
+    expect(r.state.question).toEqual(sent);
+    expect(r.state.question).not.toHaveProperty("protected_change");
+    const p = transition(at("question-check", { question: own, askingStage: "plan" }), checkEvent(w, { protected_change: true }));
+    expect(p.state.question).toEqual({ ...sent, protected_change: true });
+  });
+});
+
 describe("chain: repeated chain errors (final review C7)", () => {
   it("the first chain_error releases with the error, a finding and a history entry; the next abandons", () => {
     const s = at("implement", { plan, chainFailures: { count: 3, last: "boom (at)x" } });
@@ -2049,6 +2080,14 @@ describe("an incomplete request is sent back for completion (spec 067)", () => {
     expect(f.state.rescueRun).toBe(true);
   });
 
+  it("a second incomplete request on a spec question keeps spec's one retry (spec 137 AC-4)", () => {
+    const r = transition(at("spec", { track: "spec", specMode: "write", attempt: 1, incompleteRequests: 1 }), specOk({ verdict: "question", question: credQ }));
+    expect(r.state.history).toContain(`spec attempt 1 failed: result: invalid: ${reason}`);
+    expect(r.state.incompleteRequests).toBe(2);
+    expect(r.state).toMatchObject({ stage: "spec", specMode: "write" });
+    expect(r.actions).toEqual([{ type: "run_stage", stage: "spec", attempt: 2 }]);
+  });
+
   it("routes a complete request and a question without one to the check as before", () => {
     const complete: Question = { ...qCapability, request: { type: "first_contact", party: "p", channel: "c", why: "w", message: "m" } };
     for (const question of [complete, qCapability]) {
@@ -2622,5 +2661,52 @@ describe("spec 125: a block on paths the fix stage named ends by age", () => {
     const last = transition({ ...state, stage: "fix", pendingFixInput: FAILED }, verdictEvent());
     expect(last.state).toMatchObject({ stage: "verify", fixes: 1, blocked: { blocks: MAX_BLOCKS } });
     expect(last.state.history.at(-1)).toBe("block bound reached");
+  });
+});
+
+describe("the question check hands the asking stage back its own attempt (spec 139)", () => {
+  const r = "a credential request must give setup";
+  const chk = (verdict: string, reasoning: string) => ({ type: "stage_ok", stage: "question-check", result: { verdict, reasoning } }) as unknown as ChainEvent;
+  const failed = { type: "stage_failed", stage: "question-check", reason: "timeout" } as ChainEvent;
+  const asked = (stage: "review" | "spec" | "design"): ChainEvent =>
+    stage === "review" ? ({ type: "stage_ok", stage: "review", result: { ...approve, verdict: "escalate", escalation: qCapability }, security: false } as unknown as ChainEvent)
+      : ({ type: "stage_ok", stage, result: { verdict: "question", question: qCapability }, scope: { ok: true }, head: "d".repeat(40) } as unknown as ChainEvent);
+  const start = (stage: "review" | "spec" | "design") =>
+    stage === "review" ? at("review", { pr: pr3, attempt: 1 }) : stage === "spec" ? at("spec", { track: "spec", specMode: "write", attempt: 1 }) : at("design", { track: "spec", attempt: 1 });
+  for (const stage of ["review", "spec", "design"] as const) {
+    it(`${stage} keeps its one retry when the check failed once before each incomplete verdict`, () => {
+      let step = transition(start(stage), asked(stage));
+      expect(step.state).toMatchObject({ stage: "question-check", askingAttempt: 1 });
+      step = transition(step.state, failed);
+      expect(step.state).toMatchObject({ stage: "question-check", attempt: 2 });
+      step = transition(step.state, chk("incomplete", r));
+      expect(step.state.history).toContain(`${stage} attempt 1: incomplete request: ${r}`);
+      expect(step.state.stage).toBe(stage);
+      step = transition(step.state, asked(stage));
+      step = transition(step.state, failed);
+      step = transition(step.state, chk("incomplete", r));
+      expect(step.state.history).toContain(`${stage} attempt 1 failed: result: invalid: ${r}`);
+      expect(step.state).toMatchObject({ stage, incompleteRequests: 2, rescueRun: false, rescues: 0, specRescues: 0 });
+      if (stage === "spec") expect(step.state.specMode).toBe("write");
+      expect(step.actions).toEqual([{ type: "run_stage", stage, attempt: 2 }]);
+    });
+  }
+  it("a claim written before this spec reads the asking attempt as 1", () => {
+    const s = at("question-check", { attempt: 2, askingStage: "review", askingAttempt: null, incompleteRequests: 1, question: qCapability, pr: pr3 });
+    const out = transition(s, chk("incomplete", "why"));
+    expect(out.state.history).toContain("review attempt 1 failed: result: invalid: why");
+    expect(out.actions).toEqual([{ type: "run_stage", stage: "review", attempt: 2 }]);
+  });
+  it("decide_yourself past its bound rescues review at attempt 1", () => {
+    const s = at("question-check", { attempt: 2, askingStage: "review", askingAttempt: 1, decideReturns: MAX_DECIDE_RETURNS, question: qCapability, pr: pr3 });
+    const out = transition(s, chk("decide_yourself", "reason x"));
+    expect(out.state.history.join("\n")).toContain("review: decide_yourself: reason x");
+    expect(out.state.rescueRun).toBe(true);
+  });
+  it("ask() records the asking attempt and verify's entry clears it", () => {
+    const out = transition(at("review", { pr: pr3, attempt: 2 }), asked("review"));
+    expect(out.state).toMatchObject({ stage: "question-check", attempt: 1, askingAttempt: 2 });
+    const v = transition(at("verify", { pr: pr3, pendingSince: AT, askingAttempt: 1, checksRerun: true }), { type: "checks", status: "pending", sensitive: false, at: plusH(6), pending: ["ci/test"], conflicts: false });
+    expect(v.state).toMatchObject({ stage: "question-check", askingStage: "verify", askingAttempt: null });
   });
 });

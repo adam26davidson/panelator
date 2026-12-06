@@ -9,6 +9,13 @@
   `clippy::pedantic` as errors (host and SDK on the build machine's target; SDK and widgets on
   `wasm32-unknown-unknown`), `cargo deny check`, the widget build and `cargo nextest run`.
 
+## A widget's memory
+
+A widget's build sets a small stack, an initial memory and a maximum of at most 4 pages (256 KiB)
+through the three link arguments of `.cargo/config.toml` (`-zstack-size`, `--initial-memory`,
+`--max-memory`). A module without the maximum is refused by every host.
+`panelator-test-host inspect <module>` shows a module's declared limits.
+
 ## Tools
 
 The toolchain `rust-toolchain.toml` pins (rustup installs it, with the `wasm32-unknown-unknown`

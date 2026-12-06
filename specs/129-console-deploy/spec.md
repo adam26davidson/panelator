@@ -120,7 +120,7 @@ no test and are shown by the dev-log of AC-8.
     `aws.region` of `agents/scheduler.yaml`.
 
   `tools/README.md` names the file as the list the maintainer grants.
-- AC-2. **No domain in the stack.** `console/infra/stack.yaml` has no
+- AC-2. Amended by [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md) AC-1: removing `DOMAIN_MONTHLY_USD` also removes its addition to the console's distribution part's figures. **No domain in the stack.** `console/infra/stack.yaml` has no
   `DomainName` or `HostedZoneId` parameter, no `HostedZone`, `Certificate`
   or `DnsRecord` resource and no `AWS::Route53::*` or
   `AWS::CertificateManager::*` type; the distribution uses the CloudFront
@@ -131,7 +131,7 @@ no test and are shown by the dev-log of AC-8.
   any `aws` call and before reserving, saying that a custom domain is not
   supported and naming this spec. `tools/README.md` loses its two domain
   sentences.
-- AC-3. **A failed deploy says why and leaves nothing behind.**
+- AC-3. Amended by [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md) AC-4: the reservation a failed first create releases is the console's parts this invocation reserved. **A failed deploy says why and leaves nothing behind.**
   - Given `aws cloudformation deploy` fails, then `console deploy` reads the
     stack's events (`describe-stack-events`) and prints, for each event of
     this attempt whose status ends `_FAILED`, the resource type, the logical

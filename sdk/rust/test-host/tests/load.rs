@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::path::Path;
+
 use common::{DRAW_PIXEL, Wat, err};
 use panelator_test_host::abi::update_due;
 use panelator_test_host::host::{Instance, Setup};
@@ -18,7 +20,7 @@ fn a_conforming_module_loads_and_reports_its_declarations() {
         ),
         (1, 1, 64, 32)
     );
-    assert_eq!(i.info.memory_pages, 1);
+    assert_eq!((i.info.memory_pages, i.info.memory_max_pages), (1, 4));
 }
 
 #[test]
@@ -119,24 +121,83 @@ fn exports_are_exactly_the_abi_with_its_signatures() {
     assert!(e.contains("memory"), "{e}");
 }
 
-#[test]
-fn memory_is_at_most_four_pages() {
-    assert!(
-        Wat {
-            memory: "(memory (export \"memory\") 4)".into(),
-            ..Wat::default()
-        }
-        .load()
-        .is_ok()
-    );
-    let e = err(&Wat {
-        memory: "(memory (export \"memory\") 5)".into(),
+fn with_memory(limits: &str) -> Wat {
+    Wat {
+        memory: format!("(memory (export \"memory\") {limits})"),
         ..Wat::default()
-    });
-    assert!(
-        e.contains("memory") && e.contains('5') && e.contains('4'),
-        "{e}"
+    }
+}
+
+#[test]
+fn a_memory_without_a_maximum_of_at_most_four_pages_is_refused() {
+    for (limits, parts) in [
+        ("1", &["1 page", "no maximum", "4 pages"][..]),
+        ("4", &["4 page", "no maximum", "4 pages"]),
+        ("5", &["5 page", "no maximum", "4 pages"]),
+        ("1 5", &["initial 1", "maximum 5", "4 pages"]),
+        ("1 65536", &["initial 1", "maximum 65536", "4 pages"]),
+    ] {
+        let e = with_memory(limits)
+            .load()
+            .err()
+            .unwrap_or_else(|| panic!("memory {limits} loaded"));
+        assert_eq!(e.rule, "memory", "memory {limits}: {e}");
+        for p in parts {
+            assert!(e.detail.contains(p), "memory {limits}: {p:?} not in {e}");
+        }
+    }
+}
+
+#[test]
+fn a_memory_with_a_maximum_of_at_most_four_pages_loads() {
+    for (limits, initial, max) in [("1 4", 1, 4), ("4 4", 4, 4), ("1 1", 1, 1)] {
+        let i = with_memory(limits)
+            .load()
+            .unwrap_or_else(|e| panic!("memory {limits}: {e}"));
+        assert_eq!(
+            (i.info.memory_pages, i.info.memory_max_pages),
+            (initial, max)
+        );
+    }
+}
+
+#[test]
+fn the_refusal_comes_before_any_export_is_called() {
+    // Every export traps, the declarations among them: the memory rule still answers.
+    let text = with_memory("1").text().replace(
+        "(result i32) (i32.const",
+        "(result i32) unreachable (i32.const",
     );
+    let e = Instance::new(&wat::parse_str(text).unwrap(), Setup::minimal())
+        .err()
+        .unwrap();
+    assert_eq!(e.rule, "memory", "{e}");
+}
+
+#[test]
+fn the_built_modules_declare_a_maximum_of_four_pages() {
+    for name in ["spike-clock", "spike-scroll", "spike-image"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../target/widgets")
+            .join(format!("{name}.wasm"));
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| {
+            panic!("the spike modules are not built: run sdk/rust/build-widgets.sh ({name}: {e})")
+        });
+        let i = Instance::new(&bytes, Setup::minimal()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(i.info.memory_max_pages, 4, "{name}");
+    }
+}
+
+#[test]
+fn the_document_says_a_module_declares_a_maximum() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/widget-abi.md");
+    let doc = std::fs::read_to_string(path).unwrap();
+    let section = doc
+        .split_once("\n## Module form and limits\n")
+        .and_then(|(_, rest)| rest.split("\n## ").next())
+        .expect("the section \"Module form and limits\"");
+    let words = section.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("declares a maximum"), "{words}");
 }
 
 #[test]
@@ -167,6 +228,31 @@ fn memory_grow_past_the_limit_returns_minus_one() {
         Some(u32::MAX),
         "growing past 4 returns -1"
     );
+    i.update(0, 0, 0).expect("the run goes on");
+}
+
+#[test]
+fn memory_grow_stops_at_a_declared_maximum_below_four_pages() {
+    let w = Wat {
+        imports: DRAW_PIXEL.into(),
+        memory: "(memory (export \"memory\") 1 2)".into(),
+        init: r"(call $draw_pixel (i32.const 0) (i32.const 0) (memory.grow (i32.const 1)))
+                 (call $draw_pixel (i32.const 1) (i32.const 0) (memory.grow (i32.const 1)))"
+            .into(),
+        ..Wat::default()
+    };
+    let mut i = Instance::new(
+        &w.bytes(),
+        Setup {
+            width: 2,
+            ..Setup::minimal()
+        },
+    )
+    .unwrap();
+    i.init(0, 0).unwrap();
+    assert_eq!(i.layer().get(0, 0), Some(1));
+    assert_eq!(i.layer().get(1, 0), Some(u32::MAX));
+    i.update(0, 0, 0).expect("the run goes on");
 }
 
 #[test]

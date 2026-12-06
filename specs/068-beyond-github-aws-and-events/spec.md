@@ -580,7 +580,7 @@ AC-7; spec 030 section 2, third bullet)
 **Infra health's AWS half** (design sections 6.1, 6.2 and 8; spec 022 AC-6
 and AC-9; spec 030 section 2, fourth bullet; spec 064 AC-5)
 
-- AC-6. **A reservation may say how it gets smaller.** `reserveSpend`'s input
+- AC-6. Amended by [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md) AC-5: a launcher may attach the descriptor to its open reservation after the launch with `describeScale`, which checks it as `reserveSpend` does. **A reservation may say how it gets smaller.** `reserveSpend`'s input
   and the reservation record of spec 022 AC-6 gain an optional `scale: {
   kind, id, up, down }`: `kind` one of `lambda-concurrency`,
   `cloudfront-distribution`, `dynamodb-throughput`; `id` the resource the

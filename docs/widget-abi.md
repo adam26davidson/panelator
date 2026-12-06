@@ -3,8 +3,9 @@
 Version 0.1 (draft). This is the contract between a widget module and a host. A host (the
 board's runtime, the browser engine, the Rust test host) and an SDK are written from this
 document and tested against the conformance suite in `sdk/conformance/`. The shape and its
-reasons are in [ADR 0017](decisions/0017-widget-abi-v0-shape.md) and
-[ADR 0018](decisions/0018-widget-abi-config-bytes-and-memory-ranges.md); the product rules are in
+reasons are in [ADR 0017](decisions/0017-widget-abi-v0-shape.md),
+[ADR 0018](decisions/0018-widget-abi-config-bytes-and-memory-ranges.md) and
+[ADR 0021](decisions/0021-widget-abi-declared-memory-maximum.md); the product rules are in
 [product spec](product-spec.md) sections 3.2, 3.3 and 3.4. Where this document and a host
 differ, the document is right.
 
@@ -31,9 +32,19 @@ A widget is one core WebAssembly module (no component model). It
 - imports nothing but the functions of the import table, from the import module `panelator`;
 - exports its one linear memory as `memory`, and no other memory exists;
 - has no start function;
-- has a linear memory of at most **4 pages (256 KiB)** at any time: a module declaring a larger
-  initial memory is refused, and `memory.grow` past the limit returns -1. This is a draft limit;
-  the published widget budget comes from the runtime measurement;
+- has a linear memory whose module declares a maximum, and the maximum is at most
+  **4 pages (256 KiB)**. A module whose memory declares no maximum, or a maximum over 4 pages, is
+  refused at load. (An initial size over 4 pages is then refused as well: with no maximum by this
+  rule, and with one because WebAssembly requires the initial size to be at most the maximum.)
+  `memory.grow` that would pass the declared maximum returns -1 and leaves the memory as it was,
+  which is WebAssembly's own rule; the call is not a trap and the run goes on. A module may declare
+  a maximum below 4 pages, and growth then stops there. The limit is the module's to declare and
+  the host's to check: a host reads the declared limits from the module and needs no way to cap
+  growth itself, so the rule holds in an engine that has none (a browser). This is a draft limit;
+  the published widget budget comes from the runtime measurement. For whoever builds a module: with
+  the LLVM linker the maximum is the option `--max-memory=262144` (from Rust,
+  `-C link-arg=--max-memory=262144`, as this repository's `.cargo/config.toml` has it); without it
+  the linker declares none;
 - uses only these WebAssembly features, the ones the stable Rust `wasm32-unknown-unknown` target
   enables by default: mutable globals, sign extension, non-trapping float-to-int conversion, bulk
   memory, multi-value and reference types (as tables of functions; no `externref` value appears

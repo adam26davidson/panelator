@@ -147,7 +147,7 @@ are spec 112's.
 
 **The host**
 
-- AC-3. **Loading a module.** `loadModule(bytes)` returns a loaded module
+- AC-3. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: the load also fails when the memory declares no maximum or one over 4 pages. **Loading a module.** `loadModule(bytes)` returns a loaded module
   with its four declarations, or fails with an error that names the rule
   and the offending import, export or value. The browser's API reports
   neither signatures nor memory limits, so the engine reads the module's
@@ -168,7 +168,7 @@ are spec 112's.
   same compiled module, and the engine need not ask it again *(agent's
   call: the document has the declarations constant, without host state and
   calling no import, so a second answer cannot differ; section 4)*.
-  **Growth.** A module whose memory declares a
+  **Growth.** Superseded by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: A module whose memory declares a
   maximum of at most 4 pages has `memory.grow` bounded by the browser, as
   the three modules do. A browser host cannot make `memory.grow` return -1
   for any other module without rewriting it, so for those the engine
@@ -212,7 +212,7 @@ are spec 112's.
   replaces the buffer. A string or buffer argument outside the memory is a
   trap: the import throws, the export call does not return, and the run
   ends (AC-7).
-- AC-7. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-4: a panel is 1 to 16384 a side and a placement 1 to 4096, and `createScene` and `readScene` refuse a scene outside them. **A scene: stepping and composition.** `createScene` takes a panel
+- AC-7. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: no run ends on a memory limit, because the browser bounds the growth of every module that loads. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-4: a panel is 1 to 16384 a side and a placement 1 to 4096, and `createScene` and `readScene` refuse a scene outside them. **A scene: stepping and composition.** `createScene` takes a panel
   (`width`, `height`, each any positive integer), the two fonts, the
   assets (name, width, height, frame count, bytes; the length must be
   their product times 3), the placements (a loaded module, `x`, `y`,
@@ -301,7 +301,7 @@ are spec 112's.
   nothing listens on a fixed port (spec 112 AC-15). How the built source
   reaches the page (Vite's build API into Playwright's output directory
   and `page.route`, or an equivalent) is the implementation's.
-- AC-13. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-8: the tests of the memory ranges, the bounds and the config vectors listed there are added. **Unit tests of the host.** Beside the code, in the Node
+- AC-13. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: a memory with no declared maximum or one over 4 pages is among the load failures, and the growth cases are the two listed there. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-8: the tests of the memory ranges, the bounds and the config vectors listed there are added. **Unit tests of the host.** Beside the code, in the Node
   environment, with small modules assembled as bytes by a test helper (no
   WAT toolchain is added). They cover:
   - each load failure of AC-3, by name, and the two growth cases;
@@ -444,7 +444,7 @@ are spec 112's.
   under `tools/scheduler/test/` that read `ci.yml` (Chromium installed
   before the suite, the lint after the install, the pnpm setup) hold
   after the move and are not changed.
-- AC-19. **The READMEs.** `web/simulator/README.md` says, in under a page:
+- AC-19. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: the engine's README names two known limits, growth no longer being one. **The READMEs.** `web/simulator/README.md` says, in under a page:
   what the engine is and that `docs/widget-abi.md` is its specification;
   its public functions; how a host test uses the suite; that it never
   writes golden files; and the three known limits (no fuel, no feature

@@ -3,8 +3,9 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { AwsContext } from "../aws/context.ts";
-import { readLedger } from "../aws/book.ts";
-import { releaseSpend, reserveSpend } from "../aws/ledger.ts";
+import { readLedger, type Reservation } from "../aws/book.ts";
+import { describeScale, releaseSpend, reserveSpend } from "../aws/ledger.ts";
+import type { ScaleDescriptor, ScaleSetting } from "../aws/scale.ts";
 import type { ConsoleConfig } from "../config.ts";
 
 /**
@@ -14,7 +15,40 @@ import type { ConsoleConfig } from "../config.ts";
  * the lines rounded up. The reservation holds the ledger to it.
  */
 export const CONSOLE_MONTHLY_USD = 2;
-export const CONSOLE_WHAT = "maintainer console (CloudFront, Lambda, DynamoDB)";
+/** The single reservation of the earlier layout (spec 051 AC-7 as first built); a deploy replaces it with the parts (spec 140 AC-4). */
+export const EARLIER_CONSOLE_WHAT = "maintainer console (CloudFront, Lambda, DynamoDB)";
+/** Names fixed in console/infra/stack.yaml (a test keeps them equal). */
+export const CONSOLE_FUNCTION_NAME = "panelator-console-api";
+export const CONSOLE_TABLE_NAME = "panelator-console";
+
+export interface ConsolePart {
+  what: string;
+  kind: ScaleDescriptor["kind"];
+  /** The resource's id; null for the distribution, whose id is the stack's `DistributionId` output. */
+  id: string | null;
+  up: { expected_monthly_usd: number; setting: ScaleSetting };
+  down: { expected_monthly_usd: number; setting: ScaleSetting };
+}
+
+/**
+ * The console as three reservations, one per scalable resource (spec 140 AC-1); the `up` figures sum to CONSOLE_MONTHLY_USD.
+ * - API: Lambda invocations, the HTTP API requests (the held change poll, about 90,000 a month at 1 USD a million) and logs: 0.80.
+ *   Down (reserved concurrency 0) the function runs nothing but the scheduler's push and poll still reach the HTTP API; the poller
+ *   backs off to 60 s on failure, at most about 45,000 requests a month: 0.10.
+ * - Table: on demand, about 1.2 million reads a month for the poll plus the snapshot writes: 0.80. Provisioned at 1 read and 1
+ *   write unit it lists at about 0.57 USD a month without the free tier: 0.60.
+ * - Distribution: CloudFront and the bucket's reads: 0.40. Disabled it serves nothing and only the app's storage remains: 0.05.
+ */
+export const CONSOLE_PARTS: readonly ConsolePart[] = [
+  { what: "maintainer console: API function (Lambda, HTTP API)", kind: "lambda-concurrency", id: CONSOLE_FUNCTION_NAME, up: { expected_monthly_usd: 0.8, setting: { reserved_concurrency: 5 } }, down: { expected_monthly_usd: 0.1, setting: { reserved_concurrency: 0 } } },
+  { what: "maintainer console: table (DynamoDB)", kind: "dynamodb-throughput", id: CONSOLE_TABLE_NAME, up: { expected_monthly_usd: 0.8, setting: { billing_mode: "PAY_PER_REQUEST" } }, down: { expected_monthly_usd: 0.6, setting: { billing_mode: "PROVISIONED", read_capacity_units: 1, write_capacity_units: 1 } } },
+  { what: "maintainer console: distribution (CloudFront, S3)", kind: "cloudfront-distribution", id: null, up: { expected_monthly_usd: 0.4, setting: { enabled: true } }, down: { expected_monthly_usd: 0.05, setting: { enabled: false } } },
+];
+/** The part's descriptor for resource `id`. */
+export function partScale(part: ConsolePart, id: string): ScaleDescriptor {
+  return { kind: part.kind, id, up: part.up, down: part.down };
+}
+const WHY = "The charter requires a secure, hosted, mobile-friendly interface for the maintainer; the console is that interface.";
 export const STACK_NAME = "panelator-console";
 export const SECRET_PARAMETER = "/panelator/console/github_client_secret";
 
@@ -39,9 +73,9 @@ async function readKey(path: string): Promise<string | null> {
   return typeof j.api_key === "string" && j.api_key ? j.api_key : null;
 }
 
-async function held(ctx: AwsContext): Promise<string | null> {
+async function openOf(ctx: AwsContext, what: string): Promise<Reservation | null> {
   const l = await readLedger(ctx.paths);
-  return l.reservations.find((r) => r.what === CONSOLE_WHAT && r.released_at === null)?.id ?? null;
+  return l.reservations.find((r) => r.what === what && r.released_at === null) ?? null;
 }
 
 interface Stack { status: string; outputs: Record<string, string> }
@@ -92,7 +126,7 @@ async function requireSecret(ctx: AwsContext): Promise<void> {
 }
 
 /** Deploys the stack. A failure is reported resource by resource, and a first create that failed gives back its reservation. */
-async function deployStack(o: DeployOptions, overrides: string[], existed: boolean, made: string | null): Promise<void> {
+async function deployStack(o: DeployOptions, overrides: string[], existed: boolean, made: string[]): Promise<void> {
   const { ctx } = o;
   // The events already there belong to earlier attempts; where they cannot be listed, the attempt's start decides.
   const earlier = existed ? await stackEvents(ctx).then((l) => new Set(l.map((e) => e.EventId))).catch(() => null) : new Set<string>();
@@ -102,10 +136,10 @@ async function deployStack(o: DeployOptions, overrides: string[], existed: boole
   } catch (e) {
     const lines = await failures(ctx, (ev) => (earlier ? !earlier.has(ev.EventId) : Date.parse(ev.Timestamp) >= started));
     for (const line of lines.length ? lines : [(e as Error).message]) o.print(line);
-    if (made) {
+    if (made.length) {
       // An unreadable status says nothing about what the failure left, so the reservation stays.
       const left = await describeStack(ctx).then((s) => s?.status ?? null).catch(() => "unknown");
-      if (left === null || left === "ROLLBACK_COMPLETE") await releaseSpend(ctx, made);
+      if (left === null || left === "ROLLBACK_COMPLETE") for (const id of made) await releaseSpend(ctx, id);
     }
     throw e;
   }
@@ -116,12 +150,23 @@ export async function deployConsole(o: DeployOptions): Promise<{ url: string }> 
   const { ctx } = o;
   if (!ctx.cli) throw new Error("aws is off: no aws block in agents/scheduler.yaml");
   if (o.clientId) await requireSecret(ctx);
-  let made: string | null = null;
-  if (!(await held(ctx))) {
-    const r = await reserveSpend(ctx, { what: CONSOLE_WHAT, expected_monthly_usd: CONSOLE_MONTHLY_USD, why: "The charter requires a secure, hosted, mobile-friendly interface for the maintainer; the console is that interface.", by: "console deploy" });
-    if (!r.ok) throw new Error(`reservation refused: ${r.reason}`);
-    made = r.id;
+  const start = (await readLedger(ctx.paths)).reservations.filter((r) => r.released_at === null);
+  const down = CONSOLE_PARTS.filter((p) => start.some((r) => r.what === p.what && r.scale?.state === "down"));
+  if (down.length) throw new Error(`the console is scaled down (${down.map((p) => p.what).join("; ")}): a deploy would put it back behind the ledger's back. Bring it back with aws_scale (direction up) once the forecast allows, or run panelator-scheduler console destroy and a new deploy`);
+  const mine: string[] = [];
+  for (const part of CONSOLE_PARTS) {
+    if (start.some((r) => r.what === part.what)) continue;
+    const up = partScale(part, part.id ?? "pending").up.expected_monthly_usd;
+    const r = await reserveSpend(ctx, { what: part.what, expected_monthly_usd: up, why: WHY, by: "console deploy", ...(part.id ? { scale: partScale(part, part.id) } : {}) });
+    if (!r.ok) {
+      for (const id of mine) await releaseSpend(ctx, id);
+      const earlier = start.some((x) => x.what === EARLIER_CONSOLE_WHAT);
+      throw new Error(`reservation refused: ${r.reason}${earlier ? " (the parts were reserved beside the earlier console reservation, which stays open; panelator-scheduler console destroy then console deploy reserves them with nothing held)" : ""}`);
+    }
+    mine.push(r.id);
   }
+  const earlier = await openOf(ctx, EARLIER_CONSOLE_WHAT);
+  if (earlier) await releaseSpend(ctx, earlier.id);
   const key = (await readKey(o.credentialsPath)) ?? randomBytes(32).toString("hex");
   const overrides = [`MaintainerLogin=${o.maintainer}`, `GithubClientId=${o.clientId}`, `ApiKeyHash=${hashOf(key)}`];
   let stack = await describeStack(ctx);
@@ -130,9 +175,14 @@ export async function deployConsole(o: DeployOptions): Promise<{ url: string }> 
     await deleteStack(ctx);
     stack = null;
   }
-  await deployStack(o, overrides, stack !== null, made);
+  await deployStack(o, overrides, stack !== null, mine);
   const out = (await describeStack(ctx))?.outputs;
   if (!out?.BucketName || !out.DistributionId || !out.FunctionName || !out.ConsoleUrl) throw new Error("the stack did not report its outputs");
+  const dist = CONSOLE_PARTS.find((p) => p.kind === "cloudfront-distribution")!;
+  const part = await openOf(ctx, dist.what);
+  if (!part) throw new Error("the distribution's reservation is not open");
+  const described = await describeScale(ctx, part.id, partScale(dist, out.DistributionId));
+  if (!described.ok) throw new Error(`could not attach the distribution's scale descriptor: ${described.reason}`);
   const built = await o.build();
   await ctx.cli.run(["lambda", "update-function-code", "--function-name", out.FunctionName, "--zip-file", `fileb://${built.lambdaZip}`]);
   await ctx.cli.runText(["s3", "sync", built.appDir, `s3://${out.BucketName}`, "--delete"], { timeoutMs: 10 * 60_000 });
@@ -144,13 +194,12 @@ export async function deployConsole(o: DeployOptions): Promise<{ url: string }> 
   return { url: out.ConsoleUrl };
 }
 
-/** `console destroy`: delete the stack (emptying the bucket first), then release the reservation. */
+/** `console destroy`: delete the stack (emptying the bucket first), then release every part's reservation. */
 export async function destroyConsole(ctx: AwsContext): Promise<void> {
   if (!ctx.cli) throw new Error("aws is off: no aws block in agents/scheduler.yaml");
   const stack = await describeStack(ctx); // throws unless the answer is the stack or "no such stack": the reservation stays then
-  const bucket = stack?.outputs.BucketName;
-  if (bucket) await ctx.cli.runText(["s3", "rm", `s3://${bucket}`, "--recursive"], { timeoutMs: 10 * 60_000 });
+  if (stack?.outputs.BucketName) await ctx.cli.runText(["s3", "rm", `s3://${stack.outputs.BucketName}`, "--recursive"], { timeoutMs: 10 * 60_000 });
   if (stack) await deleteStack(ctx);
-  const id = await held(ctx);
-  if (id) await releaseSpend(ctx, id);
+  const whats = new Set([...CONSOLE_PARTS.map((p) => p.what), EARLIER_CONSOLE_WHAT]);
+  for (const r of (await readLedger(ctx.paths)).reservations) if (r.released_at === null && whats.has(r.what)) await releaseSpend(ctx, r.id);
 }

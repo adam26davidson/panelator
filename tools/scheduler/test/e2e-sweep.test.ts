@@ -69,6 +69,9 @@ describe("end to end: the scheduler sweeps its own volumes (spec 064 AC-7)", () 
         return { summary: "a killed test run held the temp volume", findings: [{ what: "leaked test root held the temp volume", where: "panelator-test-fresh", evidence: "the report names it as the largest holder", noticed_how: "infra health sweep", stops_pipeline: false }] };
       }],
     });
+    const logs: Record<string, unknown>[] = [];
+    w.deps.log = (r) => { logs.push(r as Record<string, unknown>); };
+    const logged = (kind: string) => logs.filter((r) => r.kind === kind);
     const fresh = w.root("panelator-test-fresh", 0);
     const state = async () => (await readAgentState(w.paths, "infra-health"))!;
     await w.scheduler.tick(); await w.idle();
@@ -87,12 +90,16 @@ describe("end to end: the scheduler sweeps its own volumes (spec 064 AC-7)", () 
     expect((events[0].payload as Record<string, unknown>).issue).toBeUndefined();
     // spec 059 AC-3: the agent is due but its launch is postponed while the volume is full
     expect(w.adapter.ran).toEqual([]);
+    // spec 131 AC-4: the probe passes in this world, so the outage is the agent's own
+    expect(logged("standing-outage")).toEqual([expect.objectContaining({ agent: "infra-health", cause: "ENOSPC" })]);
+    expect(await state()).toMatchObject({ failures: 0, postponed_until: expect.any(String), outage: { count: 1 } });
 
     w.setNow(at(0.5));
     await w.scheduler.tick(); await w.idle();
     expect(w.notifications).toHaveLength(1);
     expect((await w.service()).filter((r) => r.kind === "disk-sweep-alarm")).toHaveLength(1);
     expect((await state()).pending_events.filter((e) => e.event === "infra_alarm")).toHaveLength(1);
+    expect(logged("standing-outage")).toHaveLength(1);
 
     recovered = true;
     w.setNow(at(100));
@@ -102,6 +109,7 @@ describe("end to end: the scheduler sweeps its own volumes (spec 064 AC-7)", () 
     expect(existsSync(fresh)).toBe(true);
     await w.scheduler.tick(); await w.idle();
     expect(w.adapter.ran).toEqual(["infra-health"]);
+    expect(logged("standing-outage-over")).toEqual([expect.objectContaining({ agent: "infra-health" })]);
     expect(sawFresh).toBe(true);
     const all = await w.findings();
     expect(all.map((f) => f.finding.what)).toEqual(["host volume low after sweep", "leaked test root held the temp volume"]);

@@ -1,5 +1,7 @@
 # 051. The maintainer console
 
+> Amended by [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md) section 4: the console deploy also needs spec 068's implementation (issue #130, the `scale` descriptor of `reserveSpend`), which is on `main`.
+
 Status: written 2026-11-07 from the delivery-system design (row E, second
 part: the console of section 9) for issue #101, recovering the console spec
 written as `specs/030-console/spec.md` in commit cfa33fb and left out of PR
@@ -219,7 +221,7 @@ AC-4.
   against its SHA-256 hash, a stack parameter. Handlers are plain functions
   in `console/api/` tested with an in-memory table; the Lambda entry points
   wrap them.
-- AC-7. Amended by [129-console-deploy](../129-console-deploy/spec.md) AC-2 and AC-3: the stack has no domain, hosted zone or certificate, and a deploy that fails reports the failed resources, releases a reservation it made when the first create failed, and a `ROLLBACK_COMPLETE` stack is cleared before the next deploy. **Deployed by the scheduler, inside the cap.**
+- AC-7. Amended by [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md) AC-1 to AC-6: the deploy reserves the console as three parts, the API and table parts with their scale descriptors and the distribution's attached after the launch, refuses while a part is scaled down, and destroy releases every part. Amended by [129-console-deploy](../129-console-deploy/spec.md) AC-2 and AC-3: the stack has no domain, hosted zone or certificate, and a deploy that fails reports the failed resources, releases a reservation it made when the first create failed, and a `ROLLBACK_COMPLETE` stack is cleared before the next deploy. **Deployed by the scheduler, inside the cap.**
   `console/infra/stack.yaml` is one CloudFormation stack (S3 bucket,
   CloudFront distribution, HTTP API, Lambda functions, the table, their IAM
   role, and with a domain the Route 53 records and ACM certificate).

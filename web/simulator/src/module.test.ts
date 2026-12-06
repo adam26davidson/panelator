@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SimulatorError } from "./errors.ts";
 import { loadModule } from "./module.ts";
 import { sceneOf } from "./scenehelp.ts";
-import { assemble, call, grow, type ModuleSpec } from "./testwasm.ts";
+import { assemble, call, emit, growv, i32c, type ModuleSpec } from "./testwasm.ts";
 
 const rejects = async (spec: ModuleSpec | Uint8Array, ...parts: string[]) => {
   const err = await loadModule(spec instanceof Uint8Array ? spec : assemble(spec)).then(
@@ -45,11 +45,38 @@ describe("loadModule (AC-3)", () => {
     await rejects({ extraExport: "pn_extra" }, "pn_extra");
   });
 
-  it("refuses no memory exported as `memory`, two memories and an initial size over 4 pages", async () => {
+  it("refuses no memory exported as `memory` and two memories", async () => {
     await rejects({ exportMemory: false }, "memory");
     await rejects({ memories: [] }, "memory");
-    await rejects({ memories: [{ min: 1 }, { min: 1 }] }, "memory", "2 memories");
-    await rejects({ memories: [{ min: 5 }] }, "memory", "5 pages");
+    await rejects(
+      {
+        memories: [
+          { min: 1, max: 4 },
+          { min: 1, max: 4 },
+        ],
+      },
+      "memory",
+      "2 memories",
+    );
+  });
+
+  it.each([
+    [{ min: 1 }, ["initial 1 page(s)", "no maximum", "4 pages"]],
+    [{ min: 4 }, ["initial 4 page(s)", "no maximum", "4 pages"]],
+    [{ min: 5 }, ["initial 5 page(s)", "no maximum", "4 pages"]],
+    [{ min: 1, max: 5 }, ["initial 1", "maximum 5", "4 pages"]],
+    [{ min: 1, max: 65536 }, ["initial 1", "maximum 65536", "4 pages"]],
+  ])("refuses the memory %o by the rule `memory`", async (memory, parts) => {
+    await rejects({ memories: [memory] }, "memory: ", ...parts);
+    await expect(loadModule(assemble({ memories: [memory] }))).rejects.toMatchObject({ rule: "memory" });
+  });
+
+  it.each([
+    { min: 1, max: 4 },
+    { min: 4, max: 4 },
+    { min: 1, max: 1 },
+  ])("loads the memory %o", async (memory) => {
+    await expect(loadModule(assemble({ memories: [memory] }))).resolves.toBeDefined();
   });
 
   it("refuses a start function", async () => {
@@ -77,29 +104,27 @@ describe("loadModule (AC-3)", () => {
   });
 });
 
-describe("memory growth (AC-3)", () => {
-  it("is bounded by the browser for a module that declares at most 4 pages", async () => {
-    const m = await loadModule(assemble({ memories: [{ min: 1, max: 4 }] }));
-    expect(m.growthBounded).toBe(true);
-    // memory.grow past the declared maximum returns -1 (the browser's), and the run goes on
-    const scene = await sceneOf({ width: 2, height: 1 }, [
-      { width: 2, height: 1, spec: { memories: [{ min: 1, max: 4 }], init: grow(10) } },
+describe("memory growth (spec 130 AC-5)", () => {
+  // memory.grow's result is written as a pixel's colour: -1 shows as ffffff.
+  it.each([
+    { max: 4, first: 3, second: 1, results: [1, 0xffffff] },
+    { max: 2, first: 1, second: 1, results: [1, 0xffffff] },
+  ])("returns -1 past a declared maximum of $max pages and the scene steps on", async (c) => {
+    const scene = await sceneOf({ width: 3, height: 1 }, [
+      {
+        width: 3,
+        height: 1,
+        spec: {
+          memories: [{ min: 1, max: c.max }],
+          init: [...emit(0, growv(c.first)), ...emit(1, growv(c.second))],
+          update: emit(2, i32c(7)),
+        },
+      },
     ]);
-    expect(scene.tick).toBe(-1);
-  });
-
-  it("a module with no declared maximum that grows past 4 pages ends the run, naming the limit", async () => {
-    const make = (pages: number) =>
-      sceneOf({ width: 2, height: 1 }, [{ width: 2, height: 1, spec: { init: grow(pages) } }]);
-    await expect(make(3)).resolves.toBeDefined(); // 1 + 3 = 4 pages is inside
-    const err = await make(4).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(SimulatorError);
-    expect((err as Error).message).toContain("limit of 4 pages");
-    expect((err as SimulatorError).placement).toBe(0);
-  });
-
-  it("a module declaring a maximum over 4 pages is checked, not bounded", async () => {
-    const m = await loadModule(assemble({ memories: [{ min: 1, max: 8 }] }));
-    expect(m.growthBounded).toBe(false);
+    scene.step();
+    scene.step();
+    const pixel = (x: number) => scene.frame.subarray(x * 3, x * 3 + 3).reduce((v, b) => v * 256 + b, 0);
+    expect([pixel(0), pixel(1), pixel(2)]).toEqual([...c.results, 7]);
+    expect(scene.tick).toBe(1);
   });
 });

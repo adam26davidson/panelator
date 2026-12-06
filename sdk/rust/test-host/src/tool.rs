@@ -125,20 +125,21 @@ pub fn check(
     Ok(compare(&frames, golden))
 }
 
-/// `inspect`: a module's declarations, imports and memory size, or the load error.
+/// `inspect`: a module's declarations, imports and memory limits, or the load error.
 #[must_use]
 pub fn inspect(wasm: &[u8]) -> String {
     match Instance::new(wasm, Setup::minimal()) {
         Ok(i) => {
             let i = i.info;
             format!(
-                "abi version: {}.{}\nupdate rate: {} Hz\nsize: {} x {}\nmemory: {} page(s) of 64 KiB\nimports:\n{}\n",
+                "abi version: {}.{}\nupdate rate: {} Hz\nsize: {} x {}\nmemory: initial {} page(s), maximum {} page(s) of 64 KiB\nimports:\n{}\n",
                 i.abi_version >> 16,
                 i.abi_version & 0xFFFF,
                 i.update_hz,
                 i.width,
                 i.height,
                 i.memory_pages,
+                i.memory_max_pages,
                 i.imports
                     .iter()
                     .map(|s| format!("  {s}"))

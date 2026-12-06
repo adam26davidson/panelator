@@ -26,9 +26,17 @@ export function numberedPaths(files: string[]): NumberedPath[] {
   return out;
 }
 
-/** One more than the largest number held (not the smallest gap: a split's directory keeps its number). */
+/**
+ * The next free number of a kind. A spec takes one more than the largest spec holder, not the smallest gap: a split
+ * spec's directory keeps its number, and a spec number also lives in an issue's `Spec:` line. An ADR takes the smallest
+ * positive number no ADR holder holds (spec 133): an ADR is never split, so a freed reservation is reused.
+ */
 export function nextFree(holders: Holder[], kind: NumberKind): number {
-  return holders.filter((h) => h.kind === kind).reduce((m, h) => Math.max(m, h.number), 0) + 1;
+  const held = new Set(holders.filter((h) => h.kind === kind).map((h) => h.number));
+  if (kind === "spec") return Math.max(0, ...held) + 1;
+  let n = 1;
+  while (held.has(n)) n++;
+  return n;
 }
 
 export const fmtSpec = (n: number): string => String(n).padStart(3, "0");

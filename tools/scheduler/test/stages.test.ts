@@ -229,7 +229,7 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(t).toContain("Never return `decide_yourself` because a request is missing");
   });
 
-  it.each(["plan", "implement", "fix", "review", "spec"])("%s.md tells the stage how a request is completed (spec 067 AC-4)", (n) => {
+  it.each(["plan", "implement", "fix", "review", "spec", "design"])("%s.md tells the stage how a request is completed (spec 067 AC-4, spec 136 AC-1)", (n) => {
     const raw = read(n);
     expect(raw.match(/request completed is not asking/g)).toHaveLength(1);
     const t = raw.replace(/\s+/g, " ");
@@ -297,6 +297,12 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(read("spec")).toContain(phrase);
     expect(read("spec")).toContain("the document that holds the statement");
     expect(readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8")).toContain(phrase);
+  });
+  it("spec.md, the spec review criteria and specs/README.md state the mark on a spec not yet built (spec 141 AC-5)", () => {
+    const phrase = "applying once NNN is built";
+    expect(read("spec")).toContain(phrase);
+    expect(readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8")).toContain(phrase);
+    expect(readFileSync(`${agentsDir}/../specs/README.md`, "utf8")).toContain(phrase);
   });
   it("every committed prompt renders with a full StageInput", () => {
     for (const d of Object.values(loadStageDefinitions(`${agentsDir}/stages`))) expect(() => renderPrompt(d.prompt, full)).not.toThrow();
