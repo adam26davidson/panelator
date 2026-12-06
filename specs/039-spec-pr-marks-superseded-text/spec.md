@@ -126,7 +126,7 @@ from the repository root (`specs/<dir>/spec.md`).
   gate receives the new spec's text as read from the worktree, the same
   read the function already makes for the `Parent:` line, and the empty
   string when the file does not exist.
-- AC-5. **The mark, checked by the spec review.** Given a spec PR that edits
+- AC-5. Amended by [141-mark-on-unbuilt-spec-says-when-it-applies](../141-mark-on-unbuilt-spec-says-when-it-applies/spec.md) AC-1: on a spec not yet built whose amended text the new spec's own build carries out, the mark adds `, applying once NNN is built` after `AC-k`, and the review checks that form too. **The mark, checked by the spec review.** Given a spec PR that edits
   another spec's `spec.md`, then the spec review's scope criterion (criterion
   5 of `agents/profiles/spec/review-criteria.md`) states that the allowed
   paths include the `spec.md` of a spec the new spec links to, and that
@@ -142,7 +142,7 @@ from the repository root (`specs/<dir>/spec.md`).
   An edit that is not a mark, or a mark that names a spec other than the
   new one, is a finding under that criterion. Criterion 6 (marked
   maintainer answers) is unchanged and still applies to the marked file.
-- AC-6. **The spec stage is told.** Given the spec stage prompt
+- AC-6. Amended by [141-mark-on-unbuilt-spec-says-when-it-applies](../141-mark-on-unbuilt-spec-says-when-it-applies/spec.md) AC-1: the prompt also tells the stage when a mark carries `, applying once NNN is built`. **The spec stage is told.** Given the spec stage prompt
   (`agents/stages/spec.md`), then its "Files you may change" list includes
   the `spec.md` of another spec the new spec links to, for marks only; and
   the prompt says that when the spec supersedes or amends a criterion,
@@ -176,7 +176,7 @@ from the repository root (`specs/<dir>/spec.md`).
     `Amended by [011-asking-stage-keeps-its-work](../011-asking-stage-keeps-its-work/spec.md) section 4: applies when the chain holds no work on the branch; with held work the commits are kept and no recovered-commits record is written.`
   Spec 009 section 4 and spec 011 section 4 are unchanged; they are what the
   marks point to.
-- AC-9. **`specs/README.md` states the convention.** Given `specs/README.md`,
+- AC-9. Amended by [141-mark-on-unbuilt-spec-says-when-it-applies](../141-mark-on-unbuilt-spec-says-when-it-applies/spec.md) AC-1: the paragraph also states the `, applying once NNN is built` form for a spec not yet built. **`specs/README.md` states the convention.** Given `specs/README.md`,
   then one paragraph says that a spec which supersedes or amends a
   criterion, paragraph or section of a landed spec marks that text in its
   own spec PR with one of the two forms of AC-5, keeping the earlier text as
