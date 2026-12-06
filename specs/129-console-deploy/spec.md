@@ -120,7 +120,7 @@ no test and are shown by the dev-log of AC-8.
     `aws.region` of `agents/scheduler.yaml`.
 
   `tools/README.md` names the file as the list the maintainer grants.
-- AC-2. **No domain in the stack.** `console/infra/stack.yaml` has no
+- AC-2. Amended by [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md) AC-1: removing `DOMAIN_MONTHLY_USD` also removes its addition to the console's distribution part's figures. **No domain in the stack.** `console/infra/stack.yaml` has no
   `DomainName` or `HostedZoneId` parameter, no `HostedZone`, `Certificate`
   or `DnsRecord` resource and no `AWS::Route53::*` or
   `AWS::CertificateManager::*` type; the distribution uses the CloudFront
