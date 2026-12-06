@@ -2049,6 +2049,14 @@ describe("an incomplete request is sent back for completion (spec 067)", () => {
     expect(f.state.rescueRun).toBe(true);
   });
 
+  it("a second incomplete request on a spec question keeps spec's one retry (spec 137 AC-4)", () => {
+    const r = transition(at("spec", { track: "spec", specMode: "write", attempt: 1, incompleteRequests: 1 }), specOk({ verdict: "question", question: credQ }));
+    expect(r.state.history).toContain(`spec attempt 1 failed: result: invalid: ${reason}`);
+    expect(r.state.incompleteRequests).toBe(2);
+    expect(r.state).toMatchObject({ stage: "spec", specMode: "write" });
+    expect(r.actions).toEqual([{ type: "run_stage", stage: "spec", attempt: 2 }]);
+  });
+
   it("routes a complete request and a question without one to the check as before", () => {
     const complete: Question = { ...qCapability, request: { type: "first_contact", party: "p", channel: "c", why: "w", message: "m" } };
     for (const question of [complete, qCapability]) {
