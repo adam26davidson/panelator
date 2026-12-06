@@ -9,7 +9,9 @@ AC-6 and [129-console-deploy](../129-console-deploy/spec.md) AC-3, each
 marked in this spec's PR as section 4 records (spec 039). **Needs spec 129's
 implementation on `main`** (issue #463): this spec changes
 `tools/scheduler/src/console/deploy.ts` as spec 129 leaves it. A plan stage
-that runs before #463 merges plans nothing and returns `spec_gap` naming it.
+that runs before #463 merges plans nothing and returns `spec_gap` naming it;
+the answer to that gap is to wait for #463, not to change this spec (section
+4, "Waiting for spec 129's implementation").
 Spec 068's implementation (issue #130, `src/aws/scale.ts` and the `scale`
 field of `reserveSpend`) and spec 051's (issue #101) are on `main`.
 Class: tooling. Domain: backend.
@@ -200,6 +202,32 @@ never unreserved. The cost is that the reservation is briefly counted twice:
 near the cap the parts can be refused (and spec 022 AC-7's funds request
 sent) though the total does not change. That happens at most once, and AC-4's
 message gives the way out that needs no funds.
+
+**Waiting for spec 129's implementation** *(agent's call)*. A plan stage
+on `main` at 19d4b4e returned `spec_gap` because #463's implementation had
+not merged. `deploy.ts` there still takes `domain` and `hostedZoneId`, the
+stack still has the hosted zone, a failed deploy keeps its reservation, and
+there is no `console check` or `pipeline-policy.json`. This spec keeps its
+dependency and is not rewritten against spec 051's `deploy.ts`, for three
+reasons:
+- #463's branch (`issue-463`, open while its credential question waits)
+  rewrites the same `deploy.ts` and `test/console.test.ts` this spec
+  changes. Building this spec on spec 051's code would give two conflicting
+  rewrites of one function, and one of them would have to be redone.
+- AC-4 and AC-6 build on spec 129 AC-3's release of a failed create, and
+  AC-7 on spec 129 AC-5 and on the console deployed with its single
+  `CONSOLE_WHAT` reservation. #463's run made that deployment and that
+  reservation.
+- On #463's branch, `CONSOLE_WHAT` is
+  `maintainer console (CloudFront, Lambda, DynamoDB)` and
+  `CONSOLE_MONTHLY_USD` is 2. Those are the `EARLIER_CONSOLE_WHAT` and the
+  total this spec assumes, so nothing here needs to change for that branch.
+
+So a plan stage that finds #463's implementation off `main` returns
+`spec_gap` again and plans nothing. Once it is on `main`, the plan stage
+plans this spec as written. The pipeline has no way for this issue to wait
+on another (`blocked` is lifted by code only for the findings filer's
+issues, spec 066 AC-7), so this PR's run reports that as a finding.
 
 **Marks.** In this spec's PR:
 - [051-console](../051-console/spec.md) AC-7: the deploy reserves the
