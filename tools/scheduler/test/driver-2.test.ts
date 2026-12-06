@@ -1,7 +1,7 @@
 import { AGED_PATHS_PARAGRAPH, OUT_OF_SCOPE_PARAGRAPH, UNCHANGED_WITHOUT_VERDICT_PARAGRAPH, specMoveReason } from "../src/chain/driver.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
@@ -603,14 +603,19 @@ describe("driver: recorded answers in a fix (spec 006 AC-18)", () => {
     expect((await step(added.deps, ca)).claim.state.stage).toBe("verify");
 
     const files = withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec, "docs/decisions/0001-store.md": "Use b.\n" }, "specs/010-thing/spec.md");
-    for (const logged of [7, 8, null]) {
+    for (const logged of [7, 99, 8, null]) {
       let wt = "";
       const { deps, claim, paths, sha } = await setup(() => ({ fix: [(run: StageRun) => adr(run.worktree)] }), (sha) => ghRoutes(sha, { prs: { 9: { head: () => head(wt) } } }), (_p, w) => { wt = w; }, files);
+      // 99 is a predecessor of #7: the filer rewrote it into #7 after the answer (spec 145 AC-5).
+      if (logged === 99) {
+        mkdirSync(dirname(paths.findingsTriage), { recursive: true });
+        writeFileSync(paths.findingsTriage, JSON.stringify({ ref: "issue:99", outcome: "rewrite", reason: "r", run_id: "x", at: "2026-11-01T00:00:00Z", issue: 7 }) + "\n");
+      }
       if (logged) await appendQuestionLog(paths, { issue: logged, at: "2026-10-20T00:00:00Z", event: "answered", asking_stage: "review", question_comment_id: 555, reply_comment_id: 600, answer: "use a" });
       const c = at(claim, { stage: "fix", plan: plan as never, pr: { number: 9, head_sha: sha }, pendingFixInput: "Address the review." });
       await writeClaim(paths, c);
       const r = await step(deps, c);
-      if (logged === 7) expect(r.claim.state.stage).toBe("verify");
+      if (logged === 7 || logged === 99) expect(r.claim.state.stage).toBe("verify");
       else {
         expect(r.claim.state.stage).toBe("fix");
         expect(r.claim.state.pendingFixInput).toContain("docs/decisions/0001-store.md: outside plan file scope");
