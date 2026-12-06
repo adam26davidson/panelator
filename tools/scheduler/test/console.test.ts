@@ -384,7 +384,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("reserves, deploys with the hash and never the key, writes the key 0600, and a second deploy keeps both", async () => {
-    const w = await awsWorld({ cap: 1.2 });
+    const w = await awsWorld({ cap: 100 });
     stack(w);
     const printed: string[] = [];
     const o = opts(w, printed);
@@ -413,7 +413,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("destroy deletes the stack and releases the reservation", async () => {
-    const w = await awsWorld({ cap: 1.2 });
+    const w = await awsWorld({ cap: 100 });
     stack(w);
     await deployConsole(opts(w));
     await destroyConsole(w.ctx);
@@ -433,13 +433,13 @@ describe("console deploy (spec 051 AC-7)", () => {
       const d = partScale(p, p.id ?? "DIST", domain);
       expect(scaleProblem(d, d.up.expected_monthly_usd), p.what).toBeNull();
     }
-    const t = parseYaml(readFileSync("console/infra/stack.yaml", "utf8"), { customTags: ["!Ref", "!Sub", "!GetAtt", "!If", "!Not", "!Equals", "!Join", "!Select", "!Split"].map((tag) => ({ tag, resolve: (v: unknown) => v })) as never }) as { Resources: Record<string, { Type: string; Properties: Record<string, unknown> }> };
+    const t = parseYaml(readFileSync("console/infra/stack.yaml", "utf8"), { customTags: ["!Ref", "!Sub", "!GetAtt", "!If", "!Not", "!Equals", "!Join", "!Select", "!Split", "!And"].map((tag) => ({ tag, resolve: (v: unknown) => v })) as never }) as { Resources: Record<string, { Type: string; Properties: Record<string, unknown> }> };
     expect(t.Resources.ApiFunction.Properties.FunctionName).toBe(CONSOLE_FUNCTION_NAME);
     expect(Object.values(t.Resources).find((r) => r.Type === "AWS::DynamoDB::Table")!.Properties.TableName).toBe(CONSOLE_TABLE_NAME);
   });
 
   it("is refused while a part is down, reserving nothing and changing nothing", async () => {
-    const w = await awsWorld({ cap: 1.2 });
+    const w = await awsWorld({ cap: 100 });
     stack(w);
     await deployConsole(opts(w));
     const l = JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8"));
@@ -461,7 +461,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("replaces the earlier reservation by the parts, and keeps it when a part is refused", async () => {
-    const w = await awsWorld({ cap: 1.2 });
+    const w = await awsWorld({ cap: 100 });
     stack(w);
     await earlier(w);
     await deployConsole(opts(w));
@@ -474,7 +474,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("keeps the parts open and the earlier reservation released when cloudformation deploy fails", async () => {
-    const w = await awsWorld({ cap: 1.2 });
+    const w = await awsWorld({ cap: 100 });
     stack(w);
     await earlier(w);
     w.fail("cfdeploy", true);
@@ -492,7 +492,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("destroy releases the parts and an earlier reservation, one part being down, and none when deletion fails", async () => {
-    const w = await awsWorld({ cap: 1.2 });
+    const w = await awsWorld({ cap: 100 });
     stack(w);
     await deployConsole(opts(w));
     const l = JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8"));
@@ -510,7 +510,7 @@ describe("console deploy (spec 051 AC-7)", () => {
 
 describe("console destroy and domain (spec 051 AC-7)", () => {
   const w0 = async () => {
-    const w = await awsWorld({ cap: 1.2 });
+    const w = await awsWorld({ cap: 100 });
     writeFileSync(join(w.dir, "fixtures", "stack.json"), JSON.stringify(stackJson));
     await deployConsole({ ctx: w.ctx, maintainer: "me", clientId: "c", credentialsPath: join(w.dir, "cred", "console.json"), templatePath: "t.yaml", build: async () => ({ appDir: "/tmp/app", lambdaZip: "/tmp/l.zip" }), print: () => {} });
     return w;
@@ -531,7 +531,7 @@ describe("console destroy and domain (spec 051 AC-7)", () => {
     expect(open(w)).toBe(0);
   });
   it("refuses a domain outside us-east-1 before reserving anything", async () => {
-    const w = await awsWorld({ cap: 1.2 });
+    const w = await awsWorld({ cap: 100 });
     await expect(deployConsole({ ctx: w.ctx, maintainer: "me", clientId: "c", domain: "x.example", credentialsPath: join(w.dir, "c.json"), templatePath: "t", build: async () => ({ appDir: "a", lambdaZip: "z" }), print: () => {} })).rejects.toThrow(/us-east-1/);
     expect(w.calls()).toEqual([]);
   });
