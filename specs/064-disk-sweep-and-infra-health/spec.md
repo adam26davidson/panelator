@@ -283,7 +283,7 @@ only, as in spec 059. The *stale leftovers* of a volume at an age are:
   only service and restarts itself after merges (spec 008 AC-2). Infra health
   files a finding when the tick summaries show the service restarting more
   than three times in 24 hours, with the log lines as evidence.
-- AC-7. **Live cases end to end.** Recorded worlds drive and assert:
+- AC-7. Amended by [131-spec-064-matches-its-tests-and-sweep](../131-spec-064-matches-its-tests-and-sweep/spec.md) AC-1: the run postponed during the alarm's episode is the due infra health agent with its own `standing-outage` line, a chain stage due on a low volume is verified in spec 100's world, and the spec 059 tests and the world helpers were edited for the sweep. **Live cases end to end.** Recorded worlds drive and assert:
   - a fixture temp directory with two stale test roots and one fresh, and a
     `freeSpace` reporting 50,000 free inodes on the temp directory until the
     stale roots are gone and 3,000,000 after: on the first tick the log has
@@ -337,6 +337,8 @@ AC-2 here adds the producer, as that criterion's rule provides.
 
 ## 5. Interfaces and files
 
+> Amended by [131-spec-064-matches-its-tests-and-sweep](../131-spec-064-matches-its-tests-and-sweep/spec.md) AC-2: the sweep also runs the git commands that list worktrees and save a removed worktree's work as a patch, all through `runner/worktree.ts` with argument arrays and no shell.
+
 - `tools/scheduler/src/service/sweep.ts` (new): the constants
   (`SWEEP_FREE_BYTES`, `SWEEP_FREE_INODES`, `STALE_MS`, `URGENT_STALE_MS`,
   `SWEEP_INTERVAL_MS`, `HOLDER_WALK_MAX`, `TEST_ROOT_PREFIX`),
@@ -379,6 +381,8 @@ created from the frontmatter by `initializeAgents` as for every scheduled
 agent.
 
 ## 6. Verification
+
+> Amended by [131-spec-064-matches-its-tests-and-sweep](../131-spec-064-matches-its-tests-and-sweep/spec.md) AC-1: two spec 059 tests were edited to report the low volume only on the worktree path.
 
 - `pnpm install --frozen-lockfile` then `pnpm test` from the repository root
   pass, and `pnpm -F @panelator/scheduler typecheck` is clean, with the tests
