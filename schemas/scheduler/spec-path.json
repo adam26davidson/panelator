@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec-path.json",
+  "title": "A spec's path",
+  "description": "Spec 148: a spec_path a stage result may carry; the same rule as SPEC_LINE in tools/scheduler/src/spec/link.ts, so the issue's Spec: line can always be read back.",
+  "type": "string",
+  "pattern": "^specs/[0-9]{3}-[a-z0-9][a-z0-9-]*/spec\\.md$"
+}

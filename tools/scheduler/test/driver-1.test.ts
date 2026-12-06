@@ -874,6 +874,15 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
     expect(gh.calls.some((x) => x.method === "PATCH" && x.url === "/repos/o/r/issues/7")).toBe(false);
   }, 60_000);
 
+  it("fails a revised result whose spec_path slug starts with '-' on the schema, without touching the issue (spec 148 AC-5)", async () => {
+    const { r, gh, paths } = await specRun(revised("a".repeat(40), { spec_path: "specs/010--thing/spec.md" }));
+    expect(r.claim.state).toMatchObject({ stage: "spec", attempt: 2 });
+    expect(r.claim.state.history).toContain("spec attempt 1 failed: result: invalid");
+    const run = readdirSync(paths.runs).find((d) => d.startsWith("7-spec-1-"))!;
+    expect(JSON.parse(readFileSync(join(paths.runs, run, "outcome.json"), "utf8")).resultErrors.join(" ")).toMatch(/spec_path.*pattern/);
+    expect(gh.calls.some((x) => x.method === "PATCH" && x.url === "/repos/o/r/issues/7")).toBe(false);
+  }, 60_000);
+
   it("fails a spec run returning the conversation shape with the same reason, not pr mismatch (spec 044 AC-3)", async () => {
     const { r, gh } = await specRun(settled);
     expect(r.claim.state).toMatchObject({ stage: "spec", attempt: 2 });
