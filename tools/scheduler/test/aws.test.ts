@@ -12,7 +12,7 @@ import { redact } from "../src/aws/cli.ts";
 import { awsTick, pull } from "../src/aws/cost.ts";
 import { forecastUsd } from "../src/aws/book.ts";
 import { checkIdentity } from "../src/aws/identity.ts";
-import { releaseSpend, reserveSpend } from "../src/aws/ledger.ts";
+import { describeScale, releaseSpend, reserveSpend } from "../src/aws/ledger.ts";
 import { writeLedger } from "../src/aws/book.ts";
 import { readCost, readLedger, readNotices } from "../src/aws/book.ts";
 import { StateFileError } from "../src/state/json-file.ts";
@@ -534,6 +534,45 @@ describe("the scale descriptor (spec 068 AC-6)", () => {
     await reserveSpend(w.ctx, withScale(lambda(6, 1)));
     const out = await awsStatus(w.ctx, false);
     expect(out.lines.join("\n")).toContain("[scale lambda-concurrency: up]");
+  });
+});
+
+describe("describeScale (spec 140 AC-5)", () => {
+  const plain = (usd = 6) => ({ ...ask("console api functions for the console", usd) });
+  it("writes state up, replaces an up descriptor, and leaves the file alone when unchanged", async () => {
+    const w = await awsWorld();
+    const r = await reserveSpend(w.ctx, plain());
+    if (!r.ok) throw new Error("not reserved");
+    expect(await describeScale(w.ctx, r.id, lambda(6, 1))).toEqual({ ok: true });
+    expect(JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8")).reservations[0].scale).toMatchObject({ id: "panelator-console-api", state: "up" });
+    const bytes = readFileSync(w.ctx.paths.awsLedger, "utf8");
+    const mtime = statSync(w.ctx.paths.awsLedger).mtimeMs;
+    expect(await describeScale(w.ctx, r.id, lambda(6, 1))).toEqual({ ok: true });
+    expect(readFileSync(w.ctx.paths.awsLedger, "utf8")).toBe(bytes);
+    expect(statSync(w.ctx.paths.awsLedger).mtimeMs).toBe(mtime);
+    expect(await describeScale(w.ctx, r.id, lambda(6, 1, "new-id"))).toEqual({ ok: true });
+    expect(JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8")).reservations[0].scale.id).toBe("new-id");
+  });
+  it("refuses an unknown or released id, a bad descriptor and a down reservation, writing nothing", async () => {
+    const w = await awsWorld();
+    const r = await reserveSpend(w.ctx, plain());
+    if (!r.ok) throw new Error("not reserved");
+    const before = readFileSync(w.ctx.paths.awsLedger, "utf8");
+    expect(await describeScale(w.ctx, "nope", lambda(6, 1))).toMatchObject({ ok: false, reason: expect.stringContaining("not open") });
+    expect(await describeScale(w.ctx, r.id, lambda(7, 1))).toMatchObject({ ok: false, reason: expect.stringContaining("must equal") });
+    expect(readFileSync(w.ctx.paths.awsLedger, "utf8")).toBe(before);
+    const l = JSON.parse(before);
+    l.reservations[0].scale = { ...lambda(6, 1), state: "down" };
+    writeFileSync(w.ctx.paths.awsLedger, JSON.stringify(l));
+    const down = readFileSync(w.ctx.paths.awsLedger, "utf8");
+    expect(await describeScale(w.ctx, r.id, lambda(6, 1, "other"))).toMatchObject({ ok: false, reason: expect.stringContaining("scaled down") });
+    expect(readFileSync(w.ctx.paths.awsLedger, "utf8")).toBe(down);
+    l.reservations[0].scale = undefined;
+    writeFileSync(w.ctx.paths.awsLedger, JSON.stringify(l));
+    await releaseSpend(w.ctx, r.id);
+    const released = readFileSync(w.ctx.paths.awsLedger, "utf8");
+    expect(await describeScale(w.ctx, r.id, lambda(6, 1))).toMatchObject({ ok: false });
+    expect(readFileSync(w.ctx.paths.awsLedger, "utf8")).toBe(released);
   });
 });
 
