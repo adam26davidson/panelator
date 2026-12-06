@@ -464,6 +464,11 @@ describe("console/infra/stack.yaml routing", () => {
     for (const p of ["/auth/*", "/state", "/changes*"]) expect(yaml).toContain(`PathPattern: ${p}`);
     expect(yaml).toContain("sign-in-refused");
   });
+  it("uses the real ids of CloudFront's managed policies (CachingDisabled, CachingOptimized, AllViewerExceptHostHeader)", () => {
+    const yaml = readFileSync("console/infra/stack.yaml", "utf8");
+    const ids = new Set([...yaml.matchAll(/(?:Cache|OriginRequest)PolicyId:\s*([0-9a-f-]{36})/g)].map((m) => m[1]));
+    expect([...ids].sort()).toEqual(["4135ea2d-6df8-44a3-9df3-4b5a84be39ad", "658327ea-f89d-4fab-a63d-7e88639e58f6", "b689b0a8-53d0-40ab-baf2-68738e2966ac"]);
+  });
   it("needs no managed policy and keeps its log permissions inline", () => {
     const yaml = readFileSync("console/infra/stack.yaml", "utf8");
     expect(yaml).not.toContain("ManagedPolicyArns"); // would need iam:AttachRolePolicy
