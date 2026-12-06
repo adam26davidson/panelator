@@ -229,7 +229,7 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(t).toContain("Never return `decide_yourself` because a request is missing");
   });
 
-  it.each(["plan", "implement", "fix", "review", "spec"])("%s.md tells the stage how a request is completed (spec 067 AC-4)", (n) => {
+  it.each(["plan", "implement", "fix", "review", "spec", "design"])("%s.md tells the stage how a request is completed (spec 067 AC-4, spec 136 AC-1)", (n) => {
     const raw = read(n);
     expect(raw.match(/request completed is not asking/g)).toHaveLength(1);
     const t = raw.replace(/\s+/g, " ");
