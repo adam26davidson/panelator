@@ -298,6 +298,12 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(read("spec")).toContain("the document that holds the statement");
     expect(readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8")).toContain(phrase);
   });
+  it("spec.md, the spec review criteria and specs/README.md state the mark on a spec not yet built (spec 141 AC-5)", () => {
+    const phrase = "applying once NNN is built";
+    expect(read("spec")).toContain(phrase);
+    expect(readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8")).toContain(phrase);
+    expect(readFileSync(`${agentsDir}/../specs/README.md`, "utf8")).toContain(phrase);
+  });
   it("every committed prompt renders with a full StageInput", () => {
     for (const d of Object.values(loadStageDefinitions(`${agentsDir}/stages`))) expect(() => renderPrompt(d.prompt, full)).not.toThrow();
   });

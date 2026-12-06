@@ -18,7 +18,14 @@
    after its bold title; a section, as a block quote under its heading) that reads either
    `Superseded by [NNN-slug](../NNN-slug/spec.md) AC-k:` or
    `Amended by [NNN-slug](../NNN-slug/spec.md) AC-k: <one clause>.`, where `NNN-slug` is the new spec
-   and `AC-k` (or `section k`) is where the new spec says what applies. The earlier text follows the
+   and `AC-k` (or `section k`) is where the new spec says what applies. On a spec not yet built (its
+   building issue still open) whose amended text the new spec's own build carries out, the mark reads
+   `Amended by [NNN-slug](../NNN-slug/spec.md) AC-k, applying once NNN is built: <one clause>.` or
+   `Superseded by [NNN-slug](../NNN-slug/spec.md) AC-k, applying once NNN is built:`; a mark on such a
+   spec without the clause, where the new spec's text shows its own build provides the amended text, is a
+   finding under this criterion, as is the clause on a spec already built. Where the marked spec's own
+   build is to carry out the amendment, the plain mark is right and the new spec says so in its text.
+   The earlier text follows the
    mark unchanged, and the new spec's status line names the earlier spec and the units it marks. An edit
    that is not a mark, or a mark that names a spec other than the new one, is a finding under this criterion.
 6. The PR changes or removes no text marked `(maintainer answer, question #<id>)` unless it cites an id that
