@@ -257,7 +257,7 @@ credential, funds or first_contact`. `MAX_INCOMPLETE_REQUESTS` is 1.
   mode, and `tools/scheduler/test/stages.test.ts` pins the prompt: it
   contains `incomplete`, `must give` and `Never return \`decide_yourself\`
   because a request is missing`, and the full-input render succeeds.
-- AC-4. Amended by [136-design-stage-is-told-the-request-rule](../136-design-stage-is-told-the-request-rule/spec.md) AC-1: `agents/stages/design.md` is an asking stage too and gains the same paragraph, and the pin covers it with the other five. **The asking stages are told the rule.** `agents/stages/plan.md`,
+- AC-4. Amended by [146-request-paragraph-names-type-and-shapes](../146-request-paragraph-names-type-and-shapes/spec.md) AC-1: the paragraph also names the request's required type key and its three values, gives access and setup as arrays of strings and amount_usd as a number, says a request of another shape fails the attempt, and shows one example credential request. Amended by [136-design-stage-is-told-the-request-rule](../136-design-stage-is-told-the-request-rule/spec.md) AC-1: `agents/stages/design.md` is an asking stage too and gains the same paragraph, and the pin covers it with the other five. **The asking stages are told the rule.** `agents/stages/plan.md`,
   `implement.md`, `fix.md`, `review.md` and `spec.md` each gain one
   paragraph, placed with the escalation rules, in these words or words that
   keep them: a capability question for a credential, funds or a first
