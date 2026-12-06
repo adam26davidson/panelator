@@ -37,7 +37,8 @@ describe("filer-result blocked_by and blocked_until (spec 066 AC-1)", () => {
   });
   it("rejects both together, and a block on escalate or merge_into", () => {
     expect(v({ ref: "1", outcome: "file", reason: "r", issue: { ...issue, blocked_by: [132], blocked_until: "x" } })).toBe(false);
-    const question = { kind: "product", text: "q", options: [{ label: "a", cost: "b" }], recommendation: "a" };
+    const question = { kind: "product", question: "q", options: [{ label: "a", cost: "b" }], recommendation: "a" };
+    expect(v({ ref: "1", outcome: "escalate", reason: "r", question, issue })).toBe(true);
     expect(v({ ref: "1", outcome: "escalate", reason: "r", question, issue: { ...issue, blocked_by: [132] } })).toBe(false);
     expect(v({ ref: "1", outcome: "merge_into", reason: "r", issue_number: 4, issue: { ...issue, blocked_until: "x" } })).toBe(false);
   });
