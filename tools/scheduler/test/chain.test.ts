@@ -1144,6 +1144,37 @@ describe("chain: the question check words the question (final review C10)", () =
   });
 });
 
+describe("chain: a worded question keeps the asking stage's request (spec 138)", () => {
+  const credential = { type: "credential", name: "NPM_TOKEN", provider: "npm", access: "publish", setup: "1. Open npm. 2. Create a token." };
+  const wording = { kind: "technical", question: "Please create the npm token?", options: [{ label: "yes", cost: "none" }], recommendation: "yes" };
+  const checkEvent = (q: object, extra: object = {}): ChainEvent =>
+    ({ type: "stage_ok", stage: "question-check", result: { verdict: "send", reasoning: "r", question: q, ...extra } }) as unknown as ChainEvent;
+
+  it("AC-1: a worded send keeps the request", () => {
+    const own = { kind: "capability", question: "Need an npm token", options: [{ label: "provide", cost: "a step" }], recommendation: "provide", request: credential } as unknown as Question;
+    const r = transition(at("question-check", { question: own, askingStage: "plan" }), checkEvent(wording));
+    const sent = { ...own, question: wording.question, options: wording.options, recommendation: wording.recommendation };
+    expect(r.actions).toEqual([{ type: "pause", question: sent, asking: "plan" }]);
+    expect(r.state.stage).toBe("paused");
+    expect(r.state.question).toEqual(sent);
+    const body = questionBody(sent as Question, "m");
+    expect(body).toContain("Request (credential):");
+    for (const f of ["name", "provider", "access", "setup"]) expect(body).toContain(`- ${f}: ${(credential as Record<string, string>)[f]}`);
+    expect(body.split("\n").filter((l) => l.startsWith("- name:"))).toEqual(questionBody(own, "m").split("\n").filter((l) => l.startsWith("- name:")));
+  });
+
+  it("AC-2: the other unworded fields are kept and the wording's are not", () => {
+    const own = { kind: "capability", question: "Need an npm token", options: [{ label: "provide", cost: "a step" }], recommendation: "provide", request: credential, follow_up: true, reply_quote: "can you say more?", new_blocker: true } as unknown as Question;
+    const w = { ...wording, request: { type: "funds" }, follow_up: false, protected_change: true };
+    const r = transition(at("question-check", { question: own, askingStage: "plan" }), checkEvent(w));
+    const sent = { ...own, question: w.question, options: w.options, recommendation: w.recommendation };
+    expect(r.state.question).toEqual(sent);
+    expect(r.state.question).not.toHaveProperty("protected_change");
+    const p = transition(at("question-check", { question: own, askingStage: "plan" }), checkEvent(w, { protected_change: true }));
+    expect(p.state.question).toEqual({ ...sent, protected_change: true });
+  });
+});
+
 describe("chain: repeated chain errors (final review C7)", () => {
   it("the first chain_error releases with the error, a finding and a history entry; the next abandons", () => {
     const s = at("implement", { plan, chainFailures: { count: 3, last: "boom (at)x" } });

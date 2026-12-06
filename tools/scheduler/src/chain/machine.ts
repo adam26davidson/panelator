@@ -724,9 +724,9 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (!question || !askingStage) throw new Error(`question check without a question (issue ${state.issue})`);
       if (event.result.verdict === "incomplete") return incompleteRequest(state, askingStage, event.result.reasoning);
       if (event.result.verdict === "send") {
-        // C10: the strong-tier check's wording is what the maintainer reads; the kind stays the asking stage's, which routes the answer.
+        // C10, spec 138: the check words only question, options and recommendation; the asking stage's kind, request and other fields are kept.
         const worded = event.result.question;
-        const sent = worded ? { kind: question.kind, question: worded.question, options: worded.options, recommendation: worded.recommendation } : ownQuestion(question);
+        const sent = worded ? { ...ownQuestion(question), question: worded.question, options: worded.options, recommendation: worded.recommendation } : ownQuestion(question);
         // Spec 121 AC-2: the check's own field, never one inside its wording.
         return pause(state, event.result.protected_change === true ? { ...sent, protected_change: true } : sent, askingStage);
       }
