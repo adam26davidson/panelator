@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
+import { StateFileError } from "../src/state/json-file.ts";
 import { buildInfraHealthInput } from "../src/standing/infra-health-input.ts";
 import { writeAgentState } from "../src/standing/state.ts";
 import { validate } from "../src/schema/validate.ts";
@@ -37,6 +38,7 @@ it("builds the input from the sweep report, free space, agent states, the last d
   expect(input.disk_sweep?.volumes[0].path).toBe("/t");
   expect(Object.keys(input.agents)).toEqual(["findings-filer"]);
   expect(input.skipped_lines).toEqual([]);
+  expect(input.unreadable_files).toEqual([]);
   expect(validate("infra-health-input", input)).toEqual({ ok: true });
   expect(validate("infra-health-input", { since: null })).toMatchObject({ ok: false });
 });
@@ -112,4 +114,44 @@ it("carries the AWS account in its input in three states (spec 068 AC-8)", async
   expect(onIn.aws.reservations[0].scale).toMatchObject({ state: "up" });
   expect(on.calls().map((c) => c[0])).toEqual(["sts"]);
   expect(validate("infra-health-input", onIn)).toEqual({ ok: true });
+});
+
+it("leaves an unreadable file's part empty, reports it and goes on (spec 132 AC-3)", async () => {
+  const w = await awsWorld({ start: NOW.toISOString(), cap: 10 });
+  const paths = w.ctx.paths;
+  writeFileSync(paths.diskSweep, "\u0000".repeat(64));
+  writeFileSync(paths.awsCost, "");
+  writeFileSync(paths.awsLedger, '{"reservations":[');
+  const earlier = { at: new Date(NOW.getTime() - 3600_000).toISOString(), kind: "state-file-unreadable", file: paths.diskSweep, error: "e" };
+  writeFileSync(paths.serviceLog, JSON.stringify(earlier) + "\n");
+  const logs: Record<string, unknown>[] = [];
+  const input = await buildInfraHealthInput({ paths, freeSpace: async () => ({ bytes: 5, inodes: null }), log: (r) => logs.push(r), aws: w.ctx }, [], null, NOW);
+  expect(input.disk_sweep).toBeNull();
+  expect(input.aws).toMatchObject({ on: true, cap_usd: 10, cost: null, reservations: [] });
+  expect(input.service_log).toEqual([earlier]);
+  // in the order read
+  expect(input.unreadable_files.map((u) => u.file)).toEqual([paths.diskSweep, paths.awsLedger, paths.awsCost]);
+  expect(input.unreadable_files[0].error).toBe(`${paths.diskSweep}: 64 leading NUL bytes`);
+  expect(input.unreadable_files[1].error.startsWith(`${paths.awsLedger}: `)).toBe(true);
+  expect(input.unreadable_files[2].error).toBe(`${paths.awsCost}: empty file`);
+  expect(logs).toEqual(input.unreadable_files.map((u) => ({ kind: "state-file-unreadable", ...u })));
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+  const { unreadable_files, ...without } = input;
+  expect(validate("infra-health-input", without)).toMatchObject({ ok: false });
+  expect(validate("infra-health-input", { ...input, unreadable_files: [{ file: paths.diskSweep }] })).toMatchObject({ ok: false });
+});
+
+it("still throws over an unreadable agent state, naming its file, and on another error (spec 132 AC-3)", async () => {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-agent-")));
+  await ensureStateDirs(paths);
+  const d = { paths, freeSpace: async () => ({ bytes: 5, inodes: null }) };
+  const agent = join(paths.agents, "findings-filer.json");
+  writeFileSync(agent, "\u0000".repeat(16));
+  const build = buildInfraHealthInput(d, [], null, NOW);
+  await expect(build).rejects.toBeInstanceOf(StateFileError);
+  await expect(build).rejects.toMatchObject({ file: agent });
+  writeFileSync(agent, "{}");
+  writeFileSync(paths.diskSweep, "");
+  const broken = { ...d, log: () => { throw new Error("log failed"); } };
+  await expect(buildInfraHealthInput(broken, [], null, NOW)).rejects.toThrow("log failed");
 });
