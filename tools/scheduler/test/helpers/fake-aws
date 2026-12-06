@@ -15,8 +15,7 @@ if (["cloudformation", "s3", "lambda", "cloudfront"].includes(args[0]) && !SCALE
     if (existsSync(join(dir, "fail-cf"))) { console.error("An error occurred (ExpiredToken): the SSO session has expired"); process.exit(255); }
     if (!existsSync(join(dir, "stack.json"))) { console.error("An error occurred (ValidationError): Stack does not exist"); process.exit(255); }
     process.stdout.write(readFileSync(join(dir, "stack.json"), "utf8"));
-  } else if (service === "cloudformation deploy" && existsSync(join(dir, "fail-cfdeploy"))) { console.error("An error occurred (ValidationError): the deploy failed"); process.exit(255); }
-  else if (args[0] === "s3" || service === "cloudformation deploy" || service === "cloudformation wait") process.stdout.write("done\n");
+  } else if (args[0] === "s3" || service === "cloudformation deploy" || service === "cloudformation wait") process.stdout.write("done\n");
   else process.stdout.write("{}");
   process.exit(0);
 }

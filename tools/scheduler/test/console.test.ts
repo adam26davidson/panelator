@@ -361,7 +361,8 @@ import { existsSync, rmSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { parse as parseYaml } from "yaml";
 import { CONSOLE_FUNCTION_NAME, CONSOLE_MONTHLY_USD, CONSOLE_PARTS, CONSOLE_TABLE_NAME, EARLIER_CONSOLE_WHAT, deployConsole, destroyConsole, partScale } from "../src/console/deploy.ts";
-import { awsWorld } from "./helpers/aws.ts";
+import { awsCli } from "../src/aws/cli.ts";
+import { awsWorld, fakeAwsCommand } from "./helpers/aws.ts";
 import { scaleProblem } from "../src/aws/scale.ts";
 
 const stackJson = { Stacks: [{ Outputs: [{ OutputKey: "BucketName", OutputValue: "bkt" }, { OutputKey: "DistributionId", OutputValue: "DIST1" }, { OutputKey: "FunctionName", OutputValue: "fn" }, { OutputKey: "ConsoleUrl", OutputValue: "https://d.example" }] }] };
@@ -477,8 +478,11 @@ describe("console deploy (spec 051 AC-7)", () => {
     const w = await awsWorld({ cap: 100 });
     stack(w);
     await earlier(w);
-    w.fail("cfdeploy", true);
-    await expect(deployConsole(opts(w))).rejects.toThrow();
+    // a command that fails `cloudformation deploy` and otherwise is the fake aws CLI
+    const wrapper = join(w.dir, "aws-fails-deploy");
+    writeFileSync(wrapper, `#!/bin/sh\nif [ "$1" = cloudformation ] && [ "$2" = deploy ]; then echo "An error occurred (ValidationError): the deploy failed" >&2; exit 255; fi\nexec "${fakeAwsCommand}" "$@"\n`, { mode: 0o755 });
+    const cli = awsCli(w.ctx.config!, { command: wrapper, env: { ...process.env, FAKE_AWS_DIR: join(w.dir, "fixtures") } });
+    await expect(deployConsole({ ...opts(w), ctx: { ...w.ctx, cli } })).rejects.toThrow();
     expect(open(w)).toEqual(CONSOLE_PARTS.map((p) => p.what));
   });
 
