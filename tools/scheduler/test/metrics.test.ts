@@ -118,8 +118,16 @@ describe("definition checks (AC-5, AC-7, AC-8)", () => {
     ["a query naming the meta table", { query: "SELECT key AS bucket, 1 AS value, 1 AS n FROM meta" }, /m\.yaml: query/],
     ["a query that does not prepare", { query: "SELECT nope AS bucket, 1 AS value, 1 AS n FROM events" }, /m\.yaml: query/],
     ["a query with two columns", { query: "SELECT kind AS bucket, count(*) AS value FROM events GROUP BY kind" }, /m\.yaml: query/],
+    ["a query reading pragma_table_list", { query: "SELECT name AS bucket, 1 AS value, 1 AS n FROM pragma_table_list" }, /m\.yaml: query: .*reads pragma_table_list/],
+    ["a query reading pragma_table_info('meta')", { query: "SELECT name AS bucket, 1 AS value, 1 AS n FROM pragma_table_info('meta')" }, /m\.yaml: query: .*reads pragma_table_info/],
+    ["a query reading dbstat", { query: "SELECT name AS bucket, 1 AS value, 1 AS n FROM dbstat" }, /m\.yaml: query: .*reads dbstat/],
   ] as [string, Record<string, unknown>, RegExp][])("rejects %s, naming the file and key", (_n, over, re) => {
     expect(load({ m: good(over) })).toThrow(re);
+  });
+
+  it("accepts a query joining events with json_each", () => {
+    const query = "SELECT kind AS bucket, count(*) AS value, count(*) AS n FROM events, json_each(events.payload) GROUP BY kind";
+    expect(load({ m: good({ query }) })).not.toThrow();
   });
 
   it("keeps a replaced metric until 28 days after the replacement's introduced date", () => {
