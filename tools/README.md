@@ -219,11 +219,12 @@ console is off (logged once at start) and nothing else changes.
 
 ```yaml
 console:
-  url: https://dxxxx.cloudfront.net   # the API base: the console's own URL
-  credentials_path: ~/.config/panelator/console.json   # {"api_key": "..."}, mode 0600, written by `console deploy`
-  github_client_id: Iv1.abc           # not a secret; the OAuth app of spec 051 section 9
-  push_min_s: 30                      # at least 5: the debounce of event pushes and the longest gap between pushes
-  long_poll_s: 25                     # 1 to 28: how long one change poll is held before it reconnects
+  url: https://d23ypwyb4ornjx.cloudfront.net   # the API base: the console's own URL
+  github_client_id: Ov23liJmgHXwCbEffisp   # not a secret; the OAuth app of spec 129 section 8
+  # Defaults, left out of agents/scheduler.yaml:
+  # credentials_path: ~/.config/panelator/console.json   # {"api_key": "..."}, mode 0600, written by `console deploy`
+  # push_min_s: 30     # at least 5: the debounce of event pushes and the longest gap between pushes
+  # long_poll_s: 25    # 1 to 28: how long one change poll is held before it reconnects
 ```
 
 An unknown key is a config error. The maintainer login is the top-level `maintainer`.
