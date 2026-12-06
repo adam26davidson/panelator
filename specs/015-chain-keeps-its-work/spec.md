@@ -120,7 +120,7 @@ claim is the record of its consecutive transient failures.
 
 ### Postponed runs and rebased heads (#35)
 
-- AC-1. Amended by [059-full-disk-postpones-runs](../059-full-disk-postpones-runs/spec.md) AC-4: the rebase is also undone for a host-refused run, whatever its outcome. **A run without a result undoes the driver's rebase.** Given a
+- AC-1. Amended by [149-fix-run-starts-on-pushed-rebase](../149-fix-run-starts-on-pushed-rebase/spec.md) AC-3: a fix run's moved rebase is pushed before the run, so a fix run has no rebase to undo. Amended by [059-full-disk-postpones-runs](../059-full-disk-postpones-runs/spec.md) AC-4: the rebase is also undone for a host-refused run, whatever its outcome. **A run without a result undoes the driver's rebase.** Given a
   claim with a PR bound whose remote head is behind a moved `origin/main`,
   when a review, fix or implement run is prepared (the rebase moves `HEAD`)
   and the run ends without an `ok` outcome (postponed on a rate limit, or
