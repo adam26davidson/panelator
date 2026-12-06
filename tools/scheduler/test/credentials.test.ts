@@ -95,7 +95,7 @@ describe("catalogue (AC-1, AC-8)", () => {
     ["a missing required key", (e: any[]) => { delete e[1].purpose; }, /telegram-bot/],
     ["a command wrapped twice", (e: any[]) => { e.push({ ...e[2], name: "aws-other" }); }, /aws-other: .*already wrapped by aws-sso/],
     ["a used_by naming nothing", (e: any[]) => { e[2].used_by = ["nobody"]; }, /aws-sso: .*nobody/],
-    ["scheduler on a wrapped entry", (e: any[]) => { e[2].used_by = ["scheduler"]; }, /aws-sso: .*scheduler/],
+    ["scheduler on a wrapped entry", (e: any[]) => { e[2].used_by = ["scheduler"]; }, /aws-sso: used_by scheduler is only for a wrapper: none entry/],
   ])("fails loading for %s", (_n, fn, re) => {
     expect(mutate(fn)).toThrow(re);
   });
