@@ -9,6 +9,7 @@ import {appendFindings} from '../src/state/findings.ts';
 import {emit} from '../src/standing/events.ts';
 import {eventsWake,runningUnits,DEBOUNCED_EVENTS,readAgentState,writeAgentState,type AgentState} from '../src/standing/state.ts';
 import {standingWorld,RATE_LIMITED} from './helpers/e2e-routes.ts';
+import {runStandingAgent} from '../src/standing/run.ts';
 type World=Awaited<ReturnType<typeof standingWorld>>;
 const idle=async(w:World)=>{for(let i=0;i<1000&&w.scheduler.active;i++)await new Promise(r=>setTimeout(r,25));expect(w.scheduler.active).toBe(0);};
 const tick=async(w:World)=>{await w.scheduler.tick();await idle(w);};
@@ -243,5 +244,39 @@ describe('infra health over a torn service log (spec 103 AC-3)',()=>{
   await tick(w);
   expect(w.adapter.ran).toEqual(['action-audit']);
   expect(logs.filter(r=>r.kind==='jsonl-skipped-lines'&&r.file===w.paths.parametersHistory)).toMatchObject([{skipped:1,recovered:0}]);
+ },30000);
+});
+
+describe('infra health over an unreadable state file (spec 132 AC-4)',()=>{
+ const NULS='\u0000'.repeat(64);
+ const run=async()=>{
+  const w=await standingWorld({'infra-health':[{summary:'looked'}]});
+  const logs:Record<string,unknown>[]=[];w.deps.log=r=>{logs.push(r);};
+  const wake=async()=>runStandingAgent({...w.deps,parameters:w.parameters},w.registry['infra-health']!,(await readAgentState(w.paths,'infra-health'))!);
+  const infraRuns=()=>w.adapter.runs.filter(r=>r.stage==='infra-health');
+  const recorded=async()=>(await readJsonLines<{kind:string;agent?:string;payload:{outcome:string;error?:string}}>(join(w.paths.events,'2026-10.jsonl'))).filter(e=>e.kind==='agent.run');
+  return {w,logs,wake,infraRuns,recorded};
+ };
+ it('runs the model with the file listed in unreadable_files',async()=>{
+  const {w,logs,wake,infraRuns,recorded}=await run();
+  writeFileSync(w.paths.diskSweep,NULS);
+  await wake();
+  expect(infraRuns()).toHaveLength(1);
+  const dir=readdirSync(w.paths.runs).find(d=>d.startsWith('standing-infra-health'))!;
+  const sent=JSON.parse(readFileSync(join(w.paths.runs,dir,'input.json'),'utf8'));
+  expect(sent.events.input.disk_sweep).toBeNull();
+  expect(sent.events.input.unreadable_files).toEqual([{file:w.paths.diskSweep,error:`${w.paths.diskSweep}: 64 leading NUL bytes`}]);
+  expect(logs.filter(l=>l.kind==='standing-error')).toEqual([]);
+  expect((await recorded()).map(e=>e.payload.outcome)).toEqual(['ok']);
+ },30000);
+ it("fails before the model over another agent's unreadable state, naming the file",async()=>{
+  const {w,logs,wake,infraRuns,recorded}=await run();
+  const file=join(w.paths.agents,'operator.json');
+  writeFileSync(file,NULS);
+  await wake();
+  expect(infraRuns()).toHaveLength(0);
+  const error=`${file}: 64 leading NUL bytes`;
+  expect(logs.filter(l=>l.kind==='standing-error')).toEqual([{kind:'standing-error',agent:'infra-health',error}]);
+  expect((await recorded()).map(e=>e.payload)).toMatchObject([{outcome:'failed',error}]);
  },30000);
 });

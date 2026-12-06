@@ -1,5 +1,6 @@
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { rename, writeFile } from "node:fs/promises";
 import { validate } from "../schema/validate.ts";
+import { readJsonFile } from "../state/json-file.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { ScaleDescriptor } from "./scale.ts";
 
@@ -44,21 +45,12 @@ export interface AwsNotices {
   funds: Record<string, string>;
 }
 
-async function readJson<T>(path: string): Promise<T | null> {
-  try {
-    return JSON.parse(await readFile(path, "utf8")) as T;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw e;
-  }
-}
-
 async function writeJson(path: string, value: unknown): Promise<void> {
   await writeFile(`${path}.tmp`, JSON.stringify(value, null, 2) + "\n");
   await rename(`${path}.tmp`, path);
 }
 
-export const readCost = (p: StatePaths) => readJson<AwsCost>(p.awsCost);
+export const readCost = (p: StatePaths) => readJsonFile<AwsCost>(p.awsCost);
 export async function writeCost(p: StatePaths, cost: AwsCost): Promise<void> {
   const v = validate("aws-cost", cost);
   if (!v.ok) throw new Error(`invalid aws cost: ${v.errors.join("; ")}`);
@@ -66,7 +58,7 @@ export async function writeCost(p: StatePaths, cost: AwsCost): Promise<void> {
 }
 
 export async function readLedger(p: StatePaths): Promise<AwsLedger> {
-  return (await readJson<AwsLedger>(p.awsLedger)) ?? { reservations: [] };
+  return (await readJsonFile<AwsLedger>(p.awsLedger)) ?? { reservations: [] };
 }
 export async function writeLedger(p: StatePaths, ledger: AwsLedger): Promise<void> {
   const v = validate("aws-ledger", ledger);
@@ -77,7 +69,7 @@ export async function writeLedger(p: StatePaths, ledger: AwsLedger): Promise<voi
 export const reservedUsd = (l: AwsLedger): number => round(l.reservations.filter((r) => r.released_at === null).reduce((a, r) => a + r.expected_monthly_usd, 0));
 
 export async function readNotices(p: StatePaths, month: string): Promise<AwsNotices> {
-  const n = await readJson<AwsNotices>(p.awsNotices);
+  const n = await readJsonFile<AwsNotices>(p.awsNotices);
   const fresh: AwsNotices = { month, cap80: false, hit: false, forecast_over: false, forecast_notified_at: null, pull_failures: null, funds: {} };
   if (!n) return fresh;
   // A new month resets the per-month notices (AC-4); the forecast alarm and the funds requests carry over.
