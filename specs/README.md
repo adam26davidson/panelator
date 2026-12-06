@@ -55,6 +55,11 @@ spec marks that text in its own spec PR (spec 039, ADR 0009):
 `Superseded by [NNN-slug](../NNN-slug/spec.md) AC-k:` when the text no longer
 applies, or `Amended by [NNN-slug](../NNN-slug/spec.md) AC-k: <one clause>.`
 when it applies as changed, prepended to the earlier text, which stays as the
-record. The spec-scope gate allows another spec's `spec.md` only when the new
+record. When the marked spec is not yet built (its issue is still open) and the
+amendment is something the new spec's own build provides, the mark adds
+`, applying once NNN is built` after `AC-k`, where `NNN` is the new spec's
+number: the marked spec's build builds the text after such a mark as written and
+leaves the mark's clause to spec NNN. A plain mark on a spec not yet built means
+its own build carries out the amendment. The spec-scope gate allows another spec's `spec.md` only when the new
 spec links to it, and the spec review checks that every change there is such a
 mark.
