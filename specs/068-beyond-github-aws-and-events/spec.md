@@ -580,7 +580,7 @@ AC-7; spec 030 section 2, third bullet)
 **Infra health's AWS half** (design sections 6.1, 6.2 and 8; spec 022 AC-6
 and AC-9; spec 030 section 2, fourth bullet; spec 064 AC-5)
 
-- AC-6. **A reservation may say how it gets smaller.** `reserveSpend`'s input
+- AC-6. Amended by [140-console-reservation-scales-down](../140-console-reservation-scales-down/spec.md) AC-2: a lambda-concurrency setting's reserved_concurrency may also be null, meaning no reserved concurrency. **A reservation may say how it gets smaller.** `reserveSpend`'s input
   and the reservation record of spec 022 AC-6 gain an optional `scale: {
   kind, id, up, down }`: `kind` one of `lambda-concurrency`,
   `cloudfront-distribution`, `dynamodb-throughput`; `id` the resource the
@@ -602,7 +602,7 @@ and AC-9; spec 030 section 2, fourth bullet; spec 064 AC-5)
   gains the field. The open reservations printed by `panelator-scheduler
   aws` (spec 022 AC-10) show `scale.kind` and `scale.state` when present.
   Given a reservation without `scale`, then nothing about it changes.
-- AC-7. **`aws_scale` is a level-1 action.** `agents/actions.yaml` gains
+- AC-7. Amended by [140-console-reservation-scales-down](../140-console-reservation-scales-down/spec.md) AC-2: a reserved_concurrency of null is applied with lambda delete-function-concurrency. **`aws_scale` is a level-1 action.** `agents/actions.yaml` gains
   `aws_scale` (level 1, "Move a ledger reservation between the two states
   its launcher described, within the AWS cap"), with
   `tools/scheduler/src/actions/aws-scale.ts` in `KINDS` so
