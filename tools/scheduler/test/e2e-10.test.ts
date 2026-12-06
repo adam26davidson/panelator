@@ -102,7 +102,9 @@ describe("end to end: a host outage pauses the scheduler (spec 100 AC-10)", () =
     expect(records.filter((r) => r.kind === "host-paused")).toEqual([expect.objectContaining({ cause: "ENOSPC" })]);
     expect(records.filter((r) => r.kind === "host-paused-notice")).toHaveLength(1);
     expect(records.filter((r) => r.kind === "transient-outage")).toEqual([]);
-    expect(records.filter((r) => String(r.kind).startsWith("disk-sweep")).length).toBeGreaterThan(0);
+    // spec 131 AC-5: the sweep's episode is open beside the pause
+    expect(records.filter((r) => r.kind === "disk-sweep-alarm")).toEqual([expect.objectContaining({ path: TMP })]);
+    expect(w.notifications.filter((n) => n.gate === "infra" && n.label === "disk_full")).toHaveLength(1);
     const findings = readFileSync(w.paths.findingsQueue, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(findings.filter((f) => f.finding.what === "host outage pauses the scheduler: ENOSPC")).toEqual([expect.objectContaining({ finding: expect.objectContaining({ stops_pipeline: true }) })]);
     expect(w.notifications.filter((n) => n.gate === "infra" && n.label === "host")).toHaveLength(1);
@@ -114,6 +116,7 @@ describe("end to end: a host outage pauses the scheduler (spec 100 AC-10)", () =
     expect(w.adapter.ran.slice(0, 2)).toEqual(["spec", "review"]);
     expect(kinds(w, "stage")[0]).toMatchObject({ stage: "spec", outcome: "ok", attempt: 1 });
     expect(serviceRecords(w).filter((r) => r.kind === "host-resumed")).toHaveLength(1);
+    expect(serviceRecords(w).filter((r) => r.kind === "disk-sweep-recovered")).toHaveLength(1);
   }, 240_000);
 
   it("a transient failure with the probe passing is the issue's own: unchanged, no host pause (spec 015 AC-12's second chain)", async () => {
