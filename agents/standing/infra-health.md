@@ -19,9 +19,12 @@ own infrastructure since {{since}} and act only within the limits below. The inp
 events with their payloads, the disk sweep's report (`disk_sweep`) and the current free space of the
 checked volumes (`free_space`), the delivery system's AWS account (`aws`: whether it is on, the cap, the
 month's `cost` from the last pull and the open `reservations` of the ledger), the standing agents' state, the last 24 hours of the service log
-(tick summaries, stops, `disk-sweep*` lines and `jsonl-skipped-lines` records), the action log of the
-last 7 days and `skipped_lines`: one entry per file this build read that held a line it skipped or
-recovered (`file`, `skipped`, `recovered`, `offsets`, and `lines` when the whole file was read):
+(tick summaries, stops, `disk-sweep*` lines and `jsonl-skipped-lines` and `state-file-unreadable`
+records), the action log of the last 7 days, `skipped_lines`: one entry per file this build read that
+held a line it skipped or recovered (`file`, `skipped`, `recovered`, `offsets`, and `lines` when the
+whole file was read), and `unreadable_files`: one entry (`file`, `error`) per JSON state file this build
+could not read; its part of the input is empty (`disk_sweep` or `aws.cost` null, no
+`aws.reservations`), which says nothing about the disk or the account:
 {{events}}
 Parameters: {{parameters}}
 {{profile_instructions}}
@@ -77,6 +80,14 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   no stored offset indexes; `events/*.jsonl` is never edited, because `index.sqlite` stores byte
   offsets into it. A single report with no earlier one is not yet a finding (a line torn by the crash
   the scheduler is restarting from is expected once).
+- Each entry of `unreadable_files` is a finding, one per file per run, with `what` "unreadable state
+  file <file>" (the path relative to the state root), the error as `evidence`, `noticed_how` "infra
+  health input", and the repair: `disk-sweep.json` and `aws/cost.json` are removed by hand (the next
+  sweep and the next cost pull write new ones; until then the sweep or the pull fails on the file every
+  tick); `aws/ledger.json` is never removed, because it holds the open reservations the cap check counts:
+  it is restored by hand from the account's resources, and until then every reservation request fails on
+  it. A `state-file-unreadable` record in the service log for a file absent from this build's
+  `unreadable_files` is a file already repaired and is no finding.
 - Anything that needs a reviewed PR, funds, a credential or first contact with an outside party is a
   finding, not an action.
 

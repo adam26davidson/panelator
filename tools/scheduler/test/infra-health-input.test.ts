@@ -71,7 +71,7 @@ it("builds over torn lines, reads the day's reports of other readers, and collec
 
 it("the checked-in infra health agent loads with its limits", () => {
   const def = loadRegistry("agents/standing", EVENT_NAMES, registryActionsCheck("agents/actions.yaml"))["infra-health"];
-  for (const word of ["skipped_lines", "jsonl-skipped-lines", "infra health input"]) expect(def.prompt).toContain(word);
+  for (const word of ["skipped_lines", "jsonl-skipped-lines", "infra health input", "unreadable_files", "unreadable state file <file>", "state-file-unreadable", "`aws/ledger.json` is never removed"]) expect(def.prompt).toContain(word);
   expect(def).toMatchObject({ tier: "standard", worktree: "none", input: "infra-health-input", actions: ["rerun_workflow", "run_agent", "pause_agent", "sweep_volume", "aws_scale"], credentials: ["aws-sso"], trigger: { schedule: "6h", events: ["infra_alarm", "ci_failure_main"] } });
 });
 
