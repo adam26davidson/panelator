@@ -60,8 +60,10 @@ export const emit = (slot: number, expr: number[]): number[] => [
   ...uleb(NAMES.indexOf("draw_pixel")),
 ];
 export const ld8 = (addr: number): number[] => [...i32c(addr), 0x2d, 0, 0];
+/** A memory.grow of n pages; the result (the old size in pages, or -1) stays on the stack. */
+export const growv = (pages: number): number[] => [...i32c(pages), 0x40, 0];
 /** A memory.grow of n pages, dropped. */
-export const grow = (pages: number): number[] => [...i32c(pages), 0x40, 0, 0x1a];
+export const grow = (pages: number): number[] => [...growv(pages), 0x1a];
 
 export interface ModuleSpec {
   imports?: { module?: string; name: string; params: Ty[]; results: Ty[] }[];
@@ -71,7 +73,7 @@ export interface ModuleSpec {
   height?: number;
   init?: number[];
   update?: number[];
-  /** Linear memories (default one of 1 page, no maximum); `[]` for none. */
+  /** Linear memories (default one of 1 page with a maximum of 4); `[]` for none. */
   memories?: { min: number; max?: number }[];
   exportMemory?: boolean;
   start?: number;
@@ -107,7 +109,7 @@ export function assemble(spec: ModuleSpec = {}): Uint8Array {
   }
   const type = (p: Ty[], r: Ty[]): number[] => [0x60, ...vec(p.map((t) => [CODE[t]])), ...vec(r.map((t) => [CODE[t]]))];
   const types = [...imports.map((i) => type(i.params, i.results)), ...fns.map((f) => type(f.params, f.results))];
-  const memories = spec.memories ?? [{ min: 1 }];
+  const memories = spec.memories ?? [{ min: 1, max: 4 }];
   const out: number[] = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0];
   out.push(...section(1, vec(types)));
   out.push(

@@ -45,4 +45,3 @@ export const DECLARATIONS = ["pn_abi_version", "pn_update_hz", "pn_width", "pn_h
 export const ABI_MAJOR = 0;
 export const ABI_MINOR = 1;
 export const MAX_PAGES = 4;
-export const PAGE_BYTES = 65536;

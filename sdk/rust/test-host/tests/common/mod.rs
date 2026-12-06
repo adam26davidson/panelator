@@ -24,7 +24,7 @@ impl Default for Wat {
             width: 64,
             height: 32,
             imports: String::new(),
-            memory: "(memory (export \"memory\") 1)".into(),
+            memory: "(memory (export \"memory\") 1 4)".into(),
             data: String::new(),
             init: String::new(),
             update: String::new(),

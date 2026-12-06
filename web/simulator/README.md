@@ -11,7 +11,8 @@ and the clock as arguments.
 
 ## Public functions
 
-- `loadModule(bytes)`: checks the module's form (signatures, memory, start function, version, declarations).
+- `loadModule(bytes)`: checks the module's form (signatures, memory, start function, version, declarations). A module
+  must declare a memory maximum of at most 4 pages.
 - `canonicalConfig(config)`: the bytes a module reads as its placement's config, which are the document's canonical
   form (RFC 8785) whatever order the object's members are in. `createScene` and `readScene` refuse a config that is not
   JSON data, and a panel or a placement outside the document's size bounds.
@@ -38,6 +39,3 @@ app's `e2e`. The engine never writes a golden file.
   and running the engine in a worker come with the later part of the ABI.
 - **No feature check.** The browser cannot be told to refuse a WebAssembly feature; the Rust test
   host's load check is the check of a module's form.
-- **Growth of a module with no declared maximum.** `memory.grow` cannot be made to return -1 for such
-  a module; the engine checks the memory after every call and ends the run, naming the 4-page limit,
-  once it is over. A module declaring a maximum of at most 4 pages is bounded by the browser.

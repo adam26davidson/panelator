@@ -1,4 +1,4 @@
-import { IMPORT_MODULE, MAX_PAGES, PAGE_BYTES } from "./abi.ts";
+import { IMPORT_MODULE } from "./abi.ts";
 import { canonicalConfig } from "./config.ts";
 import { Layer } from "./draw.ts";
 import { SimulatorError } from "./errors.ts";
@@ -62,7 +62,6 @@ interface Running {
   name: string;
   spec: PlacementSpec;
   layer: Layer;
-  memory: WebAssembly.Memory;
   init: () => void;
   update: (tick: bigint) => void;
 }
@@ -170,12 +169,6 @@ export class Scene {
   #call(r: Running, name: string, tick: number, f: () => void): void {
     try {
       f();
-      if (!r.spec.module.growthBounded && r.memory.buffer.byteLength > MAX_PAGES * PAGE_BYTES) {
-        throw new SimulatorError(
-          `memory limit: the memory is ${r.memory.buffer.byteLength / PAGE_BYTES} pages, over the limit of ${MAX_PAGES} pages`,
-          { rule: "memory limit" },
-        );
-      }
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : String(cause);
       this.#failed = new SimulatorError(
@@ -312,7 +305,6 @@ export async function createScene(init: SceneInit): Promise<Scene> {
       name,
       spec,
       layer,
-      memory: holder.memory,
       init: instance.exports.pn_init as () => void,
       update: instance.exports.pn_update as (tick: bigint) => void,
     });
