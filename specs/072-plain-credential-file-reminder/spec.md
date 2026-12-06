@@ -133,7 +133,7 @@ notifier recording what it is given, and an injected clock.
   it again. A failure of the check (index unreadable, a `stat` error other
   than not-found) is logged as `{ kind: "plain-files-check-failed", error }`
   and never stops the tick; the next check is an hour later.
-- AC-4. **One message, at most weekly, naming every file.** Given the named
+- AC-4. Amended by [150-plain-files-reminder-through-the-outbox](../150-plain-files-reminder-through-the-outbox/spec.md) AC-1: the reminder is one notification through the notifier and no direct Telegram send, and the state file is written only when the notifier sent or queued it (its AC-3), a throwing notification being logged as `plain-files-reminder-failed`. **One message, at most weekly, naming every file.** Given the named
   files are not empty, then a reminder is sent when the state file
   `plain-files-reminder.json` (section 5) is absent, or names a file list
   that lacks one of the named files, or its `sent_at` is 7 days or more
@@ -199,6 +199,8 @@ before its bold title:
 
 ## 5. Interfaces and files
 
+> Amended by [150-plain-files-reminder-through-the-outbox](../150-plain-files-reminder-through-the-outbox/spec.md) AC-1: `checkPlainFiles` takes no Telegram channel and the tick passes none.
+
 - `tools/scheduler/src/telegram/credentials.ts`: `telegramCredentials(path,
   store)` returns `{ bot_token, chat_id, source: "store" | "file" }` or
   `{ off: reason }` as AC-1 says; `readTelegramCredentials(path)` stays the
@@ -241,6 +243,8 @@ listed here so the scope gate accepts them, and the security review runs.
 and no schema or agent file changes.
 
 ## 6. Verification
+
+> Amended by [150-plain-files-reminder-through-the-outbox](../150-plain-files-reminder-through-the-outbox/spec.md) AC-2: the reminder is tested through `notifierChain`, as one message when the channel is attached and as a queued notice flushed once it attaches.
 
 `pnpm test` from the repository root, which runs the tests of section 5:
 
