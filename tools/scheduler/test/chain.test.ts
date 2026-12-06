@@ -2663,3 +2663,50 @@ describe("spec 125: a block on paths the fix stage named ends by age", () => {
     expect(last.state.history.at(-1)).toBe("block bound reached");
   });
 });
+
+describe("the question check hands the asking stage back its own attempt (spec 139)", () => {
+  const r = "a credential request must give setup";
+  const chk = (verdict: string, reasoning: string) => ({ type: "stage_ok", stage: "question-check", result: { verdict, reasoning } }) as unknown as ChainEvent;
+  const failed = { type: "stage_failed", stage: "question-check", reason: "timeout" } as ChainEvent;
+  const asked = (stage: "review" | "spec" | "design"): ChainEvent =>
+    stage === "review" ? ({ type: "stage_ok", stage: "review", result: { escalation: qCapability } } as unknown as ChainEvent)
+      : ({ type: "stage_ok", stage, result: { verdict: "question", question: qCapability } } as unknown as ChainEvent);
+  const start = (stage: "review" | "spec" | "design") =>
+    stage === "review" ? at("review", { pr: pr3, attempt: 1 }) : stage === "spec" ? at("spec", { track: "spec", specMode: "write", attempt: 1 }) : at("design", { track: "spec", attempt: 1 });
+  for (const stage of ["review", "spec", "design"] as const) {
+    it(`${stage} keeps its one retry when the check failed once before each incomplete verdict`, () => {
+      let step = transition(start(stage), asked(stage));
+      expect(step.state).toMatchObject({ stage: "question-check", askingAttempt: 1 });
+      step = transition(step.state, failed);
+      expect(step.state).toMatchObject({ stage: "question-check", attempt: 2 });
+      step = transition(step.state, chk("incomplete", r));
+      expect(step.state.history).toContain(`${stage} attempt 1: incomplete request: ${r}`);
+      expect(step.state.stage).toBe(stage);
+      step = transition(step.state, asked(stage));
+      step = transition(step.state, failed);
+      step = transition(step.state, chk("incomplete", r));
+      expect(step.state.history).toContain(`${stage} attempt 1 failed: result: invalid: ${r}`);
+      expect(step.state).toMatchObject({ stage, incompleteRequests: 2, rescueRun: false, rescues: 0, specRescues: 0 });
+      if (stage === "spec") expect(step.state.specMode).toBe("write");
+      expect(step.actions).toEqual([{ type: "run_stage", stage, attempt: 2 }]);
+    });
+  }
+  it("a claim written before this spec reads the asking attempt as 1", () => {
+    const s = at("question-check", { attempt: 2, askingStage: "review", askingAttempt: null, incompleteRequests: 1, question: qCapability, pr: pr3 });
+    const out = transition(s, chk("incomplete", "why"));
+    expect(out.state.history).toContain("review attempt 1 failed: result: invalid: why");
+    expect(out.actions).toEqual([{ type: "run_stage", stage: "review", attempt: 2 }]);
+  });
+  it("decide_yourself past its bound rescues review at attempt 1", () => {
+    const s = at("question-check", { attempt: 2, askingStage: "review", askingAttempt: 1, decideReturns: MAX_DECIDE_RETURNS, question: qCapability, pr: pr3 });
+    const out = transition(s, chk("decide_yourself", "reason x"));
+    expect(out.state.history.join("\n")).toContain("review: decide_yourself: reason x");
+    expect(out.state.rescueRun).toBe(true);
+  });
+  it("ask() records the asking attempt and verify's entry clears it", () => {
+    const out = transition(at("review", { pr: pr3, attempt: 2 }), asked("review"));
+    expect(out.state).toMatchObject({ stage: "question-check", attempt: 1, askingAttempt: 2 });
+    const v = transition(at("verify", { pr: pr3, pendingSince: AT, askingAttempt: 1 }), { type: "checks", status: "pending", sensitive: false, at: plusH(6), pending: ["ci/test"], conflicts: false });
+    expect(v.state).toMatchObject({ stage: "question-check", askingStage: "verify", askingAttempt: null });
+  });
+});
