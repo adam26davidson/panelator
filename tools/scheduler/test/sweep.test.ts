@@ -12,6 +12,7 @@ import { ActionLog } from "../src/actions/log.ts";
 import { applyAction, KINDS, loadActionLevels, registryActionsCheck, type ActionContext } from "../src/actions/index.ts";
 import { HOLDER_WALK_MAX, holders, newSweepMemory, readDiskSweep, staleLeftovers, sweepVolumes, TEST_ROOT_PREFIX, type SweepDeps } from "../src/service/sweep.ts";
 import { readJsonLines } from "../src/filer/input.ts";
+import { StateFileError } from "../src/state/json-file.ts";
 import type { FreeSpace } from "../src/runner/host-space.ts";
 
 const NOW = new Date("2026-11-14T12:00:00Z");
@@ -295,5 +296,19 @@ describe("sweepVolumes", () => {
     await w.step();
     expect(w.logs).toEqual([{ kind: "host-space-unknown", path: w.paths.root, error: "no such volume" }]);
     expect(w.notes).toEqual([]);
+  });
+});
+
+describe("readDiskSweep (spec 132 AC-2)", () => {
+  it("rejects an unreadable report naming its path, and returns a missing or valid one as before", async () => {
+    const paths = statePaths(mkdtempSync(join(tmpdir(), "sweep-read-")));
+    await ensureStateDirs(paths);
+    expect(await readDiskSweep(paths)).toBeNull();
+    writeFileSync(paths.diskSweep, JSON.stringify({ last_at: NOW.toISOString(), volumes: [] }));
+    expect(await readDiskSweep(paths)).toEqual({ last_at: NOW.toISOString(), volumes: [] });
+    writeFileSync(paths.diskSweep, "");
+    const read = readDiskSweep(paths);
+    await expect(read).rejects.toBeInstanceOf(StateFileError);
+    await expect(read).rejects.toMatchObject({ file: paths.diskSweep, message: `${paths.diskSweep}: empty file` });
   });
 });

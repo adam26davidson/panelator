@@ -14,6 +14,8 @@ import { forecastUsd } from "../src/aws/book.ts";
 import { checkIdentity } from "../src/aws/identity.ts";
 import { releaseSpend, reserveSpend } from "../src/aws/ledger.ts";
 import { writeLedger } from "../src/aws/book.ts";
+import { readCost, readLedger, readNotices } from "../src/aws/book.ts";
+import { StateFileError } from "../src/state/json-file.ts";
 import { applyAction, loadActionLevels, type ActionContext } from "../src/actions/index.ts";
 import { awsScaleKind } from "../src/actions/aws-scale.ts";
 import { validate } from "../src/schema/validate.ts";
@@ -646,5 +648,26 @@ describe("aws_scale (spec 068 AC-7)", () => {
     expect(undone.status).toBe("applied");
     expect(ledger()[0].scale.state).toBe("up");
     expect((await applyAction(ctx, { ...req, args: { reservation_id: "A", direction: "up" } }, ["aws_scale"])).reason).toBe("already up");
+  });
+});
+
+describe("the aws book's readers (spec 132 AC-2)", () => {
+  it("reject an unreadable file naming its path, and return the missing-file value as before", async () => {
+    const w = await awsWorld();
+    const p = w.ctx.paths;
+    expect(await readCost(p)).toBeNull();
+    expect(await readLedger(p)).toEqual({ reservations: [] });
+    expect(await readNotices(p, "2026-11")).toMatchObject({ month: "2026-11", cap80: false });
+    const cases = [
+      [p.awsCost, () => readCost(p)],
+      [p.awsLedger, () => readLedger(p)],
+      [p.awsNotices, () => readNotices(p, "2026-11")],
+    ] as const;
+    for (const [file, read] of cases) {
+      writeFileSync(file, "[]");
+      const result = read();
+      await expect(result).rejects.toBeInstanceOf(StateFileError);
+      await expect(result).rejects.toMatchObject({ file, message: `${file}: not a JSON object` });
+    }
   });
 });
