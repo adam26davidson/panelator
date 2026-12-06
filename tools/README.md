@@ -182,7 +182,8 @@ aws:
   and is recorded once as a `maintainer.contact` event of kind `funds` with the request.
 
 The six policy actions `aws_scale` needs, beside spec 022's `sts:GetCallerIdentity` and `ce:GetCostAndUsage`, are added
-to the `PanelatorDelivery` permission set's inline policy on resources whose names start `panelator-`; nothing under
+to the `PanelatorDelivery` permission set's inline policy: the Lambda and DynamoDB actions on functions and tables whose
+names start `panelator-`, the CloudFront actions on the delivery account's distributions (ADR 0020); nothing under
 `budgets:`, `organizations:` or `iam:` is asked for:
 
 ```json
