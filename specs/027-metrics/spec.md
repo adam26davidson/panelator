@@ -45,7 +45,7 @@ window, on demand. The design's seed set ships as the first definitions, and
 
 "Given" states use the fake harness and a mocked GitHub API, as in spec 001.
 
-- AC-1. **A metric is a definition file.** `agents/metrics/<name>.yaml` has:
+- AC-1. Amended by [147-metric-query-reads-only-events](../147-metric-query-reads-only-events/spec.md) AC-2: the loader checks the tables the prepared query reads, and `json_each` and `json_tree`, which read only their arguments, are not another table. **A metric is a definition file.** `agents/metrics/<name>.yaml` has:
   `name` (equal to the file name), `goal` (one of `speed`, `delivery`,
   `quality`, `spend`, `autonomy`, the charter's five), `description` (one
   line), `unit`, `direction` (`lower` or `higher` is better), `introduced`
