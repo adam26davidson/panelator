@@ -22,7 +22,7 @@ cp "$root"/target/widgets/spike-{clock,scroll,image}.wasm "$embed/fixtures/overr
 if [ "$mode" = aot ]; then
   "$here/scripts/build-wamrc.sh"
   commit="$(tr -d '[:space:]' <"$here/wamr-commit.txt")"
-  "$here/scripts/compile-aot.sh" "${PANELATOR_WAMRC_DIR:-$HOME/.cache/panelator-wamrc}/$commit/wamrc" "$embed/aot" \
+  "$here/scripts/wasm/compile-aot.sh" "${PANELATOR_WAMRC_DIR:-$HOME/.cache/panelator-wamrc}/$commit/wamrc" "$embed/aot" \
     "$embed"/modules/*.wasm
 fi
 

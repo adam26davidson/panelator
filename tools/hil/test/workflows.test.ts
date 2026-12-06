@@ -1,6 +1,6 @@
 // Static facts about the workflows and the image file (spec 106 AC-1, AC-7, AC-8).
 import { readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -16,7 +16,10 @@ describe("the image file and the one build script (AC-1)", () => {
   it("is named by no workflow and no other script", () => {
     const files = [
       ...readdirSync(join(root, ".github/workflows")).map((f) => `.github/workflows/${f}`),
-      ...readdirSync(join(root, "firmware/scripts")).map((f) => `firmware/scripts/${f}`),
+      // every script, those of firmware/scripts/wasm/ (spec 130 AC-6) included
+      ...readdirSync(join(root, "firmware/scripts"), { recursive: true, withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => relative(root, join(e.parentPath, e.name))),
     ];
     expect(files.length).toBeGreaterThan(3);
     for (const f of files) expect(read(f), f).not.toContain("espressif/idf");

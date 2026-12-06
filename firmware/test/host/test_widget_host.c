@@ -119,6 +119,25 @@ static void a_huge_initial_memory_is_refused_by_its_rule(void) {
   wh_scene_destroy(scene);
 }
 
+static bool all_black(const pc_fb_t* fb);
+
+static void a_memory_without_a_maximum_or_with_one_over_four_pages_is_refused(void) {
+  /* No maximum with a memory.grow, no maximum without one (WAMR rewrites those limits), and 1 5 (spec 130 AC-6).
+   * The declarations of these fixtures are valid, so only the memory rule refuses them. */
+  const char* const names[] = {"memory-no-max-grow", "memory-no-max", "memory-max-5"};
+  for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+    const wh_placement_def_t placement = placement_of(names[i]);
+    wh_scene_t* scene = scene_of(&placement, 1);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("memory", wh_error_token(wh_scene_state(scene, 0).error), names[i]);
+    uint8_t pixels[4 * 4 * 3];
+    pc_fb_t fb = {.width = 4, .height = 4, .pixels = pixels};
+    wh_scene_step(scene, 0);
+    wh_scene_compose(scene, &fb);
+    TEST_ASSERT_TRUE(all_black(&fb));
+    wh_scene_destroy(scene);
+  }
+}
+
 static bool all_black(const pc_fb_t* fb) {
   for (size_t i = 0; i < (size_t)fb->width * fb->height * 3U; i++) {
     if (fb->pixels[i] != 0U) {
@@ -265,6 +284,7 @@ int main(void) {
   RUN_TEST(the_range_rule);
   RUN_TEST(each_rule_refuses_with_its_token);
   RUN_TEST(a_huge_initial_memory_is_refused_by_its_rule);
+  RUN_TEST(a_memory_without_a_maximum_or_with_one_over_four_pages_is_refused);
   RUN_TEST(memory_grows_to_four_pages_and_no_further);
   RUN_TEST(an_out_of_range_argument_traps_and_the_layer_is_not_composed);
   RUN_TEST(unbounded_recursion_traps_and_the_others_run_on);

@@ -1,6 +1,6 @@
-/* The loader's checks (spec 128 AC-4), made through WAMR's inspection of the loaded module before it is
- * instantiated, so no export of a refused module has run. The declarations are checked on the instance
- * (wh_scene.c). */
+/* The loader's checks (spec 128 AC-4), made through WAMR's inspection of the loaded module, and for the declared
+ * memory limits from the module's own bytes, before it is instantiated, so no export of a refused module has run. The declarations are
+ * checked on the instance (wh_scene.c). */
 #include <string.h>
 
 #include "wh_internal.h"
@@ -31,6 +31,8 @@ bool wh_signature_is(wasm_func_type_t type, const char* expected) {
   }
   return expected[at] == '\0';
 }
+
+enum { WASM_HEADER_BYTES = 8, MEMORY_SECTION = 5 };
 
 static const struct {
   const char* name;
@@ -76,7 +78,57 @@ static bool exports_ok(wasm_module_t module) {
   return true;
 }
 
-wh_error_t wh_check_module(wasm_module_t module) {
+/* An unsigned LEB128 of at most 32 bits at *at, which moves past it. False when it runs past len or is too long. */
+static bool read_u32(const uint8_t* bytes, size_t len, size_t* at, uint32_t* out) {
+  uint64_t value = 0;
+  for (unsigned shift = 0; shift < 35U; shift += 7U) {
+    if (*at >= len) {
+      return false;
+    }
+    const uint8_t byte = bytes[(*at)++];
+    value |= (uint64_t)(byte & 0x7FU) << shift;
+    if ((byte & 0x80U) == 0U) {
+      *out = (uint32_t)value;
+      return value <= UINT32_MAX;
+    }
+  }
+  return false;
+}
+
+static bool is_wasm(const uint8_t* bytes, size_t len) {
+  static const uint8_t k_magic[WASM_HEADER_BYTES] = {0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00};
+  return len >= WASM_HEADER_BYTES && memcmp(bytes, k_magic, WASM_HEADER_BYTES) == 0;
+}
+
+/* Whether the memory section of a .wasm declares a first memory with an initial size and a maximum that are both at
+ * most WH_MAX_PAGES. Read from the bytes: WAMR's loader gives a default in place of "no maximum" and rewrites the
+ * limits of a module that holds no memory.grow, so its inspection cannot tell (spec 130 AC-6). Every read is
+ * bounded by len, and by the section's own end. */
+static bool declared_memory_ok(const uint8_t* bytes, size_t len) {
+  size_t at = WASM_HEADER_BYTES;
+  while (at < len) {
+    const uint8_t section = bytes[at++];
+    uint32_t size = 0;
+    if (!read_u32(bytes, len, &at, &size) || size > len - at) {
+      return false;
+    }
+    if (section != MEMORY_SECTION) {
+      at += size;
+      continue;
+    }
+    const size_t end = at + size;
+    uint32_t count = 0;
+    uint32_t flags = 0;
+    uint32_t initial = 0;
+    uint32_t maximum = 0;
+    /* Flags 1: a maximum follows. 0 is no maximum; any other is a shared or 64-bit memory, which the ABI excludes. */
+    return read_u32(bytes, end, &at, &count) && count >= 1U && read_u32(bytes, end, &at, &flags) && flags == 1U &&
+           read_u32(bytes, end, &at, &initial) && read_u32(bytes, end, &at, &maximum) && initial <= WH_MAX_PAGES && maximum <= WH_MAX_PAGES;
+  }
+  return false; /* no memory of its own */
+}
+
+wh_error_t wh_check_module(wasm_module_t module, const uint8_t* bytes, size_t len) {
   if (!imports_ok(module)) {
     return WH_ERR_IMPORT;
   }
@@ -85,6 +137,11 @@ wh_error_t wh_check_module(wasm_module_t module) {
   }
   if (wh_has_start(module)) {
     return WH_ERR_START;
+  }
+  /* An AOT file has no memory section to read: the build checked the .wasm it was made from before compiling it
+   * (firmware/scripts/wasm/), and the inspection below stays as a second bound. */
+  if (is_wasm(bytes, len) && !declared_memory_ok(bytes, len)) {
+    return WH_ERR_MEMORY;
   }
   return wh_initial_memory_bytes(module) > (uint64_t)WH_MAX_PAGES * WH_PAGE_BYTES ? WH_ERR_MEMORY : WH_OK;
 }
