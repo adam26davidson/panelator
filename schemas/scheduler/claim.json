@@ -236,6 +236,10 @@
             }
           ]
         },
+        "askingAttempt": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
         "askingStage": {
           "enum": [
             "plan",
