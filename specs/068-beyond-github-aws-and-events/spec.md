@@ -724,7 +724,7 @@ and AC-9; spec 030 section 2, fourth bullet; spec 064 AC-5)
   `reservations` come from `readCost` and `readLedger` (`src/aws/book.ts`).
   `infra-health-input.test.ts` covers the three states: no block, off with a
   reason, on.
-- AC-9. **The policy asks for what `aws_scale` calls.** The six actions
+- AC-9. Amended by [143-aws-scale-cloudfront-scope](../143-aws-scale-cloudfront-scope/spec.md) AC-1: the Lambda and DynamoDB actions are scoped to names starting `panelator-`, the CloudFront actions to the delivery account's distributions. **The policy asks for what `aws_scale` calls.** The six actions
   `aws_scale` needs (`lambda:PutFunctionConcurrency`,
   `lambda:DeleteFunctionConcurrency`, `cloudfront:GetDistributionConfig`,
   `cloudfront:UpdateDistribution`, `dynamodb:DescribeTable`,
