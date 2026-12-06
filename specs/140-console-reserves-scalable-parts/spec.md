@@ -5,15 +5,14 @@ specs derived from that design need no maintainer approval (design section
 11). Amends [051-console](../051-console/spec.md) AC-7 and its status
 paragraph (the dependency header),
 [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md)
-AC-6 and [129-console-deploy](../129-console-deploy/spec.md) AC-3, each
-marked in this spec's PR as section 4 records (spec 039). **Needs spec 129's
-implementation on `main`** (issue #463): this spec changes
-`tools/scheduler/src/console/deploy.ts` as spec 129 leaves it. A plan stage
-that runs before #463 merges plans nothing and returns `spec_gap` naming it;
-the answer to that gap is to wait for #463, not to change this spec (section
-4, "Waiting for spec 129's implementation").
-Spec 068's implementation (issue #130, `src/aws/scale.ts` and the `scale`
-field of `reserveSpend`) and spec 051's (issue #101) are on `main`.
+AC-6 and [129-console-deploy](../129-console-deploy/spec.md) AC-2 and AC-3, each
+marked in this spec's PR as section 4 records (spec 039). Revised
+2026-12-06: this spec is built on `main` as it is, on spec 051's
+`tools/scheduler/src/console/deploy.ts`, and does not wait for spec 129's
+implementation (issue #463); section 4, "Building before spec 129's
+implementation", says why and how the two meet. Spec 068's implementation
+(issue #130, `src/aws/scale.ts` and the `scale` field of `reserveSpend`)
+and spec 051's (issue #101) are on `main`.
 Class: tooling. Domain: backend.
 Parent: docs/delivery-system-design.md
 Derives from: [delivery-system design](../../docs/delivery-system-design.md)
@@ -87,7 +86,12 @@ attached after the stack deploys, through one new ledger function.
   `console/infra/stack.yaml`, then the `ApiFunction`'s `FunctionName` equals
   `CONSOLE_FUNCTION_NAME` and the table's `TableName` equals
   `CONSOLE_TABLE_NAME`; given each part's descriptor, then spec 068's
-  `scaleProblem` returns null for it with the part's `up` figure.
+  `scaleProblem` returns null for it with the part's `up` figure. While
+  `deployConsole` takes a `domain` (spec 051 AC-7 as built, until spec 129
+  AC-2 removes it), a deploy given a domain adds `DOMAIN_MONTHLY_USD` (0.50,
+  the hosted zone, billed whether the distribution is enabled or not) to
+  both the distribution part's `up` and `down` figures, in its reservation
+  and its descriptor alike; without a domain the figures are the table's.
 - AC-2. **A deploy while a part is down is refused.** Given an open
   reservation whose `what` is one of `CONSOLE_PARTS` has `scale.state`
   `down`, when `panelator-scheduler console deploy` runs, then it exits
@@ -116,9 +120,13 @@ attached after the stack deploys, through one new ledger function.
   refused, then the earlier reservation stays open, so the running stack is
   never unreserved, and the refusal's message adds that the parts were
   reserved beside the earlier reservation and that `console destroy` then
-  `console deploy` reserves them with nothing held. A failed deploy
-  (spec 129 AC-3) releases only the parts this invocation reserved; an
-  earlier reservation already released stays released.
+  `console deploy` reserves them with nothing held. Given `aws
+  cloudformation deploy` fails, then the parts stay open, as spec 051 AC-7
+  as built keeps its reservation on a failed deploy (the stack that was
+  running keeps running), and an earlier reservation already released stays
+  released. Spec 129 AC-3, as marked, later narrows this: when the first
+  create failed, the parts this invocation reserved are released, and no
+  other reservation.
 - AC-5. **The distribution's descriptor is attached after the launch.**
   `src/aws/ledger.ts` exports `describeScale(ctx, id, scale): Promise<{ ok:
   true } | { ok: false; reason: string }>`. Under the ledger's lock it
@@ -140,16 +148,22 @@ attached after the stack deploys, through one new ledger function.
   `EARLIER_CONSOLE_WHAT`, whatever their `scale.state`. Given the stack's
   deletion fails, then none is released (spec 051 AC-7).
 - AC-7. **The deployed console carries the descriptors.** After `pnpm test`
-  passes, given `agents/scheduler.yaml` has a `console` block and the
-  ledger holds an open `EARLIER_CONSOLE_WHAT` reservation, then the
-  implement stage runs `panelator-scheduler console deploy` from its
+  passes, given spec 129's implementation is on the implement stage's base
+  (`console/infra/pipeline-policy.json` exists), `agents/scheduler.yaml`
+  has a `console` block and the ledger holds an open
+  `EARLIER_CONSOLE_WHAT` reservation, then the implement stage runs `panelator-scheduler console deploy` from its
   worktree (the block's client id passed) and then `panelator-scheduler
   aws`, and copies into the PR the lines showing the three parts with
   `scale.kind` and `scale.state up`, and that the earlier reservation is
   gone. Given a step stops for a reason only the maintainer can lift, then
   spec 129 AC-5's rule applies (a `capability` question carrying a
-  `request`, resumed from that step). Given there is no `console` block or
-  no such reservation, then it deploys nothing and the PR says so.
+  `request`, resumed from that step). Given spec 129's implementation is
+  not on the base, or there is no `console` block, or no such reservation,
+  then it deploys nothing and the PR says which, and that the next `console
+  deploy` (spec 129 AC-6's, once its branch carries this spec's code)
+  reserves the parts and replaces the earlier reservation by AC-3 to AC-5.
+  Spec 051's stack on `main` without spec 129 is not deployed over the
+  running console, which issue #463's run deployed from its own branch.
 
 ## 4. Design notes and amendments (agent's calls)
 
@@ -203,31 +217,39 @@ near the cap the parts can be refused (and spec 022 AC-7's funds request
 sent) though the total does not change. That happens at most once, and AC-4's
 message gives the way out that needs no funds.
 
-**Waiting for spec 129's implementation** *(agent's call)*. A plan stage
-on `main` at 19d4b4e returned `spec_gap` because #463's implementation had
-not merged. `deploy.ts` there still takes `domain` and `hostedZoneId`, the
-stack still has the hosted zone, a failed deploy keeps its reservation, and
-there is no `console check` or `pipeline-policy.json`. This spec keeps its
-dependency and is not rewritten against spec 051's `deploy.ts`, for three
-reasons:
-- #463's branch (`issue-463`, open while its credential question waits)
-  rewrites the same `deploy.ts` and `test/console.test.ts` this spec
-  changes. Building this spec on spec 051's code would give two conflicting
-  rewrites of one function, and one of them would have to be redone.
-- AC-4 and AC-6 build on spec 129 AC-3's release of a failed create, and
-  AC-7 on spec 129 AC-5 and on the console deployed with its single
-  `CONSOLE_WHAT` reservation. #463's run made that deployment and that
-  reservation.
+**Building before spec 129's implementation** *(agent's call)*. An
+earlier revision of this spec waited for #463's implementation to merge.
+Three plan stages on `main` at 1ae00f3 then returned `spec_gap` for it, and
+the pipeline has no way for this issue to wait on another (`blocked` is
+lifted by code only for the findings filer's issues, spec 066 AC-7). #463
+itself waits on a maintainer `capability` question (the console's OAuth
+app), for as long as the maintainer takes. A spec that cannot be planned
+until then fails its plan stage again on every run. So this spec is built
+on spec 051's `deploy.ts` as it is on `main`:
+- What this spec changes in `deployConsole` and `destroyConsole` is the
+  reservation step, a check before it, a `describeScale` call after the
+  outputs are read, and the release in destroy. Each has the same place in
+  spec 051's code as in spec 129's, so the criteria read the same against
+  either. The two differences are named where they apply: the domain's
+  figure (AC-1, gone with spec 129 AC-2) and a failed deploy's release
+  (AC-4, spec 129 AC-3).
+- #463's branch (`issue-463`) rewrites the same `deployConsole` and
+  `test/console.test.ts`, and is already many commits behind `main`, so it
+  merges `main` before it lands whatever this spec does. The conflict this
+  spec adds is in the reservation lines and their tests; the marks on spec
+  129 AC-2 and AC-3 say how they resolve (the parts replace the single
+  `CONSOLE_WHAT` reservation, the domain's figure goes, and a failed first
+  create releases the parts this invocation reserved). That merge is the
+  cost of this choice; waiting costs every run of this issue until #463
+  lands.
+- The live deploy (AC-7) waits for spec 129's code, since spec 051's stack
+  on `main` differs from the stack #463's run deployed. Until then the
+  ledger keeps the one `EARLIER_CONSOLE_WHAT` reservation, and the first
+  deploy with both specs' code replaces it (AC-4).
 - On #463's branch, `CONSOLE_WHAT` is
   `maintainer console (CloudFront, Lambda, DynamoDB)` and
-  `CONSOLE_MONTHLY_USD` is 2. Those are the `EARLIER_CONSOLE_WHAT` and the
-  total this spec assumes, so nothing here needs to change for that branch.
-
-So a plan stage that finds #463's implementation off `main` returns
-`spec_gap` again and plans nothing. Once it is on `main`, the plan stage
-plans this spec as written. The pipeline has no way for this issue to wait
-on another (`blocked` is lifted by code only for the findings filer's
-issues, spec 066 AC-7), so this PR's run reports that as a finding.
+  `CONSOLE_MONTHLY_USD` is 2, the same as on `main`: the
+  `EARLIER_CONSOLE_WHAT` and the total this spec assumes.
 
 **Marks.** In this spec's PR:
 - [051-console](../051-console/spec.md) AC-7: the deploy reserves the
@@ -241,9 +263,16 @@ issues, spec 066 AC-7), so this PR's run reports that as a finding.
 - [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md)
   AC-6: a launcher may attach the descriptor to its open reservation after
   the launch with `describeScale` (AC-5 here).
+- [129-console-deploy](../129-console-deploy/spec.md) AC-2: removing
+  `DOMAIN_MONTHLY_USD` also removes its addition to the distribution part's
+  figures (AC-1 here).
 - [129-console-deploy](../129-console-deploy/spec.md) AC-3: the
   reservation a failed first create releases is the parts this invocation
   reserved (AC-4 here).
+
+Spec 129 is not yet built and its own build carries out both of its marks,
+so they are plain marks (spec 141 AC-1 keeps the `applying once` form for
+text the new spec's build carries out).
 
 ## 5. Interfaces and files
 
@@ -273,8 +302,10 @@ and ledger the existing tests use:
   third part leaves the first two released and nothing deployed (AC-3). A
   ledger holding the earlier reservation ends with it released and the three
   parts open; refused, it ends with the earlier one open and no part open
-  (AC-4). A failed first create releases the parts reserved by that
-  invocation (AC-4, spec 129 AC-3). Destroy releases the three parts and an
+  (AC-4). A failed `cloudformation deploy` leaves the parts open and the
+  earlier reservation released (AC-4). A deploy given a domain reserves the
+  distribution part at 0.90 with `down` 0.55, and its descriptor passes
+  `scaleProblem` (AC-1). Destroy releases the three parts and an
   earlier reservation, one of them `down` (AC-6).
 - `aws.test.ts`: `describeScale` refuses an unknown or released id, a bad
   descriptor, a `down` reservation, writing nothing; writes `state: "up"`;
