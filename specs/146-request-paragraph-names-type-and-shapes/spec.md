@@ -13,7 +13,7 @@ section 3 (item 3, "What agents cannot do": credentials and access, funds,
 first contact), section 8 ("Credentials", "Funds", "First contact": what a
 request names) and section 10 ("Small work skips layers": a tooling spec
 hangs directly off a top design);
-[030-credentials-funds-first-contact](../030-credentials-funds-first-contact/spec.md)
+[030-beyond-github](../030-beyond-github/spec.md)
 AC-6 (the request and its fields);
 [067-incomplete-request-is-sent-back-for-completion](../067-incomplete-request-is-sent-back-for-completion/spec.md)
 AC-1 (the request's schema shape: `type` required, `access` and `setup`
