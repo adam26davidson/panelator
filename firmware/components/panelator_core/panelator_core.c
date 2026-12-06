@@ -65,9 +65,11 @@ int pc_format_status(char* buf, size_t size, const pc_status_t* status) {
   }
   int n = snprintf(buf, size,
                    "panelator status sha=%s uptime_s=%" PRIu64 " resets=%" PRId32 " free_heap=%" PRIu32 " free_psram=%" PRIu32
-                   " frames=%" PRIu64 " late=%" PRIu64 " fps=%" PRIu64 ".%02" PRIu64 " frame_us_max=%" PRIu32,
+                   " frames=%" PRIu64 " late=%" PRIu64 " fps=%" PRIu64 ".%02" PRIu64 " frame_us_max=%" PRIu32 " frame_us_avg=%" PRIu32
+                   " widgets_us_max=%" PRIu32 " compose_us_max=%" PRIu32 " overruns=%" PRIu32 " stopped=%" PRIu32,
                    status->sha, status->uptime_s, status->resets, status->free_heap, status->free_psram, status->frames, status->late,
-                   fps_x100 / 100U, fps_x100 % 100U, status->frame_us_max);
+                   fps_x100 / 100U, fps_x100 % 100U, status->frame_us_max, status->frame_us_avg, status->widgets_us_max,
+                   status->compose_us_max, status->overruns, status->stopped);
   return finish(buf, size, n);
 }
 

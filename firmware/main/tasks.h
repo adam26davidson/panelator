@@ -17,16 +17,18 @@ typedef struct {
   BaseType_t core;
   UBaseType_t priority;
   uint32_t stack_bytes;
+  bool posix; /* created as a pthread: WAMR's ESP-IDF port asks for pthread_self on the task that calls it */
 } task_spec_t;
 
 typedef enum { TASK_STATUS = 0, TASK_RENDER, TASK_COUNT } task_id_t;
 
 static const task_spec_t k_tasks[TASK_COUNT] = {
     [TASK_STATUS] = {.name = "status", .core = NET_CORE, .priority = 1, .stack_bytes = 4096},
-    [TASK_RENDER] = {.name = "render", .core = RENDER_CORE, .priority = 5, .stack_bytes = 6144},
+    [TASK_RENDER] = {.name = "render", .core = RENDER_CORE, .priority = 5, .stack_bytes = 32768, .posix = true},
 };
 
-/* Creates a task of the table, pinned to its core. The only way the firmware creates a task. */
+/* Creates a task of the table, pinned to its core. The only way the firmware creates a task. A posix task takes no
+ * handle: asking for one fails. */
 bool task_create(const task_spec_t* spec, TaskFunction_t function, void* arg, TaskHandle_t* handle);
 
 #endif

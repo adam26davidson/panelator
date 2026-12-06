@@ -144,7 +144,15 @@ static void status_task(void* arg) {
         .window_frames = render.window_frames,
         .window_us = now_us - window_start_us,
         .frame_us_max = render.frame_us_max,
+        .widgets_us_max = render.widgets_us_max,
+        .compose_us_max = render.compose_us_max,
+        .overruns = render.overruns,
+        .stopped = render.stopped,
     };
+    /* All 0 with the pattern (spec 128 AC-18). */
+    if (render.widgets && render.window_frames > 0U) {
+      status.frame_us_avg = (uint32_t)(render.window_us_sum / render.window_frames);
+    }
     window_start_us = now_us;
     if (pc_format_status(line, sizeof line, &status) > 0) {
       console_line(line);
