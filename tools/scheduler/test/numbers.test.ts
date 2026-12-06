@@ -19,9 +19,16 @@ describe("numberedPaths", () => {
 });
 
 describe("nextFree", () => {
-  it("is one more than the largest number, not the smallest gap", () => {
+  it("takes one past the largest for a spec, not the smallest gap (spec 133 AC-2)", () => {
     expect(nextFree([h("spec", 1), h("spec", 5), h("adr", 9)], "spec")).toBe(6);
-    expect(nextFree([h("spec", 1), h("adr", 9)], "adr")).toBe(10);
+  });
+  it("takes the smallest unheld number for an ADR, ignoring spec holders (spec 133 AC-1)", () => {
+    const adrs = (...n: number[]) => n.map((x) => h("adr", x));
+    expect(nextFree(adrs(1, 2, 3, 5, 9), "adr")).toBe(4);
+    expect(nextFree(adrs(1, 2, 3, 4, 5), "adr")).toBe(6);
+    expect(nextFree([], "adr")).toBe(1);
+    expect(nextFree([...adrs(1, 2), h("spec", 3)], "adr")).toBe(3);
+    expect(nextFree([h("spec", 1), h("adr", 9)], "adr")).toBe(1);
   });
   it("starts at 1 with no holders", () => {
     expect(nextFree([], "spec")).toBe(1);
