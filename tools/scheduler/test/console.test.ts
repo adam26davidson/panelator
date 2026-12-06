@@ -384,7 +384,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("reserves, deploys with the hash and never the key, writes the key 0600, and a second deploy keeps both", async () => {
-    const w = await awsWorld({ cap: 100 });
+    const w = await awsWorld({ cap: 1.2 });
     stack(w);
     const printed: string[] = [];
     const o = opts(w, printed);
@@ -413,7 +413,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("destroy deletes the stack and releases the reservation", async () => {
-    const w = await awsWorld({ cap: 100 });
+    const w = await awsWorld({ cap: 1.2 });
     stack(w);
     await deployConsole(opts(w));
     await destroyConsole(w.ctx);
@@ -439,7 +439,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("is refused while a part is down, reserving nothing and changing nothing", async () => {
-    const w = await awsWorld({ cap: 100 });
+    const w = await awsWorld({ cap: 1.2 });
     stack(w);
     await deployConsole(opts(w));
     const l = JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8"));
@@ -452,7 +452,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("releases the parts it reserved when a later one is refused, deploying nothing", async () => {
-    const w = await awsWorld({ cap: 1.7 });
+    const w = await awsWorld({ cap: 1.2 });
     stack(w);
     await expect(deployConsole(opts(w))).rejects.toThrow(/reservation refused/);
     expect(open(w)).toEqual([]);
@@ -461,12 +461,12 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("replaces the earlier reservation by the parts, and keeps it when a part is refused", async () => {
-    const w = await awsWorld({ cap: 100 });
+    const w = await awsWorld({ cap: 1.2 });
     stack(w);
     await earlier(w);
     await deployConsole(opts(w));
     expect(open(w)).toEqual(CONSOLE_PARTS.map((p) => p.what));
-    const tight = await awsWorld({ cap: 3 });
+    const tight = await awsWorld({ cap: 2 });
     stack(tight);
     await earlier(tight);
     await expect(deployConsole(opts(tight))).rejects.toThrow(/beside the earlier.*console destroy then console deploy/s);
@@ -474,7 +474,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("keeps the parts open and the earlier reservation released when cloudformation deploy fails", async () => {
-    const w = await awsWorld({ cap: 100 });
+    const w = await awsWorld({ cap: 1.2 });
     stack(w);
     await earlier(w);
     w.fail("cfdeploy", true);
@@ -483,7 +483,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("given a domain reserves the distribution at 0.90 with down 0.55", async () => {
-    const w = await awsWorld({ cap: 100 });
+    const w = await awsWorld({ cap: 100, config: { region: "us-east-1" } });
     stack(w);
     await deployConsole({ ...opts(w), domain: "x.example", hostedZoneId: "Z" });
     const d = ledger(w)[2];
@@ -492,7 +492,7 @@ describe("console deploy (spec 051 AC-7)", () => {
   });
 
   it("destroy releases the parts and an earlier reservation, one part being down, and none when deletion fails", async () => {
-    const w = await awsWorld({ cap: 100 });
+    const w = await awsWorld({ cap: 1.2 });
     stack(w);
     await deployConsole(opts(w));
     const l = JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8"));
@@ -510,7 +510,7 @@ describe("console deploy (spec 051 AC-7)", () => {
 
 describe("console destroy and domain (spec 051 AC-7)", () => {
   const w0 = async () => {
-    const w = await awsWorld({ cap: 100 });
+    const w = await awsWorld({ cap: 1.2 });
     writeFileSync(join(w.dir, "fixtures", "stack.json"), JSON.stringify(stackJson));
     await deployConsole({ ctx: w.ctx, maintainer: "me", clientId: "c", credentialsPath: join(w.dir, "cred", "console.json"), templatePath: "t.yaml", build: async () => ({ appDir: "/tmp/app", lambdaZip: "/tmp/l.zip" }), print: () => {} });
     return w;
@@ -521,7 +521,7 @@ describe("console destroy and domain (spec 051 AC-7)", () => {
     writeFileSync(join(w.dir, "fixtures", "fail-cf"), "");
     await expect(destroyConsole(w.ctx)).rejects.toThrow(/describe-stacks failed/);
     expect(w.calls().some((c) => c[1] === "delete-stack")).toBe(false);
-    expect(open(w)).toBe(1);
+    expect(open(w)).toBe(3);
   });
   it("releases the reservation when the stack is already absent, deleting nothing", async () => {
     const w = await w0();
@@ -531,7 +531,7 @@ describe("console destroy and domain (spec 051 AC-7)", () => {
     expect(open(w)).toBe(0);
   });
   it("refuses a domain outside us-east-1 before reserving anything", async () => {
-    const w = await awsWorld({ cap: 100 });
+    const w = await awsWorld({ cap: 1.2 });
     await expect(deployConsole({ ctx: w.ctx, maintainer: "me", clientId: "c", domain: "x.example", credentialsPath: join(w.dir, "c.json"), templatePath: "t", build: async () => ({ appDir: "a", lambdaZip: "z" }), print: () => {} })).rejects.toThrow(/us-east-1/);
     expect(w.calls()).toEqual([]);
   });
