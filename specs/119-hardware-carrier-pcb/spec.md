@@ -254,7 +254,9 @@ runs: the maintainer chose which files to publish and cleaned them first.
   the two cautions the brief records for the board definition: GPIO48 also
   drives the devkit's RGB LED, and GPIO45 is a strapping pin without a bias
   resistor.
-- AC-6. **The root README states the licences.** In `README.md`: the layout
+- AC-6. Amended by [131-predecessor-freeze](../131-predecessor-freeze/spec.md) AC-2: the "Predecessor" section also
+  records that the predecessor is frozen.
+  **The root README states the licences.** In `README.md`: the layout
   line for `hardware/` reads `Carrier board design (CERN-OHL-S v2)`; the
   "Licence" section says the software is Apache-2.0 (`LICENSE`) and
   everything under `hardware/` is CERN-OHL-S v2 (`hardware/LICENSE`, with a

@@ -355,22 +355,4 @@ The predecessor repo `char-matrix-dashboard` is frozen with a pointer here.
 
 - `docs/designs/product-v0-build.md` (issue #422; sections 3 to 13 as ordered work: milestones 1 to 3 as spec-sized children, and one child that breaks down the rest of v0 after the runtime spike)
 - `specs/119-hardware-carrier-pcb/spec.md` (issue #427; product spec sections 2 and 14: the carrier design moves into `hardware/` under CERN-OHL-S v2 with its README and pin mapping, and the root README states both licences)
-- planned: predecessor-freeze
-  title: Ask the maintainer to freeze char-matrix-dashboard with a pointer here, and record the freeze in the root README
-  brief: Product spec section 14, last sentence ("The predecessor repo `char-matrix-dashboard` is frozen
-    with a pointer here"), the half of issue #427 that can only happen once the carrier design is on
-    `main`. The maintainer answered on issue #427 (question #7076041741) that they add the notice and
-    archive the predecessor by hand after the hardware PR merges, and want to be asked then; the option
-    they chose says completion requires their confirmation of the freeze. So this child's spec stage
-    first asks, as a capability question with a `first_contact` request (party `github:adam26davidson`,
-    channel `github`, message the pointer block of `specs/119-hardware-carrier-pcb/spec.md` section 4 in
-    full, with `hardware/` on `main` checked to hold the carrier design before asking): put the block at
-    the top of the predecessor's `README.md`, then archive the repository (Settings, "Archive this
-    repository"), and reply when both are done. No agent reads or writes the predecessor and no
-    credential is requested for it. Once the maintainer has confirmed, the spec has the root README's
-    "Predecessor" section say that the repository is frozen (archived, read-only, pointing here) and
-    extends the test of `tools/hardware-check/` to hold that sentence in place. It changes nothing
-    under `hardware/` or `firmware/`; everything about the files, the licences and the pin mapping is
-    spec 119's.
-  after: specs/119-hardware-carrier-pcb/spec.md
-  class: class:product
+- `specs/131-predecessor-freeze/spec.md` (issue #560; product spec section 14, last sentence: the maintainer froze `char-matrix-dashboard` by hand with spec 119's pointer block, and the root README records the freeze)
