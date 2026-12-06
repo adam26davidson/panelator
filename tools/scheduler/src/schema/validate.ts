@@ -11,6 +11,7 @@ export type SchemaName =
   | "review-result"
   | "fix-result"
   | "finding"
+  | "spec-path"
   | "usage-record"
   | "claim"
   | "stage-input"
@@ -30,6 +31,7 @@ const NAMES: SchemaName[] = [
   "standing-definition", "standing-result", "action", "action-log-entry", "parameter-definition", "parameters", "filer-result", "triage-entry", "agent-state", "filer-input", "audit-input", "infra-health-input",
   "event", "aws-cost", "aws-ledger", "credential-index", "credential-catalogue", "metric-definition", "metrics-report", "contacts-log-entry", "reflection-input", "reflection-result", "reflection-plan", "host", "console-state", "console-change", "board-state", "firmware-release", "hil-result",
   "finding",
+  "spec-path",
   "plan-result",
   "implement-result",
   "review-result",

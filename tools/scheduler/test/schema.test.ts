@@ -526,3 +526,21 @@ describe("spec 125: the blocked record and claim schemas", () => {
     expect(claim({}, { ...ev, by: "path" })).toBe(false);
   });
 });
+
+describe("spec 148 AC-4: a slug starting with '-' is refused by every result schema", () => {
+  const sha = "a".repeat(40);
+  const screen = { name: "home", stories: ["home--default"], renders: ["home.png", "home.mobile.png", "home.tablet.png"] };
+  const cases: [Parameters<typeof validate>[0], (p: string) => unknown][] = [
+    ["spec-result", (p) => ({ verdict: "revised", spec_path: p, pr_number: 3, head_sha: sha })],
+    ["design-result", (p) => ({ verdict: "designed", spec_path: p, pr_number: 5, head_sha: sha, screens: [screen], findings: [] })],
+    ["fix-result", (p) => ({ head_sha: sha, addressed: [], spec_path: p })],
+  ];
+  for (const [name, make] of cases) {
+    it(name, () => {
+      expect(validate(name, make("specs/031-x/spec.md")).ok).toBe(true);
+      const bad = validate(name, make("specs/031--x/spec.md"));
+      expect(bad.ok).toBe(false);
+      expect(!bad.ok && bad.errors.join("\n")).toMatch(/\/spec_path.*pattern/);
+    });
+  }
+});
