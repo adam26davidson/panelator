@@ -249,7 +249,7 @@ static wh_error_t load(const wh_scene_t* scene, placement_t* placement) {
   if (placement->module == NULL) {
     return WH_ERR_LOAD;
   }
-  wh_error_t refused = wh_check_module(placement->module);
+  wh_error_t refused = wh_check_module(placement->module, def->module, def->module_len);
   if (refused == WH_OK) {
     refused = make_instance(placement);
   }

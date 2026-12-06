@@ -1,6 +1,6 @@
 (module
   (import "panelator" "draw_fill" (func $fill (param i32))) (import "panelator" "config_read" (func $read (param i32 i32) (result i32)))
-  (memory (export "memory") 1)
+  (memory (export "memory") 1 4)
   (func (export "pn_abi_version") (result i32) i32.const 1)
   (func (export "pn_update_hz") (result i32) i32.const 60)
   (func (export "pn_width") (result i32) i32.const 4)

@@ -120,3 +120,6 @@ target_compile_options(test_widget_host PRIVATE ${OURS})
 add_test(NAME widget_host COMMAND test_widget_host)
 
 add_test(NAME gen_tables COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_gen_tables.py)
+
+# The AOT compile script refuses a module whose declared memory limits break the rule, before wamrc (spec 130 AC-6).
+add_test(NAME compile_aot COMMAND ${CMAKE_CURRENT_LIST_DIR}/test_compile_aot.sh ${FIRMWARE}/scripts/wasm/compile-aot.sh ${FIXTURES})

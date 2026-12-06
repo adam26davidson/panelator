@@ -1,7 +1,7 @@
 ;; pn_update recurses without end. The store after the call keeps a compiler from turning the recursion into a loop.
 (module
   (import "panelator" "draw_fill" (func $fill (param i32)))
-  (memory (export "memory") 1)
+  (memory (export "memory") 1 4)
   (func $down (param $depth i32)
     (call $down (i32.add (local.get $depth) (i32.const 1)))
     (i32.store (i32.const 0) (local.get $depth)))
