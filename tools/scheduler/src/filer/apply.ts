@@ -5,7 +5,7 @@ import {record as recordEvt} from '../events/store.ts';
 import {createIssueRecorded} from '../events/filed.ts';
 import {BLOCKED_LABEL,blockedByComment,blockedUntilComment,hasBlockedUntilMarker,isDone,latestBlockedBy,parseBlockedBy} from './blocked.ts';
 import {neutraliseMarkers} from '../github/markers.ts';
-import {readJsonLines,recordKey,settledCursor,advisoryAttempts,isRestingDiscard,isCapabilityIssue,ADVISORY_ATTEMPTS,CAPABILITY_MARKER,CAPABILITY_TITLE,CAPABILITY_CLOSED_MARKER,type AdvisoryFailure,type FilerDeps,type FilerInput,type TriageEntry} from './input.ts';
+import {readJsonLines,recordKey,settledCursor,advisoryAttempts,isRestingDiscard,isCapabilityIssue,hasCapabilityClosedComment,ADVISORY_ATTEMPTS,CAPABILITY_MARKER,CAPABILITY_TITLE,CAPABILITY_CLOSED_MARKER,type AdvisoryFailure,type FilerDeps,type FilerInput,type TriageEntry} from './input.ts';
 export interface Decision {ref:string;outcome:'discard'|'file'|'merge_into'|'escalate'|'security'|'retry'|'rewrite'|'close'|'defer';reason:string;issue?:{title:string;body:string;class:string;stops_pipeline?:boolean;blocked_by?:number[];blocked_until?:string};issue_number?:number;question?:Question;advisory?:{title:string;description:string;severity:'low'|'medium'|'high'|'critical'};rests_on_pr?:number}
 /** Model-written text reaches GitHub with no marker of any family in it (spec 014 AC-6, spec 066 AC-5, spec 076 AC-2). */
 const strip=neutraliseMarkers;
@@ -82,7 +82,7 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
  const heldUnderIssue=()=>lastRows().some(t=>t.held&&t.capability_issue!==undefined);
  // The closing comment carries a marker, so a close that failed after commenting does not comment again.
  const closeCapability=async(n:number,text:string)=>{
-  if(!(await d.gh.listComments(n)).some(c=>c.body.includes(CAPABILITY_CLOSED_MARKER)))await d.gh.comment(n,`${text}\n\n${CAPABILITY_CLOSED_MARKER}`);
+  if(!hasCapabilityClosedComment(await d.gh.listComments(n),d.botLogin))await d.gh.comment(n,`${text}\n\n${CAPABILITY_CLOSED_MARKER}`);
   await d.gh.closeIssue(n,'');closed(n);capability=null;
  };
  let touchedHeld=false;

@@ -31,6 +31,8 @@ export const CAPABILITY_TITLE='The GitHub App cannot create draft security advis
 export const CAPABILITY_CLOSED_MARKER='<!-- panelator-capability-closed -->';
 /** The capability issue is the bot's issue with the fixed title and the marker; model-written text cannot carry the marker (spec 014 AC-6). */
 export const isCapabilityIssue=(i:{author:string;title:string;body:string},botLogin:string)=>i.author===botLogin&&i.title===CAPABILITY_TITLE&&i.body.includes(CAPABILITY_MARKER);
+/** The closing comment was already posted only when the App's bot login wrote a comment carrying the marker; another account's marker is ignored (spec 014 AC-6, spec 153 AC-1). */
+export const hasCapabilityClosedComment=(comments:{author:string;body:string}[],botLogin:string)=>comments.some(c=>c.author===botLogin&&c.body.includes(CAPABILITY_CLOSED_MARKER));
 export const isFailedAdvisory=(t:TriageEntry|undefined):t is TriageEntry=>!!t&&t.outcome==='security'&&!!t.failed;
 /** Consecutive failed advisory attempts, of any kind. A held ref resumes one short of the bound, so its next failure of any kind holds it again (spec 014 AC-5). */
 export function advisoryAttempts(t:TriageEntry|undefined):number {
