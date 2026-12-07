@@ -392,7 +392,7 @@ excerpt as fix input are kept.
   `specs/006-no-human-stops/spec.md` AC-5 and AC-6: the marks of section 4.
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 
-`tools/scheduler/`, `agents/` and `schemas/` are sensitive paths; the
+`tools/scheduler/` and `agents/` are sensitive paths; the
 security review applies to the implementation PR (spec 006 AC-9). The change
 adds a route that spends no bound and a bound (`MAX_BLOCKS`) that ends it;
 it does not change the sensitive-path list, the security review criteria or

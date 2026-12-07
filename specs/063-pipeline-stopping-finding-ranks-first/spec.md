@@ -275,7 +275,7 @@ written; only the order of the ranked list the grant reads changes. Spec
   the tests that today assert the two findings (AC-6).
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 
-`tools/scheduler/`, `agents/` and `schemas/` are sensitive paths; the
+`tools/scheduler/` and `agents/` are sensitive paths; the
 security review applies to the implementation PR (spec 006 AC-9). Nothing
 here changes the sensitive-path list, the security criteria, what routes a
 sensitive diff to the security review, section 3 of the design, or any text
