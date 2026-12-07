@@ -139,3 +139,43 @@ panelator status sha=72b4c12ff87b82cc5439bfc74fdea8c83810eff1 uptime_s=20 resets
 ```
 
 `fps` 29.34 and 28.54, spec 123 AC-14's rule **not met**.
+
+## After review: the declared memory maximum (spec 130 AC-6)
+
+Spec 130 AC-6 amends AC-2, AC-4 and AC-14 of this spec, and its firmware list is this PR's. f15a150:
+
+- The loader (`firmware/components/wasm/wh_load.c`) reads the memory section of a `.wasm` from its bytes and refuses, with `memory` and before instantiating, a memory with no maximum or with an initial size or maximum over 4 pages. It reads the bytes because WAMR's loader puts a default in place of a missing maximum and rewrites the limits of a module with no `memory.grow`. An AOT file has no memory section; for those the build has already checked the `.wasm`.
+- The AOT compile script moved to `firmware/scripts/wasm/compile-aot.sh` and runs `firmware/scripts/wasm/check_memory.py` (Python standard library) on each `.wasm` before `wamrc`. A build with a module that breaks the rule fails, naming the file, `memory` and the limits.
+- Host tests: the three fixtures `memory-no-max-grow`, `memory-no-max` and `memory-max-5` are refused with `memory` and leave the frame black. The ctest `compile_aot` runs the compile script with a stand-in `wamrc`: it is not called for the three refused fixtures, and it is called for `grow` (`1 4`). Every fixture that is meant to load, the embedded `overrun` fixture included, now declares `1 4`.
+
+Both board runs below are of f15a150. All seven tests passed in each. The runs read the console; no one saw the panel.
+
+### `aot` on f15a150
+
+Dispatched run <https://github.com/adam26davidson/panelator/actions/runs/47909233020>, check `hil-aot` <https://github.com/adam26davidson/panelator/runs/146945403513>: success.
+
+```
+panelator runtime wamr=2.4.6 mode=aot mem=psram budget_us=4000 placements=3
+panelator conformance scenes=4 frames=31 errors=0 ms=9050
+panelator budget budget_us=4000 ended_us=4496 result=overrun
+panelator status sha=f15a1500c7f63fdeea4399f03806bd7ac412754f uptime_s=10 resets=0 free_heap=7983587 free_psram=7861112 frames=27 late=23 fps=5.40 frame_us_max=38623 frame_us_avg=30064 widgets_us_max=17664 compose_us_max=2444 overruns=25 stopped=0
+panelator status sha=f15a1500c7f63fdeea4399f03806bd7ac412754f uptime_s=15 resets=0 free_heap=7983587 free_psram=7861112 frames=196 late=154 fps=33.73 frame_us_max=38670 frame_us_avg=29329 widgets_us_max=22670 compose_us_max=2447 overruns=175 stopped=0
+panelator status sha=f15a1500c7f63fdeea4399f03806bd7ac412754f uptime_s=20 resets=0 free_heap=8069839 free_psram=7947052 frames=365 late=285 fps=33.73 frame_us_max=38670 frame_us_avg=29329 widgets_us_max=22675 compose_us_max=2700 overruns=325 stopped=0
+```
+
+`fps` 33.73, `late` 154 then 285, `frame_us_max` 38,670: spec 123 AC-14's rule **not met**, as on 72b4c12.
+
+### `interp` on f15a150
+
+PR run <https://github.com/adam26davidson/panelator/actions/runs/47909177408>, check `hil` <https://github.com/adam26davidson/panelator/runs/146944297291>: success.
+
+```
+panelator runtime wamr=2.4.6 mode=interp mem=psram budget_us=4000 placements=3
+panelator conformance scenes=4 frames=31 errors=0 ms=9442
+panelator budget budget_us=4000 ended_us=4550 result=overrun
+panelator status sha=f15a1500c7f63fdeea4399f03806bd7ac412754f uptime_s=10 resets=0 free_heap=8159311 free_psram=8034108 frames=12 late=11 fps=2.40 frame_us_max=38619 frame_us_avg=31509 widgets_us_max=18470 compose_us_max=2397 overruns=12 stopped=0
+panelator status sha=f15a1500c7f63fdeea4399f03806bd7ac412754f uptime_s=15 resets=0 free_heap=8072411 free_psram=7947520 frames=159 late=165 fps=29.34 frame_us_max=38629 frame_us_avg=33807 widgets_us_max=23911 compose_us_max=2406 overruns=150 stopped=0
+panelator status sha=f15a1500c7f63fdeea4399f03806bd7ac412754f uptime_s=20 resets=0 free_heap=8091219 free_psram=7966016 frames=302 late=323 fps=28.54 frame_us_max=38624 frame_us_avg=34813 widgets_us_max=23941 compose_us_max=2686 overruns=287 stopped=0
+```
+
+`fps` 29.34 and 28.54, `late` 165 then 323: spec 123 AC-14's rule **not met**.
