@@ -651,7 +651,7 @@ describe("chain: spec stage and spec track (AC-4, AC-19, AC-21, AC-22)", () => {
       expect(e.state).toMatchObject({ stage: "spec", specMode: "write" });
     }
   });
-  it("after a spec-track merge, a spec-present failure reruns the spec stage within bounds and a UI failure parks the issue (AC-4)", () => {
+  it("after a spec-track merge, a spec-present failure reruns the spec stage within bounds and a UI failure starts the design stage (AC-4, spec 029 AC-1)", () => {
     const failed = { type: "merge_result" as const, status: "merged" as const, specGate: { ok: false as const, gate: "spec-present" as const, reason: "spec lacks a Parent: line" } };
     const r1 = transition(at("merge", { track: "spec", pr: pr8 }), failed);
     expect(r1.actions).toEqual([{ type: "delete_branch", branch: "spec-1" }, { type: "run_stage", stage: "spec", attempt: 1 }]);
