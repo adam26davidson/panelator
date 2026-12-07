@@ -5,7 +5,8 @@ Status: written 2026-12-05 for issue #433, the planned child
 parent design needs no maintainer approval (delivery-system design section
 11). Section 6 says what the HIL rig needs from the maintainer (the rig's
 WiFi credentials and the laptop's reachability), asked as a capability
-question from this issue.
+question from this issue and provided by the maintainer on 2026-12-07 on an
+existing shared network *(maintainer answer, question #7439584513)*.
 Class: product. Domain: firmware (sensitive path:
 `.github/workflows/hil.yml`, under `.github/`; process-spec section 5).
 Parent: docs/designs/product-v0-build.md
@@ -541,8 +542,30 @@ changes nothing under `agents/`. What is needed:
 
 On 2026-12-05 the runner did not have them: `~/.config/panelator-hil/` did
 not exist on the laptop, and nothing in the repository, the workflow or the
-harness names a WiFi network. Until the file exists `relay-connect` fails by
-AC-15, so the implementation's `hil` check cannot conclude `success`.
+harness names a WiFi network. The question was asked from this issue, and
+the maintainer provided them on an existing shared network: "Done — option
+2 (existing network). rig-net.json is in place at ~/.config/panelator-hil/
+(700/600), the laptop has a DHCP reservation for its address, and inbound
+TCP 8443 is allowed from the local /24 only." *(maintainer answer, question
+#7439584513)* On 2026-12-07 the directory was present with mode 0700 and the
+file with mode 0600, both owned by the runner's user (seen by listing only;
+no agent read the file). What follows from the answer:
+
+- The network is the maintainer's shared network, not one set aside for the
+  rig, so its passphrase is worth more than a test network's: the redaction
+  of AC-16 and the rule that no workflow, artifact, image or published log
+  carries a value of the rig file are what keep it on the laptop and the
+  board, and the security review of `hil.yml` checks them.
+- The laptop's firewall admits TCP 8443 from the local /24 only, so the
+  stub's port stays the rig file's `port` 8443 (AC-15's default); a harness
+  that listened on another port would be refused by that rule. The stub
+  binds the port on the laptop's address in the rig file, which the DHCP
+  reservation keeps stable, so the stub's certificate is made for that
+  address each run as AC-16 says.
+- The implementation's `hil` check is expected to conclude `success`; a
+  `relay-connect` failure by AC-15's refusals (missing file, bad shape) is
+  now a fault in the harness or the rig, reported as spec 106 AC-18 has it,
+  not the absence of a capability.
 
 ## 7. Verification
 
