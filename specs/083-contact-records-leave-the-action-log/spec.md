@@ -241,7 +241,7 @@ The spec PR itself adds this file, marks spec 030 AC-11, AC-12, section 5
 and section 6 as section 4 gives them, and lists this spec under
 `## Children` in `docs/delivery-system-design.md`.
 
-`tools/scheduler/`, `agents/` and `schemas/` are sensitive paths; the
+`tools/scheduler/` and `agents/` are sensitive paths; the
 security review applies to the implementation PR (spec 006 AC-9). The change
 touches no gate's decision, bound, label rule or permission:
 `first_contact_needs_approval`, the parties list and `checkContact`'s

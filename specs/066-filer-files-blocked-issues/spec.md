@@ -338,7 +338,7 @@ This list is the implementation's file scope.
   (AC-3 to AC-6), `children.test.ts` (AC-7).
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 
-`tools/scheduler/`, `agents/` and `schemas/` are sensitive paths; the
+`tools/scheduler/` and `agents/` are sensitive paths; the
 security review applies to the implementation PR (spec 006 AC-9). Nothing
 here changes the sensitive-path list, the security criteria, what routes a
 sensitive diff to the security review, section 3 of the design, or any text
