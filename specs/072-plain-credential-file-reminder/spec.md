@@ -200,6 +200,8 @@ before its bold title:
 ## 5. Interfaces and files
 
 > Amended by [150-plain-files-reminder-through-the-outbox](../150-plain-files-reminder-through-the-outbox/spec.md) AC-1: `checkPlainFiles` takes no Telegram channel and the tick passes none.
+>
+> Amended by [151-telegram-start-takes-the-store](../151-telegram-start-takes-the-store/spec.md) AC-1: the store is a required argument of `telegramCredentials`, `startTelegram` and `telegramCheck` in the order this section gives, and the build also changes `tools/scheduler/test/service-helpers.test.ts`, which calls both start functions.
 
 - `tools/scheduler/src/telegram/credentials.ts`: `telegramCredentials(path,
   store)` returns `{ bot_token, chat_id, source: "store" | "file" }` or
