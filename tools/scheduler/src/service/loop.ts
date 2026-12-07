@@ -756,7 +756,7 @@ export class Scheduler {
       // Spec 072 AC-3: at most hourly, the first time on the first tick; a failure is logged and never stops the tick.
       if (d.plainFiles && (this.#plainFilesCheckedAt === null || d.now().getTime() - this.#plainFilesCheckedAt >= 3_600_000)) {
         this.#plainFilesCheckedAt = d.now().getTime();
-        await checkPlainFiles({ ...d.plainFiles, statePath: d.paths.plainFilesReminder, telegram: d.telegram ?? null, notifier: d.notifier, now: d.now, log: (rec) => d.serviceLog.write(rec) })
+        await checkPlainFiles({ ...d.plainFiles, statePath: d.paths.plainFilesReminder, notifier: d.notifier, now: d.now, log: (rec) => d.serviceLog.write(rec) })
           .catch((e) => d.serviceLog.write({ kind: "plain-files-check-failed", error: (e as Error).message }));
       }
 
