@@ -5,7 +5,7 @@ import {record as recordEvt} from '../events/store.ts';
 import {createIssueRecorded} from '../events/filed.ts';
 import {BLOCKED_LABEL,blockedByComment,blockedUntilComment,hasBlockedUntilMarker,isDone,latestBlockedBy,parseBlockedBy} from './blocked.ts';
 import {neutraliseMarkers} from '../github/markers.ts';
-import {readJsonLines,recordKey,settledCursor,advisoryAttempts,isRestingDiscard,isCapabilityIssue,ADVISORY_ATTEMPTS,CAPABILITY_MARKER,CAPABILITY_TITLE,CAPABILITY_CLOSED_MARKER,type AdvisoryFailure,type FilerDeps,type FilerInput,type TriageEntry} from './input.ts';
+import {readJsonLines,recordKey,settledCursor,advisoryAttempts,isRestingDiscard,checkTriageRows,isCapabilityIssue,hasCapabilityClosedComment,ADVISORY_ATTEMPTS,CAPABILITY_MARKER,CAPABILITY_TITLE,CAPABILITY_CLOSED_MARKER,type AdvisoryFailure,type FilerDeps,type FilerInput,type TriageEntry} from './input.ts';
 export interface Decision {ref:string;outcome:'discard'|'file'|'merge_into'|'escalate'|'security'|'retry'|'rewrite'|'close'|'defer';reason:string;issue?:{title:string;body:string;class:string;stops_pipeline?:boolean;blocked_by?:number[];blocked_until?:string};issue_number?:number;question?:Question;advisory?:{title:string;description:string;severity:'low'|'medium'|'high'|'critical'};rests_on_pr?:number}
 /** Model-written text reaches GitHub with no marker of any family in it (spec 014 AC-6, spec 066 AC-5, spec 076 AC-2). */
 const strip=neutraliseMarkers;
@@ -82,7 +82,7 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
  const heldUnderIssue=()=>lastRows().some(t=>t.held&&t.capability_issue!==undefined);
  // The closing comment carries a marker, so a close that failed after commenting does not comment again.
  const closeCapability=async(n:number,text:string)=>{
-  if(!(await d.gh.listComments(n)).some(c=>c.body.includes(CAPABILITY_CLOSED_MARKER)))await d.gh.comment(n,`${text}\n\n${CAPABILITY_CLOSED_MARKER}`);
+  if(!hasCapabilityClosedComment(await d.gh.listComments(n),d.botLogin))await d.gh.comment(n,`${text}\n\n${CAPABILITY_CLOSED_MARKER}`);
   await d.gh.closeIssue(n,'');closed(n);capability=null;
  };
  let touchedHeld=false;
@@ -98,14 +98,6 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
   const blockComment=(nums:number[]|undefined,until:string|undefined)=>nums?blockedByComment(nums):blockedUntilComment(strip(until!));
   const file=async()=>{
    const issue=dec.issue?{...dec.issue}:{title:record?.finding.what??abandoned!.issue.title,body:JSON.stringify(record?.finding??abandoned!.issue,null,2),class:defaultClass(d.classes)};
-   const existing=(await openBotIssues()).find(i=>i.author===d.botLogin&&findingMarkerOf(dec.ref).test(i.body));
-   const block=dec.issue?.blocked_by!==undefined||dec.issue?.blocked_until!==undefined;
-   if(existing) {
-    // A crash between the create and the comment: the issue carries `blocked` but not what it waits for (spec 066 AC-5).
-    if(block&&existing.labels?.includes(BLOCKED_LABEL)&&!(await d.gh.listComments(existing.number)).some(c=>c.author===d.botLogin&&(parseBlockedBy(c.body)||hasBlockedUntilMarker(c.body))))
-     await d.gh.comment(existing.number,blockComment(dec.issue!.blocked_by?[...new Set(dec.issue!.blocked_by.map(n=>superseded.get(n)??n))]:undefined,dec.issue!.blocked_until));
-    return existing.number;
-   }
    // The numbers still worth waiting for: a done issue and one that does not exist are dropped, each noted on the row (spec 066 AC-3).
    let waitsFor:number[]|undefined;
    if(dec.issue?.blocked_by) {
@@ -121,6 +113,17 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
    const blocked=blockedUntil!==undefined||!!waitsFor?.length;
    if(waitsFor?.length)row.blocked_by=waitsFor;
    if(blockedUntil!==undefined)row.blocked_until=blockedUntil;
+   const existing=(await openBotIssues()).find(i=>i.author===d.botLogin&&findingMarkerOf(dec.ref).test(i.body));
+   if(existing) {
+    // A crash between the create and the comment: the issue carries `blocked` but not what it waits for (spec 066 AC-5, spec 135).
+    if(dec.issue?.blocked_by!==undefined||dec.issue?.blocked_until!==undefined) {
+     if(existing.labels?.includes(BLOCKED_LABEL)&&!(await d.gh.listComments(existing.number)).some(c=>c.author===d.botLogin&&(parseBlockedBy(c.body)||hasBlockedUntilMarker(c.body)))) {
+      if(blocked)await d.gh.comment(existing.number,blockComment(waitsFor,blockedUntil));
+      else {await d.gh.removeLabel(existing.number,BLOCKED_LABEL);existing.labels=existing.labels.filter(l=>l!==BLOCKED_LABEL);}
+     }
+    }
+    return existing.number;
+   }
    // The class is resolved only where it is applied, so one decision's label never decides the batch (spec 018 AC-2, AC-3).
    const resolved=resolveClass(issue.class,d.classes);
    if(resolved===null){applied.fallback={class:issue.class,used:defaultClass(d.classes)};issue.class=applied.fallback.used;}
@@ -199,7 +202,7 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
   // `reoffered` is the copy's own: a new record riding on a re-offered entry has not used up a re-offer.
   const {reoffered:_entryReoffered,...shared}=row;
   const copies=row.failed?[]:(record?.duplicate_refs??[]).filter(ref=>!settled.has(ref)||reopened(ref)).map(ref=>({...shared,ref,reason:`same record as ref ${dec.ref}: ${row.reason}`,...(reopened(ref)?{reoffered:true}:{})}));
-  for(const c of [row,...copies]){const v=validate('triage-entry',c);if(!v.ok)throw new Error(`invalid triage entry ${c.ref}: ${v.errors.join('; ')}`);}
+  checkTriageRows([row,...copies]);
   await appendFile(d.paths.findingsTriage,[row,...copies].map(c=>JSON.stringify(c)+'\n').join(''));triage.push(row,...copies);
   for(const c of [row,...copies])await recordEvt(d.paths,'finding.triaged',c.at,c as unknown as Record<string,unknown>,{run_id:runId});
   // Logged once the decision is kept, so a settled ref or a batch that aborts earlier logs nothing (spec 018 AC-3).

@@ -185,7 +185,13 @@ smallest unit it applies to (a criterion, after its `AC-n.` and before its text 
 title; a titled paragraph inside a criterion, after its bold title; a section, as a block
 quote under its heading) and reads `Superseded by [NNN-slug](../NNN-slug/spec.md) AC-k:` or
 `Amended by [NNN-slug](../NNN-slug/spec.md) AC-k: <one clause>.`, where `NNN-slug` is the new
-spec and `AC-k` (or `section k`) is where it says what applies. The earlier text stays
+spec and `AC-k` (or `section k`) is where it says what applies. When the marked spec is not
+yet built (its building issue is open) and the new spec's own build carries out the amended
+text, the mark carries `, applying once NNN is built` after `AC-k`, written out as
+`Amended by [NNN-slug](../NNN-slug/spec.md) AC-k, applying once NNN is built: <one clause>.` or
+`Superseded by [NNN-slug](../NNN-slug/spec.md) AC-k, applying once NNN is built:`, and the status
+line says the marked spec is not yet built. When the marked spec's own build is to carry out the
+amendment, write the plain mark and say so in the new spec's text. The earlier text stays
 unchanged after the mark. The new spec may still explain the amendment in its own text; the
 mark points to that explanation. The new spec must link to the spec it marks.
 
@@ -212,11 +218,33 @@ maintainer and is treated as "decide it yourself". The `question` object may als
 `follow_up` with `reply_quote`, and `new_blocker`, as this prompt describes; no other fields.
 
 **A request for a credential, funds or a first contact.** A capability question for one of
-these carries a `request` object (spec 030 AC-6) with the fields of its type: `credential`
-gives `name`, `provider`, `access` (the exact scopes) and `setup` (the numbered steps the
-maintainer follows); `funds` gives `amount_usd`, `purpose` and `charter_goal` (the clause
-served); `first_contact` gives `party` (a stable identifier), `channel`, `why` and `message`
-(the full text that would be sent). A request with a field left out or empty, or a question
+these carries a `request` object (spec 030 AC-6) beside its `kind` and `question`. The
+`request` always has a `type` key, `credential`, `funds` or `first_contact`, and beside it
+the fields of that type and no other keys: `credential` gives `name`, `provider`, `access`
+(the exact scopes) and `setup` (the steps the maintainer follows, in order); `funds` gives
+`amount_usd`, `purpose` and `charter_goal` (the clause served); `first_contact` gives `party`
+(a stable identifier), `channel`, `why` and `message` (the full text that would be sent).
+`access` and `setup` are arrays of strings, one scope or one step to each string (the
+scheduler numbers the steps, so a step carries no number of its own); `amount_usd` is a
+number of US dollars greater than zero; every other field is a string. A request without
+`type`, or with a field of another shape, does not match the result schema: the result is
+invalid and the attempt fails. A credential request, for example:
+
+```json
+{
+  "type": "credential",
+  "name": "example-api-token",
+  "provider": "example.com",
+  "access": ["read:metrics"],
+  "setup": [
+    "Sign in at example.com and open the API token settings.",
+    "Create a token with only the read:metrics scope.",
+    "Add the token to the credential store under the name example-api-token."
+  ]
+}
+```
+
+A request with a field left out or empty, or a question
 of this kind without one, is sent back once with the missing fields named in the history;
 asking again with the request completed is not asking the question again, whatever mode you
 are in. A second incomplete request is a failed run.

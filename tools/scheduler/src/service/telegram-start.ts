@@ -3,12 +3,12 @@ import type { CredentialStore } from "../credentials/store.ts";
 import { telegramCredentials } from "../telegram/credentials.ts";
 import { TelegramClient } from "../telegram/client.ts";
 import { telegramChannel } from "../telegram/channel.ts";
-/** The channel, with `source` naming where its credentials came from (spec 072 AC-2); `store` absent reads the file. */
+/** The channel, with `source` naming where its credentials came from (spec 072 AC-2). */
 export async function startTelegram(
   cfg: Config,
+  store: CredentialStore,
   log: (r: Record<string, unknown>) => void,
   baseUrl?: string,
-  store?: CredentialStore,
 ) {
   const credentials = await telegramCredentials(
     cfg.telegram!.credentials_path,
@@ -27,8 +27,8 @@ export async function startTelegram(
 }
 export async function telegramCheck(
   cfg: Config,
+  store: CredentialStore,
   baseUrl?: string,
-  store?: CredentialStore,
 ): Promise<string> {
   const credentials = await telegramCredentials(
     cfg.telegram!.credentials_path,

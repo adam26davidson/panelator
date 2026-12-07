@@ -24,6 +24,7 @@ const qCapability: Question = { ...q, kind: "capability", question: "No GPU on t
 const qOther: Question = { ...q, kind: "other", question: "The suite cannot run here" };
 const revised: SpecResult = { verdict: "revised", spec_path: "specs/010-x/spec.md", pr_number: 8, head_sha: "f".repeat(40) };
 const pr8 = { number: 8, head_sha: "f".repeat(40) };
+const pr9 = { number: 9, head_sha: "d".repeat(40) };
 const plusH = (h: number) => new Date(Date.parse(AT) + h * 3_600_000).toISOString();
 
 function at(stage: ChainState["stage"], over: Partial<ChainState> = {}): ChainState {
@@ -651,7 +652,7 @@ describe("chain: spec stage and spec track (AC-4, AC-19, AC-21, AC-22)", () => {
       expect(e.state).toMatchObject({ stage: "spec", specMode: "write" });
     }
   });
-  it("after a spec-track merge, a spec-present failure reruns the spec stage within bounds and a UI failure parks the issue (AC-4)", () => {
+  it("after a spec-track merge, a spec-present failure reruns the spec stage within bounds and a UI failure starts the design stage (AC-4, spec 029 AC-1)", () => {
     const failed = { type: "merge_result" as const, status: "merged" as const, specGate: { ok: false as const, gate: "spec-present" as const, reason: "spec lacks a Parent: line" } };
     const r1 = transition(at("merge", { track: "spec", pr: pr8 }), failed);
     expect(r1.actions).toEqual([{ type: "delete_branch", branch: "spec-1" }, { type: "run_stage", stage: "spec", attempt: 1 }]);
@@ -1144,6 +1145,37 @@ describe("chain: the question check words the question (final review C10)", () =
   });
 });
 
+describe("chain: a worded question keeps the asking stage's request (spec 138)", () => {
+  const credential = { type: "credential", name: "NPM_TOKEN", provider: "npm", access: "publish", setup: "1. Open npm. 2. Create a token." };
+  const wording = { kind: "technical", question: "Please create the npm token?", options: [{ label: "yes", cost: "none" }], recommendation: "yes" };
+  const checkEvent = (q: object, extra: object = {}): ChainEvent =>
+    ({ type: "stage_ok", stage: "question-check", result: { verdict: "send", reasoning: "r", question: q, ...extra } }) as unknown as ChainEvent;
+
+  it("AC-1: a worded send keeps the request", () => {
+    const own = { kind: "capability", question: "Need an npm token", options: [{ label: "provide", cost: "a step" }], recommendation: "provide", request: credential } as unknown as Question;
+    const r = transition(at("question-check", { question: own, askingStage: "plan" }), checkEvent(wording));
+    const sent = { ...own, question: wording.question, options: wording.options, recommendation: wording.recommendation };
+    expect(r.actions).toEqual([{ type: "pause", question: sent, asking: "plan" }]);
+    expect(r.state.stage).toBe("paused");
+    expect(r.state.question).toEqual(sent);
+    const body = questionBody(sent as Question, "m");
+    expect(body).toContain("Request (credential):");
+    for (const f of ["name", "provider", "access", "setup"]) expect(body).toContain(`- ${f}: ${(credential as Record<string, string>)[f]}`);
+    expect(body.split("\n").filter((l) => l.startsWith("- name:"))).toEqual(questionBody(own, "m").split("\n").filter((l) => l.startsWith("- name:")));
+  });
+
+  it("AC-2: the other unworded fields are kept and the wording's are not", () => {
+    const own = { kind: "capability", question: "Need an npm token", options: [{ label: "provide", cost: "a step" }], recommendation: "provide", request: credential, follow_up: true, reply_quote: "can you say more?", new_blocker: true } as unknown as Question;
+    const w = { ...wording, request: { type: "funds" }, follow_up: false, protected_change: true };
+    const r = transition(at("question-check", { question: own, askingStage: "plan" }), checkEvent(w));
+    const sent = { ...own, question: w.question, options: w.options, recommendation: w.recommendation };
+    expect(r.state.question).toEqual(sent);
+    expect(r.state.question).not.toHaveProperty("protected_change");
+    const p = transition(at("question-check", { question: own, askingStage: "plan" }), checkEvent(w, { protected_change: true }));
+    expect(p.state.question).toEqual({ ...sent, protected_change: true });
+  });
+});
+
 describe("chain: repeated chain errors (final review C7)", () => {
   it("the first chain_error releases with the error, a finding and a history entry; the next abandons", () => {
     const s = at("implement", { plan, chainFailures: { count: 3, last: "boom (at)x" } });
@@ -1268,9 +1300,9 @@ describe("chain: every event in every stage (AC-27)", () => {
   }
 
   // A state that makes each stage's transitions meaningful: a PR, a plan, a pending question, a saved spec mode, a stage to resume.
-  function fixture(stage: ChainStage, track: "issue" | "spec", variant: Partial<ChainState>): ChainState {
+  function fixture(stage: ChainStage, track: "issue" | "spec" | "design", variant: Partial<ChainState>): ChainState {
     return at(stage, {
-      track, pr: track === "spec" ? pr8 : pr3, plan, specMode: "write", question: q, askingStage: "implement", resumeStage: "plan", pendingFixInput: "fix it",
+      track, pr: track === "spec" ? pr8 : track === "design" ? pr9 : pr3, plan, specMode: "write", question: q, askingStage: "implement", resumeStage: "plan", pendingFixInput: "fix it",
       ...variant,
     });
   }
@@ -1338,15 +1370,17 @@ describe("chain: every event in every stage (AC-27)", () => {
     const carriedEntry = { ...h("issue-1"), carried: "max budget reached" };
     const heldVariants: ChainState["heldWork"][] = [[], [h("issue-1")], [h("spec-1")], [h("issue-1"), h("spec-1")], [carriedEntry], [h("spec-1"), carriedEntry],
       // Spec 113 AC-5: closed-PR holds (with `pr`) on the spec, issue and design branches.
-      [{ ...h("spec-1"), pr: 5 }], [{ ...h("issue-1"), pr: 6 }], [{ ...h("design-1"), pr: 7 }], [{ ...h("spec-1"), pr: 5 }, { ...h("design-1"), pr: 7 }, h("issue-1")]];
+      [{ ...h("spec-1"), pr: 5 }], [{ ...h("issue-1"), pr: 6 }], [{ ...h("design-1"), pr: 7 }], [{ ...h("spec-1"), pr: 5 }, { ...h("design-1"), pr: 7 }, h("issue-1")],
+      // Spec 155 AC-4: an issue-1 hold beside a design-1 hold.
+      [h("issue-1"), h("design-1")], [carriedEntry, h("design-1")]];
     const ledger = (s: ChainState) => s.rescues + s.specRescues + s.replans + s.specRevisions;
     let carried = 0;
     let cleared = 0;
     let removed = 0;
     let set = 0;
     for (const stage of STAGES) {
-      for (const track of stage === "spec" ? (["spec"] as const) : (["issue", "spec"] as const)) {
-        const own = track === "spec" ? "spec-1" : "issue-1";
+      for (const track of stage === "spec" ? (["spec"] as const) : (["issue", "spec", "design"] as const)) {
+        const own = track === "spec" ? "spec-1" : track === "design" ? "design-1" : "issue-1";
         for (const variant of VARIANTS) {
           for (const heldWork of heldVariants) {
             const state = fixture(stage, track, { ...variant, heldWork });
@@ -1388,9 +1422,15 @@ describe("chain: every event in every stage (AC-27)", () => {
                   if (heldWork.length) { if (after.length) carried++; else cleared++; }
                   continue;
                 }
-                // The design-track rescue keeps a closed-PR hold on design-1 (spec 113 AC-5); every other escalation clears.
+                // Spec 155 AC-1: the design-track rescue removes the design-1 hold only (a closed-PR hold there stays, last).
                 if (r.state.rescues > state.rescues && r.state.track === "design") {
-                  expect(after, label).toEqual(heldWork.filter((x) => x.branch === "design-1" && x.pr !== undefined));
+                  expect(after, label).toEqual([...heldWork.filter((x) => x.branch !== "design-1"), ...heldWork.filter((x) => x.branch === "design-1" && x.pr !== undefined)]);
+                  if (heldWork.length) { if (after.length) carried++; else cleared++; }
+                  continue;
+                }
+                // Spec 155 AC-2: the design track's spec revision keeps the issue-1 holds only.
+                if (r.state.specRevisions > state.specRevisions && (state.track === "design" || state.stage === "design") && state.track !== "spec") {
+                  expect(after, label).toEqual(heldWork.filter((x) => x.branch === "issue-1"));
                   if (heldWork.length) { if (after.length) carried++; else cleared++; }
                   continue;
                 }
@@ -1680,7 +1720,6 @@ describe("chain: the design track (spec 029)", () => {
     verdict: "designed", spec_path: "specs/010-x/spec.md", pr_number: 9, head_sha: "d".repeat(40),
     screens: [{ name: "home", stories: ["home--default"], renders: ["a.png", "a.mobile.png", "a.tablet.png"] }],
   };
-  const pr9 = { number: 9, head_sha: "d".repeat(40) };
   const designOk = (scope: { ok: true } | { ok: false; violations: string[] }, result: DesignResult = designed): ChainEvent => ({ type: "stage_ok", stage: "design", result, scope, head: "d".repeat(40) });
   const gateFails = { type: "merge_result" as const, status: "merged" as const, specGate: { ok: false as const, gate: "ui-design" as const, reason: "missing home.tablet.png" } };
 
@@ -1729,6 +1768,30 @@ describe("chain: the design track (spec 029)", () => {
     expect(second.state).toMatchObject({ stage: "spec", track: "spec", specMode: "revise", specRevisions: 1, pr: null });
     expect(second.state.specProblem).toContain("the design stage could not satisfy the UI design section: missing home.tablet.png");
     expect(second.state.specProblem).toContain("UI-design gate still fails");
+  });
+  describe("held work on the design track (spec 155 AC-4)", () => {
+    const both = [{ branch: "issue-1", head: "a".repeat(40) }, { branch: "design-1", head: "b".repeat(40) }];
+    const failed = { type: "stage_failed", stage: "design", reason: "boom" } as const;
+    it("the design stage's second failure (the rescue) leaves the issue-1 hold", () => {
+      const r = transition(at("design", { track: "design", heldWork: both, implementFailures: 0, planFailures: 0, attempt: 2 }), failed);
+      expect(r.state.rescues).toBe(1);
+      expect(r.state.heldWork).toEqual([both[0]]);
+    });
+    it("the rescued design stage's second failure (the spec revision) leaves the issue-1 hold", () => {
+      const r = transition(at("design", { track: "design", rescues: 1, heldWork: both, attempt: 2 }), failed);
+      expect(r.state).toMatchObject({ stage: "spec", specMode: "revise", specRevisions: 1 });
+      expect(r.state.heldWork).toEqual([both[0]]);
+    });
+    it("a design PR merge with the gate failing at the design-revision bound leaves the issue-1 hold", () => {
+      const r = transition(at("merge", { track: "design", pr: pr9, heldWork: both }), gateFails, { designRevisions: 1 });
+      expect(r.state).toMatchObject({ stage: "spec", specMode: "revise" });
+      expect(r.state.heldWork).toEqual([both[0]]);
+    });
+    it("with the spec revisions used, the abandonment leaves nothing", () => {
+      const r = transition(at("merge", { track: "design", pr: pr9, heldWork: both, specRevisions: 2 }), gateFails, { designRevisions: 1 });
+      expect(r.state.stage).toBe("abandoned");
+      expect(r.state.heldWork).toEqual([]);
+    });
   });
   it("the bound honours transition's bounds parameter", () => {
     const r = transition(at("merge", { track: "design", pr: pr9 }), gateFails, { designRevisions: 4 });
@@ -2047,6 +2110,14 @@ describe("an incomplete request is sent back for completion (spec 067)", () => {
     const f = transition(at("fix", { pr: pr3, fixes: 1, pendingFixInput: "fix it", incompleteRequests: 1 }), asks("fix", credQ));
     expect(f.state.history.join("\n")).toContain(`fix attempt 1 failed: result: invalid: ${reason}`);
     expect(f.state.rescueRun).toBe(true);
+  });
+
+  it("a second incomplete request on a spec question keeps spec's one retry (spec 137 AC-4)", () => {
+    const r = transition(at("spec", { track: "spec", specMode: "write", attempt: 1, incompleteRequests: 1 }), specOk({ verdict: "question", question: credQ }));
+    expect(r.state.history).toContain(`spec attempt 1 failed: result: invalid: ${reason}`);
+    expect(r.state.incompleteRequests).toBe(2);
+    expect(r.state).toMatchObject({ stage: "spec", specMode: "write" });
+    expect(r.actions).toEqual([{ type: "run_stage", stage: "spec", attempt: 2 }]);
   });
 
   it("routes a complete request and a question without one to the check as before", () => {
@@ -2622,5 +2693,52 @@ describe("spec 125: a block on paths the fix stage named ends by age", () => {
     const last = transition({ ...state, stage: "fix", pendingFixInput: FAILED }, verdictEvent());
     expect(last.state).toMatchObject({ stage: "verify", fixes: 1, blocked: { blocks: MAX_BLOCKS } });
     expect(last.state.history.at(-1)).toBe("block bound reached");
+  });
+});
+
+describe("the question check hands the asking stage back its own attempt (spec 139)", () => {
+  const r = "a credential request must give setup";
+  const chk = (verdict: string, reasoning: string) => ({ type: "stage_ok", stage: "question-check", result: { verdict, reasoning } }) as unknown as ChainEvent;
+  const failed = { type: "stage_failed", stage: "question-check", reason: "timeout" } as ChainEvent;
+  const asked = (stage: "review" | "spec" | "design"): ChainEvent =>
+    stage === "review" ? ({ type: "stage_ok", stage: "review", result: { ...approve, verdict: "escalate", escalation: qCapability }, security: false } as unknown as ChainEvent)
+      : ({ type: "stage_ok", stage, result: { verdict: "question", question: qCapability }, scope: { ok: true }, head: "d".repeat(40) } as unknown as ChainEvent);
+  const start = (stage: "review" | "spec" | "design") =>
+    stage === "review" ? at("review", { pr: pr3, attempt: 1 }) : stage === "spec" ? at("spec", { track: "spec", specMode: "write", attempt: 1 }) : at("design", { track: "spec", attempt: 1 });
+  for (const stage of ["review", "spec", "design"] as const) {
+    it(`${stage} keeps its one retry when the check failed once before each incomplete verdict`, () => {
+      let step = transition(start(stage), asked(stage));
+      expect(step.state).toMatchObject({ stage: "question-check", askingAttempt: 1 });
+      step = transition(step.state, failed);
+      expect(step.state).toMatchObject({ stage: "question-check", attempt: 2 });
+      step = transition(step.state, chk("incomplete", r));
+      expect(step.state.history).toContain(`${stage} attempt 1: incomplete request: ${r}`);
+      expect(step.state.stage).toBe(stage);
+      step = transition(step.state, asked(stage));
+      step = transition(step.state, failed);
+      step = transition(step.state, chk("incomplete", r));
+      expect(step.state.history).toContain(`${stage} attempt 1 failed: result: invalid: ${r}`);
+      expect(step.state).toMatchObject({ stage, incompleteRequests: 2, rescueRun: false, rescues: 0, specRescues: 0 });
+      if (stage === "spec") expect(step.state.specMode).toBe("write");
+      expect(step.actions).toEqual([{ type: "run_stage", stage, attempt: 2 }]);
+    });
+  }
+  it("a claim written before this spec reads the asking attempt as 1", () => {
+    const s = at("question-check", { attempt: 2, askingStage: "review", askingAttempt: null, incompleteRequests: 1, question: qCapability, pr: pr3 });
+    const out = transition(s, chk("incomplete", "why"));
+    expect(out.state.history).toContain("review attempt 1 failed: result: invalid: why");
+    expect(out.actions).toEqual([{ type: "run_stage", stage: "review", attempt: 2 }]);
+  });
+  it("decide_yourself past its bound rescues review at attempt 1", () => {
+    const s = at("question-check", { attempt: 2, askingStage: "review", askingAttempt: 1, decideReturns: MAX_DECIDE_RETURNS, question: qCapability, pr: pr3 });
+    const out = transition(s, chk("decide_yourself", "reason x"));
+    expect(out.state.history.join("\n")).toContain("review: decide_yourself: reason x");
+    expect(out.state.rescueRun).toBe(true);
+  });
+  it("ask() records the asking attempt and verify's entry clears it", () => {
+    const out = transition(at("review", { pr: pr3, attempt: 2 }), asked("review"));
+    expect(out.state).toMatchObject({ stage: "question-check", attempt: 1, askingAttempt: 2 });
+    const v = transition(at("verify", { pr: pr3, pendingSince: AT, askingAttempt: 1, checksRerun: true }), { type: "checks", status: "pending", sensitive: false, at: plusH(6), pending: ["ci/test"], conflicts: false });
+    expect(v.state).toMatchObject({ stage: "question-check", askingStage: "verify", askingAttempt: null });
   });
 });

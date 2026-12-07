@@ -232,7 +232,7 @@ credential, funds or first_contact`. `MAX_INCOMPLETE_REQUESTS` is 1.
   rule; a spec `question` with a complete `first_contact` request goes to
   the question check as today; a question without a request is routed as
   today.
-- AC-3. **The check returns `incomplete` for a request it cannot find.**
+- AC-3. Amended by [137-spec-067-matches-its-machine](../137-spec-067-matches-its-machine/spec.md) AC-3: an incomplete verdict on verify's scheduler-made capability question escalates as decide_yourself does for verify, a rescue fix run, and counts no incomplete request. **The check returns `incomplete` for a request it cannot find.**
   `schemas/scheduler/question-check-result.json`'s `verdict` enum gains
   `incomplete`; `question` is left out on it. `agents/stages/question-check.md`
   gains, under a heading of its own, in these words or words that keep them:
@@ -257,7 +257,7 @@ credential, funds or first_contact`. `MAX_INCOMPLETE_REQUESTS` is 1.
   mode, and `tools/scheduler/test/stages.test.ts` pins the prompt: it
   contains `incomplete`, `must give` and `Never return \`decide_yourself\`
   because a request is missing`, and the full-input render succeeds.
-- AC-4. **The asking stages are told the rule.** `agents/stages/plan.md`,
+- AC-4. Amended by [146-request-paragraph-names-type-and-shapes](../146-request-paragraph-names-type-and-shapes/spec.md) AC-1: the paragraph also names the request's required type key and its three values, gives access and setup as arrays of strings and amount_usd as a number, says a request of another shape fails the attempt, and shows one example credential request. Amended by [136-design-stage-is-told-the-request-rule](../136-design-stage-is-told-the-request-rule/spec.md) AC-1: `agents/stages/design.md` is an asking stage too and gains the same paragraph, and the pin covers it with the other five. **The asking stages are told the rule.** `agents/stages/plan.md`,
   `implement.md`, `fix.md`, `review.md` and `spec.md` each gain one
   paragraph, placed with the escalation rules, in these words or words that
   keep them: a capability question for a credential, funds or a first
@@ -271,7 +271,7 @@ credential, funds or first_contact`. `MAX_INCOMPLETE_REQUESTS` is 1.
   the question again; a second incomplete request is a failed run. The
   decide-mode paragraph of each prompt is unchanged. `stages.test.ts` pins
   each of the five files on the phrase `request completed is not asking`.
-- AC-5. **Live cases end to end.** Recorded worlds (`e2e.test.ts`, scripted
+- AC-5. Amended by [137-spec-067-matches-its-machine](../137-spec-067-matches-its-machine/spec.md) AC-1: the third case's failed run is implement attempt 1, since the rerun of the first incomplete request starts the stage at attempt 1. **Live cases end to end.** Recorded worlds (`e2e.test.ts`, scripted
   results in `e2e-routes.ts`) drive and assert, beside spec 006 AC-28's
   capability case:
   - an issue-track chain whose implement run returns a capability
@@ -333,6 +333,8 @@ verdict value, and the held-work and capability-answer rules apply as
 written.
 
 ## 5. Interfaces and files
+
+> Amended by [137-spec-067-matches-its-machine](../137-spec-067-matches-its-machine/spec.md) AC-2: Question.request? is in tools/scheduler/src/types.ts, and question.ts also renders the request into questionBody (requestLines) so the question check can see it.
 
 - `tools/scheduler/src/chain/question.ts`: `checkRequest(question:
   Question): string | null` and the field lists per type (AC-1).

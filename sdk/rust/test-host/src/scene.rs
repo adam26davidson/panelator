@@ -7,8 +7,10 @@ use std::path::Path;
 use std::rc::Rc;
 
 use serde::Deserialize;
+use serde::de::{Deserializer, Error as _, SeqAccess, Visitor};
 
 use crate::abi::update_due;
+use crate::config;
 use crate::frame::Frame;
 use crate::host::{Asset, Assets, Instance, Setup};
 
@@ -48,6 +50,7 @@ pub struct Placement {
     /// Layer opacity, 0 to 255.
     pub opacity: u32,
     /// The config document.
+    #[serde(deserialize_with = "config_field")]
     pub config: serde_json::Map<String, serde_json::Value>,
     /// The xorshift32 seed.
     pub seed: u32,
@@ -62,7 +65,50 @@ struct SceneFile {
     utc_offset_s: i32,
     ticks: Vec<u64>,
     assets: Vec<AssetDef>,
+    #[serde(deserialize_with = "placement_list")]
     placements: Vec<Placement>,
+}
+
+/// What marks an error of a placement's `config`, for [`placement_list`] to name the field.
+const CONFIG_FAULT: &str = "config: ";
+
+/// A config the parser refuses (a number outside a double's range, an unpaired surrogate) fails
+/// with a line and column only, so the error is marked here.
+fn config_field<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<serde_json::Map<String, serde_json::Value>, D::Error> {
+    serde_json::Map::deserialize(d).map_err(|e| D::Error::custom(format!("{CONFIG_FAULT}{e}")))
+}
+
+/// The placements, each error naming `placements[i]` or `placements[i].config`.
+fn placement_list<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Placement>, D::Error> {
+    struct List;
+    impl<'de> Visitor<'de> for List {
+        type Value = Vec<Placement>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a list of placements")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut list = vec![];
+            loop {
+                let i = list.len();
+                match seq.next_element() {
+                    Ok(Some(p)) => list.push(p),
+                    Ok(None) => return Ok(list),
+                    Err(e) => {
+                        let e = e.to_string();
+                        return Err(A::Error::custom(match e.strip_prefix(CONFIG_FAULT) {
+                            Some(rest) => format!("placements[{i}].config: {rest}"),
+                            None => format!("placements[{i}]: {e}"),
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    d.deserialize_seq(List)
 }
 
 /// A parsed scene with its assets read.
@@ -135,6 +181,7 @@ impl Scene {
             if !(1..=4096).contains(&p.width) || !(1..=4096).contains(&p.height) {
                 return Err(format!("placements[{i}]: width and height are 1 to 4096"));
             }
+            config::canonical(&p.config).map_err(|e| format!("placements[{i}].config: {e}"))?;
         }
         let mut assets = Assets::new();
         for a in &s.assets {
@@ -271,16 +318,20 @@ pub fn run(scene: &Scene, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
     };
     let mut instances = vec![];
     for (i, p) in scene.placements.iter().enumerate() {
-        let setup = Setup {
-            width: p.width,
-            height: p.height,
-            config: serde_json::to_vec(&p.config).unwrap_or_default(),
-            seed: p.seed,
-            assets: Rc::clone(&scene.assets),
-            fuel,
-        };
-        let loaded = load(&p.module)
-            .and_then(|bytes| Instance::new(&bytes, setup).map_err(|e| e.to_string()));
+        let loaded = config::canonical(&p.config)
+            .map_err(|e| format!("config: {e}"))
+            .and_then(|config| {
+                let setup = Setup {
+                    width: p.width,
+                    height: p.height,
+                    config,
+                    seed: p.seed,
+                    assets: Rc::clone(&scene.assets),
+                    fuel,
+                };
+                let bytes = load(&p.module)?;
+                Instance::new(&bytes, setup).map_err(|e| e.to_string())
+            });
         match loaded {
             Ok(inst) => instances.push(inst),
             Err(m) => {

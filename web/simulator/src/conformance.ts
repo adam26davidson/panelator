@@ -1,7 +1,8 @@
+import { canonicalConfig } from "./config.ts";
 import { SimulatorError } from "./errors.ts";
 import { parseFont } from "./font.ts";
 import { type LoadedModule, loadModule } from "./module.ts";
-import { createScene, type Environment } from "./scene.ts";
+import { createScene, type Environment, MAX_LAYER_SIDE, MAX_PANEL_SIDE } from "./scene.ts";
 
 export interface ConformanceScene {
   abi: string;
@@ -77,7 +78,10 @@ export function readScene(json: unknown): ConformanceScene {
   });
   return {
     abi: "0.1",
-    panel: { width: int(panel.width, "panel.width", 1), height: int(panel.height, "panel.height", 1) },
+    panel: {
+      width: int(panel.width, "panel.width", 1, MAX_PANEL_SIDE),
+      height: int(panel.height, "panel.height", 1, MAX_PANEL_SIDE),
+    },
     startUnixMs: int(o.start_unix_ms, "start_unix_ms"),
     utcOffsetS: int(o.utc_offset_s, "utc_offset_s"),
     ticks,
@@ -98,13 +102,20 @@ export function readScene(json: unknown): ConformanceScene {
       const config = e.config;
       if (typeof config !== "object" || config === null || Array.isArray(config))
         throw new SimulatorError(`scene: ${p}.config is not an object`, { rule: "scene field" });
+      // JSON.parse reads 1e400 as Infinity and keeps an unpaired surrogate.
+      try {
+        canonicalConfig(config);
+      } catch (cause) {
+        const detail = cause instanceof Error ? cause.message : String(cause);
+        throw new SimulatorError(`scene: ${p}.config: ${detail}`, { rule: "scene field", cause });
+      }
       const seed = int(e.seed, `${p}.seed`, 1, 0xffffffff);
       return {
         module: text(e.module, `${p}.module`),
         x: int(e.x, `${p}.x`),
         y: int(e.y, `${p}.y`),
-        width: int(e.width, `${p}.width`, 1),
-        height: int(e.height, `${p}.height`, 1),
+        width: int(e.width, `${p}.width`, 1, MAX_LAYER_SIDE),
+        height: int(e.height, `${p}.height`, 1, MAX_LAYER_SIDE),
         z: int(e.z, `${p}.z`),
         opacity: int(e.opacity, `${p}.opacity`, 0, 255),
         config: config as Record<string, unknown>,

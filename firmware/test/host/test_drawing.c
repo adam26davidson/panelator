@@ -1,0 +1,256 @@
+/* The drawing, text, composition, due and hash rules (spec 128 AC-14 items 2 to 5, AC-10's SHA-256). */
+#include <string.h>
+
+#include "pc_compose.h"
+#include "pc_layer.h"
+#include "pc_sha256.h"
+#include "pc_text.h"
+#include "unity.h"
+
+#define SIDE 16
+#define W 0xFFFFFFFFU
+
+static uint8_t s_pixels[SIDE * SIDE * 4];
+static pc_layer_t s_layer = {.width = SIDE, .height = SIDE, .pixels = s_pixels};
+
+void setUp(void) {
+  memset(s_pixels, 0, sizeof s_pixels);
+}
+void tearDown(void) {
+}
+
+static int is_set(int x, int y) {
+  return s_pixels[(y * SIDE + x) * 4 + 3] != 0;
+}
+
+static int count_set(void) {
+  int n = 0;
+  for (int y = 0; y < SIDE; y++) {
+    for (int x = 0; x < SIDE; x++) {
+      n += is_set(x, y);
+    }
+  }
+  return n;
+}
+
+static void the_documents_circles(void) {
+  pc_layer_circle(&s_layer, 8, 8, 3, W, false);
+  TEST_ASSERT_EQUAL_INT(16, count_set());
+  const int at[][2] = {{3, 0}, {3, 1}, {2, 2}, {1, 3}, {0, 3}};
+  for (size_t i = 0; i < 5; i++) {
+    TEST_ASSERT_TRUE(is_set(8 + at[i][0], 8 + at[i][1]));
+    TEST_ASSERT_TRUE(is_set(8 - at[i][0], 8 - at[i][1]));
+  }
+  setUp();
+  pc_layer_circle(&s_layer, 8, 8, 4, W, true);
+  const int rows[] = {9, 9, 7, 7, 3};
+  for (int dy = 0; dy <= 4; dy++) {
+    int n = 0;
+    for (int x = 0; x < SIDE; x++) {
+      n += is_set(x, 8 + dy);
+    }
+    TEST_ASSERT_EQUAL_INT(rows[dy], n);
+  }
+}
+
+/* The analytic circle against the document's loop, on and off the layer. */
+static void circles_match_the_midpoint_loop(void) {
+  static uint8_t expected[SIDE * SIDE * 4];
+  pc_layer_t reference = {.width = SIDE, .height = SIDE, .pixels = expected};
+  const int centres[][2] = {{8, 8}, {0, 0}, {-30, 5}, {40, 40}, {8, -60}, {200, 8}};
+  for (int r = 0; r <= 260; r++) {
+    for (size_t c = 0; c < sizeof centres / sizeof centres[0]; c++) {
+      for (int filled = 0; filled <= 1; filled++) {
+        const int64_t cx = centres[c][0];
+        const int64_t cy = centres[c][1];
+        memset(expected, 0, sizeof expected);
+        int64_t x = r;
+        int64_t y = 0;
+        int64_t d = 1 - r;
+        while (x >= y) {
+          const int64_t rows[4][2] = {{cy + y, x}, {cy - y, x}, {cy + x, y}, {cy - x, y}};
+          for (int i = 0; i < 4; i++) {
+            const int64_t h = rows[i][1];
+            for (int64_t px = cx - h; px <= cx + h; px += filled || h == 0 ? 1 : 2 * h) {
+              pc_layer_pixel(&reference, px, rows[i][0], W);
+            }
+          }
+          y++;
+          if (d < 0) {
+            d += 2 * y + 1;
+          } else {
+            x--;
+            d += 2 * (y - x) + 1;
+          }
+        }
+        setUp();
+        pc_layer_circle(&s_layer, (int32_t)cx, (int32_t)cy, r, W, filled != 0);
+        TEST_ASSERT_EQUAL_MEMORY(expected, s_pixels, sizeof expected);
+      }
+    }
+  }
+}
+
+static void lines_and_rectangles(void) {
+  pc_layer_line(&s_layer, 1, 1, 5, 3, W);
+  TEST_ASSERT_TRUE(is_set(1, 1));
+  TEST_ASSERT_TRUE(is_set(5, 3));
+  TEST_ASSERT_EQUAL_INT(5, count_set());
+  for (int size = 1; size <= 2; size++) {
+    for (int filled = 0; filled <= 1; filled++) {
+      setUp();
+      pc_layer_rect(&s_layer, 2, 2, size, 5, W, filled != 0);
+      TEST_ASSERT_EQUAL_INT(size * 5, count_set());
+    }
+  }
+  setUp();
+  pc_layer_rect(&s_layer, -2, -2, 5, 5, W, false); /* only the right and bottom edges are inside */
+  TEST_ASSERT_EQUAL_INT(5, count_set());
+  setUp();
+  pc_layer_rect(&s_layer, SIDE - 2, SIDE - 2, 8, 8, W, true);
+  TEST_ASSERT_EQUAL_INT(4, count_set());
+  setUp();
+  pc_layer_rect(&s_layer, 0, 0, 0, 5, W, true);
+  pc_layer_circle(&s_layer, 1, 1, -1, W, true);
+  pc_layer_pixel(&s_layer, -1, 0, W);
+  pc_layer_pixel(&s_layer, 0, SIDE, W);
+  TEST_ASSERT_EQUAL_INT(0, count_set());
+}
+
+static void extreme_arguments_finish(void) {
+  pc_layer_line(&s_layer, INT32_MIN, INT32_MIN, INT32_MAX, INT32_MAX, W);
+  TEST_ASSERT_EQUAL_INT(SIDE, count_set());
+  pc_layer_line(&s_layer, INT32_MAX, INT32_MIN, INT32_MIN, INT32_MAX, W);
+  pc_layer_line(&s_layer, INT32_MIN, 3, INT32_MAX, 4, W);
+  pc_layer_rect(&s_layer, INT32_MIN, INT32_MIN, INT32_MAX, INT32_MAX, W, false);
+  pc_layer_rect(&s_layer, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, W, true);
+  pc_layer_circle(&s_layer, INT32_MIN, INT32_MIN, INT32_MAX, W, false);
+  pc_layer_circle(&s_layer, INT32_MAX, 0, INT32_MAX, W, true);
+  pc_layer_circle(&s_layer, 0, 0, INT32_MAX, W, true);
+  TEST_ASSERT_EQUAL_INT(SIDE * SIDE, count_set());
+}
+
+static void text_advances(void) {
+  TEST_ASSERT_EQUAL_INT32(10, pc_text(&s_layer, 1, 0, 0, (const uint8_t*)"AB", 2, W));
+  TEST_ASSERT_TRUE(count_set() > 0);
+  TEST_ASSERT_EQUAL_INT32(8, pc_text(NULL, 2, 0, 0, (const uint8_t*)"A", 1, W));
+  /* A missing glyph, then each byte of a lone continuation, an overlong form, a surrogate, a value above U+10FFFF
+   * and a truncated sequence advances by the box width. */
+  const struct {
+    const char* bytes;
+    size_t len;
+  } rows[] = {{"\xf0\x9f\x98\x80", 1}, {"\x80", 1}, {"\xc0\xaf", 2}, {"\xed\xa0\x80", 3}, {"\xf4\x90\x80\x80", 4}, {"\xe2\x82", 2}};
+  for (size_t i = 0; i < 6; i++) {
+    setUp();
+    const size_t len = i == 0 ? 4 : rows[i].len;
+    const size_t cells = i == 0 ? 1 : rows[i].len;
+    TEST_ASSERT_EQUAL_INT32((int32_t)(5 * cells), pc_text(&s_layer, 1, 0, 0, (const uint8_t*)rows[i].bytes, len, W));
+    TEST_ASSERT_EQUAL_INT(0, count_set());
+  }
+  TEST_ASSERT_EQUAL_INT32(-1, pc_text(&s_layer, 3, 0, 0, (const uint8_t*)"A", 1, W));
+  TEST_ASSERT_EQUAL_INT32(-1, pc_font_height(0));
+  TEST_ASSERT_EQUAL_INT32(16, pc_font_height(2));
+  (void)pc_text(&s_layer, 2, INT32_MAX, INT32_MIN, (const uint8_t*)"A", 1, W);
+}
+
+static void the_image_blit(void) {
+  static const uint8_t rgb[] = {1, 2, 3, 4, 5, 6};
+  const pc_asset_t asset = {.name = "a", .rgb = rgb, .width = 1, .height = 1, .frames = 2};
+  TEST_ASSERT_NULL(pc_asset_find(&asset, 1, (const uint8_t*)"ab", 2));
+  TEST_ASSERT_EQUAL_PTR(&asset, pc_asset_find(&asset, 1, (const uint8_t*)"a", 1));
+  TEST_ASSERT_EQUAL_INT32(-1, pc_layer_image(&s_layer, NULL, 0, 0, 0));
+  TEST_ASSERT_EQUAL_INT32(-2, pc_layer_image(&s_layer, &asset, 2, 0, 0));
+  TEST_ASSERT_EQUAL_INT32(-2, pc_layer_image(&s_layer, &asset, -1, 0, 0));
+  TEST_ASSERT_EQUAL_INT32(0, pc_layer_image(&s_layer, &asset, 1, 0, 0));
+  const uint8_t expected[] = {4, 5, 6, 255};
+  TEST_ASSERT_EQUAL_MEMORY(expected, s_pixels, 4);
+  TEST_ASSERT_EQUAL_INT32(0, pc_layer_image(&s_layer, &asset, 0, INT32_MIN, INT32_MAX));
+}
+
+static void the_composition_formula(void) {
+  const uint32_t values[] = {0, 1, 127, 128, 254, 255};
+  for (size_t p = 0; p < 6; p++) {
+    for (size_t o = 0; o < 6; o++) {
+      const uint8_t rgba[] = {200, 10, 255, (uint8_t)values[p]};
+      const uint8_t base[] = {20, 250, 0, 255};
+      const pc_compose_layer_t layers[] = {{.rgba = base, .width = 1, .height = 1, .opacity = 255},
+                                           {.rgba = rgba, .width = 1, .height = 1, .opacity = (uint8_t)values[o]}};
+      uint8_t pixel[3];
+      pc_fb_t fb = {.width = 1, .height = 1, .pixels = pixel};
+      pc_compose(&fb, layers, 2);
+      const uint32_t a = (values[p] * values[o] + 127) / 255;
+      for (int c = 0; c < 3; c++) {
+        TEST_ASSERT_EQUAL_UINT8((rgba[c] * a + base[c] * (255 - a) + 127) / 255, pixel[c]);
+      }
+    }
+  }
+}
+
+static void z_order_and_clipping(void) {
+  const int32_t z[] = {2, 1, 2, -5};
+  size_t order[4];
+  pc_z_order(z, 4, order);
+  const size_t expected[] = {3, 1, 0, 2};
+  TEST_ASSERT_EQUAL_MEMORY(expected, order, sizeof order);
+  const uint8_t two[] = {1, 1, 1, 255, 2, 2, 2, 255, 3, 3, 3, 255, 4, 4, 4, 255};
+  uint8_t pixels[2 * 2 * 3];
+  pc_fb_t fb = {.width = 2, .height = 2, .pixels = pixels};
+  const pc_compose_layer_t off[] = {{.rgba = two, .width = 2, .height = 2, .x = -1, .y = -1, .opacity = 255},
+                                    {.rgba = two, .width = 2, .height = 2, .x = 1, .y = 1, .opacity = 255},
+                                    {.rgba = two, .width = 2, .height = 2, .x = INT32_MAX, .y = INT32_MIN, .opacity = 255}};
+  pc_compose(&fb, off, 3);
+  const uint8_t frame[] = {4, 4, 4, 0, 0, 0, 0, 0, 0, 1, 1, 1};
+  TEST_ASSERT_EQUAL_MEMORY(frame, pixels, sizeof frame);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a test helper
+static int runs(uint32_t hz, uint64_t from, uint64_t to, uint64_t skip) {
+  pc_last_run_t last = {0};
+  int n = 0;
+  for (uint64_t t = from; t < to; t += skip) {
+    if (pc_due(hz, t, last)) {
+      last = (pc_last_run_t){.has_run = true, .tick = t};
+      n++;
+    }
+  }
+  return n;
+}
+
+static void the_due_rule(void) {
+  TEST_ASSERT_EQUAL_INT(1, runs(0, 0, 600, 1));
+  TEST_ASSERT_EQUAL_INT(10, runs(1, 0, 600, 1));
+  TEST_ASSERT_EQUAL_INT(300, runs(30, 0, 600, 1));
+  TEST_ASSERT_EQUAL_INT(600, runs(60, 0, 600, 1));
+  TEST_ASSERT_EQUAL_INT(10, runs(1, 0, 600, 7)); /* skipped ticks: still once a second */
+  TEST_ASSERT_EQUAL_INT(86, runs(60, 0, 600, 7));
+  TEST_ASSERT_EQUAL_INT(1, runs(0, 5, 600, 1)); /* not run yet: due whatever the tick */
+}
+
+static void sha256_vectors(void) {
+  char hex[PC_SHA256_HEX];
+  pc_sha256_hex((const uint8_t*)"", 0, hex);
+  TEST_ASSERT_EQUAL_STRING("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", hex);
+  pc_sha256_hex((const uint8_t*)"abc", 3, hex);
+  TEST_ASSERT_EQUAL_STRING("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hex);
+  pc_sha256_hex((const uint8_t*)"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56, hex);
+  TEST_ASSERT_EQUAL_STRING("248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1", hex);
+  static uint8_t million[1000000];
+  memset(million, 'a', sizeof million);
+  pc_sha256_hex(million, sizeof million, hex);
+  TEST_ASSERT_EQUAL_STRING("cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0", hex);
+}
+
+int main(void) {
+  UNITY_BEGIN();
+  RUN_TEST(the_documents_circles);
+  RUN_TEST(circles_match_the_midpoint_loop);
+  RUN_TEST(lines_and_rectangles);
+  RUN_TEST(extreme_arguments_finish);
+  RUN_TEST(text_advances);
+  RUN_TEST(the_image_blit);
+  RUN_TEST(the_composition_formula);
+  RUN_TEST(z_order_and_clipping);
+  RUN_TEST(the_due_rule);
+  RUN_TEST(sha256_vectors);
+  return UNITY_END();
+}

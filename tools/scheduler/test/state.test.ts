@@ -11,6 +11,8 @@ import { listClaims, readClaim, removeClaim, touchClaim, writeClaim } from "../s
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { newRunId, pruneUsage, runDir, writeUsageRecord, type UsageRecord } from "../src/state/runs.ts";
 import { readToken, writeToken } from "../src/state/token.ts";
+import { StateFileError } from "../src/state/json-file.ts";
+import { readAgentState, writeAgentState } from "../src/standing/state.ts";
 
 function fresh() {
   return statePaths(mkdtempSync(join(tmpdir(), "state-")));
@@ -220,5 +222,21 @@ describe("savePatch", () => {
     expect(p.telegramOutbox).toBe(join(p.root, "telegram", "outbox.json"));
     expect(p.notifySent).toBe(join(p.root, "notify", "sent.json"));
     expect(statSync(join(p.root, "notify")).isDirectory()).toBe(true);
+  });
+});
+
+describe("readAgentState (spec 132 AC-2)", () => {
+  it("rejects an unreadable file naming its path, and returns a missing or valid one as before", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    expect(await readAgentState(p, "audit")).toBeNull();
+    const state = { last_run: null, next_run: null, pending_events: [], paused: true, paused_by: "maintainer", failures: 0 };
+    await writeAgentState(p, "audit", state);
+    expect(await readAgentState(p, "audit")).toEqual(state);
+    const file = join(p.agents, "audit.json");
+    writeFileSync(file, "\u0000".repeat(8));
+    const read = readAgentState(p, "audit");
+    await expect(read).rejects.toBeInstanceOf(StateFileError);
+    await expect(read).rejects.toMatchObject({ file, message: `${file}: 8 leading NUL bytes` });
   });
 });

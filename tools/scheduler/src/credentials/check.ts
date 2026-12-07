@@ -2,9 +2,10 @@ import { execFile } from "node:child_process";
 import { createPrivateKey } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { AwsConfig, Config } from "../config.ts";
+import type { AwsConfig, Config, ConsoleConfig } from "../config.ts";
 import type { AwsCli } from "../aws/cli.ts";
 import { ssoExpiry } from "../aws/sso.ts";
+import { checkSignIn } from "../console/check.ts";
 import { createAppClient } from "../github/auth.ts";
 import { TelegramClient, TelegramApiError } from "../telegram/client.ts";
 import { BUILTINS, type CredentialEntry } from "./catalogue.ts";
@@ -22,9 +23,12 @@ export interface CheckContext {
   aws?: { config?: AwsConfig; cli: (profile: string) => AwsCli; env: NodeJS.ProcessEnv };
   /** Spec 118 AC-6: what `claude auth status --json` prints; rejects when the command fails. The real command when unset. */
   claudeAuthStatus?: () => Promise<string>;
+  /** Spec 129 AC-9: the `console` block; absent means the console is off. */
+  console?: Pick<ConsoleConfig, "url" | "github_client_id">;
 }
 
 export const CLAUDE_LOGIN = "claude-login";
+export const CONSOLE_OAUTH = "console-github-oauth";
 const CLAUDE_STATUS_TIMEOUT_MS = 30_000;
 
 const failed = (reason: string): CheckResult => ({ status: "failed", reason });
@@ -48,7 +52,7 @@ async function githubApp(ctx: CheckContext): Promise<CheckResult> {
   }
 }
 
-/** Spec 069 AC-4: `getMe` with the stored bot token. */
+/** Spec 069 AC-4: `getMe` with the stored bot token. Spec 160 AC-1: only a Bot API 401 is `unauthorized`. */
 async function telegramGetMe(ctx: CheckContext): Promise<CheckResult> {
   const raw = await ctx.store.readSecret("telegram-bot");
   let parsed: { bot_token?: unknown; chat_id?: unknown };
@@ -63,7 +67,10 @@ async function telegramGetMe(ctx: CheckContext): Promise<CheckResult> {
     await new TelegramClient(token, Number(parsed.chat_id), ctx.telegramBaseUrl).getMe();
     return { status: "ok" };
   } catch (e) {
-    if (e instanceof TelegramApiError) return failed(e.error_code === 401 ? "unauthorized" : String(e.error_code || e.description));
+    if (e instanceof TelegramApiError) {
+      if (!e.bot_api && e.error_code) return failed(`connection failed (HTTP ${e.error_code}, not a Bot API response)`);
+      return failed(e.bot_api && e.error_code === 401 ? "unauthorized" : String(e.error_code || e.description));
+    }
     return failed((e as Error).message.split(token).join("<token>"));
   }
 }
@@ -128,7 +135,16 @@ export async function claudeLoginExpiry(ctx: Pick<CheckContext, "claudeAuthStatu
   return login?.expiresAt ? { expires_at: login.expiresAt } : { error: "login has no expiry" };
 }
 
-const PROBES: Record<(typeof BUILTINS)[number], (ctx: CheckContext) => Promise<CheckResult>> = { "github-app": githubApp, "telegram-get-me": telegramGetMe, "claude-auth-status": claudeAuth };
+/** Spec 129 AC-9: the sign-in redirect carries the configured client id. The store holds no secret for it. */
+async function consoleSignIn(ctx: CheckContext): Promise<CheckResult> {
+  if (!ctx.console?.github_client_id) return { status: "skipped", reason: "console sign-in is not configured" };
+  const r = await checkSignIn({ url: ctx.console.url, clientId: ctx.console.github_client_id, fetch: ctx.fetch ?? fetch });
+  if (!r.ok) return failed(r.detail);
+  await ctx.store.recordHeld(CONSOLE_OAUTH);
+  return { status: "ok" };
+}
+
+const PROBES: Record<(typeof BUILTINS)[number], (ctx: CheckContext) => Promise<CheckResult>> = { "github-app": githubApp, "telegram-get-me": telegramGetMe, "claude-auth-status": claudeAuth, "console-sign-in": consoleSignIn };
 
 /** Spec 068 AC-1: the `aws-sso` check, through src/aws/cli.ts with the stored profile; then the expiry from the CLI's cache. */
 async function awsProvider(entry: CredentialEntry, ctx: CheckContext): Promise<CheckResult> {

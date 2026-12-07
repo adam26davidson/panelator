@@ -5,7 +5,7 @@ import { emptyTelegram, listPaused, type PausedRecord } from '../src/state/pause
 import { completePause } from "../src/chain/driver.ts";
 import { tmpdir } from "node:os";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Adapter, StageRun } from "../src/adapters/types.ts";
 import { initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
@@ -612,6 +612,37 @@ describe("driver: questions (spec 006 AC-12, AC-13, AC-17)", () => {
       "#104: NOT verified; treat as no citation",
     ].join("\n"));
   }, 60_000);
+
+  describe("across the rewrite lineage (spec 145 AC-3, AC-4)", () => {
+    const run = async (rows: Record<string, unknown>[], answerAt = "2026-10-20T00:00:00Z") => {
+      const { deps, claim, paths, sha } = await setup(() => ({ review: [approve] }), undefined, (_pair, wt) => {
+        commitIn(wt, { "notes.md": "per (maintainer answer, question #101)\n" });
+      });
+      await appendQuestionLog(paths, { issue: 103, at: answerAt, event: "answered", asking_stage: "plan", question_comment_id: 101, reply_comment_id: 111, answer: "use a", question: Q });
+      mkdirSync(dirname(paths.findingsTriage), { recursive: true });
+      writeFileSync(paths.findingsTriage, rows.map((r) => JSON.stringify({ reason: "r", run_id: "x", ...r }) + "\n").join(""));
+      const c = at(claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: sha } });
+      await writeClaim(paths, c);
+      await step(deps, c);
+      return inputOf(paths, "7-review-").answered_questions;
+    };
+    const rw = (from: number, to: number, at = "2026-11-01T00:00:00Z", extra = {}) => ({ ref: `issue:${from}`, outcome: "rewrite", issue: to, at, ...extra });
+    const no = "#101: NOT verified; treat as no citation";
+
+    it("verifies an answer on a directly rewritten issue", async () => {
+      expect(await run([rw(103, 7)])).toBe("#101: verified (asked on #103; rewritten as #7). Question: Which store?. Answer: use a");
+    }, 60_000);
+    it("verifies an answer through a transitive rewrite", async () => {
+      expect(await run([rw(103, 200), rw(200, 7, "2026-11-02T00:00:00Z")])).toBe("#101: verified (asked on #103; rewritten as #200, then as #7). Question: Which store?. Answer: use a");
+    }, 60_000);
+    it("refuses an answer given after the rewrite", async () => {
+      expect(await run([rw(103, 7)], "2026-11-02T00:00:00Z")).toBe(no);
+    }, 60_000);
+    it("refuses a predecessor reached only through a failed or retry row", async () => {
+      expect(await run([rw(103, 7, "2026-11-01T00:00:00Z", { failed: true })])).toBe(no);
+      expect(await run([{ ...rw(103, 7), outcome: "retry" }])).toBe(no);
+    }, 120_000);
+  });
 });
 describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
   it("fails a spec-PR fix that records a product answer without its mark (AC-18)", async () => {
@@ -836,6 +867,15 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
 
   it("fails a revised result whose spec_path leaves specs/ on the schema, without touching the issue body (review focus 4, D5)", async () => {
     const { r, gh, paths } = await specRun(revised("a".repeat(40), { spec_path: "specs/../docs/charter.md" }));
+    expect(r.claim.state).toMatchObject({ stage: "spec", attempt: 2 });
+    expect(r.claim.state.history).toContain("spec attempt 1 failed: result: invalid");
+    const run = readdirSync(paths.runs).find((d) => d.startsWith("7-spec-1-"))!;
+    expect(JSON.parse(readFileSync(join(paths.runs, run, "outcome.json"), "utf8")).resultErrors.join(" ")).toMatch(/spec_path.*pattern/);
+    expect(gh.calls.some((x) => x.method === "PATCH" && x.url === "/repos/o/r/issues/7")).toBe(false);
+  }, 60_000);
+
+  it("fails a revised result whose spec_path slug starts with '-' on the schema, without touching the issue (spec 148 AC-5)", async () => {
+    const { r, gh, paths } = await specRun(revised("a".repeat(40), { spec_path: "specs/010--thing/spec.md" }));
     expect(r.claim.state).toMatchObject({ stage: "spec", attempt: 2 });
     expect(r.claim.state.history).toContain("spec attempt 1 failed: result: invalid");
     const run = readdirSync(paths.runs).find((d) => d.startsWith("7-spec-1-"))!;

@@ -10,7 +10,6 @@ export interface PlainFilesDeps {
   paths: Partial<Record<PlainFileName, string>>;
   fromStore: ReadonlySet<string>;
   statePath: string;
-  telegram: { sendReply(text: string, replyTo?: number): Promise<number> } | null;
   notifier: Notifier;
   now: () => Date;
   log: (rec: Record<string, unknown>) => void;
@@ -53,14 +52,17 @@ export async function checkPlainFiles(d: PlainFilesDeps): Promise<void> {
     ...named.map((n) => `- ${n.path} (${n.name})`),
     "Delete them by hand; this reminder repeats weekly while one remains.",
   ].join("\n");
-  if (d.telegram) {
-    try {
-      await d.telegram.sendReply(text);
-    } catch (e) {
-      d.log({ kind: "plain-files-reminder-failed", error: (e as Error).message });
-      return;
-    }
+  let result: Awaited<ReturnType<Notifier["notify"]>>;
+  try {
+    result = await d.notifier.notify({ issue: 0, gate: "credential", label: "plain-files", text });
+  } catch (e) {
+    d.log({ kind: "plain-files-reminder-failed", error: (e as Error).message });
+    return;
   }
-  await d.notifier.notify({ issue: 0, gate: "credential", label: "plain-files", text });
+  // Spec 150 AC-3: only a reminder the chat took or will take counts toward the week.
+  if (result && (result.channel === "log" || result.channel === "suppressed")) {
+    d.log({ kind: "plain-files-reminder-unsent", channel: result.channel });
+    return;
+  }
   await writeFile(d.statePath, JSON.stringify({ sent_at: now.toISOString(), files }) + "\n");
 }

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { withStateLock } from "../parameters/store.ts";
 import { record } from "../events/store.ts";
 import { readLedger, readNotices, reservedUsd, round, writeLedger, writeNotices, forecastUsd, type Reservation } from "./book.ts";
@@ -75,6 +76,27 @@ export async function releaseSpend(ctx: AwsContext, id: string): Promise<boolean
   await record(ctx.paths, "aws.reserve", ctx.now(), { id, what: released.what, expected_monthly_usd: released.expected_monthly_usd, why: released.why, by: released.by, outcome: "released" });
   await afterChange(ctx, await readCap(ctx));
   return true;
+}
+
+/**
+ * Spec 140 AC-5: a launcher attaches the descriptor to its open reservation after the launch (the resource's id exists only
+ * then). It accepts what `reserveSpend` would have accepted, so the reservation's figure and the cap's check are unchanged.
+ * No `aws` call, no event.
+ */
+export async function describeScale(ctx: AwsContext, id: string, scale: ScaleDescriptor): Promise<{ ok: true } | { ok: false; reason: string }> {
+  return withStateLock(ctx.paths.awsLedger, async () => {
+    const ledger = await readLedger(ctx.paths);
+    const r = ledger.reservations.find((x) => x.id === id && x.released_at === null);
+    if (!r) return { ok: false as const, reason: `reservation ${id} is not open in the ledger` };
+    const bad = scaleProblem(scale, r.expected_monthly_usd);
+    if (bad) return { ok: false as const, reason: bad };
+    if (r.scale?.state === "down") return { ok: false as const, reason: `reservation ${id} is scaled down` };
+    const next = { ...scale, state: "up" as const };
+    if (r.scale && isDeepStrictEqual(r.scale, next)) return { ok: true as const };
+    r.scale = next;
+    await writeLedger(ctx.paths, ledger);
+    return { ok: true as const };
+  });
 }
 
 /** The forecast follows the ledger at once (AC-5, AC-9). */

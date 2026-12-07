@@ -78,11 +78,33 @@ would pick and why. The `escalation` object may also carry `follow_up` with `rep
 and `new_blocker`, as this prompt describes; no other fields.
 
 **A request for a credential, funds or a first contact.** A capability question for one of
-these carries a `request` object (spec 030 AC-6) with the fields of its type: `credential`
-gives `name`, `provider`, `access` (the exact scopes) and `setup` (the numbered steps the
-maintainer follows); `funds` gives `amount_usd`, `purpose` and `charter_goal` (the clause
-served); `first_contact` gives `party` (a stable identifier), `channel`, `why` and `message`
-(the full text that would be sent). A request with a field left out or empty, or a question
+these carries a `request` object (spec 030 AC-6) beside its `kind` and `question`. The
+`request` always has a `type` key, `credential`, `funds` or `first_contact`, and beside it
+the fields of that type and no other keys: `credential` gives `name`, `provider`, `access`
+(the exact scopes) and `setup` (the steps the maintainer follows, in order); `funds` gives
+`amount_usd`, `purpose` and `charter_goal` (the clause served); `first_contact` gives `party`
+(a stable identifier), `channel`, `why` and `message` (the full text that would be sent).
+`access` and `setup` are arrays of strings, one scope or one step to each string (the
+scheduler numbers the steps, so a step carries no number of its own); `amount_usd` is a
+number of US dollars greater than zero; every other field is a string. A request without
+`type`, or with a field of another shape, does not match the result schema: the result is
+invalid and the attempt fails. A credential request, for example:
+
+```json
+{
+  "type": "credential",
+  "name": "example-api-token",
+  "provider": "example.com",
+  "access": ["read:metrics"],
+  "setup": [
+    "Sign in at example.com and open the API token settings.",
+    "Create a token with only the read:metrics scope.",
+    "Add the token to the credential store under the name example-api-token."
+  ]
+}
+```
+
+A request with a field left out or empty, or a question
 of this kind without one, is sent back once with the missing fields named in the history;
 asking again with the request completed is not asking the question again, whatever mode you
 are in. A second incomplete request is a failed run.

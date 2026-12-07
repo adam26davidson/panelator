@@ -1,7 +1,7 @@
 import { AGED_PATHS_PARAGRAPH, OUT_OF_SCOPE_PARAGRAPH, UNCHANGED_WITHOUT_VERDICT_PARAGRAPH, specMoveReason } from "../src/chain/driver.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
@@ -11,6 +11,7 @@ import { writeLedger } from "../src/state/ledger.ts";
 import type { Action, ChainState } from "../src/chain/types.ts";
 import { driveChain, step, type DriverDeps } from "../src/chain/driver.ts";
 import { GitHubClient } from "../src/github/client.ts";
+import { ensureWorktree } from "../src/runner/worktree.ts";
 import { listClaims, readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { appendQuestionLog } from "../src/state/questions.ts";
 import type { Question } from "../src/types.ts";
@@ -376,13 +377,14 @@ describe("driveChain", () => {
     expect(notifications).toEqual([]);
   }, 60_000);
 
-  it("fails a plan whose domain names a stage profile (spec 077 AC-2)", async () => {
+  it("refuses a plan whose domain names a stage profile at the result schema (spec 077 AC-2; spec 154 AC-1)", async () => {
     const spec = { ...plan, domain: "spec" };
     const { deps, claim, adapter } = await setup(() => ({ plan: [spec, { ...spec }] }));
     const c = await steps(deps, claim, 3);
     expect(adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-fable-5-2"]);
-    // plan-result.json's domain enum already refuses "spec" before the I4 check runs, so the plan fails as an invalid result.
-    expect(c.state.history.at(-1)).toMatch(/profile not available: spec|result: invalid/);
+    // plan-result.json's domain enum refuses a stage profile before the I4 check runs, so the plan fails as an invalid result.
+    expect(c.state.history.at(-1)).toContain("result: invalid");
+    expect(c.state.history.at(-1)).not.toContain("profile not available");
     expect(c.state).toMatchObject({ stage: "plan", rescues: 1, rescueRun: true });
   }, 60_000);
 });
@@ -602,14 +604,19 @@ describe("driver: recorded answers in a fix (spec 006 AC-18)", () => {
     expect((await step(added.deps, ca)).claim.state.stage).toBe("verify");
 
     const files = withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec, "docs/decisions/0001-store.md": "Use b.\n" }, "specs/010-thing/spec.md");
-    for (const logged of [7, 8, null]) {
+    for (const logged of [7, 99, 8, null]) {
       let wt = "";
       const { deps, claim, paths, sha } = await setup(() => ({ fix: [(run: StageRun) => adr(run.worktree)] }), (sha) => ghRoutes(sha, { prs: { 9: { head: () => head(wt) } } }), (_p, w) => { wt = w; }, files);
+      // 99 is a predecessor of #7: the filer rewrote it into #7 after the answer (spec 145 AC-5).
+      if (logged === 99) {
+        mkdirSync(dirname(paths.findingsTriage), { recursive: true });
+        writeFileSync(paths.findingsTriage, JSON.stringify({ ref: "issue:99", outcome: "rewrite", reason: "r", run_id: "x", at: "2026-11-01T00:00:00Z", issue: 7 }) + "\n");
+      }
       if (logged) await appendQuestionLog(paths, { issue: logged, at: "2026-10-20T00:00:00Z", event: "answered", asking_stage: "review", question_comment_id: 555, reply_comment_id: 600, answer: "use a" });
       const c = at(claim, { stage: "fix", plan: plan as never, pr: { number: 9, head_sha: sha }, pendingFixInput: "Address the review." });
       await writeClaim(paths, c);
       const r = await step(deps, c);
-      if (logged === 7) expect(r.claim.state.stage).toBe("verify");
+      if (logged === 7 || logged === 99) expect(r.claim.state.stage).toBe("verify");
       else {
         expect(r.claim.state.stage).toBe("fix");
         expect(r.claim.state.pendingFixInput).toContain("docs/decisions/0001-store.md: outside plan file scope");
@@ -1388,7 +1395,8 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
 
   async function env(results: Record<string, Scripted[]>, over: RouteOver = {}) {
     let wt = "";
-    const files = withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec, "docs/decisions/0005-x.md": "x\n" }, "specs/010-thing/spec.md");
+    const adrs = Object.fromEntries([1, 2, 3, 4].map((n) => [`docs/decisions/000${n}-old.md`, "x\n"]));
+    const files = withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec, ...adrs, "docs/decisions/0005-x.md": "x\n" }, "specs/010-thing/spec.md");
     const prs = { 9: { headRef: "issue-7", head: () => head(wt) }, 12: { headRef: "spec-7", head: () => head(wt), body: "Refs #7" } };
     const t = await setup(() => results, (sha) => ghRoutes(sha, { issueBody: "Do the thing.", prs, ...over }), (_p, w) => { wt = w; }, files);
     const logs: Record<string, unknown>[] = [];
@@ -1415,10 +1423,37 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
     expect(t.reserved({ spec: "012" })).toHaveLength(1);
   }, 60_000);
 
-  it("counts the specs an open pull request adds, however it was made (AC-1)", async () => {
+  it("counts the specs an open pull request adds, and fills the ADR gap below its 0008 (AC-1; spec 133 AC-4)", async () => {
     const t = await env({ spec: [undefined] }, { openPrs: [{ number: 30, added: ["specs/011-hand/spec.md", "docs/decisions/0008-hand.md"] }] });
     await step(t.deps, t.specClaim);
-    expect(inputOf(t.paths, "7-spec-1-")).toMatchObject({ spec_number: "012", adr_number: "0009" });
+    expect(inputOf(t.paths, "7-spec-1-")).toMatchObject({ spec_number: "012", adr_number: "0006" });
+  }, 60_000);
+
+  it("gives a freed ADR number to the next run while another claim holds a larger one (spec 133 AC-3)", async () => {
+    const specLine = "Spec: specs/010-thing/spec.md";
+    const noAdr = (run: StageRun) => impl(commitIn(run.worktree, { "a.txt": "changed\n" }));
+    const t = await env({ implement: [noAdr, undefined] }, { issueBody: specLine });
+    t.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/issues\/9$/, reply: () => ({ body: { number: 9, title: "Next", body: specLine, labels: [{ name: "validated" }, { name: "in-progress" }, { name: "class:product" }], updated_at: "2026-10-12T00:00:00Z" } }) });
+    await writeClaim(t.paths, otherClaim(8, { spec: null, adr: 6 }, "/w8"));
+
+    const seven = await step(t.deps, at(t.claim, { stage: "implement", plan: implPlan as never }));
+    expect(inputOf(t.paths, "7-implement-1-").adr_number).toBe("0007");
+    expect(seven.claim.state).toMatchObject({ stage: "verify", reserved: { adr: null } });
+
+    const wt = await ensureWorktree(t.pair.repo, t.pair.worktrees, 9);
+    const nine: Claim = { ...otherClaim(9, { spec: null, adr: null }, wt.path), state: { ...initialChainState(9), stage: "implement", plan: implPlan as never } };
+    await writeClaim(t.paths, nine);
+    await step(t.deps, nine);
+    expect((await readClaim(t.paths, 8))!.state.reserved.adr).toBe(6);
+    expect(inputOf(t.paths, "9-implement-1-").adr_number).toBe("0007");
+    expect(t.logs).toContainEqual({ kind: "number-reserved", issue: 9, adr: "0007" });
+  }, 60_000);
+
+  it("reuses a freed ADR number below one another claim holds (spec 133 section 1)", async () => {
+    const t = await env({ spec: [undefined] });
+    await writeClaim(t.paths, otherClaim(8, { spec: null, adr: 7 }, "/w8"));
+    await step(t.deps, t.specClaim);
+    expect(inputOf(t.paths, "7-spec-1-").adr_number).toBe("0006");
   }, 60_000);
 
   it("reserves no spec number when the issue has a Spec: line, and the spec_number is (none) (AC-1)", async () => {

@@ -9,6 +9,7 @@ Same module, same scene, same frames, in every host (product spec 13).
 | `scenes/*.json` | A scene: a panel size, a start time and timezone, assets, placements (module, position, size, z, opacity, config, seed) and the ticks to capture. Format: the document's "The conformance profile". |
 | `fonts/` | `spleen-5x8.bdf` (font 1) and `spleen-8x16.bdf` (font 2), unmodified from Spleen release **2.3.0** (<https://github.com/fcambus/spleen>), with its licence, `LICENSE-spleen` (BSD 2-Clause). |
 | `assets/spike-image.rgb` | 24,576 bytes: 128 by 64 raw RGB, one frame. Pixel `(x, y)`: `R = x * 255 / 127`, `G = y * 255 / 63`, `B = 255` when `x / 8 + y / 8` is even, else 0. |
+| `config/vectors.json` | The config vectors: `cases` (a config's text as a scene file could hold it, and its canonical form's bytes as text) and `rejected` (texts that are not a config). A host parses `config` with the parser it reads scenes with. |
 | `golden/<scene>/tick-<n>.png` | The composed frame of scene `<scene>` at tick `n`: an 8-bit RGB PNG. |
 | `golden/<scene>/frames.json` | The scene's name, the panel size and, per captured tick, the SHA-256 in hex of the frame's raw bytes (RGB, rows top to bottom). |
 
@@ -20,10 +21,15 @@ same sources that conforms must produce the same frames.
 
 ## Using it from another host
 
+A host refuses a module whose memory declares no maximum or one over 4 pages, as the document's
+"Module form and limits" says.
+
 1. Read a scene. Load each placement's module by name (`spike-clock` is `spike-clock.wasm`),
-   give it a layer of the placement's size and the config as its JSON document, and call
-   `pn_init` and then `pn_update` as the document's stepping rules say, with the clock and the
-   random sequence of the conformance profile.
+   give it a layer of the placement's size and the config in the document's canonical form, and
+   call `pn_init` and then `pn_update` as the document's stepping rules say, with the clock and the
+   random sequence of the conformance profile. Check the host's canonical form against
+   `config/vectors.json`: each of `cases` gives `canonical` byte for byte, and each of `rejected`
+   is refused.
 2. Compose the frame at each captured tick with the document's integer formula.
 3. Compare with `golden/<scene>/tick-<n>.png`, or, if the host cannot read PNG (the board), print
    the SHA-256 of the raw RGB bytes and compare it with `frames.json`.
@@ -50,6 +56,13 @@ sdk/rust/build-widgets.sh
 PANELATOR_BLESS=1 cargo nextest run -p panelator-test-host golden_
 ```
 
-writes `golden/<scene>/` for the four scenes (and `assets/spike-image.rgb` if it is missing).
+writes `golden/<scene>/` for the four scenes and nothing else. `assets/spike-image.rgb` is
+committed; were it ever missing, it is written first (the scenes cannot load without it, and the
+`golden_` filter does not select the test that writes it) by
+
+```
+PANELATOR_BLESS=1 cargo nextest run -p panelator-test-host the_spike_image_asset_is_its_formula
+```
+
 Then open the PNGs and say in the pull request which frames changed and why. CI never sets
 `PANELATOR_BLESS`.

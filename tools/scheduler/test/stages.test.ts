@@ -5,6 +5,8 @@ import { agentsDir } from "../src/config.ts";
 import { loadStageDefinitions, parseStageDefinition } from "../src/stages/definition.ts";
 import { implementationProfiles, resolveProfile } from "../src/profiles/resolve.ts";
 import { renderReplyPrompt,renderPrompt } from "../src/stages/prompt.ts";
+import { validate } from "../src/schema/validate.ts";
+import { checkRequest } from "../src/chain/question.ts";
 
 const minimal = `---
 name: review
@@ -229,7 +231,7 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(t).toContain("Never return `decide_yourself` because a request is missing");
   });
 
-  it.each(["plan", "implement", "fix", "review", "spec"])("%s.md tells the stage how a request is completed (spec 067 AC-4)", (n) => {
+  it.each(["plan", "implement", "fix", "review", "spec", "design"])("%s.md tells the stage how a request is completed (spec 067 AC-4, spec 136 AC-1)", (n) => {
     const raw = read(n);
     expect(raw.match(/request completed is not asking/g)).toHaveLength(1);
     const t = raw.replace(/\s+/g, " ");
@@ -256,6 +258,19 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
   });
   it("plan.md hands its questions to the spec stage", () => {
     expect(read("plan")).not.toMatch(/for the maintainer/);
+  });
+  it("fix.md says the head is the pull request's pushed rebase (spec 149 AC-6)", () => {
+    const t = readFileSync(join(agentsDir, "stages", "fix.md"), "utf8");
+    const para = [
+      "The worktree is on the pull request's head. When `main` had moved, the",
+      "scheduler rebased the branch onto `origin/main` and pushed that rebase",
+      "to the pull request before this run, so the head you start from is",
+      "already on the remote branch: commit on it and push with a plain `git",
+      "push`. Never force-push. If your push is still rejected, the branch moved",
+      "while you worked: push nothing, return the head you have, and say so in",
+      "`findings`.",
+    ].join("\n");
+    expect(t).toContain(`\n\n${para}\n\nAddress each item`);
   });
   it("fix.md marks a recorded ADR", () => {
     expect(read("fix")).toContain("(maintainer answer, question #");
@@ -297,6 +312,12 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(read("spec")).toContain(phrase);
     expect(read("spec")).toContain("the document that holds the statement");
     expect(readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8")).toContain(phrase);
+  });
+  it("spec.md, the spec review criteria and specs/README.md state the mark on a spec not yet built (spec 141 AC-5)", () => {
+    const phrase = "applying once NNN is built";
+    expect(read("spec")).toContain(phrase);
+    expect(readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8")).toContain(phrase);
+    expect(readFileSync(`${agentsDir}/../specs/README.md`, "utf8")).toContain(phrase);
   });
   it("every committed prompt renders with a full StageInput", () => {
     for (const d of Object.values(loadStageDefinitions(`${agentsDir}/stages`))) expect(() => renderPrompt(d.prompt, full)).not.toThrow();
@@ -392,5 +413,31 @@ describe("{{pr_body}} (spec 080)", () => {
     expect(out.indexOf("Pull request: #9")).toBeGreaterThan(-1);
     expect(out.indexOf("BODY-TEXT")).toBeGreaterThan(out.indexOf("Pull request: #9"));
     expect(out.indexOf("BODY-TEXT")).toBeLessThan(out.indexOf("CI summary"));
+  });
+});
+
+describe("the request paragraph names the type and the shapes (spec 146 AC-2)", () => {
+  const range = (n: string): string => {
+    const lines = readFileSync(join(agentsDir, "stages", `${n}.md`), "utf8").split("\n");
+    const start = lines.findIndex((l) => l.startsWith("**A request for a credential"));
+    const end = lines.findIndex((l, i) => i >= start && l.endsWith("failed run."));
+    return lines.slice(start, end + 1).join("\n");
+  };
+  it.each(["plan", "implement", "fix", "review", "spec", "design"])("%s carries the spec paragraph, type, shapes and a valid example (spec 146 AC-2)", (n) => {
+    const text = range(n);
+    expect(text).toBe(range("spec"));
+    const flat = text.replace(/\s+/g, " ");
+    expect(flat).toContain("always has a `type` key, `credential`, `funds` or `first_contact`");
+    expect(flat).toContain("`access` and `setup` are arrays of strings");
+    expect(flat).toContain("`amount_usd` is a number");
+    const blocks = [...text.matchAll(/```json\n([\s\S]*?)\n```/g)];
+    expect(blocks).toHaveLength(1);
+    const example = JSON.parse(blocks[0]![1]!);
+    expect(example.type).toBe("credential");
+    expect(Array.isArray(example.access)).toBe(true);
+    expect(Array.isArray(example.setup)).toBe(true);
+    const wrapped = { kind: "capability", question: "q", options: [{ label: "a", cost: "b" }], recommendation: "r", request: example };
+    expect(validate("question", wrapped)).toEqual({ ok: true });
+    expect(checkRequest(wrapped as never)).toBeNull();
   });
 });

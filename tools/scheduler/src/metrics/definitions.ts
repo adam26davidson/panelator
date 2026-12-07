@@ -1,11 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { constants, DatabaseSync } from "node:sqlite";
 import { parse } from "yaml";
 import { EVENTS_TABLE_SQL } from "../events/index.ts";
 import { validate } from "../schema/validate.ts";
 
 export const GOALS = ["speed", "delivery", "quality", "spend", "autonomy"] as const;
+/** Names a metric query may read: the events table and the JSON functions that read only their arguments (spec 147 AC-2). */
+export const READABLE_TABLES = ["events", "json_each", "json_tree"] as const;
 export const OVERLAP_DAYS = 28;
 
 export interface MetricDefinition {
@@ -40,7 +42,20 @@ function checkQuery(query: string): void {
   const db = new DatabaseSync(":memory:");
   try {
     db.exec(EVENTS_TABLE_SQL);
-    const st = db.prepare(query);
+    let denied: string | undefined;
+    db.setAuthorizer((action, arg1) => {
+      if (action !== constants.SQLITE_READ) return constants.SQLITE_OK;
+      if (arg1 !== null && (READABLE_TABLES as readonly string[]).includes(arg1.toLowerCase())) return constants.SQLITE_OK;
+      denied ??= String(arg1);
+      return constants.SQLITE_DENY;
+    });
+    let st: ReturnType<typeof db.prepare>;
+    try {
+      st = db.prepare(query);
+    } catch (e) {
+      if (denied !== undefined) throw new Error(`may read only the events table (reads ${denied})`);
+      throw e;
+    }
     st.setAllowUnknownNamedParameters(true);
     const cols = st.columns().map((c) => c.name);
     if (cols.length !== 3 || cols[0] !== "bucket" || cols[1] !== "value" || cols[2] !== "n") throw new Error(`must return the columns bucket, value, n (got ${cols.join(", ")})`);

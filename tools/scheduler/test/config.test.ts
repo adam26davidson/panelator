@@ -72,6 +72,8 @@ describe("loadConfig", () => {
     expect(c.required_checks).toEqual(["test"]);
     expect(c.rescue_model).toBe("claude-fable-5-2");
     expect(c.labels.stops_pipeline).toBe("stops-pipeline");
+    // Spec 129 AC-7: the console block, the rest at its defaults.
+    expect(c.console).toMatchObject({ url: "https://d23ypwyb4ornjx.cloudfront.net", github_client_id: "Ov23liJmgHXwCbEffisp", push_min_s: 30, long_poll_s: 25 });
   });
   it("defaults labels.stops_pipeline when absent and reads it when set (spec 063 AC-4)", () => {
     const dir = mkdtempSync(join(tmpdir(), "cfg-"));

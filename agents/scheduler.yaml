@@ -44,6 +44,9 @@ aws:                          # spec 022 AC-1: the delivery-system AWS account
   account_id: "849692148420"
   region: us-east-2
   pull_interval_h: 24
+console:                      # spec 051 AC-1; deployed under spec 129
+  url: https://d23ypwyb4ornjx.cloudfront.net
+  github_client_id: Ov23liJmgHXwCbEffisp
 decide:
   base_url: ""               # /v1/systemone; unused in v0
   key_env: PANELATOR_DECIDE_KEY

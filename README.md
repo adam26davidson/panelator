@@ -46,8 +46,11 @@ CERN-OHL-S v2 (see [hardware/LICENSE](hardware/LICENSE) and
 
 ## Predecessor
 
-Panelator grows out of
-[char-matrix-dashboard](https://github.com/adam26davidson/char-matrix-dashboard),
-a desktop dashboard that streamed 1-bit frames to the same panel over UDP.
+Panelator grows out of char-matrix-dashboard, a desktop dashboard that
+streamed 1-bit frames to the same panel over UDP. Its repository,
+`adam26davidson/char-matrix-dashboard`, is private.
 
 The carrier design that began there now lives in `hardware/`.
+
+char-matrix-dashboard is frozen: the repository is archived and read-only,
+and its README points here. Issues and pull requests belong in panelator.

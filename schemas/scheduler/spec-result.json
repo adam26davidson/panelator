@@ -15,10 +15,7 @@
             "question"
           ]
         },
-        "spec_path": {
-          "type": "string",
-          "pattern": "^specs/[0-9]{3}-[a-z0-9-]+/spec\\.md$"
-        },
+        "spec_path": { "$ref": "spec-path.json" },
         "pr_number": {
           "type": "integer",
           "minimum": 1

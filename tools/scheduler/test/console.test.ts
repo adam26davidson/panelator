@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -359,8 +361,11 @@ describe("poll (spec 051 AC-4)", () => {
 import { existsSync, rmSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { parse as parseYaml } from "yaml";
-import { CONSOLE_MONTHLY_USD, CONSOLE_WHAT, deployConsole, destroyConsole } from "../src/console/deploy.ts";
-import { awsWorld } from "./helpers/aws.ts";
+import { CONSOLE_FUNCTION_NAME, CONSOLE_MONTHLY_USD, CONSOLE_PARTS, CONSOLE_TABLE_NAME, EARLIER_CONSOLE_WHAT, deployConsole, destroyConsole, partScale } from "../src/console/deploy.ts";
+import { awsCli } from "../src/aws/cli.ts";
+import { awsWorld, fakeAwsCommand } from "./helpers/aws.ts";
+import { scaleProblem } from "../src/aws/scale.ts";
+import { checkConsole } from "../src/console/check.ts";
 
 const stackJson = { Stacks: [{ Outputs: [{ OutputKey: "BucketName", OutputValue: "bkt" }, { OutputKey: "DistributionId", OutputValue: "DIST1" }, { OutputKey: "FunctionName", OutputValue: "fn" }, { OutputKey: "ConsoleUrl", OutputValue: "https://d.example" }] }] };
 
@@ -370,12 +375,13 @@ describe("console deploy (spec 051 AC-7)", () => {
     build: async () => ({ appDir: "/tmp/app", lambdaZip: "/tmp/lambda.zip" }), print: (l: string) => printed.push(l),
   });
   const stack = (w: Awaited<ReturnType<typeof awsWorld>>) => writeFileSync(join(w.dir, "fixtures", "stack.json"), JSON.stringify(stackJson));
-  const ledger = (w: Awaited<ReturnType<typeof awsWorld>>) => JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8")).reservations as { what: string; released_at: string | null }[];
+  const ledger = (w: Awaited<ReturnType<typeof awsWorld>>) => JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8")).reservations as { id: string; what: string; expected_monthly_usd: number; released_at: string | null; scale?: { kind: string; id: string; state: string; up: { expected_monthly_usd: number }; down: { expected_monthly_usd: number } } }[];
 
   it("is refused at cap 0 and with AWS off, deploying and calling nothing but the identity check", async () => {
     const w = await awsWorld({ cap: 0 });
     await expect(deployConsole(opts(w))).rejects.toThrow(/cap is 0|aws_cap_usd is 0/);
-    expect(w.calls().every((c) => c[0] === "sts")).toBe(true);
+    // Spec 129 AC-3: the read-only secret check comes before the reservation is asked for.
+    expect(w.calls().filter((c) => c[1] !== "describe-parameters").every((c) => c[0] === "sts")).toBe(true);
     const off = await awsWorld({ config: null });
     await expect(deployConsole(opts(off))).rejects.toThrow(/aws is off/);
     expect(off.calls()).toEqual([]);
@@ -400,10 +406,13 @@ describe("console deploy (spec 051 AC-7)", () => {
     expect(JSON.stringify(w.logs)).not.toContain(key);
     expect(calls.map((c) => c.slice(0, 2).join(" "))).toEqual(expect.arrayContaining(["lambda update-function-code", "s3 sync", "cloudfront create-invalidation"]));
     const rs = ledger(w);
-    expect(rs).toHaveLength(1);
-    expect(rs[0]).toMatchObject({ what: CONSOLE_WHAT, expected_monthly_usd: CONSOLE_MONTHLY_USD });
+    expect(rs.map((r) => [r.what, r.expected_monthly_usd, r.scale?.kind, r.scale?.state, r.scale?.id])).toEqual([
+      [CONSOLE_PARTS[0].what, 0.8, "lambda-concurrency", "up", CONSOLE_FUNCTION_NAME],
+      [CONSOLE_PARTS[1].what, 0.8, "dynamodb-throughput", "up", CONSOLE_TABLE_NAME],
+      [CONSOLE_PARTS[2].what, 0.4, "cloudfront-distribution", "up", "DIST1"],
+    ]);
     await deployConsole(o);
-    expect(ledger(w)).toHaveLength(1);
+    expect(ledger(w)).toHaveLength(3);
     expect((JSON.parse(readFileSync(o.credentialsPath, "utf8")) as { api_key: string }).api_key).toBe(key);
   });
 
@@ -413,11 +422,91 @@ describe("console deploy (spec 051 AC-7)", () => {
     await deployConsole(opts(w));
     await destroyConsole(w.ctx);
     expect(w.calls().map((c) => c.slice(0, 2).join(" "))).toEqual(expect.arrayContaining(["cloudformation delete-stack", "cloudformation wait"]));
-    expect(ledger(w)[0].released_at).not.toBeNull();
+    expect(ledger(w).every((r) => r.released_at !== null)).toBe(true);
+  });
+
+  const earlier = (w: Awaited<ReturnType<typeof awsWorld>>) => {
+    const base = { why: "the console is the maintainer's interface", by: "console deploy", at: "2026-11-01T00:00:00Z", released_at: null };
+    return writeFile(w.ctx.paths.awsLedger, JSON.stringify({ reservations: [{ id: "EARLY", what: EARLIER_CONSOLE_WHAT, expected_monthly_usd: 2, ...base }] }));
+  };
+  const open = (w: Awaited<ReturnType<typeof awsWorld>>) => ledger(w).filter((r) => r.released_at === null).map((r) => r.what);
+
+  it("has parts whose figures sum to the total, whose descriptors pass scaleProblem and whose names are the stack's", () => {
+    expect(CONSOLE_PARTS.reduce((n, p) => n + p.up.expected_monthly_usd, 0)).toBeCloseTo(CONSOLE_MONTHLY_USD, 10);
+    for (const p of CONSOLE_PARTS) {
+      const d = partScale(p, p.id ?? "DIST");
+      expect(scaleProblem(d, d.up.expected_monthly_usd), p.what).toBeNull();
+    }
+    const t = parseYaml(readFileSync("console/infra/stack.yaml", "utf8"), { customTags: ["!Ref", "!Sub", "!GetAtt", "!If", "!Not", "!Equals", "!Join", "!Select", "!Split", "!And"].map((tag) => ({ tag, resolve: (v: unknown) => v })) as never }) as { Resources: Record<string, { Type: string; Properties: Record<string, unknown> }> };
+    expect(t.Resources.ApiFunction.Properties.FunctionName).toBe(CONSOLE_FUNCTION_NAME);
+    expect(Object.values(t.Resources).find((r) => r.Type === "AWS::DynamoDB::Table")!.Properties.TableName).toBe(CONSOLE_TABLE_NAME);
+  });
+
+  it("is refused while a part is down, reserving nothing and changing nothing", async () => {
+    const w = await awsWorld({ cap: 100 });
+    stack(w);
+    await deployConsole(opts(w));
+    const l = JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8"));
+    l.reservations[0].scale.state = "down";
+    writeFileSync(w.ctx.paths.awsLedger, JSON.stringify(l));
+    const n = w.calls().length;
+    await expect(deployConsole(opts(w))).rejects.toThrow(/scaled down.*API function.*aws_scale.*console destroy/s);
+    expect(w.calls().slice(n).some((c) => c[0] === "cloudformation")).toBe(false);
+    expect(ledger(w)).toHaveLength(3);
+  });
+
+  it("releases the parts it reserved when a later one is refused, deploying nothing", async () => {
+    const w = await awsWorld({ cap: 1.2 });
+    stack(w);
+    await expect(deployConsole(opts(w))).rejects.toThrow(/reservation refused/);
+    expect(open(w)).toEqual([]);
+    expect(ledger(w)).toHaveLength(2);
+    expect(w.calls().some((c) => c[0] === "cloudformation")).toBe(false);
+  });
+
+  it("replaces the earlier reservation by the parts, and keeps it when a part is refused", async () => {
+    const w = await awsWorld({ cap: 100 });
+    stack(w);
+    await earlier(w);
+    await deployConsole(opts(w));
+    expect(open(w)).toEqual(CONSOLE_PARTS.map((p) => p.what));
+    const tight = await awsWorld({ cap: 2 });
+    stack(tight);
+    await earlier(tight);
+    await expect(deployConsole(opts(tight))).rejects.toThrow(/beside the earlier.*console destroy then console deploy/s);
+    expect(open(tight)).toEqual([EARLIER_CONSOLE_WHAT]);
+  });
+
+  it("keeps the parts open and the earlier reservation released when cloudformation deploy fails", async () => {
+    const w = await awsWorld({ cap: 100 });
+    stack(w);
+    await earlier(w);
+    // a command that fails `cloudformation deploy` and otherwise is the fake aws CLI
+    const wrapper = join(w.dir, "aws-fails-deploy");
+    writeFileSync(wrapper, `#!/bin/sh\nif [ "$1" = cloudformation ] && [ "$2" = deploy ]; then echo "An error occurred (ValidationError): the deploy failed" >&2; exit 255; fi\nexec "${fakeAwsCommand}" "$@"\n`, { mode: 0o755 });
+    const cli = awsCli(w.ctx.config!, { command: wrapper, env: { ...process.env, FAKE_AWS_DIR: join(w.dir, "fixtures") } });
+    await expect(deployConsole({ ...opts(w), ctx: { ...w.ctx, cli } })).rejects.toThrow();
+    expect(open(w)).toEqual(CONSOLE_PARTS.map((p) => p.what));
+  });
+
+  it("destroy releases the parts and an earlier reservation, one part being down, and none when deletion fails", async () => {
+    const w = await awsWorld({ cap: 100 });
+    stack(w);
+    await deployConsole(opts(w));
+    const l = JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8"));
+    l.reservations[1].scale.state = "down";
+    l.reservations.push({ id: "EARLY", what: EARLIER_CONSOLE_WHAT, expected_monthly_usd: 2, why: "the console is the maintainer's interface", by: "x", at: "2026-11-01T00:00:00Z", released_at: null });
+    writeFileSync(w.ctx.paths.awsLedger, JSON.stringify(l));
+    writeFileSync(join(w.dir, "fixtures", "fail-cf"), "");
+    await expect(destroyConsole(w.ctx)).rejects.toThrow();
+    expect(open(w)).toHaveLength(4);
+    rmSync(join(w.dir, "fixtures", "fail-cf"));
+    await destroyConsole(w.ctx);
+    expect(open(w)).toEqual([]);
   });
 });
 
-describe("console destroy and domain (spec 051 AC-7)", () => {
+describe("console destroy (spec 051 AC-7) and the refused domain", () => {
   const w0 = async () => {
     const w = await awsWorld({ cap: 100 });
     writeFileSync(join(w.dir, "fixtures", "stack.json"), JSON.stringify(stackJson));
@@ -430,7 +519,7 @@ describe("console destroy and domain (spec 051 AC-7)", () => {
     writeFileSync(join(w.dir, "fixtures", "fail-cf"), "");
     await expect(destroyConsole(w.ctx)).rejects.toThrow(/describe-stacks failed/);
     expect(w.calls().some((c) => c[1] === "delete-stack")).toBe(false);
-    expect(open(w)).toBe(1);
+    expect(open(w)).toBe(3);
   });
   it("releases the reservation when the stack is already absent, deleting nothing", async () => {
     const w = await w0();
@@ -439,11 +528,19 @@ describe("console destroy and domain (spec 051 AC-7)", () => {
     expect(w.calls().some((c) => c[1] === "delete-stack")).toBe(false);
     expect(open(w)).toBe(0);
   });
-  it("refuses a domain outside us-east-1 before reserving anything", async () => {
-    const w = await awsWorld({ cap: 100 });
-    await expect(deployConsole({ ctx: w.ctx, maintainer: "me", clientId: "c", domain: "x.example", credentialsPath: join(w.dir, "c.json"), templatePath: "t", build: async () => ({ appDir: "a", lambdaZip: "z" }), print: () => {} })).rejects.toThrow(/us-east-1/);
-    expect(w.calls()).toEqual([]);
-  });
+  it.each([["--domain", "x.example"], ["--hosted-zone", "Z123"]])("refuses `console deploy %s` before any aws call or reservation (spec 129 AC-2)", (name, value) => {
+    const root = mkdtempSync(join(tmpdir(), "console-bin-"));
+    const state = join(root, "state");
+    const marker = join(root, "aws-called");
+    writeFileSync(join(root, "aws"), `#!/bin/sh\necho "$@" >> '${marker}'\n`, { mode: 0o755 });
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({ repo: "o/r", maintainer: "m", state_dir: state, app: { id: 1, installation_id: 1, private_key_path: join(root, "key.pem"), bot_login: "bot[bot]" }, credentials: { dir: join(root, "credentials") }, aws: { profile: "p", account_id: "123456789012", region: "us-east-2" } }));
+    const r = spawnSync(process.execPath, ["tools/scheduler/bin/scheduler.ts", "console", "deploy", name, value, "--config", config], { encoding: "utf8", timeout: 25_000, env: { ...process.env, HOME: root, PATH: `${root}:${process.env.PATH}` } });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("a custom domain is not supported (spec 129");
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(join(state, "aws", "ledger.json"))).toBe(false);
+  }, 30_000);
 });
 
 describe("console/infra/stack.yaml routing", () => {
@@ -453,11 +550,15 @@ describe("console/infra/stack.yaml routing", () => {
     for (const p of ["/auth/*", "/state", "/changes*"]) expect(yaml).toContain(`PathPattern: ${p}`);
     expect(yaml).toContain("sign-in-refused");
   });
-  it("stays inside the IAM actions of spec 051 section 9 step 2 and creates the domain's hosted zone", () => {
+  it("uses the real ids of CloudFront's managed policies (CachingDisabled, CachingOptimized, AllViewerExceptHostHeader)", () => {
+    const yaml = readFileSync("console/infra/stack.yaml", "utf8");
+    const ids = new Set([...yaml.matchAll(/(?:Cache|OriginRequest)PolicyId:\s*([0-9a-f-]{36})/g)].map((m) => m[1]));
+    expect([...ids].sort()).toEqual(["4135ea2d-6df8-44a3-9df3-4b5a84be39ad", "658327ea-f89d-4fab-a63d-7e88639e58f6", "b689b0a8-53d0-40ab-baf2-68738e2966ac"]);
+  });
+  it("needs no managed policy and keeps its log permissions inline", () => {
     const yaml = readFileSync("console/infra/stack.yaml", "utf8");
     expect(yaml).not.toContain("ManagedPolicyArns"); // would need iam:AttachRolePolicy
     expect(yaml).toContain("logs:PutLogEvents");
-    expect(yaml).toContain("AWS::Route53::HostedZone");
   });
 });
 
@@ -466,7 +567,12 @@ describe("console/infra/stack.yaml", () => {
     const yaml = readFileSync("console/infra/stack.yaml", "utf8");
     const t = parseYaml(yaml, { customTags: ["!Ref", "!Sub", "!GetAtt", "!If", "!Not", "!Equals"].map((tag) => ({ tag, resolve: (v: unknown) => v })) as never }) as { Parameters: Record<string, Record<string, unknown>>; Resources: Record<string, { Type: string }> };
     const types = Object.values(t.Resources).map((r) => r.Type);
-    for (const need of ["AWS::S3::Bucket", "AWS::CloudFront::Distribution", "AWS::ApiGatewayV2::Api", "AWS::Lambda::Function", "AWS::DynamoDB::Table", "AWS::IAM::Role", "AWS::Route53::RecordSet", "AWS::CertificateManager::Certificate"]) expect(types).toContain(need);
+    for (const need of ["AWS::S3::Bucket", "AWS::CloudFront::Distribution", "AWS::ApiGatewayV2::Api", "AWS::Lambda::Function", "AWS::DynamoDB::Table", "AWS::IAM::Role"]) expect(types).toContain(need);
+    // Spec 129 AC-2: no domain in the stack.
+    expect(types.filter((x) => /^AWS::(Route53|CertificateManager)::/.test(x))).toEqual([]);
+    for (const gone of ["HostedZone", "Certificate", "DnsRecord"]) expect(t.Resources).not.toHaveProperty(gone);
+    expect(Object.keys(t.Parameters)).toEqual(["MaintainerLogin", "GithubClientId", "ApiKeyHash"]);
+    expect(yaml).toContain("CloudFrontDefaultCertificate: true");
     expect(t.Parameters.ApiKeyHash.NoEcho).toBe(true);
     expect(existsSync("console/infra/stack.yaml")).toBe(true);
   });
@@ -553,4 +659,213 @@ describe("current claims and agent cost (spec 051 AC-2)", () => {
     writeFileSync(paths.questionsLog, JSON.stringify({ issue: 5, at: "2026-11-20T00:00:00Z", event: "asked", asking_stage: "plan", question_comment_id: 11, question: q }) + "\n");
     expect((await buildConsoleState(base)).questions[0].options).toEqual([{ label: "Wait", cost: "a day", recommended: false }, { label: "Ship now", cost: "risk", recommended: true }]);
   });
+});
+
+interface Statement { Sid: string; Effect: string; Action: string | string[]; Resource: string | string[]; Condition?: Record<string, Record<string, string>> }
+const list = (v: string | string[]) => (Array.isArray(v) ? v : [v]);
+const SERVICE_OF: Record<string, string> = { S3: "s3", CloudFront: "cloudfront", DynamoDB: "dynamodb", IAM: "iam", Lambda: "lambda", ApiGatewayV2: "apigateway" };
+
+describe("console/infra/pipeline-policy.json (spec 129 AC-1)", () => {
+  const policy = () => (JSON.parse(readFileSync("console/infra/pipeline-policy.json", "utf8")) as { Version: string; Statement: Statement[] });
+  const allows = () => policy().Statement.filter((s) => s.Effect === "Allow");
+  const granted = () => new Set(allows().flatMap((s) => list(s.Action).map((a) => a.split(":")[0])));
+  const serviceOf = (type: string) => SERVICE_OF[type.split("::")[1]!];
+
+  it("names the service of every resource type in the stack", () => {
+    const types = [...readFileSync("console/infra/stack.yaml", "utf8").matchAll(/^\s*Type:\s*(AWS::\S+)/gm)].map((m) => m[1]!);
+    expect(types.length).toBeGreaterThan(10);
+    for (const type of types) {
+      expect(serviceOf(type), `${type} is outside the table`).toBeDefined();
+      expect(granted(), type).toContain(serviceOf(type));
+    }
+    expect(serviceOf("AWS::SQS::Queue")).toBeUndefined();
+  });
+
+  it("has a statement for every service deploy.ts calls", () => {
+    const source = readFileSync("tools/scheduler/src/console/deploy.ts", "utf8");
+    // The first word of each argument list handed to the aws wrapper.
+    const called = new Set([...source.matchAll(/(?:\.run|\.runText)\(\[\s*"([a-z0-9-]+)"/g)].map((m) => m[1]!));
+    expect([...called]).toEqual(expect.arrayContaining(["cloudformation", "s3", "lambda", "cloudfront"]));
+    for (const service of [...called, "ssm"]) expect(granted(), service).toContain(service);
+  });
+
+  it("holds no wildcard, scopes IAM to the console's role and never reads the secret", () => {
+    for (const s of policy().Statement) {
+      const actions = list(s.Action);
+      for (const a of actions) {
+        expect(["*", "iam:*"]).not.toContain(a);
+        // An action pattern that would match either read of the client secret.
+        const pattern = new RegExp(`^${a.replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
+        for (const read of ["ssm:GetParameter", "ssm:GetParameters"]) expect(pattern.test(read), `${s.Sid}: ${a}`).toBe(false);
+      }
+      if (actions.some((a) => a.startsWith("iam:"))) {
+        for (const r of list(s.Resource)) expect(r).toMatch(/^arn:aws:iam::\d{12}:role\/panelator-console\*$/);
+      }
+      if (actions.includes("iam:PassRole")) expect(s.Condition).toEqual({ StringEquals: { "iam:PassedToService": "lambda.amazonaws.com" } });
+    }
+    expect(allows().some((s) => list(s.Action).includes("iam:PassRole"))).toBe(true);
+  });
+
+  it("names the account and region of agents/scheduler.yaml", () => {
+    const aws = (parseYaml(readFileSync("agents/scheduler.yaml", "utf8")) as { aws: { account_id: string; region: string } }).aws;
+    const arns = policy().Statement.flatMap((s) => list(s.Resource)).filter((r) => r.startsWith("arn:"));
+    expect(arns.length).toBeGreaterThan(5);
+    for (const arn of arns) {
+      const [, , , region, account] = arn.split(":");
+      if (region) expect(region, arn).toBe(aws.region);
+      if (account) expect(account, arn).toBe(aws.account_id);
+    }
+  });
+});
+
+describe("a failed console deploy (spec 129 AC-3)", () => {
+  const ev = (id: string, logical: string, status: string, reason?: string) => ({ EventId: id, Timestamp: "2026-11-10T12:00:01Z", ResourceType: "AWS::IAM::Role", LogicalResourceId: logical, ResourceStatus: status, ResourceStatusReason: reason });
+  const events = { StackEvents: [
+    ev("4", "panelator-console", "ROLLBACK_COMPLETE"),
+    ev("3", "Table", "CREATE_FAILED", "Resource creation cancelled"),
+    ev("2", "ApiRole", "CREATE_FAILED", "not authorized to perform: iam:CreateRole"),
+    ev("1", "OldThing", "CREATE_FAILED", "an earlier attempt"),
+  ] };
+  const stackWith = (status: string) => JSON.stringify({ Stacks: [{ StackStatus: status, Outputs: stackJson.Stacks[0].Outputs }] });
+  const world = async () => {
+    const w = await awsWorld({ cap: 100 });
+    const printed: string[] = [];
+    const fixture = (name: string, text = "") => writeFileSync(join(w.dir, "fixtures", name), text);
+    const deploy = (clientId = "") => deployConsole({ ctx: w.ctx, maintainer: "me", clientId, credentialsPath: join(w.dir, "cred", "console.json"), templatePath: "t.yaml", build: async () => ({ appDir: "/tmp/app", lambdaZip: "/tmp/l.zip" }), print: (l) => printed.push(l) });
+    const open = () => (existsSync(w.ctx.paths.awsLedger) ? (JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8")).reservations as { released_at: string | null }[]).filter((r) => r.released_at === null).length : 0);
+    const commands = () => w.calls().map((c) => c.slice(0, 2).join(" "));
+    return { w, printed, fixture, deploy, open, commands };
+  };
+
+  it.each([["no stack", null], ["a ROLLBACK_COMPLETE stack", "ROLLBACK_COMPLETE"]])("prints the failed resource and releases the reservation it made when the first create leaves %s", async (_n, after) => {
+    const t = await world();
+    t.fixture("fail-deploy");
+    t.fixture("events.json", JSON.stringify({ StackEvents: events.StackEvents.slice(0, 3) }));
+    if (after) t.fixture("stack-after.json", stackWith(after));
+    await expect(t.deploy()).rejects.toThrow(/cloudformation deploy failed/);
+    expect(t.printed).toEqual(["CREATE_FAILED: AWS::IAM::Role ApiRole: not authorized to perform: iam:CreateRole"]);
+    expect(t.open()).toBe(0);
+  });
+
+  it("keeps a reservation that existed before, and lists only this attempt's events", async () => {
+    const t = await world();
+    t.fixture("stack.json", stackWith("CREATE_COMPLETE"));
+    await t.deploy();
+    t.printed.length = 0;
+    t.fixture("fail-deploy");
+    t.fixture("events-before.json", JSON.stringify({ StackEvents: [events.StackEvents[3]] }));
+    t.fixture("events.json", JSON.stringify(events));
+    await expect(t.deploy()).rejects.toThrow();
+    expect(t.printed).toEqual(["CREATE_FAILED: AWS::IAM::Role ApiRole: not authorized to perform: iam:CreateRole"]);
+    expect(t.open()).toBe(3);
+  });
+
+  it("keeps the reservation when the failure leaves the stack in another state", async () => {
+    const t = await world();
+    t.fixture("fail-deploy");
+    t.fixture("events.json", JSON.stringify(events));
+    t.fixture("stack-after.json", stackWith("UPDATE_ROLLBACK_COMPLETE"));
+    await expect(t.deploy()).rejects.toThrow();
+    expect(t.open()).toBe(3);
+  });
+
+  it("prints the deploy's own error when the events cannot be read", async () => {
+    const t = await world();
+    t.fixture("fail-deploy");
+    await expect(t.deploy()).rejects.toThrow(/Failed to create/);
+    expect(t.printed).toHaveLength(1);
+    expect(t.printed[0]).toContain("Failed to create/update the stack.");
+  });
+
+  it("deletes a ROLLBACK_COMPLETE stack and waits before it deploys", async () => {
+    const t = await world();
+    t.fixture("stack.json", stackWith("ROLLBACK_COMPLETE"));
+    await t.deploy();
+    const c = t.commands();
+    expect(c.indexOf("cloudformation delete-stack")).toBeGreaterThan(-1);
+    expect(c.indexOf("cloudformation wait")).toBeGreaterThan(c.indexOf("cloudformation delete-stack"));
+    expect(c.indexOf("cloudformation deploy")).toBeGreaterThan(c.indexOf("cloudformation wait"));
+  });
+
+  it("refuses a client id while the secret is not stored, changing nothing and never reading it", async () => {
+    const t = await world();
+    t.fixture("no-secret");
+    await expect(t.deploy("cid")).rejects.toThrow(/client secret is not stored.*aws ssm put-parameter --name \/panelator\/console\/github_client_secret --type SecureString.*--profile panelator-delivery --region us-east-2/s);
+    expect(t.open()).toBe(0);
+    expect(t.commands().filter((c) => c.startsWith("cloudformation"))).toEqual([]);
+    expect(t.commands()).toContain("ssm describe-parameters");
+    expect(t.commands().filter((c) => c.startsWith("ssm get-"))).toEqual([]);
+  });
+});
+
+describe("console check (spec 129 AC-4)", () => {
+  const url = "https://c.example";
+  type Answers = Partial<Record<"index" | "anonymous" | "put" | "changes" | "login", () => Response>>;
+  const redirect = (clientId: string) => new Response(null, { status: 302, headers: { location: `https://github.com/login/oauth/authorize?client_id=${clientId}&state=x` } });
+  const run = async (o: { clientId?: string; answers?: Answers; readKey?: () => Promise<string> } = {}) => {
+    const clientId = o.clientId ?? "cid";
+    const calls: { url: string; init: RequestInit }[] = [];
+    const defaults: Required<Answers> = {
+      index: () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } }),
+      anonymous: () => new Response("sign in", { status: 401 }),
+      put: () => new Response('{"ok":true}'),
+      changes: () => new Response(JSON.stringify({ changes: [{ id: 8 }] })),
+      login: () => (clientId ? redirect(clientId) : new Response("sign-in is not configured", { status: 503 })),
+    };
+    const answers = { ...defaults, ...o.answers };
+    const fetch = async (u: string, init: RequestInit = {}) => {
+      calls.push({ url: u, init });
+      const path = new URL(u).pathname;
+      if (path === "/") return answers.index();
+      if (path === "/state") return init.method === "PUT" ? answers.put() : answers.anonymous();
+      return path === "/changes" ? answers.changes() : answers.login();
+    };
+    const out = await checkConsole({ url, clientId, fetch, readKey: o.readKey ?? (async () => SECRET), build: async () => ({ generated_at: "now" }), cursor: async () => 7 });
+    expect(out.lines.join("\n")).not.toContain(SECRET);
+    expect(calls.map((c) => c.url).join("\n")).not.toContain(SECRET);
+    return { ...out, calls };
+  };
+  const failed = (lines: string[]) => lines.flatMap((l, i) => (l.startsWith("failed") ? [i + 1] : []));
+
+  it("passes all five checks, sending the key only where the scheduler's routes take it", async () => {
+    const out = await run();
+    expect(out.ok).toBe(true);
+    expect(out.lines).toHaveLength(5);
+    expect(out.lines.every((l) => l.startsWith("ok  "))).toBe(true);
+    const auth = out.calls.map((c) => (c.init.headers as Record<string, string> | undefined)?.authorization);
+    expect(auth).toEqual([undefined, undefined, `Bearer ${SECRET}`, `Bearer ${SECRET}`, undefined]);
+    expect(out.calls[3]!.url).toBe(`${url}/changes?after=7&wait=1`);
+    expect(out.calls[4]!.init.redirect).toBe("manual");
+  });
+  it("reports sign-in as not configured yet without a client id", async () => {
+    const out = await run({ clientId: "" });
+    expect(out.ok).toBe(true);
+    expect(out.lines[4]).toBe("ok  GET /auth/login: 503 (sign-in not configured yet)");
+  });
+  it.each<[number, string, Answers]>([
+    [1, "the site is not HTML", { index: () => new Response("{}", { headers: { "content-type": "application/json" } }) }],
+    [2, "an anonymous request gets the snapshot", { anonymous: () => new Response('{"snapshot":{}}') }],
+    [3, "the push is refused", { put: () => new Response("key required", { status: 401 }) }],
+    [4, "the changes are not a list", { changes: () => new Response("{}") }],
+    [5, "sign-in sends another client id", { login: () => redirect("other") }],
+  ])("fails check %i when %s", async (n, _what, answers) => {
+    const out = await run({ answers });
+    expect(out.ok).toBe(false);
+    expect(failed(out.lines)).toEqual([n]);
+  });
+  it("fails checks 3 and 4 without a key file, and keeps the key out of a thrown error", async () => {
+    const none = await run({ readKey: async () => { throw new Error("ENOENT console.json"); } });
+    expect(failed(none.lines)).toEqual([3, 4]);
+    expect(none.lines[2]).toContain("no API key: ENOENT console.json");
+    const thrown = await run({ answers: { put: () => { throw new Error(`bad header Bearer ${SECRET}`); } } });
+    expect(thrown.lines[2]).toBe("failed  PUT /state: bad header Bearer <key>");
+  });
+  it("the command exits non-zero without a URL from the flag or the block", async () => {
+    const root = mkdtempSync(join(tmpdir(), "console-check-"));
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({ repo: "o/r", maintainer: "m", state_dir: join(root, "state"), app: { id: 1, installation_id: 1, private_key_path: join(root, "key.pem"), bot_login: "bot[bot]" }, credentials: { dir: join(root, "credentials") } }));
+    const r = spawnSync(process.execPath, ["tools/scheduler/bin/scheduler.ts", "console", "check", "--config", config], { encoding: "utf8", timeout: 25_000, env: { ...process.env, HOME: root } });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("no console URL");
+  }, 30_000);
 });

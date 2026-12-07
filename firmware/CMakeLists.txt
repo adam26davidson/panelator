@@ -25,5 +25,27 @@ else()
 endif()
 message(STATUS "panelator commit: ${PANELATOR_COMMIT}")
 
+# The execution mode (spec 128 AC-2): build.sh passes PANELATOR_WASM_MODE. aot has its own sdkconfig and defaults.
+set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
+if("$ENV{PANELATOR_WASM_MODE}" STREQUAL "aot")
+  list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults.aot")
+  set(SDKCONFIG "${CMAKE_CURRENT_LIST_DIR}/build/sdkconfig.aot")
+endif()
+
+# WAMR's options its Kconfig has none for: the thread manager only so that a running instance can be terminated; no
+# SIMD; the module's memory is not shrunk, so its size is what the module declares.
+set(WAMR_BUILD_THREAD_MGR 1)
+set(WAMR_BUILD_SIMD 0)
+set(WAMR_BUILD_SHRUNK_MEMORY 0)
+set(WAMR_BUILD_BULK_MEMORY 1)
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(panelator)
+
+# WAMR's Xtensa relocator (put_imm16_to_addr) writes an int16 through a pointer into a buffer it reads back as int32.
+# Under strict aliasing GCC drops the write whenever the field is not at address 3 mod 4, so AOT code runs with its
+# literal loads unrelocated. WAMR is third-party C: build all of it without the assumption, in aot builds only.
+if(CONFIG_WAMR_ENABLE_AOT)
+  idf_component_get_property(wamr_lib wasm-micro-runtime COMPONENT_LIB)
+  target_compile_options(${wamr_lib} PRIVATE -fno-strict-aliasing)
+endif()

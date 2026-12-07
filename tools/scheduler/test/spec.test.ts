@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { specPathFromIssueBody, withSpecPath } from "../src/spec/link.ts";
+import { SPEC_PATH_PATTERN, specPathFromIssueBody, withSpecPath } from "../src/spec/link.ts";
+import { schemaDir, validate } from "../src/schema/validate.ts";
 import { childSlugOfPath, parseChildEntries, parseChildren, parseSpec, stripChildren } from "../src/spec/parse.ts";
 
 const fx = (n: string) => readFileSync(join(import.meta.dirname, "fixtures", "specs", n), "utf8");
@@ -135,5 +136,18 @@ describe("withSpecPath (spec 071 AC-4)", () => {
   });
   it("returns a body with no line unchanged", () => {
     expect(withSpecPath("no link", "specs/031-x/spec.md")).toBe("no link");
+  });
+});
+
+describe("spec 148 AC-3: the schema's spec_path pattern is the line parser's", () => {
+  it("holds the same pattern and agrees on every sample path", () => {
+    const schema = JSON.parse(readFileSync(join(schemaDir, "spec-path.json"), "utf8"));
+    expect(schema.pattern).toBe(`^${SPEC_PATH_PATTERN}$`);
+    const paths = ["specs/148-x/spec.md", "specs/148-0x/spec.md", "specs/148-a-b-/spec.md", "specs/148--x/spec.md", "specs/148-/spec.md", "specs/148-X/spec.md", "specs/14-x/spec.md", "specs/148-x/other.md"];
+    paths.forEach((p, i) => {
+      const parsed = specPathFromIssueBody(`Spec: ${p}`) === p;
+      expect(validate("spec-path", p).ok).toBe(parsed);
+      expect(parsed).toBe(i < 3);
+    });
   });
 });

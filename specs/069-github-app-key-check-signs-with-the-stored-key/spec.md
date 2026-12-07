@@ -368,7 +368,7 @@ AC-1's, built by AC-7.
   for the installation token would let the wrong key pass) and passes with
   the probe. `cred check [<name>]` applies the same probe and index update
   and exits 1 when any check it ran failed.
-- AC-4. **The `telegram-get-me` probe is `getMe` with the stored token.**
+- AC-4. Amended by [160-telegram-probe-unauthorized-only-from-bot-api](../160-telegram-probe-unauthorized-only-from-bot-api/spec.md) AC-1: `failed: unauthorized` is reported only for a Bot API error object with code 401, and a failed status whose body is not a Bot API error object is `failed: connection failed (HTTP <status>, not a Bot API response)`. **The `telegram-get-me` probe is `getMe` with the stored token.**
   Given `telegram-bot` set to a JSON secret `{ bot_token, chat_id }` (the
   shape of spec 007 AC-1's credentials file, so `cred import` stores that
   file as it is), then the probe calls the fake Telegram's `getMe` with that
@@ -520,6 +520,8 @@ spec 030 writes them; section 1, "How this reaches `main`")
   leaves `kind` a free string and is not changed.
 
 ## 4. Amendments to earlier specs
+
+> Amended by [144-scheduler-used-by-in-the-marks](../144-scheduler-used-by-in-the-marks/spec.md) AC-2: spec 069 also amended spec 030 AC-2's `used_by` rule (AC-8: `scheduler` is a valid `used_by` for a `wrapper: none` entry the scheduler uses itself), which spec 144 marks on spec 030 AC-2.
 
 - Spec 030 AC-2 is marked `Amended by
   [069-github-app-key-check-signs-with-the-stored-key](../069-github-app-key-check-signs-with-the-stored-key/spec.md)

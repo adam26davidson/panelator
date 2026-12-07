@@ -127,3 +127,22 @@ describe("root README (spec 119)", () => {
     expect(readme).not.toContain("added when the hardware files move in");
   });
 });
+
+describe("root README (spec 142)", () => {
+  const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+  it("records that the predecessor is frozen and private, without a link", () => {
+    const readme = read("README.md");
+    const predecessor = section(readme, "Predecessor");
+    const named = `Panelator grows out of char-matrix-dashboard, a desktop dashboard that
+streamed 1-bit frames to the same panel over UDP. Its repository,
+\`adam26davidson/char-matrix-dashboard\`, is private.`;
+    const paragraph = `char-matrix-dashboard is frozen: the repository is archived and read-only,
+and its README points here. Issues and pull requests belong in panelator.`;
+    expect(flat(predecessor)).toContain(flat(named));
+    expect(flat(predecessor)).toContain(flat(paragraph));
+    // The predecessor is private, so a link to it is a 404 for public readers
+    // (spec 179, docs/decisions/0024-readme-names-private-predecessor-without-link.md).
+    expect(readme).not.toContain("github.com/adam26davidson/char-matrix-dashboard");
+  });
+});

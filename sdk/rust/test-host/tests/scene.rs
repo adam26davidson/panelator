@@ -500,3 +500,37 @@ fn the_binary_exits_0_on_a_match_1_on_a_difference_and_inspect_prints_the_declar
             .contains("load error")
     );
 }
+
+#[test]
+fn the_panel_and_a_placement_have_bounds_and_the_error_names_the_field() {
+    for (panel, ok) in [
+        ((0, 1), false),
+        ((16385, 1), false),
+        ((1, 16385), false),
+        ((16384, 1), true),
+        ((1, 16384), true),
+    ] {
+        let r = parse(&scene_json(panel, "[0]", &[]));
+        match r {
+            Ok(_) => assert!(ok, "panel {panel:?} was accepted"),
+            Err(e) => assert!(!ok && e.starts_with("panel:"), "panel {panel:?}: {e}"),
+        }
+    }
+    for ((w, h), ok) in [
+        ((0, 1), false),
+        ((4097, 1), false),
+        ((1, 4097), false),
+        ((4096, 1), true),
+        ((1, 4096), true),
+    ] {
+        let r = parse(&scene_json(
+            (8, 8),
+            "[0]",
+            &[placement("m", 0, 0, w, h, 0, 255)],
+        ));
+        match r {
+            Ok(_) => assert!(ok, "placement {w} by {h} was accepted"),
+            Err(e) => assert!(!ok && e.starts_with("placements[0]:"), "{w} by {h}: {e}"),
+        }
+    }
+}

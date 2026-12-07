@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { splitFrontmatter } from "../src/stages/definition.ts";
 import { validate } from "../src/schema/validate.ts";
+import { STAGE_PROFILES, implementationProfiles } from "../src/profiles/resolve.ts";
+import { agentsDir, repoRoot } from "../src/config.ts";
 
 const finding = {
   what: "duplicate pagination code",
@@ -37,7 +39,8 @@ describe("filer-result blocked_by and blocked_until (spec 066 AC-1)", () => {
   });
   it("rejects both together, and a block on escalate or merge_into", () => {
     expect(v({ ref: "1", outcome: "file", reason: "r", issue: { ...issue, blocked_by: [132], blocked_until: "x" } })).toBe(false);
-    const question = { kind: "product", text: "q", options: [{ label: "a", cost: "b" }], recommendation: "a" };
+    const question = { kind: "product", question: "q", options: [{ label: "a", cost: "b" }], recommendation: "a" };
+    expect(v({ ref: "1", outcome: "escalate", reason: "r", question, issue })).toBe(true);
     expect(v({ ref: "1", outcome: "escalate", reason: "r", question, issue: { ...issue, blocked_by: [132] } })).toBe(false);
     expect(v({ ref: "1", outcome: "merge_into", reason: "r", issue_number: 4, issue: { ...issue, blocked_until: "x" } })).toBe(false);
   });
@@ -61,6 +64,21 @@ describe("result schemas", () => {
       tasks: [{ id: "T1", description: "add module", files: ["tools/scheduler/src/a.ts"] }],
     });
     expect(r.ok).toBe(true);
+  });
+
+  it("keeps the plan domain enum and the profile directory in step (spec 154 AC-2)", () => {
+    const schema = JSON.parse(readFileSync(join(repoRoot, "schemas", "scheduler", "plan-result.json"), "utf8"));
+    const ready = schema.oneOf.find((b: any) => b.properties?.verdict?.enum?.includes("ready"));
+    const domains: string[] = ready.properties.domain.enum;
+    const impl = implementationProfiles(agentsDir);
+    expect(STAGE_PROFILES.length).toBeGreaterThan(0);
+    expect(impl.length).toBeGreaterThan(0);
+    for (const name of STAGE_PROFILES) {
+      expect(domains).not.toContain(name);
+      const r = validate("plan-result", { verdict: "ready", domain: name, tasks: [{ id: "T1", description: "add module", files: ["tools/scheduler/src/a.ts"] }] });
+      expect(r.ok).toBe(false);
+    }
+    for (const name of impl) expect(domains).toContain(name);
   });
 
   it("rejects a plan result whose task has no files", () => {
@@ -524,4 +542,22 @@ describe("spec 125: the blocked record and claim schemas", () => {
     expect(claim({}, { ...ev, by: "age" })).toBe(true);
     expect(claim({}, { ...ev, by: "path" })).toBe(false);
   });
+});
+
+describe("spec 148 AC-4: a slug starting with '-' is refused by every result schema", () => {
+  const sha = "a".repeat(40);
+  const screen = { name: "home", stories: ["home--default"], renders: ["home.png", "home.mobile.png", "home.tablet.png"] };
+  const cases: [Parameters<typeof validate>[0], (p: string) => unknown][] = [
+    ["spec-result", (p) => ({ verdict: "revised", spec_path: p, pr_number: 3, head_sha: sha })],
+    ["design-result", (p) => ({ verdict: "designed", spec_path: p, pr_number: 5, head_sha: sha, screens: [screen], findings: [] })],
+    ["fix-result", (p) => ({ head_sha: sha, addressed: [], spec_path: p })],
+  ];
+  for (const [name, make] of cases) {
+    it(name, () => {
+      expect(validate(name, make("specs/031-x/spec.md")).ok).toBe(true);
+      const bad = validate(name, make("specs/031--x/spec.md"));
+      expect(bad.ok).toBe(false);
+      expect(!bad.ok && bad.errors.join("\n")).toMatch(/\/spec_path.*pattern/);
+    });
+  }
 });

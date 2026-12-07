@@ -110,7 +110,7 @@ exist").
   backend)`. The reason reaches the plan's retry through the history as every
   stage failure reason does (spec 006 AC-1); nothing else carries it.
 
-- AC-4. **A test keeps the prompt in step with the profile directory.** Given
+- AC-4. Amended by [154-plan-domain-schema-refuses-stage-profiles](../154-plan-domain-schema-refuses-stage-profiles/spec.md) AC-1: its last bullet's driver test expects `result: invalid`, because the plan result schema refuses a stage profile before the I4 check, and AC-2 tests that refusal against the schema. **A test keeps the prompt in step with the profile directory.** Given
   `pnpm test`, then:
   - a test in `tools/scheduler/test/stages.test.ts` reads `plan.md`, finds the
     sentence beginning `The domains with an implementation profile today are:`,

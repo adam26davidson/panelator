@@ -128,7 +128,7 @@ contacts half calls. If spec 030's contacts half is built first, its PR
 builds AC-3 to AC-5 as given here and this spec's implementation adds only
 what is missing.
 
-- AC-1. Amended by [099-beyond-github-rest-on-the-credential-store](../099-beyond-github-rest-on-the-credential-store/spec.md) AC-8: the `gh` shim calls no gate and writes no `refused` line; the line's shape and writer stay for the first wrapper that calls `checkContact`. **A refused call is a line in the contacts log.** Given
+- AC-1. Amended by [159-redact-attached-short-flag-values](../159-redact-attached-short-flag-values/spec.md) AC-1: a content-carrying short flag's value is also omitted when attached to it (`-bVALUE`, `-b=VALUE`) or to a group of short flags (`-wbVALUE`, `-wb VALUE`), by the rules of AC-1 to AC-3 there. Amended by [099-beyond-github-rest-on-the-credential-store](../099-beyond-github-rest-on-the-credential-store/spec.md) AC-8: the `gh` shim calls no gate and writes no `refused` line; the line's shape and writer stay for the first wrapper that calls `checkContact`. **A refused call is a line in the contacts log.** Given
   `first_contact_needs_approval` is `true` and `contacts/parties.json` has
   no `github:other`, when the `gh` shim runs `gh issue create -R other/repo
   --title T --body B` in a run whose environment has `PANELATOR_ACTOR=implement`
@@ -241,7 +241,7 @@ The spec PR itself adds this file, marks spec 030 AC-11, AC-12, section 5
 and section 6 as section 4 gives them, and lists this spec under
 `## Children` in `docs/delivery-system-design.md`.
 
-`tools/scheduler/`, `agents/` and `schemas/` are sensitive paths; the
+`tools/scheduler/` and `agents/` are sensitive paths; the
 security review applies to the implementation PR (spec 006 AC-9). The change
 touches no gate's decision, bound, label rule or permission:
 `first_contact_needs_approval`, the parties list and `checkContact`'s

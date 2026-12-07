@@ -46,7 +46,10 @@ import { writeBlocked } from "../state/blocked.ts";
 import { emptyTelegram, writePaused, type PausedRecord } from "../state/paused.ts";
 import { savePatch } from "../state/patches.ts";
 import type { StatePaths } from "../state/paths.ts";
-import { answeredEntry, answeredForIssue, appendQuestionLog } from "../state/questions.ts";
+import { answeredEntry, answeredForIssue, appendQuestionLog, type QuestionLogEntry } from "../state/questions.ts";
+import { readJsonLines } from "../state/jsonl.ts";
+import type { TriageEntry } from "../filer/input.ts";
+import { rewriteLineage } from "../filer/lineage.ts";
 import { newRunId, runDir } from "../state/runs.ts";
 import { classOf } from "../shortlist/rank.ts";
 import type {
@@ -245,28 +248,53 @@ async function addedLines(worktree: string): Promise<string[]> {
 const ids = (lines: string[], re: RegExp): number[] => [...new Set(lines.flatMap((l) => [...l.matchAll(re)].map((m) => Number(m[1]))))].sort((a, b) => a - b);
 const oneLine = (text: string) => text.replace(/\s*\n\s*/g, " ").trim();
 
-/** AC-10, C7: every id the diff cites, verified only by an `answered` entry in the questions log for this issue. */
+/**
+ * Spec 145 AC-6: the one rule for a cited answer. It is verified for `issue` when the questions log has an `answered`
+ * entry for it on `issue`, or on an issue the filer's rewrite rows show was replaced (directly or through rewrites)
+ * by `issue`, answered no later than that rewrite. Reads the log and `findings/triage.jsonl`; writes nothing.
+ */
+async function citedAnswer(deps: DriverDeps, issue: number, id: number): Promise<{ entry: QuestionLogEntry; via?: { from: number; issues: number[] } } | null> {
+  const entry = await answeredEntry(deps.paths, id);
+  if (entry === null) return null;
+  if (entry.issue === issue) return { entry };
+  let rows: TriageEntry[] = [];
+  try {
+    rows = await readJsonLines<TriageEntry>(deps.paths.findingsTriage);
+  } catch {
+    return null;
+  }
+  const p = rewriteLineage(rows, issue).get(entry.issue);
+  if (!p) return null;
+  const answeredAt = Date.parse(entry.at);
+  const replaced = Date.parse(p.replacedAt);
+  if (!Number.isFinite(answeredAt) || !Number.isFinite(replaced) || answeredAt > replaced) return null;
+  return { entry, via: { from: entry.issue, issues: p.via } };
+}
+
+/** AC-10, C7: every id the diff cites, verified only by an `answered` entry in the questions log for this issue or an issue it replaced by rewrite (spec 145). */
 async function answeredQuestions(deps: DriverDeps, issue: number, worktree: string): Promise<string> {
   const cited = ids(await addedLines(worktree), CITED);
   if (!cited.length) return "(none)";
   const lines: string[] = [];
   for (const id of cited) {
-    const e = await answeredEntry(deps.paths, id);
-    const verified = e !== null && e.issue === issue;
-    lines.push(verified && e
-      ? `#${id}: verified. Question: ${(e.question?.question ?? "(not logged)").split("\n")[0]}. Answer: ${oneLine(e.answer ?? "")}`
-      : `#${id}: NOT verified; treat as no citation`);
+    const c = await citedAnswer(deps, issue, id);
+    if (!c) {
+      lines.push(`#${id}: NOT verified; treat as no citation`);
+      continue;
+    }
+    const how = c.via ? ` (asked on #${c.via.from}; rewritten as ${c.via.issues.map((n) => `#${n}`).join(", then as ")})` : "";
+    lines.push(`#${id}: verified${how ? how : "."}${how ? "." : ""} Question: ${(c.entry.question?.question ?? "(not logged)").split("\n")[0]}. Answer: ${oneLine(c.entry.answer ?? "")}`);
   }
   return lines.join("\n");
 }
 
-/** Task 6 ruling: an ADR an earlier fix recorded stays in scope on the issue PR when its added lines carry a verified mark. */
+/** Task 6 ruling: an ADR an earlier fix recorded stays in scope on the issue PR when its added lines carry a mark verified for this issue (citedAnswer). */
 async function verifiedDecisionFiles(deps: DriverDeps, issue: number, worktree: string): Promise<string[]> {
   const out: string[] = [];
   for (const [file, lines] of await addedLinesByFile(worktree)) {
     if (!file.startsWith(DECISIONS)) continue;
     for (const id of ids(lines, MARKED)) {
-      if ((await answeredEntry(deps.paths, id))?.issue === issue) {
+      if ((await citedAnswer(deps, issue, id)) !== null) {
         out.push(file);
         break;
       }
@@ -882,7 +910,16 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
       }
     } else {
       if (!rebase.ok) return { type: "rebase_conflict", detail: rebase.conflict };
-      if (rebase.moved) beforeRebase = before;
+      if (rebase.moved) {
+        if (stage === "fix") {
+          // Spec 149 AC-1: a fix starts on a pushed rebase, so its own plain push fast-forwards and no rebase is left to undo.
+          try { await pushRebased(deps, claim, before, stage); } catch (e) {
+            await gitOut(claim.worktree, "reset", "-q", "--hard", before);
+            throw e;
+          }
+          await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
+        } else beforeRebase = before;
+      }
     }
   }
 
@@ -1473,11 +1510,20 @@ async function rebasePush(deps: DriverDeps, claim: Claim): Promise<void> {
     return;
   }
   if (!rebase.moved) return;
+  await pushRebased(deps, claim, before);
+  claim.state.pendingSince = null;
+}
+
+/** Pushes the worktree's rebased head to the PR's branch with a lease on `before` and records it as the PR's head (spec 060 AC-8, spec 149 AC-1). */
+async function pushRebased(deps: DriverDeps, claim: Claim, before: string, stage?: AgentStageName): Promise<string> {
+  const pr = claim.state.pr;
+  if (!pr) throw new Error(`rebase push without a PR (issue ${claim.issue})`);
   const after = await worktreeHead(claim.worktree);
   const branch = branchOf(claim.state);
   await gitOut(claim.worktree, "push", `--force-with-lease=${branch}:${before}`, "origin", `HEAD:refs/heads/${branch}`);
-  claim.state = { ...claim.state, pr: { ...pr, head_sha: after }, pendingSince: null };
-  deps.log({ kind: "rebase-pushed", issue: claim.issue, from: before, to: after });
+  claim.state.pr = { ...pr, head_sha: after };
+  deps.log({ kind: "rebase-pushed", issue: claim.issue, ...(stage ? { stage } : {}), from: before, to: after });
+  return after;
 }
 
 /** Spec 070 AC-6: the chain's own step, not the `rerun_workflow` action kind. A refusal is logged; verify then waits for a run. */

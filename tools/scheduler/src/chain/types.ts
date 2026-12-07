@@ -81,6 +81,8 @@ export interface ChainState {
   designProblem: string | null;
   question: Question | null;
   askingStage: AskingStage | null;
+  /** Spec 139 AC-1: the asking stage's attempt while the question check runs; null for verify's question or an older claim. */
+  askingAttempt: number | null;
   /** The maintainer's replies not yet spent, each prefixed "Question #<id>: " (T3: a follow-up chain accumulates them). */
   answer: string | null;
   /** The newest answered question; `answerQuestionIds` holds every id of the chain, and `answerKind` the strongest kind that routed (spec 121 AC-3: a protected-change answer's is product). */

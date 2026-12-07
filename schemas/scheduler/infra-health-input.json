@@ -49,8 +49,19 @@
         "required": ["file", "skipped", "recovered", "offsets"],
         "additionalProperties": true
       }
+    },
+    "unreadable_files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string" },
+          "error": { "type": "string" }
+        },
+        "required": ["file", "error"]
+      }
     }
   },
-  "required": ["since", "events", "disk_sweep", "free_space", "agents", "service_log", "actions", "aws", "skipped_lines"],
+  "required": ["since", "events", "disk_sweep", "free_space", "agents", "service_log", "actions", "aws", "skipped_lines", "unreadable_files"],
   "additionalProperties": true
 }
