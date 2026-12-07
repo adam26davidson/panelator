@@ -52,7 +52,7 @@ async function githubApp(ctx: CheckContext): Promise<CheckResult> {
   }
 }
 
-/** Spec 069 AC-4: `getMe` with the stored bot token. */
+/** Spec 069 AC-4: `getMe` with the stored bot token. Spec 160 AC-1: only a Bot API 401 is `unauthorized`. */
 async function telegramGetMe(ctx: CheckContext): Promise<CheckResult> {
   const raw = await ctx.store.readSecret("telegram-bot");
   let parsed: { bot_token?: unknown; chat_id?: unknown };
@@ -67,7 +67,10 @@ async function telegramGetMe(ctx: CheckContext): Promise<CheckResult> {
     await new TelegramClient(token, Number(parsed.chat_id), ctx.telegramBaseUrl).getMe();
     return { status: "ok" };
   } catch (e) {
-    if (e instanceof TelegramApiError) return failed(e.error_code === 401 ? "unauthorized" : String(e.error_code || e.description));
+    if (e instanceof TelegramApiError) {
+      if (!e.bot_api && e.error_code) return failed(`connection failed (HTTP ${e.error_code}, not a Bot API response)`);
+      return failed(e.bot_api && e.error_code === 401 ? "unauthorized" : String(e.error_code || e.description));
+    }
     return failed((e as Error).message.split(token).join("<token>"));
   }
 }
