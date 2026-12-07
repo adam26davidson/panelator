@@ -368,7 +368,7 @@ AC-1's, built by AC-7.
   for the installation token would let the wrong key pass) and passes with
   the probe. `cred check [<name>]` applies the same probe and index update
   and exits 1 when any check it ran failed.
-- AC-4. **The `telegram-get-me` probe is `getMe` with the stored token.**
+- AC-4. Amended by [160-telegram-probe-unauthorized-only-from-bot-api](../160-telegram-probe-unauthorized-only-from-bot-api/spec.md) AC-1: `failed: unauthorized` is reported only for a Bot API error object with code 401, and a failed status whose body is not a Bot API error object is `failed: connection failed (HTTP <status>, not a Bot API response)`. **The `telegram-get-me` probe is `getMe` with the stored token.**
   Given `telegram-bot` set to a JSON secret `{ bot_token, chat_id }` (the
   shape of spec 007 AC-1's credentials file, so `cred import` stores that
   file as it is), then the probe calls the fake Telegram's `getMe` with that
