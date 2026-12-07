@@ -5,6 +5,7 @@ import {readJsonLines} from '../state/jsonl.ts';
 import type {StatePaths} from '../state/paths.ts';
 import type {GitHubClient} from '../github/client.ts';
 import type {Finding,IssueData} from '../types.ts';
+import {validate} from '../schema/validate.ts';
 /**
  * `duplicate_refs`: later unsettled records identical to this one; its decision settles them too (spec 019 AC-1, AC-2).
  * `rests_on_pr_closed`: an earlier discard of this ref rested on this PR, which closed unmerged (spec 025 AC-9).
@@ -14,6 +15,10 @@ export interface AbandonedRecord {ref:string;issue:IssueData;comments:unknown[];
 /** `issue_classes`: the exact class labels an issue decision may carry, so the model need not guess them (spec 018 AC-1). */
 export interface FilerInput {records:QueueRecord[];abandoned:AbandonedRecord[];open_issues:{number:number;title:string}[];cursor:number;issue_classes:string[];stops_pipeline_label:string}
 export interface TriageEntry {ref:string;outcome:string;reason:string;run_id:string;at:string;issue?:number;advisory?:string;failed?:boolean;finding?:Finding;attempt?:number;failure?:AdvisoryFailure;held?:boolean;capability_issue?:number;rests_on_pr?:number;stops_pipeline?:boolean;blocked_by?:number[];blocked_until?:string;rests_on_pr_state?:'merged'|'reoffer_limit';reoffered?:boolean}
+/** Every writer of the triage log calls this on the rows it is about to append, so none that fails `triage-entry` is written (spec 086 AC-9, spec 156). */
+export function checkTriageRows(rows:TriageEntry[]):void {
+ for(const row of rows){const v=validate('triage-entry',row);if(!v.ok)throw new Error(`invalid triage entry ${row.ref}: ${v.errors.join('; ')}`);}
+}
 /** `permission`: GitHub refused the App (403, the missing capability); `error`: anything else (spec 014 AC-5). */
 export type AdvisoryFailure='permission'|'error';
 /** Spec 014: a failed advisory is retried this many times in a row (per failure kind), then held. */
@@ -77,6 +82,7 @@ async function discardsToReoffer(d:FilerDeps,queue:unknown[],triage:TriageEntry[
   }
  }
  if(final.length) {
+  checkTriageRows(final);
   await appendFile(d.paths.findingsTriage,final.map(t=>JSON.stringify(t)+'\n').join(''));
   for(const t of final){triage.push(t);last.set(t.ref,t);}
  }
