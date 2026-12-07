@@ -42,7 +42,11 @@ describe("a flashing run (AC-12)", () => {
       tests: [
         { name: "boot-banner", status: "pass" },
         { name: "panel-boot", status: "pass" },
+        { name: "runtime-boot", status: "pass" },
+        { name: "golden-frames", status: "pass" },
+        { name: "call-budget", status: "pass" },
         { name: "frame-rate", status: "pass" },
+        { name: "runtime-steady", status: "pass" },
       ],
     });
     expect(r.flasher.calls.filter((c) => c.startsWith("flash"))).toHaveLength(1);
@@ -59,6 +63,17 @@ describe("a flashing run (AC-12)", () => {
     const p = rig([bootLines(SHA)]);
     await runHil(input({ kind: "pr" }), p.deps);
     expect(readLastGood(p.cache)).toBeNull();
+  });
+
+  it("never stores an aot image: a passing main run flashes the last-good image back (spec 128 AC-13)", async () => {
+    const r = rig([bootLines(SHA, "aot"), [banner(MAIN_SHA), status(MAIN_SHA, 11)]], { lastGood: MAIN_SHA });
+    const res = await runHil(input({ kind: "main", mode: "aot" }), r.deps);
+    expect(res).toMatchObject({ outcome: "pass", board: { firmware_sha: MAIN_SHA } });
+    expect(readLastGood(r.cache)?.commit).toBe(MAIN_SHA);
+    expect(r.flasher.calls.at(-1)).toMatch(/^flash:.*last-good$/);
+    const none = rig([bootLines(SHA, "aot")]);
+    await runHil(input({ kind: "main", mode: "aot" }), none.deps);
+    expect(readLastGood(none.cache)).toBeNull();
   });
 
   it("flashes the last-good image back after a pr run and reads the board after it", async () => {
