@@ -24,6 +24,7 @@ const qCapability: Question = { ...q, kind: "capability", question: "No GPU on t
 const qOther: Question = { ...q, kind: "other", question: "The suite cannot run here" };
 const revised: SpecResult = { verdict: "revised", spec_path: "specs/010-x/spec.md", pr_number: 8, head_sha: "f".repeat(40) };
 const pr8 = { number: 8, head_sha: "f".repeat(40) };
+const pr9 = { number: 9, head_sha: "d".repeat(40) };
 const plusH = (h: number) => new Date(Date.parse(AT) + h * 3_600_000).toISOString();
 
 function at(stage: ChainState["stage"], over: Partial<ChainState> = {}): ChainState {
@@ -1299,9 +1300,9 @@ describe("chain: every event in every stage (AC-27)", () => {
   }
 
   // A state that makes each stage's transitions meaningful: a PR, a plan, a pending question, a saved spec mode, a stage to resume.
-  function fixture(stage: ChainStage, track: "issue" | "spec", variant: Partial<ChainState>): ChainState {
+  function fixture(stage: ChainStage, track: "issue" | "spec" | "design", variant: Partial<ChainState>): ChainState {
     return at(stage, {
-      track, pr: track === "spec" ? pr8 : pr3, plan, specMode: "write", question: q, askingStage: "implement", resumeStage: "plan", pendingFixInput: "fix it",
+      track, pr: track === "spec" ? pr8 : track === "design" ? pr9 : pr3, plan, specMode: "write", question: q, askingStage: "implement", resumeStage: "plan", pendingFixInput: "fix it",
       ...variant,
     });
   }
@@ -1369,15 +1370,17 @@ describe("chain: every event in every stage (AC-27)", () => {
     const carriedEntry = { ...h("issue-1"), carried: "max budget reached" };
     const heldVariants: ChainState["heldWork"][] = [[], [h("issue-1")], [h("spec-1")], [h("issue-1"), h("spec-1")], [carriedEntry], [h("spec-1"), carriedEntry],
       // Spec 113 AC-5: closed-PR holds (with `pr`) on the spec, issue and design branches.
-      [{ ...h("spec-1"), pr: 5 }], [{ ...h("issue-1"), pr: 6 }], [{ ...h("design-1"), pr: 7 }], [{ ...h("spec-1"), pr: 5 }, { ...h("design-1"), pr: 7 }, h("issue-1")]];
+      [{ ...h("spec-1"), pr: 5 }], [{ ...h("issue-1"), pr: 6 }], [{ ...h("design-1"), pr: 7 }], [{ ...h("spec-1"), pr: 5 }, { ...h("design-1"), pr: 7 }, h("issue-1")],
+      // Spec 155 AC-4: an issue-1 hold beside a design-1 hold.
+      [h("issue-1"), h("design-1")], [carriedEntry, h("design-1")]];
     const ledger = (s: ChainState) => s.rescues + s.specRescues + s.replans + s.specRevisions;
     let carried = 0;
     let cleared = 0;
     let removed = 0;
     let set = 0;
     for (const stage of STAGES) {
-      for (const track of stage === "spec" ? (["spec"] as const) : (["issue", "spec"] as const)) {
-        const own = track === "spec" ? "spec-1" : "issue-1";
+      for (const track of stage === "spec" ? (["spec"] as const) : (["issue", "spec", "design"] as const)) {
+        const own = track === "spec" ? "spec-1" : track === "design" ? "design-1" : "issue-1";
         for (const variant of VARIANTS) {
           for (const heldWork of heldVariants) {
             const state = fixture(stage, track, { ...variant, heldWork });
@@ -1419,9 +1422,15 @@ describe("chain: every event in every stage (AC-27)", () => {
                   if (heldWork.length) { if (after.length) carried++; else cleared++; }
                   continue;
                 }
-                // The design-track rescue keeps a closed-PR hold on design-1 (spec 113 AC-5); every other escalation clears.
+                // Spec 155 AC-1: the design-track rescue removes the design-1 hold only (a closed-PR hold there stays, last).
                 if (r.state.rescues > state.rescues && r.state.track === "design") {
-                  expect(after, label).toEqual(heldWork.filter((x) => x.branch === "design-1" && x.pr !== undefined));
+                  expect(after, label).toEqual([...heldWork.filter((x) => x.branch !== "design-1"), ...heldWork.filter((x) => x.branch === "design-1" && x.pr !== undefined)]);
+                  if (heldWork.length) { if (after.length) carried++; else cleared++; }
+                  continue;
+                }
+                // Spec 155 AC-2: the design track's spec revision keeps the issue-1 holds only.
+                if (r.state.specRevisions > state.specRevisions && (state.track === "design" || state.stage === "design") && state.track !== "spec") {
+                  expect(after, label).toEqual(heldWork.filter((x) => x.branch === "issue-1"));
                   if (heldWork.length) { if (after.length) carried++; else cleared++; }
                   continue;
                 }
@@ -1711,7 +1720,6 @@ describe("chain: the design track (spec 029)", () => {
     verdict: "designed", spec_path: "specs/010-x/spec.md", pr_number: 9, head_sha: "d".repeat(40),
     screens: [{ name: "home", stories: ["home--default"], renders: ["a.png", "a.mobile.png", "a.tablet.png"] }],
   };
-  const pr9 = { number: 9, head_sha: "d".repeat(40) };
   const designOk = (scope: { ok: true } | { ok: false; violations: string[] }, result: DesignResult = designed): ChainEvent => ({ type: "stage_ok", stage: "design", result, scope, head: "d".repeat(40) });
   const gateFails = { type: "merge_result" as const, status: "merged" as const, specGate: { ok: false as const, gate: "ui-design" as const, reason: "missing home.tablet.png" } };
 
@@ -1760,6 +1768,30 @@ describe("chain: the design track (spec 029)", () => {
     expect(second.state).toMatchObject({ stage: "spec", track: "spec", specMode: "revise", specRevisions: 1, pr: null });
     expect(second.state.specProblem).toContain("the design stage could not satisfy the UI design section: missing home.tablet.png");
     expect(second.state.specProblem).toContain("UI-design gate still fails");
+  });
+  describe("held work on the design track (spec 155 AC-4)", () => {
+    const both = [{ branch: "issue-1", head: "a".repeat(40) }, { branch: "design-1", head: "b".repeat(40) }];
+    const failed = { type: "stage_failed", stage: "design", reason: "boom" } as const;
+    it("the design stage's second failure (the rescue) leaves the issue-1 hold", () => {
+      const r = transition(at("design", { track: "design", heldWork: both, implementFailures: 0, planFailures: 0, attempt: 2 }), failed);
+      expect(r.state.rescues).toBe(1);
+      expect(r.state.heldWork).toEqual([both[0]]);
+    });
+    it("the rescued design stage's second failure (the spec revision) leaves the issue-1 hold", () => {
+      const r = transition(at("design", { track: "design", rescues: 1, heldWork: both, attempt: 2 }), failed);
+      expect(r.state).toMatchObject({ stage: "spec", specMode: "revise", specRevisions: 1 });
+      expect(r.state.heldWork).toEqual([both[0]]);
+    });
+    it("a design PR merge with the gate failing at the design-revision bound leaves the issue-1 hold", () => {
+      const r = transition(at("merge", { track: "design", pr: pr9, heldWork: both }), gateFails, { designRevisions: 1 });
+      expect(r.state).toMatchObject({ stage: "spec", specMode: "revise" });
+      expect(r.state.heldWork).toEqual([both[0]]);
+    });
+    it("with the spec revisions used, the abandonment leaves nothing", () => {
+      const r = transition(at("merge", { track: "design", pr: pr9, heldWork: both, specRevisions: 2 }), gateFails, { designRevisions: 1 });
+      expect(r.state.stage).toBe("abandoned");
+      expect(r.state.heldWork).toEqual([]);
+    });
   });
   it("the bound honours transition's bounds parameter", () => {
     const r = transition(at("merge", { track: "design", pr: pr9 }), gateFails, { designRevisions: 4 });
