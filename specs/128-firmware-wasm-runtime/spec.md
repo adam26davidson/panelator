@@ -4,8 +4,9 @@ Status: written 2026-12-05 for issue #431, the planned child
 `firmware-wasm-runtime` of the v0 build design; a spec derived from its
 parent design needs no maintainer approval (delivery-system design section
 11). It marks as amended
-[spec 106](../106-firmware-project-and-hil/spec.md) AC-1, AC-7, AC-8 and
-AC-12 (what `build.sh` does before the container, the two builds in CI, one
+[spec 106](../106-firmware-project-and-hil/spec.md) AC-1, AC-6, AC-7, AC-8
+and AC-12 (what `build.sh` does before the container, what `check-host.sh`
+needs, builds and checks, the two builds in CI, one
 more dispatch input and two more steps in `hil.yml`, no last-good image from
 an `aot` run; AC-12 and AC-13 here) and
 [spec 123](../123-firmware-panel-driver/spec.md) AC-14 (the status lines
@@ -282,9 +283,9 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   `rust-toolchain.toml`), assembles the fixture modules, and in `aot` mode
   runs `build-wamrc.sh` and compiles every embedded module. The container
   step, the image file and the rule that no other script names
-  `espressif/idf` are unchanged. `check-host.sh` likewise builds the
-  widgets first, covers the new portable sources with clang-tidy, and runs
-  the host tests of AC-14.
+  `espressif/idf` are unchanged. Amending spec 106 AC-6: `check-host.sh`
+  likewise builds the widgets first, covers the new portable sources with
+  clang-tidy, and runs the host tests of AC-14.
 - AC-13. **CI and the HIL workflow.** Amending spec 106 AC-7: the `test`
   job's firmware build step, under the condition it has today, builds both
   modes (two runs of `build.sh`), after a step that restores
@@ -371,7 +372,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   unchanged. Given a placement line was seen (the widgets run), the test
   judges no speed: it passes when both lines carry the status fields of
   spec 123 AC-11 and of AC-18, `frames` rose from the first to the second,
-  and `fps` is in neither above `content_hz` plus `fps_tolerance` (the
+  and `fps` in neither line is above `content_hz` plus `fps_tolerance` (the
   loop never runs ahead of its rate). `fps` below `content_hz`,
   `frame_us_max` of a period or more and any rise of `late` do not fail
   it: whether a mode holds 60 Hz with headroom is

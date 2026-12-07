@@ -147,7 +147,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   and AC-4's line text for fixed inputs (the exact strings; a commit of
   maximal length and extreme counters never write past the buffer) and AC-4's
   rule as a table with every reset reason.
-- AC-6. Amended by [123-firmware-panel-driver](../123-firmware-panel-driver/spec.md) AC-4: the format check covers `.cpp` and `.hpp` files too and leaves out `firmware/managed_components/`. **clang-format and clang-tidy.** `firmware/.clang-format` and
+- AC-6. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-12: `check-host.sh` also needs the Rust toolchain of `rust-toolchain.toml` and the WAMR sources the host project fetches, builds the widget modules before its checks, and covers spec 128's portable sources and host tests with clang-tidy and `ctest`. Amended by [123-firmware-panel-driver](../123-firmware-panel-driver/spec.md) AC-4: the format check covers `.cpp` and `.hpp` files too and leaves out `firmware/managed_components/`. **clang-format and clang-tidy.** `firmware/.clang-format` and
   `firmware/.clang-tidy` (with `WarningsAsErrors: '*'`) are committed. Given
   `firmware/scripts/check-host.sh` runs where `cmake`, a C compiler,
   `clang-format-18` and `clang-tidy-18` exist, then it fails when
