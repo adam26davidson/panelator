@@ -69,6 +69,59 @@ describe("redactCommand (AC-1)", () => {
     }
     expect(redactCommand(["issue", "create", "--body=secret", "--title=t"])).toEqual(["issue", "create", "--body=<omitted>", "--title=<omitted>"]);
   });
+
+  // Each pair is [args, expected] as space-separated elements after `issue create`.
+  const check = (rows: [string, string][]) => {
+    for (const [args, expected] of rows) {
+      expect(redactCommand(["issue", "create", ...args.split(" ")]), args).toEqual(["issue", "create", ...expected.split(" ")]);
+    }
+  };
+
+  it("omits a content short flag's attached value (spec 159 AC-1)", () => {
+    check([
+      ["-bsecret", "-b<omitted>"],
+      ["-b=secret", "-b=<omitted>"],
+      ["-tTitle", "-t<omitted>"],
+      ["-fk=v", "-f<omitted>"],
+      ["-Fkey=@file", "-F<omitted>"],
+      ["-wbsecret", "-wb<omitted>"],
+      ["-wb=secret", "-wb=<omitted>"],
+      ["-lbug", "-lb<omitted>"],
+    ]);
+  });
+
+  it("omits the argument after one that can take a value (spec 159 AC-2)", () => {
+    check([
+      ["-wb secret", "-wb <omitted>"],
+      ["-wb -lsecret", "-wb <omitted>"],
+      ["-wb -tT", "-wb <omitted>"],
+      ["-wb --body=B", "-wb <omitted>"],
+    ]);
+  });
+
+  it("omits the next argument after an omitted or shortened one that can take a value (spec 159 AC-3)", () => {
+    check([
+      ["-wb --title T", "-wb <omitted> <omitted>"],
+      ["-Xpost -f title=x", "-Xpost <omitted> <omitted>"],
+      ["-Xpost -if title=x", "-Xpost <omitted> <omitted>"],
+      ["-Ro/edit -wb secret", "-Ro/edit <omitted> <omitted>"],
+      ["-fb secret", "-f<omitted> <omitted>"],
+      ["-f -b secret", "-f <omitted> <omitted>"],
+    ]);
+  });
+
+  it("leaves other single-dash arguments unchanged (spec 159 AC-4)", () => {
+    check(["-w", "-", "-5", "-a@me", "-Ro/r", "--web", "--repo=o/r", "-R o/r"].map((a) => [a, a]));
+  });
+
+  it("keeps today's forms (spec 159 AC-5)", () => {
+    check(["--body", "-b", "--body-file", "--title", "-t", "--field", "-f", "--raw-field", "-F", "--input"].map((f) => [`${f} secret`, `${f} <omitted>`]));
+    check([
+      ["-b --title", "-b <omitted>"],
+      ["--body=secret --title=t", "--body=<omitted> --title=<omitted>"],
+      ["-b", "-b"],
+    ]);
+  });
 });
 
 describe("a run's environment names its actor (AC-5)", () => {
