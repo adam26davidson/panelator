@@ -1,8 +1,9 @@
 # The workspace of the SDK, the test host and the widgets. The backend keeps its own workspace
-# (backend/) and the firmware is built by ESP-IDF; both are excluded.
+# (backend/) and the firmware is built by ESP-IDF; both are excluded, but for the firmware's one host tool, the
+# member that assembles its test fixtures.
 [workspace]
 resolver = "3"
-members = ["sdk/rust/panelator-widget", "sdk/rust/test-host", "widgets/spike-clock", "widgets/spike-scroll", "widgets/spike-image"]
+members = ["sdk/rust/panelator-widget", "sdk/rust/test-host", "widgets/spike-clock", "widgets/spike-scroll", "widgets/spike-image", "firmware/tools/assemble-fixtures"]
 exclude = ["backend", "firmware"]
 
 [workspace.package]
