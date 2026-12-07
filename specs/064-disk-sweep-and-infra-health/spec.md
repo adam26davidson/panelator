@@ -241,7 +241,7 @@ only, as in spec 059. The *stale leftovers* of a volume at an age are:
   minutes old, then it goes too; given it is 10 minutes old, it stays. A
   grep of `tools/scheduler/src` shows `fs.rm` with `recursive` on a temp-dir
   path only in `actions/sweep-volume.ts`.
-- AC-5. Amended by [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md) AC-8: the definition gains credentials `aws-sso` and the action `aws_scale`, the input gains `aws`, and the prompt handles the `aws_forecast_over_cap` alarm. **Infra health is a standing agent** (spec 030 AC-15, taken over).
+- AC-5. Amended by [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md) AC-8: the definition gains credentials `aws-sso` and the action `aws_scale`, the input gains `aws`, and the prompt handles the `aws_forecast_over_cap` alarm. Amended by [162-infra-health-counts-unclean-restarts](../162-infra-health-counts-unclean-restarts/spec.md) AC-3: the input also carries the service log's `started` lines and the `restarts` counts. **Infra health is a standing agent** (spec 030 AC-15, taken over).
   `agents/standing/infra-health.md`: standard tier (`model:
   claude-sonnet-5-5`, as the standard-tier stages), Claude, `worktree: none`,
   `profile: none`, `permission: no-prompt`, schedule `6h`, events
@@ -278,7 +278,7 @@ only, as in spec 059. The *stale leftovers* of a volume at an age are:
   is after the sweep or the maintainer has freed the volume. The follow-up
   spec of spec 030 section 2 extends this definition and prompt (spec 030
   AC-16), not replacing them.
-- AC-6. **The scheduler's own service is a resource too** (spec 030 AC-17,
+- AC-6. Amended by [162-infra-health-counts-unclean-restarts](../162-infra-health-counts-unclean-restarts/spec.md) AC-4: the restarts counted are the unclean ones (a start whose previous process wrote no stop), not the scheduler's self-update restarts after merges. **The scheduler's own service is a resource too** (spec 030 AC-17,
   taken over). `restart_service` is not an action kind: the scheduler is the
   only service and restarts itself after merges (spec 008 AC-2). Infra health
   files a finding when the tick summaries show the service restarting more
