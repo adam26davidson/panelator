@@ -136,7 +136,7 @@ export async function applyReflectionResult(d: ApplyDeps, a: { def: StandingDefi
   }
 
   // 6. `reflection.plan`, once per plan key.
-  const filed = linked.map((l) => l.issue);
+  const filed = linked.filter((l) => !l.existing).map((l) => l.issue);
   if (!recorded) await record(d.paths, "reflection.plan", at, { plan, plan_key: planKey, plan_issue: planIssue, filed, deferred }, { agent: def.name, run_id: runId });
   return { planIssue, filed, deferred };
 }
