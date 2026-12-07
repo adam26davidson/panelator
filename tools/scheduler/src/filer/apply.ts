@@ -5,7 +5,7 @@ import {record as recordEvt} from '../events/store.ts';
 import {createIssueRecorded} from '../events/filed.ts';
 import {BLOCKED_LABEL,blockedByComment,blockedUntilComment,hasBlockedUntilMarker,isDone,latestBlockedBy,parseBlockedBy} from './blocked.ts';
 import {neutraliseMarkers} from '../github/markers.ts';
-import {readJsonLines,recordKey,settledCursor,advisoryAttempts,isRestingDiscard,isCapabilityIssue,hasCapabilityClosedComment,ADVISORY_ATTEMPTS,CAPABILITY_MARKER,CAPABILITY_TITLE,CAPABILITY_CLOSED_MARKER,type AdvisoryFailure,type FilerDeps,type FilerInput,type TriageEntry} from './input.ts';
+import {readJsonLines,recordKey,settledCursor,advisoryAttempts,isRestingDiscard,checkTriageRows,isCapabilityIssue,hasCapabilityClosedComment,ADVISORY_ATTEMPTS,CAPABILITY_MARKER,CAPABILITY_TITLE,CAPABILITY_CLOSED_MARKER,type AdvisoryFailure,type FilerDeps,type FilerInput,type TriageEntry} from './input.ts';
 export interface Decision {ref:string;outcome:'discard'|'file'|'merge_into'|'escalate'|'security'|'retry'|'rewrite'|'close'|'defer';reason:string;issue?:{title:string;body:string;class:string;stops_pipeline?:boolean;blocked_by?:number[];blocked_until?:string};issue_number?:number;question?:Question;advisory?:{title:string;description:string;severity:'low'|'medium'|'high'|'critical'};rests_on_pr?:number}
 /** Model-written text reaches GitHub with no marker of any family in it (spec 014 AC-6, spec 066 AC-5, spec 076 AC-2). */
 const strip=neutraliseMarkers;
@@ -202,7 +202,7 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
   // `reoffered` is the copy's own: a new record riding on a re-offered entry has not used up a re-offer.
   const {reoffered:_entryReoffered,...shared}=row;
   const copies=row.failed?[]:(record?.duplicate_refs??[]).filter(ref=>!settled.has(ref)||reopened(ref)).map(ref=>({...shared,ref,reason:`same record as ref ${dec.ref}: ${row.reason}`,...(reopened(ref)?{reoffered:true}:{})}));
-  for(const c of [row,...copies]){const v=validate('triage-entry',c);if(!v.ok)throw new Error(`invalid triage entry ${c.ref}: ${v.errors.join('; ')}`);}
+  checkTriageRows([row,...copies]);
   await appendFile(d.paths.findingsTriage,[row,...copies].map(c=>JSON.stringify(c)+'\n').join(''));triage.push(row,...copies);
   for(const c of [row,...copies])await recordEvt(d.paths,'finding.triaged',c.at,c as unknown as Record<string,unknown>,{run_id:runId});
   // Logged once the decision is kept, so a settled ref or a batch that aborts earlier logs nothing (spec 018 AC-3).

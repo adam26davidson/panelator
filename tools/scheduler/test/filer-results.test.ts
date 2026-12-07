@@ -164,6 +164,30 @@ describe('a discard resting on a pull request (spec 025 AC-7 to AC-11)',()=>{
   expect(log).toHaveBeenCalledWith(expect.objectContaining({kind:'filer-reoffer-limit',ref:'1',pr:73}));
   const calls=gh.pullRequest.mock.calls.length;await buildFilerInput(d);expect(gh.pullRequest).toHaveBeenCalledTimes(calls);
  });
+ const resting=(ref:string,pr:number,extra:Record<string,unknown>={})=>JSON.stringify({ref,outcome:'discard',reason:'r',run_id:'run-0',at:'2026-10-26T00:00:00.000Z',rests_on_pr:pr,...extra})+'\n';
+ const unchecked=(ref:string)=>`invalid triage entry ${ref}: / must NOT have additional properties {"additionalProperty":"foo"}`;
+ it('does not append a merged row that fails triage-entry (spec 156 AC-2)',async()=>{
+  const {queue,d,merged,paths}=await setup();await queue(1);merged(73);
+  await appendFile(paths.findingsTriage,resting('1',73,{foo:1}));
+  const before=await readFile(paths.findingsTriage,'utf8');
+  await expect(buildFilerInput(d)).rejects.toThrow(new Error(unchecked('1')));
+  expect(await readFile(paths.findingsTriage,'utf8')).toBe(before);
+ });
+ it('does not append a re-offer-limit row that fails triage-entry (spec 156 AC-3)',async()=>{
+  const {queue,d,closed,paths}=await setup();await queue(1);closed(73);
+  let rows=resting('1',73);for(let i=0;i<REOFFER_LIMIT;i++)rows+=resting('1',73,{reoffered:true,...(i===REOFFER_LIMIT-1?{foo:1}:{})});
+  await appendFile(paths.findingsTriage,rows);
+  const before=await readFile(paths.findingsTriage,'utf8');
+  await expect(buildFilerInput(d)).rejects.toThrow(new Error(unchecked('1')));
+  expect(await readFile(paths.findingsTriage,'utf8')).toBe(before);
+ });
+ it('appends none of the final rows when one fails triage-entry (spec 156 AC-4)',async()=>{
+  const {queue,d,merged,paths}=await setup();await queue(2);merged(73);merged(74);
+  await appendFile(paths.findingsTriage,resting('1',73)+resting('2',74,{at:'2026-10-26T00:00:01.000Z',foo:1}));
+  const before=await readFile(paths.findingsTriage,'utf8');
+  await expect(buildFilerInput(d)).rejects.toThrow(new Error(unchecked('2')));
+  expect(await readFile(paths.findingsTriage,'utf8')).toBe(before);
+ });
  it('re-offered identical records collapse to one entry whose decision settles them all (spec 019)',async()=>{
   const {queue,d,discard,closed,triage}=await setup();await queue(3,()=>'same');
   const first=await buildFilerInput(d);expect(first.records).toHaveLength(1);expect(first.records[0].duplicate_refs).toEqual(['2','3']);
