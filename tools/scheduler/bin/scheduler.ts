@@ -67,7 +67,7 @@ const serviceLog = new ServiceLog(paths.serviceLog);
 const binDir = dirname(fileURLToPath(import.meta.url));
 const credStore=storeFromConfig(cfg);
 if(args[0]==='telegram-check'){
- try{console.log(await telegramCheck(cfg,undefined,credStore));process.exit(0);}catch(e){console.error((e as Error).message);process.exit(1);}
+ try{console.log(await telegramCheck(cfg,credStore));process.exit(0);}catch(e){console.error((e as Error).message);process.exit(1);}
 }
 
 /** I7: a configuration error the service cannot recover from by restarting; the unit's RestartPreventExitStatus=78 stops the loop. */
@@ -252,7 +252,7 @@ if(['param','agent','action','cred','contacts','board','firmware'].includes(args
       if(!kind)throw new Error('usage: board [back|bricked <reason>]; firmware [promote <tag>|demote <tag> <reason>]');
       const kindArgs:Record<string,unknown>=kind==='board_back'?{}:kind==='board_bricked'?{reason:words.slice(2).join(' ')}:kind==='firmware_promote'?{tag:target}:{tag:target,reason:words.slice(3).join(' ')};
       const log=(rec:Record<string,unknown>)=>new ServiceLog(paths.serviceLog).write(rec);
-      const firmware=cfg.firmware&&command==='firmware'?{gh:{setReleasePrerelease:async(tag:string,prerelease:boolean)=>(await remote()).setReleasePrerelease(tag,prerelease)},telegram:kind==='firmware_promote'?await startTelegram(cfg,log,undefined,credStore).catch(()=>null):null}:undefined;
+      const firmware=cfg.firmware&&command==='firmware'?{gh:{setReleasePrerelease:async(tag:string,prerelease:boolean)=>(await remote()).setReleasePrerelease(tag,prerelease)},telegram:kind==='firmware_promote'?await startTelegram(cfg,credStore,log).catch(()=>null):null}:undefined;
       const row=await applyAction({...ctx,firmware,repoDir:repoRoot,serviceLog:log},{agent:'maintainer',run_id:'command',kind,args:kindArgs,why:`Maintainer command line ${command} ${sub} request`},'maintainer');
       if(row.status!=='applied')throw new Error(row.reason);console.log(JSON.stringify(row));
     }
@@ -324,7 +324,7 @@ const gh = new GitHubClient(app.octokit, cfg.repo);
 const inhibitor = new SleepInhibitor({ enabled: cfg.systemd.inhibit, log: (rec) => serviceLog.write(rec) });
 // The lock never outlives the process, whatever path ends it.
 process.on("exit", () => inhibitor.release());
-const telegram=await startTelegram(cfg,rec=>serviceLog.write(rec),undefined,credStore);
+const telegram=await startTelegram(cfg,credStore,rec=>serviceLog.write(rec));
 // Spec 072 AC-2: the credentials this process reads from the store, fixed for its life.
 const fromStore=new Set<string>();
 if(appKeySource==='store')fromStore.add('github-app-key');
