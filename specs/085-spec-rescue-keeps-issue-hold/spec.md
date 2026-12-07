@@ -78,6 +78,8 @@ one transition's effect on one field and is reversible, so it is not an ADR
 
 ## 2. Out of scope
 
+> Amended by [155-design-escalation-keeps-issue-hold](../155-design-escalation-keeps-issue-hold/spec.md) AC-1 and AC-2: a design-track rescue removes only the `design-<n>` hold and the design track's spec revision keeps the `issue-<n>` hold, which settles the first bullet's open case.
+
 - The design track. Its rescue and its hand-over to a spec revision
   (spec 029 AC-4) still clear every hold; whether a design-track
   escalation should keep an `issue-<n>` hold is left to its own issue.
@@ -107,7 +109,7 @@ stuck stage with `specRescues` raised by one and the track set to `spec`
   the transition started from with the `spec-<n>` entry removed, every
   other entry unchanged and in its order, a carried entry on `issue-<n>`
   (spec 053) included.
-- AC-2. Amended by [113-retried-chain-starts-from-closed-pr](../113-retried-chain-starts-from-closed-pr/spec.md) AC-5: a closed-PR hold on `design-<n>` is kept into a design-track rescue of the design stage. **Every other escalation still clears every hold.** Given any
+- AC-2. Amended by [155-design-escalation-keeps-issue-hold](../155-design-escalation-keeps-issue-hold/spec.md) AC-1 and AC-2: a design-track rescue removes only the `design-<n>` entries and the design track's spec revision keeps the `issue-<n>` entries, so neither empties the list. Amended by [113-retried-chain-starts-from-closed-pr](../113-retried-chain-starts-from-closed-pr/spec.md) AC-5: a closed-PR hold on `design-<n>` is kept into a design-track rescue of the design stage. **Every other escalation still clears every hold.** Given any
   holds, when an `escalate` transition abandons the issue (the spec-track
   rescue already used), reruns a stage as an issue-track rescue, re-plans,
   revises the spec from the issue track, or runs a design-track rescue or
