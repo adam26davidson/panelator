@@ -173,7 +173,7 @@ AC-11 says.
   `first_contact`; the stage's own options stay in the comment and are not
   buttons. The question log entry (`schemas/scheduler/question-log-entry.json`)
   carries the request as `request`.
-- AC-5. **The scheduler acts on the answer before the stage resumes.** Given
+- AC-5. Amended by [175-mentions-are-first-contact](../175-mentions-are-first-contact/spec.md) AC-4: an approved `first_contact` request on the `github-mention` channel tells the resumed stage it may mention the account. **The scheduler acts on the answer before the stage resumes.** Given
   an answer (button or text) to a question with a request, then before the
   asking session resumes (spec 007 AC-13):
   - `first_contact`: an approval (`Approve`, or a text whose first word is
