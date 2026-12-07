@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { splitFrontmatter } from "../src/stages/definition.ts";
 import { validate } from "../src/schema/validate.ts";
+import { STAGE_PROFILES, implementationProfiles } from "../src/profiles/resolve.ts";
+import { agentsDir, repoRoot } from "../src/config.ts";
 
 const finding = {
   what: "duplicate pagination code",
@@ -62,6 +64,21 @@ describe("result schemas", () => {
       tasks: [{ id: "T1", description: "add module", files: ["tools/scheduler/src/a.ts"] }],
     });
     expect(r.ok).toBe(true);
+  });
+
+  it("keeps the plan domain enum and the profile directory in step (spec 154 AC-2)", () => {
+    const schema = JSON.parse(readFileSync(join(repoRoot, "schemas", "scheduler", "plan-result.json"), "utf8"));
+    const ready = schema.oneOf.find((b: any) => b.properties?.verdict?.enum?.includes("ready"));
+    const domains: string[] = ready.properties.domain.enum;
+    const impl = implementationProfiles(agentsDir);
+    expect(STAGE_PROFILES.length).toBeGreaterThan(0);
+    expect(impl.length).toBeGreaterThan(0);
+    for (const name of STAGE_PROFILES) {
+      expect(domains).not.toContain(name);
+      const r = validate("plan-result", { verdict: "ready", domain: name, tasks: [{ id: "T1", description: "add module", files: ["tools/scheduler/src/a.ts"] }] });
+      expect(r.ok).toBe(false);
+    }
+    for (const name of impl) expect(domains).toContain(name);
   });
 
   it("rejects a plan result whose task has no files", () => {
