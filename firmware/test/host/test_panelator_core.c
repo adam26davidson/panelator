@@ -43,10 +43,16 @@ static void test_status_exact(void) {
                    .late = 1,
                    .window_frames = 300,
                    .window_us = 5000400,
-                   .frame_us_max = 2100};
+                   .frame_us_max = 2100,
+                   .frame_us_avg = 900,
+                   .widgets_us_max = 700,
+                   .compose_us_max = 800,
+                   .overruns = 2,
+                   .stopped = 1};
   int n = pc_format_status(buf, sizeof buf, &s);
   const char* want = "panelator status sha=" SHA40
-                     " uptime_s=15 resets=2 free_heap=214000 free_psram=8300000 frames=899 late=1 fps=60.00 frame_us_max=2100";
+                     " uptime_s=15 resets=2 free_heap=214000 free_psram=8300000 frames=899 late=1 fps=60.00 frame_us_max=2100"
+                     " frame_us_avg=900 widgets_us_max=700 compose_us_max=800 overruns=2 stopped=1";
   TEST_ASSERT_EQUAL_STRING(want, buf);
   TEST_ASSERT_EQUAL_INT((int)strlen(want), n);
 }
@@ -57,6 +63,7 @@ static void test_status_without_panel(void) {
   pc_status_t s = {.sha = SHA40, .window_us = 5000000};
   TEST_ASSERT_GREATER_THAN_INT(0, pc_format_status(buf, sizeof buf, &s));
   TEST_ASSERT_NOT_NULL(strstr(buf, " free_psram=0 frames=0 late=0 fps=0.00 frame_us_max=0"));
+  TEST_ASSERT_NOT_NULL(strstr(buf, " frame_us_avg=0 widgets_us_max=0 compose_us_max=0 overruns=0 stopped=0"));
   s.window_us = 0;
   s.window_frames = 5;
   TEST_ASSERT_GREATER_THAN_INT(0, pc_format_status(buf, sizeof buf, &s));
@@ -98,7 +105,12 @@ static void test_maximal_values_fit(void) {
                    .late = UINT64_MAX,
                    .window_frames = UINT32_MAX,
                    .window_us = 1,
-                   .frame_us_max = UINT32_MAX};
+                   .frame_us_max = UINT32_MAX,
+                   .frame_us_avg = UINT32_MAX,
+                   .widgets_us_max = UINT32_MAX,
+                   .compose_us_max = UINT32_MAX,
+                   .overruns = UINT32_MAX,
+                   .stopped = UINT32_MAX};
   int n = pc_format_status(buf, sizeof buf, &s);
   TEST_ASSERT_GREATER_THAN_INT(0, n);
   TEST_ASSERT_LESS_THAN_INT((int)PC_LINE_MAX, n);
@@ -114,7 +126,12 @@ static void test_tight_buffers_never_overflow(void) {
                    .late = UINT64_MAX,
                    .window_frames = UINT32_MAX,
                    .window_us = 1,
-                   .frame_us_max = UINT32_MAX};
+                   .frame_us_max = UINT32_MAX,
+                   .frame_us_avg = UINT32_MAX,
+                   .widgets_us_max = UINT32_MAX,
+                   .compose_us_max = UINT32_MAX,
+                   .overruns = UINT32_MAX,
+                   .stopped = UINT32_MAX};
   pc_banner_t b = {SHA40 "-dirty", "v5.5.6", 16, 8, PC_RESET_SW};
   char full[PC_LINE_MAX];
   int sn = pc_format_status(full, sizeof full, &s);

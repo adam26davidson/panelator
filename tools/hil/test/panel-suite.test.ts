@@ -39,8 +39,10 @@ describe("what the suite expects (AC-12)", () => {
     expect(config.timeouts_s).toMatchObject({ panel: 10, frame_rate: 30 });
   });
 
-  it("runs boot-banner, panel-boot, frame-rate in that order", () => {
-    expect(suite.map((t) => t.name)).toEqual(["boot-banner", "panel-boot", "frame-rate"]);
+  it("runs the tests in their order (spec 128 AC-16, AC-17)", () => {
+    expect(suite.map((t) => t.name)).toEqual([
+      "boot-banner", "panel-boot", "runtime-boot", "golden-frames", "call-budget", "frame-rate", "runtime-steady",
+    ]);
   });
 });
 
