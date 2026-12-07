@@ -91,8 +91,8 @@ A one-paragraph prompt addition and a string prefix, cheap to reverse; no ADR
 - The other stages that receive the criteria as part of their profile section
   (spec, design, plan, implement, fix): they read the same added paragraph;
   nothing else in their prompts changes.
-- Profiles without a `review_criteria` key (backend): unchanged; their
-  `reviewCriteria` stays undefined.
+- Profiles whose `review_criteria` is `null` (backend, today): unchanged;
+  their `reviewCriteria` stays undefined.
 
 ## 3. Acceptance criteria
 
@@ -109,8 +109,8 @@ A one-paragraph prompt addition and a string prefix, cheap to reverse; no ADR
 
   with `<name>` and `<file>` filled in and the paragraph on one line. For the
   spec profile the form is `rule:agents/profiles/spec/review-criteria.md
-  criterion N`. A profile without `review_criteria` has `reviewCriteria`
-  undefined, as today.
+  criterion N`. A profile whose `review_criteria` is `null` or absent has
+  `reviewCriteria` undefined, as today.
 - AC-2. **The review prompt states the form.** Given `agents/stages/review.md`,
   then the sentence that says every finding must cite an acceptance criterion
   (AC-n) or a repository rule (rule:<where>) is followed by one that says a
