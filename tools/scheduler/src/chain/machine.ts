@@ -278,8 +278,10 @@ function escalate(state: ChainState, stuck: Stuck, reason: string, fixInput: str
   }
   // Spec 029 AC-4: the design track gets one rescue, then the spec agent revises the UI design section, then the issue is abandoned.
   if (s.track === "design" || stuck === "design") {
-    if (s.rescues < MAX_RESCUES) return rerun(s, stuck, fixInput, { ...rescue(s, "design"), rescues: s.rescues + 1, track: "design", heldWork: keepClosed(`design-${state.issue}`) });
-    const next = designToSpecRevise(s, reason);
+    if (s.rescues < MAX_RESCUES) return rerun(s, stuck, fixInput, { ...rescue(s, "design"), rescues: s.rescues + 1, track: "design",
+      // Spec 155 AC-1: the rescue reruns the stuck stage on design-<n>, so only that branch's hold goes (a closed-PR hold stays); other holds are kept.
+      heldWork: [...state.heldWork.filter((h) => h.branch !== `design-${state.issue}`), ...keepClosed(`design-${state.issue}`)] });
+    const next = designToSpecRevise(s, reason, state.heldWork);
     return next ?? abandon(s, stuck);
   }
   // Spec 053 AC-2: the rescue of an implement run continues from the work the stopped run carried.
@@ -304,13 +306,15 @@ function escalate(state: ChainState, stuck: Stuck, reason: string, fixInput: str
 }
 
 /** The record goes to the spec agent in `revise` mode with the design attempts as history, on the theory that the UI design section is unbuildable; null once the revisions are spent. */
-function designToSpecRevise(s: ChainState, reason: string): Step | null {
+function designToSpecRevise(s: ChainState, reason: string, holds: ChainState["heldWork"] = s.heldWork): Step | null {
   if (s.specRevisions >= MAX_SPEC_REVISIONS) return null;
   const problem = `the design stage could not satisfy the UI design section: ${reason}\n\nDesign attempts:\n${s.history.filter((h) => h.startsWith("design") || h.startsWith("fix") || h.startsWith("review")).join("\n")}`;
   const closes: Action[] = s.pr ? [{ type: "close_pr", pr: s.pr.number, branch: branchOf(s), comment: `Closed by the scheduler to revise the spec: ${clip(reason)}` }] : [];
   const next = toSpec(s, "revise", {
     pr: null, pendingFixInput: null, conflictPending: false, conflictRounds: 0, conflictRound: false, rescueRun: false, rescueOn: null, rescueFirstRun: false, decideInput: null, decidedQuestion: null, recordAnswer: false, securityPass: false,
-    designProblem: null, designRevisions: 0, fixes: 0, scopeViolations: 0, specProblem: problem, specRevisions: s.specRevisions + 1,
+    designProblem: null, designRevisions: 0, fixes: 0, scopeViolations: 0, specProblem: problem,
+    // Spec 155 AC-2: a fresh attempt on spec-<n> keeps only the issue-<n> holds.
+    heldWork: holds.filter((h) => h.branch === `issue-${s.issue}`), specRevisions: s.specRevisions + 1,
   });
   return { state: next.state, actions: [...closes, ...next.actions] };
 }

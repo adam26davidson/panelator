@@ -12,7 +12,7 @@ import { readAgentState } from '../src/standing/state.ts';
 import { runStandingAgent } from '../src/standing/run.ts';
 import { chainWorld, standingWorld, type ChainWorld } from "./helpers/e2e-routes.ts";
 import { withDesign } from "./helpers/repo-pair.ts";
-import { PARENT, repoFiles, PLAN, APPROVE, CHANGES, ask, SEND, agents, expectSettled, inputsOf, runsOf, rev, asksAfterPushing, kinds, recordWorlds } from "./helpers/e2e-chain.ts";
+import { PARENT, repoFiles, FAIL, PLAN, APPROVE, CHANGES, ask, SEND, agents, expectSettled, inputsOf, runsOf, rev, asksAfterPushing, kinds, recordWorlds } from "./helpers/e2e-chain.ts";
 
 // Leaves this file's worlds for e2e-event-kinds.test.ts (spec 026 AC-2).
 recordWorlds("e2e-9");
@@ -132,6 +132,60 @@ describe("end to end: the design stage (spec 029)", () => {
     expect(inputsOf(w, "plan")[1].history).toContain("spec merged, UI-design gate failed:");
     expect(inputsOf(w, "plan")[1].history).toContain(`${THIRD}.mobile.png`);
   }, 240_000);
+
+  describe("a design-track escalation keeps implement's work on issue-7 (spec 155 AC-5, AC-6)", () => {
+    const THIRD = "editor-saving";
+    const run = async (viaRevision: boolean) => {
+      let w!: ChainWorld;
+      const a = agents(() => w);
+      const held = { head: "" };
+      const starts: string[] = [];
+      const record = (r: StageRun) => {
+        const mark = `(maintainer answer, question #${w.questions()[0].id})`;
+        const text = uiSpec().replace("Screens: editor-empty, editor-populated", `Screens: editor-empty, editor-populated, ${THIRD}`).replace("Flow: open -> edit -> save.", `Flow: open -> edit -> save ${mark}.`);
+        return a.spec(12, { "specs/010-thing/spec.md": text })(r);
+      };
+      // The revision takes the added screen out of the Screens line again, so the gate passes on main.
+      const revise = (r: StageRun) => {
+        const mark = `(maintainer answer, question #${w.questions()[0].id})`;
+        return a.spec(15, { "specs/010-thing/spec.md": uiSpec().replace("Flow: open -> edit -> save.", `Flow: open -> edit -> save ${mark}.`) })(r);
+      };
+      w = await chainWorld({
+        files: uiFiles(true),
+        results: viaRevision
+          ? {
+            plan: [PLAN, PLAN], implement: [asksAfterPushing(() => w, ask("technical", "Does saving need its own screen?"), held), a.implement(13, { "a.txt": "pr 13\n" }, (r) => starts.push(rev(r)))],
+            "question-check": [SEND], spec: [record, revise], review: [APPROVE, APPROVE, APPROVE], design: [FAIL, FAIL, FAIL],
+          }
+          : {
+            plan: [PLAN, PLAN], implement: [asksAfterPushing(() => w, ask("technical", "Does saving need its own screen?"), held), a.implement(13, { "a.txt": "pr 13\n" }, (r) => starts.push(rev(r)))],
+            "question-check": [SEND], spec: [record], review: [APPROVE, APPROVE, APPROVE], design: [FAIL, FAIL, design(() => w, 14, { screens: [...SCREENS, THIRD] })],
+          },
+      });
+      await w.tick();
+      w.reply("Yes, a third screen.");
+      await w.tick();
+      await expectSettled(w);
+
+      expect(runsOf(w, "design")).toHaveLength(3);
+      // Exactly one design-track rescue: the rescue's runs use another model than the first two.
+      const models = runsOf(w, "design").map((r) => r.model);
+      expect(models.slice(0, 2)[0]).toBe(models[1]);
+      expect(models[2]).not.toBe(models[0]);
+      expect(inputsOf(w, "plan")[1].held_work).toContain(held.head);
+      expect(inputsOf(w, "plan")[1].held_work).toContain("issue-7");
+      expect(starts).toEqual([held.head]);
+      expect(runsOf(w, "implement")[1].branch).toBe("issue-7");
+      expect(kinds(w, "held-work-kept").length).toBeGreaterThanOrEqual(1);
+      for (const e of kinds(w, "held-work-kept")) expect(e).toMatchObject({ issue: 7, branch: "issue-7", head: held.head });
+      for (const k of ["stale-branch-dropped", "recovered-commits", "held-work-lost"]) expect(kinds(w, k)).toEqual([]);
+      expect(w.writes()).not.toContain("DELETE /repos/o/r/git/refs/heads/issue-7");
+      expect(w.mergeRequests).toEqual(viaRevision ? [12, 15, 13] : [12, 14, 13]);
+      expect(w.issueOpen).toBe(false);
+    };
+    it("the rescued design stage's PR merges and plan gets the held work (chain 1)", () => run(false), 240_000);
+    it("the rescued design stage fails too: the spec revision merges and plan gets the held work (chain 2)", () => run(true), 240_000);
+  });
 
   it("fails a design result with a screen of fewer than three renders as an invalid result, then accepts the retry (AC-2)", async () => {
     let w!: ChainWorld;
