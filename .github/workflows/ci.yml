@@ -80,8 +80,17 @@ jobs:
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
           fi
+      # wamrc is built from LLVM when it is not cached (spec 128 AC-2, AC-13): only a new pin or script builds it again.
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        if: steps.firmware_changes.outputs.build == 'true'
+        with:
+          path: ~/.cache/panelator-wamrc
+          key: wamrc-${{ runner.os }}-${{ hashFiles('firmware/wamr-commit.txt', 'firmware/scripts/build-wamrc.sh') }}
+      # Both execution modes, so that neither can rot.
       - name: Firmware build in the pinned container
         if: steps.firmware_changes.outputs.build == 'true'
         env:
           PANELATOR_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: firmware/scripts/build.sh
+        run: |
+          PANELATOR_WASM_MODE=interp firmware/scripts/build.sh
+          PANELATOR_WASM_MODE=aot firmware/scripts/build.sh

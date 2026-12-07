@@ -1,10 +1,14 @@
 import type { Board } from "../board.ts";
 import { bootBanner } from "./boot-banner.ts";
+import { callBudget } from "./call-budget.ts";
 import { frameRate } from "./frame-rate.ts";
+import { goldenFrames } from "./golden-frames.ts";
 import { panelBoot } from "./panel-boot.ts";
+import { runtimeBoot } from "./runtime-boot.ts";
+import { runtimeSteady } from "./runtime-steady.ts";
 
 export type TestOutcome =
-  | { status: "pass" }
+  | { status: "pass"; message?: string }
   | { status: "fail"; message: string; /** the board printed no banner at all */ noBanner?: boolean }
   | { status: "skip"; message?: string };
 
@@ -14,4 +18,4 @@ export interface HilTest {
 }
 
 /** The suite: one module per test. Every later firmware child adds its tests here. */
-export const suite: HilTest[] = [bootBanner, panelBoot, frameRate];
+export const suite: HilTest[] = [bootBanner, panelBoot, runtimeBoot, goldenFrames, callBudget, frameRate, runtimeSteady];
