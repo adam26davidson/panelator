@@ -47,6 +47,8 @@ Specifically:
 
 ## 2. Out of scope
 
+> Amended by [152-spec-006-ui-design-gate-runs-design-stage](../152-spec-006-ui-design-gate-runs-design-stage/spec.md) AC-3: spec E's first part, spec 029, runs the design stage instead of the park in the bullet on producing UI design artifacts, so spec 006 parks no issue and spec 029 AC-8 removed `needs-design-stage` from the issues it had parked.
+
 - Telegram, session resume on reply, and question reply buttons (spec A).
   Here the resumed stage is a fresh session that gets the question and the
   answer as input.
@@ -102,7 +104,7 @@ AC-10 second sentence, AC-13)
 - AC-3. **A third bound triggers a spec revision.** Given a re-plan has run,
   when a bound from AC-1 is hit again, then the spec stage runs in `revise`
   mode with the history as input.
-- AC-4. Amended by [075-spec-006-split-closes-issue](../075-spec-006-split-closes-issue/spec.md) AC-1: when spec-present fails after a split of spec 031 AC-9, the issue is closed `done` instead of the bound hit. **A merged spec PR is checked again, then the work goes on.** Given
+- AC-4. Amended by [075-spec-006-split-closes-issue](../075-spec-006-split-closes-issue/spec.md) AC-1: when spec-present fails after a split of spec 031 AC-9, the issue is closed `done` instead of the bound hit. Amended by [152-spec-006-ui-design-gate-runs-design-stage](../152-spec-006-ui-design-gate-runs-design-stage/spec.md) AC-1: when the UI-design gate fails after the merge, the design stage of spec 029 AC-1 runs with the claim kept, instead of `needs-design-stage` and a release. **A merged spec PR is checked again, then the work goes on.** Given
   the spec stage returns `revised` with a PR, then that PR goes through the
   scope check of AC-22, verify, review and merge. Review uses the `spec`
   profile; when the diff touches a sensitive path, the `security` review
@@ -482,7 +484,7 @@ AC-10 second sentence, AC-13)
   questions; no `needs-clarification` label is applied. Given a second
   `spec_gap` after an answered one, then it is a bound hit (AC-1). In each
   case the spec PR follows AC-4, then plan runs.
-- AC-20. **UI issues without designs wait for spec E.** Given a `web-ui` or
+- AC-20. Superseded by [152-spec-006-ui-design-gate-runs-design-stage](../152-spec-006-ui-design-gate-runs-design-stage/spec.md) AC-2: **UI issues without designs wait for spec E.** Given a `web-ui` or
   `widget` spec without its design artifacts, when shortlisted, then the issue
   receives `needs-design-stage` with a comment that spec E will provide the
   design stage. It is not claimed. The label is applied once, with no repeat
@@ -621,6 +623,8 @@ AC-10 second sentence, AC-13)
 ## 4. Chain changes
 
 > Amended by [075-spec-006-split-closes-issue](../075-spec-006-split-closes-issue/spec.md) AC-2: before the row "merge, spec track | merged, spec-present fails on `origin/main`", a split of spec 031 AC-9 deletes `spec-<issue>`, comments, closes the issue, removes the claim label and ends `done`.
+
+> Amended by [152-spec-006-ui-design-gate-runs-design-stage](../152-spec-006-ui-design-gate-runs-design-stage/spec.md) AC-4: the row "merge, spec track | merged, UI design missing on `origin/main`" reads "delete `spec-<issue>`; `design` stage on `design-<issue>` with the gate's reason, fresh design-revision count and stage counters; claim kept (spec 029 AC-1)".
 
 The spec 001 section 5 table, as amended. Rows not listed are unchanged. This
 table is the single source for the chain's transitions; the plan implements
