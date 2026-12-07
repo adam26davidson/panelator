@@ -1,4 +1,4 @@
-import { chmodSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
@@ -6,7 +6,7 @@ import { step } from "../src/chain/driver.ts";
 import type { ChainState } from "../src/chain/types.ts";
 import { readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { git, repoPair } from "./helpers/repo-pair.ts";
-import { at, commitIn, ghRoutes, head, inputOf, plan, prBehindMain, patchFiles, judgedAs, scriptedAdapter, UNREACHABLE, setup } from "./helpers/driver-harness.ts";
+import { at, commitIn, ghRoutes, head, inputOf, plan, prBehindMain, patchFiles, judgedAs, scriptedAdapter, UNREACHABLE, setup, onSpec7 } from "./helpers/driver-harness.ts";
 
 /** Spec 149: a fix run starts on a pushed rebase. */
 describe("driver: a fix run starts on a pushed rebase (spec 149)", () => {
@@ -114,4 +114,59 @@ describe("driver: a fix run starts on a pushed rebase (spec 149)", () => {
     expect(r.claim.state.history.join("\n")).not.toMatch(/pr mismatch/);
     expect(r.claim.state.pr?.head_sha).toBe(after);
   }, 60_000);
+
+  describe("a spec-track fix for a failed required check, on spec-7 behind a moved main (AC-5)", () => {
+    const FAILED = "A required check failed:\ntest\nFAIL x";
+    const specBehindMain = (pair: ReturnType<typeof repoPair>, wt: string) => {
+      onSpec7(pair, wt);
+      // The spec's parent must be a design for the unchanged head's diff to pass the spec PR's scope.
+      const spec = readFileSync(join(wt, "specs/010-thing/spec.md"), "utf8").replace(/^Parent: .*$/m, "Parent: docs/designs/thing.md");
+      commitIn(wt, { "specs/010-thing/spec.md": spec, "docs/designs/thing.md": "# Thing design\n" }, "spec parent");
+      git(wt, "push", "-q", "origin", "spec-7");
+      writeFileSync(join(pair.repo, "main.txt"), "main moved\n");
+      git(pair.repo, "add", "main.txt");
+      git(pair.repo, "commit", "-q", "-m", "main moved");
+      git(pair.repo, "push", "-q", "origin", "main");
+    };
+    const specSetup = async (fix: (run: StageRun) => unknown) => {
+      let pair!: ReturnType<typeof repoPair>;
+      let started = "";
+      const w = await setup(
+        () => ({ fix: [(run: StageRun) => { started = head(run.worktree); return fix(run); }] as never }),
+        (sha) => ghRoutes(sha, { prHead: undefined, headRef: "spec-7", prs: { 9: { headRef: "spec-7", head: () => git(pair.origin, "rev-parse", "spec-7").trim() } } }),
+        (p, wt) => { pair = p; specBehindMain(p, wt); },
+      );
+      const logs: Record<string, unknown>[] = [];
+      w.deps.log = (r) => { logs.push(r); };
+      const before = head(w.claim.worktree);
+      const c = at(w.claim, { stage: "fix", track: "spec", pr: { number: 9, head_sha: before }, pendingFixInput: FAILED, fixes: 1 });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      const after = (logs.find((l) => l.kind === "rebase-pushed") as { to: string } | undefined)?.to;
+      return { ...w, r, logs, before, after: after!, started, origin: () => remote(pair, "spec-7") };
+    };
+
+    it("an out_of_scope verdict on the pushed head binds and is judged by spec 060 AC-6", async () => {
+      const w = await specSetup((run) => ({ head_sha: head(run.worktree), addressed: [], out_of_scope: { cause: "chromium is missing on the runner", paths: [".github/workflows/ci.yml"] } }));
+      expect(w.after).toBeTruthy();
+      expect(w.after).not.toBe(w.before);
+      expect(w.started).toBe(w.after);
+      expect(w.origin()).toBe(w.after);
+      const history = w.r.claim.state.history.join("\n");
+      expect(history).not.toMatch(/pr mismatch/);
+      expect(history).not.toMatch(/out_of_scope ignored/);
+      expect(history).toContain("fix: cause outside the PR's scope: chromium is missing on the runner (paths: .github/workflows/ci.yml)");
+      expect(w.r.claim.state.pr?.head_sha).toBe(w.after);
+    }, 60_000);
+
+    it("a fix that returns the pushed head without a verdict is spec 101's unchanged head", async () => {
+      const w = await specSetup((run) => ({ head_sha: head(run.worktree), addressed: [] }));
+      expect(w.started).toBe(w.after);
+      expect(w.after).not.toBe(w.before);
+      const history = w.r.claim.state.history.join("\n");
+      expect(history).not.toMatch(/pr mismatch/);
+      expect(history).toContain("fix returned the head unchanged without a verdict");
+      expect(w.r.claim.state).toMatchObject({ stage: "verify", fixes: 2, unchangedWithoutVerdict: true, pr: { number: 9, head_sha: w.after } });
+    }, 60_000);
+  });
 });
