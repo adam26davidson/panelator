@@ -910,7 +910,16 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
       }
     } else {
       if (!rebase.ok) return { type: "rebase_conflict", detail: rebase.conflict };
-      if (rebase.moved) beforeRebase = before;
+      if (rebase.moved) {
+        if (stage === "fix") {
+          // Spec 149 AC-1: a fix starts on a pushed rebase, so its own plain push fast-forwards and no rebase is left to undo.
+          try { await pushRebased(deps, claim, before, stage); } catch (e) {
+            await gitOut(claim.worktree, "reset", "-q", "--hard", before);
+            throw e;
+          }
+          await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
+        } else beforeRebase = before;
+      }
     }
   }
 
@@ -1501,11 +1510,20 @@ async function rebasePush(deps: DriverDeps, claim: Claim): Promise<void> {
     return;
   }
   if (!rebase.moved) return;
+  await pushRebased(deps, claim, before);
+  claim.state.pendingSince = null;
+}
+
+/** Pushes the worktree's rebased head to the PR's branch with a lease on `before` and records it as the PR's head (spec 060 AC-8, spec 149 AC-1). */
+async function pushRebased(deps: DriverDeps, claim: Claim, before: string, stage?: AgentStageName): Promise<string> {
+  const pr = claim.state.pr;
+  if (!pr) throw new Error(`rebase push without a PR (issue ${claim.issue})`);
   const after = await worktreeHead(claim.worktree);
   const branch = branchOf(claim.state);
   await gitOut(claim.worktree, "push", `--force-with-lease=${branch}:${before}`, "origin", `HEAD:refs/heads/${branch}`);
-  claim.state = { ...claim.state, pr: { ...pr, head_sha: after }, pendingSince: null };
-  deps.log({ kind: "rebase-pushed", issue: claim.issue, from: before, to: after });
+  claim.state.pr = { ...pr, head_sha: after };
+  deps.log({ kind: "rebase-pushed", issue: claim.issue, ...(stage ? { stage } : {}), from: before, to: after });
+  return after;
 }
 
 /** Spec 070 AC-6: the chain's own step, not the `rerun_workflow` action kind. A refusal is logged; verify then waits for a run. */

@@ -58,6 +58,14 @@ ran, each with the output it observed, quoted rather than paraphrased where a cr
 output; a check the plan or spec names which the run did not make is stated as not run, never
 described as done.
 
+The worktree is on the pull request's head. When `main` had moved, the
+scheduler rebased the branch onto `origin/main` and pushed that rebase
+to the pull request before this run, so the head you start from is
+already on the remote branch: commit on it and push with a plain `git
+push`. Never force-push. If your push is still rejected, the branch moved
+while you worked: push nothing, return the head you have, and say so in
+`findings`.
+
 Address each item, run `pnpm test` from the repo root, commit and push. Write the JSON
 result to {{result_path}}: { "head_sha": "<40 hex>", "addressed": [0, 1], "spec_path": "specs/NNN-slug/spec.md", "findings": [] }
 where addressed lists the indices of the items you resolved. `spec_path` is optional: add it
