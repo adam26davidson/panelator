@@ -240,7 +240,7 @@ options while writing this spec.
 
 **Triage log**
 
-- AC-9. **Triage rows are checked before they are appended.** Given the
+- AC-9. Amended by [156-filer-resting-discard-rows-checked](../156-filer-resting-discard-rows-checked/spec.md) AC-1: the final resting-discard rows that `buildFilerInput` appends (`rests_on_pr_state` `merged` or `reoffer_limit`) are checked the same way before they are appended. **Triage rows are checked before they are appended.** Given the
   filer applying a batch, when it appends a decision's row and its copies
   to `findings/triage.jsonl`, then each is first passed to
   `validate('triage-entry', row)`; on a failure the filer throws `invalid
@@ -260,7 +260,7 @@ options while writing this spec.
 
 **All six**
 
-- AC-11. **Each schema compiles and is used.** Given the implementation's
+- AC-11. Amended by [156-filer-resting-discard-rows-checked](../156-filer-resting-discard-rows-checked/spec.md) AC-1: the `'triage-entry'` check is made in `checkTriageRows` in `filer/input.ts`, which `apply.ts` and `discardsToReoffer` call. **Each schema compiles and is used.** Given the implementation's
   source, then `validate` is called with `'parameter-definition'`
   (`definitions.ts`), `'parameters'` (`store.ts`), `'agent-state'`
   (`state.ts`), `'action-log-entry'` (`log.ts`) and `'triage-entry'`
