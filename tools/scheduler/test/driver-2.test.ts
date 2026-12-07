@@ -377,13 +377,14 @@ describe("driveChain", () => {
     expect(notifications).toEqual([]);
   }, 60_000);
 
-  it("fails a plan whose domain names a stage profile (spec 077 AC-2)", async () => {
+  it("refuses a plan whose domain names a stage profile at the result schema (spec 077 AC-2; spec 154 AC-1)", async () => {
     const spec = { ...plan, domain: "spec" };
     const { deps, claim, adapter } = await setup(() => ({ plan: [spec, { ...spec }] }));
     const c = await steps(deps, claim, 3);
     expect(adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-fable-5-2"]);
-    // plan-result.json's domain enum already refuses "spec" before the I4 check runs, so the plan fails as an invalid result.
-    expect(c.state.history.at(-1)).toMatch(/profile not available: spec|result: invalid/);
+    // plan-result.json's domain enum refuses a stage profile before the I4 check runs, so the plan fails as an invalid result.
+    expect(c.state.history.at(-1)).toContain("result: invalid");
+    expect(c.state.history.at(-1)).not.toContain("profile not available");
     expect(c.state).toMatchObject({ stage: "plan", rescues: 1, rescueRun: true });
   }, 60_000);
 });
