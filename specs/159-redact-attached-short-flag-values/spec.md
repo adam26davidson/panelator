@@ -57,20 +57,24 @@ another flag's attached value (`-lbug`, a label `bug`), the log shows
 `-lb<omitted>` and loses that label, which costs nothing, since the log is a
 record of the attempt and its `party` is a field of its own (spec 083 AC-1).
 
-*(agent's call)* When the first content letter is the argument's last
-character, the value may be the next argument (`-wb VALUE`), so the next
-argument is omitted too, with one exception: if the next argument is itself
-a content-carrying flag (`--title`, `-f`, `--body=…`, `-tT`), it is left for
-the loop to handle as a flag. Without the exception, `gh api … -Xpost -f
-title=x` would lose its `-f` to the `t` that ends `-Xpost` (an attached
-method, not a group) and then write `title=x` unredacted; with it, `-f`
-omits `title=x` as today. When the content letter really was a group's last
-flag and its value is a flag name (`-wb --title T`), the log shows the
-literal `--title` and omits `T`, which leaks no content.
+*(agent's call)* An argument *can take the next one as its value* when it is
+one of the ten flags of spec 083 AC-1, or a single-dash group (as above) whose
+last character is a content letter (`-wb VALUE`). Whenever an argument can,
+the next argument is replaced by `<omitted>`, whatever it looks like and
+whether or not the first argument was itself omitted or shortened. There is no
+exception for a next argument that looks like a flag, because the function
+cannot tell which reading is right, and this rule is safe under each:
 
-The two-character forms keep today's meaning exactly: `-b value` omits the
-next argument whatever it is, since pflag gives it to `-b` whatever it is
-(a body such as `- item` starts with a dash).
+- in `gh api … -Xpost -if title=x`, `-Xpost` is an attached method and only
+  looks like a group ending in `t`; `-if` is omitted as its possible value,
+  and because `-if` can itself take a value, `title=x` is omitted too;
+- in `pr create -fb secret` and `pr create -f -b secret`, `-f` is the boolean
+  `--fill`, so the content value belongs to the `b` after it, and `secret` is
+  omitted (today the second form writes it to the log).
+
+The cost is that a flag name or a harmless argument is sometimes omitted
+(`-Xpost -f title=x` logs as `-Xpost <omitted> <omitted>`), which loses
+nothing the log is for.
 
 ## 2. Out of scope
 
@@ -78,8 +82,10 @@ next argument whatever it is, since pflag gives it to `-b` whatever it is
   forms are `-b`, `-t`, `-f` and `-F`; `--input` and the other long forms
   have no other spelling that pflag accepts (cobra does not expand
   abbreviated long flags).
-- The `--flag=value` and separate-argument forms: unchanged, as are their
-  tests.
+- The `--flag=value` and separate-argument forms: they omit everything they
+  omit today, and their existing test is unchanged. The one difference is
+  that an omitted value which can itself take a value now omits the argument
+  after it too (section 1).
 - The `--` end-of-flags marker: arguments after it are treated by the same
   rules (a positional that looks like a short group may lose its tail, which
   only omits more).
@@ -89,11 +95,13 @@ next argument whatever it is, since pflag gives it to `-b` whatever it is
 
 ## 3. Acceptance criteria
 
-"Content flag" below means an argument that equals one of the ten flags of
-spec 083 AC-1, an argument starting with `--` whose part before its first
-`=` is one of them, or a single-dash argument of three or more characters
-whose second character is `b`, `t`, `f` or `F`. Each criterion is a call of
-`redactCommand` on `['issue', 'create', ...args]`, and the result is
+Below, a *group* is an argument that starts with one `-` (not `--`), is at
+least three characters long, has an ASCII letter as its second character and
+has `b`, `t`, `f` or `F` somewhere after the dash; those four are the
+*content letters*. An argument *can take a value* when it equals one of the
+ten flags of spec 083 AC-1 or is a group whose last character is a content
+letter. Each criterion is a call of `redactCommand` on
+`['issue', 'create', ...args]`, and the result is
 `['issue', 'create', ...expected]`.
 
 - AC-1. **A content short flag's attached value is omitted.** Given the
@@ -110,23 +118,29 @@ whose second character is `b`, `t`, `f` or `F`. Each criterion is a call of
   | `-wb=secret` | `-wb=<omitted>` |
   | `-lbug` | `-lb<omitted>` |
 
-  That is: for an argument that starts with one `-` (not `--`), whose second
-  character is an ASCII letter, which is at least three characters long and
-  in which some character after the dash is `b`, `t`, `f` or `F`, and where
-  the first such character is not the last character, the result keeps the
-  argument up to and including that character and then `=<omitted>` when
-  the next character is `=`, or `<omitted>` otherwise.
-- AC-2. **A group ending in a content letter omits the next argument.**
-  Given `-wb secret`, then the result is `-wb <omitted>` (two elements).
-  Given `-wb -lsecret`, then the result is `-wb <omitted>`. That is: for an
-  argument as in AC-1 whose first content letter is its last character, the
-  argument is kept as it is, and the next argument, when there is one and it
-  is not a content flag, is replaced by `<omitted>` and not examined further.
-- AC-3. **A content flag after such a group is handled as a flag.** Given
-  `-wb --title T`, then the result is `-wb --title <omitted>`. Given `-Xpost
-  -f title=x`, then the result is `-Xpost -f <omitted>`. Given `-wb
-  --body=B`, then the result is `-wb --body=<omitted>`. Given `-wb -tT`,
-  then the result is `-wb -t<omitted>`.
+  That is: for a group that does not follow an argument that can take a value
+  (AC-2), and whose first content letter is not its last character, the
+  result keeps the argument up to and including that letter and then
+  `=<omitted>` when the next character is `=`, or `<omitted>` otherwise.
+- AC-2. **The argument after one that can take a value is omitted.** Given
+  `-wb secret`, then the result is `-wb <omitted>` (two elements). Given
+  `-wb -lsecret`, `-wb -tT` or `-wb --body=B`, then the result is
+  `-wb <omitted>`. That is: every argument that follows an argument that can
+  take a value is replaced by `<omitted>`, whatever it is. A group that can
+  take a value and follows no such argument is kept as it is when its first
+  content letter is its last character, and shortened by AC-1 otherwise.
+- AC-3. **An omitted or shortened argument that can take a value still omits
+  the next one.** Given the args in the left column, then the result is the
+  right column (spaces separate elements):
+
+  | args | expected |
+  |---|---|
+  | `-wb --title T` | `-wb <omitted> <omitted>` |
+  | `-Xpost -f title=x` | `-Xpost <omitted> <omitted>` |
+  | `-Xpost -if title=x` | `-Xpost <omitted> <omitted>` |
+  | `-Ro/edit -wb secret` | `-Ro/edit <omitted> <omitted>` |
+  | `-fb secret` | `-f<omitted> <omitted>` |
+  | `-f -b secret` | `-f <omitted> <omitted>` |
 - AC-4. **Other single-dash arguments are unchanged.** Given each of `-w`,
   `-`, `-5`, `-a@me`, `-Ro/r`, `--web`, `--repo=o/r` and `-R o/r` (two
   elements), then the result equals the args.
@@ -151,14 +165,14 @@ whose second character is `b`, `t`, `f` or `F`. Each criterion is a call of
 
 This spec's implementation:
 
-- `tools/scheduler/src/contacts/log.ts`: `redactCommand` gains the rules of
-  AC-1 to AC-3, after its two existing branches (the long `=` form, then an
-  exact content flag with its next argument), so those keep their meaning
-  (AC-5). A helper `isContentFlag(arg)` (not exported) implements the
-  definition at the head of section 3 and is used for AC-2's exception; the
-  four short letters are derived from `CONTENT_FLAGS` (its two-character
-  entries), not listed a second time. The doc comment names spec 083 AC-1
-  and this spec.
+- `tools/scheduler/src/contacts/log.ts`: `redactCommand` decides each
+  position of the argv on its own: `<omitted>` when the argument before it,
+  as given, can take a value (AC-2, AC-3); otherwise the long `=` form as
+  today, or a group shortened by AC-1; otherwise the argument unchanged. A
+  helper (not exported) implements "can take a value" as defined at the head
+  of section 3; the four content letters are derived from `CONTENT_FLAGS`
+  (its two-character entries), not listed a second time. The doc comment
+  names spec 083 AC-1 and this spec.
 - `tools/scheduler/test/contacts-log.test.ts`: the `redactCommand (AC-1)`
   describe block keeps its case and gains one case per criterion AC-1 to
   AC-5 of this spec, with the tables and pairs above as data.
@@ -179,11 +193,11 @@ agent files are unchanged.
 `pnpm test` from the repository root, which runs the scheduler's tests, and
 `pnpm -F @panelator/scheduler typecheck`, which CI runs on the PR:
 
-- AC-1 to AC-4: the new `contacts-log.test.ts` cases pass. On `main` the
-  AC-1 and AC-2 cases and AC-3's `-wb -tT` fail, since `redactCommand`
-  returns those args unchanged; AC-3's other three cases and AC-4 pass on
-  `main` already, and guard against the new rules consuming a content flag
-  or touching an argument they should not.
+- AC-1 to AC-4: the new `contacts-log.test.ts` cases pass. On `main` every
+  AC-1, AC-2 and AC-3 case fails: `redactCommand` returns most of those args
+  unchanged, and omits less than the expected result for the rest. AC-4
+  passes on `main` already and guards against the new rules touching an
+  argument they should not.
 - AC-5: the existing case and the new AC-5 case pass.
 - AC-6: by reading spec 083 AC-1.
 
