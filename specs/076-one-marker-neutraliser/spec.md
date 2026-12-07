@@ -127,7 +127,7 @@ from the security review of PR #135).
   `neutraliseBlockMarkers` are removed and every caller uses
   `neutraliseMarkers`; the module's doc comment states the rule of AC-2 for
   any future writer.
-- AC-2. **Every writer neutralises everything but its own marker.** Given a
+- AC-2. Amended by [175-agents-mention-no-outside-account](../175-agents-mention-no-outside-account/spec.md) AC-2: writers 1 to 4 also neutralise every live @mention in the text they post (neutraliseModelText), and the Telegram answer comment keeps the maintainer's mentions. **Every writer neutralises everything but its own marker.** Given a
   writer below posting text that contains a marker of every family the
   scheduler uses (`panelator-finding`, `panelator-security-finding`,
   `panelator-capability`, `panelator-capability-closed`, `panelator-child`,
@@ -177,7 +177,7 @@ from the security review of PR #135).
   a crash), then nothing is posted, as today. The guard uses the same pattern
   as the existing-issue lookup (spec 008 AC-18): the whole marker, with the
   ref escaped, on text by the App bot login.
-- AC-5. **The reflection follows the same rule.** Spec 028 AC-6 and AC-7 are
+- AC-5. Amended by [175-agents-mention-no-outside-account](../175-agents-mention-no-outside-account/spec.md) AC-2: the reflection's model-written texts also have every live @mention neutralised (neutraliseModelText). **The reflection follows the same rule.** Spec 028 AC-6 and AC-7 are
   marked (section 4): every model-written text the reflection posts (the plan
   issue's body other than its marker, the `existing_issue` comment, the
   closing comment, an item issue's title and body) passes through
