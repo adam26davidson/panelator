@@ -248,6 +248,37 @@ describe("the telegram-get-me probe (AC-4)", () => {
     expect(JSON.stringify(await t.store.readIndex())).not.toContain(TOKEN);
     expect(JSON.stringify(r)).not.toContain(TOKEN);
   });
+  it("says unauthorized only for a Bot API 401; another body is a connection failure (spec 160 AC-1)", async () => {
+    const t = await setup(undefined, true);
+    const e = entry(t.catalogue, "telegram-bot");
+    await t.store.writeSecret("telegram-bot", TELEGRAM_SECRET, "maintainer");
+    const expectFailed = async (reason: string) => {
+      const r = await runCheck(e, t.probe);
+      expect(r).toEqual({ status: "failed", reason });
+      const index = await t.store.readIndex();
+      expect(index["telegram-bot"].last_check).toBe(`failed: ${reason}`);
+      expect(JSON.stringify([r, index])).not.toContain(TOKEN);
+    };
+    const html = "<html><body>Sign in to this network</body></html>";
+    const cases: [number, string | undefined, string][] = [
+      [401, undefined, "unauthorized"],
+      [401, html, "connection failed (HTTP 401, not a Bot API response)"],
+      [401, "{}", "connection failed (HTTP 401, not a Bot API response)"],
+      [404, html, "connection failed (HTTP 404, not a Bot API response)"],
+      [502, html, "connection failed (HTTP 502, not a Bot API response)"],
+      [404, undefined, "404"],
+      [500, undefined, "500"],
+    ];
+    for (const [code, body, reason] of cases) {
+      t.tg!.fail("getMe", code, 1, body);
+      await expectFailed(reason);
+    }
+    // A port that was bound and then released has no listener, so fetch throws.
+    const gone = await fakeTelegram();
+    await gone.close();
+    t.probe.telegramBaseUrl = gone.url;
+    await expectFailed("connection failed");
+  });
 });
 
 describe("the store (AC-7)", () => {
