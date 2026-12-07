@@ -114,7 +114,7 @@ the open reservations in the ledger (AC-6).
   calls AWS only through the `aws` command with `--profile <profile>` and
   `--region <region>`, never through an SDK, so the credential stays the
   CLI's and F2 can wrap it as it wraps `gh`.
-- AC-2. **The identity is checked before anything else.** Given the block is
+- AC-2. Amended by [173-aws-commands-check-identity-quietly](../173-aws-commands-check-identity-quietly/spec.md) AC-2: the aws-check, aws and aws pull commands check the identity without logging the change of state or notifying. **The identity is checked before anything else.** Given the block is
   present, when the service starts and before each pull, then the scheduler
   runs `aws sts get-caller-identity`; given it returns the configured
   `account_id`, then AWS is on. Given it fails (no profile, an expired SSO
