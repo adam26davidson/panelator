@@ -230,7 +230,7 @@ applies to it.
   `plan.md` reads as the work of an earlier run of this issue (before a
   question, or of a chain that was abandoned and retried), and the line of
   `agents/stages/implement.md` adds the same case to the two it names.
-- AC-5. **What clears the hold.** Given a closed-PR hold, then:
+- AC-5. Amended by [155-design-escalation-keeps-issue-hold](../155-design-escalation-keeps-issue-hold/spec.md) AC-1 and AC-2: a design-track rescue also keeps every hold not on `design-<n>`, and the design track's spec revision keeps the `issue-<n>` holds instead of emptying the list. **What clears the hold.** Given a closed-PR hold, then:
   - it is removed when a PR binds on its branch (spec 040 AC-2);
   - it survives the stage's failure (the stage is not the asking stage, so
     spec 040 AC-3 does not drop it) and a quota postponement;
