@@ -15,7 +15,7 @@ import {eventsWake,initializeAgents,readAgentState,runningUnits} from '../standi
 import {parseDuration} from '../standing/registry.ts';
 import {runStandingAgent} from '../standing/run.ts';
 import type {MetricDefinition} from '../metrics/definitions.ts';
-import {CAPABILITY_CLOSED_MARKER,isCapabilityIssue} from '../filer/input.ts';
+import {CAPABILITY_CLOSED_MARKER,hasCapabilityClosedComment,isCapabilityIssue} from '../filer/input.ts';
 import type {StandingDefinition} from '../types.ts';
 import type {ParameterStore} from '../parameters/store.ts';
 import {hasSubscriber,watchMainChecks} from '../standing/events.ts';
@@ -511,7 +511,7 @@ export class Scheduler {
       });
     }
     // The closing comment carries a marker, so a close that failed after commenting does not comment again.
-    if (!(await d.gh.listComments(rec.issue)).some((c) => c.body.includes(CAPABILITY_CLOSED_MARKER)))
+    if (!hasCapabilityClosedComment(await d.gh.listComments(rec.issue), d.botLogin))
       await d.gh.comment(rec.issue, `Answered: the scheduler closes this capability issue and retries the held security findings now. If the advisory still fails, they are held again under a new issue.\n\n${CAPABILITY_CLOSED_MARKER}`);
     await d.gh.closeIssue(rec.issue, "");
     await d.gh.removeLabel(rec.issue, NEEDS_DECISION_LABEL);

@@ -113,6 +113,53 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     expect(gh.calls.filter((c) => c.method === "POST" && c.url === "/repos/o/r/issues/7/comments")).toHaveLength(1);
   }, 30_000);
 
+  it("posts its closing comment when only the maintainer's comment carries the closed marker (spec 153 AC-4)", async () => {
+    const capability = { ...waiting(), title: "The GitHub App cannot create draft security advisories", body: "Capability needed\n\n<!-- panelator-capability:security-advisories -->" };
+    const rs = routes([capability], {}, { 7: [comment(500, BOT_LOGIN, "2026-10-12T08:00:00Z", "q"), comment(501, ME, "2026-10-12T09:00:00Z", "Granted."), comment(502, ME, "2026-10-12T09:30:00Z", "quoted <!-- panelator-capability-closed -->")] });
+    rs.push({ method: "PATCH", path: /^\/repos\/o\/r\/issues\/7$/, reply: () => ({ body: {} }) });
+    const { s, gh, paths, deps } = await setup(rs, 1, firstStep);
+    const events: unknown[] = [];
+    // Each event records whether the issue was already closed when it was emitted (round 2, 4).
+    deps.emitEvent = async (event, payload) => { events.push({ event, payload, closed: gh.calls.some((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7") }); };
+    const capQ: Question = { kind: "capability", question: "Grant the App security advisories write?", options: [{ label: "grant", cost: "two minutes" }], recommendation: "grant" };
+    await writePaused(paths, record({ question: capQ, asking_stage: "spec", state: { ...pausedState(), askingStage: "spec", question: capQ } }));
+    const t = await s.tick();
+    await settled(s);
+    expect(t.claimed).toEqual([]);
+    expect(await listClaims(paths)).toEqual([]);
+    expect(await listPaused(paths)).toEqual([]);
+    expect(gh.calls.filter((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7")).toEqual([expect.objectContaining({ body: expect.objectContaining({ state: "closed" }) })]);
+    expect(labelCalls(gh, 7)).toEqual(["-needs-decision"]);
+    expect(logLines(paths).filter((e) => e.event === "answered")).toEqual([expect.objectContaining({ issue: 7, question_comment_id: 500, reply_comment_id: 501, answer: "Granted." })]);
+    expect(events).toEqual([{ event: "maintainer_reply", payload: { issue: 7, question_id: 500 }, closed: true }, { event: "capability_answered", payload: { issue: 7, question_id: 500 }, closed: true }]);
+    expect(gh.calls.filter((c) => c.method === "POST" && c.url === "/repos/o/r/issues/7/comments")).toHaveLength(1);
+    expect(JSON.stringify(gh.calls.find((c) => c.method === "POST" && c.url === "/repos/o/r/issues/7/comments")?.body)).toContain("<!-- panelator-capability-closed -->");
+  }, 30_000);
+
+
+  it("posts no closing comment when the App already wrote one carrying the closed marker (spec 153 AC-5)", async () => {
+    const capability = { ...waiting(), title: "The GitHub App cannot create draft security advisories", body: "Capability needed\n\n<!-- panelator-capability:security-advisories -->" };
+    const rs = routes([capability], {}, { 7: [comment(500, BOT_LOGIN, "2026-10-12T08:00:00Z", "q"), comment(501, ME, "2026-10-12T09:00:00Z", "Granted."), comment(502, BOT_LOGIN, "2026-10-12T09:30:00Z", "done <!-- panelator-capability-closed -->")] });
+    rs.push({ method: "PATCH", path: /^\/repos\/o\/r\/issues\/7$/, reply: () => ({ body: {} }) });
+    const { s, gh, paths, deps } = await setup(rs, 1, firstStep);
+    const events: unknown[] = [];
+    // Each event records whether the issue was already closed when it was emitted (round 2, 4).
+    deps.emitEvent = async (event, payload) => { events.push({ event, payload, closed: gh.calls.some((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7") }); };
+    const capQ: Question = { kind: "capability", question: "Grant the App security advisories write?", options: [{ label: "grant", cost: "two minutes" }], recommendation: "grant" };
+    await writePaused(paths, record({ question: capQ, asking_stage: "spec", state: { ...pausedState(), askingStage: "spec", question: capQ } }));
+    const t = await s.tick();
+    await settled(s);
+    expect(t.claimed).toEqual([]);
+    expect(await listClaims(paths)).toEqual([]);
+    expect(await listPaused(paths)).toEqual([]);
+    expect(gh.calls.filter((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7")).toEqual([expect.objectContaining({ body: expect.objectContaining({ state: "closed" }) })]);
+    expect(labelCalls(gh, 7)).toEqual(["-needs-decision"]);
+    expect(logLines(paths).filter((e) => e.event === "answered")).toEqual([expect.objectContaining({ issue: 7, question_comment_id: 500, reply_comment_id: 501, answer: "Granted." })]);
+    expect(events).toEqual([{ event: "maintainer_reply", payload: { issue: 7, question_id: 500 }, closed: true }, { event: "capability_answered", payload: { issue: 7, question_id: 500 }, closed: true }]);
+    expect(gh.calls.filter((c) => c.method === "POST" && c.url === "/repos/o/r/issues/7/comments")).toHaveLength(0);
+  }, 30_000);
+
+
   it("resumes a capability issue whose paused question is not a capability question (round 2, 1)", async () => {
     const capability = { ...waiting(), title: "The GitHub App cannot create draft security advisories", body: "Capability needed\n\n<!-- panelator-capability:security-advisories -->" };
     const rs = routes([capability], {}, { 7: [comment(500, BOT_LOGIN, "2026-10-12T08:00:00Z", "q"), comment(501, ME, "2026-10-12T09:00:00Z", "Yes, build the fallback.")] });

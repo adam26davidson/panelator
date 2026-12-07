@@ -271,10 +271,21 @@ it('discarding the last held ref closes the capability issue; a close already co
  for(let i=0;i<3;i++)await run(i);
  gh.listOpenIssuesByAuthor.mockResolvedValue([{...capIssue,labels:[]}] as never);
  clock.plus(25*3600000);
- gh.listComments.mockResolvedValue([{body:'done <!-- panelator-capability-closed -->'}] as never);
+ gh.listComments.mockResolvedValue([{author:'bot',body:'done <!-- panelator-capability-closed -->'}] as never);
  const probe=await buildFilerInput(d);
  await applyFilerResult(d,'discard',probe,{summary:'s',decisions:[{ref:'1',outcome:'discard',reason:'false positive'}]});
  expect(gh.closeIssue).toHaveBeenCalledWith(42,'');expect(gh.comment).not.toHaveBeenCalled();
+});
+it('comments again when only another account carried the closed marker (spec 153 AC-2)',async()=>{
+ const {d,gh,clock,run}=await securitySetup([secret]);
+ gh.createDraftSecurityAdvisory.mockRejectedValue(denied());
+ for(let i=0;i<3;i++)await run(i);
+ gh.listOpenIssuesByAuthor.mockResolvedValue([{...capIssue,labels:[]}] as never);
+ clock.plus(25*3600000);
+ gh.listComments.mockResolvedValue([{author:'maintainer',body:'done <!-- panelator-capability-closed -->'}] as never);
+ const probe=await buildFilerInput(d);
+ await applyFilerResult(d,'discard',probe,{summary:'s',decisions:[{ref:'1',outcome:'discard',reason:'false positive'}]});
+ expect(gh.closeIssue).toHaveBeenCalledWith(42,'');expect(gh.comment).toHaveBeenCalledTimes(1);expect((gh.comment.mock.calls as unknown as string[][])[0][1]).toContain('<!-- panelator-capability-closed -->');
 });
 // Spec 018: the filer's class labels.
 const live=['class:product','class:bug','class:tooling','class:dependency'];
