@@ -1,11 +1,19 @@
 // The sequence of a HIL run: the flashing run of spec 106 AC-12, the soak run of AC-15, the build-failed run of
 // AC-11, all under the board lock of AC-9. Hardware, clock, lock and files are injected.
-import { LiveBoard, Log } from "./board.ts";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LiveBoard, Log, type BoardRelay } from "./board.ts";
 import type { BoardConfig, Mode } from "./config.ts";
+import { readFlasherArgs } from "./flasher-args.ts";
+import type { ExtraImage } from "./flasher.ts";
 import { readLastGood, storeLastGood } from "./last-good.ts";
 import { parseBanner, parseStatus, STATUS_PATTERN, type Banner, type Status } from "./lines.ts";
 import { acquireLock, LockTimeout, type Clock } from "./lock.ts";
+import { netFilePath, readNetFile, redactor, secretsOf, writeNvsImage, type NvsGenerator } from "./net-config.ts";
+import { nvsPartition } from "./partition-table.ts";
 import { findPort, type PortDeps } from "./port.ts";
+import type { RelayRig } from "./relay-stub.ts";
 import { restoreLastGood, type Hardware } from "./restore.ts";
 import { cutLog, emptyBoard, type BoardFields, type HilResult, type Kind, type Outcome, type TestResult } from "./result.ts";
 import { suite, type HilTest } from "./suite/index.ts";
@@ -28,6 +36,8 @@ export interface RunDeps extends Hardware {
   ports: Omit<PortDeps, "prefixes">;
   isAlive?: (pid: number) => boolean;
   tests?: HilTest[];
+  /** What the network tests need (spec 182): the network file's place, the stub and the NVS generator. */
+  network?: { env: Record<string, string | undefined>; relay: RelayRig; nvs: NvsGenerator };
   /** Called with the finished result while the lock is still held. */
   writeResult: (result: HilResult) => void;
 }
@@ -63,8 +73,69 @@ function finish(input: RunInput, log: Log, outcome: Outcome, board: BoardFields,
   return result;
 }
 
+/** The free text of a result with the rig's network replaced (spec 182 AC-17). */
+function redactResult(result: HilResult, redact: (text: string) => string): HilResult {
+  const out: HilResult = {
+    ...result,
+    tests: result.tests.map((t) => (t.message === undefined ? t : { ...t, message: redact(t.message) })),
+    log: cutLog(redact(result.log)),
+  };
+  if (result.reason !== undefined) out.reason = redact(result.reason);
+  return out;
+}
+
+interface Network {
+  relay: BoardRelay;
+  /** The NVS image to flash with the image under test; absent when nothing is to be written. */
+  image?: ExtraImage;
+  cleanup(): void;
+}
+
+/** The run's certificates and NVS image (spec 182 AC-17). A refusal or a failure writes nothing and is the relay's problem. */
+async function prepareNetwork(deps: RunDeps, buildDir: string): Promise<Network | null> {
+  const network = deps.network;
+  if (!network) return null;
+  let dir: string | null = null;
+  const cleanup = (): void => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  };
+  const relay: BoardRelay = {
+    genCert: (d, san) => network.relay.genCert(d, san),
+    start: (o) => network.relay.start(o),
+    stopAll: () => network.relay.stopAll(),
+    problem: null,
+    host: "",
+    port: 0,
+    certDir: "",
+    impostorDir: "",
+  };
+  try {
+    const file = readNetFile(netFilePath(network.env));
+    dir = mkdtempSync(join(tmpdir(), "hil-net-")); // mode 0700
+    relay.host = file.host;
+    relay.port = file.port;
+    relay.certDir = join(dir, "certs");
+    relay.impostorDir = join(dir, "impostor");
+    await network.relay.genCert(relay.certDir, file.host);
+    await network.relay.genCert(relay.impostorDir, file.host);
+    const table = Object.values(readFlasherArgs(buildDir).flash_files).find((f) => f.endsWith("partition-table.bin"));
+    if (!table) throw new Error("the build has no partition table");
+    const nvs = nvsPartition(readFileSync(join(buildDir, table)));
+    const url = `wss://${file.host}:${file.port}${deps.config.expected.relay.path}`;
+    const ca = readFileSync(join(relay.certDir, "ca.pem"), "utf8");
+    const image = await writeNvsImage(network.nvs, dir, { ssid: file.ssid, pass: file.psk, url, ca }, nvs.size);
+    return { relay, image: { offset: nvs.offset, file: image }, cleanup };
+  } catch (e) {
+    relay.problem = `no network configuration was written: ${e instanceof Error ? e.message : String(e)}`;
+    return { relay, cleanup };
+  }
+}
+
 export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult> {
   const log = new Log();
+  // Read before anything runs: the board can name the rig's network in any run, a soak run included.
+  const secrets = deps.network ? secretsOf(netFilePath(deps.network.env)) : { ssid: [], host: [], psk: [] };
+  const published = (r: HilResult): HilResult => redactResult(r, redactor(secrets, r.log));
   const partial: { board: BoardFields } = { board: emptyBoard("ok") };
   let release: (() => void) | undefined;
   let result: HilResult;
@@ -78,6 +149,7 @@ export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult>
     } catch (e) {
       if (!(e instanceof LockTimeout)) throw e;
       result = finish(input, log, "fail", emptyBoard("ok"), [{ name: "board-lock", status: "fail", duration_ms: deps.config.timeouts_s.lock * 1000, message: e.message }], e.message);
+      result = published(result);
       deps.writeResult(result);
       return result;
     }
@@ -86,13 +158,14 @@ export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult>
     const message = e instanceof Error ? e.message : String(e);
     result = finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message);
   }
+  result = published(result);
   try {
     try {
       deps.writeResult(result);
     } catch (e) {
       // A result the schema refuses (or a file that cannot be written) becomes a harness failure.
       const message = e instanceof Error ? e.message : String(e);
-      result = finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message);
+      result = published(finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message));
       deps.writeResult(result);
     }
   } finally {
@@ -167,14 +240,25 @@ async function flashing(
 
   const lastGood = readLastGood(deps.cache);
   const tests: TestResult[] = [];
-  const flashed = await deps.flasher.flash(port, buildDir);
+  const network = await prepareNetwork(deps, buildDir);
+  let flashed;
+  try {
+    flashed = await deps.flasher.flash(port, buildDir, network?.image);
+  } catch (e) {
+    network?.cleanup();
+    throw e;
+  }
+  // The CSV is gone already; the image holds the passphrase too, whatever the flash did.
+  if (network?.image) rmSync(network.image.file, { force: true });
   log.add(flashed.output);
   let noBoot: string | null = flashed.ok ? null : "flashing the image under test failed";
   let banner: Banner | null = null;
+  try {
   if (flashed.ok) {
     const session = await deps.serial.open(port, { reset: true });
     try {
       const board = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode);
+      board.relay = network?.relay;
       for (const test of deps.tests ?? suite) {
         const [outcome, ms] = await timed(deps.clock, async () => {
           try {
@@ -195,6 +279,14 @@ async function flashing(
     }
   } else {
     tests.push({ name: "boot-banner", status: "fail", duration_ms: 0, message: "flashing the image under test failed" });
+  }
+  } finally {
+    // Whatever happened, no stub outlives the tests and nothing of the run's keys stays behind.
+    try {
+      await network?.relay.stopAll();
+    } finally {
+      network?.cleanup();
+    }
   }
 
   if (noBoot !== null) return didNotBoot(input, deps, log, partial, port, tests, lastGood, noBoot);

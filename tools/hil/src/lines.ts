@@ -25,6 +25,15 @@ export interface Status {
   compose_us_max?: number;
   overruns?: number;
   stopped?: number;
+  /** The network (spec 182 AC-12); absent in an older image's line. */
+  net?: "off" | "down" | "wifi" | "up";
+  connects?: number;
+  rx?: number;
+  rx_bytes?: number;
+  rx_malformed?: number;
+  tx?: number;
+  tx_bytes?: number;
+  tx_skipped?: number;
 }
 
 const PANEL_TEXT = ["board", "driver"] as const;
@@ -41,6 +50,7 @@ export interface PanelError {
 
 const BANNER = /^panelator boot sha=(\S+) idf=(\S+) flash_mb=(\d+) psram_mb=(\d+) reset=([a-z_]+)(?:\s.*)?$/;
 const STATUS = /^panelator status sha=(\S+) uptime_s=(\d+) resets=(-?\d+) free_heap=(\d+) free_psram=(\d+)(?: frames=(\d+) late=(\d+) fps=(\d+\.\d+) frame_us_max=(\d+)(?: frame_us_avg=(\d+) widgets_us_max=(\d+) compose_us_max=(\d+) overruns=(\d+) stopped=(\d+))?)?(?:\s.*)?$/;
+const NET_FIELDS = / net=(off|down|wifi|up) connects=(\d+) rx=(\d+) rx_bytes=(\d+) rx_malformed=(\d+) tx=(\d+) tx_bytes=(\d+) tx_skipped=(\d+)(?:\s|$)/;
 
 const isText = (field: string): boolean => (PANEL_TEXT as readonly string[]).includes(field);
 const PANEL = new RegExp(`^panelator panel ${PANEL_FIELDS.map((f) => `${f}=(${isText(f) ? "\\S+" : "-?\\d+"})`).join(" ")}(?:\\s.*)?$`);
@@ -57,15 +67,23 @@ export function parseBanner(line: string): Banner | null {
 }
 
 export function parseStatus(line: string): Status | null {
-  const m = STATUS.exec(line.replace(/\r$/, ""));
+  const text = line.replace(/\r$/, "");
+  const m = STATUS.exec(text);
   if (!m) return null;
   const status: Status = { sha: m[1]!, uptime_s: Number(m[2]), resets: Number(m[3]), free_heap: Number(m[4]), free_psram: Number(m[5]) };
   if (m[6] === undefined) return status;
   const loop = { ...status, frames: Number(m[6]), late: Number(m[7]), fps: Number(m[8]), frame_us_max: Number(m[9]) };
   if (m[10] === undefined) return loop;
-  return {
+  const runtime = {
     ...loop,
     frame_us_avg: Number(m[10]), widgets_us_max: Number(m[11]), compose_us_max: Number(m[12]), overruns: Number(m[13]), stopped: Number(m[14]),
+  };
+  const n = NET_FIELDS.exec(text);
+  if (!n) return runtime;
+  return {
+    ...runtime,
+    net: n[1] as NonNullable<Status["net"]>, connects: Number(n[2]), rx: Number(n[3]), rx_bytes: Number(n[4]), rx_malformed: Number(n[5]),
+    tx: Number(n[6]), tx_bytes: Number(n[7]), tx_skipped: Number(n[8]),
   };
 }
 
@@ -148,4 +166,66 @@ export function parseConformance(line: string): ConformanceLine | null {
 export function parseBudget(line: string): BudgetLine | null {
   const m = match(BUDGET, line);
   return m ? { budget_us: Number(m[1]), ended_us: Number(m[2]), result: m[3] as BudgetLine["result"] } : null;
+}
+
+// The network's lines (spec 182 AC-3 to AC-8). A later child may add fields at the end of a line.
+export const NET_PATTERN = /panelator net /;
+export const WIFI_UP_PATTERN = /panelator wifi state=up /;
+export const TASKS_PATTERN = /panelator tasks /;
+export const CONNECTED_PATTERN = /panelator relay state=connected /;
+
+export type NetLine =
+  | { config: "ok"; host: string; port: number; path: string; up_rate: number; up_size: number; max_down: number }
+  | { config: "missing" }
+  | { config: "invalid"; key: string };
+export type WifiLine = { state: "up"; ip: string; rssi: number } | { state: "down"; reason: number };
+export type RelayLine =
+  | { state: "connected"; attempt: number; ms: number }
+  | { state: "retry"; attempt: number; error: string; in_ms: number }
+  | { state: "closed"; reason: string; code: number; after_s: number };
+export interface TasksLine {
+  core1: string[];
+  any: string[];
+}
+
+const NET_OK = /^panelator net config=ok host=(\S+) port=(\d+) path=(\S+) up_rate=(\d+) up_size=(\d+) max_down=(\d+)(?:\s.*)?$/;
+const NET_MISSING = /^panelator net config=missing(?:\s.*)?$/;
+const NET_INVALID = /^panelator net config=invalid key=(ssid|pass|url|ca)(?:\s.*)?$/;
+const WIFI_UP = /^panelator wifi state=up ip=(\d+\.\d+\.\d+\.\d+) rssi=(-?\d+)(?:\s.*)?$/;
+const WIFI_DOWN = /^panelator wifi state=down reason=(\d+)(?:\s.*)?$/;
+const CONNECTED = /^panelator relay state=connected attempt=(\d+) ms=(\d+)(?:\s.*)?$/;
+const RETRY = /^panelator relay state=retry attempt=(\d+) error=(dns|tcp|cert|tls|upgrade|timeout|wifi) in_ms=(\d+)(?:\s.*)?$/;
+const CLOSED = /^panelator relay state=closed reason=(peer_closed|peer_lost|timeout|too_big|text_frame|protocol|wifi) code=(\d+) after_s=(\d+)(?:\s.*)?$/;
+const TASKS = /^panelator tasks core1=(\S*) any=(\S*)(?:\s.*)?$/;
+
+export function parseNet(line: string): NetLine | null {
+  const ok = match(NET_OK, line);
+  if (ok) {
+    return { config: "ok", host: ok[1]!, port: Number(ok[2]), path: ok[3]!, up_rate: Number(ok[4]), up_size: Number(ok[5]), max_down: Number(ok[6]) };
+  }
+  if (match(NET_MISSING, line)) return { config: "missing" };
+  const invalid = match(NET_INVALID, line);
+  return invalid ? { config: "invalid", key: invalid[1]! } : null;
+}
+
+export function parseWifi(line: string): WifiLine | null {
+  const up = match(WIFI_UP, line);
+  if (up) return { state: "up", ip: up[1]!, rssi: Number(up[2]) };
+  const down = match(WIFI_DOWN, line);
+  return down ? { state: "down", reason: Number(down[1]) } : null;
+}
+
+export function parseRelay(line: string): RelayLine | null {
+  const connected = match(CONNECTED, line);
+  if (connected) return { state: "connected", attempt: Number(connected[1]), ms: Number(connected[2]) };
+  const retry = match(RETRY, line);
+  if (retry) return { state: "retry", attempt: Number(retry[1]), error: retry[2]!, in_ms: Number(retry[3]) };
+  const closed = match(CLOSED, line);
+  return closed ? { state: "closed", reason: closed[1]!, code: Number(closed[2]), after_s: Number(closed[3]) } : null;
+}
+
+export function parseTasks(line: string): TasksLine | null {
+  const m = match(TASKS, line);
+  const names = (s: string): string[] => (s === "" ? [] : s.split(","));
+  return m ? { core1: names(m[1]!), any: names(m[2]!) } : null;
 }

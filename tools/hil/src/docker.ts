@@ -2,10 +2,11 @@
 // with `docker run --rm --device <port>`. The harness opens no device node itself.
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { readFlasherArgs, type FlasherArgs } from "./flasher-args.ts";
-import type { Flasher, ToolResult } from "./flasher.ts";
+import type { ExtraImage, Flasher, ToolResult } from "./flasher.ts";
+import type { NvsGenerator } from "./net-config.ts";
 import type { Serial, SerialOptions, SerialSession } from "./serial.ts";
 
 const root = resolve(dirname(new URL(import.meta.url).pathname), "../../..");
@@ -22,15 +23,44 @@ export function chipQueryArgs(image: string, device: string): string[] {
   return ["run", "--rm", "--device", device, image, "esptool.py", "--port", device, "--before", "default_reset", "--after", "no_reset", "chip_id"];
 }
 
-export function flashArgs(image: string, device: string, dir: string, args: FlasherArgs): string[] {
+const extraMount = (extra: ExtraImage): string[] => ["-v", `${resolve(dirname(extra.file))}:/extra:ro`];
+const extraFile = (extra: ExtraImage): string[] => [`0x${extra.offset.toString(16)}`, `/extra/${basename(extra.file)}`];
+
+export function writeImageArgs(image: string, device: string, extra: ExtraImage): string[] {
+  return [
+    "run", "--rm", "--device", device, ...extraMount(extra), image,
+    "esptool.py", "--chip", "esp32s3", "--port", device, "--baud", BAUD, "--before", "default_reset", "--after", "hard_reset",
+    "write_flash", ...extraFile(extra),
+  ];
+}
+
+/** The NVS partition generator of the pinned image, as the calling user, with no network and no device. */
+export function nvsArgs(image: string, dir: string, csv: string, bin: string, size: number, user: string): string[] {
+  return [
+    "run", "--rm", "--network", "none", "--user", user, "-e", "HOME=/tmp", "-v", `${resolve(dir)}:/nvs`, "-w", "/nvs", image,
+    "python3", "-m", "esp_idf_nvs_partition_gen", "generate", csv, bin, `0x${size.toString(16)}`,
+  ];
+}
+
+export function dockerNvs(image: string, exec: Exec = dockerExec, user = `${process.getuid!()}:${process.getgid!()}`): NvsGenerator {
+  return {
+    async generate(dir, csv, bin, size) {
+      const r = await exec(nvsArgs(image, dir, csv, bin, size, user), 60_000);
+      return { ok: r.code === 0, output: r.output };
+    },
+  };
+}
+
+export function flashArgs(image: string, device: string, dir: string, args: FlasherArgs, extra?: ExtraImage): string[] {
   const s = args.flash_settings;
   const files = Object.entries(args.flash_files).sort((a, b) => Number(a[0]) - Number(b[0]));
   return [
-    "run", "--rm", "--device", device, "-v", `${resolve(dir)}:/img:ro`, "-w", "/img", image,
+    "run", "--rm", "--device", device, "-v", `${resolve(dir)}:/img:ro`, ...(extra ? extraMount(extra) : []), "-w", "/img", image,
     "esptool.py", "--chip", args.extra_esptool_args?.chip ?? "esp32s3", "--port", device, "--baud", BAUD,
     "--before", "default_reset", "--after", "no_reset",
     "write_flash", "--flash_mode", s.flash_mode, "--flash_size", s.flash_size, "--flash_freq", s.flash_freq,
     ...files.flatMap(([offset, file]) => [offset, file]),
+    ...(extra ? extraFile(extra) : []),
   ];
 }
 
@@ -69,14 +99,18 @@ export function dockerFlasher(image: string, exec: Exec = dockerExec, resolveDev
       const r = await exec(chipQueryArgs(image, resolveDevice(port)), timeoutS.query * 1000);
       return { ok: r.code === 0, output: r.output } satisfies ToolResult;
     },
-    async flash(port, dir) {
-      const r = await exec(flashArgs(image, resolveDevice(port), dir, readFlasherArgs(dir)), timeoutS.flash * 1000);
+    async writeImage(port, extra) {
+      const r = await exec(writeImageArgs(image, resolveDevice(port), extra), timeoutS.flash * 1000);
+      return { ok: r.code === 0, output: r.output } satisfies ToolResult;
+    },
+    async flash(port, dir, extra) {
+      const r = await exec(flashArgs(image, resolveDevice(port), dir, readFlasherArgs(dir), extra), timeoutS.flash * 1000);
       return { ok: r.code === 0, output: r.output } satisfies ToolResult;
     },
   };
 }
 
-export function dockerSerial(image: string, resolveDevice: (p: string) => string = deviceOf, maxSeconds = 180): Serial {
+export function dockerSerial(image: string, resolveDevice: (p: string) => string = deviceOf, maxSeconds = 600): Serial {
   return {
     async open(port, options): Promise<SerialSession> {
       const name = `panelator-hil-reader-${process.pid}-${Date.now()}`;
@@ -123,7 +157,7 @@ export function dockerSerial(image: string, resolveDevice: (p: string) => string
   };
 }
 
-export function dockerHardware(_env: Record<string, string | undefined>): { flasher: Flasher; serial: Serial } {
+export function dockerHardware(_env: Record<string, string | undefined>): { flasher: Flasher; serial: Serial; nvs: NvsGenerator } {
   const image = imageName();
-  return { flasher: dockerFlasher(image), serial: dockerSerial(image) };
+  return { flasher: dockerFlasher(image), serial: dockerSerial(image), nvs: dockerNvs(image) };
 }
