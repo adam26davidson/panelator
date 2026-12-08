@@ -102,7 +102,8 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   because the next tick would recreate it unpaused and lose the maintainer's `paused` and `paused_by`: it
   is restored by hand as a valid agent state with `paused` and `paused_by` as the maintainer last set them
   (the action log's last `pause_agent` or `resume_agent` for that agent, unpaused when there is none),
-  `next_run` the time of the repair, `pending_events` empty, `failures` 0 and `last_run` null. A `state-file-unreadable` record in the service log for a file absent from this build's
+  `next_run` the time of the repair, `pending_events` empty, `failures` 0 and `last_run` null. A
+  `state-file-unreadable` record in the service log for a file absent from this build's
   `unreadable_files` is a file already repaired and is no finding.
 - Anything that needs a reviewed PR, funds, a credential or first contact with an outside party is a
   finding, not an action.
