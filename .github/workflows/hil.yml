@@ -14,6 +14,11 @@ on:
         description: "Read the board without flashing (false: a flashing run of the dispatched ref)"
         type: boolean
         default: false
+      mode:
+        description: "The execution mode of the widgets (a soak run ignores it)"
+        type: choice
+        options: [interp, aot]
+        default: interp
 # One run per pull request (or per commit): only a superseded head of the same PR loses its queued run. One run at a
 # time on the board is kept by the single runner labelled panelator-hil and the harness's lock (spec 106 section 4).
 concurrency:
@@ -27,10 +32,17 @@ jobs:
       contents: read
     env:
       PANELATOR_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      # Every trigger but a dispatch has no inputs and builds interp.
+      PANELATOR_WASM_MODE: ${{ inputs.mode || 'interp' }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: rustup toolchain install
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ~/.cache/panelator-wamrc
+          key: wamrc-${{ runner.os }}-${{ hashFiles('firmware/wamr-commit.txt', 'firmware/scripts/build-wamrc.sh') }}
       - run: firmware/scripts/build.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -56,6 +68,9 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       BUILD_RESULT: ${{ needs.build.result }}
       SOAK: ${{ inputs.soak }}
+      MODE: ${{ inputs.mode || 'interp' }}
+      # A dispatched flashing aot run never writes the `hil` check.
+      CHECK_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'aot' && !inputs.soak && 'hil-aot' || 'hil' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,7 +81,7 @@ jobs:
       # The harness's own dependencies only: a whole-workspace install would download Chromium onto the laptop.
       - run: pnpm install --frozen-lockfile --filter @panelator/hil
       - name: Start the check run
-        run: node tools/hil/src/cli.ts start --sha "$SHA"
+        run: node tools/hil/src/cli.ts start --sha "$SHA" --check-name "$CHECK_NAME"
       - uses: actions/download-artifact@v4
         if: ${{ needs.build.result == 'success' }}
         with:
@@ -74,7 +89,7 @@ jobs:
           path: firmware-build
       - name: Run the harness
         run: |
-          args=(--sha "$SHA")
+          args=(--sha "$SHA" --check-name "$CHECK_NAME" --mode "$MODE")
           if [ "$SOAK" = true ]; then args+=(--soak); fi
           if [ "$BUILD_RESULT" = success ]; then
             args+=(--build-dir firmware-build)
@@ -84,7 +99,7 @@ jobs:
           node tools/hil/src/cli.ts run "${args[@]}"
       - name: Complete the check when the harness wrote no result
         if: always()
-        run: node tools/hil/src/cli.ts complete-failed --sha "$SHA"
+        run: node tools/hil/src/cli.ts complete-failed --sha "$SHA" --check-name "$CHECK_NAME"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

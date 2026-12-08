@@ -1,4 +1,5 @@
-/* The render task (spec 123 AC-7, AC-9): draws the test pattern at the content rate and presents it. */
+/* The render task (spec 123 AC-7, AC-9; spec 128 AC-11): runs the widgets, or draws the test pattern, at the content
+ * rate and presents the frame. */
 #ifndef PANELATOR_RENDER_H
 #define PANELATOR_RENDER_H
 
@@ -18,6 +19,13 @@ typedef struct {
   uint64_t late;          /* skipped since boot */
   uint32_t window_frames; /* presented since the previous call */
   uint32_t frame_us_max;  /* longest draw plus present since the previous call */
+  /* The widget runtime (spec 128 AC-18); 0 with the pattern, but for window_us_sum, which is then not reported. */
+  uint64_t window_us_sum;  /* draw plus present over the window */
+  uint32_t widgets_us_max; /* longest one tick's widget calls since the previous call */
+  uint32_t compose_us_max;
+  uint32_t overruns; /* since boot */
+  uint32_t stopped;
+  bool widgets; /* the loop draws the widgets */
 } render_counters_t;
 
 /* Starts the task, which prints the panel line and then runs the content loop. False when it cannot be created.
