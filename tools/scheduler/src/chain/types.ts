@@ -75,6 +75,8 @@ export interface ChainState {
    * owed work run after a conflict was found gone. Its success spends no fix and its failure only a conflict round.
    */
   conflictRound: boolean;
+  /** Spec 169: the uncounted reruns after a stage timeout the current run has had; every other start of a run sets 0. */
+  timeoutRetries: number;
   specMode: SpecMode | null;
   specProblem: string | null;
   /** Spec 029 AC-1: why the design stage runs (the gate's reason); null when it does not. */
@@ -145,7 +147,7 @@ export type ChainEvent =
   /** `scope`: the design PR's scope check (spec 029 AC-2), required for `designed`, absent for `question`. */
   | { type: "stage_ok"; stage: "design"; result: DesignResult; scope?: ScopeResult; head?: string }
   | { type: "stage_ok"; stage: "question-check"; result: QuestionCheckResult }
-  | { type: "stage_failed"; stage: AgentStageName; reason: string; postpone?: boolean; /** Spec 053: implement only: the commits the stopped run left on its branch. */ head?: string; /** Spec 013 AC-5: when the quota that postponed it resets. */ until?: string }
+  | { type: "stage_failed"; stage: AgentStageName; reason: string; postpone?: boolean; /** Spec 053: implement only: the commits the stopped run left on its branch. */ head?: string; /** Spec 013 AC-5: when the quota that postponed it resets. */ until?: string; /** Spec 169 AC-5: the run was killed at its wall-clock budget. */ timeout?: true }
   /** `at`: when the checks were read; `pending`: the required checks still pending or missing. */
   | { type: "checks"; status: "green" | "failed" | "pending"; log?: string; sensitive: boolean; at: string; pending?: string[];
       /** Spec 060 AC-1: on a spec or design PR, main's head and the required checks failed on it; `failedId` is the failed check run's id. */
