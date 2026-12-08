@@ -155,3 +155,17 @@ it("still throws over an unreadable agent state, naming its file, and on another
   const broken = { ...d, log: () => { throw new Error("log failed"); } };
   await expect(buildInfraHealthInput(broken, [], null, NOW)).rejects.toThrow("log failed");
 });
+
+it("keeps the day's resumed and tick-overran lines, and the prompt says how a silence reads (spec 164 AC-6)", async () => {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-silence-")));
+  await ensureStateDirs(paths);
+  const at = (h: number) => new Date(NOW.getTime() - h * 3600_000).toISOString();
+  const resumed = { at: at(2), kind: "resumed", slept_ms: 12960000, during: "tick" };
+  const overran = { at: at(1), kind: "tick-overran", ms: 12985000, started_at: at(5) };
+  writeFileSync(paths.serviceLog, [{ ...overran, at: at(30) }, resumed, overran].map((r) => JSON.stringify(r) + "\n").join(""));
+  const input = await buildInfraHealthInput({ paths, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+  expect(input.service_log).toEqual([resumed, overran]);
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  for (const words of ["`resumed` lines (`slept_ms`, and `during`", "`tick-overran` lines (`ms`, `started_at`)", "A silence ended by a `resumed` line", "was not a suspend", "rather than asking the maintainer to read the host's journal"]) expect(text).toContain(words);
+});

@@ -66,11 +66,15 @@ default. Two loop tests on `main` still pass no timeout:
   `setup()` (`helpers/loop-harness.ts` line 191) and so builds a repository
   pair with real git: the exact mechanism that made the spec 076 AC-2 test
   lose. Its neighbours in the file pass `60_000` or `120_000`.
-- `loop-6.test.ts` line 734, "a failed last check produces an event, expiry
+- `loop-6.test.ts` line 735, "a failed last check produces an event, expiry
   none with ok or null never does" (spec 099 AC-3). It builds a
   `CredentialStore` whose `writeSecret` spawns
   `helpers/fake-systemd-creds`, a Node child process, and reads the
   catalogue from disk. Its neighbour in the same `describe` passes `60000`.
+
+`loop-8.test.ts`, added since by spec 164 (checked with `main` at
+`49e130c`, where the line numbers of this subsection also hold), passes
+`30_000` on every test.
 
 Each gets `30_000`, the timeout PR #474 gave the two tests that lost at 5 s.
 *(agent's call: the issue asks for the sweep of loop tests that lose under
@@ -89,7 +93,7 @@ most one tick, where the neighbours tick several times.)*
   spec 120: unchanged.
 - The three named tests: their bodies and timeouts are already right and do
   not change (AC-1 to AC-3 hold on `main` as it is).
-- Test files other than `loop-1.test.ts` to `loop-7.test.ts`, the vitest
+- Test files other than `loop-1.test.ts` to `loop-8.test.ts`, the vitest
   configuration (`testTimeout`, `maxWorkers`), `package.json`, `AGENTS.md`
   and what `pnpm test` runs: unchanged. A global default timeout would
   change every test in the repository, which the issue does not ask for.
@@ -101,7 +105,7 @@ most one tick, where the neighbours tick several times.)*
 ## 3. Acceptance criteria
 
 "Given" states are the files on the implementation PR's branch. "The loop
-test files" are `tools/scheduler/test/loop-1.test.ts` to `loop-7.test.ts`.
+test files" are `tools/scheduler/test/loop-1.test.ts` to `loop-8.test.ts`.
 "An explicit timeout" is a numeric third argument to `it(...)`.
 
 - AC-1. **The spec 076 AC-2 reminder test keeps its 30 s.** Given
@@ -146,7 +150,7 @@ files:
 - `tools/scheduler/test/loop-7.test.ts`: the closing `});` of the test at
   line 159 becomes `}, 30_000);`.
 - `tools/scheduler/test/loop-6.test.ts`: the closing `});` of the test at
-  line 734 becomes `}, 30_000);`.
+  line 735 becomes `}, 30_000);`.
 
 `loop-2.test.ts`, `loop-4.test.ts` and `helpers/fake-telegram.ts` already
 satisfy AC-1 to AC-3 and do not change.
