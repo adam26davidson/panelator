@@ -280,7 +280,7 @@ AC-11 says.
   names nothing and each `access` it judges wider than the uses it finds
   under `agents/` and `tools/scheduler/`, and a summary with the counts when
   nothing is wrong. The registry test covers the new agent.
-- AC-13. **`renew_credential` is a level-1 action.** `agents/actions.yaml`
+- AC-13. Amended by [185-command-checks-run-through-the-shim](../185-command-checks-run-through-the-shim/spec.md) AC-5: a check that is skipped after the renew command fails the row as a failed check does, and the expiry is written only after ok. **`renew_credential` is a level-1 action.** `agents/actions.yaml`
   gains `renew_credential` (`level: 1`), `src/actions/renew-credential.ts`
   joins `KINDS`: given an entry with `renew: { command }`, then `apply` runs
   the command through the entry's shim (`cred-exec.ts`, AC-2) with a
