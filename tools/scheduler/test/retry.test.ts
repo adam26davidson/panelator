@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterFallback, retryDecision } from "../src/runner/retry.ts";
+import { afterFallback, promptTooLong, retryDecision } from "../src/runner/retry.ts";
 import type { StageDefinition } from "../src/types.ts";
 
 const base: StageDefinition = {
@@ -47,5 +47,19 @@ describe("independent strong-tier stages (AC-26)", () => {
     expect(afterFallback(check, { ...j429, apiErrorStatus: 500 })).toEqual({ kind: "none" });
     expect(afterFallback(check, { outcome: "ok", reason: null, apiErrorStatus: null, finalText: "x" })).toEqual({ kind: "none" });
     expect(afterFallback(base, j429)).toEqual({ kind: "none" });
+  });
+});
+
+describe("promptTooLong (spec 181 AC-6)", () => {
+  const j = (outcome: "ok" | "failed", reason: string | null) => ({ outcome, reason, apiErrorStatus: null, finalText: null });
+  it("is true for a failed run whose reason starts with the harness's text", () => {
+    expect(promptTooLong(j("failed", "Prompt is too long"))).toBe(true);
+    expect(promptTooLong(j("failed", "Prompt is too long \u00b7 the request is ~1182119 tokens (limit 1000000)"))).toBe(true);
+  });
+  it("is false for another reason, no reason, or an ok run", () => {
+    expect(promptTooLong(j("failed", "exit"))).toBe(false);
+    expect(promptTooLong(j("failed", "the log said: Prompt is too long"))).toBe(false);
+    expect(promptTooLong(j("failed", null))).toBe(false);
+    expect(promptTooLong(j("ok", "Prompt is too long"))).toBe(false);
   });
 });

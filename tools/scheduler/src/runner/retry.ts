@@ -11,6 +11,11 @@ export function rateLimited(judgement: Judgement): boolean {
   return judgement.outcome === "failed" && judgement.apiErrorStatus === 429;
 }
 
+/** Spec 181 AC-6: the harness refused the request before any turn, so the same input would be refused again. */
+export function promptTooLong(judgement: Judgement): boolean {
+  return judgement.outcome === "failed" && judgement.reason !== null && judgement.reason.startsWith("Prompt is too long");
+}
+
 /**
  * AC-25: cost-capped fallback on 429 only; strong tier is postponed rather than moved to a weaker vendor's model.
  * AC-26: an independent stage with a fallback falls back on 429 regardless of tier and cost.

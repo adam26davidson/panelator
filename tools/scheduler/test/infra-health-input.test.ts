@@ -30,7 +30,7 @@ it("builds the input from the sweep report, free space, agent states, the last d
   ].map((r) => JSON.stringify(r) + "\n").join(""));
   const row = (h: number) => ({ id: String(h), at: at(h), kind: "pause_agent", args: {}, agent: "a", run_id: "r", why: "x", status: "applied", undo: null });
   writeFileSync(paths.actionsLog, [row(1), row(24 * 8)].map((r) => JSON.stringify(r) + "\n").join(""));
-  const input = await buildInfraHealthInput({ paths, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
   expect(input.service_log.map((r) => r.kind)).toEqual(["tick", "stopped", "disk-sweep-alarm"]);
   expect(input.actions).toHaveLength(1);
   expect(input.free_space).toHaveLength(2);
@@ -54,7 +54,7 @@ it("builds over torn lines, reads the day's reports of other readers, and collec
   const row = (h: number) => ({ id: String(h), at: at(h), kind: "pause_agent", args: {}, agent: "a", run_id: "r", why: "x", status: "applied", undo: null });
   writeFileSync(paths.actionsLog, [j(row(1)), j(row(24 * 8)), NUL, j(row(2))].map((l) => l + "\n").join(""));
   const logs: Record<string, unknown>[] = [];
-  const input = await buildInfraHealthInput({ paths, freeSpace: async () => ({ bytes: 5, inodes: null }), log: (r) => logs.push(r) }, [], null, NOW);
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }), log: (r) => logs.push(r) }, [], null, NOW);
   expect(input.service_log.map((r) => r.kind)).toEqual(["tick", "stopped", "jsonl-skipped-lines"]);
   expect(input.actions.map((r) => r.id)).toEqual(["1", "2"]);
   const offset = (lines: string[], n: number) => lines.slice(0, n).reduce((a, l) => a + Buffer.byteLength(l) + 1, 0);
@@ -85,13 +85,13 @@ it("carries the AWS account in its input in three states (spec 068 AC-8)", async
   const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-aws-")));
   await ensureStateDirs(paths);
   const freeSpace = async () => ({ bytes: 5, inodes: null });
-  const none = await buildInfraHealthInput({ paths, freeSpace }, [], null, NOW);
+  const none = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace }, [], null, NOW);
   expect(none.aws).toEqual({ on: false, off_reason: "no aws block", cap_usd: 0, cost: null, reservations: [] });
   expect(validate("infra-health-input", none)).toEqual({ ok: true });
 
   const off = await awsWorld({ start: NOW.toISOString(), cap: 10 });
   off.setIdentity("999999999999");
-  const offIn = await buildInfraHealthInput({ paths, freeSpace, aws: off.ctx }, [], null, NOW);
+  const offIn = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace, aws: off.ctx }, [], null, NOW);
   expect(offIn.aws).toMatchObject({ on: false, off_reason: expect.stringContaining("999999999999"), cap_usd: 10, cost: null, reservations: [] });
   expect(off.calls().map((c) => c[0])).toEqual(["sts"]);
   expect(validate("infra-health-input", offIn)).toEqual({ ok: true });
@@ -106,7 +106,7 @@ it("carries the AWS account in its input in three states (spec 068 AC-8)", async
   ] });
   const cost = { month: "2026-11", actual_usd: 4, as_of: NOW.toISOString(), cap_usd: 10, reserved_usd: 14, forecast_usd: 11, days_elapsed: 14, days_in_month: 30, source: "ce" as const };
   await writeCost(on.ctx.paths, cost);
-  const onIn = await buildInfraHealthInput({ paths, freeSpace, aws: on.ctx }, [], null, NOW);
+  const onIn = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace, aws: on.ctx }, [], null, NOW);
   expect(onIn.aws.on).toBe(true);
   expect(onIn.aws.off_reason).toBeUndefined();
   expect(onIn.aws).toMatchObject({ cap_usd: 10, cost });
@@ -125,7 +125,7 @@ it("leaves an unreadable file's part empty, reports it and goes on (spec 132 AC-
   const earlier = { at: new Date(NOW.getTime() - 3600_000).toISOString(), kind: "state-file-unreadable", file: paths.diskSweep, error: "e" };
   writeFileSync(paths.serviceLog, JSON.stringify(earlier) + "\n");
   const logs: Record<string, unknown>[] = [];
-  const input = await buildInfraHealthInput({ paths, freeSpace: async () => ({ bytes: 5, inodes: null }), log: (r) => logs.push(r), aws: w.ctx }, [], null, NOW);
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }), log: (r) => logs.push(r), aws: w.ctx }, [], null, NOW);
   expect(input.disk_sweep).toBeNull();
   expect(input.aws).toMatchObject({ on: true, cap_usd: 10, cost: null, reservations: [] });
   expect(input.service_log).toEqual([earlier]);
@@ -144,7 +144,7 @@ it("leaves an unreadable file's part empty, reports it and goes on (spec 132 AC-
 it("still throws over an unreadable agent state, naming its file, and on another error (spec 132 AC-3)", async () => {
   const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-agent-")));
   await ensureStateDirs(paths);
-  const d = { paths, freeSpace: async () => ({ bytes: 5, inodes: null }) };
+  const d = { paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) };
   const agent = join(paths.agents, "findings-filer.json");
   writeFileSync(agent, "\u0000".repeat(16));
   const build = buildInfraHealthInput(d, [], null, NOW);
@@ -163,7 +163,7 @@ it("keeps the day's resumed and tick-overran lines, and the prompt says how a si
   const resumed = { at: at(2), kind: "resumed", slept_ms: 12960000, during: "tick" };
   const overran = { at: at(1), kind: "tick-overran", ms: 12985000, started_at: at(5) };
   writeFileSync(paths.serviceLog, [{ ...overran, at: at(30) }, resumed, overran].map((r) => JSON.stringify(r) + "\n").join(""));
-  const input = await buildInfraHealthInput({ paths, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
   expect(input.service_log).toEqual([resumed, overran]);
   expect(validate("infra-health-input", input)).toEqual({ ok: true });
   const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
@@ -176,7 +176,7 @@ it("counts the day's restarts by how the previous process ended (spec 162 AC-3)"
   const at = (h: number) => new Date(NOW.getTime() - h * 3600_000).toISOString();
   const started = ["restart", "restart", "restart", "restart", "restart", "SIGTERM", "unclean", "unclean"].map((previous, i) => ({ at: at(10 - i), kind: "started", previous }));
   writeFileSync(paths.serviceLog, [{ at: at(30), kind: "started", previous: "unclean" }, ...started].map((r) => JSON.stringify(r) + "\n").join(""));
-  const input = await buildInfraHealthInput({ paths, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
   expect(input.restarts).toEqual({ unclean: 2, self_update: 5, other: 1 });
   expect(input.service_log).toEqual(started);
   expect(validate("infra-health-input", input)).toEqual({ ok: true });
@@ -189,7 +189,7 @@ it("counts no restart without a `started` record (spec 162 AC-3)", async () => {
   const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-norestarts-")));
   await ensureStateDirs(paths);
   writeFileSync(paths.serviceLog, JSON.stringify({ at: NOW.toISOString(), kind: "stopped", reason: "restart" }) + "\n");
-  const input = await buildInfraHealthInput({ paths, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
   expect(input.restarts).toEqual({ unclean: 0, self_update: 0, other: 0 });
 });
 
@@ -201,4 +201,154 @@ it("has the prompt file a restart finding on unclean restarts only (spec 162 AC-
     "the scheduler ended uncleanly <n> times in 24 hours", 'with `noticed_how` "infra health sweep"', "the last `tick` line before it",
   ]) expect(text).toContain(words);
   expect(text).not.toContain("restarting more than three times");
+});
+
+/** A state root whose service log holds `lines`, and the input built over it. */
+async function built(lines: object[]) {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-ticks-")));
+  await ensureStateDirs(paths);
+  writeFileSync(paths.serviceLog, lines.map((l) => JSON.stringify(l) + "\n").join(""));
+  return buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+}
+const iso = (ms: number) => new Date(ms).toISOString();
+const START = NOW.getTime() - 23 * 3600_000;
+const size = (input: { service_log: unknown; service_log_summary: unknown }) => Buffer.byteLength(JSON.stringify(input.service_log)) + Buffer.byteLength(JSON.stringify(input.service_log_summary));
+
+/** 1,000 ticks 45 s apart, one 20 minutes late, one with an error, a `started` after the 500th and two `stopped`. */
+function ordinaryDay() {
+  const lines: Record<string, unknown>[] = [];
+  let at = START;
+  for (let i = 1; i <= 1000; i++) {
+    at += i === 700 ? 1_200_000 : 45_000;
+    lines.push({ at: iso(at), kind: "tick", n: i, errors: i === 800 ? ["board: timeout"] : [] });
+    if (i === 500) lines.push({ at: iso(at + 1), kind: "started", previous: "restart" });
+    if (i === 100 || i === 900) lines.push({ at: iso(at + 1), kind: "stopped", reason: "restart" });
+  }
+  return lines;
+}
+
+it("keeps every other line and only the ticks that say something (spec 181 AC-1)", async () => {
+  const lines = ordinaryDay();
+  const input = await built(lines);
+  const tickOf = (n: number) => lines.find((l) => l.n === n)!;
+  expect(input.service_log).toEqual([
+    { ...tickOf(1), kept: ["first"] },
+    lines.find((l) => l.kind === "stopped"),
+    { ...tickOf(500), kept: ["before-start"] },
+    lines.find((l) => l.kind === "started"),
+    { ...tickOf(700), kept: ["gap"], gap_ms: 1_200_000 },
+    { ...tickOf(800), kept: ["errors"] },
+    lines.filter((l) => l.kind === "stopped")[1],
+    { ...tickOf(1000), kept: ["last"] },
+  ]);
+  expect(input.service_log_summary.omitted).toEqual({});
+});
+
+it("names every reason a tick meets, in order, and a gap of exactly twice the interval is none (spec 181 AC-1)", async () => {
+  const only = await built([{ at: iso(START), kind: "tick", errors: ["x"] }]);
+  expect(only.service_log).toEqual([{ at: iso(START), kind: "tick", errors: ["x"], kept: ["first", "last", "errors"] }]);
+  const gaps = await built([0, 90_000, 180_001, 200_000].map((d) => ({ at: iso(START + d), kind: "tick", errors: [] })));
+  expect(gaps.service_log.map((r) => [r.kept, r.gap_ms])).toEqual([[["first"], undefined], [["gap"], 90_001], [["last"], undefined]]);
+});
+
+it("summarises the ticks per hour and per distinct error (spec 181 AC-3)", async () => {
+  const input = await built(ordinaryDay());
+  const { ticks } = input.service_log_summary;
+  expect(ticks).toMatchObject({ count: 1000, with_errors: 1, gap_threshold_ms: 90_000, errors_other: 0, first_at: iso(START + 45_000) });
+  expect(ticks.last_at).toBe(input.service_log.at(-1)!.at);
+  expect(ticks.hours.reduce((a, h) => a + h.ticks, 0)).toBe(1000);
+  expect(ticks.hours.reduce((a, h) => a + h.with_errors, 0)).toBe(1);
+  expect(Math.max(...ticks.hours.map((h) => h.max_gap_ms))).toBe(1_200_000);
+  expect(ticks.hours.map((h) => h.hour)).toEqual([...ticks.hours.map((h) => h.hour)].sort());
+  expect(ticks.hours[0].hour).toBe(iso(START).slice(0, 13));
+  const errored = input.service_log.find((r) => r.kept?.includes("errors"))!.at;
+  expect(ticks.errors).toEqual([{ error: "board: timeout", ticks: 1, first_at: errored, last_at: errored }]);
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+  const { service_log_summary, ...without } = input;
+  expect(validate("infra-health-input", without)).toMatchObject({ ok: false });
+  expect(validate("infra-health-input", { ...input, service_log_summary: { omitted: {}, ticks: { ...ticks, hours: [{ hour: "today", ticks: 1, with_errors: 0, max_gap_ms: 0 }] } } })).toMatchObject({ ok: false });
+  expect(validate("infra-health-input", { ...input, service_log_summary: { omitted: {}, ticks: { ...ticks, count: -1 } } })).toMatchObject({ ok: false });
+});
+
+it("cuts an error text before comparing, and lists the most frequent first (spec 181 AC-3)", async () => {
+  const long = "e".repeat(300);
+  const input = await built([["rare"], [long + "a", "often"], [long + "b", "often", "often"], ["often"]].map((errors, i) => ({ at: iso(START + i * 1000), kind: "tick", errors })));
+  expect(input.service_log_summary.ticks.errors.map((e) => [e.error, e.ticks])).toEqual([["often", 3], [long, 2], ["rare", 1]]);
+  expect(input.service_log_summary.ticks.errors[1]).toMatchObject({ first_at: iso(START + 1000), last_at: iso(START + 2000) });
+});
+
+it("summarises a window with no tick (spec 181 AC-3, AC-8)", async () => {
+  const input = await built([]);
+  expect(input.service_log).toEqual([]);
+  expect(input.service_log_summary).toEqual({ ticks: { count: 0, with_errors: 0, first_at: null, last_at: null, gap_threshold_ms: 90_000, hours: [], errors: [], errors_other: 0 }, omitted: {} });
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+});
+
+it("keeps a group's first 5 and last 15 lines and counts the rest (spec 181 AC-2)", async () => {
+  const lines = Array.from({ length: 3000 }, (_, i) => ({ at: iso(START + i * 1000), kind: "disk-sweep-urgent", n: i }));
+  const input = await built(lines);
+  expect(input.service_log).toEqual([...lines.slice(0, 5), ...lines.slice(-15)]);
+  expect(input.service_log_summary.omitted).toEqual({ "disk-sweep-urgent": 2980 });
+});
+
+it("keeps the 20 longest gaps (spec 181 AC-2)", async () => {
+  let at = START;
+  const lines: Record<string, unknown>[] = [{ at: iso(at), kind: "tick" }];
+  for (let i = 0; i < 284; i++) lines.push({ at: iso((at += i === 140 ? 1_109_826 : 100_000 + ((i * 37) % 284))), kind: "tick" });
+  lines.push({ at: iso(at + 1000), kind: "tick" });
+  const input = await built(lines);
+  const gaps = input.service_log.filter((r) => r.kept?.includes("gap"));
+  expect(gaps).toHaveLength(20);
+  expect(gaps.map((r) => r.gap_ms)).toContain(1_109_826);
+  expect(Math.min(...gaps.map((r) => r.gap_ms as number).filter((g) => g !== 1_109_826))).toBeGreaterThanOrEqual(100_000 + 284 - 20);
+  expect(gaps.map((r) => r.at)).toEqual(gaps.map((r) => r.at).sort());
+  expect(input.service_log_summary.omitted).toEqual({ "tick:gap": 264 });
+});
+
+it("cuts a line longer than 2 KiB (spec 181 AC-2)", async () => {
+  const long = { at: iso(START + 200_000), kind: "tick", errors: ["z".repeat(5000)] };
+  const stopped = { at: iso(START + 300_000), kind: "stopped", reason: "r".repeat(3000) };
+  const input = await built([{ at: iso(START), kind: "tick" }, long, stopped]);
+  const cut = (l: object) => ({ bytes: JSON.stringify(l).length, head: JSON.stringify(l).slice(0, 2048) });
+  expect(input.service_log.slice(1)).toEqual([
+    { at: long.at, kind: "tick", kept: ["last", "gap", "errors"], gap_ms: 200_000, cut: cut(long) },
+    { at: stopped.at, kind: "stopped", cut: cut(stopped) },
+  ]);
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+});
+
+it("stays bounded whatever the tick rate, and counts every restart (spec 181 AC-4)", async () => {
+  const lines: object[] = [];
+  const quota = "q".repeat(500);
+  let at = NOW.getTime() - 86_000_000;
+  for (let i = 0; i < 80_000; i++) {
+    const slept = i > 0 && i % 1600 === 0;
+    const late = slept || i === 1;
+    if (late) lines.push({ at: iso(at + 1), kind: "resumed", slept_ms: 119_000, during: "sleep" });
+    at += late ? 120_000 : 1000;
+    lines.push({ at: iso(at), kind: "tick", quota, errors: i % 10 === 0 ? [`board: timeout at ${iso(at)}`] : [] });
+    if (i % 2600 === 5 && i / 2600 < 30) lines.push({ at: iso(at), kind: "started", previous: i / 2600 < 10 ? "unclean" : "restart" });
+    if (i % 26 === 0 && i / 26 < 3000) lines.push({ at: iso(at), kind: "disk-sweep-urgent" });
+  }
+  expect(at).toBeLessThanOrEqual(NOW.getTime());
+  const input = await built(lines);
+  expect(input.restarts).toEqual({ unclean: 10, self_update: 20, other: 0 });
+  expect(input.service_log_summary.ticks.count).toBe(80_000);
+  expect(input.service_log_summary.ticks.errors).toHaveLength(20);
+  expect(input.service_log_summary.ticks.errors_other).toBe(7980);
+  expect(input.service_log_summary.ticks.hours.length).toBeLessThanOrEqual(25);
+  expect(input.service_log_summary.omitted).toMatchObject({ "disk-sweep-urgent": 2980, "tick:gap": 30, resumed: 30, started: 10, "tick:before-start": 10 });
+  expect(size(input)).toBeLessThan(256 * 1024);
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+}, 60_000);
+
+it("has the prompt read the summary, and pause on failed runs (spec 181 AC-5)", () => {
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  for (const words of [
+    "`first` and `last`", "`before-start`", "`gap_ms`", "more than 20 lines keeps its first 5 and last 15", "the 20 longest gaps", "`service_log_summary.omitted`", "carries `cut`",
+    "`service_log_summary.ticks`", "`max_gap_ms`", "is no finding by itself", "`service_log_summary.ticks.errors`", "(the `before-start` tick)",
+    "A standing agent whose `failed_runs` is three or more", "`failures` is the retry owed (0 or 1)",
+  ]) expect(text).toContain(words);
+  expect(text).not.toContain("three consecutive failures");
+  expect(text).not.toContain("tick summaries");
 });
