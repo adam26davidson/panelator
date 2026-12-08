@@ -12,6 +12,9 @@ __attribute__((format(printf, 4, 5))) static void append(char* buf, size_t size,
   }
   va_list args;
   va_start(args, format);
+  // clang-tidy 18 on x86-64 reports the va_list as uninitialised although va_start is the line above, when it analyses
+  // this file after others in one run (llvm-project issue 40656).
+  // NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized)
   const int n = vsnprintf(buf + *used, size - (size_t)*used, format, args);
   va_end(args);
   if (n < 0 || (size_t)n >= size - (size_t)*used) {
