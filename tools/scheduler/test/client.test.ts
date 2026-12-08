@@ -160,7 +160,7 @@ describe("labels, comments, activity", () => {
 });
 
 describe("pull requests, checks, merge (AC-14)", () => {
-  const pr = { number: 9, base: { ref: "main" }, head: { ref: "issue-12", sha: "a".repeat(40) }, html_url: "https://github.com/o/r/pull/9", mergeable: true, mergeable_state: "clean", merged: false, state: "open" };
+  const pr = { number: 9, base: { ref: "main" }, head: { ref: "issue-12", sha: "a".repeat(40) }, html_url: "https://github.com/o/r/pull/9", user: { login: "panelator-pipeline[bot]" }, mergeable: true, mergeable_state: "clean", merged: false, state: "open" };
   const runs = (list: unknown[]): Route => ({ method: "GET", path: /^\/repos\/o\/r\/commits\/[0-9a-f]+\/check-runs$/, reply: () => ({ body: { total_count: list.length, check_runs: list } }) });
   it("summarises check runs as green, failed or pending, honouring the required list", async () => {
     const { c } = client([runs([
@@ -200,7 +200,7 @@ describe("pull requests, checks, merge (AC-14)", () => {
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: pr }) },
       { method: "PUT", path: /^\/repos\/o\/r\/pulls\/9\/merge$/, reply: () => ({ body: { merged: true, message: "Pull Request successfully merged", sha: "m" } }) },
     ]);
-    expect(await c.pullRequest(9)).toEqual({ number: 9, head_sha: "a".repeat(40), base_ref: "main", head_ref: "issue-12", url: pr.html_url, body: "", mergeable: true, mergeable_state: "clean", merged: false, state: "open" });
+    expect(await c.pullRequest(9)).toEqual({ number: 9, head_sha: "a".repeat(40), base_ref: "main", head_ref: "issue-12", url: pr.html_url, body: "", mergeable: true, mergeable_state: "clean", merged: false, state: "open", author: "panelator-pipeline[bot]" });
     expect(await c.mergePullRequest(9, "a".repeat(40))).toEqual({ merged: true, message: "Pull Request successfully merged" });
     expect(gh.calls.find((x) => x.method === "PUT")?.body).toEqual({ merge_method: "squash", sha: "a".repeat(40) });
   });
@@ -280,6 +280,11 @@ describe("spec 006 calls", () => {
     expect(gh.calls.find((x) => x.url.endsWith("/pulls/9"))).toMatchObject({ method: "PATCH", body: { state: "closed" } });
     expect(gh.calls.find((x) => x.url.endsWith("/issues/4"))).toMatchObject({ method: "PATCH", body: { body: "new body" } });
   });
+  it("deletes exactly the branch named when it holds URL characters (spec 171)", async () => {
+    const { c, gh } = client([{ method: "DELETE", path: /^\/repos\/o\/r\/git\/refs\/heads\/.+$/, reply: () => ({ status: 204, body: null }) }]);
+    await c.deleteBranch("issue-8#x%23");
+    expect(gh.calls.map((x) => x.url)).toEqual(["/repos/o/r/git/refs/heads/issue-8%23x%2523"]);
+  });
   it("lists the open PRs whose head is a branch of this repository (final review T2)", async () => {
     const { c, gh } = client([
       { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: [{ number: 9 }, { number: 12 }] }) },
@@ -338,7 +343,7 @@ describe("spec 006 calls", () => {
   it("pullRequest maps the body", async () => {
     const pr = { number: 9, base: { ref: "main" }, head: { ref: "issue-12", sha: "a".repeat(40) }, html_url: "u", body: "Closes #12", mergeable: true, mergeable_state: "clean", merged: false, state: "open" };
     const { c } = client([{ method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: pr }) }]);
-    expect((await c.pullRequest(9)).body).toBe("Closes #12");
+    expect(await c.pullRequest(9)).toMatchObject({ body: "Closes #12", author: "" });
   });
 });
 

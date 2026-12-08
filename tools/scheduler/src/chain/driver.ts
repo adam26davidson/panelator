@@ -42,8 +42,8 @@ import { appendMerge } from "../state/merges.ts";
 import { record } from "../events/store.ts";
 import { recordChecks } from "../events/ci.ts";
 import { boardGate, hilRunToRepeat } from "../firmware/gate.ts";
-import { writeBlocked } from "../state/blocked.ts";
-import { emptyTelegram, writePaused, type PausedRecord } from "../state/paused.ts";
+import { listBlocked, writeBlocked } from "../state/blocked.ts";
+import { emptyTelegram, listPaused, writePaused, type PausedRecord } from "../state/paused.ts";
 import { savePatch } from "../state/patches.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { answeredEntry, answeredForIssue, appendQuestionLog, type QuestionLogEntry } from "../state/questions.ts";
@@ -584,6 +584,70 @@ async function dropStaleRemoteBranch(deps: DriverDeps, claim: Claim, branch: str
   await deps.gh.deleteBranch(branch);
   await gitOut(claim.worktree, "update-ref", "-d", tracking).catch(() => "");
   deps.log({ kind: "stale-branch-dropped", issue: claim.issue, branch, prs, patch: saved });
+}
+
+/** Spec 171: the branches and PR numbers a chain with work to come back to names. */
+function namedBy(state: ChainState, recordPr?: number): { branches: string[]; prs: number[] } {
+  return {
+    branches: [branchOf(state), ...state.heldWork.map((h) => h.branch), ...(state.parkedPr ? [`issue-${state.issue}`] : [])],
+    prs: [state.pr?.number, state.parkedPr?.number, recordPr].filter((n) => n !== undefined),
+  };
+}
+
+/** Spec 171 AC-3: why the open PR `pr` is not this cleanup's to close, the first reason that applies; null when nothing owns it. */
+async function strayPrOwner(deps: DriverDeps, claim: Claim, pr: PullRequestInfo): Promise<string | null> {
+  if (pr.author !== deps.cfg.app.bot_login) return "not the bot's";
+  if (pr.head_ref === branchOf(claim.state)) return "own branch";
+  // A chain moves between a claim and a record by writing the new file before removing the old: claims are read on both
+  // sides of the records, so one that moves during the reads is still seen.
+  const before = await listClaims(deps.paths);
+  const paused = await listPaused(deps.paths);
+  const blocked = await listBlocked(deps.paths);
+  const after = await listClaims(deps.paths);
+  const claimed = [claim, ...[...before, ...after].filter((c) => c.issue !== claim.issue)].map((c) => c.state);
+  const branch = pr.head_ref;
+  if (claimed.some((s) => branchOf(s) === branch || (s.parkedPr !== null && `issue-${s.issue}` === branch))) return "claimed branch";
+  if (claimed.some((s) => s.heldWork.some((h) => h.branch === branch))) return "held branch";
+  if (claimed.some((s) => namedBy(s).prs.includes(pr.number))) return "bound pr";
+  const records = [
+    ["paused", paused.map((r) => namedBy(r.state))],
+    ["blocked", blocked.map((r) => namedBy(r.state, r.pr.number))],
+  ] as const;
+  for (const [kind, named] of records) {
+    if (named.some((o) => o.branches.includes(branch))) return `${kind} branch`;
+    if (named.some((o) => o.prs.includes(pr.number))) return `${kind} pr`;
+  }
+  return null;
+}
+
+/**
+ * Spec 171: a result that failed with `pr mismatch` may name a PR the attempt opened on a branch no chain works on, which
+ * T2 never visits. Such a PR is treated as T2 treats the chain's branch: its commits are saved as a patch, it is closed
+ * with a comment and its branch is deleted. A failure here is logged and changes nothing about the stage's failure.
+ */
+async function dropStrayPr(deps: DriverDeps, claim: Claim, prNumber: number): Promise<void> {
+  try {
+    const pr = await deps.gh.pullRequest(prNumber);
+    if (pr.state !== "open") return;
+    const branch = pr.head_ref;
+    const reason = await strayPrOwner(deps, claim, pr);
+    if (reason) {
+      deps.log({ kind: "stray-pr-kept", issue: claim.issue, pr: prNumber, branch, reason });
+      return;
+    }
+    if (branch === "main") return;
+    const tracking = `refs/remotes/origin/stray-pr-${prNumber}`;
+    await gitOut(claim.worktree, "fetch", "-q", "origin", `+refs/pull/${prNumber}/head:${tracking}`);
+    const commits = await commitsPatch(claim.worktree, "origin/main", tracking);
+    const saved = await savePatch(deps.paths, claim.issue, commits, deps.now(), "stray-pr");
+    await deps.gh.comment(prNumber, neutraliseMarkers(`Closed by the scheduler: this PR is from branch ${branch}, not branch ${branchOf(claim.state)} that the stage result for issue #${claim.issue} had to use, so the result failed (result: pr mismatch). Its commits are saved as a patch.`));
+    await deps.gh.closePullRequest(prNumber);
+    await deps.gh.deleteBranch(branch);
+    await gitOut(claim.worktree, "update-ref", "-d", tracking).catch(() => "");
+    deps.log({ kind: "stray-pr-closed", issue: claim.issue, pr: prNumber, branch, patch: saved });
+  } catch (e) {
+    deps.log({ kind: "stray-pr-cleanup-failed", issue: claim.issue, pr: prNumber, msg: (e as Error).message });
+  }
 }
 
 /** Whether `branch` exists on origin (a live lookup, not the tracking ref). */
@@ -1180,6 +1244,8 @@ async function codeEvent(
   const r = result as ImplementResult | { head_sha: string; spec_path?: string };
   const prNumber = stage === "implement" ? (r as ImplementResult).pr_number : state.pr?.number;
   if (prNumber === undefined || !(await prBound(deps, claim, { prNumber, branch: branchOf(state) }, r.head_sha))) {
+    // Spec 171: the fix's PR is the claim's bound one, never a stray.
+    if (stage === "implement" && prNumber !== undefined) await dropStrayPr(deps, claim, prNumber);
     return { type: "stage_failed", stage, reason: "result: pr mismatch" };
   }
   // Spec 071 AC-5: a fix result may move the spec.
@@ -1248,7 +1314,10 @@ async function specEvent(deps: DriverDeps, claim: Claim, issueBody: string, r: S
   const issueSpec = specPathFromIssueBody(issueBody);
   const moved = issueSpec !== null && issueSpec !== specPath;
   const pr = r.pr_number === undefined || r.head_sha === undefined ? null : await prBound(deps, claim, { prNumber: r.pr_number, branch: `spec-${claim.issue}` }, r.head_sha);
-  if (!pr) return failed("result: pr mismatch");
+  if (!pr) {
+    if (r.pr_number !== undefined) await dropStrayPr(deps, claim, r.pr_number);
+    return failed("result: pr mismatch");
+  }
   if (CLOSING_KEYWORD.test(pr.body)) return failed("result: spec PR body closes an issue");
   if (issueSpec === null) {
     const number = Number(/^specs\/(\d{3})-/.exec(specPath)?.[1]);
@@ -1284,7 +1353,10 @@ async function designEvent(deps: DriverDeps, claim: Claim, issueBody: string, sp
     if (s.renders.length < 3) return failed(`result: invalid: screen ${s.name} has ${s.renders.length} renders, needs three`);
   }
   const pr = r.pr_number === undefined || r.head_sha === undefined ? null : await prBound(deps, claim, { prNumber: r.pr_number, branch: `design-${claim.issue}` }, r.head_sha);
-  if (!pr) return failed("result: pr mismatch");
+  if (!pr) {
+    if (r.pr_number !== undefined) await dropStrayPr(deps, claim, r.pr_number);
+    return failed("result: pr mismatch");
+  }
   if (!pr.body.startsWith(`Refs #${claim.issue}`)) return failed(`result: invalid: design PR body does not start with Refs #${claim.issue}`);
   if (CLOSING_KEYWORD.test(pr.body)) return failed("result: design PR body closes an issue");
   const scope = designScopeGate(await diffFilesAgainstBase(claim.worktree), specPath);

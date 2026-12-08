@@ -10,6 +10,8 @@ export interface PullRequestInfo {
   mergeable_state: string;
   merged: boolean;
   state: "open" | "closed";
+  /** Spec 171: the PR's `user.login`, empty when GitHub names none. */
+  author: string;
 }
 
 export interface CheckRun {
