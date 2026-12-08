@@ -4,6 +4,7 @@ import { specNamesFirmware } from "../firmware/paths.ts";
 import {
   authorityGate, specPresentGate, uiDesignGate, validatedGate, VALIDATED_LABEL, type GateResult,
 } from "../gates/index.ts";
+import { ignore } from "../gates/types.ts";
 import { specPathFromIssueBody } from "../spec/link.ts";
 import { parseSpec } from "../spec/parse.ts";
 import type { IssueData } from "../types.ts";
@@ -46,6 +47,12 @@ export function selectEligible(issues: IssueData[], ctx: SelectContext): Selecti
   for (const issue of issues) {
     if (ctx.claimed.has(issue.number)) continue;
     if (issue.labels.includes(CLAIM_LABEL) || issue.labels.includes(BLOCKED) || issue.labels.includes(ABANDONED_LABEL) || issue.labels.some((l) => l.startsWith(SKIP_PREFIX))) continue;
+
+    // Spec 168 AC-1: an assigned issue is a person's until the last assignee is removed.
+    if (issue.assignees?.length) {
+      decisions.push({ issue: issue.number, gate: "assigned", result: ignore(`assigned to ${issue.assignees.map((a) => `@${a}`).join(", ")}`) });
+      continue;
+    }
 
     const hold = ctx.firmwareHold;
     if (hold && (hold.issues.has(issue.number) || specNamesFirmware(specText(issue, ctx) ?? "", hold.paths))) continue;
