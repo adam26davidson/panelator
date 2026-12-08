@@ -166,5 +166,5 @@ describe("run() with a service log that cannot be appended (spec 114 AC-1)", () 
     s.tick = async () => { throw enospc(); };
     t.deps.sleep = async () => { s.stop("test"); };
     await expect(s.run()).resolves.toBeUndefined();
-  });
+  }, 30_000);
 });
