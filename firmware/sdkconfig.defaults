@@ -6,9 +6,12 @@ CONFIG_IDF_TARGET="esp32s3"
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
-# 80 MHz, which the module's octal PSRAM is rated for. At the default 40 MHz the network stack on core 0 takes enough of
-# the bus the two cores share to slow the render loop on core 1 measurably (spec 182 AC-14, ADR 0025).
+# The two cores share the caches and the bus behind them, so what networking on core 0 evicts, the render loop on core 1
+# fetches again (spec 182 AC-14, ADR 0019). To make a miss cheap: PSRAM at the 80 MHz the module's octal part is rated
+# for, and code and constants run from it instead of from the slower flash.
 CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
+CONFIG_SPIRAM_RODATA=y
 # A missing PSRAM is a boot failure.
 # CONFIG_SPIRAM_IGNORE_NOTFOUND is not set
 # Console on UART0, the USB Serial/JTAG port as secondary output.
