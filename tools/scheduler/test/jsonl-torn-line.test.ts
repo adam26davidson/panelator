@@ -32,7 +32,7 @@ const reports = (logs: Record<string, unknown>[]) => logs.filter((l) => l.kind =
 describe("a torn line in a state file does not stop an input build (spec 103 AC-7)", () => {
   it("infra health", async () => {
     const w = await world();
-    const input = await buildInfraHealthInput({ paths: w.paths, freeSpace: async () => ({ bytes: 5, inodes: null }), log: w.log }, [], null, NOW);
+    const input = await buildInfraHealthInput({ paths: w.paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }), log: w.log }, [], null, NOW);
     expect(input.service_log.map((r) => r.kind)).toEqual(["tick", "stopped", "tick"]);
     expect(input.actions.map((r) => r.id)).toEqual(["1", "2", "3"]);
     const rs = reports(w.logs);
