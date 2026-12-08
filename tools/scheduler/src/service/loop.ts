@@ -1009,23 +1009,34 @@ export class Scheduler {
     const intervalMs = d.cfg.poll_interval_s * 1000;
     let lastWall = d.now().getTime();
     let lastMono = d.monotonic();
+    // Spec 164: a check ends one span (the tick or the sleep) and starts the next; the references move before any await.
+    const check = async (during: "tick" | "sleep"): Promise<void> => {
+      const wall = d.now().getTime();
+      const mono = d.monotonic();
+      const sleptMs = wall - lastWall - (mono - lastMono);
+      lastWall = wall;
+      lastMono = mono;
+      if (sleptMs <= intervalMs) return;
+      d.serviceLog.write({ kind: "resumed", slept_ms: sleptMs, during });
+      await d.host!.recordSleep(sleptMs).catch((e) => d.log({ kind: "error", error: `host sleep: ${(e as Error).message}` }));
+      await this.#refreshToken();
+    };
     while (!this.#stopping) {
+      const startedAt = d.now();
+      const monoStart = d.monotonic();
       await this.tick().catch((e) => d.log({ kind: "error", error: (e as Error).message }));
-      lastWall = d.now().getTime();
-      lastMono = d.monotonic();
+      const ranMs = d.monotonic() - monoStart;
+      if (ranMs > intervalMs) d.serviceLog.write({ kind: "tick-overran", ms: ranMs, started_at: startedAt.toISOString() });
+      await check("tick");
       if(!this.#wakeRequested)await Promise.race([d.sleep(intervalMs),new Promise<void>(r=>{this.#wakeSleep=r;})]);
       this.#wakeSleep=null;
       this.#wakeRequested=false;
-      const wall = d.now().getTime() - lastWall;
-      const mono = d.monotonic() - lastMono;
-      if (wall - mono > intervalMs) {
-        d.serviceLog.write({ kind: "resumed", slept_ms: wall - mono });
-        await d.host!.recordSleep(wall - mono).catch((e) => d.log({ kind: "error", error: `host sleep: ${(e as Error).message}` }));
-        await this.#refreshToken();
-      }
+      await check("sleep");
     }
     await Promise.allSettled([...this.#active.values(),...this.#activeStanding.values()]);
     d.inhibitor.release();
+    // Spec 162 AC-2: a failed save leaves the next start reading `unclean`, which overstates rather than hides an end.
+    await d.host!.recordStop(this.#stopReason).catch((e) => d.log({ kind: "error", error: `host last stop: ${(e as Error).message}` }));
     d.serviceLog.stopped(this.#stopReason);
   }
 }

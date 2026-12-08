@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { downtimeBetween, DOWNTIME_KEEP_MS, HostMonitor, PROBE_HOSTS, PROBE_TIMEOUT_MS, probeHost, readHostState, recordDowntime, writeHostState } from "../src/service/host.ts";
+import { downtimeBetween, DOWNTIME_KEEP_MS, HostMonitor, PROBE_HOSTS, PROBE_TIMEOUT_MS, logStart, probeHost, readHostState, recordDowntime, recordStart, writeHostState } from "../src/service/host.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 
 const GIB = 2 ** 30;
@@ -423,5 +423,88 @@ describe("a state volume that takes no writes (spec 114 AC-2 to AC-4)", () => {
     expect(w.log.filter((r) => String(r.error).startsWith("host notice finding:"))).toHaveLength(1);
     expect(w.events.filter(([e]) => e === "infra_alarm")).toHaveLength(1);
     w.sw.restore();
+  });
+});
+
+describe("recordStart (spec 162 AC-1)", () => {
+  const S = "2026-11-01T01:00:00.000Z";
+  const NOW = new Date("2026-11-02T00:00:00.000Z");
+  const downtime = [iv("2026-10-01T00:00:00Z", "2026-10-01T01:00:00Z", "sleep")];
+  const base = { paused: null, last_seen_at: "2026-11-01T05:00:00.000Z", downtime };
+  const start = async (state: Parameters<typeof writeHostState>[1]) => {
+    const paths = statePaths(root);
+    await writeHostState(paths, state);
+    return { result: await recordStart(paths, NOW), saved: await readHostState(paths) };
+  };
+
+  it("is `none` with no host.json, and saves started_at", async () => {
+    const paths = statePaths(root);
+    expect(await recordStart(paths, NOW)).toEqual({ previous: "none" });
+    expect(await readHostState(paths)).toEqual({ paused: null, last_seen_at: null, downtime: [], started_at: NOW.toISOString() });
+  });
+  it("is `none` for a state with no started_at, keeping every other field", async () => {
+    const { result, saved } = await start(base);
+    expect(result).toEqual({ previous: "none" });
+    expect(saved).toEqual({ ...base, started_at: NOW.toISOString() });
+  });
+  it.each([
+    ["restart", "2026-11-01T06:00:00.000Z"],
+    ["SIGTERM", S],
+  ])("is the reason %s of a stop at or after the start", async (reason, at) => {
+    const state = { ...base, started_at: S, last_stop: { at, reason } };
+    const { result, saved } = await start(state);
+    expect(result).toEqual({ previous: reason, previous_at: at });
+    expect(saved).toEqual({ ...state, started_at: NOW.toISOString() });
+  });
+  it("is `unclean` when the last stop is before the start, with the last tick as previous_at", async () => {
+    const state = { ...base, started_at: S, last_stop: { at: "2026-11-01T00:59:59.000Z", reason: "restart" } };
+    const { result, saved } = await start(state);
+    expect(result).toEqual({ previous: "unclean", previous_at: base.last_seen_at });
+    expect(saved).toEqual({ ...state, started_at: NOW.toISOString() });
+  });
+  it("is `unclean` with no last_stop, and has no previous_at without a last tick", async () => {
+    expect((await start({ ...base, started_at: S })).result).toEqual({ previous: "unclean", previous_at: base.last_seen_at });
+    const { result, saved } = await start({ ...base, last_seen_at: null, started_at: S });
+    expect(result).toEqual({ previous: "unclean" });
+    expect(saved).toEqual({ ...base, last_seen_at: null, started_at: NOW.toISOString() });
+  });
+  it.each([["{"], [JSON.stringify({ nope: 1 })]])("is `unknown` for the unreadable state %s, and saves nothing", async (text) => {
+    const paths = statePaths(root);
+    writeFileSync(paths.host, text);
+    expect(await recordStart(paths, NOW)).toEqual({ previous: "unknown", error: expect.any(String) });
+    expect(readFileSync(paths.host, "utf8")).toBe(text);
+  });
+  it("logStart writes one `started` record, and `unknown` with the error when the save fails", async () => {
+    const paths = statePaths(root);
+    const records: Record<string, unknown>[] = [];
+    await logStart(paths, NOW, (r) => records.push(r));
+    await logStart({ ...paths, host: join(paths.host, "below-a-file.json") }, NOW, (r) => records.push(r));
+    expect(records).toEqual([{ kind: "started", previous: "none" }, { kind: "started", previous: "unknown", error: expect.stringContaining("ENOTDIR") }]);
+  });
+  it("is called on the service path before the scheduler is built", () => {
+    const source = readFileSync(join(import.meta.dirname, "..", "bin", "scheduler.ts"), "utf8");
+    const call = source.indexOf("if(servicePath)await logStart(paths,new Date()");
+    expect(call).toBeGreaterThan(source.indexOf("await waitForStateSpace("));
+    expect(call).toBeLessThan(source.indexOf("new Scheduler("));
+  });
+});
+
+describe("HostMonitor.recordStop (spec 162 AC-2)", () => {
+  const NOW = new Date("2026-11-02T00:00:00.000Z");
+  const monitor = (paths: ReturnType<typeof statePaths>) => new HostMonitor({ paths, now: () => NOW, write: () => {}, notifier: { notify: async () => {} }, probe: async () => null });
+
+  it("saves last_stop keeping every other field", async () => {
+    const paths = statePaths(root);
+    const state = { paused: null, last_seen_at: "2026-11-01T05:00:00.000Z", downtime: [], started_at: "2026-11-01T01:00:00.000Z", restart_pending_since: "2026-11-01T04:00:00.000Z" };
+    await writeHostState(paths, state);
+    await monitor(paths).recordStop("restart");
+    expect(await readHostState(paths)).toEqual({ ...state, last_stop: { at: NOW.toISOString(), reason: "restart" } });
+  });
+  it("throws when the save fails, a lack of space included", async () => {
+    const paths = statePaths(root);
+    const m = monitor(paths);
+    await m.beginTick();
+    mkdirSync(`${paths.host}.tmp`);
+    await expect(m.recordStop("restart")).rejects.toThrow(/EISDIR/);
   });
 });
