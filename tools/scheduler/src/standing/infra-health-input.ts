@@ -31,8 +31,14 @@ async function awsInput(aws:AwsContext|undefined,tryRead:Tolerant):Promise<Infra
   reservations:open.map(r=>({id:r.id,what:r.what,expected_monthly_usd:r.expected_monthly_usd,by:r.by,at:r.at,...(r.scale?{scale:r.scale}:{})}))};
 }
 const DAY_MS=86400000;
-/** Spec 064 AC-5, spec 164 AC-6: the service log lines the agent reads. */
-const LOG_KINDS=(kind:unknown)=>typeof kind==='string'&&(['tick','stopped','resumed','tick-overran'].includes(kind)||kind.startsWith('disk-sweep')||kind==='jsonl-skipped-lines'||kind==='state-file-unreadable');
+/** Spec 064 AC-5, spec 162 AC-3, spec 164 AC-6: the service log lines the agent reads. */
+const LOG_KINDS=(kind:unknown)=>typeof kind==='string'&&(['tick','started','stopped','resumed','tick-overran'].includes(kind)||kind.startsWith('disk-sweep')||kind==='jsonl-skipped-lines'||kind==='state-file-unreadable');
+/** Spec 162 AC-3: the `started` lines by how the previous process ended; only `unclean` ones are a finding. */
+function countRestarts(log:{kind?:unknown;previous?:unknown}[]) {
+ const restarts={unclean:0,self_update:0,other:0};
+ for(const r of log)if(r.kind==='started')restarts[r.previous==='unclean'?'unclean':r.previous==='restart'?'self_update':'other']++;
+ return restarts;
+}
 export async function buildInfraHealthInput(d:{paths:StatePaths;freeSpace?:(path:string)=>Promise<FreeSpace>;log?:(rec:Record<string,unknown>)=>void;aws?:AwsContext},events:StandingEvent[],since:string|null,now:Date) {
  const read=d.freeSpace??statfsFreeSpace;
  const free_space:{path:string;free_bytes:number|null;free_inodes:number|null;error?:string}[]=[];
@@ -43,9 +49,9 @@ export async function buildInfraHealthInput(d:{paths:StatePaths;freeSpace?:(path
  const day=now.getTime()-DAY_MS,week=now.getTime()-7*DAY_MS;
  const skipped_lines:SkippedLines[]=[],onSkipped=(r:SkippedLines)=>{skipped_lines.push(r);};
  // Read from the tail: the service log is large and in time order (spec 103 AC-6).
- const service_log=(await readRecentJsonLines<{at:string;kind?:unknown}>(d.paths.serviceLog,new Date(day).toISOString(),{log:d.log,onSkipped})).filter(r=>LOG_KINDS(r.kind));
+ const service_log=(await readRecentJsonLines<{at:string;kind?:unknown;previous?:unknown}>(d.paths.serviceLog,new Date(day).toISOString(),{log:d.log,onSkipped})).filter(r=>LOG_KINDS(r.kind));
  const actions=(await readJsonLines<LogEntry>(d.paths.actionsLog,{log:d.log,onSkipped})).filter(r=>Date.parse(r.at)>=week);
  const unreadable_files:UnreadableFile[]=[],tryRead=tolerant(unreadable_files,d.log);
  // The agent states stay strict: the tick reads them before it launches any standing agent (spec 132 section 1).
- return {since,events,disk_sweep:await tryRead(()=>readDiskSweep(d.paths),null),free_space,agents:await listAgentStates(d.paths),service_log,actions,aws:await awsInput(d.aws,tryRead),skipped_lines,unreadable_files};
+ return {since,events,disk_sweep:await tryRead(()=>readDiskSweep(d.paths),null),free_space,agents:await listAgentStates(d.paths),service_log,restarts:countRestarts(service_log),actions,aws:await awsInput(d.aws,tryRead),skipped_lines,unreadable_files};
 }

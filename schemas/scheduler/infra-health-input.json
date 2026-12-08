@@ -9,6 +9,16 @@
     "free_space": { "type": "array" },
     "agents": { "type": "object" },
     "service_log": { "type": "array" },
+    "restarts": {
+      "type": "object",
+      "required": ["unclean", "self_update", "other"],
+      "additionalProperties": false,
+      "properties": {
+        "unclean": { "type": "integer", "minimum": 0 },
+        "self_update": { "type": "integer", "minimum": 0 },
+        "other": { "type": "integer", "minimum": 0 }
+      }
+    },
     "actions": { "type": "array" },
     "aws": {
       "type": "object",
@@ -62,6 +72,6 @@
       }
     }
   },
-  "required": ["since", "events", "disk_sweep", "free_space", "agents", "service_log", "actions", "aws", "skipped_lines", "unreadable_files"],
+  "required": ["since", "events", "disk_sweep", "free_space", "agents", "service_log", "restarts", "actions", "aws", "skipped_lines", "unreadable_files"],
   "additionalProperties": true
 }
