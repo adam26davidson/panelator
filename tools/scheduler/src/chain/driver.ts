@@ -1020,13 +1020,15 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   /**
    * Spec 092 AC-1 to AC-3 (and spec 118 AC-3 for a login that failed): a run whose harness could not reach the model API is no result of the work: undo, keep an implement
    * run's commits, log, and reject the step as a transient error (spec 015 AC-5's path).
+   * Spec 165 AC-1: the run holds only when it moved HEAD from where it started; otherwise `heldWork` already says how
+   * the worktree's commits got there (a conversation turn keeps the question's hold).
    */
   const rejectTransient = async (r: StageOutcome): Promise<void> => {
     const cause = transientRun(r.judgement);
     if (cause === null) return;
     await undoRebase();
     const reason = r.reason ?? r.outcome;
-    if (stage === "implement" && state.pr === null && (await commitsPatch(claim.worktree, "origin/main")).trim()) {
+    if (stage === "implement" && state.pr === null && (await worktreeHead(claim.worktree)) !== start && (await commitsPatch(claim.worktree, "origin/main")).trim()) {
       const head = await holdWork(deps, claim, stage, reason);
       const branch = `issue-${claim.issue}`;
       state.heldWork = [...state.heldWork.filter((h) => h.branch !== branch), { branch, head, carried: reason }];
@@ -1103,15 +1105,17 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   if (out.outcome !== "ok") {
     await undoRebase();
     const reason = out.reason ?? out.outcome;
+    // Spec 169 AC-5: only a kill at the wall-clock budget is marked; `bounds`, `failed` and an invalid result are not.
+    const timedOut = out.outcome === "timeout" ? { timeout: true as const } : {};
     // Spec 053 AC-1: a run the harness stopped before its result keeps the commits it left for the retry or the rescue.
     if (stage === "implement" && out.stopped && state.pr === null && (await commitsPatch(claim.worktree, "origin/main")).trim()) {
       const held = await holdWork(deps, claim, stage, reason);
       // Spec 124 AC-4: the failure is taken only once nothing before the return can throw.
       state.resumeSession = null;
-      return { type: "stage_failed", stage, reason, head: held };
+      return { type: "stage_failed", stage, reason, head: held, ...timedOut };
     }
     state.resumeSession = null;
-    return { type: "stage_failed", stage, reason };
+    return { type: "stage_failed", stage, reason, ...timedOut };
   }
 
   // Spec 015 AC-10: on disk before the result is checked, so a throw from here on checks it again rather than running again.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   branchOf, checkFailureEntry, FAILURE_MARKER, HISTORY_ENTRY_MAX, HISTORY_MAX_ENTRIES, initialChainState, ledgerOf, MAX_CHAIN_ERRORS, MAX_DECIDE_RETURNS, MAX_REPLANS, MAX_RESCUES,
-  MAX_BLOCKS, MAX_SPEC_ANSWERS, MAX_SPEC_RESCUES, MAX_SPEC_REVISIONS, normalizeChainState, prFixBound, transition, VERIFY_PENDING_MAX_H, type LedgerCounts,
+  MAX_BLOCKS, MAX_SPEC_ANSWERS, MAX_SPEC_RESCUES, MAX_TIMEOUT_RETRIES, MAX_SPEC_REVISIONS, normalizeChainState, prFixBound, transition, VERIFY_PENDING_MAX_H, type LedgerCounts,
 } from "../src/chain/machine.ts";
 import type { Action, ChainEvent, ChainStage, ChainState } from "../src/chain/types.ts";
 import { MAX_CONFLICT_ROUNDS, MAX_FIXES, REPLAN_FIXES, RESCUE_FIXES, SPEC_REVISION_FIXES } from "../src/gates/index.ts";
@@ -405,6 +405,8 @@ describe("chain: escalation path (AC-1 to AC-6)", () => {
     expect([MAX_RESCUES, MAX_REPLANS, MAX_SPEC_REVISIONS, MAX_SPEC_ANSWERS, MAX_DECIDE_RETURNS, VERIFY_PENDING_MAX_H, MAX_FIXES, MAX_BLOCKS]).toEqual([1, 1, 1, 1, 1, 6, 2, 3]);
     expect([MAX_SPEC_RESCUES, RESCUE_FIXES, REPLAN_FIXES, SPEC_REVISION_FIXES, MAX_CONFLICT_ROUNDS]).toEqual([2, 3, 3, 4, 20]);
     expect([HISTORY_ENTRY_MAX, HISTORY_MAX_ENTRIES]).toEqual([4000, 20]);
+    // Spec 169 AC-4: counted per stage run, not per issue.
+    expect(MAX_TIMEOUT_RETRIES).toBe(1);
   });
 });
 
@@ -1237,6 +1239,7 @@ describe("chain: every event in every stage (AC-27)", () => {
   const EVENTS_FAILED: ChainEvent[] = AGENT.flatMap((stage): ChainEvent[] => [
     { type: "stage_failed", stage, reason: "boom" },
     { type: "stage_failed", stage, reason: "429", postpone: true },
+    { type: "stage_failed", stage, reason: "stage timeout", timeout: true },
   ]);
   const scopeBad = { ok: false as const, violations: ["web/x.ts: outside scope"] };
   const EVENTS: ChainEvent[] = [
@@ -1262,6 +1265,7 @@ describe("chain: every event in every stage (AC-27)", () => {
     { type: "stage_ok", stage: "question-check", result: { verdict: "decide_yourself", reasoning: "r" } },
     ...EVENTS_FAILED,
     { type: "stage_failed", stage: "implement", reason: "stopped", head: "d".repeat(40) },
+    { type: "stage_failed", stage: "implement", reason: "stopped", head: "d".repeat(40), timeout: true },
     { type: "checks", status: "green", sensitive: false, at: AT },
     { type: "checks", status: "failed", log: "FAIL", sensitive: false, at: AT },
     { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"] },
@@ -1312,6 +1316,8 @@ describe("chain: every event in every stage (AC-27)", () => {
     { rescues: 1, specRescues: 2, replans: 1, specRevisions: 1, specAnswers: 1, decideReturns: 1, fixes: 4, attempt: 2, planFailures: 1, implementFailures: 1, scopeViolations: 1, rescueRun: true },
     { answer: "a", answerQuestionId: 5, answerQuestionIds: [5], answerKind: "technical", decideInput: "d", parkedPr: pr3, pendingSince: AT, checksRerun: true, specProblem: "spec missing" },
     { pendingAnswer: { ids: [5], kind: "product", text: "Question #5: yes" }, securityPass: true, sensitive: true, decidedQuestion: q, recordIds: [5], recordKind: "product", chainErrors: 1, chainFailures: { count: 3, last: "x" } },
+    // Spec 169: the current run is already a timeout rerun.
+    { timeoutRetries: 1 },
   ];
 
   it("every event in every stage: valid pairs never throw, invalid pairs throw the invalid-event error, nothing waits on a human but paused (AC-27)", () => {
@@ -1332,6 +1338,11 @@ describe("chain: every event in every stage (AC-27)", () => {
               const labels = r!.actions.filter((a): a is Extract<Action, { type: "label" }> => a.type === "label");
               expect(labels.some((a) => a.add.includes("needs-human")), label).toBe(false);
               if (r!.state.stage === "spec") expect(r!.state.track, label).toBe("spec");
+              // Spec 169 AC-3: only the uncounted rerun starts with the retry spent.
+              if (r!.actions.some((a) => a.type === "run_stage")) {
+                const rerun = event.type === "stage_failed" && event.timeout === true && !state.timeoutRetries;
+                expect(r!.state.timeoutRetries, label).toBe(rerun ? 1 : 0);
+              }
               // Nothing waits on a human but paused: only a pause action stops for the maintainer.
               if (r!.state.stage === "paused") expect(r!.actions.map((a) => a.type), label).toEqual(["pause"]);
             } else {
@@ -2740,5 +2751,96 @@ describe("the question check hands the asking stage back its own attempt (spec 1
     expect(out.state).toMatchObject({ stage: "question-check", attempt: 1, askingAttempt: 2 });
     const v = transition(at("verify", { pr: pr3, pendingSince: AT, askingAttempt: 1, checksRerun: true }), { type: "checks", status: "pending", sensitive: false, at: plusH(6), pending: ["ci/test"], conflicts: false });
     expect(v.state).toMatchObject({ stage: "question-check", askingStage: "verify", askingAttempt: null });
+  });
+});
+
+describe("chain: a stage timeout runs the stage once more before it counts (spec 169)", () => {
+  const timeout = (stage: AgentStageName): ChainEvent => ({ type: "stage_failed", stage, reason: "stage timeout", timeout: true });
+  const plain = (stage: AgentStageName): ChainEvent => ({ type: "stage_failed", stage, reason: "boom" });
+  const writing = () => at("spec", { track: "spec", specMode: "write" });
+  const through = (state: ChainState, ...events: ChainEvent[]) => events.reduce((s, e) => transition(s, e).state, state);
+  const counters = (s: ChainState) => ({
+    attempt: s.attempt, planFailures: s.planFailures, implementFailures: s.implementFailures, fixes: s.fixes, conflictRounds: s.conflictRounds,
+    rescues: s.rescues, specRescues: s.specRescues, replans: s.replans, specRevisions: s.specRevisions, rescueRun: s.rescueRun,
+    rescueFirstRun: s.rescueFirstRun, rescueOn: s.rescueOn, conflictPending: s.conflictPending, conflictRound: s.conflictRound,
+  });
+
+  it.each(["plan", "implement", "review", "fix", "spec", "design", "question-check"] as const)("a first %s timeout reruns it and spends nothing (AC-1)", (stage) => {
+    const track = stage === "spec" ? "spec" : stage === "design" ? "design" : "issue";
+    const s = at(stage, { track, specMode: "revise", pr: pr3, plan, attempt: 2, planFailures: 1, implementFailures: 1, pendingFixInput: "fix it", askingStage: "implement", question: q });
+    const r = transition(s, timeout(stage));
+    expect(r.state).toMatchObject({ stage, timeoutRetries: 1 });
+    expect(counters(r.state)).toEqual(counters(s));
+    expect(r.actions).toEqual([{ type: "run_stage", stage, attempt: 2, ...(stage === "fix" ? { fixInput: "fix it" } : {}) }]);
+    expect(r.state.history).toEqual([`${stage} attempt 2 failed: stage timeout`, `${stage} attempt 2: stage timeout, run again without counting it`]);
+    if (stage === "spec") expect(r.state.specMode).toBe("revise");
+  });
+
+  it("keeps the security profile of a review and the commits of a stopped implement run (AC-1)", () => {
+    expect(transition(at("review", { pr: pr3, plan, securityPass: true }), timeout("review")).actions).toEqual([{ type: "run_stage", stage: "review", attempt: 1, profile: "security" }]);
+    const stopped = transition(at("implement", { plan }), { type: "stage_failed", stage: "implement", reason: "stage timeout", timeout: true, head: HEAD });
+    expect(stopped.state.heldWork).toEqual([{ branch: "issue-1", head: HEAD, carried: "stage timeout" }]);
+  });
+
+  it("a timeout then a revised spec binds the PR with nothing spent (AC-7 case 1)", () => {
+    const s = through(writing(), timeout("spec"), { type: "stage_ok", stage: "spec", result: revised, scope: { ok: true } });
+    expect(s).toMatchObject({ pr: pr8, fixes: 0, specRescues: 0, timeoutRetries: 1 });
+    expect(s.history).toContain("spec attempt 1: stage timeout, run again without counting it");
+  });
+
+  it("four timeouts in a row reach the spec-track rescue (AC-7 case 2, AC-2, AC-3)", () => {
+    const first = through(writing(), timeout("spec"));
+    expect(first).toMatchObject({ stage: "spec", attempt: 1, timeoutRetries: 1, specRescues: 0 });
+    const second = through(first, timeout("spec"));
+    expect(second).toMatchObject({ stage: "spec", attempt: 2, timeoutRetries: 0, specRescues: 0 });
+    const third = through(second, timeout("spec"));
+    expect(third).toMatchObject({ stage: "spec", attempt: 2, timeoutRetries: 1, specRescues: 0 });
+    const fourth = through(third, timeout("spec"));
+    expect(fourth).toMatchObject({ stage: "spec", specRescues: 1, rescueRun: true, timeoutRetries: 0 });
+    expect(fourth.history).toContain("spec: failed twice: stage timeout");
+  });
+
+  it("a failure that is not a timeout counts, and the next attempt gets its own rerun (AC-7 case 3)", () => {
+    const counted = through(writing(), timeout("spec"), plain("spec"));
+    expect(counted).toMatchObject({ stage: "spec", attempt: 2, timeoutRetries: 0 });
+    expect(through(counted, timeout("spec"))).toMatchObject({ stage: "spec", attempt: 2, timeoutRetries: 1, specRescues: 0 });
+  });
+
+  it("a fix is rerun once, then escalates (AC-7, AC-2)", () => {
+    const s = at("fix", { pr: pr3, plan, fixes: 1, pendingFixInput: "fix it" });
+    const first = through(s, timeout("fix"));
+    expect(first).toMatchObject({ stage: "fix", fixes: 1, pendingFixInput: "fix it", rescues: 0, rescueRun: false, timeoutRetries: 1 });
+    expect(through(first, timeout("fix"))).toMatchObject({ stage: "fix", rescues: 1, rescueRun: true, timeoutRetries: 0 });
+  });
+
+  it("a conflict fix is rerun once, then spends a conflict round (AC-7, AC-2)", () => {
+    const s = through(at("review", { pr: pr3, plan }), { type: "rebase_conflict", detail: "CONFLICT a.ts" });
+    const first = through(s, timeout("fix"));
+    expect(first).toMatchObject({ stage: "fix", conflictRounds: 0, conflictPending: true, conflictRound: true, pendingFixInput: s.pendingFixInput, timeoutRetries: 1 });
+    expect(through(first, timeout("fix"))).toMatchObject({ stage: "fix", conflictRounds: 1, fixes: 0, rescues: 0, timeoutRetries: 0 });
+  });
+
+  it("a rescue run is rerun on the rescue model, then escalates (AC-7, AC-2)", () => {
+    const s = at("plan", { rescues: 1, rescueRun: true, rescueFirstRun: true, rescueOn: "issue-1" });
+    const first = through(s, timeout("plan"));
+    expect(first).toMatchObject({ stage: "plan", rescueRun: true, rescueFirstRun: true, rescueOn: "issue-1", rescues: 1, replans: 0, timeoutRetries: 1 });
+    const second = through(first, timeout("plan"));
+    expect(second).toMatchObject({ replans: 1, rescueRun: false, timeoutRetries: 0 });
+    expect(second.history).toContain("plan: rescue run failed: stage timeout");
+  });
+
+  it("a run stopped by its own bounds counts at once (AC-7)", () => {
+    const r = through(writing(), { type: "stage_failed", stage: "spec", reason: "max budget reached" });
+    expect(r).toMatchObject({ stage: "spec", attempt: 2, timeoutRetries: 0 });
+    expect(r.history).toEqual(["spec attempt 1 failed: max budget reached"]);
+  });
+
+  it("is chain state, not ledger (AC-4)", () => {
+    expect(initialChainState(1).timeoutRetries).toBe(0);
+    expect("timeoutRetries" in ledgerOf(at("plan", { timeoutRetries: 1 }))).toBe(false);
+    const { timeoutRetries: _absent, ...old } = at("plan");
+    expect(normalizeChainState(old).timeoutRetries).toBe(0);
+    const claim = { issue: 1, worktree: "/w/1", started_at: AT, last_activity_at: AT, run_id: null };
+    expect(validate("claim", { ...claim, state: at("plan", { timeoutRetries: 1 }) })).toEqual({ ok: true });
   });
 });

@@ -25,6 +25,16 @@
     },
     "last_seen_at": { "oneOf": [{ "type": "null" }, { "type": "string", "format": "date-time" }] },
     "restart_pending_since": { "type": "string", "format": "date-time" },
+    "started_at": { "type": "string", "format": "date-time" },
+    "last_stop": {
+      "type": "object",
+      "required": ["at", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    },
     "downtime": {
       "type": "array",
       "items": {
