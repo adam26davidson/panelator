@@ -159,7 +159,7 @@ describe("end to end: infra health runs (spec 064 AC-7, spec 030 section 6)", ()
 
   it("pauses a standing agent with three consecutive failures", async () => {
     const w = await sweepWorld(() => ROOMY, { "infra-health": [{ summary: "paused a failing agent", actions: [{ kind: "pause_agent", args: { name: "operator" }, why }] }] });
-    await writeAgentState(w.paths, "operator", { ...(await readAgentState(w.paths, "operator"))!, paused: false, paused_by: null, failures: 3 });
+    await writeAgentState(w.paths, "operator", { ...(await readAgentState(w.paths, "operator"))!, paused: false, paused_by: null, failed_runs: 3 });
     await wake(w, [{ event: "infra_alarm", payload: { kind: "network_outage", agent: "operator" } }]);
     const operator = (await readAgentState(w.paths, "operator"))!;
     expect(operator).toMatchObject({ paused: true, paused_by: "infra-health" });

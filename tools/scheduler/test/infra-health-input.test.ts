@@ -341,3 +341,14 @@ it("stays bounded whatever the tick rate, and counts every restart (spec 181 AC-
   expect(size(input)).toBeLessThan(256 * 1024);
   expect(validate("infra-health-input", input)).toEqual({ ok: true });
 }, 60_000);
+
+it("has the prompt read the summary, and pause on failed runs (spec 181 AC-5)", () => {
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  for (const words of [
+    "`first` and `last`", "`before-start`", "`gap_ms`", "more than 20 lines keeps its first 5 and last 15", "the 20 longest gaps", "`service_log_summary.omitted`", "carries `cut`",
+    "`service_log_summary.ticks`", "`max_gap_ms`", "is no finding by itself", "`service_log_summary.ticks.errors`", "(the `before-start` tick)",
+    "A standing agent whose `failed_runs` is three or more", "`failures` is the retry owed (0 or 1)",
+  ]) expect(text).toContain(words);
+  expect(text).not.toContain("three consecutive failures");
+  expect(text).not.toContain("tick summaries");
+});
