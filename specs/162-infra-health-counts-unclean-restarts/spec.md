@@ -218,7 +218,7 @@ amends spec 001 AC-17 in its own spec.
 
 ## 4. Marks on spec 064
 
-- Spec 064 AC-5 gains, after its existing mark and before its bold title,
+- Spec 064 AC-5 gains, after its existing marks and before its bold title,
   `Amended by [162-infra-health-counts-unclean-restarts](../162-infra-health-counts-unclean-restarts/spec.md) AC-3: the input also carries the service log's `started` lines and the `restarts` counts.`
 - Spec 064 AC-6 gains, after its `AC-6.` number and before its bold title,
   `Amended by [162-infra-health-counts-unclean-restarts](../162-infra-health-counts-unclean-restarts/spec.md) AC-4: the restarts counted are the unclean ones (a start whose previous process wrote no stop), not the scheduler's self-update restarts after merges.`
