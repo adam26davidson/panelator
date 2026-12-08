@@ -13,7 +13,7 @@ extern "C" {
 #endif
 
 /* A line is never longer than this, terminator included (the longest commit is 40 hex + "-dirty"). */
-#define PC_LINE_MAX 384U
+#define PC_LINE_MAX 640U
 
 /* The reset reasons, in the component's own numbering (the glue maps esp_reset_reason_t). */
 typedef enum {
@@ -65,6 +65,15 @@ typedef struct {
   uint32_t compose_us_max; /* longest composition since then, present not included */
   uint32_t overruns;       /* since boot, over the live placements */
   uint32_t stopped;        /* live placements in state error */
+  /* The network (spec 182 AC-12), all since boot. */
+  const char* net; /* down, wifi or up; NULL is off */
+  uint32_t connects;
+  uint64_t rx;
+  uint64_t rx_bytes;
+  uint64_t rx_malformed;
+  uint64_t tx;
+  uint64_t tx_bytes;
+  uint64_t tx_skipped;
 } pc_status_t;
 
 /* Both write one line without a newline into buf (size bytes, terminator included) and return its
