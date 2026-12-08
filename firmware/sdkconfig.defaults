@@ -12,9 +12,8 @@ CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
 CONFIG_SPIRAM_RODATA=y
-# And to make misses fewer: the larger instruction cache (16 KB of internal RAM more), so core 1's code survives what
-# core 0 runs, and 64-byte data lines, which fill the layers' sequential reads in fewer misses.
-CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+# And to make misses fewer: 64-byte data lines, which fill the layers' sequential reads in fewer misses and cost no
+# internal RAM. (The larger caches do not fit: with 32 KB of instruction cache WiFi has no memory to start.)
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 # A missing PSRAM is a boot failure.
 # CONFIG_SPIRAM_IGNORE_NOTFOUND is not set
