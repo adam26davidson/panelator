@@ -1,7 +1,7 @@
 import {writeFile,rename,readdir,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import type {StatePaths} from '../state/paths.ts';
-import {readJsonFile} from '../state/json-file.ts';
+import {readJsonFile,StateFileError} from '../state/json-file.ts';
 import type {StandingDefinition} from '../types.ts';
 import {withStateLock,type ParameterStore} from '../parameters/store.ts';
 import {validate} from '../schema/validate.ts';
@@ -59,21 +59,36 @@ async function writeUnlocked(paths:StatePaths,name:string,state:AgentState):Prom
  const v=validate('agent-state',state);if(!v.ok)throw new Error(`invalid agent state ${name}: ${v.errors.join('; ')}`);
  const p=join(paths.agents,`${name}.json`);await writeFile(p+'.tmp',JSON.stringify(state,null,2));await rename(p+'.tmp',p);
 }
-export async function listAgentStates(paths:StatePaths):Promise<Record<string,AgentState>> {
- const out:Record<string,AgentState>={}; for(const f of await readdir(paths.agents)) if(f.endsWith('.json'))out[f.slice(0,-5)]=(await readAgentState(paths,f.slice(0,-5)))!; return out;
+/** Spec 178: given to a scan, an unreadable agent state skips its agent and is handed here; without it the scan throws. */
+export type OnUnreadable=(agent:string,error:StateFileError)=>void;
+/** One agent's state for a scan; `undefined` is an unreadable file the handler took. */
+async function scanState(paths:StatePaths,name:string,onUnreadable?:OnUnreadable):Promise<AgentState|null|undefined> {
+ try{return await readAgentState(paths,name);}catch(e){
+  if(!onUnreadable||!(e instanceof StateFileError))throw e;
+  onUnreadable(name,e);return undefined;
+ }
 }
-export async function initializeAgents(paths:StatePaths,registry:Record<string,StandingDefinition>,parameters:ParameterStore,now:Date):Promise<void> {
+export async function listAgentStates(paths:StatePaths,onUnreadable?:OnUnreadable):Promise<Record<string,AgentState>> {
+ const out:Record<string,AgentState>={};
+ for(const f of await readdir(paths.agents)) if(f.endsWith('.json')) {
+  const state=await scanState(paths,f.slice(0,-5),onUnreadable);
+  if(state!==undefined)out[f.slice(0,-5)]=state!;
+ }
+ return out;
+}
+export async function initializeAgents(paths:StatePaths,registry:Record<string,StandingDefinition>,parameters:ParameterStore,now:Date,onUnreadable?:OnUnreadable):Promise<void> {
  await parameters.initialize();
  for(const def of Object.values(registry)) {
-  const prev=await readAgentState(paths,def.name);
+  const prev=await scanState(paths,def.name,onUnreadable);
+  if(prev===undefined)continue;
   if(prev) {if(prev.removed_at){delete prev.removed_at;await writeAgentState(paths,def.name,prev);} continue;}
   const next=def.trigger.schedule?new Date(now.getTime()+parseDuration(String((await parameters.read(`schedule.${def.name}`)).value))).toISOString():null;
   await writeAgentState(paths,def.name,{last_run:null,next_run:next,pending_events:[],paused:false,paused_by:null,failures:0});
  }
- await pruneRemovedAgents(paths,registry,parameters,now);
+ await pruneRemovedAgents(paths,registry,parameters,now,onUnreadable);
 }
-export async function pruneRemovedAgents(paths:StatePaths,registry:Record<string,StandingDefinition>,parameters:ParameterStore,now:Date):Promise<void> {
- for(const [name,state] of Object.entries(await listAgentStates(paths)))if(!registry[name]) {
+export async function pruneRemovedAgents(paths:StatePaths,registry:Record<string,StandingDefinition>,parameters:ParameterStore,now:Date,onUnreadable?:OnUnreadable):Promise<void> {
+ for(const [name,state] of Object.entries(await listAgentStates(paths,onUnreadable)))if(!registry[name]) {
   if(!state.removed_at)await writeAgentState(paths,name,{...state,removed_at:now.toISOString()});
   else if(now.getTime()-Date.parse(state.removed_at)>30*86400000){await unlink(join(paths.agents,`${name}.json`)); await parameters.prune(`schedule.${name}`);}
  }
