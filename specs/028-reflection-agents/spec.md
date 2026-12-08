@@ -381,7 +381,7 @@ entry ending in `/`): `tools/scheduler/src/reflection/`, `tools/scheduler/src/st
   registry test over `agents/standing/`, `min_events` in
   `tools/scheduler/test/standing.test.ts`, the recorded runs of section 6 in
   `tools/scheduler/test/e2e.test.ts`, the empty constant of spec 026 AC-2 in
-  `tools/scheduler/test/events.test.ts`, the routes for issue creation, comments, closing,
+  `tools/scheduler/test/e2e-event-kinds.test.ts`, the routes for issue creation, comments, closing,
   body edit, marker search and issue state in `tools/scheduler/test/helpers/e2e-routes.ts`
   with the fake clock advanced between attempts, and
   `tools/scheduler/test/fixtures/stage-script.ts` when a run needs a new scripted result shape.
