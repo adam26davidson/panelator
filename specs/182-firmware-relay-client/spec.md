@@ -89,7 +89,7 @@ tested by the host project of spec 106 AC-5 and AC-6. *The relay task* is the
 task this spec adds. *A frame* is one WebSocket message. *Well-formed CBOR* is
 as spec 111 defines it: exactly one data item that is well-formed by RFC 8949
 section 3 and Appendix C, with no bytes after it. *The stub* is
-`panelator-relay-stub` of spec 111. *The rig's WiFi file* is the file of
+`panelator-relay-stub` of spec 111. *The rig's network file* is the file of
 AC-17 on the runner.
 
 **Configuration**
@@ -259,7 +259,7 @@ AC-17 on the runner.
 
 - AC-13. **What the suite expects is configuration.** `tools/hil/board.json`
   gains `expected.relay`:
-  `{ "port": 8443, "path": "/relay-stub", "down_rate": 20, "down_size": 1024, "up_rate": 5, "up_size": 64, "rate_tolerance": 0.1, "down_s": 15, "core1_tasks": ["render", "IDLE1", "ipc1"], "unpinned_tasks": [] }`
+  `{ "path": "/relay-stub", "down_rate": 20, "down_size": 1024, "up_rate": 5, "up_size": 64, "rate_tolerance": 0.1, "down_s": 15, "core1_tasks": ["render", "IDLE1", "ipc1"], "unpinned_tasks": [] }`
   and the timeouts `wifi` (45 s, from the conformance line, or from the
   runtime line when none), `relay_connect` (45 s), `reconnect` (45 s) and
   `liveness` (45 s). `core1_tasks` and `unpinned_tasks` list what may be on
@@ -329,32 +329,45 @@ AC-17 on the runner.
   the binary given by `--relay-stub <path>`; the tests use a fake. The
   suite's tests reach it as `board.relay` (amending spec 106 AC-16). The
   harness's tests and the fake need no network and no binary.
-- AC-17. **The rig's WiFi file and the network configuration at flash
-  time.** The rig's WiFi file is `$PANELATOR_HIL_WIFI`, default
-  `~/.config/panelator-hil/wifi.json`: `{ "ssid": "...", "password": "...", "relay_host": "<IPv4>" }`
-  or, in place of `relay_host`, `"relay_interface": "<interface name>"`,
-  whose first IPv4 address is read at run time. The harness refuses a file
-  that others or the group may read, or that is malformed, naming the path
-  and the problem but no value. In a flashing run, before the flash
-  (amending spec 106 AC-12 step 3), the harness: generates the run's
-  certificates with `--san <relay host>` in a new directory of mode 0700;
-  writes a CSV of namespace `net` (`ssid`, `pass`, `url`
-  `wss://<relay host>:<port><path>`, `ca` the run's `ca.pem`) and turns it
-  into an image the size of the `nvs` partition with the NVS partition
-  generator of the pinned image (spec 106 AC-17), in that directory; reads
-  the `nvs` partition's offset and size from the build's
+- AC-17. **The rig's network file and the network configuration at flash
+  time.** The rig's network file is `$PANELATOR_HIL_NET`, default
+  `~/.config/panelator-hil/rig-net.json`, the file the maintainer put on the
+  runner (section 6): `{ "ssid": "...", "psk": "...", "host": "<IPv4>", "port": <n> }`.
+  `ssid` is 1 to 32 bytes, `psk` empty (an open network) or 8 to 63 bytes,
+  `host` an IPv4 literal (the laptop's reserved address on the rig's
+  network), `port` an integer from 1 to 65535 (8443 on the rig); a key
+  missing, of another type or out of range, or any other key, makes the file
+  malformed. The harness refuses a file that others or the group may read,
+  a directory holding it that others or the group may enter, and a
+  malformed file, naming the path and the problem (the key, never its
+  value). The harness writes no network file and keeps no copy of it. In a
+  flashing run, before the flash (amending spec 106 AC-12 step 3), the
+  harness: generates the run's certificates with `--san <host>` in a new
+  directory of mode 0700; writes a CSV of namespace `net` (`ssid`, `pass`
+  the file's `psk`, `url` `wss://<host>:<port><path>`, `ca` the run's
+  `ca.pem`) and turns it into an image the size of the `nvs` partition with
+  the NVS partition generator of the pinned image (spec 106 AC-17), in that
+  directory; reads the `nvs` partition's offset and size from the build's
   `partition-table.bin` (a portable parser of ESP-IDF's binary table,
   tested against the stock tables' bytes); and flashes that image at that
-  offset in the same `esptool` call as the image under test. It deletes the
-  CSV and the NVS image after the flash whatever the outcome. Given the
-  WiFi file is missing or refused, then nothing is written to NVS and
-  `wifi-join` fails with that reason, so the run is `fail`. The restore of
-  spec 106 AC-13, the flash-back of its AC-12 step 6 and the soak run write
-  no NVS. A harness test asserts that the password appears in no result,
-  no log and no argument of any command the harness runs other than inside
-  the CSV file. `pnpm -F @panelator/hil run net-config -- --url <url> --ca <file>`
-  writes the same image from the WiFi file onto a board found as spec 106
-  AC-14 finds it, for a developer.
+  offset in the same `esptool` call as the image under test. The stub of the
+  run listens on `<host>:<port>`. It deletes the CSV and the NVS image after
+  the flash whatever the outcome. Given the network file is missing or
+  refused, then nothing is written to NVS and `wifi-join` fails with that
+  reason, so the run is `fail`. The restore of spec 106 AC-13, the
+  flash-back of its AC-12 step 6 and the soak run write no NVS.
+  **Redaction.** The file's `psk` appears in no result, no log and no
+  argument of any command the harness runs other than inside the CSV file.
+  Its `ssid` and `host` are redacted from everything the harness publishes
+  or prints (`hil-result.json`, the check's summary, test messages, the
+  lines and stub events it quotes, its own log): each occurrence is
+  replaced by `<ssid>` or `<host>` before the text is written, and the
+  tests compare lines (the net line's `host=`, AC-15's URL) before
+  redaction. Harness tests with a fake file assert that none of the three
+  values appears in any result, message, log or command argument, the CSV
+  apart. `pnpm -F @panelator/hil run net-config -- --url <url> --ca <file>`
+  writes the same image from the network file's `ssid` and `psk` onto a
+  board found as spec 106 AC-14 finds it, for a developer.
 - AC-18. **The workflow** (amending spec 106 AC-8). `hil.yml`'s `build` job
   gains, after the firmware build, a step restoring `backend/target` with
   the same pinned `actions/cache` keyed by the hash of `backend/Cargo.lock`
@@ -365,7 +378,7 @@ AC-17 on the runner.
   gain `backend/crates/relay/**` and `backend/Cargo.lock`, so a change to
   the stub is tested with the board that uses it. No permission, secret,
   trigger kind, runner label, the fork rule or concurrency changes; the
-  WiFi file is read on the runner and never passes through GitHub. The
+  network file is read on the runner and never passes through GitHub. The
   static workflow tests assert the new facts and keep the old ones.
 
 **The record**
@@ -375,7 +388,7 @@ AC-17 on the runner.
   certificate checking and why validity dates are not checked, the backoff,
   the liveness rule, the traffic and its Kconfig values, the new lines and
   status fields, the task list and each entry of `core1_tasks` and
-  `unpinned_tasks` with its reason. `tools/README.md` gains the WiFi file,
+  `unpinned_tasks` with its reason. `tools/README.md` gains the network file,
   `--relay-stub`, `net-config` and the five tests, and says what the
   maintainer puts on the runner (section 6). The implementation's dev-log in
   `dev-logs/` records the `hil` check of the implementation PR's head with
@@ -452,23 +465,43 @@ said in AC-16 to AC-18 here; spec 106's other criteria hold as written.
 - **The impostor test.** A client that skips verification passes every other
   test. Refusing a certificate from another CA on the board, every run, is
   the check that the trust anchor is used.
-- **Address and certificate per run.** The laptop's address on the rig's
-  network may change; reading it per run and putting it in the
-  certificate's names and the URL keeps the board's check strict without a
-  name service on the rig.
+- **The address from the file, the certificate per run.** The laptop's
+  address on the rig's network is reserved (section 6), so the harness takes
+  it from the network file rather than from an interface, and the port with
+  it, which is the one the laptop's firewall admits. Putting the address in
+  each run's certificate names and in the URL keeps the board's check
+  strict without a name service on the rig. The file's shape is the one the
+  maintainer was asked to create; the harness reads it as it is, so the
+  completed setup is not asked for again. *(agent's call)*
+- **Redacting the rig's network.** The question that asked for the network
+  said the harness keeps the network name, the passphrase and the laptop's
+  address out of published output; the `hil` check's result and summary are
+  public, so the harness redacts all three, and the firmware's own net line
+  keeps the host, which a developer at the serial port needs. *(agent's
+  call)*
 
 ## 6. What the runner needs (the maintainer's)
 
-- The rig's WiFi file of AC-17 on the runner (`adam-t480-hil`, user
-  `adamd`), mode 0600: the name and password of a 2.4 GHz WPA2- or
-  WPA3-Personal network the board can join, and the laptop's address on a
-  network the board can reach, or the interface that carries it.
-- The laptop reachable from that network on TCP 8443 (no firewall rule
-  dropping it), and the address in the file not the LTE modem's.
+Asked for as a capability question with a credential request from this
+spec's issue, as the design's brief says, and supplied. The maintainer's
+answer, recorded: "Done — option 2 (existing network). rig-net.json is in
+place at ~/.config/panelator-hil/ (700/600), the laptop has a DHCP
+reservation for its address, and inbound TCP 8443 is allowed from the local
+/24 only." (maintainer answer, question #7439584513)
 
-These are asked for as a capability question with a credential request
-from this spec's issue, as the design's brief says, and the answer is
-recorded here.
+So the runner (`adam-t480-hil`, user `adamd`) has:
+
+- The rig's network file of AC-17, `~/.config/panelator-hil/rig-net.json`,
+  mode 0600 in a directory of mode 0700, holding `ssid` and `psk` of an
+  existing network the board can join, `host` the laptop's reserved IPv4
+  address on it, and `port` 8443.
+- The laptop reachable from that network's /24 on TCP 8443, and from
+  nowhere else.
+
+The implementation reads this file as it is and creates no other credential
+file; it checks the file locally (AC-17's rules) without printing its values.
+Only a check that fails on the board for a reason the file or the network
+causes is a new request to the maintainer.
 
 ## 7. Interfaces and files
 
@@ -492,7 +525,7 @@ The implementation's file scope:
   `src/config.ts`, `src/lines.ts`, `src/board.ts` (`relay`), `src/run.ts`
   and `src/flasher.ts` (the NVS image in the flash), `src/cli.ts`
   (`--relay-stub`, `net-config`), new `src/relay-stub.ts`, `src/net-config.ts`
-  (the WiFi file, the CSV, the generator) and `src/partition-table.ts`,
+  (the network file, the CSV, the generator) and `src/partition-table.ts`,
   `src/suite/` (the five tests and `index.ts`), and their tests under
   `test/`, with the static workflow tests.
 - `.github/workflows/hil.yml` (sensitive path): AC-18. The security review
@@ -513,8 +546,8 @@ through them).
 ## 8. Verification
 
 - `pnpm test` passes, including the harness tests of AC-13 to AC-18 (every
-  outcome of the five tests with the fakes, the WiFi file's rules, the
-  password never leaving the CSV, the partition table parser, the stubs
+  outcome of the five tests with the fakes, the network file's rules and redaction, the
+  passphrase never leaving the CSV, the partition table parser, the stubs
   stopped on every path) and the static tests of AC-1 and AC-18.
 - CI's `test` job passes on the implementation PR: `check-host.sh` runs the
   host tests of AC-2, AC-6, AC-7 and AC-11 under the sanitizers with

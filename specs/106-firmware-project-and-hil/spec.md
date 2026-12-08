@@ -235,7 +235,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   command when no `hil-result.json` was written. Only a runner that is
   offline or a cancelled job leaves a commit without a completed `hil` check,
   which is spec 070 AC-2's "never reported" case.
-- AC-12. Amended by [182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-17: in step 3 the same flash also writes the network configuration, built from the rig's WiFi file, into the `nvs` partition. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: in step 6 a run with mode `aot` never stores a last-good image, and flashes the stored one back as a `pr` run does. **A flashing run, and what each outcome means.** Given a run of kind
+- AC-12. Amended by [182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-17: in step 3 the same flash also writes the network configuration, built from the rig's network file, into the `nvs` partition. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: in step 6 a run with mode `aot` never stores a last-good image, and flashes the stored one back as a `pr` run does. **A flashing run, and what each outcome means.** Given a run of kind
   `pr` or `main`, the harness, in order:
   1. finds the board's port (AC-14). Given none, then `outcome: absent`,
      `board.status: absent`, nothing flashed, `reason` saying what was looked
