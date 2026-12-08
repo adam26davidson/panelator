@@ -1060,6 +1060,76 @@ describe("driver: a run that cannot reach the API waits out the outage (spec 092
     expect(b.logs.some((l) => l.kind === "held-work")).toBe(false);
   }, 120_000);
 
+  const OWN_WORK = "This is your own work from before your question was asked; you continue from it, you do not start again.";
+  const heldLines = (logs: Record<string, unknown>[]) => logs.filter((l) => l.kind === "held-work");
+  /** The `held_work` input of the latest run that `logs` records as transient. */
+  const heldInput = (paths: { runs: string }, logs: Record<string, unknown>[]): string => {
+    const line = logs.filter((l) => l.kind === "stage-transient").at(-1) as { run_id: string };
+    return (JSON.parse(readFileSync(join(paths.runs, line.run_id, "input.json"), "utf8")) as { held_work: string }).held_work;
+  };
+
+  /** Spec 165: an implement stage with no PR bound that asked a question and held a commit, then got its reply. */
+  async function answered(kind: Question["kind"], scripts: Scripted[]) {
+    const w = await run(judgedAs({ implement: scripts }, null, UNREACHABLE), { stage: "implement", pr: null });
+    const held = [{ branch: "issue-7", head: commitIn(w.claim.worktree, { "q.txt": "q\n" }) }];
+    const question: Question = { kind, question: "Which layout?", options: [{ label: "second", cost: "none" }], recommendation: "second" };
+    const resumeSession = { harness: "fake" as const, model: "m", session_id: "s", worktree: w.claim.worktree };
+    const paused = { ...w.c.state, stage: "paused" as const, question, askingStage: "implement" as const, heldWork: held, resumeSession };
+    w.c.state = transition(paused, { type: "answered", answer: "second", questionId: 1 }).state;
+    await writeClaim(w.paths, w.c);
+    return { ...w, held, resumeSession };
+  }
+
+  it("a transient conversation turn keeps the question's hold, and its retry is told of the question (spec 165 AC-2)", async () => {
+    const w = await answered("product", [undefined, undefined]);
+    expect(w.c.state.conversation).toBeTruthy();
+    const patches = patchFiles(w.paths);
+    await expect(step(w.deps, w.c)).rejects.toThrow(/could not reach the model API/);
+    const saved = (await readClaim(w.paths, 7))!;
+    expect(w.logs.filter((l) => l.kind === "stage-transient")).toHaveLength(1);
+    expect(heldLines(w.logs)).toEqual([]);
+    expect(patchFiles(w.paths)).toEqual(patches);
+    expect(saved.state.heldWork).toEqual(w.held);
+    expect(saved.state.conversation?.retried).toBeFalsy();
+
+    await expect(step(w.deps, saved)).rejects.toThrow(/could not reach the model API/);
+    const text = heldInput(w.paths, w.logs);
+    expect(text.endsWith(OWN_WORK)).toBe(true);
+    expect(text).not.toContain("earlier attempt");
+  }, 120_000);
+
+  it("a transient resumed run that committed nothing keeps the question's hold and its session (spec 165 AC-3)", async () => {
+    const w = await answered("capability", [undefined, undefined]);
+    expect(w.c.state.conversation ?? null).toBeNull();
+    const patches = patchFiles(w.paths);
+    await expect(step(w.deps, w.c)).rejects.toThrow(/could not reach the model API/);
+    const saved = (await readClaim(w.paths, 7))!;
+    expect(heldLines(w.logs)).toEqual([]);
+    expect(patchFiles(w.paths)).toEqual(patches);
+    expect(saved.state.heldWork).toEqual(w.held);
+    expect(saved.state.resumeSession).toEqual(w.resumeSession);
+
+    await expect(step(w.deps, saved)).rejects.toThrow(/could not reach the model API/);
+    expect(heldInput(w.paths, w.logs).endsWith(OWN_WORK)).toBe(true);
+  }, 120_000);
+
+  it("a transient run that commits on a question's hold carries it, and a retry that commits nothing keeps that entry (spec 165 AC-4)", async () => {
+    const w = await answered("capability", [(r: StageRun) => { commitIn(r.worktree, { "w.txt": "w\n" }); return undefined; }, undefined]);
+    await expect(step(w.deps, w.c)).rejects.toThrow(/could not reach the model API/);
+    const saved = (await readClaim(w.paths, 7))!;
+    const carried = [{ branch: "issue-7", head: head(w.claim.worktree), carried: UNREACHABLE }];
+    expect(carried[0]!.head).not.toBe(w.held[0]!.head);
+    expect(saved.state.heldWork).toEqual(carried);
+    expect(heldLines(w.logs)).toHaveLength(1);
+    const patches = patchFiles(w.paths);
+
+    await expect(step(w.deps, saved)).rejects.toThrow(/could not reach the model API/);
+    expect(w.logs.filter((l) => l.kind === "stage-transient")).toHaveLength(2);
+    expect((await readClaim(w.paths, 7))!.state.heldWork).toEqual(carried);
+    expect(heldLines(w.logs)).toHaveLength(1);
+    expect(patchFiles(w.paths)).toEqual(patches);
+  }, 120_000);
+
   const authFailed = (results: Parameters<typeof judgedAs>[0], status: number | null = null) => {
     const a = judgedAs(results, status, "Failed to authenticate");
     return { ...a, judge: ((e, exit, t) => ({ ...a.judge(e, exit, t), ...(exit === 0 ? {} : { authFailed: true as const }) })) as typeof a.judge };
