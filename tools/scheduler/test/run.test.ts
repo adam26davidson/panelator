@@ -29,7 +29,7 @@ function setup(opts: { result?: unknown; exitCode?: number; sleepMs?: number; ti
   const ctx: RunnerContext = { paths, adapter, systemdScope: false, binDir: join(root, "bin"), now: () => new Date("2026-10-12T00:00:00Z"), sessionId: () => "sess-1" };
   const req: StageRequest = {
     def: { ...planDef, bounds: { ...planDef.bounds, timeout_min: opts.timeoutMin ?? 1 } },
-    input: { issue: { number: 7, title: "t", body: "b" }, spec: "# s", result_path: "", profile_instructions: "" },
+    input: { issue: { number: 7, title: "t", body: "b" }, spec: "# s", result_path: "", profile_instructions: "", mention_accounts: "`@m`" },
     issue: 7, attempt: 1, worktree, profile: null,
   };
   return { paths, ctx, req, root };
