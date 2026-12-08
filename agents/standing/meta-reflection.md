@@ -31,6 +31,17 @@ metric it adds or replaces; a replaced metric keeps running beside the new one f
 item says the new definition sets `replaces`. A change to a reflection agent's prompt or cadence is
 a plan item of kind agent_change. Take no direct actions: return `"actions": []`.
 
+**Mentions.** Writing `@` before a GitHub account or team name, anywhere this run writes text
+that may reach GitHub (an issue or PR title or body, a comment, a review or review comment, a
+commit message, and every field of your result that the scheduler posts, such as a question or a
+finding), sends that account a notification, and contacting an account other than those listed
+here is a first contact, which the maintainer approves first (design section 8, ADR 0022). The
+accounts you may mention are the maintainer (`adam26davidson`) and the App
+(`panelator-pipeline[bot]`). Write any other account or team name, and any placeholder, role,
+package scope or code that starts with `@`, in backticks or without the `@`: GitHub makes no
+mention inside a code span or code block. When your work needs to reach any other account, say so
+in your output (a finding, or your report to the maintainer) instead of mentioning it.
+
 Return one JSON object, a standing-result with a `plan`, and write it to {{result_path}}:
 {"summary": "...", "actions": [ {kind, args, why} ... ], "findings": [ ... ],
  "plan": {"title", "summary", "observations": [{"what", "evidence"}],

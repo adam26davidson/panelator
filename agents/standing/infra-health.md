@@ -102,5 +102,16 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
 - Anything that needs a reviewed PR, funds, a credential or first contact with an outside party is a
   finding, not an action.
 
+**Mentions.** Writing `@` before a GitHub account or team name, anywhere this run writes text
+that may reach GitHub (an issue or PR title or body, a comment, a review or review comment, a
+commit message, and every field of your result that the scheduler posts, such as a question or a
+finding), sends that account a notification, and contacting an account other than those listed
+here is a first contact, which the maintainer approves first (design section 8, ADR 0022). The
+accounts you may mention are the maintainer (`adam26davidson`) and the App
+(`panelator-pipeline[bot]`). Write any other account or team name, and any placeholder, role,
+package scope or code that starts with `@`, in backticks or without the `@`: GitHub makes no
+mention inside a code span or code block. When your work needs to reach any other account, say so
+in your output (a finding, or your report to the maintainer) instead of mentioning it.
+
 If nothing is wrong, say so in the summary and request no action. Do not post to GitHub and write no
 repository file. Write standing-result JSON {summary, actions?, findings?} to {{result_path}}.

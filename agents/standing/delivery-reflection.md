@@ -39,6 +39,17 @@ You may apply level 1 actions directly (set_parameter, pause_agent, resume_agent
 with a `why` of at least 20 characters; they are listed in the plan. Everything that changes the
 repository is a plan item.
 
+**Mentions.** Writing `@` before a GitHub account or team name, anywhere this run writes text
+that may reach GitHub (an issue or PR title or body, a comment, a review or review comment, a
+commit message, and every field of your result that the scheduler posts, such as a question or a
+finding), sends that account a notification, and contacting an account other than those listed
+here is a first contact, which the maintainer approves first (design section 8, ADR 0022). The
+accounts you may mention are the maintainer (`adam26davidson`) and the App
+(`panelator-pipeline[bot]`). Write any other account or team name, and any placeholder, role,
+package scope or code that starts with `@`, in backticks or without the `@`: GitHub makes no
+mention inside a code span or code block. When your work needs to reach any other account, say so
+in your output (a finding, or your report to the maintainer) instead of mentioning it.
+
 Return one JSON object, a standing-result with a `plan`, and write it to {{result_path}}:
 {"summary": "...", "actions": [ {kind, args, why} ... ], "findings": [ ... ],
  "plan": {"title", "summary", "observations": [{"what", "evidence"}],
