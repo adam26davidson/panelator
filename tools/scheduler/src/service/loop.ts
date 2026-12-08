@@ -247,8 +247,19 @@ export class Scheduler {
     if (this.#active.has(claim.issue)) return;
     const d = this.#deps;
     d.inhibitor.acquire(`issue ${claim.issue}`);
-    const p = this.#drive(d, claim, () => this.#stopping)
-      .then(() => this.#countFailure(claim.issue, null, claim.outage))
+    // Spec 170: a pending restart stops the drive like a stop does, at its next stage boundary. The driver also asks
+    // before the first step, so only a later check is a hand-off (AC-3).
+    let checks = 0;
+    let handoff = false;
+    const isStopping = () => {
+      if (checks++ > 0 && this.#restartPending && !this.#stopping) handoff = true;
+      return this.#stopping || this.#restartPending;
+    };
+    const p = this.#drive(d, claim, isStopping)
+      .then((returned) => {
+        if (handoff) d.serviceLog.write({ kind: "restart-handoff", issue: claim.issue, stage: returned.state.stage });
+        return this.#countFailure(claim.issue, null, claim.outage);
+      })
       .catch(async (e) => {
         const message = String((e as Error)?.message ?? e);
         // Spec 015 AC-5: the network's failure is not the chain's; it postpones the chain and counts toward no bound.
@@ -784,7 +795,8 @@ export class Scheduler {
         if (this.#active.has(claim.issue) || pausedIssues.has(claim.issue) || carriesPending(claim)) continue;
         if (await this.#liveness(claim, info.errors)) info.released.push(claim.issue);
       }
-      // A pending self-update stops resuming and claiming, like a stop, so the restart is not held up by new chains.
+      // A pending self-update stops resuming and claiming, like a stop, so the restart is not held up by new chains;
+      // active chains stop at their next stage boundary (spec 170).
       if (this.#stopping || this.#restartPending) return info;
 
       // Claims that may start, in listing order; chain errors are handed out first, whatever the slots.

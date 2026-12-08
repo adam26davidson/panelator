@@ -62,6 +62,19 @@ describe("listOpenIssues (process-spec 6.4)", () => {
     ]);
     expect(gh.calls.filter((x) => x.url.startsWith("/repos/o/r/issues?"))).toHaveLength(2);
   });
+  it("carries the assignees' logins, and [] when there are none (spec 168 AC-5)", async () => {
+    const page = [
+      issue(1, ["validated"], { assignees: [{ login: "a" }, { login: "b" }] }),
+      issue(2, ["validated"], { assignees: [] }),
+      issue(3),
+      issue(4, ["validated"], { assignees: null }),
+    ];
+    const { c, gh } = client([issuesRoute([page]), total(4), timeline(1), timeline(2), timeline(3), timeline(4)]);
+    const list = await c.listOpenIssues();
+    expect(list.map((i) => i.assignees)).toEqual([["a", "b"], [], [], []]);
+    expect(gh.unmatched).toEqual([]);
+    expect(gh.calls.filter((x) => !x.url.includes("/timeline"))).toHaveLength(2);
+  });
   it("throws when the count still disagrees after re-listing (review focus 1, spec 014 AC-7)", async () => {
     const gh = mockGitHub([issuesRoute([[issue(1)]]), total(5), timeline(1)]);
     const c = new GitHubClient(new Octokit({ auth: "x", request: { fetch: gh.fetch } }), "o/r", { settleDelaysMs: [0, 0, 0] });
