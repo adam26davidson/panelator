@@ -154,7 +154,7 @@ that label.
   `conversation: worktree changed` as today, whatever its judgement; a turn
   that changed nothing and is a transient run takes AC-1, so the
   conversation's single retry (`retried`) is not spent.
-- AC-3. **An implement run keeps its commits.** Given a transient implement
+- AC-3. Amended by [165-transient-run-holds-only-its-own-commits](../165-transient-run-holds-only-its-own-commits/spec.md) AC-1: the run holds only when it moved `HEAD` from where it started, so a run that made no commit, a conversation turn included, leaves `heldWork` as it was. **An implement run keeps its commits.** Given a transient implement
   run with no PR bound that left commits on `issue-<n>` not on
   `origin/main`, then before the rejection the driver keeps them as spec 053
   AC-1 does for a failed run (the `held` patch and the `held-work` log line

@@ -1,4 +1,5 @@
-import {it,expect} from 'vitest';
+import {describe,it,expect} from 'vitest';
+import {stringify} from 'yaml';
 import {mkdtemp} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -91,4 +92,60 @@ it('settles a pending row that follows a torn line and reports the torn line (sp
  expect((await log.list()).find(x=>x.id===pending.id)?.status).toBe('failed');
  const reports=(await readJsonLines<{kind:string;file:string}>(paths.serviceLog)).filter(r=>r.kind==='jsonl-skipped-lines');
  expect(reports.length).toBeGreaterThan(0);expect(reports.every(r=>r.file===paths.actionsLog)).toBe(true);
+});
+describe("action loaders reject malformed actions.yaml (spec 161)",()=>{
+ const valid={level:1,description:'A kind.'};
+ const write=async(content:string|object)=>{
+  const path=join(await mkdtemp(join(tmpdir(),'actions-yaml-')),'actions.yaml');
+  writeFileSync(path,typeof content==='string'?content:stringify(content));return path;
+ };
+ const everyKind=():Record<string,object>=>Object.fromEntries(Object.keys(KINDS).map(k=>[k,valid]));
+ it.each(['','[]','- a','5','just text','null'])('AC-1 rejects a file that is not a map: %j',async text=>{
+  const path=await write(text);
+  expect(()=>loadActionLevels(path)).toThrow(new Error(`${path}: expected action map`));
+ });
+ it.each([
+  ['0',{...valid,level:0}],['3',{...valid,level:3}],['the string "1"',{...valid,level:'1'}],
+  ['1.5',{...valid,level:1.5}],['null',{...valid,level:null}],['absent',{description:valid.description}],
+ ])('AC-2 rejects a bad level: %s',async(_,entry)=>{
+  const path=await write({k:entry});
+  expect(()=>loadActionLevels(path)).toThrow(new Error(`${path}: k: invalid action definition`));
+ });
+ it.each([['missing',{level:1}],['empty',{level:1,description:''}]])('AC-3 rejects a description that is %s',async(_,entry)=>{
+  const path=await write({k:entry});
+  expect(()=>loadActionLevels(path)).toThrow(new Error(`${path}: k: invalid action definition`));
+ });
+ it('AC-4 rejects an extra key',async()=>{
+  const path=await write({k:{...valid,extra:1}});
+  expect(()=>loadActionLevels(path)).toThrow(new Error(`${path}: k: invalid action definition`));
+ });
+ it.each(['k:','k: level 1'])('AC-5 rejects an entry that is not a mapping: %j',async text=>{
+  const path=await write(text);
+  expect(()=>loadActionLevels(path)).toThrow(new Error(`${path}: k: invalid action definition`));
+ });
+ it('AC-6 names the bad entry, not the first one',async()=>{
+  const path=await write({a:valid,b:{...valid,level:3}});
+  expect(()=>loadActionLevels(path)).toThrow(new Error(`${path}: b: invalid action definition`));
+ });
+ it('AC-7 loads valid levels',async()=>{
+  const path=await write({one:valid,two:{...valid,level:2}});
+  expect(loadActionLevels(path)).toEqual({one:1,two:2});
+ });
+ it('AC-8 rejects a file entry with no code',async()=>{
+  const path=await write({...everyKind(),no_such_kind:valid});
+  expect(()=>registryActionsCheck(path)).toThrow(new Error(`${path}: action no_such_kind has no matching code/entry`));
+ });
+ it('AC-9 rejects a kind in code with no file entry',async()=>{
+  const {undo:_,...rest}=everyKind();
+  const path=await write(rest);
+  expect(()=>registryActionsCheck(path)).toThrow(new Error(`${path}: action undo has no matching code/entry`));
+ });
+ it('AC-10 passes the level loader rejection through',async()=>{
+  const path=await write({...everyKind(),undo:{...valid,level:3}});
+  expect(()=>registryActionsCheck(path)).toThrow(new Error(`${path}: undo: invalid action definition`));
+ });
+ it('AC-10 returns exactly the kinds in code',async()=>{
+  const path=await write(everyKind());
+  expect(registryActionsCheck(path).sort()).toEqual(Object.keys(KINDS).sort());
+ });
 });
