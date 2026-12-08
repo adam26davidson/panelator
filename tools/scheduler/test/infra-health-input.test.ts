@@ -155,3 +155,50 @@ it("still throws over an unreadable agent state, naming its file, and on another
   const broken = { ...d, log: () => { throw new Error("log failed"); } };
   await expect(buildInfraHealthInput(broken, [], null, NOW)).rejects.toThrow("log failed");
 });
+
+it("keeps the day's resumed and tick-overran lines, and the prompt says how a silence reads (spec 164 AC-6)", async () => {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-silence-")));
+  await ensureStateDirs(paths);
+  const at = (h: number) => new Date(NOW.getTime() - h * 3600_000).toISOString();
+  const resumed = { at: at(2), kind: "resumed", slept_ms: 12960000, during: "tick" };
+  const overran = { at: at(1), kind: "tick-overran", ms: 12985000, started_at: at(5) };
+  writeFileSync(paths.serviceLog, [{ ...overran, at: at(30) }, resumed, overran].map((r) => JSON.stringify(r) + "\n").join(""));
+  const input = await buildInfraHealthInput({ paths, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+  expect(input.service_log).toEqual([resumed, overran]);
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  for (const words of ["`resumed` lines (`slept_ms`, and `during`", "`tick-overran` lines (`ms`, `started_at`)", "A silence ended by a `resumed` line", "was not a suspend", "rather than asking the maintainer to read the host's journal"]) expect(text).toContain(words);
+});
+
+it("counts the day's restarts by how the previous process ended (spec 162 AC-3)", async () => {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-restarts-")));
+  await ensureStateDirs(paths);
+  const at = (h: number) => new Date(NOW.getTime() - h * 3600_000).toISOString();
+  const started = ["restart", "restart", "restart", "restart", "restart", "SIGTERM", "unclean", "unclean"].map((previous, i) => ({ at: at(10 - i), kind: "started", previous }));
+  writeFileSync(paths.serviceLog, [{ at: at(30), kind: "started", previous: "unclean" }, ...started].map((r) => JSON.stringify(r) + "\n").join(""));
+  const input = await buildInfraHealthInput({ paths, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+  expect(input.restarts).toEqual({ unclean: 2, self_update: 5, other: 1 });
+  expect(input.service_log).toEqual(started);
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+  const { restarts, ...without } = input;
+  expect(validate("infra-health-input", without)).toMatchObject({ ok: false });
+  expect(validate("infra-health-input", { ...input, restarts: { unclean: -1, self_update: 0, other: 0 } })).toMatchObject({ ok: false });
+});
+
+it("counts no restart without a `started` record (spec 162 AC-3)", async () => {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-norestarts-")));
+  await ensureStateDirs(paths);
+  writeFileSync(paths.serviceLog, JSON.stringify({ at: NOW.toISOString(), kind: "stopped", reason: "restart" }) + "\n");
+  const input = await buildInfraHealthInput({ paths, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+  expect(input.restarts).toEqual({ unclean: 0, self_update: 0, other: 0 });
+});
+
+it("has the prompt file a restart finding on unclean restarts only (spec 162 AC-4)", () => {
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  for (const words of [
+    "`started` lines (`previous`, `previous_at`)", "`restarts` (`unclean`, `self_update`, `other`)",
+    "`restart_service` is not an action", "no finding however many there are", "When `restarts.unclean` is more than three",
+    "the scheduler ended uncleanly <n> times in 24 hours", 'with `noticed_how` "infra health sweep"', "the last `tick` line before it",
+  ]) expect(text).toContain(words);
+  expect(text).not.toContain("restarting more than three times");
+});

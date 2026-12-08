@@ -4,7 +4,8 @@
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:docs": "vitest run --project tests tools/scheduler/test/design-tree.test.ts tools/scheduler/test/spec.test.ts"
   },
   "devDependencies": {
     "vitest": "^3.2.4"

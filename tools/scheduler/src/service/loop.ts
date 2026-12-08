@@ -247,8 +247,19 @@ export class Scheduler {
     if (this.#active.has(claim.issue)) return;
     const d = this.#deps;
     d.inhibitor.acquire(`issue ${claim.issue}`);
-    const p = this.#drive(d, claim, () => this.#stopping)
-      .then(() => this.#countFailure(claim.issue, null, claim.outage))
+    // Spec 170: a pending restart stops the drive like a stop does, at its next stage boundary. The driver also asks
+    // before the first step, so only a later check is a hand-off (AC-3).
+    let checks = 0;
+    let handoff = false;
+    const isStopping = () => {
+      if (checks++ > 0 && this.#restartPending && !this.#stopping) handoff = true;
+      return this.#stopping || this.#restartPending;
+    };
+    const p = this.#drive(d, claim, isStopping)
+      .then((returned) => {
+        if (handoff) d.serviceLog.write({ kind: "restart-handoff", issue: claim.issue, stage: returned.state.stage });
+        return this.#countFailure(claim.issue, null, claim.outage);
+      })
       .catch(async (e) => {
         const message = String((e as Error)?.message ?? e);
         // Spec 015 AC-5: the network's failure is not the chain's; it postpones the chain and counts toward no bound.
@@ -784,7 +795,8 @@ export class Scheduler {
         if (this.#active.has(claim.issue) || pausedIssues.has(claim.issue) || carriesPending(claim)) continue;
         if (await this.#liveness(claim, info.errors)) info.released.push(claim.issue);
       }
-      // A pending self-update stops resuming and claiming, like a stop, so the restart is not held up by new chains.
+      // A pending self-update stops resuming and claiming, like a stop, so the restart is not held up by new chains;
+      // active chains stop at their next stage boundary (spec 170).
       if (this.#stopping || this.#restartPending) return info;
 
       // Claims that may start, in listing order; chain errors are handed out first, whatever the slots.
@@ -1009,23 +1021,34 @@ export class Scheduler {
     const intervalMs = d.cfg.poll_interval_s * 1000;
     let lastWall = d.now().getTime();
     let lastMono = d.monotonic();
+    // Spec 164: a check ends one span (the tick or the sleep) and starts the next; the references move before any await.
+    const check = async (during: "tick" | "sleep"): Promise<void> => {
+      const wall = d.now().getTime();
+      const mono = d.monotonic();
+      const sleptMs = wall - lastWall - (mono - lastMono);
+      lastWall = wall;
+      lastMono = mono;
+      if (sleptMs <= intervalMs) return;
+      d.serviceLog.write({ kind: "resumed", slept_ms: sleptMs, during });
+      await d.host!.recordSleep(sleptMs).catch((e) => d.log({ kind: "error", error: `host sleep: ${(e as Error).message}` }));
+      await this.#refreshToken();
+    };
     while (!this.#stopping) {
+      const startedAt = d.now();
+      const monoStart = d.monotonic();
       await this.tick().catch((e) => d.log({ kind: "error", error: (e as Error).message }));
-      lastWall = d.now().getTime();
-      lastMono = d.monotonic();
+      const ranMs = d.monotonic() - monoStart;
+      if (ranMs > intervalMs) d.serviceLog.write({ kind: "tick-overran", ms: ranMs, started_at: startedAt.toISOString() });
+      await check("tick");
       if(!this.#wakeRequested)await Promise.race([d.sleep(intervalMs),new Promise<void>(r=>{this.#wakeSleep=r;})]);
       this.#wakeSleep=null;
       this.#wakeRequested=false;
-      const wall = d.now().getTime() - lastWall;
-      const mono = d.monotonic() - lastMono;
-      if (wall - mono > intervalMs) {
-        d.serviceLog.write({ kind: "resumed", slept_ms: wall - mono });
-        await d.host!.recordSleep(wall - mono).catch((e) => d.log({ kind: "error", error: `host sleep: ${(e as Error).message}` }));
-        await this.#refreshToken();
-      }
+      await check("sleep");
     }
     await Promise.allSettled([...this.#active.values(),...this.#activeStanding.values()]);
     d.inhibitor.release();
+    // Spec 162 AC-2: a failed save leaves the next start reading `unclean`, which overstates rather than hides an end.
+    await d.host!.recordStop(this.#stopReason).catch((e) => d.log({ kind: "error", error: `host last stop: ${(e as Error).message}` }));
     d.serviceLog.stopped(this.#stopReason);
   }
 }
