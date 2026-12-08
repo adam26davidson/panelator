@@ -11,7 +11,7 @@ import { ssoExpiry } from "../src/aws/sso.ts";
 import { redact } from "../src/aws/cli.ts";
 import { awsTick, pull } from "../src/aws/cost.ts";
 import { forecastUsd } from "../src/aws/book.ts";
-import { newAwsState } from "../src/aws/context.ts";
+import { commandContext, newAwsState } from "../src/aws/context.ts";
 import { checkIdentity } from "../src/aws/identity.ts";
 import { describeScale, releaseSpend, reserveSpend } from "../src/aws/ledger.ts";
 import { writeLedger } from "../src/aws/book.ts";
@@ -160,6 +160,85 @@ describe("identity (spec 022 AC-2)", () => {
       expect(sent.map((n) => n.label)).toEqual(["aws-access"]);
       expect(w.logs.filter((l) => l.kind === "aws-access-clear-failed")).toEqual([{ kind: "aws-access-clear-failed", error: "clear broke" }]);
     });
+  });
+});
+
+describe("the quiet identity check (spec 173 AC-1, AC-2, AC-4)", () => {
+  /** A notifier that counts both calls, in place of the world's recorded one. */
+  const counting = (w: Awaited<ReturnType<typeof awsWorld>>) => {
+    const seen = { notify: [] as Notification[], clear: 0 };
+    w.ctx.notifier = { notify: async (n) => { seen.notify.push(n); return { channel: "log" as const }; }, clear: async () => { seen.clear++; } };
+    return seen;
+  };
+  const offCases = [
+    ["an expired session", (w: Awaited<ReturnType<typeof awsWorld>>) => w.fail("sts", true), (w: Awaited<ReturnType<typeof awsWorld>>) => w.fail("sts", false)],
+    ["another account", (w: Awaited<ReturnType<typeof awsWorld>>) => w.setIdentity("999999999999"), (w: Awaited<ReturnType<typeof awsWorld>>) => w.setIdentity(ACCOUNT)],
+  ] as const;
+
+  it.each(offCases)("updates the state for %s but logs, notifies and clears nothing", async (_name, breakIt, mend) => {
+    const loud = await awsWorld();
+    breakIt(loud);
+    const { reason } = await checkIdentity(loud.ctx);
+    expect(reason).toBeTruthy();
+
+    const w = await awsWorld();
+    const seen = counting(w);
+    w.ctx.quietIdentity = true;
+    breakIt(w);
+    expect(await checkIdentity(w.ctx)).toMatchObject({ on: false, reason });
+    advance(w, HOUR);
+    expect(await checkIdentity(w.ctx)).toMatchObject({ on: false, reason });
+    expect(w.ctx.state).toMatchObject({ on: false, reason, identityAt: w.clock.now.getTime() });
+    mend(w);
+    expect(await checkIdentity(w.ctx)).toMatchObject({ on: true, reason: null });
+    expect(w.ctx.state.on).toBe(true);
+    expect(w.logs.filter((l) => l.kind === "aws-off" || l.kind === "aws-on")).toEqual([]);
+    expect(seen).toEqual({ notify: [], clear: 0 });
+  });
+
+  it("is silent when a fresh state's first check matches", async () => {
+    const w = await awsWorld();
+    const seen = counting(w);
+    w.ctx.quietIdentity = true;
+    expect((await checkIdentity(w.ctx)).on).toBe(true);
+    expect(w.logs).toEqual([]);
+    expect(seen).toEqual({ notify: [], clear: 0 });
+  });
+
+  it("leaves a context with the flag false as it was", async () => {
+    const w = await awsWorld();
+    w.ctx.quietIdentity = false;
+    w.fail("sts", true);
+    await checkIdentity(w.ctx);
+    w.fail("sts", false);
+    await checkIdentity(w.ctx);
+    expect(w.logs.map((l) => l.kind)).toEqual(["aws-off", "aws-on"]);
+    expect(labels(w)).toEqual(["aws-access"]);
+  });
+
+  it("commandContext sets the flag on a copy that keeps every other field", async () => {
+    const w = await awsWorld();
+    const out = commandContext(w.ctx);
+    expect(out).toEqual({ ...w.ctx, quietIdentity: true });
+    expect(out.notifier).toBe(w.ctx.notifier);
+    expect(out.state).toBe(w.ctx.state);
+    expect(w.ctx).not.toHaveProperty("quietIdentity");
+  });
+
+  it("a forced pull still sends aws-cap-hit", async () => {
+    const w = await awsWorld();
+    w.setCost(100);
+    expect((await awsPull(commandContext(w.ctx))).exitCode).toBe(0);
+    expect(labels(w).filter((l) => l === "aws-cap-hit")).toHaveLength(1);
+  });
+
+  it("a forced pull with another account fails with the reason and notifies nothing", async () => {
+    const w = await awsWorld();
+    w.setIdentity("999999999999");
+    const out = await awsPull(commandContext(w.ctx));
+    expect(out.exitCode).toBe(1);
+    expect(out.lines.at(-1)).toMatch(/^pull failed: .*999999999999/);
+    expect(w.notes).toEqual([]);
   });
 });
 
