@@ -269,14 +269,18 @@ describe('infra health over an unreadable state file (spec 132 AC-4)',()=>{
   expect(logs.filter(l=>l.kind==='standing-error')).toEqual([]);
   expect((await recorded()).map(e=>e.payload.outcome)).toEqual(['ok']);
  },30000);
- it("fails before the model over another agent's unreadable state, naming the file",async()=>{
+ it("runs the model over another agent's unreadable state, listing the file (spec 178 AC-5)",async()=>{
   const {w,logs,wake,infraRuns,recorded}=await run();
   const file=join(w.paths.agents,'operator.json');
   writeFileSync(file,NULS);
   await wake();
-  expect(infraRuns()).toHaveLength(0);
-  const error=`${file}: 64 leading NUL bytes`;
-  expect(logs.filter(l=>l.kind==='standing-error')).toEqual([{kind:'standing-error',agent:'infra-health',error}]);
-  expect((await recorded()).map(e=>e.payload)).toMatchObject([{outcome:'failed',error}]);
+  expect(infraRuns()).toHaveLength(1);
+  const dir=readdirSync(w.paths.runs).find(d=>d.startsWith('standing-infra-health'))!;
+  const sent=JSON.parse(readFileSync(join(w.paths.runs,dir,'input.json'),'utf8'));
+  expect(sent.events.input.agents.operator).toBeUndefined();
+  expect(sent.events.input.unreadable_files).toEqual([{file,error:`${file}: 64 leading NUL bytes`}]);
+  expect(logs.filter(l=>l.kind==='standing-error')).toEqual([]);
+  expect((await recorded()).map(e=>e.payload.outcome)).toEqual(['ok']);
+  expect(readFileSync(file,'utf8')).toBe(NULS);
  },30000);
 });
