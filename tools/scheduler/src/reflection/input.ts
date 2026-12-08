@@ -42,7 +42,7 @@ export function periodStart(lastSuccess: string | null, now: Date): Date {
   return lastSuccess ? new Date(lastSuccess) : new Date(now.getTime() - FIRST_RUN_DAYS * DAY);
 }
 
-interface PlanEvent { at: string; agent: string; plan: { title: string }; plan_key: string; plan_issue: number; filed: number[]; deferred?: { title: string; why: string }[] }
+interface PlanEvent { at: string; agent: string; plan: { title: string; items?: { existing_issue?: number }[] }; plan_key: string; plan_issue: number; filed: number[]; deferred?: { title: string; why: string }[] }
 const planEvents = (db: DatabaseSync, since?: string): PlanEvent[] =>
   rows(db, "SELECT * FROM events WHERE kind = 'reflection.plan' AND at >= ? ORDER BY at", since ?? "").map((e) => ({ ...e.payload, at: e.at, agent: e.agent ?? "" }));
 
@@ -57,9 +57,12 @@ export async function fate(d: Pick<ReflectionDeps, "gh">, db: DatabaseSync, issu
   return { issue, state: s?.labels.includes(CLAIM_LABEL) ? "in progress" : "open" };
 }
 async function planWithFates(d: Pick<ReflectionDeps, "gh">, db: DatabaseSync, p: PlanEvent) {
-  const filed = [];
-  for (const n of p.filed) filed.push(await fate(d, db, n));
-  return { agent: p.agent, plan_key: p.plan_key, at: p.at, plan_issue: p.plan_issue, title: p.plan.title, plan: p.plan, filed, deferred: p.deferred ?? [] };
+  const pointed = [...new Set((p.plan.items ?? []).flatMap((i) => (i.existing_issue === undefined ? [] : [i.existing_issue])))];
+  const filed = [], pointed_at = [];
+  // Events recorded before spec 180 also list the pointed-at issues in `filed`.
+  for (const n of p.filed) if (!pointed.includes(n)) filed.push(await fate(d, db, n));
+  for (const n of pointed) pointed_at.push(await fate(d, db, n));
+  return { agent: p.agent, plan_key: p.plan_key, at: p.at, plan_issue: p.plan_issue, title: p.plan.title, plan: p.plan, filed, pointed_at, deferred: p.deferred ?? [] };
 }
 
 /** One issue's timeline from its events (AC-5 `issues`). */
