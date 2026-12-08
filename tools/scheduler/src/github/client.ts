@@ -130,8 +130,10 @@ export class GitHubClient {
 
   /** A branch that is already gone (404) or not a ref (422) is not an error. */
   async deleteBranch(branch: string): Promise<void> {
+    // `{+branch}` keeps `#` as it is, which would cut the URL short and delete another branch (spec 171: the name may be any).
+    const ref = branch.replace(/%/g, "%25").replace(/#/g, "%23");
     try {
-      await this.octokit.request("DELETE /repos/{owner}/{repo}/git/refs/heads/{+branch}", { ...this.base, branch });
+      await this.octokit.request("DELETE /repos/{owner}/{repo}/git/refs/heads/{+branch}", { ...this.base, branch: ref });
     } catch (e) {
       const status = (e as { status?: number }).status;
       if (status !== 404 && status !== 422) throw e;
@@ -202,7 +204,7 @@ export class GitHubClient {
 
   async pullRequest(n: number): Promise<PullRequestInfo> {
     const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", { ...this.base, pull_number: n });
-    return { number: data.number, head_sha: data.head.sha, base_ref: data.base.ref, head_ref: data.head.ref, url: data.html_url, body: String(data.body ?? ""), mergeable: data.mergeable ?? null, mergeable_state: String(data.mergeable_state ?? ""), merged: Boolean(data.merged), state: data.state as "open" | "closed" };
+    return { number: data.number, head_sha: data.head.sha, base_ref: data.base.ref, head_ref: data.head.ref, url: data.html_url, body: String(data.body ?? ""), mergeable: data.mergeable ?? null, mergeable_state: String(data.mergeable_state ?? ""), merged: Boolean(data.merged), state: data.state as "open" | "closed", author: String(data.user?.login ?? "") };
   }
 
   /** `required` empty means every check run on the sha must succeed; a required name not yet reported is pending. */
