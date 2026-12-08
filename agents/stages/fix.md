@@ -66,7 +66,8 @@ push`. Never force-push. If your push is still rejected, the branch moved
 while you worked: push nothing, return the head you have, and say so in
 `findings`.
 
-Address each item, run `pnpm test` from the repo root, commit and push. Write the JSON
+Address each item, run `pnpm test` from the repo root
+(`pnpm test:docs` for a diff that is documentation only, as `AGENTS.md` defines it), commit and push. Write the JSON
 result to {{result_path}}: { "head_sha": "<40 hex>", "addressed": [0, 1], "spec_path": "specs/NNN-slug/spec.md", "findings": [] }
 where addressed lists the indices of the items you resolved. `spec_path` is optional: add it
 only when you moved the spec (next paragraph).

@@ -1020,13 +1020,15 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   /**
    * Spec 092 AC-1 to AC-3 (and spec 118 AC-3 for a login that failed): a run whose harness could not reach the model API is no result of the work: undo, keep an implement
    * run's commits, log, and reject the step as a transient error (spec 015 AC-5's path).
+   * Spec 165 AC-1: the run holds only when it moved HEAD from where it started; otherwise `heldWork` already says how
+   * the worktree's commits got there (a conversation turn keeps the question's hold).
    */
   const rejectTransient = async (r: StageOutcome): Promise<void> => {
     const cause = transientRun(r.judgement);
     if (cause === null) return;
     await undoRebase();
     const reason = r.reason ?? r.outcome;
-    if (stage === "implement" && state.pr === null && (await commitsPatch(claim.worktree, "origin/main")).trim()) {
+    if (stage === "implement" && state.pr === null && (await worktreeHead(claim.worktree)) !== start && (await commitsPatch(claim.worktree, "origin/main")).trim()) {
       const head = await holdWork(deps, claim, stage, reason);
       const branch = `issue-${claim.issue}`;
       state.heldWork = [...state.heldWork.filter((h) => h.branch !== branch), { branch, head, carried: reason }];

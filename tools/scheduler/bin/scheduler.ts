@@ -19,7 +19,7 @@ import { fastForwardMain, fetchOrigin } from "../src/service/git.ts";
 import { SleepInhibitor } from "../src/service/inhibit.ts";
 import { ServiceLog } from "../src/service/log.ts";
 import { Scheduler } from "../src/service/loop.ts";
-import { probeHost } from "../src/service/host.ts";
+import { logStart, probeHost } from "../src/service/host.ts";
 import { probeHarness } from "../src/service/harness-probe.ts";
 import { claudeLoginExpiry } from "../src/credentials/check.ts";
 import { statfsFreeSpace } from "../src/runner/host-space.ts";
@@ -347,6 +347,8 @@ if(cfg.console){
   consoleWatch=watchConsoleSources(paths,()=>pusher.notify(),rec=>serviceLog.write(rec));
   consoleDep={pusher,view:consoleView};
 }else serviceLog.write({kind:'console',status:'off'});
+// Spec 162 AC-1: after the state-space gate and every configuration check, so only a process that runs as the service counts.
+if(servicePath)await logStart(paths,new Date(),rec=>serviceLog.write(rec));
 const scheduler: Scheduler = new Scheduler({
   cfg, paths, gh, telegram: null,registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
   stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console },

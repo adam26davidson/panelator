@@ -45,7 +45,9 @@ reasoning; the file is `docs/decisions/{{adr_number}}-<slug>.md`, the number the
 Implement every task in the plan, test-first. Commit after each task: when a run is stopped by
 its bounds (cost, turns, time or a session limit), only committed work is carried to the next
 attempt; uncommitted changes are discarded. Run `pnpm test` from
-the repo root before you finish. Then push the branch and open a pull request with `gh pr create`
+the repo root
+(`pnpm test:docs` for a diff that is documentation only, as `AGENTS.md` defines it)
+before you finish. Then push the branch and open a pull request with `gh pr create`
 whose body starts with "Closes #<issue>". The description reports only commands this run
 actually ran, each with the output it observed, quoted rather than paraphrased where a
 criterion asks for output; a check the plan or spec names which the run did not make is stated

@@ -1,7 +1,7 @@
 // The sequence of a HIL run: the flashing run of spec 106 AC-12, the soak run of AC-15, the build-failed run of
 // AC-11, all under the board lock of AC-9. Hardware, clock, lock and files are injected.
 import { LiveBoard, Log } from "./board.ts";
-import type { BoardConfig } from "./config.ts";
+import type { BoardConfig, Mode } from "./config.ts";
 import { readLastGood, storeLastGood } from "./last-good.ts";
 import { parseBanner, parseStatus, STATUS_PATTERN, type Banner, type Status } from "./lines.ts";
 import { acquireLock, LockTimeout, type Clock } from "./lock.ts";
@@ -17,6 +17,8 @@ export interface RunInput {
   runId: number;
   /** The unpacked build artifact; null for a soak run and when the build failed. */
   buildDir: string | null;
+  /** The mode of the image under test; interp when left out. */
+  mode?: Mode;
   /** Set when the build job failed or was cancelled: nothing is flashed. */
   buildFailed?: { runUrl: string };
 }
@@ -172,7 +174,7 @@ async function flashing(
   if (flashed.ok) {
     const session = await deps.serial.open(port, { reset: true });
     try {
-      const board = new LiveBoard(session, deps.clock, log, input.sha, deps.config);
+      const board = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode);
       for (const test of deps.tests ?? suite) {
         const [outcome, ms] = await timed(deps.clock, async () => {
           try {
@@ -199,7 +201,8 @@ async function flashing(
 
   const passed = tests.every((t) => t.status !== "fail");
   const outcome: Outcome = passed ? "pass" : "fail";
-  if (input.kind === "main" && passed) {
+  // An aot image is never the last-good one (spec 128 AC-13): the stored image is what later runs restore and soak.
+  if (input.kind === "main" && passed && input.mode !== "aot") {
     storeLastGood(deps.cache, buildDir, input.sha);
   } else if (lastGood) {
     const back = await restoreLastGood(deps, port, lastGood, log, true);

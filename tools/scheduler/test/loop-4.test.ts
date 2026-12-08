@@ -263,7 +263,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       t.s.tick = async () => { const r = await orig(); infos.push(r); if (++ticks === 2) t.s.stop("test"); return r; };
       t.deps.sleep = async () => { t.setNow(new Date(t.deps.now().getTime() + SLEPT)); };
       await t.s.run();
-      expect(logs(t.paths, "resumed")).toEqual([expect.objectContaining({ slept_ms: SLEPT })]);
+      expect(logs(t.paths, "resumed")).toEqual([expect.objectContaining({ slept_ms: SLEPT, during: "sleep" })]);
       expect(infos.map((i) => i.released)).toEqual([[], []]);
       expect(await t.claim()).toBeTruthy();
       expect(hostFile(t.paths).downtime).toEqual([expect.objectContaining({ reason: "sleep" })]);

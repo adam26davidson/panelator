@@ -8,6 +8,7 @@ import type { Clock } from "../src/lock.ts";
 import { schemaErrors, type HilResult } from "../src/result.ts";
 import type { RunDeps } from "../src/run.ts";
 import type { Serial, SerialOptions, SerialSession } from "../src/serial.ts";
+import { goldenHashes } from "../src/suite/golden-frames.ts";
 
 export const SHA = "a".repeat(40);
 export const MAIN_SHA = "b".repeat(40);
@@ -34,8 +35,27 @@ export const panelLine = (over: Record<string, string | number> = {}) => {
   };
   return `panelator panel ${Object.entries(fields).map(([k, v]) => `${k}=${v}`).join(" ")}`;
 };
-/** A healthy boot: the banner, the first status line, the panel line and two more status lines. */
-export const bootLines = (sha: string) => ["ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), status(sha, 10), status(sha, 15)];
+/** A status line with the widget runtime's fields (spec 128 AC-18). */
+export const widgetStatus = (sha: string, up = 5, over: Parameters<typeof status>[2] & { overruns?: number; stopped?: number } = {}) =>
+  `${status(sha, up, over)} frame_us_avg=9000 widgets_us_max=2000 compose_us_max=3000 overruns=${over.overruns ?? 0} stopped=${over.stopped ?? 0}`;
+export const runtimeLine = (over: { mode?: string; placements?: number } = {}) =>
+  `panelator runtime wamr=2.4.6 mode=${over.mode ?? "interp"} mem=psram budget_us=4000 placements=${over.placements ?? 3}`;
+export const placementLine = (i: number, state = "running", detail = "ok") =>
+  `panelator placement scene=spike i=${i} module=m x=0 y=0 w=4 h=4 z=${i} opacity=255 hz=1 state=${state} detail=${detail}`;
+export const frameLines = () =>
+  [...goldenHashes(config.expected.runtime.scenes)].map(([key, sha256]) => `panelator frame ${key} sha256=${sha256}`);
+export const conformanceLine = (errors = 0) => `panelator conformance scenes=4 frames=31 errors=${errors} ms=900`;
+export const budgetLine = (ended = 4200, result = "overrun", budget = 4000) =>
+  `panelator budget budget_us=${budget} ended_us=${ended} result=${result}`;
+/** What the runtime prints between the panel line and the content loop. */
+export const runtimeLines = (mode = "interp") => [
+  runtimeLine({ mode }), placementLine(0), placementLine(1), placementLine(2), ...frameLines(), conformanceLine(), budgetLine(),
+];
+/** A healthy boot: the banner, the first status line, the panel line, the runtime's lines and three status lines. */
+export const bootLines = (sha: string, mode = "interp") => [
+  "ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), ...runtimeLines(mode),
+  widgetStatus(sha, 5), widgetStatus(sha, 10), widgetStatus(sha, 15),
+];
 
 export class FakeSerial implements Serial {
   opens: { port: string; options: SerialOptions }[] = [];

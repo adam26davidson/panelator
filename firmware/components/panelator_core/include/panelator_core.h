@@ -59,6 +59,12 @@ typedef struct {
   uint32_t window_frames; /* presented since the previous status line */
   uint64_t window_us;     /* the time since then; fps is the one over the other */
   uint32_t frame_us_max;  /* longest draw plus present since the previous status line */
+  /* The widget runtime (spec 128 AC-18); all 0 with the pattern or before the loop. */
+  uint32_t frame_us_avg;   /* mean draw plus present since the previous status line */
+  uint32_t widgets_us_max; /* longest one tick's widget calls since then */
+  uint32_t compose_us_max; /* longest composition since then, present not included */
+  uint32_t overruns;       /* since boot, over the live placements */
+  uint32_t stopped;        /* live placements in state error */
 } pc_status_t;
 
 /* Both write one line without a newline into buf (size bytes, terminator included) and return its
