@@ -11,7 +11,8 @@ import { buildSelectContext } from "../shortlist/fetch.ts";
 import { boardHeld, readBoard } from "../firmware/board.ts";
 import { boardTick, firmwareHold, releaseTick } from "../firmware/tick.ts";
 import type { FirmwareTick } from "../firmware/promote.ts";
-import {eventsWake,initializeAgents,readAgentState,runningUnits} from '../standing/state.ts';
+import {eventsWake,initializeAgents,readAgentState,runningUnits,type OnUnreadable} from '../standing/state.ts';
+import { StateFileError } from "../state/json-file.ts";
 import {parseDuration} from '../standing/registry.ts';
 import {runStandingAgent} from '../standing/run.ts';
 import type {MetricDefinition} from '../metrics/definitions.ts';
@@ -158,6 +159,8 @@ export class Scheduler {
   #sweepMemory = newSweepMemory();
   #plainFilesCheckedAt: number | null = null;
   #expiryCheckedAt: number | null = null;
+  /** Spec 178 AC-3: the unreadable agent state files already reported, by path, with the error reported. */
+  #unreadableAgents = new Map<string, string>();
   #activeStanding = new Map<string,Promise<void>>();
   #stopping = false;
   #stopReason = "";
@@ -687,6 +690,32 @@ export class Scheduler {
     return info;
   }
 
+  /** Spec 178 AC-3, AC-7: one record, and for infra health's own file one notification, per file and error. */
+  async #reportUnreadable(found: [string, StateFileError][]): Promise<void> {
+    const d = this.#deps;
+    for (const [agent, { file, message }] of found) {
+      if (this.#unreadableAgents.get(file) === message) continue;
+      this.#unreadableAgents.set(file, message);
+      d.serviceLog.write({ kind: "state-file-unreadable", file, error: message, agent });
+      if (d.registry?.[agent]?.input !== "infra-health-input") continue;
+      try {
+        await d.notifier.notify({ issue: 0, gate: "infra", label: "agent-state", text: `The state file of standing agent ${agent} cannot be read: ${file}. Error: ${message}. ${agent} is not launched until the file is repaired. Repair it by hand as a valid agent state: \`paused\` and \`paused_by\` as the maintainer last set them (the action log's last pause_agent or resume_agent for ${agent}; unpaused when there is none), \`next_run\` the time of the repair, \`pending_events\` empty, \`failures\` 0 and \`last_run\` null. Do not remove the file: the next tick would recreate it unpaused.` });
+      } catch (e) {
+        d.serviceLog.write({ kind: "error", error: `notify agent state: ${(e as Error).message}` });
+      }
+    }
+  }
+
+  /** Spec 178 AC-2: creates and prunes the agent states past any unreadable file; a repaired file ends its episode. */
+  async #initializeAgents(): Promise<void> {
+    const d = this.#deps;
+    const found: [string, StateFileError][] = [];
+    await initializeAgents(d.paths, d.registry!, d.parameters!, d.now(), (agent, error) => found.push([agent, error]));
+    const files = new Set(found.map(([, e]) => e.file));
+    for (const file of this.#unreadableAgents.keys()) if (!files.has(file)) this.#unreadableAgents.delete(file);
+    await this.#reportUnreadable(found);
+  }
+
   async tick(): Promise<TickInfo> {
     if (this.#ticking) return { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: ["tick already in progress"], restartPending: this.#restartPending };
     this.#ticking = true;
@@ -711,7 +740,7 @@ export class Scheduler {
       const slots = d.parameters ? Number((await d.parameters.read('slots')).value) : d.cfg.slots;
       if(!existsSync(d.paths.eventsBackfilled))await backfillEvents(d.paths,rec=>d.serviceLog.write(rec));
       await this.#sample();
-      if(d.registry && d.parameters)await initializeAgents(d.paths,d.registry,d.parameters,d.now());
+      if(d.registry && d.parameters)await this.#initializeAgents();
       // Spec 100 AC-3, AC-4: a paused host waits; the tick that finds the probe passing goes on with its ordinary work.
       if (host.paused && !(await host.probeIfDue())) return await this.#pausedTick(info);
       await this.#flushNotices();
@@ -878,7 +907,20 @@ export class Scheduler {
 
       const dueStanding: { def: StandingDefinition; state: NonNullable<Awaited<ReturnType<typeof readAgentState>>> }[] = [];
       if (d.registry && d.parameters) {
-        const states = await Promise.all(Object.values(d.registry).map(async (def) => ({ def, state: (await readAgentState(d.paths, def.name))! })));
+        // Spec 178 AC-2: each read has its own catch; a file torn since the tick's start skips its agent too.
+        const unreadable: [string, StateFileError][] = [];
+        const skip: OnUnreadable = (agent, error) => unreadable.push([agent, error]);
+        const states = (await Promise.all(Object.values(d.registry).map(async (def) => {
+          try {
+            const state = await readAgentState(d.paths, def.name);
+            return state ? [{ def, state }] : [];
+          } catch (e) {
+            if (!(e instanceof StateFileError)) throw e;
+            skip(def.name, e);
+            return [];
+          }
+        }))).flat();
+        await this.#reportUnreadable(unreadable);
         states.sort((a, b) => (a.state.next_run ?? "").localeCompare(b.state.next_run ?? ""));
         const debounceMs = parseDuration(String((await d.parameters.read("standing.event_debounce")).value));
         for (const s of states) {

@@ -12,12 +12,15 @@ import {readCost,readLedger,type AwsCost} from '../aws/book.ts';
 export interface InfraAwsInput {on:boolean;off_reason?:string;cap_usd:number;cost:AwsCost|null;reservations:{id:string;what:string;expected_monthly_usd:number;by:string;at:string;scale?:unknown}[]}
 export interface UnreadableFile {file:string;error:string}
 type Tolerant=<T>(read:()=>Promise<T>,missing:T)=>Promise<T>;
+const reporter=(found:UnreadableFile[],log?:(rec:Record<string,unknown>)=>void)=>(e:StateFileError):void=>{
+ const entry={file:e.file,error:e.message};
+ found.push(entry);log?.({kind:'state-file-unreadable',...entry});
+};
 /** Spec 132 AC-3: an unreadable state file reads as a missing one and is reported; any other error is thrown. */
-const tolerant=(found:UnreadableFile[],log?:(rec:Record<string,unknown>)=>void):Tolerant=>async(read,missing)=>{
+const tolerant=(report:(e:StateFileError)=>void):Tolerant=>async(read,missing)=>{
  try{return await read();}catch(e){
   if(!(e instanceof StateFileError))throw e;
-  const entry={file:e.file,error:e.message};
-  found.push(entry);log?.({kind:'state-file-unreadable',...entry});
+  report(e);
   return missing;
  }
 };
@@ -119,7 +122,6 @@ export async function buildInfraHealthInput(d:{paths:StatePaths;pollIntervalS:nu
  // Read from the tail: the service log is large and in time order (spec 103 AC-6).
  const window=(await readRecentJsonLines<LogLine>(d.paths.serviceLog,new Date(day).toISOString(),{log:d.log,onSkipped})).filter(r=>LOG_KINDS(r.kind));
  const actions=(await readJsonLines<LogEntry>(d.paths.actionsLog,{log:d.log,onSkipped})).filter(r=>Date.parse(r.at)>=week);
- const unreadable_files:UnreadableFile[]=[],tryRead=tolerant(unreadable_files,d.log);
- // The agent states stay strict: the tick reads them before it launches any standing agent (spec 132 section 1).
- return {since,events,disk_sweep:await tryRead(()=>readDiskSweep(d.paths),null),free_space,agents:await listAgentStates(d.paths),...summariseLog(window,d.pollIntervalS),restarts:countRestarts(window),actions,aws:await awsInput(d.aws,tryRead),skipped_lines,unreadable_files};
+ const unreadable_files:UnreadableFile[]=[],report=reporter(unreadable_files,d.log),tryRead=tolerant(report);
+ return {since,events,disk_sweep:await tryRead(()=>readDiskSweep(d.paths),null),free_space,agents:await listAgentStates(d.paths,(_agent,e)=>report(e)),...summariseLog(window,d.pollIntervalS),restarts:countRestarts(window),actions,aws:await awsInput(d.aws,tryRead),skipped_lines,unreadable_files};
 }

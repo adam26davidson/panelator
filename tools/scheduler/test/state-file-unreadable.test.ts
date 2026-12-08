@@ -9,7 +9,7 @@ import { awsWorld } from "./helpers/aws.ts";
 const NOW = new Date("2026-11-14T12:00:00Z");
 const NULS = "\u0000".repeat(64);
 
-it("builds the infra health input over NUL-filled state files, reporting each, and names an unreadable agent state", async () => {
+it("builds the infra health input over NUL-filled state files, reporting each, and the strict read names an unreadable agent state", async () => {
   const w = await awsWorld({ start: NOW.toISOString() });
   const paths = w.ctx.paths;
   for (const file of [paths.diskSweep, paths.awsCost, paths.awsLedger]) writeFileSync(file, NULS);

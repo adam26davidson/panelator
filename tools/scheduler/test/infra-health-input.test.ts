@@ -3,7 +3,6 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
-import { StateFileError } from "../src/state/json-file.ts";
 import { buildInfraHealthInput } from "../src/standing/infra-health-input.ts";
 import { writeAgentState } from "../src/standing/state.ts";
 import { validate } from "../src/schema/validate.ts";
@@ -71,7 +70,7 @@ it("builds over torn lines, reads the day's reports of other readers, and collec
 
 it("the checked-in infra health agent loads with its limits", () => {
   const def = loadRegistry("agents/standing", EVENT_NAMES, registryActionsCheck("agents/actions.yaml"))["infra-health"];
-  for (const word of ["skipped_lines", "jsonl-skipped-lines", "infra health input", "unreadable_files", "unreadable state file <file>", "state-file-unreadable", "`aws/ledger.json` is never removed"]) expect(def.prompt).toContain(word);
+  for (const word of ["skipped_lines", "jsonl-skipped-lines", "infra health input", "unreadable_files", "unreadable state file <file>", "state-file-unreadable", "`aws/ledger.json` is never removed", "`agents/<name>.json`", "never removed while the agent is registered"]) expect(def.prompt).toContain(word);
   expect(def).toMatchObject({ tier: "standard", worktree: "none", input: "infra-health-input", actions: ["rerun_workflow", "run_agent", "pause_agent", "sweep_volume", "aws_scale"], credentials: ["aws-sso"], trigger: { schedule: "6h", events: ["infra_alarm", "ci_failure_main"] } });
 });
 
@@ -141,18 +140,26 @@ it("leaves an unreadable file's part empty, reports it and goes on (spec 132 AC-
   expect(validate("infra-health-input", { ...input, unreadable_files: [{ file: paths.diskSweep }] })).toMatchObject({ ok: false });
 });
 
-it("still throws over an unreadable agent state, naming its file, and on another error (spec 132 AC-3)", async () => {
+it("leaves an unreadable agent state out of agents and lists it between the sweep and AWS (spec 178 AC-5)", async () => {
+  const w = await awsWorld({ start: NOW.toISOString(), cap: 10 });
+  const paths = w.ctx.paths;
+  await writeAgentState(paths, "infra-health", { last_run: null, next_run: null, pending_events: [], paused: false, paused_by: null, failures: 0 });
+  const agent = join(paths.agents, "findings-filer.json");
+  for (const file of [paths.diskSweep, agent, paths.awsLedger, paths.awsCost]) writeFileSync(file, "\u0000".repeat(64));
+  const logs: Record<string, unknown>[] = [];
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }), log: (r) => logs.push(r), aws: w.ctx }, [], null, NOW);
+  expect(Object.keys(input.agents)).toEqual(["infra-health"]);
+  expect(input.unreadable_files.map((u) => u.file)).toEqual([paths.diskSweep, agent, paths.awsLedger, paths.awsCost]);
+  expect(input.unreadable_files[1]).toEqual({ file: agent, error: `${agent}: 64 leading NUL bytes` });
+  expect(logs.filter((l) => l.file === agent)).toEqual([{ kind: "state-file-unreadable", ...input.unreadable_files[1] }]);
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+});
+
+it("still throws on an error that is not an unreadable file (spec 132 AC-3)", async () => {
   const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-agent-")));
   await ensureStateDirs(paths);
-  const d = { paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) };
-  const agent = join(paths.agents, "findings-filer.json");
-  writeFileSync(agent, "\u0000".repeat(16));
-  const build = buildInfraHealthInput(d, [], null, NOW);
-  await expect(build).rejects.toBeInstanceOf(StateFileError);
-  await expect(build).rejects.toMatchObject({ file: agent });
-  writeFileSync(agent, "{}");
   writeFileSync(paths.diskSweep, "");
-  const broken = { ...d, log: () => { throw new Error("log failed"); } };
+  const broken = { paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }), log: () => { throw new Error("log failed"); } };
   await expect(buildInfraHealthInput(broken, [], null, NOW)).rejects.toThrow("log failed");
 });
 
