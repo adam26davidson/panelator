@@ -55,7 +55,7 @@ events already in the store keep their lines, as spec 026 AC-1 requires.
 ## 3. Acceptance criteria
 
 "Given" states use a temporary state directory and a mocked GitHub client,
-as in `tools/scheduler/test/loop.test.ts` and `tools/scheduler/test/events.test.ts`.
+as in `tools/scheduler/test/loop-*.test.ts` and `tools/scheduler/test/events.test.ts`.
 
 - AC-1. **A new claim records `issue.claimed` with an empty payload.** Given a
   free slot and a shortlisted issue, when a tick claims it, then the
@@ -84,17 +84,27 @@ as in `tools/scheduler/test/loop.test.ts` and `tools/scheduler/test/events.test.
   Given `tools/scheduler/src/`, then no `record(...)` or `recordEvent(...)`
   call for `issue.claimed` passes a payload with a key, and no source still
   computes a value named `slot` for it: `grep -rn "issue.claimed" tools/scheduler/src`
-  shows the kind table, the three recording calls with `{}` and comments only.
+  shows the kind table, the three recording calls with `{}`, the readers
+  that select only the event's `kind` or `at` (spec 096's open-claim query
+  in `events/claimed.ts` and spec 028's `claimed_at` in
+  `reflection/input.ts`) and comments only.
   `pnpm -F @panelator/scheduler typecheck` passes.
 - AC-5. **No reader depended on the field.** Given the metric definitions and
   queries of specs 027 and 028 (`tools/scheduler/src/metrics/`,
-  `tools/scheduler/src/reflection/`, the metric definition files they load),
-  then none selects `payload.slot` of an `issue.claimed` event, and the
-  metrics tests pass unchanged with the fixture of AC-3 (whose stored `slot`
-  values are still there and still unread). A test greps those directories
-  for `slot` and asserts every hit is the `slots` count or `slots.sample`.
+  `tools/scheduler/src/reflection/` and the metric definition files under
+  `agents/metrics/` they load), then none selects `payload.slot` of an
+  `issue.claimed` event, and the metrics tests pass unchanged with the
+  fixture of AC-3 (whose stored `slot` values are still there and still
+  unread). A test reads every file under those three directories and asserts
+  that no line containing `slot` selects a field named `slot` (no
+  `payload.slot`, `.slot`, `'slot'` or `"slot"`); a hit may be the `slots`
+  count, `slots.sample` or prose such as the "slot count" of
+  `agents/metrics/merged_per_week.yaml`. A reader added under those
+  directories later keeps this true: it reads `issue.claimed` for its `at`
+  (as spec 028's `claimed_at` does), not for a payload field.
 - AC-6. **The landed text follows.** Given this spec's PR, then spec 026 AC-2
-  carries the mark of section 4 before its earlier marks, and no other line of
+  carries the mark of section 4 after spec 096's mark (newer marks come
+  first) and before the marks of specs 074, 068 and 063, and no other line of
   spec 026 changes; no text marked `(maintainer answer, question #<id>)`
   changes anywhere.
 
@@ -133,11 +143,21 @@ decision; it applies the recorded one, so no ADR is added.
 - `tools/scheduler/src/events/store.ts`, `index.ts`, `backfill.ts`,
   `kinds.ts`: no change (AC-3 holds because the index never validated
   payloads and the store never rewrites a line).
-- Tests:
-  - `tools/scheduler/test/loop.test.ts`: AC-1's three cases, each reading the
-    month's JSONL and asserting the `issue.claimed` payload (the start-step
-    case may extend an existing claim test).
-  - `tools/scheduler/test/schema.test.ts` or `events.test.ts`: AC-2.
+- Tests (issue #360 split the loop tests into `loop-1.test.ts` to
+  `loop-7.test.ts`; `claimedPayloads` in `test/helpers/loop-harness.ts`
+  returns the `issue.claimed` payloads the event index holds for an issue):
+  - AC-1's three cases, each asserting `claimedPayloads` is `[{}]`: the start
+    step's claim in `loop-1.test.ts` ("writes a new claim with no slot
+    field"), the paused-issue resume in `loop-2.test.ts` ("resumes a paused
+    issue into a claim with no slot field") and the blocked-record reclaim in
+    `loop-6.test.ts` ("a blocked issue holds no slot, ...").
+  - `loop-1.test.ts`, spec 096's stale-claim tests ("releases a stale claim
+    whose issue lost in-progress on GitHub" and "records nothing for a stale
+    claim already closed by an earlier release"): they record `issue.claimed`
+    through `recordEvent`, which AC-2 makes throw for `{ slot: 1 }`, so they
+    record `{}` and their expected rows carry `{}`.
+  - `tools/scheduler/test/schema.test.ts` (the `event` schema) and
+    `events.test.ts` (`recordEvent` throws and writes nothing): AC-2.
   - `tools/scheduler/test/events.test.ts`: AC-3, a line with `{ "slot": 1 }`
     written directly to a monthly file, then `openIndex` and a query.
   - `tools/scheduler/test/events.test.ts` (which already loads the fixture):

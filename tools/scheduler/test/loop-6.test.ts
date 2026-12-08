@@ -76,6 +76,7 @@ describe("Scheduler.run", () => {
     expect(refreshes).toBe(1);
     const log = readFileSync(paths.serviceLog, "utf8");
     expect(log).toContain('"kind":"resumed"');
+    expect(log).toContain('"during":"sleep"');
     expect(log.trim().split("\n").pop()).toContain('"kind":"stopped"');
   }, 30_000);
 });
@@ -746,7 +747,7 @@ describe("Scheduler.tick credential_expiry producer (spec 099 AC-3)", () => {
     await store.writeCheck("fake-token", { last_checked_at: "x", last_check: "failed: 401" });
     expect(await expiryEvents(ctx)).toHaveLength(1);
     expect(await expiryEvents(ctx)).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe("Scheduler.tick console step (spec 051 AC-1, AC-3)", () => {

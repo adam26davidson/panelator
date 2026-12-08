@@ -95,6 +95,38 @@ describe("selectEligible", () => {
     expect(r.eligible).toEqual([]);
     expect(r.decisions).toEqual([]);
   });
+  it.each([
+    [["someone"], "assigned to @someone"],
+    [["a", "b"], "assigned to @a, @b"],
+    [[ME, BOT], `assigned to @${ME}, @${BOT}`],
+  ])("skips an issue assigned to %j with only an assigned decision (spec 168 AC-1)", (assignees, reason) => {
+    const r = selectEligible([issue(1, { assignees })], ctx);
+    expect(r.eligible).toEqual([]);
+    expect(r.specProblems.size).toBe(0);
+    expect(r.designProblems.size).toBe(0);
+    expect(r.decisions).toEqual([{ issue: 1, gate: "assigned", result: { ok: false, action: "ignore", reason } }]);
+  });
+  it("selects the issue once it is unassigned, or when it has no assignees field (spec 168 AC-2)", () => {
+    const r = selectEligible([issue(1, { assignees: [] }), issue(2)], ctx);
+    expect(r.eligible.map((i) => i.number)).toEqual([1, 2]);
+    expect(r.decisions).toEqual([1, 2].map((n) => ({ issue: n, gate: "eligible", result: { ok: true } })));
+  });
+  it("makes no decision for a claimed issue that is also assigned (spec 168 AC-3)", () => {
+    const r = selectEligible([issue(1, { assignees: ["someone"] })], { ...ctx, claimed: new Set([1]) });
+    expect(r.eligible).toEqual([]);
+    expect(r.decisions).toEqual([]);
+  });
+  it.each(["blocked", "in-progress", "abandoned", "needs-human"])("makes no decision for an assigned issue labelled %s (spec 168 AC-4)", (l) => {
+    const r = selectEligible([issue(1, { labels: ["validated", l], assignees: ["someone"] })], ctx);
+    expect(r.eligible).toEqual([]);
+    expect(r.decisions).toEqual([]);
+  });
+  it("decides assigned before the firmware hold applies (spec 168 AC-4)", () => {
+    const firmwareHold = { issues: new Set([1]), paths: ["firmware/"] };
+    const r = selectEligible([issue(1, { assignees: ["someone"] })], { ...ctx, firmwareHold });
+    expect(r.eligible).toEqual([]);
+    expect(r.decisions).toMatchObject([{ issue: 1, gate: "assigned" }]);
+  });
   it("stops at the first failing gate per issue", () => {
     const r = selectEligible([issue(9, { author: "stranger", labels: [] })], ctx);
     expect(r.decisions.filter((d) => d.issue === 9)).toHaveLength(1);

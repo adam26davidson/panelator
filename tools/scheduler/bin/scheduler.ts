@@ -19,7 +19,7 @@ import { fastForwardMain, fetchOrigin } from "../src/service/git.ts";
 import { SleepInhibitor } from "../src/service/inhibit.ts";
 import { ServiceLog } from "../src/service/log.ts";
 import { Scheduler } from "../src/service/loop.ts";
-import { probeHost } from "../src/service/host.ts";
+import { logStart, probeHost } from "../src/service/host.ts";
 import { probeHarness } from "../src/service/harness-probe.ts";
 import { claudeLoginExpiry } from "../src/credentials/check.ts";
 import { statfsFreeSpace } from "../src/runner/host-space.ts";
@@ -45,7 +45,7 @@ import {loadCatalogue,profileNames,checkCredentialNames} from '../src/credential
 import {storeFromConfig,appPrivateKey,appPrivateKeySource} from '../src/credentials/store.ts';
 import {credCommand} from '../src/credentials/commands.ts';
 import {awsCli} from '../src/aws/cli.ts';
-import {newAwsState,type AwsContext} from '../src/aws/context.ts';
+import {commandContext,newAwsState,type AwsContext} from '../src/aws/context.ts';
 import {awsCheck,awsPull,awsStatus} from '../src/aws/check.ts';
 import {ssoExpiry,ssoExpiryText} from '../src/aws/sso.ts';
 import {emit} from '../src/standing/events.ts';
@@ -228,7 +228,8 @@ if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
 if(args[0]==='aws-check'||args[0]==='aws') {
   // Spec 022 AC-3, AC-10: the setup check, the book, and a forced pull; no GitHub and no service auth.
   try {
-    const out=args[0]==='aws-check'?await awsCheck(awsContext):args[1]==='pull'?await awsPull(awsContext):await awsStatus(awsContext,has('--json'));
+    const ctx=commandContext(awsContext); // Spec 173: report the identity here only.
+    const out=args[0]==='aws-check'?await awsCheck(ctx):args[1]==='pull'?await awsPull(ctx):await awsStatus(ctx,has('--json'));
     for(const line of out.lines)console.log(line);
     process.exit(out.exitCode);
   }catch(e){console.error((e as Error).message);process.exit(1);}
@@ -347,6 +348,8 @@ if(cfg.console){
   consoleWatch=watchConsoleSources(paths,()=>pusher.notify(),rec=>serviceLog.write(rec));
   consoleDep={pusher,view:consoleView};
 }else serviceLog.write({kind:'console',status:'off'});
+// Spec 162 AC-1: after the state-space gate and every configuration check, so only a process that runs as the service counts.
+if(servicePath)await logStart(paths,new Date(),rec=>serviceLog.write(rec));
 const scheduler: Scheduler = new Scheduler({
   cfg, paths, gh, telegram: null,registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
   stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console },

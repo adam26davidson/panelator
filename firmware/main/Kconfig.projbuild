@@ -1,0 +1,53 @@
+menu "panelator widgets"
+
+    choice PANELATOR_WASM_MODE
+        prompt "How widget modules run"
+        default PANELATOR_WASM_MODE_INTERP
+        help
+            firmware/scripts/build.sh chooses this from the environment variable PANELATOR_WASM_MODE.
+
+        config PANELATOR_WASM_MODE_INTERP
+            bool "interp: WAMR's fast interpreter, the modules as .wasm"
+        config PANELATOR_WASM_MODE_AOT
+            bool "aot: the modules compiled by wamrc at build time"
+    endchoice
+
+    choice PANELATOR_CONTENT
+        prompt "What the render task draws"
+        default PANELATOR_CONTENT_WIDGETS
+
+        config PANELATOR_CONTENT_WIDGETS
+            bool "widgets: the live scene"
+        config PANELATOR_CONTENT_PATTERN
+            bool "pattern: the test pattern, for bringing up a panel"
+    endchoice
+
+    choice PANELATOR_WASM_MEM
+        prompt "Where layers and WAMR's memory live"
+        default PANELATOR_WASM_MEM_PSRAM
+
+        config PANELATOR_WASM_MEM_PSRAM
+            bool "psram"
+        config PANELATOR_WASM_MEM_INTERNAL
+            bool "internal"
+    endchoice
+
+    config PANELATOR_WIDGET_BUDGET_US
+        int "Budget of one pn_update, microseconds (draft)"
+        default 4000
+        range 100 1000000
+
+    config PANELATOR_WIDGET_INIT_BUDGET_US
+        int "Budget of one pn_init, microseconds (draft)"
+        default 100000
+        range 100 2000000
+
+    config PANELATOR_LIVE_SCENE
+        string "The live scene, a file of sdk/conformance/scenes/ without .json"
+        default "spike"
+
+    config PANELATOR_CONFORMANCE
+        bool "Run the conformance scenes and the budget check at boot"
+        default y
+
+endmenu

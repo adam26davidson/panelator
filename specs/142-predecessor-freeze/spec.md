@@ -63,7 +63,7 @@ frozen (archived, read-only, its README pointing here), and the test of
 
 ## 3. Acceptance criteria
 
-- AC-1. **The README says the predecessor is frozen.** Given the root
+- AC-1. Amended by [179-readme-names-private-predecessor](../179-readme-names-private-predecessor/spec.md) AC-1: the predecessor is named without a link, as a private repository. **The README says the predecessor is frozen.** Given the root
   `README.md` on `main`, when the implementing PR merges, then its
   "Predecessor" section ends with this paragraph, after the existing
   sentence "The carrier design that began there now lives in `hardware/`.",
@@ -76,7 +76,7 @@ frozen (archived, read-only, its README pointing here), and the test of
 
   The section's two earlier paragraphs keep their text, the link to the
   predecessor stays where it is, and no other section of the file changes.
-- AC-2. **The test holds the sentence in place.** Given the vitest test
+- AC-2. Amended by [179-readme-names-private-predecessor](../179-readme-names-private-predecessor/spec.md) AC-2: the test asserts the README holds no URL to the predecessor instead of the link. **The test holds the sentence in place.** Given the vitest test
   `tools/hardware-check/test/hardware.test.ts`, when `pnpm test` runs, then
   a test in a `describe` block named `root README (spec 142)` reads
   `README.md`, takes its "Predecessor" section with the file's existing

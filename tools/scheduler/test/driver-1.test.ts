@@ -22,7 +22,7 @@ import { loadParameterDefinitions } from "../src/parameters/definitions.ts";
 import { observeRun } from "../src/quota/book.ts";
 import { validate } from "../src/schema/validate.ts";
 import { git, repoPair, withTopDesign } from "./helpers/repo-pair.ts";
-import { script, events, spec, type Scripted, type RouteOver, ghRoutes, setup, plan, settled, outside, approve, conflicting, steps, Q, at, writes, inputOf, commitIn, head, branchIn, ledgerFile, logEvents, onSpec7, prBehindMain, mergeMainResolved } from "./helpers/driver-harness.ts";
+import { script, events, spec, type Scripted, type RouteOver, ghRoutes, setup, plan, settled, outside, approve, conflicting, steps, Q, at, writes, inputOf, commitIn, head, branchIn, ledgerFile, logEvents, onSpec7, prBehindMain, mergeMainResolved, strayBranch, deletingRoutes, strayComment } from "./helpers/driver-harness.ts";
 
 describe('Telegram pause and conversation protection',()=>{
  const q:Question={kind:'product',question:'Which layout?',options:[{label:'second',cost:'none'}],recommendation:'second'};
@@ -1752,5 +1752,49 @@ describe("driver: a rebase respects merged main (spec 024)", () => {
     expect(adapter.ran).toEqual(["fix:claude-sonnet-5-5"]);
     expect(git(claim.worktree, "status", "--porcelain").trim()).toBe("");
     expect(head(claim.worktree)).toBe(sha);
+  }, 60_000);
+});
+
+describe("driver: a PR a mismatched spec or design result names on another branch (spec 171)", () => {
+  const uiSpec = readFileSync(join(import.meta.dirname, "fixtures", "specs", "good-webui.md"), "utf8");
+  const screen = (name: string) => ({ name, stories: [`${name}--default`], renders: ["a.png", "a.mobile.png", "a.tablet.png"] });
+  const cases = [
+    { stage: "spec", own: "spec-7", other: "issue-7", files: undefined, state: { stage: "spec", track: "spec", specMode: "write" }, result: { verdict: "revised" } },
+    { stage: "design", own: "design-7", other: "fix-7", files: withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": uiSpec }, "specs/010-thing/spec.md"), state: { stage: "design", track: "design", designProblem: "incomplete" }, result: { verdict: "designed", screens: [screen("editor-empty"), screen("editor-populated")] } },
+  ] as const;
+
+  async function run(k: (typeof cases)[number], named: Record<string, unknown>) {
+    let pair!: ReturnType<typeof repoPair>;
+    const env = await setup(
+      () => ({ [k.stage]: [(r: StageRun) => ({ ...k.result, spec_path: "specs/010-thing/spec.md", head_sha: head(r.worktree), ...named })] }),
+      (sha) => deletingRoutes(() => pair, sha, { prs: { 20: { headRef: k.other, head: sha } } }),
+      (p) => { pair = p; strayBranch(p, k.other, 20); },
+      k.files,
+    );
+    const logs: Record<string, unknown>[] = [];
+    env.deps.log = (r) => { logs.push(r); };
+    const c = at(env.claim, k.state);
+    await writeClaim(env.paths, c);
+    return { ...env, pair, logs, r: await step(env.deps, c) };
+  }
+
+  it.each(cases)("closes the stray PR a $stage result names (AC-1)", async (k) => {
+    const { r, gh, pair, logs, paths } = await run(k, { pr_number: 20 });
+    expect(r.claim.state.history).toContain(`${k.stage} attempt 1 failed: result: pr mismatch`);
+    const saved = readdirSync(paths.patches).filter((f) => f.includes("stray-pr"));
+    expect(saved).toHaveLength(1);
+    expect(writes(gh)).toEqual(["POST /repos/o/r/issues/20/comments", "PATCH /repos/o/r/pulls/20", `DELETE /repos/o/r/git/refs/heads/${k.other}`]);
+    expect(gh.calls.find((x) => x.url === "/repos/o/r/issues/20/comments")?.body).toEqual({ body: strayComment(k.other, k.own) });
+    expect(git(pair.origin, "branch", "--list", k.other).trim()).toBe("");
+    expect(logs).toContainEqual({ kind: "stray-pr-closed", issue: 7, pr: 20, branch: k.other, patch: join(paths.patches, saved[0]) });
+  }, 60_000);
+
+  // The result schemas require `pr_number`, so a result without one fails before it is bound.
+  it.each(cases)("reads and writes no PR for a $stage result that names none (AC-5)", async (k) => {
+    const { r, gh, logs } = await run(k, {});
+    expect(r.claim.state.history).toContain(`${k.stage} attempt 1 failed: result: invalid`);
+    expect(gh.calls.filter((x) => x.url.startsWith("/repos/o/r/pulls/"))).toEqual([]);
+    expect(writes(gh)).toEqual([]);
+    expect(logs.filter((l) => String(l.kind).startsWith("stray-pr"))).toEqual([]);
   }, 60_000);
 });
