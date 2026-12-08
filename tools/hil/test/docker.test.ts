@@ -20,7 +20,7 @@ describe("the docker commands (AC-17)", () => {
     const a = flashArgs(IMAGE, "/dev/ttyUSB0", dir, readFlasherArgs(dir));
     expect(a).toContain(`${dir}:/img:ro`);
     const i = a.indexOf("write_flash");
-    expect(a.slice(i)).toEqual(["write_flash", "--flash_mode", "dio", "--flash_size", "16MB", "--flash_freq", "80m", "0x0", "bootloader/bootloader.bin", "0x10000", "panelator.bin"]);
+    expect(a.slice(i)).toEqual(["write_flash", "--flash_mode", "dio", "--flash_size", "16MB", "--flash_freq", "80m", "0x0", "bootloader/bootloader.bin", "0x8000", "partition_table/partition-table.bin", "0x10000", "panelator.bin"]);
     expect(a[a.indexOf("--chip") + 1]).toBe("esp32s3");
     expect(a[a.indexOf("--after") + 1]).toBe("no_reset");
   });

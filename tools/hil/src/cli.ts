@@ -1,5 +1,7 @@
 // Commands: start, run, complete-failed, restore. The workflow invokes this file with node directly.
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { completeCheck, createCheck, type CheckApi } from "./check.ts";
 import { Log } from "./board.ts";
@@ -8,6 +10,9 @@ import { dockerHardware } from "./docker.ts";
 import { cacheDir, readLastGood } from "./last-good.ts";
 import { realClock, type Clock } from "./lock.ts";
 import { findPort } from "./port.ts";
+import { netFilePath, readNetFile, writeNvsImage, type NvsGenerator } from "./net-config.ts";
+import { nvsPartition } from "./partition-table.ts";
+import { processRelayRig, type RelayRig } from "./relay-stub.ts";
 import { restoreLastGood, type Hardware } from "./restore.ts";
 import { emptyBoard, schemaErrors, type HilResult } from "./result.ts";
 import { deriveKind, runHil } from "./run.ts";
@@ -17,6 +22,9 @@ export interface CliDeps {
   fetch: typeof fetch;
   hardware: Pick<Hardware, "flasher" | "serial">;
   clock: Clock;
+  nvs?: NvsGenerator;
+  /** The rig over the binary of --relay-stub. */
+  relayRig?: (binary: string) => RelayRig;
   out: (line: string) => void;
   listPorts?: () => string[];
   portExists?: (path: string) => boolean;
@@ -32,6 +40,9 @@ const OPTIONS = {
   "build-failed": { type: "boolean", default: false },
   result: { type: "string", default: "hil-result.json" },
   state: { type: "string", default: "check-run.json" },
+  "relay-stub": { type: "string" },
+  url: { type: "string" },
+  ca: { type: "string" },
 } as const;
 
 function need(env: CliDeps["env"], name: string): string {
@@ -63,9 +74,53 @@ async function checkId(deps: CliDeps, statePath: string, name: string, sha: stri
   return id;
 }
 
+/** Without --relay-stub the NVS is still written when it can be; starting a stub then says why it cannot. */
+function relayRig(deps: CliDeps, binary: string | undefined): RelayRig {
+  if (binary) return (deps.relayRig ?? processRelayRig)(resolve(binary));
+  const missing = async (): Promise<never> => {
+    throw new Error("no relay stub was given (--relay-stub)");
+  };
+  return { genCert: missing, start: missing, stopAll: async () => {} };
+}
+
+/** Writes the network configuration onto a developer's board: the rig file's network, the URL and CA given. */
+async function netConfig(
+  deps: CliDeps,
+  values: { url?: string; ca?: string; "build-dir"?: string },
+  ports: Parameters<typeof findPort>[0],
+): Promise<number> {
+  const from = deps.env.INIT_CWD || process.cwd();
+  if (!values.url || !values.ca || !deps.nvs) {
+    deps.out("usage: cli.ts net-config --url <url> --ca <file> [--build-dir D]");
+    return 2;
+  }
+  const port = findPort(ports);
+  if (!port.found) {
+    deps.out(`net-config failed: no port: ${port.reason}`);
+    return 1;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "hil-net-"));
+  try {
+    const file = readNetFile(netFilePath(deps.env));
+    const build = values["build-dir"] ? resolve(from, values["build-dir"]) : resolve(import.meta.dirname, "../../../firmware/build");
+    const nvs = nvsPartition(readFileSync(join(build, "partition_table", "partition-table.bin")));
+    const ca = readFileSync(resolve(from, values.ca), "utf8");
+    const image = await writeNvsImage(deps.nvs, dir, { ssid: file.ssid, pass: file.psk, url: values.url, ca }, nvs.size);
+    const written = await deps.hardware.flasher.writeImage(port.path, { offset: nvs.offset, file: image });
+    deps.out(written.ok ? "net-config: written" : "net-config failed: the flash failed");
+    return written.ok ? 0 : 1;
+  } catch (e) {
+    deps.out(`net-config failed: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 export async function main(argv: string[], deps: CliDeps): Promise<number> {
   const [command, ...rest] = argv;
-  const { values } = parseArgs({ args: rest, options: OPTIONS, allowPositionals: false });
+  // pnpm passes the `--` of `run net-config -- --url ...` on.
+  const { values } = parseArgs({ args: rest[0] === "--" ? rest.slice(1) : rest, options: OPTIONS, allowPositionals: false });
   const env = deps.env;
   const mode = values.mode;
   if (mode !== "interp" && mode !== "aot") {
@@ -104,6 +159,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
           cache: cacheDir(env),
           ports,
           isAlive: deps.isAlive,
+          ...(deps.nvs ? { network: { env, relay: relayRig(deps, values["relay-stub"]), nvs: deps.nvs } } : {}),
           writeResult: (r) => {
             const errors = schemaErrors(r);
             if (errors) throw new Error(`the result does not validate against hil-result.json: ${errors}`);
@@ -130,6 +186,8 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     return 1;
   }
 
+  if (command === "net-config") return netConfig(deps, values, ports);
+
   if (command === "restore") {
     const lastGood = readLastGood(cacheDir(env));
     if (!lastGood) {
@@ -150,15 +208,17 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     return 0;
   }
 
-  deps.out("usage: cli.ts start|run|complete-failed|restore [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot]");
+  deps.out("usage: cli.ts start|run|complete-failed|restore|net-config [--relay-stub B] [--url U] [--ca F] [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot]");
   return 2;
 }
 
 if (import.meta.main) {
+  const hardware = dockerHardware(process.env);
   main(process.argv.slice(2), {
     env: process.env,
     fetch,
-    hardware: dockerHardware(process.env),
+    hardware,
+    nvs: hardware.nvs,
     clock: realClock,
     out: (line) => console.log(line),
   }).then(
