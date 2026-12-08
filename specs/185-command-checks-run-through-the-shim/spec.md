@@ -89,8 +89,9 @@ wrapped entry today, so nothing on the laptop changes until one is added.
   no new rule. A check whose first word is not its wrapper's command is
   reported by `runCheck` (AC-2), not refused at load, so no catalogue that
   loads today stops loading.
-- `runThroughShim`, `writeShims` and `cred-exec.ts`: unchanged. The shim
-  is written exactly as for a renewal.
+- `writeShims` and `cred-exec.ts`: unchanged. The shim is written exactly
+  as for a renewal. `runThroughShim` gains only the `redact` option (AC-1);
+  its two calls in `renew_credential` pass none.
 - The wording of the "Done" answers (spec 099 AC-5) and the outcomes
   recorded with them (spec 068 AC-3): unchanged. A command check that runs
   now yields `done (verified)` or `done (check failed: <reason>)` through
@@ -115,8 +116,10 @@ wrapped entry today, so nothing on the laptop changes until one is added.
      (AC-2);
   3. makes a fresh directory with `mkdtemp` under the system's temporary
      directory (prefix `panelator-check-`), calls `runThroughShim(entry,
-     words, { ...ctx.shim, runDir: <that directory>, timeoutMs: 60_000 })`,
-     and removes the directory afterwards, whatever the result
+     words, { ...ctx.shim, runDir: <that directory>, timeoutMs: 60_000,
+     redact })`, where `redact(text)` replaces every occurrence of the
+     trimmed secret in `text` with `<secret>` (and returns `text` as it is
+     when the trimmed secret is empty), and removes the directory afterwards, whatever the result
      *(agent's call: a shim file holds paths and no secret, but a check
      leaves nothing behind; renewal's shim directory belongs to its run,
      a check has none)*;
@@ -124,10 +127,21 @@ wrapped entry today, so nothing on the laptop changes until one is added.
      `check command failed (exit <code>): <line>` for a non-zero code, or
      `check command failed: <line>` when the code is null (the command
      could not be spawned or was killed at the timeout), where `<line>` is
-     the last non-empty line of the output `runThroughShim` returns, cut to
-     200 characters, with every occurrence of the trimmed secret replaced by
-     `<secret>`; with no output the reason ends at the closing parenthesis
+     the first 200 characters of the last non-empty line of the output
+     `runThroughShim` returns, already redacted (below); with no output the reason ends at the closing parenthesis
      (`check command failed (exit 1)`) or reads `check command failed`.
+
+  **Redaction comes before every cut.** `runThroughShim` gains the option
+  `redact?: (output: string) => string` and applies it to the whole of what
+  it collected (the full stdout and stderr, or the spawn error's message)
+  before it trims it and keeps the last 500 characters. So the tail, the
+  choice of the last line and the cut to 200 characters all work on text
+  that no longer holds the secret: they can shorten `<secret>`, never leave
+  part of the secret, and a secret of several lines is replaced whole before
+  a line is picked. A caller that passes no `redact` gets what it gets now.
+  The redaction matches the secret as a whole; a command that prints a part
+  or a re-encoding of it is not caught *(agent's call: the check command is
+  named in the maintainer's reviewed catalogue)*.
 
   `runCheck` then writes `last_checked_at` and `last_check` (`ok` or
   `failed: <reason>`) as it does for every check (spec 069 AC-5). The
@@ -231,6 +245,10 @@ Changed by the implementation, all under `tools/scheduler/`:
   branch of `runCheck` after the `provider: aws` branch (AC-1 to AC-3), using
   `runThroughShim` from `src/credentials/shims.ts`, `mkdtemp` and `rm` from
   `node:fs/promises` and `tmpdir` from `node:os`.
+- `src/credentials/shims.ts`: the `redact` option of `runThroughShim`,
+  applied before the trim and the 500-character tail (AC-1).
+- `test/helpers/fakecmd`: a `--leak` case that prints `$FAKE_SECRET` on
+  stderr and exits 2, for the several-line test of section 6.
 - `src/actions/renew-credential.ts`: `skipped` fails the row; the expiry is
   written only after `ok` (AC-5).
 - `bin/scheduler.ts`: `shim` in the command line's `credentials.probe` and in
@@ -244,10 +262,10 @@ Changed by the implementation, all under `tools/scheduler/`:
   checked: aws: off: no aws block in agents/scheduler.yaml)`, a `skipped`
   answer that still exists (the recording itself is unchanged).
 
-`src/credentials/shims.ts`, `bin/cred-exec.ts`, `src/chain/driver.ts`,
+`bin/cred-exec.ts`, `src/chain/driver.ts`,
 `src/standing/credential-check-input.ts`, `src/actions/cred-check.ts`,
-`agents/credentials.yaml`, `test/fixtures/test-catalogue.yaml` and
-`test/helpers/fakecmd` are unchanged: `fakecmd --check` already exits 0 when
+`agents/credentials.yaml` and `test/fixtures/test-catalogue.yaml` are
+unchanged, and so are `fakecmd`'s other cases: `fakecmd --check` already exits 0 when
 the secret is in its environment and 1 with `check failed` on stderr when
 `FAKECMD_CHECK_FAIL` is set or the secret is absent.
 
@@ -257,9 +275,10 @@ list, the security criteria, what routes a sensitive diff to the security
 review, design section 3, or any text marked as a maintainer answer. The
 secret is read into the scheduler's memory for one check, as the builtin
 probes and the `aws` branch already do, and reaches the wrapped command only
-through `cred-exec.ts`; it is in no reason, log line, index field, event
-payload, prompt or file left behind (AC-1's redaction and temporary
-directory, tested in section 6).
+through `cred-exec.ts`; the check puts it, whole or cut short by the
+scheduler, in no reason, log line, index field, event payload, prompt or
+file left behind (AC-1's redaction and temporary directory, tested in
+section 6).
 
 ## 6. Verification
 
@@ -279,6 +298,17 @@ the existing `renew_credential` setup does):
   `FAKECMD_EXIT=2`, so `fakecmd` prints `args: <the secret>` and exits 2:
   the result is `failed: check command failed (exit 2): args: <secret>`, and
   the secret is in neither the result nor the index (AC-1's redaction).
+- The same with a 600-character secret, longer than the 500-character tail:
+  the result is `failed: check command failed (exit 2): args: <secret>`
+  (AC-1: redacted before the tail).
+- The same with the entry patched to `check: "fakecmd <190 times x> <the
+  secret>"`, so the secret sits across the 200-character cut: the result is
+  exactly `failed: check command failed (exit 2): args: <190 times x> <se`,
+  the first 200 characters of the redacted line, the same in `last_check`
+  (AC-1: redacted before the cut).
+- `runCheck` over `check: "fakecmd --leak"` with a secret of two lines:
+  `failed: check command failed (exit 2): <secret>` (AC-1: redacted before
+  the last line is picked).
 - No `panelator-check-` directory is left after a passing, a failing and a
   refused (AC-2) check.
 - `runCheck` with the secret removed from the store: `failed` with the
