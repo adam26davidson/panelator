@@ -170,7 +170,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
 
 **The HIL workflow** (spec 070 section 8)
 
-- AC-8. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: `workflow_dispatch` gains the input `mode`, and the `build` job gains a Rust toolchain step and the `wamrc` cache step. **The workflow file.** `.github/workflows/hil.yml` exists with:
+- AC-8. Amended by [182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-18: the `pull_request` and `push` paths gain `backend/crates/relay/**` and `backend/Cargo.lock`, the `build` job also builds the relay stub and uploads it as `relay-stub-<sha>`, and the `board` job passes it to the harness. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: `workflow_dispatch` gains the input `mode`, and the `build` job gains a Rust toolchain step and the `wamrc` cache step. **The workflow file.** `.github/workflows/hil.yml` exists with:
   triggers `pull_request` and `push` to `main`, both with `paths` holding
   `firmware/**` (spec 070's `firmware.paths` default) and, beyond the
   contract, `tools/hil/**` and the workflow file itself; `schedule` every six
@@ -235,7 +235,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   command when no `hil-result.json` was written. Only a runner that is
   offline or a cancelled job leaves a commit without a completed `hil` check,
   which is spec 070 AC-2's "never reported" case.
-- AC-12. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: in step 6 a run with mode `aot` never stores a last-good image, and flashes the stored one back as a `pr` run does. **A flashing run, and what each outcome means.** Given a run of kind
+- AC-12. Amended by [182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-17: in step 3 the same flash also writes the network configuration, built from the rig's network file, into the `nvs` partition. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: in step 6 a run with mode `aot` never stores a last-good image, and flashes the stored one back as a `pr` run does. **A flashing run, and what each outcome means.** Given a run of kind
   `pr` or `main`, the harness, in order:
   1. finds the board's port (AC-14). Given none, then `outcome: absent`,
      `board.status: absent`, nothing flashed, `reason` saying what was looked
@@ -291,7 +291,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   the other board fields `null`, and `status-line` failed; a soak run never
   declares `bricked` and never enters download mode. A harness test asserts
   that the fake flasher was not called at all in a soak run.
-- AC-16. **The suite, and its first test.** The suite is a list of tests in
+- AC-16. Amended by [182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-16: `board` also gives `relay`, the harness's one interface to the relay stub. **The suite, and its first test.** The suite is a list of tests in
   `tools/hil/src/suite/`, one module per test, each `{ name, run(board) }`
   where `board` gives the lines read so far, `waitForLine(pattern, timeout)`
   and the commit under test; a test returns pass, fail with a message, or
