@@ -6,11 +6,13 @@ corrects the present path of [spec 123](../123-firmware-panel-driver/spec.md)
 and adds no new part of the design. It marks as amended
 [spec 123](../123-firmware-panel-driver/spec.md) AC-7 (what `panel_present`
 does; AC-1 here), AC-8 (a second task on core 1; AC-2 here) and AC-11 (where
-a frame's present ends; AC-4 here), and
+a frame's present ends; AC-4 here),
+[spec 128](../128-firmware-wasm-runtime/spec.md) AC-11 (a second task on
+core 1; AC-2 here), and
 [spec 182](../182-firmware-relay-client/spec.md) AC-13 (`core1_tasks` names
-the new task; AC-2 here). Spec 123 is built (issue #429 closed), so its
-marks are plain and this spec's build carries them out. Spec 182 is not yet
-built (issue #433 open), so its mark applies once 183 is built.
+the new task; AC-2 here). Specs 123 and 128 are built, so their marks are
+plain and this spec's build carries them out. Spec 182 is not yet built
+(issue #433 open), so its mark applies once 183 is built.
 Class: product. Domain: firmware (no sensitive path: nothing under
 `.github/` and nothing under `firmware/**/wasm/**` changes).
 Parent: docs/designs/product-v0-build.md
