@@ -378,7 +378,7 @@ AC-1's, built by AC-7.
   The reason never contains the token. The poller's own `getMe` and its
   `telegram` log lines (spec 007) are unchanged, and the poller keeps
   reading `telegram.credentials_path` (section 2).
-- AC-5. **One function runs the entry's check, for this chain and the
+- AC-5. Amended by [185-command-checks-run-through-the-shim](../185-command-checks-run-through-the-shim/spec.md) AC-1: a command check of an entry whose provider is not aws runs through the entry's shim and is ok on exit 0, else failed; skipped is left for a context without shim options (AC-3), and "wrapper not built" is no longer a result. **One function runs the entry's check, for this chain and the
   next.** `runCheck(entry, ctx)` in `src/credentials/check.ts` dispatches on
   the check's form (a command through the wrapper; a `builtin` probe), returns
   `{ status: "ok" } | { status: "failed", reason } | { status: "skipped",

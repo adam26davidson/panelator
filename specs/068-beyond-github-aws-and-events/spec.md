@@ -227,7 +227,7 @@ section 2, first bullet)
   with the reason "aws: off" gives below and nothing calls `aws`; the recorded chains of earlier specs
   run unchanged.
 
-  *(agent's call)* **How the check runs.** `runCheck`
+  *(agent's call)* **How the check runs.** Amended by [185-command-checks-run-through-the-shim](../185-command-checks-run-through-the-shim/spec.md) AC-1: every other string check (the test catalogue's fakecmd --check) now runs through its entry's shim instead of staying skipped with "wrapper not built". `runCheck`
   (`src/credentials/check.ts`) gains a branch for an entry with `provider:
   aws`, taken before the "wrapper not built" result. `CheckContext` gains
   `aws?: { config?: AwsConfig; cli: (profile: string) => AwsCli; env:
