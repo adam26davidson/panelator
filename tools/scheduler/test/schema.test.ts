@@ -115,6 +115,14 @@ describe("result schemas", () => {
     if (!r.ok) expect(r.errors.join("\n")).toMatch(/criterion/);
   });
 
+  it("accepts a profile criterion cited as a rule and rejects a bare criterion N (spec 176 AC-4)", () => {
+    const result = (criterion: string) => ({ verdict: "changes_requested", declined_to_judge: [], findings_on_pr: [{ criterion, file: "x.md", line: 3, scenario: "an AC is not testable" }] });
+    expect(validate("review-result", result("rule:agents/profiles/spec/review-criteria.md criterion 2")).ok).toBe(true);
+    const r = validate("review-result", result("criterion 2"));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.join("\n")).toMatch(/criterion must match pattern/);
+  });
+
   it("includes the error params in the error string", () => {
     const r = validate("plan-result", {
       verdict: "ready",
