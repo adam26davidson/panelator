@@ -324,6 +324,8 @@ Rules:
 > work by share, then oldest first). The eligibility rules, the pagination
 > and the count assertion below still apply.
 
+> Amended by [168-manual-work-beside-the-scheduler](../168-manual-work-beside-the-scheduler/spec.md) AC-1: an open issue with at least one assignee is also skipped, with an `assigned` decision.
+
 Until spec 002, the shortlist is: open issues, label `validated` present,
 author is the App bot or the `validated` label event's actor is the
 maintainer, not already claimed, not labelled `needs-*` or `blocked`, with

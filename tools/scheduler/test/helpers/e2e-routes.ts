@@ -300,7 +300,7 @@ export async function chainWorld(opts: {
       method: "GET", path: /^\/repos\/o\/r\/pulls\/(\d+)$/, reply: (m) => {
         const pr = prs.get(Number(m[1]));
         if (!pr) return { status: 404, body: { message: "Not Found" } };
-        return { body: { number: pr.number, base: { ref: "main" }, head: { ref: pr.head, sha: headOf(pr) }, html_url: "u", body: pr.body, mergeable: true, mergeable_state: "clean", merged: pr.merged, state: pr.state } };
+        return { body: { number: pr.number, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref: pr.head, sha: headOf(pr) }, html_url: "u", body: pr.body, mergeable: true, mergeable_state: "clean", merged: pr.merged, state: pr.state } };
       },
     },
     {

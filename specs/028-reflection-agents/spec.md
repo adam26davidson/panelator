@@ -106,7 +106,7 @@ scheduler (spec 008 AC-5).
   clears what it received as spec 008 AC-3 says. The registry test of spec
   008 AC-1 accepts the key and rejects `min_events` under 1 or without
   `events`. The filer and the audit keep the default and are unchanged.
-- AC-5. Amended by [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md) AC-3: `open_questions` also takes a question's text from the `maintainer.contact` event of a sent request (kind `credential`, `funds` or `first_contact`, label `request`). Amended by [073-reflection-reads-planned-children](../073-reflection-reads-planned-children/spec.md) AC-2: `design_tree` is built from `designTreeReport` with the issue listing, so each design's planned children carry their issue, `done` and `dead` beside the file children's `exists`. **The scheduler builds the input.** `reflection-input` is built by
+- AC-5. Amended by [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md) AC-3: `open_questions` also takes a question's text from the `maintainer.contact` event of a sent request (kind `credential`, `funds` or `first_contact`, label `request`). Amended by [073-reflection-reads-planned-children](../073-reflection-reads-planned-children/spec.md) AC-2: `design_tree` is built from `designTreeReport` with the issue listing, so each design's planned children carry their issue, `done` and `dead` beside the file children's `exists`. Amended by [180-reflection-plan-filed-excludes-existing-issues](../180-reflection-plan-filed-excludes-existing-issues/spec.md) AC-3: each plan in `previous_plans` and `all_plans` reports under `filed` only the issues the plan filed and, under `pointed_at`, the fate of each distinct `existing_issue` of its items. **The scheduler builds the input.** `reflection-input` is built by
   `tools/scheduler/src/reflection/input.ts` for the period from the agent's
   last successful run (or 28 days back on the first run) to now:
   - `period`, `agent`, `parameters` (the store), `agents` (every standing
@@ -164,7 +164,7 @@ scheduler (spec 008 AC-5).
   before the run, as spec 008 does; a failure is a failed run. The agent
   also reads the repository in its fresh worktree with read-only tools; it
   has no GitHub tool.
-- AC-6. Amended by [076-one-marker-neutraliser](../076-one-marker-neutraliser/spec.md) AC-5: model-written text in the plan issue and its comments passes through neutraliseMarkers before the reflection marker is appended. **A result is a plan, and the plan is a record.**
+- AC-6. Amended by [076-one-marker-neutraliser](../076-one-marker-neutraliser/spec.md) AC-5: model-written text in the plan issue and its comments passes through neutraliseMarkers before the reflection marker is appended. Amended by [180-reflection-plan-filed-excludes-existing-issues](../180-reflection-plan-filed-excludes-existing-issues/spec.md) AC-1: the `filed` of `reflection.plan` and of the return holds only the item issues found or created, never an `existing_issue`. **A result is a plan, and the plan is a record.**
   `reflection-result` is `standing-result` plus `plan: { title, summary,
   observations: [{ what, evidence }], items: [{ title, body, class, kind,
   existing_issue? }], metrics_note, open_questions_note, deferred: [{ title,

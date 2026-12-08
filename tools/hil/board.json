@@ -17,8 +17,9 @@
       "max_late": 3,
       "render_core": 1,
       "net_core": 0
-    }
+    },
+    "runtime": { "placements": 3, "live_scene": "spike", "budget_us": 4000, "budget_slack_us": 1000, "scenes": ["spike-clock", "spike-scroll", "spike-image", "spike"] }
   },
   "port_prefixes": ["usb-Espressif_", "usb-Silicon_Labs_CP21", "usb-1a86_"],
-  "timeouts_s": { "banner": 30, "status": 10, "soak": 20, "lock": 900, "download_mode": 60, "flash": 300, "panel": 10, "frame_rate": 30 }
+  "timeouts_s": { "banner": 30, "status": 10, "soak": 20, "lock": 900, "download_mode": 60, "flash": 300, "panel": 10, "frame_rate": 30, "runtime": 15, "conformance": 120 }
 }

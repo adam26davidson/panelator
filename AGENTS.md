@@ -4,4 +4,24 @@ Monorepo for an LED dashboard. `firmware/` is ESP-IDF C, `backend/` is a Rust wo
 
 When your session has a shell (the spec, design, implement and fix stages, and an interactive session), run `pnpm test` from the repo root before claiming any task done, and include its output in your final message. A session without a shell (the plan, review and question-check stages, a conversation turn and a standing agent have only Read, Glob and Grep) judges by reading: do not try to run the suite, say in your result that you could not run it, and a command you could not run is not a missing verification. Commit on the branch you were told to use. A pipeline stage pushes that branch and opens or updates its pull request as its stage prompt says; never push to `main` directly and never force-push a branch you did not create.
 
+A diff that is documentation only runs `pnpm test:docs` instead of `pnpm test`, wherever this file, a stage prompt or a profile asks for `pnpm test`: it runs the design-tree and spec checks, the only tests that read those files. A diff is documentation only when every path that `git diff --name-only origin/main...HEAD` lists, with your work committed, ends in `.md` and is under `specs/`, `docs/designs/` or `docs/decisions/`, or is `docs/product-spec.md`, `docs/delivery-system-design.md` or `docs/design-tree.md`. Include its output, and say in your final message that the diff was documentation only and that the whole suite is left to CI's required `test` check, which runs `pnpm test` on every pull request. Any other diff, or any doubt, runs `pnpm test`.
+
 The repository's rules for who decides what are in `docs/charter.md` and `docs/delivery-system-design.md` section 3. This file is not one of the maintainer's decisions: agents may change it through an ordinary reviewed PR (it is on the sensitive-path list only so the security review checks that `pnpm test` is not weakened).
+
+## Manual work beside the scheduler
+
+This section applies to an interactive agent session and to the maintainer's own work, while the scheduler runs.
+
+- Claim an issue by assigning it before you start: the shortlist skips an assigned issue. Unassign it to hand it back, and the next tick may pick it up. Assigning an issue the scheduler already holds (labelled `in-progress`) does not stop its chain.
+- Never name a branch `issue-<n>`, `spec-<n>` or `design-<n>`. When the scheduler starts a chain for issue `<n>`, it deletes such a branch on origin and closes its PR (`dropStaleRemoteBranch` in `tools/scheduler/src/chain/driver.ts`).
+- Never push to a branch a live chain owns (the branch of an issue labelled `in-progress`): the claim keeps the PR's head commit, so a hand push is not picked up and can stall the chain. Never work in, or edit anything under, the scheduler's state directory (`state_dir` in `agents/scheduler.yaml`, by default `~/.local/state/panelator-scheduler`), including its claims and worktrees.
+- A manual spec or ADR takes the next number that is free both on `main` and in open PRs. Open its PR early, because the scheduler's number reservation (ADR 0011) sees a number as held once an open PR carries it.
+- Until #359 and #360 are fixed, on the scheduler's host run `pnpm test` from your own shell only when no stage is running its own suite, or leave the run to CI.
+- A manual merge that changes `tools/scheduler/` or `agents/` makes the scheduler restart itself once its running stages end. This is expected.
+
+A manual PR skips some of the pipeline's controls:
+
+- It gets neither the review stage nor the security review of a sensitive diff, because both run only inside a chain.
+- GitHub's branch protection on `main` requires only the `test` check, and only of non-admins, so the maintainer can merge past it.
+- A manual merge writes no `merges.jsonl` line and no `merge` event. This is intended.
+- An interactive session therefore opens its PR and leaves the merge to the maintainer, whose reading is the PR's only review. It follows the same rules on `docs/charter.md` and the protected decisions as any agent (`docs/delivery-system-design.md` section 5).

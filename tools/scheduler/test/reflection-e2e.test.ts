@@ -61,7 +61,11 @@ describe("end to end: delivery reflection (spec 028 AC-1, AC-4, AC-6)", () => {
     expect(rows.find((r) => r.kind === "rerun_workflow")).toMatchObject({ status: "refused" });
     expect(created!.body).toContain("- set_parameter");
     const plans = w.events("reflection.plan");
-    expect(plans.at(-1)).toMatchObject({ plan_issue: created!.number, filed: expect.arrayContaining([5]) });
+    expect(plans.at(-1)).toMatchObject({ plan_issue: created!.number });
+    const filed = plans.at(-1)!.filed as number[];
+    expect(filed).toHaveLength(3);
+    expect(filed).not.toContain(5);
+    expect([...filed].sort((a, b) => a - b)).toEqual(w.validated().map((i) => i.number).sort((a, b) => a - b));
     expect(w.events("metrics.snapshot")).toEqual([expect.objectContaining({ metrics: expect.arrayContaining([expect.objectContaining({ goal: expect.any(String), rationale: expect.any(String) })]) })]);
     expect(w.events("agent.run")).toEqual([expect.objectContaining({ outcome: "ok", events_received: 10 })]);
   }, 150_000);

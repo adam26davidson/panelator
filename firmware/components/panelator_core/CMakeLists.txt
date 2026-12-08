@@ -1,4 +1,16 @@
 # One file for both builds: ESP-IDF registers the component; the host project (firmware/test/host)
-# compiles the same sources itself.
-idf_component_register(SRCS "panelator_core.c" "pc_panel.c" "pc_fb.c" "pc_pacing.c" "pc_pattern.c" INCLUDE_DIRS "include")
+# compiles the same sources itself. The font tables are generated into the build directory (spec 128 AC-6).
+set(fonts_c "${CMAKE_CURRENT_BINARY_DIR}/pc_fonts_generated.c")
+set(font_dir "${CMAKE_CURRENT_LIST_DIR}/../../../sdk/conformance/fonts")
+set(font_gen "${CMAKE_CURRENT_LIST_DIR}/../../scripts/gen_fonts.py")
+idf_component_register(SRCS "panelator_core.c" "pc_panel.c" "pc_fb.c" "pc_pacing.c" "pc_pattern.c" "pc_compose.c" "pc_sha256.c"
+                            "pc_lines.c" "wasm/pc_layer.c" "wasm/pc_text.c" "${fonts_c}"
+                       INCLUDE_DIRS "include" "wasm")
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+  idf_build_get_property(python PYTHON)
+  add_custom_command(OUTPUT "${fonts_c}"
+    COMMAND ${python} "${font_gen}" "${font_dir}/spleen-5x8.bdf" "${font_dir}/spleen-8x16.bdf" "${fonts_c}"
+    DEPENDS "${font_gen}" "${font_dir}/spleen-5x8.bdf" "${font_dir}/spleen-8x16.bdf"
+    VERBATIM)
+endif()
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
