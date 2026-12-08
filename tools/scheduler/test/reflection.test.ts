@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { agentsDir } from "../src/config.ts";
-import { record } from "../src/events/store.ts";
+import { record, recordBackfillEvent } from "../src/events/store.ts";
 import { buildReflectionInput, type ReflectionDeps } from "../src/reflection/input.ts";
 import { loadMetricDefinitions } from "../src/metrics/definitions.ts";
 import { validate } from "../src/schema/validate.ts";
@@ -116,6 +116,48 @@ describe("reflection input (spec 028 AC-5)", () => {
     expect(p!.filed).toEqual([{ issue: 41, state: "abandoned" }, { issue: 42, state: "in progress" }]);
     expect(p).toHaveProperty("plan", plan);
     expect((input.open_bot_issues as { number: number }[]).map((i) => i.number)).toEqual([42]);
+  });
+
+  const fatesPlan = (items: object[] | undefined) => ({ title: "T", summary: "s", observations: [], ...(items ? { items } : {}), metrics_note: "", open_questions_note: "", deferred: [] });
+  type Fates = { filed: unknown[]; pointed_at: unknown[] };
+  // 41 and 5 are closed without a pull request; 42 is abandoned.
+  const fatesDeps = (paths: ReturnType<typeof statePaths>) => deps(paths, {
+    gh: { listIssues: async () => [], issue: async (n: number) => ({ number: n, author: "bot", state: "closed", labels: n === 42 ? ["abandoned"] : [], closedAt: null, pullRequests: [] }) },
+  });
+  const inputFor = async (paths: ReturnType<typeof statePaths>, agent: string) =>
+    buildReflectionInput(fatesDeps(paths), registry()[agent]!, "r", FROM, mkdtempSync(join(tmpdir(), "root-")));
+  const planned = async (items: object[] | undefined, filed: number[]) => {
+    const paths = await world();
+    // The backfill's writer skips the payload check, so a plan without `items` can be recorded.
+    const write = items ? record : (p: typeof paths, kind: "reflection.plan", at: string, payload: Record<string, unknown>, who: { agent: string }) => recordBackfillEvent(p, { at, kind, payload, ...who });
+    await write(paths, "reflection.plan", "2026-11-05T00:00:00.000Z", { plan: fatesPlan(items), plan_key: "delivery-reflection-1", plan_issue: 40, filed }, { agent: "delivery-reflection" });
+    return paths;
+  };
+
+  it("reports a plan's filed and pointed-at issues apart, in previous_plans and all_plans (spec 180 AC-3)", async () => {
+    const paths = await planned([item(0), item(1, { existing_issue: 41 }), item(2, { existing_issue: 41 })], [42]);
+    const expected = { filed: [{ issue: 42, state: "abandoned" }], pointed_at: [{ issue: 41, state: "closed" }] };
+    for (const agent of ["delivery-reflection", "charter-reflection", "meta-reflection"]) {
+      const [p] = (await inputFor(paths, agent)).previous_plans as Fates[];
+      expect(p).toMatchObject(expected);
+    }
+    const [all] = (await inputFor(paths, "meta-reflection")).all_plans as Fates[];
+    expect(all).toMatchObject(expected);
+  });
+
+  it("drops pointed-at numbers from the filed of an event recorded before spec 180 (AC-4)", async () => {
+    const paths = await planned([item(0), item(1, { existing_issue: 5 })], [41, 5]);
+    const [p] = (await inputFor(paths, "delivery-reflection")).previous_plans as Fates[];
+    expect(p!.filed).toEqual([{ issue: 41, state: "closed" }]);
+    expect(p!.pointed_at).toEqual([{ issue: 5, state: "closed" }]);
+  });
+
+  it("has an empty pointed_at for a plan without existing issues, or without items (spec 180 AC-5)", async () => {
+    for (const items of [[item(0)], undefined]) {
+      const [p] = (await inputFor(await planned(items, [42]), "delivery-reflection")).previous_plans as Fates[];
+      expect(p!.filed).toEqual([{ issue: 42, state: "abandoned" }]);
+      expect(p!.pointed_at).toEqual([]);
+    }
   });
 
   it("derives design_tree from a fixture repository: the adding commit's (#N), the merge events, planned children", async () => {
@@ -298,6 +340,41 @@ describe("reflection apply (spec 028 AC-6 to AC-9)", () => {
     const comments = w.issues.get(5)!.comments;
     expect(comments).toHaveLength(1);
     expect(comments[0]!.body.trimEnd().endsWith(commentMarker(KEY, 0))).toBe(true);
+  });
+
+  const seed5 = (): FakeIssue[] => [{ number: 5, title: "old", body: "b", labels: [], author: "bot", state: "open", comments: [] }];
+  const validatedNumbers = (issues: Map<number, FakeIssue>) => [...issues.values()].filter((i) => i.labels.includes("validated")).map((i) => i.number);
+
+  it("records and returns only the issues it filed, not the existing_issue it commented on (spec 180 AC-1)", async () => {
+    const w = await applyWorld({}, seed5());
+    const out = await w.run(resultOf([item(0), item(1), item(2, { existing_issue: 5 })]));
+    expect(w.issues.get(5)!.comments).toHaveLength(1);
+    expect(out.filed).toEqual(validatedNumbers(w.issues));
+    expect(out.filed).toHaveLength(2);
+    expect(out.filed.map((n) => w.issues.get(n)!.title)).toEqual(["Item 0", "Item 1"]);
+    expect(out.filed).not.toContain(5);
+    expect(w.events()).toEqual([expect.objectContaining({ filed: out.filed })]);
+  });
+
+  it("returns the same filed numbers on a retry after a crash after the items (spec 180 AC-1)", async () => {
+    let crash = true;
+    const w = await applyWorld({ applyDirect: async () => { if (crash) { crash = false; throw new Error("boom"); } return []; } }, seed5());
+    const result = resultOf([item(0), item(1), item(2, { existing_issue: 5 })]);
+    await expect(w.run(result)).rejects.toThrow("boom");
+    const first = validatedNumbers(w.issues);
+    expect(first).toHaveLength(2);
+    w.advance();
+    const out = await w.run(result);
+    expect(out.filed).toEqual(first);
+    expect(w.events()).toEqual([expect.objectContaining({ filed: first })]);
+  });
+
+  it("files nothing for a plan of only pointed-at items (spec 180 AC-2)", async () => {
+    const w = await applyWorld({}, seed5());
+    const out = await w.run(resultOf([item(0, { existing_issue: 5 })]));
+    expect(out.filed).toEqual([]);
+    expect(w.events()).toEqual([expect.objectContaining({ filed: [] })]);
+    expect(w.issues.get(5)!.comments).toHaveLength(1);
   });
 
   it("lists an open question from the input although the agent's note says none", async () => {
