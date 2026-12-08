@@ -44,7 +44,7 @@ const short = (agent: string) => agent.replace(/-reflection$/, "");
 const MIN_BODY = 200;
 const n = neutraliseMarkers;
 
-interface Linked { index: number; title: string; kind: string; issue: number; existing: boolean; charter: boolean }
+interface Linked { index: number; title: string; kind: string; issue: number; existing: boolean; charter: boolean; earlier?: boolean }
 
 /** Spec 028 AC-6 to AC-9: the plan file, the plan issue and its rewrite, the item issues, the predecessor's close, `reflection.plan`. */
 export async function applyReflectionResult(d: ApplyDeps, a: { def: StandingDefinition; result: ReflectionResult; planKey: string; runId: string; input: PlanInput }): Promise<ApplyOutcome> {
@@ -70,13 +70,13 @@ export async function applyReflectionResult(d: ApplyDeps, a: { def: StandingDefi
     const list = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : "None.");
     const items = linked === null
       ? plan.items.map((i) => `${n(i.title)} (${i.kind})`)
-      : linked.map((l) => `#${l.issue} ${n(l.title)} (${l.kind}${l.existing ? ", existing issue" : ""})${l.charter ? " — charter change: needs the maintainer" : ""}`);
+      : linked.map((l) => `#${l.issue} ${n(l.title)} (${l.kind}${l.existing ? ", existing issue" : ""}${l.earlier ? ", from an earlier attempt" : ""})${l.charter ? " — charter change: needs the maintainer" : ""}`);
     return [
       n(plan.summary), "",
       "## Observations", list(plan.observations.map((o) => `${n(o.what)} (${n(o.evidence)})`)), "",
       "## Metrics", n(plan.metrics_note) || "None.", "",
       "## Open questions", input.open_questions.length ? input.open_questions.map((q) => `- #${q.issue} (${q.stage}, sent ${q.sent_at}): ${n(q.question)}`).join("\n") : "None.", "", n(plan.open_questions_note), "",
-      "## Items", plan.items.length ? list(items) : "This plan has no items.", "",
+      "## Items", plan.items.length || linked?.length ? list(items) : "This plan has no items.", "",
       "## Direct actions applied", list(actions.map(n)), "",
       "## Deferred", list(deferred.map((x) => `${n(x.title)}: ${n(x.why)}`)), "",
       planMarker(planKey),
@@ -89,7 +89,10 @@ export async function applyReflectionResult(d: ApplyDeps, a: { def: StandingDefi
   const linked: Linked[] = [];
   const deferred = plan.deferred.map((x) => ({ ...x }));
   const itemPrefix = `${PREFIX}${planKey}:`;
-  let existing = new Set(open.filter((i) => i.author === d.botLogin && i.body.split(itemPrefix).slice(1).some((s) => /^\d+ -->/.test(s))).map((i) => i.number)).size;
+  // The index of the first item marker of this plan key in a body, if it has one.
+  const itemIndex = (body: string) => body.split(itemPrefix).slice(1).map((s) => /^(\d+) -->/.exec(s)?.[1]).find((x) => x !== undefined);
+  const itemIssues = open.filter((i) => i.author === d.botLogin && itemIndex(i.body) !== undefined);
+  let existing = new Set(itemIssues.map((i) => i.number)).size;
   for (const [index, item] of plan.items.entries()) {
     const defer = (why: string) => deferred.push({ title: item.title, why });
     const charter = /docs\/charter\.md/.test(`${item.title}\n${item.body}`);
@@ -114,6 +117,13 @@ export async function applyReflectionResult(d: ApplyDeps, a: { def: StandingDefi
     }
     linked.push({ index, title: item.title, kind: item.kind, issue: number, existing: false, charter });
   }
+  // Item issues of an earlier attempt that this result did not look up are linked too (spec 184); they are left as they are.
+  for (const i of itemIssues) {
+    if (linked.some((l) => l.issue === i.number)) continue;
+    const kind = n(/^Kind:[ \t]*(\S+)/m.exec(i.body)?.[1] ?? "other");
+    linked.push({ index: Number(itemIndex(i.body)), title: i.title, kind, issue: i.number, existing: false, charter: /docs\/charter\.md/.test(`${i.title}\n${i.body}`), earlier: true });
+  }
+  linked.sort((x, y) => x.index - y.index);
 
   // The direct actions and findings, once per plan key, so the body can list what this run applied (design 6.1).
   const actions = direct ?? await d.applyDirect();
