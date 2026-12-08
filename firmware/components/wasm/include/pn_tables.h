@@ -1,0 +1,23 @@
+/* What the build embeds (spec 128 AC-6, AC-9), written by firmware/scripts/gen_tables.py into the build directory. */
+#ifndef PANELATOR_PN_TABLES_H
+#define PANELATOR_PN_TABLES_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "wh_conformance.h"
+
+extern const wh_scene_table_t pn_conformance_scenes[];
+extern const size_t pn_conformance_count;
+extern const wh_scene_table_t pn_live_scene;
+
+/* The embedded modules by name. */
+typedef struct {
+  const char* name;
+  const uint8_t* data;
+  size_t len;
+} pn_blob_t;
+extern const pn_blob_t pn_modules[];
+extern const size_t pn_module_count;
+
+#endif

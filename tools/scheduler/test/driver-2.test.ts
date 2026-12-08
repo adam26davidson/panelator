@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Octokit } from "octokit";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
 import { transientCause } from "../src/chain/transient.ts";
 import { initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
@@ -19,6 +19,13 @@ import { mockGitHub, type Route } from "./helpers/mock-github.ts";
 import { validate } from "../src/schema/validate.ts";
 import { git, repoPair, withTopDesign } from "./helpers/repo-pair.ts";
 import { script, events, spec, type Scripted, scriptedAdapter, type RouteOver, ghRoutes, setup, plan, impl, settled, outside, approve, fakeSystemdRun, conflicting, steps, Q, at, writes, inputOf, commitIn, head, ledgerFile, onSpec7, prBehindMain, rateLimited, dnsFailure, patchFiles, mergeMainResolved, judgedAs, UNREACHABLE } from "./helpers/driver-harness.ts";
+
+// Spec 169 AC-8: `step` does not return its event, so the transition is passed through a spy that keeps it.
+vi.mock("../src/chain/machine.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/chain/machine.ts")>();
+  return { ...actual, transition: vi.fn(actual.transition) };
+});
+const lastEvent = () => vi.mocked(transition).mock.lastCall![1];
 
 describe("driveChain", () => {
   it("runs a full chain to done, applying labels and recording a merge (AC-1, AC-3, AC-14)", async () => {
@@ -361,10 +368,21 @@ describe("driveChain", () => {
       usage: () => ({ cost_usd: null, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 0, tool_calls: 0 }),
     });
     const planning = (await step(deps, claim)).claim;
-    await step(deps, planning);
+    const timedOut = await step(deps, planning);
+    // Spec 169 AC-8: the driver marks the wall-clock timeout, and the plan is run again without counting it.
+    expect(lastEvent()).toMatchObject({ type: "stage_failed", stage: "plan", timeout: true });
+    expect(timedOut.claim.state).toMatchObject({ stage: "plan", attempt: 1, timeoutRetries: 1, planFailures: 0 });
     expect(stopped[0]).toBe("panelator-stage-7-plan-1-20261012T120000");
     expect(seenRunIds[0]).toBe("7-plan-1-20261012T120000");
     expect(readdirSync(paths.runs)).toContain("7-plan-1-20261012T120000");
+  }, 60_000);
+
+  it("does not mark a run that exits non-zero as a timeout (spec 169 AC-8)", async () => {
+    const { deps, claim } = await setup(() => ({ plan: [] }));
+    const planning = (await step(deps, claim)).claim;
+    await step(deps, planning);
+    expect(lastEvent()).toMatchObject({ type: "stage_failed", stage: "plan" });
+    expect(lastEvent()).not.toHaveProperty("timeout");
   }, 60_000);
 
   it("fails a plan whose domain names a profile that does not exist, retrying once then escalating (I4; spec 006 AC-1)", async () => {
@@ -1058,6 +1076,76 @@ describe("driver: a run that cannot reach the API waits out the outage (spec 092
     await expect(step(b.deps, b.c)).rejects.toThrow(/could not reach the model API/);
     expect((await readClaim(b.paths, 7))!.state.heldWork).toEqual([]);
     expect(b.logs.some((l) => l.kind === "held-work")).toBe(false);
+  }, 120_000);
+
+  const OWN_WORK = "This is your own work from before your question was asked; you continue from it, you do not start again.";
+  const heldLines = (logs: Record<string, unknown>[]) => logs.filter((l) => l.kind === "held-work");
+  /** The `held_work` input of the latest run that `logs` records as transient. */
+  const heldInput = (paths: { runs: string }, logs: Record<string, unknown>[]): string => {
+    const line = logs.filter((l) => l.kind === "stage-transient").at(-1) as { run_id: string };
+    return (JSON.parse(readFileSync(join(paths.runs, line.run_id, "input.json"), "utf8")) as { held_work: string }).held_work;
+  };
+
+  /** Spec 165: an implement stage with no PR bound that asked a question and held a commit, then got its reply. */
+  async function answered(kind: Question["kind"], scripts: Scripted[]) {
+    const w = await run(judgedAs({ implement: scripts }, null, UNREACHABLE), { stage: "implement", pr: null });
+    const held = [{ branch: "issue-7", head: commitIn(w.claim.worktree, { "q.txt": "q\n" }) }];
+    const question: Question = { kind, question: "Which layout?", options: [{ label: "second", cost: "none" }], recommendation: "second" };
+    const resumeSession = { harness: "fake" as const, model: "m", session_id: "s", worktree: w.claim.worktree };
+    const paused = { ...w.c.state, stage: "paused" as const, question, askingStage: "implement" as const, heldWork: held, resumeSession };
+    w.c.state = transition(paused, { type: "answered", answer: "second", questionId: 1 }).state;
+    await writeClaim(w.paths, w.c);
+    return { ...w, held, resumeSession };
+  }
+
+  it("a transient conversation turn keeps the question's hold, and its retry is told of the question (spec 165 AC-2)", async () => {
+    const w = await answered("product", [undefined, undefined]);
+    expect(w.c.state.conversation).toBeTruthy();
+    const patches = patchFiles(w.paths);
+    await expect(step(w.deps, w.c)).rejects.toThrow(/could not reach the model API/);
+    const saved = (await readClaim(w.paths, 7))!;
+    expect(w.logs.filter((l) => l.kind === "stage-transient")).toHaveLength(1);
+    expect(heldLines(w.logs)).toEqual([]);
+    expect(patchFiles(w.paths)).toEqual(patches);
+    expect(saved.state.heldWork).toEqual(w.held);
+    expect(saved.state.conversation?.retried).toBeFalsy();
+
+    await expect(step(w.deps, saved)).rejects.toThrow(/could not reach the model API/);
+    const text = heldInput(w.paths, w.logs);
+    expect(text.endsWith(OWN_WORK)).toBe(true);
+    expect(text).not.toContain("earlier attempt");
+  }, 120_000);
+
+  it("a transient resumed run that committed nothing keeps the question's hold and its session (spec 165 AC-3)", async () => {
+    const w = await answered("capability", [undefined, undefined]);
+    expect(w.c.state.conversation ?? null).toBeNull();
+    const patches = patchFiles(w.paths);
+    await expect(step(w.deps, w.c)).rejects.toThrow(/could not reach the model API/);
+    const saved = (await readClaim(w.paths, 7))!;
+    expect(heldLines(w.logs)).toEqual([]);
+    expect(patchFiles(w.paths)).toEqual(patches);
+    expect(saved.state.heldWork).toEqual(w.held);
+    expect(saved.state.resumeSession).toEqual(w.resumeSession);
+
+    await expect(step(w.deps, saved)).rejects.toThrow(/could not reach the model API/);
+    expect(heldInput(w.paths, w.logs).endsWith(OWN_WORK)).toBe(true);
+  }, 120_000);
+
+  it("a transient run that commits on a question's hold carries it, and a retry that commits nothing keeps that entry (spec 165 AC-4)", async () => {
+    const w = await answered("capability", [(r: StageRun) => { commitIn(r.worktree, { "w.txt": "w\n" }); return undefined; }, undefined]);
+    await expect(step(w.deps, w.c)).rejects.toThrow(/could not reach the model API/);
+    const saved = (await readClaim(w.paths, 7))!;
+    const carried = [{ branch: "issue-7", head: head(w.claim.worktree), carried: UNREACHABLE }];
+    expect(carried[0]!.head).not.toBe(w.held[0]!.head);
+    expect(saved.state.heldWork).toEqual(carried);
+    expect(heldLines(w.logs)).toHaveLength(1);
+    const patches = patchFiles(w.paths);
+
+    await expect(step(w.deps, saved)).rejects.toThrow(/could not reach the model API/);
+    expect(w.logs.filter((l) => l.kind === "stage-transient")).toHaveLength(2);
+    expect((await readClaim(w.paths, 7))!.state.heldWork).toEqual(carried);
+    expect(heldLines(w.logs)).toHaveLength(1);
+    expect(patchFiles(w.paths)).toEqual(patches);
   }, 120_000);
 
   const authFailed = (results: Parameters<typeof judgedAs>[0], status: number | null = null) => {

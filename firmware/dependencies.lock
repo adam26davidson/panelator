@@ -14,9 +14,27 @@ dependencies:
     source:
       type: idf
     version: 5.5.6
+  wasm-micro-runtime:
+    component_hash: 2781ed8f60ecd24262ced40996628c28e892ce80d9fb516a7af4225ddc90e0bc
+    dependencies:
+    - name: idf
+      version: '>=4.4'
+    source:
+      git: https://github.com/bytecodealliance/wasm-micro-runtime.git
+      path: .
+      type: git
+    targets:
+    - esp32
+    - esp32s3
+    - esp32c3
+    - esp32c6
+    - esp32p4
+    - esp32c5
+    version: 0fa421193212b3fb45c7f59ec53662cc2851fcc7
 direct_dependencies:
 - ESP32-HUB75-MatrixPanel-DMA
 - idf
-manifest_hash: 40ed896c003c6379bdfbee8d46cfd327d029264098800cc44b6566ec2d0b85f6
+- wasm-micro-runtime
+manifest_hash: 8e0399a9a2dbdde4948db43315aff8ced19972a7f54b9689b9797d732977e661
 target: esp32s3
 version: 2.0.0

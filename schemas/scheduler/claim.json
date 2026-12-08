@@ -148,6 +148,10 @@
         "conflictRound": {
           "type": "boolean"
         },
+        "timeoutRetries": {
+          "type": "integer",
+          "minimum": 0
+        },
         "track": {
           "enum": [
             "issue",

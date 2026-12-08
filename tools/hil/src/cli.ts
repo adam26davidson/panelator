@@ -27,6 +27,7 @@ const OPTIONS = {
   "check-name": { type: "string", default: "hil" },
   sha: { type: "string" },
   soak: { type: "boolean", default: false },
+  mode: { type: "string", default: "interp" },
   "build-dir": { type: "string" },
   "build-failed": { type: "boolean", default: false },
   result: { type: "string", default: "hil-result.json" },
@@ -66,6 +67,11 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
   const [command, ...rest] = argv;
   const { values } = parseArgs({ args: rest, options: OPTIONS, allowPositionals: false });
   const env = deps.env;
+  const mode = values.mode;
+  if (mode !== "interp" && mode !== "aot") {
+    deps.out(`--mode must be interp or aot, got ${mode}`);
+    return 2;
+  }
   const runId = Number(env.GITHUB_RUN_ID ?? 0);
   const kind = deriveKind(env.GITHUB_EVENT_NAME ?? "", env.GITHUB_REF ?? "", values.soak);
   const sha = values.sha || env.GITHUB_SHA || "";
@@ -90,7 +96,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     let result: HilResult;
     try {
       result = await runHil(
-        { kind, sha, runId, buildDir: values["build-dir"] ?? null, ...(values["build-failed"] ? { buildFailed: { runUrl } } : {}) },
+        { kind, sha, runId, mode, buildDir: values["build-dir"] ?? null, ...(values["build-failed"] ? { buildFailed: { runUrl } } : {}) },
         {
           ...deps.hardware,
           clock: deps.clock,
@@ -144,7 +150,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     return 0;
   }
 
-  deps.out("usage: cli.ts start|run|complete-failed|restore [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed]");
+  deps.out("usage: cli.ts start|run|complete-failed|restore [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot]");
   return 2;
 }
 
