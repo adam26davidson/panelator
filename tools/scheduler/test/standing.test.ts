@@ -156,6 +156,15 @@ it('emit with an excluded agent delivers to every other subscriber and changes n
  await expect(emit(paths,registry,'nope',{},now,'findings-filer')).rejects.toThrow('unknown event nope');
 });
 
+describe('failed_runs in the agent state (spec 181 AC-7)',()=>{
+ it('is an optional non-negative integer',async()=>{
+  const {paths}=await stateSetup();const s=(await readAgentState(paths,'findings-filer'))!;
+  expect(s.failed_runs).toBeUndefined();
+  await writeAgentState(paths,'findings-filer',{...s,failed_runs:4});
+  expect((await readAgentState(paths,'findings-filer'))?.failed_runs).toBe(4);
+  for(const bad of [-1,1.5])await expect(writeAgentState(paths,'findings-filer',{...s,failed_runs:bad})).rejects.toThrow(/invalid agent state/);
+ });
+});
 describe('agent state is checked before it is written (spec 086 AC-5)',()=>{
  const good={last_run:null,next_run:null,pending_events:[],paused:false,paused_by:null,failures:0};
  it('rejects invalid states and leaves the file unchanged',async()=>{
