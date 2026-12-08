@@ -47,7 +47,9 @@ export function scriptedAdapter(results: Record<string, Scripted[]>): Adapter & 
   };
 }
 
-export interface PrOver { headRef?: string; head?: string | (() => string); body?: string; merged?: boolean; mergeable?: boolean; state?: "open" | "closed" }
+export interface PrOver { headRef?: string; head?: string | (() => string); body?: string; merged?: boolean; mergeable?: boolean; state?: "open" | "closed"; author?: string }
+/** The login of the App in agents/scheduler.yaml: the author of every PR a stage opens. */
+export const BOT = "panelator-pipeline[bot]";
 export interface RouteOver { openPrs?: { number: number; added: string[] }[]; checks?: unknown[]; mergeable?: boolean; merged?: boolean; issueLabels?: string[]; prHead?: string; headRef?: string; issueBody?: string; prs?: Record<number, PrOver> }
 
 export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
@@ -66,7 +68,7 @@ export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
       method: "GET", path: /^\/repos\/o\/r\/pulls\/(\d+)$/, reply: (m) => {
         const pr = prs[Number(m[1])] ?? {};
         const head = typeof pr.head === "function" ? pr.head() : pr.head ?? sha;
-        return { body: { number: Number(m[1]), base: { ref: "main" }, head: { ref: pr.headRef ?? "issue-7", sha: head }, html_url: "u", body: pr.body ?? "", mergeable: pr.mergeable ?? true, mergeable_state: "clean", merged: pr.merged ?? false, state: pr.state ?? (pr.merged ? "closed" : "open") } };
+        return { body: { number: Number(m[1]), user: { login: pr.author ?? BOT }, base: { ref: "main" }, head: { ref: pr.headRef ?? "issue-7", sha: head }, html_url: "u", body: pr.body ?? "", mergeable: pr.mergeable ?? true, mergeable_state: "clean", merged: pr.merged ?? false, state: pr.state ?? (pr.merged ? "closed" : "open") } };
       },
     },
     { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: (over.openPrs ?? []).map((p) => ({ number: p.number })) }) },
@@ -208,3 +210,19 @@ export function judgedAs(results: Record<string, Scripted[]>, status: number | n
   return { ...a, judge: (e, exit, timedOut) => exit === 0 ? a.judge(e, exit, timedOut) : { outcome, reason, apiErrorStatus: status, finalText: null } };
 }
 export const UNREACHABLE = "API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)";
+
+/** Spec 171: one commit on `branch` and on `refs/pull/<n>/head` of the fake origin, as an attempt that opened PR `n` from `branch` leaves them. */
+export function strayBranch(pair: ReturnType<typeof repoPair>, branch: string, n: number): void {
+  const scratch = join(pair.root, `stray-clone-${n}`);
+  git(pair.root, "clone", "-q", pair.origin, scratch);
+  git(scratch, "checkout", "-q", "-b", branch);
+  commitIn(scratch, { "stray.txt": "stray attempt\n" }, "stray attempt");
+  git(scratch, "push", "-q", "origin", branch, `HEAD:refs/pull/${n}/head`);
+}
+/** `ghRoutes` with a branch deletion that deletes the branch on the fake origin. */
+export const deletingRoutes = (pair: () => ReturnType<typeof repoPair>, sha: string, over: RouteOver): Route[] => [
+  { method: "DELETE", path: /^\/repos\/o\/r\/git\/refs\/heads\/(.+)$/, reply: (m) => { git(pair().origin, "update-ref", "-d", `refs/heads/${decodeURIComponent(m[1])}`); return { status: 204, body: null }; } },
+  ...ghRoutes(sha, over),
+];
+export const strayComment = (branch: string, own: string) =>
+  `Closed by the scheduler: this PR is from branch ${branch}, not branch ${own} that the stage result for issue #7 had to use, so the result failed (result: pr mismatch). Its commits are saved as a patch.`;
