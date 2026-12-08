@@ -5,6 +5,8 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { agentsDir } from "../src/config.ts";
+import { driveChain } from "../src/chain/driver.ts";
+import { ensureWorktree } from "../src/runner/worktree.ts";
 import { MAX_CHAIN_FAILURES, Scheduler } from "../src/service/loop.ts";
 import { listClaims, writeClaim } from "../src/state/claims.ts";
 import { writeToken } from "../src/state/token.ts";
@@ -12,7 +14,35 @@ import { HISTORY_ENTRY_MAX, initialChainState, ledgerOf } from "../src/chain/mac
 import { writeLedger } from "../src/state/ledger.ts";
 import { pageLink } from "./helpers/mock-github.ts";
 import { git } from "./helpers/repo-pair.ts";
-import { issue, routes, setup, claimedPayloads, staleRows, settled } from "./helpers/loop-harness.ts";
+import { ghRoutes, impl, plan, scriptedAdapter } from "./helpers/driver-harness.ts";
+import { issue, routes, setup, claimedPayloads, staleRows, settled, serviceRecords, waitFor } from "./helpers/loop-harness.ts";
+
+/**
+ * Spec 170: a claim in plan under the real driveChain, so the callback under test is the one the service loop passes.
+ * The plan run is held open until `release()`; the implement run after it ends in a wait on pending checks.
+ */
+async function heldPlanRun() {
+  const h = await setup(routes([]), 1, driveChain);
+  const wt = await ensureWorktree(h.pair.repo, h.pair.worktrees, 7);
+  const sha = git(wt.path, "rev-parse", "HEAD").trim();
+  h.gh.routes.unshift(...ghRoutes(sha, { checks: [{ id: 1, name: "test", status: "in_progress", conclusion: null }] }));
+  const adapter = scriptedAdapter({ plan: [plan], implement: [impl(sha)] });
+  const gate = join(h.pair.root, "release-plan");
+  const build = adapter.buildCommand.bind(adapter);
+  adapter.buildCommand = (run) => {
+    const cmd = build(run);
+    if (run.stage !== "plan") return cmd;
+    return { ...cmd, argv: ["/bin/sh", "-c", 'while [ ! -e "$1" ]; do sleep 0.05; done; shift; exec "$@"', "sh", gate, ...cmd.argv] };
+  };
+  h.deps.adapterFor = () => adapter;
+  h.deps.freeSpace = async () => ({ bytes: 20 * 2 ** 30, inodes: 1e6 });
+  await writeClaim(h.paths, { issue: 7, state: initialChainState(7), worktree: wt.path, started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null });
+  const stages = () => adapter.ran.map((r) => r.split(":")[0]);
+  const handoffs = () => serviceRecords(h.paths).filter((r) => r.kind === "restart-handoff");
+  await h.s.tick();
+  await waitFor({ "the plan run started": () => stages().length === 1 });
+  return { ...h, stages, handoffs, release: () => writeFileSync(gate, "") };
+}
 
 describe("Scheduler.tick", () => {
   it("records a completed main check once across two service instances", async () => {
@@ -367,6 +397,55 @@ describe("Scheduler.tick", () => {
     expect(t.claimed).toEqual([]);
     expect(gh.calls.find((c) => c.method === "POST" && c.url === "/repos/o/r/issues/1/labels")).toBeUndefined();
     expect(started).toContain(-1);
+  }, 30_000);
+
+  it("stops a drive at the next stage boundary once a restart is pending, requests the restart once, and the next process takes the chain up there (spec 170 AC-1, AC-2, AC-3, AC-5)", async () => {
+    const h = await heldPlanRun();
+    h.deps.fastForward = async () => ({ moved: true, changedPaths: ["tools/scheduler/src/x.ts"] });
+    const t = await h.s.tick();
+    expect(t.restartPending).toBe(true);
+    expect(h.started).toEqual([]);
+    h.release();
+    await settled(h.s);
+    expect(h.stages()).toEqual(["plan"]);
+    expect((await listClaims(h.paths))[0].state.stage).toBe("implement");
+    expect(h.started).toEqual([-1]);
+    expect(h.handoffs()).toEqual([expect.objectContaining({ kind: "restart-handoff", issue: 7, stage: "implement" })]);
+
+    h.deps.fastForward = async () => ({ moved: false, changedPaths: [] });
+    const next = h.watch(new Scheduler(h.deps, { driveChain }));
+    await next.tick();
+    await settled(next);
+    expect(h.stages()).toEqual(["plan", "implement"]);
+  }, 60_000);
+
+  it("goes on into the next stage in the same drive when no restart is pending, with no hand-off line (spec 170 AC-4)", async () => {
+    const h = await heldPlanRun();
+    h.deps.fastForward = async () => ({ moved: true, changedPaths: ["docs/designs/x.md"] });
+    expect((await h.s.tick()).restartPending).toBe(false);
+    h.release();
+    await settled(h.s);
+    expect(h.stages()).toEqual(["plan", "implement"]);
+    expect((await listClaims(h.paths))[0].state.stage).toBe("verify");
+    expect(h.started).toEqual([]);
+    expect(h.handoffs()).toEqual([]);
+  }, 60_000);
+
+  it("writes no hand-off line for a drive that returns on a wait while a restart is pending (spec 170 AC-3, AC-6)", async () => {
+    let finish = () => {};
+    const { s, deps, paths, pair, started } = await setup(routes([]), 1, async (_d, claim, isStopping) => {
+      isStopping();
+      await new Promise<void>((r) => { finish = r; });
+      return claim;
+    });
+    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await s.tick();
+    deps.fastForward = async () => ({ moved: true, changedPaths: ["agents/stages/plan.md"] });
+    await s.tick();
+    finish();
+    await settled(s);
+    expect(started).toEqual([-1]);
+    expect(serviceRecords(paths).filter((r) => r.kind === "restart-handoff")).toEqual([]);
   }, 30_000);
 
   it("refreshes token.json at the start of a tick when it expires within 5 minutes (I3)", async () => {
