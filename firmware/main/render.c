@@ -36,15 +36,28 @@ static void block_until(uint64_t when_us) {
   (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 }
 
-static void count_frame(uint32_t took_us, uint64_t skipped, const pn_frame_t* widgets) {
+typedef struct {
+  uint32_t took_us;    /* draw plus present */
+  uint32_t present_us; /* the present alone */
+  uint32_t flip_us;    /* the handover the present waited on */
+  uint64_t skipped;    /* deadlines */
+} frame_times_t;
+
+static void count_frame(const frame_times_t* times, const pn_frame_t* widgets) {
   portENTER_CRITICAL(&s_lock);
   s_counters.frames++;
   s_counters.window_frames++;
-  s_counters.late += skipped;
-  if (took_us > s_counters.frame_us_max) {
-    s_counters.frame_us_max = took_us;
+  s_counters.late += times->skipped;
+  if (times->took_us > s_counters.frame_us_max) {
+    s_counters.frame_us_max = times->took_us;
   }
-  s_counters.window_us_sum += took_us;
+  if (times->present_us > s_counters.present_us_max) {
+    s_counters.present_us_max = times->present_us;
+  }
+  if (times->flip_us > s_counters.flip_us_max) {
+    s_counters.flip_us_max = times->flip_us;
+  }
+  s_counters.window_us_sum += times->took_us;
   s_counters.widgets = widgets != NULL;
   if (widgets != NULL) {
     if (widgets->widgets_us > s_counters.widgets_us_max) {
@@ -85,11 +98,18 @@ static void render_task(void* arg) {
     } else {
       pc_pattern_draw(s_setup.fb, frame);
     }
-    panel_present(s_setup.fb);
+    const uint64_t drawn = now_us();
+    const panel_present_t presented = panel_present(s_setup.fb);
     const uint64_t end = now_us();
 
     const pc_pace_t next = pc_pace_next(grid, (pc_pace_done_t){.now_us = end, .last_frame = frame});
-    count_frame((uint32_t)(end - start), next.skipped, widgets ? &stepped : NULL);
+    const frame_times_t times = {
+        .took_us = (uint32_t)(end - start),
+        .present_us = (uint32_t)(end - drawn),
+        .flip_us = presented.flip_us,
+        .skipped = next.skipped,
+    };
+    count_frame(&times, widgets ? &stepped : NULL);
     frame = next.frame;
     /* A frame is drawn from the deadline before its own, so it is presented by its own. */
     block_until(pc_pace_deadline(grid, frame - 1U));
@@ -102,7 +122,8 @@ bool render_start(const render_setup_t* setup) {
   if (esp_timer_create(&args, &s_alarm) != ESP_OK) {
     return false;
   }
-  return task_create(&k_tasks[TASK_RENDER], render_task, NULL, NULL);
+  /* The present task first: the render task's second present waits for its flip (spec 183 AC-2). */
+  return task_create(&k_tasks[TASK_PRESENT], panel_present_task, NULL, NULL) && task_create(&k_tasks[TASK_RENDER], render_task, NULL, NULL);
 }
 
 render_counters_t render_take_counters(void) {
@@ -113,6 +134,8 @@ render_counters_t render_take_counters(void) {
   s_counters.window_us_sum = 0;
   s_counters.widgets_us_max = 0;
   s_counters.compose_us_max = 0;
+  s_counters.present_us_max = 0;
+  s_counters.flip_us_max = 0;
   portEXIT_CRITICAL(&s_lock);
   return snapshot;
 }

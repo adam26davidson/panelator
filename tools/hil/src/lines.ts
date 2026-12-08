@@ -25,7 +25,12 @@ export interface Status {
   compose_us_max?: number;
   overruns?: number;
   stopped?: number;
+  /** The present path (spec 183 AC-5), read by name; absent in an older image's line. */
+  present_us_max?: number;
+  flip_us_max?: number;
 }
+
+const PRESENT_FIELDS = ["present_us_max", "flip_us_max"] as const;
 
 const PANEL_TEXT = ["board", "driver"] as const;
 const PANEL_FIELDS = [
@@ -40,7 +45,7 @@ export interface PanelError {
 }
 
 const BANNER = /^panelator boot sha=(\S+) idf=(\S+) flash_mb=(\d+) psram_mb=(\d+) reset=([a-z_]+)(?:\s.*)?$/;
-const STATUS = /^panelator status sha=(\S+) uptime_s=(\d+) resets=(-?\d+) free_heap=(\d+) free_psram=(\d+)(?: frames=(\d+) late=(\d+) fps=(\d+\.\d+) frame_us_max=(\d+)(?: frame_us_avg=(\d+) widgets_us_max=(\d+) compose_us_max=(\d+) overruns=(\d+) stopped=(\d+))?)?(?:\s.*)?$/;
+const STATUS = /^panelator status sha=(\S+) uptime_s=(\d+) resets=(-?\d+) free_heap=(\d+) free_psram=(\d+)(?: frames=(\d+) late=(\d+) fps=(\d+\.\d+) frame_us_max=(\d+)(?: frame_us_avg=(\d+) widgets_us_max=(\d+) compose_us_max=(\d+) overruns=(\d+) stopped=(\d+)((?:\s.*)?))?)?(?:\s.*)?$/;
 
 const isText = (field: string): boolean => (PANEL_TEXT as readonly string[]).includes(field);
 const PANEL = new RegExp(`^panelator panel ${PANEL_FIELDS.map((f) => `${f}=(${isText(f) ? "\\S+" : "-?\\d+"})`).join(" ")}(?:\\s.*)?$`);
@@ -63,10 +68,16 @@ export function parseStatus(line: string): Status | null {
   if (m[6] === undefined) return status;
   const loop = { ...status, frames: Number(m[6]), late: Number(m[7]), fps: Number(m[8]), frame_us_max: Number(m[9]) };
   if (m[10] === undefined) return loop;
-  return {
+  const runtime: Status = {
     ...loop,
     frame_us_avg: Number(m[10]), widgets_us_max: Number(m[11]), compose_us_max: Number(m[12]), overruns: Number(m[13]), stopped: Number(m[14]),
   };
+  // The fields after these are read by name: other children append theirs in the order they are built.
+  for (const field of PRESENT_FIELDS) {
+    const found = new RegExp(`\\s${field}=(\\d+)(?=\\s|$)`).exec(m[15]!);
+    if (found) runtime[field] = Number(found[1]);
+  }
+  return runtime;
 }
 
 /** Either form of the panel line: the values, or the error. */

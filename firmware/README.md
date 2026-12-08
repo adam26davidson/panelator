@@ -37,7 +37,7 @@ The **Panelator panel** Kconfig menu holds the build configuration. Only `panel_
 
 For example, to build for 64×32 chain 1, set `CONFIG_PANELATOR_PANEL_WIDTH=64`, `CONFIG_PANELATOR_PANEL_HEIGHT=32`, `CONFIG_PANELATOR_PANEL_CHAIN=1` and `CONFIG_PANELATOR_PANEL_SCAN=16` in the build's `firmware/sdkconfig`, then use `build.sh`. A fresh build takes defaults from `sdkconfig.defaults`; an existing `sdkconfig` overrides those defaults. Change the HIL `board.json` expectations to match hardware actually attached. Zero dimensions, more than 65,536 framebuffer LEDs, unsupported scan, invalid brightness and content rate are refused by name, not silently misdriven. Other geometries must check their own power budget.
 
-The component manager fetches `mrfaptastic/ESP32-HUB75-MatrixPanel-DMA`, release **3.1.3**, commit `4f0cb20b727cc5780857be44a80a8e2b379a0e45`, from the panel component's `idf_component.yml`. `dependencies.lock` is committed; fetched `managed_components/` is git-ignored. Adafruit GFX is disabled. `panel_hub75.cpp` alone knows the library: it copies RGB888 pixels into its back buffer and flips; the library's S3 flip waits for safe DMA handover before returning the old front buffer for drawing. Two shadow buffers avoid re-encoding unchanged pixels. No content task is involved in DMA refresh; if rendering stalls, the last frame stays on the panel.
+The component manager fetches `mrfaptastic/ESP32-HUB75-MatrixPanel-DMA`, release **3.1.3**, commit `4f0cb20b727cc5780857be44a80a8e2b379a0e45`, from the panel component's `idf_component.yml`. `dependencies.lock` is committed; fetched `managed_components/` is git-ignored. Adafruit GFX is disabled. `panel_hub75.cpp` alone knows the library: it copies RGB888 pixels into its back buffer and flips (see "The present path"); the library's S3 flip waits for safe DMA handover before returning the old front buffer for drawing. Two shadow buffers avoid re-encoding unchanged pixels. No content task is involved in DMA refresh; if rendering stalls, the last frame stays on the panel.
 
 ### Brightness and the test pattern
 
@@ -53,9 +53,21 @@ Content draws only into a full, row-major RGB888 framebuffer, allocated once, wi
 
 ### Tasks and timing
 
-`main/tasks.h` is the task table: `status` runs on core 0 at priority 1 with a 4096-byte stack; `render` runs on core 1 at priority 5 with a 6144-byte stack. `tasks.c` is the sole pinned-task creation wrapper. ESP-IDF's main task and future networking belong on core 0. No other firmware task goes on core 1. Rendering blocks on an `esp_timer` notification between frames; idle-task watchdog checks stay enabled on both cores.
+`main/tasks.h` is the task table: `status` runs on core 0 at priority 1 with a 4096-byte stack; `render` runs on core 1 at priority 5 with a 32768-byte stack; `present` runs on core 1 at priority 6 with a 3072-byte stack. `tasks.c` is the sole pinned-task creation wrapper. ESP-IDF's main task and future networking belong on core 0. No other firmware task goes on core 1: `present` is there because handing a buffer to the panel is part of rendering. Rendering blocks on an `esp_timer` notification between frames; idle-task watchdog checks stay enabled on both cores.
 
 Deadlines are `t0 + floor(n * 1000000 / content_hz)` in monotonic microseconds, not a repeatedly rounded period. Missed deadlines are skipped and counted in `late`, never caught up in a burst. Counter snapshots across cores use a short critical section.
+
+### The present path (spec 183)
+
+The library's `flipDMABuffer()` links the old DMA chain to the new one and then blocks until the new chain's end of frame: up to two sweeps of the panel (about 15.6 ms at 128×64, chain 1, at the 10 MHz the S3 backend really runs). That wait runs beside the content loop, so the next frame is drawn while the handover completes. `panel_present`:
+
+1. blocks only when the handover of the previous frame is not yet complete;
+2. copies the framebuffer into the driver's back buffer, which the DMA no longer reads;
+3. hands the flip to the `present` task and returns.
+
+The `present` task only blocks: for a frame to flip, then inside `flipDMABuffer()`, after which it signals that the back buffer is free. It is on core 1 with the rest of rendering, and above `render` in priority, so the buffer is freed as soon as the DMA lets go of it, even while the widgets are running. The panel shows a frame from the end of the sweep that is running when it is handed over, and never a half-drawn one.
+
+The status line's `present_us_max` is the longest `panel_present` call in the window: the copy plus any wait for the previous handover, so an upper bound on the copy. `flip_us_max` is the longest handover, from the start of `flipDMABuffer()` to its return. **The limit:** handovers follow each other no faster than one handover plus one copy, so two sweeps and the copy must fit in one content period. When they do not, the loop cannot hold its rate with two buffers: the levers are a cheaper copy or a third buffer, and a geometry whose two sweeps alone exceed a period (chain 2 at this clock) cannot hold 60 Hz this way.
 
 Once after the banner, when the render task actually runs, it prints:
 
@@ -130,7 +142,7 @@ then every 5 seconds:
 panelator status sha=<commit> uptime_s=<n> resets=<n> free_heap=<bytes> free_psram=<bytes> frames=<n> late=<n> fps=<n.nn> frame_us_max=<n>
 ```
 
-`reset` is `poweron`, `ext`, `sw`, `panic`, `int_wdt`, `task_wdt`, `wdt`, `deepsleep`, `brownout`, `sdio`, `usb`, `jtag` or `unknown`. `resets` counts the unexpected resets (`panic`, `int_wdt`, `task_wdt`, `wdt`, `brownout`, `unknown`) since this image was flashed, kept in NVS (`diag`/`sha`, `diag`/`resets`); it is `-1` when NVS fails. `frames` counts presented frames since boot; `late` counts skipped deadlines since boot. `fps` is the frames presented in the status window divided by its monotonic duration, to two decimals using integer arithmetic. `frame_us_max` is the longest draw-through-present duration in microseconds in that window (not including the wait between frames). The first window starts at boot. If the panel did not start, these fields are `0`, `0`, `0.00`, `0`. The console is UART0 with USB Serial/JTAG as secondary output; the firmware reads no console input. Later work may add fields at the end of the status line, never reorder or remove one.
+`reset` is `poweron`, `ext`, `sw`, `panic`, `int_wdt`, `task_wdt`, `wdt`, `deepsleep`, `brownout`, `sdio`, `usb`, `jtag` or `unknown`. `resets` counts the unexpected resets (`panic`, `int_wdt`, `task_wdt`, `wdt`, `brownout`, `unknown`) since this image was flashed, kept in NVS (`diag`/`sha`, `diag`/`resets`); it is `-1` when NVS fails. `frames` counts presented frames since boot; `late` counts skipped deadlines since boot. `fps` is the frames presented in the status window divided by its monotonic duration, to two decimals using integer arithmetic. `frame_us_max` is the longest draw-through-present duration in microseconds in that window (not including the wait between frames; a present ends when `panel_present` returns, so a frame does not pay for its own flip). The first window starts at boot. If the panel did not start, these fields are `0`, `0`, `0.00`, `0`. The console is UART0 with USB Serial/JTAG as secondary output; the firmware reads no console input. Later work may add fields at the end of the status line, never reorder or remove one.
 
 ### The runtime's lines and status fields (spec 128)
 
@@ -143,7 +155,7 @@ panelator conformance scenes=<n> frames=<n> errors=<n> ms=<n>
 panelator budget budget_us=<n> ended_us=<n> result=<overrun|returned|error>
 ```
 
-A placement's error tokens are `version`, `import`, `export`, `start`, `memory`, `declaration`, `load`, `trap` and `budget`. The status line ends with `frame_us_avg` (mean draw plus present since the previous line), `widgets_us_max` (longest one tick's widget calls), `compose_us_max` (longest composition), `overruns` (since boot) and `stopped` (live placements in error); all 0 with the pattern or before the loop.
+A placement's error tokens are `version`, `import`, `export`, `start`, `memory`, `declaration`, `load`, `trap` and `budget`. The status line ends with `frame_us_avg` (mean draw plus present since the previous line), `widgets_us_max` (longest one tick's widget calls), `compose_us_max` (longest composition), `overruns` (since boot) and `stopped` (live placements in error); all 0 with the pattern or before the loop. After them come `present_us_max=<n> flip_us_max=<n>` (spec 183, "The present path"), measured with the pattern and the widgets alike, and 0 when the panel did not start or before the first frame.
 
 ## The image carries Spleen
 

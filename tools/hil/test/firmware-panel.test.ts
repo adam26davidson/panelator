@@ -62,3 +62,27 @@ describe("tasks are created in one place (AC-8)", () => {
     expect(filesMatching(/xTaskCreate/)).toEqual(["firmware/main/tasks.c"]);
   });
 });
+
+describe("core 1 runs only rendering (spec 183 AC-2)", () => {
+  // The entries of the task table: name, core and priority.
+  const entries = [...read("firmware/main/tasks.h").matchAll(/\.name = "(\w+)", \.core = (\w+), \.priority = (\d+)/g)].map((m) => ({
+    name: m[1]!, core: m[2]!, priority: Number(m[3]),
+  }));
+
+  it("puts exactly the render and present tasks there", () => {
+    expect(entries.filter((e) => e.core === "RENDER_CORE").map((e) => e.name).sort()).toEqual(["present", "render"]);
+    expect(entries.every((e) => e.core === "RENDER_CORE" || e.core === "NET_CORE")).toBe(true);
+  });
+
+  it("runs present above render", () => {
+    const priority = (name: string) => entries.find((e) => e.name === name)!.priority;
+    expect(priority("present")).toBeGreaterThan(priority("render"));
+  });
+
+  it("flips the buffers in the present task's function only", () => {
+    const source = read("firmware/components/panel/panel_hub75.cpp");
+    expect(source.match(/->flipDMABuffer\(\)/g)).toHaveLength(1);
+    expect(source.slice(source.indexOf("void panel_present_task("))).toMatch(/->flipDMABuffer\(\)/);
+    expect(filesMatching(/(->|\.)flipDMABuffer\(/)).toEqual(["firmware/components/panel/panel_hub75.cpp"]);
+  });
+});

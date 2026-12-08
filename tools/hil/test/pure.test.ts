@@ -25,6 +25,21 @@ describe("lines", () => {
     expect(parseStatus(`${line} temp_c=41`)?.free_psram).toBe(8300000);
     expect(parseStatus("panelator status sha=x")).toBeNull();
   });
+  it("reads the present's two fields by name after the runtime's (spec 183 AC-5)", () => {
+    const older =
+      `panelator status sha=${SHA} uptime_s=15 resets=0 free_heap=1 free_psram=2 frames=900 late=0 fps=60.00 frame_us_max=700` +
+      " frame_us_avg=0 widgets_us_max=0 compose_us_max=0 overruns=0 stopped=0";
+    const last = parseStatus(`${older} present_us_max=640 flip_us_max=15600\r`);
+    expect(last).toMatchObject({ stopped: 0, present_us_max: 640, flip_us_max: 15600 });
+    const among = parseStatus(`${older} relay=up present_us_max=640 flip_us_max=15600 reconnects=2`);
+    expect(among).toMatchObject({ stopped: 0, present_us_max: 640, flip_us_max: 15600 });
+    const before = parseStatus(older);
+    expect(before).toMatchObject({ frame_us_max: 700, stopped: 0 });
+    expect(before).not.toHaveProperty("present_us_max");
+    expect(before).not.toHaveProperty("flip_us_max");
+    expect(parseStatus(`${older} xpresent_us_max=1 flip_us_max=2x`)).not.toHaveProperty("present_us_max");
+    expect(parseStatus(`${older} xpresent_us_max=1 flip_us_max=2x`)).not.toHaveProperty("flip_us_max");
+  });
 });
 
 describe("the result", () => {
