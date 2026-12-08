@@ -19,7 +19,8 @@ own infrastructure since {{since}} and act only within the limits below. The inp
 events with their payloads, the disk sweep's report (`disk_sweep`) and the current free space of the
 checked volumes (`free_space`), the delivery system's AWS account (`aws`: whether it is on, the cap, the
 month's `cost` from the last pull and the open `reservations` of the ledger), the standing agents' state, the last 24 hours of the service log
-(tick summaries, stops, `disk-sweep*` lines and `jsonl-skipped-lines` and `state-file-unreadable`
+(tick summaries, stops, `resumed` lines (`slept_ms`, and `during`: `tick` or `sleep`), `tick-overran` lines (`ms`, `started_at`),
+`disk-sweep*` lines and `jsonl-skipped-lines` and `state-file-unreadable`
 records), the action log of the last 7 days, `skipped_lines`: one entry per file this build read that
 held a line it skipped or recovered (`file`, `skipped`, `recovered`, `offsets`, and `lines` when the
 whole file was read), and `unreadable_files`: one entry (`file`, `error`) per JSON state file this build
@@ -28,6 +29,11 @@ could not read; its part of the input is empty (`disk_sweep` or `aws.cost` null,
 {{events}}
 Parameters: {{parameters}}
 {{profile_instructions}}
+
+Reading a silence in the service log. A silence ended by a `resumed` line is a host suspend of
+`slept_ms`; a `tick-overran` line is a tick that ran for `ms`; a silence ended by neither (a `stopped`
+line, a restart, or nothing yet) was not a suspend, which you state from the log rather than asking
+the maintainer to read the host's journal.
 
 Limits. Every action needs a `why` of at least 20 characters naming the evidence.
 - A failed `main` workflow (event `ci_failure_main`): request `rerun_workflow` once per run id, never

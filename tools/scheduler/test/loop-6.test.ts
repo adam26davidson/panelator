@@ -76,6 +76,7 @@ describe("Scheduler.run", () => {
     expect(refreshes).toBe(1);
     const log = readFileSync(paths.serviceLog, "utf8");
     expect(log).toContain('"kind":"resumed"');
+    expect(log).toContain('"during":"sleep"');
     expect(log.trim().split("\n").pop()).toContain('"kind":"stopped"');
   }, 30_000);
 });
