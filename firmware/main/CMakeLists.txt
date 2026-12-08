@@ -1,9 +1,10 @@
 set(tables "${CMAKE_CURRENT_BINARY_DIR}/pn_tables_generated.c")
-idf_component_register(SRCS "main.c" "render.c" "tasks.c" "wasm/pn_platform.c" "wasm/pn_runtime.c" "wasm/pn_aot_memory.c"
+idf_component_register(SRCS "main.c" "render.c" "tasks.c" "net.c" "relay.c" "wasm/pn_platform.c" "wasm/pn_runtime.c" "wasm/pn_aot_memory.c"
                             "${tables}"
                        INCLUDE_DIRS "." "wasm"
                        REQUIRES board panel panelator_core wasm nvs_flash esp_psram esp_timer spi_flash esp_system heap pthread
-                                esp_hw_support esp_mm soc)
+                                esp_hw_support esp_mm soc
+                                esp_wifi esp_netif esp_event tcp_transport esp-tls mbedtls)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE PANELATOR_COMMIT="${PANELATOR_COMMIT}")
 

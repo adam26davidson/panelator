@@ -18,6 +18,7 @@
 #include "panel.h"
 #include "panelator_core.h"
 #include "pc_fb.h"
+#include "relay.h"
 #include "render.h"
 #include "tasks.h"
 
@@ -154,6 +155,7 @@ static void status_task(void* arg) {
       status.frame_us_avg = (uint32_t)(render.window_us_sum / render.window_frames);
     }
     window_start_us = now_us;
+    relay_status(&status);
     if (pc_format_status(line, sizeof line, &status) > 0) {
       console_line(line);
     }
@@ -168,8 +170,9 @@ static void panel_failed(pc_panel_failure_t failure) {
   }
 }
 
-/* Starts the panel and the render task, or says why not; the firmware keeps running either way (spec 123 AC-6). */
-static void start_panel(void) {
+/* Starts the panel and the render task, or says why not; the firmware keeps running either way (spec 123 AC-6).
+ * True when the render task runs. */
+static bool start_panel(void) {
   /* The render task keeps pointers to these. */
   static pc_panel_config_t config;
   static pc_fb_t fb;
@@ -178,7 +181,7 @@ static void start_panel(void) {
   const char* refused = pc_panel_config_check(&config);
   if (refused != NULL) {
     panel_failed((pc_panel_failure_t){PC_PANEL_ERR_CONFIG, refused});
-    return;
+    return false;
   }
   fb.width = pc_panel_fb_width(&config);
   fb.height = config.height;
@@ -188,14 +191,14 @@ static void start_panel(void) {
                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (fb.pixels == NULL) {
     panel_failed((pc_panel_failure_t){PC_PANEL_ERR_ALLOC, "framebuffer"});
-    return;
+    return false;
   }
   const board_hub75_pins_t pins = board_hub75_pins();
   panel_info_t info = {0};
   const pc_panel_failure_t failure = panel_start(&config, &pins, &info);
   if (failure.error != PC_PANEL_OK) {
     panel_failed(failure);
-    return;
+    return false;
   }
   const render_setup_t setup = {
       .fb = &fb,
@@ -211,7 +214,9 @@ static void start_panel(void) {
   };
   if (!render_start(&setup)) {
     panel_failed((pc_panel_failure_t){PC_PANEL_ERR_ALLOC, "render_task"});
+    return false;
   }
+  return true;
 }
 
 void app_main(void) {
@@ -235,8 +240,15 @@ void app_main(void) {
 
   const int32_t resets = update_reset_count(reason);
   /* The panel first: the first status line then covers start-up, and every later window a running loop. */
-  start_panel();
+  const bool rendering = start_panel();
   if (!task_create(&k_tasks[TASK_STATUS], status_task, (void*)(intptr_t)resets, NULL)) {
     ESP_LOGE(TAG, "status task not created");
+  }
+  /* Networking after the boot measurements (spec 182 AC-9); with no render task there is nothing to wait for. */
+  if (rendering) {
+    render_wait_loop();
+  }
+  if (!relay_start()) {
+    ESP_LOGE(TAG, "relay task not created");
   }
 }

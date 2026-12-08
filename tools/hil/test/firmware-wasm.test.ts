@@ -64,10 +64,13 @@ describe("the registered imports are the document's (AC-5)", () => {
 });
 
 describe("the image's memory layout (AC-2, AC-11)", () => {
-  it("keeps ESP-IDF's default partition table, which the image fits", () => {
-    for (const file of ["firmware/sdkconfig.defaults", "firmware/sdkconfig.defaults.aot"]) {
-      expect(read(file)).not.toContain("CONFIG_PARTITION_TABLE");
-    }
+  it("selects a stock partition table, the large single-app one, and no custom table (spec 182 AC-1)", () => {
+    const settings = ["firmware/sdkconfig.defaults", "firmware/sdkconfig.defaults.aot"].flatMap((file) =>
+      read(file)
+        .split("\n")
+        .filter((line) => line.startsWith("CONFIG_PARTITION_TABLE")),
+    );
+    expect(settings).toEqual(["CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y"]);
   });
 
   it.each(["os_mmap", "os_munmap", "os_get_dbus_mirror", "os_dcache_flush"])("replaces WAMR's %s for AOT code", (name) => {

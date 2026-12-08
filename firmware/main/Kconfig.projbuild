@@ -51,3 +51,22 @@ menu "panelator widgets"
         default y
 
 endmenu
+
+menu "panelator relay"
+
+    config PANELATOR_RELAY_UP_RATE
+        int "Up frames a second (0 sends none)"
+        default 5
+        range 0 100
+
+    config PANELATOR_RELAY_UP_SIZE
+        int "Filler bytes of an up frame"
+        default 64
+        range 0 4096
+
+    config PANELATOR_RELAY_MAX_DOWN
+        int "Largest down message accepted, bytes"
+        default 16384
+        range 256 65536
+
+endmenu
