@@ -26,10 +26,13 @@ typedef struct {
   uint32_t overruns; /* since boot */
   uint32_t stopped;
   bool widgets; /* the loop draws the widgets */
+  /* The present path (spec 183 AC-4), with the pattern and the widgets alike. */
+  uint32_t present_us_max; /* longest panel_present call since the previous call */
+  uint32_t flip_us_max;    /* longest handover a present waited on since then */
 } render_counters_t;
 
-/* Starts the task, which prints the panel line and then runs the content loop. False when it cannot be created.
- * Call once, after panel_start. */
+/* Starts the panel's present task and then the render task, which prints the panel line and runs the content loop.
+ * False when either cannot be created. Call once, after panel_start. */
 bool render_start(const render_setup_t* setup);
 
 /* A consistent snapshot of the counters; starts a new window. All 0 while no render task runs. */

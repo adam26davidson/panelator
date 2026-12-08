@@ -24,8 +24,21 @@ typedef struct {
  * passed pc_panel_config_check. Call once; on success error is PC_PANEL_OK and info is filled. */
 pc_panel_failure_t panel_start(const pc_panel_config_t* config, const board_hub75_pins_t* pins, panel_info_t* info);
 
-/* Copies the framebuffer into the driver's back buffer and flips. One task only; nothing before panel_start. */
-void panel_present(const pc_fb_t* fb);
+typedef struct {
+  /* How long the handover this call waited on (or found complete) took, from the present task's start of the flip
+   * to its return; 0 on the first call. */
+  uint32_t flip_us;
+} panel_present_t;
+
+/* Starts a frame's flip and does not wait for it (spec 183 AC-1). When the handover of the previous call is not yet
+ * complete, blocks until it is (the first call after panel_start waits for nothing); then copies the framebuffer into
+ * the driver's back buffer and hands the flip to the present task. Without further calls the panel keeps showing the
+ * last frame handed over. One task only; nothing before panel_start; the present task must be running. */
+panel_present_t panel_present(const pc_fb_t* fb);
+
+/* The function of the present task (spec 183 AC-2), a FreeRTOS task function that never returns: flips the buffers
+ * each time panel_present hands it a frame. Run it in exactly one task, created after panel_start; arg is unused. */
+void panel_present_task(void* arg);
 
 /* The one function that changes the brightness (0 to 255). */
 void panel_set_brightness(uint8_t value);

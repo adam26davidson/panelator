@@ -6,6 +6,9 @@
 
 #include "ESP32-HUB75-MatrixPanel-I2S-DMA.h"
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "panel.h"
 
 namespace {
@@ -16,6 +19,14 @@ MatrixPanel_I2S_DMA* s_driver = nullptr;
 // What each of the driver's two buffers holds, so that present rewrites only the LEDs that differ.
 uint8_t* s_shadow[kBuffers] = {nullptr, nullptr};
 int s_back = 0;
+
+// The handover between the presenting task and the present task (spec 183 AC-1, AC-2). Each side owns the driver's
+// state only between taking its semaphore and giving the other's, so the library is never touched by two tasks.
+StaticSemaphore_t s_flip_wanted_memory;
+StaticSemaphore_t s_back_free_memory;
+SemaphoreHandle_t s_flip_wanted = nullptr;  // given by panel_present when the back buffer holds a frame
+SemaphoreHandle_t s_back_free = nullptr;    // given by the present task when the DMA has let go of the back buffer
+uint32_t s_flip_us = 0;                     // written by the present task before it gives s_back_free
 
 HUB75_I2S_CFG::shift_driver library_driver(pc_driver_t driver) {
   switch (driver) {
@@ -78,6 +89,10 @@ extern "C" pc_panel_failure_t panel_start(const pc_panel_config_t* config, const
     // Not deleted: the library does not undo a partial start, and this happens at most once per boot.
     return {PC_PANEL_ERR_DRIVER, "begin"};
   }
+  // Static, so they cannot fail to be created. The back buffer starts free: the first present waits for nothing.
+  s_flip_wanted = xSemaphoreCreateBinaryStatic(&s_flip_wanted_memory);
+  s_back_free = xSemaphoreCreateBinaryStatic(&s_back_free_memory);
+  (void)xSemaphoreGive(s_back_free);
   s_driver = driver;
   panel_set_brightness(static_cast<uint8_t>(config->boot_brightness));
 
@@ -86,10 +101,13 @@ extern "C" pc_panel_failure_t panel_start(const pc_panel_config_t* config, const
   return {PC_PANEL_OK, ""};
 }
 
-extern "C" void panel_present(const pc_fb_t* fb) {
+extern "C" panel_present_t panel_present(const pc_fb_t* fb) {
   if (s_driver == nullptr) {
-    return;
+    return {0};
   }
+  // Waits for the previous handover only. With portMAX_DELAY the take returns only with the semaphore.
+  (void)xSemaphoreTake(s_back_free, portMAX_DELAY);
+  const panel_present_t result = {s_flip_us};
   uint8_t* shadow = s_shadow[s_back];
   const uint8_t* source = fb->pixels;
   const int width = static_cast<int>(fb->width);
@@ -105,10 +123,22 @@ extern "C" void panel_present(const pc_fb_t* fb) {
       }
     }
   }
-  // The pinned S3 backend blocks on a semaphore until EOF of the TARGET chain proves the old
-  // buffer is no longer read. No additional sweep delay is needed (or safe for our content rate).
-  s_driver->flipDMABuffer();
   s_back ^= 1;
+  (void)xSemaphoreGive(s_flip_wanted);
+  return result;
+}
+
+extern "C" void panel_present_task(void* arg) {
+  (void)arg;
+  for (;;) {
+    (void)xSemaphoreTake(s_flip_wanted, portMAX_DELAY);
+    const int64_t start = esp_timer_get_time();
+    // The pinned S3 backend blocks on a semaphore until EOF of the TARGET chain proves the old
+    // buffer is no longer read. No additional sweep delay is needed (or safe for our content rate).
+    s_driver->flipDMABuffer();
+    s_flip_us = static_cast<uint32_t>(esp_timer_get_time() - start);
+    (void)xSemaphoreGive(s_back_free);
+  }
 }
 
 extern "C" void panel_set_brightness(uint8_t value) {

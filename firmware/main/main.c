@@ -148,6 +148,8 @@ static void status_task(void* arg) {
         .compose_us_max = render.compose_us_max,
         .overruns = render.overruns,
         .stopped = render.stopped,
+        .present_us_max = render.present_us_max,
+        .flip_us_max = render.flip_us_max,
     };
     /* All 0 with the pattern (spec 128 AC-18). */
     if (render.widgets && render.window_frames > 0U) {
