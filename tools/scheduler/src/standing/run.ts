@@ -10,7 +10,7 @@ import {entriesFor,type DriverDeps} from '../chain/driver.ts';
 import type {StandingDefinition,StageDefinition} from '../types.ts';
 import type {ParameterStore} from '../parameters/store.ts';
 import {runStage,type StageOutcome} from '../runner/run.ts';
-import {retryDecision,afterFallback} from '../runner/retry.ts';
+import {retryDecision,afterFallback,promptTooLong} from '../runner/retry.ts';
 import {modelLimitFallback,planLaunch,quotaParams,readBook,waitAfterLimit} from '../quota/book.ts';
 import {removeWorktree} from '../runner/worktree.ts';
 import {resolveProfile} from '../profiles/resolve.ts';
@@ -73,6 +73,8 @@ export async function runStandingAgent(d:StandingDeps,def:StandingDefinition,sta
  let summary='',outcome='failed',error='standing run failed',actionCount=0,findingCount=0;
  // Spec 045 AC-1: the outage cause label of a transient attempt; `judged` marks an error thrown for the run's own judgement, already classified.
  let transient:string|null=null,judged=false;
+ // Spec 181 AC-6: the standing input's size when the harness refused it as too long, which no retry would change.
+ let tooLongBytes:number|null=null;
  try {
   await updateAgentState(d.paths,def.name,s=>{const next={...s,running:{run_id:moved?runId+'-fallback':runId,started_at:now.toISOString()}};delete next.postponed_until;return next;});
   // Spec 059 AC-3: no run is launched into a full volume; the error is classified below like any thrown around the run.
@@ -128,7 +130,10 @@ export async function runStandingAgent(d:StandingDeps,def:StandingDefinition,sta
   }
   // Spec 013 AC-7: a run still rate limited is postponed whatever the tier, never counted as a failure.
   if(!authFailed&&result.judgement.outcome==='failed'&&result.judgement.apiErrorStatus===429)await postpone('rate limited (429)');
-  if(result.judgement.outcome==='failed')transient=transientRun(result.judgement);
+  if(promptTooLong(result.judgement)) {
+   tooLongBytes=Buffer.byteLength(JSON.stringify(req.standingInput));
+   d.log({kind:'standing-no-retry',agent:def.name,reason:'prompt too long',input_bytes:tooLongBytes});
+  } else if(result.judgement.outcome==='failed')transient=transientRun(result.judgement);
   if(result.outcome!=='ok'||!result.result){judged=true;throw new Error(result.reason??result.resultErrors.join('; '));}
   const body=result.result as {summary:string;actions?:{kind:string;args:Record<string,unknown>;why:string}[];findings?:unknown[]};
   if(def.output==='filer-result')await applyFilerResult(filer,runId,input as Awaited<ReturnType<typeof buildFilerInput>>,body as FilerResult);
@@ -230,13 +235,16 @@ export async function runStandingAgent(d:StandingDeps,def:StandingDefinition,sta
  // Spec 045 AC-4: the next real outcome ends the outage.
  const over=keepOutage?undefined:state.outage;
  if(over)d.log({kind:'standing-outage-over',agent:def.name,since:over.since,failures:over.count});
- if(outcome!=='ok'&&state.failures===0){await updateAgentState(d.paths,def.name,current=>{const n={...current,failures:1};if(over)delete n.outage;return n;});return;}
+ if(outcome!=='ok'&&state.failures===0&&tooLongBytes===null){await updateAgentState(d.paths,def.name,current=>{const n={...current,failures:1};if(over)delete n.outage;return n;});return;}
  const at=d.now().toISOString();
  const next=def.trigger.schedule?new Date(d.now().getTime()+parseDuration(String((await d.parameters.read(`schedule.${def.name}`)).value))).toISOString():null;
- await updateAgentState(d.paths,def.name,current=>{const n={...current,last_run:{at,run_id:runId,outcome},summary:summary||error,next_run:next,failures:0,pending_events:current.pending_events.filter(e=>!received.some(r=>JSON.stringify(r)===JSON.stringify(e)))};if(over)delete n.outage;if(outcome==='ok')delete n.reflection;return n;});
+ await updateAgentState(d.paths,def.name,current=>{const n={...current,last_run:{at,run_id:runId,outcome},summary:summary||error,next_run:next,failures:0,failed_runs:outcome==='ok'?0:(current.failed_runs??0)+1,pending_events:current.pending_events.filter(e=>!received.some(r=>JSON.stringify(r)===JSON.stringify(e)))};if(over)delete n.outage;if(outcome==='ok')delete n.reflection;return n;});
  if(outcome!=='ok') {
-  await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:at},[{what:`standing agent ${def.name} failed twice: ${failureCause(error,transient)}`,where:`agents/standing/${def.name}.md`,evidence:error,noticed_how:'standing run retry exhausted'}],{exclude:def.name});
-  await filer.notify(`Standing agent ${def.name} failed twice: ${error}`,`failed:${failureCause(error,transient)}`);
+  const report=tooLongBytes===null
+   ?{what:`standing agent ${def.name} failed twice: ${failureCause(error,transient)}`,evidence:error,noticed_how:'standing run retry exhausted',text:`Standing agent ${def.name} failed twice: ${error}`,key:`failed:${failureCause(error,transient)}`}
+   :{what:`standing agent ${def.name} failed without retry: prompt too long`,evidence:`${error}; input_bytes ${tooLongBytes}`,noticed_how:'standing run prompt too long',text:`Standing agent ${def.name} failed without retry: prompt too long (input ${tooLongBytes} bytes): ${error}`,key:'failed:prompt too long'};
+  await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:at},[{what:report.what,where:`agents/standing/${def.name}.md`,evidence:report.evidence,noticed_how:report.noticed_how}],{exclude:def.name});
+  await filer.notify(report.text,report.key);
  }
  // Spec 102 AC-6: a run that ends ok clears the failure and outage conditions, so the next failure notifies at once; the filer's own `<name>:<ref>` notices are not touched.
  if(outcome==='ok'){
