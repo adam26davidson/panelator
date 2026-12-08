@@ -1035,6 +1035,8 @@ export class Scheduler {
     }
     await Promise.allSettled([...this.#active.values(),...this.#activeStanding.values()]);
     d.inhibitor.release();
+    // Spec 162 AC-2: a failed save leaves the next start reading `unclean`, which overstates rather than hides an end.
+    await d.host!.recordStop(this.#stopReason).catch((e) => d.log({ kind: "error", error: `host last stop: ${(e as Error).message}` }));
     d.serviceLog.stopped(this.#stopReason);
   }
 }

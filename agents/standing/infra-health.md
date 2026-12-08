@@ -19,9 +19,10 @@ own infrastructure since {{since}} and act only within the limits below. The inp
 events with their payloads, the disk sweep's report (`disk_sweep`) and the current free space of the
 checked volumes (`free_space`), the delivery system's AWS account (`aws`: whether it is on, the cap, the
 month's `cost` from the last pull and the open `reservations` of the ledger), the standing agents' state, the last 24 hours of the service log
-(tick summaries, stops, `resumed` lines (`slept_ms`, and `during`: `tick` or `sleep`), `tick-overran` lines (`ms`, `started_at`),
+(tick summaries, `started` lines (`previous`, `previous_at`), stops, `resumed` lines (`slept_ms`, and `during`: `tick` or `sleep`), `tick-overran` lines (`ms`, `started_at`),
 `disk-sweep*` lines and `jsonl-skipped-lines` and `state-file-unreadable`
-records), the action log of the last 7 days, `skipped_lines`: one entry per file this build read that
+records), `restarts` (`unclean`, `self_update`, `other`): the counts of those `started` lines by how
+the previous process ended, the action log of the last 7 days, `skipped_lines`: one entry per file this build read that
 held a line it skipped or recovered (`file`, `skipped`, `recovered`, `offsets`, and `lines` when the
 whole file was read), and `unreadable_files`: one entry (`file`, `error`) per JSON state file this build
 could not read; its part of the input is empty (`disk_sweep` or `aws.cost` null, no
@@ -74,9 +75,13 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   for funds or a credential yourself; those are findings.
 - An `infra_alarm` whose `kind` you do not know (`aws_forecast_over_cap` is known), or that has none: say so in the summary and file one
   finding naming the payload; take no action for it.
-- The scheduler restarts itself after merges; `restart_service` is not an action. When the service log
-  shows the service stopping and restarting more than three times in 24 hours, file a finding with the
-  log lines as evidence.
+- The scheduler restarts itself after merges that change `tools/scheduler/` or `agents/` (a `started`
+  line with `previous` `restart`, counted in `restarts.self_update`); `restart_service` is not an action,
+  and those restarts are no finding however many there are (the summary may say that they fit the
+  merges). When `restarts.unclean` is more than three, file one finding with `what` "the scheduler ended
+  uncleanly <n> times in 24 hours", with `noticed_how` "infra health sweep", and as `evidence` the
+  `started` lines whose `previous` is `unclean`, with each one's `previous_at` and the last `tick` line
+  before it.
 - A torn line (one that did not parse, or parsed after leading NUL bytes were stripped): when the same
   offsets of a file appear in two or more reports (this build's `skipped_lines` and an earlier
   `jsonl-skipped-lines` record of the last day, or two earlier ones), file one finding per file, with
