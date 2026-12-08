@@ -8,6 +8,12 @@ AC-8, AC-12 and AC-16 (the stub built and handed to the board job, two more
 trigger paths, the network configuration written with the image under test,
 and the relay rig the suite's tests reach; AC-17 and AC-18 here). Spec 106
 is built; its marks are plain, and this spec's build carries them out.
+Revised 2026-12-08 in answer to the plan stage, after the first
+implementation (PR #777, closed) met the board: the `ca` limit an NVS
+string can hold (AC-1, AC-2, AC-17), what the close reason `protocol`
+covers with ESP-IDF's WebSocket transport (AC-6, section 5), and a
+relay-specific rendering margin measured on the board (AC-13, AC-14,
+section 5, section 7).
 Class: product. Domain: firmware (sensitive path: `.github/workflows/hil.yml`,
 under `.github/`; process-spec section 5).
 Parent: docs/designs/product-v0-build.md
@@ -98,7 +104,9 @@ AC-17 on the runner.
   The firmware reads, from NVS namespace `net` of the default `nvs`
   partition, the keys `ssid` (string, 1 to 32 bytes), `pass` (string, empty
   for an open network or 8 to 63 bytes), `url` (string, at most 256 bytes)
-  and `ca` (string, one or more PEM certificates, at most 4096 bytes). No
+  and `ca` (string, one or more PEM certificates, at most 3999 bytes, the
+  most an NVS string holds beside its terminating NUL; section 5). All four
+  are NVS strings, read with `nvs_get_str`. No
   source file, `sdkconfig.defaults`, Kconfig default or build script holds a
   WiFi name, a password, a backend URL or a certificate (a static test
   fails when a file under `firmware/` outside `firmware/test/host/` contains
@@ -118,7 +126,8 @@ AC-17 on the runner.
   of the first key that is missing or invalid. Given the namespace or any
   key is absent, the result is `missing`; given a key is invalid, `invalid`
   with that key. Host tests cover every rule above, URLs at each length
-  limit, and a CA of 4096 and of 4097 bytes.
+  limit, and a CA of 3999 bytes (valid) and of 4000 bytes (`invalid` with
+  key `ca`). *(agent's call)*
 - AC-3. **The net line.** Once per boot, when networking is to start (AC-9),
   the firmware prints exactly one line, a portable text:
   - `panelator net config=ok host=<host> port=<n> path=<path> up_rate=<n> up_size=<n> max_down=<n>`,
@@ -175,9 +184,18 @@ AC-17 on the runner.
   attempt). Given the connection ends, then the firmware prints
   `panelator relay state=closed reason=<token> code=<n> after_s=<n>`
   (`peer_closed` with the peer's close code, `peer_lost` for a TCP end
-  without a close frame, `timeout`, `too_big`, `text_frame`, `protocol` for
-  any other violation of RFC 6455 by the peer, `wifi`; `code` 0 when no
-  close code was received) and starts the next attempt by the same rule.
+  without a close frame, `timeout`, `too_big`, `text_frame`, `protocol`,
+  `wifi`; `code` 0 when no close code was received) and starts the next
+  attempt by the same rule. `protocol` covers the violations of RFC 6455 by
+  the peer that ESP-IDF's WebSocket transport reports or that its readers
+  (opcode, payload length, FIN) let the relay task see: an unknown or
+  reserved opcode, a control frame that is fragmented or whose payload is
+  over 125 bytes, and an invalid close payload (1 byte long, or a close code
+  RFC 6455 section 7.4 does not allow). A masked frame from the server is
+  not among them: the transport unmasks it and gives no mask bit, so the
+  board accepts it like an unmasked one. This is a known deviation from RFC
+  6455 section 5.1 (section 5); no test sends a masked frame. *(agent's
+  call)*
   Attempts never stop, never restart the board, and the WiFi loss of AC-4
   pauses them until WiFi is up again. The rule is tested on the host with a
   fake random source: the ceilings for attempts 1 to 8 (1, 2, 4, 8, 16, 30,
@@ -259,8 +277,9 @@ AC-17 on the runner.
 
 - AC-13. **What the suite expects is configuration.** `tools/hil/board.json`
   gains `expected.relay`:
-  `{ "path": "/relay-stub", "down_rate": 20, "down_size": 1024, "up_rate": 5, "up_size": 64, "rate_tolerance": 0.1, "down_s": 15, "core1_tasks": ["render", "IDLE1", "ipc1"], "unpinned_tasks": [] }`
-  and the timeouts `wifi` (45 s, from the conformance line, or from the
+  `{ "path": "/relay-stub", "down_rate": 20, "down_size": 1024, "up_rate": 5, "up_size": 64, "rate_tolerance": 0.1, "fps_tolerance": 1.5, "down_s": 15, "core1_tasks": ["render", "IDLE1", "ipc1"], "unpinned_tasks": [] }`
+  (`fps_tolerance` the relay margin of AC-14, in frames a second; section
+  5 *(agent's call)*) and the timeouts `wifi` (45 s, from the conformance line, or from the
   runtime line when none), `relay_connect` (45 s), `reconnect` (45 s) and
   `liveness` (45 s). `core1_tasks` and `unpinned_tasks` list what may be on
   core 1 or unpinned: the implementation sets them to the tasks the board
@@ -272,10 +291,31 @@ AC-17 on the runner.
   window `frame-rate` judged (spec 123 AC-14, spec 128 AC-17), taken while
   WiFi is up and no server is running. Given no placement line was seen (the
   pattern runs), the window passes by spec 123 AC-14's rule. Given the
-  widgets run, it passes when `frames` rose, `fps` is not above
-  `content_hz + fps_tolerance`, `fps` is at least the baseline's `fps` less
-  `fps_tolerance`, and `late` rose by at most the baseline's rise plus
-  `max_late`. A failing window fails the test with the window's two lines
+  widgets run, the harness computes, with `panel` and `relay` the objects
+  `expected.panel` and `expected.relay` of `board.json`:
+  - `base_fps`, the lower `fps` of the baseline's two lines, and
+    `base_late`, the baseline's second line's `late` less its first's;
+  - for the window, `d_late` its second line's `late` less its first's, and
+    `d_s` its second line's `uptime_s` less its first's;
+
+  and the window passes when all of these hold:
+  - its second line's `frames` is greater than its first's;
+  - in each of its two lines, `fps <= panel.content_hz + panel.fps_tolerance`
+    (the ceiling keeps the panel's tolerance: the loop never runs ahead of
+    its rate);
+  - in each of its two lines, `fps >= base_fps - relay.fps_tolerance`;
+  - `d_late <= base_late + panel.max_late + relay.fps_tolerance × d_s` (a
+    loop `relay.fps_tolerance` frames a second slower misses that many more
+    deadlines of the content grid each second).
+
+  `relay.fps_tolerance` is a regression allowance for this child's tests:
+  it holds that traffic and reconnecting cost the render loop no more than
+  the measured cost of the shared caches (section 5). It sets no frame
+  rate the product holds; whether a mode holds a stable 60 Hz with traffic
+  is `runtime-spike-measurement`'s judgment (section 2; v0 build design
+  section 5), which may tighten or replace the margin. `frame-rate`, the
+  pattern's rule and spec 128 AC-17 are unchanged. *(agent's call)* A
+  failing window fails the test with the window's two lines
   and the baseline's. Given `frame-rate` had no window (it was skipped), the
   relay tests judge no rendering and say so in their message.
 - AC-15. **Five HIL tests,** after `runtime-steady`, in this order. Each is
@@ -343,9 +383,13 @@ AC-17 on the runner.
   value). The harness writes no network file and keeps no copy of it. In a
   flashing run, before the flash (amending spec 106 AC-12 step 3), the
   harness: generates the run's certificates with `--san <host>` in a new
-  directory of mode 0700; writes a CSV of namespace `net` (`ssid`, `pass`
-  the file's `psk`, `url` `wss://<host>:<port><path>`, `ca` the run's
-  `ca.pem`) and turns it into an image the size of the `nvs` partition with
+  directory of mode 0700; writes a CSV of namespace `net` in which every
+  key is an NVS string (`ssid`, `pass` the file's `psk` and `url`
+  `wss://<host>:<port><path>` as rows of type `data` and encoding
+  `string`; `ca` as a row of type `file` and encoding `string` naming the
+  run's `ca.pem`, which the generator reads into a string; given that
+  `ca.pem` is over 3999 bytes, then nothing is written to NVS and
+  `wifi-join` fails naming its size) *(agent's call)* and turns it into an image the size of the `nvs` partition with
   the NVS partition generator of the pinned image (spec 106 AC-17), in that
   directory; reads the `nvs` partition's offset and size from the build's
   `partition-table.bin` (a portable parser of ESP-IDF's binary table,
@@ -417,6 +461,14 @@ said in AC-16 to AC-18 here; spec 106's other criteria hold as written.
   (product spec 4). NVS is where product spec 3 keeps WiFi, so
   `firmware-provisioning` can have its portal write the same keys; it is
   free to choose others and change this child's reading of them.
+- **`ca` is a string of at most 3999 bytes.** ESP-IDF's NVS holds a string
+  of at most 4000 bytes with its terminating NUL, in `nvs_set_str`,
+  `nvs_get_str` and the partition generator's `string` encoding. Storing
+  `ca` as a blob would allow more, but the rig's per-run CA from the stub's
+  `gen-cert` is well under 1 KB, one string per key keeps the key that
+  `firmware-provisioning` may write simple, and the generator's CSV stays
+  one string row per key. A provisioning flow that needs a longer chain
+  may move `ca` to a blob then. *(agent's call)*
 - **`tcp_transport`, not `esp_websocket_client`.** The registry's WebSocket
   client creates its own task with no core affinity, which could run on
   core 1 beside the render task, outside the task table, and owns its
@@ -424,6 +476,17 @@ said in AC-16 to AC-18 here; spec 106's other criteria hold as written.
   framing over the same `esp-tls`, adds no dependency, and runs in the
   relay task, so the core, the stack, the backoff and the liveness rule are
   this firmware's.
+- **A masked server frame is accepted, a known deviation.** RFC 6455
+  section 5.1 has a client close on a masked frame from the server. The
+  transport unmasks such a frame and its readers give only the opcode, the
+  payload length and FIN, so seeing the mask bit would mean parsing frame
+  heads over the SSL transport in this firmware, undoing the note above.
+  A masked frame does the board no harm (its payload is unmasked and, like
+  every frame here, only counted and checked), the stub sends none, and
+  `protocol` therefore covers what the transport reports and what its
+  readers show (AC-6). `firmware-screen-config`, or the PR that puts the
+  backend's real relay in the stub's place, may revisit this when the
+  frames come to carry meaning. *(agent's call)*
 - **No validity dates without a clock.** The board has no time source until
   a later child adds one; checking dates against 1970 would refuse every
   certificate. The trust anchor is the one configured CA (on the rig, made
@@ -447,10 +510,37 @@ said in AC-16 to AC-18 here; spec 106's other criteria hold as written.
 - **The rendering rule is relative while the widgets run.** Spec 128 AC-17
   leaves the widgets' speed to `runtime-spike-measurement`, so the relay
   tests cannot require 60 Hz. What they can hold is that traffic and
-  reconnecting cost the render loop nothing measurable against the window
-  `frame-rate` takes with WiFi joined and no server. WiFi's own cost is in
-  every window; the dev-log of AC-19 sets the numbers beside spec 128's,
-  measured without a network, for the spike to read.
+  reconnecting cost the render loop no more than a bounded margin against
+  the window `frame-rate` takes with WiFi joined and no server. WiFi's own
+  cost is in every window; the dev-log of AC-19 sets the numbers beside
+  spec 128's, measured without a network, for the spike to read.
+- **The relay margin is 1.5 fps, measured.** As first written, AC-14
+  allowed a relay window `panel.fps_tolerance` (0.5 fps) below the
+  baseline, expecting traffic to cost nothing measurable. It costs
+  something: the ESP32-S3's two cores share one instruction cache, one
+  data cache and the bus to flash and PSRAM, so what the network stack
+  touches on core 0 is fetched again by the render loop on core 1. The
+  first implementation's `hil` runs (PR #777) measured frames a second
+  with no server and with the rig's traffic (20 frames of 1 KiB down, 5 of
+  64 bytes up): 26.7 and 24.2 to 24.6 with PSRAM at 40 MHz and code in
+  flash; 33.5 and 30.9 to 31.5 with PSRAM at 80 MHz; 46.3 and 42.7 to 42.9
+  with code and constants in PSRAM as well; 48.7 and 47.6 to 48.3 with
+  64-byte data cache lines as well (a passing run's windows: 48.70 without
+  a server, 48.30 and 48.10 with traffic). A 32 KB instruction cache took
+  the internal RAM WiFi needs to start; a larger data cache, or WiFi and
+  lwIP code in internal RAM, needs memory the panel's DMA buffers and the
+  render task's stack hold; lwIP core locking and modem sleep off made no
+  difference that could be told from the noise. With the tuned
+  configuration the cost is about 0.4 to 1.1 fps, so the margin is 1.5:
+  above the measured cost with room for run-to-run noise, and well below
+  what it is there to catch (3.5 fps with 32-byte data lines; more for a
+  render loop that waits on networking or a networking task on core 1).
+  The `late` allowance follows from the same margin: a loop that many
+  frames a second slower misses that many more deadlines of the content
+  grid each second. The margin is a key of `board.json`, so the spike or a
+  later child can tighten it without a spec. It is a small, reversible
+  test threshold settled by measurement, not a large technical decision,
+  so it is recorded here and needs no ADR. *(agent's call)*
 - **No flash writes while rendering.** Writing flash stalls both cores'
   caches; the WiFi driver by default stores its configuration in NVS on every
   change. RAM storage removes the only flash write networking would make.
@@ -518,8 +608,10 @@ The implementation's file scope:
   (starting networking, passing the counters to the status line),
   `Kconfig.projbuild` (the three relay values), `CMakeLists.txt`.
 - `firmware/sdkconfig.defaults` (task affinities, what WiFi and
-  `tcp_transport` need, FreeRTOS's task list for AC-8, and the large table
-  only if needed), `firmware/test/host/` (the new tests),
+  `tcp_transport` need, FreeRTOS's task list for AC-8, the large table
+  only if needed, and the PSRAM speed, code and constant placement and
+  cache settings that keep the relay windows within AC-14's margin, each
+  with its reason in `firmware/README.md` *(agent's call)*), `firmware/test/host/` (the new tests),
   `firmware/README.md`.
 - `tools/hil/`: `board.json`, `package.json` (the `net-config` script),
   `src/config.ts`, `src/lines.ts`, `src/board.ts` (`relay`), `src/run.ts`
