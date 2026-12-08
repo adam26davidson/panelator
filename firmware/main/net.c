@@ -159,9 +159,6 @@ bool net_wifi_start(const net_config_t* config) {
   TRY(esp_wifi_set_mode(WIFI_MODE_STA));
   TRY(esp_wifi_set_config(WIFI_IF_STA, &station));
   TRY(esp_wifi_start());
-  /* No modem sleep: the board is mains powered, and sleeping and waking the radio around every beacon is work on core 0
-   * that core 1 pays for through the caches they share (spec 182 AC-14, ADR 0019). */
-  TRY(esp_wifi_set_ps(WIFI_PS_NONE));
   return true;
 }
 

@@ -95,7 +95,7 @@ function windows(board: Board, from: number): Window[] {
 
 /** The rendering rule (AC-14). Returns what to say when nothing could be judged. */
 async function judgeRendering(board: Board, judged: Window[]): Promise<string | undefined> {
-  const { panel } = board.config.expected;
+  const { panel, relay } = board.config.expected;
   const baseline = seenAt(board, PANEL_PATTERN) < 0 ? null : await statusPair(board);
   if (!baseline || "missing" in baseline || baseline.first.fps === undefined || baseline.second.fps === undefined) {
     return "rendering not judged: frame-rate had no window";
@@ -111,10 +111,12 @@ async function judgeRendering(board: Board, judged: Window[]): Promise<string | 
       if (!(second.frames! > first.frames!)) wrong.push(`frames did not rise (${first.frames} to ${second.frames})`);
       for (const s of [first, second]) {
         if (!(s.fps! <= panel.content_hz + panel.fps_tolerance + 1e-9)) wrong.push(`fps ${s.fps}, the loop runs ahead of ${panel.content_hz}`);
-        if (!(s.fps! >= base - panel.fps_tolerance - 1e-9)) wrong.push(`fps ${s.fps}, below the baseline's ${base}`);
+        if (!(s.fps! >= base - relay.fps_tolerance - 1e-9)) wrong.push(`fps ${s.fps}, below the baseline's ${base}`);
       }
       const late = second.late! - first.late!;
-      if (!(late <= baseLate + panel.max_late)) wrong.push(`late rose by ${late}, at most ${baseLate + panel.max_late}`);
+      // A loop that many frames a second slower skips that many more of the grid's (ADR 0019).
+      const mostLate = baseLate + panel.max_late + relay.fps_tolerance * (second.uptime_s - first.uptime_s);
+      if (!(late <= mostLate)) wrong.push(`late rose by ${late}, at most ${mostLate}`);
     }
     check(wrong.length === 0, `rendering: ${wrong.join("; ")}: window ${both}; baseline ${baseline.both}`);
   }

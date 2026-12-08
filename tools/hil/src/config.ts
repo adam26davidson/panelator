@@ -35,6 +35,8 @@ export interface RelayExpected {
   up_rate: number;
   up_size: number;
   rate_tolerance: number;
+  /** How far below the baseline's fps a relay window may be (ADR 0019). */
+  fps_tolerance: number;
   down_s: number;
   core1_tasks: string[];
   unpinned_tasks: string[];

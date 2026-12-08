@@ -50,7 +50,7 @@ const net = network(SHA);
 describe("what the suite expects of the relay (AC-13)", () => {
   it("is configuration", () => {
     expect(config.expected.relay).toEqual({
-      path: "/relay-stub", down_rate: 20, down_size: 1024, up_rate: 5, up_size: 64, rate_tolerance: 0.1, down_s: 15,
+      path: "/relay-stub", down_rate: 20, down_size: 1024, up_rate: 5, up_size: 64, rate_tolerance: 0.1, fps_tolerance: 1.5, down_s: 15,
       core1_tasks: ["render", "IDLE1", "ipc1"], unpinned_tasks: [],
     });
     expect(config.timeouts_s).toMatchObject({ wifi: 45, relay_connect: 45, reconnect: 45, liveness: 45 });
@@ -142,11 +142,17 @@ describe("the five tests (AC-14, AC-15)", () => {
     ["a slower picture", traffic({ fps: "50.00" }), {}, "below the baseline"],
     ["a picture ahead of its rate", traffic({ fps: "61.00" }), {}, "runs ahead"],
     ["a picture that stopped", traffic({ frames: 1500 }), {}, "frames did not rise"],
-    ["late frames", traffic({ late: 4 }), {}, "late rose by 4"],
+    ["late frames", traffic({ late: 11 }), {}, "late rose by 11, at most 10.5"],
+    ["a picture just past the margin", traffic({ fps: "58.40" }), {}, "below the baseline"],
     ["an older image", { traffic: [widgetStatus(SHA, 20), widgetStatus(SHA, 25)], close: [], down: [], again: [], silent: [] }, {}, "are missing"],
   ])("relay-traffic fails with %s", async (_name, over, rigOver, message) => {
     const outcomes = await run(boot(over), Object.assign(new FakeRelay(), rigOver));
     expect(outcomes["relay-traffic"]).toMatchObject(failing(message));
+  });
+
+  it("relay-traffic allows what sharing the caches costs, and the skipped frames that go with it (ADR 0019)", async () => {
+    const outcomes = await run(boot(traffic({ fps: "58.50", late: 10 })));
+    expect(outcomes["relay-traffic"]).toEqual({ status: "pass" });
   });
 
   it("relay-traffic waits for a window that is up throughout", async () => {

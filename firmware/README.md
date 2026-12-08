@@ -167,6 +167,10 @@ The status line ends with `net=<off|down|wifi|up> connects=<n> rx=<n> rx_bytes=<
 
 One limit of ESP-IDF's WebSocket transport: it accepts a masked frame from the server, which RFC 6455 forbids, and does not report it.
 
+### What traffic costs the picture
+
+Core 0 and core 1 share the ESP32-S3's instruction cache, data cache and the bus behind them, so what the network stack runs, the render loop fetches again. `sdkconfig.defaults` keeps that small: PSRAM at 80 MHz, code and constants run from it, and 64-byte data cache lines. A larger instruction cache would leave WiFi no internal RAM to start. What remains, measured on the test board, is about 1 frame a second of 49 while the rig's traffic flows, so the relay tests allow `expected.relay.fps_tolerance` (1.5 fps) below the baseline ([ADR 0019](../docs/decisions/0019-relay-traffic-rendering-margin.md)).
+
 ### The tasks of core 1
 
 The tasks line, printed once after WiFi first comes up, names every task pinned to core 1 and every task with no affinity. `tools/hil/board.json` lists what may be there:
