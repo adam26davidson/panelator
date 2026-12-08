@@ -103,7 +103,7 @@ set to a `rateLimited` notifier over a recorder, with the configuration's
 default windows (`hours: 4`, `repeatHours: 24`) and its sent map in the
 world's directory, as the spec 068 AC-7 test in `aws.test.ts` builds it.
 
-- AC-1. **Each change of state re-arms `aws-access`.** Given the block is
+- AC-1. Amended by [173-aws-commands-check-identity-quietly](../173-aws-commands-check-identity-quietly/spec.md) AC-1, applying once 173 is built: a quiet check, as the aws-check, aws and aws pull commands make, calls neither clear nor notify. **Each change of state re-arms `aws-access`.** Given the block is
   present, when `checkIdentity` finds the state changed (`on` or `reason`
   differs from `ctx.state`) and either the new state is on or the previous
   state was known (`ctx.state.on` was not `null` before the check), then it
