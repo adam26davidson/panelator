@@ -26,7 +26,7 @@ the previous process ended, the action log of the last 7 days, `skipped_lines`: 
 held a line it skipped or recovered (`file`, `skipped`, `recovered`, `offsets`, and `lines` when the
 whole file was read), and `unreadable_files`: one entry (`file`, `error`) per JSON state file this build
 could not read; its part of the input is empty (`disk_sweep` or `aws.cost` null, no
-`aws.reservations`), which says nothing about the disk or the account:
+`aws.reservations`, no entry in the agents' state), which says nothing about the disk or the account:
 {{events}}
 Parameters: {{parameters}}
 {{profile_instructions}}
@@ -97,7 +97,12 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   sweep and the next cost pull write new ones; until then the sweep or the pull fails on the file every
   tick); `aws/ledger.json` is never removed, because it holds the open reservations the cap check counts:
   it is restored by hand from the account's resources, and until then every reservation request fails on
-  it. A `state-file-unreadable` record in the service log for a file absent from this build's
+  it. For an agent's state file, `agents/<name>.json`, the scheduler skips that agent (not launched, its
+  events dropped) until the file reads again; the file is never removed while the agent is registered,
+  because the next tick would recreate it unpaused and lose the maintainer's `paused` and `paused_by`: it
+  is restored by hand as a valid agent state with `paused` and `paused_by` as the maintainer last set them
+  (the action log's last `pause_agent` or `resume_agent` for that agent, unpaused when there is none),
+  `next_run` the time of the repair, `pending_events` empty, `failures` 0 and `last_run` null. A `state-file-unreadable` record in the service log for a file absent from this build's
   `unreadable_files` is a file already repaired and is no finding.
 - Anything that needs a reviewed PR, funds, a credential or first contact with an outside party is a
   finding, not an action.
