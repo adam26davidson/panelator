@@ -9,6 +9,8 @@ import { transientCause } from "../src/chain/transient.ts";
 import { initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
 import { writeLedger } from "../src/state/ledger.ts";
 import type { Action, ChainState } from "../src/chain/types.ts";
+import { writeBlocked } from "../src/state/blocked.ts";
+import { writePaused } from "../src/state/paused.ts";
 import { driveChain, step, type DriverDeps } from "../src/chain/driver.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
@@ -18,7 +20,7 @@ import type { Question } from "../src/types.ts";
 import { mockGitHub, type Route } from "./helpers/mock-github.ts";
 import { validate } from "../src/schema/validate.ts";
 import { git, repoPair, withTopDesign } from "./helpers/repo-pair.ts";
-import { script, events, spec, type Scripted, scriptedAdapter, type RouteOver, ghRoutes, setup, plan, impl, settled, outside, approve, fakeSystemdRun, conflicting, steps, Q, at, writes, inputOf, commitIn, head, ledgerFile, onSpec7, prBehindMain, rateLimited, dnsFailure, patchFiles, mergeMainResolved, judgedAs, UNREACHABLE } from "./helpers/driver-harness.ts";
+import { script, events, spec, type Scripted, scriptedAdapter, type RouteOver, type PrOver, ghRoutes, setup, plan, impl, settled, outside, approve, fakeSystemdRun, conflicting, steps, Q, at, writes, inputOf, commitIn, head, ledgerFile, onSpec7, prBehindMain, rateLimited, dnsFailure, patchFiles, mergeMainResolved, judgedAs, UNREACHABLE, strayBranch, deletingRoutes, strayComment } from "./helpers/driver-harness.ts";
 
 // Spec 169 AC-8: `step` does not return its event, so the transition is passed through a spy that keeps it.
 vi.mock("../src/chain/machine.ts", async (importOriginal) => {
@@ -1392,7 +1394,7 @@ describe("driver: verify does not wait on a PR that conflicts with main (spec 09
   const routesFor = (sha: string, mergeable: boolean | null, checks: unknown[] = []): Route[] => [
     {
       method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/,
-      reply: () => ({ body: { number: 9, base: { ref: "main" }, head: { ref: "spec-7", sha }, html_url: "u", body: "", mergeable, mergeable_state: mergeable === false ? "dirty" : "unknown", merged: false, state: "open" } }),
+      reply: () => ({ body: { number: 9, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref: "spec-7", sha }, html_url: "u", body: "", mergeable, mergeable_state: mergeable === false ? "dirty" : "unknown", merged: false, state: "open" } }),
     },
     ...ghRoutes(sha, { headRef: "spec-7", checks, prs: { 9: { headRef: "spec-7" } } }),
   ];
@@ -1780,4 +1782,147 @@ describe("driver: a spec PR moves its spec (spec 071)", () => {
       expect(bodyPatch(m.gh)).toBeUndefined();
     }, 120_000);
   });
+});
+
+describe("driver: a PR a mismatched implement result names on another branch (spec 171)", () => {
+  const OTHER = "b".repeat(40);
+  const stray = (headSha: string) => ({ pr_number: 20, head_sha: headSha, tasks_done: ["T1"] });
+  const CLOSE = ["POST /repos/o/r/issues/20/comments", "PATCH /repos/o/r/pulls/20", "DELETE /repos/o/r/git/refs/heads/spec-7"];
+  const strayLogs = (logs: Record<string, unknown>[]) => logs.filter((l) => String(l.kind).startsWith("stray-pr"));
+
+  async function strayRun(opts: {
+    result?: (sha: string) => unknown;
+    pr?: PrOver;
+    push?: boolean;
+    routes?: Route[];
+    arrange?: (paths: Awaited<ReturnType<typeof setup>>["paths"], claim: Claim) => Promise<Claim | void>;
+  } = {}) {
+    let pair!: ReturnType<typeof repoPair>;
+    const env = await setup(
+      (sha) => ({ implement: [(opts.result ?? stray)(sha)] }),
+      (sha) => [...(opts.routes ?? []), ...deletingRoutes(() => pair, sha, { prs: { 20: { headRef: "spec-7", ...opts.pr } } })],
+      (p) => { pair = p; if (opts.push !== false) strayBranch(p, "spec-7", 20); },
+    );
+    const logs: Record<string, unknown>[] = [];
+    env.deps.log = (r) => { logs.push(r); };
+    let c = at(env.claim, { stage: "implement", plan: plan as never });
+    await writeClaim(env.paths, c);
+    c = (await opts.arrange?.(env.paths, c)) || c;
+    const r = await step(env.deps, c);
+    return { ...env, pair, logs, r };
+  }
+  const originHas = (pair: ReturnType<typeof repoPair>, branch: string) => git(pair.origin, "branch", "--list", branch).trim() !== "";
+  const failedAsToday = (claim: Claim) => {
+    expect(claim.state.history).toContain("implement attempt 1 failed: result: pr mismatch");
+    expect(claim.state).toMatchObject({ stage: "implement", attempt: 2, pr: null, chainErrors: 0 });
+  };
+
+  it.each([["the worktree head", (sha: string) => sha], ["another head (AC-2)", () => OTHER]])(
+    "saves, closes with a comment and deletes the stray PR when the result names %s (AC-1)", async (_name, headSha) => {
+      const { r, gh, paths, pair, logs, claim } = await strayRun({ result: (sha) => stray(headSha(sha)) });
+      failedAsToday(r.claim);
+      const saved = readdirSync(paths.patches).filter((f) => f.includes("stray-pr"));
+      expect(saved).toHaveLength(1);
+      expect(readFileSync(join(paths.patches, saved[0]), "utf8")).toContain("stray attempt");
+      expect(writes(gh)).toEqual(CLOSE);
+      expect(gh.calls.find((x) => x.url === "/repos/o/r/issues/20/comments")?.body).toEqual({ body: strayComment("spec-7", "issue-7") });
+      expect(gh.calls.find((x) => x.method === "PATCH" && x.url === "/repos/o/r/pulls/20")?.body).toEqual({ state: "closed" });
+      expect(originHas(pair, "spec-7")).toBe(false);
+      expect(strayLogs(logs)).toEqual([{ kind: "stray-pr-closed", issue: 7, pr: 20, branch: "spec-7", patch: join(paths.patches, saved[0]) }]);
+      expect(git(claim.worktree, "for-each-ref", "refs/remotes/origin/stray-pr-20")).toBe("");
+    }, 60_000);
+
+  it("logs a null patch when the PR held no commit outside origin/main (AC-1)", async () => {
+    const { logs, paths } = await strayRun({ push: false, arrange: async (_p, c) => { git(c.worktree, "push", "-q", "origin", "origin/main:refs/pull/20/head"); } });
+    expect(strayLogs(logs)).toEqual([{ kind: "stray-pr-closed", issue: 7, pr: 20, branch: "spec-7", patch: null }]);
+    expect(patchFiles(paths)).toEqual([]);
+  }, 60_000);
+
+  type Paths = Awaited<ReturnType<typeof setup>>["paths"];
+  const chain = (issue: number, patch: Partial<ChainState> = {}): ChainState => ({ ...initialChainState(issue), ...patch });
+  const claimOf = (claim: Claim, issue: number, patch: Partial<ChainState> = {}) => (paths: Paths) => writeClaim(paths, { ...claim, issue, state: chain(issue, patch) });
+  const otherClaim = (issue: number, patch: Partial<ChainState> = {}) => async (paths: Paths, c: Claim) => { await claimOf(c, issue, patch)(paths); };
+  const paused = (patch: Partial<ChainState>) => async (paths: Paths) => {
+    await writePaused(paths, { issue: 8, phase: "paused", nonce: "n", state: chain(8, patch), question: Q, asking_stage: "plan", question_comment_id: 1, asked_at: "2026-12-01T00:00:00Z", reminded: false, answer: null, reply_comment_id: null });
+  };
+  const blocked = (patch: Partial<ChainState>, pr: number) => async (paths: Paths, c: Claim) => {
+    await writeBlocked(paths, { issue: 8, state: chain(8, patch), worktree: c.worktree, since: "2026-12-01T00:00:00Z", condition: { kind: "board", main_sha: OTHER }, pr: { number: pr, head_sha: OTHER } });
+  };
+  const held = (branch: string) => [{ branch, head: OTHER }];
+  const pr20 = { number: 20, head_sha: OTHER };
+
+  it.each<[string, string, PrOver, ((paths: Paths, c: Claim) => Promise<Claim | void>)?]>([
+    ["another account's PR", "not the bot's", { author: "maintainer" }],
+    ["this chain's own branch", "own branch", { headRef: "issue-7" }],
+    ["another claim's branch", "claimed branch", { headRef: "issue-8" }, otherClaim(8)],
+    ["a parked PR's issue branch", "claimed branch", { headRef: "issue-8" }, otherClaim(8, { track: "spec", parkedPr: { number: 31, head_sha: OTHER } })],
+    ["a claim's held branch", "held branch", {}, otherClaim(8, { heldWork: held("spec-7") })],
+    ["this claim's held branch, not yet in its file", "held branch", {}, async (_p, c) => at(c, { heldWork: held("spec-7") })],
+    ["a claim's bound PR", "bound pr", {}, otherClaim(8, { pr: pr20 })],
+    ["a claim's parked PR", "bound pr", {}, otherClaim(8, { parkedPr: pr20 })],
+    ["a paused record's branch", "paused branch", {}, paused({ heldWork: held("spec-7") })],
+    ["a paused record's PR", "paused pr", {}, paused({ pr: pr20 })],
+    ["a blocked record's branch", "blocked branch", { headRef: "issue-8" }, blocked({}, 31)],
+    ["a blocked record's PR", "blocked pr", {}, blocked({}, 20)],
+  ])("keeps %s: %s (AC-3)", async (_name, reason, pr, arrange) => {
+    // A PR from the chain's own branch fails only on its head.
+    const result = reason === "own branch" ? () => stray(OTHER) : undefined;
+    const { r, gh, logs, paths, pair } = await strayRun({ pr, arrange, result });
+    expect(r.claim.state.history).toContain("implement attempt 1 failed: result: pr mismatch");
+    expect(writes(gh)).toEqual([]);
+    expect(strayLogs(logs)).toEqual([{ kind: "stray-pr-kept", issue: 7, pr: 20, branch: pr.headRef ?? "spec-7", reason }]);
+    expect(patchFiles(paths)).toEqual([]);
+    expect(originHas(pair, "spec-7")).toBe(true);
+  }, 60_000);
+
+  it.each<[string, PrOver]>([["closed", { state: "closed" }], ["merged", { merged: true }]])("leaves a %s PR alone, with no record (AC-3)", async (_name, pr) => {
+    const { gh, logs } = await strayRun({ pr });
+    expect(writes(gh)).toEqual([]);
+    expect(strayLogs(logs)).toEqual([]);
+  }, 60_000);
+
+  const boom = { status: 403, body: { message: "boom" } };
+  const failing = (method: string, path: RegExp): Route[] => [{ method, path, reply: () => boom }];
+  const corrupt = (dir: "claims" | "paused" | "blocked") => async (paths: Paths) => { writeFileSync(join(paths[dir], "8.json"), "{"); };
+
+  it.each<[string, Parameters<typeof strayRun>[0], number]>([
+    ["reading the PR", { routes: failing("GET", /^\/repos\/o\/r\/pulls\/20$/) }, 0],
+    ["listing the paused records", { arrange: corrupt("paused") }, 0],
+    ["listing the blocked records", { arrange: corrupt("blocked") }, 0],
+    ["fetching its head", { push: false }, 0],
+    ["commenting", { routes: failing("POST", /^\/repos\/o\/r\/issues\/20\/comments$/) }, 1],
+    ["closing", { routes: failing("PATCH", /^\/repos\/o\/r\/pulls\/20$/) }, 2],
+    ["deleting the branch", { routes: failing("DELETE", /^\/repos\/o\/r\/git\/refs\/heads\/.+$/) }, 3],
+  ])("keeps the failure as it is when %s throws, and takes no later step (AC-4)", async (_name, opts, taken) => {
+    // A head that is not the worktree's: prBound does not read the PR, so only the cleanup meets the failing read.
+    const { r, gh, logs, paths } = await strayRun({ ...opts, result: () => stray(OTHER) });
+    failedAsToday(r.claim);
+    expect(writes(gh)).toEqual(CLOSE.slice(0, taken));
+    expect(strayLogs(logs)).toEqual([{ kind: "stray-pr-cleanup-failed", issue: 7, pr: 20, msg: expect.any(String) }]);
+    expect(await readClaim(paths, 7)).not.toBeNull();
+  }, 60_000);
+
+  it("keeps the failure as it is when listing claims throws (AC-4)", async () => {
+    // Written while the stage runs, so nothing before the cleanup reads it.
+    let claims = "";
+    const { r, gh, logs } = await strayRun({
+      arrange: async (paths) => { claims = paths.claims; },
+      result: () => () => { writeFileSync(join(claims, "8.json"), "{"); return stray(OTHER); },
+    });
+    failedAsToday(r.claim);
+    expect(writes(gh)).toEqual([]);
+    expect(strayLogs(logs)).toEqual([{ kind: "stray-pr-cleanup-failed", issue: 7, pr: 20, msg: expect.any(String) }]);
+  }, 60_000);
+
+  it("does not run the cleanup for a fix result that fails with pr mismatch (AC-5)", async () => {
+    const env = await setup(() => ({ fix: [{ head_sha: OTHER, addressed: [0] }] }));
+    const logs: Record<string, unknown>[] = [];
+    env.deps.log = (r) => { logs.push(r); };
+    const c = at(env.claim, { stage: "fix", plan: plan as never, pr: { number: 9, head_sha: env.sha }, pendingFixInput: "x" });
+    await writeClaim(env.paths, c);
+    const r = await step(env.deps, c);
+    expect(r.claim.state.history).toContain("fix attempt 1 failed: result: pr mismatch");
+    expect(writes(env.gh)).toEqual([]);
+    expect(strayLogs(logs)).toEqual([]);
+  }, 60_000);
 });
