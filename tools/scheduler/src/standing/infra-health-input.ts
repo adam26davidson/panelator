@@ -31,8 +31,8 @@ async function awsInput(aws:AwsContext|undefined,tryRead:Tolerant):Promise<Infra
   reservations:open.map(r=>({id:r.id,what:r.what,expected_monthly_usd:r.expected_monthly_usd,by:r.by,at:r.at,...(r.scale?{scale:r.scale}:{})}))};
 }
 const DAY_MS=86400000;
-/** Spec 064 AC-5: the service log lines the agent reads. */
-const LOG_KINDS=(kind:unknown)=>typeof kind==='string'&&(['tick','stopped','resumed'].includes(kind)||kind.startsWith('disk-sweep')||kind==='jsonl-skipped-lines'||kind==='state-file-unreadable');
+/** Spec 064 AC-5, spec 164 AC-6: the service log lines the agent reads. */
+const LOG_KINDS=(kind:unknown)=>typeof kind==='string'&&(['tick','stopped','resumed','tick-overran'].includes(kind)||kind.startsWith('disk-sweep')||kind==='jsonl-skipped-lines'||kind==='state-file-unreadable');
 export async function buildInfraHealthInput(d:{paths:StatePaths;freeSpace?:(path:string)=>Promise<FreeSpace>;log?:(rec:Record<string,unknown>)=>void;aws?:AwsContext},events:StandingEvent[],since:string|null,now:Date) {
  const read=d.freeSpace??statfsFreeSpace;
  const free_space:{path:string;free_bytes:number|null;free_inodes:number|null;error?:string}[]=[];
