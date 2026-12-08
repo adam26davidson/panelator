@@ -1105,15 +1105,17 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   if (out.outcome !== "ok") {
     await undoRebase();
     const reason = out.reason ?? out.outcome;
+    // Spec 169 AC-5: only a kill at the wall-clock budget is marked; `bounds`, `failed` and an invalid result are not.
+    const timedOut = out.outcome === "timeout" ? { timeout: true as const } : {};
     // Spec 053 AC-1: a run the harness stopped before its result keeps the commits it left for the retry or the rescue.
     if (stage === "implement" && out.stopped && state.pr === null && (await commitsPatch(claim.worktree, "origin/main")).trim()) {
       const held = await holdWork(deps, claim, stage, reason);
       // Spec 124 AC-4: the failure is taken only once nothing before the return can throw.
       state.resumeSession = null;
-      return { type: "stage_failed", stage, reason, head: held };
+      return { type: "stage_failed", stage, reason, head: held, ...timedOut };
     }
     state.resumeSession = null;
-    return { type: "stage_failed", stage, reason };
+    return { type: "stage_failed", stage, reason, ...timedOut };
   }
 
   // Spec 015 AC-10: on disk before the result is checked, so a throw from here on checks it again rather than running again.

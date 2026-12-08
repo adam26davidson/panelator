@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Octokit } from "octokit";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
 import { transientCause } from "../src/chain/transient.ts";
 import { initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
@@ -19,6 +19,13 @@ import { mockGitHub, type Route } from "./helpers/mock-github.ts";
 import { validate } from "../src/schema/validate.ts";
 import { git, repoPair, withTopDesign } from "./helpers/repo-pair.ts";
 import { script, events, spec, type Scripted, scriptedAdapter, type RouteOver, ghRoutes, setup, plan, impl, settled, outside, approve, fakeSystemdRun, conflicting, steps, Q, at, writes, inputOf, commitIn, head, ledgerFile, onSpec7, prBehindMain, rateLimited, dnsFailure, patchFiles, mergeMainResolved, judgedAs, UNREACHABLE } from "./helpers/driver-harness.ts";
+
+// Spec 169 AC-8: `step` does not return its event, so the transition is passed through a spy that keeps it.
+vi.mock("../src/chain/machine.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/chain/machine.ts")>();
+  return { ...actual, transition: vi.fn(actual.transition) };
+});
+const lastEvent = () => vi.mocked(transition).mock.lastCall![1];
 
 describe("driveChain", () => {
   it("runs a full chain to done, applying labels and recording a merge (AC-1, AC-3, AC-14)", async () => {
@@ -361,10 +368,21 @@ describe("driveChain", () => {
       usage: () => ({ cost_usd: null, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 0, tool_calls: 0 }),
     });
     const planning = (await step(deps, claim)).claim;
-    await step(deps, planning);
+    const timedOut = await step(deps, planning);
+    // Spec 169 AC-8: the driver marks the wall-clock timeout, and the plan is run again without counting it.
+    expect(lastEvent()).toMatchObject({ type: "stage_failed", stage: "plan", timeout: true });
+    expect(timedOut.claim.state).toMatchObject({ stage: "plan", attempt: 1, timeoutRetries: 1, planFailures: 0 });
     expect(stopped[0]).toBe("panelator-stage-7-plan-1-20261012T120000");
     expect(seenRunIds[0]).toBe("7-plan-1-20261012T120000");
     expect(readdirSync(paths.runs)).toContain("7-plan-1-20261012T120000");
+  }, 60_000);
+
+  it("does not mark a run that exits non-zero as a timeout (spec 169 AC-8)", async () => {
+    const { deps, claim } = await setup(() => ({ plan: [] }));
+    const planning = (await step(deps, claim)).claim;
+    await step(deps, planning);
+    expect(lastEvent()).toMatchObject({ type: "stage_failed", stage: "plan" });
+    expect(lastEvent()).not.toHaveProperty("timeout");
   }, 60_000);
 
   it("fails a plan whose domain names a profile that does not exist, retrying once then escalating (I4; spec 006 AC-1)", async () => {
