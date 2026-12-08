@@ -1,0 +1,52 @@
+/* A placement's layer and the drawing rules of widget ABI 0.1 ("The layer and the drawing rules", "Assets"). These
+ * are the calls a module's arguments reach: any i32 is legal, every write is inside the layer and a call's cost is
+ * bounded by the layer's size. Portable: no ESP-IDF and no WAMR header. */
+#ifndef PANELATOR_PC_LAYER_H
+#define PANELATOR_PC_LAYER_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PC_LAYER_BYTES_PER_LED 4U
+#define PC_LAYER_MAX_SIDE 4096U
+
+typedef struct {
+  uint32_t width;  /* 1 to PC_LAYER_MAX_SIDE */
+  uint32_t height; /* 1 to PC_LAYER_MAX_SIDE */
+  uint8_t* pixels; /* width * height * 4 bytes: red, green, blue, alpha */
+} pc_layer_t;
+
+/* Frames of raw RGB, rows top to bottom, one after another. */
+typedef struct {
+  const char* name;
+  const uint8_t* rgb; /* width * height * frames * 3 bytes */
+  uint32_t width;
+  uint32_t height;
+  uint32_t frames;
+} pc_asset_t;
+
+size_t pc_layer_bytes(const pc_layer_t* layer);
+
+/* A colour is 0xRRGGBBAA; a draw call sets the pixels it covers, alpha included. */
+void pc_layer_fill(pc_layer_t* layer, uint32_t color);
+void pc_layer_pixel(pc_layer_t* layer, int64_t x, int64_t y, uint32_t color);
+void pc_layer_line(pc_layer_t* layer, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t color);
+void pc_layer_rect(pc_layer_t* layer, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color, bool filled);
+void pc_layer_circle(pc_layer_t* layer, int32_t cx, int32_t cy, int32_t r, uint32_t color, bool filled);
+
+/* The asset of this name (name_len bytes, not terminated), or NULL. */
+const pc_asset_t* pc_asset_find(const pc_asset_t* assets, size_t count, const uint8_t* name, size_t name_len);
+
+/* draw_image: 0 when drawn, -1 for no asset (NULL), -2 for a frame that does not exist. */
+int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame, int32_t x, int32_t y);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

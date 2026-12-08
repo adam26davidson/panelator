@@ -1,6 +1,6 @@
 // Static facts about the workflows and the image file (spec 106 AC-1, AC-7, AC-8).
 import { readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -16,7 +16,10 @@ describe("the image file and the one build script (AC-1)", () => {
   it("is named by no workflow and no other script", () => {
     const files = [
       ...readdirSync(join(root, ".github/workflows")).map((f) => `.github/workflows/${f}`),
-      ...readdirSync(join(root, "firmware/scripts")).map((f) => `firmware/scripts/${f}`),
+      // every script, those of firmware/scripts/wasm/ (spec 130 AC-6) included
+      ...readdirSync(join(root, "firmware/scripts"), { recursive: true, withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => relative(root, join(e.parentPath, e.name))),
     ];
     expect(files.length).toBeGreaterThan(3);
     for (const f of files) expect(read(f), f).not.toContain("espressif/idf");
@@ -27,6 +30,12 @@ describe("the image file and the one build script (AC-1)", () => {
     expect(sh).toContain("idf.py");
     expect(sh).toContain("id -u");
     expect(sh).toContain("PANELATOR_COMMIT");
+    // spec 128 AC-12: the widgets, the fixtures and in aot the modules are built before the container.
+    const container = sh.indexOf("exec docker run");
+    for (const step of ["sdk/rust/build-widgets.sh", "panelator-assemble-fixtures", "build-wamrc.sh", "compile-aot.sh"]) {
+      expect(sh.indexOf(step), step).toBeGreaterThan(-1);
+      expect(sh.indexOf(step), step).toBeLessThan(container);
+    }
   });
 });
 
@@ -64,7 +73,16 @@ describe("ci.yml (AC-7)", () => {
     const host = steps.find((s) => s.run === "firmware/scripts/check-host.sh");
     expect(host).toBeDefined();
     expect(host.if).toBeUndefined();
-    const build = steps.find((s) => s.run === "firmware/scripts/build.sh");
+    // Both modes, two runs of build.sh in one step (spec 128 AC-13).
+    const build = steps.find((s) => s.run?.includes("firmware/scripts/build.sh"));
+    expect(build.run.trim().split("\n").map((l: string) => l.trim())).toEqual([
+      "PANELATOR_WASM_MODE=interp firmware/scripts/build.sh",
+      "PANELATOR_WASM_MODE=aot firmware/scripts/build.sh",
+    ]);
+    const cache = steps[steps.indexOf(build) - 1];
+    expect(cache.uses).toMatch(/^actions\/cache@[0-9a-f]{40}$/);
+    expect(cache.with.path).toBe("~/.cache/panelator-wamrc");
+    expect(cache.with.key).toContain("hashFiles('firmware/wamr-commit.txt', 'firmware/scripts/build-wamrc.sh')");
     expect(build.if).toContain("steps.firmware_changes.outputs.build == 'true'");
     expect(build.env.PANELATOR_COMMIT).toContain("github.event.pull_request.head.sha");
     const detect = steps.find((s) => s.id === "firmware_changes");
@@ -84,6 +102,24 @@ describe("hil.yml (AC-8)", () => {
     expect(wf.on.push.branches).toEqual(["main"]);
     expect(wf.on.schedule).toEqual([{ cron: "17 */6 * * *" }]);
     expect(wf.on.workflow_dispatch.inputs.soak).toMatchObject({ type: "boolean", default: false });
+  });
+  it("takes the mode on a dispatch only, and an aot run writes hil-aot, never hil (spec 128 AC-13)", () => {
+    expect(wf.on.workflow_dispatch.inputs.mode).toMatchObject({ type: "choice", options: ["interp", "aot"], default: "interp" });
+    const b = wf.jobs.build;
+    expect(b.env.PANELATOR_WASM_MODE).toBe("${{ inputs.mode || 'interp' }}");
+    const runs = b.steps.map((s: any) => s.run ?? s.uses);
+    expect(runs.indexOf("rustup toolchain install")).toBeGreaterThan(0);
+    const cache = b.steps.find((s: any) => s.uses?.startsWith("actions/cache@"));
+    expect(cache.with.path).toBe("~/.cache/panelator-wamrc");
+    expect(runs.indexOf(cache.uses)).toBeLessThan(runs.indexOf("firmware/scripts/build.sh"));
+    expect(board.env.MODE).toBe("${{ inputs.mode || 'interp' }}");
+    expect(board.env.CHECK_NAME).toBe(
+      "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'aot' && !inputs.soak && 'hil-aot' || 'hil' }}",
+    );
+    const harness = board.steps.filter((s: any) => s.run?.includes("cli.ts"));
+    expect(harness).toHaveLength(3);
+    for (const step of harness) expect(step.run).toContain('--check-name "$CHECK_NAME"');
+    expect(harness[1].run).toContain('--mode "$MODE"');
   });
   it("has the concurrency group per pull request or commit, never cancelling", () => {
     expect(wf.concurrency).toEqual({

@@ -68,7 +68,8 @@ world) finds:
 - `tools/scheduler/test/spec.test.ts`: the real
   `specs/001-scheduler-core/spec.md` through `parseSpec`, the parser the
   spec-present gate uses for every spec's sections;
-- `web/simulator/src/abi.test.ts` (run through `web/checks.test.ts`): reads
+- `web/simulator/src/abi.test.ts` (run through `web/checks.test.ts`) and
+  `tools/hil/test/firmware-wasm.test.ts` (on `main` since spec 128): read
   `docs/widget-abi.md`. That document is not one a spec PR edits, so it is
   outside the documentation-only set (AC-2) and its change runs the whole
   suite.
