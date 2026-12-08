@@ -396,7 +396,9 @@ static void wait_ms_while_up(uint32_t ms) {
   const uint32_t losses = net_wifi_losses();
   const uint64_t until = now_us() + (uint64_t)ms * 1000U;
   while (now_us() < until && net_wifi_up() && net_wifi_losses() == losses) {
-    vTaskDelay(pdMS_TO_TICKS(POLL_MIN_MS));
+    /* Not a tick at a time: every wake of core 0 costs core 1 some of the caches they share. */
+    const uint64_t left_ms = (until - now_us()) / 1000U;
+    vTaskDelay(pdMS_TO_TICKS(left_ms < POLL_MIN_MS ? POLL_MIN_MS : left_ms > POLL_MAX_MS ? POLL_MAX_MS : left_ms));
   }
 }
 

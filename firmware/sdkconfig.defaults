@@ -36,6 +36,9 @@ CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
 CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 CONFIG_FREERTOS_TIMER_TASK_AFFINITY_CPU0=y
+# Socket calls run in the caller under a lock instead of passing a message to the tcpip task and back: less code and
+# fewer switches for each frame on the wire, so less is evicted from the shared caches (spec 182 AC-14, ADR 0019).
+CONFIG_LWIP_TCPIP_CORE_LOCKING=y
 # The task list of the tasks line.
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 # esp-tls honours its trust hook, which sets the one configured CA (main/relay.c), only with this on; no bundle is
