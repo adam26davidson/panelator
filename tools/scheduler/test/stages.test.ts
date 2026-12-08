@@ -151,6 +151,13 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(t).toContain("you have no shell");
     expect(t).not.toContain("when every check succeeded");
   });
+  it("review.md says how a numbered criterion of the profile section is cited (spec 176 AC-2)", () => {
+    const t = read("review").replace(/\s+/g, " ");
+    expect(t).toContain(
+      "a repository rule (rule:<where>) and give a concrete failure scenario with file and line. " +
+        "A numbered criterion of the review criteria in the profile section is a repository rule: cite it as `rule:<the criteria file's path> criterion N`, in the form that section gives; a bare `criterion N` fails validation.",
+    );
+  });
   for (const n of ["plan", "review", "question-check"]) {
     it(`${n}.md never tells a stage to run pnpm test without a shell condition (spec 017 AC-4)`, () => {
       const backend = resolveProfile(agentsDir, "backend").instructions;
