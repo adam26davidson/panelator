@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { agentsDir } from "../src/config.ts";
+import { statePaths } from "../src/state/paths.ts";
 
 // Spec 088: the service entry point's configuration-error path (exit 78), run as systemd runs it.
 const bin = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "scheduler.ts");
@@ -127,6 +128,44 @@ describe("panelator-scheduler claude login-expiry (spec 118 AC-6)", () => {
     expect(run(status(true, "2099-01-01T00:00:00.000Z"), 1)).toEqual([1, "", "auth status unreadable"]);
     expect(run("boom", 3)).toEqual([1, "", "auth status unreadable"]);
   }, 90_000);
+});
+
+describe("panelator-scheduler aws-check and aws while AWS is off (spec 173 AC-2, AC-3)", () => {
+  it("prints the reason and leaves no log line, notification or contact event", () => {
+    const root = mkdtempSync(join(tmpdir(), "bin-aws-off-"));
+    const config = join(root, "config.json");
+    const paths = statePaths(join(root, "state"));
+    writeFileSync(config, JSON.stringify({
+      repo: "o/r", maintainer: "m", state_dir: paths.root,
+      app: { id: 1, installation_id: 1, private_key_path: join(root, "key.pem"), bot_login: "bot[bot]" },
+      credentials: { dir: join(root, "credentials") }, telegram: { credentials_path: join(root, "telegram.json") },
+      aws: { profile: "panelator-delivery", account_id: "123456789012", region: "us-east-2" },
+    }));
+    // A fake `aws` first on PATH: the session has expired.
+    writeFileSync(join(root, "aws"), "#!/bin/sh\necho 'The SSO session has expired' >&2\nexit 255\n", { mode: 0o755 });
+    const env: Record<string, string | undefined> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AWS_")));
+    Object.assign(env, { HOME: root, PATH: `${root}:${process.env.PATH}` });
+    const run = (command: string) => spawnSync(process.execPath, [bin, command, "--config", config], { encoding: "utf8", timeout: 25_000, env });
+    const reason = "aws sts get-caller-identity failed: The SSO session has expired";
+
+    for (let i = 0; i < 3; i++) {
+      const check = run("aws-check");
+      expect(check.status, check.stderr).toBe(1);
+      expect(check.stdout).toContain(`matches configuration (account 123456789012): no (${reason})`);
+    }
+    const status = run("aws");
+    expect(status.stdout, status.stderr).toContain(`aws: off: ${reason}`);
+
+    const lines = (file: string): Record<string, unknown>[] => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+    const log = lines(paths.serviceLog);
+    expect(log.filter((l) => l.kind === "aws-off" || l.kind === "aws-on")).toEqual([]);
+    expect(log.filter((l) => l.label === "aws-access")).toEqual([]);
+    const events = existsSync(paths.events) ? readdirSync(paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => lines(join(paths.events, f))) : [];
+    expect(events.filter((e) => e.kind === "maintainer.contact")).toEqual([]);
+    const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+    expect(JSON.parse(read(paths.telegramOutbox) || "[]")).toEqual([]);
+    expect(read(paths.notifySent)).not.toContain("0:aws:aws-access");
+  }, 120_000);
 });
 
 describe("cred-exec for a provider: aws entry (spec 068 AC-1)", () => {
