@@ -7,6 +7,7 @@
 #include "panelator_core.h"
 #include "pc_pacing.h"
 #include "pc_pattern.h"
+#include "pn_runtime.h"
 #include "tasks.h"
 
 /* The shortest block between frames: also after an overrun the idle task of this core gets to run. */
@@ -35,13 +36,25 @@ static void block_until(uint64_t when_us) {
   (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 }
 
-static void count_frame(uint32_t took_us, uint64_t skipped) {
+static void count_frame(uint32_t took_us, uint64_t skipped, const pn_frame_t* widgets) {
   portENTER_CRITICAL(&s_lock);
   s_counters.frames++;
   s_counters.window_frames++;
   s_counters.late += skipped;
   if (took_us > s_counters.frame_us_max) {
     s_counters.frame_us_max = took_us;
+  }
+  s_counters.window_us_sum += took_us;
+  s_counters.widgets = widgets != NULL;
+  if (widgets != NULL) {
+    if (widgets->widgets_us > s_counters.widgets_us_max) {
+      s_counters.widgets_us_max = widgets->widgets_us;
+    }
+    if (widgets->compose_us > s_counters.compose_us_max) {
+      s_counters.compose_us_max = widgets->compose_us;
+    }
+    s_counters.overruns = widgets->overruns;
+    s_counters.stopped = widgets->stopped;
   }
   portEXIT_CRITICAL(&s_lock);
 }
@@ -56,16 +69,27 @@ static void render_task(void* arg) {
     console_line(line);
   }
 
+  /* WAMR is initialised and called on this task only (spec 128 AC-11). */
+  const bool widgets = pn_runtime_start();
+  if (widgets) {
+    pn_runtime_loop_begins();
+  }
+
   const pc_pace_grid_t grid = {.t0_us = now_us(), .hz = s_setup.line.config->content_hz};
   uint64_t frame = 0;
   for (;;) {
     const uint64_t start = now_us();
-    pc_pattern_draw(s_setup.fb, frame);
+    pn_frame_t stepped = {0};
+    if (widgets) {
+      stepped = pn_runtime_frame(frame, s_setup.fb);
+    } else {
+      pc_pattern_draw(s_setup.fb, frame);
+    }
     panel_present(s_setup.fb);
     const uint64_t end = now_us();
 
     const pc_pace_t next = pc_pace_next(grid, (pc_pace_done_t){.now_us = end, .last_frame = frame});
-    count_frame((uint32_t)(end - start), next.skipped);
+    count_frame((uint32_t)(end - start), next.skipped, widgets ? &stepped : NULL);
     frame = next.frame;
     /* A frame is drawn from the deadline before its own, so it is presented by its own. */
     block_until(pc_pace_deadline(grid, frame - 1U));
@@ -86,6 +110,9 @@ render_counters_t render_take_counters(void) {
   const render_counters_t snapshot = s_counters;
   s_counters.window_frames = 0;
   s_counters.frame_us_max = 0;
+  s_counters.window_us_sum = 0;
+  s_counters.widgets_us_max = 0;
+  s_counters.compose_us_max = 0;
   portEXIT_CRITICAL(&s_lock);
   return snapshot;
 }

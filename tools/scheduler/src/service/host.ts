@@ -29,7 +29,15 @@ export interface Paused { since: string; cause: string; probes: number; next_pro
  * Spec 104: `restart_pending_since` is when this process's pending self-restart began; while it is pending the scheduler
  * resumes no claim, so the next process records the interval as `restart` downtime.
  */
-export interface HostState { paused: Paused | null; last_seen_at: string | null; downtime: Downtime[]; restart_pending_since?: string }
+export interface HostState {
+  paused: Paused | null;
+  last_seen_at: string | null;
+  downtime: Downtime[];
+  restart_pending_since?: string;
+  /** Spec 162 AC-1, AC-2: when the latest service process started, and how the latest one that stopped did. */
+  started_at?: string;
+  last_stop?: { at: string; reason: string };
+}
 
 const emptyState = (): HostState => ({ paused: null, last_seen_at: null, downtime: [] });
 
@@ -80,6 +88,32 @@ export async function writeHostState(paths: StatePaths, state: HostState): Promi
   const tmp = `${paths.host}.tmp`;
   await writeFile(tmp, JSON.stringify(state, null, 2));
   await rename(tmp, paths.host);
+}
+
+export interface PreviousEnd { previous: string; previous_at?: string; error?: string }
+
+function previousEnd({ started_at, last_stop, last_seen_at }: HostState): PreviousEnd {
+  if (!started_at) return { previous: "none" };
+  if (last_stop && Date.parse(last_stop.at) >= Date.parse(started_at)) return { previous: last_stop.reason, previous_at: last_stop.at };
+  return { previous: "unclean", ...(last_seen_at ? { previous_at: last_seen_at } : {}) };
+}
+
+/** Spec 162 AC-1: says how the previous service process ended and saves this one's start. */
+export async function recordStart(paths: StatePaths, now: Date): Promise<PreviousEnd> {
+  let state: HostState;
+  try {
+    state = await readHostState(paths);
+  } catch (e) {
+    return { previous: "unknown", error: (e as Error).message };
+  }
+  await writeHostState(paths, { ...state, started_at: now.toISOString() });
+  return previousEnd(state);
+}
+
+/** Spec 162 AC-1: the `started` record of the service log; no failure here stops the start. */
+export async function logStart(paths: StatePaths, now: Date, write: (rec: Record<string, unknown>) => void): Promise<void> {
+  const end = await recordStart(paths, now).catch((e): PreviousEnd => ({ previous: "unknown", error: (e as Error).message }));
+  write({ kind: "started", ...end });
 }
 
 function withDowntime(state: HostState, interval: Downtime, now: number): HostState {
@@ -161,17 +195,22 @@ export class HostMonitor {
    * logged once per run of failures, and the next save writes the whole current state.
    */
   async #save(next: HostState): Promise<void> {
-    this.#s = next;
-    const p = this.#queue.then(() => writeHostState(this.#d.paths, next));
-    this.#queue = p.catch(() => {});
     try {
-      await p;
+      await this.#write(next);
       this.#saveFailed = false;
     } catch (e) {
       if (!isSpaceFailure(e)) throw e;
       if (!this.#saveFailed) this.#d.write({ kind: "error", error: `host state: ${(e as Error).message}` });
       this.#saveFailed = true;
     }
+  }
+
+  /** Takes `next` as the state and writes it after the saves already queued. */
+  #write(next: HostState): Promise<void> {
+    this.#s = next;
+    const p = this.#queue.then(() => writeHostState(this.#d.paths, next));
+    this.#queue = p.catch(() => {});
+    return p;
   }
 
   /** Loads the state; called by the loop at the start of each tick, so the synchronous readers below see the log. */
@@ -368,6 +407,12 @@ export class HostMonitor {
     const interval: Downtime = { from: s.last_seen_at, to: now.toISOString(), reason: "stopped" };
     await this.#save(withDowntime(s, interval, now.getTime()));
     this.#d.write({ kind: "downtime", ...interval, ms, reason: "stopped" });
+  }
+
+  /** Spec 162 AC-2: how this process stopped, for the next one. Every failure is thrown: the caller reports it. */
+  async recordStop(reason: string): Promise<void> {
+    const s = await this.#state();
+    await this.#write({ ...s, last_stop: { at: this.#d.now().toISOString(), reason } });
   }
 
   /** AC-6: written at the end of every tick. */
