@@ -143,6 +143,9 @@ attempts of the same plan key), as spec 028's apply tests do.
   `, from an earlier attempt`, does not say "This plan has no items.", and
   `filed` holds that one issue. Given a first run with no items and no crash,
   then the body still says "This plan has no items." and `filed` is `[]`.
+  Given a first run whose only item has class `invalid`, then the `## Items`
+  section reads "None.", does not say "This plan has no items.", the item is
+  listed under `## Deferred`, and `filed` is `[]`.
 - AC-4. **Only open App-authored item issues of the plan key are swept.**
   Given, beside a retry of AC-1's shape, an open issue authored by someone
   other than the App whose body carries an item marker of the plan key, an
@@ -180,8 +183,10 @@ amended text, so the mark has no "applying once" clause.
     in `linked`), then a stable sort of `linked` by `index`;
   - `render` writes `, from an earlier attempt` after the kind (and after
     `, existing issue`, which a swept issue never has) for an `earlier` entry,
-    and chooses between the list and "This plan has no items." by whether the
-    list it renders is empty (`linked` when given, else `plan.items`);
+    and writes "This plan has no items." only when `plan.items` is empty and
+    `linked` is not given or is empty; otherwise it writes the list, which
+    reads "None." when it is empty (a result whose items are all deferred,
+    with nothing swept, as today);
   - `filed` at step 6 is built as today from `linked`. `ApplyOutcome`,
     `ApplyDeps` and the GitHub operations called (spec 028 AC-8) are
     unchanged.
