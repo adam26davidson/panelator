@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { checkCredentialNames } from "../src/credentials/catalogue.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
 import { agentsDir, repoRoot } from "../src/config.ts";
 import { isSensitive } from "../src/gates/index.ts";
-import { implementationProfiles, listProfiles, readSensitiveGlobs, resolveProfile } from "../src/profiles/resolve.ts";
+import { criteriaCitation, implementationProfiles, listProfiles, readSensitiveGlobs, resolveProfile } from "../src/profiles/resolve.ts";
 
 describe("profiles", () => {
   it("lists the committed v0 profiles", () => {
@@ -62,6 +63,34 @@ describe("profiles", () => {
     expect(() => checkCredentialNames({}, { profiles: { x: ["nope"] }, agents: {} })).toThrow(/profile x.*nope/);
     expect(() => checkCredentialNames({}, { profiles: {}, agents: { a: ["nope"] } })).toThrow(/agent a.*nope/);
     for (const n of listProfiles(agentsDir)) expect(resolveProfile(agentsDir, n).credentials).toEqual([]);
+  });
+  it("puts the criteria path and citation form before each criteria file's text (spec 176 AC-1)", () => {
+    const withCriteria: string[] = [];
+    for (const name of listProfiles(agentsDir)) {
+      const dir = join(agentsDir, "profiles", name);
+      const file = (parse(readFileSync(join(dir, "profile.yaml"), "utf8")) as { review_criteria?: unknown }).review_criteria;
+      const got = resolveProfile(agentsDir, name).reviewCriteria;
+      if (typeof file !== "string") {
+        expect(got, name).toBeUndefined();
+        continue;
+      }
+      withCriteria.push(name);
+      const path = `agents/profiles/${name}/${file}`;
+      const paragraph = `Review criteria: \`${path}\`. A finding that rests on one of the numbered criteria below cites it as \`rule:${path} criterion N\`, with N its number (for example \`rule:${path} criterion 2\`); a bare \`criterion N\` does not validate.`;
+      expect(criteriaCitation(name, file), name).toBe(paragraph);
+      expect(got, name).toBe(`${paragraph}\n\n${readFileSync(join(dir, file), "utf8")}`);
+    }
+    expect(withCriteria).toEqual(["design", "firmware", "security", "spec", "web-ui", "widget"]);
+    expect(resolveProfile(agentsDir, "spec").reviewCriteria).toContain("rule:agents/profiles/spec/review-criteria.md criterion N");
+    expect(resolveProfile(agentsDir, "backend").reviewCriteria).toBeUndefined();
+  });
+  it("names the repository path in the citation whatever agentsDir is (spec 176 AC-1)", () => {
+    const root = mkdtempSync(join(tmpdir(), "prof-"));
+    mkdirSync(join(root, "profiles", "x"), { recursive: true });
+    writeFileSync(join(root, "profiles", "x", "profile.yaml"), "name: x\ntools: [Read]\ncredentials: []\nreview_criteria: c.md\n");
+    writeFileSync(join(root, "profiles", "x", "c.md"), "1. one\n");
+    expect(resolveProfile(root, "x").reviewCriteria).toBe(`${criteriaCitation("x", "c.md")}\n\n1. one\n`);
+    expect(resolveProfile(root, "x").reviewCriteria).not.toContain(root);
   });
   it("resolves security with review criteria", () => {
     const p = resolveProfile(agentsDir, "security");

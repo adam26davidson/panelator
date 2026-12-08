@@ -67,7 +67,10 @@ protected maintainer decision, must cite a maintainer answer. Only an id listed 
 verified counts as a citation; an id listed as not verified, or not listed, does not.
 
 Every finding must cite an acceptance criterion (AC-n) or a repository rule (rule:<where>)
-and give a concrete failure scenario with file and line. Style preferences are not findings.
+and give a concrete failure scenario with file and line. A numbered criterion of the review
+criteria in the profile section is a repository rule: cite it as
+`rule:<the criteria file's path> criterion N`, in the form that section gives; a bare
+`criterion N` fails validation. Style preferences are not findings.
 Verdict is approve, changes_requested, or escalate. Write the JSON result to {{result_path}}:
 { "verdict": "...", "findings_on_pr": [{ "criterion": "AC-3", "file": "...", "line": 12, "scenario": "..." }], "declined_to_judge": [], "escalation": { "kind": "product" | "technical" | "capability" | "other", "question": "...", "options": [{ "label": "...", "cost": "..." }], "recommendation": "..." }, "findings": [] }
 `declined_to_judge` is an array of strings, one sentence each, naming what you could not judge

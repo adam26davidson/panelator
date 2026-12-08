@@ -1008,6 +1008,7 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
     await writeClaim(sensitive.paths, c);
     const first = await step(sensitive.deps, c);
     expect(inputOf(sensitive.paths, "7-review-").profile_instructions).toMatch(/^Spec profile\./);
+    expect(inputOf(sensitive.paths, "7-review-").profile_instructions).toContain("rule:agents/profiles/spec/review-criteria.md criterion N");
     expect(first.claim.state).toMatchObject({ stage: "review", securityPass: true });
     const second = await step(sensitive.deps, first.claim);
     const reviews = readdirSync(sensitive.paths.runs).filter((d) => d.startsWith("7-review-")).sort();
@@ -1015,6 +1016,7 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
     const profiles = reviews.map((d) => JSON.parse(readFileSync(join(sensitive.paths.runs, d, "input.json"), "utf8")).profile_instructions as string);
     expect(profiles.some((p) => p.startsWith("Security review profile."))).toBe(true);
     expect(profiles.some((p) => p.startsWith("Spec profile."))).toBe(true);
+    expect(profiles.find((p) => p.startsWith("Security review profile."))).toContain("rule:agents/profiles/security/review-criteria.md criterion N");
     expect(second.claim.state.stage).toBe("merge");
 
     const plain = await setup(() => ({ review: [approve] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "spec-7", head: sha } } }), onSpec7);

@@ -17,6 +17,12 @@ export function implementationProfiles(agentsDir: string): string[] {
   return listProfiles(agentsDir).filter((n) => !STAGE_PROFILES.includes(n));
 }
 
+// The path is the repository's, not agentsDir's: it is what a finding cites (spec 176 AC-1).
+export function criteriaCitation(name: string, file: string): string {
+  const path = `agents/profiles/${name}/${file}`;
+  return `Review criteria: \`${path}\`. A finding that rests on one of the numbered criteria below cites it as \`rule:${path} criterion N\`, with N its number (for example \`rule:${path} criterion 2\`); a bare \`criterion N\` does not validate.`;
+}
+
 export function resolveProfile(agentsDir: string, name: string): Profile {
   const dir = join(agentsDir, "profiles", name);
   if (!/^[a-z][a-z0-9-]*$/.test(name) || !existsSync(join(dir, "profile.yaml"))) throw new Error(`unknown profile: ${name}`);
@@ -33,7 +39,7 @@ export function resolveProfile(agentsDir: string, name: string): Profile {
     instructions: existsSync(join(dir, "instructions.md")) ? readFileSync(join(dir, "instructions.md"), "utf8") : "",
     tools,
     credentials: y.credentials as string[],
-    reviewCriteria: criteriaFile ? readFileSync(join(dir, criteriaFile), "utf8") : undefined,
+    reviewCriteria: criteriaFile ? `${criteriaCitation(name, criteriaFile)}\n\n${readFileSync(join(dir, criteriaFile), "utf8")}` : undefined,
   };
 }
 
