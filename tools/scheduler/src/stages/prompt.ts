@@ -24,6 +24,8 @@ export interface StageInput {
   answered_questions?: string;
   reported_actions?: string;
   held_work?: string;
+  /** Spec 175 AC-3: the accounts this run may `@`-mention. */
+  mention_accounts: string;
   result_path: string;
   profile_instructions: string;
 }
@@ -68,6 +70,8 @@ export function renderPrompt(template: string, input: StageInput): string {
     result_path: input.result_path,
     profile_instructions: input.profile_instructions,
   };
+  // Spec 175 AC-3: no default; a template that needs the list and gets none is refused below.
+  if (input.mention_accounts !== undefined) values.mention_accounts = input.mention_accounts;
   return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
     if (!(key in values)) throw new Error(`unknown placeholder {{${key}}}`);
     return values[key];

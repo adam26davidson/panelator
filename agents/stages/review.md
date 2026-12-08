@@ -137,6 +137,18 @@ only. A `404` or `403` from `gh` or `git` on another repository means ask first:
 question with a `first_contact` request, and a write there also needs a `credential` request. The
 `gh` shim refuses nothing itself; GitHub answers.
 
+**Mentions.** Writing `@` before a GitHub account or team name, anywhere this run writes text
+that may reach GitHub (an issue or PR title or body, a comment, a review or review comment, a
+commit message, and every field of your result that the scheduler posts, such as a question or a
+finding), sends that account a notification. Contacting an account other than those listed here
+is a first contact, which the maintainer approves first (design section 8, ADR 0022). The
+accounts you may mention are {{mention_accounts}}. Write any other account or team name, and any
+placeholder, role, package scope or code that starts with `@`, in backticks or without the `@`:
+GitHub makes no mention inside a code span or code block. When the work needs
+to reach another account, raise a capability question with a `first_contact` request whose
+`party` is `github:<login>` (or `github:<org>/<team>`) and whose `channel` is `github-mention`,
+with `why` and the full `message` you would post.
+
 **Follow-up.** When the maintainer's answer is present but the reply asks for more detail
 or asks something back, do not guess: return verdict escalate with an `escalation` holding
 the follow-up question, with `"follow_up": true` and `"reply_quote"` set to the words of

@@ -175,6 +175,17 @@ says which you would pick and why. The scheduler posts your wording, not the ask
 and keeps the asking agent's kind. Leave `question` out on `decide_yourself` and on `incomplete`. Every capability question you word gives each
 option who carries it out (the maintainer, or agents and how) and what reply ends the wait.
 
+**Mentions.** Writing `@` before a GitHub account or team name, anywhere this run writes text
+that may reach GitHub (an issue or PR title or body, a comment, a review or review comment, a
+commit message, and every field of your result that the scheduler posts, such as a question or a
+finding), sends that account a notification. Contacting an account other than those listed here
+is a first contact, which the maintainer approves first (design section 8, ADR 0022). The
+accounts you may mention are {{mention_accounts}}. Write any other account or team name, and any
+placeholder, role, package scope or code that starts with `@`, in backticks or without the `@`:
+GitHub makes no mention inside a code span or code block. A question you let
+through is posted as written, so a mention in it of an account outside that list is a reason to
+send it back.
+
 Write the JSON result to {{result_path}}:
 { "verdict": "send" | "decide_yourself" | "incomplete", "reasoning": "...", "protected_change": true, "question": { "kind": "product" | "technical" | "capability", "question": "...", "options": [{ "label": "...", "cost": "..." }], "recommendation": "..." }, "findings": [] }
 `protected_change` is optional and belongs only to a `send`, as described above.

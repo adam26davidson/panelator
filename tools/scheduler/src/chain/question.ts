@@ -1,5 +1,6 @@
 import type { Question } from "../types.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
+import { mentionName } from "../contacts/mentions.ts";
 
 /** C9: a leaf module, so the paused-record code and the driver share the comment format without importing the machine. */
 
@@ -90,7 +91,10 @@ export function actOnAnswer(request: { type: string } | undefined, answer: strin
   return { action: "none", outcome: "text" };
 }
 
-export function approvedAnswer(party: string): string {
+export function approvedAnswer(party: string, channel: string, repo: string): string {
+  // Spec 175 AC-4: a mention is a channel the stage can use at once.
+  const name = channel === "github-mention" ? mentionName(party) : null;
+  if (name !== null) return `approved (recorded; you may @mention ${name} on ${repo})`;
   return `approved (recorded; no channel can reach ${party} yet: a credential that can is a credential request)`;
 }
 

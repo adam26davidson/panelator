@@ -84,6 +84,7 @@ describe("committed stage definitions", () => {
 describe("the design stage (spec 029)", () => {
   const defs = loadStageDefinitions(`${agentsDir}/stages`);
   const input = {
+    mention_accounts: "`@m`",
     issue: { number: 7, title: "Console", body: "Spec: specs/030-console/spec.md" }, spec: "# spec", result_path: "/tmp/r.json", profile_instructions: "Design profile.",
     spec_path: "specs/030-console/spec.md", design_problem: "missing home.tablet.png", viewports: "mobile 390x844, tablet 820x1180, desktop 1440x900",
   };
@@ -126,6 +127,7 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(areas).toContain("`agents/`");
   });
   const full = {
+    mention_accounts: "`@m`",
     issue: { number: 7, title: "Add thing", body: "Spec: specs/010-thing/spec.md" },
     spec: "# spec",
     plan: { verdict: "ready" as const, domain: "backend", tasks: [] },
@@ -326,6 +328,7 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
 
 describe("renderPrompt", () => {
   const input = {
+    mention_accounts: "`@m`",
     issue: { number: 7, title: "Add thing", body: "Spec: specs/010-thing/spec.md" },
     spec: "# spec",
     result_path: "/tmp/r.json",
@@ -393,7 +396,7 @@ describe("renderPrompt", () => {
 });
 
 describe("{{pr_body}} (spec 080)", () => {
-  const base = { issue: { number: 1, title: "t", body: "b" }, spec: "S", result_path: "/r", profile_instructions: "p" };
+  const base = { mention_accounts: "`@m`", issue: { number: 1, title: "t", body: "b" }, spec: "S", result_path: "/r", profile_instructions: "p" };
   const pr = { number: 9, head_sha: "a".repeat(40), url: "u" };
   const render = (input: Parameters<typeof renderPrompt>[1]) => renderPrompt("<{{pr_body}}>", input);
   it("renders none, none, empty and the body (AC-1)", () => {

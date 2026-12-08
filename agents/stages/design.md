@@ -113,6 +113,18 @@ is already open from that branch, push to it. Its body starts with `Refs #<issue
 screen with its three renders inline (markdown images). Never use `Closes`, `Fixes` or `Resolves` (or any
 other closing keyword) for any issue: the issue stays open for the implementation.
 
+**Mentions.** Writing `@` before a GitHub account or team name, anywhere this run writes text
+that may reach GitHub (an issue or PR title or body, a comment, a review or review comment, a
+commit message, and every field of your result that the scheduler posts, such as a question or a
+finding), sends that account a notification. Contacting an account other than those listed here
+is a first contact, which the maintainer approves first (design section 8, ADR 0022). The
+accounts you may mention are {{mention_accounts}}. Write any other account or team name, and any
+placeholder, role, package scope or code that starts with `@`, in backticks or without the `@`:
+GitHub makes no mention inside a code span or code block. When the work needs
+to reach another account, raise a capability question with a `first_contact` request whose
+`party` is `github:<login>` (or `github:<org>/<team>`) and whose `channel` is `github-mention`,
+with `why` and the full `message` you would post.
+
 Write the JSON result to {{result_path}}, in exactly one of these shapes:
 { "verdict": "designed", "spec_path": "specs/NNN-slug/spec.md", "pr_number": <n>, "head_sha": "<40 hex>", "screens": [{ "name": "<screen>", "stories": ["<story id>"], "renders": ["<png path>", "..."] }], "findings": [] }
 { "verdict": "question", "question": { "kind": "product" | "technical" | "capability", "question": "...", "options": [{ "label": "...", "cost": "..." }], "recommendation": "..." }, "findings": [] }

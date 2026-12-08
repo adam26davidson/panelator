@@ -252,9 +252,9 @@ describe('requests, alerts and the credential check (spec 099 section 6)', () =>
   const FAKE_CREDS = join(import.meta.dirname, 'helpers', 'fake-systemd-creds');
   const cred = { type: 'credential', name: 'telegram-bot', provider: 'telegram', access: ['send messages'], setup: ['create the bot', 'cred set telegram-bot'] };
   const firstContact = { type: 'first_contact', party: 'example.org', channel: 'email', why: 'a question only they can answer', message: 'Hello\nthere' };
-  async function requestWorld(request: Record<string, unknown>) {
+  async function requestWorld(request: Record<string, unknown>, implementFirst: unknown[] = []) {
     let w!: ChainWorld; const a = agents(() => w);
-    w = await chainWorld({ files: repoFiles(), results: { plan: [{ escalation: { ...ask('capability', 'Can you do it?'), request } }, PLAN], implement: [a.implement(9)], review: [APPROVE], 'question-check': [SEND] } });
+    w = await chainWorld({ files: repoFiles(), results: { plan: [{ escalation: { ...ask('capability', 'Can you do it?'), request } }, PLAN], implement: [...implementFirst, a.implement(9)], review: [APPROVE], 'question-check': [SEND, ...implementFirst.map(() => SEND)] } });
     const server = await fakeTelegram();
     w.deps.telegram = telegramChannel(new TelegramClient('SECRET', 42, server.url));
     const { CredentialStore } = await import('../src/credentials/store.ts');
@@ -304,6 +304,29 @@ describe('requests, alerts and the credential check (spec 099 section 6)', () =>
       const { readParties } = await import('../src/contacts/gate.ts');
       expect((await readParties(w.paths)).map((p) => p.party)).toEqual(['example.org']);
       expect(w.gh.unmatched).toEqual([]);
+      expect(w.mergeRequests).toEqual([9]);
+    } finally { await server.close(); }
+  }, 120000);
+  it('an approved github-mention party is named to later stage prompts, until contacts remove (spec 175 AC-4, AC-5)', async () => {
+    const { w, server } = await requestWorld({ ...firstContact, party: 'github:octo-cat', channel: 'github-mention' }, [{ escalation: { ...ask('capability', 'Can you add funds?'), request: fundsReq } }]);
+    // implement pauses once more, so the party can be removed between two stage runs of the same chain.
+    const seen = (stage: string) => inputsOf(w, stage).map((i) => i.mention_accounts);
+    const promptOf = (prefix: string) => readFileSync(join(w.paths.runs, readdirSync(w.paths.runs).find((d) => d.startsWith(prefix))!, 'prompt.md'), 'utf8');
+    const base = `\`@${w.cfg.maintainer}\` (the maintainer), \`@${w.cfg.app.bot_login}\` (the App)`;
+    try {
+      await w.tick();
+      expect(seen('plan')).toEqual([base]);
+      const entry = await press(w, server, 1);
+      expect(entry).toMatchObject({ outcome: 'approved', answer: `approved (recorded; you may @mention octo-cat on ${w.cfg.repo})` });
+      expect(seen('implement')).toEqual([`${base}, \`@octo-cat\``]);
+      expect(promptOf('7-implement-')).toContain(`${base}, \`@octo-cat\``);
+      const { contactsCommand } = await import('../src/contacts/commands.ts');
+      expect((await contactsCommand('remove', 'github:octo-cat', { paths: w.paths, now: () => new Date() })).exitCode).toBe(0);
+      w.reply('Approved');
+      await w.tick();
+      expect(seen('review')).toEqual([base]);
+      expect(promptOf('7-review-')).toContain(base);
+      expect(promptOf('7-review-')).not.toContain('octo-cat`');
       expect(w.mergeRequests).toEqual([9]);
     } finally { await server.close(); }
   }, 120000);
