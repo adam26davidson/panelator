@@ -67,6 +67,8 @@ with no end date: the sweep reads the same file first, fails on it each tick
 
 ### The fix
 
+> Amended by [178-unreadable-agent-state-skips-the-agent](../178-unreadable-agent-state-skips-the-agent/spec.md) section 1: an unreadable `agents/<name>.json` is also skipped by the tick, the event fan-out and the infra health input, and reported in `unreadable_files`.
+
 *(agent's call)* Two parts.
 
 1. **Every whole-file read names its file.** One reader,
@@ -149,7 +151,7 @@ array or number.
   or valid file, then each returns what it returns today. Callers are
   unchanged: one that caught the error before (`console/state.ts`,
   `quota/book.ts`, the sweep's running-agent check) still does.
-- AC-3. **The infra health input reports an unreadable file and goes on.**
+- AC-3. Amended by [178-unreadable-agent-state-skips-the-agent](../178-unreadable-agent-state-skips-the-agent/spec.md) AC-5: an unreadable agent state file is listed in `unreadable_files` and left out of `agents` instead of throwing. **The infra health input reports an unreadable file and goes on.**
   Given a state root whose `disk-sweep.json` is 64 NUL bytes, and an `aws`
   context with a block whose `aws/cost.json` is empty and whose
   `aws/ledger.json` is a truncated document, when
@@ -167,7 +169,7 @@ array or number.
   `schemas/scheduler/infra-health-input.json` lists `unreadable_files` as
   required, an array of objects with required string `file` and `error`, and
   the built input validates.
-- AC-4. **The run reaches the model, and a failure names its file.** A
+- AC-4. Amended by [178-unreadable-agent-state-skips-the-agent](../178-unreadable-agent-state-skips-the-agent/spec.md) AC-5: in the second case the run reaches the adapter with the other agent's file in `unreadable_files`. **The run reaches the model, and a failure names its file.** A
   `standing.test.ts` (or `standing-wakes.test.ts`) case runs the
   infra-health agent through `runStandingAgent` with a scripted adapter over
   a state root whose `disk-sweep.json` is NUL bytes, and asserts the adapter
@@ -177,7 +179,7 @@ array or number.
   agent's state file NUL bytes (the infra-health agent's own is valid) and
   asserts the run fails before the adapter with an error text (the run's
   recorded and logged error) that contains that file's path.
-- AC-5. **Infra health knows what an unreadable file is.**
+- AC-5. Amended by [178-unreadable-agent-state-skips-the-agent](../178-unreadable-agent-state-skips-the-agent/spec.md) AC-6: the repair names `agents/<name>.json` too. **Infra health knows what an unreadable file is.**
   `agents/standing/infra-health.md` describes `unreadable_files` beside
   `skipped_lines` and adds one limit: each entry of `unreadable_files` is a
   finding, one per file per run, with `what` "unreadable state file <file>"
