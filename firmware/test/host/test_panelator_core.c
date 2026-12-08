@@ -52,7 +52,8 @@ static void test_status_exact(void) {
   int n = pc_format_status(buf, sizeof buf, &s);
   const char* want = "panelator status sha=" SHA40
                      " uptime_s=15 resets=2 free_heap=214000 free_psram=8300000 frames=899 late=1 fps=60.00 frame_us_max=2100"
-                     " frame_us_avg=900 widgets_us_max=700 compose_us_max=800 overruns=2 stopped=1";
+                     " frame_us_avg=900 widgets_us_max=700 compose_us_max=800 overruns=2 stopped=1"
+                     " net=off connects=0 rx=0 rx_bytes=0 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0";
   TEST_ASSERT_EQUAL_STRING(want, buf);
   TEST_ASSERT_EQUAL_INT((int)strlen(want), n);
 }

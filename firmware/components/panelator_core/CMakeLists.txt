@@ -4,7 +4,7 @@ set(fonts_c "${CMAKE_CURRENT_BINARY_DIR}/pc_fonts_generated.c")
 set(font_dir "${CMAKE_CURRENT_LIST_DIR}/../../../sdk/conformance/fonts")
 set(font_gen "${CMAKE_CURRENT_LIST_DIR}/../../scripts/gen_fonts.py")
 idf_component_register(SRCS "panelator_core.c" "pc_panel.c" "pc_fb.c" "pc_pacing.c" "pc_pattern.c" "pc_compose.c" "pc_sha256.c"
-                            "pc_lines.c" "wasm/pc_layer.c" "wasm/pc_text.c" "${fonts_c}"
+                            "pc_lines.c" "pc_net.c" "pc_cbor.c" "pc_net_lines.c" "wasm/pc_layer.c" "wasm/pc_text.c" "${fonts_c}"
                        INCLUDE_DIRS "include" "wasm")
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
   idf_build_get_property(python PYTHON)
