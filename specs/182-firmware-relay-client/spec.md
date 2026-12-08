@@ -257,7 +257,7 @@ AC-17 on the runner.
 
 **On the board** (the design's "Firmware is tested on the board")
 
-- AC-13. **What the suite expects is configuration.** `tools/hil/board.json`
+- AC-13. Amended by [183-flip-wait-outside-the-frame](../183-flip-wait-outside-the-frame/spec.md) AC-2, applying once 183 is built: `core1_tasks` also names `present`, the panel's flip task. **What the suite expects is configuration.** `tools/hil/board.json`
   gains `expected.relay`:
   `{ "path": "/relay-stub", "down_rate": 20, "down_size": 1024, "up_rate": 5, "up_size": 64, "rate_tolerance": 0.1, "down_s": 15, "core1_tasks": ["render", "IDLE1", "ipc1"], "unpinned_tasks": [] }`
   and the timeouts `wifi` (45 s, from the conformance line, or from the

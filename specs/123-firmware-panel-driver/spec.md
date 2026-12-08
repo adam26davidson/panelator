@@ -204,7 +204,7 @@ configuration")
 
 **The framebuffer and the content loop** (product spec 3)
 
-- AC-7. **A full RGB framebuffer, refreshed independently of content.** The
+- AC-7. Amended by [183-flip-wait-outside-the-frame](../183-flip-wait-outside-the-frame/spec.md) AC-1: `panel_present` waits only for the previous flip, copies, and hands its own flip to the present task without waiting for it. **A full RGB framebuffer, refreshed independently of content.** The
   portable type `pc_fb_t` is the framebuffer's size in LEDs and one buffer of
   3 bytes a LED (red, green, blue, 8 bits each), row-major from the top-left
   LED, allocated once at start from the panel configuration. Its portable
@@ -216,7 +216,7 @@ configuration")
   takes part in it. Given the render task presents late or stops presenting,
   then the panel keeps showing the last presented frame at the same refresh
   rate.
-- AC-8. **Two cores, one task table.** `firmware/main/tasks.h` holds the one
+- AC-8. Amended by [183-flip-wait-outside-the-frame](../183-flip-wait-outside-the-frame/spec.md) AC-2: the panel's `present` task, which only waits for the flip, is on core 1 beside the render task. **Two cores, one task table.** `firmware/main/tasks.h` holds the one
   table of the firmware's tasks: name, core, priority and stack size. The
   render task (`render`) is pinned to core 1; the networking core is core 0,
   where ESP-IDF runs its own main task (pinned there in `sdkconfig.defaults`)
@@ -269,7 +269,7 @@ configuration")
   to right, the line's column for frame numbers 0, 1 and one full wrap, that
   two calls with the same inputs give equal buffers, and the 20% bound over
   one full wrap of the line.
-- AC-11. **The status line reports the content loop.** The status line of
+- AC-11. Amended by [183-flip-wait-outside-the-frame](../183-flip-wait-outside-the-frame/spec.md) AC-4: a frame's present ends when `panel_present` returns, which no longer includes the wait for that frame's own flip. **The status line reports the content loop.** The status line of
   spec 106 AC-4 gains, at its end and in this order,
   `frames=<n> late=<n> fps=<n.nn> frame_us_max=<n>`: `frames` the frames
   presented since boot; `late` the frames skipped since boot (AC-9); `fps`

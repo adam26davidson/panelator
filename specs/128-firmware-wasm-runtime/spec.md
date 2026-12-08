@@ -253,7 +253,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
 
 **On the device** (product spec 3, 3.2)
 
-- AC-11. **The render task runs the widgets.** The Kconfig choice
+- AC-11. Amended by [183-flip-wait-outside-the-frame](../183-flip-wait-outside-the-frame/spec.md) AC-2: the panel's `present` task, which only waits for the flip, is also on core 1. **The render task runs the widgets.** The Kconfig choice
   `PANELATOR_CONTENT` is `widgets` (default) or `pattern` (spec 123's test
   pattern, kept for bringing up a panel). With `widgets`, each frame of
   spec 123 AC-9's loop is: step the live scene at the frame's number
