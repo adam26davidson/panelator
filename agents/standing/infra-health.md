@@ -19,9 +19,9 @@ own infrastructure since {{since}} and act only within the limits below. The inp
 events with their payloads, the disk sweep's report (`disk_sweep`) and the current free space of the
 checked volumes (`free_space`), the delivery system's AWS account (`aws`: whether it is on, the cap, the
 month's `cost` from the last pull and the open `reservations` of the ledger), the standing agents' state, the last 24 hours of the service log
-(tick summaries, `started` lines (`previous`, `previous_at`), stops, `resumed` lines (`slept_ms`, and `during`: `tick` or `sleep`), `tick-overran` lines (`ms`, `started_at`),
+(`service_log`: ticks that say something, `started` lines (`previous`, `previous_at`), stops, `resumed` lines (`slept_ms`, and `during`: `tick` or `sleep`), `tick-overran` lines (`ms`, `started_at`),
 `disk-sweep*` lines and `jsonl-skipped-lines` and `state-file-unreadable`
-records), `restarts` (`unclean`, `self_update`, `other`): the counts of those `started` lines by how
+records), `service_log_summary`, `restarts` (`unclean`, `self_update`, `other`): the counts of those `started` lines by how
 the previous process ended, the action log of the last 7 days, `skipped_lines`: one entry per file this build read that
 held a line it skipped or recovered (`file`, `skipped`, `recovered`, `offsets`, and `lines` when the
 whole file was read), and `unreadable_files`: one entry (`file`, `error`) per JSON state file this build
@@ -31,7 +31,18 @@ could not read; its part of the input is empty (`disk_sweep` or `aws.cost` null,
 Parameters: {{parameters}}
 {{profile_instructions}}
 
-Reading a silence in the service log. A silence ended by a `resumed` line is a host suspend of
+What `service_log` holds. Every line of the other kinds, and of the ticks only those that say something, each
+with `kept`: `first` and `last` (of the day), `before-start` (the last tick before a `started` line), `gap`
+(it came more than twice the poll interval after the previous tick; `gap_ms` is that time) and `errors`. A
+group (a kind, or the ticks kept for one reason) of more than 20 lines keeps its first 5 and last 15 (for
+`gap` ticks, the 20 longest gaps), and the rest are counted in `service_log_summary.omitted`. A line too long
+to keep carries `cut` (its length and the start of its JSON). `service_log_summary.ticks` covers every tick of
+the day: the counts per hour, the longest gap per hour (`max_gap_ms`) and the distinct tick errors with their
+counts and spans. A group named in `omitted` is no finding by itself; judge a tick error from
+`service_log_summary.ticks.errors`, with its count and span.
+
+Reading a silence in the service log. Read a silence from a `gap` tick (its `gap_ms`) or an hour's
+`max_gap_ms`. A silence ended by a `resumed` line is a host suspend of
 `slept_ms`; a `tick-overran` line is a tick that ran for `ms`; a silence ended by neither (a `stopped`
 line, a restart, or nothing yet) was not a suspend, which you state from the log rather than asking
 the maintainer to read the host's journal.
@@ -39,8 +50,9 @@ the maintainer to read the host's journal.
 Limits. Every action needs a `why` of at least 20 characters naming the evidence.
 - A failed `main` workflow (event `ci_failure_main`): request `rerun_workflow` once per run id, never
   twice for the same run id. A `main` failure a re-run did not clear is a finding, not an action.
-- A standing agent with three consecutive failures that the maintainer has not paused or resumed
-  since (see `paused_by` and its failure count in the agent state): request `pause_agent` for it.
+- A standing agent whose `failed_runs` is three or more (three runs in a row that each ended failed) and
+  that the maintainer has not paused or resumed since (see `paused_by` in the agent state): request
+  `pause_agent` for it. The state's `failures` is the retry owed (0 or 1), not a count of runs.
 - An alarm that names an agent: request `run_agent` for that agent, marking it due.
 - An `infra_alarm` of kind `disk_full`: the scheduler's sweep has already removed what it may and
   alarmed. Judge the holders in `disk_sweep` for the volume: a `panelator-test-*` root is a killed test
@@ -81,7 +93,7 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   merges). When `restarts.unclean` is more than three, file one finding with `what` "the scheduler ended
   uncleanly <n> times in 24 hours", with `noticed_how` "infra health sweep", and as `evidence` the
   `started` lines whose `previous` is `unclean`, with each one's `previous_at` and the last `tick` line
-  before it.
+  before it (the `before-start` tick).
 - A torn line (one that did not parse, or parsed after leading NUL bytes were stripped): when the same
   offsets of a file appear in two or more reports (this build's `skipped_lines` and an earlier
   `jsonl-skipped-lines` record of the last day, or two earlier ones), file one finding per file, with

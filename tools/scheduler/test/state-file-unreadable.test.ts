@@ -14,7 +14,7 @@ it("builds the infra health input over NUL-filled state files, reporting each, a
   const paths = w.ctx.paths;
   for (const file of [paths.diskSweep, paths.awsCost, paths.awsLedger]) writeFileSync(file, NULS);
   const logs: Record<string, unknown>[] = [];
-  const input = await buildInfraHealthInput({ paths, freeSpace: async () => ({ bytes: 5, inodes: null }), log: (r) => logs.push(r), aws: w.ctx }, [], null, NOW);
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }), log: (r) => logs.push(r), aws: w.ctx }, [], null, NOW);
   const files = [paths.diskSweep, paths.awsLedger, paths.awsCost];
   expect(input.unreadable_files.map((u) => u.file)).toEqual(files);
   for (const u of input.unreadable_files) expect(u.error).toContain(u.file);

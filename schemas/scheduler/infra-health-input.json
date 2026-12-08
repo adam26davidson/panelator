@@ -9,6 +9,55 @@
     "free_space": { "type": "array" },
     "agents": { "type": "object" },
     "service_log": { "type": "array" },
+    "service_log_summary": {
+      "type": "object",
+      "required": ["ticks", "omitted"],
+      "additionalProperties": false,
+      "properties": {
+        "ticks": {
+          "type": "object",
+          "required": ["count", "with_errors", "first_at", "last_at", "gap_threshold_ms", "hours", "errors", "errors_other"],
+          "additionalProperties": false,
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "with_errors": { "type": "integer", "minimum": 0 },
+            "first_at": { "type": ["string", "null"], "format": "date-time" },
+            "last_at": { "type": ["string", "null"], "format": "date-time" },
+            "gap_threshold_ms": { "type": "integer", "minimum": 0 },
+            "hours": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["hour", "ticks", "with_errors", "max_gap_ms"],
+                "additionalProperties": false,
+                "properties": {
+                  "hour": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}$" },
+                  "ticks": { "type": "integer", "minimum": 0 },
+                  "with_errors": { "type": "integer", "minimum": 0 },
+                  "max_gap_ms": { "type": "integer", "minimum": 0 }
+                }
+              }
+            },
+            "errors": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["error", "ticks", "first_at", "last_at"],
+                "additionalProperties": false,
+                "properties": {
+                  "error": { "type": "string" },
+                  "ticks": { "type": "integer", "minimum": 0 },
+                  "first_at": { "type": "string", "format": "date-time" },
+                  "last_at": { "type": "string", "format": "date-time" }
+                }
+              }
+            },
+            "errors_other": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "omitted": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } }
+      }
+    },
     "restarts": {
       "type": "object",
       "required": ["unclean", "self_update", "other"],
@@ -72,6 +121,6 @@
       }
     }
   },
-  "required": ["since", "events", "disk_sweep", "free_space", "agents", "service_log", "restarts", "actions", "aws", "skipped_lines", "unreadable_files"],
+  "required": ["since", "events", "disk_sweep", "free_space", "agents", "service_log", "service_log_summary", "restarts", "actions", "aws", "skipped_lines", "unreadable_files"],
   "additionalProperties": true
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {mkdtemp,readFile,writeFile} from 'node:fs/promises';
@@ -13,6 +13,9 @@ import {registryActionsCheck,KINDS} from '../src/actions/index.ts';
 import type {GitHubClient} from '../src/github/client.ts';
 import { loadRegistry, parseDuration, renderStandingPrompt } from '../src/standing/registry.ts';
 import { agentsDir } from '../src/config.ts';
+import {runStandingAgent} from '../src/standing/run.ts';
+import {readJsonLines} from '../src/state/jsonl.ts';
+import {standingWorld,RATE_LIMITED,type Scripted} from './helpers/e2e-routes.ts';
 const text = `---
 name: test
 kind: standing
@@ -156,6 +159,15 @@ it('emit with an excluded agent delivers to every other subscriber and changes n
  await expect(emit(paths,registry,'nope',{},now,'findings-filer')).rejects.toThrow('unknown event nope');
 });
 
+describe('failed_runs in the agent state (spec 181 AC-7)',()=>{
+ it('is an optional non-negative integer',async()=>{
+  const {paths}=await stateSetup();const s=(await readAgentState(paths,'findings-filer'))!;
+  expect(s.failed_runs).toBeUndefined();
+  await writeAgentState(paths,'findings-filer',{...s,failed_runs:4});
+  expect((await readAgentState(paths,'findings-filer'))?.failed_runs).toBe(4);
+  for(const bad of [-1,1.5])await expect(writeAgentState(paths,'findings-filer',{...s,failed_runs:bad})).rejects.toThrow(/invalid agent state/);
+ });
+});
 describe('agent state is checked before it is written (spec 086 AC-5)',()=>{
  const good={last_run:null,next_run:null,pending_events:[],paused:false,paused_by:null,failures:0};
  it('rejects invalid states and leaves the file unchanged',async()=>{
@@ -192,4 +204,64 @@ describe('the reflection agents (spec 028 AC-1 to AC-3)', () => {
       expect(out).toContain('never post to GitHub');
     }
   });
+});
+
+describe('a prompt that is too long is not retried, and failed runs are counted (spec 181 AC-6, AC-7)',()=>{
+ const TOO_LONG='Prompt is too long · the request is ~1182119 tokens (limit 1000000)';
+ const AGENT='operator';
+ /** A world in which only `operator` runs; a scripted `undefined` fails with `reason`. */
+ async function world(results:Scripted[],reason?:string){
+  const w=await standingWorld({[AGENT]:results});
+  const logs:Record<string,unknown>[]=[];w.deps.log=r=>{logs.push(r as Record<string,unknown>);};
+  if(reason)w.deps.adapterFor=()=>({...w.adapter,judge:(e:unknown[],exit:number|null,t:boolean)=>{const j=w.adapter.judge(e,exit,t);return j.reason==='exit'?{...j,reason}:j;}});
+  for(const name of Object.keys(w.registry).filter(n=>n!==AGENT))await writeAgentState(w.paths,name,{...(await readAgentState(w.paths,name))!,paused:true,paused_by:'maintainer'});
+  const state=async()=>(await readAgentState(w.paths,AGENT))!;
+  const wake=async()=>runStandingAgent({...w.deps,parameters:w.parameters},w.registry[AGENT]!,await state());
+  const tick=async()=>{await w.scheduler.tick();for(let i=0;i<1000&&w.scheduler.active;i++)await new Promise(r=>setTimeout(r,25));};
+  const runs=()=>w.adapter.runs.filter(r=>r.stage===AGENT);
+  const recorded=async()=>(await readJsonLines<{kind:string;payload:{outcome:string;error?:string}}>(join(w.paths.events,'2026-10.jsonl'))).filter(e=>e.kind==='agent.run');
+  const findings=async()=>(await readJsonLines<{finding:Record<string,string>}>(w.paths.findingsQueue)).map(f=>f.finding);
+  return {w,logs,state,wake,tick,runs,recorded,findings};
+ }
+ it.each([0,1])('reports at once with failures at %i: one launch, one finding, one notification',async(failures)=>{
+  const t=await world([undefined,{summary:'never'}],TOO_LONG);
+  const event={event:'merge',payload:{},at:'2026-10-01T00:00:00.000Z'};
+  await writeAgentState(t.w.paths,AGENT,{...(await t.state()),failures,pending_events:[event]});
+  const due=new Date('2026-10-01T02:00:00Z');t.w.setNow(due);
+  await t.tick();
+  expect(t.runs()).toHaveLength(1);
+  expect((await t.recorded()).map(e=>e.payload)).toMatchObject([{outcome:'failed',error:TOO_LONG}]);
+  const dir=readdirSync(t.w.paths.runs).find(d=>d.startsWith('standing-operator'))!;
+  const input_bytes=Buffer.byteLength(JSON.stringify(JSON.parse(readFileSync(join(t.w.paths.runs,dir,'input.json'),'utf8'))));
+  expect(t.logs.filter(l=>l.kind==='standing-no-retry')).toEqual([{kind:'standing-no-retry',agent:AGENT,reason:'prompt too long',input_bytes}]);
+  expect(await t.state()).toMatchObject({failures:0,failed_runs:1,pending_events:[],next_run:'2026-10-01T03:00:00.000Z',last_run:{outcome:'failed'}});
+  expect(await t.findings()).toEqual([{what:'standing agent operator failed without retry: prompt too long',where:'agents/standing/operator.md',evidence:`${TOO_LONG}; input_bytes ${input_bytes}`,noticed_how:'standing run prompt too long'}]);
+  expect(t.w.notifications).toHaveLength(1);
+  expect(t.w.notifications[0]).toMatchObject({issue:0,gate:'standing',label:'operator:failed:prompt too long',text:expect.stringContaining('prompt too long')});
+  t.w.setNow(new Date('2026-10-01T02:59:00Z'));await t.tick();
+  expect(t.runs()).toHaveLength(1);
+ },30000);
+ it('another failure reason is retried at the next tick as before, and the first attempt counts no failed run',async()=>{
+  const t=await world([undefined,undefined]);
+  t.w.setNow(new Date('2026-10-01T02:00:00Z'));await t.tick();
+  expect(await t.state()).toMatchObject({failures:1,last_run:null});
+  expect((await t.state()).failed_runs).toBeUndefined();
+  expect(t.logs.filter(l=>l.kind==='standing-no-retry')).toEqual([]);
+  await t.tick();
+  expect(t.runs()).toHaveLength(2);
+  expect(await t.state()).toMatchObject({failures:0,failed_runs:1});
+ },30000);
+ it('counts four failed runs and clears the count on an ok one',async()=>{
+  const t=await world([...Array(8).fill(undefined),{summary:'all well'}]);
+  for(let i=0;i<8;i++)await t.wake();
+  expect(await t.state()).toMatchObject({failures:0,failed_runs:4});
+  await t.wake();
+  expect(await t.state()).toMatchObject({failures:0,failed_runs:0,last_run:{outcome:'ok'}});
+ },60000);
+ it('leaves the count alone on a quota postponement',async()=>{
+  const t=await world([RATE_LIMITED]);
+  await writeAgentState(t.w.paths,AGENT,{...(await t.state()),failed_runs:2});
+  await t.wake();
+  expect(await t.state()).toMatchObject({failures:0,failed_runs:2,postponed_until:expect.any(String)});
+ },30000);
 });

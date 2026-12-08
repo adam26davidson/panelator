@@ -11,6 +11,8 @@ export interface AgentState {
  last_run:{at:string;run_id:string;outcome:string}|null; next_run:string|null;
  pending_events:StandingEvent[]; paused:boolean; paused_by:string|null; failures:number;
  summary?:string; removed_at?:string;
+ /** Spec 181 AC-7: the runs in a row that ended failed (absent reads 0). `failures` is only the retry owed. */
+ failed_runs?:number;
  running?:{run_id:string;started_at:string};
  /** Spec 013 AC-7: not started again before this instant (a quota limit or a deferral). */
  postponed_until?:string;

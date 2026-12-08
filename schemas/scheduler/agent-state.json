@@ -71,6 +71,10 @@
       "type": "integer",
       "minimum": 0
     },
+    "failed_runs": {
+      "type": "integer",
+      "minimum": 0
+    },
     "outage": {
       "type": "object",
       "properties": {
