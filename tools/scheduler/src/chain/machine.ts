@@ -14,6 +14,8 @@ export const MAX_RESCUES = 1;
 /** Spec 006 AC-5 as amended 2026-11-22: the spec track has two rescues, each with the rescue's fix bound. */
 export const MAX_SPEC_RESCUES = 2;
 export const MAX_REPLANS = 1;
+/** Spec 169 AC-4: uncounted reruns after a stage timeout, per stage run (not per issue). */
+export const MAX_TIMEOUT_RETRIES = 1;
 export const MAX_SPEC_REVISIONS = 1;
 export const MAX_SPEC_ANSWERS = 1;
 export const MAX_DECIDE_RETURNS = 1;
@@ -81,7 +83,7 @@ const clip = (text: string): string => text.slice(0, HISTORY_ENTRY_MAX);
 export function initialChainState(issue: number, specProblem: string | null = null, ledger: LedgerSource | null = null, designProblem: string | null = null): ChainState {
   return {
     issue, stage: "claimed", attempt: 1, fixes: 0, scopeViolations: 0, planFailures: 0, implementFailures: 0,
-    sensitive: false, pr: null, plan: null, pendingFixInput: null, postponedUntil: null, resumeStage: null, conflictPending: false, conflictRounds: 0, conflictRound: false,
+    sensitive: false, pr: null, plan: null, pendingFixInput: null, postponedUntil: null, resumeStage: null, conflictPending: false, conflictRounds: 0, conflictRound: false, timeoutRetries: 0,
     track: "issue", rescues: 0, specRescues: 0, replans: 0, specRevisions: 0, designRevisions: 0, specAnswers: 0, decideReturns: 0, incompleteRequests: 0, history: [],
     rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, askingAttempt: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
     pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false,
@@ -185,7 +187,8 @@ function note(state: ChainState, entry: string): ChainState {
 
 function run(state: ChainState, stage: AgentStageName, extra: Partial<Extract<Action, { type: "run_stage" }>> = {}, patch: Partial<ChainState> = {}): Step {
   const attempt = patch.attempt ?? 1;
-  const next: ChainState = { ...state, ...patch, stage, attempt, resumeStage: null };
+  // Spec 169 AC-3: only the timeout rerun's patch carries the count; every other start of a run begins at 0.
+  const next: ChainState = { ...state, ...patch, stage, attempt, resumeStage: null, timeoutRetries: patch.timeoutRetries ?? 0 };
   // Maintainer direction 2026-11-22: while a rescue is in effect on this branch, every fix round is a rescue run (the rescue model).
   if (stage === "fix" && rescueActive(next)) next.rescueRun = true;
   return { state: next, actions: [{ type: "run_stage", stage, attempt, ...extra }] };
@@ -238,7 +241,7 @@ function toFix(state: ChainState, fixInput: string, patch: Partial<ChainState> =
 }
 
 /** The stuck stage once more, fresh; the driver reads `rescueRun` and the history from the state. */
-function rerun(state: ChainState, stuck: Stuck, fixInput: string, patch: Partial<ChainState>): Step {
+function rerun(state: ChainState, stuck: AgentStageName, fixInput: string, patch: Partial<ChainState>): Step {
   switch (stuck) {
     case "fix":
       return run(state, "fix", { fixInput }, { ...patch, pendingFixInput: fixInput });
@@ -1085,7 +1088,7 @@ export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAU
   const asking=state.askingStage!;
   const action=next.actions.find(a=>a.type==='run_stage');
   if(!action||(action.type==='run_stage'&&action.stage!==asking)){
-   return {state:{...next.state,stage:asking,track:state.track,pr:state.pr,specMode:state.specMode,askingStage:asking,conversation:{asking,retried:false,next:{...next.state,resumeSession:null},actions:next.actions},resumeSession:state.resumeSession},actions:[{type:'run_stage',stage:asking,attempt:state.attempt,conversation:true}]};
+   return {state:{...next.state,stage:asking,track:state.track,pr:state.pr,specMode:state.specMode,askingStage:asking,conversation:{asking,retried:false,next:{...next.state,resumeSession:null},actions:next.actions},resumeSession:state.resumeSession,timeoutRetries:0},actions:[{type:'run_stage',stage:asking,attempt:state.attempt,conversation:true}]};
   }
  }
  if(state.answer&&(event.type==='stage_ok'||event.type==='stage_failed')&&!(event.type==='stage_ok'&&'escalation' in event.result&&event.result.escalation)&&!next.actions.some(a=>a.type==='pause')&&next.state.stage!=='question-check'){
@@ -1131,6 +1134,11 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       failed = { ...failed, heldWork: event.head === undefined ? rest : [...rest, { branch: issueBranch, head: event.head, carried: event.reason }] };
     }
     const s = note(failed, `${event.stage} attempt ${state.attempt} failed: ${event.reason}`);
+    // Spec 169 AC-1: a first wall-clock timeout runs the same stage again, before any rule that counts the failure.
+    if (event.timeout && s.timeoutRetries < MAX_TIMEOUT_RETRIES) {
+      const again = note(s, `${event.stage} attempt ${state.attempt}: stage timeout, run again without counting it`);
+      return rerun(again, event.stage, s.pendingFixInput ?? event.reason, { attempt: s.attempt, timeoutRetries: s.timeoutRetries + 1 });
+    }
     // Spec 024 as amended 2026-11-22: a failed conflict fix spends a conflict round, never an escalation step below the cap.
     if (event.stage === "fix" && (s.conflictPending || s.conflictRound)) {
       return conflictRetry({ ...s, conflictRounds: s.conflictRounds + 1 }, `conflict fix failed: ${event.reason}`, s.pendingFixInput ?? event.reason);
