@@ -11,6 +11,7 @@ import { ssoExpiry } from "../src/aws/sso.ts";
 import { redact } from "../src/aws/cli.ts";
 import { awsTick, pull } from "../src/aws/cost.ts";
 import { forecastUsd } from "../src/aws/book.ts";
+import { newAwsState } from "../src/aws/context.ts";
 import { checkIdentity } from "../src/aws/identity.ts";
 import { describeScale, releaseSpend, reserveSpend } from "../src/aws/ledger.ts";
 import { writeLedger } from "../src/aws/book.ts";
@@ -83,6 +84,82 @@ describe("identity (spec 022 AC-2)", () => {
     expect(seen).not.toContain("AKIAFAKEKEYID123456");
     expect(JSON.stringify(Object.keys(process.env).sort())).toBe(before);
     expect(redact("aws_secret_access_key=abc token: xyz")).toBe("aws_secret_access_key=[redacted] token: [redacted]");
+  });
+  describe("re-arms the aws-access notice on a change of state (spec 172 AC-1)", () => {
+    async function limitedWorld() {
+      const w = await awsWorld();
+      const sent: Notification[] = [];
+      w.ctx.notifier = rateLimited({ notify: async (n) => { sent.push(n); return { channel: "log" as const }; } }, { hours: 4, repeatHours: 24, path: join(w.dir, "sent.json") }, () => w.ctx.now());
+      return { w, sent };
+    }
+    const checkAfter = async (w: Awaited<ReturnType<typeof awsWorld>>, ms: number) => { advance(w, ms); return checkIdentity(w.ctx); };
+
+    it("delivers a second change to off inside the window, after AWS came back on", async () => {
+      const { w, sent } = await limitedWorld();
+      w.fail("sts", true);
+      await checkIdentity(w.ctx);
+      expect(sent.map((n) => n.label)).toEqual(["aws-access"]);
+      w.fail("sts", false);
+      await checkAfter(w, HOUR);
+      expect(sent).toHaveLength(1);
+      w.setIdentity("999999999999");
+      await checkAfter(w, HOUR);
+      expect(sent.map((n) => n.label)).toEqual(["aws-access", "aws-access"]);
+      expect(sent[1]!.text).toContain("999999999999");
+    });
+
+    it("delivers a change from one off reason to another", async () => {
+      const { w, sent } = await limitedWorld();
+      w.fail("sts", true);
+      await checkIdentity(w.ctx);
+      w.fail("sts", false);
+      w.setIdentity("999999999999");
+      await checkAfter(w, HOUR);
+      expect(sent.map((n) => n.label)).toEqual(["aws-access", "aws-access"]);
+      expect(sent[1]!.text).toContain("999999999999");
+    });
+
+    it("sends nothing more while the same off reason is found, even after the window", async () => {
+      const { w, sent } = await limitedWorld();
+      w.setIdentity("999999999999");
+      await checkIdentity(w.ctx);
+      await checkAfter(w, HOUR);
+      await checkAfter(w, 25 * HOUR);
+      expect(sent.map((n) => n.label)).toEqual(["aws-access"]);
+    });
+
+    it("sends nothing when the first check after a restart finds the same off reason inside the window", async () => {
+      const { w, sent } = await limitedWorld();
+      w.setIdentity("999999999999");
+      await checkIdentity(w.ctx);
+      w.ctx.state = newAwsState();
+      await checkAfter(w, HOUR);
+      expect(sent.map((n) => n.label)).toEqual(["aws-access"]);
+    });
+
+    it("re-arms when the first check after a restart finds AWS on", async () => {
+      const { w, sent } = await limitedWorld();
+      w.fail("sts", true);
+      await checkIdentity(w.ctx);
+      w.fail("sts", false);
+      w.ctx.state = newAwsState();
+      expect((await checkAfter(w, HOUR)).on).toBe(true);
+      w.fail("sts", true);
+      await checkAfter(w, HOUR);
+      expect(sent.map((n) => n.label)).toEqual(["aws-access", "aws-access"]);
+    });
+
+    it("still sends the notice when the clear throws, and writes it to the service log", async () => {
+      const w = await awsWorld();
+      expect((await checkIdentity(w.ctx)).on).toBe(true);
+      const sent: Notification[] = [];
+      w.ctx.notifier = { notify: async (n) => { sent.push(n); return { channel: "log" as const }; }, clear: async () => { throw new Error("clear broke"); } };
+      w.logs.length = 0;
+      w.fail("sts", true);
+      await checkIdentity(w.ctx);
+      expect(sent.map((n) => n.label)).toEqual(["aws-access"]);
+      expect(w.logs.filter((l) => l.kind === "aws-access-clear-failed")).toEqual([{ kind: "aws-access-clear-failed", error: "clear broke" }]);
+    });
   });
 });
 

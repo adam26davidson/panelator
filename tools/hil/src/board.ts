@@ -1,5 +1,5 @@
 // The board as a test sees it: the lines read so far, and a wait for the next matching line.
-import type { BoardConfig } from "./config.ts";
+import type { BoardConfig, Mode } from "./config.ts";
 import type { Clock } from "./lock.ts";
 import type { SerialSession } from "./serial.ts";
 
@@ -7,6 +7,8 @@ export interface Board {
   /** The commit under test. */
   commit: string;
   config: BoardConfig;
+  /** The execution mode the image under test was built in (spec 128 AC-15). */
+  mode: Mode;
   /** Every line read so far. */
   lines(): readonly string[];
   /** The monotonic time in milliseconds, and when the line at `index` of lines() arrived. */
@@ -35,8 +37,10 @@ export class LiveBoard implements Board {
   private log: Log;
   readonly commit: string;
   readonly config: BoardConfig;
+  readonly mode: Mode;
 
-  constructor(session: SerialSession, clock: Clock, log: Log, commit: string, config: BoardConfig) {
+  constructor(session: SerialSession, clock: Clock, log: Log, commit: string, config: BoardConfig, mode: Mode = "interp") {
+    this.mode = mode;
     this.session = session;
     this.clock = clock;
     this.log = log;

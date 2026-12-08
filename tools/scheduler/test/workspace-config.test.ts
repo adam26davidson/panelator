@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -250,6 +250,43 @@ describe("CI runs the design package's typecheck (spec 122)", () => {
     ];
     for (const [label, problems] of variants) {
       expect(problems.length, label).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("a documentation-only diff runs the documentation checks (spec 167)", () => {
+  const read = (path: string): string => readFileSync(join(root, path), "utf8");
+  const { scripts } = JSON.parse(read("package.json")) as { scripts: Record<string, string> };
+  const PREFIX = "vitest run --project tests ";
+
+  it("keeps pnpm test running the whole suite", () => {
+    expect(scripts.test).toBe("vitest run");
+  });
+
+  it("runs exactly the design-tree and spec checks as test:docs", () => {
+    const script = scripts["test:docs"] ?? "";
+    expect(script.startsWith(PREFIX), script).toBe(true);
+    const files = script.slice(PREFIX.length).split(" ");
+    expect(files).toEqual([
+      "tools/scheduler/test/design-tree.test.ts",
+      "tools/scheduler/test/spec.test.ts",
+    ]);
+    for (const file of files) expect(existsSync(join(root, file)), file).toBe(true);
+    expect(files).not.toContain("tools/scheduler/test/e2e-event-kinds.test.ts");
+  });
+
+  it("states the rule in AGENTS.md and keeps the pnpm test rule", () => {
+    const agents = read("AGENTS.md");
+    expect(agents).toContain("pnpm test:docs");
+    expect(agents).toContain("git diff --name-only origin/main...HEAD");
+    expect(agents).toContain("run `pnpm test` from the repo root before claiming any task done");
+  });
+
+  it("points the fix and implement prompts to the rule", () => {
+    for (const path of ["agents/stages/fix.md", "agents/stages/implement.md"]) {
+      expect(read(path), path).toContain(
+        "(`pnpm test:docs` for a diff that is documentation only, as `AGENTS.md` defines it)",
+      );
     }
   });
 });
