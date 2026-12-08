@@ -61,6 +61,7 @@ export class GitHubClient {
         labelEvents: opts.labelEvents === false ? [] : await this.labelEvents(Number(i.number)),
         createdAt: String(i.created_at),
         state: String(i.state) === "closed" ? "closed" : "open",
+        assignees: ((i.assignees as unknown[] | null | undefined) ?? []).map((a) => String(rec(a).login)),
       });
     }
     return out;

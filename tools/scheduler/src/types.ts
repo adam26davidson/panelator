@@ -66,6 +66,8 @@ export interface IssueData {
   createdAt: string;
   /** Set by the GitHub client on every listing; absent on the literals gates build from a claim. */
   state?: "open" | "closed";
+  /** Spec 168 AC-5: the assignees' logins. Set by the GitHub client on every listing; absent on the literals gates build from a claim. */
+  assignees?: string[];
 }
 
 export type SpecMode = "write" | "answer" | "revise" | "decide" | "record";
