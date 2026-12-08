@@ -17,6 +17,7 @@ import type { CredentialEntry } from "../credentials/catalogue.ts";
 import { runCheck, type CheckContext } from "../credentials/check.ts";
 import type { Question } from "../types.ts";
 import { approveParty } from "../contacts/approve.ts";
+import { mentionAccounts } from "../contacts/mentions.ts";
 import { actOnAnswer, approvedAnswer, doneAnswer } from "./question.ts";
 import type { RequestOutcome } from "../state/questions.ts";
 import { implementationProfiles, readSensitiveGlobs, resolveProfile } from "../profiles/resolve.ts";
@@ -67,14 +68,15 @@ const execFileP = promisify(execFile);
  * Spec 099 AC-5: the scheduler's side of an answer to a request, before the asking session resumes. Returns the answer
  * the stage receives and the outcome for the answer record; a question with no request passes through unchanged.
  */
-export async function applyRequestAnswer(deps: Pick<DriverDeps, "paths" | "catalogue" | "checkContext" | "now">, rec: { issue: number; question: Question; question_comment_id: number | null }, answer: string): Promise<{ answer: string; outcome?: RequestOutcome }> {
+export async function applyRequestAnswer(deps: Pick<DriverDeps, "cfg" | "paths" | "catalogue" | "checkContext" | "now">, rec: { issue: number; question: Question; question_comment_id: number | null }, answer: string): Promise<{ answer: string; outcome?: RequestOutcome }> {
   const request = rec.question.request as ({ type: string } & Record<string, unknown>) | undefined;
   const act = actOnAnswer(request, answer);
   if (!request || act.outcome === null) return { answer };
   if (act.action === "approve_party") {
     const party = String(request.party);
-    await approveParty(deps.paths, { party, channel: String(request.channel), approved_at: deps.now().toISOString(), question_comment_id: rec.question_comment_id, issue: rec.issue });
-    return { answer: approvedAnswer(party), outcome: "approved" };
+    const channel = String(request.channel);
+    await approveParty(deps.paths, { party, channel, approved_at: deps.now().toISOString(), question_comment_id: rec.question_comment_id, issue: rec.issue });
+    return { answer: approvedAnswer(party, channel, deps.cfg.repo), outcome: "approved" };
   }
   if (act.action === "run_check") {
     const name = String(request.name);
@@ -525,6 +527,7 @@ async function buildInput(
     answered_questions: answered,
     reported_actions: reported,
     held_work: claim.state.stage === "question-check" ? undefined : await heldWorkText(deps, claim),
+    mention_accounts: await mentionAccounts(deps.paths, deps.cfg),
     result_path: "", profile_instructions: "",
   };
 }

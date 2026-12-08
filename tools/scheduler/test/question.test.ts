@@ -125,7 +125,7 @@ describe("applyRequestAnswer (spec 099 AC-5)", () => {
     const catalogue = loadCatalogue(fixture, { profiles: ["backend"], agents: [] });
     // a check that exits 0 or 1 without any real command: replace the entry's check by a builtin-free command via a stub
     const entry = { ...catalogue["fake-token"]!, check: check };
-    return { paths, store, deps: { paths, catalogue: { "fake-token": entry }, checkContext: { store, app: { id: 1, installation_id: 1, private_key_path: "", bot_login: "" }, now: () => new Date("2026-11-20T10:00:00Z") }, now: () => new Date("2026-11-20T10:00:00Z") } };
+    return { paths, store, deps: { cfg: { repo: "o/r" }, paths, catalogue: { "fake-token": entry }, checkContext: { store, app: { id: 1, installation_id: 1, private_key_path: "", bot_login: "" }, now: () => new Date("2026-11-20T10:00:00Z") }, now: () => new Date("2026-11-20T10:00:00Z") } };
   };
   it("approves a party and tells the stage no channel can reach it; deny leaves it unapproved", async () => {
     const t = await setup("x");
@@ -135,6 +135,16 @@ describe("applyRequestAnswer (spec 099 AC-5)", () => {
     const out = await applyRequestAnswer(t.deps as never, r, "Approve");
     expect(out).toEqual({ answer: "approved (recorded; no channel can reach example.org yet: a credential that can is a credential request)", outcome: "approved" });
     expect(await readParties(t.paths)).toEqual([{ party: "example.org", channel: "email", approved_at: "2026-11-20T10:00:00.000Z", question_comment_id: 77, issue: 3 }]);
+  });
+  it("tells the stage it may mention an approved github-mention party (spec 175 AC-4)", async () => {
+    const t = await setup("x");
+    const ans = async (party: string, channel: string) => applyRequestAnswer(t.deps as never, { issue: 3, question: q({ ...complete.first_contact, party, channel }), question_comment_id: 1 }, "Approve");
+    expect(await ans("github:octo", "github-mention")).toEqual({ answer: "approved (recorded; you may @mention octo on o/r)", outcome: "approved" });
+    expect(await ans("github:acme/core", "github-mention")).toEqual({ answer: "approved (recorded; you may @mention acme/core on o/r)", outcome: "approved" });
+    for (const [party, channel] of [["github:octo", "github"], ["github:bad name", "github-mention"], ["octo", "github-mention"]] as const) {
+      expect(await ans(party, channel)).toEqual({ answer: `approved (recorded; no channel can reach ${party} yet: a credential that can is a credential request)`, outcome: "approved" });
+    }
+    expect((await readParties(t.paths)).map((p) => p.party)).toContain("github:acme/core");
   });
   it("Done on a wrapped entry is skipped (no command check yet), on an unknown name unverified; funds passes through", async () => {
     const t = await setup("fakecmd --check");
