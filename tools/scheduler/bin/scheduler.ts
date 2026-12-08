@@ -45,7 +45,7 @@ import {loadCatalogue,profileNames,checkCredentialNames} from '../src/credential
 import {storeFromConfig,appPrivateKey,appPrivateKeySource} from '../src/credentials/store.ts';
 import {credCommand} from '../src/credentials/commands.ts';
 import {awsCli} from '../src/aws/cli.ts';
-import {newAwsState,type AwsContext} from '../src/aws/context.ts';
+import {commandContext,newAwsState,type AwsContext} from '../src/aws/context.ts';
 import {awsCheck,awsPull,awsStatus} from '../src/aws/check.ts';
 import {ssoExpiry,ssoExpiryText} from '../src/aws/sso.ts';
 import {emit} from '../src/standing/events.ts';
@@ -228,7 +228,8 @@ if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
 if(args[0]==='aws-check'||args[0]==='aws') {
   // Spec 022 AC-3, AC-10: the setup check, the book, and a forced pull; no GitHub and no service auth.
   try {
-    const out=args[0]==='aws-check'?await awsCheck(awsContext):args[1]==='pull'?await awsPull(awsContext):await awsStatus(awsContext,has('--json'));
+    const ctx=commandContext(awsContext); // Spec 173: report the identity here only.
+    const out=args[0]==='aws-check'?await awsCheck(ctx):args[1]==='pull'?await awsPull(ctx):await awsStatus(ctx,has('--json'));
     for(const line of out.lines)console.log(line);
     process.exit(out.exitCode);
   }catch(e){console.error((e as Error).message);process.exit(1);}
