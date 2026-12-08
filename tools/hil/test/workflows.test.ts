@@ -96,7 +96,7 @@ describe("hil.yml (AC-8)", () => {
   const wf = yaml(".github/workflows/hil.yml");
   const board = wf.jobs.board;
   it("has the four triggers with their paths", () => {
-    const paths = ["firmware/**", "tools/hil/**", ".github/workflows/hil.yml"];
+    const paths = ["firmware/**", "tools/hil/**", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock"];
     expect(wf.on.pull_request.paths).toEqual(paths);
     expect(wf.on.push.paths).toEqual(paths);
     expect(wf.on.push.branches).toEqual(["main"]);
@@ -138,10 +138,32 @@ describe("hil.yml (AC-8)", () => {
     expect(b.env.PANELATOR_COMMIT).toBe("${{ github.event.pull_request.head.sha || github.sha }}");
     expect(b.steps[0].with.ref).toBe("${{ github.event.pull_request.head.sha || github.sha }}");
     expect(b.steps.some((s: any) => s.run === "firmware/scripts/build.sh")).toBe(true);
-    const up = b.steps.find((s: any) => s.uses?.startsWith("actions/upload-artifact"));
+    const up = b.steps.find((s: any) => s.with?.name?.startsWith("firmware-"));
     expect(up.with.name).toBe("firmware-${{ github.event.pull_request.head.sha || github.sha }}");
     expect(up.with.path).toContain("firmware/build/flasher_args.json");
     expect(up.with.path).toContain("firmware/build/panelator.bin");
+  });
+  it("builds the relay stub after the firmware, with its cache, and hands it to the board job (spec 182 AC-18)", () => {
+    const steps: any[] = wf.jobs.build.steps;
+    const firmware = steps.findIndex((s) => s.run === "firmware/scripts/build.sh");
+    const cache = steps.findIndex((s) => s.with?.path === "backend/target");
+    const stub = steps.findIndex((s) => s.run === "backend/build-relay-stub.sh");
+    expect(firmware).toBeLessThan(cache);
+    expect(cache).toBeLessThan(stub);
+    const wamrc = steps.find((s) => s.with?.path === "~/.cache/panelator-wamrc");
+    expect(steps[cache].uses).toBe(wamrc.uses);
+    expect(steps[cache].with.key).toContain("hashFiles('backend/Cargo.lock', 'rust-toolchain.toml')");
+    const name = "relay-stub-${{ github.event.pull_request.head.sha || github.sha }}";
+    const up = steps.find((s) => s.with?.name === name);
+    expect(up.with.path).toBe("backend/target/release/panelator-relay-stub");
+    const down = board.steps.find((s: any) => s.with?.name === name);
+    expect(down.uses).toBe("actions/download-artifact@v4");
+    expect(down.if).toBe("${{ needs.build.result == 'success' }}");
+    const run: string = board.steps.find((s: any) => s.run?.includes("cli.ts run")).run;
+    expect(run).toContain("chmod +x relay-stub/panelator-relay-stub");
+    expect(run).toContain("--relay-stub relay-stub/panelator-relay-stub");
+    expect(run.indexOf("--relay-stub")).toBeGreaterThan(run.indexOf('if [ "$BUILD_RESULT" = success ]'));
+    expect(JSON.stringify(wf)).not.toMatch(/secrets\.|rig-net|PANELATOR_HIL_NET/);
   });
   it("runs the board job on the labelled runner, after build, with the fork rule and its own permissions", () => {
     expect(board["runs-on"]).toEqual(["self-hosted", "panelator-hil"]);
