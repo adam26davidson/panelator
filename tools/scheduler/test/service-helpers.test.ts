@@ -50,6 +50,90 @@ describe("fastForwardMain (AC-17)", () => {
   });
 });
 
+describe("fetchOrigin runs one fetch at a time (spec 163)", () => {
+  /** A fetch the test settles by hand; `events` records each start and end per repository. */
+  function controlled() {
+    const events: string[] = [];
+    const pending: { repo: string; resolve: () => void; reject: (e: Error) => void }[] = [];
+    const run = (repo: string) => new Promise<void>((resolve, reject) => {
+      const n = pending.length + 1;
+      events.push(`start ${repo} ${n}`);
+      pending.push({
+        repo,
+        resolve: () => { events.push(`end ${repo} ${n}`); resolve(); },
+        reject: (e) => { events.push(`end ${repo} ${n}`); reject(e); },
+      });
+    });
+    return { events, pending, run };
+  }
+  /** Lets every queued promise callback run. */
+  const flush = () => new Promise<void>((r) => setImmediate(r));
+
+  it("starts each fetch only after the previous one settled, in call order (AC-1)", async () => {
+    const f = controlled();
+    const done: number[] = [];
+    const calls = [1, 2, 3].map((n) => fetchOrigin("/fake/ac1", f.run).then(() => { done.push(n); }));
+    await flush();
+    expect(f.events).toEqual(["start /fake/ac1 1"]);
+    f.pending[0]!.resolve();
+    await flush();
+    expect(done).toEqual([1]);
+    expect(f.events).toEqual(["start /fake/ac1 1", "end /fake/ac1 1", "start /fake/ac1 2"]);
+    f.pending[1]!.resolve();
+    await flush();
+    expect(done).toEqual([1, 2]);
+    expect(f.events.slice(3)).toEqual(["end /fake/ac1 2", "start /fake/ac1 3"]);
+    f.pending[2]!.resolve();
+    await Promise.all(calls);
+    expect(done).toEqual([1, 2, 3]);
+  });
+
+  it.each(["resolve", "reject"] as const)("fails only the call whose fetch failed; the next one can %s (AC-2)", async (second) => {
+    const f = controlled();
+    const repo = `/fake/ac2-${second}`;
+    const firstError = new Error("first fetch failed");
+    const secondError = new Error("second fetch failed");
+    const a = expect(fetchOrigin(repo, f.run)).rejects.toBe(firstError);
+    const b = fetchOrigin(repo, f.run);
+    const bOutcome = second === "resolve" ? expect(b).resolves.toBeUndefined() : expect(b).rejects.toBe(secondError);
+    await flush();
+    expect(f.pending).toHaveLength(1);
+    f.pending[0]!.reject(firstError);
+    await a;
+    await flush();
+    expect(f.events).toEqual([`start ${repo} 1`, `end ${repo} 1`, `start ${repo} 2`]);
+    if (second === "resolve") f.pending[1]!.resolve();
+    else f.pending[1]!.reject(secondError);
+    await bOutcome;
+  });
+
+  it("does not make one repository wait for another (AC-3)", async () => {
+    const f = controlled();
+    const a = fetchOrigin("/fake/ac3-a", f.run);
+    const b = fetchOrigin("/fake/ac3-b", f.run);
+    await flush();
+    expect(f.events).toEqual(["start /fake/ac3-a 1", "start /fake/ac3-b 2"]);
+    f.pending[1]!.resolve();
+    await b;
+    f.pending[0]!.resolve();
+    await a;
+  });
+
+  it("lets concurrent real fetches all succeed (AC-4)", async () => {
+    const pair = repoPair();
+    const other = join(pair.root, "other");
+    git(pair.root, "clone", "-q", pair.origin, other);
+    writeFileSync(join(other, "new.txt"), "new\n");
+    git(other, "add", "-A");
+    git(other, "commit", "-q", "-m", "change");
+    git(other, "push", "-q", "origin", "main");
+    const head = git(pair.origin, "rev-parse", "main").trim();
+    expect(git(pair.repo, "rev-parse", "refs/remotes/origin/main").trim()).not.toBe(head);
+    await Promise.all(Array.from({ length: 8 }, () => fetchOrigin(pair.repo)));
+    expect(git(pair.repo, "rev-parse", "refs/remotes/origin/main").trim()).toBe(head);
+  });
+});
+
 describe("stage scope units (I2)", () => {
   it("asks systemctl --user is-active and treats a non-zero exit as inactive", async () => {
     const calls: string[][] = [];

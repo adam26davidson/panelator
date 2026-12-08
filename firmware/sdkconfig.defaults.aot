@@ -1,0 +1,6 @@
+# Applied after sdkconfig.defaults in aot builds only (spec 128 AC-2).
+# The mode itself.
+CONFIG_PANELATOR_WASM_MODE_AOT=y
+# The AOT runtime and no interpreter.
+CONFIG_WAMR_ENABLE_AOT=y
+CONFIG_WAMR_ENABLE_INTERP=n
