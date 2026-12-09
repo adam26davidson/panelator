@@ -76,6 +76,8 @@ target_include_directories(widget_host SYSTEM PRIVATE ${WAMR_ROOT_DIR}/core/iwas
   ${WAMR_ROOT_DIR}/core/shared/platform/linux ${WAMR_ROOT_DIR}/core)
 target_link_libraries(widget_host PUBLIC panelator_core PRIVATE vmlib)
 target_compile_options(widget_host PRIVATE ${OURS})
+# The host tests build the profile in, so that its code compiles and runs under the sanitizers.
+target_compile_definitions(widget_host PRIVATE WH_PROFILE=1)
 
 # The tables of the scenes, with the widgets and the fixtures as modules.
 set(MODULES spike-clock spike-scroll spike-image)
