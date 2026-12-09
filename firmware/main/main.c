@@ -1,6 +1,7 @@
 /* Boot, print the banner naming the image's commit, start the panel and its render task, report health every few
  * seconds. All line text and the reset-count rule live in panelator_core; this file is the ESP-IDF glue. */
 #include <inttypes.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "board.h"
@@ -18,6 +19,8 @@
 #include "panel.h"
 #include "panelator_core.h"
 #include "pc_fb.h"
+#include "pc_lines.h"
+#include "pn_runtime.h"
 #include "relay.h"
 #include "render.h"
 #include "tasks.h"
@@ -160,6 +163,23 @@ static void status_task(void* arg) {
     relay_status(&status);
     if (pc_format_status(line, sizeof line, &status) > 0) {
       console_line(line);
+    }
+    /* A calls line for each live placement, right after the status line (spec 191 AC-3). */
+    for (size_t i = 0; i < pn_runtime_placements(); i++) {
+      pn_calls_t calls;
+      if (!pn_runtime_take_calls(i, &calls)) {
+        break;
+      }
+      const pc_calls_line_t fields = {.i = (uint32_t)i,
+                                      .module = calls.module,
+                                      .hz = calls.hz,
+                                      .calls = calls.calls,
+                                      .us_avg = calls.us_avg,
+                                      .us_max = calls.us_max,
+                                      .overruns = calls.overruns};
+      if (pc_format_calls(line, sizeof line, &fields) > 0) {
+        console_line(line);
+      }
     }
     vTaskDelay(pdMS_TO_TICKS(STATUS_PERIOD_MS));
   }

@@ -35,9 +35,10 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     list(APPEND module_args --module "${m}=${modules}/${m}.${ext}")
     list(APPEND module_files "${modules}/${m}.${ext}")
   endforeach()
-  file(GLOB scene_files "${root}/sdk/conformance/scenes/*.json")
+  file(GLOB scene_files "${root}/sdk/conformance/scenes/*.json" "${root}/firmware/scenes/*.json")
   add_custom_command(OUTPUT "${tables}"
     COMMAND ${python} "${CMAKE_CURRENT_LIST_DIR}/../scripts/gen_tables.py" --conformance "${root}/sdk/conformance"
+            --scenes "${root}/firmware/scenes" --wasm-dir "${root}/target/firmware/modules"
             --live "${CONFIG_PANELATOR_LIVE_SCENE}" --out "${tables}" ${module_args}
     DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../scripts/gen_tables.py" ${module_files} ${scene_files}
             "${root}/sdk/conformance/assets/spike-image.rgb"

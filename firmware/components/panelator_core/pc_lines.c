@@ -52,3 +52,15 @@ int pc_format_budget(char* buf, size_t size, uint32_t budget_us, uint32_t ended_
   return finish(buf, size,
                 snprintf(buf, size, "panelator budget budget_us=%" PRIu32 " ended_us=%" PRIu32 " result=%s", budget_us, ended_us, result));
 }
+
+int pc_format_calls(char* buf, size_t size, const pc_calls_line_t* line) {
+  return finish(buf, size,
+                snprintf(buf, size,
+                         "panelator calls i=%" PRIu32 " module=%s hz=%" PRIu32 " calls=%" PRIu32 " us_avg=%" PRIu32 " us_max=%" PRIu32
+                         " overruns=%" PRIu32,
+                         line->i, line->module, line->hz, line->calls, line->us_avg, line->us_max, line->overruns));
+}
+
+int pc_format_module(char* buf, size_t size, const char* name, const char* sha256) {
+  return finish(buf, size, snprintf(buf, size, "panelator module name=%s sha256=%s", name, sha256));
+}
