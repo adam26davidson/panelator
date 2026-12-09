@@ -22,10 +22,12 @@ const NET_FIELDS = "net, connects, rx, rx_bytes, rx_malformed, tx, tx_bytes, tx_
 interface State {
   stubs: Stub[];
   connected?: Stub;
+  /** How each network test ended, and how many lines had been read when it did (spec 191 AC-8). */
+  ended: Map<string, { status: TestOutcome["status"]; lines: number }>;
 }
 const states = new WeakMap<Board, State>();
 const stateOf = (board: Board): State => {
-  const state = states.get(board) ?? { stubs: [] };
+  const state = states.get(board) ?? { stubs: [], ended: new Map() };
   states.set(board, state);
   return state;
 };
@@ -46,13 +48,20 @@ const test = (name: string, body: (board: Board, relay: BoardRelay) => Promise<T
   name,
   async run(board) {
     if (!board.relay) return { status: "skip", message: "the run has no relay rig" };
+    let outcome: TestOutcome;
     try {
-      return await body(board, board.relay);
+      outcome = await body(board, board.relay);
     } catch (e) {
-      return failure(board, e instanceof Error ? e.message : String(e));
+      outcome = failure(board, e instanceof Error ? e.message : String(e));
     }
+    stateOf(board).ended.set(name, { status: outcome.status, lines: board.lines().length });
+    return outcome;
   },
 });
+
+/** How a network test of this run ended, or undefined when it has not run. */
+export const networkOutcome = (board: Board, name: string): { status: TestOutcome["status"]; lines: number } | undefined =>
+  stateOf(board).ended.get(name);
 
 /** The index of the first line matching `pattern` from `from` on, within `seconds`; a failure otherwise. */
 async function expectLine(board: Board, pattern: RegExp, from: number, seconds: number, what: string): Promise<number> {

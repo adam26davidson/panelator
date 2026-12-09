@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 /** What the test board's panel line and content loop must show (spec 123 AC-12). */
 export interface PanelExpected {
@@ -47,9 +48,35 @@ export type Mode = "interp" | "aot";
 export interface BoardConfig {
   expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected };
   port_prefixes: string[];
+  /** The spike measurement (spec 191 AC-7, AC-8). */
+  spike: { window_s: number };
   timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number };
 }
 
 export function loadConfig(path = new URL("../board.json", import.meta.url)): BoardConfig {
   return JSON.parse(readFileSync(path, "utf8")) as BoardConfig;
+}
+
+/** The repository the harness runs from. */
+const REPO = new URL("../../../", import.meta.url).pathname;
+
+/** The placements of a live scene, read by spec 191 AC-2's rule: firmware/scenes/ first, the suite's otherwise; both is an error. */
+export function livePlacements(scene: string, repo = REPO): number {
+  const mine = join(repo, "firmware", "scenes", `${scene}.json`);
+  const suite = join(repo, "sdk", "conformance", "scenes", `${scene}.json`);
+  if (existsSync(mine) && existsSync(suite)) throw new Error(`scene ${scene} is in both ${mine} and ${suite}`);
+  const path = existsSync(mine) ? mine : suite;
+  if (!existsSync(path)) throw new Error(`no scene ${scene}: neither ${mine} nor ${suite} exists`);
+  return (JSON.parse(readFileSync(path, "utf8")) as { placements: unknown[] }).placements.length;
+}
+
+/** What the runtime tests expect of a run with this scene and budget (spec 191 AC-7); left out, board.json's own. */
+export function forRun(config: BoardConfig, run: { scene?: string; budgetUs?: number }, repo = REPO): BoardConfig {
+  const runtime = { ...config.expected.runtime };
+  if (run.scene !== undefined) {
+    runtime.live_scene = run.scene;
+    runtime.placements = livePlacements(run.scene, repo);
+  }
+  if (run.budgetUs !== undefined) runtime.budget_us = run.budgetUs;
+  return { ...config, expected: { ...config.expected, runtime } };
 }

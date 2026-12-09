@@ -19,6 +19,14 @@ on:
         type: choice
         options: [interp, aot]
         default: interp
+      scene:
+        description: "The live scene: a file of firmware/scenes/ or sdk/conformance/scenes/ without .json (a soak run ignores it)"
+        type: string
+        default: spike
+      budget_us:
+        description: "The per-call budget in microseconds; empty keeps the firmware's default (a soak run ignores it)"
+        type: string
+        default: ""
 # One run per pull request (or per commit): only a superseded head of the same PR loses its queued run. One run at a
 # time on the board is kept by the single runner labelled panelator-hil and the harness's lock (spec 106 section 4).
 concurrency:
@@ -34,6 +42,9 @@ jobs:
       PANELATOR_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       # Every trigger but a dispatch has no inputs and builds interp.
       PANELATOR_WASM_MODE: ${{ inputs.mode || 'interp' }}
+      # The inputs reach build.sh through the environment only, and it validates them (spec 191 AC-5).
+      PANELATOR_LIVE_SCENE: ${{ inputs.scene }}
+      PANELATOR_WIDGET_BUDGET_US: ${{ inputs.budget_us }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -80,12 +91,30 @@ jobs:
       BUILD_RESULT: ${{ needs.build.result }}
       SOAK: ${{ inputs.soak }}
       MODE: ${{ inputs.mode || 'interp' }}
-      # A dispatched flashing aot run never writes the `hil` check.
-      CHECK_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'aot' && !inputs.soak && 'hil-aot' || 'hil' }}
+      SCENE: ${{ inputs.scene || 'spike' }}
+      BUDGET_US: ${{ inputs.budget_us }}
+      EVENT: ${{ github.event_name }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # `hil` for the default mode, the scene spike and no budget (and for every soak run and every other trigger);
+      # else hil-<mode>[-<scene>][-b<budget_us>] (spec 191 AC-5). Only a `hil` run stores a last-good image.
+      - name: Name the check
+        run: |
+          name=hil
+          if [ "$EVENT" = workflow_dispatch ] && [ "$SOAK" != true ]; then
+            if ! [[ "$SCENE" =~ ^[a-z0-9][a-z0-9-]*$ ]] || ! [[ "$BUDGET_US" =~ ^([1-9][0-9]{2,6})?$ ]]; then
+              echo "the scene or the budget is not valid" >&2
+              exit 1
+            fi
+            if [ "$MODE" != interp ] || [ "$SCENE" != spike ] || [ -n "$BUDGET_US" ]; then
+              name="hil-$MODE"
+              if [ "$SCENE" != spike ]; then name="$name-$SCENE"; fi
+              if [ -n "$BUDGET_US" ]; then name="$name-b$BUDGET_US"; fi
+            fi
+          fi
+          echo "CHECK_NAME=$name" >>"$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version: 26 }
@@ -106,6 +135,11 @@ jobs:
       - name: Run the harness
         run: |
           args=(--sha "$SHA" --check-name "$CHECK_NAME" --mode "$MODE")
+          # A soak run ignores the scene and the budget: it reads what is on the board.
+          if [ "$SOAK" != true ]; then
+            args+=(--scene "$SCENE")
+            if [ -n "$BUDGET_US" ]; then args+=(--budget-us "$BUDGET_US"); fi
+          fi
           if [ "$SOAK" = true ]; then args+=(--soak); fi
           if [ "$BUILD_RESULT" = success ]; then
             # An artifact keeps no file modes.

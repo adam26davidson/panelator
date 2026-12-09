@@ -74,7 +74,7 @@ describe("what the suite expects of the relay (AC-13)", () => {
 
 describe("the five tests (AC-14, AC-15)", () => {
   it("run after runtime-steady, in order", () => {
-    expect(suite.map((t) => t.name).slice(-6)).toEqual(["runtime-steady", ...NAMES]);
+    expect(suite.map((t) => t.name).slice(-7)).toEqual(["runtime-steady", ...NAMES, "spike-load"]);
   });
 
   it("all pass on a healthy board, with the stubs asked for the configured traffic", async () => {
