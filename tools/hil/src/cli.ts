@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { completeCheck, createCheck, type CheckApi } from "./check.ts";
 import { Log } from "./board.ts";
-import { loadConfig } from "./config.ts";
+import { forRun, loadConfig } from "./config.ts";
 import { dockerHardware } from "./docker.ts";
 import { cacheDir, readLastGood } from "./last-good.ts";
 import { realClock, type Clock } from "./lock.ts";
@@ -36,6 +36,8 @@ const OPTIONS = {
   sha: { type: "string" },
   soak: { type: "boolean", default: false },
   mode: { type: "string", default: "interp" },
+  scene: { type: "string" },
+  "budget-us": { type: "string" },
   "build-dir": { type: "string" },
   "build-failed": { type: "boolean", default: false },
   result: { type: "string", default: "hil-result.json" },
@@ -130,7 +132,25 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
   const runId = Number(env.GITHUB_RUN_ID ?? 0);
   const kind = deriveKind(env.GITHUB_EVENT_NAME ?? "", env.GITHUB_REF ?? "", values.soak);
   const sha = values.sha || env.GITHUB_SHA || "";
-  const config = loadConfig();
+  const budgetText = values["budget-us"];
+  if (budgetText !== undefined && !/^[1-9][0-9]*$/.test(budgetText)) {
+    deps.out(`--budget-us must be a decimal integer, got ${budgetText}`);
+    return 2;
+  }
+  if (values.scene !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(values.scene)) {
+    deps.out(`--scene must match [a-z0-9][a-z0-9-]*, got ${values.scene}`);
+    return 2;
+  }
+  let config;
+  try {
+    config = forRun(loadConfig(), {
+      ...(values.scene !== undefined ? { scene: values.scene } : {}),
+      ...(budgetText !== undefined ? { budgetUs: Number(budgetText) } : {}),
+    });
+  } catch (e) {
+    deps.out(e instanceof Error ? e.message : String(e));
+    return 2;
+  }
   const ports = {
     env,
     list: deps.listPorts ?? (() => readdirSync("/dev/serial/by-id")),
@@ -151,7 +171,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     let result: HilResult;
     try {
       result = await runHil(
-        { kind, sha, runId, mode, buildDir: values["build-dir"] ?? null, ...(values["build-failed"] ? { buildFailed: { runUrl } } : {}) },
+        { kind, sha, runId, mode, checkName: values["check-name"], buildDir: values["build-dir"] ?? null, ...(values["build-failed"] ? { buildFailed: { runUrl } } : {}) },
         {
           ...deps.hardware,
           clock: deps.clock,
@@ -208,7 +228,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     return 0;
   }
 
-  deps.out("usage: cli.ts start|run|complete-failed|restore|net-config [--relay-stub B] [--url U] [--ca F] [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot]");
+  deps.out("usage: cli.ts start|run|complete-failed|restore|net-config [--relay-stub B] [--url U] [--ca F] [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot] [--scene S] [--budget-us N]");
   return 2;
 }
 

@@ -1,5 +1,7 @@
 // Static facts about the workflows and the image file (spec 106 AC-1, AC-7, AC-8).
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -113,13 +115,51 @@ describe("hil.yml (AC-8)", () => {
     expect(cache.with.path).toBe("~/.cache/panelator-wamrc");
     expect(runs.indexOf(cache.uses)).toBeLessThan(runs.indexOf("firmware/scripts/build.sh"));
     expect(board.env.MODE).toBe("${{ inputs.mode || 'interp' }}");
-    expect(board.env.CHECK_NAME).toBe(
-      "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'aot' && !inputs.soak && 'hil-aot' || 'hil' }}",
-    );
+    const naming = board.steps.find((s: any) => s.name === "Name the check");
+    expect(naming.run).toContain('echo "CHECK_NAME=$name" >>"$GITHUB_ENV"');
     const harness = board.steps.filter((s: any) => s.run?.includes("cli.ts"));
     expect(harness).toHaveLength(3);
     for (const step of harness) expect(step.run).toContain('--check-name "$CHECK_NAME"');
     expect(harness[1].run).toContain('--mode "$MODE"');
+  });
+  it("takes the scene and the budget through env only, validates them and names the check (spec 191 AC-5)", () => {
+    const inputs = wf.on.workflow_dispatch.inputs;
+    expect(inputs.scene).toMatchObject({ type: "string", default: "spike" });
+    expect(inputs.budget_us).toMatchObject({ type: "string", default: "" });
+    expect(wf.jobs.build.env.PANELATOR_LIVE_SCENE).toBe("${{ inputs.scene }}");
+    expect(wf.jobs.build.env.PANELATOR_WIDGET_BUDGET_US).toBe("${{ inputs.budget_us }}");
+    // No input is written into a run: line.
+    for (const job of Object.values<any>(wf.jobs)) for (const step of job.steps) expect(step.run ?? "").not.toMatch(/\$\{\{\s*inputs\./);
+    // The default mode of the workflow is the Kconfig default.
+    const kconfig = readFileSync(join(root, "firmware/main/Kconfig.projbuild"), "utf8");
+    const aotDefault = /choice PANELATOR_WASM_MODE[\s\S]*?default PANELATOR_WASM_MODE_(INTERP|AOT)/.exec(kconfig)?.[1]?.toLowerCase();
+    expect(inputs.mode.default).toBe(aotDefault === "aot" ? "aot" : "interp");
+    expect(wf.jobs.build.env.PANELATOR_WASM_MODE).toBe(`\${{ inputs.mode || '${inputs.mode.default}' }}`);
+    expect(board.env.MODE).toBe(`\${{ inputs.mode || '${inputs.mode.default}' }}`);
+    // Run the naming step's script for the cases of the spec.
+    const script = board.steps.find((s: any) => s.name === "Name the check").run as string;
+    const name = (env: Record<string, string>) => {
+      const file = join(mkdtempSync(join(tmpdir(), "hil-env-")), "env");
+      writeFileSync(file, "");
+      const r = spawnSync("bash", ["-c", script], {
+        env: { PATH: process.env.PATH, GITHUB_ENV: file, EVENT: "workflow_dispatch", SOAK: "false", MODE: inputs.mode.default, SCENE: "spike", BUDGET_US: "", ...env },
+        encoding: "utf8",
+      });
+      return r.status === 0 ? readFileSync(file, "utf8").trim() : `failed: ${r.stderr}`;
+    };
+    const other = inputs.mode.default === "interp" ? "aot" : "interp";
+    expect(name({})).toBe("CHECK_NAME=hil");
+    expect(name({ EVENT: "pull_request" })).toBe("CHECK_NAME=hil");
+    expect(name({ MODE: other })).toBe(`CHECK_NAME=hil-${other}`);
+    expect(name({ SCENE: "spike-plus5" })).toBe(`CHECK_NAME=hil-${inputs.mode.default}-spike-plus5`);
+    expect(name({ BUDGET_US: "16000" })).toBe(`CHECK_NAME=hil-${inputs.mode.default}-b16000`);
+    expect(name({ MODE: "interp", SCENE: "spike-plus5", BUDGET_US: "16000" })).toBe("CHECK_NAME=hil-interp-spike-plus5-b16000");
+    expect(name({ SOAK: "true", MODE: other, SCENE: "spike-plus5", BUDGET_US: "16000" })).toBe("CHECK_NAME=hil");
+    expect(name({ SCENE: "x\nFOO=1" })).toMatch(/^failed/);
+    expect(name({ BUDGET_US: "12ab" })).toMatch(/^failed/);
+    const harness = board.steps.find((s: any) => s.name === "Run the harness").run as string;
+    expect(harness).toContain('--scene "$SCENE"');
+    expect(harness).toContain('--budget-us "$BUDGET_US"');
   });
   it("has the concurrency group per pull request or commit, never cancelling", () => {
     expect(wf.concurrency).toEqual({
