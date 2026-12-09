@@ -59,6 +59,13 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=6
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+# The AES and SHA accelerators move data by DMA and take bounce buffers and descriptors from internal DMA memory on
+# each operation; with eight live layers about 13 KiB of internal RAM is left, those allocations failed ("esp-aes:
+# Failed to allocate memory", certificate checks failing) and the relay could not hold a connection (spec 191 AC-10).
+# mbedTLS's software AES and SHA run on the networking core instead and allocate from its PSRAM heap; at the relay's
+# traffic their cost there is negligible, and nothing of the render core changes.
+CONFIG_MBEDTLS_HARDWARE_AES=n
+CONFIG_MBEDTLS_HARDWARE_SHA=n
 # For the same reason the heap's and FreeRTOS's code that need not be in IRAM stays in flash.
 CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
 CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
