@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { createPrivateKey } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import type { AwsConfig, Config, ConsoleConfig } from "../config.ts";
 import type { AwsCli } from "../aws/cli.ts";
 import { ssoExpiry } from "../aws/sso.ts";
@@ -9,6 +10,7 @@ import { checkSignIn } from "../console/check.ts";
 import { createAppClient } from "../github/auth.ts";
 import { TelegramClient, TelegramApiError } from "../telegram/client.ts";
 import { BUILTINS, type CredentialEntry } from "./catalogue.ts";
+import { runThroughShim } from "./shims.ts";
 import type { CredentialStore } from "./store.ts";
 
 export { BUILTINS };
@@ -25,6 +27,8 @@ export interface CheckContext {
   claudeAuthStatus?: () => Promise<string>;
   /** Spec 129 AC-9: the `console` block; absent means the console is off. */
   console?: Pick<ConsoleConfig, "url" | "github_client_id">;
+  /** Spec 185 AC-4: what a command check needs to run through its entry's shim; absent, command checks are skipped. */
+  shim?: { configPath: string; binDir: string; cataloguePath?: string };
 }
 
 export const CLAUDE_LOGIN = "claude-login";
@@ -170,11 +174,35 @@ async function awsProvider(entry: CredentialEntry, ctx: CheckContext): Promise<C
   return result;
 }
 
+/** Spec 185 AC-1: a command check runs through the entry's shim; exit 0 is ok. The reason never carries the secret. */
+async function commandCheck(entry: CredentialEntry, check: string, ctx: CheckContext): Promise<CheckResult> {
+  if (!ctx.shim) return { status: "skipped", reason: "no shim options: command checks run only where the scheduler wires them" };
+  let secret: string;
+  try {
+    secret = (await ctx.store.readSecret(entry.name)).trim();
+  } catch (e) {
+    return failed((e as Error).message);
+  }
+  const wrapper = entry.wrapper;
+  const words = check.trim().split(/\s+/);
+  if (typeof wrapper !== "object" || words[0] !== wrapper.command) return failed(`check does not run ${typeof wrapper === "object" ? wrapper.command : "a wrapper"}`);
+  const redact = (text: string) => (secret ? text.split(secret).join("<secret>") : text);
+  const runDir = await mkdtemp(join(tmpdir(), "panelator-check-"));
+  try {
+    const run = await runThroughShim(entry, words, { ...ctx.shim, runDir, timeoutMs: 60_000, redact });
+    if (run.code === 0) return { status: "ok" };
+    const line = (run.output.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "").slice(0, 200);
+    return failed(`check command failed${run.code === null ? "" : ` (exit ${run.code})`}${line ? `: ${line}` : ""}`);
+  } finally {
+    await rm(runDir, { recursive: true, force: true });
+  }
+}
+
 /** The one function that runs an entry's check and the only writer of the index's check fields (spec 069 AC-5). */
 export async function runCheck(entry: CredentialEntry, ctx: CheckContext): Promise<CheckResult> {
   let result: CheckResult;
   if (entry.provider === "aws" && typeof entry.check === "string") result = await awsProvider(entry, ctx);
-  else if (typeof entry.check === "string") result = { status: "skipped", reason: "wrapper not built" };
+  else if (typeof entry.check === "string") result = await commandCheck(entry, entry.check, ctx);
   else {
     try {
       result = await PROBES[entry.check.builtin](ctx);
