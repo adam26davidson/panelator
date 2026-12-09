@@ -51,6 +51,30 @@ function argvCapturingSystemdRun(dir: string): { bin: string; argvFile: string }
   return { bin, argvFile };
 }
 
+describe("runStage credentials without shim paths (spec 186 AC-1, AC-5)", () => {
+  const wrapped = (name: string) => ({ name, provider: "p", purpose: "x", access: [], used_by: [], wrapper: { command: "fakecmd", env: "FAKE_SECRET" } }) as never;
+  const unwrapped = { name: "plain", provider: "p", purpose: "x", access: [], used_by: [], wrapper: "none" } as never;
+  it.each([
+    ["configPath", { cataloguePath: "/c.yaml" }],
+    ["cataloguePath", { configPath: "/s.yaml" }],
+    ["configPath and cataloguePath", {}],
+    ["configPath", { configPath: "", cataloguePath: "/c.yaml" }],
+  ])("throws naming the credentials and %s before anything is made", async (field, paths) => {
+    const { paths: sp, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(sp);
+    await expect(runStage({ ...ctx, ...paths }, { ...req, credentials: [wrapped("a-token"), unwrapped, wrapped("b-token")] }))
+      .rejects.toThrow(`credentials a-token, b-token need shims but the runner context has no ${field}`);
+    expect(readdirSync(sp.runs)).toEqual([]);
+  });
+  it("runs with no shim directory and no error when the only entry has wrapper none", async () => {
+    const { paths: sp, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(sp);
+    const out = await runStage(ctx, { ...req, credentials: [unwrapped] });
+    expect(out.outcome).toBe("ok");
+    expect(existsSync(join(sp.runs, out.runId, "bin"))).toBe(false);
+  });
+});
+
 describe("runStage", () => {
   it('falls back once before any agent turn, with a fresh prompt in the same attempt',async()=>{
     const {paths,ctx,req,root}=setup({result:goodPlan});await ensureStateDirs(paths);
