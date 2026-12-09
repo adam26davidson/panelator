@@ -167,10 +167,59 @@ static void the_image_blit(void) {
   TEST_ASSERT_EQUAL_INT32(0, pc_layer_image(&s_layer, &asset, 0, INT32_MIN, INT32_MAX));
 }
 
+/* The blit clipped at every edge against a pixel-by-pixel reference, and fill and spans against per-pixel colours. */
+static void clipped_blits_and_runs(void) {
+  static uint8_t rgb[5 * 4 * 3];
+  for (size_t i = 0; i < sizeof rgb; i++) {
+    rgb[i] = (uint8_t)(i * 7U + 1U);
+  }
+  const pc_asset_t asset = {.name = "a", .rgb = rgb, .width = 5, .height = 4, .frames = 1};
+  for (int32_t y = -6; y <= SIDE + 1; y++) {
+    for (int32_t x = -7; x <= SIDE + 1; x++) {
+      setUp();
+      TEST_ASSERT_EQUAL_INT32(0, pc_layer_image(&s_layer, &asset, 0, x, y));
+      for (int32_t row = 0; row < SIDE; row++) {
+        for (int32_t column = 0; column < SIDE; column++) {
+          const int32_t i = column - x;
+          const int32_t j = row - y;
+          uint8_t expected[4] = {0, 0, 0, 0};
+          if (i >= 0 && i < 5 && j >= 0 && j < 4) {
+            memcpy(expected, rgb + ((size_t)j * 5U + (size_t)i) * 3U, 3);
+            expected[3] = 255;
+          }
+          TEST_ASSERT_EQUAL_MEMORY(expected, s_pixels + ((size_t)row * SIDE + (size_t)column) * 4U, 4);
+        }
+      }
+    }
+  }
+  setUp();
+  pc_layer_fill(&s_layer, 0x01020304U);
+  for (size_t i = 0; i < (size_t)SIDE * SIDE; i++) {
+    const uint8_t expected[] = {1, 2, 3, 4};
+    TEST_ASSERT_EQUAL_MEMORY(expected, s_pixels + i * 4, 4);
+  }
+  setUp();
+  pc_layer_rect(&s_layer, -3, 2, 7, 1, 0x0A0B0C0DU, true);
+  for (int32_t column = 0; column < SIDE; column++) {
+    TEST_ASSERT_EQUAL_UINT8(column < 4 ? 0x0D : 0, s_pixels[(2 * SIDE + column) * 4 + 3]);
+  }
+  TEST_ASSERT_EQUAL_INT(4, count_set());
+}
+
+static void the_division_by_255(void) {
+  for (uint32_t value = 0; value < 65535U; value++) {
+    TEST_ASSERT_EQUAL_UINT32(value / 255U, pc_div255(value));
+  }
+}
+
 static void the_composition_formula(void) {
-  const uint32_t values[] = {0, 1, 127, 128, 254, 255};
-  for (size_t p = 0; p < 6; p++) {
-    for (size_t o = 0; o < 6; o++) {
+  /* Every pixel alpha with every opacity. */
+  uint32_t values[256];
+  for (uint32_t v = 0; v < 256U; v++) {
+    values[v] = v;
+  }
+  for (size_t p = 0; p < 256; p++) {
+    for (size_t o = 0; o < 256; o++) {
       const uint8_t rgba[] = {200, 10, 255, (uint8_t)values[p]};
       const uint8_t base[] = {20, 250, 0, 255};
       const pc_compose_layer_t layers[] = {{.rgba = base, .width = 1, .height = 1, .opacity = 255},
@@ -248,6 +297,8 @@ int main(void) {
   RUN_TEST(extreme_arguments_finish);
   RUN_TEST(text_advances);
   RUN_TEST(the_image_blit);
+  RUN_TEST(clipped_blits_and_runs);
+  RUN_TEST(the_division_by_255);
   RUN_TEST(the_composition_formula);
   RUN_TEST(z_order_and_clipping);
   RUN_TEST(the_due_rule);
