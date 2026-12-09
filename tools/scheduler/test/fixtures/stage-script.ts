@@ -1,7 +1,7 @@
 // Throwaway "harness" for runner tests: replays an events file to stdout, optionally writes a result, exits.
 // argv: <eventsFile> <resultPath|-> <exitCode> [sleepMs] [resultJson]
 import { readFileSync, writeFileSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 const [eventsFile, resultPath, exitCode, sleepMs, resultJson] = process.argv.slice(2);
 for (const line of readFileSync(eventsFile, "utf8").split("\n")) if (line.trim()) process.stdout.write(line + "\n");
@@ -12,6 +12,11 @@ if (process.env.SPAWN_GRANDCHILD === "1") {
   writeFileSync(process.env.GRANDCHILD_PID_FILE ?? "/dev/null", String(child.pid));
 }
 if (process.env.ENV_DUMP_FILE) writeFileSync(process.env.ENV_DUMP_FILE, JSON.stringify({ actor: process.env.PANELATOR_ACTOR, run_id: process.env.PANELATOR_RUN_ID }));
+// Spec 186 AC-6: report the PATH, whether the stage itself holds the secret, and what the wrapped child sees. Never the secret.
+if (process.env.SHIM_PROBE_FILE) {
+  const wrapped = spawnSync("fakecmd", ["--env"], { encoding: "utf8" }).stdout?.trim() ?? "";
+  writeFileSync(process.env.SHIM_PROBE_FILE, JSON.stringify({ path: process.env.PATH, own_secret: process.env.FAKE_SECRET === undefined ? "unset" : "set", wrapped }));
+}
 const ms = Number(sleepMs ?? 0);
 if (ms > 0) setTimeout(() => process.exit(Number(exitCode)), ms);
 else process.exit(Number(exitCode));

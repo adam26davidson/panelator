@@ -91,13 +91,19 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   if (req.harness !== undefined && req.harness !== harness && harness !== "fake") {
     throw new Error(`harness mismatch: request asks for ${req.harness} but the adapter is ${harness}`);
   }
+  // Spec 186 AC-1: a credentialed run that cannot be shimmed must not start without its credential.
+  const wrapped = (req.credentials ?? []).filter((e) => e.wrapper !== "none");
+  if (wrapped.length) {
+    const missing = [...(ctx.configPath ? [] : ["configPath"]), ...(ctx.cataloguePath ? [] : ["cataloguePath"])];
+    if (missing.length) throw new Error(`credentials ${wrapped.map((e) => e.name).join(", ")} need shims but the runner context has no ${missing.join(" and ")}`);
+  }
   const now = ctx.now ?? (() => new Date());
   const startedAt = now();
   const runId = req.runId ?? newRunId(req.issue, req.def.name, req.attempt, startedAt);
   const dir = runDir(ctx.paths, runId);
   await mkdir(dir, { recursive: true });
   const resultPath = join(dir, "result.json");
-  const shimDir = req.credentials?.length && ctx.configPath ? await writeShims(dir, req.credentials, { configPath: ctx.configPath, binDir: ctx.binDir, cataloguePath: ctx.cataloguePath }) : null;
+  const shimDir = wrapped.length ? await writeShims(dir, wrapped, { configPath: ctx.configPath!, binDir: ctx.binDir, cataloguePath: ctx.cataloguePath }) : null;
   const eventsPath = join(dir, "events.jsonl");
   const model = req.model ?? req.def.model;
 
