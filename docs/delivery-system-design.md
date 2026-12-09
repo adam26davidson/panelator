@@ -131,6 +131,13 @@ Bounds still apply: a rescue, a re-plan and a spec revision are each counted
 per issue, and the counts are chain configuration like the existing fix bound,
 not something a prompt can change.
 
+Which failures spend these bounds is the maintainer's direction of
+2026-11-17, recorded in
+[ADR 0015](decisions/0015-host-outage-pauses-scheduler.md): a host that
+cannot work pauses the scheduler; only an issue's own failures spend its
+bounds. *(author's call: this pointer; the direction it points to is the
+maintainer's, recorded in ADR 0015)*
+
 ## 5. The charter and self-modification
 
 - `docs/charter.md` is the only document agents may not change. Requests to
