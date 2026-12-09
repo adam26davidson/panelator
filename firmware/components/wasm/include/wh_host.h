@@ -109,10 +109,18 @@ typedef struct {
 
 /* The pn_update calls of a placement that returned within the budget since the previous take: how many, their total
  * and the longest, in microseconds. */
+/* The groups of imports whose time the profile reports (spec 191 AC-16): fill, pixel, line, rect and circle; text and
+ * text width; image. The other imports return a number at once and are not timed. */
+enum { WH_HOST_DRAW, WH_HOST_TEXT, WH_HOST_IMAGE, WH_HOST_GROUPS };
+
 typedef struct {
   uint32_t count;
   uint64_t sum_us;
   uint32_t max_us;
+  /* The profile of those calls (spec 191 AC-16): the copy of the layer before each, and the time inside each group of
+   * imports, totals in microseconds. */
+  uint64_t copy_sum_us;
+  uint64_t host_sum_us[WH_HOST_GROUPS];
 } wh_call_interval_t;
 
 typedef struct wh_scene wh_scene_t;

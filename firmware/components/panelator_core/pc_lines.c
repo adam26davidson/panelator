@@ -57,8 +57,9 @@ int pc_format_calls(char* buf, size_t size, const pc_calls_line_t* line) {
   return finish(buf, size,
                 snprintf(buf, size,
                          "panelator calls i=%" PRIu32 " module=%s hz=%" PRIu32 " calls=%" PRIu32 " us_avg=%" PRIu32 " us_max=%" PRIu32
-                         " overruns=%" PRIu32,
-                         line->i, line->module, line->hz, line->calls, line->us_avg, line->us_max, line->overruns));
+                         " overruns=%" PRIu32 " copy_us=%" PRIu32 " draw_us=%" PRIu32 " text_us=%" PRIu32 " image_us=%" PRIu32,
+                         line->i, line->module, line->hz, line->calls, line->us_avg, line->us_max, line->overruns, line->copy_us,
+                         line->draw_us, line->text_us, line->image_us));
 }
 
 int pc_format_module(char* buf, size_t size, const char* name, const char* sha256) {

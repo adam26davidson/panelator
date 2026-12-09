@@ -29,6 +29,16 @@ static uint8_t* memory_at(wasm_exec_env_t env, int32_t ptr, int32_t n) {
   return base == NULL || n == 0 ? &empty : base + (uint32_t)ptr;
 }
 
+/* The profile's clock around an import: what the import's work took is added to its group (spec 191 AC-16). It reads
+ * the clock only; the call's budget is the alarm's, which this does not touch. */
+static uint64_t timed_start(void) {
+  return wh_platform()->monotonic_us(wh_platform()->ctx);
+}
+
+static void timed_end(wasm_exec_env_t env, size_t group, uint64_t started) {
+  state_of(env)->host_us[group] += wh_platform()->monotonic_us(wh_platform()->ctx) - started;
+}
+
 static int32_t pn_layer_width(wasm_exec_env_t env) {
   return (int32_t)state_of(env)->layer.width;
 }
@@ -38,23 +48,33 @@ static int32_t pn_layer_height(wasm_exec_env_t env) {
 }
 
 static void pn_draw_fill(wasm_exec_env_t env, int32_t color) {
+  const uint64_t started = timed_start();
   pc_layer_fill(&state_of(env)->layer, (uint32_t)color);
+  timed_end(env, WH_HOST_DRAW, started);
 }
 
 static void pn_draw_pixel(wasm_exec_env_t env, int32_t x, int32_t y, int32_t color) {
+  const uint64_t started = timed_start();
   pc_layer_pixel(&state_of(env)->layer, x, y, (uint32_t)color);
+  timed_end(env, WH_HOST_DRAW, started);
 }
 
 static void pn_draw_line(wasm_exec_env_t env, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color) {
+  const uint64_t started = timed_start();
   pc_layer_line(&state_of(env)->layer, x0, y0, x1, y1, (uint32_t)color);
+  timed_end(env, WH_HOST_DRAW, started);
 }
 
 static void pn_draw_rect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, int32_t color, int32_t filled) {
+  const uint64_t started = timed_start();
   pc_layer_rect(&state_of(env)->layer, x, y, w, h, (uint32_t)color, filled != 0);
+  timed_end(env, WH_HOST_DRAW, started);
 }
 
 static void pn_draw_circle(wasm_exec_env_t env, int32_t cx, int32_t cy, int32_t r, int32_t color, int32_t filled) {
+  const uint64_t started = timed_start();
   pc_layer_circle(&state_of(env)->layer, cx, cy, r, (uint32_t)color, filled != 0);
+  timed_end(env, WH_HOST_DRAW, started);
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the import's signature
@@ -63,7 +83,10 @@ static int32_t pn_draw_text(wasm_exec_env_t env, int32_t font, int32_t x, int32_
   if (text == NULL) {
     return 0;
   }
-  return pc_text(&state_of(env)->layer, font, x, y, text, (size_t)len, (uint32_t)color);
+  const uint64_t started = timed_start();
+  const int32_t width = pc_text(&state_of(env)->layer, font, x, y, text, (size_t)len, (uint32_t)color);
+  timed_end(env, WH_HOST_TEXT, started);
+  return width;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the import's signature
@@ -72,7 +95,10 @@ static int32_t pn_text_width(wasm_exec_env_t env, int32_t font, int32_t ptr, int
   if (text == NULL) {
     return 0;
   }
-  return pc_text(NULL, font, 0, 0, text, (size_t)len, 0);
+  const uint64_t started = timed_start();
+  const int32_t width = pc_text(NULL, font, 0, 0, text, (size_t)len, 0);
+  timed_end(env, WH_HOST_TEXT, started);
+  return width;
 }
 
 static int32_t pn_font_height(wasm_exec_env_t env, int32_t font) {
@@ -86,7 +112,11 @@ static int32_t pn_draw_image(wasm_exec_env_t env, int32_t name_ptr, int32_t name
     return 0;
   }
   wh_call_state_t* state = state_of(env);
-  return pc_layer_image(&state->layer, pc_asset_find(state->assets, state->asset_count, name, (size_t)name_len), frame, x, y);
+  const uint64_t started = timed_start();
+  const int32_t drawn =
+      pc_layer_image(&state->layer, pc_asset_find(state->assets, state->asset_count, name, (size_t)name_len), frame, x, y);
+  timed_end(env, WH_HOST_IMAGE, started);
+  return drawn;
 }
 
 static int32_t pn_config_len(wasm_exec_env_t env) {

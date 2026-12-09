@@ -237,6 +237,8 @@ static void calls_are_counted_per_placement(void) {
   const wh_call_interval_t again = wh_scene_take_interval(scene, 0);
   TEST_ASSERT_EQUAL_UINT32(0, again.count);
   TEST_ASSERT_EQUAL_UINT32(0, again.max_us);
+  TEST_ASSERT_EQUAL_UINT64(0, again.copy_sum_us); /* the profile's sums start again with the interval */
+  TEST_ASSERT_EQUAL_UINT64(0, again.host_sum_us[WH_HOST_DRAW] + again.host_sum_us[WH_HOST_TEXT] + again.host_sum_us[WH_HOST_IMAGE]);
   TEST_ASSERT_EQUAL_UINT32(0, wh_scene_take_interval(scene, 1).count);
   TEST_ASSERT_EQUAL_UINT32(0, wh_scene_take_interval(scene, 9).count);
   wh_scene_destroy(scene);
@@ -292,9 +294,21 @@ static void the_line_texts(void) {
   const pc_conformance_line_t conformance = {.scenes = 4, .frames = 31, .errors = 0, .ms = 812};
   pc_format_conformance(line, sizeof line, &conformance);
   TEST_ASSERT_EQUAL_STRING("panelator conformance scenes=4 frames=31 errors=0 ms=812", line);
-  const pc_calls_line_t calls = {.i = 2, .module = "spike-image", .hz = 1, .calls = 120, .us_avg = 310, .us_max = 912, .overruns = 0};
+  const pc_calls_line_t calls = {.i = 2,
+                                 .module = "spike-image",
+                                 .hz = 1,
+                                 .calls = 120,
+                                 .us_avg = 310,
+                                 .us_max = 912,
+                                 .overruns = 0,
+                                 .copy_us = 41,
+                                 .draw_us = 7,
+                                 .text_us = 0,
+                                 .image_us = 260};
   pc_format_calls(line, sizeof line, &calls);
-  TEST_ASSERT_EQUAL_STRING("panelator calls i=2 module=spike-image hz=1 calls=120 us_avg=310 us_max=912 overruns=0", line);
+  TEST_ASSERT_EQUAL_STRING(
+      "panelator calls i=2 module=spike-image hz=1 calls=120 us_avg=310 us_max=912 overruns=0 copy_us=41 draw_us=7 text_us=0 image_us=260",
+      line);
   TEST_ASSERT_EQUAL_INT(-1, pc_format_calls(line, 10, &calls));
   pc_format_module(line, sizeof line, "spike-clock", "ab");
   TEST_ASSERT_EQUAL_STRING("panelator module name=spike-clock sha256=ab", line);

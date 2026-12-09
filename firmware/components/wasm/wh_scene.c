@@ -25,6 +25,9 @@ typedef struct {
   uint64_t sum_us;     /* of those calls since wh_scene_take_interval */
   uint32_t interval_n; /* how many */
   uint32_t max_us;     /* the longest of them */
+  uint64_t copy_us;    /* the profile (spec 191 AC-16): the last call's layer copy */
+  uint64_t copy_sum_us;
+  uint64_t host_sum_us[WH_HOST_GROUPS];
   pc_last_run_t last;
   atomic_bool fired;
 } placement_t;
@@ -177,7 +180,10 @@ static uint32_t limit_of(const wh_scene_t* scene, uint32_t budget_us) {
  * time. An interrupted instance is destroyed here and never called again. */
 static call_result_t draw_call(placement_t* placement, const char* name, uint32_t limit_us, wasm_val_t* argument) {
   const size_t bytes = pc_layer_bytes(&placement->state.layer);
+  const uint64_t copying = s_platform->monotonic_us(s_platform->ctx);
   memcpy(placement->scratch, placement->committed, bytes);
+  placement->copy_us = s_platform->monotonic_us(s_platform->ctx) - copying;
+  memset(placement->state.host_us, 0, sizeof placement->state.host_us);
   placement->state.layer.pixels = placement->scratch;
   const call_result_t result = call(placement, name, limit_us, argument, NULL);
   if (result == CALL_OK) {
@@ -365,6 +371,10 @@ static void update(wh_scene_t* scene, placement_t* placement, uint64_t tick) {
     placement->interval_n++;
     placement->sum_us += us;
     placement->max_us = us > placement->max_us ? us : placement->max_us;
+    placement->copy_sum_us += placement->copy_us;
+    for (size_t g = 0; g < WH_HOST_GROUPS; g++) {
+      placement->host_sum_us[g] += placement->state.host_us[g];
+    }
   }
   if (result == CALL_TRAP) {
     end_placement(placement, WH_ERR_TRAP);
@@ -429,7 +439,11 @@ wh_call_interval_t wh_scene_take_interval(wh_scene_t* scene, size_t index) {
     return (wh_call_interval_t){0};
   }
   placement_t* placement = &scene->placements[index];
-  const wh_call_interval_t interval = {.count = placement->interval_n, .sum_us = placement->sum_us, .max_us = placement->max_us};
+  wh_call_interval_t interval = {
+      .count = placement->interval_n, .sum_us = placement->sum_us, .max_us = placement->max_us, .copy_sum_us = placement->copy_sum_us};
+  memcpy(interval.host_sum_us, placement->host_sum_us, sizeof interval.host_sum_us);
+  memset(placement->host_sum_us, 0, sizeof placement->host_sum_us);
+  placement->copy_sum_us = 0;
   placement->sum_us = 0;
   placement->interval_n = 0;
   placement->max_us = 0;
