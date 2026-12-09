@@ -8,7 +8,7 @@ import { readAgentState, writeAgentState } from '../src/standing/state.ts';
 import { chainWorld, standingWorld, NETWORK_DOWN, type ChainWorld } from "./helpers/e2e-routes.ts";
 import { probeHost } from "../src/service/host.ts";
 import { tmpdir } from "node:os";
-import { specOf, repoFiles, PLAN, APPROVE, agents, expectSettled, kinds, serviceRecords, recordWorlds } from "./helpers/e2e-chain.ts";
+import { specOf, repoFiles, PLAN, APPROVE, agents, expectSettled, kinds, serviceRecords, recordWorlds, network } from "./helpers/e2e-chain.ts";
 
 // Leaves this file's worlds for e2e-event-kinds.test.ts (spec 026 AC-2).
 recordWorlds("e2e-10");
@@ -37,22 +37,33 @@ describe("end to end: a host outage pauses the scheduler (spec 100 AC-10)", () =
   const hostState = (w: { paths: { host: string } }) => JSON.parse(readFileSync(w.paths.host, "utf8"));
   const infraAlarms = async (w: { paths: ReturnType<typeof statePaths> }) => (await readAgentState(w.paths, "infra-health"))!.pending_events.filter((e) => e.event === "infra_alarm");
 
-  it("ten ticks over 30 h with the probe failing release nothing, spend nothing, and the chain merges once the host is back", async () => {
+  it("ten ticks over 30 h with GitHub calls failing with EAI_AGAIN and the probe failing release nothing, spend nothing, and the chain merges once the host is back", async () => {
     let w!: ChainWorld;
+    let n!: ReturnType<typeof network>;
+    let atDown = 0;
     const a = agents(() => w);
-    w = await chainWorld({ files: repoFiles(), host: (tick) => (tick <= 10 ? "EAI_AGAIN" : null), results: { plan: [PLAN], implement: [NETWORK_DOWN, a.implement(9)], review: [APPROVE] } });
-    const c = clock(w);
+    w = await chainWorld({
+      files: repoFiles(), host: (tick) => (tick <= 10 ? "EAI_AGAIN" : null),
+      results: { plan: [() => { n.down = true; atDown = n.requests; return PLAN; }], implement: [a.implement(9)], review: [APPROVE] },
+    });
+    n = network(w);
     // The credential check (spec 099) comes due daily and would take the slot on the resuming tick of a 30 h fake clock.
     await writeAgentState(w.paths, "credential-check", { ...(await readAgentState(w.paths, "credential-check"))!, paused: true, paused_by: "maintainer" });
     await w.tick();
-    expect(w.adapter.ran).toEqual(["plan", "implement"]);
+    expect(w.adapter.ran).toEqual(["plan"]);
+    expect(n.requests).toBeGreaterThan(atDown);
+    const first = serviceRecords(w).filter((r) => r.kind === "host-paused");
+    expect(first).toEqual([expect.objectContaining({ cause: "EAI_AGAIN", error: expect.stringContaining("api.github.com") })]);
     const before = (await listClaims(w.paths))[0];
+    expect(before.state.stage).toBe("implement");
+    const afterFirst = n.requests;
     for (let i = 2; i <= 10; i++) {
-      c.offset += 3 * 3600_000;
+      n.offset += 3 * 3600_000;
       await w.tick();
     }
-    expect(c.offset).toBe(27 * 3600_000);
-    expect(w.adapter.ran).toEqual(["plan", "implement"]);
+    expect(n.offset).toBe(27 * 3600_000);
+    expect(n.requests).toBe(afterFirst);
+    expect(w.adapter.ran).toEqual(["plan"]);
     const claim = (await listClaims(w.paths))[0];
     expect(claim.outage).toBeUndefined();
     expect(claim.state.chainFailures).toBeNull();
@@ -61,21 +72,24 @@ describe("end to end: a host outage pauses the scheduler (spec 100 AC-10)", () =
     for (const kind of ["chain-error", "transient-outage", "transient-outage-ceiling", "stale-claim"]) expect(records.filter((r) => r.kind === kind)).toEqual([]);
     expect(records.filter((r) => r.kind === "host-paused")).toHaveLength(1);
     expect(records.filter((r) => r.kind === "host-paused-notice")).toHaveLength(1);
-    expect(w.notifications.filter((n) => n.gate === "infra")).toEqual([expect.objectContaining({ issue: 0, label: "host" })]);
+    expect(w.notifications.filter((x) => x.gate === "infra")).toEqual([expect.objectContaining({ issue: 0, label: "host" })]);
     expect(await infraAlarms(w)).toEqual([expect.objectContaining({ payload: expect.objectContaining({ kind: "host_outage", cause: "EAI_AGAIN" }) })]);
     expect(hostState(w).paused).toMatchObject({ cause: "EAI_AGAIN", notified: true });
     expect(existsSync(join(w.paths.escalations, "7.json"))).toBe(false);
 
-    c.offset += 3 * 3600_000;
+    const atTen = n.requests;
+    n.down = false;
+    n.offset += 3 * 3600_000;
     await w.tick();
     await expectSettled(w);
     records = serviceRecords(w);
     expect(records.filter((r) => r.kind === "host-resumed")).toHaveLength(1);
     expect(hostState(w)).toMatchObject({ paused: null, downtime: [expect.objectContaining({ reason: "host" })] });
-    expect(w.adapter.ran).toEqual(["plan", "implement", "implement", "review"]);
+    expect(w.adapter.ran).toEqual(["plan", "implement", "review"]);
     expect(kinds(w, "stage").filter((r) => r.stage === "implement").at(-1)).toMatchObject({ outcome: "ok", attempt: 1 });
     expect(records.filter((r) => r.kind === "chain-error")).toEqual([]);
     expect(w.mergeRequests).toEqual([9]);
+    expect(n.requests).toBeGreaterThan(atTen);
   }, 240_000);
 
   it("a full temp volume pauses with cause ENOSPC, notifies at once, and the spec stage runs untouched once space returns (spec 059 AC-6's first world)", async () => {

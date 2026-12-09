@@ -372,8 +372,8 @@ of a stamp is now minus the stamp minus the downtime between them.
   (AC-7's `downtime_ms`), `schema.test.ts` (the new schema), `e2e.test.ts`
   (AC-9, AC-10).
 - Marks of section 4 on `specs/015-chain-keeps-its-work/spec.md`,
-  `spe../045-standing-agent-waits-out-network-outage/spec.md`,
-  `spe../059-full-disk-postpones-runs/spec.md`,
+  `specs/045-standing-agent-waits-out-network-outage/spec.md`,
+  `specs/059-full-disk-postpones-runs/spec.md`,
   `specs/001-scheduler-core/spec.md` and `specs/006-no-human-stops/spec.md`.
 - `docs/decisions/0015-host-outage-pauses-scheduler.md` (new): the
   maintainer's model, recorded. `docs/delivery-system-design.md`: this spec

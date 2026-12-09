@@ -101,11 +101,13 @@ export const QUESTION_MARKER = /\n\n<!-- panelator-question:([0-9a-f-]{36}) -->$
 
 /**
  * The world's GitHub behind a switchable network (`down` set: every request fails as a DNS failure does, or, with
- * `genuine`, answers 422), without Octokit's own retries, and a clock the test moves forward.
+ * `genuine`, answers 422), without Octokit's own retries, and a clock the test moves forward. `requests` counts every
+ * request the fetch receives, a failed one too.
  */
 export function network(w: ChainWorld) {
-  const n = { down: false, genuine: false, offset: 0 };
+  const n = { down: false, genuine: false, offset: 0, requests: 0 };
   const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+    n.requests += 1;
     if (n.down && n.genuine) return new Response(JSON.stringify({ message: "Validation Failed" }), { status: 422, headers: { "content-type": "application/json" } });
     if (n.down) throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("getaddrinfo EAI_AGAIN api.github.com"), { code: "EAI_AGAIN" }) });
     return w.gh.fetch(input, init);
