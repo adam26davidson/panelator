@@ -47,6 +47,35 @@ describe("reflection input (spec 028 AC-5)", () => {
     expect(validate("reflection-input", input)).toEqual({ ok: true });
   });
 
+  describe("findings_pending.queued (spec 197)", () => {
+    const rec = (n: number) => JSON.stringify({ finding: { what: `w${n}` } });
+    const row = (ref: number) => JSON.stringify({ ref: String(ref), outcome: "discard", reason: "r", run_id: "x", at: "2026-10-26T00:00:00Z" }) + "\n";
+    const queued = async (lines: (string | null)[] | null, settled: number[], cursor?: number) => {
+      const paths = await world();
+      if (lines) writeFileSync(paths.findingsQueue, lines.map((l, i) => (l ?? "\u0000".repeat(30)) + "\n").join(""));
+      writeFileSync(paths.findingsTriage, settled.map(row).join(""));
+      if (cursor !== undefined) writeFileSync(paths.findingsCursor, JSON.stringify({ line: cursor }));
+      const input = await buildReflectionInput(deps(paths), registry()["delivery-reflection"]!, "r", FROM, mkdtempSync(join(tmpdir(), "root-")));
+      expect(validate("reflection-input", input)).toEqual({ ok: true });
+      return (input.findings_pending as { queued: number }).queued;
+    };
+    it("is 0 when a torn line is followed by settled records (AC-3)", async () => {
+      const lines = Array.from({ length: 50 }, (_, i) => (i === 1 ? null : rec(i + 1)));
+      const settled = Array.from({ length: 50 }, (_, i) => i + 1).filter((n) => n !== 2);
+      expect(await queued(lines, settled, 1)).toBe(0);
+    });
+    it("counts unsettled records after a hole but not the hole (AC-4)", async () => {
+      expect(await queued([rec(1), null, rec(3), rec(4), rec(5), rec(6)], [1, 3, 5])).toBe(2);
+    });
+    it("does not count a settled ref after an unsettled one (AC-5)", async () => {
+      expect(await queued([1, 2, 3, 4, 5].map(rec), [1, 2, 4, 5], 2)).toBe(1);
+    });
+    it("is 0 with no queue, and with every record settled (AC-6)", async () => {
+      expect(await queued(null, [])).toBe(0);
+      expect(await queued([1, 2, 3].map(rec), [1, 2, 3], 3)).toBe(0);
+    });
+  });
+
   it("builds the timeline of an issue from its events and records the run's metrics.snapshot", async () => {
     const paths = await world();
     await record(paths, "issue.eligible", "2026-11-04T00:00:00.000Z", { rank: 1, work: "system", cls: "class:tooling", stops_pipeline: false, validated_at: "2026-11-04T00:00:00.000Z", created_at: "2026-11-03T00:00:00.000Z" }, { issue: 7 });

@@ -39,3 +39,8 @@
 8. When the PR adds or changes a design's `## Children`, the breakdown fits the design: every part of the
    design is covered by one child, no two children cover the same part, each planned child's brief is enough
    to write a spec from, and each `after:` is justified by the design.
+9. The interfaces and files section names every sensitive path (per `agents/sensitive-paths.txt`) that the
+   spec's acceptance criteria, interfaces and verification have the implementation change or add, tests,
+   fixtures and helpers included, each as a backticked repo-relative path or as a backticked directory
+   above it ending in `/`. A bare file name, an unbackticked path, a directory without its trailing `/`,
+   or a path only in another section does not count.

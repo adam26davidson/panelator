@@ -45,7 +45,19 @@ directory: list the directory when a task adds tests, fixtures or helpers whose 
 not yet known (for example `tools/scheduler/test/`), and name a file exactly when the task
 changes only files it already knows. The implementation may touch only what the plan lists
 (lockfiles and `schemas/` excepted), so a helper under an unlisted directory fails the
-scope gate. Set `domain` to the profile the implement, fix and review stages run
+scope gate.
+
+A `files` entry satisfies the plan's file scope only. A file that matches
+`agents/sensitive-paths.txt` must also be named in the spec's interfaces and files section
+as a backticked repo-relative path, or lie under a backticked directory listed there ending
+in `/`, or the scope gate rejects it after the implement run. For a sensitive directory entry
+(for example `tools/scheduler/test/`), name instead the exact files the spec lists when the task
+changes only those; otherwise the spec must list that directory or one above it. When a task
+must change or add a sensitive file the section does not cover so, the verdict is `spec_gap`
+with a question that names the full path and asks the spec stage to list it (or its directory)
+in section 4.
+
+Set `domain` to the profile the implement, fix and review stages run
 under, by where the work lies: `web-ui` for `web/`, `widget` for
 `widgets/` and `sdk/`, `firmware` for `firmware/`, and `backend` for
 everything else, including `backend/`, `tools/` (the scheduler among

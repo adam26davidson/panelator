@@ -75,6 +75,8 @@ behaviour, and a recovery the index does not attempt.
 
 ### The fix
 
+> Amended by [198-spec-103-action-log-settle-drops-torn-lines](../198-spec-103-action-log-settle-drops-torn-lines/spec.md) AC-1: the action log is written back, because its next settle rewrites it from the rows its tolerant read returned.
+
 *(agent's call)* One tolerant reader for every JSONL state file the scheduler
 reads back, in one module, with the events index's behaviour as its model:
 
@@ -104,6 +106,10 @@ behaviour exists in the code base for the events index, the formats are
 unchanged, and the readers are internal to the scheduler.
 
 ## 2. Out of scope
+
+> Amended by [198-spec-103-action-log-settle-drops-torn-lines](../198-spec-103-action-log-settle-drops-torn-lines/spec.md) AC-2: the action log is the one file repaired on disk, by its next settle.
+
+> Amended by [198-spec-103-action-log-settle-drops-torn-lines](../198-spec-103-action-log-settle-drops-torn-lines/spec.md) AC-4: the one-time backfill is not a strict reader, because it already skips and counts a line it cannot parse.
 
 - The events files and their index (spec 026 AC-3): unchanged. The events
   index skips a torn events line already; `events/2026-11.jsonl` line 13167
@@ -160,7 +166,7 @@ stripped. *The report* is the service-log record of AC-2.
   is unchanged. `readJsonLines` keeps its name and its `T[]` return type for
   the callers and tests that import it today; `src/filer/input.ts` re-exports
   it from the new module, or the imports move, at the implementer's choice.
-- AC-2. **Skips are reported once per read.** Given a read through AC-1's
+- AC-2. Amended by [198-spec-103-action-log-settle-drops-torn-lines](../198-spec-103-action-log-settle-drops-torn-lines/spec.md) AC-3: in the action log the offsets and lines point at a line only until its next settle. **Skips are reported once per read.** Given a read through AC-1's
   reader with `opts.log` set, when it skipped or recovered at least one line,
   then it writes exactly one record through `opts.log`: `{ kind:
   "jsonl-skipped-lines", file, skipped, recovered, offsets, lines? }`, where
@@ -198,7 +204,7 @@ stripped. *The report* is the service-log record of AC-2.
   `runStandingAgent` over such a service log with a scripted adapter and
   asserts the adapter ran and no `standing-error` was logged, which fails on
   `main` before the change with the `Unexpected token '\u0000'` error.
-- AC-4. **Infra health knows when a torn line is a finding.**
+- AC-4. Amended by [198-spec-103-action-log-settle-drops-torn-lines](../198-spec-103-action-log-settle-drops-torn-lines/spec.md) AC-3: the action log's reports normally recur once before its settle drops the lines they name, so the rule fires once, on lines already removed. **Infra health knows when a torn line is a finding.**
   `agents/standing/infra-health.md` describes `skipped_lines` beside the
   other input fields and adds one limit: a file in `skipped_lines`, or in a
   `jsonl-skipped-lines` service-log record of the last day, whose same

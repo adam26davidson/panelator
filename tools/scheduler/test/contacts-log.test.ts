@@ -48,6 +48,17 @@ describe("contacts log (spec 083 AC-3, AC-4)", () => {
     expect(await readContactLog(paths)).toHaveLength(2);
     expect(await readContactLog(paths, "2026-11-19T01:30:00.000Z")).toEqual([removed]);
   });
+  it("reads past torn lines and reports them (spec 195 AC-5)", async () => {
+    const paths = tmp();
+    mkdirSync(join(paths.contactsLog, ".."), { recursive: true });
+    const a = refused("2026-11-19T01:00:00.000Z");
+    writeFileSync(paths.contactsLog, [JSON.stringify(a), "\0\0", "\0" + JSON.stringify(removed), '{"at":"2026-11-1'].join("\n") + "\n");
+    const logs: Record<string, unknown>[] = [];
+    expect(await readContactLog(paths, undefined, (r) => logs.push(r))).toEqual([a, removed]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ kind: "jsonl-skipped-lines", file: paths.contactsLog, skipped: 2, recovered: 1 });
+    expect(await readContactLog(paths, "2026-11-19T01:30:00.000Z")).toEqual([removed]);
+  });
   it("the contacts log command prints the array and writes nothing", async () => {
     const w = await standingWorld({});
     const config = join(w.pair.root, "cli-config.json");

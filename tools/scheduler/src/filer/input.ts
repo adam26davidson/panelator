@@ -48,6 +48,12 @@ export function advisoryAttempts(t:TriageEntry|undefined):number {
 export function settledCursor(cursor:number,triage:TriageEntry[]):number {
  const settled=new Set(triage.map(t=>t.ref));let line=cursor;while(settled.has(String(line+1)))line++;return line;
 }
+/** The present queue records after the settled cursor that have no triage row: the ones the filer's scan still offers (spec 197 AC-1). `queue` is a positional read. */
+export function pendingCount(queue:readonly unknown[],cursor:number,triage:TriageEntry[]):number {
+ const settled=new Set(triage.map(t=>t.ref));let n=0;
+ for(let i=settledCursor(cursor,triage);i<queue.length;i++)if(queue[i]!==undefined&&!settled.has(String(i+1)))n++;
+ return n;
+}
 /** What makes two queue records the same record: every field but the producing run and its time (spec 019 AC-1). */
 export function recordKey(q:Record<string,unknown>):string {
  const canon=(v:unknown):unknown=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon((v as Record<string,unknown>)[k])])):Array.isArray(v)?v.map(canon):v;

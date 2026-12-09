@@ -88,3 +88,17 @@ export async function readRecentJsonLines<T extends {at:string}>(path:string,cut
  report(path,skipped,recovered,offsets,null,opts);
  return chunks.reverse().flat();
 }
+/**
+ * A logger for a reader that runs every tick (spec 195 AC-4): the same `jsonl-skipped-lines` report for the same file
+ * (same skipped, recovered and offsets) is passed on at most once in `everyMs`; any other record is passed unchanged.
+ */
+export function throttleSkipReports(log:(rec:Record<string,unknown>)=>void,now:()=>Date,everyMs=3_600_000):(rec:Record<string,unknown>)=>void {
+ const last=new Map<string,{skipped:unknown;recovered:unknown;offsets:unknown[];at:number}>();
+ return (rec)=>{
+  if(rec.kind!=='jsonl-skipped-lines'){log(rec);return;}
+  const file=String(rec.file),offsets=Array.isArray(rec.offsets)?rec.offsets:[],t=now().getTime(),prev=last.get(file);
+  if(prev&&prev.skipped===rec.skipped&&prev.recovered===rec.recovered&&prev.offsets.length===offsets.length&&prev.offsets.every((o,i)=>o===offsets[i])&&t-prev.at<everyMs)return;
+  last.set(file,{skipped:rec.skipped,recovered:rec.recovered,offsets,at:t});
+  log(rec);
+ };
+}

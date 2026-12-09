@@ -202,6 +202,16 @@ files, verification, UI design where the domain is `web-ui` or `widget`, and ope
 which must be empty or `None.` (see `specs/README.md`). The parent's `## Children` section
 lists the spec's path.
 
+**Sensitive paths in section 4.** The scope gate admits a changed file that matches
+`agents/sensitive-paths.txt` only when the interfaces and files section of the spec on `main`
+names it, or a directory above it, as a backticked repo-relative path. Two forms count: a file,
+such as `tools/scheduler/test/host.test.ts`, and a directory with its trailing `/`, such as
+`tools/scheduler/test/`. These do not count: a bare file name (`host.test.ts`), a path without
+backticks, a directory without its trailing `/`, and a path in any other section. The
+implementation PR cannot correct the spec, since the gate reads it from `main`. So section 4
+names every sensitive file the implementation will change or add, its tests, fixtures and
+helpers included, or the directory that holds those whose names are not yet known.
+
 **Pull request.** Open a pull request from `spec-<issue>` into `main` with `gh pr create`,
 or, if one is already open from that branch, push to it. Its body starts with
 `Refs #<issue>`. Never use `Closes`, `Fixes` or `Resolves` (or any other closing keyword)
