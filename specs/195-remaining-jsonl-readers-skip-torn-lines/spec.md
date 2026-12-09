@@ -118,8 +118,8 @@ temporary state directories written by the tests, as `fetch.test.ts`,
   "system"` one hour old, when `recentMerges(p, now, 14, log)` runs, then
   it returns `{ feature: 2, debt: 1, system: 1 }` and does not throw, and
   `log` received one `jsonl-skipped-lines` record naming `merges.jsonl`
-  with `skipped` 1, `recovered` 1 and the offsets and 1-based `lines` (2,
-  3) of the two lines. The fourth parameter `log?: (rec:
+  with `skipped` 2, `recovered` 1 and the offsets and 1-based `lines` (2,
+  3, 4) of the three lines. The fourth parameter `log?: (rec:
   Record<string, unknown>) => void` is optional; without it the result is
   the same and nothing is reported. Given no file, the result is `{
   feature: 0, debt: 0 }` as today; given a read error other than `ENOENT`
