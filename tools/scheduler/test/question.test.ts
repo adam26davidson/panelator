@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { checkRequest, questionBody } from "../src/chain/question.ts";
 import type { Question } from "../src/types.ts";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { defaultConfigPath } from "../src/config.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { actOnAnswer, formatQuestion } from "../src/chain/question.ts";
@@ -66,6 +67,7 @@ describe("questionBody shows the request to the question check (spec 067 AC-3)",
 
 {
 
+const helpers = join(import.meta.dirname, "helpers");
 const fake = join(import.meta.dirname, "helpers", "fake-systemd-creds");
 const fixture = join(import.meta.dirname, "fixtures", "test-catalogue.yaml");
 const cred = { type: "credential", name: "fake-token", provider: "test", access: ["read"], setup: ["do a", "do b"] };
@@ -125,7 +127,13 @@ describe("applyRequestAnswer (spec 099 AC-5)", () => {
     const catalogue = loadCatalogue(fixture, { profiles: ["backend"], agents: [] });
     // a check that exits 0 or 1 without any real command: replace the entry's check by a builtin-free command via a stub
     const entry = { ...catalogue["fake-token"]!, check: check };
-    return { paths, store, deps: { cfg: { repo: "o/r" }, paths, catalogue: { "fake-token": entry }, checkContext: { store, app: { id: 1, installation_id: 1, private_key_path: "", bot_login: "" }, now: () => new Date("2026-11-20T10:00:00Z") }, now: () => new Date("2026-11-20T10:00:00Z") } };
+    const config = join(root, "scheduler.yaml");
+    writeFileSync(config, readFileSync(defaultConfigPath, "utf8") + `\ncredentials:\n  dir: ${join(root, "store")}\n`);
+    const shim = { configPath: config, binDir: join(import.meta.dirname, "..", "bin"), cataloguePath: fixture };
+    process.env.PANELATOR_SYSTEMD_CREDS = fake;
+    process.env.PATH = `${helpers}:${process.env.PATH!.split(":").filter((p) => p !== helpers).join(":")}`;
+    const checkContext = { store, app: { id: 1, installation_id: 1, private_key_path: "", bot_login: "" }, now: () => new Date("2026-11-20T10:00:00Z") };
+    return { paths, store, shim, deps: { cfg: { repo: "o/r" }, paths, catalogue: { "fake-token": entry }, checkContext: { ...checkContext, shim }, now: () => new Date("2026-11-20T10:00:00Z") } };
   };
   it("approves a party and tells the stage no channel can reach it; deny leaves it unapproved", async () => {
     const t = await setup("x");
@@ -146,10 +154,16 @@ describe("applyRequestAnswer (spec 099 AC-5)", () => {
     }
     expect((await readParties(t.paths)).map((p) => p.party)).toContain("github:acme/core");
   });
-  it("Done on a wrapped entry is skipped (no command check yet), on an unknown name unverified; funds passes through", async () => {
+  it("Done on a wrapped entry is verified through the shim, skipped without shim options, on an unknown name unverified; funds passes through", async () => {
     const t = await setup("fakecmd --check");
     const r = (name: string) => ({ issue: 3, question: q({ ...cred, name }), question_comment_id: 1 });
-    expect(await applyRequestAnswer(t.deps as never, r("fake-token"), "Done")).toEqual({ answer: "done (not checked: wrapper not built)", outcome: "text" });
+    expect(await applyRequestAnswer(t.deps as never, r("fake-token"), "Done")).toEqual({ answer: "done (verified)", outcome: "verified" });
+    process.env.FAKECMD_CHECK_FAIL = "1";
+    const bad = await applyRequestAnswer(t.deps as never, r("fake-token"), "Done");
+    delete process.env.FAKECMD_CHECK_FAIL;
+    expect(bad).toEqual({ answer: "done (check failed: check command failed (exit 1): check failed)", outcome: "check_failed" });
+    const bare = { ...t.deps, checkContext: { ...t.deps.checkContext, shim: undefined } };
+    expect(await applyRequestAnswer(bare as never, r("fake-token"), "Done")).toEqual({ answer: "done (not checked: no shim options: command checks run only where the scheduler wires them)", outcome: "text" });
     expect(await applyRequestAnswer(t.deps as never, r("nope"), "Done")).toEqual({ answer: "done (unverified: nope is not in the catalogue)", outcome: "text" });
     expect(await applyRequestAnswer(t.deps as never, { issue: 3, question: q(funds), question_comment_id: 1 }, "Approved")).toEqual({ answer: "Approved", outcome: "approved" });
     expect(await applyRequestAnswer(t.deps as never, { issue: 3, question: q(undefined), question_comment_id: 1 }, "hi")).toEqual({ answer: "hi" });
