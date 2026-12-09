@@ -182,6 +182,39 @@ describe("rateLimited per gate, persisted and re-armed (spec 102 AC-5, AC-6)", (
   });
 });
 
+import { readdirSync as rdd203 } from "node:fs";
+import { notifierChain as chain203 } from "../src/notify/chain.ts";
+import { ensureStateDirs as ensure203 } from "../src/state/paths.ts";
+import { fakeChannel as fakeCh203 } from "./helpers/fake-channel.ts";
+
+describe("a collapsed repeat on the full chain (spec 203 AC-2)", () => {
+  it("resolves suppressed and writes no service-log line, contact or log record", async () => {
+    const paths = statePaths(mkdtempSync(join(tmpdir(), "panelator-test-203-")));
+    await ensure203(paths);
+    const ch = fakeCh203();
+    const logged: Record<string, unknown>[] = [];
+    let t = Date.parse("2026-12-09T00:00:00Z");
+    const now = () => new Date((t += 1000));
+    const chain = chain203({ paths, telegram: () => ch, now, log: (r) => logged.push(r), hours: 6, repeatHours: 24 });
+    const n: Notification = { issue: 0, gate: "standing", label: "f:failed:spec203", text: "standing agent f failed" };
+    expect(await chain.notify(n)).toEqual({ channel: "telegram" });
+    t += 3_600_000;
+    expect(await chain.notify(n)).toEqual({ channel: "suppressed" });
+    expect(ch.sent).toHaveLength(1);
+    await chain.flush?.();
+    const lines = rd102(paths.serviceLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+    const notifyLines = lines.filter((l) => l.kind === "notify");
+    expect(notifyLines).toHaveLength(1);
+    expect(notifyLines[0]!.channel).toBe("telegram");
+    expect(lines.some((l) => l.channel === "suppressed")).toBe(false);
+    const events = rdd203(paths.events).filter((f) => f.endsWith(".jsonl"))
+      .flatMap((f) => rd102(join(paths.events, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: string }));
+    expect(events.filter((e) => e.kind === "maintainer.contact")).toHaveLength(1);
+    const named = logged.filter((r) => { const s = JSON.stringify(r); return s.includes(n.label) || s.includes(n.text) || s.includes("suppressed"); });
+    expect(named).toEqual([]);
+  });
+});
+
 describe("TelegramNotifier outbox (spec 102 AC-1 to AC-3, AC-6, AC-8)", () => {
   function stub(opts: { failAfter?: number; failAll?: boolean } = {}) {
     const sent: { text: string; replyTo?: number; markup?: unknown }[] = [];
