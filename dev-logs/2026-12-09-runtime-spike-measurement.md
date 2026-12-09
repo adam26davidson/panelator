@@ -42,6 +42,53 @@ stage ended (`hil-interp-b16000` was still running); they are not counted.
   frame; spike-image alone takes over 4 ms a call (and 5.5 ms with eight layers).
 - Composition alone is 11.6 ms of the 16.7 ms frame with eight layers.
 
+## AC-16: profiling and speed-ups (maintainer answer, question #7557316957)
+
+The maintainer chose to "Continue WASM profiling and optimization, retaining
+the existing pass rule". The rule, the scenes and the budgets are unchanged.
+
+### What the first numbers already locate
+
+Before any on-board profile, the code read against the numbers points at the
+host side:
+
+- `spike-image` makes two `draw_image` calls and nothing else, so its 4 ms
+  (interp, `spike`) to 5.5 ms (`spike-plus5`) a call is almost all host code,
+  and AOT barely changes it (5523 vs 5696 µs mean). `pc_layer_image` walked
+  every pixel of the layer for each blit, with 64-bit bounds checks and a
+  per-pixel `pc_layer_pixel` call (64-bit compares again), on a 32-bit core.
+- `draw_fill` (every `spike-scroll` and `spike-clock` call starts with one)
+  wrote the layer's 8192 pixels the same way, one checked pixel at a time.
+- The compositor did two integer divisions by 255 for every pixel of every
+  half-transparent layer (one for the alpha, one a channel, three channels):
+  with eight full-panel layers at opacity 128, about 260,000 divisions a
+  frame, in the 11.6 ms of composition.
+
+### Changes (each its own commit)
+
+1. **Fill, spans and the image blit clip once and copy runs** (`pc_layer.c`):
+   a fill or span writes one pixel and doubles it with `memcpy`; a blit
+   computes the covered rows and columns once and copies RGB to RGBA with no
+   per-pixel check. Output is bit-identical: a new host test compares the blit
+   at every clipping offset with a pixel-by-pixel reference, and the
+   conformance golden frames pass on the host.
+2. **The compositor's division by 255** (`pc_compose.c`): `(v + 1 + (v >> 8))
+   >> 8`, exact for every value below 65535 (a host test checks all of them;
+   the composition test now covers every alpha with every opacity), and the
+   layer's opacity applied through a 256-entry table built once per layer.
+
+Before: the numbers above (hil, interp, `spike`, budget 4000, run
+https://github.com/adam26davidson/panelator/runs/148419756164, and the two
+`spike-plus5` runs at 16000). After: the `hil` check on the head that carries
+both commits, and the dispatched `spike-plus5` runs at 16000, are recorded
+here when they report; this stage did not wait for the board.
+
+Not yet changed, and next by the numbers: the present path
+(`panel_present` converts each changed pixel through the HUB75 library's
+`drawPixelRGB888`, `present_us_max` about 12-13 ms with three layers) and the
+32 KiB copy of a layer into its scratch buffer before every call, both in
+PSRAM. The per-part profile of AC-16 item 3 is not yet taken.
+
 ## Choice
 
 None: no mode passes. No AC-12 change, no `sdk/widget-budget.md`; the
