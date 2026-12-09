@@ -210,6 +210,22 @@ const pc_asset_t* pc_asset_find(const pc_asset_t* assets, size_t count, const ui
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ABI's argument order
+bool pc_layer_image_area(const pc_layer_t* layer, const pc_asset_t* asset, int32_t frame, int32_t x, int32_t y, pc_layer_area_t* area) {
+  if (asset == NULL || frame < 0 || (uint32_t)frame >= asset->frames) {
+    return false;
+  }
+  /* The rows and columns of the layer the image covers, clipped once. */
+  const int64_t row_from = y < 0 ? 0 : y;
+  const int64_t row_end = (int64_t)y + asset->height < (int64_t)layer->height ? (int64_t)y + asset->height : layer->height;
+  const int64_t column_from = x < 0 ? 0 : x;
+  const int64_t column_end = (int64_t)x + asset->width < (int64_t)layer->width ? (int64_t)x + asset->width : layer->width;
+  if (row_from >= row_end || column_from >= column_end) {
+    return false;
+  }
+  *area = (pc_layer_area_t){(uint32_t)column_from, (uint32_t)row_from, (uint32_t)column_end, (uint32_t)row_end};
+  return true;
+}
+
 int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame, int32_t x, int32_t y) {
   if (asset == NULL) {
     return -1;
@@ -217,19 +233,16 @@ int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame
   if (frame < 0 || (uint32_t)frame >= asset->frames) {
     return -2;
   }
-  const uint8_t* source = asset->rgb + (size_t)frame * asset->width * asset->height * 3U;
-  /* The rows and columns of the layer the image covers, clipped once; the copy itself needs no checks. */
-  const int64_t row_from = y < 0 ? 0 : y;
-  const int64_t row_end = (int64_t)y + asset->height < (int64_t)layer->height ? (int64_t)y + asset->height : layer->height;
-  const int64_t column_from = x < 0 ? 0 : x;
-  const int64_t column_end = (int64_t)x + asset->width < (int64_t)layer->width ? (int64_t)x + asset->width : layer->width;
-  if (row_from >= row_end || column_from >= column_end) {
+  pc_layer_area_t area;
+  if (!pc_layer_image_area(layer, asset, frame, x, y, &area)) {
     return 0;
   }
-  const size_t columns = (size_t)(column_end - column_from);
-  for (int64_t row = row_from; row < row_end; row++) {
-    const uint8_t* rgb = source + ((size_t)(row - y) * asset->width + (size_t)(column_from - x)) * 3U;
-    uint8_t* out = layer->pixels + ((size_t)row * layer->width + (size_t)column_from) * PC_LAYER_BYTES_PER_LED;
+  const uint8_t* source = asset->rgb + (size_t)frame * asset->width * asset->height * 3U;
+  /* The area is inside the layer and the image: the copy itself needs no checks. */
+  const size_t columns = (size_t)(area.x1 - area.x0);
+  for (uint32_t row = area.y0; row < area.y1; row++) {
+    const uint8_t* rgb = source + ((size_t)((int64_t)row - y) * asset->width + (size_t)((int64_t)area.x0 - x)) * 3U;
+    uint8_t* out = layer->pixels + ((size_t)row * layer->width + (size_t)area.x0) * PC_LAYER_BYTES_PER_LED;
     for (size_t i = 0; i < columns; i++, rgb += 3, out += PC_LAYER_BYTES_PER_LED) {
       out[0] = rgb[0];
       out[1] = rgb[1];
@@ -238,4 +251,57 @@ int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame
     }
   }
   return 0;
+}
+
+static bool holds(pc_layer_area_t outer, pc_layer_area_t inner) {
+  return outer.x0 <= inner.x0 && outer.y0 <= inner.y0 && inner.x1 <= outer.x1 && inner.y1 <= outer.y1;
+}
+
+bool pc_layer_area_merge(pc_layer_area_t* into, pc_layer_area_t add) {
+  if (holds(*into, add)) {
+    return true;
+  }
+  if (holds(add, *into)) {
+    *into = add;
+    return true;
+  }
+  if (into->y0 == add.y0 && into->y1 == add.y1 && add.x0 <= into->x1 && into->x0 <= add.x1) {
+    into->x0 = add.x0 < into->x0 ? add.x0 : into->x0;
+    into->x1 = add.x1 > into->x1 ? add.x1 : into->x1;
+    return true;
+  }
+  if (into->x0 == add.x0 && into->x1 == add.x1 && add.y0 <= into->y1 && into->y0 <= add.y1) {
+    into->y0 = add.y0 < into->y0 ? add.y0 : into->y0;
+    into->y1 = add.y1 > into->y1 ? add.y1 : into->y1;
+    return true;
+  }
+  return false;
+}
+
+void pc_layer_copy_outside(pc_layer_t* layer, const uint8_t* from, pc_layer_area_t keep) {
+  /* keep clipped to the layer, so that every offset below is inside it. */
+  const uint32_t x1 = keep.x1 < layer->width ? keep.x1 : layer->width;
+  const uint32_t y1 = keep.y1 < layer->height ? keep.y1 : layer->height;
+  const uint32_t x0 = keep.x0 < x1 ? keep.x0 : x1;
+  const uint32_t y0 = keep.y0 < y1 ? keep.y0 : y1;
+  const size_t row_bytes = (size_t)layer->width * PC_LAYER_BYTES_PER_LED;
+  if (y0 > 0U) {
+    memcpy(layer->pixels, from, (size_t)y0 * row_bytes);
+  }
+  if (x0 > 0U || x1 < layer->width) {
+    for (uint32_t row = y0; row < y1; row++) {
+      const size_t at = (size_t)row * row_bytes;
+      if (x0 > 0U) {
+        memcpy(layer->pixels + at, from + at, (size_t)x0 * PC_LAYER_BYTES_PER_LED);
+      }
+      if (x1 < layer->width) {
+        const size_t right = at + (size_t)x1 * PC_LAYER_BYTES_PER_LED;
+        memcpy(layer->pixels + right, from + right, (size_t)(layer->width - x1) * PC_LAYER_BYTES_PER_LED);
+      }
+    }
+  }
+  if (y1 < layer->height) {
+    const size_t at = (size_t)y1 * row_bytes;
+    memcpy(layer->pixels + at, from + at, (size_t)(layer->height - y1) * row_bytes);
+  }
 }
