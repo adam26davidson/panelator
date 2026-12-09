@@ -2060,6 +2060,31 @@ describe("spec 101: an out-of-scope failure costs the issue nothing", () => {
     const r = transition(transition(blocked, { type: "unblocked", main_sha: sha }).state, { type: "rebase_conflict", detail: "CONFLICT" });
     expect(r.state).toMatchObject({ stage: "fix", fixes: 0, specRescues: 0 });
     expect(ledgerOf(blocked)).toMatchObject({ specRescues: 0, blocks: 1 });
+
+    // Spec 193: from the block, the chain reaches abandonment and the comment's bounds line reads the returned counts.
+    let s = transition(blocked, { type: "unblocked", main_sha: sha }).state;
+    s = transition(s, { type: "checks", status: "failed", log: "FAIL x.test.ts", sensitive: false, at: AT }).state;
+    expect(s.stage).toBe("fix");
+    const fail = (st: typeof s) => transition(st, { type: "stage_failed", stage: "fix", reason: "boom" });
+    const first = fail(s);
+    expect(first.state).toMatchObject({ stage: "fix", specRescues: 1 });
+    const second = fail(first.state);
+    expect(second.state).toMatchObject({ stage: "fix", specRescues: MAX_SPEC_RESCUES });
+    const last = fail(second.state);
+    expect(last.state.stage).toBe("abandoned");
+    const comment = last.actions.find((a) => a.type === "comment");
+    if (comment?.type !== "comment") throw new Error("no comment action");
+    const lines = comment.text.split("\n").filter((l) => l.startsWith("Bounds hit: "));
+    expect(lines).toHaveLength(1);
+    const line = lines[0];
+    expect(line.startsWith("Bounds hit: fix 0/")).toBe(true);
+    expect(line).toContain(`spec-track rescue ${MAX_SPEC_RESCUES}/${MAX_SPEC_RESCUES}`);
+    expect(line).toContain(`, rescue 0/${MAX_RESCUES}`);
+    expect(line).toContain(`block 1/${MAX_BLOCKS}`);
+    expect(line.endsWith(".")).toBe(true);
+    const notify = last.actions.find((a) => a.type === "notify" && a.gate === "abandoned");
+    if (notify?.type !== "notify") throw new Error("no notify action");
+    expect(notify.text).toContain(`(${line.slice("Bounds hit: ".length, -1)})`);
   });
 
   it("AC-6: after the resume the fix loop counts from 0 and a second verdict blocks again with blocks 2", () => {
