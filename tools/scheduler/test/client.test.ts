@@ -345,7 +345,13 @@ describe("issue(n) (spec 028 AC-6)", () => {
     const pr = (n: number, merged: boolean) => ({ event: "cross-referenced", source: { issue: { number: n, pull_request: { merged_at: merged ? "2026-10-04T00:00:00Z" : null } } } });
     const pages = [[pr(30, true), { event: "commented" }], [pr(31, false), pr(32, true)]];
     const { c, gh } = client([one(5), { method: "GET", path: /^\/repos\/o\/r\/issues\/5\/timeline$/, reply: (_m, _b, url) => { const p = Number(url.searchParams.get("page") ?? 1); return { body: pages[p - 1], headers: pageLink(url, p, 2) }; } }]);
-    expect(await c.issue(5)).toEqual({ number: 5, author: BOT.login, state: "closed", labels: ["validated"], closedAt: "2026-10-05T00:00:00Z", pullRequests: [30, 32] });
+    expect(await c.issue(5)).toEqual({ number: 5, author: BOT.login, state: "closed", labels: ["validated"], closedAt: "2026-10-05T00:00:00Z", pullRequests: [30, 32], stateReason: null });
     expect(gh.calls.filter((x) => x.url.includes("/timeline")).length).toBe(2);
+  });
+  it("reads the close reason from state_reason, and null without it (spec 202 AC-3)", async () => {
+    const empty = (n: number): Route => ({ method: "GET", path: new RegExp(`^/repos/o/r/issues/${n}/timeline$`), reply: () => ({ body: [] }) });
+    const { c } = client([one(6, { state_reason: "not_planned" }), empty(6), one(7), empty(7)]);
+    expect((await c.issue(6))?.stateReason).toBe("not_planned");
+    expect((await c.issue(7))?.stateReason).toBeNull();
   });
 });

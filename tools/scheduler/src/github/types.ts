@@ -54,6 +54,8 @@ export interface IssueState {
   labels: string[];
   closedAt: string | null;
   pullRequests: number[];
+  /** The REST issue's `state_reason` (`completed`, `not_planned`, `reopened`), or null (spec 202 AC-3). */
+  stateReason?: string | null;
 }
 
 export interface IssueComment {

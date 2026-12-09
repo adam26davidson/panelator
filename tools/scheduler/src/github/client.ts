@@ -182,6 +182,7 @@ export class GitHubClient {
       number: Number(data.number), author: String(rec(data.user).login ?? ""), state: String(data.state) === "closed" ? "closed" : "open",
       labels: ((data.labels as unknown[]) ?? []).map((l) => (typeof l === "string" ? l : String(rec(l).name))),
       closedAt: data.closed_at ? String(data.closed_at) : null, pullRequests: [...new Set(pullRequests)],
+      stateReason: data.state_reason ? String(data.state_reason) : null,
     };
   }
 
