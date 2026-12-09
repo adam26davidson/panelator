@@ -27,6 +27,10 @@ typedef struct {
   uint32_t us_avg; /* since the previous take */
   uint32_t us_max;
   uint32_t overruns; /* since boot */
+  uint32_t copy_us;  /* the profile (spec 191 AC-16): means per call since the previous take */
+  uint32_t draw_us;
+  uint32_t text_us;
+  uint32_t image_us;
 } pn_calls_t;
 
 /* The number of live placements, 0 with the pattern. Callable from any task. */

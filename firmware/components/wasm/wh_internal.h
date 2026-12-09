@@ -15,9 +15,10 @@ typedef struct {
   const char* config;
   size_t config_len;
   bool conformance;
-  int64_t unix_ms;      /* conformance only */
-  int32_t utc_offset_s; /* conformance only */
-  uint32_t random;      /* the xorshift32 state, conformance only */
+  int64_t unix_ms;                  /* conformance only */
+  int32_t utc_offset_s;             /* conformance only */
+  uint32_t random;                  /* the xorshift32 state, conformance only */
+  uint64_t host_us[WH_HOST_GROUPS]; /* time inside the imports of each group during the current call (spec 191 AC-16) */
 } wh_call_state_t;
 
 const wh_platform_t* wh_platform(void);
