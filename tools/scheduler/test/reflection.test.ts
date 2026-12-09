@@ -229,6 +229,97 @@ describe("reflection input (spec 028 AC-5)", () => {
     expect(specs.find((s) => s.path === "specs/020-c/spec.md")).toMatchObject({ issue: 30, implemented: false });
     expect(specs.find((s) => s.path === "specs/021-d/spec.md")).toMatchObject({ issue: null, implemented: null });
   });
+
+  describe("design_tree's issue and implemented (spec 202)", () => {
+    type Added = { spec: string; text?: string; subject: string; extra?: string[] };
+    /** A fixture repository: one commit per spec, with the given subject, adding the spec and any extra paths. */
+    function repoWith(...adds: Added[]) {
+      const root = mkdtempSync(join(tmpdir(), "repo-"));
+      git(root, "init", "-q", "-b", "main");
+      const put = (p: string, c: string) => { mkdirSync(join(root, p, ".."), { recursive: true }); writeFileSync(join(root, p), c); };
+      put("docs/charter.md", "# Charter\n");
+      git(root, "add", "-A"); git(root, "commit", "-q", "-m", "init");
+      for (const a of adds) {
+        put(`specs/${a.spec}/spec.md`, a.text ?? `# ${a.spec}\n\nStatus: written\n`);
+        for (const x of a.extra ?? []) put(x, "x\n");
+        git(root, "add", "-A"); git(root, "commit", "-q", "-m", a.subject);
+      }
+      return root;
+    }
+    type State = Awaited<ReturnType<ReflectionDeps["gh"]["issue"]>>;
+    /** A fake `gh` whose `issue` answers from `answer` and records every number it is asked. */
+    function ghWith(listing: IssueData[], answer: (n: number) => State | Promise<State> = () => null) {
+      const calls: number[] = [];
+      return { calls, gh: { listIssues: async () => listing, issue: async (n: number) => { calls.push(n); return answer(n); } } };
+    }
+    const closed = (n: number, stateReason: string | null, pullRequests: number[]): State => ({ number: n, author: "bot", state: "closed", labels: [], closedAt: "2026-11-01T00:00:00Z", pullRequests, stateReason });
+    async function tree(paths: ReturnType<typeof statePaths>, root: string, gh: ReflectionDeps["gh"]) {
+      const input = await buildReflectionInput(deps(paths, { gh }), registry()["delivery-reflection"]!, "r", FROM, root);
+      expect(validate("reflection-input", input)).toEqual({ ok: true });
+      const specs = (input.design_tree as { specs: { path: string; issue: number | null; implemented: boolean | null }[] }).specs;
+      return { input, spec: (dir: string) => specs.find((s) => s.path === `specs/${dir}/spec.md`) };
+    }
+
+    it("reads the issue from a scheduler squash merge's subject, and the build from a merge event (AC-4)", async () => {
+      const root = repoWith({ spec: "030-e", subject: "Spec 030: e (issue #41) (#700)" });
+      const paths = await world();
+      await merge(paths, 41, 705, "2026-10-01T00:00:00.000Z");
+      const g = ghWith([]);
+      expect((await tree(paths, root, g.gh)).spec("030-e")).toMatchObject({ issue: 41, implemented: true });
+      expect(g.calls).toEqual([]);
+      const open = ghWith([issueData(41)]);
+      expect((await tree(await world(), root, open.gh)).spec("030-e")).toMatchObject({ issue: 41, implemented: false });
+      expect(open.calls).not.toContain(41);
+    });
+
+    it("reads the issue from the status paragraph when the subject names none, and only its for issue form (AC-5)", async () => {
+      const root = repoWith(
+        { spec: "031-f", subject: "spec 031: f (#710)", text: "# 031. F\n\nStatus: written 2026-10-29 from the design for issues #52 and\n#53; specs derived from it need no approval.\nClass: bug.\n" },
+        { spec: "032-g", subject: "spec 032: g (#711)", text: "# 032. G\n\nStatus: written for the abandonment of issue #15 (PR #77).\n" },
+      );
+      const t = await tree(await world(), root, ghWith([]).gh);
+      expect(t.spec("031-f")).toMatchObject({ issue: 52, implemented: false });
+      expect(t.spec("032-g")).toMatchObject({ issue: null, implemented: null });
+    });
+
+    describe("asks GitHub what the events do not (AC-6)", () => {
+      const root = () => repoWith({ spec: "040-h", subject: "Spec 040: h (issue #60) (#720)" });
+      const cases: [string, (n: number) => State | Promise<State>, boolean][] = [
+        ["completed with another merged PR", (n) => closed(n, "completed", [720, 725]), true],
+        ["completed with only the adding PR", (n) => closed(n, "completed", [720]), false],
+        ["closed as not planned", (n) => closed(n, "not_planned", [725]), false],
+        ["no state", () => null, false],
+        ["a throw", () => { throw new Error("boom"); }, false],
+      ];
+      for (const [name, answer, implemented] of cases) {
+        it(`${name} gives implemented ${implemented}`, async () => {
+          const g = ghWith([issueData(60, { state: "closed" })], answer);
+          const t = await tree(await world(), root(), g.gh);
+          expect(t.spec("040-h")).toMatchObject({ issue: 60, implemented });
+          expect(g.calls).toEqual([60]);
+          expect(t.input.findings_pending).toBeDefined();
+        });
+      }
+      it("asks once for two specs of the same issue, comparing each spec's own adding PR", async () => {
+        const r = repoWith({ spec: "040-h", subject: "Spec 040: h (issue #60) (#720)" }, { spec: "041-i", subject: "Spec 041: i (issue #60) (#725)" });
+        const g = ghWith([issueData(60, { state: "closed" })], (n) => closed(n, "completed", [720]));
+        const t = await tree(await world(), r, g.gh);
+        expect(g.calls).toEqual([60]);
+        expect(t.spec("040-h")).toMatchObject({ issue: 60, implemented: false });
+        expect(t.spec("041-i")).toMatchObject({ issue: 60, implemented: true });
+      });
+    });
+
+    it("marks a spec added with its build implemented without asking GitHub (AC-7)", async () => {
+      const text = "# 032. G\n\nStatus: written for issue #70.\n";
+      const g = ghWith([]);
+      const withCode = repoWith({ spec: "032-g", text, subject: "fix(scheduler): g (spec 032) (#730)", extra: ["tools/x/src/g.ts"] });
+      expect((await tree(await world(), withCode, g.gh)).spec("032-g")).toMatchObject({ issue: 70, implemented: true });
+      expect(g.calls).not.toContain(70);
+      const docsOnly = repoWith({ spec: "032-g", text, subject: "fix(scheduler): g (spec 032) (#730)", extra: ["docs/designs/g.md"] });
+      expect((await tree(await world(), docsOnly, ghWith([]).gh)).spec("032-g")).toMatchObject({ issue: 70, implemented: false });
+    });
+  });
 });
 
 import { readFileSync } from "node:fs";
