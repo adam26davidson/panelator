@@ -101,8 +101,12 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   counts as `evidence`, `noticed_how` "infra health input", and the repair rule: a NUL prefix is
   removed by hand keeping the record it covers; a NUL-only line is left, or removed only in a file that
   no stored offset indexes; `events/*.jsonl` is never edited, because `index.sqlite` stores byte
-  offsets into it. A single report with no earlier one is not yet a finding (a line torn by the crash
-  the scheduler is restarting from is expected once).
+  offsets into it. For `actions/log.jsonl` the reports count only while this build's `skipped_lines`
+  names that file with the same offsets: the action log's next settle rewrites it without the lines its
+  read skipped (service start over a torn log with a pending row reports them twice and then drops
+  them), so earlier reports whose offsets this build no longer reports are no finding. A single report
+  with no earlier one is not yet a finding (a line torn by the crash the scheduler is restarting from is
+  expected once).
 - Each entry of `unreadable_files` is a finding, one per file per run, with `what`
   "unreadable state file <file>" (the path relative to the state root), the error as `evidence`,
   `noticed_how` "infra health input", and the repair: `disk-sweep.json` and `aws/cost.json` are removed by hand (the next

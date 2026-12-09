@@ -359,3 +359,10 @@ it("has the prompt read the summary, and pause on failed runs (spec 181 AC-5)", 
   expect(text).not.toContain("three consecutive failures");
   expect(text).not.toContain("tick summaries");
 });
+
+it("counts the action log's reports only while this build still finds the line (spec 204 AC-1)", () => {
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  expect(text).toContain("For `actions/log.jsonl` the reports count only while this build's `skipped_lines` names that file with the same offsets: the action log's next settle rewrites it without the lines its read skipped (service start over a torn log with a pending row reports them twice and then drops them), so earlier reports whose offsets this build no longer reports are no finding.");
+  expect(text).toContain("or two earlier ones");
+  expect(text).toContain("A single report with no earlier one is not yet a finding");
+});
