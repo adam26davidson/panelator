@@ -45,6 +45,23 @@ const pc_asset_t* pc_asset_find(const pc_asset_t* assets, size_t count, const ui
 /* draw_image: 0 when drawn, -1 for no asset (NULL), -2 for a frame that does not exist. */
 int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame, int32_t x, int32_t y);
 
+/* A rectangle of a layer's pixels: columns x0 to x1 and rows y0 to y1, the ends excluded. */
+typedef struct {
+  uint32_t x0;
+  uint32_t y0;
+  uint32_t x1;
+  uint32_t y1;
+} pc_layer_area_t;
+
+/* The pixels pc_layer_image with these arguments writes: true with *area set when it writes any, false when it writes
+ * none (no asset, no such frame, or nothing of the image on the layer). */
+bool pc_layer_image_area(const pc_layer_t* layer, const pc_asset_t* asset, int32_t frame, int32_t x, int32_t y, pc_layer_area_t* area);
+/* Grows *into by add when the two together are one rectangle (the same rows and touching or overlapping columns, or
+ * the reverse, or one holding the other); false, leaving *into, when they are not. */
+bool pc_layer_area_merge(pc_layer_area_t* into, pc_layer_area_t add);
+/* Copies from, a layer's worth of pixels of the same size, onto the layer everywhere outside keep (keep inside it). */
+void pc_layer_copy_outside(pc_layer_t* layer, const uint8_t* from, pc_layer_area_t keep);
+
 #ifdef __cplusplus
 }
 #endif
