@@ -1,7 +1,8 @@
-import { appendFile, readFile } from "node:fs/promises";
+import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { record } from "../events/store.ts";
 import type { RecentMerges } from "../shortlist/rank.ts";
+import { readJsonLines } from "./jsonl.ts";
 import type { StatePaths } from "./paths.ts";
 
 export interface MergeRecord {
@@ -19,12 +20,10 @@ export async function appendMerge(p: StatePaths, m: MergeRecord): Promise<void> 
   await record(p, "merge", m.at, { ...m }, { issue: m.issue });
 }
 
-export async function recentMerges(p: StatePaths, now: Date, days = 14): Promise<RecentMerges> {
+export async function recentMerges(p: StatePaths, now: Date, days = 14, log?: (rec: Record<string, unknown>) => void): Promise<RecentMerges> {
   const cutoff = now.getTime() - days * 86_400_000;
   const out:RecentMerges = { feature: 0, debt: 0 };
-  const text = await readFile(file(p), "utf8").catch(() => "");
-  for (const line of text.split("\n").filter(Boolean)) {
-    const m = JSON.parse(line) as MergeRecord;
+  for (const m of await readJsonLines<MergeRecord>(file(p), { log })) {
     if (new Date(m.at).getTime() < cutoff) continue;
     if(m.work==='system')out.system=(out.system??0)+1; else if(m.work==='product')out.product=(out.product??0)+1;
     if (m.cls === "feature") out.feature++;
