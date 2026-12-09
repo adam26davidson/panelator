@@ -177,19 +177,21 @@ static uint32_t limit_of(const wh_scene_t* scene, uint32_t budget_us) {
 }
 
 /* A call of pn_init or pn_update: it draws into a copy of the layer, which becomes the layer when the call returns in
- * time. An interrupted instance is destroyed here and never called again. */
+ * time. An interrupted instance is destroyed here and never called again. The copy is made by the call's first drawing
+ * import, and not at all when that is a fill, which writes every pixel (spec 191 AC-16); a call that draws nothing
+ * leaves the layer as it was. */
 static call_result_t draw_call(placement_t* placement, const char* name, uint32_t limit_us, wasm_val_t* argument) {
-  const size_t bytes = pc_layer_bytes(&placement->state.layer);
-  const uint64_t copying = s_platform->monotonic_us(s_platform->ctx);
-  memcpy(placement->scratch, placement->committed, bytes);
-  placement->copy_us = s_platform->monotonic_us(s_platform->ctx) - copying;
+  placement->state.copy_us = 0;
   memset(placement->state.host_us, 0, sizeof placement->state.host_us);
   placement->state.layer.pixels = placement->scratch;
+  placement->state.stale_from = placement->committed;
   const call_result_t result = call(placement, name, limit_us, argument, NULL);
-  if (result == CALL_OK) {
+  if (result == CALL_OK && placement->state.stale_from == NULL) {
     placement->scratch = placement->committed;
     placement->committed = placement->state.layer.pixels;
   }
+  placement->state.stale_from = NULL;
+  placement->copy_us = placement->state.copy_us;
   placement->state.layer.pixels = placement->committed;
   return result;
 }
