@@ -224,7 +224,7 @@ function fakeGh(seed: FakeIssue[] = []) {
     listComments: tap("listComments", async (n: number) => (issues.get(n)?.comments ?? []).map((c, i) => ({ id: i, author: c.author, at: "x", body: c.body }))),
     closeIssue: tap("closeIssue", async (n: number, c: string) => { if (c) issues.get(n)!.comments.push({ author: "bot", body: c }); issues.get(n)!.state = "closed"; }),
     setIssueBody: tap("setIssueBody", async (n: number, body: string) => { issues.get(n)!.body = body; }),
-    searchOpenIssuesByMarker: tap("searchOpenIssuesByMarker", async (m: string) => [...issues.values()].filter((i) => i.state === "open" && i.body.includes(m)).map((i) => issueData(i.number, { author: i.author, body: i.body, labels: i.labels }))),
+    searchOpenIssuesByMarker: tap("searchOpenIssuesByMarker", async (m: string) => [...issues.values()].filter((i) => i.state === "open" && i.body.includes(m)).map((i) => issueData(i.number, { title: i.title, author: i.author, body: i.body, labels: i.labels }))),
     issue: tap("issue", async (n: number) => { const i = issues.get(n); return i ? { number: n, author: i.author, state: i.state, labels: i.labels, closedAt: null, pullRequests: [] } : null; }),
   };
   return { gh: gh as unknown as ApplyDeps["gh"], issues, called, failAt };
@@ -289,6 +289,7 @@ describe("reflection apply (spec 028 AC-6 to AC-9)", () => {
     expect(out.filed).toHaveLength(8);
     const body = w.issues.get(out.planIssue)!.body;
     for (const n of out.filed) expect(body).toContain(`#${n} `);
+    expect(body).not.toContain("from an earlier attempt");
     for (let i = 0; i < 8; i++) expect(body).toContain(`Item ${i} (`);
     expect(out.deferred.map((d) => d.title)).toEqual(["Item 8", "Item 9", "Item 10", "Item 11"]);
     expect([...w.issues.values()].filter((i) => i.labels.includes("validated"))).toHaveLength(8);
@@ -318,6 +319,80 @@ describe("reflection apply (spec 028 AC-6 to AC-9)", () => {
     const out = await w.run(resultOf([item(0, { class: "invalid" }), ...Array.from({ length: 8 }, (_, i) => item(i + 1))]));
     expect([...w.issues.values()].filter((i) => i.labels.includes("validated"))).toHaveLength(8);
     expect(out.deferred).toContainEqual({ title: "Item 8", why: "over the plan bound" });
+    // spec 184 AC-2: the issue filed at index 0 is still linked although its item is now deferred
+    expect(out.filed).toHaveLength(8);
+    const first = [...w.issues.values()].find((i) => i.body.includes(itemMarker(KEY, 0)))!.number;
+    expect(out.filed[0]).toBe(first);
+    const plan = w.issues.get(out.planIssue)!.body;
+    expect(plan).toContain(`- #${first} Item 0 (bottleneck, from an earlier attempt)`);
+    expect(plan.split("## Deferred")[1]).toContain("- Item 0: class invalid is not a class label");
+  });
+
+  // Spec 184: a first attempt that crashes at item 4, so items 0 to 3 are filed, then a retry with a shorter result.
+  async function crashedAfterFour(seed: FakeIssue[] = []) {
+    const w = await applyWorld({}, seed);
+    w.failAt.create = 6;
+    await expect(w.run(resultOf(Array.from({ length: 5 }, (_, i) => item(i))))).rejects.toThrow("boom");
+    w.advance();
+    const earlier = [0, 1, 2, 3].map((i) => [...w.issues.values()].find((x) => x.number >= 100 && x.body.includes(itemMarker(KEY, i)))!.number);
+    const retry = () => w.run(resultOf([item(0), item(1)]));
+    return { ...w, earlier, retry };
+  }
+  const section = (body: string, name: string) => body.split(`## ${name}\n`)[1]!.split("\n\n")[0]!;
+
+  it("a shorter retry links the earlier attempt's issues (spec 184 AC-1)", async () => {
+    const w = await crashedAfterFour();
+    const before = w.issues.size;
+    const out = await w.retry();
+    expect(w.issues.size).toBe(before);
+    expect(out.filed).toEqual(w.earlier);
+    expect(w.events()).toEqual([expect.objectContaining({ filed: w.earlier })]);
+    expect(section(w.issues.get(out.planIssue)!.body, "Items").split("\n")).toEqual([
+      `- #${w.earlier[0]} Item 0 (bottleneck)`,
+      `- #${w.earlier[1]} Item 1 (bottleneck)`,
+      `- #${w.earlier[2]} Item 2 (bottleneck, from an earlier attempt)`,
+      `- #${w.earlier[3]} Item 3 (bottleneck, from an earlier attempt)`,
+    ]);
+  });
+
+  it("a retry with no items still lists what was filed (spec 184 AC-3)", async () => {
+    const w = await applyWorld();
+    w.failAt.create = 3;
+    await expect(w.run(resultOf([item(0), item(1)]))).rejects.toThrow("boom");
+    w.advance();
+    const out = await w.run(resultOf([]));
+    const plan = w.issues.get(out.planIssue)!.body;
+    expect(out.filed).toHaveLength(1);
+    expect(section(plan, "Items")).toBe(`- #${out.filed[0]} Item 0 (bottleneck, from an earlier attempt)`);
+    expect(plan).not.toContain("This plan has no items.");
+  });
+
+  it("a result whose only item is deferred says None, not that the plan has no items (spec 184 AC-3)", async () => {
+    const w = await applyWorld();
+    const out = await w.run(resultOf([item(0, { class: "invalid" })]));
+    const plan = w.issues.get(out.planIssue)!.body;
+    expect(section(plan, "Items")).toBe("None.");
+    expect(plan).not.toContain("This plan has no items.");
+    expect(section(plan, "Deferred")).toBe("- Item 0: class invalid is not a class label");
+    expect(out.filed).toEqual([]);
+  });
+
+  it("sweeps only open App-authored item issues of the plan key (spec 184 AC-4)", async () => {
+    const stray = (number: number, over: Partial<FakeIssue>): FakeIssue => ({ number, title: `Stray ${number}`, body: itemMarker(KEY, 7), labels: [], author: "bot", state: "open", comments: [], ...over });
+    const w = await crashedAfterFour([stray(5, { author: "collab" }), stray(6, { state: "closed" }), stray(7, { body: itemMarker("delivery-reflection-0", 7) })]);
+    const out = await w.retry();
+    expect(out.filed).toEqual(w.earlier);
+    const plan = w.issues.get(out.planIssue)!.body;
+    for (const n of [5, 6, 7]) expect(plan).not.toContain(`#${n} `);
+    expect(plan).not.toContain("Stray");
+  });
+
+  it("lists a swept issue without a Kind: line as other (spec 184 AC-5)", async () => {
+    const w = await crashedAfterFour();
+    const i = w.issues.get(w.earlier[3]!)!;
+    i.body = i.body.replace(/^Kind:.*\n/m, "");
+    const out = await w.retry();
+    expect(w.issues.get(out.planIssue)!.body).toContain(`#${i.number} Item 3 (other, from an earlier attempt)`);
   });
 
   it("applies the direct actions once per plan key, and lists them in the plan", async () => {
