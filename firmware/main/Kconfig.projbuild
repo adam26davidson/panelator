@@ -50,6 +50,15 @@ menu "panelator widgets"
           Assets are always the suite's.
         default "spike"
 
+    config PANELATOR_WASM_PROFILE
+        bool "Time the widget host's imports and layer copy (spec 191 AC-16 profile)"
+        default n
+        help
+          Reads the clock around each drawing, text and image import and the layer copy, and
+          reports the means as the calls line's copy_us, draw_us, text_us and image_us; off,
+          those fields are 0. It costs frame time, so it is for profiling runs only: no run
+          that judges an execution mode has it on.
+
     config PANELATOR_CONFORMANCE
         bool "Run the conformance scenes and the budget check at boot"
         default y
