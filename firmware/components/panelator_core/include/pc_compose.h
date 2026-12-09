@@ -24,6 +24,9 @@ typedef struct {
 /* The whole frame: black, then each layer in the order given (ascending z), clipped. */
 void pc_compose(pc_fb_t* fb, const pc_compose_layer_t* layers, size_t count);
 
+/* value / 255, exactly, for value below 65535: the compositor's division (exported for its host test). */
+uint32_t pc_div255(uint32_t value);
+
 /* order[0..count) becomes the indices of z in ascending order, ties in index order. */
 void pc_z_order(const int32_t* z, size_t count, size_t* order);
 
