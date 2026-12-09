@@ -969,6 +969,8 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   if (!state.conversation&&!state.resumeSession&&stage !== "spec" && stage !== "design" && stage !== "question-check" && state.pr !== null && !heldOnPr && (!state.conflictPending || stage === "fix")) {
     const before = await worktreeHead(claim.worktree);
     const rebase = await rebaseOntoMain(claim.worktree, "origin/main", botIdentity(deps));
+    // Spec 201 AC-4: Children appends the rebase resolved are recorded; the rebase is otherwise any clean one that moved.
+    if (rebase.ok && rebase.resolved) deps.log({ kind: "rebase-children-resolved", issue: claim.issue, stage, paths: rebase.resolved });
     if (state.conflictPending) {
       // C1: a conflict still real is the fix stage's to resolve (its input says so). Spec 024 AC-4: one that is gone
       // (a pushed merge of main, a main that moved) runs no agent, and this check leaves no unpushed rebase behind.
@@ -1600,6 +1602,7 @@ async function rebasePush(deps: DriverDeps, claim: Claim): Promise<void> {
     claim.pendingEvent = { type: "rebase_conflict", detail: rebase.conflict };
     return;
   }
+  if (rebase.resolved) deps.log({ kind: "rebase-children-resolved", issue: claim.issue, stage: claim.state.stage, paths: rebase.resolved });
   if (!rebase.moved) return;
   await pushRebased(deps, claim, before);
   claim.state.pendingSince = null;
