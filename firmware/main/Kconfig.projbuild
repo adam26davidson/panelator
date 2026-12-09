@@ -43,7 +43,11 @@ menu "panelator widgets"
         range 100 2000000
 
     config PANELATOR_LIVE_SCENE
-        string "The live scene, a file of sdk/conformance/scenes/ without .json"
+        string "The live scene, a file of firmware/scenes/ or sdk/conformance/scenes/ without .json"
+        help
+          The name resolves to firmware/scenes/<name>.json when that file exists and to the
+          conformance suite's scenes/<name>.json otherwise; a name both directories hold is refused.
+          Assets are always the suite's.
         default "spike"
 
     config PANELATOR_CONFORMANCE

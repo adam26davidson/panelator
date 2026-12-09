@@ -21,6 +21,10 @@ typedef struct {
   wh_error_t error;
   uint32_t hz;
   uint32_t overruns;
+  uint32_t calls;      /* pn_update calls that returned within the budget, since the scene was created */
+  uint64_t sum_us;     /* of those calls since wh_scene_take_interval */
+  uint32_t interval_n; /* how many */
+  uint32_t max_us;     /* the longest of them */
   pc_last_run_t last;
   atomic_bool fired;
 } placement_t;
@@ -351,7 +355,17 @@ static void update(wh_scene_t* scene, placement_t* placement, uint64_t tick) {
   memset(&argument, 0, sizeof argument);
   argument.kind = WASM_I64;
   argument.of.i64 = (int64_t)tick;
+  const uint64_t started = s_platform->monotonic_us(s_platform->ctx);
   const call_result_t result = draw_call(placement, "pn_update", limit_of(scene, scene->options.update_budget_us), &argument);
+  if (result == CALL_OK) {
+    /* Timing only observes the call after it returned; the alarm above still bounds it. */
+    const uint64_t elapsed = s_platform->monotonic_us(s_platform->ctx) - started;
+    const uint32_t us = elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed;
+    placement->calls++;
+    placement->interval_n++;
+    placement->sum_us += us;
+    placement->max_us = us > placement->max_us ? us : placement->max_us;
+  }
   if (result == CALL_TRAP) {
     end_placement(placement, WH_ERR_TRAP);
   } else if (result == CALL_OVERRUN) {
@@ -407,7 +421,19 @@ wh_placement_state_t wh_scene_state(const wh_scene_t* scene, size_t index) {
     return (wh_placement_state_t){.error = WH_ERR_LOAD};
   }
   const placement_t* placement = &scene->placements[index];
-  return (wh_placement_state_t){.error = placement->error, .hz = placement->hz, .overruns = placement->overruns};
+  return (wh_placement_state_t){.error = placement->error, .hz = placement->hz, .overruns = placement->overruns, .calls = placement->calls};
+}
+
+wh_call_interval_t wh_scene_take_interval(wh_scene_t* scene, size_t index) {
+  if (index >= scene->count) {
+    return (wh_call_interval_t){0};
+  }
+  placement_t* placement = &scene->placements[index];
+  const wh_call_interval_t interval = {.count = placement->interval_n, .sum_us = placement->sum_us, .max_us = placement->max_us};
+  placement->sum_us = 0;
+  placement->interval_n = 0;
+  placement->max_us = 0;
+  return interval;
 }
 
 const uint8_t* wh_scene_layer(const wh_scene_t* scene, size_t index) {

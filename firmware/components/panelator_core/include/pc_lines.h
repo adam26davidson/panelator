@@ -40,6 +40,20 @@ typedef struct {
   uint32_t ms;
 } pc_conformance_line_t;
 
+/* A live placement's calls since boot and since the previous status line (spec 191 AC-3). */
+typedef struct {
+  uint32_t i;
+  const char* module;
+  uint32_t hz;
+  uint32_t calls;
+  uint32_t us_avg;
+  uint32_t us_max;
+  uint32_t overruns;
+} pc_calls_line_t;
+
+int pc_format_calls(char* buf, size_t size, const pc_calls_line_t* line);
+/* sha256 is 64 hex digits (spec 191 AC-4). */
+int pc_format_module(char* buf, size_t size, const char* name, const char* sha256);
 int pc_format_runtime(char* buf, size_t size, const pc_runtime_line_t* line);
 int pc_format_runtime_error(char* buf, size_t size, const char* token);
 int pc_format_placement(char* buf, size_t size, const pc_placement_line_t* line);

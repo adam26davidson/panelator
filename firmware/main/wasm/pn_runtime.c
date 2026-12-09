@@ -27,6 +27,17 @@
 
 static wh_scene_t* s_scene;
 
+/* What the status task reads of the live placements: the render task adds to it every frame (spec 191 AC-3). */
+typedef struct {
+  uint32_t calls;
+  uint32_t overruns;
+  uint32_t interval_n;
+  uint64_t sum_us;
+  uint32_t max_us;
+} accumulated_t;
+static accumulated_t s_accumulated[WH_MAX_PLACEMENTS];
+static portMUX_TYPE s_calls_lock = portMUX_INITIALIZER_UNLOCKED;
+
 static void print_line(void* ctx, const char* line) {
   (void)ctx;
   console_line(line);
@@ -121,6 +132,11 @@ bool pn_runtime_start(void) {
   if (pc_format_runtime(line, sizeof line, &fields) > 0) {
     console_line(line);
   }
+  for (size_t i = 0; i < pn_module_count; i++) {
+    if (pc_format_module(line, sizeof line, pn_modules[i].name, pn_modules[i].sha256) > 0) {
+      console_line(line);
+    }
+  }
 #if CONFIG_PANELATOR_CONTENT_WIDGETS
   widgets = load_live_scene();
 #endif
@@ -146,6 +162,48 @@ pn_frame_t pn_runtime_frame(uint64_t frame, pc_fb_t* fb) {
     const wh_placement_state_t state = wh_scene_state(s_scene, i);
     out.overruns += state.overruns;
     out.stopped += state.error != WH_OK ? 1U : 0U;
+    const wh_call_interval_t interval = wh_scene_take_interval(s_scene, i);
+    portENTER_CRITICAL(&s_calls_lock);
+    accumulated_t* acc = &s_accumulated[i];
+    acc->calls = state.calls;
+    acc->overruns = state.overruns;
+    acc->interval_n += interval.count;
+    acc->sum_us += interval.sum_us;
+    acc->max_us = interval.max_us > acc->max_us ? interval.max_us : acc->max_us;
+    portEXIT_CRITICAL(&s_calls_lock);
   }
   return out;
+}
+
+size_t pn_runtime_placements(void) {
+#if CONFIG_PANELATOR_CONTENT_WIDGETS
+  return s_scene != NULL ? wh_scene_count(s_scene) : 0U;
+#else
+  return 0U;
+#endif
+}
+
+bool pn_runtime_take_calls(size_t index, pn_calls_t* out) {
+#if CONFIG_PANELATOR_CONTENT_WIDGETS
+  if (index >= pn_runtime_placements() || index >= WH_MAX_PLACEMENTS) {
+    return false;
+  }
+  out->module = pn_live_scene.def.placements[index].module_name;
+  portENTER_CRITICAL(&s_calls_lock);
+  accumulated_t* acc = &s_accumulated[index];
+  out->calls = acc->calls;
+  out->overruns = acc->overruns;
+  out->us_avg = acc->interval_n == 0U ? 0U : (uint32_t)(acc->sum_us / acc->interval_n);
+  out->us_max = acc->max_us;
+  acc->interval_n = 0;
+  acc->sum_us = 0;
+  acc->max_us = 0;
+  portEXIT_CRITICAL(&s_calls_lock);
+  out->hz = wh_scene_state(s_scene, index).hz;
+  return true;
+#else
+  (void)index;
+  (void)out;
+  return false;
+#endif
 }

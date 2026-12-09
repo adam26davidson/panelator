@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """The canonical form of gen_tables.py, against the suite's vectors when they exist (spec 128 AC-9)."""
+import hashlib
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gen_tables import NotExpressible, canonical  # noqa: E402
+from gen_tables import NotExpressible, canonical, scene_path  # noqa: E402
 
 VECTORS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "sdk", "conformance", "config", "vectors.json")
 
@@ -33,6 +36,46 @@ class Canonical(unittest.TestCase):
             except NotExpressible:
                 continue
             self.assertEqual(got, case["canonical"], case["name"])
+
+
+class Directories(unittest.TestCase):
+    def test_live_scene_resolution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            suite, mine = os.path.join(tmp, "suite"), os.path.join(tmp, "fw")
+            os.makedirs(os.path.join(suite, "scenes"))
+            os.makedirs(mine)
+            for path in (os.path.join(suite, "scenes", "a.json"), os.path.join(mine, "b.json")):
+                open(path, "w").close()
+            self.assertEqual(scene_path(suite, "a", mine), os.path.join(suite, "scenes", "a.json"))
+            self.assertEqual(scene_path(suite, "b", mine), os.path.join(mine, "b.json"))
+            self.assertEqual(scene_path(suite, "a"), os.path.join(suite, "scenes", "a.json"))
+            open(os.path.join(mine, "a.json"), "w").close()
+            with self.assertRaises(SystemExit) as caught:
+                scene_path(suite, "a", mine)
+            self.assertIn(os.path.join(mine, "a.json"), str(caught.exception))
+            self.assertIn(os.path.join(suite, "scenes", "a.json"), str(caught.exception))
+
+    def test_module_hash_is_of_the_wasm(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "sdk", "conformance")
+        with tempfile.TemporaryDirectory() as tmp:
+            wasm, aot = os.path.join(tmp, "m.wasm"), os.path.join(tmp, "aot.bin")
+            with open(wasm, "wb") as handle:
+                handle.write(b"wasm bytes")
+            with open(aot, "wb") as handle:
+                handle.write(b"aot bytes")
+            out = os.path.join(tmp, "t.c")
+            args = [sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_tables.py"),
+                    "--conformance", root, "--live", "spike", "--out", out]
+            names = ["spike-clock", "spike-scroll", "spike-image"]
+            modules = [a for n in names for a in ("--module", f"{n}={aot}")]
+            for n in names:
+                with open(os.path.join(tmp, f"{n}.wasm"), "wb") as handle:
+                    handle.write(b"wasm bytes")
+            subprocess.run(args + modules + ["--wasm-dir", tmp], check=True)
+            with open(out, encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertIn(hashlib.sha256(b"wasm bytes").hexdigest(), text)
+            self.assertNotIn(hashlib.sha256(b"aot bytes").hexdigest(), text)
 
 
 if __name__ == "__main__":
