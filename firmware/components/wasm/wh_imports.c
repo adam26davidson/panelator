@@ -30,13 +30,38 @@ static uint8_t* memory_at(wasm_exec_env_t env, int32_t ptr, int32_t n) {
 }
 
 /* The profile's clock around an import: what the import's work took is added to its group (spec 191 AC-16). It reads
- * the clock only; the call's budget is the alarm's, which this does not touch. */
+ * the clock only; the call's budget is the alarm's, which this does not touch. It costs frame time, so it is built only
+ * with WH_PROFILE (Kconfig PANELATOR_WASM_PROFILE, off by default; no run that judges a mode has it on). Without it the
+ * profile's fields stay 0. */
+#ifndef WH_PROFILE
+#define WH_PROFILE 0
+#endif
+
 static uint64_t timed_start(void) {
+#if WH_PROFILE
   return wh_platform()->monotonic_us(wh_platform()->ctx);
+#else
+  return 0;
+#endif
+}
+
+static uint64_t timed_since(uint64_t started) {
+#if WH_PROFILE
+  return wh_platform()->monotonic_us(wh_platform()->ctx) - started;
+#else
+  (void)started;
+  return 0;
+#endif
 }
 
 static void timed_end(wasm_exec_env_t env, size_t group, uint64_t started) {
-  state_of(env)->host_us[group] += wh_platform()->monotonic_us(wh_platform()->ctx) - started;
+#if WH_PROFILE
+  state_of(env)->host_us[group] += timed_since(started);
+#else
+  (void)env;
+  (void)group;
+  (void)started;
+#endif
 }
 
 /* Copies the layer as composed onto the pixels the call has not drawn yet: all of them, or, when image imports drew
@@ -48,7 +73,7 @@ static void copy_stale(wh_call_state_t* state) {
   } else {
     memcpy(state->layer.pixels, state->stale_from, pc_layer_bytes(&state->layer));
   }
-  state->copy_us += wh_platform()->monotonic_us(wh_platform()->ctx) - started;
+  state->copy_us += timed_since(started);
   state->stale_from = NULL;
   state->deferred = false;
 }

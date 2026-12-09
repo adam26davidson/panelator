@@ -26,6 +26,7 @@ the commit whose firmware it measured.
 | `92cc443` | AC-16 change 5, the data cache's autoload over PSRAM |
 | `d9090e4` | change 5 and AC-16 change 6 (image draws that cover one rectangle copy only the layer outside it) |
 | `0d89384` | change 5 reverted (`0d89384`): change 4 and change 6 on `6b343b8`'s firmware |
+| (this change) | the profile of `711be6b` built only with `PANELATOR_WASM_PROFILE`, off by default: `0d89384`'s firmware without the profile's clock reads |
 
 ## The first measurement (`a75fca7`, budget 16000 µs unless noted)
 
@@ -193,9 +194,12 @@ layer's copy and of the time inside the drawing (fill, pixel, line, rect,
 circle), text (draw and width) and image imports. The other imports return
 a value at once and are not timed. `us_avg` less those is the module's own
 code and the call's overhead. The profile reads the clock twice around each
-timed import and the copy, a few microseconds a call, and is always on (a
-Kconfig option was not needed for so small a cost); `spike-load` does not
-read it. Composition, the present path (with the flip wait) and the whole
+timed import and the copy; `spike-load` does not read it. As `711be6b` built
+it, it was always on, and its cost was never measured, so the runs from
+`6b343b8` to `0d89384` (the profile above, changes 4 and 6) had it on.
+Since the change "The profile behind a Kconfig option" below, it is built
+only with `PANELATOR_WASM_PROFILE` (off by default), and no run that judges
+a mode has it on. Composition, the present path (with the flip wait) and the whole
 frame are the status line's `compose_us_max`, `present_us_max`,
 `flip_us_max` and `frame_us_avg`; the rest of the render loop is the frame
 less those.
@@ -336,6 +340,24 @@ core during the TLS handshake. Not yet confirmed; until it is fixed no aot
 `spike-plus5` run can reach `spike-load`, so AC-16 item 3's aot profile and
 item 5's aot run wait on it (AC-10: a failure not by the rule is fixed and
 dispatched again).
+
+### The profile behind a Kconfig option (`wh_imports.c`, `Kconfig.projbuild`)
+
+AC-16 item 3 asks that profiling which costs frame time be off by default
+and off in every run that judges. The clock reads of `711be6b` are now
+compiled only with `WH_PROFILE`, which the widget host's component defines
+when `PANELATOR_WASM_PROFILE` (new, default `n`) is set; without it the
+calls line's `copy_us`, `draw_us`, `text_us` and `image_us` print 0 (the
+line's fields are unchanged). The host tests build the profile in, so its
+code still runs under the sanitizers. A profiling run is a commit that sets
+the option in `sdkconfig.defaults`, dispatched and then reverted, and is
+named as such here; it never judges.
+
+Every run from `6b343b8` to `0d89384` had the profile on. The first runs
+without it (the four runs of AC-10 on this change, dispatched with it) give
+its cost against `0d89384`, and will be recorded here. The aot relay
+failure (below) began with `6b343b8`, the first image with the profile on;
+those runs also test whether the two are related.
 
 ## Not yet done (AC-16)
 
