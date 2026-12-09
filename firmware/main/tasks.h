@@ -21,13 +21,15 @@ typedef struct {
   bool posix; /* created as a pthread: WAMR's ESP-IDF port asks for pthread_self on the task that calls it */
 } task_spec_t;
 
-typedef enum { TASK_STATUS = 0, TASK_RENDER, TASK_PRESENT, TASK_COUNT } task_id_t;
+typedef enum { TASK_STATUS = 0, TASK_RENDER, TASK_PRESENT, TASK_RELAY, TASK_COUNT } task_id_t;
 
 static const task_spec_t k_tasks[TASK_COUNT] = {
-    [TASK_STATUS] = {.name = "status", .core = NET_CORE, .priority = 1, .stack_bytes = 4096},
+    [TASK_STATUS] = {.name = "status", .core = NET_CORE, .priority = 1, .stack_bytes = 5120},
     [TASK_RENDER] = {.name = "render", .core = RENDER_CORE, .priority = 5, .stack_bytes = 32768, .posix = true},
     /* Above render, so the back buffer is freed as soon as the DMA lets go of it; it only blocks and flips. */
     [TASK_PRESENT] = {.name = "present", .core = RENDER_CORE, .priority = 6, .stack_bytes = 3072},
+    /* TLS handshakes run on this stack. */
+    [TASK_RELAY] = {.name = "relay", .core = NET_CORE, .priority = 3, .stack_bytes = 12288},
 };
 
 /* Creates a task of the table, pinned to its core. The only way the firmware creates a task. A posix task takes no

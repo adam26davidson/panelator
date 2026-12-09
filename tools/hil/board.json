@@ -18,8 +18,9 @@
       "render_core": 1,
       "net_core": 0
     },
-    "runtime": { "placements": 3, "live_scene": "spike", "budget_us": 4000, "budget_slack_us": 1000, "scenes": ["spike-clock", "spike-scroll", "spike-image", "spike"] }
+    "runtime": { "placements": 3, "live_scene": "spike", "budget_us": 4000, "budget_slack_us": 1000, "scenes": ["spike-clock", "spike-scroll", "spike-image", "spike"] },
+    "relay": { "path": "/relay-stub", "down_rate": 20, "down_size": 1024, "up_rate": 5, "up_size": 64, "rate_tolerance": 0.1, "fps_tolerance": 1.5, "down_s": 15, "core1_tasks": ["render", "present", "IDLE1", "ipc1"], "unpinned_tasks": [] }
   },
   "port_prefixes": ["usb-Espressif_", "usb-Silicon_Labs_CP21", "usb-1a86_"],
-  "timeouts_s": { "banner": 30, "status": 10, "soak": 20, "lock": 900, "download_mode": 60, "flash": 300, "panel": 10, "frame_rate": 30, "runtime": 15, "conformance": 120 }
+  "timeouts_s": { "banner": 30, "status": 10, "soak": 20, "lock": 900, "download_mode": 60, "flash": 300, "panel": 10, "frame_rate": 30, "runtime": 15, "conformance": 120, "wifi": 45, "relay_connect": 45, "reconnect": 45, "liveness": 45 }
 }

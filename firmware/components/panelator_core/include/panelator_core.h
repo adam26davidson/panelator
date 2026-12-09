@@ -13,7 +13,7 @@ extern "C" {
 #endif
 
 /* A line is never longer than this, terminator included (the longest commit is 40 hex + "-dirty"). */
-#define PC_LINE_MAX 512U
+#define PC_LINE_MAX 640U
 
 /* The reset reasons, in the component's own numbering (the glue maps esp_reset_reason_t). */
 typedef enum {
@@ -68,6 +68,15 @@ typedef struct {
   /* The present path (spec 183 AC-4), at the end of the line; 0 when the panel did not start or before a frame. */
   uint32_t present_us_max; /* longest present call since the previous status line */
   uint32_t flip_us_max;    /* longest buffer handover a present waited on since then */
+  /* The network (spec 182 AC-12), all since boot. */
+  const char* net; /* down, wifi or up; NULL is off */
+  uint32_t connects;
+  uint64_t rx;
+  uint64_t rx_bytes;
+  uint64_t rx_malformed;
+  uint64_t tx;
+  uint64_t tx_bytes;
+  uint64_t tx_skipped;
 } pc_status_t;
 
 /* Both write one line without a newline into buf (size bytes, terminator included) and return its

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main, type CliDeps } from "../src/cli.ts";
 import { schemaErrors, type HilResult } from "../src/result.ts";
-import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status } from "./fakes.ts";
+import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile } from "./fakes.ts";
 import { storeLastGood } from "../src/last-good.ts";
 
 interface Req { method: string; url: string; body: any; auth: string | null }
@@ -23,9 +23,9 @@ function setup(scripts: string[][], env: Record<string, string> = {}) {
   const deps: CliDeps = {
     env: {
       GITHUB_REPOSITORY: "o/r", GITHUB_TOKEN: "tok", GITHUB_RUN_ID: "77", GITHUB_EVENT_NAME: "pull_request", GITHUB_SHA: "merge".padEnd(40, "0"),
-      GITHUB_REF: "refs/pull/1/merge", PANELATOR_HIL_CACHE: join(dir, "cache"), ...env,
+      GITHUB_REF: "refs/pull/1/merge", PANELATOR_HIL_CACHE: join(dir, "cache"), PANELATOR_HIL_NET: netFile(), ...env,
     },
-    fetch: fakeFetch, hardware: { flasher, serial }, clock, out: (l) => out.push(l),
+    fetch: fakeFetch, hardware: { flasher, serial }, clock, out: (l) => out.push(l), nvs: new FakeNvs(), relayRig: () => new FakeRelay(),
     listPorts: () => ["usb-1a86_USB_Serial-if00-port0"], portExists: () => true, isAlive: () => true,
   };
   const flags = ["--sha", SHA, "--result", join(dir, "hil-result.json"), "--state", join(dir, "check-run.json")];
@@ -38,7 +38,7 @@ describe("the check run (AC-10)", () => {
     expect(await main(["start", ...t.flags], t.deps)).toBe(0);
     expect(t.reqs[0]).toMatchObject({ method: "POST", url: "https://api.github.com/repos/o/r/check-runs", auth: "Bearer tok", body: { name: "hil", head_sha: SHA, status: "in_progress" } });
     const build = makeBuild();
-    expect(await main(["run", ...t.flags, "--build-dir", build], t.deps)).toBe(0);
+    expect(await main(["run", ...t.flags, "--build-dir", build, "--relay-stub", "stub"], t.deps)).toBe(0);
     expect(t.reqs).toHaveLength(2);
     const done = t.reqs[1]!;
     expect(done).toMatchObject({ method: "PATCH", url: "https://api.github.com/repos/o/r/check-runs/4242", body: { status: "completed", conclusion: "success" } });
@@ -46,7 +46,7 @@ describe("the check run (AC-10)", () => {
     expect(done.body.output.text).toBe(file);
     expect(done.body.output.title).toBe("hil: pass");
     expect(done.body.output.summary).toMatch(
-      /^boot-banner: pass\npanel-boot: pass\nruntime-boot: pass\ngolden-frames: pass \(.*\)\ncall-budget: pass \(.*\)\nframe-rate: pass \(.*\)\nruntime-steady: pass \(overruns 0 then 0\)$/,
+      /^boot-banner: pass\npanel-boot: pass\nruntime-boot: pass\ngolden-frames: pass \(.*\)\ncall-budget: pass \(.*\)\nframe-rate: pass \(.*\)\nruntime-steady: pass \(overruns 0 then 0\)\nwifi-join: pass\nnet-cores: pass\nrelay-connect: pass\nrelay-traffic: pass\nrelay-reconnect: pass$/,
     );
     const result = JSON.parse(file) as HilResult;
     expect(schemaErrors(result)).toBeNull();

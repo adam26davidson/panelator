@@ -58,7 +58,8 @@ describe("what the suite expects of the runtime (AC-15)", () => {
 
   it("passes every test on a healthy board", async () => {
     const outcomes = await run(boot());
-    expect(Object.values(outcomes).map((o) => o.status)).toEqual(Array(7).fill("pass"));
+    // The five network tests are skipped without a relay rig (network.test.ts runs them).
+    expect(Object.values(outcomes).map((o) => o.status)).toEqual([...Array<string>(7).fill("pass"), ...Array<string>(5).fill("skip")]);
   });
 });
 

@@ -1,0 +1,507 @@
+#include "relay.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "console.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "esp_tls.h"
+#include "esp_transport.h"
+#include "esp_transport_ssl.h"
+#include "esp_transport_ws.h"
+#include "mbedtls/oid.h"
+#include "mbedtls/ssl.h"
+#include "mbedtls/x509_crt.h"
+#include "net.h"
+#include "pc_cbor.h"
+#include "pc_net_lines.h"
+#include "pc_pacing.h"
+#include "sdkconfig.h"
+#include "tasks.h"
+
+#define STEP_TIMEOUT_MS ((int)PC_RELAY_STEP_TIMEOUT_MS)
+/* How long one look for data blocks: at least a tick, so the idle task runs, and short enough to notice WiFi. */
+#define POLL_MIN_MS 10
+#define POLL_MAX_MS 100
+/* A control frame may arrive between the fragments of a message that fills the buffer. */
+#define CONTROL_MAX 125U
+#define MAX_DOWN ((size_t)CONFIG_PANELATOR_RELAY_MAX_DOWN)
+#define RX_SIZE (MAX_DOWN + CONTROL_MAX)
+#define UP_RATE ((uint32_t)CONFIG_PANELATOR_RELAY_UP_RATE)
+#define UP_SIZE ((uint32_t)CONFIG_PANELATOR_RELAY_UP_SIZE)
+#define FILLER 0x5a
+
+#define CLOSE_PROTOCOL 1002U
+#define CLOSE_UNSUPPORTED 1003U
+#define CLOSE_TOO_BIG 1009U
+
+static const char* const TAG = "panelator";
+
+typedef struct {
+  bool configured;
+  bool connected;
+  uint32_t connects;
+  uint64_t rx;
+  uint64_t rx_bytes;
+  uint64_t rx_malformed;
+  uint64_t tx;
+  uint64_t tx_bytes;
+  uint64_t tx_skipped;
+} counters_t;
+
+static counters_t s_counters;
+static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+
+/* The relay task's alone. */
+static net_config_t s_config;
+static mbedtls_x509_crt s_ca;
+static uint8_t* s_rx;
+static uint8_t* s_tx;
+static size_t s_tx_len;
+static char s_line[PC_LINE_MAX];
+
+typedef struct {
+  esp_transport_handle_t ssl;
+  esp_transport_handle_t ws;
+} link_t;
+
+/* The message being received. */
+typedef struct {
+  uint32_t opcode;  /* of the frame being read */
+  size_t remaining; /* of its payload */
+  size_t have;      /* bytes of the message in s_rx */
+  bool open;        /* a message has begun and its final frame has not ended */
+} inbound_t;
+
+typedef struct {
+  pc_relay_reason_t reason;
+  uint32_t code; /* the peer's close code, 0 when none was received */
+} ended_t;
+
+static uint64_t now_us(void) {
+  return (uint64_t)esp_timer_get_time();
+}
+
+static void print(int length) {
+  if (length > 0) {
+    console_line(s_line);
+  }
+}
+
+/* The host must be among the subject alternative names: without them mbedTLS would fall back to the common name. */
+static int require_names(void* arg, mbedtls_x509_crt* certificate, int depth, uint32_t* flags) {
+  (void)arg;
+  if (depth == 0 && !mbedtls_x509_crt_has_ext_type(certificate, MBEDTLS_X509_EXT_SUBJECT_ALT_NAME)) {
+    *flags |= MBEDTLS_X509_BADCERT_CN_MISMATCH;
+  }
+  return 0;
+}
+
+/* esp-tls's hook for the trust anchors of a connection. It is given ESP-IDF's certificate bundle by name only: what it
+ * sets here is the one configured CA, and nothing else is trusted. */
+static esp_err_t trust_configured_ca(void* conf) {
+  mbedtls_ssl_config* ssl = (mbedtls_ssl_config*)conf;
+  mbedtls_ssl_conf_authmode(ssl, MBEDTLS_SSL_VERIFY_REQUIRED);
+  mbedtls_ssl_conf_ca_chain(ssl, &s_ca, NULL);
+  mbedtls_ssl_conf_verify(ssl, require_names, NULL);
+  return ESP_OK;
+}
+
+static void link_close(link_t* link) {
+  if (link->ws != NULL) {
+    (void)esp_transport_close(link->ws); /* nothing to do about a failed close */
+    (void)esp_transport_destroy(link->ws);
+  }
+  if (link->ssl != NULL) {
+    (void)esp_transport_destroy(link->ssl);
+  }
+  *link = (link_t){0};
+}
+
+/* Which step of a failed connect the transport's errors point at. */
+static pc_failed_step_t failed_step(esp_transport_handle_t ws) {
+  int code = 0;
+  int flags = 0;
+  const esp_err_t last = esp_tls_get_and_clear_last_error(esp_transport_get_error_handle(ws), &code, &flags);
+  switch (last) {
+    case ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME:
+      return PC_FAILED_RESOLVE;
+    case ESP_ERR_ESP_TLS_CANNOT_CREATE_SOCKET:
+    case ESP_ERR_ESP_TLS_UNSUPPORTED_PROTOCOL_FAMILY:
+    case ESP_ERR_ESP_TLS_SOCKET_SETOPT_FAILED:
+    case ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST:
+      return PC_FAILED_CONNECT;
+    case ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT:
+    case ESP_ERR_ESP_TLS_SERVER_HANDSHAKE_TIMEOUT:
+      return PC_FAILED_TIMEOUT;
+    default:
+      break;
+  }
+  /* All bits set says no verification result exists. */
+  const bool refused = flags != 0 && (uint32_t)flags != UINT32_MAX;
+  if (refused || abs(code) == -MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
+    return PC_FAILED_CERT;
+  }
+  if (last >= ESP_ERR_MBEDTLS_CERT_PARTLY_OK && last <= ESP_ERR_MBEDTLS_SSL_TICKET_SETUP_FAILED) {
+    return PC_FAILED_HANDSHAKE;
+  }
+  return PC_FAILED_UPGRADE;
+}
+
+/* One attempt: resolve, TCP, TLS and the upgrade. False with *error when any of them fails. */
+static bool link_open(link_t* link, pc_relay_error_t* error) {
+  *error = PC_RELAY_ERR_TCP; /* what a lack of memory is reported as */
+  link->ssl = esp_transport_ssl_init();
+  link->ws = link->ssl != NULL ? esp_transport_ws_init(link->ssl) : NULL;
+  if (link->ws == NULL) {
+    return false;
+  }
+  esp_transport_ssl_crt_bundle_attach(link->ssl, trust_configured_ca);
+  const esp_transport_ws_config_t config = {.ws_path = s_config.url.path, .propagate_control_frames = true};
+  if (esp_transport_ws_set_config(link->ws, &config) != ESP_OK) {
+    return false;
+  }
+  const uint32_t losses = net_wifi_losses();
+  const uint64_t start = now_us();
+  const int result = esp_transport_connect(link->ws, s_config.url.host, s_config.url.port, STEP_TIMEOUT_MS);
+  if (result == 0 && esp_transport_ws_get_upgrade_request_status(link->ws) == 101) {
+    return true;
+  }
+  const pc_failed_attempt_t failed = {
+      .step = failed_step(link->ws),
+      .wifi_down = !net_wifi_up() || net_wifi_losses() != losses,
+      .elapsed_ms = (uint32_t)((now_us() - start) / 1000U),
+      .timeout_ms = STEP_TIMEOUT_MS,
+  };
+  *error = pc_relay_classify(&failed);
+  return false;
+}
+
+static bool send_frame(const link_t* link, ws_transport_opcodes_t opcode, uint8_t* payload, size_t length) {
+  const int sent = esp_transport_ws_send_raw(link->ws, (ws_transport_opcodes_t)(opcode | WS_TRANSPORT_OPCODES_FIN), (const char*)payload,
+                                             (int)length, STEP_TIMEOUT_MS);
+  return sent == (int)length;
+}
+
+static void send_close(const link_t* link, uint32_t code) {
+  uint8_t payload[2] = {(uint8_t)(code >> 8U), (uint8_t)code};
+  (void)send_frame(link, WS_TRANSPORT_OPCODES_CLOSE, payload, code != 0U ? sizeof payload : 0U); /* best effort */
+}
+
+static ended_t close_with(const link_t* link, pc_relay_reason_t reason, uint32_t code) {
+  send_close(link, code);
+  return (ended_t){reason, 0U};
+}
+
+static void count_message(size_t length) {
+  const bool good = pc_cbor_well_formed(s_rx, length);
+  portENTER_CRITICAL(&s_lock);
+  s_counters.rx++;
+  s_counters.rx_bytes += length;
+  s_counters.rx_malformed += good ? 0U : 1U;
+  portEXIT_CRITICAL(&s_lock);
+}
+
+/* A failed read: the connection's own error, or else a frame the transport refused (a reserved opcode or bit, a
+ * control frame fragmented or over 125 bytes). It unmasks a masked frame and says nothing of it, so one is accepted:
+ * spec 182's known deviation from RFC 6455 section 5.1. */
+static ended_t read_failed(const link_t* link, uint64_t started_us) {
+  int code = 0;
+  int flags = 0;
+  const esp_err_t last = esp_tls_get_and_clear_last_error(esp_transport_get_error_handle(link->ws), &code, &flags);
+  if (last != ESP_OK || code != 0) {
+    return (ended_t){PC_RELAY_PEER_LOST, 0U};
+  }
+  if (now_us() - started_us >= (uint64_t)STEP_TIMEOUT_MS * 1000U) {
+    return (ended_t){PC_RELAY_TIMEOUT, 0U};
+  }
+  if (esp_transport_ws_get_read_opcode(link->ws) != WS_TRANSPORT_OPCODES_NONE) {
+    return close_with(link, PC_RELAY_PROTOCOL, CLOSE_PROTOCOL);
+  }
+  return (ended_t){PC_RELAY_PEER_LOST, 0U};
+}
+
+typedef enum { RECEIVED_NOTHING, RECEIVED, ENDED } received_t;
+
+static received_t on_control(const link_t* link, uint32_t opcode, uint8_t* payload, size_t length, ended_t* ended) {
+  if (opcode == WS_TRANSPORT_OPCODES_PING) {
+    if (!send_frame(link, WS_TRANSPORT_OPCODES_PONG, payload, length)) {
+      *ended = (ended_t){PC_RELAY_PEER_LOST, 0U};
+      return ENDED;
+    }
+  } else if (opcode == WS_TRANSPORT_OPCODES_CLOSE) {
+    const uint32_t code = length >= 2U ? ((uint32_t)payload[0] << 8U) | payload[1] : 0U;
+    if (length == 1U || (length >= 2U && !pc_ws_close_code_allowed(code))) {
+      *ended = close_with(link, PC_RELAY_PROTOCOL, CLOSE_PROTOCOL);
+    } else {
+      send_close(link, code);
+      *ended = (ended_t){PC_RELAY_PEER_CLOSED, code};
+    }
+    return ENDED;
+  }
+  return RECEIVED;
+}
+
+/* One read of the transport: a control frame, or the next piece of a data frame. */
+static received_t receive(const link_t* link, inbound_t* in, ended_t* ended) {
+  const bool new_frame = in->remaining == 0U;
+  uint8_t* const at = s_rx + in->have;
+  const uint64_t started = now_us();
+  const int n = esp_transport_read(link->ws, (char*)at, (int)(RX_SIZE - in->have), STEP_TIMEOUT_MS);
+  if (n < 0) {
+    *ended = read_failed(link, started);
+    return ENDED;
+  }
+  if (new_frame) {
+    const ws_transport_opcodes_t opcode = esp_transport_ws_get_read_opcode(link->ws);
+    if (opcode == WS_TRANSPORT_OPCODES_NONE) {
+      return RECEIVED_NOTHING;
+    }
+    if (opcode >= WS_TRANSPORT_OPCODES_CLOSE) {
+      return on_control(link, opcode, at, (size_t)n, ended);
+    }
+    if (opcode == WS_TRANSPORT_OPCODES_TEXT) {
+      *ended = close_with(link, PC_RELAY_TEXT_FRAME, CLOSE_UNSUPPORTED);
+      return ENDED;
+    }
+    /* A continuation continues an open message, and nothing else does. */
+    if ((opcode == WS_TRANSPORT_OPCODES_CONT) != in->open) {
+      *ended = close_with(link, PC_RELAY_PROTOCOL, CLOSE_PROTOCOL);
+      return ENDED;
+    }
+    const int payload = esp_transport_ws_get_read_payload_len(link->ws);
+    if (payload < 0 || (size_t)payload > MAX_DOWN - in->have) {
+      *ended = close_with(link, PC_RELAY_TOO_BIG, CLOSE_TOO_BIG);
+      return ENDED;
+    }
+    in->opcode = opcode;
+    in->open = true;
+    in->remaining = (size_t)payload;
+  } else if (n == 0) {
+    *ended = (ended_t){PC_RELAY_TIMEOUT, 0U};
+    return ENDED;
+  }
+  in->have += (size_t)n;
+  in->remaining -= (size_t)n <= in->remaining ? (size_t)n : in->remaining;
+  if (in->remaining == 0U && esp_transport_ws_get_fin_flag(link->ws)) {
+    count_message(in->have);
+    *in = (inbound_t){0};
+  }
+  return RECEIVED;
+}
+
+/* Sends the up frame that is due and moves to the next of the grid still ahead (spec 182 AC-7). */
+static bool send_up(const link_t* link, pc_pace_grid_t grid, uint64_t* frame) {
+  if (!send_frame(link, WS_TRANSPORT_OPCODES_BINARY, s_tx, s_tx_len)) {
+    return false;
+  }
+  const pc_pace_t next = pc_pace_next(grid, (pc_pace_done_t){.now_us = now_us(), .last_frame = *frame});
+  *frame = next.frame;
+  portENTER_CRITICAL(&s_lock);
+  s_counters.tx++;
+  s_counters.tx_bytes += s_tx_len;
+  s_counters.tx_skipped += next.skipped;
+  portEXIT_CRITICAL(&s_lock);
+  return true;
+}
+
+/* Carries the traffic until the connection ends. */
+static ended_t session(const link_t* link) {
+  const uint32_t losses = net_wifi_losses();
+  const pc_pace_grid_t grid = {.t0_us = now_us(), .hz = UP_RATE > 0U ? UP_RATE : 1U};
+  uint64_t frame = 1;
+  uint64_t heard_us = grid.t0_us;
+  bool pinged = false;
+  inbound_t in = {0};
+  for (;;) {
+    if (!net_wifi_up() || net_wifi_losses() != losses) {
+      return (ended_t){PC_RELAY_WIFI, 0U};
+    }
+    if (UP_RATE > 0U && now_us() >= pc_pace_deadline(grid, frame) && !send_up(link, grid, &frame)) {
+      return (ended_t){PC_RELAY_PEER_LOST, 0U};
+    }
+    const pc_live_t live = pc_liveness((now_us() - heard_us) / 1000U, pinged);
+    if (live == PC_LIVE_DEAD) {
+      return (ended_t){PC_RELAY_TIMEOUT, 0U};
+    }
+    if (live == PC_LIVE_PING) {
+      if (!send_frame(link, WS_TRANSPORT_OPCODES_PING, NULL, 0U)) {
+        return (ended_t){PC_RELAY_PEER_LOST, 0U};
+      }
+      pinged = true;
+    }
+    int wait_ms = POLL_MAX_MS;
+    if (UP_RATE > 0U) {
+      const uint64_t due = pc_pace_deadline(grid, frame);
+      const uint64_t now = now_us();
+      const uint64_t until_ms = due > now ? (due - now) / 1000U : 0U;
+      wait_ms = until_ms < POLL_MIN_MS ? POLL_MIN_MS : until_ms > POLL_MAX_MS ? POLL_MAX_MS : (int)until_ms;
+    }
+    const int readable = esp_transport_poll_read(link->ws, wait_ms);
+    if (readable < 0) {
+      return (ended_t){PC_RELAY_PEER_LOST, 0U};
+    }
+    if (readable > 0) {
+      ended_t ended = {PC_RELAY_PEER_LOST, 0U};
+      const received_t got = receive(link, &in, &ended);
+      if (got == ENDED) {
+        return ended;
+      }
+      if (got == RECEIVED) {
+        heard_us = now_us();
+        pinged = false;
+      }
+    }
+  }
+}
+
+static void set_connected(bool connected) {
+  portENTER_CRITICAL(&s_lock);
+  s_counters.connected = connected;
+  s_counters.connects += connected ? 1U : 0U;
+  portEXIT_CRITICAL(&s_lock);
+}
+
+/* After WiFi first comes up: who is on core 1, and who may be (spec 182 AC-8). */
+static void print_tasks(void) {
+  const UBaseType_t room = uxTaskGetNumberOfTasks() + 4U;
+  TaskStatus_t* tasks = calloc(room, sizeof *tasks);
+  const char** names = calloc(2U * (size_t)room, sizeof *names);
+  if (tasks != NULL && names != NULL) {
+    const UBaseType_t count = uxTaskGetSystemState(tasks, room, NULL);
+    const char** const core1 = names;
+    const char** const any = names + room;
+    size_t pinned = 0;
+    size_t unpinned = 0;
+    for (UBaseType_t i = 0; i < count; i++) {
+      const BaseType_t core = xTaskGetCoreID(tasks[i].xHandle);
+      if (core == RENDER_CORE) {
+        core1[pinned++] = tasks[i].pcTaskName;
+      } else if (core == tskNO_AFFINITY) {
+        any[unpinned++] = tasks[i].pcTaskName;
+      }
+    }
+    print(pc_format_tasks(s_line, sizeof s_line, (pc_names_t){core1, pinned}, (pc_names_t){any, unpinned}));
+  } else {
+    ESP_LOGW(TAG, "no memory for the task list");
+  }
+  free(names);
+  free(tasks);
+}
+
+/* Waits out the backoff, unless WiFi goes: the attempt after it returns waits nothing. */
+static void wait_ms_while_up(uint32_t ms) {
+  const uint32_t losses = net_wifi_losses();
+  const uint64_t until = now_us() + (uint64_t)ms * 1000U;
+  while (now_us() < until && net_wifi_up() && net_wifi_losses() == losses) {
+    /* Not a tick at a time: every wake of core 0 costs core 1 some of the caches they share. */
+    const uint64_t left_ms = (until - now_us()) / 1000U;
+    vTaskDelay(pdMS_TO_TICKS(left_ms < POLL_MIN_MS ? POLL_MIN_MS : left_ms > POLL_MAX_MS ? POLL_MAX_MS : left_ms));
+  }
+}
+
+static uint32_t next_wait(const pc_backoff_t* backoff) {
+  return pc_backoff_wait_ms(backoff->attempts + 1U, esp_random());
+}
+
+/* Attempts never stop (spec 182 AC-6). */
+static void run_for_ever(void) {
+  pc_backoff_t backoff = {0};
+  uint32_t wait = 0;
+  uint32_t losses = 0;
+  bool listed = false;
+  for (;;) {
+    wait_ms_while_up(wait);
+    while (!net_wifi_up()) {
+      vTaskDelay(pdMS_TO_TICKS(POLL_MAX_MS));
+      wait = 0;
+    }
+    if (!listed) {
+      listed = true;
+      print_tasks();
+    }
+    /* A loss during the wait: this is the first attempt after WiFi came up, and the wait is already over. */
+    losses = net_wifi_losses();
+    const uint32_t attempt = pc_backoff_next(&backoff);
+    const uint64_t start = now_us();
+    link_t link = {0};
+    pc_relay_error_t error = PC_RELAY_ERR_TCP;
+    if (!link_open(&link, &error)) {
+      link_close(&link);
+      wait = error == PC_RELAY_ERR_WIFI || net_wifi_losses() != losses ? 0U : next_wait(&backoff);
+      print(pc_format_relay_retry(s_line, sizeof s_line, attempt, error, wait));
+      continue;
+    }
+    const uint64_t connected = now_us();
+    set_connected(true);
+    print(pc_format_relay_connected(s_line, sizeof s_line, attempt, (uint32_t)((connected - start) / 1000U)));
+    const ended_t ended = session(&link);
+    set_connected(false);
+    link_close(&link);
+    const uint64_t up_us = now_us() - connected;
+    print(pc_format_relay_closed(s_line, sizeof s_line, ended.reason, ended.code, up_us / 1000000U));
+    pc_backoff_lasted(&backoff, up_us / 1000U);
+    wait = ended.reason == PC_RELAY_WIFI ? 0U : next_wait(&backoff);
+  }
+}
+
+/* The configuration, its line and the buffers; false when networking is not to start. */
+static bool prepare(void) {
+  pc_net_config_result_t config = net_config_load(&s_config);
+  mbedtls_x509_crt_init(&s_ca);
+  if (config.status == PC_NET_CONFIG_OK &&
+      mbedtls_x509_crt_parse(&s_ca, (const unsigned char*)s_config.ca, strlen(s_config.ca) + 1U) != 0) {
+    config = (pc_net_config_result_t){PC_NET_CONFIG_INVALID, "ca"};
+  }
+  const pc_net_line_t line = {
+      .config = config, .url = &s_config.url, .up_rate = UP_RATE, .up_size = UP_SIZE, .max_down = (uint32_t)MAX_DOWN};
+  print(pc_format_net(s_line, sizeof s_line, &line));
+  if (config.status != PC_NET_CONFIG_OK) {
+    return false;
+  }
+  /* Once, from internal RAM: the compositor has the PSRAM bus. */
+  s_rx = heap_caps_malloc(RX_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  uint8_t head[PC_CBOR_HEAD_MAX];
+  const size_t head_len = pc_cbor_bytes_head(UP_SIZE, head);
+  s_tx_len = head_len + UP_SIZE;
+  s_tx = heap_caps_malloc(s_tx_len, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (s_rx == NULL || s_tx == NULL) {
+    ESP_LOGE(TAG, "no memory for the relay's buffers");
+    return false;
+  }
+  memcpy(s_tx, head, head_len);
+  memset(s_tx + head_len, FILLER, UP_SIZE);
+  return true;
+}
+
+static void relay_task(void* arg) {
+  (void)arg;
+  if (prepare() && net_wifi_start(&s_config)) {
+    portENTER_CRITICAL(&s_lock);
+    s_counters.configured = true;
+    portEXIT_CRITICAL(&s_lock);
+    run_for_ever();
+  }
+  vTaskDelete(NULL);
+}
+
+bool relay_start(void) {
+  return task_create(&k_tasks[TASK_RELAY], relay_task, NULL, NULL);
+}
+
+void relay_status(pc_status_t* status) {
+  portENTER_CRITICAL(&s_lock);
+  const counters_t counters = s_counters;
+  portEXIT_CRITICAL(&s_lock);
+  status->net = !counters.configured ? "off" : !net_wifi_up() ? "down" : counters.connected ? "up" : "wifi";
+  status->connects = counters.connects;
+  status->rx = counters.rx;
+  status->rx_bytes = counters.rx_bytes;
+  status->rx_malformed = counters.rx_malformed;
+  status->tx = counters.tx;
+  status->tx_bytes = counters.tx_bytes;
+  status->tx_skipped = counters.tx_skipped;
+}

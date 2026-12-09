@@ -3,6 +3,8 @@
 #include "console.h"
 #include "esp_err.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "panel.h"
 #include "panelator_core.h"
 #include "pc_pacing.h"
@@ -18,6 +20,8 @@ static render_counters_t s_counters;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t s_task = NULL;
 static esp_timer_handle_t s_alarm = NULL;
+static StaticSemaphore_t s_loop_memory;
+static SemaphoreHandle_t s_loop_started = NULL;
 
 static void on_alarm(void* arg) {
   (void)arg;
@@ -90,6 +94,8 @@ static void render_task(void* arg) {
 
   const pc_pace_grid_t grid = {.t0_us = now_us(), .hz = s_setup.line.config->content_hz};
   uint64_t frame = 0;
+  /* The boot measurements are done: networking may start. Giving a semaphore blocks nothing. */
+  (void)xSemaphoreGive(s_loop_started);
   for (;;) {
     const uint64_t start = now_us();
     pn_frame_t stepped = {0};
@@ -118,12 +124,17 @@ static void render_task(void* arg) {
 
 bool render_start(const render_setup_t* setup) {
   s_setup = *setup;
+  s_loop_started = xSemaphoreCreateBinaryStatic(&s_loop_memory);
   const esp_timer_create_args_t args = {.callback = on_alarm, .name = "render"};
   if (esp_timer_create(&args, &s_alarm) != ESP_OK) {
     return false;
   }
   /* The present task first: the render task's second present waits for its flip (spec 183 AC-2). */
   return task_create(&k_tasks[TASK_PRESENT], panel_present_task, NULL, NULL) && task_create(&k_tasks[TASK_RENDER], render_task, NULL, NULL);
+}
+
+void render_wait_loop(void) {
+  (void)xSemaphoreTake(s_loop_started, portMAX_DELAY);
 }
 
 render_counters_t render_take_counters(void) {

@@ -98,7 +98,7 @@ The board is a host of widget ABI 0.1 (`docs/widget-abi.md`). WAMR 2.4.6, pinned
 
 In `aot` the compiled code lies in PSRAM and runs through the instruction bus, whatever `PANELATOR_WASM_MEM` says. WAMR 2.4.6's ESP-IDF port does not do this correctly for the ESP32-S3 with ESP-IDF 5 (a wrong instruction-bus address, and a cache flush that disables the instruction cache the other core is running from), so `main/wasm/pn_aot_memory.c` replaces four of its functions at link time (`-Wl,--wrap`). A change of the WAMR pin must check whether the replacement is still needed. `aot` builds also compile WAMR with `-fno-strict-aliasing` (`CMakeLists.txt`): without it GCC drops most of the writes by which WAMR relocates the code's literal loads.
 
-Both images fit ESP-IDF's default single-app partition table (a 1 MB app partition), which they use. A build directory from before a change to `sdkconfig.defaults` keeps its generated `sdkconfig`: delete `sdkconfig` and `build/sdkconfig.aot` to take the new defaults.
+Both images use ESP-IDF's stock large single-app partition table (a 1.5 MB app partition, the same `nvs` and `phy_init` as the default table): with WiFi and TLS (spec 182) they no longer fit the default table's 1 MB. A build directory from before a change to `sdkconfig.defaults` keeps its generated `sdkconfig`: delete `sdkconfig` and `build/sdkconfig.aot` to take the new defaults.
 
 ### The widget host and the platform table
 
@@ -123,6 +123,95 @@ A module that recurses too deep traps, and its placement is in error `trap`. In 
 ### Conformance at boot
 
 With `PANELATOR_CONFORMANCE` (default on; turn it off in `menuconfig`) the board runs the four scenes of the suite off-screen before the content loop, with a 1 s guard on each call, prints the SHA-256 of every captured frame, then calls a module whose `pn_update` never returns and prints how soon it was ended. It delays the first live frame by the `ms=` it reports.
+
+## Networking (spec 182)
+
+On core 0 the board joins one WiFi network and holds one WebSocket over TLS to one URL. The render task has no part in it and shares no lock with it. Networking starts when the content loop has started, after the conformance run and the budget check.
+
+### The network configuration
+
+It is read from NVS, namespace `net` of the default `nvs` partition, and is written at flash time. Nothing of it is in the image.
+
+| Key | Value |
+| --- | --- |
+| `ssid` | the network's name, 1 to 32 bytes |
+| `pass` | empty for an open network, else 8 to 63 bytes (WPA2-Personal or stronger) |
+| `url` | `wss://<host>[:<port>]/<path>`, at most 256 bytes |
+| `ca` | one or more PEM certificates, at most 3999 bytes (the most an NVS string holds beside its terminating NUL) |
+
+`<host>` is an IPv4 literal or a DNS name, the port is 443 when left out, and the path is at least `/`. Any other scheme (`ws://` included), user information, a query, a fragment or an IPv6 literal is refused. With a key missing or invalid the board says so on its net line, starts no networking and renders as before.
+
+The HIL harness writes it before it flashes. For a developer's board:
+
+```sh
+pnpm -F @panelator/hil run net-config -- --url wss://192.168.1.10:8443/relay-stub --ca /path/to/ca.pem
+```
+
+It takes the network's name and passphrase from the rig's network file (`tools/README.md`), and the partition's place from `firmware/build/` (or `--build-dir`), so build first.
+
+### The certificate
+
+The server's chain is verified against `ca` only (no certificate bundle, no global store), and the URL's host must be among the certificate's subject alternative names, as a DNS name or an IP address. A certificate without alternative names is refused. There is no plaintext mode and no option that skips the check. Validity dates are not checked: the board has no clock yet, and against 1970 every certificate would be refused. The child that brings a clock decides about dates.
+
+### Reconnecting and liveness
+
+The wait before attempt `n` is uniform in `[c/2, c]`, with `c = min(30 s, 1 s * 2^(n-1))`. The first attempt after boot and after WiFi comes up waits nothing. The count restarts after a connection that stayed up 10 s. Attempts never stop and never restart the board; a lost WiFi network is rejoined with the same backoff. After 10 s with nothing received the board pings, and after 30 s it closes the connection, as the stub does.
+
+### The traffic
+
+Milestone 1's load, not a protocol. Up: one binary frame, a CBOR byte string of filler, `PANELATOR_RELAY_UP_RATE` times a second (0 to 100, default 5) with `PANELATOR_RELAY_UP_SIZE` bytes (0 to 4096, default 64); a frame whose deadline passed during a blocked send is skipped. Down: a binary message of at most `PANELATOR_RELAY_MAX_DOWN` bytes (256 to 65536, default 16384) is counted, counted as malformed when it is not well-formed CBOR, and dropped; no value in it is read. A larger one closes the connection with 1009, a text message with 1003.
+
+### Lines and status fields
+
+```
+panelator net config=ok host=<host> port=<n> path=<path> up_rate=<n> up_size=<n> max_down=<n>
+panelator net config=missing
+panelator net config=invalid key=<ssid|pass|url|ca>
+panelator wifi state=up ip=<a.b.c.d> rssi=<dBm>
+panelator wifi state=down reason=<n>
+panelator tasks core1=<name>,... any=<name>,...
+panelator relay state=connected attempt=<n> ms=<n>
+panelator relay state=retry attempt=<n> error=<dns|tcp|cert|tls|upgrade|timeout|wifi> in_ms=<n>
+panelator relay state=closed reason=<peer_closed|peer_lost|timeout|too_big|text_frame|protocol|wifi> code=<n> after_s=<n>
+```
+
+The status line ends with `net=<off|down|wifi|up> connects=<n> rx=<n> rx_bytes=<n> rx_malformed=<n> tx=<n> tx_bytes=<n> tx_skipped=<n>`, all counted since boot. No line holds the network's name, the passphrase, the CA or a frame's content; the WiFi driver's own log lines, which name the network, are off.
+
+`reason=protocol` covers the violations of RFC 6455 by the server that ESP-IDF's WebSocket transport reports or its opcode, length and FIN readers show: a reserved opcode or bit, a control frame that is fragmented or over 125 bytes, a continuation out of place, and a close frame of 1 byte or with a status code that may not be sent. One known deviation: the transport unmasks a masked frame from the server, which section 5.1 forbids, and gives no mask bit, so the board accepts it like any other. Such a frame is only counted and checked, as all are.
+
+### What traffic costs the picture
+
+Core 0 and core 1 share the ESP32-S3's instruction cache, data cache and the bus behind them, so what the network stack runs, the render loop fetches again. `sdkconfig.defaults` keeps that small: PSRAM at 80 MHz, code and constants run from it, and 64-byte data cache lines. A larger instruction cache would leave WiFi no internal RAM to start. What remains, measured on the test board, is about 1 frame a second of 49 while the rig's traffic flows, so the relay tests allow `expected.relay.fps_tolerance` (1.5 fps) below the baseline (spec 182 section 5). That is a regression allowance for these tests, not a frame rate the product holds.
+
+### The settings of `sdkconfig.defaults` for networking
+
+| Setting | Reason |
+| --- | --- |
+| `PARTITION_TABLE_SINGLE_APP_LARGE` | with WiFi and TLS the image does not fit the default table's 1 MB |
+| `SPIRAM_SPEED_80M` | a cache miss to PSRAM costs half as long as at 40 MHz |
+| `SPIRAM_FETCH_INSTRUCTIONS`, `SPIRAM_RODATA` | code and constants run from PSRAM, which is faster than flash |
+| `ESP32S3_DATA_CACHE_LINE_64B` | fewer misses for the layers' sequential reads, at no internal RAM |
+| `ESP_WIFI_TASK_PINNED_TO_CORE_0`, `LWIP_TCPIP_TASK_AFFINITY_CPU0`, `FREERTOS_TIMER_TASK_AFFINITY_CPU0` | nothing of networking, and no unpinned task, on core 1 |
+| `FREERTOS_USE_TRACE_FACILITY` | the task list of the tasks line |
+| `MBEDTLS_CERTIFICATE_BUNDLE` | `esp-tls` calls the trust hook that sets the one configured CA only with this on; no bundle is attached |
+| `ESP_WIFI_NVS_ENABLED=n`, `ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n` | joining writes no flash while the picture runs; the radio is calibrated at each boot |
+| `ESP_SYSTEM_EVENT_TASK_STACK_SIZE`, `ESP_MAIN_TASK_STACK_SIZE` | the long network lines |
+| `ESP_WIFI_IRAM_OPT=n`, `ESP_WIFI_RX_IRAM_OPT=n`, `HEAP_PLACE_FUNCTION_INTO_FLASH`, `FREERTOS_PLACE_FUNCTIONS_INTO_FLASH` | internal RAM is needed by the panel's DMA buffers and the render task's stack |
+| `ESP_WIFI_STATIC_RX_BUFFER_NUM`, `ESP_WIFI_RX_BA_WIN`, `ESP_WIFI_STATIC_TX_BUFFER_NUM`, `SPIRAM_TRY_ALLOCATE_WIFI_LWIP`, `MBEDTLS_EXTERNAL_MEM_ALLOC`, `SPIRAM_MALLOC_ALWAYSINTERNAL` | fewer or PSRAM buffers for WiFi, lwIP and mbedTLS, for the same reason |
+
+### The tasks of core 1
+
+The tasks line, printed once after WiFi first comes up, names every task pinned to core 1 and every task with no affinity. `tools/hil/board.json` lists what may be there:
+
+| List | Task | Why it is on core 1 |
+| --- | --- | --- |
+| `core1_tasks` | `render` | the content loop |
+| `core1_tasks` | `present` | the panel's flip task (spec 183), which waits for the DMA buffer flip beside the content loop |
+| `core1_tasks` | `IDLE1` | FreeRTOS's idle task of core 1; every core has one |
+| `core1_tasks` | `ipc1` | ESP-IDF's inter-processor call task of core 1; every core has one |
+| `unpinned_tasks` | none | `sdkconfig.defaults` pins FreeRTOS's timer task, which would have no affinity, to core 0 |
+
+The relay task (`main/tasks.h`), ESP-IDF's WiFi, `tcpip`, event loop and timer tasks are on core 0.
 
 ## Host checks
 

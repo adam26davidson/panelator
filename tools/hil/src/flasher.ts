@@ -5,9 +5,17 @@ export interface ToolResult {
   output: string;
 }
 
+/** An image written beside the build's, at an offset of flash. */
+export interface ExtraImage {
+  offset: number;
+  file: string;
+}
+
 export interface Flasher {
   /** The flasher's chip query: does the board answer in download mode? */
   chipQuery(port: string): Promise<ToolResult>;
   /** Flashes the files of `<dir>/flasher_args.json` at its offsets, without resetting the board. */
-  flash(port: string, dir: string): Promise<ToolResult>;
+  flash(port: string, dir: string, extra?: ExtraImage): Promise<ToolResult>;
+  /** Writes one image alone and resets the board into it (the developer's net-config). */
+  writeImage(port: string, image: ExtraImage): Promise<ToolResult>;
 }

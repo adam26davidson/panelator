@@ -1,9 +1,24 @@
 // The board as a test sees it: the lines read so far, and a wait for the next matching line.
 import type { BoardConfig, Mode } from "./config.ts";
 import type { Clock } from "./lock.ts";
+import type { RelayRig } from "./relay-stub.ts";
 import type { SerialSession } from "./serial.ts";
 
+/** The relay rig as a test reaches it (spec 182 AC-16): the stub, and what the harness wrote to the board. */
+export interface BoardRelay extends RelayRig {
+  /** Why no network configuration was written to the board; null when it was. */
+  problem: string | null;
+  /** The rig's address, as written into the board's URL. */
+  host: string;
+  port: number;
+  /** The certificates of the run's stub, and of an impostor from another CA with the same names. */
+  certDir: string;
+  impostorDir: string;
+}
+
 export interface Board {
+  /** The relay rig; absent when the run has none. */
+  relay?: BoardRelay;
   /** The commit under test. */
   commit: string;
   config: BoardConfig;
@@ -38,6 +53,7 @@ export class LiveBoard implements Board {
   readonly commit: string;
   readonly config: BoardConfig;
   readonly mode: Mode;
+  relay?: BoardRelay;
 
   constructor(session: SerialSession, clock: Clock, log: Log, commit: string, config: BoardConfig, mode: Mode = "interp") {
     this.mode = mode;

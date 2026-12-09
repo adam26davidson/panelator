@@ -35,6 +35,9 @@ typedef struct {
  * False when either cannot be created. Call once, after panel_start. */
 bool render_start(const render_setup_t* setup);
 
+/* Blocks until the content loop has started (spec 182 AC-9). Only after render_start returned true. */
+void render_wait_loop(void);
+
 /* A consistent snapshot of the counters; starts a new window. All 0 while no render task runs. */
 render_counters_t render_take_counters(void);
 
