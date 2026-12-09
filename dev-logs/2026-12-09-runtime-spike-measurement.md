@@ -1,21 +1,40 @@
 # Runtime spike measurement (spec 191, issue #436)
 
-Partial log, committed under AC-14. The runs read the console; no one saw the
-panel. Firmware: head `a75fca7` (the machinery of AC-1 to AC-8), no speed-up
-made under AC-10.
+**State: AC-16 in progress. No mode is chosen and none is judged yet.** The
+first measurement (below, on `a75fca7`) passed no mode; the maintainer chose
+to "Continue WASM profiling and optimization, retaining the existing pass
+rule" (maintainer answer, question #7557316957), which spec 191 AC-16
+records. This log holds that first measurement, the missing `spike` runs,
+AC-11's evidence, the speed-ups tried so far with their numbers, and the
+profile. The four runs of AC-10 have not yet been repeated on the firmware
+that judges, so AC-9 has not decided, no AC-12 change is made, and AC-14's
+escalation does not apply yet (its condition, AC-16 item 6, does not hold).
 
-## Runs (budget 16000 µs unless noted)
+Every run read the board's console; no one saw the panel. Every row names
+the commit whose firmware it measured.
+
+## Firmware measured
+
+| Commit | What it adds to the firmware |
+|---|---|
+| `a75fca7` | the machinery of AC-1 to AC-8, no speed-up (the first measurement) |
+| `dc033e4` | AOT code blocks aligned to the 64-byte data cache line (was 32): with 64-byte lines the cache sync rejected the 32-byte alignment once eight placements loaded; a fix, not a speed-up |
+| `df7ada5` | AC-16 change 1 (`4d794b8`, layer fill, spans and image blit) and change 2 (`84955a9`, compositor's division by 255) |
+| `fd0b967` | AC-16 change 3, the compositor's packed red/blue mix (reverted in `6b343b8`) |
+| `6b343b8` | the profile fields (`711be6b`), AC-16 change 4 (`7cf9809`, the layer copied by a call's first drawing), change 3 reverted |
+
+## The first measurement (`a75fca7`, budget 16000 µs unless noted)
 
 | Run (check) | mode | scene | fps | late rise | frame_us_avg | widgets_us_max | compose_us_max | min free_heap | min free_psram | pass |
 |---|---|---|---|---|---|---|---|---|---|---|
-| hil (pull_request, budget 4000, URL https://github.com/adam26davidson/panelator/runs/148419756164) | interp | spike | 59.72-60.12 | 0 | 11734 | 16971 | 2225 | 6748255 | 6735130 | no: overruns rose 3627, spike-image 0 calls (every call over 4000 µs) |
-| hil-interp-spike-plus5-b16000 (https://github.com/adam26davidson/panelator/runs/148435961727) | interp | spike-plus5 | 27.15-27.37 | 3988 | 36525 | 37166 | 11701 | 5860559 | 5849096 | no |
-| hil-aot-spike-plus5-b16000 (https://github.com/adam26davidson/panelator/runs/148428444423) | aot | spike-plus5 | 27.56-27.96 | 3931 | 35975 | 35972 | 11605 | 5566027 | 5555340 | no |
+| hil (pull_request, budget 4000, https://github.com/adam26davidson/panelator/runs/148419756164) | interp | spike | 59.72-60.12 | 0 | 11734 | 16971 | 2225 | 6748255 | 6735130 | no: overruns rose 3627, spike-image 0 calls (every call over 4000 µs) |
+| hil-interp-spike-plus5-b16000 (https://github.com/adam26davidson/panelator/runs/148435961727) | interp | spike-plus5 | 27.15-27.37 | 3988 | 36525 | 37166 | 11701 | 5860559 | 5849096 | no (conditions 2, 3, 5) |
+| hil-aot-spike-plus5-b16000 (https://github.com/adam26davidson/panelator/runs/148428444423) | aot | spike-plus5 | 27.56-27.96 | 3931 | 35975 | 35972 | 11605 | 5566027 | 5555340 | no (conditions 2, 3, 5) |
 
-The `spike` runs at budget 16000 (both modes) did not report before this
-stage ended (`hil-interp-b16000` was still running); they are not counted.
+The two `spike` runs at 16000 on `a75fca7` did not report before that stage
+ended; they were dispatched again on `df7ada5` (next section).
 
-## Per-placement call times, spike-plus5 (us_avg_max / us_max)
+Per-placement calls, spike-plus5 (us_avg max / us_max):
 
 | i | module | interp | aot |
 |---|---|---|---|
@@ -28,68 +47,245 @@ stage ended (`hil-interp-b16000` was still running); they are not counted.
 | 6 | spike-clock | 5859 / 7416 | 4894 / 6233 |
 | 7 | spike-scroll | 2969 / 4430 | 2843 / 4133 |
 
-## Findings
+What it showed: both modes near 27-28 fps with eight layers, `late` rising
+about 3900 in the window, the scrolls drawing 3327 calls where 6534 are
+needed; AOT only 3-15 % faster per call, so the cost was mostly on the host
+side; composition 11.6 ms of the 16.7 ms frame.
 
-- Neither mode holds 60 Hz with eight layers: both run at about 27-28 fps,
-  `late` rises about 3900 in the window, and the scrolls get 3327 calls where
-  6534 are needed.
-- AOT is only 3-15 % faster than the interpreter per call, and frames are
-  36 ms in both. The time is therefore not mostly bytecode execution: the
-  cost is in the host side (host calls, PSRAM-resident linear memory and
-  framebuffers, composition at 11.6 ms for eight full-panel half-transparent
-  layers). Choosing the mode would not fix it.
-- Even the three-widget scene in the interpreter spends 11.7 ms average per
-  frame; spike-image alone takes over 4 ms a call (and 5.5 ms with eight layers).
-- Composition alone is 11.6 ms of the 16.7 ms frame with eight layers.
+## AC-16 item 2: the `spike` runs and AC-11
 
-## AC-16: profiling and speed-ups (maintainer answer, question #7557316957)
+Both `spike` runs at 16000, on `df7ada5`, passed `spike-load`:
 
-The maintainer chose to "Continue WASM profiling and optimization, retaining
-the existing pass rule". The rule, the scenes and the budgets are unchanged.
+- hil-interp-b16000, https://github.com/adam26davidson/panelator/runs/148601500204, success:
+  `spike-load mode=interp scene=spike budget_us=16000 window_s=121 pass=true`;
+  fps 59.88-60.12, late 0, overruns 0, rx 2419, tx 600, frame_us_max 19244,
+  frame_us_avg 12849, widgets_us_max 8136, compose_us_max 2012,
+  present_us_max 17106, min free_heap 6748303, free_psram 6735152;
+  spike-image 3629 calls 2585/4079 µs, spike-clock 121 calls 2738/3485,
+  spike-scroll 7258 calls 761/1574.
+- hil-aot-b16000, https://github.com/adam26davidson/panelator/runs/148613626359, success:
+  `spike-load mode=aot scene=spike budget_us=16000 window_s=121 pass=true`;
+  fps 59.85-60.17, late 0, overruns 0, rx 2419, tx 604, frame_us_max 19011,
+  frame_us_avg 12731, widgets_us_max 6859, compose_us_max 2014,
+  present_us_max 16965, min free_heap 6594791, free_psram 6582440;
+  spike-image 3630 calls 2503/3843 µs, spike-clock 121 calls 2361/2918,
+  spike-scroll 7259 calls 653/1280.
 
-### What the first numbers already locate
+These are not yet the judging runs (AC-16 item 5 repeats all four on the
+firmware that judges).
 
-Before any on-board profile, the code read against the numbers points at the
-host side:
+**AC-11, the browser runs the identical modules.** `sdk/rust/build-widgets.sh`
+in this worktree wrote:
 
-- `spike-image` makes two `draw_image` calls and nothing else, so its 4 ms
-  (interp, `spike`) to 5.5 ms (`spike-plus5`) a call is almost all host code,
-  and AOT barely changes it (5523 vs 5696 µs mean). `pc_layer_image` walked
-  every pixel of the layer for each blit, with 64-bit bounds checks and a
-  per-pixel `pc_layer_pixel` call (64-bit compares again), on a 32-bit core.
-- `draw_fill` (every `spike-scroll` and `spike-clock` call starts with one)
-  wrote the layer's 8192 pixels the same way, one checked pixel at a time.
-- The compositor did two integer divisions by 255 for every pixel of every
-  half-transparent layer (one for the alpha, one a channel, three channels):
-  with eight full-panel layers at opacity 128, about 260,000 divisions a
-  frame, in the 11.6 ms of composition.
+| module | SHA-256 of `target/widgets/<module>.wasm` |
+|---|---|
+| spike-clock | `62c2b5dd66b1ea0a41576993a9bdb7ecb28524e4eebd759be7036ac19305efcc` |
+| spike-scroll | `57f072638f1e905909a7c6f95a45ce5b1e76a9a2166af076a56c5a622d7490bd` |
+| spike-image | `a8c475fc659e6768297a62dda469102ca395b0b5f4ced38885776dcd67497ade` |
 
-### Changes (each its own commit)
+On those files, in the same run, spec 115's golden tests passed under Node
+(`pnpm --filter @panelator/simulator test`: 8 files, 114 tests, the four
+scenes' "every captured frame equals its golden frame") and in Chromium
+(`playwright test e2e/conformance.spec.ts --project=desktop`: 4 passed). The
+same three hashes are the module hashes embedded in the board image CI built
+for `fd0b967` (the `firmware-fd0b967…` artifact of run 48387303457, read
+with `strings`): the board runs the bytes the browser ran. The board's own
+`panelator module` lines were not captured: the harness's stored log is of
+the last-good image it flashes back after a non-`hil` run (AC-6), not of the
+image under test. The confirmation runs, which are `hil` and dispatched
+runs of the chosen mode, are where those lines are to be quoted.
 
-1. **Fill, spans and the image blit clip once and copy runs** (`pc_layer.c`):
-   a fill or span writes one pixel and doubles it with `memcpy`; a blit
-   computes the covered rows and columns once and copies RGB to RGBA with no
-   per-pixel check. Output is bit-identical: a new host test compares the blit
-   at every clipping offset with a pixel-by-pixel reference, and the
-   conformance golden frames pass on the host.
-2. **The compositor's division by 255** (`pc_compose.c`): `(v + 1 + (v >> 8))
-   >> 8`, exact for every value below 65535 (a host test checks all of them;
-   the composition test now covers every alpha with every opacity), and the
-   layer's opacity applied through a 256-entry table built once per layer.
+## AC-16 items 3 and 4: what the numbers locate, the changes, the profile
 
-Before: the numbers above (hil, interp, `spike`, budget 4000, run
-https://github.com/adam26davidson/panelator/runs/148419756164, and the two
-`spike-plus5` runs at 16000). After: the `hil` check on the head that carries
-both commits, and the dispatched `spike-plus5` runs at 16000, are recorded
-here when they report; this stage did not wait for the board.
+The frame with eight layers, from the status fields (`spike-plus5`,
+interp, `df7ada5`): `frame_us_avg` 25818 µs, of which the widgets' calls up
+to 26466 µs at the worst frame, composition 10998 µs max, the present path
+8783 µs max (`present_us_max`, which includes the wait for the previous
+flip).
 
-Not yet changed, and next by the numbers: the present path
-(`panel_present` converts each changed pixel through the HUB75 library's
-`drawPixelRGB888`, `present_us_max` about 12-13 ms with three layers) and the
-32 KiB copy of a layer into its scratch buffer before every call, both in
-PSRAM. The per-part profile of AC-16 item 3 is not yet taken.
+### Change 1: fill, spans and the image blit clip once and copy runs (`4d794b8`, `pc_layer.c`)
+
+`spike-image` makes two `draw_image` calls and nothing else, and its cost
+barely moved with AOT, so it was host code: the blit walked every pixel
+with 64-bit bounds checks and a per-pixel call. A fill or span now writes
+one pixel and doubles it with `memcpy`; a blit computes the covered rows
+and columns once and copies RGB to RGBA with no per-pixel check. Output is
+bit-identical (a host test compares the blit at every clipping offset with
+a pixel-by-pixel reference; the golden frames pass on the host and on the
+board).
+
+### Change 2: the compositor's division by 255 (`84955a9`, `pc_compose.c`)
+
+`(v + 1 + (v >> 8)) >> 8`, exact below 65535 (a host test checks every
+value), and the layer's opacity through a 256-entry table per layer.
+
+Changes 1 and 2 were measured together on `df7ada5`, against `a75fca7`:
+
+| | interp before | interp after | aot before | aot after |
+|---|---|---|---|---|
+| run | 148435961727 | https://github.com/adam26davidson/panelator/runs/148585558711 | 148428444423 | https://github.com/adam26davidson/panelator/runs/148593345821 |
+| fps | 27.15-27.37 | 38.19-39.17 | 27.56-27.96 | 39.57-40.16 |
+| late rise | 3988 | 2600 | 3931 | 2464 |
+| frame_us_avg | 36525 | 25818 | 35975 | 24994 |
+| frame_us_max | | 45602 | | 40616 |
+| widgets_us_max | 37166 | 26466 | 35972 | 23073 |
+| compose_us_max | 11701 | 10998 | 11605 | 11140 |
+| present_us_max | | 8783 | | 8906 |
+| spike-image us_avg (i=0 / i=5) | 5696 / 5926 | 2634 / 2884 | 5523 / 5803 | 2436 / 2741 |
+| spike-clock us_avg (i=3 / i=6) | 5493 / 5859 | 4209 / 4242 | 4740 / 4894 | 3977 / 4026 |
+| spike-scroll us_avg (i=4 / i=7) | 2911 / 2969 | 2117 / 2181 | 2826 / 2843 | 1954 / 2097 |
+| scroll calls in the window | 3327 | 4715 | | 4855 |
+| min free_heap / free_psram | 5860559 / 5849096 | 5860763 / 5849264 | 5566027 / 5555340 | 5566219 / 5555556 |
+
+Both modes still fail conditions 2, 3 and 5 (`spike-load ... pass=false`),
+but each about 11 ms a frame faster: change 1 more than halved
+`spike-image` and cut the fills; composition barely moved (11.7 to 11.0
+ms), so change 2 is kept for its exactness test and small gain only.
+
+The `hil` check on `df7ada5` (interp, `spike`, budget 4000,
+https://github.com/adam26davidson/panelator/runs/148589396583) passed
+`spike-load` (fps 59.92-60.12, late 0, overruns 0, frame_us_avg 13025,
+spike-image us_max 4104), where on `a75fca7` every spike-image call had
+been over 4000 µs.
+
+### Change 3: the compositor mixes red and blue in one word (`fd0b967`), reverted
+
+Two 16-bit lanes of one word take red and blue through the same exact sum
+and division, two multiplications fewer per blended pixel (a host test
+compared every channel value on every value under it at every opacity).
+On the board it made no mode faster, so it is reverted (`6b343b8`), as AC-16
+item 4 says:
+
+| | interp `df7ada5` | interp `fd0b967` | aot `df7ada5` | aot `fd0b967` |
+|---|---|---|---|---|
+| run | 148585558711 | https://github.com/adam26davidson/panelator/runs/148605328347 | 148593345821 | https://github.com/adam26davidson/panelator/runs/148617339972 |
+| fps | 38.19-39.17 | 38.19-38.98 | 39.57-40.16 | 39.37-40.16 |
+| late rise | 2600 | 2614 | 2464 | 2461 |
+| frame_us_avg | 25818 | 25896 | 24994 | 25042 |
+| compose_us_max | 10998 | 11290 | 11140 | 11292 |
+
+The composition is therefore not bound by its arithmetic: eight layers of
+32 KiB each are read from PSRAM every frame (the layers live in PSRAM, see
+below), which is the next thing to move or avoid.
+
+The `hil` check on `fd0b967` (https://github.com/adam26davidson/panelator/runs/148609160529)
+passed `spike-load` (interp, `spike`, budget 4000: fps 59.91-60.13, late 0,
+overruns 0).
+
+### Change 4: a call's layer is copied by its first drawing, not before a fill (`7cf9809`, `wh_scene.c`, `wh_imports.c`)
+
+Every call began with a 32 KiB PSRAM-to-PSRAM copy of the layer into the
+buffer it draws in, so that an ended call leaves the composed layer as it
+was. Now the first drawing import of a call makes the copy, and a fill,
+which writes every pixel, makes none; a call that draws nothing keeps the
+layer. `spike-clock` and `spike-scroll` start every call with a fill. The
+bound on every call and every check on a module's memory are unchanged.
+
+### The profile (`711be6b`)
+
+Each calls line now ends with `copy_us`, `draw_us`, `text_us` and
+`image_us`: the per-call means, over the same calls as `us_avg`, of the
+layer's copy and of the time inside the drawing (fill, pixel, line, rect,
+circle), text (draw and width) and image imports. The other imports return
+a value at once and are not timed. `us_avg` less those is the module's own
+code and the call's overhead. The profile reads the clock twice around each
+timed import and the copy, a few microseconds a call, and is always on (a
+Kconfig option was not needed for so small a cost); `spike-load` does not
+read it. Composition, the present path (with the flip wait) and the whole
+frame are the status line's `compose_us_max`, `present_us_max`,
+`flip_us_max` and `frame_us_avg`; the rest of the render loop is the frame
+less those.
+
+Where the large buffers live (from the code and the runtime line
+`mem=psram`): each instance's linear memory, each layer's two buffers
+(2 × 32 KiB for a full-panel layer) and WAMR's heap are allocated from
+PSRAM (`MEMORY_CAPS`, `firmware/main/wasm/pn_platform.c`); in `aot` the
+loaded code and its memory are in PSRAM too (`pn_aot_memory.c`). The
+composed framebuffer and the present path's two shadow buffers prefer
+internal RAM (`heap_caps_calloc_prefer`, `main.c`, `panel_hub75.cpp`); the
+panel driver's 128 KiB of DMA buffers are the HUB75 library's. Eight
+full-panel layers need 512 KiB for their buffers, more than the internal
+RAM left beside the DMA buffers and networking (about 300 KiB at boot), so
+moving all layers to internal RAM is not possible as they are.
+
+The profile runs on `6b343b8`, which also measure change 4 against
+`fd0b967` / `df7ada5`:
+
+- interp, https://github.com/adam26davidson/panelator/runs/148627715997, failure:
+  `spike-load mode=interp scene=spike-plus5 budget_us=16000 window_s=122 pass=false`;
+  fps 42.86-43.64, late rose 2065, overruns 0, rx 2449, tx 597,
+  frame_us_max 37337, frame_us_avg 23086, widgets_us_max 21696,
+  compose_us_max 10993, present_us_max 10534, min free_heap 5858747,
+  free_psram 5847752; scroll calls 5297 to 5298 where 6534 are needed
+  (conditions 2, 3 and 5 failed). A status line from the run:
+  `panelator status sha=6b343b8742864425e5f5fe03e5d5f2dfc7493b2e uptime_s=219 resets=0 free_heap=5860523 free_psram=5849548 frames=9328 late=3568 fps=43.25 frame_us_max=33894 frame_us_avg=22920 widgets_us_max=17167 compose_us_max=10857 overruns=0 stopped=0 present_us_max=10341 flip_us_max=15614 net=up connects=3 rx=2722 rx_bytes=2795494 rx_malformed=0 tx=808 tx_bytes=53328 tx_skipped=23`
+- aot, https://github.com/adam26davidson/panelator/runs/148634706590, failure for
+  a reason that is not the rule: `relay-traffic` and `relay-reconnect`
+  failed (the relay stub saw the board connect and then lose the peer,
+  `peer_lost`, and the board's TLS attempt before that ended in
+  `UnknownCA`), so `spike-load` was skipped; it is not counted (AC-10) and
+  was dispatched again as run 48397270989, whose result was not in when
+  this stage ended. Its calls lines before the relay test failed still give
+  the aot profile (below).
+
+Change 4 against `fd0b967` (interp): fps 38.19-38.98 to 42.86-43.64,
+late rise 2614 to 2065, frame_us_avg 25896 to 23086, the full-panel
+scrolls' us_avg max 2096 / 2195 to 1090 / 1163, the clocks' 5026 / 5555 to
+3174 / 3144. Kept.
+
+The profile, one interval of the calls lines (µs per call, means):
+
+| i | module | layer | interp us_avg | copy | draw | text | image | own code | aot us_avg | copy | draw | text | image | own code |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | spike-image | 128 × 64 | 2667 | 960 | 0 | 0 | 1255 | 452 | 2345 | 906 | 0 | 0 | 1175 | 264 |
+| 1 | spike-clock | 64 × 32 | 2438 | 0 | 481 | 1144 | 0 | 813 | 2111 | 0 | 483 | 1098 | 0 | 530 |
+| 2 | spike-scroll | 128 × 16 | 630 | 0 | 132 | 170 | 0 | 328 | 521 | 0 | 129 | 167 | 0 | 225 |
+| 3 | spike-clock | 128 × 64 | 2994 | 0 | 885 | 1188 | 0 | 921 | 2645 | 0 | 945 | 1127 | 0 | 573 |
+| 4 | spike-scroll | 128 × 64 | 1047 | 0 | 520 | 169 | 0 | 358 | 926 | 0 | 520 | 167 | 0 | 239 |
+| 5 | spike-image | 128 × 64 | 2775 | 1113 | 0 | 0 | 1271 | 391 | 2625 | 1149 | 0 | 0 | 1225 | 251 |
+| 6 | spike-clock | 128 × 64 | 2897 | 0 | 891 | 1125 | 0 | 881 | 2653 | 0 | 931 | 1113 | 0 | 609 |
+| 7 | spike-scroll | 128 × 64 | 1092 | 0 | 545 | 173 | 0 | 374 | 998 | 0 | 577 | 170 | 0 | 251 |
+
+("own code" is `us_avg` less the four profile fields: the module's
+bytecode or AOT code and the call's overhead. The layer sizes are the
+scenes': `spike.json`'s three, then the five full-panel layers.)
+
+Read per frame at 60 Hz (the scrolls every frame, the images every second
+frame, the clocks once a second), the widgets cost about 2.9 ms (the three
+scrolls) plus 2.7 ms (one image, on average) a frame in interp, about
+5.6 ms; with composition (about 11 ms) and the present path (about 8.8 to
+10.5 ms with its wait for the flip) the frame needs about 23 ms
+(`frame_us_avg` 23086), against 16.7 ms. The costs above 1000 µs of the
+eight-layer frame are therefore composition, the present path, the images'
+layer copy (about 1 ms each) and blit (about 1.25 ms each), and the
+clocks' text (about 1.1 ms, once a second). Bytecode is not one of them:
+AOT saves 100 to 350 µs a call.
+
+## Not yet done (AC-16)
+
+- Item 3's profile on the firmware that judges, in both modes, from a run
+  whose `spike-load` window completed in each (the aot profile above is
+  from a run whose relay tests failed; any later speed-up needs the
+  profile again).
+- Item 4: further changes for each cost above 1000 µs that the profile
+  shows: composition (about 11 ms, not bound by arithmetic per change 3;
+  the layers it reads are in PSRAM), the present path (about 8.8 to 10.5 ms:
+  `panel_present` converts each changed pixel through the HUB75 library's
+  `drawPixelRGB888`, and the figure includes the wait for the previous
+  flip), the images' layer copy and blit, and the clocks' text.
+
+The `hil` check on `6b343b8` (interp, `spike`, budget 4000,
+https://github.com/adam26davidson/panelator/runs/148623626467) failed
+`spike-load` on condition 4 only: `overruns` rose by 10, all spike-clock
+calls over the draft 4000 µs budget (its `us_max` 4054; it was 3949 on
+`df7ada5` and 3935 on `fd0b967`, so the clock sits at the draft budget's
+edge). By AC-16 item 1 that is the measurement's result: the budget, the
+scenes and `spike-load` are not changed for it.
+- Item 5: the four runs of AC-10 repeated on the firmware that judges, and
+  AC-9's decision.
 
 ## Choice
 
-None: no mode passes. No AC-12 change, no `sdk/widget-budget.md`; the
-question goes to the maintainer (AC-14). AC-11's hashes were not taken.
+None yet: AC-16 is in progress. No AC-12 change and no
+`sdk/widget-budget.md` are made, and no question goes to the maintainer
+until AC-16 item 6's condition holds.
