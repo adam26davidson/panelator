@@ -440,7 +440,8 @@ describe("thresholds (spec 022 AC-8)", () => {
     const skips = w.logs.filter((r) => r.kind === "jsonl-skipped-lines");
     expect(skips).toHaveLength(1);
     expect(skips[0]).toMatchObject({ file, skipped: 2, recovered: 1 });
-    expect(readFileSync(file).equals(before)).toBe(true);
+    // the pull itself appends its own aws.cost event; nothing before it is rewritten
+    expect(readFileSync(file).subarray(0, before.length).equals(before)).toBe(true);
   });
 
   it("sends neither threshold at cap 0", async () => {
