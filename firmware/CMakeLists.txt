@@ -32,6 +32,11 @@ if("$ENV{PANELATOR_WASM_MODE}" STREQUAL "aot")
   set(SDKCONFIG "${CMAKE_CURRENT_LIST_DIR}/build/sdkconfig.aot")
 endif()
 
+# The live scene and budget of a measurement run (spec 191 AC-5), written by build.sh.
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/build/sdkconfig.run")
+  list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/build/sdkconfig.run")
+endif()
+
 # WAMR's options its Kconfig has none for: the thread manager only so that a running instance can be terminated; no
 # SIMD; the module's memory is not shrunk, so its size is what the module declares.
 set(WAMR_BUILD_THREAD_MGR 1)

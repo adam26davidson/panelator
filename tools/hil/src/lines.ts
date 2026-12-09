@@ -239,3 +239,36 @@ export function parseTasks(line: string): TasksLine | null {
   const names = (s: string): string[] => (s === "" ? [] : s.split(","));
   return m ? { core1: names(m[1]!), any: names(m[2]!) } : null;
 }
+
+// The widget host's per-placement and per-module lines (spec 191 AC-3, AC-4). A later child may add fields at the end.
+export const CALLS_PATTERN = /panelator calls /;
+export const MODULE_PATTERN = /panelator module /;
+
+export interface CallsLine {
+  i: number;
+  module: string;
+  hz: number;
+  calls: number;
+  us_avg: number;
+  us_max: number;
+  overruns: number;
+}
+export interface ModuleLine {
+  name: string;
+  sha256: string;
+}
+
+const CALLS = /^panelator calls i=(\d+) module=(\S+) hz=(\d+) calls=(\d+) us_avg=(\d+) us_max=(\d+) overruns=(\d+)(?:\s.*)?$/;
+const MODULE = /^panelator module name=(\S+) sha256=([0-9a-f]{64})(?:\s.*)?$/;
+
+export function parseCalls(line: string): CallsLine | null {
+  const m = match(CALLS, line);
+  return m
+    ? { i: Number(m[1]), module: m[2]!, hz: Number(m[3]), calls: Number(m[4]), us_avg: Number(m[5]), us_max: Number(m[6]), overruns: Number(m[7]) }
+    : null;
+}
+
+export function parseModule(line: string): ModuleLine | null {
+  const m = match(MODULE, line);
+  return m ? { name: m[1]!, sha256: m[2]! } : null;
+}

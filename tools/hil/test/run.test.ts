@@ -38,7 +38,7 @@ describe("a flashing run (AC-12)", () => {
     const res = await runHil(input(), r.deps);
     expect(res).toMatchObject({
       outcome: "pass", kind: "pr", sha: SHA, run_id: 9,
-      board: { status: "ok", firmware_sha: SHA, uptime_s: 50, resets: 0, free_heap: 200000, free_psram: 8000000 },
+      board: { status: "ok", firmware_sha: SHA, uptime_s: 175, resets: 0, free_heap: 200000, free_psram: 8000000 },
       tests: [
         { name: "boot-banner", status: "pass" },
         { name: "panel-boot", status: "pass" },
@@ -52,6 +52,7 @@ describe("a flashing run (AC-12)", () => {
         { name: "relay-connect", status: "pass" },
         { name: "relay-traffic", status: "pass" },
         { name: "relay-reconnect", status: "pass" },
+        { name: "spike-load", status: "pass" },
       ],
     });
     expect(r.flasher.calls.filter((c) => c.startsWith("flash"))).toHaveLength(1);
@@ -70,14 +71,25 @@ describe("a flashing run (AC-12)", () => {
     expect(readLastGood(p.cache)).toBeNull();
   });
 
+  it.each(["hil-interp", "hil-interp-spike-plus5", "hil-interp-b16000"])(
+    "never stores the image of the check %s, whatever the kind: the last-good image is flashed back (spec 191 AC-6)",
+    async (checkName) => {
+      const r = rig([bootLines(SHA), [banner(MAIN_SHA), status(MAIN_SHA, 11)]], { lastGood: MAIN_SHA });
+      const res = await runHil(input({ kind: "main", checkName }), r.deps);
+      expect(res).toMatchObject({ outcome: "pass", board: { firmware_sha: MAIN_SHA } });
+      expect(readLastGood(r.cache)?.commit).toBe(MAIN_SHA);
+      expect(r.flasher.calls.at(-1)).toMatch(/^flash:.*last-good$/);
+    },
+  );
+
   it("never stores an aot image: a passing main run flashes the last-good image back (spec 128 AC-13)", async () => {
     const r = rig([bootLines(SHA, "aot"), [banner(MAIN_SHA), status(MAIN_SHA, 11)]], { lastGood: MAIN_SHA });
-    const res = await runHil(input({ kind: "main", mode: "aot" }), r.deps);
+    const res = await runHil(input({ kind: "main", mode: "aot", checkName: "hil-aot" }), r.deps);
     expect(res).toMatchObject({ outcome: "pass", board: { firmware_sha: MAIN_SHA } });
     expect(readLastGood(r.cache)?.commit).toBe(MAIN_SHA);
     expect(r.flasher.calls.at(-1)).toMatch(/^flash:.*last-good$/);
     const none = rig([bootLines(SHA, "aot")]);
-    await runHil(input({ kind: "main", mode: "aot" }), none.deps);
+    await runHil(input({ kind: "main", mode: "aot", checkName: "hil-aot" }), none.deps);
     expect(readLastGood(none.cache)).toBeNull();
   });
 

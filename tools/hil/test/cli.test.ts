@@ -46,7 +46,7 @@ describe("the check run (AC-10)", () => {
     expect(done.body.output.text).toBe(file);
     expect(done.body.output.title).toBe("hil: pass");
     expect(done.body.output.summary).toMatch(
-      /^boot-banner: pass\npanel-boot: pass\nruntime-boot: pass\ngolden-frames: pass \(.*\)\ncall-budget: pass \(.*\)\nframe-rate: pass \(.*\)\nruntime-steady: pass \(overruns 0 then 0\)\nwifi-join: pass\nnet-cores: pass\nrelay-connect: pass\nrelay-traffic: pass\nrelay-reconnect: pass$/,
+      /^boot-banner: pass\npanel-boot: pass\nruntime-boot: pass\ngolden-frames: pass \(.*\)\ncall-budget: pass \(.*\)\nframe-rate: pass \(.*\)\nruntime-steady: pass \(overruns 0 then 0\)\nwifi-join: pass\nnet-cores: pass\nrelay-connect: pass\nrelay-traffic: pass\nrelay-reconnect: pass\nspike-load: pass \((?:.|\n)*\)$/,
     );
     const result = JSON.parse(file) as HilResult;
     expect(schemaErrors(result)).toBeNull();
