@@ -3,6 +3,7 @@
 #define PANELATOR_PN_RUNTIME_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "pc_fb.h"
@@ -17,6 +18,21 @@ typedef struct {
   uint32_t overruns; /* since boot, over the live placements */
   uint32_t stopped;  /* live placements in state error */
 } pn_frame_t;
+
+/* A live placement's numbers for its calls line (spec 191 AC-3). */
+typedef struct {
+  const char* module;
+  uint32_t hz;
+  uint32_t calls;  /* since boot */
+  uint32_t us_avg; /* since the previous take */
+  uint32_t us_max;
+  uint32_t overruns; /* since boot */
+} pn_calls_t;
+
+/* The number of live placements, 0 with the pattern. Callable from any task. */
+size_t pn_runtime_placements(void);
+/* Reads placement i's numbers and starts its next interval. Callable from any task. */
+bool pn_runtime_take_calls(size_t index, pn_calls_t* out);
 
 /* The content loop starts: the live clock runs from here. */
 void pn_runtime_loop_begins(void);
