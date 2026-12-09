@@ -73,9 +73,11 @@ reasons:
   repair rule allows a NUL-only line to be removed from "a file that no
   stored offset indexes".
 - Kept torn lines would be reported again by every `list()`: every settle,
-  undo, `rerun_workflow` check, action audit and infra-health build. Spec
-  103 AC-4 would then file a finding asking the maintainer to remove by
-  hand a line that the scheduler's next rewrite can drop safely itself.
+  undo, `rerun_workflow` check, action audit and infra-health build, for as
+  long as the line stayed, so the recurrence rule would fire again and
+  again. With the rewrite it fires once (the startup read and the settle's
+  own read), and the finding it files names a line the next rewrite has
+  already dropped safely.
 - The trace of a truncated row is not lost with it. `ActionLog.writePending`
   and `settle` each record an `action` event holding the whole row after
   the log write (`ActionLog.event`), so a row whose log line the crash tore
@@ -89,11 +91,19 @@ reasons:
 The consequences the issue lists follow and are stated, not changed: the
 offsets in a report on the action log point at the torn line only until the
 next settle (AC-3), and spec 103 AC-4's rule (the same offsets in two or more
-reports) seldom fires for the action log, because its report stops recurring
-once a settle has rewritten the file. Infra health still sees that first
-report among the day's `jsonl-skipped-lines` records. `agents/standing/infra-health.md`
-is unchanged: its rule remains right for every file, and for the action log
-there is nothing left to repair once the report stops recurring.
+reports) normally fires once after a torn line in the action log, not
+never: `markStalePending` at service start reads the log (one report), and
+the settle it then makes reads the log again under the lock before
+rewriting it (a second report with the same offsets, since nothing changed
+the file in between). The reports stop after that rewrite. Infra health
+then files a "torn line(s) in actions/log.jsonl" finding that names lines
+the settle has already removed, so the repair it asks for is already done;
+the maintainer who follows its offsets finds the line gone, and the trace
+is in the report and in the `action` events (the third reason above).
+`agents/standing/infra-health.md` is unchanged: its rule remains right for
+every file, and the finding for the action log is stated here as one that
+needs no hand repair. A change to make the settle's read write no report of
+its own is not decided here (section 2).
 
 ## 2. Out of scope
 
@@ -101,6 +111,8 @@ there is nothing left to repair once the report stops recurring.
   `markStalePending` and the reader behave as spec 103's build left them.
 - Any change to `src/events/backfill.ts` (point 2 is a correction of spec
   103's wording) and to the three strict readers, which are spec 195's.
+- Making the settle's own read write no `jsonl-skipped-lines` report, which
+  would stop the recurrence rule firing for the action log at all.
 - The infra-health prompt (`agents/standing/infra-health.md`) and its torn
   line limit, and any finding for a truncated action-log row beyond spec 103
   AC-4's rule.
@@ -139,10 +151,13 @@ there is nothing left to repair once the report stops recurring.
 - AC-3. **The action log's reports point at a line only until the next
   settle.** Spec 103 AC-2's offsets and lines locate a skipped or recovered
   line in the action log only until the next settle rewrites the file; and
-  spec 103 AC-4's rule (the same offsets in two or more reports) seldom
-  holds for the action log, because the report stops recurring after that
-  settle. A single report is still not a finding, as spec 103 AC-4 says
-  (marks spec 103 AC-2 and AC-4).
+  spec 103 AC-4's rule (the same offsets in two or more reports) normally
+  holds once for the action log after a torn line: the startup read and the
+  settle's own read, before the rewrite, report the same offsets, and the
+  reports then stop. The finding infra health files then names lines the
+  settle has already removed, and needs no hand repair. A single report is
+  still not a finding, as spec 103 AC-4 says (marks spec 103 AC-2 and
+  AC-4).
 - AC-4. **The backfill is not a strict reader.** Spec 103 section 2's list
   of readers with "the same weakness" is the monthly events file read by
   `src/aws/cost.ts` (`monthEvents`), the contacts log (`src/contacts/log.ts`)
@@ -164,7 +179,7 @@ there is nothing left to repair once the report stops recurring.
   - after `AC-2.` and before its bold title:
     `Amended by [198-...](...) AC-3: in the action log the offsets and lines point at a line only until its next settle.`
   - after `AC-4.` and before its bold title:
-    `Amended by [198-...](...) AC-3: the action log's reports seldom recur, because its next settle drops the lines they name.`
+    `Amended by [198-...](...) AC-3: the action log's reports normally recur once before its settle drops the lines they name, so the rule fires once, on lines already removed.`
 - `tools/scheduler/test/actions.test.ts`: one new case for AC-1, beside the
   existing `settles a pending row that follows a torn line` case of spec 103
   AC-5. It writes the action log's lines directly (rows B and C as valid
