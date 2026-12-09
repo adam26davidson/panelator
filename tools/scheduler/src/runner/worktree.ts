@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, realpath, rm } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -34,33 +34,183 @@ export interface GitIdentity {
   email: string;
 }
 
+/** Spec 201 AC-1: the files whose `## Children` appends the rebase may resolve. */
+export function isDesignPath(path: string): boolean {
+  return path === "docs/delivery-system-design.md" || path === "docs/product-spec.md" || /^docs\/designs\/[^/]+\.md$/.test(path);
+}
+
+/** Spec 201 AC-1: whole Children bullets: at least one line, the first a `- ` bullet, the rest bullets or indented, none blank. */
+function wholeBullets(lines: string[]): boolean {
+  if (lines.length === 0 || !lines[0].startsWith("- ")) return false;
+  return lines.every((l) => l.trim() !== "" && (l.startsWith("- ") || l.startsWith(" ")));
+}
+
+/**
+ * Spec 201 AC-1, AC-3: the text of a file git left with diff3 conflict markers, with every hunk replaced by main's side then
+ * the branch's, or null when a hunk is not two sets of Children bullets added at the same point (an empty base part, under a
+ * `## Children` heading). `main` names main's side: `ours` (`<<<<<<<`) in a rebase, `theirs` (`>>>>>>>`) in a merge.
+ */
+export function resolveChildrenAppends(text: string, main: "ours" | "theirs"): string | null {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let heading: string | null = null;
+  let hunks = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!isMarker(line, "<")) {
+      if (isMarker(line, "|") || isMarker(line, "=") || isMarker(line, ">")) return null;
+      if (line.startsWith("## ")) heading = line.replace(/\r$/, "");
+      out.push(line);
+      continue;
+    }
+    const ours: string[] = [];
+    const base: string[] = [];
+    const theirs: string[] = [];
+    let part: string[] | null = ours;
+    let j = i + 1;
+    for (; j < lines.length; j++) {
+      const l = lines[j];
+      if (isMarker(l, "<")) return null;
+      if (isMarker(l, "|")) { if (part !== ours) return null; part = base; continue; }
+      if (isMarker(l, "=")) { if (part !== base) return null; part = theirs; continue; }
+      if (isMarker(l, ">")) { if (part !== theirs) return null; part = null; break; }
+      part.push(l);
+    }
+    if (part !== null) return null; // an unterminated hunk, or one without a diff3 base part
+    if (base.length > 0 || heading !== "## Children" || !wholeBullets(ours) || !wholeBullets(theirs)) return null;
+    out.push(...(main === "ours" ? [...ours, ...theirs] : [...theirs, ...ours]));
+    hunks++;
+    i = j;
+  }
+  return hunks > 0 ? out.join("\n") : null;
+}
+
+function isMarker(line: string, c: "<" | "|" | "=" | ">"): boolean {
+  const m = c.repeat(7);
+  if (c === "=") return line === m || line === `${m}\r`;
+  return line === m || line.startsWith(`${m} `) || line === `${m}\r`;
+}
+
+/** Spec 201: git run so conflicts carry diff3 markers and English messages, with the bot as committer and no editor. */
+function mergeArgs(identity?: GitIdentity): string[] {
+  const ident = identity ? ["-c", `user.name=${identity.name}`, "-c", `user.email=${identity.email}`] : [];
+  return ["-c", "merge.conflictStyle=diff3", ...ident];
+}
+
+async function gitMerging(cwd: string, identity: GitIdentity | undefined, ...args: string[]): Promise<{ stdout: string; stderr: string }> {
+  return exec("git", [...mergeArgs(identity), ...args], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_EDITOR: "true", LC_ALL: "C", LANGUAGE: "C" } });
+}
+
+/**
+ * Spec 201 AC-1: resolve every conflicted path of the current stop when each is a content conflict in a design file holding
+ * only Children appends; the resolved paths are written and staged. Returns null, touching nothing, when any path is not.
+ */
+async function resolveStop(worktree: string, output: string, main: "ours" | "theirs"): Promise<string[] | null> {
+  // Every conflict git reported must be a content conflict: rename, add/add, modify/delete and the rest go to fix.
+  const reported = output.split("\n").filter((l) => l.startsWith("CONFLICT"));
+  const contentIn = new Set<string>();
+  for (const l of reported) {
+    const m = /^CONFLICT \(content\): Merge conflict in (.+)$/.exec(l.trimEnd());
+    if (!m) return null;
+    contentIn.add(m[1]);
+  }
+  const stages = new Map<string, Set<string>>();
+  for (const rec of nulRecords((await git(worktree, "ls-files", "-u", "-z")).stdout)) {
+    const tab = rec.indexOf("\t");
+    const path = rec.slice(tab + 1);
+    const stage = rec.slice(0, tab).split(" ")[2];
+    if (!stages.has(path)) stages.set(path, new Set());
+    stages.get(path)!.add(stage);
+  }
+  if (stages.size === 0) return null;
+  const resolved = new Map<string, string>();
+  for (const [path, s] of stages) {
+    if (!isDesignPath(path) || !contentIn.has(path) || s.size !== 3 || !s.has("1") || !s.has("2") || !s.has("3")) return null;
+    const text = resolveChildrenAppends(await readFile(join(worktree, path), "utf8"), main);
+    if (text === null) return null;
+    resolved.set(path, text);
+  }
+  for (const [path, text] of resolved) await writeFile(join(worktree, path), text);
+  await git(worktree, "add", "--", ...resolved.keys());
+  return [...resolved.keys()];
+}
+
+type RebaseResult = { ok: true; moved: boolean; resolved?: string[] } | { ok: false; conflict: string };
+
+function errOutput(e: unknown): string {
+  const err = e as { stdout?: string; stderr?: string };
+  return `${err.stdout ?? ""}\n${err.stderr ?? ""}`.trim();
+}
+
+function withResolved(moved: boolean, resolved: Set<string>): RebaseResult {
+  return resolved.size ? { ok: true, moved, resolved: [...resolved].sort() } : { ok: true, moved };
+}
+
 /**
  * Rebase the worktree onto `base`. Rewritten commits keep their author; the committer is `identity`
  * when given, so the service never depends on the ambient git config (a CI runner has none).
  * Spec 024: a head that already contains `base` is left alone (a rebase would linearise past a merge of main and raise
  * the conflicts it resolved again), and so is a branch holding a merge: only a real conflict with `base` is reported.
+ * Spec 201: a conflict made only of Children bullets both sides added at the same point of a design is resolved (main's
+ * bullets first) and the rebase goes on; for a branch holding a merge, `base` is merged in. Any other conflict is reported.
  */
-export async function rebaseOntoMain(worktree: string, base = "origin/main", identity?: GitIdentity): Promise<{ ok: true; moved: boolean } | { ok: false; conflict: string }> {
+export async function rebaseOntoMain(worktree: string, base = "origin/main", identity?: GitIdentity): Promise<RebaseResult> {
   if (await isAncestor(worktree, base, "HEAD")) return { ok: true, moved: false };
   if (Number((await git(worktree, "rev-list", "--merges", "--count", `${base}..HEAD`)).stdout.trim()) > 0) {
     const conflict = await mergeConflict(worktree, base);
-    return conflict === null ? { ok: true, moved: false } : { ok: false, conflict };
+    if (conflict === null) return { ok: true, moved: false };
+    return (await mergeChildren(worktree, base, identity)) ?? { ok: false, conflict };
   }
   const before = (await git(worktree, "rev-parse", "HEAD")).stdout.trim();
-  const ident = identity ? ["-c", `user.name=${identity.name}`, "-c", `user.email=${identity.email}`] : [];
-  try {
-    await git(worktree, ...ident, "rebase", base);
-  } catch (e) {
-    const err = e as { stdout?: string; stderr?: string };
-    const output = `${err.stdout ?? ""}\n${err.stderr ?? ""}`.trim();
-    const midRebase = existsSync(await gitPath(worktree, "rebase-merge")) || existsSync(await gitPath(worktree, "rebase-apply"));
-    // AC-16 covers a conflicting rebase only; anything else (dirty tree, bad upstream) is a real error.
-    if (!output.includes("CONFLICT") && !midRebase) throw e;
-    await git(worktree, "rebase", "--abort"); // a failed abort throws: never return mid-rebase
-    return { ok: false, conflict: output };
+  const resolved = new Set<string>();
+  const outputs: string[] = [];
+  let first = true;
+  for (;;) {
+    try {
+      if (first) await gitMerging(worktree, identity, "rebase", base);
+      else await gitMerging(worktree, identity, "rebase", "--continue");
+      break;
+    } catch (e) {
+      const output = errOutput(e);
+      const midRebase = existsSync(await gitPath(worktree, "rebase-merge")) || existsSync(await gitPath(worktree, "rebase-apply"));
+      // AC-16 covers a conflicting rebase only; anything else (dirty tree, bad upstream) is a real error.
+      if (!output.includes("CONFLICT") && !midRebase) {
+        if (first) throw e;
+        throw new Error(`rebase --continue failed outside a rebase: ${output}`);
+      }
+      outputs.push(output);
+      first = false;
+      const paths = midRebase && output.includes("CONFLICT") ? await resolveStop(worktree, output, "ours") : null;
+      if (paths === null) {
+        await git(worktree, "rebase", "--abort"); // a failed abort throws: never return mid-rebase
+        return { ok: false, conflict: outputs.join("\n") };
+      }
+      for (const p of paths) resolved.add(p);
+    }
   }
   const after = (await git(worktree, "rev-parse", "HEAD")).stdout.trim();
-  return { ok: true, moved: before !== after };
+  return withResolved(before !== after, resolved);
+}
+
+/**
+ * Spec 201 AC-3: merges `base` into a branch holding a merge when every conflict is a Children append, and commits it with
+ * git's default message; otherwise aborts the merge, leaving the tree as it was, and returns null.
+ */
+async function mergeChildren(worktree: string, base: string, identity?: GitIdentity): Promise<RebaseResult | null> {
+  try {
+    await gitMerging(worktree, identity, "merge", "--no-edit", base);
+    return { ok: true, moved: true }; // merge-tree said it conflicts; a clean merge here is still a moved head
+  } catch (e) {
+    const output = errOutput(e);
+    if (!existsSync(await gitPath(worktree, "MERGE_HEAD"))) throw e;
+    const paths = await resolveStop(worktree, output, "theirs");
+    if (paths === null) {
+      await git(worktree, "merge", "--abort");
+      return null;
+    }
+    await gitMerging(worktree, identity, "commit", "--no-edit");
+    return withResolved(true, new Set(paths));
+  }
 }
 
 /** What merging `base` into HEAD would conflict on, or null when it merges cleanly. Touches neither the tree nor a ref. */

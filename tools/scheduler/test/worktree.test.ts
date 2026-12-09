@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { linkProfileSkills } from "../src/runner/skills.ts";
-import { checkoutBranch, commitsPatch, deleteLocalBranch, onlyRebased, diffFilesAgainstBase, discardUncommitted, ensureWorktree, rebaseOntoMain, removeWorktree, resetToBase, syncToRemote, uncommittedPatch } from "../src/runner/worktree.ts";
+import { checkoutBranch, commitsPatch, deleteLocalBranch, onlyRebased, diffFilesAgainstBase, discardUncommitted, ensureWorktree, rebaseOntoMain, removeWorktree, resetToBase, resolveChildrenAppends, syncToRemote, uncommittedPatch } from "../src/runner/worktree.ts";
 import { git, repoPair } from "./helpers/repo-pair.ts";
 
 describe("worktrees (AC-16)", () => {
@@ -402,5 +402,159 @@ describe("rebaseOntoMain with main merged into the branch (spec 024)", () => {
     git(w.path, "fetch", "-q", "origin");
     expect(await rebaseOntoMain(w.path, "origin/main", bot)).toEqual({ ok: true, moved: true });
     expect(git(w.path, "rev-list", "--merges", "--count", "origin/main..HEAD").trim()).toBe("0");
+  });
+});
+
+describe("rebaseOntoMain resolves Children appends (spec 201)", () => {
+  const bot = { name: "panelator-pipeline[bot]", email: "panelator-pipeline[bot]@users.noreply.github.com" };
+  const DESIGN = "docs/delivery-system-design.md";
+  const design = (children: string) => `# Delivery\n\n## 1. Intro\n\nProse.\n\n## Children\n\n${children}\n## Notes\n\nMore prose.\n`;
+  const ORIGINAL = "- [spec 100](specs/100/spec.md)\n";
+  const commitFiles = (cwd: string, files: Record<string, string>, msg: string, author?: string) => {
+    for (const [p, c] of Object.entries(files)) {
+      mkdirSync(join(cwd, p, ".."), { recursive: true });
+      writeFileSync(join(cwd, p), c);
+    }
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", ...(author ? ["--author", author] : []), "-m", msg);
+  };
+  const pushMain = (repo: string, w: string) => {
+    git(repo, "push", "-q", "origin", "main");
+    git(w, "fetch", "-q", "origin");
+  };
+  const markerFree = (text: string) => !/^(<{7}|\|{7}|={7}|>{7})/m.test(text);
+  /** A repo whose main holds `files`, a worktree for issue `n`, the branch commit `branch` and main's commit `main`. */
+  async function pair(n: number, files: Record<string, string>, branch: Record<string, string>, main: Record<string, string>) {
+    const p = repoPair(files);
+    const w = await ensureWorktree(p.repo, p.worktrees, n);
+    commitFiles(w.path, branch, "spec 102 bullet", "Spec Author <author@example.com>");
+    commitFiles(p.repo, main, "spec 101 bullet");
+    pushMain(p.repo, w.path);
+    return { ...p, w };
+  }
+  const state = (w: string) => ({ head: git(w, "rev-parse", "HEAD").trim(), status: git(w, "status", "--porcelain").trim(), tree: git(w, "rev-parse", "HEAD^{tree}").trim() });
+
+  it("(a) keeps main's bullet then the branch's when both append at the end of the section (AC-1)", async () => {
+    const { w } = await pair(40, { [DESIGN]: design(ORIGINAL) }, { [DESIGN]: design(`${ORIGINAL}- [spec 102](specs/102/spec.md)\n`) }, { [DESIGN]: design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n`) });
+    expect(await rebaseOntoMain(w.path, "origin/main", bot)).toEqual({ ok: true, moved: true, resolved: [DESIGN] });
+    const text = readFileSync(join(w.path, DESIGN), "utf8");
+    expect(text).toBe(design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n- [spec 102](specs/102/spec.md)\n`));
+    expect(markerFree(text)).toBe(true);
+    expect(git(w.path, "log", "-1", "--format=%s|%an <%ae>|%cn").trim()).toBe("spec 102 bullet|Spec Author <author@example.com>|panelator-pipeline[bot]");
+    expect(git(w.path, "rev-parse", "HEAD^").trim()).toBe(git(w.path, "rev-parse", "origin/main").trim());
+    expect(git(w.path, "status", "--porcelain").trim()).toBe("");
+  });
+
+  it("(b) resolves a planned child with indented keys in a docs/designs file (AC-1)", async () => {
+    const path = "docs/designs/widgets.md";
+    const planned = "- planned: widget-cache\n  title: Widget cache\n  brief: >-\n    Cache widget renders.\n";
+    const { w } = await pair(41, { [path]: design(ORIGINAL) }, { [path]: design(`${ORIGINAL}${planned}`) }, { [path]: design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n`) });
+    expect(await rebaseOntoMain(w.path, "origin/main", bot)).toEqual({ ok: true, moved: true, resolved: [path] });
+    expect(readFileSync(join(w.path, path), "utf8")).toBe(design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n${planned}`));
+  });
+
+  it("(c) resolves a conflict on the second of two branch commits (AC-1)", async () => {
+    const p = repoPair({ [DESIGN]: design(ORIGINAL) });
+    const w = await ensureWorktree(p.repo, p.worktrees, 42);
+    commitFiles(w.path, { "specs/102/spec.md": "# 102\n" }, "spec text");
+    commitFiles(w.path, { [DESIGN]: design(`${ORIGINAL}- [spec 102](specs/102/spec.md)\n`) }, "spec 102 bullet");
+    commitFiles(p.repo, { [DESIGN]: design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n`) }, "spec 101 bullet");
+    pushMain(p.repo, w.path);
+    expect(await rebaseOntoMain(w.path, "origin/main", bot)).toEqual({ ok: true, moved: true, resolved: [DESIGN] });
+    expect(git(w.path, "log", "--format=%s", "origin/main..HEAD").trim().split("\n")).toEqual(["spec 102 bullet", "spec text"]);
+    expect(readFileSync(join(w.path, DESIGN), "utf8")).toBe(design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n- [spec 102](specs/102/spec.md)\n`));
+  });
+
+  it("(d) reports a stop that also conflicts in another file, naming both paths, and leaves HEAD and the tree (AC-2)", async () => {
+    const { w } = await pair(43, { [DESIGN]: design(ORIGINAL), "a.txt": "a\n" },
+      { [DESIGN]: design(`${ORIGINAL}- [spec 102](specs/102/spec.md)\n`), "a.txt": "branch\n" },
+      { [DESIGN]: design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n`), "a.txt": "main\n" });
+    const before = state(w.path);
+    const r = await rebaseOntoMain(w.path, "origin/main", bot);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.conflict).toContain(DESIGN);
+      expect(r.conflict).toContain("a.txt");
+    }
+    expect(state(w.path)).toEqual(before);
+  });
+
+  it("(e) reports a conflict in a design's prose outside ## Children (AC-2)", async () => {
+    const prose = (t: string) => `# Delivery\n\n## 1. Intro\n\nProse.\n${t}\n## Children\n\n${ORIGINAL}`;
+    const { w } = await pair(44, { [DESIGN]: prose("") }, { [DESIGN]: prose("- branch point\n") }, { [DESIGN]: prose("- main point\n") });
+    const before = state(w.path);
+    expect((await rebaseOntoMain(w.path, "origin/main", bot)).ok).toBe(false);
+    expect(state(w.path)).toEqual(before);
+  });
+
+  it("(f) reports a Children hunk where one side edits an existing bullet (AC-2)", async () => {
+    const { w } = await pair(45, { [DESIGN]: design(ORIGINAL) },
+      { [DESIGN]: design(`- [spec 100](specs/100/spec.md) (amended)\n- [spec 102](specs/102/spec.md)\n`) },
+      { [DESIGN]: design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n`) });
+    expect((await rebaseOntoMain(w.path, "origin/main", bot)).ok).toBe(false);
+    expect(git(w.path, "status", "--porcelain").trim()).toBe("");
+  });
+
+  it("(g) reports a Children-only conflict in a spec, which is not a design path (AC-2)", async () => {
+    const path = "specs/050-x/spec.md";
+    const { w } = await pair(46, { [path]: design(ORIGINAL) }, { [path]: design(`${ORIGINAL}- [spec 102](specs/102/spec.md)\n`) }, { [path]: design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n`) });
+    expect((await rebaseOntoMain(w.path, "origin/main", bot)).ok).toBe(false);
+    expect(git(w.path, "status", "--porcelain").trim()).toBe("");
+  });
+
+  it("(h) merges origin/main into a branch holding a merge and resolves the Children appends (AC-3)", async () => {
+    const p = repoPair({ [DESIGN]: design(ORIGINAL), "a.txt": "a\n" });
+    const w = await ensureWorktree(p.repo, p.worktrees, 47);
+    commitFiles(w.path, { "a.txt": "branch\n" }, "branch change");
+    commitFiles(p.repo, { "a.txt": "main\n" }, "main change");
+    pushMain(p.repo, w.path);
+    expect(() => git(w.path, "merge", "-q", "--no-edit", "origin/main")).toThrow();
+    writeFileSync(join(w.path, "a.txt"), "resolved\n");
+    git(w.path, "add", "a.txt");
+    git(w.path, "commit", "-q", "--no-edit");
+    commitFiles(w.path, { [DESIGN]: design(`${ORIGINAL}- [spec 102](specs/102/spec.md)\n`) }, "spec 102 bullet");
+    commitFiles(p.repo, { [DESIGN]: design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n`) }, "spec 101 bullet");
+    pushMain(p.repo, w.path);
+    const before = git(w.path, "rev-parse", "HEAD").trim();
+    expect(await rebaseOntoMain(w.path, "origin/main", bot)).toEqual({ ok: true, moved: true, resolved: [DESIGN] });
+    expect(git(w.path, "rev-parse", "HEAD^1").trim()).toBe(before);
+    expect(git(w.path, "rev-parse", "HEAD^2").trim()).toBe(git(w.path, "rev-parse", "origin/main").trim());
+    expect(git(w.path, "log", "-1", "--format=%s|%cn").trim()).toBe("Merge remote-tracking branch 'origin/main' into issue-47|panelator-pipeline[bot]");
+    expect(readFileSync(join(w.path, DESIGN), "utf8")).toBe(design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n- [spec 102](specs/102/spec.md)\n`));
+    expect(readFileSync(join(w.path, "a.txt"), "utf8")).toBe("resolved\n");
+    expect(git(w.path, "status", "--porcelain").trim()).toBe("");
+  });
+
+  it("(i) aborts the whole rebase when a stop after a resolved one cannot be resolved (AC-2)", async () => {
+    const p = repoPair({ [DESIGN]: design(ORIGINAL), "a.txt": "a\n" });
+    const w = await ensureWorktree(p.repo, p.worktrees, 48);
+    commitFiles(w.path, { [DESIGN]: design(`${ORIGINAL}- [spec 102](specs/102/spec.md)\n`) }, "spec 102 bullet");
+    commitFiles(w.path, { "a.txt": "branch\n" }, "code");
+    commitFiles(p.repo, { [DESIGN]: design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n`), "a.txt": "main\n" }, "main");
+    pushMain(p.repo, w.path);
+    const before = state(w.path);
+    const r = await rebaseOntoMain(w.path, "origin/main", bot);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.conflict).toContain(DESIGN);
+      expect(r.conflict).toContain("a.txt");
+    }
+    expect(state(w.path)).toEqual(before);
+  });
+
+  it("(j) resolves with merge.conflictStyle=merge in the repository's config (AC-1)", async () => {
+    const { repo, w } = await pair(49, { [DESIGN]: design(ORIGINAL) }, { [DESIGN]: design(`${ORIGINAL}- [spec 102](specs/102/spec.md)\n`) }, { [DESIGN]: design(`${ORIGINAL}- [spec 101](specs/101/spec.md)\n`) });
+    git(repo, "config", "merge.conflictStyle", "merge");
+    expect(await rebaseOntoMain(w.path, "origin/main", bot)).toEqual({ ok: true, moved: true, resolved: [DESIGN] });
+  });
+
+  it("resolveChildrenAppends takes main's side as named and refuses a hunk without a diff3 base part", () => {
+    const hunk = (base: boolean) => `## Children\n\n- a\n<<<<<<< HEAD\n- ours\n${base ? "||||||| base\n" : ""}=======\n- theirs\n>>>>>>> x\n`;
+    expect(resolveChildrenAppends(hunk(true), "ours")).toBe("## Children\n\n- a\n- ours\n- theirs\n");
+    expect(resolveChildrenAppends(hunk(true), "theirs")).toBe("## Children\n\n- a\n- theirs\n- ours\n");
+    expect(resolveChildrenAppends(hunk(false), "ours")).toBeNull();
+    expect(resolveChildrenAppends("## Children\n\n- a\n", "ours")).toBeNull();
+    expect(resolveChildrenAppends(hunk(true).replace("- theirs", "- theirs\n\n- more"), "ours")).toBeNull();
+    expect(resolveChildrenAppends(hunk(true).replace("## Children", "## Children list"), "ours")).toBeNull();
   });
 });
