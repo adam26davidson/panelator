@@ -12,7 +12,10 @@ the last-good image) and AC-15 (`--scene` and `--budget-us`), and
 [spec 106](../106-firmware-project-and-hil/spec.md) AC-8 and AC-12 (the
 dispatch inputs; which run stores the last-good image); AC-3, AC-4, AC-5 and
 AC-12 here. Specs 106 and 128 are built; their marks are plain, and this
-spec's build carries them out.
+spec's build carries them out. Revised 2026-12-09 to record the
+maintainer's answer to question #7557316957 (the first measurement passed
+no mode: continue WASM profiling and optimization, keeping the pass rule),
+in AC-16, with AC-10 and AC-14 brought in line.
 Class: product. Domain: firmware (sensitive paths:
 `.github/workflows/hil.yml`, under `.github/`, and the WASM sandbox host,
 `firmware/components/wasm/`, under `firmware/**/wasm/**`; process-spec
@@ -63,8 +66,10 @@ After this spec:
 - the widget budget is published in the SDK documentation;
 - the dev-log shows that the browser engine runs the same module bytes the
   board runs;
-- if neither mode passes, nothing downstream changes and the implementation
-  asks the maintainer (R2.Q8).
+- if neither mode passes, the firmware is profiled and made faster within
+  the same rule and the modes are measured again (AC-16); if neither passes
+  then, nothing downstream changes and the implementation asks the
+  maintainer (R2.Q8).
 
 ## 2. Out of scope
 
@@ -248,7 +253,13 @@ cost)
   the scenes, the content rate and the panel's configuration, and every
   test passing; each such change is in the dev-log with the numbers before
   and after it, and the four runs are repeated on the firmware that judges.
-  Once a mode is chosen and AC-12 is applied, two confirmation runs on the
+  *The panel's configuration* is the panel's size, chain, scan, driver,
+  clock, colour depth, refresh rate and brightness, as `board.json` and the
+  panel line give them; which core does which part of the render work is
+  firmware, and may change when the networking task keeps its core and
+  condition 1 of AC-8 still holds *(agent's call)*. Given the first
+  measurement chooses no mode, the profiling and optimization of AC-16 come
+  before judging. Once a mode is chosen and AC-12 is applied, two confirmation runs on the
   PR's head: the `hil` check (the chosen mode, `spike`, the published
   budget) and one dispatched run of the chosen mode with `spike-plus5` and
   no budget input (so at the published budget); both conclude `success`
@@ -315,7 +326,9 @@ cost)
     changes.
 - AC-14. **If neither mode passes, nothing downstream changes.** Given no
   chosen mode after AC-10 (both modes' `spike-plus5` windows fail on the
-  firmware the implementation judges with), the implementation commits the
+  firmware the implementation judges with) and, since the maintainer's
+  answer recorded in AC-16, after the work of AC-16 is done (its
+  condition for escalating again holds), the implementation commits the
   machinery of AC-1 to AC-8 and the dev-log of AC-13, makes no change of
   AC-12 and no `sdk/widget-budget.md`, opens no pull request, and escalates
   a `technical` question to the maintainer: R2.Q8 says the runtime decision
@@ -331,6 +344,62 @@ cost)
   inputs with the check names, and, given a chosen mode, the default mode
   and *B*. `tools/README.md` names `spike-load`, `--scene`, `--budget-us`
   and `spike.window_s`.
+- AC-16. **When the first measurement passes no mode: profile and optimize
+  the firmware, keeping the rule.** The first measurement (dev-log of
+  2026-12-09, runs
+  https://github.com/adam26davidson/panelator/runs/148435961727 and
+  https://github.com/adam26davidson/panelator/runs/148428444423) failed
+  conditions 2, 3 and 5 of AC-8 in both modes with `spike-plus5`, at about
+  27 fps, with AOT 3 to 15 % faster per call than the interpreter and
+  composition about 11.6 ms of the frame. The maintainer chose to continue
+  WASM profiling and optimization and to keep the existing pass rule
+  (maintainer answer, question #7557316957): "1. Continue WASM profiling and
+  optimization, retaining the existing pass rule". So:
+  1. **The rule is unchanged.** AC-8 and AC-9 hold as written: `spike-load`
+     with `spike-plus5` at budget 16000, a stable 60 Hz with five more
+     layers; `spike` and `spike-plus5` are not changed, and no change of
+     AC-10 is a change of the rule. Until a mode is chosen, a `hil` check
+     on the implementation's branch that fails at `spike-load` is the
+     measurement's result; a fix of that check changes the firmware under
+     AC-10 or this criterion, never `spike-load`, the scenes, `board.json`'s
+     tolerances or the budget the `hil` run uses.
+  2. **The missing evidence first.** The two `spike` runs at budget 16000
+     that did not report are dispatched again and recorded, and AC-11's
+     hashes and golden-test results are taken.
+  3. **The profile.** The implementation measures on the board, in both
+     modes with `spike-plus5`, where the eight-layer frame's time goes: the
+     time inside host functions during `pn_update` (by host function, or
+     grouped where one is negligible), the time to move each layer's pixels
+     out of linear memory, composition per layer, the present path, and the
+     rest of the render loop; and it records where each large buffer lives
+     (each instance's linear memory, the layer buffers, the compositor's
+     buffers, WAMR's heap and, in `aot`, the loaded code), in internal RAM
+     or PSRAM. Profiling output is either fields appended at the end of the
+     status or calls line or a line of its own starting `panelator profile `,
+     which `tools/hil/src/lines.ts` parses and `spike-load`'s rule does not
+     read; profiling that costs frame time is behind a Kconfig option that
+     is off by default, and no run that judges a mode has it on
+     *(agent's call)*. The dev-log gives the profile as a table per mode,
+     with the run URLs.
+  4. **The speed-ups.** From the profile, the implementation makes firmware
+     changes within AC-10's limits (the widget host and its host functions,
+     the layer copy, the compositor, the present path, sdkconfig, WAMR's
+     build options, where memory lives, the use of the second core), each
+     committed separately and logged with the numbers before and after it
+     from a dispatched run, as AC-10 says. A change that makes no mode
+     faster is reverted, and the dev-log keeps its numbers.
+  5. **Judging again.** After the speed-ups, the four runs of AC-10 are
+     repeated on the firmware that judges, and AC-9 decides: a chosen mode
+     goes on to AC-10's confirmation runs and AC-12 to AC-13.
+  6. **When to escalate again** *(agent's call)*. Given still no chosen
+     mode, the implementation escalates under AC-14 only when the dev-log
+     holds the profile of item 3 for both modes on the firmware that
+     judges, every cost that profile shows above 1000 µs of the eight-layer
+     frame has had at least one change tried under item 4 or the dev-log
+     says why no change within AC-10's limits can reduce it, and the four
+     runs of item 5 are recorded. The question then quotes the first and
+     the last measurement side by side, the profile, and each change tried
+     with its numbers, besides what AC-14 asks.
 
 ## 4. Design notes *(agent's calls)*
 
@@ -382,6 +451,15 @@ cost)
   question is whether WASM on this board can do it, and the firmware's
   host is part of the answer; the widgets and the SDK are the measured
   subject, so changing them would measure something users will not write.
+- **After a failed first measurement, profile before changing.** The first
+  measurement put both modes near 27 fps with AOT barely faster, so the
+  cost is mostly outside bytecode execution; a speed-up chosen without a
+  profile would be a guess. AC-16 therefore asks for the frame's time split
+  by where it goes before any speed-up, and bounds the work by the profile
+  (every cost above 1 ms tried or shown irreducible) rather than by a count
+  of attempts, so that a second escalation says what was tried and why the
+  rest cannot move, which is what the maintainer would need to choose
+  between the remaining options.
 
 ## 5. Interfaces and files
 
@@ -392,8 +470,10 @@ The implementation's file scope:
   `main/` (`render.c`, `Kconfig.projbuild`, `CMakeLists.txt`);
   `components/panelator_core/` (the calls and module line texts);
   `components/wasm/` (per-placement timing and counts, AC-3);
-  `test/host/` (the host tests of AC-3 and AC-4); `README.md`. Under AC-10,
-  any firmware source, `sdkconfig.defaults` and `sdkconfig.defaults.aot`.
+  `test/host/` (the host tests of AC-3 and AC-4); `README.md`. Under AC-10
+  and AC-16, any firmware source (`firmware/components/wasm/` among them),
+  `firmware/main/Kconfig.projbuild` (the profiling option),
+  `sdkconfig.defaults` and `sdkconfig.defaults.aot`.
   Given `aot` is chosen, the files that set the default mode (AC-12).
 - `tools/hil/`: `board.json`, `src/lines.ts`, `src/cli.ts`, `src/run.ts`,
   `src/suite/spike-load.ts` (new), `src/suite/runtime-boot.ts`,
@@ -407,7 +487,10 @@ The implementation's file scope:
 - `firmware/components/wasm/`, a sensitive path (`firmware/**/wasm/**`):
   the security review checks that timing and counting add no path by which
   a module's call is not bounded, and that a call over its budget is still
-  ended and its instance never called again.
+  ended and its instance never called again. Under AC-16 it also checks
+  that a speed-up there (host functions, the layer copy, where linear
+  memory lives) keeps every bounds check on a module's memory and the
+  budget's bound on every call.
 - `sdk/widget-budget.md` (new), `sdk/rust/README.md`, and one sentence of
   `docs/widget-abi.md` (AC-13), given a chosen mode.
 - `docs/decisions/<reserved>-wasm-execution-mode.md` (new), given a chosen
@@ -416,7 +499,9 @@ The implementation's file scope:
 - `tools/README.md`; `dev-logs/` (the implementation's log).
 
 Interfaces other work builds on: the calls and module lines (later children
-may add fields at the end, never reorder or remove); `spike-load` and its
+may add fields at the end, never reorder or remove); the `panelator profile`
+line of AC-16, if the implementation adds one (fields at the end only);
+`spike-load` and its
 rule (a later child that adds work to the render task keeps it passing);
 the `scene` and `budget_us` inputs; the ADR and `sdk/widget-budget.md`
 (`rest-of-v0` and the widget children cite the budget).
@@ -431,8 +516,11 @@ the `scene` and `budget_us` inputs; the ADR and `sdk/widget-budget.md`
   confirmation runs of AC-10, each with its URL and `spike-load` line in the
   dev-log; the `hil` check on the PR's head concludes `success`. The PR's
   description quotes the four `spike-load` lines, the choice and *B*.
-- Given none: the escalation of AC-14, with the dev-log committed on the
-  branch.
+- Given the first measurement chooses no mode: the profile and the
+  speed-ups of AC-16 in the dev-log, each with its numbers and run URL, then
+  the four runs repeated on the firmware that judges.
+- Given none after AC-16: the escalation of AC-14, with the dev-log
+  committed on the branch.
 
 ## 7. Open decisions
 
