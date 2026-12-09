@@ -25,6 +25,9 @@ export interface Status {
   compose_us_max?: number;
   overruns?: number;
   stopped?: number;
+  /** The present path (spec 183 AC-5), read by name; absent in an older image's line. */
+  present_us_max?: number;
+  flip_us_max?: number;
   /** The network (spec 182 AC-12); absent in an older image's line. */
   net?: "off" | "down" | "wifi" | "up";
   connects?: number;
@@ -35,6 +38,8 @@ export interface Status {
   tx_bytes?: number;
   tx_skipped?: number;
 }
+
+const PRESENT_FIELDS = ["present_us_max", "flip_us_max"] as const;
 
 const PANEL_TEXT = ["board", "driver"] as const;
 const PANEL_FIELDS = [
@@ -49,7 +54,7 @@ export interface PanelError {
 }
 
 const BANNER = /^panelator boot sha=(\S+) idf=(\S+) flash_mb=(\d+) psram_mb=(\d+) reset=([a-z_]+)(?:\s.*)?$/;
-const STATUS = /^panelator status sha=(\S+) uptime_s=(\d+) resets=(-?\d+) free_heap=(\d+) free_psram=(\d+)(?: frames=(\d+) late=(\d+) fps=(\d+\.\d+) frame_us_max=(\d+)(?: frame_us_avg=(\d+) widgets_us_max=(\d+) compose_us_max=(\d+) overruns=(\d+) stopped=(\d+))?)?(?:\s.*)?$/;
+const STATUS = /^panelator status sha=(\S+) uptime_s=(\d+) resets=(-?\d+) free_heap=(\d+) free_psram=(\d+)(?: frames=(\d+) late=(\d+) fps=(\d+\.\d+) frame_us_max=(\d+)(?: frame_us_avg=(\d+) widgets_us_max=(\d+) compose_us_max=(\d+) overruns=(\d+) stopped=(\d+)((?:\s.*)?))?)?(?:\s.*)?$/;
 const NET_FIELDS = / net=(off|down|wifi|up) connects=(\d+) rx=(\d+) rx_bytes=(\d+) rx_malformed=(\d+) tx=(\d+) tx_bytes=(\d+) tx_skipped=(\d+)(?:\s|$)/;
 
 const isText = (field: string): boolean => (PANEL_TEXT as readonly string[]).includes(field);
@@ -74,10 +79,15 @@ export function parseStatus(line: string): Status | null {
   if (m[6] === undefined) return status;
   const loop = { ...status, frames: Number(m[6]), late: Number(m[7]), fps: Number(m[8]), frame_us_max: Number(m[9]) };
   if (m[10] === undefined) return loop;
-  const runtime = {
+  const runtime: Status = {
     ...loop,
     frame_us_avg: Number(m[10]), widgets_us_max: Number(m[11]), compose_us_max: Number(m[12]), overruns: Number(m[13]), stopped: Number(m[14]),
   };
+  // The fields after these are read by name: other children append theirs in the order they are built.
+  for (const field of PRESENT_FIELDS) {
+    const found = new RegExp(`\\s${field}=(\\d+)(?=\\s|$)`).exec(m[15]!);
+    if (found) runtime[field] = Number(found[1]);
+  }
   const n = NET_FIELDS.exec(text);
   if (!n) return runtime;
   return {

@@ -65,6 +65,9 @@ typedef struct {
   uint32_t compose_us_max; /* longest composition since then, present not included */
   uint32_t overruns;       /* since boot, over the live placements */
   uint32_t stopped;        /* live placements in state error */
+  /* The present path (spec 183 AC-4), at the end of the line; 0 when the panel did not start or before a frame. */
+  uint32_t present_us_max; /* longest present call since the previous status line */
+  uint32_t flip_us_max;    /* longest buffer handover a present waited on since then */
   /* The network (spec 182 AC-12), all since boot. */
   const char* net; /* down, wifi or up; NULL is off */
   uint32_t connects;
