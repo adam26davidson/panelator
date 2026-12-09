@@ -1,61 +1,25 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
 const addFormats = addFormatsModule.default;
 
-export type SchemaName =
-  | "plan-result"
-  | "implement-result"
-  | "review-result"
-  | "fix-result"
-  | "finding"
-  | "spec-path"
-  | "usage-record"
-  | "claim"
-  | "stage-input"
-  | "question"
-  | "spec-result"
-  | "design-result"
-  | "question-check-result"
-  | "paused"
-  | "blocked"
-  | "escalation-ledger"
-  | "question-log-entry"
-  | "standing-definition" | "standing-result" | "action" | "action-log-entry"
-  | "parameter-definition" | "parameters" | "filer-result" | "triage-entry" | "agent-state" | "filer-input" | "audit-input" | "infra-health-input"
-  | "event" | "aws-cost" | "aws-ledger" | "credential-index" | "credential-catalogue" | "metric-definition" | "metrics-report" | "contacts-log-entry" | "reflection-input" | "reflection-result" | "reflection-plan" | "host" | "console-state" | "console-change" | "board-state" | "firmware-release" | "hil-result";
-
-const NAMES: SchemaName[] = [
-  "standing-definition", "standing-result", "action", "action-log-entry", "parameter-definition", "parameters", "filer-result", "triage-entry", "agent-state", "filer-input", "audit-input", "infra-health-input",
-  "event", "aws-cost", "aws-ledger", "credential-index", "credential-catalogue", "metric-definition", "metrics-report", "contacts-log-entry", "reflection-input", "reflection-result", "reflection-plan", "host", "console-state", "console-change", "board-state", "firmware-release", "hil-result",
-  "finding",
-  "spec-path",
-  "plan-result",
-  "implement-result",
-  "review-result",
-  "fix-result",
-  "usage-record",
-  "claim",
-  "stage-input",
-  "question",
-  "spec-result",
-  "design-result",
-  "question-check-result",
-  "paused",
-  "blocked",
-  "escalation-ledger",
-  "question-log-entry",
-];
+export type SchemaName = string;
 
 export const schemaDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "schemas", "scheduler");
 
-const ajv = new Ajv2020({ allErrors: true, strict: true });
-addFormats(ajv);
-for (const name of NAMES) {
-  ajv.addSchema(JSON.parse(readFileSync(join(schemaDir, `${name}.json`), "utf8")), `${name}.json`);
+/** Spec 187: the registry is the directory. Every `*.json` file in `dir` is registered under its file name. */
+export function loadSchemas(dir: string): Ajv2020 {
+  const instance = new Ajv2020({ allErrors: true, strict: true });
+  addFormats(instance);
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".json")).sort()) {
+    instance.addSchema(JSON.parse(readFileSync(join(dir, file), "utf8")), file);
+  }
+  return instance;
 }
+
+const ajv = loadSchemas(schemaDir);
 
 export type Validation = { ok: true } | { ok: false; errors: string[] };
 
