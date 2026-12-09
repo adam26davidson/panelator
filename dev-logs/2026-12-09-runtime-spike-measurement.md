@@ -22,6 +22,10 @@ the commit whose firmware it measured.
 | `df7ada5` | AC-16 change 1 (`4d794b8`, layer fill, spans and image blit) and change 2 (`84955a9`, compositor's division by 255) |
 | `fd0b967` | AC-16 change 3, the compositor's packed red/blue mix (reverted in `6b343b8`) |
 | `6b343b8` | the profile fields (`711be6b`), AC-16 change 4 (`7cf9809`, the layer copied by a call's first drawing), change 3 reverted |
+| `3d8daa2` | the same firmware as `6b343b8` (dev-log only) |
+| `92cc443` | AC-16 change 5, the data cache's autoload over PSRAM |
+| `d9090e4` | change 5 and AC-16 change 6 (image draws that cover one rectangle copy only the layer outside it) |
+| `0d89384` | change 5 reverted (`0d89384`): change 4 and change 6 on `6b343b8`'s firmware |
 
 ## The first measurement (`a75fca7`, budget 16000 µs unless noted)
 
@@ -261,18 +265,95 @@ layer copy (about 1 ms each) and blit (about 1.25 ms each), and the
 clocks' text (about 1.1 ms, once a second). Bytecode is not one of them:
 AOT saves 100 to 350 µs a call.
 
+### Change 5: the data cache's autoload over PSRAM (`92cc443`), reverted
+
+The profile puts composition (about 11 ms) on reads of eight 32 KiB layers
+in PSRAM, which the arithmetic did not move (change 3). The ESP32-S3's data
+cache can fetch the blocks after a miss by itself (autoload); ESP-IDF leaves
+it off. `92cc443` turned it on at boot over the external data range
+(`0x3C000000` to `0x3E000000`, on a miss, ascending). The image did not
+boot: the ROM refused the region ("cache preload parameter configuration
+error") and the core stopped with a Cache error before the banner, five
+times in a row (`hil-interp-spike-plus5-b16000`,
+https://github.com/adam26davidson/panelator/runs/148658534332; the
+harness restored the last-good image). It is reverted (`0d89384`); the
+other dispatched runs of `92cc443` and `d9090e4` were cancelled, since
+both images held it. A narrower region (the heap's PSRAM only) is not yet
+tried.
+
+### Change 6: image draws that cover one rectangle copy only the rest of the layer (`d9090e4`, `pc_layer.c`, `wh_imports.c`, `wh_scene.c`)
+
+The profile's largest per-call host cost after change 4 is `spike-image`'s
+copy of its 32 KiB layer, about 1 ms a call, though its two blits, side by
+side, write every pixel of the layer. A call's copy is now deferred while
+its image imports draw into one rectangle (`pc_layer_image_area`, merged
+by `pc_layer_area_merge` when two areas make one rectangle); the pixels
+outside it are copied (`pc_layer_copy_outside`) when another drawing needs
+them or the call returns in time. `spike-image` then copies nothing. An
+ended call still leaves the composed layer as it was, and every import
+still checks the module's memory first. A host test checks the area
+against the pixels the blit changes at every clipping offset, the copy
+outside several areas, and the merge rule; the golden frames are run on the
+host by `check-host.sh`. Its numbers are those of `0d89384` (next section).
+
+### Change 6's numbers (`0d89384`)
+
+- interp, https://github.com/adam26davidson/panelator/runs/148667209013, failure:
+  `spike-load mode=interp scene=spike-plus5 budget_us=16000 window_s=122 pass=false`;
+  fps 46.97-47.95, late rose 1546, overruns 0, rx 2451, tx 601,
+  frame_us_max 39139, frame_us_avg 21048, widgets_us_max 21948,
+  compose_us_max 10977, present_us_max 10432, min free_heap 5858547,
+  free_psram 5847572; per placement `us_avg` max / `us_max`: spike-image
+  1609 / 2743 and 1692 / 2791, spike-clock 2861 / 4191, 3270 / 4840,
+  3558 / 4849, spike-scroll 661 / 1355, 1102 / 2049, 1171 / 2117; scroll
+  calls 5814 where 6534 are needed (conditions 2, 3 and 5 failed).
+- aot, https://github.com/adam26davidson/panelator/runs/148673761796,
+  failure not by the rule, the third in a row for aot with `spike-plus5`:
+  `relay-connect` passed, then `panelator relay state=closed reason=peer_lost code=0 after_s=0`,
+  `relay-traffic` and `relay-reconnect` failed and `spike-load` was skipped.
+  Not counted (AC-10). Its frame before that: fps 47.75-48.73,
+  frame_us_avg 20302-20727, compose_us_max about 10.8 ms,
+  present_us_max about 9.8 ms.
+
+Against change 4 (interp, `6b343b8`): fps 42.86-43.64 to 46.97-47.95,
+late rise 2065 to 1546, frame_us_avg 23086 to 21048, spike-image `us_avg`
+2667 / 2775 to 1609 / 1692 (its copy gone). Kept.
+
+The `hil` check on `0d89384` (interp, `spike`, budget 4000,
+https://github.com/adam26davidson/panelator/runs/148665640108) failed
+before `spike-load`, not by the rule: `relay-reconnect` saw no
+`peer_closed` line (the relay had retried with `error=cert` and later
+closed with `peer_lost after_s=12`); its frame held 59.95-60.13 fps with
+`late` 4 from boot.
+
+**The aot relay failure.** With aot and `spike-plus5` the board connects
+and loses the peer at once in every run since `6b343b8` (three runs); with
+interp, and with aot on `df7ada5`, it connected. The networking core runs
+from the same PSRAM and caches (code and constants are fetched from PSRAM,
+`sdkconfig.defaults`), and in aot the widgets' code is in PSRAM too, so the
+suspicion is that the render core's PSRAM traffic starves the networking
+core during the TLS handshake. Not yet confirmed; until it is fixed no aot
+`spike-plus5` run can reach `spike-load`, so AC-16 item 3's aot profile and
+item 5's aot run wait on it (AC-10: a failure not by the rule is fixed and
+dispatched again).
+
 ## Not yet done (AC-16)
 
 - Item 3's profile on the firmware that judges, in both modes, from a run
   whose `spike-load` window completed in each (the aot profile above is
   from a run whose relay tests failed; any later speed-up needs the
   profile again).
+- The cause of the aot relay failure above, fixed, and the aot
+  `spike-plus5` run dispatched again.
 - Item 4: further changes for each cost above 1000 µs that the profile
   shows: composition (about 11 ms, not bound by arithmetic per change 3;
-  the layers it reads are in PSRAM), the present path (about 8.8 to 10.5 ms:
+  the layers it reads are in PSRAM; change 5's autoload over a narrower
+  region is untried), the present path (about 8.8 to 10.5 ms:
   `panel_present` converts each changed pixel through the HUB75 library's
   `drawPixelRGB888`, and the figure includes the wait for the previous
   flip), the images' layer copy and blit, and the clocks' text.
+- Item 5: the four runs of AC-10 repeated on the firmware that judges, and
+  AC-9's decision.
 
 The `hil` check on `6b343b8` (interp, `spike`, budget 4000,
 https://github.com/adam26davidson/panelator/runs/148623626467) failed
@@ -280,9 +361,22 @@ https://github.com/adam26davidson/panelator/runs/148623626467) failed
 calls over the draft 4000 µs budget (its `us_max` 4054; it was 3949 on
 `df7ada5` and 3935 on `fd0b967`, so the clock sits at the draft budget's
 edge). By AC-16 item 1 that is the measurement's result: the budget, the
-scenes and `spike-load` are not changed for it.
-- Item 5: the four runs of AC-10 repeated on the firmware that judges, and
-  AC-9's decision.
+scenes and `spike-load` are not changed for it. The `hil` check on
+`3d8daa2` (the same firmware,
+https://github.com/adam26davidson/panelator/runs/148642824647) failed the
+same way: `spike-load mode=interp scene=spike budget_us=4000 window_s=121 pass=false`,
+fps 59.88-60.2, late 0, `failed: 4: overruns rose by 2` (spike-image
+`us_max` 4051, spike-clock 4003).
+
+The aot redispatch on `6b343b8` (run 48397270989,
+https://github.com/adam26davidson/panelator/runs/148639768031) failed as
+the first did, not by the rule: `relay-traffic` found no window with
+`net=up` (`panelator relay state=connected attempt=6`, then
+`state=closed reason=peer_lost after_s=0`), `relay-reconnect` failed and
+`spike-load` was skipped. It is not counted (AC-10). Its frame before the
+relay tests: fps 45.40, frame_us_avg 21741, compose_us_max 10799,
+present_us_max 10703. The interp runs on the same firmware connected; the
+cause is not yet found.
 
 ## Choice
 
