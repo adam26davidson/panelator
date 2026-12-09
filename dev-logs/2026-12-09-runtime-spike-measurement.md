@@ -26,7 +26,8 @@ the commit whose firmware it measured.
 | `92cc443` | AC-16 change 5, the data cache's autoload over PSRAM |
 | `d9090e4` | change 5 and AC-16 change 6 (image draws that cover one rectangle copy only the layer outside it) |
 | `0d89384` | change 5 reverted (`0d89384`): change 4 and change 6 on `6b343b8`'s firmware |
-| (this change) | the profile of `711be6b` built only with `PANELATOR_WASM_PROFILE`, off by default: `0d89384`'s firmware without the profile's clock reads |
+| `1015fa4` | the profile of `711be6b` built only with `PANELATOR_WASM_PROFILE`, off by default: `0d89384`'s firmware without the profile's clock reads |
+| `cd94a86` | mbedTLS's software AES and SHA instead of the DMA accelerators, which failed for want of internal DMA memory under `spike-plus5` (the relay failure); a fix of a failure that is not the rule, not a speed-up |
 
 ## The first measurement (`a75fca7`, budget 16000 µs unless noted)
 
@@ -353,11 +354,82 @@ code still runs under the sanitizers. A profiling run is a commit that sets
 the option in `sdkconfig.defaults`, dispatched and then reverted, and is
 named as such here; it never judges.
 
-Every run from `6b343b8` to `0d89384` had the profile on. The first runs
-without it (the four runs of AC-10 on this change, dispatched with it) give
-its cost against `0d89384`, and will be recorded here. The aot relay
-failure (below) began with `6b343b8`, the first image with the profile on;
-those runs also test whether the two are related.
+Every run from `6b343b8` to `0d89384` had the profile on. Its cost,
+measured on `1015fa4` (the profile off, otherwise the firmware of
+`0d89384`) against `0d89384` with `spike-plus5` at budget 16000:
+
+| mode | firmware | profile | fps | frame_us_avg | compose_us_max | present_us_max |
+|---|---|---|---|---|---|---|
+| interp | `0d89384` (run 148667209013, window) | on | 46.97-47.95 | 21048 (most) | 10977 | 10432 |
+| interp | `1015fa4` (run 148738078950, status lines of uptime 10-30 s) | off | 48.33-48.54 | 20309-20483 | 10730-11159 | 9080-9512 |
+| aot | `0d89384` (run 148673761796, status lines before the relay tests) | on | 47.75-48.73 | 20302-20727 | about 10800 | about 9800 |
+| aot | `1015fa4` (run 148733615031, status lines of uptime 10-51 s) | off | 47.95-48.73 | 20297-20608 | 10733-10982 | 9701-10467 |
+
+(`1015fa4`'s spike-plus5 runs failed before `spike-load`, below, so their
+figures are status lines, not a window.) The profile cost at most about
+0.6 ms of the interp frame and nothing measurable in aot. It is off in every
+run from `1015fa4` on. The relay failure below persisted with it off in both
+modes, so the two are not related.
+
+### The runs of `1015fa4`
+
+- `hil` (interp, `spike`, budget 4000),
+  https://github.com/adam26davidson/panelator/runs/148724077758, success:
+  `spike-load mode=interp scene=spike budget_us=4000 window_s=121 pass=true`;
+  fps 59.93-60.09, late rose 0, overruns 0, rx 2425, tx 600, frame_us_max
+  20285, frame_us_avg 11833, widgets_us_max 7394, compose_us_max 2037,
+  present_us_max 18085, min free_heap 6746151, free_psram 6733608;
+  spike-image calls 3637, us_avg max 1595, us_max 2655; spike-clock 122,
+  3160, 3942; spike-scroll 7275, 658, 1278.
+- `hil-interp-b16000` (interp, `spike`, budget 16000; one of AC-10's four),
+  https://github.com/adam26davidson/panelator/runs/148727733420, success:
+  `spike-load mode=interp scene=spike budget_us=16000 window_s=121 pass=true`;
+  fps 59.8-60.16, late rose 0, overruns 0, rx 2425, tx 599, frame_us_max
+  19070, frame_us_avg 11606, widgets_us_max 6868, compose_us_max 2077,
+  present_us_max 17002, min free_heap 6746067, free_psram 6733420;
+  spike-image calls 3637, us_avg max 1583, us_max 2576; spike-clock 121,
+  2810, 3917; spike-scroll 7274, 661, 1323.
+- `hil-interp-spike-plus5-b16000`,
+  https://github.com/adam26davidson/panelator/runs/148738078950, failure
+  not by the rule: `relay-reconnect` failed and `spike-load` was skipped.
+  Not counted (AC-10).
+- `hil-aot-spike-plus5-b16000`,
+  https://github.com/adam26davidson/panelator/runs/148733615031, failure
+  not by the rule: `relay-traffic` and `relay-reconnect` failed and
+  `spike-load` was skipped. Not counted (AC-10).
+
+The `aot` `spike` run at budget 16000 was dispatched on `1015fa4` but
+cancelled, so it has no result on this firmware.
+
+### The relay failure under `spike-plus5`: internal DMA memory (`cd94a86`, `sdkconfig.defaults`)
+
+With the profile off the relay failure showed up in interp too, so it was
+not aot's. The console of both `1015fa4` runs shows the cause. The aot run
+printed `E esp-aes: Failed to allocate memory` right after each
+`panelator relay state=connected` (three times), then
+`esp-tls-mbedtls: read error` and `state=closed reason=peer_lost after_s=0`.
+The interp run's TLS handshakes ended in
+`mbedtls_ssl_handshake returned -0x2700` (certificate verification
+failed, the `UnknownCA` the stub saw earlier) and `error=cert` retries.
+The `spike` run of the same firmware printed none of these. The status
+lines give the internal RAM left (`free_heap` less `free_psram`): about
+13.6-14.6 KiB with `spike-plus5` in both modes, before the relay
+connects. ESP-IDF's AES and SHA accelerators move data by DMA and take a
+bounce buffer and descriptors from internal DMA memory for each
+operation. When that allocation fails, a record cannot be decrypted (AES),
+or a certificate's hash cannot be taken and its signature is reported as
+untrusted (SHA). That matches both failures. The `spike` runs, with a
+little more internal RAM left (about 16 KiB), had the same failure once
+(the `hil` check on `0d89384`, `error=cert`).
+
+The fix turns off `CONFIG_MBEDTLS_HARDWARE_AES` and
+`CONFIG_MBEDTLS_HARDWARE_SHA`: mbedTLS's software AES and SHA run on the
+networking core and allocate only from its heap, which may be PSRAM
+(`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`). At the relay's traffic, about
+20 KiB/s down, their cost on that core is negligible. The render core, the
+panel's configuration and the scenes are unchanged, so this does not change
+the rule. Its result on the board, the four runs of AC-10 on this
+firmware, is recorded here when they report.
 
 ## Not yet done (AC-16)
 
@@ -365,8 +437,8 @@ those runs also test whether the two are related.
   whose `spike-load` window completed in each (the aot profile above is
   from a run whose relay tests failed; any later speed-up needs the
   profile again).
-- The cause of the aot relay failure above, fixed, and the aot
-  `spike-plus5` run dispatched again.
+- The relay fix above confirmed on the board: an aot and an interp
+  `spike-plus5` run that reach `spike-load`.
 - Item 4: further changes for each cost above 1000 µs that the profile
   shows: composition (about 11 ms, not bound by arithmetic per change 3;
   the layers it reads are in PSRAM; change 5's autoload over a narrower
