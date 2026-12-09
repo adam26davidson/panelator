@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { initialChainState, ledgerOf } from "../src/chain/machine.ts";
-import { readdirSync, readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { splitFrontmatter } from "../src/stages/definition.ts";
-import { validate } from "../src/schema/validate.ts";
+import { loadSchemas, schemaDir, validate } from "../src/schema/validate.ts";
 import { STAGE_PROFILES, implementationProfiles } from "../src/profiles/resolve.ts";
 import { agentsDir, repoRoot } from "../src/config.ts";
 
@@ -194,7 +195,6 @@ describe("result schemas", () => {
   });
 
   it("reports unknown schema names", () => {
-    // @ts-expect-error unknown name on purpose
     expect(() => validate("nope", {})).toThrow(/unknown schema/);
   });
 });
@@ -568,4 +568,43 @@ describe("spec 148 AC-4: a slug starting with '-' is refused by every result sch
       expect(!bad.ok && bad.errors.join("\n")).toMatch(/\/spec_path.*pattern/);
     });
   }
+});
+
+describe("one schema registry from the directory (spec 187)", () => {
+  const files = readdirSync(schemaDir).filter((f) => f.endsWith(".json"));
+
+  it("AC-2: every file validates by its name and its $id equals its file name", () => {
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) {
+      expect(() => validate(f.slice(0, -5), {})).not.toThrow();
+      const id = JSON.parse(readFileSync(join(schemaDir, f), "utf8")).$id;
+      if (id !== undefined) expect(id).toBe(f);
+    }
+  });
+
+  it("AC-3: only validate.ts builds an Ajv2020 instance, and catalogue.ts has no second registry", () => {
+    const root = join(schemaDir, "..", "..", "tools", "scheduler");
+    const walk = (d: string): string[] => readdirSync(d).flatMap((e) => {
+      const p = join(d, e);
+      return statSync(p).isDirectory() ? walk(p) : p.endsWith(".ts") ? [p] : [];
+    });
+    const sources = [...walk(join(root, "src")), ...walk(join(root, "bin"))];
+    const offenders = sources.filter((p) => {
+      const t = readFileSync(p, "utf8");
+      return t.includes("new Ajv2020(") || t.includes("ajv/dist/2020.js");
+    });
+    expect(offenders.map((p) => p.slice(root.length + 1))).toEqual(["src/schema/validate.ts"]);
+    const cat = readFileSync(join(root, "src", "credentials", "catalogue.ts"), "utf8");
+    expect(cat).not.toMatch(/SPEC_099_SCHEMAS|Spec099Schema|validateSchema|extraAjv|ajv-formats/);
+  });
+
+  it("AC-6: a file added to the directory is registered with no source edit", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "schemas-"));
+    cpSync(schemaDir, tmp, { recursive: true });
+    writeFileSync(join(tmp, "zz-probe.json"), JSON.stringify({ $id: "zz-probe.json", type: "string" }));
+    const ajv = loadSchemas(tmp);
+    const fn = ajv.getSchema("zz-probe.json")!;
+    expect(fn("x")).toBe(true);
+    expect(fn(1)).toBe(false);
+  });
 });

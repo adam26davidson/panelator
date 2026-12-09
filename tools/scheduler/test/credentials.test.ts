@@ -10,7 +10,7 @@ import { applyAction, loadActionLevels, registryActionsCheck, KINDS, type Action
 import { ActionLog } from "../src/actions/log.ts";
 import { undoAction } from "../src/actions/undo.ts";
 import { agentsDir, defaultConfigPath, loadConfig } from "../src/config.ts";
-import { loadCatalogue, profileNames, validateSchema } from "../src/credentials/catalogue.ts";
+import { loadCatalogue, profileNames } from "../src/credentials/catalogue.ts";
 import { validate } from "../src/schema/validate.ts";
 import { awsCli } from "../src/aws/cli.ts";
 import { expiryEvents, runCheck, type CheckContext } from "../src/credentials/check.ts";
@@ -598,7 +598,7 @@ describe("credential check input (spec 099 AC-12)", () => {
     expect(Object.keys(input.checks)).toEqual(["fake-token"]);
     expect(input.scope).toEqual({ status: "failed", reason: "also o/other" });
     expect(input.entries[0]).toMatchObject({ name: "fake-token", set: true, renew: "command", expiry: "probe" });
-    expect(validateSchema("credential-check-input", input)).toEqual({ ok: true });
+    expect(validate("credential-check-input", input)).toEqual({ ok: true });
     expect(input.checks["fake-token"]).toEqual({ status: "ok" });
     expect((await t.store.readIndex())["fake-token"]!.last_check).toBe("ok");
     expect(JSON.stringify(input)).not.toContain(SECRET);
@@ -609,8 +609,8 @@ describe("credential check input (spec 099 AC-12)", () => {
     const def = loadRegistry(join(agentsDir, "standing"), EVENT_NAMES, registryActionsCheck(join(agentsDir, "actions.yaml")))["credential-check"]!;
     expect(def).toMatchObject({ tier: "standard", worktree: "none", profile: "none", input: "credential-check-input", output: "credential-check-result", actions: ["renew_credential"], trigger: { schedule: "1d", events: ["credential_expiry"] } });
     expect(def.credentials ?? []).toEqual([]);
-    expect(validateSchema("credential-check-result", { summary: "s", warnings: [{ name: "a", expires_at: null, steps: ["x"] }] })).toEqual({ ok: true });
-    expect(validateSchema("credential-check-result", { summary: "s", warnings: [{ name: "a" }] })).toMatchObject({ ok: false });
+    expect(validate("credential-check-result", { summary: "s", warnings: [{ name: "a", expires_at: null, steps: ["x"] }] })).toEqual({ ok: true });
+    expect(validate("credential-check-result", { summary: "s", warnings: [{ name: "a" }] })).toMatchObject({ ok: false });
   });
 });
 
