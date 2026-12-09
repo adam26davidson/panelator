@@ -6,6 +6,7 @@
 
 #include "board.h"
 #include "console.h"
+#include "esp32s3/rom/cache.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -14,6 +15,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/cache_ll.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "panel.h"
@@ -23,6 +25,7 @@
 #include "pn_runtime.h"
 #include "relay.h"
 #include "render.h"
+#include "soc/soc.h"
 #include "tasks.h"
 
 #define STATUS_PERIOD_MS 5000U
@@ -245,7 +248,33 @@ static bool start_panel(void) {
   return true;
 }
 
+/* The data cache's autoload (spec 191 AC-16): on a miss in the external memory's data range, the cache also fetches
+ * the blocks after the missed one, so that the sequential reads of PSRAM (the layers the compositor reads, the layer
+ * copy, the image blit) overlap the next lines' fetch with the work on this one. The cache is shared by both cores,
+ * so this is set once, before any task that reads PSRAM in a loop starts. ESP-IDF leaves it off and its flash
+ * operations suspend and resume it. */
+static void enable_dcache_autoload(void) {
+  const bool was_enabled = cache_ll_l1_is_dcache_autoload_enabled();
+  Cache_Disable_DCache_Autoload();
+  const struct autoload_region_config region = {
+      .region = 0, .ena = 1, .addr = SOC_EXTRAM_DATA_LOW, .size = SOC_EXTRAM_DATA_HIGH - SOC_EXTRAM_DATA_LOW};
+  const int refused = Cache_Config_DCache_Region_Autoload(&region);
+  if (refused != 0) {
+    ESP_LOGW(TAG, "dcache autoload region refused (%d), autoload %s", refused, was_enabled ? "left on" : "left off");
+    if (was_enabled) {
+      Cache_Enable_DCache_Autoload();
+    }
+    return;
+  }
+  /* Ascending; on a miss only, so a hit costs no bus traffic; the most blocks the field allows. */
+  const struct autoload_config config = {.ena = 1, .order = 0, .trigger = 0, .size = 3};
+  Cache_Config_DCache_Autoload(&config);
+  Cache_Enable_DCache_Autoload();
+  ESP_LOGI(TAG, "dcache autoload on (was %s)", was_enabled ? "on" : "off");
+}
+
 void app_main(void) {
+  enable_dcache_autoload();
   const pc_reset_reason_t reason = map_reset_reason(esp_reset_reason());
 
   uint32_t flash_bytes = 0;
