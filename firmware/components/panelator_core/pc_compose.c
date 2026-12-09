@@ -23,16 +23,8 @@ static uint32_t div255(uint32_t value) {
   return (value + 1U + (value >> 8U)) >> 8U;
 }
 
-/* Two channels at once: red in bits 0-15 and blue in bits 16-31 of one word. Each 16-bit lane holds at most
- * 255 * 255 + 127 before the division and 65407 within it, so no lane carries into the other, and every lane gets
- * exactly what div255 gives it alone. */
-static uint32_t mix2(uint32_t source, uint32_t under, uint32_t alpha) {
-  const uint32_t sum = source * alpha + under * (255U - alpha) + 0x007F007FU;
-  return ((sum + 0x00010001U + ((sum >> 8U) & 0x00FF00FFU)) >> 8U) & 0x00FF00FFU;
-}
-
-static uint32_t mix(uint32_t source, uint32_t under, uint32_t alpha) {
-  return div255(source * alpha + under * (255U - alpha) + 127U);
+static uint8_t mix(uint32_t source, uint32_t under, uint32_t alpha) {
+  return (uint8_t)div255(source * alpha + under * (255U - alpha) + 127U);
 }
 
 uint32_t pc_div255(uint32_t value) {
@@ -69,11 +61,9 @@ static void blit(pc_fb_t* fb, const pc_compose_layer_t* layer) {
         under[1] = source[1];
         under[2] = source[2];
       } else if (alpha != 0U) {
-        const uint32_t rb =
-            mix2((uint32_t)source[0] | ((uint32_t)source[2] << 16U), (uint32_t)under[0] | ((uint32_t)under[2] << 16U), alpha);
-        under[0] = (uint8_t)rb;
-        under[1] = (uint8_t)mix(source[1], under[1], alpha);
-        under[2] = (uint8_t)(rb >> 16U);
+        under[0] = mix(source[0], under[0], alpha);
+        under[1] = mix(source[1], under[1], alpha);
+        under[2] = mix(source[2], under[2], alpha);
       }
     }
   }
