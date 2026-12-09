@@ -624,7 +624,7 @@ AC-10 second sentence, AC-13)
 
 > Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-3: a row "spec | `correction`, checks pass" appends the Spec: and Track: correction lines and enters plan with no spec PR.
 
-> Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-6: a row "plan, correction track | `spec_first`" removes the Track: line, sets `correctionRefused` and enters the spec stage in `write` mode with the plan's reason.
+> Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-6: a row "plan, correction track | `spec_first`" sets the body to withoutCorrectionTrack(body), removing the Spec: and Track: lines, sets `correctionRefused` and enters the spec stage in `write` mode with the plan's reason.
 
 > Amended by [075-spec-006-split-closes-issue](../075-spec-006-split-closes-issue/spec.md) AC-2: before the row "merge, spec track | merged, spec-present fails on `origin/main`", a split of spec 031 AC-9 deletes `spec-<issue>`, comments, closes the issue, removes the claim label and ends `done`.
 
