@@ -341,7 +341,8 @@ describe("end to end: a check failing outside the PR's scope waits for main (spe
     expect(queued(w)[0].finding).toMatchObject({ where: "tools/scheduler/test/loop.test.ts" });
 
     // Main moves the parent's Children section and the named file: the block resumes, the rebase conflicts, the conflict fix runs.
-    w.moveMain({ [PARENT]: withLine("- `specs/012-main-line/spec.md`\n"), "tools/scheduler/test/loop.test.ts": "// fixed\n" });
+    // Main also edits the bullet both sides share: a pure append next to the PR's would merge during the rebase (spec 201).
+    w.moveMain({ [PARENT]: withLine("- `specs/012-main-line/spec.md`\n").replace("- `specs/010-thing/spec.md`", "- `specs/010-thing/spec.md` (amended)"), "tools/scheduler/test/loop.test.ts": "// fixed\n" });
     await w.tick();
 
     expect(w.logs.filter((r) => r.kind === "error")).toEqual([]);
