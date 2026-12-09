@@ -252,6 +252,14 @@ export interface CallsLine {
   us_avg: number;
   us_max: number;
   overruns: number;
+  /** The profile fields of spec 191 AC-16, when the image prints them; spike-load's rule does not read them. */
+  profile?: CallsProfile;
+}
+export interface CallsProfile {
+  copy_us: number;
+  draw_us: number;
+  text_us: number;
+  image_us: number;
 }
 export interface ModuleLine {
   name: string;
@@ -259,13 +267,16 @@ export interface ModuleLine {
 }
 
 const CALLS = /^panelator calls i=(\d+) module=(\S+) hz=(\d+) calls=(\d+) us_avg=(\d+) us_max=(\d+) overruns=(\d+)(?:\s.*)?$/;
+const CALLS_PROFILE = / copy_us=(\d+) draw_us=(\d+) text_us=(\d+) image_us=(\d+)(?:\s|$)/;
 const MODULE = /^panelator module name=(\S+) sha256=([0-9a-f]{64})(?:\s.*)?$/;
 
 export function parseCalls(line: string): CallsLine | null {
   const m = match(CALLS, line);
-  return m
-    ? { i: Number(m[1]), module: m[2]!, hz: Number(m[3]), calls: Number(m[4]), us_avg: Number(m[5]), us_max: Number(m[6]), overruns: Number(m[7]) }
-    : null;
+  if (!m) return null;
+  const parsed: CallsLine = { i: Number(m[1]), module: m[2]!, hz: Number(m[3]), calls: Number(m[4]), us_avg: Number(m[5]), us_max: Number(m[6]), overruns: Number(m[7]) };
+  const p = CALLS_PROFILE.exec(line.slice(line.indexOf(" overruns=")));
+  if (p) parsed.profile = { copy_us: Number(p[1]), draw_us: Number(p[2]), text_us: Number(p[3]), image_us: Number(p[4]) };
+  return parsed;
 }
 
 export function parseModule(line: string): ModuleLine | null {

@@ -27,6 +27,9 @@ describe("the lines (spec 191 AC-3, AC-4)", () => {
   it("parses the calls and module lines, with trailing fields", () => {
     expect(parseCalls(`${callsLine(2, { hz: 60, calls: 7 })} more=1`)).toEqual({ i: 2, module: "m2", hz: 60, calls: 7, us_avg: 300, us_max: 900, overruns: 0 });
     expect(parseCalls("panelator calls i=x")).toBeNull();
+    // The profile fields of AC-16, then any later field.
+    expect(parseCalls(`${callsLine(1)} copy_us=41 draw_us=7 text_us=0 image_us=260 later=3`)?.profile).toEqual({ copy_us: 41, draw_us: 7, text_us: 0, image_us: 260 });
+    expect(parseCalls(callsLine(1))?.profile).toBeUndefined();
     expect(parseModule(`panelator module name=spike-clock sha256=${"ab".repeat(32)}`)).toEqual({ name: "spike-clock", sha256: "ab".repeat(32) });
     expect(parseModule("panelator module name=x sha256=ab")).toBeNull();
   });

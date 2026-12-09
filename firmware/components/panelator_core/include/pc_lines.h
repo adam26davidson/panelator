@@ -49,6 +49,12 @@ typedef struct {
   uint32_t us_avg;
   uint32_t us_max;
   uint32_t overruns;
+  /* The profile (spec 191 AC-16), means per call over the same calls as us_avg: the layer's copy before the call, and
+   * the time inside the drawing (fill, pixel, line, rect, circle), text and image imports. */
+  uint32_t copy_us;
+  uint32_t draw_us;
+  uint32_t text_us;
+  uint32_t image_us;
 } pc_calls_line_t;
 
 int pc_format_calls(char* buf, size_t size, const pc_calls_line_t* line);

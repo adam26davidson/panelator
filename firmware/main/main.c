@@ -176,7 +176,11 @@ static void status_task(void* arg) {
                                       .calls = calls.calls,
                                       .us_avg = calls.us_avg,
                                       .us_max = calls.us_max,
-                                      .overruns = calls.overruns};
+                                      .overruns = calls.overruns,
+                                      .copy_us = calls.copy_us,
+                                      .draw_us = calls.draw_us,
+                                      .text_us = calls.text_us,
+                                      .image_us = calls.image_us};
       if (pc_format_calls(line, sizeof line, &fields) > 0) {
         console_line(line);
       }
