@@ -117,10 +117,12 @@ AC-11 says.
 
 - AC-1. **`credentials` replaces `credential_hook`.** `agents/profiles/{backend,design,security,spec}/profile.yaml`
   lose `credential_hook: null` and gain `credentials: []`;
-  `schemas/scheduler/profile.json` and `src/profiles/resolve.ts` know
-  `credentials: [<name>, ...]` and reject `credential_hook`; a standing
-  definition (`schemas/scheduler/standing-definition.json`, spec 008 AC-1)
-  gains the same optional key. Given a name not in the catalogue, then
+  `schemas/scheduler/profile.json`, new with this spec (no profile schema
+  existed before it), and `src/profiles/resolve.ts`, which now validates
+  each profile against it, accept `credentials: [<name>, ...]` and reject
+  `credential_hook`; a standing definition
+  (`schemas/scheduler/standing-definition.json`, spec 008 AC-1) gains the
+  same optional key. Given a name not in the catalogue, then
   loading fails as spec 008 AC-1 does, naming the profile or agent and the
   name. The four profile files are in the implementation's file scope (the
   plan lists them; findings ref 855 on #39 was a plan that did not).
@@ -225,8 +227,9 @@ AC-11 says.
   parameter store at each call) or `party` is in `contacts/parties.json`,
   else `refused` with a text naming the party and saying to raise a
   capability question with a `first_contact` request. Nothing on `main`
-  calls it after this spec but its test and the `contacts` commands; the
-  `gh` shim does not (ADR 0014). Given a refusal, then the caller, not
+  calls it after this spec but its test: the `contacts` commands (AC-9)
+  read and write the parties list without the gate, and the `gh` shim does
+  not call it (ADR 0014). Given a refusal, then the caller, not
   `checkContact`, writes spec 083's `refused` line; no caller exists yet.
 - AC-9. **The `contacts` commands.** `panelator-scheduler contacts list`
   prints the parties with `approved_at`, `issue` and `question_comment_id`;
@@ -355,8 +358,9 @@ New or changed by the implementation, all under spec 030 section 5's rule
   the shim directory first on `PATH`, `credentials` for standing agents, the
   pre-run of AC-12, `warnings` as notifications.
 - `tools/scheduler/src/profiles/resolve.ts`, `src/stages/definition.ts`,
-  `src/types.ts`, `schemas/scheduler/profile.json`, `standing-definition.json`
-  and `agents/profiles/{backend,design,security,spec}/profile.yaml` (AC-1).
+  `src/types.ts`, `schemas/scheduler/profile.json` (new: the first profile
+  schema), `standing-definition.json` and
+  `agents/profiles/{backend,design,security,spec}/profile.yaml` (AC-1).
 - `tools/scheduler/src/service/loop.ts` and `bin/scheduler.ts`: the hourly
   step (AC-3), the notifier chain and `channel` (AC-6), the start-up scope
   check (AC-11), `contacts list|remove`.
@@ -405,8 +409,9 @@ an agent no credential its profile does not list.
   every earlier recorded chain unchanged with no `credentials` block and
   Telegram off.
 - `git diff origin/main -- tools/scheduler/bin/gh` of the implementation PR
-  is empty; `grep -rn "checkContact" tools/scheduler/src` finds `gate.ts`,
-  `commands.ts` and nothing in `bin/`.
+  is empty; `grep -rn "checkContact" tools/scheduler/src` finds `gate.ts`
+  only (the `contacts` commands of AC-9 call no gate), and the same grep
+  over `tools/scheduler/bin` finds nothing.
 - On the laptop after deploy: `panelator-scheduler --check-auth` prints the
   scope as ok; `contacts list` prints `[]`; the first credential check run
   and the first Telegram alert are written up in `dev-logs/` with the service
