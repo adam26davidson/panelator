@@ -7,8 +7,9 @@ Status: written 2026-12-09 from the delivery-system design for issue #420
 agent's call: the spec-first order is a rule of agents' specs (spec 006 AC-19,
 spec 008 AC-18), not a protected maintainer decision, as the ADR's context
 shows. Marks, all on built specs: [spec 001](../001-scheduler-core/spec.md)
-section 6 (the plan result), [spec 006](../006-no-human-stops/spec.md) AC-21
-(the spec stage's contract), [spec 008](../008-agent-registry/spec.md) AC-16
+section 6 (the plan result), [spec 006](../006-no-human-stops/spec.md) AC-19
+(the spec stage's routing), AC-21 (the spec stage's contract) and section 4
+(the chain's transitions), [spec 008](../008-agent-registry/spec.md) AC-16
 (the filer's decisions) and AC-18 (the filed issue's body).
 Class: tooling. Domain: backend.
 Parent: docs/delivery-system-design.md
