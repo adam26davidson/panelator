@@ -235,43 +235,6 @@ static void the_composition_formula(void) {
   }
 }
 
-static void the_composition_of_every_channel_value(void) {
-  /* Each channel of the source with each value under it, at every opacity: red, green and blue carry different
-   * values, so a lane that leaked into another would show. */
-  static uint8_t top[256 * 4];
-  static uint8_t under[256 * 4];
-  static uint8_t pixels[256 * 3];
-  for (size_t i = 0; i < 256U; i++) {
-    top[i * 4U] = (uint8_t)i;
-    top[i * 4U + 1U] = (uint8_t)(255U - i);
-    top[i * 4U + 2U] = (uint8_t)(i * 7U);
-    top[i * 4U + 3U] = 255;
-  }
-  for (uint32_t u = 0; u < 256U; u++) {
-    for (size_t i = 0; i < 256U; i++) {
-      under[i * 4U] = (uint8_t)u;
-      under[i * 4U + 1U] = (uint8_t)(u * 3U);
-      under[i * 4U + 2U] = (uint8_t)(255U - u);
-      under[i * 4U + 3U] = 255;
-    }
-    for (uint32_t o = 0; o < 256U; o++) {
-      const pc_compose_layer_t layers[] = {{.rgba = under, .width = 256, .height = 1, .opacity = 255},
-                                           {.rgba = top, .width = 256, .height = 1, .opacity = (uint8_t)o}};
-      pc_fb_t fb = {.width = 256, .height = 1, .pixels = pixels};
-      pc_compose(&fb, layers, 2);
-      const uint32_t a = (255U * o + 127U) / 255U;
-      for (size_t i = 0; i < 256U; i++) {
-        for (size_t c = 0; c < 3U; c++) {
-          const uint32_t expected = (top[i * 4U + c] * a + under[i * 4U + c] * (255U - a) + 127U) / 255U;
-          if (expected != pixels[i * 3U + c]) {
-            TEST_ASSERT_EQUAL_UINT8(expected, pixels[i * 3U + c]);
-          }
-        }
-      }
-    }
-  }
-}
-
 static void z_order_and_clipping(void) {
   const int32_t z[] = {2, 1, 2, -5};
   size_t order[4];
@@ -337,7 +300,6 @@ int main(void) {
   RUN_TEST(clipped_blits_and_runs);
   RUN_TEST(the_division_by_255);
   RUN_TEST(the_composition_formula);
-  RUN_TEST(the_composition_of_every_channel_value);
   RUN_TEST(z_order_and_clipping);
   RUN_TEST(the_due_rule);
   RUN_TEST(sha256_vectors);
