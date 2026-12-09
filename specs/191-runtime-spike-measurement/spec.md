@@ -475,8 +475,8 @@ The implementation's file scope:
   `components/wasm/` (per-placement timing and counts, AC-3);
   `test/host/` (the host tests of AC-3 and AC-4); `README.md`. Under AC-10
   and AC-16, any firmware source (`firmware/components/wasm/`,
-  `firmware/main/wasm/` and `firmware/components/panelator_core/wasm/`
-  among them),
+  `firmware/main/wasm/`, `firmware/components/panelator_core/wasm/` and
+  `firmware/scripts/wasm/` among them),
   `firmware/main/Kconfig.projbuild` (the profiling option),
   `sdkconfig.defaults` and `sdkconfig.defaults.aot`.
   Given `aot` is chosen, the files that set the default mode (AC-12).
@@ -494,6 +494,13 @@ The implementation's file scope:
   linear memory and AOT code live, the drawing primitives and the layer
   copy): the security review checks that every bounds check on a module's
   memory is kept and that every call is still bounded by the budget.
+- `firmware/scripts/wasm/`, a sensitive path (`firmware/**/wasm/**`; it
+  holds `compile-aot.sh`, where wamrc's flags, the "WAMR build options" of
+  AC-10 and AC-16 in `aot` mode, are set): the security review checks that
+  `--bounds-checks=1` and `--stack-bounds-checks=1` are kept, that
+  `check_memory.py` still runs before wamrc, and that the flags still emit
+  the terminate check the budget relies on; other flags (such as
+  `--opt-level`) may change.
 - `firmware/components/wasm/`, a sensitive path (`firmware/**/wasm/**`):
   the security review checks that timing and counting add no path by which
   a module's call is not bounded, and that a call over its budget is still
