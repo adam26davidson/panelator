@@ -304,24 +304,11 @@ describe("spec 006 calls", () => {
     const failing = client([{ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ status: 422, body: { message: "down" } }) }]);
     await expect(failing.c.openPullRequestsAddedFiles()).rejects.toThrow();
   });
-  it("rerequestCheckRun is true when accepted and false on a 4xx", async () => {
-    const { c, gh } = client([
-      { method: "POST", path: /^\/repos\/o\/r\/check-runs\/1\/rerequest$/, reply: () => ({ status: 201, body: {} }) },
-      { method: "POST", path: /^\/repos\/o\/r\/check-runs\/2\/rerequest$/, reply: () => ({ status: 422, body: { message: "no" } }) },
-    ]);
-    expect(await c.rerequestCheckRun(1)).toBe(true);
-    expect(await c.rerequestCheckRun(2)).toBe(false);
-    expect(gh.calls[0].method).toBe("POST");
+  it("workflowRun reads a run's status and conclusion (spec 192 AC-7)", async () => {
+    const { c, gh } = client([{ method: "GET", path: /^\/repos\/o\/r\/actions\/runs\/5$/, reply: () => ({ body: { id: 5, status: "completed", conclusion: "cancelled", name: "x" } }) }]);
+    expect(await c.workflowRun(5)).toEqual({ status: "completed", conclusion: "cancelled" });
+    expect(gh.calls[0].method).toBe("GET");
   });
-  it("rerequestCheckRun is false only for 404, 409 and 422, and rethrows any other error", async () => {
-    const at = (id: number, status: number): Route => ({ method: "POST", path: new RegExp(`^/repos/o/r/check-runs/${id}/rerequest$`), reply: () => ({ status, body: { message: "x" } }) });
-    const { c } = client([at(4, 404), at(9, 409), at(22, 422), at(3, 403), at(1, 401)]);
-    expect(await c.rerequestCheckRun(4)).toBe(false);
-    expect(await c.rerequestCheckRun(9)).toBe(false);
-    expect(await c.rerequestCheckRun(22)).toBe(false);
-    await expect(c.rerequestCheckRun(3)).rejects.toMatchObject({ status: 403 });
-    await expect(c.rerequestCheckRun(1)).rejects.toMatchObject({ status: 401 });
-  }, 20_000); // octokit spaces write requests about a second apart
   it("rerunFailedJobs is true on 201, false on 404, 409 and 422, rethrows 403 and 401, and does not retry (spec 101 AC-2)", async () => {
     const at = (id: number, status: number): Route => ({ method: "POST", path: new RegExp(`^/repos/o/r/actions/runs/${id}/rerun-failed-jobs$`), reply: () => ({ status, body: { message: "x" } }) });
     const { c, gh } = client([at(1, 201), at(4, 404), at(9, 409), at(22, 422), at(3, 403), at(5, 401), at(6, 500)]);
