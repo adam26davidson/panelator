@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { JsonlSplitter, readJsonlFile } from "../src/adapters/jsonl.ts";
-import { parseJsonLine, readJsonLines, readRecentJsonLines, type SkippedLines } from "../src/state/jsonl.ts";
+import { parseJsonLine, readJsonLines, readRecentJsonLines, throttleSkipReports, type SkippedLines } from "../src/state/jsonl.ts";
 
 const fx = (n: string) => join(import.meta.dirname, "fixtures", "streams", n);
 
@@ -163,5 +163,36 @@ describe("readRecentJsonLines", () => {
     expect(got.map((r) => r.i)).toEqual([0, 3]);
     const o1 = rec(0, T(1)).length + 1;
     expect(logs[0]).toMatchObject({ skipped: 2, recovered: 0, offsets: [o1, o1 + a.length + 1] });
+  });
+});
+
+describe("throttleSkipReports (spec 195 AC-4)", () => {
+  const rep = (file: string, offsets = [5]) => ({ kind: "jsonl-skipped-lines", file, skipped: 1, recovered: 0, offsets });
+  const make = () => {
+    const out: Record<string, unknown>[] = [];
+    let t = Date.parse("2026-12-09T00:00:00Z");
+    const log = throttleSkipReports((r) => out.push(r), () => new Date(t));
+    return { out, log, tick: (ms: number) => { t += ms; } };
+  };
+  it("passes the same report once within the hour and again after it", () => {
+    const m = make();
+    m.log(rep("a")); m.tick(30 * 60_000); m.log(rep("a"));
+    expect(m.out).toHaveLength(1);
+    m.tick(31 * 60_000); m.log(rep("a"));
+    expect(m.out).toHaveLength(2);
+  });
+  it("passes a changed offset at once and keeps one entry per file", () => {
+    const m = make();
+    m.log(rep("a")); m.log(rep("a", [5, 9])); m.log(rep("b")); m.log(rep("b"));
+    expect(m.out).toHaveLength(3);
+  });
+  it("passes a record of another kind and shares no memory between loggers", () => {
+    const m = make();
+    m.log({ kind: "other" }); m.log({ kind: "other" });
+    expect(m.out).toHaveLength(2);
+    const out2: unknown[] = [];
+    const l2 = throttleSkipReports((r) => out2.push(r), () => new Date());
+    m.log(rep("a")); l2(rep("a"));
+    expect(out2).toHaveLength(1);
   });
 });

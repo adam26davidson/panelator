@@ -37,6 +37,7 @@ import { claimOpen } from "../events/claimed.ts";
 import { listPaused, pausedDecision, removePaused, writePaused, type PausedRecord } from "../state/paused.ts";
 import { answeredEntry, appendQuestionLog } from "../state/questions.ts";
 import { recentMerges } from "../state/merges.ts";
+import { throttleSkipReports } from "../state/jsonl.ts";
 import { savePatch } from "../state/patches.ts";
 import { pruneUsage } from "../state/runs.ts";
 import { checkPlainFiles } from "../credentials/plain-files.ts";
@@ -180,8 +181,12 @@ export class Scheduler {
 
   setTelegram(channel: SchedulerDeps["telegram"]): void { this.#deps.telegram = channel; }
 
+  // Spec 195 AC-2: the shortlist reads merges.jsonl every tick, so its skip reports are throttled to one an hour.
+  #skipReports: (rec: Record<string, unknown>) => void;
+
   constructor(deps: SchedulerDeps, opts: { driveChain?: DriveFn } = {}) {
     this.#deps = deps;
+    this.#skipReports = throttleSkipReports((rec) => deps.serviceLog.write(rec), () => deps.now());
     this.telegramAnswers=new TelegramAnswers(deps,()=>this.wake());
     if(deps.registry) {
       deps.emitEvent ??= (event,payload,exclude)=>emit(deps.paths,deps.registry!,event,payload,deps.now(),exclude);
@@ -977,7 +982,7 @@ export class Scheduler {
         designProblems = sel.designProblems;
         info.eligible = sel.eligible.length;
         const share = d.parameters ? Number((await d.parameters.read('system_work_share')).value) : 0.75;
-        ranked = rankIssues(sel.eligible, d.cfg.labels, await recentMerges(d.paths, d.now()), share, (i) => classifyWork(i, ctx.readSpec));
+        ranked = rankIssues(sel.eligible, d.cfg.labels, await recentMerges(d.paths, d.now(), 14, this.#skipReports), share, (i) => classifyWork(i, ctx.readSpec));
         if (d.console) d.console.view.next = ranked.slice(0, 3).map((i) => i.number);
         await this.#recordEligible(ranked, sel.eligible, claimed, (i) => classifyWork(i, ctx.readSpec));
         return ranked;

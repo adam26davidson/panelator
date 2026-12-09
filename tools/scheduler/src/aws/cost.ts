@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { appendFindings } from "../state/findings.ts";
+import { readJsonLines } from "../state/jsonl.ts";
 import { record } from "../events/store.ts";
 import { readCost, readLedger, readNotices, reservedUsd, round, writeCost, writeNotices, forecastUsd, type AwsCost, type AwsNotices } from "./book.ts";
 import { daysInMonth, monthOf, readCap, type AwsContext } from "./context.ts";
@@ -97,10 +97,10 @@ export async function refresh(ctx: AwsContext, cost: AwsCost, cap: number): Prom
   return next;
 }
 
-function monthEvents(ctx: AwsContext, month: string): unknown[] {
-  const file = join(ctx.paths.events, `${month}.jsonl`);
-  if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: string; payload: unknown }).filter((e) => e.kind === "aws.cost").map((e) => e.payload);
+/** Spec 195 AC-3: read only (index.sqlite stores byte offsets into the file), a torn line skipped and reported. */
+async function monthEvents(ctx: AwsContext, month: string): Promise<unknown[]> {
+  const events = await readJsonLines<{ kind: string; payload: unknown }>(join(ctx.paths.events, `${month}.jsonl`), { log: ctx.log });
+  return events.filter((e) => e.kind === "aws.cost").map((e) => e.payload);
 }
 
 /** Days until the trend reaches the cap; 0 when already at it (AC-9). */
@@ -124,10 +124,11 @@ export async function judge(ctx: AwsContext, cost: AwsCost, notices: AwsNotices,
     if (pct >= 100 && !n.hit) {
       await notify("aws-cap-hit", `Incident: the delivery-system AWS spend for ${cost.month} reached its cap: ${cost.actual_usd} USD of ${cap} USD. AWS Budgets blocks new resources at 100%. Reserved: ${cost.reserved_usd} USD a month; forecast ${cost.forecast_usd} USD. This is a planning failure; a finding was filed for reflection.`);
       const ledger = await readLedger(ctx.paths);
+      const payloads = await monthEvents(ctx, cost.month);
       await appendFindings(ctx.paths, { issue: 0, stage: "scheduler", run_id: `aws-cap-hit-${cost.month}`, timestamp: ctx.now().toISOString() }, [{
         what: `AWS cap hit: planning failure (${cost.month})`,
         where: "aws/cost.json",
-        evidence: `Actual ${cost.actual_usd} USD against a cap of ${cap} USD. The month's aws.cost payloads: ${JSON.stringify(monthEvents(ctx, cost.month))}. The ledger: ${JSON.stringify(ledger.reservations)}.`,
+        evidence: `Actual ${cost.actual_usd} USD against a cap of ${cap} USD. The month's aws.cost payloads: ${JSON.stringify(payloads)}. The ledger: ${JSON.stringify(ledger.reservations)}.`,
         noticed_how: "scheduler AWS cost pull",
       }]);
       n = { ...n, hit: true, cap80: true };

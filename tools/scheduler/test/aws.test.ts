@@ -424,6 +424,25 @@ describe("thresholds (spec 022 AC-8)", () => {
     expect(queue[0].finding.evidence).toContain("actual_usd");
   });
 
+  it("files the cap-hit finding over a torn events file and leaves it unchanged (spec 195 AC-3)", async () => {
+    const w = await awsWorld({ start: "2026-11-24T12:00:00Z" });
+    const ev = (n: number) => JSON.stringify({ kind: "aws.cost", payload: { n } });
+    const file = join(w.ctx.paths.events, "2026-11.jsonl");
+    writeFileSync(file, [ev(1), "\0\0\0", "\0" + ev(2), '{"kind":"aws.co'].join("\n") + "\n");
+    const before = readFileSync(file);
+    w.setCost(100);
+    await awsTick(w.ctx);
+    expect(labels(w).filter((l) => l === "aws-cap-hit")).toHaveLength(1);
+    const queue = readFileSync(w.ctx.paths.findingsQueue, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    expect(queue).toHaveLength(1);
+    expect(queue[0].finding.evidence).toContain('[{"n":1},{"n":2},{"month"');
+    expect(await readNotices(w.ctx.paths, "2026-11")).toMatchObject({ hit: true, cap80: true });
+    const skips = w.logs.filter((r) => r.kind === "jsonl-skipped-lines");
+    expect(skips).toHaveLength(1);
+    expect(skips[0]).toMatchObject({ file, skipped: 2, recovered: 1 });
+    expect(readFileSync(file).equals(before)).toBe(true);
+  });
+
   it("sends neither threshold at cap 0", async () => {
     const w = await awsWorld({ cap: 0 });
     w.setCost(500);

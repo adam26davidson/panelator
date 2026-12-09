@@ -1,6 +1,7 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { validate } from "../schema/validate.ts";
+import { readJsonLines } from "../state/jsonl.ts";
 import type { StatePaths } from "../state/paths.ts";
 
 /** Spec 083 AC-3: the two shapes of a contacts log line. */
@@ -19,15 +20,9 @@ export async function appendContactLog(paths: StatePaths, line: ContactLogLine):
   await appendFile(paths.contactsLog, JSON.stringify(line) + "\n");
 }
 
-export async function readContactLog(paths: StatePaths, since?: string): Promise<ContactLogLine[]> {
-  let text: string;
-  try {
-    text = await readFile(paths.contactsLog, "utf8");
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw e;
-  }
-  return text.split("\n").filter(Boolean).map((l) => JSON.parse(l) as ContactLogLine).filter((l) => !since || l.at >= since);
+export async function readContactLog(paths: StatePaths, since?: string, log?: (rec: Record<string, unknown>) => void): Promise<ContactLogLine[]> {
+  const lines = await readJsonLines<ContactLogLine>(paths.contactsLog, { log });
+  return lines.filter((l) => !since || l.at >= since);
 }
 
 const CONTENT_FLAGS = new Set(["--body", "-b", "--body-file", "--title", "-t", "--field", "-f", "--raw-field", "-F", "--input"]);

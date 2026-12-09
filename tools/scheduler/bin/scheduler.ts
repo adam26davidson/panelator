@@ -266,7 +266,10 @@ if(['param','agent','action','cred','contacts','board','firmware'].includes(args
       process.exit(out.exitCode);
     }
     else if(command==='contacts'&&(verb==='list'||verb==='remove')){const out=await contactsCommand(verb,name,{paths,now:()=>new Date()});for(const l of out.lines)console.log(l);process.exit(out.exitCode);}
-    else if(command==='contacts'&&verb==='log')console.log(JSON.stringify(await readContactLog(paths,flag('--since')),null,2));
+    else if(command==='contacts'&&verb==='log'){
+      const log=(rec:Record<string,unknown>)=>{serviceLog.write(rec);console.error(`contacts log: skipped ${rec.skipped}, recovered ${rec.recovered} line(s) at byte offsets ${(rec.offsets as number[]).join(', ')}`);};
+      console.log(JSON.stringify(await readContactLog(paths,flag('--since'),log),null,2));
+    }
     else if(command==='action'&&verb==='list')console.log(JSON.stringify(await actionLog.list(flag('--since')),null,2));
     else if(command==='param'&&verb==='set') {
       const def=parameters.definitions[name];if(!def)throw new Error(`undefined parameter ${name}`);
