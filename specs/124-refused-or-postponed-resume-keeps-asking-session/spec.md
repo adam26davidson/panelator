@@ -110,6 +110,8 @@ most one resume attempt.
 
 ## 3. Acceptance criteria
 
+> Amended by [205-resumed-run-sees-moved-main](../205-resumed-run-sees-moved-main/spec.md) AC-1: the resumed preparation also fetches and fast-forwards the chain's branch to `origin/main` when it holds no commits of its own, no PR is bound and the tree is clean.
+
 "Given" states use the fake harness, the mocked GitHub API and the repo-pair
 setup of the driver tests, as specs 059 and 092 do. Definitions:
 
