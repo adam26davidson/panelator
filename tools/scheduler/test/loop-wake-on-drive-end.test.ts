@@ -22,9 +22,9 @@ describe("wake on a drive's end (spec 199)", () => {
       const { s, deps } = t;
       let ticks = 0;
       const realTick = s.tick.bind(s);
-      s.tick = async () => { ticks++; const info = await realTick(); if (ticks >= 3) s.stop(); return info; };
+      s.tick = async () => { ticks++; const info = await realTick(); if (ticks >= 3) s.stop("test"); return info; };
       const sleeps: { ms: number; ticks: number; active: number }[] = [];
-      deps.sleep = async (ms) => { if (!sleeps.length) sleeps.push({ ms, ticks, active: s.active }); s.stop(); };
+      deps.sleep = async (ms) => { if (!sleeps.length) sleeps.push({ ms, ticks, active: s.active }); s.stop("test"); };
       await s.run();
       expect(sleeps).toEqual([{ ms: deps.cfg.poll_interval_s * 1000, ticks: 1, active: 0 }]);
       expect(drives).toBe(1);
