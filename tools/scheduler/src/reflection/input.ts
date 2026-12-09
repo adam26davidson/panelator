@@ -13,7 +13,7 @@ import { parseSpec } from "../spec/parse.ts";
 import { listAgentStates } from "../standing/state.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { StandingDefinition } from "../types.ts";
-import { readJsonLines, settledCursor, type TriageEntry } from "../filer/input.ts";
+import { pendingCount, readJsonLines, type TriageEntry } from "../filer/input.ts";
 
 const DAY = 86_400_000;
 export const FIRST_RUN_DAYS = 28;
@@ -188,7 +188,7 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
     const previous: unknown[] = [];
     for (const a of d.reflectionAgents) { const last = plans.filter((p) => p.agent === a).at(-1); if (last) previous.push(await planWithFates(d, db, last)); }
     const triage = await readJsonLines<TriageEntry>(d.paths.findingsTriage);
-    const queue = (await readJsonLines<unknown>(d.paths.findingsQueue)).length;
+    const queue = await readJsonLines<unknown>(d.paths.findingsQueue, { positional: true });
     let cursor = 0;
     try { cursor = JSON.parse(readFileSync(d.paths.findingsCursor, "utf8")).line ?? 0; } catch { /* none yet */ }
     const outcomes: Record<string, number> = {};
@@ -201,7 +201,7 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
       open_questions: openQuestions(db),
       previous_plans: previous,
       open_bot_issues: issues.filter((i) => i.state === "open" && i.author === d.botLogin).map((i) => ({ number: i.number, title: i.title, labels: i.labels, age_days: Math.floor((now.getTime() - Date.parse(i.createdAt)) / DAY) })),
-      findings_pending: { queued: Math.max(0, queue - settledCursor(cursor, triage)), triage_by_outcome: outcomes },
+      findings_pending: { queued: pendingCount(queue, cursor, triage), triage_by_outcome: outcomes },
     };
     if (def.name === "delivery-reflection") input.design_tree = designTree(root, db, issues, d.botLogin);
     if (def.name === "charter-reflection") {

@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import type {GitHubClient} from '../src/github/client.ts';
 import {statePaths,ensureStateDirs} from '../src/state/paths.ts';
-import {buildFilerInput,readJsonLines,type FilerDeps,type FilerInput,type TriageEntry} from '../src/filer/input.ts';
+import {buildFilerInput,pendingCount,readJsonLines,type FilerDeps,type FilerInput,type TriageEntry} from '../src/filer/input.ts';
 import {openIndex} from '../src/events/index.ts';
 import {applyFilerResult,resolveClass,type Decision} from '../src/filer/apply.ts';
 // A pass-through, so a test can crash the triage log between two writes (spec 019 AC-2).
@@ -722,4 +722,20 @@ it('offers the records after a hole and a recovered record, and the cursor stops
  await applyFilerResult(d,'run',input,{summary:'x',decisions:input.records.map(r=>({ref:r.ref,outcome:'discard' as const,reason:'not an issue'}))});
  expect(JSON.parse(await readFile(paths.findingsCursor,'utf8')).line).toBe(1);
  const again=await buildFilerInput(d);expect(again.records).toEqual([]);expect(gh.createIssue).not.toHaveBeenCalled();
+});
+
+describe('pendingCount (spec 197 AC-1, AC-7)',()=>{
+ const row=(ref:string):TriageEntry=>({ref,outcome:'discard',reason:'r',run_id:'x',at:'2026-10-26T00:00:00Z'});
+ it('is the queue length minus k when refs 1..k are settled and every record is present',()=>{
+  const queue=Array.from({length:6},(_,i)=>({n:i}));
+  expect(pendingCount(queue,0,[row('1'),row('2'),row('3')])).toBe(3);
+  expect(pendingCount(queue,2,[row('1'),row('2')])).toBe(4);
+ });
+ it('is 0 when the cursor is at or beyond the queue length',()=>{
+  expect(pendingCount([{},{}],2,[])).toBe(0);expect(pendingCount([{},{}],5,[])).toBe(0);
+ });
+ it('counts refs 4 and 5 over the queue of spec 103 AC-5',()=>{
+  const queue=[{},undefined,{},{},{}];
+  expect(pendingCount(queue,0,[row('1'),row('3')])).toBe(2);
+ });
 });
