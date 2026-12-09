@@ -475,7 +475,7 @@ AC-10 second sentence, AC-13)
 
 **Spec stage** (replaces AC-7, AC-8 routing and AC-9)
 
-- AC-19. **Missing specs and spec gaps go to the spec stage.** Given a
+- AC-19. Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-3: a write-mode spec run may instead return correction, naming a landed spec, and plan then runs with no spec PR. **Missing specs and spec gaps go to the spec stage.** Given a
   bot-authored, validated issue whose spec is missing or incomplete (any
   spec-present failure, including the parent checks of AC-23), when
   shortlisted, then it is eligible and its chain starts at the spec stage in
@@ -489,7 +489,7 @@ AC-10 second sentence, AC-13)
   receives `needs-design-stage` with a comment that spec E will provide the
   design stage. It is not claimed. The label is applied once, with no repeat
   notification on later polls. Spec E removes it (section 2).
-- AC-21. Amended by [071-spec-pr-moves-its-spec](../071-spec-pr-moves-its-spec/spec.md) AC-3: on the spec track a spec or fix result may name a spec_path other than the issue's Spec: line while the spec is not on main, and the scheduler then checks the move and rewrites the line. Amended by [065-scheduler-reserves-spec-and-adr-numbers](../065-scheduler-reserves-spec-and-adr-numbers/spec.md) AC-3: before the Spec: line is appended, the number of spec_path must be the one the scheduler reserved and no numbered path the PR adds may be held by main, another open PR or another claim; otherwise the result is a failed run. **The spec stage's contract.** Its result validates against
+- AC-21. Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-3: in write mode on an issue without a Spec: line the verdict may also be correction, naming a landed spec, and the scheduler then appends the Spec: and Track: correction lines and runs plan with no spec PR. Amended by [071-spec-pr-moves-its-spec](../071-spec-pr-moves-its-spec/spec.md) AC-3: on the spec track a spec or fix result may name a spec_path other than the issue's Spec: line while the spec is not on main, and the scheduler then checks the move and rewrites the line. Amended by [065-scheduler-reserves-spec-and-adr-numbers](../065-scheduler-reserves-spec-and-adr-numbers/spec.md) AC-3: before the Spec: line is appended, the number of spec_path must be the one the scheduler reserved and no numbered path the PR adds may be held by main, another open PR or another claim; otherwise the result is a failed run. **The spec stage's contract.** Its result validates against
   `spec-result`:
   - `verdict`: `revised` or `question`;
   - `spec_path`, `pr_number` and `head_sha`, required for `revised`;
@@ -621,6 +621,10 @@ AC-10 second sentence, AC-13)
   - a spec PR that touches the charter, never merged (AC-22).
 
 ## 4. Chain changes
+
+> Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-3: a row "spec | `correction`, checks pass" appends the Spec: and Track: correction lines and enters plan with no spec PR.
+
+> Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-6: a row "plan, correction track | `spec_first`" sets the body to withoutCorrectionTrack(body), removing the Spec: and Track: lines, sets `correctionRefused` and enters the spec stage in `write` mode with the plan's reason.
 
 > Amended by [075-spec-006-split-closes-issue](../075-spec-006-split-closes-issue/spec.md) AC-2: before the row "merge, spec track | merged, spec-present fails on `origin/main`", a split of spec 031 AC-9 deletes `spec-<issue>`, comments, closes the issue, removes the claim label and ends `done`.
 
