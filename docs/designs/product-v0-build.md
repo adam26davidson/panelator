@@ -124,18 +124,7 @@ spike's result can move all of it.
 - `specs/130-widget-abi-declared-memory-maximum/spec.md` (issue #536; a correction to the ABI document of spec 107 and to its three hosts, no new part of this design)
 - `specs/158-spec-128-check-host-mark-and-fps-wording/spec.md` (issue #682; a text correction to specs 106 and 128: spec 128's missing mark on spec 106 AC-6 and the wording of spec 128 AC-17, no new part of this design)
 - `specs/183-flip-wait-outside-the-frame/spec.md` (issue #659; a correction to the present path of spec 123: the DMA buffer flip waits beside the content loop, no new part of this design)
-- planned: runtime-spike-measurement
-  title: Runtime spike: measure interpreter and AOT on the board, record the numbers and the execution mode
-  brief: Milestone 1's result (product spec 3.1, 12.1; design-tree R2.Q8). A HIL job runs the three spike
-    widgets with relay traffic flowing, in each execution mode, with five more layers added, and reports
-    frame time, free heap and free PSRAM. Record the numbers in `dev-logs/`, publish them as the widget
-    budget in the SDK documentation, and record the execution mode as an ADR by the product spec's rule
-    (the interpreter if it holds a stable 60 Hz with headroom for at least five more layers; AOT if only
-    AOT does). Confirm the browser engine runs the identical modules. If neither mode passes, change
-    nothing downstream and return the question to the maintainer: R2.Q8 says the runtime decision then
-    changes. The firmware keeps only the chosen mode as its default after this child.
-  after: specs/128-firmware-wasm-runtime/spec.md, specs/182-firmware-relay-client/spec.md, specs/115-simulator-engine/spec.md
-  class: class:product
+- `specs/191-runtime-spike-measurement/spec.md` (issue #436)
 - planned: screen-config-and-type-sharing
   title: Screen config and relay message types in Rust, emitted as JSON Schema, TypeScript types and CBOR fixtures
   brief: Milestone 2 (product spec 6, 4, 10, 13). Define in a backend crate the Rust types for a screen
@@ -145,7 +134,7 @@ spike's result can move all of it.
     Schema into `schemas/`, generate TypeScript types from it for `web/`, generate CBOR fixtures for the
     firmware's decoders, and fail CI when the committed schemas differ from what Rust emits. Round-trip
     tests run against the fixtures. Storage and the relay service are `backend-screen-store-and-relay`.
-  after: runtime-spike-measurement
+  after: specs/191-runtime-spike-measurement/spec.md
   class: class:product
 - planned: first-builtin-widget
   title: Built-in widget: the clock, with its manifest and config schema
@@ -157,7 +146,7 @@ spike's result can move all of it.
     child writes the clock's manifest to that format and does not define it. Add to the SDK and the ABI document what the manifest
     and config reading need. Its UI design covers the widget at its default and minimum sizes. The other
     four built-in widgets wait for feeds and assets in `rest-of-v0`.
-  after: runtime-spike-measurement, screen-config-and-type-sharing
+  after: specs/191-runtime-spike-measurement/spec.md, screen-config-and-type-sharing
   class: class:product
 - planned: backend-screen-store-and-relay
   title: Backend: Postgres, the screen store and the relay that pushes a screen config to a board
@@ -257,5 +246,5 @@ spike's result can move all of it.
     `docs/product-spec.md` section 12, then replace this bullet with planned children in this document,
     each one spec in one domain with the `after:` lines that hold it behind the milestone 2 and 3
     children it stands on, and leave a `README.md` in this child's spec directory (design section 4).
-  after: runtime-spike-measurement
+  after: specs/191-runtime-spike-measurement/spec.md
   class: class:product
