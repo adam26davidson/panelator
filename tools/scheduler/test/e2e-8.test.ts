@@ -303,6 +303,42 @@ const FAILED_TWICE='standing agent findings-filer failed twice';
   expect(seen.running).toMatch(/-fallback$/);expect(seen.running).toBe(seen.run);
   expect((await readAgentState(w.paths,'operator'))?.last_run?.outcome).toBe('ok');
  },30000);
+ describe('a strong-tier agent over retry_cost_limit_usd cut off by a model-only limit (spec 190)',()=>{
+  const FABLE="You've reached your Fable limit. Switch to another model.";
+  const setup=async(fallbackOn:boolean)=>{
+   const w=await standingWorld({operator:[RATE_LIMITED,{summary:'on opus'}]});
+   w.deps.cfg={...w.deps.cfg,retry_cost_limit_usd:0.01};
+   if(!fallbackOn)await w.deps.parameters!.setParameter('quota.model_limit_fallback',false,'maintainer');
+   // the fake's 429 carries no limit text: say it is the Fable limit so the book learns it
+   const inner=w.deps.adapterFor('claude' as never);
+   w.deps.adapterFor=()=>({...inner,judge:(e:never,x:never,t:never)=>{const j=inner.judge(e,x,t);return j.apiErrorStatus===429?{...j,reason:FABLE}:j;}}) as never;
+   const log=capture(w);
+   const state=(await readAgentState(w.paths,'operator'))!;state.next_run=w.deps.now().toISOString();await writeAgentState(w.paths,'operator',state);
+   return {w,log};
+  };
+  it('is postponed to the clock, not the reset, then runs on the fallback model (AC-3)',async()=>{
+   const {w,log}=await setup(true);
+   const t0=w.deps.now().toISOString();
+   await w.scheduler.tick();await idle(w);
+   expect(await readAgentState(w.paths,'operator')).toMatchObject({failures:0,postponed_until:t0,last_run:null});
+   expect(w.adapter.runs.map(r=>r.model)).toHaveLength(1);
+   expect(String((log.kinds('operator','standing-postponed')[0] as {error?:string;reason?:string}|undefined)?.error??(log.kinds('operator','standing-postponed')[0] as {reason?:string}|undefined)?.reason)).toContain('claude-opus-5-5');
+   expect(log.kinds('operator','quota-fallback')).toHaveLength(0);
+   expect(await readJsonLines(w.paths.findingsQueue)).toHaveLength(0);
+   w.setNow(new Date(Date.parse(t0)+60_000));await w.scheduler.tick();await idle(w);
+   expect(w.adapter.runs.map(r=>r.model).at(-1)).toBe('claude-opus-5-5');
+   expect(log.kinds('operator','quota-fallback')).toHaveLength(1);
+   expect((await readAgentState(w.paths,'operator'))?.last_run?.outcome).toBe('ok');
+  },30000);
+  it('waits for the reset with the fallback off (AC-4)',async()=>{
+   const {w,log}=await setup(false);
+   const t0=w.deps.now().toISOString();
+   await w.scheduler.tick();await idle(w);
+   const st=(await readAgentState(w.paths,'operator'))!;
+   expect(st.failures).toBe(0);expect(Date.parse(st.postponed_until!)).toBeGreaterThan(Date.parse(t0));
+   expect(log.kinds('operator','quota-fallback')).toHaveLength(0);
+  },30000);
+ });
  it('a standard-tier standing agent is postponed on a 429 too, not counted as a failure (spec 013 AC-7)',async()=>{
   const w=await standingWorld({operator:[RATE_LIMITED]});
   w.registry.operator={...w.registry.operator,tier:'standard',fallback:undefined};
