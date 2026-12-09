@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -476,7 +477,8 @@ async function setup(entryPatch: Record<string, unknown> = {}) {
   const failures: string[] = [];
   const log = new ActionLog(paths.actionsLog, paths);
   const parameters = new ParameterStore(paths, loadParameterDefinitions(join(agentsDir, "parameters.yaml"), { slots: 1 } as never, {}));
-  const probe = { store, app: { id: 1, installation_id: 1, private_key_path: "", bot_login: "" }, now: () => new Date("2026-11-20T10:00:00Z") };
+  const noShim = { store, app: { id: 1, installation_id: 1, private_key_path: "", bot_login: "" }, now: () => new Date("2026-11-20T10:00:00Z") };
+  const probe = { ...noShim, shim: { configPath: config, binDir, cataloguePath: fixture } };
   process.env.PANELATOR_SYSTEMD_CREDS = fake;
   process.env.PATH = `${helpers}:${process.env.PATH!.split(":").filter((p) => p !== helpers).join(":")}`;
   const ctx: ActionContext = {
@@ -485,7 +487,7 @@ async function setup(entryPatch: Record<string, unknown> = {}) {
     credentials: { store, catalogue: { "fake-token": entry }, probe, configPaths: { "github-app-key": "", "telegram-bot": "" }, shim: { configPath: config, binDir, cataloguePath: fixture, runDir: join(root, "run") }, onRenewFailure: (n, r) => failures.push(`${n}: ${r}`) },
   };
   const renew = (args: Record<string, unknown> = { name: "fake-token" }) => applyAction(ctx, { agent: "credential-check", run_id: "r", kind: "renew_credential", args, why: "expiring within seven days, renew it" }, ["renew_credential"]);
-  return { root, paths, store, ctx, entry, failures, renew, probe };
+  return { root, paths, store, ctx, entry, failures, renew, probe, noShim };
 }
 
 describe("renew_credential (spec 099 AC-13)", () => {
@@ -516,6 +518,77 @@ describe("renew_credential (spec 099 AC-13)", () => {
   });
 });
 
+describe("renew_credential after a check (spec 185 AC-5)", () => {
+  it("does not record the expiry after a failed or skipped check, and notifies once", async () => {
+    const f = await setup();
+    const before = (await f.store.readIndex())["fake-token"]?.expires_at ?? null;
+    process.env.FAKECMD_CHECK_FAIL = "1";
+    const row = await f.renew();
+    delete process.env.FAKECMD_CHECK_FAIL;
+    expect(row).toMatchObject({ status: "failed", reason: expect.stringContaining("check failed after renewal: check command failed (exit 1)") });
+    expect((await f.store.readIndex())["fake-token"]!.expires_at ?? null).toBe(before);
+    expect(f.failures).toHaveLength(1);
+    const s = await setup();
+    s.ctx.credentials!.probe = s.noShim;
+    const row2 = await s.renew();
+    expect(row2).toMatchObject({ status: "failed", reason: expect.stringContaining("check skipped after renewal: no shim options") });
+    expect((await s.store.readIndex())["fake-token"]!.expires_at ?? null).toBe(before);
+    expect(s.failures).toHaveLength(1);
+  });
+});
+
+describe("command check (spec 185 AC-1 to AC-3)", () => {
+  const leftovers = () => readdirSync(tmpdir()).filter((n) => n.startsWith("panelator-check-")).sort();
+  const last = async (t: Awaited<ReturnType<typeof setup>>) => (await t.store.readIndex())["fake-token"]!.last_check;
+  const withEnv = async <T,>(env: Record<string, string>, f: () => Promise<T>) => {
+    Object.assign(process.env, env);
+    try { return await f(); } finally { for (const k of Object.keys(env)) delete process.env[k]; }
+  };
+  it("is ok on exit 0 and failed with the last line on exit 1, leaving no directory", async () => {
+    const before = leftovers();
+    const t = await setup();
+    expect(await runCheck(t.entry, t.probe)).toEqual({ status: "ok" });
+    expect(await last(t)).toBe("ok");
+    const r = await withEnv({ FAKECMD_CHECK_FAIL: "1" }, () => runCheck(t.entry, t.probe));
+    expect(r).toEqual({ status: "failed", reason: "check command failed (exit 1): check failed" });
+    expect(await last(t)).toBe("failed: check command failed (exit 1): check failed");
+    expect(await runCheck({ ...t.entry, check: "othercmd --check" }, t.probe)).toEqual({ status: "failed", reason: "check does not run fakecmd" });
+    expect(leftovers()).toEqual(before);
+  });
+  const leak = async (secret: string, check: string) => {
+    const t = await setup();
+    await t.store.writeSecret("fake-token", secret, "maintainer");
+    const r = await withEnv({ FAKECMD_EXIT: "2" }, () => runCheck({ ...t.entry, check: check.replace("SECRET", secret) }, t.probe));
+    const last_check = await last(t);
+    expect(JSON.stringify(r) + last_check).not.toContain(secret.trim().split("\n")[0]!.slice(0, 20));
+    return { r, last_check };
+  };
+  it("redacts the secret before the tail and the cut", async () => {
+    expect((await leak("S3CRET-short", "fakecmd SECRET")).r).toEqual({ status: "failed", reason: "check command failed (exit 2): args: <secret>" });
+    const long = "L".repeat(600);
+    expect((await leak(long, "fakecmd SECRET")).r).toEqual({ status: "failed", reason: "check command failed (exit 2): args: <secret>" });
+    const x = "x".repeat(190);
+    const cut = await leak("S3CRET-short", `fakecmd ${x} SECRET`);
+    expect(cut.r).toEqual({ status: "failed", reason: `check command failed (exit 2): args: ${x} <se` });
+    expect(cut.last_check).toBe(`failed: check command failed (exit 2): args: ${x} <se`);
+  });
+  it("redacts a secret of two lines whole before the last line is picked", async () => {
+    const t = await setup();
+    await t.store.writeSecret("fake-token", "first-line-secret\nsecond-line-secret", "maintainer");
+    const r = await runCheck({ ...t.entry, check: "fakecmd --leak" }, t.probe);
+    expect(r).toEqual({ status: "failed", reason: "check command failed (exit 2): <secret>" });
+  });
+  it("fails with the store's reason when the secret is missing, and skips without shim options", async () => {
+    const t = await setup();
+    await rm(join(t.root, "store", "fake-token.cred"), { force: true });
+    const r = await runCheck(t.entry, t.probe);
+    expect(r.status).toBe("failed");
+    const u = await setup();
+    expect(await runCheck(u.entry, u.noShim)).toEqual({ status: "skipped", reason: "no shim options: command checks run only where the scheduler wires them" });
+    expect(await last(u)).toBeNull();
+  });
+});
+
 describe("credential check input (spec 099 AC-12)", () => {
   it("runs runCheck per entry and the scope check once, validates, and holds no secret", async () => {
     const t = await setup();
@@ -526,6 +599,8 @@ describe("credential check input (spec 099 AC-12)", () => {
     expect(input.scope).toEqual({ status: "failed", reason: "also o/other" });
     expect(input.entries[0]).toMatchObject({ name: "fake-token", set: true, renew: "command", expiry: "probe" });
     expect(validateSchema("credential-check-input", input)).toEqual({ ok: true });
+    expect(input.checks["fake-token"]).toEqual({ status: "ok" });
+    expect((await t.store.readIndex())["fake-token"]!.last_check).toBe("ok");
     expect(JSON.stringify(input)).not.toContain(SECRET);
     expect(JSON.stringify(input)).not.toContain("plain");
     expect(readdirSync(t.paths.root)).toBeDefined();
