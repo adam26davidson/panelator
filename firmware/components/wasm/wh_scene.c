@@ -179,18 +179,24 @@ static uint32_t limit_of(const wh_scene_t* scene, uint32_t budget_us) {
 /* A call of pn_init or pn_update: it draws into a copy of the layer, which becomes the layer when the call returns in
  * time. An interrupted instance is destroyed here and never called again. The copy is made by the call's first drawing
  * import, and not at all when that is a fill, which writes every pixel (spec 191 AC-16); a call that draws nothing
- * leaves the layer as it was. */
+ * leaves the layer as it was. Image imports that together write one rectangle make the copy of the pixels outside it
+ * only, when the call returns in time. */
 static call_result_t draw_call(placement_t* placement, const char* name, uint32_t limit_us, wasm_val_t* argument) {
   placement->state.copy_us = 0;
   memset(placement->state.host_us, 0, sizeof placement->state.host_us);
   placement->state.layer.pixels = placement->scratch;
   placement->state.stale_from = placement->committed;
+  placement->state.deferred = false;
   const call_result_t result = call(placement, name, limit_us, argument, NULL);
+  if (result == CALL_OK) {
+    wh_finish_layer(&placement->state);
+  }
   if (result == CALL_OK && placement->state.stale_from == NULL) {
     placement->scratch = placement->committed;
     placement->committed = placement->state.layer.pixels;
   }
   placement->state.stale_from = NULL;
+  placement->state.deferred = false;
   placement->copy_us = placement->state.copy_us;
   placement->state.layer.pixels = placement->committed;
   return result;

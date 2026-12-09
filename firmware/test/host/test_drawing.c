@@ -167,6 +167,59 @@ static void the_image_blit(void) {
   TEST_ASSERT_EQUAL_INT32(0, pc_layer_image(&s_layer, &asset, 0, INT32_MIN, INT32_MAX));
 }
 
+/* The area an image writes is exactly the pixels it changes, at every clipping offset; the deferred copy writes every
+ * pixel outside an area and none inside; areas merge only into one rectangle (spec 191 AC-16). */
+static void image_areas_and_the_copy_outside(void) {
+  static uint8_t rgb[5 * 4 * 3];
+  memset(rgb, 0x5A, sizeof rgb);
+  const pc_asset_t asset = {.name = "a", .rgb = rgb, .width = 5, .height = 4, .frames = 1};
+  pc_layer_area_t area;
+  TEST_ASSERT_FALSE(pc_layer_image_area(&s_layer, NULL, 0, 0, 0, &area));
+  TEST_ASSERT_FALSE(pc_layer_image_area(&s_layer, &asset, 1, 0, 0, &area));
+  TEST_ASSERT_FALSE(pc_layer_image_area(&s_layer, &asset, 0, INT32_MIN, INT32_MAX, &area));
+  for (int32_t y = -6; y <= SIDE + 1; y++) {
+    for (int32_t x = -7; x <= SIDE + 1; x++) {
+      setUp();
+      (void)pc_layer_image(&s_layer, &asset, 0, x, y);
+      const bool any = pc_layer_image_area(&s_layer, &asset, 0, x, y, &area);
+      TEST_ASSERT_EQUAL(count_set() > 0, any);
+      for (int32_t row = 0; row < SIDE; row++) {
+        for (int32_t column = 0; column < SIDE; column++) {
+          const bool inside =
+              any && (uint32_t)column >= area.x0 && (uint32_t)column < area.x1 && (uint32_t)row >= area.y0 && (uint32_t)row < area.y1;
+          TEST_ASSERT_EQUAL(inside, is_set(column, row));
+        }
+      }
+    }
+  }
+  static uint8_t from[SIDE * SIDE * 4];
+  memset(from, 0xC3, sizeof from);
+  const pc_layer_area_t keeps[] = {{0, 0, SIDE, SIDE}, {0, 0, 0, 0}, {3, 2, 9, 7}, {0, 5, SIDE, 6}, {4, 0, 5, SIDE}, {2, 3, 40, 50}};
+  for (size_t k = 0; k < sizeof keeps / sizeof keeps[0]; k++) {
+    setUp();
+    pc_layer_copy_outside(&s_layer, from, keeps[k]);
+    for (uint32_t row = 0; row < SIDE; row++) {
+      for (uint32_t column = 0; column < SIDE; column++) {
+        const bool inside = column >= keeps[k].x0 && column < keeps[k].x1 && row >= keeps[k].y0 && row < keeps[k].y1;
+        TEST_ASSERT_EQUAL_UINT8(inside ? 0U : 0xC3U, s_pixels[((size_t)row * SIDE + column) * 4U]);
+      }
+    }
+  }
+  pc_layer_area_t into = {0, 0, 10, SIDE};
+  TEST_ASSERT_TRUE(pc_layer_area_merge(&into, (pc_layer_area_t){10, 0, SIDE, SIDE}));
+  TEST_ASSERT_EQUAL_UINT32(0, into.x0);
+  TEST_ASSERT_EQUAL_UINT32(SIDE, into.x1);
+  into = (pc_layer_area_t){0, 0, 4, 4};
+  TEST_ASSERT_FALSE(pc_layer_area_merge(&into, (pc_layer_area_t){5, 0, 8, 4}));
+  TEST_ASSERT_FALSE(pc_layer_area_merge(&into, (pc_layer_area_t){4, 0, 8, 5}));
+  TEST_ASSERT_EQUAL_UINT32(4, into.x1);
+  TEST_ASSERT_TRUE(pc_layer_area_merge(&into, (pc_layer_area_t){0, 4, 4, 9}));
+  TEST_ASSERT_EQUAL_UINT32(9, into.y1);
+  TEST_ASSERT_TRUE(pc_layer_area_merge(&into, (pc_layer_area_t){1, 1, 2, 2}));
+  TEST_ASSERT_TRUE(pc_layer_area_merge(&into, (pc_layer_area_t){0, 0, SIDE, SIDE}));
+  TEST_ASSERT_EQUAL_UINT32(SIDE, into.x1);
+}
+
 /* The blit clipped at every edge against a pixel-by-pixel reference, and fill and spans against per-pixel colours. */
 static void clipped_blits_and_runs(void) {
   static uint8_t rgb[5 * 4 * 3];
@@ -298,6 +351,7 @@ int main(void) {
   RUN_TEST(text_advances);
   RUN_TEST(the_image_blit);
   RUN_TEST(clipped_blits_and_runs);
+  RUN_TEST(image_areas_and_the_copy_outside);
   RUN_TEST(the_division_by_255);
   RUN_TEST(the_composition_formula);
   RUN_TEST(z_order_and_clipping);

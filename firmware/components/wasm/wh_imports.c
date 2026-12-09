@@ -39,19 +39,39 @@ static void timed_end(wasm_exec_env_t env, size_t group, uint64_t started) {
   state_of(env)->host_us[group] += wh_platform()->monotonic_us(wh_platform()->ctx) - started;
 }
 
+/* Copies the layer as composed onto the pixels the call has not drawn yet: all of them, or, when image imports drew
+ * into state->area without the copy, the pixels outside it. Timed as the profile's copy. */
+static void copy_stale(wh_call_state_t* state) {
+  const uint64_t started = timed_start();
+  if (state->deferred) {
+    pc_layer_copy_outside(&state->layer, state->stale_from, state->area);
+  } else {
+    memcpy(state->layer.pixels, state->stale_from, pc_layer_bytes(&state->layer));
+  }
+  state->copy_us += wh_platform()->monotonic_us(wh_platform()->ctx) - started;
+  state->stale_from = NULL;
+  state->deferred = false;
+}
+
 /* The layer a drawing import writes. Its first in a call makes it a copy of the layer as composed, unless the import
  * writes every pixel itself (covers_all), when the copy would be overwritten. */
 static pc_layer_t* layer_for(wasm_exec_env_t env, bool covers_all) {
   wh_call_state_t* state = state_of(env);
   if (state->stale_from != NULL) {
-    if (!covers_all) {
-      const uint64_t started = timed_start();
-      memcpy(state->layer.pixels, state->stale_from, pc_layer_bytes(&state->layer));
-      state->copy_us += wh_platform()->monotonic_us(wh_platform()->ctx) - started;
+    if (covers_all) {
+      state->stale_from = NULL;
+      state->deferred = false;
+    } else {
+      copy_stale(state);
     }
-    state->stale_from = NULL;
   }
   return &state->layer;
+}
+
+void wh_finish_layer(wh_call_state_t* state) {
+  if (state->stale_from != NULL && state->deferred) {
+    copy_stale(state);
+  }
 }
 
 static int32_t pn_layer_width(wasm_exec_env_t env) {
@@ -127,15 +147,28 @@ static int32_t pn_font_height(wasm_exec_env_t env, int32_t font) {
   return pc_font_height(font);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the import's signature
 static int32_t pn_draw_image(wasm_exec_env_t env, int32_t name_ptr, int32_t name_len, int32_t frame, int32_t x, int32_t y) {
   const uint8_t* name = memory_at(env, name_ptr, name_len);
   if (name == NULL) {
     return 0;
   }
-  pc_layer_t* layer = layer_for(env, false);
-  const wh_call_state_t* state = state_of(env);
+  wh_call_state_t* state = state_of(env);
+  const pc_asset_t* asset = pc_asset_find(state->assets, state->asset_count, name, (size_t)name_len);
+  /* Before the call's copy is made, an image that writes one rectangle, or one that with the images before it makes
+   * one rectangle, is drawn without it: what it writes would overwrite the copy there (spec 191 AC-16). */
+  pc_layer_area_t area;
+  if (state->stale_from != NULL && pc_layer_image_area(&state->layer, asset, frame, x, y, &area)) {
+    if (!state->deferred) {
+      state->deferred = true;
+      state->area = area;
+    } else if (!pc_layer_area_merge(&state->area, area)) {
+      copy_stale(state);
+    }
+  }
+  pc_layer_t* layer = state->stale_from != NULL && !state->deferred ? layer_for(env, false) : &state->layer;
   const uint64_t started = timed_start();
-  const int32_t drawn = pc_layer_image(layer, pc_asset_find(state->assets, state->asset_count, name, (size_t)name_len), frame, x, y);
+  const int32_t drawn = pc_layer_image(layer, asset, frame, x, y);
   timed_end(env, WH_HOST_IMAGE, started);
   return drawn;
 }
