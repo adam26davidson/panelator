@@ -328,6 +328,16 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8")).toContain(phrase);
     expect(readFileSync(`${agentsDir}/../specs/README.md`, "utf8")).toContain(phrase);
   });
+  it("spec.md, plan.md, the spec review criteria and specs/README.md state that section 4 names each sensitive path (spec 196 AC-5)", () => {
+    const phrase = "as a backticked repo-relative path";
+    const criteria = readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8");
+    expect(read("spec")).toContain(phrase);
+    expect(read("plan")).toContain(phrase);
+    expect(criteria).toContain(phrase);
+    expect(readFileSync(`${agentsDir}/../specs/README.md`, "utf8")).toContain(phrase);
+    expect(read("spec")).toContain("**Sensitive paths in section 4.**");
+    expect(criteria).toMatch(/^9\. /m);
+  });
   it("every committed prompt renders with a full StageInput", () => {
     for (const d of Object.values(loadStageDefinitions(`${agentsDir}/stages`))) expect(() => renderPrompt(d.prompt, full)).not.toThrow();
   });
