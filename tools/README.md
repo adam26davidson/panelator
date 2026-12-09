@@ -315,3 +315,7 @@ per plan, counting those a crashed attempt already filed; the rest are listed as
 are items with an unknown class, a body under 200 characters, or a `metric_change` without a `## Rationale`. The
 previous plan issue of the same agent (the `plan_issue` of its latest `reflection.plan` event) is closed with a link
 to the new one, only when it is open and authored by the App.
+
+## HIL spike measurement (spec 191)
+
+`tools/hil` runs the test `spike-load` last in the suite: it judges one window of `spike.window_s` seconds (board.json, 120) of status lines, with the relay rig's traffic flowing, against the rule of spec 191 AC-8 and prints `spike-load mode=... scene=... budget_us=... window_s=... pass=...` with the window's numbers. `cli.ts run` takes `--scene` (default `runtime.live_scene`) and `--budget-us` (default `runtime.budget_us`); `runtime-boot` and `call-budget` expect what they name. Only a run whose check is `hil` stores a last-good image.
