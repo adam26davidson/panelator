@@ -58,7 +58,7 @@ export async function runStandingAgent(d:StandingDeps,def:StandingDefinition,sta
  const moved=launch.model!==def.model?{model:launch.model,harness:launch.harness}:null;
  if(moved)d.log({kind:'quota-fallback',agent:def.name,from:def.model,to:moved.model,key:launch.note?.key});
  let postponedUntil:string|null=null;
- const postpone=async(reason:string)=>{postponedUntil=await waitAfterLimit(d.paths,def.harness,def.model,d.now());throw new Error(`${reason}; postponed until ${postponedUntil}`);};
+ const postpone=async(reason:string,at?:string)=>{postponedUntil=at??await waitAfterLimit(d.paths,def.harness,def.model,d.now());throw new Error(`${reason}; postponed until ${postponedUntil}`);};
  const filer:FilerDeps={paths:d.paths,gh:d.gh,botLogin:d.botLogin,now:d.now,classes:[...d.cfg.labels.feature_classes,...d.cfg.labels.debt_classes],stopsPipelineLabel:d.cfg.labels.stops_pipeline,notify:(text,key)=>d.notifier.notify({issue:0,gate:'standing',label:`${def.name}:${key??text}`,text}).then(()=>{}),log:d.log};
  // Spec 028 AC-6: a reflection's period start and plan key are fixed before its first attempt and reused by every later one.
  const reflective=def.output==='reflection-result';
@@ -118,6 +118,8 @@ export async function runStandingAgent(d:StandingDeps,def:StandingDefinition,sta
     logLimit(result);
     if(afterFallback(def as unknown as StageDefinition,result.judgement).kind==='postpone')await postpone('rate limited (429)');
    } else if(retry.kind==='postpone')await postpone('rate limited (429)');
+   // Spec 190 AC-3: over the cost cap, no in-run retry; the next due tick's launch decision moves the agent.
+   else if(retry.kind==='relaunch')await postpone(`rate limited (429); over retry cost cap, relaunching on ${retry.model}`,d.now().toISOString());
   }
   // Spec 025 AC-3 to AC-5: one repair turn in the session that did the work, on the first attempt only, so a wake
   // costs at most three runs: the attempt, its repair, and the one fresh retry of spec 008 AC-3.

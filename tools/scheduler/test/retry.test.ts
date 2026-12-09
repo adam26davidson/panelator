@@ -25,8 +25,15 @@ describe("retryDecision (AC-25)", () => {
   it("retries a strong-tier stage once on the model-limit fallback within the cost limit (spec 013 AC-9)", () => {
     const review = { ...base, name: "review" as const, tier: "strong" as const, fallback: undefined };
     expect(retryDecision(review, j429, 0.5, 1, "claude-opus-5-5")).toEqual({ kind: "fallback", model: "claude-opus-5-5", harness: "claude" });
-    expect(retryDecision(review, j429, 1.5, 1, "claude-opus-5-5")).toEqual({ kind: "postpone" });
     expect(retryDecision(review, j429, 0, 1, null)).toEqual({ kind: "postpone" });
+  });
+  it("relaunches a strong-tier stage over the cost limit when the model-limit fallback covers it (spec 190 AC-5)", () => {
+    const review = { ...base, name: "review" as const, tier: "strong" as const, fallback: undefined };
+    expect(retryDecision(review, j429, 1.5, 1, "claude-opus-5-5")).toEqual({ kind: "relaunch", model: "claude-opus-5-5" });
+    expect(retryDecision(review, j429, 1.5, 1, null)).toEqual({ kind: "postpone" });
+    expect(retryDecision(review, j429, 1, 1, "claude-opus-5-5")).toEqual({ kind: "fallback", model: "claude-opus-5-5", harness: "claude" });
+    const check = { ...review, independent: true, fallback: "openai/gpt-6.1-sol" };
+    expect(retryDecision(check, j429, 9, 1, "claude-opus-5-5")).toEqual({ kind: "fallback", model: "openai/gpt-6.1-sol", harness: "pi" });
   });
 });
 
