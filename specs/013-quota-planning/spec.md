@@ -124,7 +124,7 @@ directory, written under the state lock.
 - AC-4. Given any run (chain stage or standing agent) ends with API status
   429, then its limit is recorded in the book and one `quota-limit` line is
   written to the service log with key, scope, reset, source and the run id.
-- AC-5. Given a chain stage hits 429 and is postponed (spec 001 AC-25, spec
+- AC-5. Amended by [190-model-limit-cutoff-relaunches-on-fallback](../190-model-limit-cutoff-relaunches-on-fallback/spec.md) AC-1: a strong-tier stage cut off over `retry_cost_limit_usd` by a model-scope limit that AC-9's fallback covers waits only until the next tick. Given a chain stage hits 429 and is postponed (spec 001 AC-25, spec
   006 AC-26/27), then the claim's `postponedUntil` is the reset instant of
   the limit that blocks the stage's model, not the fixed `POSTPONE_WAIT_S`,
   and no run of that stage starts before it. Given a postponed claim whose
@@ -137,7 +137,7 @@ directory, written under the state lock.
   usage record is created, the chain is postponed to the reset as in AC-5,
   and a `quota-wait` line is logged with issue, stage, model, key and
   reset.
-- AC-7. Given a standing agent's run (of any tier, after any fallback run)
+- AC-7. Amended by [190-model-limit-cutoff-relaunches-on-fallback](../190-model-limit-cutoff-relaunches-on-fallback/spec.md) AC-3: a strong-tier standing agent cut off over `retry_cost_limit_usd` by a model-scope limit that AC-9's fallback covers is postponed only until the next tick. Given a standing agent's run (of any tier, after any fallback run)
   still ends with a 429, or its model is blocked when
   it is due, then the agent's state gets `postponed_until` set to the reset,
   its `failures` count is unchanged, its pending events are kept, no
@@ -180,7 +180,7 @@ directory, written under the state lock.
 
 **Model-specific limits**
 
-- AC-9. Given a strong-tier Claude stage (an ordinary chain stage, a
+- AC-9. Amended by [190-model-limit-cutoff-relaunches-on-fallback](../190-model-limit-cutoff-relaunches-on-fallback/spec.md) AC-1: a run over `retry_cost_limit_usd` cut off by such a limit gets no in-run retry but is relaunched on that model at the next tick through the launch decision. Given a strong-tier Claude stage (an ordinary chain stage, a
   rescue or a standing agent) whose model is blocked by a `model`-scope
   limit only,
   `quota.model_limit_fallback` true (default) and

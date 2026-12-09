@@ -108,7 +108,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   exception handling, no memory64, no tail calls. WAMR's sources are not the
   project's: they are not formatted, linted or held to the project's
   warnings.
-- AC-2. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: before `wamrc` compiles a module, the AOT compile script checks the memory limits its `.wasm` declares and fails the build on one that breaks the rule. **Two modes, chosen at build time.** The Kconfig choice
+- AC-2. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-12: the default mode is the one the spike chooses, `aot` only when the interpreter fails its rule and AOT passes it. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: before `wamrc` compiles a module, the AOT compile script checks the memory limits its `.wasm` declares and fails the build on one that breaks the rule. **Two modes, chosen at build time.** The Kconfig choice
   `PANELATOR_WASM_MODE` is `interp` (default: product spec 3.1 prefers the
   interpreter until the measurement says otherwise) or `aot`. `build.sh`
   takes it from the environment variable `PANELATOR_WASM_MODE` (unset:
@@ -195,7 +195,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   composes every tick whether or not a layer changed. A trap ends that
   placement only: state `error`, token `trap`, its layer no longer
   composed; the others run on.
-- AC-8. **A call over its budget has that frame skipped** (product spec
+- AC-8. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-12: the default of `PANELATOR_WIDGET_BUDGET_US` becomes the published per-call budget, no longer a draft. **A call over its budget has that frame skipped** (product spec
   3.2). In the live scene every call of `pn_update` has a budget of
   `PANELATOR_WIDGET_BUDGET_US` microseconds (default 4000) and every call of
   `pn_init`, which runs once for an instance, one of
@@ -213,7 +213,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   state is `error`, token `budget`. The other placements and the compositor
   are not delayed by more than the budget plus the time ending takes (AC-16
   bounds it on the board).
-- AC-9. **The compiled-in table.** A generator in `firmware/scripts/` turns
+- AC-9. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-2: the live scene is `firmware/scenes/<name>.json` when that file exists and the suite's otherwise, and a name both hold is refused. **The compiled-in table.** A generator in `firmware/scripts/` turns
   scene files of the suite into C tables at build time: the four scenes
   for AC-10, and the live scene, named by `PANELATOR_LIVE_SCENE` (default
   `spike`: the three widgets "as the board will run them", spec 107 AC-17).
@@ -253,7 +253,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
 
 **On the device** (product spec 3, 3.2)
 
-- AC-11. Amended by [183-flip-wait-outside-the-frame](../183-flip-wait-outside-the-frame/spec.md) AC-2: the panel's `present` task, which only waits for the flip, is also on core 1. **The render task runs the widgets.** The Kconfig choice
+- AC-11. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-3 and AC-4: a calls line for each live placement follows each status line, and a module line for each embedded module follows the runtime line. Amended by [183-flip-wait-outside-the-frame](../183-flip-wait-outside-the-frame/spec.md) AC-2: the panel's `present` task, which only waits for the flip, is also on core 1. **The render task runs the widgets.** The Kconfig choice
   `PANELATOR_CONTENT` is `widgets` (default) or `pattern` (spec 123's test
   pattern, kept for bringing up a panel). With `widgets`, each frame of
   spec 123 AC-9's loop is: step the live scene at the frame's number
@@ -286,7 +286,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   `espressif/idf` are unchanged. Amending spec 106 AC-6: `check-host.sh`
   likewise builds the widgets first, covers the new portable sources with
   clang-tidy, and runs the host tests of AC-14.
-- AC-13. **CI and the HIL workflow.** Amending spec 106 AC-7: the `test`
+- AC-13. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-5, AC-6 and AC-12: `hil.yml` gains the dispatch inputs `scene` and `budget_us`, a run is named `hil` only in the default mode with `spike` and no budget, only a `hil` run stores the last-good image, and the default mode is the chosen one. **CI and the HIL workflow.** Amending spec 106 AC-7: the `test`
   job's firmware build step, under the condition it has today, builds both
   modes (two runs of `build.sh`), after a step that restores
   `~/.cache/panelator-wamrc` with `actions/cache` keyed by the hash of
@@ -342,7 +342,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   hundred bytes each, assembled at build time by a small binary of the
   Rust workspace using the `wat` crate the test host already depends on;
   their bytes are not committed.
-- AC-15. **What the HIL suite expects is configuration.**
+- AC-15. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-7: the harness takes `--scene` and `--budget-us`, `runtime-boot` expects the scene file's number of placements, and `board.json` gains `spike.window_s`. **What the HIL suite expects is configuration.**
   `tools/hil/board.json` gains `expected.runtime`:
   `{ "placements": 3, "live_scene": "spike", "budget_us": 4000, "budget_slack_us": 1000, "scenes": ["spike-clock", "spike-scroll", "spike-image", "spike"] }`
   and the timeouts `runtime` (15 s) and `conformance` (120 s). `lines.ts`
