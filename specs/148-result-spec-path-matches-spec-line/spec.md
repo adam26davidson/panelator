@@ -85,7 +85,7 @@ repository layout, for no gain over the test.
 
 ## 3. Acceptance criteria
 
-- AC-1. **One schema for the path.** Given the change, when
+- AC-1. Amended by [187-one-schema-registry-from-the-directory](../187-one-schema-registry-from-the-directory/spec.md) AC-1: `validate.ts` registers `spec-path` because `spec-path.json` is in the schema directory, not through `SchemaName` and `NAMES`. **One schema for the path.** Given the change, when
   `schemas/scheduler/spec-path.json` is read, then it is a JSON Schema
   (draft 2020-12, `$id` `spec-path.json`) of `type: string` with
   `pattern` `^specs/[0-9]{3}-[a-z0-9][a-z0-9-]*/spec\.md$` and a
