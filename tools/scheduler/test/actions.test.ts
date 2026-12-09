@@ -93,6 +93,27 @@ it('settles a pending row that follows a torn line and reports the torn line (sp
  const reports=(await readJsonLines<{kind:string;file:string}>(paths.serviceLog)).filter(r=>r.kind==='jsonl-skipped-lines');
  expect(reports.length).toBeGreaterThan(0);expect(reports.every(r=>r.file===paths.actionsLog)).toBe(true);
 });
+it("the action log's settle writes back what its read returned (spec 198 AC-1)",async()=>{
+ const paths=statePaths(await mkdtemp(join(tmpdir(),'actions-')));await ensureStateDirs(paths);
+ const log=new ActionLog(paths.actionsLog,paths);
+ const base={agent:'test',run_id:'run',kind:'set_parameter',args:{name:'system_work_share',value:0.5},why:'Adjust the balance of system work',undo:null};
+ const A={...base,id:'a',at:'2026-11-13T10:00:00.000Z',status:'applied'};
+ const B={...base,id:'b',at:'2026-11-13T11:00:00.000Z',status:'pending'};
+ const C={...base,id:'c',at:'2026-11-13T12:00:00.000Z',status:'pending'};
+ const lines=[JSON.stringify(A),'\u0000'.repeat(12),'\u0000'.repeat(7)+JSON.stringify(B),'{"id":"x","at":"2026-11-13T2','',JSON.stringify(C)];
+ writeFileSync(paths.actionsLog,lines.join('\n')+'\n');
+ await log.markStalePending();
+ const failed=(r:object)=>({...r,status:'failed',reason:'interrupted before settlement'});
+ const text=readFileSync(paths.actionsLog,'utf8');
+ expect(text).toBe([A,failed(B),failed(C)].map(r=>JSON.stringify(r)+'\n').join(''));
+ expect(text).not.toContain('\u0000');
+ const reports=async()=>(await readJsonLines<{kind:string;file:string;skipped:number;recovered:number;lines:number[]}>(paths.serviceLog)).filter(r=>r.kind==='jsonl-skipped-lines'&&r.file===paths.actionsLog);
+ const first=await reports();
+ expect(first.length).toBeGreaterThan(0);
+ expect(first[0]).toMatchObject({skipped:2,recovered:1,lines:[2,3,4]});
+ await log.list();
+ expect((await reports()).length).toBe(first.length);
+});
 describe("action loaders reject malformed actions.yaml (spec 161)",()=>{
  const valid={level:1,description:'A kind.'};
  const write=async(content:string|object)=>{
