@@ -118,12 +118,20 @@ static void test_maximal_values_fit(void) {
                    .overruns = UINT32_MAX,
                    .stopped = UINT32_MAX,
                    .present_us_max = UINT32_MAX,
-                   .flip_us_max = UINT32_MAX};
+                   .flip_us_max = UINT32_MAX,
+                   .net = "wifi",
+                   .connects = UINT32_MAX,
+                   .rx = UINT64_MAX,
+                   .rx_bytes = UINT64_MAX,
+                   .rx_malformed = UINT64_MAX,
+                   .tx = UINT64_MAX,
+                   .tx_bytes = UINT64_MAX,
+                   .tx_skipped = UINT64_MAX};
   int n = pc_format_status(buf, sizeof buf, &s);
   TEST_ASSERT_GREATER_THAN_INT(0, n);
   TEST_ASSERT_LESS_THAN_INT((int)PC_LINE_MAX, n);
   /* Nothing is cut off the end. */
-  const char* last = " present_us_max=4294967295 flip_us_max=4294967295";
+  const char* last = " tx_skipped=18446744073709551615";
   TEST_ASSERT_EQUAL_STRING(last, buf + n - (int)strlen(last));
 }
 

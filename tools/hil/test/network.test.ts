@@ -51,7 +51,7 @@ describe("what the suite expects of the relay (AC-13)", () => {
   it("is configuration", () => {
     expect(config.expected.relay).toEqual({
       path: "/relay-stub", down_rate: 20, down_size: 1024, up_rate: 5, up_size: 64, rate_tolerance: 0.1, fps_tolerance: 1.5, down_s: 15,
-      core1_tasks: ["render", "IDLE1", "ipc1"], unpinned_tasks: [],
+      core1_tasks: ["render", "present", "IDLE1", "ipc1"], unpinned_tasks: [],
     });
     expect(config.timeouts_s).toMatchObject({ wifi: 45, relay_connect: 45, reconnect: 45, liveness: 45 });
   });

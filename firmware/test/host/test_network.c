@@ -394,7 +394,7 @@ static void test_longest_lines_fit(void) {
   };
   const int n = pc_format_status(buf, sizeof buf, &status);
   TEST_ASSERT_GREATER_THAN_INT(0, n);
-  TEST_ASSERT_NOT_NULL(strstr(buf, " stopped=4294967295 net=wifi connects=4294967295 rx=18446744073709551615 rx_bytes="));
+  TEST_ASSERT_NOT_NULL(strstr(buf, " flip_us_max=0 net=wifi connects=4294967295 rx=18446744073709551615 rx_bytes="));
   TEST_ASSERT_EQUAL_INT(-1, pc_format_status(buf, (size_t)n, &status));
 }
 
