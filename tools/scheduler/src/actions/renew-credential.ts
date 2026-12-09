@@ -20,7 +20,7 @@ export const renewCredentialKind: ActionKind = {
     const result = await runCheck(entry, cr.probe);
     cr.onResult?.(entry.name, result);
     if (result.status === "failed") return fail(`check failed after renewal: ${result.reason}`);
-    // `skipped` is a command check spec 069 has not built yet: the renew command exited 0, so the probe still records the new expiry.
+    if (result.status === "skipped") return fail(`check skipped after renewal: ${result.reason}`);
     if (typeof entry.expiry === "object") {
       const probe = await runThroughShim(entry, entry.expiry.probe.split(/\s+/), { ...cr.shim, timeoutMs: 60_000 });
       const at = probe.output.split("\n").pop()?.trim() ?? "";

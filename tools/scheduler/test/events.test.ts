@@ -357,7 +357,7 @@ describe("a request's send and answer events (spec 068 AC-3)", () => {
     ["denied", "denied", "telegram"],
     ["approved", "approved", "issue"],
     ["declined", "declined", "telegram"],
-    ["text", "done (not checked: wrapper not built)", "issue"],
+    ["text", "done (not checked: aws: off: no aws block in agents/scheduler.yaml)", "issue"],
     ["text", "done (unverified: x is not in the catalogue)", "issue"],
   ] as const)("records an answer with outcome %s as one contact with the request", async (outcome, answer, channel) => {
     const p = await fresh();
