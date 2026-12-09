@@ -255,9 +255,11 @@ cost)
   and after it, and the four runs are repeated on the firmware that judges.
   *The panel's configuration* is the panel's size, chain, scan, driver,
   clock, colour depth, refresh rate and brightness, as `board.json` and the
-  panel line give them; which core does which part of the render work is
-  firmware, and may change when the networking task keeps its core and
-  condition 1 of AC-8 still holds *(agent's call)*. Given the first
+  panel line give them; all render work stays on the render core (product spec
+  section 3: rendering pinned to one core, networking to the other); work
+  may be rearranged only within the render core and the render task, and
+  splitting rendering across cores is not allowed here (AC-14's escalation
+  may offer it to the maintainer). Given the first
   measurement chooses no mode, the profiling and optimization of AC-16 come
   before judging. Once a mode is chosen and AC-12 is applied, two confirmation runs on the
   PR's head: the `hil` check (the chosen mode, `spike`, the published
@@ -384,7 +386,8 @@ cost)
   4. **The speed-ups.** From the profile, the implementation makes firmware
      changes within AC-10's limits (the widget host and its host functions,
      the layer copy, the compositor, the present path, sdkconfig, WAMR's
-     build options, where memory lives, the use of the second core), each
+     build options, where memory lives, the order of work within the render
+     task on the render core), each
      committed separately and logged with the numbers before and after it
      from a dispatched run, as AC-10 says. A change that makes no mode
      faster is reverted, and the dev-log keeps its numbers.
@@ -471,7 +474,9 @@ The implementation's file scope:
   `components/panelator_core/` (the calls and module line texts);
   `components/wasm/` (per-placement timing and counts, AC-3);
   `test/host/` (the host tests of AC-3 and AC-4); `README.md`. Under AC-10
-  and AC-16, any firmware source (`firmware/components/wasm/` among them),
+  and AC-16, any firmware source (`firmware/components/wasm/`,
+  `firmware/main/wasm/` and `firmware/components/panelator_core/wasm/`
+  among them),
   `firmware/main/Kconfig.projbuild` (the profiling option),
   `sdkconfig.defaults` and `sdkconfig.defaults.aot`.
   Given `aot` is chosen, the files that set the default mode (AC-12).
@@ -484,6 +489,11 @@ The implementation's file scope:
   `env:` and are validated before use, that only a `hil` run stores a
   last-good image, and that triggers, permissions, the fork rule and
   concurrency are unchanged.
+- `firmware/main/wasm/` and `firmware/components/panelator_core/wasm/`,
+  sensitive paths (`firmware/**/wasm/**`; the live render loop, where
+  linear memory and AOT code live, the drawing primitives and the layer
+  copy): the security review checks that every bounds check on a module's
+  memory is kept and that every call is still bounded by the budget.
 - `firmware/components/wasm/`, a sensitive path (`firmware/**/wasm/**`):
   the security review checks that timing and counting add no path by which
   a module's call is not bounded, and that a call over its budget is still
