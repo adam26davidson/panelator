@@ -14,6 +14,8 @@ import { writeDiskSweep } from "../src/service/sweep.ts";
 import { awsWorld } from "./helpers/aws.ts";
 import { writeLedger, writeCost } from "../src/aws/book.ts";
 import { readFileSync } from "node:fs";
+import { ActionLog } from "../src/actions/log.ts";
+import { ServiceLog } from "../src/service/log.ts";
 
 const NOW = new Date("2026-11-14T12:00:00Z");
 
@@ -358,4 +360,46 @@ it("has the prompt read the summary, and pause on failed runs (spec 181 AC-5)", 
   ]) expect(text).toContain(words);
   expect(text).not.toContain("three consecutive failures");
   expect(text).not.toContain("tick summaries");
+});
+
+it("counts the action log's reports only while this build still finds the line (spec 204 AC-1)", () => {
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  expect(text).toContain("For `actions/log.jsonl` the reports count only while this build's `skipped_lines` names that file with the same offsets: the action log's next settle rewrites it without the lines its read skipped (service start over a torn log with a pending row reports them twice and then drops them), so earlier reports whose offsets this build no longer reports are no finding.");
+  expect(text).toContain("or two earlier ones");
+  expect(text).toContain("A single report with no earlier one is not yet a finding");
+});
+
+const tornActionLog = async (status: "pending" | "applied") => {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-action-torn-")));
+  await ensureStateDirs(paths);
+  const row = { id: "a", at: new Date().toISOString(), kind: "set_parameter", args: { name: "system_work_share", value: 0.5 }, agent: "test", run_id: "run", why: "Adjust the balance of system work", status, undo: null };
+  writeFileSync(paths.actionsLog, "\u0000".repeat(20) + "\n" + JSON.stringify(row) + "\n");
+  const service = new ServiceLog(paths.serviceLog);
+  return { paths, row, log: (r: Record<string, unknown>) => service.write(r) };
+};
+const actionReports = (rows: { kind?: unknown; file?: unknown }[], paths: { actionsLog: string }) =>
+  rows.filter((r) => r.kind === "jsonl-skipped-lines" && r.file === paths.actionsLog) as unknown as { offsets: number[] }[];
+
+it("shows the start-up pair for a torn action log without the line (spec 204 AC-2)", async () => {
+  const { paths, row, log } = await tornActionLog("pending");
+  await new ActionLog(paths.actionsLog, paths).markStalePending();
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }), log }, [], null, new Date(Date.now() + 60_000));
+  const reports = actionReports(input.service_log, paths);
+  expect(reports).toHaveLength(2);
+  expect(reports[0].offsets).toEqual([0]);
+  expect(reports[1].offsets).toEqual(reports[0].offsets);
+  expect(input.skipped_lines.filter((s) => s.file === paths.actionsLog)).toEqual([]);
+  expect(readFileSync(paths.actionsLog, "utf8")).toBe(JSON.stringify({ ...row, status: "failed", reason: "interrupted before settlement" }) + "\n");
+});
+
+it("shows a torn action-log line still there in this build and an earlier one (spec 204 AC-3)", async () => {
+  const { paths, log } = await tornActionLog("applied");
+  const build = () => buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }), log }, [], null, new Date(Date.now() + 60_000));
+  await build();
+  const second = await build();
+  const earlier = actionReports(second.service_log, paths);
+  expect(earlier).toHaveLength(1);
+  const current = second.skipped_lines.filter((s) => s.file === paths.actionsLog);
+  expect(current).toHaveLength(1);
+  expect(current[0].offsets).toEqual(earlier[0].offsets);
 });
