@@ -120,6 +120,8 @@ export interface DriverDeps {
   unitActive: (unit: string) => Promise<boolean>;
   stopUnit: (unit: string) => Promise<void>;
   now: () => Date;
+  /** Spec 192 AC-6: the wait between reads of a cancelled run; a setTimeout promise when absent. */
+  sleep?: (ms: number) => Promise<void>;
   log: (rec: Record<string, unknown>) => void;
   fetchOrigin: () => Promise<void>;
   /** Spec 059 test seam: reads free space for the pre-flight check; production leaves it unset (statfs). */
@@ -1629,20 +1631,49 @@ async function rerunHil(deps: DriverDeps, claim: Claim, head: string): Promise<v
   }
 }
 
-/** AC-17: re-run, once, each pending required check that has a run; a refusal or a missing run is logged (the fix input names them). */
+/** Spec 192 AC-17: cancel each pending check's workflow run, wait (bounded) for it to complete, re-run it once; refusals and errors are logged, never thrown. */
 async function rerunChecks(deps: DriverDeps, claim: Claim, sha: string): Promise<void> {
   const summary = await deps.gh.checks(sha, deps.cfg.required_checks);
   const required = deps.cfg.required_checks.length ? deps.cfg.required_checks : [...new Set(summary.runs.map((r) => r.name))];
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms)));
+  const byRun = new Map<number, { check: string; id: number }[]>();
   for (const name of required) {
-    const runs = summary.runs.filter((r) => r.name === name && r.status !== "completed");
     if (!summary.runs.some((r) => r.name === name)) deps.log({ kind: "rerun-check-missing", issue: claim.issue, sha, check: name });
-    for (const run of runs) {
-      try {
-        const ok = await deps.gh.rerequestCheckRun(run.id);
-        deps.log({ kind: ok ? "rerun-check" : "rerun-check-refused", issue: claim.issue, sha, check: name, id: run.id });
-      } catch (e) {
-        deps.log({ kind: "rerun-check-error", issue: claim.issue, sha, check: name, id: run.id, error: (e as Error).message });
+    for (const run of summary.runs.filter((r) => r.name === name && r.status !== "completed")) {
+      const m = run.details_url ? /\/actions\/runs\/(\d+)(?:\/|$)/.exec(run.details_url) : null;
+      if (!m) {
+        deps.log({ kind: "rerun-check-refused", issue: claim.issue, sha, check: name, id: run.id, reason: "no workflow run in details_url" });
+        continue;
       }
+      const list = byRun.get(Number(m[1])) ?? [];
+      list.push({ check: name, id: run.id });
+      byRun.set(Number(m[1]), list);
+    }
+  }
+  const statusOf = (e: unknown) => (e as { status?: number }).status;
+  for (const [runId, checks] of byRun) {
+    const each = (f: Record<string, unknown>) => { for (const c of checks) deps.log({ issue: claim.issue, sha, check: c.check, id: c.id, run_id: runId, ...f } as never); };
+    let reading = false;
+    try {
+      try {
+        await deps.gh.cancelWorkflowRun(runId);
+      } catch (e) {
+        if (statusOf(e) !== 409) throw e;
+      }
+      reading = true;
+      let done = false;
+      for (let i = 0; i < 24 && !done; i++) {
+        await sleep(5000);
+        done = (await deps.gh.workflowRun(runId)).status === "completed";
+      }
+      if (!done) { each({ kind: "rerun-check-refused", reason: "cancel did not complete within 120 s" }); continue; }
+      reading = false;
+      await deps.gh.rerunWorkflowRun(runId);
+      each({ kind: "rerun-check" });
+    } catch (e) {
+      const st = statusOf(e);
+      if (!reading && (st === 404 || st === 409 || st === 422)) each({ kind: "rerun-check-refused", reason: "not re-runnable" });
+      else each({ kind: "rerun-check-error", error: (e as Error).message });
     }
   }
 }

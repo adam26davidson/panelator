@@ -144,17 +144,10 @@ export class GitHubClient {
     await this.octokit.request("PATCH /repos/{owner}/{repo}/issues/{issue_number}", { ...this.base, issue_number: issue, body });
   }
 
-  /** False when GitHub refuses to re-run the check (404 gone, 409 or 422 not re-runnable), true once accepted; any other error is thrown. */
-  async rerequestCheckRun(id: number): Promise<boolean> {
-    try {
-      // No client retry: a 409 or 422 will not change on a second try, and the caller logs any error.
-      await this.octokit.request("POST /repos/{owner}/{repo}/check-runs/{check_run_id}/rerequest", { ...this.base, check_run_id: id, request: { retries: 0 } });
-      return true;
-    } catch (e) {
-      const status = (e as { status?: number }).status;
-      if (status === 404 || status === 409 || status === 422) return false;
-      throw e;
-    }
+  /** Spec 192 AC-7: one workflow run's status and conclusion (a read under the App's actions permission). */
+  async workflowRun(runId: number): Promise<{ status: string; conclusion: string | null }> {
+    const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/actions/runs/{run_id}", { ...this.base, run_id: runId });
+    return { status: String(data.status), conclusion: data.conclusion ?? null };
   }
 
   /** Spec 101 AC-2: re-run the failed jobs of one workflow run (actions: write). False on 404, 409 or 422; any other error is thrown. */

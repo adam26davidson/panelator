@@ -653,12 +653,21 @@ describe("driver: questions (spec 006 AC-12, AC-13, AC-17)", () => {
     expect(logEvents(paths)).toEqual(["asked", "sent"]);
   }, 60_000);
 
-  it("re-runs a check pending six hours, then runs a fix whose input names it (AC-17)", async () => {
-    const { deps, claim, gh, paths, sha } = await setup(() => ({ fix: [] }), (sha) => ghRoutes(sha, { checks: [{ id: 42, name: "test", status: "queued", conclusion: null }] }));
+  it("re-runs a check pending six hours by cancelling then re-running its workflow run, then runs a fix whose input names it (AC-17)", async () => {
+    const run = (sha: string): Route[] => [
+      { method: "POST", path: /^\/repos\/o\/r\/actions\/runs\/500\/cancel$/, reply: () => ({ status: 202, body: {} }) },
+      { method: "GET", path: /^\/repos\/o\/r\/actions\/runs\/500$/, reply: () => ({ body: { id: 500, status: "completed", conclusion: "cancelled" } }) },
+      { method: "POST", path: /^\/repos\/o\/r\/actions\/runs\/500\/rerun$/, reply: () => ({ status: 201, body: {} }) },
+      ...ghRoutes(sha, { checks: [{ id: 42, name: "test", status: "queued", conclusion: null, details_url: "https://github.com/o/r/actions/runs/500/job/600" }] }),
+    ];
+    const { deps, claim, gh, paths, sha } = await setup(() => ({ fix: [] }), run);
+    deps.sleep = async () => {};
     const c = at(claim, { stage: "verify", plan: plan as never, pr: { number: 9, head_sha: sha }, pendingSince: new Date(Date.now() - 7 * 3_600_000).toISOString() });
     await writeClaim(paths, c);
     const r = await step(deps, c);
-    expect(writes(gh)).toContain("POST /repos/o/r/check-runs/42/rerequest");
+    const w = writes(gh);
+    expect(w.filter((x) => x.includes("/actions/runs/"))).toEqual(["POST /repos/o/r/actions/runs/500/cancel", "POST /repos/o/r/actions/runs/500/rerun"]);
+    expect(w.some((x) => x.includes("rerequest"))).toBe(false);
     expect(r.claim.state).toMatchObject({ stage: "fix", checksRerun: true });
     await step(deps, r.claim);
     expect(inputOf(paths, "7-fix-").fix_input).toMatch(/Required checks test have been pending for 6 hours/);
