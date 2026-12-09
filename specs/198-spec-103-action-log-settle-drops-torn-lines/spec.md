@@ -58,6 +58,8 @@ today.
 
 ### The decision on point 1
 
+> Amended by [204-action-log-torn-finding-needs-current-read](../204-action-log-torn-finding-needs-current-read/spec.md) AC-1: the rule no longer fires for lines the settle has removed, because the action log's reports count only while this build still reports them.
+
 *(agent's call)* The text follows the code; `settle` keeps rewriting the log
 from the rows it read and drops the lines that did not parse. The issue
 offered a second option, having `settle` copy every unparseable line back
@@ -148,7 +150,7 @@ its own is not decided here (section 2).
   action log, which `ActionLog.settle` rewrites from its tolerant read
   (AC-1). The scheduler repairs no other JSONL file, and no command repairs
   any (marks spec 103 section 2).
-- AC-3. **The action log's reports point at a line only until the next
+- AC-3. Amended by [204-action-log-torn-finding-needs-current-read](../204-action-log-torn-finding-needs-current-read/spec.md) AC-1: the rule no longer fires for lines the settle has removed, because the action log's reports count only while this build still reports them. **The action log's reports point at a line only until the next
   settle.** Spec 103 AC-2's offsets and lines locate a skipped or recovered
   line in the action log only until the next settle rewrites the file; and
   spec 103 AC-4's rule (the same offsets in two or more reports) normally
