@@ -281,6 +281,8 @@ record, not a new one.
 
 ## 5. Interfaces and files
 
+> Amended by [192-pending-check-rerun-cancels-then-reruns](../192-pending-check-rerun-cancels-then-reruns/spec.md) AC-7: rerequestCheckRun is removed once rerunChecks no longer calls it.
+
 - `tools/scheduler/test/loop.test.ts`: the spec 042 AC-4 case's wait (AC-1)
   and the other short-bounded wait loops of the file.
 - `tools/scheduler/src/github/client.ts`: `rerunFailedJobs(runId): Promise<boolean>`
