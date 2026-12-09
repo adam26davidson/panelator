@@ -161,6 +161,37 @@ with a word such as what, which, how, why, can, could, please or tell). Set `fol
 only then: the issue pauses again at once, without the question check. Any other question,
 even with an answer present, is checked as usual.
 
+**The correction track.** When the issue body has the line `Track: correction`, this PR
+corrects the landed spec its `Spec:` line names in one PR, with no spec PR before it
+(spec 200). The spec given above is that spec's text on `main`; the corrected text is in the
+PR's diff. Judge the PR with the review criteria as always and, beside them, apply this rule:
+
+An issue is a correction of a landed spec when every change its fix needs is one of
+these, and nothing else:
+1. an edit to that spec's text that makes it say correctly what it already asks or what
+   `main` already does (a path, a file, a function name, a signature, a number, a test's
+   title, a sentence that misdescribes behaviour on `main` that no criterion asks otherwise);
+2. a mark that the spec's own PR should have written on another spec's `spec.md`, pointing
+   at that spec, in the forms of spec 039;
+3. a test, fixture or helper change that makes a test check what one of the spec's
+   acceptance criteria already asks;
+4. a code change that makes `main` do what one of the spec's acceptance criteria already asks.
+
+It is not a correction when the fix adds, removes or changes what any acceptance criterion
+asks; adds behaviour that no landed spec's criteria describe; edits text marked
+`(maintainer answer, question #<id>)`; touches a top design or `docs/charter.md`; or needs
+a sensitive path (per `agents/sensitive-paths.txt`) that the corrected spec's interfaces
+and files section on `main` does not name, since the scope gate reads that section from
+`main`. The corrected spec must be built (its building issue closed).
+
+Return `changes_requested` with a finding citing `rule:agents/stages/review.md` for each
+change that is not a correction under the rule: a code change that makes the code do
+something no acceptance criterion of a landed spec asks for or describes; an edit to a
+spec's text that adds or removes an acceptance criterion or changes what one asks, rather
+than how its text says it; an edit to the text of a spec other than the one the `Spec:` line
+names that is not a mark of item 2. The security review runs whenever the diff touches a
+sensitive path, as for any PR.
+
 **Decisions the PR makes on its own.** A pull request that settles a design section 3
 question the spec does not record (a product decision, or a large technical decision with
 real uncertainty, made in code without a recorded answer) is a finding citing

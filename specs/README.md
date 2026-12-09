@@ -65,3 +65,8 @@ leaves the mark's clause to spec NNN. A plain mark on a spec not yet built means
 its own build carries out the amendment. The spec-scope gate allows another spec's `spec.md` only when the new
 spec links to it, and the spec review checks that every change there is such a
 mark.
+
+A correction-track implementation PR edits the text of the landed spec it
+corrects in place, without a mark: a correction supersedes nothing, and the PR
+and git history keep the earlier text. Every other change to what a landed spec
+asks is a new spec that marks the earlier text as above (ADR 0009, ADR 0025).

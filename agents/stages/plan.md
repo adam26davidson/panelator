@@ -68,8 +68,38 @@ intended, so do not put work that belongs to another domain under
 `backend` to avoid it. If the spec cannot be implemented as written, set verdict to spec_gap and
 list precise questions; the spec stage answers them. Do not guess past a gap in the spec.
 
+**The correction track (spec 200).** When the issue body has the line `Track: correction`,
+the issue was filed as a correction of the spec its `Spec:` line names, to land as one
+implementation PR with no spec PR first. Check the issue against this rule:
+
+An issue is a correction of a landed spec when every change its fix needs is one of
+these, and nothing else:
+1. an edit to that spec's text that makes it say correctly what it already asks or what
+   `main` already does (a path, a file, a function name, a signature, a number, a test's
+   title, a sentence that misdescribes behaviour on `main` that no criterion asks otherwise);
+2. a mark that the spec's own PR should have written on another spec's `spec.md`, pointing
+   at that spec, in the forms of spec 039;
+3. a test, fixture or helper change that makes a test check what one of the spec's
+   acceptance criteria already asks;
+4. a code change that makes `main` do what one of the spec's acceptance criteria already asks.
+
+It is not a correction when the fix adds, removes or changes what any acceptance criterion
+asks; adds behaviour that no landed spec's criteria describe; edits text marked
+`(maintainer answer, question #<id>)`; touches a top design or `docs/charter.md`; or needs
+a sensitive path (per `agents/sensitive-paths.txt`) that the corrected spec's interfaces
+and files section on `main` does not name, since the scope gate reads that section from
+`main`. The corrected spec must be built (its building issue closed).
+
+When it holds, plan the issue as usual: a task's files may include the corrected spec's
+`spec.md` and the `spec.md` of any other spec that takes a mark of item 2. When the fix is not
+a correction, return `{ "verdict": "spec_first", "reason": "...", "findings": [] }`, with no
+`domain` and no `tasks`, saying why: the issue loses its `Spec:` and `Track:` lines and the
+spec stage writes a new spec for it. A gap in the corrected spec itself is a `spec_gap` as on
+any issue. `spec_first` on an issue without the line fails the plan.
+
 Write the JSON result to {{result_path}} with the shape
 { "verdict": "ready" | "spec_gap", "domain": "...", "tasks": [{ "id": "T1", "description": "...", "files": ["..."] }], "questions": ["..."], "findings": [] }
+or, on the correction track only, { "verdict": "spec_first", "reason": "...", "findings": [] },
 and nothing else. Do not modify files in the repository.
 If you have no tool that can write files, give the result instead as the last thing in your
 final message: the JSON object alone, with nothing after it. The scheduler reads it from there.
