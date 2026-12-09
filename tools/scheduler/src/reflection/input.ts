@@ -132,16 +132,47 @@ export function questionOutcomes(db: DatabaseSync, since: string) {
   });
 }
 
-/** The squash commit that added `path` ends with `(#<pr>)`; the oldest one names the spec's PR. */
-function addedByPr(repo: string, path: string): number | null {
+interface Adding { hash: string | null; pr: number | null; issue: number | null; code: boolean }
+const NONE: Adding = { hash: null, pr: null, issue: null, code: false };
+const gitOut = (repo: string, args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+
+/**
+ * The oldest commit that added `path` (spec 202): its hash, the PR its squash subject ends with `(#<pr>)`,
+ * the issue a scheduler subject names before it, and whether it changed a path outside `specs/` and `docs/`.
+ * A failing git command gives no subject, no hash and no code.
+ */
+function adding(repo: string, path: string): Adding {
+  let line: string;
   try {
-    const subjects = execFileSync("git", ["log", "--diff-filter=A", "--format=%s", "--", path], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n");
-    const m = /\(#(\d+)\)\s*$/.exec(subjects.at(-1) ?? "");
-    return m ? Number(m[1]) : null;
-  } catch { return null; }
+    line = gitOut(repo, ["log", "--diff-filter=A", "--format=%H %s", "--", path]).trim().split("\n").at(-1) ?? "";
+  } catch { return NONE; }
+  const m = /^([0-9a-f]{40}) (.*)$/.exec(line);
+  if (!m) return NONE;
+  const [, hash, subject] = m as unknown as [string, string, string];
+  const pr = /\(#(\d+)\)\s*$/.exec(subject);
+  const issue = /\bissue #(\d+)\)\s*\(#\d+\)\s*$/.exec(subject);
+  let code = false;
+  try {
+    code = gitOut(repo, ["show", "--name-only", "--format=", hash]).split("\n").some((f) => f.trim() !== "" && !f.startsWith("specs/") && !f.startsWith("docs/"));
+  } catch { /* no code */ }
+  return { hash, pr: pr ? Number(pr[1]) : null, issue: issue ? Number(issue[1]) : null, code };
 }
 
-function designTree(root: string, db: DatabaseSync, issues: Awaited<ReturnType<GitHubClient["listIssues"]>>, botLogin: string) {
+/** The status paragraph's `for issue(s) #<n>`: from the `Status:` line to the first empty or `Class:` line. */
+function statusIssue(text: string): number | null {
+  const lines = text.split("\n");
+  const from = lines.findIndex((l) => l.startsWith("Status:"));
+  if (from < 0) return null;
+  const para: string[] = [];
+  for (const l of lines.slice(from)) {
+    if (para.length && (l.trim() === "" || l.startsWith("Class:"))) break;
+    para.push(l);
+  }
+  const m = /\bfor issues? #(\d+)/i.exec(para.join(" "));
+  return m ? Number(m[1]) : null;
+}
+
+async function designTree(root: string, db: DatabaseSync, issues: Awaited<ReturnType<GitHubClient["listIssues"]>>, botLogin: string, gh: ReflectionDeps["gh"]) {
   const designs = [...designTreeReport(root, { issues, botLogin })].map(([path, entries]) => ({
     path,
     children: entries.map((e) => e.kind === "file"
@@ -149,16 +180,33 @@ function designTree(root: string, db: DatabaseSync, issues: Awaited<ReturnType<G
       : { kind: "planned" as const, slug: e.slug!, title: e.title ?? e.slug!, issue: e.recordedIssue ?? null, done: e.done ?? false, dead: e.dead ?? false }),
   }));
   const merges = rows(db, "SELECT * FROM events WHERE kind = 'merge'");
+  const open = new Set(issues.filter((i) => i.state === "open").map((i) => i.number));
+  // One GitHub question per issue in a build (spec 202 AC-2); a throw reads as no state.
+  const asked = new Map<number, Promise<Awaited<ReturnType<ReflectionDeps["gh"]["issue"]>>>>();
+  const ask = (n: number) => {
+    if (!asked.has(n)) asked.set(n, (async () => { try { return await gh.issue(n); } catch { return null; } })());
+    return asked.get(n)!;
+  };
   const specs: { path: string; status: string | null; issue: number | null; implemented: boolean | null }[] = [];
   const dir = join(root, "specs");
   for (const name of existsSync(dir) ? readdirSync(dir).sort() : []) {
     const path = `specs/${name}/spec.md`;
     if (!existsSync(join(root, path))) continue;
-    const pr = addedByPr(root, path);
-    const issue: number | null = merges.find((m) => pr !== null && m.payload.pr === pr)?.issue ?? null;
-    // Implemented: a merge for the issue other than the PR that added the spec.
-    const implemented = issue === null ? null : merges.some((m) => m.issue === issue && m.payload.pr !== pr);
-    specs.push({ path, status: parseSpec(readFileSync(join(root, path), "utf8")).status ?? null, issue, implemented });
+    const text = readFileSync(join(root, path), "utf8");
+    const add = adding(root, path);
+    // The issue: the adding commit's subject, a merge event of the adding PR, then the status paragraph (spec 202 AC-1).
+    const byPr = add.pr === null ? undefined : merges.find((m) => m.payload.pr === add.pr)?.issue;
+    const issue: number | null = add.issue ?? byPr ?? statusIssue(text);
+    let implemented: boolean | null = null;
+    if (issue !== null) {
+      // A merge for the issue other than the adding PR, the build carried by the adding commit, then GitHub (AC-2).
+      implemented = merges.some((m) => m.issue === issue && m.payload.pr !== add.pr) || add.code;
+      if (!implemented && !open.has(issue)) {
+        const s = await ask(issue);
+        implemented = s !== null && s.state === "closed" && s.stateReason === "completed" && s.pullRequests.some((p) => p !== add.pr);
+      }
+    }
+    specs.push({ path, status: parseSpec(text).status ?? null, issue, implemented });
   }
   return { designs, specs };
 }
@@ -203,7 +251,7 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
       open_bot_issues: issues.filter((i) => i.state === "open" && i.author === d.botLogin).map((i) => ({ number: i.number, title: i.title, labels: i.labels, age_days: Math.floor((now.getTime() - Date.parse(i.createdAt)) / DAY) })),
       findings_pending: { queued: pendingCount(queue, cursor, triage), triage_by_outcome: outcomes },
     };
-    if (def.name === "delivery-reflection") input.design_tree = designTree(root, db, issues, d.botLogin);
+    if (def.name === "delivery-reflection") input.design_tree = await designTree(root, db, issues, d.botLogin, d.gh);
     if (def.name === "charter-reflection") {
       const text = existsSync(join(root, CHARTER)) ? readFileSync(join(root, CHARTER), "utf8") : "";
       input.charter = text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).map((p, i) => ({ n: i + 1, text: p }));
