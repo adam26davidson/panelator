@@ -12,7 +12,8 @@
         "verdict": {
           "enum": [
             "revised",
-            "question"
+            "question",
+            "correction"
           ]
         },
         "spec_path": { "$ref": "spec-path.json" },
@@ -57,6 +58,29 @@
               "spec_path": true,
               "pr_number": true,
               "head_sha": true
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "correction"
+              }
+            },
+            "required": [
+              "verdict"
+            ]
+          },
+          "then": {
+            "required": [
+              "spec_path"
+            ],
+            "not": {
+              "anyOf": [
+                { "required": ["pr_number"] },
+                { "required": ["head_sha"] }
+              ]
             }
           }
         },

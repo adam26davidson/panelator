@@ -12,3 +12,25 @@ export function specPathFromIssueBody(body: string): string | null {
 export function withSpecPath(body: string, path: string): string {
   return body.replace(SPEC_LINE, (line, old: string) => line.replace(old, path));
 }
+
+const TRACK_LINE = /^Track:\s*correction\s*$/m;
+
+/** Spec 200 AC-1: the issue's track: `correction` only with a `Track: correction` line and a valid `Spec:` line. */
+export function trackFromIssueBody(body: string): "correction" | "spec-first" {
+  return TRACK_LINE.test(body) && specPathFromIssueBody(body) !== null ? "correction" : "spec-first";
+}
+
+/** Spec 200 AC-1: the body with its `Spec:` line and its `Track:` line removed; every other byte is kept. */
+export function withoutCorrectionTrack(body: string): string {
+  return dropLine(dropLine(body, new RegExp(`^Spec:[ \\t]*${SPEC_PATH_PATTERN}[ \\t]*$`, "m")), /^Track:.*$/m);
+}
+
+/** The body without the first line `line` matches, and without that line's own line break. */
+function dropLine(body: string, line: RegExp): string {
+  const m = line.exec(body);
+  if (!m) return body;
+  const start = m.index, end = start + m[0].length;
+  if (body[end] === "\n") return body.slice(0, start) + body.slice(end + 1);
+  if (start > 0 && body[start - 1] === "\n") return body.slice(0, start - 1) + body.slice(end);
+  return body.slice(0, start) + body.slice(end);
+}

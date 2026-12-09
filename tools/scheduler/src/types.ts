@@ -115,7 +115,8 @@ export interface EscalationOnly {
 }
 
 export interface SpecResult {
-  verdict: "revised" | "question";
+  /** Spec 200 AC-3: `correction` names the landed spec the issue corrects, with no PR. */
+  verdict: "revised" | "question" | "correction";
   spec_path?: string;
   pr_number?: number;
   head_sha?: string;
@@ -156,9 +157,11 @@ export interface PlanTask {
 }
 
 export interface PlanResult {
-  verdict: "ready" | "spec_gap";
+  /** Spec 200 AC-5: `spec_first` refuses the correction track, with `reason` and without `domain` or `tasks`. */
+  verdict: "ready" | "spec_gap" | "spec_first";
   domain: string;
   tasks: PlanTask[];
+  reason?: string;
   questions?: string[];
   escalation?: Question;
   findings?: Finding[];

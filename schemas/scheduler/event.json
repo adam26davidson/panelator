@@ -177,6 +177,9 @@
           },
           "work": {
             "type": "string"
+          },
+          "track": {
+            "const": "correction"
           }
         },
         "required": [
