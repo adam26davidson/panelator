@@ -194,7 +194,7 @@ of them); a reply to one is handled by spec 099 AC-7.
 
 **Collapsing repeats** (spec 001 AC-27, amended)
 
-- AC-5. **Each condition notifies once, then at most daily while it lasts.**
+- AC-5. Amended by [203-spec-102-suppressed-repeat-writes-no-log-line](../203-spec-102-suppressed-repeat-writes-no-log-line/spec.md) AC-1: a collapsed repeat resolves to `{ channel: "suppressed" }` and writes no service-log line, so the log holds no `channel: "suppressed"`. **Each condition notifies once, then at most daily while it lasts.**
   `rateLimited(inner, hours, clock)` becomes
   `rateLimited(inner, { hours, repeatHours, path }, clock)`: the window for
   an identity is `repeatHours` when its gate is one of the lasting-condition
