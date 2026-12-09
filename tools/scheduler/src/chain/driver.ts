@@ -948,10 +948,10 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
       firstRun = { model: launch.model, harness: launch.harness };
     }
   }
-  const postponed = async (reason: string): Promise<ChainEvent> => {
+  const postponed = async (reason: string, at?: string): Promise<ChainEvent> => {
     // Spec 015 AC-1: a postponed run leaves no unpushed rebase behind.
     await undoRebase();
-    const until = await waitAfterLimit(deps.paths, primaryHarness, primaryModel, deps.now());
+    const until = at ?? await waitAfterLimit(deps.paths, primaryHarness, primaryModel, deps.now());
     return { type: "stage_failed", stage, reason, postpone: true, until };
   };
 
@@ -1141,6 +1141,16 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
       const toModel = modelLimitFallback(await readBook(deps.paths), { tier: retryDef.tier, harness: primaryHarness, model: primaryModel }, quota, deps.now());
       const retry = retryDecision(retryDef, out.judgement, out.usage.cost_usd ?? 0, deps.cfg.retry_cost_limit_usd, toModel);
       if (retry.kind === "postpone") return postponed(out.reason ?? out.outcome);
+      if (retry.kind === "relaunch") {
+        if (state.fallbackWrongKind) {
+          deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, reason: "fallback returned a conversation turn before; waiting for the primary" });
+          return postponed(out.reason ?? out.outcome);
+        }
+        // Spec 190 AC-1: over the cost cap there is no in-run retry; the next tick's launch decision moves the stage.
+        const until = deps.now().toISOString();
+        deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, until, reason: `run cost ${out.usage.cost_usd ?? 0} is over retry_cost_limit_usd ${deps.cfg.retry_cost_limit_usd}; relaunching on ${retry.model} at the next tick` });
+        return postponed(out.reason ?? out.outcome, until);
+      }
       if (retry.kind === "fallback" && state.fallbackWrongKind) {
         // Issue #467: a fallback already returned a conversation turn for this stage; it is not run again before the reset.
         deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, reason: "fallback returned a conversation turn before; waiting for the primary" });

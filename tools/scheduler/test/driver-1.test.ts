@@ -437,6 +437,77 @@ describe("driver: quota (spec 013)", () => {
     expect(w.logs.filter((l) => l.kind === "quota-wait").at(-1)).toMatchObject({ stage: "plan", key: "claude:fable" });
   }, 60_000);
 
+  describe("a run over retry_cost_limit_usd cut off by a model-only limit (spec 190)", () => {
+    const NOW = "2026-10-29T07:15:00Z";
+    const OPUS = "You've hit your Opus limit · resets 9pm (UTC)";
+    const over = async (answers: Record<string, unknown[]>) => {
+      const w = await world(answers, NOW);
+      // the fake run costs 0.5, so a cap of 0.1 puts it over
+      w.deps.cfg = { ...w.deps.cfg, retry_cost_limit_usd: 0.1 };
+      return w;
+    };
+    const waitLines = (w: { logs: Record<string, unknown>[] }) => w.logs.filter((l) => l.kind === "quota-wait");
+
+    it("relaunches a plan stage on the fallback model at the next tick (AC-1, AC-2)", async () => {
+      const w = await over({ "claude-fable-5-2": [FABLE], "claude-opus-5-5": [plan] });
+      const c = at(w.claim, { stage: "plan" });
+      await writeClaim(w.paths, c);
+      let r = await step(w.deps, c);
+      expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: new Date(NOW).toISOString(), attempt: 1 });
+      expect(waitLines(w)).toEqual([expect.objectContaining({ issue: 7, stage: "plan", model: "claude-fable-5-2", key: "claude:fable", until: new Date(NOW).toISOString(), reason: expect.stringContaining("claude-opus-5-5") })]);
+      expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([]);
+      r = await step(w.deps, at(r.claim, { stage: "plan", postponedUntil: null }));
+      expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-opus-5-5"]);
+      expect(r.claim.state.stage).toBe("implement");
+      expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([{ kind: "quota-fallback", issue: 7, stage: "plan", from: "claude-fable-5-2", to: "claude-opus-5-5", key: "claude:fable" }]);
+      const usage = readdirSync(w.paths.usage).map((f) => JSON.parse(readFileSync(join(w.paths.usage, f), "utf8")).model).sort();
+      expect(usage).toEqual(["claude-fable-5-2", "claude-opus-5-5"]);
+    }, 60_000);
+
+    it("relaunches a rescue on the fallback model (AC-1, AC-2)", async () => {
+      const w = await over({ "claude-fable-5-2": [FABLE], "claude-opus-5-5": [plan] });
+      const c = at(w.claim, { stage: "plan", rescueRun: true, rescues: 1 });
+      await writeClaim(w.paths, c);
+      let r = await step(w.deps, c);
+      expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", rescueRun: true, rescues: 1, postponedUntil: new Date(NOW).toISOString() });
+      r = await step(w.deps, at(r.claim, { stage: "plan", postponedUntil: null }));
+      expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-opus-5-5"]);
+      expect(w.logs.filter((l) => l.kind === "quota-fallback")).toHaveLength(1);
+      expect(w.logs.filter((l) => l.kind === "stage").at(-1)).toMatchObject({ outcome: "ok", fallback: "claude-opus-5-5", run_id: expect.stringMatching(/-rescue-fallback$/) });
+    }, 60_000);
+
+    it("waits for the reset when the fallback is off, limited too, the limit is weekly, or the claim holds fallbackWrongKind (AC-4)", async () => {
+      const off = await over({ "claude-fable-5-2": [FABLE] });
+      await off.deps.parameters!.setParameter("quota.model_limit_fallback", false, "maintainer");
+      const weekly = await over({ "claude-fable-5-2": ["You've hit your weekly limit · resets Nov 3, 9am (Europe/Berlin)"] });
+      const both = await over({ "claude-fable-5-2": [FABLE] });
+      await observeRun(both.paths, {
+        run_id: "u", issue: 7, stage: "plan", attempt: 1, outcome: "failed", harness: "claude", model: "claude-opus-5-5", cost_usd: 0, input_tokens: 0, output_tokens: 0,
+        cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: NOW, ended_at: NOW, events_path: "",
+      }, { outcome: "failed", reason: OPUS, apiErrorStatus: 429, finalText: null }, new Date(NOW));
+      const wrong = await over({ "claude-fable-5-2": [FABLE] });
+      for (const [w, extra, until] of [[off, {}, null], [weekly, {}, "2026-11-03T08:00:00.000Z"], [both, {}, null], [wrong, { fallbackWrongKind: true }, null]] as const) {
+        const c = at(w.claim, { stage: "plan", ...extra });
+        await writeClaim(w.paths, c);
+        const r = await step(w.deps, c);
+        expect(r.claim.state.stage).toBe("waiting");
+        expect(r.claim.state.postponedUntil).not.toBe(new Date(NOW).toISOString());
+        if (until) expect(r.claim.state.postponedUntil).toBe(until);
+        expect(w.adapter.ran.filter((x) => x === "plan:claude-opus-5-5")).toEqual([]);
+        expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([]);
+      }
+    }, 120_000);
+
+    it("still retries in the run at or below the cap (AC-4)", async () => {
+      const w = await world({ "claude-fable-5-2": [FABLE], "claude-opus-5-5": [plan] }, NOW);
+      const r = await step(w.deps, at(w.claim, { stage: "plan" }));
+      expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-opus-5-5"]);
+      expect(r.claim.state.stage).toBe("implement");
+    }, 60_000);
+  });
+
   it("caps a session wait at quota.session_window as set in the parameter store (AC-1, AC-8)", async () => {
     // 8:10 Berlin read an hour after it passed would be tomorrow; with a 2h window the wait is 2h.
     const w = await world({ "claude-fable-5-2": ["You've hit your session limit · resets 8:10am (Europe/Berlin)"] }, "2026-10-29T08:10:00Z");

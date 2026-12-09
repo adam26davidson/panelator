@@ -1,7 +1,7 @@
 import type { Judgement } from "../adapters/types.ts";
 import type { Harness, StageDefinition } from "../types.ts";
 
-export type RetryDecision = { kind: "none" } | { kind: "fallback"; model: string; harness: Harness } | { kind: "postpone" };
+export type RetryDecision = { kind: "none" } | { kind: "fallback"; model: string; harness: Harness } | { kind: "postpone" } | { kind: "relaunch"; model: string };
 
 export function harnessForModel(model: string): Harness {
   return model.includes("/") ? "pi" : "claude";
@@ -21,12 +21,17 @@ export function promptTooLong(judgement: Judgement): boolean {
  * AC-26: an independent stage with a fallback falls back on 429 regardless of tier and cost.
  * Spec 013 AC-9: `modelLimitFallback`, the next-best Claude model when only the stage's model is limited, is a
  * cost-capped retry for a strong-tier stage.
+ * Spec 190 AC-5: the cost cap governs only that in-run retry; over the cap the stage is `relaunch`ed, that is
+ * postponed to the next tick so the launch decision moves it to the fallback model.
  */
 export function retryDecision(def: StageDefinition, judgement: Judgement, costSoFar: number, retryCostLimit: number, modelLimitFallback: string | null = null): RetryDecision {
   if (!rateLimited(judgement)) return { kind: "none" };
   if (def.independent && def.fallback) return { kind: "fallback", model: def.fallback, harness: harnessForModel(def.fallback) };
   if (def.tier === "strong") {
-    if (modelLimitFallback && costSoFar <= retryCostLimit) return { kind: "fallback", model: modelLimitFallback, harness: harnessForModel(modelLimitFallback) };
+    if (modelLimitFallback) {
+      if (costSoFar <= retryCostLimit) return { kind: "fallback", model: modelLimitFallback, harness: harnessForModel(modelLimitFallback) };
+      return { kind: "relaunch", model: modelLimitFallback };
+    }
     return { kind: "postpone" };
   }
   if (!def.fallback || costSoFar > retryCostLimit) return { kind: "none" };
