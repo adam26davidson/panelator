@@ -153,6 +153,18 @@ describe("scopeGate (AC-10) and isSensitive (AC-11)", () => {
     expect(scopeGate(["docs/decisions/0007-x.md"], plan, spec, globs, ["docs/decisions/"])).toEqual({ ok: true });
     expect(scopeGate(["docs/decisions/0007-x.md"], plan, spec, globs)).toEqual({ ok: false, violations: ["docs/decisions/0007-x.md: outside plan file scope"] });
   });
+  it("admits a sensitive test file only when section 4 names it as a backticked repo-relative path or directory (spec 196 AC-6)", () => {
+    const p: PlanResult = { ...plan, tasks: [{ id: "T1", description: "d", files: ["tools/scheduler/test/"] }] };
+    const withSection = (lines: string) =>
+      parseSpec(fx("good-backend.md").replace("- `backend/crates/thing/src/lib.rs`\n- `schemas/thing.json`", lines));
+    const diff = ["tools/scheduler/test/host.test.ts"];
+    const bad = { ok: false, violations: ["tools/scheduler/test/host.test.ts: sensitive path not listed in the spec"] };
+    expect(scopeGate(diff, p, withSection("- `host.test.ts`"), globs)).toEqual(bad);
+    expect(scopeGate(diff, p, withSection("- tools/scheduler/test/host.test.ts in prose"), globs)).toEqual(bad);
+    expect(scopeGate(diff, p, withSection("- `tools/scheduler/test`"), globs)).toEqual(bad);
+    expect(scopeGate(diff, p, withSection("- `tools/scheduler/test/host.test.ts`"), globs)).toEqual({ ok: true });
+    expect(scopeGate(diff, p, withSection("- `tools/scheduler/test/`"), globs)).toEqual({ ok: true });
+  });
   it("isSensitive returns the matching paths", () => {
     expect(isSensitive(["web/a.ts", "tools/scheduler/src/x.ts"], globs)).toEqual(["tools/scheduler/src/x.ts"]);
   });

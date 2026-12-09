@@ -12,7 +12,9 @@ reference the design-tree or ADR entries it derives from.
 
 The scheduler's gates enforce a few conventions on top of these sections.
 The Open decisions section body must be empty or `None.` for the spec to be
-eligible. A `web-ui` or `widget` spec's UI design section must carry a line
+eligible. A changed file that matches `agents/sensitive-paths.txt` is admitted only when
+the interfaces and files section of the spec names it, or a directory above it ending in `/`,
+as a backticked repo-relative path; a bare file name does not count. A `web-ui` or `widget` spec's UI design section must carry a line
 `Screens: <name>, <name>` naming each screen, and `design/` beside the spec
 must hold a story (`*.stories.tsx`, `*.stories.jsx` or `*.stories.mdx`) or a
 token prototype (`tokens*.html` or `*-prototype.html`) plus, for each named
