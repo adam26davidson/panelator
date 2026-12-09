@@ -15,9 +15,12 @@ typedef struct {
   const char* config;
   size_t config_len;
   bool conformance;
-  int64_t unix_ms;                  /* conformance only */
-  int32_t utc_offset_s;             /* conformance only */
-  uint32_t random;                  /* the xorshift32 state, conformance only */
+  int64_t unix_ms;      /* conformance only */
+  int32_t utc_offset_s; /* conformance only */
+  uint32_t random;      /* the xorshift32 state, conformance only */
+  /* During a call, until its first drawing import: the layer as composed, which layer.pixels does not yet hold. */
+  const uint8_t* stale_from;
+  uint64_t copy_us;                 /* what copying it took, during the current call (spec 191 AC-16) */
   uint64_t host_us[WH_HOST_GROUPS]; /* time inside the imports of each group during the current call (spec 191 AC-16) */
 } wh_call_state_t;
 

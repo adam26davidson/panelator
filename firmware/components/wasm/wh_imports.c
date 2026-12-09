@@ -39,6 +39,21 @@ static void timed_end(wasm_exec_env_t env, size_t group, uint64_t started) {
   state_of(env)->host_us[group] += wh_platform()->monotonic_us(wh_platform()->ctx) - started;
 }
 
+/* The layer a drawing import writes. Its first in a call makes it a copy of the layer as composed, unless the import
+ * writes every pixel itself (covers_all), when the copy would be overwritten. */
+static pc_layer_t* layer_for(wasm_exec_env_t env, bool covers_all) {
+  wh_call_state_t* state = state_of(env);
+  if (state->stale_from != NULL) {
+    if (!covers_all) {
+      const uint64_t started = timed_start();
+      memcpy(state->layer.pixels, state->stale_from, pc_layer_bytes(&state->layer));
+      state->copy_us += wh_platform()->monotonic_us(wh_platform()->ctx) - started;
+    }
+    state->stale_from = NULL;
+  }
+  return &state->layer;
+}
+
 static int32_t pn_layer_width(wasm_exec_env_t env) {
   return (int32_t)state_of(env)->layer.width;
 }
@@ -48,32 +63,37 @@ static int32_t pn_layer_height(wasm_exec_env_t env) {
 }
 
 static void pn_draw_fill(wasm_exec_env_t env, int32_t color) {
+  pc_layer_t* layer = layer_for(env, true);
   const uint64_t started = timed_start();
-  pc_layer_fill(&state_of(env)->layer, (uint32_t)color);
+  pc_layer_fill(layer, (uint32_t)color);
   timed_end(env, WH_HOST_DRAW, started);
 }
 
 static void pn_draw_pixel(wasm_exec_env_t env, int32_t x, int32_t y, int32_t color) {
+  pc_layer_t* layer = layer_for(env, false);
   const uint64_t started = timed_start();
-  pc_layer_pixel(&state_of(env)->layer, x, y, (uint32_t)color);
+  pc_layer_pixel(layer, x, y, (uint32_t)color);
   timed_end(env, WH_HOST_DRAW, started);
 }
 
 static void pn_draw_line(wasm_exec_env_t env, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color) {
+  pc_layer_t* layer = layer_for(env, false);
   const uint64_t started = timed_start();
-  pc_layer_line(&state_of(env)->layer, x0, y0, x1, y1, (uint32_t)color);
+  pc_layer_line(layer, x0, y0, x1, y1, (uint32_t)color);
   timed_end(env, WH_HOST_DRAW, started);
 }
 
 static void pn_draw_rect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, int32_t color, int32_t filled) {
+  pc_layer_t* layer = layer_for(env, false);
   const uint64_t started = timed_start();
-  pc_layer_rect(&state_of(env)->layer, x, y, w, h, (uint32_t)color, filled != 0);
+  pc_layer_rect(layer, x, y, w, h, (uint32_t)color, filled != 0);
   timed_end(env, WH_HOST_DRAW, started);
 }
 
 static void pn_draw_circle(wasm_exec_env_t env, int32_t cx, int32_t cy, int32_t r, int32_t color, int32_t filled) {
+  pc_layer_t* layer = layer_for(env, false);
   const uint64_t started = timed_start();
-  pc_layer_circle(&state_of(env)->layer, cx, cy, r, (uint32_t)color, filled != 0);
+  pc_layer_circle(layer, cx, cy, r, (uint32_t)color, filled != 0);
   timed_end(env, WH_HOST_DRAW, started);
 }
 
@@ -83,8 +103,9 @@ static int32_t pn_draw_text(wasm_exec_env_t env, int32_t font, int32_t x, int32_
   if (text == NULL) {
     return 0;
   }
+  pc_layer_t* layer = layer_for(env, false);
   const uint64_t started = timed_start();
-  const int32_t width = pc_text(&state_of(env)->layer, font, x, y, text, (size_t)len, (uint32_t)color);
+  const int32_t width = pc_text(layer, font, x, y, text, (size_t)len, (uint32_t)color);
   timed_end(env, WH_HOST_TEXT, started);
   return width;
 }
@@ -111,10 +132,10 @@ static int32_t pn_draw_image(wasm_exec_env_t env, int32_t name_ptr, int32_t name
   if (name == NULL) {
     return 0;
   }
-  wh_call_state_t* state = state_of(env);
+  pc_layer_t* layer = layer_for(env, false);
+  const wh_call_state_t* state = state_of(env);
   const uint64_t started = timed_start();
-  const int32_t drawn =
-      pc_layer_image(&state->layer, pc_asset_find(state->assets, state->asset_count, name, (size_t)name_len), frame, x, y);
+  const int32_t drawn = pc_layer_image(layer, pc_asset_find(state->assets, state->asset_count, name, (size_t)name_len), frame, x, y);
   timed_end(env, WH_HOST_IMAGE, started);
   return drawn;
 }
