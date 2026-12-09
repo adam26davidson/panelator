@@ -123,7 +123,7 @@ fake harness and a mocked GitHub API unless marked (real).
   015 section 4: a claim retrying through a transient network outage counts
   as active. Amended by spec 023 section 4: a claim in stage `waiting` is not
   released by this rule.)*
-- AC-16. Given `main` has moved since a chain's worktree was created, when
+- AC-16. Amended by [201-children-appends-merge-during-rebase](../201-children-appends-merge-during-rebase/spec.md) AC-1: a conflict made only of bullets both sides added at the same point of a design's `## Children` section is resolved during the rebase and goes to no fix. Given `main` has moved since a chain's worktree was created, when
   the next stage starts, then the worktree is rebased first; given the rebase
   conflicts, then the chain goes to fix with the conflict as input.
   (Amended by [spec 024](../024-rebase-respects-merged-main/spec.md) section

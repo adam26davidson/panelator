@@ -57,7 +57,7 @@ mocked GitHub API, as in the worktree and driver tests.
   ancestor of `HEAD`, when `rebaseOntoMain` runs, then no rebase happens, `HEAD`
   and any merge commit in the branch stay, and it returns `{ ok: true, moved:
   false }`.
-- AC-2. **A branch holding a merge is not linearised.** Given `origin/main..HEAD`
+- AC-2. Amended by [201-children-appends-merge-during-rebase](../201-children-appends-merge-during-rebase/spec.md) AC-3: a conflict made only of bullets both sides added at the same point of a design's `## Children` section is resolved by merging `origin/main` into the branch, which returns `{ ok: true, moved: true }`. **A branch holding a merge is not linearised.** Given `origin/main..HEAD`
   holds a merge commit and `origin/main` is not an ancestor of `HEAD`, then no
   rebase happens and nothing is changed: `git merge-tree --write-tree` judges
   merging main into `HEAD`. A clean merge returns `{ ok: true, moved: false }`,

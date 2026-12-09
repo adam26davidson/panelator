@@ -164,6 +164,8 @@ export class Scheduler {
   #unreadableAgents = new Map<string, string>();
   #activeStanding = new Map<string,Promise<void>>();
   #stopping = false;
+  /** Spec 199: the last tick left an answered question waiting for a running slot. */
+  #answerAwaitsSlot = false;
   #stopReason = "";
   #ticking = false;
   #restartPending = false;
@@ -280,7 +282,7 @@ export class Scheduler {
       .finally(() => {
         this.#active.delete(claim.issue);
         this.#sampleLater();
-        if(d.telegram)this.wake();
+        if(d.telegram&&this.#answerAwaitsSlot)this.wake();
         if (this.active === 0) {
           d.inhibitor.release();
           // Mid-tick, the tick's own finally requests the restart once it is done.
@@ -464,7 +466,7 @@ export class Scheduler {
       return false;
     }
     if (rec.phase === "resuming") {
-      if (!slotFree && !this.#capabilityAnswer(rec)) return false;
+      if (!slotFree && !this.#capabilityAnswer(rec)) { this.#answerAwaitsSlot = true; return false; }
       if(rec.telegram?.channel==='telegram'&&!rec.telegram.ack_sent){
         const {readFile}=await import('node:fs/promises');
         const offset=JSON.parse(await readFile(d.paths.telegramOffset,'utf8').catch(()=>'{"next_update_id":0}')).next_update_id;
@@ -483,7 +485,7 @@ export class Scheduler {
       const resuming: PausedRecord = { ...rec, phase: "resuming", answer: decision.answer, reply_comment_id: decision.replyId,telegram:rec.telegram?{...rec.telegram,channel:'issue'}:null };
       await writePaused(d.paths, resuming);
       if(this.#capabilityAnswer(rec)){await this.#answerCapability(resuming);return false;}
-      if(!slotFree)return false;
+      if(!slotFree){this.#answerAwaitsSlot=true;return false;}
       await this.#resume(resuming, info);
       return true;
     }
@@ -832,6 +834,7 @@ export class Scheduler {
       // A pending self-update stops resuming and claiming, like a stop, so the restart is not held up by new chains;
       // active chains stop at their next stage boundary (spec 170).
       if (this.#stopping || this.#restartPending) return info;
+      this.#answerAwaitsSlot = false;
 
       // Claims that may start, in listing order; chain errors are handed out first, whatever the slots.
       const startable: Claim[] = [];
@@ -886,7 +889,7 @@ export class Scheduler {
       }
 
       // Like an answered paused issue, outside the turns below.
-      for (const claim of answeredClaims) if (this.active < slots && !this.#stopping) this.#start(claim);
+      for (const claim of answeredClaims) { if (this.active < slots && !this.#stopping) this.#start(claim); else this.#answerAwaitsSlot = true; }
 
       // Spec 060 AC-7: after answered resumes, before standing agents and new claims.
       if (fresh && (await listBlocked(d.paths)).length) {
