@@ -268,6 +268,8 @@ stage definitions, so a prompt cannot change them.
 
 ## 6. Stages
 
+> Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-5: the plan result's verdict may also be spec_first, with a reason, on an issue on the correction track.
+
 Two kinds. An **agent stage** is one headless session, fresh context, in the
 issue's worktree, that ends by writing a JSON result to the path the
 scheduler names. A **script stage** is deterministic code: `verify` waits on
