@@ -41,7 +41,7 @@ A widget is one core WebAssembly module (no component model). It
   a maximum below 4 pages, and growth then stops there. The limit is the module's to declare and
   the host's to check: a host reads the declared limits from the module and needs no way to cap
   growth itself, so the rule holds in an engine that has none (a browser). This is a draft limit;
-  the published widget budget comes from the runtime measurement. For whoever builds a module: with
+  the published widget budget is [`sdk/widget-budget.md`](../sdk/widget-budget.md). For whoever builds a module: with
   the LLVM linker the maximum is the option `--max-memory=262144` (from Rust,
   `-C link-arg=--max-memory=262144`, as this repository's `.cargo/config.toml` has it); without it
   the linker declares none;

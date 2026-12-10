@@ -9,6 +9,11 @@
   `clippy::pedantic` as errors (host and SDK on the build machine's target; SDK and widgets on
   `wasm32-unknown-unknown`), `cargo deny check`, the widget build and `cargo nextest run`.
 
+## A widget's budget
+
+What a widget may spend on the board, a call's time budget, the time a frame has left and the
+memory a layer costs, is published in [`sdk/widget-budget.md`](../widget-budget.md).
+
 ## A widget's memory
 
 A widget's build sets a small stack, an initial memory and a maximum of at most 4 pages (256 KiB)

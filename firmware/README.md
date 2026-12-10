@@ -112,7 +112,7 @@ The render task initialises and calls WAMR; it is a pthread, because WAMR's ESP-
 
 ### The budget
 
-Each live `pn_update` has `PANELATOR_WIDGET_BUDGET_US` (4000) and each `pn_init` `PANELATOR_WIDGET_INIT_BUDGET_US` (100000); both are drafts until the runtime measurement. A call draws into a copy of its layer. When it overruns, the host terminates it, discards the copy (the layer keeps what it showed), counts the overrun and destroys the instance; a fresh one runs `pn_init` before the next due update. A `pn_init` that overruns leaves the placement in error `budget`.
+Each live `pn_update` has `PANELATOR_WIDGET_BUDGET_US` (5500, the published budget *B* of spec 191 AC-12, [`sdk/widget-budget.md`](../sdk/widget-budget.md)) and each `pn_init` `PANELATOR_WIDGET_INIT_BUDGET_US` (100000, a draft the runtime spike did not measure). The default execution mode is `interp`, the mode the runtime spike chose ([ADR 0019](../docs/decisions/0019-wasm-execution-mode.md)); `aot` still builds and can be dispatched. A call draws into a copy of its layer. When it overruns, the host terminates it, discards the copy (the layer keeps what it showed), counts the overrun and destroys the instance; a fresh one runs `pn_init` before the next due update. A `pn_init` that overruns leaves the placement in error `budget`.
 
 WAMR's code notices a termination request at branches and calls (read in its sources for both modes).
 

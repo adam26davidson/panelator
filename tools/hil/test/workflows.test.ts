@@ -122,6 +122,17 @@ describe("hil.yml (AC-8)", () => {
     for (const step of harness) expect(step.run).toContain('--check-name "$CHECK_NAME"');
     expect(harness[1].run).toContain('--mode "$MODE"');
   });
+  it("publishes one per-call budget: board.json's runtime.budget_us is the Kconfig default, no longer a draft (spec 191 AC-12)", () => {
+    const kconfig = readFileSync(join(root, "firmware/main/Kconfig.projbuild"), "utf8");
+    const option = /config PANELATOR_WIDGET_BUDGET_US\n\s*int "([^"]*)"\n\s*default (\d+)/.exec(kconfig);
+    expect(option).not.toBeNull();
+    expect(option![1]).not.toMatch(/draft/);
+    const budget = Number(option![2]);
+    expect(budget % 500).toBe(0);
+    expect(budget).toBeGreaterThanOrEqual(1000);
+    expect(JSON.parse(read("tools/hil/board.json")).expected.runtime.budget_us).toBe(budget);
+  });
+
   it("takes the scene and the budget through env only, validates them and names the check (spec 191 AC-5)", () => {
     const inputs = wf.on.workflow_dispatch.inputs;
     expect(inputs.scene).toMatchObject({ type: "string", default: "spike" });

@@ -38,7 +38,7 @@ const failing = (message: RegExp | string) => ({
 describe("what the suite expects of the runtime (AC-15)", () => {
   it("is configuration", () => {
     expect(config.expected.runtime).toEqual({
-      placements: 3, live_scene: "spike", budget_us: 4000, budget_slack_us: 1000,
+      placements: 3, live_scene: "spike", budget_us: 5500, budget_slack_us: 1000,
       scenes: ["spike-clock", "spike-scroll", "spike-image", "spike"],
     });
     expect(config.timeouts_s).toMatchObject({ runtime: 15, conformance: 120 });
@@ -48,7 +48,7 @@ describe("what the suite expects of the runtime (AC-15)", () => {
     expect(parseRuntime(`${runtimeLine()} more=1`)).toMatchObject({ mode: "interp", placements: 3 });
     expect(parseRuntime("panelator runtime error=start")).toEqual({ error: "start" });
     expect(parsePlacement(`${placementLine(1, "error", "trap")} tick=60`)).toMatchObject({ i: 1, state: "error", detail: "trap", tick: 60 });
-    expect(parseBudget(budgetLine())).toEqual({ budget_us: 4000, ended_us: 4200, result: "overrun" });
+    expect(parseBudget(budgetLine(4200, "overrun", 4000))).toEqual({ budget_us: 4000, ended_us: 4200, result: "overrun" });
     expect(parseStatus(widgetStatus(SHA, 5, { overruns: 2, stopped: 1 }))).toMatchObject({
       frame_us_avg: 9000, widgets_us_max: 2000, compose_us_max: 3000, overruns: 2, stopped: 1,
     });
@@ -116,7 +116,7 @@ describe("call-budget (AC-16)", () => {
   it.each([
     ["a call that returned", budgetLine(10, "returned"), /result returned/],
     ["another budget", budgetLine(4200, "overrun", 5000), /budget_us 5000/],
-    ["a late end", budgetLine(5001), /ended_us 5001, at most 5000/],
+    ["a late end", budgetLine(6501), /ended_us 6501, at most 6500/],
     ["gibberish", "panelator budget ???", /unparsable/],
   ])("fails on %s", async (_name, budget, message) => {
     expect((await run(boot({ budget })))["call-budget"]).toMatchObject(failing(message));

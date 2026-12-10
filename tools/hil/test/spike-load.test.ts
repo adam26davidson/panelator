@@ -56,7 +56,7 @@ describe("spike-load (spec 191 AC-8)", () => {
     const out = await run(boot(spikeWindow(SHA)));
     expect(out.status).toBe("pass");
     const message = (out as { message: string }).message;
-    expect(message.split("\n")[0]).toBe("spike-load mode=interp scene=spike budget_us=4000 window_s=120 pass=true");
+    expect(message.split("\n")[0]).toBe(`spike-load mode=interp scene=spike budget_us=${config.expected.runtime.budget_us} window_s=120 pass=true`);
     expect(message).toContain("fps min=60 max=60");
     expect(message).toContain("rise late=0 overruns=0 rx=2400 tx=600");
     expect(message).toContain("min free_heap=200000 free_psram=8000000");
@@ -80,7 +80,7 @@ describe("spike-load (spec 191 AC-8)", () => {
     const out = await run(boot(lines));
     expect(out.status).toBe("fail");
     const message = (out as { message: string }).message;
-    expect(message.split("\n")[0]).toMatch(/^spike-load mode=interp scene=spike budget_us=4000 window_s=\d+ pass=false$/);
+    expect(message.split("\n")[0]).toMatch(new RegExp(`^spike-load mode=interp scene=spike budget_us=${config.expected.runtime.budget_us} window_s=\\d+ pass=false$`));
     expect(message).toContain(why);
   });
 
