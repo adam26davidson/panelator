@@ -116,7 +116,7 @@ AC-4.
   behaviour of earlier specs is unchanged (the recorded chains in
   `tools/scheduler/test/e2e.test.ts` pass unchanged). A test asserts the key
   appears in no log line, run record or stage environment.
-- AC-2. Amended by [129-console-deploy](../129-console-deploy/spec.md) section 5: the snapshot also carries `repo`, the repository the scheduler serves. **The snapshot.** `buildConsoleState(ctx)` in
+- AC-2. Amended by [219-console-snapshot-fits-one-item](../219-console-snapshot-fits-one-item/spec.md) AC-1 and AC-2: `questions` carries every unanswered question and the 50 answered last, and the snapshot is cut to 300000 bytes, oldest answered questions, actions and changes first, carrying `trimmed` when it was. Amended by [129-console-deploy](../129-console-deploy/spec.md) section 5: the snapshot also carries `repo`, the repository the scheduler serves. **The snapshot.** `buildConsoleState(ctx)` in
   `tools/scheduler/src/console/state.ts` returns `console-state`
   (`schemas/scheduler/console-state.json`):
   - `generated_at`, and `tick_s` (the poll interval, so the app can judge
@@ -155,7 +155,7 @@ AC-4.
 
   Given a source file is missing, then its field is null or empty and the
   snapshot is still valid against the schema.
-- AC-3. **Push on change, at least every tick.** Given the console on, then
+- AC-3. Amended by [219-console-snapshot-fits-one-item](../219-console-snapshot-fits-one-item/spec.md) AC-3 to AC-5: a cut snapshot is logged once, a snapshot still over the bound is not sent and counts as a failed push, and a refused push's reason carries the answer's text. **Push on change, at least every tick.** Given the console on, then
   the tick (after spec 022's pull step) builds the snapshot and, given it
   differs from the last pushed one apart from `generated_at`, or
   `push_min_s` has passed, `PUT`s it to `<url>/state` with the API key; a
@@ -208,7 +208,7 @@ AC-4.
   `POST /changes/<id>/result`); the key never works for browser routes and
   the cookie never for scheduler routes. `POST /changes` also requires a
   same-origin `Origin` header. `POST /auth/logout` deletes the session.
-- AC-6. Amended by [129-console-deploy](../129-console-deploy/spec.md) section 5: `GET /state` also returns the session's `login`. **The API.** One DynamoDB table holds the latest snapshot, the
+- AC-6. Amended by [219-console-snapshot-fits-one-item](../219-console-snapshot-fits-one-item/spec.md) AC-6: `PUT /state` answers 413 and stores nothing when the snapshot is over 390000 bytes. Amended by [129-console-deploy](../129-console-deploy/spec.md) section 5: `GET /state` also returns the session's `login`. **The API.** One DynamoDB table holds the latest snapshot, the
   change queue with outcomes, and sessions. `GET /state` returns the latest
   snapshot and its age; `POST /changes` (session) checks the kind is one of
   AC-4's five, appends the change with a new, increasing id and `by` set to
