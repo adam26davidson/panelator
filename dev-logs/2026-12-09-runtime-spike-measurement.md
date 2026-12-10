@@ -739,8 +739,62 @@ cost after composition.
 When the driver's words are 4-byte aligned and the stride even, columns
 x and x + 1 of a plane are one 32-bit load and store instead of two 16-bit
 ones; otherwise one word at a time. The host test runs both paths and an odd
-width against the driver's per-pixel algorithm. Runs: interp 48452496304,
-aot 48452509114, pending when this was written.
+width against the driver's per-pixel algorithm.
+
+- interp, run 48452496304,
+  https://github.com/adam26davidson/panelator/runs/148834514969 (no
+  profile), failure by the rule:
+  `spike-load mode=interp scene=spike-plus5 budget_us=16000 window_s=123 pass=false`;
+  fps 59.57-60.16, late rose 16, overruns 0, rx 2455, tx 596,
+  frame_us_max 30016, frame_us_avg 15961, widgets_us_max 17392,
+  compose_us_max 8671, present_us_max 12041, min free_heap 5782943,
+  free_psram 5773248; spike-image calls 3689, us_avg max 1604 / 1635,
+  us_max 2624 / 2731; spike-clock 123, 2865 / 2904 / 3236, 3907 / 4370 /
+  4160; spike-scroll 7362 (condition 5 holds), 645 / 543 / 599, 1294 /
+  1213 / 1281. Only condition 3 failed: `late rose by 16, at most 3`.
+- aot, run 48452509114: on the board when this was written.
+
+Against change 11 alone (the interp profiling run over `6c5fcd3`, late 14,
+frame_us_avg 15861) the frame did not move beyond noise. The plain run of
+`6c5fcd3` in interp (48449139453,
+https://github.com/adam26davidson/panelator/runs/148839507675) did not
+reach `spike-load`: `relay-reconnect` saw `relay state=closed
+reason=peer_lost` and then `error=cert` retries instead of the stub's
+`peer_closed code=1001` (a failure that is not the rule, not counted under
+AC-10); its frame before then: fps 58.98-60.16, frame_us_avg 15241-15914.
+Its aot run (48449153919) was cancelled while queued, because `ae64609`'s
+aot run measures the same firmware plus change 12.
+
+What the numbers now say. Both modes hold 60 fps with eight layers, every
+widget draws at its rate, and only `late` fails, by 10 to 16 in two
+minutes. By the pacing rule above a frame is late only when it ends a
+whole period after its own deadline, so these are single long frames, not
+the mean: `frame_us_max` is 28-31 ms in every interval. The three clocks
+are due on the same tick once a second (`pc_due`, 1 Hz each, at ticks that
+are multiples of 60, which are also the images' ticks), so that frame
+carries three clock calls of about 2.8-3.2 ms besides both images: about
+9 ms above an image frame. With a mean frame of 15.6-16 ms the pacing
+absorbs that long frame most seconds and not in about one second of
+eight. What shortens every frame shortens that one too.
+
+### Change 13: the compositor's rows are preloaded into the data cache (`pc_compose.c`, `render.c`)
+
+The profile puts composition at about 6.8 ms a frame, and its per-layer
+costs say about half of a blended layer is reading PSRAM (an opaque
+full-panel layer, which only copies, costs about 0.8 ms for 32 KiB, about
+40 MB/s). The compositor read each row as a run of cache misses, each a
+stall. The ESP32-S3's data cache has a manual preload engine
+(`Cache_Start_DCache_Preload` in ROM, `esp32s3/rom/cache.h`), separate from
+the autoload that change 5 tried. The compositor (portable) now gives a
+hint while it blends a row: the next row it will read, as the visible part
+of that row, and `(NULL, 0)` once a layer is done. The render task's hook
+waits for the previous preload, starts one for that row if it lies in
+PSRAM, and at a layer's end waits for the last and ends it, so no preload
+runs outside the compositor. A preload only fills the cache. A host test
+checks the hints (each read row after the first, lazy rows excluded, the
+visible columns, the end mark, none for a layer off the panel) and that the
+frame is the same with and without them. Runs: pending when this was
+written.
 
 ### Runs pending at the end of this stage's dispatching
 
