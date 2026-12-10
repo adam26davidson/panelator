@@ -2,8 +2,6 @@
 
 #include <string.h>
 
-#include "pc_compose.h"
-
 size_t pc_layer_bytes(const pc_layer_t* layer) {
   return (size_t)layer->width * layer->height * PC_LAYER_BYTES_PER_LED;
 }
@@ -289,10 +287,6 @@ int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame
   need_rows(layer, area.y0, area.y1);
   for (uint32_t row = area.y0; row < area.y1; row++) {
     const uint8_t* rgb = source + ((size_t)((int64_t)row - y) * asset->width + (size_t)((int64_t)area.x0 - x)) * 3U;
-    if (row + 1U < area.y1) {
-      /* The asset's next row, fetched while this one is copied (spec 191 AC-16): a hint, it changes no byte. */
-      pc_prefetch_hint(rgb + (size_t)asset->width * 3U, columns * 3U);
-    }
     uint8_t* out = layer->pixels + ((size_t)row * layer->width + (size_t)area.x0) * PC_LAYER_BYTES_PER_LED;
     for (size_t i = 0; i < columns; i++, rgb += 3, out += PC_LAYER_BYTES_PER_LED) {
       out[0] = rgb[0];
@@ -301,7 +295,6 @@ int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame
       out[3] = 0xFFU;
     }
   }
-  pc_prefetch_hint(NULL, 0);
   return 0;
 }
 

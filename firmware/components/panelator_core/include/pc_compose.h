@@ -33,15 +33,6 @@ void pc_compose(pc_fb_t* fb, const pc_compose_layer_t* layers, size_t count);
 void pc_compose_clear(pc_fb_t* fb);
 void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer);
 
-/* A hint the compositor gives while it composes a row (spec 191 AC-16): the next row it will read from the layer, as
- * the visible part of that row, so that the caller can have it fetched while this row is blended; (NULL, 0) once a
- * layer is done. A hint changes no pixel. NULL, the default, gives none. */
-typedef void (*pc_compose_prefetch_fn)(const void* at, size_t bytes);
-void pc_compose_set_prefetch(pc_compose_prefetch_fn prefetch);
-/* The same hint from other readers of large memory (the image blit names the next row of its asset): passed to the
- * function set above, if any. */
-void pc_prefetch_hint(const void* at, size_t bytes);
-
 /* value / 255, exactly, for value below 65535: the compositor's division (exported for its host test). */
 uint32_t pc_div255(uint32_t value);
 

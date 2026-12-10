@@ -68,22 +68,6 @@ static void solid_row(const solid_t* solid, uint8_t* under, size_t count) {
   }
 }
 
-static pc_compose_prefetch_fn s_prefetch = NULL;
-
-void pc_compose_set_prefetch(pc_compose_prefetch_fn prefetch) {
-  s_prefetch = prefetch;
-}
-
-void pc_prefetch_hint(const void* at, size_t bytes) {
-  if (s_prefetch != NULL) {
-    s_prefetch(at, bytes);
-  }
-}
-
-static bool held(const pc_compose_layer_t* layer, int64_t j) {
-  return !layer->lazy || (j >= (int64_t)layer->lazy_y0 && j < (int64_t)layer->lazy_y1);
-}
-
 void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer) {
   /* The layer's columns and rows that lie on the panel. */
   const int64_t first_i = layer->x < 0 ? -(int64_t)layer->x : 0;
@@ -108,13 +92,9 @@ void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer) {
   if (layer->lazy) {
     solid_make(&s_solid, layer->lazy_color, scaled);
   }
-  const size_t visible_bytes = (size_t)(end_i - first_i) * 4U;
   for (int64_t j = first_j; j < end_j; j++) {
-    if (s_prefetch != NULL && j + 1 < end_j && held(layer, j + 1)) {
-      s_prefetch(layer->rgba + ((size_t)(j + 1) * layer->width + (size_t)first_i) * 4U, visible_bytes);
-    }
     uint8_t* under = fb->pixels + ((size_t)(layer->y + j) * fb->width + (size_t)(layer->x + first_i)) * PC_FB_BYTES_PER_LED;
-    if (!held(layer, j)) {
+    if (layer->lazy && (j < (int64_t)layer->lazy_y0 || j >= (int64_t)layer->lazy_y1)) {
       solid_row(&s_solid, under, (size_t)(end_i - first_i));
       continue;
     }
@@ -131,9 +111,6 @@ void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer) {
         under[2] = mix(source[2], under[2], alpha);
       }
     }
-  }
-  if (s_prefetch != NULL) {
-    s_prefetch(NULL, 0);
   }
 }
 
