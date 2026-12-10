@@ -108,7 +108,7 @@ is re-triaged by the filer into a new issue, so it is not finished work)*.
 
 **The form**
 
-- AC-1. **A design may list planned children.** The `## Children` section
+- AC-1. Amended by [212-sibling-after-follows-the-file-bullet](../212-sibling-after-follows-the-file-bullet/spec.md) AC-3: the spec PR that replaces the planned bullet also rewrites every sibling `after:` naming the child's slug to the spec's path, and the kept `(issue #<n>)` is what holds the waiting siblings blocked. **A design may list planned children.** The `## Children` section
   of a design holds two kinds of bullet. A *file child* is today's form,
   `` - `specs/NNN-<slug>/spec.md` `` or `` - `docs/designs/<slug>.md` ``,
   optionally followed by free text; when that text contains `issue #<n>`,
@@ -140,7 +140,7 @@ is re-triaged by the filer into a new issue, so it is not finished work)*.
   section in the test fixture, then both functions return what this
   criterion says, and a planned bullet missing `title:` or `brief:` is
   returned with an `error` naming the key.
-- AC-2. **The design-tree check reads the breakdown.** `checkDesignTree`
+- AC-2. Amended by [212-sibling-after-follows-the-file-bullet](../212-sibling-after-follows-the-file-bullet/spec.md) AC-1: an `after:` slug that is the slug of a spec file sibling is rejected with a message naming that sibling's path. Amended by [212-sibling-after-follows-the-file-bullet](../212-sibling-after-follows-the-file-bullet/spec.md) AC-2: the check also rejects an `after:` reference to a spec file sibling whose bullet records no issue. **The design-tree check reads the breakdown.** `checkDesignTree`
   (spec 006 AC-24) counts planned children toward the two-children rule and
   rejects, each with a reason naming the design and the slug:
   - a planned child missing `title:` or `brief:`, or with a slug that does
@@ -204,7 +204,7 @@ is re-triaged by the filer into a new issue, so it is not finished work)*.
   cannot be filed, `where`: the design path and slug, `evidence`: the last
   error) and the counter resets, so the filer carries it to the maintainer
   as any failure finding (spec 020).
-- AC-5. Amended by [209-split-child-done-with-its-design](../209-split-child-done-with-its-design/spec.md) AC-2: every `after:` sibling, a file sibling that is a design included, is judged done by spec 209 AC-1. Amended by [078-children-scan-repairs-blocked-comment](../078-children-scan-repairs-blocked-comment/spec.md) AC-1: given the blocked comment failed after the issue was filed with the App's blocked label, a later scan posts it. **`after:` is the `blocked` label.** Given a planned child being filed
+- AC-5. Amended by [212-sibling-after-follows-the-file-bullet](../212-sibling-after-follows-the-file-bullet/spec.md) AC-2: the design-tree check requires `issue #<n>` on a spec file bullet that an `after:` names, so the scan meets a file sibling with no issue only in a tree that did not pass the check. Amended by [209-split-child-done-with-its-design](../209-split-child-done-with-its-design/spec.md) AC-2: every `after:` sibling, a file sibling that is a design included, is judged done by spec 209 AC-1. Amended by [078-children-scan-repairs-blocked-comment](../078-children-scan-repairs-blocked-comment/spec.md) AC-1: given the blocked comment failed after the issue was filed with the App's blocked label, a later scan posts it. **`after:` is the `blocked` label.** Given a planned child being filed
   whose `after:` names at least one sibling that is not done (a planned
   sibling's issue, which the same scan filed just before when it had none;
   a file sibling's `issue #<n>`), then the issue is filed with `blocked` as a
