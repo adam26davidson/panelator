@@ -212,7 +212,7 @@ reading, as the web-ui profile's does.
   In each, the one sentence containing `pnpm test` contains `shell`, so
   spec 017 AC-3's guard test passes.
 
-- AC-3. **The review criteria.** Given each `review-criteria.md`, when it is
+- AC-3. Amended by [214-sensitive-paths-cover-firmware-networking-and-hil](../214-sensitive-paths-cover-firmware-networking-and-hil/spec.md) AC-6: the last sentence of the firmware criterion 7 names the sensitive-path list and what it covers under `firmware/` and `tools/hil/`, instead of two of its globs. **The review criteria.** Given each `review-criteria.md`, when it is
   read, then it is this text, word for word (line breaks may differ).
 
   `agents/profiles/firmware/review-criteria.md`:
