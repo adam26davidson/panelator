@@ -467,6 +467,8 @@ says.
 
 ## 7. UI design
 
+> Amended by [215-console-colours-come-from-tokens](../215-console-colours-come-from-tokens/spec.md) AC-1: `design/console-kit.tsx` and `design/tokens.html` are also edited by spec 215's build, which adds three colour tokens to the token set and replaces the kit's literal colours with tokens, changing no render.
+
 Screens: home, questions, history, actions, agents, parameters
 
 Flow: sign-in leads to Home; a bottom tab bar on mobile and a side rail on
