@@ -428,8 +428,35 @@ networking core and allocate only from its heap, which may be PSRAM
 (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`). At the relay's traffic, about
 20 KiB/s down, their cost on that core is negligible. The render core, the
 panel's configuration and the scenes are unchanged, so this does not change
-the rule. Its result on the board, the four runs of AC-10 on this
-firmware, is recorded here when they report.
+the rule.
+
+Its result on the board (`49933a0`, the firmware of `cd94a86`):
+
+- `hil-interp-spike-plus5-b16000`,
+  https://github.com/adam26davidson/panelator/runs/148772280938, failure
+  **by the rule**. Every relay test passed and the console shows no TLS
+  error, so the fix holds in interp:
+  `spike-load mode=interp scene=spike-plus5 budget_us=16000 window_s=122 pass=false`;
+  fps 46.97-47.55, late rose 1561, overruns 0, rx 2456, tx 608,
+  frame_us_max 37699, frame_us_avg 21020, widgets_us_max 18238,
+  compose_us_max 11009, present_us_max 10538, min free_heap 5786815,
+  free_psram 5774028; per placement `us_avg` max / `us_max`: spike-image
+  1574 / 2545 and 1715 / 2828, spike-clock 2589 / 3597, 3079 / 4290,
+  3276 / 4424, spike-scroll 655 / 1345, 1097 / 2026, 1158 / 2076; calls
+  3683 (images), 123 (clocks), 5804 (scrolls, where 6534 are needed).
+  Conditions 2, 3 and 5 failed. This is interp's first `spike-plus5`
+  window on firmware without the profile, so it is one of the four runs of
+  AC-10 on this firmware. The frame is about 4.4 ms over its 16.7 ms, as on
+  `0d89384`.
+- `hil` (interp, `spike`, budget 4000),
+  https://github.com/adam26davidson/panelator/runs/148768845132, success:
+  `spike-load mode=interp scene=spike budget_us=4000 window_s=121 pass=true`;
+  fps 59.91-60.08, late rose 0, overruns 0, frame_us_max 18532,
+  frame_us_avg 11618, compose_us_max 2046, present_us_max 16377.
+- `hil-aot-spike-plus5-b16000` was dispatched (run 48433816918) and had not
+  reported when this was written. The two `spike` runs at 16000 on this
+  firmware were cancelled by the workflow's concurrency group (one waiting
+  run per commit) and still have to be dispatched.
 
 ## Not yet done (AC-16)
 
@@ -437,8 +464,8 @@ firmware, is recorded here when they report.
   whose `spike-load` window completed in each (the aot profile above is
   from a run whose relay tests failed; any later speed-up needs the
   profile again).
-- The relay fix above confirmed on the board: an aot and an interp
-  `spike-plus5` run that reach `spike-load`.
+- The relay fix above confirmed on the board in aot (interp: confirmed,
+  run 148772280938): an aot `spike-plus5` run that reaches `spike-load`.
 - Item 4: further changes for each cost above 1000 µs that the profile
   shows: composition (about 11 ms, not bound by arithmetic per change 3;
   the layers it reads are in PSRAM; change 5's autoload over a narrower
