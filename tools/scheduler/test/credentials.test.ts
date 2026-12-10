@@ -637,14 +637,14 @@ describe("the aws-sso check (spec 068 AC-1, AC-2)", () => {
     expect(await runCheck(t.entry, t.probe)).toEqual({ status: "ok" });
     expect(t.calls()).toEqual([["sts", "get-caller-identity", "--profile", "panelator-delivery", "--region", "us-east-2", "--output", "json"]]);
     const i = (await t.store.readIndex())["aws-sso"];
-    expect([i.last_check, i.expires_at]).toEqual(["ok", "2027-01-01T00:00:00.000Z"]);
+    expect([i.last_check, i.expires_at, i.renewable]).toEqual(["ok", "2099-01-01T00:00:00.000Z", true]);
     expect(JSON.stringify(i)).not.toContain("SSOSECRET");
   });
   it("fails for another account but still records the expiry", async () => {
     const t = await awsSetup({ account: "999999999999" });
     const r = await runCheck(t.entry, t.probe);
     expect(r).toMatchObject({ status: "failed", reason: expect.stringContaining("999999999999") });
-    expect((await t.store.readIndex())["aws-sso"].expires_at).toBe("2027-01-01T00:00:00.000Z");
+    expect((await t.store.readIndex())["aws-sso"].expires_at).toBe("2099-01-01T00:00:00.000Z");
   });
   it("is skipped without an aws block, reads nothing and leaves last_check null", async () => {
     const t = await awsSetup({ block: false });
