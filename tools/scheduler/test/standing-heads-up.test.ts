@@ -95,3 +95,24 @@ describe("the harness login's warning (spec 118 AC-6)", () => {
     expect(notes[0]!.text).not.toContain("scripted step");
   }, 60_000);
 });
+
+describe("a credential's steps are numbered once (spec 208 AC-4)", () => {
+  it("a warning for github-app-key, not set in the index, numbers the catalogue's setup steps once", async () => {
+    const w = await standingWorld({ "credential-check": [{ summary: "warn", warnings: [{ name: "github-app-key", expires_at: null, steps: ["scripted step that must not be used"] }] }] } as never);
+    const store = new CredentialStore({ dir: join(w.pair.root, "cred-store"), systemdCreds: FAKE_CREDS, now: () => T0 });
+    const catalogue = loadCatalogue(join(agentsDir, "credentials.yaml"), { profiles: profileNames(agentsDir), agents: ["action-audit", "charter-reflection", "credential-check", "delivery-reflection", "findings-filer", "infra-health", "meta-reflection"] });
+    const checkContext = { store, app: w.deps.cfg.app, now: () => w.deps.now(), claudeAuthStatus: async () => JSON.stringify({ loggedIn: true, loginExpiresAt: "2099-01-01T00:00:00.000Z" }) };
+    expect((await store.readIndex())["github-app-key"]).toBeUndefined();
+    w.setNow(T0);
+    await runStandingAgent({ ...w.deps, parameters: w.parameters, catalogue, checkContext, scope: async () => ({ status: "ok" as const }) } as never, w.registry["credential-check"]!, (await readAgentState(w.paths, "credential-check"))!);
+    const notes = w.notifications.filter((n) => n.gate === "credential-expiry" && n.label === "github-app-key");
+    expect(notes).toHaveLength(1);
+    const text = notes[0]!.text;
+    expect(text).toContain("\n1. Open the App's settings on GitHub");
+    expect(text).toContain("\n2. Under Private keys, ");
+    expect(text).toContain("\n3. On the laptop run ");
+    expect(text).toContain("\n4. Restart the service ");
+    expect(text).not.toMatch(/^\d+\. \d+\. /m);
+    expect(text).not.toContain("scripted step");
+  }, 60_000);
+});

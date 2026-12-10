@@ -26,7 +26,7 @@ async function act(deps: CredDeps, kind: string, name: string): Promise<{ lines:
   if (!result) return { lines: [], failed: false, row };
   if (result.status === "ok") return { lines: [`${name}: check ok`], failed: false, row };
   if (result.status === "skipped") return { lines: [`${name}: check skipped: ${result.reason}`], failed: false, row };
-  return { lines: [`${name}: check failed: ${result.reason}`, ...cr.catalogue[name].setup], failed: true, row };
+  return { lines: [`${name}: check failed: ${result.reason}`, ...cr.catalogue[name].setup.map((step, i) => `${i + 1}. ${step}`)], failed: true, row };
 }
 
 export async function credCommand(verb: string, name: string | undefined, deps: CredDeps): Promise<CredOutput> {
