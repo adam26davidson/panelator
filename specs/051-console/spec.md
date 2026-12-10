@@ -378,12 +378,26 @@ AC-4.
   of `specs/051-console/design/`), `api/` (handlers of AC-5 and AC-6:
   `auth.ts`, `state.ts`, `changes.ts`, `table.ts`, `lambda.ts`),
   `infra/stack.yaml` (AC-7), `test/`, `package.json`, `tsconfig.json`,
-  `vite.config.ts`, `vitest.config.ts`.
+  `vite.config.ts`, `vitest.config.ts`. Its dependencies outside the
+  toolchain catalog of spec 029 AC-6 are `@tanstack/react-router` and
+  `@tanstack/react-query` (TanStack Router and Query), `@testing-library/react`
+  (the Testing Library of section 3), `jsdom` (the DOM test environment),
+  `@aws-sdk/client-dynamodb` and `@aws-sdk/client-ssm` (the table and the
+  client secret, for `api/`) and `@types/aws-lambda` (the Lambda entry
+  points' types). Each is declared `catalog:`, as the toolchain is;
+  `@types/node` is the one dependency declared with its own version range
+  outside the catalog.
 - `schemas/scheduler/console-state.json`, `console-change.json` (AC-2,
   AC-4).
 - `tools/scheduler/src/console/`: `state.ts` (AC-2), `push.ts` (AC-3),
   `poll.ts` and `apply.ts` (AC-4), `deploy.ts` (AC-7, calling `aws/cli.ts`
-  and `aws/ledger.ts`). `tools/scheduler/src/service/loop.ts`: the push
+  and `aws/ledger.ts`). `tools/scheduler/src/aws/cli.ts`: `runText(args,
+  opts?)` on the `AwsCli` interface, a text-output call beside `run` with
+  the same profile, region and redaction but without `--output json`,
+  because `aws cloudformation deploy` and `aws s3 sync` print no JSON and
+  `run` rejects output that is not JSON; `deploy.ts` uses it for those two
+  commands and for `aws cloudformation wait` and `aws s3 rm`.
+  `tools/scheduler/src/service/loop.ts`: the push
   step and the poller's lifetime. `tools/scheduler/src/config.ts`: the
   `console` block (AC-1). `tools/scheduler/src/state/paths.ts`:
   `console/changes.jsonl`. `tools/scheduler/src/actions/undo.ts`: an
@@ -395,9 +409,15 @@ AC-4.
   source, push and debounce, poll and apply of each kind, refusal, the same
   id twice applied once, mode change not in the action log, key never
   logged, deploy refused with AWS off and at cap 0), `config.test.ts`,
-  `loop.test.ts`, recorded runs in `e2e.test.ts`. `tools/README.md`: the
-  block and the commands.
-- `pnpm-workspace.yaml`: `console` added to `packages`.
+  `loop.test.ts`, recorded runs in `e2e.test.ts`, and
+  `console-package.test.ts`: three tests that each run one script of the
+  console package (`pnpm -F @panelator/console test`, `typecheck`, `lint`)
+  from the repository root, with Vitest's own environment variables and
+  `NODE_ENV` removed, and fail with the end of the script's output
+  (section 6). `tools/README.md`: the block and the commands.
+- `pnpm-workspace.yaml`: `console` added to `packages`, and the console's
+  dependencies outside the toolchain catalog (the `console/` item above)
+  added to its `catalog:`.
 - `agents/scheduler.yaml`: the `console` block, added only after a
   successful deploy (section 6).
 
@@ -423,6 +443,18 @@ says.
   sign-in by the configured login, 403 for another and for a bad `state`,
   cookie and key never interchangeable, long-poll returning at once on a
   new change and empty after `wait`.
+- How `pnpm test` reaches the console: the root `vitest.config.ts` includes
+  no file under `console/`. The API handler tests of the bullet above
+  (`console/test/api.test.ts`) and the console's Vitest suite of the next
+  bullet run under the package's own `console/vitest.config.ts`, in a child
+  process, through `tools/scheduler/test/console-package.test.ts` (section
+  5), so a failing console test shows in `pnpm test` and in CI's `test`
+  check as that file's failed `test` script, with the end of the suite's
+  output. The package's `typecheck` and `lint` scripts run the same way.
+  The root `vitest.config.ts`, the root `package.json` and
+  `.github/workflows/ci.yml` are not changed for the console. Spec 112
+  AC-14 uses the same arrangement for `web/`, with its reasons in spec 112
+  section 4 ("How `pnpm test` reaches the package").
 - The console's Vitest suite covers each screen's states of section 7
   against fixture snapshots; the stories in `specs/051-console/design/`
   render at the three viewports with spec 029's renderer and the PR shows
