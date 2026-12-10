@@ -426,6 +426,70 @@ static void the_composition_formula(void) {
   }
 }
 
+/* The compositor's prefetch hint (spec 191 AC-16): while it composes a row, it names the next row it will read from the
+ * layer, as the visible part of that row, and once a layer is done it says so with (NULL, 0). The frame is the same
+ * with the hint as without it. */
+#define MAX_HINTS 64
+static const uint8_t* s_hint_at[MAX_HINTS];
+static size_t s_hint_bytes[MAX_HINTS];
+static size_t s_hints;
+static void record_hint(const void* at, size_t bytes) {
+  TEST_ASSERT_LESS_THAN(MAX_HINTS, s_hints);
+  s_hint_at[s_hints] = at;
+  s_hint_bytes[s_hints] = bytes;
+  s_hints++;
+}
+
+static void the_prefetch_hint(void) {
+  for (uint32_t v = 0; v < sizeof s_pixels; v++) {
+    s_pixels[v] = (uint8_t)(v * 7U + 3U);
+  }
+  uint8_t with[SIDE * SIDE * 3];
+  uint8_t without[SIDE * SIDE * 3];
+  pc_fb_t fb_with = {.width = SIDE, .height = SIDE, .pixels = with};
+  pc_fb_t fb_without = {.width = SIDE, .height = SIDE, .pixels = without};
+  /* A layer at x -2, y 3: rows 0 to 12 visible, columns 2 to 15. Lazy: rows 5 to 8 held, the rest one colour. */
+  pc_compose_layer_t layer = {.rgba = s_pixels,
+                              .width = SIDE,
+                              .height = SIDE,
+                              .x = -2,
+                              .y = 3,
+                              .opacity = 130,
+                              .lazy = true,
+                              .lazy_color = 0x10203080U,
+                              .lazy_y0 = 5,
+                              .lazy_y1 = 9};
+  for (int lazy = 0; lazy < 2; lazy++) {
+    layer.lazy = lazy == 1;
+    memset(with, 0x44, sizeof with);
+    memset(without, 0x44, sizeof without);
+    pc_compose_set_prefetch(NULL);
+    pc_compose_layer(&fb_without, &layer);
+    s_hints = 0;
+    pc_compose_set_prefetch(record_hint);
+    pc_compose_layer(&fb_with, &layer);
+    pc_compose_set_prefetch(NULL);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(without, with, sizeof with);
+    /* Held rows 5 to 8 when lazy (each read row but none before the first is named), rows 1 to 12 when not. */
+    const uint32_t first = lazy == 1 ? 5U : 1U;
+    const uint32_t end = lazy == 1 ? 9U : 13U;
+    TEST_ASSERT_EQUAL_size_t(end - first + 1U, s_hints);
+    for (uint32_t row = first; row < end; row++) {
+      TEST_ASSERT_EQUAL_PTR(s_pixels + ((size_t)row * SIDE + 2U) * 4U, s_hint_at[row - first]);
+      TEST_ASSERT_EQUAL_size_t((SIDE - 2U) * 4U, s_hint_bytes[row - first]);
+    }
+    TEST_ASSERT_NULL(s_hint_at[s_hints - 1U]);
+    TEST_ASSERT_EQUAL_size_t(0, s_hint_bytes[s_hints - 1U]);
+  }
+  /* A layer off the panel names nothing. */
+  s_hints = 0;
+  pc_compose_set_prefetch(record_hint);
+  layer.x = SIDE;
+  pc_compose_layer(&fb_with, &layer);
+  pc_compose_set_prefetch(NULL);
+  TEST_ASSERT_EQUAL_size_t(0, s_hints);
+}
+
 static void z_order_and_clipping(void) {
   const int32_t z[] = {2, 1, 2, -5};
   size_t order[4];
@@ -494,6 +558,7 @@ int main(void) {
   RUN_TEST(image_areas_and_the_copy_outside);
   RUN_TEST(the_division_by_255);
   RUN_TEST(the_composition_formula);
+  RUN_TEST(the_prefetch_hint);
   RUN_TEST(z_order_and_clipping);
   RUN_TEST(the_due_rule);
   RUN_TEST(sha256_vectors);
