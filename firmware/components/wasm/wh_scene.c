@@ -16,7 +16,11 @@ typedef struct {
   wasm_module_inst_t instance; /* NULL after an overrun until the next due update */
   wasm_exec_env_t env;
   uint8_t* committed; /* the layer as composed */
-  uint8_t* scratch;   /* what a call draws into */
+  /* What pc_layer_t's lit rows say of committed (spec 191 AC-16): carried into each call and back when it commits. */
+  bool lit_known;
+  uint32_t lit_y0;
+  uint32_t lit_y1;
+  uint8_t* scratch; /* what a call draws into */
   wh_call_state_t state;
   wh_error_t error;
   uint32_t hz;
@@ -192,6 +196,11 @@ static call_result_t draw_call(placement_t* placement, const char* name, uint32_
   placement->state.copy_us = 0;
   memset(placement->state.host_us, 0, sizeof placement->state.host_us);
   placement->state.layer.pixels = placement->scratch;
+  /* The call's layer starts as the committed one, whose copy the imports make when they need it: so do its lit rows,
+   * which a fill resets and every other drawing only widens. */
+  placement->state.layer.lit_known = placement->lit_known;
+  placement->state.layer.lit_y0 = placement->lit_y0;
+  placement->state.layer.lit_y1 = placement->lit_y1;
   placement->state.stale_from = placement->committed;
   placement->state.deferred = false;
   const call_result_t result = call(placement, name, limit_us, argument, NULL);
@@ -201,11 +210,17 @@ static call_result_t draw_call(placement_t* placement, const char* name, uint32_
   if (result == CALL_OK && placement->state.stale_from == NULL) {
     placement->scratch = placement->committed;
     placement->committed = placement->state.layer.pixels;
+    placement->lit_known = placement->state.layer.lit_known;
+    placement->lit_y0 = placement->state.layer.lit_y0;
+    placement->lit_y1 = placement->state.layer.lit_y1;
   }
   placement->state.stale_from = NULL;
   placement->state.deferred = false;
   placement->copy_us = placement->state.copy_us;
   placement->state.layer.pixels = placement->committed;
+  placement->state.layer.lit_known = placement->lit_known;
+  placement->state.layer.lit_y0 = placement->lit_y0;
+  placement->state.layer.lit_y1 = placement->lit_y1;
   return result;
 }
 
@@ -431,7 +446,10 @@ void wh_scene_compose(wh_scene_t* scene, pc_fb_t* fb) {
                                       .height = placement->def->height,
                                       .x = placement->def->x,
                                       .y = placement->def->y,
-                                      .opacity = placement->def->opacity};
+                                      .opacity = placement->def->opacity,
+                                      .rows_known = placement->lit_known,
+                                      .row_from = placement->lit_y0,
+                                      .row_to = placement->lit_y1};
 #if WH_PROFILE
     /* The profile's time per layer (spec 191 AC-16): two clock reads a layer, in profiling builds only. */
     const uint64_t started = s_platform->monotonic_us(s_platform->ctx);

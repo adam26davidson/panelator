@@ -155,6 +155,7 @@ static void text_advances(void) {
 
 /* The glyph drawing as it was, one bounds-checked pixel at a time, for ASCII text (spec 191 AC-16's faster
  * draw_glyph must set exactly these pixels). */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): x and y, in pc_text's order
 static void reference_text(pc_layer_t* layer, const pc_font_t* font, int64_t x, int64_t y, const char* text, uint32_t color) {
   int64_t pen = x;
   for (const char* c = text; *c != '\0'; c++) {
@@ -198,6 +199,77 @@ static void text_sets_the_pixels_of_each_glyph_at_every_clipping_offset(void) {
       }
     }
   }
+}
+
+static uint32_t s_rand = 99U;
+static int32_t rand_in(int32_t low, int32_t high) {
+  s_rand = s_rand * 1103515245U + 12345U;
+  return low + (int32_t)((s_rand >> 8U) % (uint32_t)(high - low + 1));
+}
+
+/* After any drawing, every pixel outside the lit rows has alpha 0, and composing with the rows known gives the frame
+ * composing without them gives (spec 191 AC-16). */
+static void the_lit_rows_hold_every_pixel_that_is_not_transparent(void) {
+  static const uint8_t rgb[4 * 3 * 3] = {9, 8, 7, 6, 5, 4, 3, 2, 1};
+  const pc_asset_t asset = {.name = "a", .rgb = rgb, .width = 4, .height = 3, .frames = 1};
+  for (int round = 0; round < 400; round++) {
+    memset(s_pixels, 0, sizeof s_pixels);
+    s_layer.lit_known = false;
+    const uint32_t colors[] = {0x11223300U, 0x112233FFU, 0x44556680U};
+    pc_layer_fill(&s_layer, colors[rand_in(0, 2) == 1 ? 1 : 0]);
+    const int ops = rand_in(0, 6);
+    for (int op = 0; op < ops; op++) {
+      const uint32_t color = colors[rand_in(0, 2)];
+      const int32_t x = rand_in(-6, SIDE + 2);
+      const int32_t y = rand_in(-20, SIDE + 2);
+      switch (rand_in(0, 6)) {
+        case 0:
+          pc_layer_pixel(&s_layer, x, y, color);
+          break;
+        case 1:
+          pc_layer_line(&s_layer, x, y, rand_in(-6, SIDE + 6), rand_in(-6, SIDE + 6), color);
+          break;
+        case 2:
+          pc_layer_rect(&s_layer, x, y, rand_in(0, 9), rand_in(0, 9), color, rand_in(0, 1) != 0);
+          break;
+        case 3:
+          pc_layer_circle(&s_layer, x, y, rand_in(0, 7), color, rand_in(0, 1) != 0);
+          break;
+        case 4:
+          (void)pc_text(&s_layer, rand_in(1, 2), x, y, (const uint8_t*)"Ag", 2, color);
+          break;
+        case 5:
+          (void)pc_layer_image(&s_layer, &asset, 0, x, y);
+          break;
+        default:
+          if (rand_in(0, 3) == 0) {
+            pc_layer_fill(&s_layer, color);
+          }
+          break;
+      }
+    }
+    TEST_ASSERT_TRUE(s_layer.lit_known);
+    for (uint32_t row = 0; row < SIDE; row++) {
+      if (row >= s_layer.lit_y0 && row < s_layer.lit_y1) {
+        continue;
+      }
+      for (uint32_t column = 0; column < SIDE; column++) {
+        TEST_ASSERT_EQUAL_UINT8(0, s_pixels[(row * SIDE + column) * 4U + 3U]);
+      }
+    }
+    uint8_t with[SIDE * SIDE * 3];
+    uint8_t without[SIDE * SIDE * 3];
+    pc_fb_t fb_with = {.width = SIDE, .height = SIDE, .pixels = with};
+    pc_fb_t fb_without = {.width = SIDE, .height = SIDE, .pixels = without};
+    pc_compose_layer_t layer = {.rgba = s_pixels, .width = SIDE, .height = SIDE, .x = rand_in(-3, 3), .y = rand_in(-3, 3), .opacity = 200};
+    pc_compose(&fb_without, &layer, 1);
+    layer.rows_known = true;
+    layer.row_from = s_layer.lit_y0;
+    layer.row_to = s_layer.lit_y1;
+    pc_compose(&fb_with, &layer, 1);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(without, with, sizeof with);
+  }
+  s_layer.lit_known = false;
 }
 
 static void the_image_blit(void) {
@@ -396,6 +468,7 @@ int main(void) {
   RUN_TEST(lines_and_rectangles);
   RUN_TEST(extreme_arguments_finish);
   RUN_TEST(text_advances);
+  RUN_TEST(the_lit_rows_hold_every_pixel_that_is_not_transparent);
   RUN_TEST(text_sets_the_pixels_of_each_glyph_at_every_clipping_offset);
   RUN_TEST(the_image_blit);
   RUN_TEST(clipped_blits_and_runs);
