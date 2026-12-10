@@ -1,0 +1,30 @@
+//! The wire types of milestone 2 (spec 210, ADR 0027): the screen config the web app edits and the
+//! backend stores, the widget manifest of product spec 10, and the relay messages between a board and
+//! the backend, with the rules a type alone cannot state, the CBOR form of the relay messages and the
+//! emitter of `schemas/product/`.
+//!
+//! Every type that crosses a boundary derives `Serialize`, `Deserialize` and `JsonSchema`, refuses
+//! unknown fields, and has a `validate` that checks every limit its schema states and the rules the
+//! schema cannot state, so a value that passes `validate` validates against its schema.
+
+mod canonical;
+pub mod emit;
+pub mod fixtures;
+mod manifest;
+mod message;
+mod problem;
+mod screen;
+mod version;
+
+pub use canonical::canonical_json;
+pub use manifest::{EventDeclaration, FeedDeclaration, Size, SizeConstraints, WidgetManifest};
+pub use message::{
+    BackendMessage, BoardMessage, BoardPlacement, BoardScreen, ConfigPush, DecodeError, Hello,
+    RelayMessage, decode_backend_message, decode_board_message, encode,
+};
+pub use problem::Problem;
+pub use screen::{Panel, Placement, ScreenConfig, WidgetRef, check_placement_size};
+pub use version::is_version;
+
+/// The command that writes `schemas/product/` and the generated TypeScript again.
+pub const REGENERATE_COMMAND: &str = "pnpm -F @panelator/schema-types generate";

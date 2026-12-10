@@ -1,0 +1,38 @@
+{
+  "namespace": "example",
+  "name": "too-big",
+  "version": "1.0.0",
+  "license": "MIT",
+  "abi": "0.1",
+  "size": {
+    "min": {
+      "width": 64,
+      "height": 32
+    },
+    "max": {
+      "width": 64,
+      "height": 32
+    },
+    "default": {
+      "width": 65,
+      "height": 32
+    },
+    "resizable": true
+  },
+  "update_hz": 1,
+  "feeds": [],
+  "events": [],
+  "storage_bytes": 0,
+  "config_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "format": {
+        "enum": [
+          "12h",
+          "24h"
+        ]
+      }
+    },
+    "type": "object"
+  }
+}

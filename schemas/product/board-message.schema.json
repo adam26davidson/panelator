@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BoardMessage",
+  "description": "A message from a board to the backend.",
+  "oneOf": [
+    {
+      "description": "The first message of a connection.",
+      "type": "object",
+      "properties": {
+        "firmware_version": {
+          "description": "The firmware's version: 1 to 64 bytes, each 0x20 to 0x7e.",
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[ -~]+$"
+        },
+        "panel": {
+          "description": "The panel the board drives.",
+          "$ref": "#/$defs/Panel"
+        },
+        "type": {
+          "type": "string",
+          "const": "hello"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "firmware_version",
+        "panel"
+      ]
+    }
+  ],
+  "$defs": {
+    "Panel": {
+      "description": "A panel's geometry in LEDs.",
+      "type": "object",
+      "properties": {
+        "height": {
+          "description": "Height in LEDs, 1 to 16384.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 16384,
+          "minimum": 1
+        },
+        "width": {
+          "description": "Width in LEDs, 1 to 16384.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 16384,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ]
+    }
+  }
+}

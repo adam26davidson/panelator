@@ -1,0 +1,138 @@
+{
+  "fixtures": [
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "config-push-65-placements.cbor",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "config-push-empty.cbor",
+      "expect": "accept",
+      "file": "config-push-empty.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "config-push-empty.json"
+    },
+    {
+      "expect": "accept",
+      "file": "config-push-empty.json",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "config-push-one-placement.cbor",
+      "expect": "accept",
+      "file": "config-push-one-placement.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "config-push-one-placement.json"
+    },
+    {
+      "expect": "accept",
+      "file": "config-push-one-placement.json",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "error": "shape",
+      "expect": "reject",
+      "file": "config-push-text-x.cbor",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "config-push-three-placements.cbor",
+      "expect": "accept",
+      "file": "config-push-three-placements-reordered.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "config-push-three-placements.json"
+    },
+    {
+      "encoding": "config-push-three-placements.cbor",
+      "expect": "accept",
+      "file": "config-push-three-placements.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "config-push-three-placements.json"
+    },
+    {
+      "expect": "accept",
+      "file": "config-push-three-placements.json",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "error": "trailing-bytes",
+      "expect": "reject",
+      "file": "config-push-trailing-byte.cbor",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "error": "malformed",
+      "expect": "reject",
+      "file": "config-push-truncated.cbor",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "error": "shape",
+      "expect": "reject",
+      "file": "hello-without-panel.cbor",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "encoding": "hello.cbor",
+      "expect": "accept",
+      "file": "hello.cbor",
+      "schema": "board-message.schema.json",
+      "value": "hello.json"
+    },
+    {
+      "expect": "accept",
+      "file": "hello.json",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "error": "validate",
+      "expect": "reject",
+      "file": "screen-config-duplicate-id.json",
+      "schema": "screen-config.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "screen-config-empty.json",
+      "schema": "screen-config.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "screen-config-one-placement.json",
+      "schema": "screen-config.schema.json"
+    },
+    {
+      "error": "validate",
+      "expect": "reject",
+      "file": "screen-config-outside-panel.json",
+      "schema": "screen-config.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "screen-config-three-placements.json",
+      "schema": "screen-config.schema.json"
+    },
+    {
+      "error": "unknown-type",
+      "expect": "reject",
+      "file": "telemetry.cbor",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "error": "validate",
+      "expect": "reject",
+      "file": "widget-manifest-default-above-max.json",
+      "schema": "widget-manifest.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "widget-manifest-fixed-size.json",
+      "schema": "widget-manifest.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "widget-manifest-resizable.json",
+      "schema": "widget-manifest.schema.json"
+    }
+  ]
+}
