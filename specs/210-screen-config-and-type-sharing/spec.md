@@ -238,7 +238,7 @@ problem it finds, not only the first.
   screen config that fails `ScreenConfig::validate`, then the conversion
   returns its problems and no board screen.
 
-- AC-8. **The schemas.** Given the emitter, when it runs, then the product
+- AC-8. Amended by [217-backend-screen-store-and-relay](../217-backend-screen-store-and-relay/spec.md) AC-13: the product schema directory also holds the schemas of the API types. **The schemas.** Given the emitter, when it runs, then the product
   schema directory holds exactly these schemas, each the `schemars` 1.x
   schema of its root type in JSON Schema draft 2020-12, written as
   `serde_json`'s pretty form with a final newline: `screen-config.schema.json`
@@ -287,7 +287,7 @@ problem it finds, not only the first.
   `backend/check.sh` (spec 111), so a committed schema or fixture that
   differs from what Rust emits fails CI.
 
-- AC-11. **The TypeScript types.** Given `tools/schema-types/`
+- AC-11. Amended by [217-backend-screen-store-and-relay](../217-backend-screen-store-and-relay/spec.md) AC-13: the TypeScript is generated from every committed schema of the directory, the API schemas included. **The TypeScript types.** Given `tools/schema-types/`
   (`@panelator/schema-types`), when its `generate` script runs from any
   directory, then it runs the emitter (`cargo run --locked` in `backend/`),
   then writes `web/src/shared/api/wire.gen.ts` from the four committed
