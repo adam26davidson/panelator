@@ -230,7 +230,10 @@ describe("end to end: the aws-sso credential (spec 068 AC-10)", () => {
     expect(off.result).toEqual({ status: "skipped", reason: "aws: off: no aws block in agents/scheduler.yaml" });
     await off.run(); await off.run();
     expect(off.adapter.ran).not.toContain("credential-check");
-    expect(off.events("credential_expiry")).toEqual([]);
+    // `credential_expiry` is a standing event (src/standing/events.ts), not an event-store kind: it lands in the
+    // subscriber's pending_events, which nothing consumed here because the credential check did not run.
+    const pending = (await readAgentState(off.paths, "credential-check"))!.pending_events;
+    expect(pending.filter((e) => e.event === "credential_expiry" && JSON.stringify(e.payload).includes("aws-sso"))).toEqual([]);
     expect(off.sent.filter((s) => s.text.includes("aws-sso"))).toEqual([]);
     const input = (await import("../src/standing/credential-check-input.ts")).buildCredentialCheckInput;
     const built = await input({ paths: off.paths, catalogue: off.cat, probe: off.deps.checkContext as never, warnDays: 7, scope: async () => ({ status: "ok" as const }), now: off.deps.now() }, [], null);
