@@ -116,11 +116,11 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   const prompt = req.replyPrompt ?? (req.resume || req.conversation
     ? renderReplyPrompt({
       answer: req.resume ? input.answer ?? '' : `${input.question ?? ''}\n\n${input.answer ?? ''}`,
-      mode: input.mode ?? 'work', result_path: resultPath, conversation: req.conversation, stage: req.def.name,
+      mode: input.mode ?? 'work', result_path: resultPath, conversation: req.conversation, stage: req.def.name, resume_tree: input.resume_tree,
     })
     : req.def.kind === 'standing'
       ? renderStandingPrompt(req.def.prompt, {...req.standingInput,result_path:resultPath,profile_instructions:profileInstructions}) + '\nIf no write tool is available, return the result JSON as your final response. Never post to GitHub or modify repository content.'
-      : renderPrompt(req.def.prompt, input) + (input.answer && req.def.name !== 'question-check' ? `\n\n${FRESH_WITH_ANSWER_NOTE}\n` : ''));
+      : renderPrompt(req.def.prompt, input) + (input.answer && req.def.name !== 'question-check' ? `\n\n${FRESH_WITH_ANSWER_NOTE}\n${input.resume_tree ? `\n${input.resume_tree}\n` : ''}` : ''));
   await writeFile(join(dir, "prompt.md"), prompt);
   await writeFile(join(dir, "input.json"), JSON.stringify(req.standingInput ?? input, null, 2));
 

@@ -24,14 +24,17 @@ export interface StageInput {
   answered_questions?: string;
   reported_actions?: string;
   held_work?: string;
+  /** Spec 205 AC-2, AC-3: on a resumed step, how the worktree stands against the `origin/main` that moved while it waited. */
+  resume_tree?: string;
   /** Spec 175 AC-3: the accounts this run may `@`-mention. */
   mention_accounts: string;
   result_path: string;
   profile_instructions: string;
 }
 
-export function renderReplyPrompt(input:{answer:string;mode:string;result_path:string;conversation?:boolean;stage:string}):string {
- return [input.answer,`Continue ${input.stage} in ${input.mode} mode.`,input.conversation?'This is a conversation turn: read only; change nothing in the worktree. Answer using what you learned before asking. Return a follow-up escalation only when the reply asks a question or requests detail (follow_up: true, reply_quote copied exactly, at least 15 characters); otherwise return {"conversation":"settled","decision":"the decision in the maintainer’s terms, with its reasons","findings":[]}.':'Continue your work with the answer, following the stage result schema.',`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
+export function renderReplyPrompt(input:{answer:string;mode:string;result_path:string;conversation?:boolean;stage:string;resume_tree?:string}):string {
+ // Spec 205 AC-4: the tree note is its own paragraph after the answer; without it the prompt is unchanged.
+ return [input.answer,...(input.resume_tree?[input.resume_tree]:[]),`Continue ${input.stage} in ${input.mode} mode.`,input.conversation?'This is a conversation turn: read only; change nothing in the worktree. Answer using what you learned before asking. Return a follow-up escalation only when the reply asks a question or requests detail (follow_up: true, reply_quote copied exactly, at least 15 characters); otherwise return {"conversation":"settled","decision":"the decision in the maintainer’s terms, with its reasons","findings":[]}.':'Continue your work with the answer, following the stage result schema.',`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
 }
 const NONE = "(none)";
 

@@ -29,6 +29,18 @@ describe('resumed reply prompt',()=>{
   const text=renderReplyPrompt({answer:'Question #10: why not the second?\n\nQuestion #11: Use second',mode:'work',result_path:'/new/result.json',conversation:true,stage:'plan'});
   expect(text).toContain('Question #10:');expect(text).toContain('Question #11:');expect(text).toContain('change nothing');expect(text).toContain('"conversation":"settled"');expect(text).toContain('/new/result.json');
  });
+ it('puts the resume tree note after the answer and before the Continue line, for a turn and a resumed run (spec 205 AC-4)',()=>{
+  const note='`origin/main` moved since this stage asked.';
+  for(const conversation of [true,false]){
+   const base={answer:'Question #10: done',mode:'work',result_path:'/r.json',conversation,stage:'plan'};
+   const without=renderReplyPrompt(base);
+   const text=renderReplyPrompt({...base,resume_tree:note});
+   expect(text).toBe(without.replace('Question #10: done\n\n',`Question #10: done\n\n${note}\n\n`));
+   expect(text.indexOf(note)).toBeGreaterThan(text.indexOf('Question #10: done'));
+   expect(text.indexOf(note)).toBeLessThan(text.indexOf('Continue plan in work mode.'));
+   expect(renderReplyPrompt({...base,resume_tree:undefined})).toBe(without);
+  }
+ });
 });
 
 describe("parseStageDefinition", () => {
