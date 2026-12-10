@@ -1063,8 +1063,27 @@ No widget or SDK source has changed since those tests (only two SDK documents, `
 
 On the pull request's head, with the published budget: the `hil` check
 (interp, `spike`, 5500 µs) and one dispatched run of interp with
-`spike-plus5` and no budget input (so at 5500 µs). Recorded here when they
-report.
+`spike-plus5` and no budget input (so at 5500 µs). Both ran on `fd02862`
+(the firmware of `17c608e` with B = 5500 as the default) and concluded
+`success`:
+
+- `hil`, https://github.com/adam26davidson/panelator/runs/148882073099
+  (workflow run 48466687921), `call-budget: pass (panelator budget budget_us=5500 ended_us=5821 result=overrun)`:
+
+  ```
+  spike-load mode=interp scene=spike budget_us=5500 window_s=121 pass=true fps min=59.8 max=60.2 rise late=0 overruns=0 rx=2427 tx=607 max frame_us_max=10292 frame_us_avg=5747 widgets_us_max=6589 compose_us_max=2107 present_us_max=7813 min free_heap=6670659 free_psram=6659320 i=0 module=spike-image hz=30 calls=3641 us_avg_max=1637 us_max=2648 i=1 module=spike-clock hz=1 calls=122 us_avg_max=2544 us_max=3426 i=2 module=spike-scroll hz=60 calls=7282 us_avg_max=666 us_max=1304
+  ```
+
+- `hil-interp-spike-plus5`,
+  https://github.com/adam26davidson/panelator/runs/148884369474 (workflow
+  run 48466691288), `call-budget: pass (panelator budget budget_us=5500 ended_us=5819 result=overrun)`:
+
+  ```
+  spike-load mode=interp scene=spike-plus5 budget_us=5500 window_s=123 pass=true fps min=59.84 max=60.16 rise late=0 overruns=0 rx=2459 tx=614 max frame_us_max=26128 frame_us_avg=13809 widgets_us_max=16617 compose_us_max=8593 present_us_max=9500 min free_heap=5783143 free_psram=5773448 i=0 module=spike-image hz=30 calls=3690 us_avg_max=1569 us_max=2620 i=1 module=spike-clock hz=1 calls=123 us_avg_max=2554 us_max=3387 i=2 module=spike-scroll hz=60 calls=7379 us_avg_max=657 us_max=1291 i=3 module=spike-clock hz=1 calls=123 us_avg_max=2673 us_max=3653 i=4 module=spike-scroll hz=60 calls=7379 us_avg_max=565 us_max=1242 i=5 module=spike-image hz=30 calls=3689 us_avg_max=1735 us_max=2847 i=6 module=spike-clock hz=1 calls=123 us_avg_max=2774 us_max=3324 i=7 module=spike-scroll hz=60 calls=7379 us_avg_max=618 us_max=1315
+  ```
+
+  No call reached the published budget: the longest was 3653 µs, under
+  5500 µs, and `overruns` stayed 0.
 
 ## Earlier `hil` checks and failures that are not the rule
 
