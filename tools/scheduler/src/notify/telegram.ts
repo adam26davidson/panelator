@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { TelegramChannel } from "../telegram/channel.ts";
+import { TelegramApiError } from "../telegram/client.ts";
 import { writeJsonAtomic } from "../credentials/check.ts";
 import { identity, matches } from "./rate-limit.ts";
 import { isSpaceFailure } from "../runner/host-space.ts";
@@ -10,6 +11,29 @@ export const ALERT_IDS_KEPT = 200;
 export const OUTBOX_KEPT = 100;
 /** Spec 102 AC-1: the question path sends these itself; the notifier only logs them. */
 export const QUESTION_GATES = ["question", "question-reminder"];
+
+/** Spec 206 AC-1: the Bot API refuses a `sendMessage` text longer than this many UTF-16 code units. */
+export const MESSAGE_MAX = 4096;
+export const CUT_SUFFIX = "\n[cut to Telegram's limit; the full text is in the service log]";
+
+/** Spec 206 AC-1: a message that fits is sent as it is; a longer one keeps its start and ends in `CUT_SUFFIX`. */
+export function fitMessage(m: string): string {
+  if (m.length <= MESSAGE_MAX) return m;
+  let keep = MESSAGE_MAX - CUT_SUFFIX.length;
+  const last = m.charCodeAt(keep - 1);
+  if (last >= 0xd800 && last <= 0xdbff) keep--;
+  return m.slice(0, keep) + CUT_SUFFIX;
+}
+
+/**
+ * Spec 206 AC-2: a Bot API 400 whose description does not name the chat refuses this message, not the
+ * channel: it fails again for this message while the next one may pass. Every other failure is an outage.
+ */
+export function isRefusal(e: unknown): boolean {
+  return e instanceof TelegramApiError && e.bot_api && e.error_code === 400 && !e.description.toLowerCase().includes("chat");
+}
+
+type Sent = { id: number } | { refused: Error } | null;
 
 export interface OutboxEntry {
   identity: string;
@@ -72,13 +96,15 @@ export function TelegramNotifier(inner: Notifier, deps: { telegram: () => Telegr
     return r;
   };
 
-  async function sendText(channel: TelegramChannel, text: string): Promise<number | null> {
+  /** Sends `text` cut to the limit; a refusal (spec 206) leaves `failing` and the outage log alone. */
+  async function sendText(channel: TelegramChannel, text: string): Promise<Sent> {
     try {
-      const id = await channel.sendReply(text);
+      const id = await channel.sendReply(fitMessage(text));
       failing = false;
       await writeJsonAtomic(deps.alertsPath, [...(await readAlertIds(deps.alertsPath)), id].slice(-ALERT_IDS_KEPT)).catch(() => {});
-      return id;
+      return { id };
     } catch (e) {
+      if (isRefusal(e)) return { refused: e as Error };
       if (!failing) deps.log({ kind: "telegram-send-failed", what: "alert", error: (e as Error).message });
       failing = true;
       return null;
@@ -91,11 +117,15 @@ export function TelegramNotifier(inner: Notifier, deps: { telegram: () => Telegr
       const box = await readOutbox(deps.outboxPath);
       const e = box[0];
       if (!e) return sent;
-      const id = await sendText(channel, queuedText(e));
-      if (id === null) return sent;
+      const r = await sendText(channel, queuedText(e));
+      if (r === null) return sent;
       await writeJsonAtomic(deps.outboxPath, box.slice(1));
+      if ("refused" in r) {
+        deps.log({ kind: "telegram-outbox-refused", identity: e.identity, queued_at: e.queued_at, repeats: e.repeats, error: r.refused.message, text: e.text });
+        continue;
+      }
       sent++;
-      deps.log({ kind: "telegram-outbox-sent", identity: e.identity, queued_at: e.queued_at, message_id: id });
+      deps.log({ kind: "telegram-outbox-sent", identity: e.identity, queued_at: e.queued_at, message_id: r.id });
     }
   }
 
@@ -126,10 +156,19 @@ export function TelegramNotifier(inner: Notifier, deps: { telegram: () => Telegr
         const channel = deps.telegram();
         if (channel) {
           if ((await readOutbox(deps.outboxPath)).length > 0) await flushLocked(channel).catch((e) => deps.log({ kind: "error", error: `notify flush: ${(e as Error).message}` }));
-          if ((await readOutbox(deps.outboxPath)).length === 0 && (await sendText(channel, alertText(n))) !== null) {
-            undelivered.delete(identity(n));
-            await line(n, "telegram");
-            return { channel: "telegram" };
+          if ((await readOutbox(deps.outboxPath)).length === 0) {
+            const r = await sendText(channel, alertText(n));
+            if (r !== null) {
+              undelivered.delete(identity(n));
+              if ("refused" in r) {
+                // Spec 206 AC-3: the message itself is refused; queuing it would hold back every later notice.
+                deps.log({ kind: "telegram-send-refused", identity: identity(n), error: r.refused.message });
+                await line(n, "log");
+                return { channel: "log" };
+              }
+              await line(n, "telegram");
+              return { channel: "telegram" };
+            }
           }
         }
         try {
