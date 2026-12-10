@@ -81,6 +81,34 @@ function queuedText(e: OutboxEntry): string {
 export function TelegramNotifier(inner: Notifier, deps: { telegram: () => TelegramChannel | null; alertsPath: string; outboxPath: string; now: () => Date; log: (rec: Record<string, unknown>) => void }): Notifier {
   let failing = false;
   const undelivered = new Set<string>();
+  /** Spec 207 AC-1: entries sent or refused whose removal from the outbox file has not yet been written. */
+  const handled = new Set<string>();
+  let unwritten = false;
+  const key = (e: OutboxEntry) => `${e.identity}\u0000${e.queued_at}`;
+  /** Spec 207 AC-1, AC-2: the file's entries without the handled ones; records the file no longer holds are forgotten. */
+  async function readView(): Promise<{ file: OutboxEntry[]; view: OutboxEntry[] }> {
+    const file = await readOutbox(deps.outboxPath);
+    if (handled.size > 0) {
+      const held = new Set(file.map(key));
+      for (const k of handled) if (!held.has(k)) handled.delete(k);
+    }
+    return { file, view: file.filter((e) => !handled.has(key(e))) };
+  }
+  /** Spec 207 AC-2: writes the view; a success forgets the handled records, a failure keeps them and throws. */
+  async function writeView(view: OutboxEntry[]): Promise<void> {
+    await writeJsonAtomic(deps.outboxPath, view);
+    handled.clear();
+    unwritten = false;
+  }
+  /** Spec 207 AC-1: a failed removal is logged once per episode, never thrown. */
+  async function tryWriteView(view: OutboxEntry[], id: string): Promise<void> {
+    try {
+      await writeView(view);
+    } catch (err) {
+      if (!unwritten) deps.log({ kind: "telegram-outbox-unwritten", identity: id, error: (err as Error).message });
+      unwritten = true;
+    }
+  }
   /** The inner line; its failure is written through `deps.log` (the service log never throws), not raised. */
   const line = async (n: Notification, channel: "telegram" | "log" | "queued"): Promise<void> => {
     try {
@@ -114,12 +142,16 @@ export function TelegramNotifier(inner: Notifier, deps: { telegram: () => Telegr
   async function flushLocked(channel: TelegramChannel): Promise<number> {
     let sent = 0;
     for (;;) {
-      const box = await readOutbox(deps.outboxPath);
-      const e = box[0];
-      if (!e) return sent;
+      const { file, view } = await readView();
+      const e = view[0];
+      if (!e) {
+        if (file.length > 0) await tryWriteView([], file[0]!.identity);
+        return sent;
+      }
       const r = await sendText(channel, queuedText(e));
       if (r === null) return sent;
-      await writeJsonAtomic(deps.outboxPath, box.slice(1));
+      handled.add(key(e));
+      await tryWriteView(view.slice(1), e.identity);
       if ("refused" in r) {
         deps.log({ kind: "telegram-outbox-refused", identity: e.identity, queued_at: e.queued_at, repeats: e.repeats, error: r.refused.message, text: e.text });
         continue;
@@ -130,7 +162,7 @@ export function TelegramNotifier(inner: Notifier, deps: { telegram: () => Telegr
   }
 
   async function queue(n: Notification): Promise<void> {
-    const box = await readOutbox(deps.outboxPath);
+    const box = (await readView()).view;
     const id = identity(n);
     const at = box.findIndex((e) => e.identity === id);
     if (at >= 0) {
@@ -143,7 +175,7 @@ export function TelegramNotifier(inner: Notifier, deps: { telegram: () => Telegr
         deps.log({ kind: "telegram-outbox-dropped", identity: dropped.identity, queued_at: dropped.queued_at });
       }
     }
-    await writeJsonAtomic(deps.outboxPath, box);
+    await writeView(box);
   }
 
   return {
@@ -155,8 +187,8 @@ export function TelegramNotifier(inner: Notifier, deps: { telegram: () => Telegr
         }
         const channel = deps.telegram();
         if (channel) {
-          if ((await readOutbox(deps.outboxPath)).length > 0) await flushLocked(channel).catch((e) => deps.log({ kind: "error", error: `notify flush: ${(e as Error).message}` }));
-          if ((await readOutbox(deps.outboxPath)).length === 0) {
+          if ((await readView()).view.length > 0) await flushLocked(channel).catch((e) => deps.log({ kind: "error", error: `notify flush: ${(e as Error).message}` }));
+          if ((await readView()).view.length === 0) {
             const r = await sendText(channel, alertText(n));
             if (r !== null) {
               undelivered.delete(identity(n));
@@ -199,10 +231,10 @@ export function TelegramNotifier(inner: Notifier, deps: { telegram: () => Telegr
       }),
     clear: (sel: ClearSelector) =>
       locked(async () => {
-        const box = await readOutbox(deps.outboxPath);
+        const { view: box } = await readView();
         let changed = false;
         for (const e of box) if (!e.cleared_at && matches(e.identity, sel)) { e.cleared_at = deps.now().toISOString(); changed = true; }
-        if (changed) await writeJsonAtomic(deps.outboxPath, box);
+        if (changed) await writeView(box);
       }),
   };
 }
