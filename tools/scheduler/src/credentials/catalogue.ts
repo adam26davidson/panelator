@@ -47,6 +47,8 @@ export function loadCatalogue(path: string, known: { profiles: string[]; agents:
       if (other) fail(`wrapper command ${e.wrapper.command} is already wrapped by ${other}`);
       wrapped.set(e.wrapper.command, e.name);
     }
+    // Spec 208 AC-3: the readers number the steps, so a step that carries its own number would be shown twice numbered.
+    if ([...e.setup, ...(e.renew_steps ?? [])].some((s) => /^\s*\d+\.\s/.test(s))) fail("a setup or renew_steps step carries no number of its own; the scheduler numbers the steps");
     for (const u of e.used_by) {
       if (u === "scheduler") { if (e.wrapper !== "none") fail("used_by scheduler is only for a wrapper: none entry"); }
       else if (!known.profiles.includes(u) && !known.agents.includes(u)) fail(`used_by names ${u}, which is no profile or standing agent`);
