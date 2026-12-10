@@ -127,7 +127,12 @@ own spec, do not write one large spec. In the one spec PR, write the sub-design 
 `docs/designs/` with its planned children (at least two), a `README.md` in the spec's
 directory (the path of the issue's `Spec:` line) that points to the sub-design, and an ADR
 under `docs/decisions/` when the split is itself a decision (an ADR you add is `docs/decisions/{{adr_number}}-<slug>.md`, the number the scheduler reserved for this run (take no other)). List the sub-design in its
-parent's `## Children`. When that PR merges the scheduler files the children and closes
+parent's `## Children` as `` - `docs/designs/<slug>.md` (issue #<n>) ``, keeping this issue's
+number; when the issue came from a planned bullet, that file bullet replaces it. In the same
+PR, rewrite every sibling `after:` that names the split child to the sub-design's path. Such
+siblings stay blocked until every child of the sub-design is done: the scheduler judges a
+split child by its sub-design's children, and the issue number on the bullet is what links
+them. When that PR merges the scheduler files the children and closes
 this issue; the work continues in the children's issues.
 
 **Recording a maintainer answer.** Whenever a maintainer answer is present (in any mode),
