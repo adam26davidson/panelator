@@ -153,6 +153,53 @@ static void text_advances(void) {
   (void)pc_text(&s_layer, 2, INT32_MAX, INT32_MIN, (const uint8_t*)"A", 1, W);
 }
 
+/* The glyph drawing as it was, one bounds-checked pixel at a time, for ASCII text (spec 191 AC-16's faster
+ * draw_glyph must set exactly these pixels). */
+static void reference_text(pc_layer_t* layer, const pc_font_t* font, int64_t x, int64_t y, const char* text, uint32_t color) {
+  int64_t pen = x;
+  for (const char* c = text; *c != '\0'; c++) {
+    const pc_glyph_t* glyph = NULL;
+    for (size_t i = 0; i < font->count; i++) {
+      if (font->glyphs[i].code == (uint32_t)(uint8_t)*c) {
+        glyph = &font->glyphs[i];
+      }
+    }
+    if (glyph == NULL) {
+      pen += font->box_width;
+      continue;
+    }
+    const int64_t left = pen + glyph->x_off;
+    const int64_t top = y + (font->ascent - glyph->y_off - glyph->height);
+    const size_t stride = ((size_t)glyph->width + 7U) / 8U;
+    for (uint32_t row = 0; row < glyph->height; row++) {
+      const uint8_t* bits = font->bitmap + glyph->offset + row * stride;
+      for (uint32_t column = 0; column < glyph->width; column++) {
+        if ((bits[column / 8U] & (0x80U >> (column % 8U))) != 0U) {
+          pc_layer_pixel(layer, left + column, top + row, color);
+        }
+      }
+    }
+    pen += glyph->advance;
+  }
+}
+
+static void text_sets_the_pixels_of_each_glyph_at_every_clipping_offset(void) {
+  static uint8_t expected[SIDE * SIDE * 4];
+  pc_layer_t reference = {.width = SIDE, .height = SIDE, .pixels = expected};
+  const char* const text = "Ag9:|";
+  for (int32_t font = 1; font <= 2; font++) {
+    for (int32_t y = -18; y <= SIDE + 1; y++) {
+      for (int32_t x = -40; x <= SIDE + 1; x++) {
+        memset(s_pixels, 0x11, sizeof s_pixels);
+        memset(expected, 0x11, sizeof expected);
+        (void)pc_text(&s_layer, font, x, y, (const uint8_t*)text, strlen(text), 0x12345678U);
+        reference_text(&reference, &pc_fonts[font - 1], x, y, text, 0x12345678U);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, s_pixels, sizeof expected);
+      }
+    }
+  }
+}
+
 static void the_image_blit(void) {
   static const uint8_t rgb[] = {1, 2, 3, 4, 5, 6};
   const pc_asset_t asset = {.name = "a", .rgb = rgb, .width = 1, .height = 1, .frames = 2};
@@ -349,6 +396,7 @@ int main(void) {
   RUN_TEST(lines_and_rectangles);
   RUN_TEST(extreme_arguments_finish);
   RUN_TEST(text_advances);
+  RUN_TEST(text_sets_the_pixels_of_each_glyph_at_every_clipping_offset);
   RUN_TEST(the_image_blit);
   RUN_TEST(clipped_blits_and_runs);
   RUN_TEST(image_areas_and_the_copy_outside);
