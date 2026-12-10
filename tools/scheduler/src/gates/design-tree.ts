@@ -15,7 +15,17 @@ function checkPlanned(path: string, entries: ChildEntry[], classes: string[] | u
   const errors: string[] = [];
   const planned = entries.filter((e) => e.kind === "planned");
   const fileSlugs = new Set(entries.filter((e) => e.kind === "file").map((e) => childSlugOfPath(e.path!)).filter((s) => s !== null));
-  const filePaths = new Set(entries.filter((e) => e.kind === "file").map((e) => e.path!));
+  const files = entries.filter((e) => e.kind === "file");
+  const filePaths = new Set(files.map((e) => e.path!));
+  // Spec 212 AC-1: the paths of the spec file siblings by slug, in bullet order.
+  const specPathsBySlug = new Map<string, string[]>();
+  for (const f of files) {
+    const s = childSlugOfPath(f.path!);
+    if (s === null) continue;
+    const paths = specPathsBySlug.get(s) ?? [];
+    if (!paths.includes(f.path!)) paths.push(f.path!);
+    specPathsBySlug.set(s, paths);
+  }
   const seen = new Set<string>();
   for (const e of planned) {
     const at = `${path}: planned child ${e.slug || "(no slug)"}`;
@@ -28,7 +38,18 @@ function checkPlanned(path: string, entries: ChildEntry[], classes: string[] | u
     if (e.issueRaw !== undefined) errors.push(`${at}: issue: ${e.issueRaw} is not #<n>`);
     for (const ref of e.after) {
       if (ref === e.slug) errors.push(`${at}: after: names the entry itself`);
-      else if (!planned.some((p) => p.slug === ref) && !filePaths.has(ref)) errors.push(`${at}: after: ${ref} names no sibling`);
+      else if (planned.some((p) => p.slug === ref)) continue;
+      else if (filePaths.has(ref)) {
+        // Spec 212 AC-2: a waited-on spec bullet records its issue, which is how the scan judges it done.
+        if (childSlugOfPath(ref) !== null && files.find((f) => f.path === ref)!.issue === undefined) {
+          errors.push(
+            `${at}: after: ${ref} names a spec whose bullet records no issue, so the scheduler cannot tell when it is done; add \`(issue #<n>)\` to that bullet`,
+          );
+        }
+      } else if (specPathsBySlug.has(ref)) {
+        const paths = specPathsBySlug.get(ref)!.map((p) => `\`${p}\``).join(" or ");
+        errors.push(`${at}: after: ${ref} names the planned bullet that ${paths} replaced; write that path`);
+      } else errors.push(`${at}: after: ${ref} names no sibling`);
     }
   }
   // A cycle among the planned siblings (file siblings are leaves).

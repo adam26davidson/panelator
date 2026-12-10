@@ -50,7 +50,10 @@ that already carries the child). Planned children count toward the two-children
 rule and the design-tree check validates them. When the design merges, the
 scheduler files one App-authored `validated` issue per planned child with no
 issue; the spec PR written for that issue replaces the planned bullet with the
-file bullet, keeping `(issue #<n>)`.
+file bullet, keeping `(issue #<n>)`. The same PR rewrites the siblings' `after:`
+references from the slug to the spec's path, and the design-tree check (spec
+212) requires `issue #<n>` on a spec bullet named by an `after:`, since that
+number is how the scheduler judges the waited-on child done.
 
 A spec that supersedes or amends a criterion, paragraph or section of a landed
 spec marks that text in its own spec PR (spec 039, ADR 0009):
