@@ -35,3 +35,19 @@ unblocking) and `designTreeReport` now share.
 check passes over it in `children-done.test.ts`). Helpers are in
 `test/helpers/split-tree.ts`. The nested design `T`, the cycle and the spec
 file children are built in memory in the tests that need them.
+
+## Verification
+
+The completion run verified the committed implementation from the repository root:
+
+- `pnpm -F @panelator/scheduler typecheck` exited 0:
+  ```text
+  > tsc --noEmit -p tsconfig.json
+  ```
+- `pnpm test` exited 0:
+  ```text
+   Test Files  131 passed (131)
+        Tests  2909 passed (2909)
+     Start at  08:36:10
+     Duration  425.95s
+  ```
