@@ -366,11 +366,33 @@ describe("driver: quota (spec 013)", () => {
         w.setNow(new Date(Date.parse(r.claim.state.postponedUntil!) + 60_000).toISOString());
         for (let i = 0; i < 3 && w.adapter.resumes.length === c.before.length; i++) r = await step(w.deps, r.claim);
         expect(w.adapter.resumes).toEqual([...c.before, "asking-session"]);
-        expect(lastPrompt(w.paths)).toMatch(/^Question #1: done\n\nContinue plan in work mode\./);
-        expect(head(w.claim.worktree)).toBe(before);
+        // Spec 205 AC-1, AC-3: the resumed preparation fast-forwards the plan's clean branch, and the reply prompt says so.
+        const main = git(w.pair.repo, "rev-parse", "origin/main").trim();
+        expect(lastPrompt(w.paths)).toMatch(new RegExp(`^Question #1: done\\n\\n\`origin/main\` moved since this stage asked, and the scheduler fast-forwarded the worktree's branch \`issue-7\` from ${before.slice(0, 7)} to ${main.slice(0, 7)}[^]*\\n\\nContinue plan in work mode\\.`));
+        expect(head(w.claim.worktree)).toBe(main);
         expect(r.claim.state.resumeSession).toBeNull();
       }, 60_000);
     }
+
+    it("a resumed run after a postponed one still carries the fast-forward note, origin/main unmoved since (spec 205 AC-3)", async () => {
+      const w = await world({ "claude-fable-5-2": [SESSION, plan] }, "2026-10-29T02:58:53Z");
+      const claim = answeredPlan(w.claim);
+      const asked = head(w.claim.worktree);
+      claim.state.heldWork = [{ branch: "issue-7", head: asked }];
+      await writeClaim(w.paths, claim);
+      git(w.pair.repo, "commit", "--allow-empty", "-q", "-m", "marker");
+      git(w.pair.repo, "push", "-q", "origin", "HEAD:main");
+      const main = git(w.pair.repo, "rev-parse", "origin/main").trim();
+      let r = await step(w.deps, claim);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeSession: asking(w.claim.worktree) });
+      expect(head(w.claim.worktree)).toBe(main);
+      w.setNow(new Date(Date.parse(r.claim.state.postponedUntil!) + 60_000).toISOString());
+      w.logs.length = 0;
+      for (let i = 0; i < 3 && w.adapter.resumes.length === 1; i++) r = await step(w.deps, r.claim);
+      expect(w.adapter.resumes).toEqual(["asking-session", "asking-session"]);
+      expect(w.logs.some((l) => l.kind === "resume-tree-advanced")).toBe(false);
+      expect(lastPrompt(w.paths)).toContain(`fast-forwarded the worktree's branch \`issue-7\` from ${asked.slice(0, 7)} to ${main.slice(0, 7)}`);
+    }, 60_000);
 
     it("a run that is fresh because the harness changed keeps the session when it is postponed or host-refused (AC-5)", async () => {
       const w = await world({ "claude-fable-5-2": [SESSION, plan] }, "2026-10-29T02:58:53Z");
