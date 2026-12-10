@@ -31,7 +31,8 @@ import {
   checkoutBranch, commitsPatch, deleteLocalBranch, diffFilesAgainstBase, discardUncommitted, onlyRebased, rebaseOntoMain, removeWorktree, syncToRemote, uncommittedPatch,
 } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
-import { specPathFromIssueBody, withSpecPath } from "../spec/link.ts";
+import { specPathFromIssueBody, trackFromIssueBody, withSpecPath } from "../spec/link.ts";
+import { correctionCheck, enterCorrectionTrack, leaveCorrectionTrack } from "./correction.ts";
 import { parseChildEntries, parseSpec } from "../spec/parse.ts";
 import type { StageInput } from "../stages/prompt.ts";
 import { listClaims, removeClaim, writeClaim, type Claim } from "../state/claims.ts";
@@ -1224,6 +1225,12 @@ async function stageEvent(deps: DriverDeps, claim: Claim, stage: AgentStageName,
   switch (stage) {
     case "plan": {
       const plan = result as PlanOutcome;
+      // Spec 200 AC-6: `spec_first` refuses the correction track; it has no domain to check.
+      if ("verdict" in plan && plan.verdict === "spec_first") {
+        if (trackFromIssueBody(issueBody) !== "correction") return { type: "stage_failed", stage: "plan", reason: "result: spec_first on an issue not on the correction track" };
+        await leaveCorrectionTrack({ setIssueBody: (n, b) => deps.gh.setIssueBody(n, b), log: deps.log }, claim.issue, issueBody, plan.reason ?? "");
+        return { type: "stage_ok", stage: "plan", result: plan };
+      }
       // AC-17, review focus 9: a plan that escalates skips the domain-profile check.
       if (!("escalation" in plan && plan.escalation)) {
         // I4: a domain with no profile fails the plan rather than running under another profile.
@@ -1326,6 +1333,15 @@ async function specEvent(deps: DriverDeps, claim: Claim, issueBody: string, r: S
   const state = claim.state;
   const failed = (reason: string): ChainEvent => ({ type: "stage_failed", stage: "spec", reason });
   if (r.verdict === "question") return { type: "stage_ok", stage: "spec", result: r, head: await holdWork(deps, claim, "spec") };
+  // Spec 200 AC-3: a correction names a landed spec and opens no PR.
+  if (r.verdict === "correction") {
+    const readMain = buildSelectContext(deps.repoDir, deps.cfg, new Set(), deps.cfg.app.bot_login).readSpec;
+    const bad = await correctionCheck(state, issueBody, r.spec_path ?? "", readMain, () => deps.gh.openPullRequestsFrom(`spec-${claim.issue}`));
+    if (bad) return failed(bad);
+    await enterCorrectionTrack({ setIssueBody: (n, b) => deps.gh.setIssueBody(n, b), log: deps.log }, state, issueBody, r.spec_path!);
+    await dropStaleRemoteBranch(deps, claim, `spec-${claim.issue}`);
+    return { type: "stage_ok", stage: "spec", result: r };
+  }
   // D5: the spec-result schema already refused a spec_path outside specs/ (the run failed as "result: invalid").
   const specPath = r.spec_path!;
   const issueSpec = specPathFromIssueBody(issueBody);
@@ -1486,7 +1502,7 @@ async function mergeEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
   const body = (await fetchIssue(deps,claim.issue)).body;
   const ctx = buildSelectContext(deps.repoDir,deps.cfg,new Set(),deps.cfg.app.bot_login);
   const work = classifyWork({number:claim.issue,title:'',author:'',body,labels,labelEvents:[],createdAt:''},ctx.readSpec);
-  const mergeRecord = { issue: claim.issue, pr: pr.number, cls, work, at: deps.now().toISOString() };
+  const mergeRecord = { issue: claim.issue, pr: pr.number, cls, work, ...(trackFromIssueBody(body) === "correction" ? { track: "correction" as const } : {}), at: deps.now().toISOString() };
   await appendMerge(deps.paths, mergeRecord);
   return { type: "merge_result", status: "merged" };
 }

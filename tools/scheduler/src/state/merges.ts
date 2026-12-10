@@ -10,6 +10,8 @@ export interface MergeRecord {
   pr: number;
   cls: "feature" | "debt" | "none";
   work?: 'system'|'product';
+  /** Spec 200 AC-9: the implementation PR of a correction-track issue. */
+  track?: "correction";
   at: string;
 }
 

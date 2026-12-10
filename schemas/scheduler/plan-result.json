@@ -9,8 +9,13 @@
         "verdict": {
           "enum": [
             "ready",
-            "spec_gap"
+            "spec_gap",
+            "spec_first"
           ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
         },
         "domain": {
           "enum": [
@@ -109,9 +114,26 @@
             }
           },
           "properties": {
-            "verdict": true,
+            "verdict": {
+              "enum": [
+                "ready",
+                "spec_gap"
+              ]
+            },
             "domain": true,
             "tasks": true
+          }
+        },
+        {
+          "required": [
+            "verdict",
+            "reason"
+          ],
+          "properties": {
+            "verdict": {
+              "const": "spec_first"
+            },
+            "reason": true
           }
         },
         {

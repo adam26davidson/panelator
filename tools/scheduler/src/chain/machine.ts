@@ -88,7 +88,7 @@ export function initialChainState(issue: number, specProblem: string | null = nu
     rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, askingAttempt: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
     pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false,
     chainFailures: null, chainErrors: 0, heldWork: [], checkRerun: null, unchangedWithoutVerdict: false, blocked: null, reserved: { spec: null, adr: null },
-    closedWork: [],
+    closedWork: [], correctionRefused: false,
     ...(ledger ? seedFromLedger(ledger, issue, specProblem, designProblem) : {}),
   };
 }
@@ -626,6 +626,11 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (event.result.escalation) return ask(state, "plan", event.result.escalation, event.head);
       const s = settle(state, "plan");
       const result = event.result as PlanResult;
+      // Spec 200 AC-6: the driver passes `spec_first` only on the correction track; the spec stage writes a new spec, once.
+      if (result.verdict === "spec_first") {
+        const problem = `the plan stage moved this issue to the spec-first track: ${result.reason ?? ""}`;
+        return toSpec(note(s, problem), "write", { specProblem: problem, correctionRefused: true, plan: null });
+      }
       const gate = readyGate(result);
       if (gate.ok) return run({ ...s, plan: result }, "implement");
       // AC-19: the first gap is answered by the spec stage; a gap after it is a bound hit.
@@ -696,6 +701,11 @@ function stageOk(state: ChainState, event: StageOk): Step {
         // AC-14: kind other is not sent to the check; in decide mode it is a failed run like any question.
         if (state.decideInput !== null) return failedInDecideMode(state, "spec");
         return decideYourself({ ...state, rescueRun: false, ...heldPatch(state, "spec", event.head) }, "spec", KIND_OTHER_REASONING, ownQuestion(r.question));
+      }
+      // Spec 200 AC-3: the driver checked the verdict and put the issue on the correction track; plan runs as after a merged spec PR.
+      if (r.verdict === "correction") {
+        const s = note(settle(state, "spec"), `correction track: ${r.spec_path ?? ""}`);
+        return proceedToPlan({ ...s, heldWork: s.heldWork.filter((h) => h.branch !== `spec-${s.issue}`) }, { ...FRESH, reserved: { spec: null, adr: null } }, (next) => next);
       }
       if (r.pr_number === undefined || r.head_sha === undefined) throw new Error(`spec revised without a PR (issue ${state.issue})`);
       const scope = scopeOf(state, event);

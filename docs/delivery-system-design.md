@@ -138,6 +138,14 @@ cannot work pauses the scheduler; only an issue's own failures spend its
 bounds. *(author's call: this pointer; the direction it points to is the
 maintainer's, recorded in ADR 0015)*
 
+**Two tracks.** An issue whose whole fix is a correction to a landed spec's
+text or to the tests and code that spec already covers takes the correction
+track: plan, implement, verify, review, security review where the diff is
+sensitive, merge, all in one PR. The findings filer or the spec stage chooses
+it, and the plan stage confirms or refuses it. Review rejects a change on that
+track that adds behaviour no spec describes. Every other issue keeps the
+spec-first track. *(author's call: ADR 0025, spec 200)*
+
 ## 5. The charter and self-modification
 
 - `docs/charter.md` is the only document agents may not change. Requests to

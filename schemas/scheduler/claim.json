@@ -330,6 +330,9 @@
         "unchangedWithoutVerdict": {
           "type": "boolean"
         },
+        "correctionRefused": {
+          "type": "boolean"
+        },
         "blocked": {
           "oneOf": [
             { "type": "null" },

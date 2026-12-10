@@ -59,6 +59,8 @@ rules that bound this autonomy are in section 5.
 | Release | deploy backend, publish firmware to a channel, deploy web app | automated, see 5 |
 | Observe | telemetry and metrics flow back into measurement | automated |
 
+A correction to a landed spec skips the Spec row: the implementation PR makes it (delivery-system design section 4).
+
 Mechanics of each stage (prompts, briefs, labels, retries) are designed after
 the research run.
 

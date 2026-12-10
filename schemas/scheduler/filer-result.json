@@ -52,6 +52,10 @@
                   "stops_pipeline": {
                     "type": "boolean"
                   },
+                  "corrects": {
+                    "$ref": "spec-path.json",
+                    "description": "Spec 200 AC-4: the landed spec this issue corrects; the issue is filed on the correction track when the spec passes spec-present on main."
+                  },
                   "blocked_by": {
                     "type": "array",
                     "items": {

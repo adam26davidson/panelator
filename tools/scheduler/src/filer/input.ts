@@ -61,7 +61,7 @@ export function recordKey(q:Record<string,unknown>):string {
  return JSON.stringify(canon(rest));
 }
 export {readJsonLines};
-export interface FilerDeps {paths:StatePaths;gh:GitHubClient;botLogin:string;now:()=>Date;classes:string[];stopsPipelineLabel:string;notify:(text:string,key?:string)=>Promise<void>;log?:(entry:Record<string,unknown>)=>void}
+export interface FilerDeps {paths:StatePaths;gh:GitHubClient;botLogin:string;now:()=>Date;classes:string[];stopsPipelineLabel:string;notify:(text:string,key?:string)=>Promise<void>;log?:(entry:Record<string,unknown>)=>void;/** Spec 200 AC-4: a repo file on origin/main, null when absent. */readMain?:(path:string)=>string|null}
 /** A PR's state, or null when GitHub could not say. A number that is no PR leaves the discard resting on nothing, so it counts as closed. */
 async function restingPrState(d:FilerDeps,pr:number):Promise<'open'|'merged'|'closed'|null> {
  try{const p=await d.gh.pullRequest(pr);return p.merged?'merged':p.state==='closed'?'closed':'open';}

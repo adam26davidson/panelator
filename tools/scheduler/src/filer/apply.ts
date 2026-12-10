@@ -5,8 +5,9 @@ import {record as recordEvt} from '../events/store.ts';
 import {createIssueRecorded} from '../events/filed.ts';
 import {BLOCKED_LABEL,blockedByComment,blockedUntilComment,hasBlockedUntilMarker,isDone,latestBlockedBy,parseBlockedBy} from './blocked.ts';
 import {neutraliseMarkers} from '../github/markers.ts';
+import {correctionLines,correctionTargetReason} from '../chain/correction.ts';
 import {readJsonLines,recordKey,settledCursor,advisoryAttempts,isRestingDiscard,checkTriageRows,isCapabilityIssue,hasCapabilityClosedComment,ADVISORY_ATTEMPTS,CAPABILITY_MARKER,CAPABILITY_TITLE,CAPABILITY_CLOSED_MARKER,type AdvisoryFailure,type FilerDeps,type FilerInput,type TriageEntry} from './input.ts';
-export interface Decision {ref:string;outcome:'discard'|'file'|'merge_into'|'escalate'|'security'|'retry'|'rewrite'|'close'|'defer';reason:string;issue?:{title:string;body:string;class:string;stops_pipeline?:boolean;blocked_by?:number[];blocked_until?:string};issue_number?:number;question?:Question;advisory?:{title:string;description:string;severity:'low'|'medium'|'high'|'critical'};rests_on_pr?:number}
+export interface Decision {ref:string;outcome:'discard'|'file'|'merge_into'|'escalate'|'security'|'retry'|'rewrite'|'close'|'defer';reason:string;issue?:{title:string;body:string;class:string;stops_pipeline?:boolean;corrects?:string;blocked_by?:number[];blocked_until?:string};issue_number?:number;question?:Question;advisory?:{title:string;description:string;severity:'low'|'medium'|'high'|'critical'};rests_on_pr?:number}
 /** Model-written text reaches GitHub with no marker of any family in it (spec 014 AC-6, spec 066 AC-5, spec 076 AC-2). */
 const strip=neutraliseMarkers;
 /** The App's record of a finding ref: the author's whole marker, ref escaped (spec 008 AC-18, spec 076 AC-4). */
@@ -130,10 +131,16 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
    else issue.class=resolved;
    // Spec creation belongs to the chain; an input cannot smuggle a Spec line into intake.
    // Nor can it carry the capability issue's marker (spec 014 AC-6).
-   let body=strip(issue.body.replace(/^\s*Spec:.*$/gm,''));
+   let body=strip(issue.body.replace(/^\s*Spec:.*$/gm,'').replace(/^\s*Track:.*$/gm,''));
+   // Spec 200 AC-4: a file decision may put the issue on the correction track, when its spec passes spec-present on main.
+   const corrects=dec.issue?.corrects!==undefined&&['file','merge_into'].includes(dec.outcome)?dec.issue.corrects:undefined;
+   const notCorrection=corrects===undefined?null:d.readMain?correctionTargetReason(corrects,d.readMain):'main not readable';
+   if(corrects!==undefined&&notCorrection!==null)row.reason+=` (corrects ignored: ${notCorrection})`;
+   const track=corrects!==undefined&&notCorrection===null?`\n\n${correctionLines(corrects)}`:'';
    if(dec.outcome==='escalate')body=`Possible design flaw\n\n${body}\n\nQuestion for the spec stage:\n${JSON.stringify(dec.question,null,2)}`;
-   const title=strip(issue.title),text=strip(`${body}\n\nFiler verification: ${dec.reason}`)+`\n\n${marker}`,labels=[issue.class,'validated',...(blocked?[BLOCKED_LABEL]:[]),...(issue.stops_pipeline?[d.stopsPipelineLabel]:[])];
+   const title=strip(issue.title),text=strip(`${body}\n\nFiler verification: ${dec.reason}`)+track+`\n\n${marker}`,labels=[issue.class,'validated',...(blocked?[BLOCKED_LABEL]:[]),...(issue.stops_pipeline?[d.stopsPipelineLabel]:[])];
    const number=created(await createIssueRecorded(d.gh,d.paths,{title,body:text,labels,by:d.botLogin,class:issue.class,marker}),title,text,labels);
+   if(track)d.log?.({kind:'track',issue:number,track:'correction',by:'filer'});
    if(blocked)await d.gh.comment(number,blockComment(waitsFor,blockedUntil));
    return number;
   };

@@ -55,6 +55,34 @@ as not run, never described as done. When the work above names an open pull requ
 branch, push to it and report its number rather than opening a second one. Write the JSON result to {{result_path}}:
 { "pr_number": <n>, "head_sha": "<40 hex>", "tasks_done": ["T1", ...], "findings": [] }
 
+**The correction track (spec 200).** When the issue body has the line `Track: correction`,
+the fix corrects the landed spec its `Spec:` line names, under this rule:
+
+An issue is a correction of a landed spec when every change its fix needs is one of
+these, and nothing else:
+1. an edit to that spec's text that makes it say correctly what it already asks or what
+   `main` already does (a path, a file, a function name, a signature, a number, a test's
+   title, a sentence that misdescribes behaviour on `main` that no criterion asks otherwise);
+2. a mark that the spec's own PR should have written on another spec's `spec.md`, pointing
+   at that spec, in the forms of spec 039;
+3. a test, fixture or helper change that makes a test check what one of the spec's
+   acceptance criteria already asks;
+4. a code change that makes `main` do what one of the spec's acceptance criteria already asks.
+
+It is not a correction when the fix adds, removes or changes what any acceptance criterion
+asks; adds behaviour that no landed spec's criteria describe; edits text marked
+`(maintainer answer, question #<id>)`; touches a top design or `docs/charter.md`; or needs
+a sensitive path (per `agents/sensitive-paths.txt`) that the corrected spec's interfaces
+and files section on `main` does not name, since the scope gate reads that section from
+`main`. The corrected spec must be built (its building issue closed).
+
+Edit the corrected spec's text in place, in the same PR as the code and tests, with no
+`Superseded by` or `Amended by` mark of its own: a correction supersedes nothing, and the PR
+and git history keep the earlier text. The spec keeps every section the spec-present gate
+requires. Text marked `(maintainer answer, question #<id>)` is left as it is. The PR body
+has a line `Track: correction`. The PR is verified, reviewed and merged as any
+implementation PR, and the scope gate is unchanged.
+
 **Escalation.** Escalate only a product decision (a big-picture choice about what
 panelator is and promises its users: audience, scope and non-goals, built-in widgets,
 milestones, trust and privacy promises, money and hosting;
