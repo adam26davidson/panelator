@@ -13,6 +13,29 @@ escalation does not apply yet (its condition, AC-16 item 6, does not hold).
 Every run read the board's console; no one saw the panel. Every row names
 the commit whose firmware it measured.
 
+**The branch was rebuilt on 2026-12-10.** The scheduler started this chain
+again from `main` (`11b0055`); the earlier branch's work was restored from
+PR #809's head (`434c4c8`) by cherry-picking its commits after `60158cd`
+without the merge `c2fea4c` (`main` had changed nothing under `firmware/`,
+`tools/hil/`, `sdk/` or `widgets/` since `60158cd`, so every pick applied
+cleanly). The runs before that date name the old commits; on the rebuilt
+branch they are:
+
+| old | new | | old | new | | old | new |
+|---|---|---|---|---|---|---|---|
+| `65d560c` | `b3e9ed7` | | `df7ada5` | `b160dd4` | | `d9090e4` | `529acd8` |
+| `de2dda7` | `002d11c` | | `fd0b967` | `797eba4` | | `0d89384` | `8926b32` |
+| `8994b51` | `bb89fd1` | | `711be6b` | `9de6d22` | | `aefdaed` | `7581ad6` |
+| `dc033e4` | `bfabc2e` | | `7cf9809` | `b493f0c` | | `1015fa4` | `6a91f1b` |
+| `cdbac9d` | `7d2d141` | | `6b343b8` | `7257009` | | `cd94a86` | `7eda044` |
+| `183ca8b` | `08793cf` | | `3d8daa2` | `63ecdbc` | | `49933a0` | `05eab4e` |
+| `4d794b8` | `b35a28a` | | `92cc443` | `c5062b6` | | `434c4c8` | `4927966` |
+| `84955a9` | `72b903e` | | | | | | |
+
+`4927966` builds the same firmware as `49933a0` and `cd94a86` (only the
+dev-log differs); it is the firmware that judges until a later change below
+replaces it.
+
 ## Firmware measured
 
 | Commit | What it adds to the firmware |
@@ -453,26 +476,114 @@ Its result on the board (`49933a0`, the firmware of `cd94a86`):
   `spike-load mode=interp scene=spike budget_us=4000 window_s=121 pass=true`;
   fps 59.91-60.08, late rose 0, overruns 0, frame_us_max 18532,
   frame_us_avg 11618, compose_us_max 2046, present_us_max 16377.
-- `hil-aot-spike-plus5-b16000` was dispatched (run 48433816918) and had not
-  reported when this was written. The two `spike` runs at 16000 on this
-  firmware were cancelled by the workflow's concurrency group (one waiting
-  run per commit) and still have to be dispatched.
+- `hil-aot-spike-plus5-b16000` (run 48433816918),
+  https://github.com/adam26davidson/panelator/runs/148776968555, failure
+  **by the rule**. Every relay test passed, so the relay fix holds in aot
+  too:
+  `spike-load mode=aot scene=spike-plus5 budget_us=16000 window_s=123 pass=false`;
+  fps 47.55-48.33, late rose 1471, overruns 0, rx 2457, tx 605,
+  frame_us_max 34350, frame_us_avg 20707, widgets_us_max 17377,
+  compose_us_max 11301, present_us_max 10757, min free_heap 5555847,
+  free_psram 5545428; per placement `us_avg` max / `us_max`: spike-image
+  1440 / 2313 and 1651 / 2522, spike-clock 2398 / 2878, 2884 / 3770,
+  2918 / 3809, spike-scroll 562 / 1035, 1007 / 1743, 1077 / 1857; calls
+  3681 and 3682 (images), 122 (clocks), 5891 and 5892 (scrolls, where 6588
+  are needed). Conditions 2 (fps outside 60 ± 0.5 in 24 lines), 3 (late
+  1471, at most 3) and 5 failed. aot's first `spike-plus5` window since
+  `a75fca7`: about 0.3 ms a frame faster than interp's on the same firmware.
+- The two `spike` runs at 16000 on this firmware were cancelled by the
+  workflow's concurrency group (one waiting run per commit) and were
+  dispatched again on `4927966` (the same firmware), below.
+
+## 2026-12-10: the firmware of `4927966` (= `cd94a86`), the profile, and the next changes
+
+### The `spike` runs at 16000 on the judging firmware
+
+- `hil-interp-b16000` (run 48443031514),
+  https://github.com/adam26davidson/panelator/runs/148801478582, success:
+  `spike-load mode=interp scene=spike budget_us=16000 window_s=121 pass=true`;
+  fps 59.87-60.12, late rose 0, overruns 0, rx 2428, tx 597, frame_us_max
+  19143, frame_us_avg 11792, widgets_us_max 6988, compose_us_max 2053,
+  present_us_max 17014, min free_heap 6674331, free_psram 6659848;
+  spike-image calls 3637, us_avg max 1560, us_max 2613; spike-clock 122,
+  3055, 3758; spike-scroll 7276, 649, 1318. Its conformance line:
+  `panelator conformance scenes=4 frames=31 errors=0 ms=3982`.
+- `hil-aot-b16000` (run 48443046806): pending when this was written.
+
+### The PSRAM speed
+
+The boot log quoted in the issue's history prints `esp_psram: Speed: 40MHz`,
+although `sdkconfig.defaults` asks for 80 MHz. That log is not of the image
+under test: after a non-`hil` run the harness flashes the stored last-good
+image back and keeps its console (AC-6), and every such log in these runs is
+of `982194e` (`App version: 982194e`, compiled 2026-12-08). `982194e` is
+older than `0dfee2f` (spec 182, 2026-12-09), the commit that set
+`CONFIG_SPIRAM_SPEED_80M`; it ran its PSRAM at 40 MHz because it was built
+before that line existed. The images measured here are built from
+`sdkconfig.defaults` alone (`build.sh` reconfigures every build, and the
+interp build's `sdkconfig` and the aot build's `build/sdkconfig.aot` both
+resolve to `CONFIG_SPIRAM_SPEED_80M=y`, `CONFIG_SPIRAM_SPEED=80`, checked in
+local builds with the pinned image on 2026-12-10). So every image measured
+in this log ran its PSRAM at 80 MHz, and the speed is not a candidate for a
+speed-up. (The board's own boot line for an image under test is not kept by
+the harness, so this rests on the build configuration, not on a console
+line.)
+
+### Pacing: what "late" measures
+
+`pc_pace_next` (spec 123) starts frame *k* at the deadline of frame *k − 1*
+and counts it late only when it ends after the deadline of frame *k + 1*.
+One long frame is absorbed if the next is short (the `spike` runs pass with
+`frame_us_max` near 19 ms); what fails `spike-plus5` is the mean frame,
+about 20.7 ms against 16.7 ms. So a change that lowers the mean counts, even
+when it does not touch the longest frame.
+
+### The profile, extended (`499878b`)
+
+AC-16 item 3 asks for the composition per layer and the present path split
+from the rest. The calls line now ends with `compose_us`, that layer's
+composition per frame, and a profiling build prints after the calls lines
+`panelator profile frames=… widgets_us_avg=… compose_us_avg=… wait_us_avg=…
+wait_us_max=… convert_us_avg=… convert_us_max=… rest_us_avg=…`: per frame,
+the widget calls, the composition, the present's wait for the previous
+flip, the present's conversion into the driver's buffer, and the rest of the
+frame. `tools/hil/src/lines.ts` parses both; `spike-load` reads neither.
+
+Profiling runs (commit `22711e5` sets `PANELATOR_WASM_PROFILE=y`; `2e6de7f`
+reverts it; these runs never judge):
+
+- interp `spike-plus5` b16000: run 48444072209, pending when this was
+  written.
+- aot `spike-plus5` b16000: run 48444086525, pending when this was written.
+
+### Change 7: the present path converts a changed row pair at once (`41e64de`, `pc_hub75.c`, `panel_hub75.cpp`)
+
+`panel_present` called the HUB75 library's `drawPixelRGB888` for every
+changed pixel: one out-of-line call, three brightness-table reads and eight
+read-modify-writes of the driver's words a pixel. With eight layers, three
+of them scrolling over the whole panel, nearly every pixel changes every
+frame. Rows *y* and *y* + 32 share the driver's words, so `pc_hub75`
+(portable) writes both rows of a pair from a 2 KiB table that spreads each
+colour's brightness value over the eight planes, keeping every other bit of
+each word; a pair whose two rows equal the buffer's shadow is skipped. A
+host test compares it with the library's per-pixel algorithm, word for
+word, at every depth from 1 to 8. On the board it is used only after the
+library's own path has been seen to leave exactly its bits in 16 lit pairs
+of each of the two buffers; one mismatch keeps the library's path for good,
+so the panel shows what the library would show either way. The library's
+draw buffer and brightness table are private; the glue reaches them by the
+explicit instantiation of member pointers, and nothing of the library
+changes.
+
+Runs (no profile): interp `spike-plus5` b16000, run 48445187318; aot
+`spike-plus5` b16000, run 48445202069; both pending when this was written.
 
 ## Not yet done (AC-16)
 
-- Item 3's profile on the firmware that judges, in both modes, from a run
-  whose `spike-load` window completed in each (the aot profile above is
-  from a run whose relay tests failed; any later speed-up needs the
-  profile again).
-- The relay fix above confirmed on the board in aot (interp: confirmed,
-  run 148772280938): an aot `spike-plus5` run that reaches `spike-load`.
+- The profile of `22711e5` (above) read into a table per mode.
+- Change 7's numbers.
 - Item 4: further changes for each cost above 1000 µs that the profile
-  shows: composition (about 11 ms, not bound by arithmetic per change 3;
-  the layers it reads are in PSRAM; change 5's autoload over a narrower
-  region is untried), the present path (about 8.8 to 10.5 ms:
-  `panel_present` converts each changed pixel through the HUB75 library's
-  `drawPixelRGB888`, and the figure includes the wait for the previous
-  flip), the images' layer copy and blit, and the clocks' text.
+  shows: composition (about 11 ms), the images' blit, the clocks' text.
 - Item 5: the four runs of AC-10 repeated on the firmware that judges, and
   AC-9's decision.
 
