@@ -124,7 +124,55 @@ describe("checkDesignTree: planned children (spec 031 AC-2)", () => {
     expect(check(base + planned("x", "  after: ghost\n")).join()).toMatch(/planned child x: after: ghost names no sibling/);
     expect(check(base + planned("x", "  after: x\n")).join()).toMatch(/planned child x: after: names the entry itself/);
     expect(check(base + planned("x", "  after: y\n") + planned("y", "  after: x\n")).join()).toMatch(/after: forms a cycle/);
-    expect(check(base + planned("x", "  after: specs/010-a/spec.md, y\n") + planned("y")).filter((e) => /after/.test(e))).toEqual([]);
+    expect(check("- `specs/010-a/spec.md` (issue #5)\n" + planned("x", "  after: specs/010-a/spec.md, y\n") + planned("y")).filter((e) => /after/.test(e))).toEqual([]);
+  });
+
+  // Spec 212: trees whose spec files exist with the right Parent: line, so the whole error list is compared.
+  const D = "docs/designs/console.md";
+  const withSpecs = (children: string, specs: string[]) => {
+    const t = withDesign(children);
+    t.delete("specs/010-a/spec.md");
+    for (const s of specs) t.set(s, `Parent: ${D}\n`);
+    return checkDesignTree(t, { classes });
+  };
+
+  it("names the path when an after: slug is a spec file sibling's (spec 212 AC-1)", () => {
+    expect(withSpecs("- `specs/106-a/spec.md` (issue #5)\n" + planned("b", "  after: a\n"), ["specs/106-a/spec.md"])).toEqual([
+      `${D}: planned child b: after: a names the planned bullet that \`specs/106-a/spec.md\` replaced; write that path`,
+    ]);
+    expect(
+      withSpecs("- `specs/106-a/spec.md` (issue #5)\n- `specs/107-a/spec.md` (issue #6)\n" + planned("b", "  after: a\n"), [
+        "specs/106-a/spec.md",
+        "specs/107-a/spec.md",
+      ]),
+    ).toEqual([
+      `${D}: planned child b: after: a names the planned bullet that \`specs/106-a/spec.md\` or \`specs/107-a/spec.md\` replaced; write that path`,
+    ]);
+    expect(withSpecs("- `specs/106-a/spec.md` (issue #5)\n" + planned("b", "  after: ghost\n"), ["specs/106-a/spec.md"])).toEqual([
+      `${D}: planned child b: after: ghost names no sibling`,
+    ]);
+    // `a` is both a planned slug and a spec file sibling's slug: the reference names the planned sibling.
+    const both = withSpecs("- `specs/106-a/spec.md` (issue #5)\n" + planned("a") + planned("b", "  after: a\n"), ["specs/106-a/spec.md"]);
+    expect(both).toEqual([`${D}: planned child a: a spec with this slug exists, so the planned bullet should be replaced by the file bullet`]);
+  });
+
+  it("refuses an after: on a spec bullet that records no issue (spec 212 AC-2)", () => {
+    const err = (slug: string) =>
+      `${D}: planned child ${slug}: after: specs/106-a/spec.md names a spec whose bullet records no issue, so the scheduler cannot tell when it is done; add \`(issue #<n>)\` to that bullet`;
+    const specs = ["specs/106-a/spec.md"];
+    expect(withSpecs("- `specs/106-a/spec.md`\n" + planned("b", "  after: specs/106-a/spec.md\n"), specs)).toEqual([err("b")]);
+    expect(withSpecs("- `specs/106-a/spec.md` (issue #5)\n" + planned("b", "  after: specs/106-a/spec.md\n"), specs)).toEqual([]);
+    expect(withSpecs("- `specs/106-a/spec.md` (row E, issue #38)\n" + planned("b", "  after: specs/106-a/spec.md\n"), specs)).toEqual([]);
+    expect(withSpecs("- `specs/106-a/spec.md`\n" + planned("b"), specs)).toEqual([]);
+    const t = withDesign("- `docs/designs/s.md`\n" + planned("b", "  after: docs/designs/s.md\n"));
+    t.delete("specs/010-a/spec.md");
+    t.set("docs/designs/s.md", `Parent: ${D}\n## Children\n- \`specs/106-a/spec.md\`\n- \`specs/107-c/spec.md\`\n`);
+    t.set("specs/106-a/spec.md", "Parent: docs/designs/s.md\n");
+    t.set("specs/107-c/spec.md", "Parent: docs/designs/s.md\n");
+    expect(checkDesignTree(t, { classes })).toEqual([]);
+    expect(
+      withSpecs("- `specs/106-a/spec.md`\n" + planned("b", "  after: specs/106-a/spec.md\n") + planned("c", "  after: specs/106-a/spec.md\n"), specs),
+    ).toEqual([err("b"), err("c")]);
   });
 
   it("rejects an unknown class and an issue: that is not #<n>", () => {

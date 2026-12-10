@@ -120,7 +120,15 @@ planned bullet, never both:
 sibling merges. `class:` and `issue:` are optional (`issue:` only for an issue that already
 exists). The scheduler, not you, files one issue per planned child when the design merges;
 do not file issues or number the children's specs. When a child's spec is written, its spec
-PR replaces the planned bullet with the file bullet, keeping `(issue #<n>)`.
+PR replaces the planned bullet with the file bullet, keeping `(issue #<n>)`. The same PR
+rewrites every sibling `after:` that names the child's slug to the spec's path: `after:`
+names a planned sibling by slug and a file sibling by path, so once the planned bullet is
+gone the slug names no sibling, and the design-tree check (`pnpm test:docs`) fails while a
+sibling still names it. The `(issue #<n>)` on the file bullet is the child's issue, and it
+is how the scheduler judges the child done: siblings that wait on the child stay blocked
+until that issue closes. Without the number they would be released when the spec merges,
+before the implementation exists, so the check refuses a spec bullet that a sibling's
+`after:` names and that lacks it.
 
 **A split.** When the work of the issue turns out to be several parts that each need their
 own spec, do not write one large spec. In the one spec PR, write the sub-design under
