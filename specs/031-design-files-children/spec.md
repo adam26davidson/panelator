@@ -97,6 +97,8 @@ into work:
 
 ## 3. Acceptance criteria
 
+> Amended by [209-split-child-done-with-its-design](../209-split-child-done-with-its-design/spec.md) AC-1: a file child that is a design, and a child whose issue a design's file bullet records, is done only when every child of that design is done.
+
 "Given" states use the fake harness and a mocked GitHub API, as in spec 001.
 A *design* is `docs/product-spec.md`, `docs/delivery-system-design.md` or a
 file under `docs/designs/`. A *child entry* is one bullet of a design's
@@ -202,7 +204,7 @@ is re-triaged by the filer into a new issue, so it is not finished work)*.
   cannot be filed, `where`: the design path and slug, `evidence`: the last
   error) and the counter resets, so the filer carries it to the maintainer
   as any failure finding (spec 020).
-- AC-5. Amended by [078-children-scan-repairs-blocked-comment](../078-children-scan-repairs-blocked-comment/spec.md) AC-1: given the blocked comment failed after the issue was filed with the App's blocked label, a later scan posts it. **`after:` is the `blocked` label.** Given a planned child being filed
+- AC-5. Amended by [209-split-child-done-with-its-design](../209-split-child-done-with-its-design/spec.md) AC-2: every `after:` sibling, a file sibling that is a design included, is judged done by spec 209 AC-1. Amended by [078-children-scan-repairs-blocked-comment](../078-children-scan-repairs-blocked-comment/spec.md) AC-1: given the blocked comment failed after the issue was filed with the App's blocked label, a later scan posts it. **`after:` is the `blocked` label.** Given a planned child being filed
   whose `after:` names at least one sibling that is not done (a planned
   sibling's issue, which the same scan filed just before when it had none;
   a file sibling's `issue #<n>`), then the issue is filed with `blocked` as a
@@ -255,7 +257,7 @@ is re-triaged by the filer into a new issue, so it is not finished work)*.
   today. No second issue is filed for the implementation by any code path;
   a test asserts that a recorded chain from a child issue to a merged
   implementation creates no issue.
-- AC-9. **An issue whose spec stage authored a design is closed when the
+- AC-9. Amended by [209-split-child-done-with-its-design](../209-split-child-done-with-its-design/spec.md) AC-4: the split instructions also say that the sub-design's bullet replaces the issue's planned bullet keeping `(issue #<n>)`, that siblings' `after:` name the sub-design's path, and that they stay blocked until its children are done. **An issue whose spec stage authored a design is closed when the
   design merges.** Given a spec-track PR merges and the post-merge
   spec-present gate fails because the issue's `Spec:` path does not exist on
   `main`, and the directory of that path holds a `README.md` on `main` (the
@@ -278,7 +280,7 @@ is re-triaged by the filer into a new issue, so it is not finished work)*.
 
 **The authoring and the review**
 
-- AC-10. **The spec stage writes the breakdown; the spec review checks it.**
+- AC-10. Amended by [209-split-child-done-with-its-design](../209-split-child-done-with-its-design/spec.md) AC-3: `designTreeReport`'s `done` for a planned child is spec 209 AC-1's judgement. **The spec stage writes the breakdown; the spec review checks it.**
   `agents/stages/spec.md` and `agents/profiles/spec/instructions.md` tell
   the stage: when it authors a design or revises one, every part of the
   design is covered by exactly one child, existing or planned, in the form
