@@ -113,6 +113,8 @@ Cheap to reverse; no ADR (design section 3, item 2).
 
 ## 2. Out of scope
 
+> Amended by [218-filer-block-never-waits-on-a-closed-issue](../218-filer-block-never-waits-on-a-closed-issue/spec.md) AC-4: the third bullet no longer applies, since the scan lifts a block whose predecessor was closed without being built.
+
 - Changing what the shortlist skips (`blocked`, `abandoned`, `in-progress`,
   `needs-*`: spec 001 section 7, `select.ts`) or how it ranks (spec 008
   AC-14, spec 063 AC-4).
@@ -165,7 +167,7 @@ marker; a comment by any other account never counts.
   a block on any outcome other than `file` or `rewrite` with an error, before
   any effect, as it rejects a wrong question kind today. A schema test
   asserts the two accepts and the three rejects.
-- AC-2. **The prompt shows the shape and the rule.** Given
+- AC-2. Amended by [218-filer-block-never-waits-on-a-closed-issue](../218-filer-block-never-waits-on-a-closed-issue/spec.md) AC-5: the prompt also says that an issue closed without being built ends the wait. **The prompt shows the shape and the rule.** Given
   `agents/standing/findings-filer.md`, then its example list has a `file`
   decision whose `issue` carries `"blocked_by":[132]` and a `rewrite` decision
   whose `issue` carries `"blocked_until":"..."` (one sentence), and under the
@@ -184,7 +186,7 @@ marker; a comment by any other account never counts.
 
 **Filing**
 
-- AC-3. **A `blocked_by` issue is filed blocked and says why.** Given
+- AC-3. Amended by [218-filer-block-never-waits-on-a-closed-issue](../218-filer-block-never-waits-on-a-closed-issue/spec.md) AC-2: a number closed with abandoned is replaced by the issue the triage log records as superseding it, and is otherwise dropped as closed without being built. **A `blocked_by` issue is filed blocked and says why.** Given
   `applyFilerResult` with a `file` decision whose `issue.blocked_by` is
   `[94, 132]` and both are open, then `applyDecisions` lists all issues once
   (`gh.listIssues({ state: "all", labelEvents: false })`; made at most once
@@ -231,7 +233,7 @@ marker; a comment by any other account never counts.
   014 AC-6 neutralises the capability marker (`<!-- panelator-blocked` and
   `<!-- panelator-unblocked` become `<!-- `) before it reaches GitHub, so
   the only marker comments are the scheduler's own.
-- AC-6. **A rewrite re-points the issues blocked on what it supersedes.**
+- AC-6. Amended by [218-filer-block-never-waits-on-a-closed-issue](../218-filer-block-never-waits-on-a-closed-issue/spec.md) AC-3: the re-point comments are posted before the superseded issue is closed, and the supersession outlives the batch through the triage log (AC-1). **A rewrite re-points the issues blocked on what it supersedes.**
   Given a `rewrite` decision for `issue:94` that files issue 150 and closes
   94 as superseded, and an open bot-authored issue 140 carrying `blocked`
   whose latest bot blocked-by marker comment is
@@ -251,7 +253,7 @@ marker; a comment by any other account never counts.
 
 **Lifting**
 
-- AC-7. **The children scan lifts a `blocked_by` block whose issues are
+- AC-7. Amended by [218-filer-block-never-waits-on-a-closed-issue](../218-filer-block-never-waits-on-a-closed-issue/spec.md) AC-4: a number closed with abandoned no longer holds the block, since the scan re-points it to its recorded replacement or drops it as closed without being built. **The children scan lifts a `blocked_by` block whose issues are
   done.** Given `fileDesignChildren` (spec 031 AC-3: the first tick after
   start and every move of `main`) and, in its listing, an open issue
   authored by the bot carrying `blocked` whose comments hold a bot comment
