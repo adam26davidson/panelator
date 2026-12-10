@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BackendMessage",
+  "description": "A message from the backend to a board.",
+  "oneOf": [
+    {
+      "description": "The screen the board is to run.",
+      "type": "object",
+      "properties": {
+        "screen": {
+          "description": "The screen.",
+          "$ref": "#/$defs/BoardScreen"
+        },
+        "type": {
+          "type": "string",
+          "const": "config_push"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "screen"
+      ]
+    }
+  ],
+  "$defs": {
+    "BoardPlacement": {
+      "description": "A placement as the board runs it.",
+      "type": "object",
+      "properties": {
+        "config": {
+          "description": "The RFC 8785 text of its config, at most 8192 bytes: the bytes the widget reads through\n`config_read`.",
+          "type": "string",
+          "maxLength": 8192
+        },
+        "height": {
+          "description": "Its height in LEDs, 1 to 4096.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 4096,
+          "minimum": 1
+        },
+        "id": {
+          "description": "The placement's identity, unique within the screen.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+        },
+        "widget": {
+          "description": "The widget it shows.",
+          "$ref": "#/$defs/WidgetRef"
+        },
+        "width": {
+          "description": "Its width in LEDs, 1 to 4096.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 4096,
+          "minimum": 1
+        },
+        "x": {
+          "description": "The column of its top-left LED, 0 to 16383.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 16383,
+          "minimum": 0
+        },
+        "y": {
+          "description": "The row of its top-left LED, 0 to 16383.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 16383,
+          "minimum": 0
+        },
+        "z": {
+          "description": "Its order, as in the screen config.",
+          "type": "integer",
+          "format": "int16",
+          "maximum": 32767,
+          "minimum": -32768
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "widget",
+        "x",
+        "y",
+        "width",
+        "height",
+        "z",
+        "config"
+      ]
+    },
+    "BoardScreen": {
+      "description": "A screen as the board runs it: each placement's config is its RFC 8785 text.",
+      "type": "object",
+      "properties": {
+        "panel": {
+          "description": "The geometry the screen is laid out for.",
+          "$ref": "#/$defs/Panel"
+        },
+        "placements": {
+          "description": "At most 64 placements, in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BoardPlacement"
+          },
+          "maxItems": 64
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "panel",
+        "placements"
+      ]
+    },
+    "Panel": {
+      "description": "A panel's geometry in LEDs.",
+      "type": "object",
+      "properties": {
+        "height": {
+          "description": "Height in LEDs, 1 to 16384.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 16384,
+          "minimum": 1
+        },
+        "width": {
+          "description": "Width in LEDs, 1 to 16384.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 16384,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ]
+    },
+    "WidgetRef": {
+      "description": "Which widget a placement shows: its namespace, name and version.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The widget's name within its namespace.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+        },
+        "namespace": {
+          "description": "The widget's namespace.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+        },
+        "version": {
+          "description": "The widget's version.",
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "namespace",
+        "name",
+        "version"
+      ]
+    }
+  }
+}

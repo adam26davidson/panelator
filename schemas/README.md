@@ -1,0 +1,19 @@
+# schemas
+
+JSON Schema files, in two directories with different owners.
+
+| Directory | What it holds |
+|---|---|
+| `scheduler/` | The schemas of the delivery pipeline's files and stage results (`tools/scheduler/`), written by hand. |
+| `product/` | The product's wire types (spec 210, ADR 0027): the screen config, the widget manifest and the relay messages, each the JSON Schema (draft 2020-12) its Rust type in `backend/crates/wire/` emits, and `product/fixtures/` with `index.json`, the accepted and rejected JSON and CBOR values the backend, the web app and the firmware are tested against. |
+
+**`product/` is generated. Never edit it by hand.** Change the Rust types or fixtures in
+`backend/crates/wire/` and run
+
+```
+pnpm -F @panelator/schema-types generate
+```
+
+which writes `product/` again and then `web/src/shared/api/wire.gen.ts`. `backend/check.sh` (the crate's
+test `committed`) fails when a file of `product/` differs from what Rust emits, and `pnpm test` fails
+when the generated TypeScript differs from what the schemas generate.

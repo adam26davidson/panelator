@@ -1,0 +1,10 @@
+{
+  "type": "config_push",
+  "screen": {
+    "panel": {
+      "width": 64,
+      "height": 32
+    },
+    "placements": []
+  }
+}

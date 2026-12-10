@@ -1,0 +1,8 @@
+{
+  "type": "hello",
+  "firmware_version": "0.2.0-dev+g1a2b3c4",
+  "panel": {
+    "width": 128,
+    "height": 64
+  }
+}

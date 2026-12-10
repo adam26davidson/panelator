@@ -1,0 +1,22 @@
+{
+  "panel": {
+    "width": 128,
+    "height": 64
+  },
+  "placements": [
+    {
+      "id": "wide",
+      "widget": {
+        "namespace": "example",
+        "name": "dot",
+        "version": "1.0.0"
+      },
+      "x": 100,
+      "y": 0,
+      "width": 40,
+      "height": 8,
+      "z": 0,
+      "config": {}
+    }
+  ]
+}

@@ -1,0 +1,261 @@
+//! A placement's config as a widget reads it (spec 210 AC-7, ADR 0018): the canonical form of
+//! RFC 8785, the JSON Canonicalization Scheme. Written again here, to agree with the test host's
+//! `config::canonical` (`sdk/rust/test-host/src/config.rs`), so the backend computes the bytes a
+//! widget reads through `config_read`.
+
+use std::fmt::Write;
+
+use serde_json::{Map, Value};
+
+/// The RFC 8785 form of a config object: no whitespace, the members of every object in ascending
+/// order of their names as UTF-16 code units, strings and numbers written as ECMAScript writes them.
+///
+/// # Errors
+/// If a number is not a finite double, so the document is not a config.
+pub fn canonical_json(config: &Map<String, Value>) -> Result<String, String> {
+    let mut out = String::new();
+    object(&mut out, config)?;
+    Ok(out)
+}
+
+fn object(out: &mut String, map: &Map<String, Value>) -> Result<(), String> {
+    let mut members: Vec<(&String, &Value)> = map.iter().collect();
+    members.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+    out.push('{');
+    for (i, (name, v)) in members.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        string(out, name);
+        out.push(':');
+        value(out, v)?;
+    }
+    out.push('}');
+    Ok(())
+}
+
+fn value(out: &mut String, v: &Value) -> Result<(), String> {
+    match v {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => {
+            // An integer becomes the nearest double too.
+            let x = n
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| format!("the number {n} is outside the range of a double"))?;
+            number(out, x);
+        }
+        Value::String(s) => string(out, s),
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                value(out, item)?;
+            }
+            out.push(']');
+        }
+        Value::Object(map) => object(out, map)?,
+    }
+    Ok(())
+}
+
+fn string(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{c}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            '\0'..='\u{1f}' => {
+                // Writing to a String cannot fail.
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// The shortest decimal digits that give `x` (positive, finite) back, and the power of ten of the
+/// first. Of two equally near candidates ECMAScript takes the even one: exact formatting rounds
+/// half to even, Rust's shortest form need not, so the exact rounding is taken when it gives `x`
+/// back.
+fn digits(x: f64) -> (String, i32) {
+    let shortest = format!("{x:e}");
+    let count = shortest
+        .chars()
+        .take_while(|c| *c != 'e')
+        .filter(char::is_ascii_digit)
+        .count();
+    let exact = format!("{x:.*e}", count.saturating_sub(1));
+    let round_trips = exact
+        .parse::<f64>()
+        .is_ok_and(|y| y.to_bits() == x.to_bits());
+    let text = if round_trips { exact } else { shortest };
+    let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+    let mut digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    digits.truncate(digits.trim_end_matches('0').len());
+    (digits, exponent.parse().unwrap_or(0))
+}
+
+/// ECMAScript's `Number::toString` of a finite double.
+fn number(out: &mut String, x: f64) {
+    if x == 0.0 {
+        // -0 too.
+        out.push('0');
+        return;
+    }
+    if x < 0.0 {
+        out.push('-');
+    }
+    let (digits, exponent) = digits(x.abs());
+    let k = i32::try_from(digits.len()).unwrap_or(i32::MAX);
+    // The value is 0.<digits> times ten to the n.
+    let n = exponent + 1;
+    let zeros = |count: i32| "0".repeat(usize::try_from(count).unwrap_or(0));
+    if k <= n && n <= 21 {
+        out.push_str(&digits);
+        out.push_str(&zeros(n - k));
+    } else if 0 < n && n <= 21 {
+        let (whole, fraction) = digits.split_at(usize::try_from(n).unwrap_or(0));
+        out.push_str(whole);
+        out.push('.');
+        out.push_str(fraction);
+    } else if -6 < n && n <= 0 {
+        out.push_str("0.");
+        out.push_str(&zeros(-n));
+        out.push_str(&digits);
+    } else {
+        let (first, rest) = digits.split_at(1);
+        out.push_str(first);
+        if !rest.is_empty() {
+            out.push('.');
+            out.push_str(rest);
+        }
+        // Writing to a String cannot fail.
+        let _ = write!(out, "e{:+}", n - 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::canonical_json;
+
+    fn canon(value: &Value) -> String {
+        canonical_json(value.as_object().expect("an object")).expect("a config")
+    }
+
+    /// The configs of the scenes under `sdk/conformance/scenes/`, with their expected text.
+    #[test]
+    fn conformance_scene_configs() {
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../sdk/conformance/scenes"
+        );
+        let expected = |module: &str| match module {
+            "spike-clock" | "spike-image" => "{}",
+            "spike-scroll" => r#"{"text":"panelator 60 Hz"}"#,
+            other => panic!("no expected text for the scene module {other}: add it to this test"),
+        };
+        let mut seen = 0;
+        let mut entries: Vec<_> = std::fs::read_dir(dir).expect("the scenes").collect();
+        entries.sort_by_key(|e| e.as_ref().map(std::fs::DirEntry::path).ok());
+        for entry in entries {
+            let path = entry.expect("an entry").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let scene: Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+            for placement in scene["placements"].as_array().expect("placements") {
+                let module = placement["module"].as_str().expect("module");
+                assert_eq!(
+                    canon(&placement["config"]),
+                    expected(module),
+                    "{}",
+                    path.display()
+                );
+                seen += 1;
+            }
+        }
+        assert!(seen >= 4, "read {seen} placements");
+    }
+
+    /// RFC 8785 section 3.2.3: sorting by UTF-16 code units.
+    #[test]
+    fn rfc8785_sorting() {
+        let input: Value = serde_json::from_str(
+            r#"{"\u20ac": "Euro Sign", "\r": "Carriage Return", "\ufb33": "Hebrew Letter Dalet With Dagesh", "1": "One", "\ud83d\ude00": "Emoji: Grinning Face", "\u0080": "Control", "\u00f6": "Latin Small Letter O With Diaeresis"}"#,
+        )
+        .expect("json");
+        assert_eq!(
+            canon(&input),
+            "{\"\\r\":\"Carriage Return\",\"1\":\"One\",\"\u{80}\":\"Control\",\"\u{f6}\":\"Latin Small Letter O With Diaeresis\",\"\u{20ac}\":\"Euro Sign\",\"\u{1f600}\":\"Emoji: Grinning Face\",\"\u{fb33}\":\"Hebrew Letter Dalet With Dagesh\"}"
+        );
+    }
+
+    /// RFC 8785 section 3.2.2 and 3.2.3's example: whitespace, literals, numbers and strings.
+    #[test]
+    fn rfc8785_example() {
+        let input: Value = serde_json::from_str(
+            r#"{"numbers": [333333333.33333329, 1E30, 4.50, 2e-3, 0.000000000000000000000000001], "string": "\u20ac$\u000F\u000aA'\u0042\u0022\u005c\\\"\/", "literals": [null, true, false]}"#,
+        )
+        .expect("json");
+        assert_eq!(
+            canon(&input),
+            r#"{"literals":[null,true,false],"numbers":[333333333.3333333,1e+30,4.5,0.002,1e-27],"string":"€$\u000f\nA'B\"\\\\\"/"}"#
+        );
+    }
+
+    /// RFC 8785 Appendix B: the IEEE 754 doubles and their ECMAScript text.
+    #[test]
+    fn rfc8785_appendix_b() {
+        let cases: [(u64, &str); 21] = [
+            (0x0000_0000_0000_0000, "0"),
+            (0x8000_0000_0000_0000, "0"),
+            (0x0000_0000_0000_0001, "5e-324"),
+            (0x8000_0000_0000_0001, "-5e-324"),
+            (0x7fef_ffff_ffff_ffff, "1.7976931348623157e+308"),
+            (0xffef_ffff_ffff_ffff, "-1.7976931348623157e+308"),
+            (0x4340_0000_0000_0000, "9007199254740992"),
+            (0xc340_0000_0000_0000, "-9007199254740992"),
+            (0x4430_0000_0000_0000, "295147905179352830000"),
+            (0x44b5_2d02_c7e1_4af5, "9.999999999999997e+22"),
+            (0x44b5_2d02_c7e1_4af6, "1e+23"),
+            (0x44b5_2d02_c7e1_4af7, "1.0000000000000001e+23"),
+            (0x444b_1ae4_d6e2_ef4e, "999999999999999700000"),
+            (0x444b_1ae4_d6e2_ef4f, "999999999999999900000"),
+            (0x444b_1ae4_d6e2_ef50, "1e+21"),
+            (0x3eb0_c6f7_a0b5_ed8c, "9.999999999999997e-7"),
+            (0x3eb0_c6f7_a0b5_ed8d, "0.000001"),
+            (0x41b3_de43_5555_5553, "333333333.3333332"),
+            (0x41b3_de43_5555_5554, "333333333.33333325"),
+            (0x41b3_de43_5555_5555, "333333333.3333333"),
+            (0x41b3_de43_5555_5556, "333333333.3333334"),
+        ];
+        for (bits, text) in cases {
+            let x = f64::from_bits(bits);
+            let config = json!({ "n": x });
+            assert_eq!(canon(&config), format!("{{\"n\":{text}}}"), "{bits:#018x}");
+        }
+        let more: [(u64, &str); 4] = [
+            (0x41b3_de43_5555_5557, "333333333.33333343"),
+            (0xbecb_f647_612f_3696, "-0.0000033333333333333333"),
+            (0x4314_3ff3_c1cb_0959, "1424953923781206.2"),
+            (0x3ff0_0000_0000_0000, "1"),
+        ];
+        for (bits, text) in more {
+            let config = json!({ "n": f64::from_bits(bits) });
+            assert_eq!(canon(&config), format!("{{\"n\":{text}}}"), "{bits:#018x}");
+        }
+    }
+}

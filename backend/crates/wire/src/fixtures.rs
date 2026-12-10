@@ -1,0 +1,438 @@
+//! The fixtures of `schemas/product/fixtures/` (spec 210 AC-9), defined as Rust values so that every
+//! file of that directory is the emitter's output. The widgets are invented: they fix no namespace
+//! for built-in widgets.
+
+use ciborium::Value as Cbor;
+use serde_json::{Value, json};
+
+use crate::emit::{
+    BACKEND_MESSAGE_SCHEMA, BOARD_MESSAGE_SCHEMA, SCREEN_CONFIG_SCHEMA, WIDGET_MANIFEST_SCHEMA,
+    pretty,
+};
+use crate::{
+    BackendMessage, BoardMessage, BoardPlacement, BoardScreen, ConfigPush, Hello, Panel,
+    ScreenConfig, WidgetManifest, WidgetRef, encode,
+};
+
+/// What a receiver does with a fixture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Expect {
+    /// Accepted. For a `.cbor` fixture, `value` is the `.json` file of the value it decodes to and
+    /// `encoding` the `.cbor` file of that value's encoding.
+    Accept {
+        /// The `.json` file of the value a `.cbor` fixture decodes to.
+        value: Option<String>,
+        /// The `.cbor` file `encode` writes for that value.
+        encoding: Option<String>,
+    },
+    /// Refused, with the error kind of spec 210 AC-6, or `validate` for a JSON fixture a type's
+    /// `validate` refuses.
+    Reject(&'static str),
+}
+
+/// One fixture file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fixture {
+    /// Its file name under `schemas/product/fixtures/`.
+    pub file: String,
+    /// The file name of its schema under `schemas/product/`.
+    pub schema: &'static str,
+    /// What a receiver does with it.
+    pub expect: Expect,
+    /// Its bytes.
+    pub bytes: Vec<u8>,
+}
+
+fn accept_json(file: &str, schema: &'static str, bytes: Vec<u8>) -> Fixture {
+    Fixture {
+        file: file.into(),
+        schema,
+        expect: Expect::Accept {
+            value: None,
+            encoding: None,
+        },
+        bytes,
+    }
+}
+
+fn reject(file: &str, schema: &'static str, kind: &'static str, bytes: Vec<u8>) -> Fixture {
+    Fixture {
+        file: file.into(),
+        schema,
+        expect: Expect::Reject(kind),
+        bytes,
+    }
+}
+
+/// A `.cbor` fixture and its `.json` twin, both accepted.
+fn message_pair(stem: &str, schema: &'static str, json: Vec<u8>, cbor: Vec<u8>) -> [Fixture; 2] {
+    [
+        Fixture {
+            file: format!("{stem}.cbor"),
+            schema,
+            expect: Expect::Accept {
+                value: Some(format!("{stem}.json")),
+                encoding: Some(format!("{stem}.cbor")),
+            },
+            bytes: cbor,
+        },
+        accept_json(&format!("{stem}.json"), schema, json),
+    ]
+}
+
+fn widget(name: &str, version: &str) -> Value {
+    json!({ "namespace": "example", "name": name, "version": version })
+}
+
+fn screen(value: &Value) -> ScreenConfig {
+    serde_json::from_value(value.clone()).expect("a fixture screen config has the right shape")
+}
+
+/// The accepted screen configs, by stem.
+#[must_use]
+pub fn screen_configs() -> Vec<(&'static str, ScreenConfig)> {
+    let empty = json!({ "panel": { "width": 64, "height": 32 }, "placements": [] });
+    let one = json!({
+        "panel": { "width": 64, "height": 32 },
+        "placements": [{
+            "id": "clock", "widget": widget("digital-clock", "1.0.0"),
+            "x": 0, "y": 0, "width": 64, "height": 32, "z": 0,
+            "config": { "format": "24h" }
+        }]
+    });
+    let three = json!({
+        "panel": { "width": 128, "height": 64 },
+        "placements": [
+            {
+                "id": "backdrop", "widget": widget("gradient", "0.2.0"),
+                "x": 0, "y": 0, "width": 128, "height": 64, "z": -5,
+                "config": {}
+            },
+            {
+                "id": "weather", "widget": widget("weather-ticker", "0.3.1-beta.1"),
+                "x": 8, "y": 4, "width": 96, "height": 32, "z": 1,
+                "config": {
+                    "city": "Zürich",
+                    "units": { "temperature": "celsius", "wind": "km/h" },
+                    "thresholds": [-10, 0, 25.5, 1e-7],
+                    "colours": [{ "name": "cold", "rgb": [0, 128, 255] }, { "name": "hot", "rgb": [255, 64, 0] }],
+                    "scroll_speed": 1.25,
+                    "label": "Météo ☀",
+                    "show_icon": true,
+                    "note": null
+                }
+            },
+            {
+                "id": "clock-2", "widget": widget("digital-clock", "1.0.0"),
+                "x": 64, "y": 32, "width": 64, "height": 32, "z": 1,
+                "config": { "format": "12h", "offset_minutes": 90 }
+            }
+        ]
+    });
+    vec![
+        ("screen-config-empty", screen(&empty)),
+        ("screen-config-one-placement", screen(&one)),
+        ("screen-config-three-placements", screen(&three)),
+    ]
+}
+
+fn manifest(value: &Value) -> WidgetManifest {
+    serde_json::from_value(value.clone()).expect("a fixture manifest has the right shape")
+}
+
+fn fixed_manifest() -> Value {
+    json!({
+        "namespace": "example", "name": "digital-clock", "version": "1.0.0",
+        "license": "MIT", "abi": "0.1",
+        "size": {
+            "min": { "width": 64, "height": 32 },
+            "max": { "width": 64, "height": 32 },
+            "default": { "width": 64, "height": 32 },
+            "resizable": false
+        },
+        "update_hz": 1, "feeds": [], "events": [], "storage_bytes": 0,
+        "config_schema": {
+            "type": "object",
+            "properties": { "format": { "enum": ["12h", "24h"] } },
+            "additionalProperties": false
+        }
+    })
+}
+
+/// The accepted manifests, by stem.
+#[must_use]
+pub fn manifests() -> Vec<(&'static str, WidgetManifest)> {
+    let resizable = json!({
+        "namespace": "example", "name": "weather-ticker", "version": "0.3.1-beta.1",
+        "license": "Apache-2.0 OR MIT", "abi": "0.1",
+        "size": {
+            "min": { "width": 32, "height": 16 },
+            "max": { "width": 256, "height": 64 },
+            "default": { "width": 96, "height": 32 },
+            "resizable": true
+        },
+        "update_hz": 30,
+        "feeds": [{ "name": "weather" }, { "name": "forecast" }],
+        "events": [{ "name": "tapped" }, { "name": "alert-raised" }],
+        "storage_bytes": 4096,
+        "config_schema": {
+            "type": "object",
+            "properties": {
+                "city": { "type": "string", "maxLength": 64 },
+                "units": {
+                    "type": "object",
+                    "properties": {
+                        "temperature": { "enum": ["celsius", "fahrenheit"] },
+                        "wind": { "type": "string" }
+                    }
+                },
+                "thresholds": { "type": "array", "items": { "type": "number" } }
+            },
+            "required": ["city"]
+        },
+        "config_ui": null
+    });
+    vec![
+        ("widget-manifest-fixed-size", manifest(&fixed_manifest())),
+        ("widget-manifest-resizable", manifest(&resizable)),
+    ]
+}
+
+fn hello() -> BoardMessage {
+    BoardMessage::Hello(Hello {
+        firmware_version: "0.2.0-dev+g1a2b3c4".into(),
+        panel: Panel {
+            width: 128,
+            height: 64,
+        },
+    })
+}
+
+fn push(screen: BoardScreen) -> BackendMessage {
+    BackendMessage::ConfigPush(ConfigPush { screen })
+}
+
+/// Every map of a CBOR value with its members in reverse order.
+fn reversed(value: Cbor) -> Cbor {
+    match value {
+        Cbor::Map(entries) => Cbor::Map(
+            entries
+                .into_iter()
+                .rev()
+                .map(|(k, v)| (k, reversed(v)))
+                .collect(),
+        ),
+        Cbor::Array(items) => Cbor::Array(items.into_iter().map(reversed).collect()),
+        other => other,
+    }
+}
+
+fn cbor_value<T: serde::Serialize>(value: &T) -> Cbor {
+    Cbor::serialized(value).expect("a fixture is a CBOR value")
+}
+
+fn cbor_bytes(value: &Cbor) -> Vec<u8> {
+    let mut out = Vec::new();
+    ciborium::into_writer(value, &mut out).expect("a CBOR value encodes");
+    out
+}
+
+/// Sets member `name` of a CBOR map, or removes it when `to` is `None`.
+fn set_member(value: &mut Cbor, name: &str, to: Option<Cbor>) {
+    let Cbor::Map(entries) = value else {
+        panic!("not a map")
+    };
+    let i = entries
+        .iter()
+        .position(|(k, _)| k.as_text() == Some(name))
+        .expect("the member");
+    match to {
+        Some(v) => entries[i].1 = v,
+        None => {
+            entries.remove(i);
+        }
+    }
+}
+
+fn member<'a>(value: &'a mut Cbor, name: &str) -> &'a mut Cbor {
+    let Cbor::Map(entries) = value else {
+        panic!("not a map")
+    };
+    &mut entries
+        .iter_mut()
+        .find(|(k, _)| k.as_text() == Some(name))
+        .expect("the member")
+        .1
+}
+
+/// Every fixture, in the order of their file names.
+///
+/// # Panics
+/// Never: the fixtures are fixed values of the right shape.
+#[must_use]
+pub fn all() -> Vec<Fixture> {
+    let mut out = Vec::new();
+    for (stem, screen) in screen_configs() {
+        out.push(accept_json(
+            &format!("{stem}.json"),
+            SCREEN_CONFIG_SCHEMA,
+            pretty(&screen),
+        ));
+        let board = BoardScreen::from_screen_config(&screen).expect("an accepted screen config");
+        let message = push(board);
+        let stem = stem.replace("screen-config", "config-push");
+        out.extend(message_pair(
+            &stem,
+            BACKEND_MESSAGE_SCHEMA,
+            pretty(&message),
+            encode(&message),
+        ));
+        if stem == "config-push-three-placements" {
+            out.push(Fixture {
+                file: format!("{stem}-reordered.cbor"),
+                schema: BACKEND_MESSAGE_SCHEMA,
+                expect: Expect::Accept {
+                    value: Some(format!("{stem}.json")),
+                    encoding: Some(format!("{stem}.cbor")),
+                },
+                bytes: cbor_bytes(&reversed(cbor_value(&message))),
+            });
+            let canonical = encode(&message);
+            let mut trailing = canonical.clone();
+            trailing.push(0x00);
+            out.push(reject(
+                "config-push-trailing-byte.cbor",
+                BACKEND_MESSAGE_SCHEMA,
+                "trailing-bytes",
+                trailing,
+            ));
+            out.push(reject(
+                "config-push-truncated.cbor",
+                BACKEND_MESSAGE_SCHEMA,
+                "malformed",
+                canonical[..canonical.len() - 5].to_vec(),
+            ));
+            let mut text_x = cbor_value(&message);
+            let Cbor::Array(placements) = member(member(&mut text_x, "screen"), "placements")
+            else {
+                panic!("placements")
+            };
+            set_member(&mut placements[0], "x", Some(Cbor::Text("0".into())));
+            out.push(reject(
+                "config-push-text-x.cbor",
+                BACKEND_MESSAGE_SCHEMA,
+                "shape",
+                cbor_bytes(&text_x),
+            ));
+        }
+    }
+    for (stem, manifest) in manifests() {
+        out.push(accept_json(
+            &format!("{stem}.json"),
+            WIDGET_MANIFEST_SCHEMA,
+            pretty(&manifest),
+        ));
+    }
+    let hello = hello();
+    out.extend(message_pair(
+        "hello",
+        BOARD_MESSAGE_SCHEMA,
+        pretty(&hello),
+        encode(&hello),
+    ));
+    let mut no_panel = cbor_value(&hello);
+    set_member(&mut no_panel, "panel", None);
+    out.push(reject(
+        "hello-without-panel.cbor",
+        BOARD_MESSAGE_SCHEMA,
+        "shape",
+        cbor_bytes(&no_panel),
+    ));
+    let telemetry = Cbor::Map(vec![
+        (Cbor::Text("type".into()), Cbor::Text("telemetry".into())),
+        (Cbor::Text("uptime_s".into()), Cbor::Integer(3600.into())),
+    ]);
+    out.push(reject(
+        "telemetry.cbor",
+        BOARD_MESSAGE_SCHEMA,
+        "unknown-type",
+        cbor_bytes(&telemetry),
+    ));
+    out.push(reject(
+        "config-push-65-placements.cbor",
+        BACKEND_MESSAGE_SCHEMA,
+        "limit",
+        encode(&push(sixty_five())),
+    ));
+    out.extend(rejected_json());
+    out.sort_by(|a, b| a.file.cmp(&b.file));
+    out
+}
+
+/// A board screen of 65 one-LED placements, one more than a screen holds.
+fn sixty_five() -> BoardScreen {
+    BoardScreen {
+        panel: Panel {
+            width: 128,
+            height: 64,
+        },
+        placements: (0..65u16)
+            .map(|i| BoardPlacement {
+                id: format!("p{i}"),
+                widget: WidgetRef {
+                    namespace: "example".into(),
+                    name: "dot".into(),
+                    version: "1.0.0".into(),
+                },
+                x: i,
+                y: 0,
+                width: 1,
+                height: 1,
+                z: 0,
+                config: "{}".into(),
+            })
+            .collect(),
+    }
+}
+
+/// The JSON fixtures a type's `validate` refuses; each has the right shape.
+fn rejected_json() -> Vec<Fixture> {
+    let placement = |id: &str, x: u16, width: u16| {
+        json!({
+            "id": id, "widget": widget("dot", "1.0.0"),
+            "x": x, "y": 0, "width": width, "height": 8, "z": 0, "config": {}
+        })
+    };
+    let duplicate = screen(&json!({
+        "panel": { "width": 128, "height": 64 },
+        "placements": [placement("a", 0, 8), placement("a", 16, 8)]
+    }));
+    let outside = screen(&json!({
+        "panel": { "width": 128, "height": 64 },
+        "placements": [placement("wide", 100, 40)]
+    }));
+    let mut too_big = fixed_manifest();
+    too_big["name"] = "too-big".into();
+    too_big["size"]["default"]["width"] = 65.into();
+    too_big["size"]["resizable"] = true.into();
+    vec![
+        reject(
+            "screen-config-duplicate-id.json",
+            SCREEN_CONFIG_SCHEMA,
+            "validate",
+            pretty(&duplicate),
+        ),
+        reject(
+            "screen-config-outside-panel.json",
+            SCREEN_CONFIG_SCHEMA,
+            "validate",
+            pretty(&outside),
+        ),
+        reject(
+            "widget-manifest-default-above-max.json",
+            WIDGET_MANIFEST_SCHEMA,
+            "validate",
+            pretty(&manifest(&too_big)),
+        ),
+    ]
+}
