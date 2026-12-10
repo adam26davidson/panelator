@@ -43,9 +43,30 @@ static inline uint16_t plane_bits(spread_t bits, uint32_t d) {
   return (uint16_t)(((d < 4U ? bits.lo >> (8U * d) : bits.hi >> (8U * (d - 4U)))) & COLOUR_BITS);
 }
 
+/* Two of the driver's 16-bit words read and written as one: may_alias, since the buffer is the driver's uint16_t array. */
+typedef uint32_t __attribute__((may_alias, aligned(4))) word_pair_t;
+
+/* Two columns' words of one plane share a 32-bit word (the first in the low half): they are written with one load and
+ * one store when the words are 4-byte aligned and the stride is even. */
+static bool word_pairs(const pc_hub75_pair_t* pair) {
+  return ((uintptr_t)pair->words % 4U) == 0U && (pair->stride % 2U) == 0U;
+}
+
 void pc_hub75_write_pair(const pc_hub75_pair_t* pair, const uint8_t* top, const uint8_t* bottom, const pc_hub75_spread_t* table) {
   const uint32_t depth = pair->depth > PC_HUB75_MAX_DEPTH ? PC_HUB75_MAX_DEPTH : pair->depth;
-  for (uint32_t x = 0; x < pair->width; x++, top += 3, bottom += 3) {
+  uint32_t x = 0;
+  if (word_pairs(pair)) {
+    const size_t stride32 = pair->stride / 2U;
+    for (; x + 1U < pair->width; x += 2U, top += 6, bottom += 6) {
+      const spread_t first = spread_pixel(table, top, bottom);
+      const spread_t second = spread_pixel(table, top + 3, bottom + 3);
+      word_pair_t* word = (word_pair_t*)(pair->words + x);
+      for (uint32_t d = 0; d < depth; d++, word += stride32) {
+        *word = (*word & ~(COLOUR_BITS | (COLOUR_BITS << 16U))) | plane_bits(first, d) | ((uint32_t)plane_bits(second, d) << 16U);
+      }
+    }
+  }
+  for (; x < pair->width; x++, top += 3, bottom += 3) {
     const spread_t bits = spread_pixel(table, top, bottom);
     uint16_t* word = pair->words + x;
     for (uint32_t d = 0; d < depth; d++, word += pair->stride) {
