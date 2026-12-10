@@ -42,7 +42,7 @@ describe("what the suite expects (AC-12)", () => {
   it("runs the tests in their order (spec 128 AC-16, AC-17)", () => {
     expect(suite.map((t) => t.name)).toEqual([
       "boot-banner", "panel-boot", "runtime-boot", "golden-frames", "call-budget", "frame-rate", "runtime-steady",
-      "wifi-join", "net-cores", "relay-connect", "relay-traffic", "relay-reconnect",
+      "wifi-join", "net-cores", "relay-connect", "relay-traffic", "relay-reconnect", "spike-load",
     ]);
   });
 });

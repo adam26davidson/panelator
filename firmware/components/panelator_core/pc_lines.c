@@ -52,3 +52,26 @@ int pc_format_budget(char* buf, size_t size, uint32_t budget_us, uint32_t ended_
   return finish(buf, size,
                 snprintf(buf, size, "panelator budget budget_us=%" PRIu32 " ended_us=%" PRIu32 " result=%s", budget_us, ended_us, result));
 }
+
+int pc_format_calls(char* buf, size_t size, const pc_calls_line_t* line) {
+  return finish(
+      buf, size,
+      snprintf(buf, size,
+               "panelator calls i=%" PRIu32 " module=%s hz=%" PRIu32 " calls=%" PRIu32 " us_avg=%" PRIu32 " us_max=%" PRIu32
+               " overruns=%" PRIu32 " copy_us=%" PRIu32 " draw_us=%" PRIu32 " text_us=%" PRIu32 " image_us=%" PRIu32 " compose_us=%" PRIu32,
+               line->i, line->module, line->hz, line->calls, line->us_avg, line->us_max, line->overruns, line->copy_us, line->draw_us,
+               line->text_us, line->image_us, line->compose_us));
+}
+
+int pc_format_profile(char* buf, size_t size, const pc_profile_line_t* line) {
+  return finish(buf, size,
+                snprintf(buf, size,
+                         "panelator profile frames=%" PRIu32 " widgets_us_avg=%" PRIu32 " compose_us_avg=%" PRIu32 " wait_us_avg=%" PRIu32
+                         " wait_us_max=%" PRIu32 " convert_us_avg=%" PRIu32 " convert_us_max=%" PRIu32 " rest_us_avg=%" PRIu32,
+                         line->frames, line->widgets_us_avg, line->compose_us_avg, line->wait_us_avg, line->wait_us_max,
+                         line->convert_us_avg, line->convert_us_max, line->rest_us_avg));
+}
+
+int pc_format_module(char* buf, size_t size, const char* name, const char* sha256) {
+  return finish(buf, size, snprintf(buf, size, "panelator module name=%s sha256=%s", name, sha256));
+}

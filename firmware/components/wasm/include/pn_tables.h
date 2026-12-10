@@ -16,6 +16,7 @@ typedef struct {
   const char* name;
   const uint8_t* data;
   size_t len;
+  const char* sha256; /* 64 hex digits: of the .wasm the module was built from (spec 191 AC-4) */
 } pn_blob_t;
 extern const pn_blob_t pn_modules[];
 extern const size_t pn_module_count;

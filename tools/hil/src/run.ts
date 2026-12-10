@@ -27,6 +27,8 @@ export interface RunInput {
   buildDir: string | null;
   /** The mode of the image under test; interp when left out. */
   mode?: Mode;
+  /** The check the run posts; only a run of `hil` stores a last-good image (spec 191 AC-6). hil when left out. */
+  checkName?: string;
   /** Set when the build job failed or was cancelled: nothing is flashed. */
   buildFailed?: { runUrl: string };
 }
@@ -293,8 +295,9 @@ async function flashing(
 
   const passed = tests.every((t) => t.status !== "fail");
   const outcome: Outcome = passed ? "pass" : "fail";
-  // An aot image is never the last-good one (spec 128 AC-13): the stored image is what later runs restore and soak.
-  if (input.kind === "main" && passed && input.mode !== "aot") {
+  // Only a run of the `hil` check stores the last-good image (spec 191 AC-6): a run of another mode, scene or budget
+  // is not the firmware as it ships, and the stored image is what later runs restore and soak.
+  if (input.kind === "main" && passed && (input.checkName ?? "hil") === "hil") {
     storeLastGood(deps.cache, buildDir, input.sha);
   } else if (lastGood) {
     const back = await restoreLastGood(deps, port, lastGood, log, true);

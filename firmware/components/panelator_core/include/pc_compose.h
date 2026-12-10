@@ -19,10 +19,22 @@ typedef struct {
   int32_t x;
   int32_t y;
   uint8_t opacity;
+  /* As pc_layer_t's (spec 191 AC-16): when lazy, the rows outside lazy_y0 to lazy_y1 (the end excluded) are
+   * lazy_color throughout and rgba is not read there. */
+  bool lazy;
+  uint32_t lazy_color;
+  uint32_t lazy_y0;
+  uint32_t lazy_y1;
 } pc_compose_layer_t;
 
 /* The whole frame: black, then each layer in the order given (ascending z), clipped. */
 void pc_compose(pc_fb_t* fb, const pc_compose_layer_t* layers, size_t count);
+/* pc_compose in its two steps, for the profile's time per layer (spec 191 AC-16): the frame black, then one layer. */
+void pc_compose_clear(pc_fb_t* fb);
+void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer);
+
+/* value / 255, exactly, for value below 65535: the compositor's division (exported for its host test). */
+uint32_t pc_div255(uint32_t value);
 
 /* order[0..count) becomes the indices of z in ascending order, ties in index order. */
 void pc_z_order(const int32_t* z, size_t count, size_t* order);

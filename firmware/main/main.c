@@ -1,6 +1,7 @@
 /* Boot, print the banner naming the image's commit, start the panel and its render task, report health every few
  * seconds. All line text and the reset-count rule live in panelator_core; this file is the ESP-IDF glue. */
 #include <inttypes.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "board.h"
@@ -18,6 +19,8 @@
 #include "panel.h"
 #include "panelator_core.h"
 #include "pc_fb.h"
+#include "pc_lines.h"
+#include "pn_runtime.h"
 #include "relay.h"
 #include "render.h"
 #include "tasks.h"
@@ -161,6 +164,46 @@ static void status_task(void* arg) {
     if (pc_format_status(line, sizeof line, &status) > 0) {
       console_line(line);
     }
+    /* A calls line for each live placement, right after the status line (spec 191 AC-3). */
+    for (size_t i = 0; i < pn_runtime_placements(); i++) {
+      pn_calls_t calls;
+      if (!pn_runtime_take_calls(i, &calls)) {
+        break;
+      }
+      const pc_calls_line_t fields = {.i = (uint32_t)i,
+                                      .module = calls.module,
+                                      .hz = calls.hz,
+                                      .calls = calls.calls,
+                                      .us_avg = calls.us_avg,
+                                      .us_max = calls.us_max,
+                                      .overruns = calls.overruns,
+                                      .copy_us = calls.copy_us,
+                                      .draw_us = calls.draw_us,
+                                      .text_us = calls.text_us,
+                                      .image_us = calls.image_us,
+                                      .compose_us = calls.compose_us};
+      if (pc_format_calls(line, sizeof line, &fields) > 0) {
+        console_line(line);
+      }
+    }
+#if CONFIG_PANELATOR_WASM_PROFILE
+    /* The profile line (spec 191 AC-16), in profiling builds only. */
+    if (render.widgets && render.window_frames > 0U) {
+      const uint32_t n = render.window_frames;
+      const uint64_t parts = render.widgets_us_sum + render.compose_us_sum + render.wait_us_sum + render.convert_us_sum;
+      const pc_profile_line_t profile = {.frames = n,
+                                         .widgets_us_avg = (uint32_t)(render.widgets_us_sum / n),
+                                         .compose_us_avg = (uint32_t)(render.compose_us_sum / n),
+                                         .wait_us_avg = (uint32_t)(render.wait_us_sum / n),
+                                         .wait_us_max = render.wait_us_max,
+                                         .convert_us_avg = (uint32_t)(render.convert_us_sum / n),
+                                         .convert_us_max = render.convert_us_max,
+                                         .rest_us_avg = render.window_us_sum > parts ? (uint32_t)((render.window_us_sum - parts) / n) : 0U};
+      if (pc_format_profile(line, sizeof line, &profile) > 0) {
+        console_line(line);
+      }
+    }
+#endif
     vTaskDelay(pdMS_TO_TICKS(STATUS_PERIOD_MS));
   }
 }

@@ -6,6 +6,44 @@ size_t pc_layer_bytes(const pc_layer_t* layer) {
   return (size_t)layer->width * layer->height * PC_LAYER_BYTES_PER_LED;
 }
 
+static void put(uint8_t* at, uint32_t color);
+static void run(uint8_t* at, size_t count, uint32_t color);
+
+/* Rows y0 to y1 (clipped, the end excluded) are made held: the ones not yet held get the fill colour. */
+static void need_rows(pc_layer_t* layer, uint32_t y0, uint32_t y1) {
+  if (!layer->lazy) {
+    return;
+  }
+  y1 = y1 < layer->height ? y1 : layer->height;
+  if (y0 >= y1) {
+    return;
+  }
+  const size_t row = (size_t)layer->width;
+  if (layer->lazy_y0 >= layer->lazy_y1) {
+    run(layer->pixels + (size_t)y0 * row * PC_LAYER_BYTES_PER_LED, (size_t)(y1 - y0) * row, layer->lazy_color);
+    layer->lazy_y0 = y0;
+    layer->lazy_y1 = y1;
+    return;
+  }
+  if (y0 < layer->lazy_y0) {
+    run(layer->pixels + (size_t)y0 * row * PC_LAYER_BYTES_PER_LED, (size_t)(layer->lazy_y0 - y0) * row, layer->lazy_color);
+    layer->lazy_y0 = y0;
+  }
+  if (y1 > layer->lazy_y1) {
+    run(layer->pixels + (size_t)layer->lazy_y1 * row * PC_LAYER_BYTES_PER_LED, (size_t)(y1 - layer->lazy_y1) * row, layer->lazy_color);
+    layer->lazy_y1 = y1;
+  }
+}
+
+void pc_layer_materialize(pc_layer_t* layer) {
+  need_rows(layer, 0, layer->height);
+  layer->lazy = false;
+}
+
+void pc_layer_need_rows(pc_layer_t* layer, uint32_t y0, uint32_t y1) {
+  need_rows(layer, y0, y1);
+}
+
 static void put(uint8_t* at, uint32_t color) {
   at[0] = (uint8_t)(color >> 24U);
   at[1] = (uint8_t)(color >> 16U);
@@ -17,7 +55,25 @@ void pc_layer_pixel(pc_layer_t* layer, int64_t x, int64_t y, uint32_t color) {
   if (x < 0 || y < 0 || x >= (int64_t)layer->width || y >= (int64_t)layer->height) {
     return;
   }
+  need_rows(layer, (uint32_t)y, (uint32_t)y + 1U);
   put(layer->pixels + ((size_t)y * layer->width + (size_t)x) * PC_LAYER_BYTES_PER_LED, color);
+}
+
+/* count pixels of one colour from at on: the first is written, then the written run is copied onto what follows it,
+ * doubling each time, so a long run costs a few block copies instead of a store per byte. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a count and a colour, as span's own arguments
+static void run(uint8_t* at, size_t count, uint32_t color) {
+  if (count == 0U) {
+    return;
+  }
+  put(at, color);
+  const size_t total = count * PC_LAYER_BYTES_PER_LED;
+  size_t done = PC_LAYER_BYTES_PER_LED;
+  while (done < total) {
+    const size_t n = done < total - done ? done : total - done;
+    memcpy(at + done, at, n);
+    done += n;
+  }
 }
 
 /* The pixels first..last (inclusive) of row y, clipped. */
@@ -27,15 +83,19 @@ static void span(pc_layer_t* layer, int64_t first, int64_t last, int64_t y, uint
   }
   const int64_t from = first < 0 ? 0 : first;
   const int64_t to = last >= (int64_t)layer->width ? (int64_t)layer->width - 1 : last;
-  for (int64_t x = from; x <= to; x++) {
-    pc_layer_pixel(layer, x, y, color);
+  if (from > to) {
+    return;
   }
+  need_rows(layer, (uint32_t)y, (uint32_t)y + 1U);
+  run(layer->pixels + ((size_t)y * layer->width + (size_t)from) * PC_LAYER_BYTES_PER_LED, (size_t)(to - from) + 1U, color);
 }
 
 void pc_layer_fill(pc_layer_t* layer, uint32_t color) {
-  for (uint32_t y = 0; y < layer->height; y++) {
-    span(layer, 0, (int64_t)layer->width - 1, y, color);
-  }
+  /* Every row becomes the colour without a write: rows are written when a drawing touches them (need_rows). */
+  layer->lazy = true;
+  layer->lazy_color = color;
+  layer->lazy_y0 = 0;
+  layer->lazy_y1 = 0;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ABI's argument order
@@ -194,6 +254,22 @@ const pc_asset_t* pc_asset_find(const pc_asset_t* assets, size_t count, const ui
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ABI's argument order
+bool pc_layer_image_area(const pc_layer_t* layer, const pc_asset_t* asset, int32_t frame, int32_t x, int32_t y, pc_layer_area_t* area) {
+  if (asset == NULL || frame < 0 || (uint32_t)frame >= asset->frames) {
+    return false;
+  }
+  /* The rows and columns of the layer the image covers, clipped once. */
+  const int64_t row_from = y < 0 ? 0 : y;
+  const int64_t row_end = (int64_t)y + asset->height < (int64_t)layer->height ? (int64_t)y + asset->height : layer->height;
+  const int64_t column_from = x < 0 ? 0 : x;
+  const int64_t column_end = (int64_t)x + asset->width < (int64_t)layer->width ? (int64_t)x + asset->width : layer->width;
+  if (row_from >= row_end || column_from >= column_end) {
+    return false;
+  }
+  *area = (pc_layer_area_t){(uint32_t)column_from, (uint32_t)row_from, (uint32_t)column_end, (uint32_t)row_end};
+  return true;
+}
+
 int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame, int32_t x, int32_t y) {
   if (asset == NULL) {
     return -1;
@@ -201,20 +277,76 @@ int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame
   if (frame < 0 || (uint32_t)frame >= asset->frames) {
     return -2;
   }
+  pc_layer_area_t area;
+  if (!pc_layer_image_area(layer, asset, frame, x, y, &area)) {
+    return 0;
+  }
   const uint8_t* source = asset->rgb + (size_t)frame * asset->width * asset->height * 3U;
-  for (int64_t row = 0; row < (int64_t)layer->height; row++) {
-    const int64_t j = row - y;
-    if (j < 0 || j >= (int64_t)asset->height) {
-      continue;
-    }
-    for (int64_t column = 0; column < (int64_t)layer->width; column++) {
-      const int64_t i = column - x;
-      if (i < 0 || i >= (int64_t)asset->width) {
-        continue;
-      }
-      const uint8_t* rgb = source + ((size_t)j * asset->width + (size_t)i) * 3U;
-      pc_layer_pixel(layer, column, row, ((uint32_t)rgb[0] << 24U) | ((uint32_t)rgb[1] << 16U) | ((uint32_t)rgb[2] << 8U) | 0xFFU);
+  /* The area is inside the layer and the image: the copy itself needs no checks. */
+  const size_t columns = (size_t)(area.x1 - area.x0);
+  need_rows(layer, area.y0, area.y1);
+  for (uint32_t row = area.y0; row < area.y1; row++) {
+    const uint8_t* rgb = source + ((size_t)((int64_t)row - y) * asset->width + (size_t)((int64_t)area.x0 - x)) * 3U;
+    uint8_t* out = layer->pixels + ((size_t)row * layer->width + (size_t)area.x0) * PC_LAYER_BYTES_PER_LED;
+    for (size_t i = 0; i < columns; i++, rgb += 3, out += PC_LAYER_BYTES_PER_LED) {
+      out[0] = rgb[0];
+      out[1] = rgb[1];
+      out[2] = rgb[2];
+      out[3] = 0xFFU;
     }
   }
   return 0;
+}
+
+static bool holds(pc_layer_area_t outer, pc_layer_area_t inner) {
+  return outer.x0 <= inner.x0 && outer.y0 <= inner.y0 && inner.x1 <= outer.x1 && inner.y1 <= outer.y1;
+}
+
+bool pc_layer_area_merge(pc_layer_area_t* into, pc_layer_area_t add) {
+  if (holds(*into, add)) {
+    return true;
+  }
+  if (holds(add, *into)) {
+    *into = add;
+    return true;
+  }
+  if (into->y0 == add.y0 && into->y1 == add.y1 && add.x0 <= into->x1 && into->x0 <= add.x1) {
+    into->x0 = add.x0 < into->x0 ? add.x0 : into->x0;
+    into->x1 = add.x1 > into->x1 ? add.x1 : into->x1;
+    return true;
+  }
+  if (into->x0 == add.x0 && into->x1 == add.x1 && add.y0 <= into->y1 && into->y0 <= add.y1) {
+    into->y0 = add.y0 < into->y0 ? add.y0 : into->y0;
+    into->y1 = add.y1 > into->y1 ? add.y1 : into->y1;
+    return true;
+  }
+  return false;
+}
+
+void pc_layer_copy_outside(pc_layer_t* layer, const uint8_t* from, pc_layer_area_t keep) {
+  /* keep clipped to the layer, so that every offset below is inside it. */
+  const uint32_t x1 = keep.x1 < layer->width ? keep.x1 : layer->width;
+  const uint32_t y1 = keep.y1 < layer->height ? keep.y1 : layer->height;
+  const uint32_t x0 = keep.x0 < x1 ? keep.x0 : x1;
+  const uint32_t y0 = keep.y0 < y1 ? keep.y0 : y1;
+  const size_t row_bytes = (size_t)layer->width * PC_LAYER_BYTES_PER_LED;
+  if (y0 > 0U) {
+    memcpy(layer->pixels, from, (size_t)y0 * row_bytes);
+  }
+  if (x0 > 0U || x1 < layer->width) {
+    for (uint32_t row = y0; row < y1; row++) {
+      const size_t at = (size_t)row * row_bytes;
+      if (x0 > 0U) {
+        memcpy(layer->pixels + at, from + at, (size_t)x0 * PC_LAYER_BYTES_PER_LED);
+      }
+      if (x1 < layer->width) {
+        const size_t right = at + (size_t)x1 * PC_LAYER_BYTES_PER_LED;
+        memcpy(layer->pixels + right, from + right, (size_t)(layer->width - x1) * PC_LAYER_BYTES_PER_LED);
+      }
+    }
+  }
+  if (y1 < layer->height) {
+    const size_t at = (size_t)y1 * row_bytes;
+    memcpy(layer->pixels + at, from + at, (size_t)(layer->height - y1) * row_bytes);
+  }
 }

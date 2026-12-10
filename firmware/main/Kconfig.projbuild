@@ -33,8 +33,8 @@ menu "panelator widgets"
     endchoice
 
     config PANELATOR_WIDGET_BUDGET_US
-        int "Budget of one pn_update, microseconds (draft)"
-        default 4000
+        int "Budget of one pn_update, microseconds"
+        default 5500
         range 100 1000000
 
     config PANELATOR_WIDGET_INIT_BUDGET_US
@@ -43,8 +43,21 @@ menu "panelator widgets"
         range 100 2000000
 
     config PANELATOR_LIVE_SCENE
-        string "The live scene, a file of sdk/conformance/scenes/ without .json"
+        string "The live scene, a file of firmware/scenes/ or sdk/conformance/scenes/ without .json"
+        help
+          The name resolves to firmware/scenes/<name>.json when that file exists and to the
+          conformance suite's scenes/<name>.json otherwise; a name both directories hold is refused.
+          Assets are always the suite's.
         default "spike"
+
+    config PANELATOR_WASM_PROFILE
+        bool "Time the widget host's imports and layer copy (spec 191 AC-16 profile)"
+        default n
+        help
+          Reads the clock around each drawing, text and image import and the layer copy, and
+          reports the means as the calls line's copy_us, draw_us, text_us and image_us; off,
+          those fields are 0. It costs frame time, so it is for profiling runs only: no run
+          that judges an execution mode has it on.
 
     config PANELATOR_CONFORMANCE
         bool "Run the conformance scenes and the budget check at boot"

@@ -29,6 +29,14 @@ typedef struct {
   /* The present path (spec 183 AC-4), with the pattern and the widgets alike. */
   uint32_t present_us_max; /* longest panel_present call since the previous call */
   uint32_t flip_us_max;    /* longest handover a present waited on since then */
+  /* The profile of spec 191 AC-16, over the window: sums of the widget calls, the composition, the present's wait for
+   * the previous flip and the rest of the present (the conversion into the driver's buffer), and the longest two. */
+  uint64_t widgets_us_sum;
+  uint64_t compose_us_sum;
+  uint64_t wait_us_sum;
+  uint64_t convert_us_sum;
+  uint32_t wait_us_max;
+  uint32_t convert_us_max;
 } render_counters_t;
 
 /* Starts the panel's present task and then the render task, which prints the panel line and runs the content loop.

@@ -21,8 +21,9 @@
 
 /* WAMR's MMAP_PROT_EXEC and its ESP-IDF os_file_handle (int). Its headers are included by components/wasm only. */
 #define PROT_EXEC_BIT 4
-/* The cache line of both caches (sdkconfig: 32 B), which a cache operation's address and size must be multiples of. */
-#define LINE 32U
+/* The data cache line (sdkconfig: CONFIG_ESP32S3_DATA_CACHE_LINE_64B), which a cache operation's address and size
+ * must be multiples of. */
+#define LINE 64U
 #define IBUS_FROM_DBUS ((uintptr_t)(SOC_IROM_LOW - SOC_DROM_LOW))
 
 /* Before each block of code, one line long. */

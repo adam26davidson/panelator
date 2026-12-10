@@ -44,6 +44,7 @@ typedef struct {
   uint32_t took_us;    /* draw plus present */
   uint32_t present_us; /* the present alone */
   uint32_t flip_us;    /* the handover the present waited on */
+  uint32_t wait_us;    /* how long the present waited on it */
   uint64_t skipped;    /* deadlines */
 } frame_times_t;
 
@@ -62,6 +63,16 @@ static void count_frame(const frame_times_t* times, const pn_frame_t* widgets) {
     s_counters.flip_us_max = times->flip_us;
   }
   s_counters.window_us_sum += times->took_us;
+  const uint32_t wait_us = times->wait_us < times->present_us ? times->wait_us : times->present_us;
+  const uint32_t convert_us = times->present_us - wait_us;
+  s_counters.wait_us_sum += wait_us;
+  s_counters.convert_us_sum += convert_us;
+  if (wait_us > s_counters.wait_us_max) {
+    s_counters.wait_us_max = wait_us;
+  }
+  if (convert_us > s_counters.convert_us_max) {
+    s_counters.convert_us_max = convert_us;
+  }
   s_counters.widgets = widgets != NULL;
   if (widgets != NULL) {
     if (widgets->widgets_us > s_counters.widgets_us_max) {
@@ -70,6 +81,8 @@ static void count_frame(const frame_times_t* times, const pn_frame_t* widgets) {
     if (widgets->compose_us > s_counters.compose_us_max) {
       s_counters.compose_us_max = widgets->compose_us;
     }
+    s_counters.widgets_us_sum += widgets->widgets_us;
+    s_counters.compose_us_sum += widgets->compose_us;
     s_counters.overruns = widgets->overruns;
     s_counters.stopped = widgets->stopped;
   }
@@ -113,6 +126,7 @@ static void render_task(void* arg) {
         .took_us = (uint32_t)(end - start),
         .present_us = (uint32_t)(end - drawn),
         .flip_us = presented.flip_us,
+        .wait_us = presented.wait_us,
         .skipped = next.skipped,
     };
     count_frame(&times, widgets ? &stepped : NULL);
@@ -147,6 +161,12 @@ render_counters_t render_take_counters(void) {
   s_counters.compose_us_max = 0;
   s_counters.present_us_max = 0;
   s_counters.flip_us_max = 0;
+  s_counters.widgets_us_sum = 0;
+  s_counters.compose_us_sum = 0;
+  s_counters.wait_us_sum = 0;
+  s_counters.convert_us_sum = 0;
+  s_counters.wait_us_max = 0;
+  s_counters.convert_us_max = 0;
   portEXIT_CRITICAL(&s_lock);
   return snapshot;
 }

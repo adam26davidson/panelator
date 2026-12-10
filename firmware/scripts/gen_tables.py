@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Writes the C tables of the conformance scenes, the live scene, the assets and the embedded modules.
 
-gen_tables.py --conformance DIR --live NAME --out FILE --module NAME=PATH... [--golden FILE]
+gen_tables.py --conformance DIR --live NAME --out FILE --module NAME=PATH... [--scenes DIR] [--wasm-dir DIR] [--golden FILE]
+
+The live scene is DIR/NAME.json (--scenes, firmware/scenes/) when that file exists and the suite's scenes/NAME.json
+otherwise; a name both directories hold is refused (spec 191 AC-2). A module line's hash (AC-4) is the SHA-256 of
+--wasm-dir/NAME.wasm when given, else of the file of --module.
 
 Standard library only (spec 128 AC-6, AC-9). Nothing it writes is committed."""
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -55,8 +60,19 @@ def read(path):
         return handle.read()
 
 
-def scene_tables(out, conformance, name, symbol, modules):
-    scene = json.loads(read(os.path.join(conformance, "scenes", f"{name}.json")))
+def scene_path(conformance, name, scenes=None):
+    """The file of a live scene: the firmware's directory first, the suite's otherwise; both is refused."""
+    suite = os.path.join(conformance, "scenes", f"{name}.json")
+    if scenes is None:
+        return suite
+    mine = os.path.join(scenes, f"{name}.json")
+    if os.path.exists(mine) and os.path.exists(suite):
+        sys.exit(f"scene {name} is in both {mine} and {suite}: rename one")
+    return mine if os.path.exists(mine) else suite
+
+
+def scene_tables(out, conformance, name, symbol, modules, scenes=None):
+    scene = json.loads(read(scene_path(conformance, name, scenes)))
     assets = []
     for i, asset in enumerate(scene["assets"]):
         data = read(os.path.join(conformance, "assets", asset["file"]))
@@ -95,6 +111,8 @@ def main():
     parser.add_argument("--live", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--module", action="append", default=[])
+    parser.add_argument("--scenes", help="the firmware's own scenes directory")
+    parser.add_argument("--wasm-dir", help="the directory of the .wasm files the modules were built from")
     parser.add_argument("--golden", help="also write the golden hashes as C (the host tests)")
     args = parser.parse_args()
 
@@ -106,12 +124,14 @@ def main():
         data = read(path)
         out += c_bytes(f"k_module_{i}", data)
         modules[name] = (i, len(data))
-        blobs.append(f"    {{{c_string(name)}, k_module_{i}, {len(data)}U}},")
+        source = read(os.path.join(args.wasm_dir, f"{name}.wasm")) if args.wasm_dir else data
+        digest = hashlib.sha256(source).hexdigest()
+        blobs.append(f"    {{{c_string(name)}, k_module_{i}, {len(data)}U, {c_string(digest)}}},")
     out += ["const pn_blob_t pn_modules[] = {", *blobs, "};", f"const size_t pn_module_count = {len(blobs)}U;"]
     tables = [scene_tables(out, args.conformance, name, f"scene{i}", modules) for i, name in enumerate(SCENES)]
     out += ["const wh_scene_table_t pn_conformance_scenes[] = {", *(f"    {t}," for t in tables), "};"]
     out += [f"const size_t pn_conformance_count = {len(tables)}U;"]
-    live = scene_tables(out, args.conformance, args.live, "live", modules)
+    live = scene_tables(out, args.conformance, args.live, "live", modules, args.scenes)
     out += [f"const wh_scene_table_t pn_live_scene = {live};", ""]
     with open(args.out, "w", encoding="utf-8") as handle:
         handle.write("\n".join(out))

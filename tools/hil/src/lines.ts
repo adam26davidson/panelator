@@ -239,3 +239,85 @@ export function parseTasks(line: string): TasksLine | null {
   const names = (s: string): string[] => (s === "" ? [] : s.split(","));
   return m ? { core1: names(m[1]!), any: names(m[2]!) } : null;
 }
+
+// The widget host's per-placement and per-module lines (spec 191 AC-3, AC-4). A later child may add fields at the end.
+export const CALLS_PATTERN = /panelator calls /;
+export const MODULE_PATTERN = /panelator module /;
+
+export interface CallsLine {
+  i: number;
+  module: string;
+  hz: number;
+  calls: number;
+  us_avg: number;
+  us_max: number;
+  overruns: number;
+  /** The profile fields of spec 191 AC-16, when the image prints them; spike-load's rule does not read them. */
+  profile?: CallsProfile;
+}
+export interface CallsProfile {
+  copy_us: number;
+  draw_us: number;
+  text_us: number;
+  image_us: number;
+  /** The layer's composition, mean per frame; absent on an image that does not print it. */
+  compose_us?: number;
+}
+export interface ModuleLine {
+  name: string;
+  sha256: string;
+}
+
+const CALLS = /^panelator calls i=(\d+) module=(\S+) hz=(\d+) calls=(\d+) us_avg=(\d+) us_max=(\d+) overruns=(\d+)(?:\s.*)?$/;
+const CALLS_PROFILE = / copy_us=(\d+) draw_us=(\d+) text_us=(\d+) image_us=(\d+)(?:\s|$)/;
+const CALLS_COMPOSE = / image_us=\d+ compose_us=(\d+)(?:\s|$)/;
+const MODULE = /^panelator module name=(\S+) sha256=([0-9a-f]{64})(?:\s.*)?$/;
+
+export function parseCalls(line: string): CallsLine | null {
+  const m = match(CALLS, line);
+  if (!m) return null;
+  const parsed: CallsLine = { i: Number(m[1]), module: m[2]!, hz: Number(m[3]), calls: Number(m[4]), us_avg: Number(m[5]), us_max: Number(m[6]), overruns: Number(m[7]) };
+  const p = CALLS_PROFILE.exec(line.slice(line.indexOf(" overruns=")));
+  if (p) {
+    parsed.profile = { copy_us: Number(p[1]), draw_us: Number(p[2]), text_us: Number(p[3]), image_us: Number(p[4]) };
+    const c = CALLS_COMPOSE.exec(line);
+    if (c) parsed.profile.compose_us = Number(c[1]);
+  }
+  return parsed;
+}
+
+// The profile line of spec 191 AC-16, printed by profiling builds only; spike-load's rule does not read it.
+export const PROFILE_PATTERN = /panelator profile /;
+export interface ProfileLine {
+  frames: number;
+  widgets_us_avg: number;
+  compose_us_avg: number;
+  wait_us_avg: number;
+  wait_us_max: number;
+  convert_us_avg: number;
+  convert_us_max: number;
+  rest_us_avg: number;
+}
+const PROFILE =
+  /^panelator profile frames=(\d+) widgets_us_avg=(\d+) compose_us_avg=(\d+) wait_us_avg=(\d+) wait_us_max=(\d+) convert_us_avg=(\d+) convert_us_max=(\d+) rest_us_avg=(\d+)(?:\s.*)?$/;
+
+export function parseProfile(line: string): ProfileLine | null {
+  const m = match(PROFILE, line);
+  if (!m) return null;
+  const n = m.slice(1, 9).map(Number);
+  return {
+    frames: n[0]!,
+    widgets_us_avg: n[1]!,
+    compose_us_avg: n[2]!,
+    wait_us_avg: n[3]!,
+    wait_us_max: n[4]!,
+    convert_us_avg: n[5]!,
+    convert_us_max: n[6]!,
+    rest_us_avg: n[7]!,
+  };
+}
+
+export function parseModule(line: string): ModuleLine | null {
+  const m = match(MODULE, line);
+  return m ? { name: m[1]!, sha256: m[2]! } : null;
+}

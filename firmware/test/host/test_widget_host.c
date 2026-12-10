@@ -219,6 +219,39 @@ static void a_call_over_its_budget_has_that_frame_skipped(void) {
   wh_scene_destroy(scene);
 }
 
+static void calls_are_counted_per_placement(void) {
+  const wh_placement_def_t placements[] = {placement_of("counter"), placement_of("overrun")};
+  wh_scene_t* scene = scene_of(placements, 2);
+  for (uint64_t tick = 0; tick < 3U; tick++) {
+    wh_scene_step(scene, tick);
+  }
+  const wh_placement_state_t returned = wh_scene_state(scene, 0);
+  const wh_placement_state_t ended = wh_scene_state(scene, 1);
+  TEST_ASSERT_EQUAL_UINT32(3, returned.calls);
+  TEST_ASSERT_EQUAL_UINT32(0, returned.overruns);
+  TEST_ASSERT_EQUAL_UINT32(0, ended.calls); /* an ended call is not a call that returned */
+  TEST_ASSERT_EQUAL_UINT32(3, ended.overruns);
+  const wh_call_interval_t first = wh_scene_take_interval(scene, 0);
+  TEST_ASSERT_EQUAL_UINT32(3, first.count);
+  TEST_ASSERT_TRUE(first.sum_us >= first.max_us);
+  const wh_call_interval_t again = wh_scene_take_interval(scene, 0);
+  TEST_ASSERT_EQUAL_UINT32(0, again.count);
+  TEST_ASSERT_EQUAL_UINT32(0, again.max_us);
+  TEST_ASSERT_EQUAL_UINT64(0, again.copy_sum_us); /* the profile's sums start again with the interval */
+  TEST_ASSERT_EQUAL_UINT64(0, again.host_sum_us[WH_HOST_DRAW] + again.host_sum_us[WH_HOST_TEXT] + again.host_sum_us[WH_HOST_IMAGE]);
+  TEST_ASSERT_EQUAL_UINT32(0, wh_scene_take_interval(scene, 1).count);
+  TEST_ASSERT_EQUAL_UINT32(0, wh_scene_take_interval(scene, 9).count);
+  /* The profile's composition per layer (spec 191 AC-16): one per frame composed, for a placement still running. */
+  uint8_t pixels[4 * 4 * 3];
+  pc_fb_t fb = {.width = 4, .height = 4, .pixels = pixels};
+  wh_scene_compose(scene, &fb);
+  wh_scene_compose(scene, &fb);
+  const wh_call_interval_t composed = wh_scene_take_interval(scene, 0);
+  TEST_ASSERT_EQUAL_UINT32(2, composed.compose_n);
+  TEST_ASSERT_EQUAL_UINT32(0, wh_scene_take_interval(scene, 0).compose_n);
+  wh_scene_destroy(scene);
+}
+
 static void a_pn_init_over_its_budget_ends_the_placement(void) {
   const wh_placement_def_t placement = placement_of("init-overrun");
   wh_scene_t* scene = scene_of(&placement, 1);
@@ -269,6 +302,40 @@ static void the_line_texts(void) {
   const pc_conformance_line_t conformance = {.scenes = 4, .frames = 31, .errors = 0, .ms = 812};
   pc_format_conformance(line, sizeof line, &conformance);
   TEST_ASSERT_EQUAL_STRING("panelator conformance scenes=4 frames=31 errors=0 ms=812", line);
+  const pc_calls_line_t calls = {.i = 2,
+                                 .module = "spike-image",
+                                 .hz = 1,
+                                 .calls = 120,
+                                 .us_avg = 310,
+                                 .us_max = 912,
+                                 .overruns = 0,
+                                 .copy_us = 41,
+                                 .draw_us = 7,
+                                 .text_us = 0,
+                                 .image_us = 260,
+                                 .compose_us = 1375};
+  pc_format_calls(line, sizeof line, &calls);
+  TEST_ASSERT_EQUAL_STRING(
+      "panelator calls i=2 module=spike-image hz=1 calls=120 us_avg=310 us_max=912 overruns=0 copy_us=41 draw_us=7 text_us=0 image_us=260 "
+      "compose_us=1375",
+      line);
+  const pc_profile_line_t profile = {.frames = 300,
+                                     .widgets_us_avg = 5600,
+                                     .compose_us_avg = 10800,
+                                     .wait_us_avg = 120,
+                                     .wait_us_max = 9000,
+                                     .convert_us_avg = 4100,
+                                     .convert_us_max = 4700,
+                                     .rest_us_avg = 30};
+  pc_format_profile(line, sizeof line, &profile);
+  TEST_ASSERT_EQUAL_STRING(
+      "panelator profile frames=300 widgets_us_avg=5600 compose_us_avg=10800 wait_us_avg=120 wait_us_max=9000 convert_us_avg=4100 "
+      "convert_us_max=4700 rest_us_avg=30",
+      line);
+  TEST_ASSERT_EQUAL_INT(-1, pc_format_profile(line, 10, &profile));
+  TEST_ASSERT_EQUAL_INT(-1, pc_format_calls(line, 10, &calls));
+  pc_format_module(line, sizeof line, "spike-clock", "ab");
+  TEST_ASSERT_EQUAL_STRING("panelator module name=spike-clock sha256=ab", line);
   pc_format_budget(line, sizeof line, 4000, 4100, "overrun");
   TEST_ASSERT_EQUAL_STRING("panelator budget budget_us=4000 ended_us=4100 result=overrun", line);
   TEST_ASSERT_EQUAL_INT(-1, pc_format_budget(line, 10, 4000, 4100, "overrun"));
@@ -290,6 +357,7 @@ int main(void) {
   RUN_TEST(unbounded_recursion_traps_and_the_others_run_on);
   RUN_TEST(a_module_is_held_to_the_platforms_stack_floor);
   RUN_TEST(a_call_over_its_budget_has_that_frame_skipped);
+  RUN_TEST(calls_are_counted_per_placement);
   RUN_TEST(a_pn_init_over_its_budget_ends_the_placement);
   RUN_TEST(the_budget_check_line);
   RUN_TEST(the_line_texts);

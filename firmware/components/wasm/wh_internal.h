@@ -18,10 +18,20 @@ typedef struct {
   int64_t unix_ms;      /* conformance only */
   int32_t utc_offset_s; /* conformance only */
   uint32_t random;      /* the xorshift32 state, conformance only */
+  /* During a call, until its first drawing import: the layer as composed, which layer.pixels does not yet hold. */
+  const uint8_t* stale_from;
+  /* While stale_from is set: whether image imports have drawn, into area only, so far, without the copy (spec 191
+   * AC-16). The copy is then made of the pixels outside area alone, when another drawing needs it or the call returns. */
+  bool deferred;
+  pc_layer_area_t area;
+  uint64_t copy_us;                 /* what copying it took, during the current call (spec 191 AC-16) */
+  uint64_t host_us[WH_HOST_GROUPS]; /* time inside the imports of each group during the current call (spec 191 AC-16) */
 } wh_call_state_t;
 
 const wh_platform_t* wh_platform(void);
 bool wh_register_imports(void);
+/* After a call returned in time: completes a copy the call's image imports deferred (spec 191 AC-16). */
+void wh_finish_layer(wh_call_state_t* state);
 /* Whether an import of this name and function type is in the import table. */
 bool wh_import_known(const char* name, wasm_func_type_t type);
 

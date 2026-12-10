@@ -104,7 +104,27 @@ typedef struct {
   wh_error_t error;
   uint32_t hz; /* 0 when the module did not get as far as declaring it */
   uint32_t overruns;
+  uint32_t calls; /* pn_update calls that returned within the budget (spec 191 AC-3) */
 } wh_placement_state_t;
+
+/* The pn_update calls of a placement that returned within the budget since the previous take: how many, their total
+ * and the longest, in microseconds. */
+/* The groups of imports whose time the profile reports (spec 191 AC-16): fill, pixel, line, rect and circle; text and
+ * text width; image. The other imports return a number at once and are not timed. */
+enum { WH_HOST_DRAW, WH_HOST_TEXT, WH_HOST_IMAGE, WH_HOST_GROUPS };
+
+typedef struct {
+  uint32_t count;
+  uint64_t sum_us;
+  uint32_t max_us;
+  /* The profile of those calls (spec 191 AC-16): the copy of the layer before each, and the time inside each group of
+   * imports, totals in microseconds. */
+  uint64_t copy_sum_us;
+  uint64_t host_sum_us[WH_HOST_GROUPS];
+  /* The layer's composition over compose_n frames, in profiling builds only (0 otherwise). */
+  uint64_t compose_sum_us;
+  uint32_t compose_n;
+} wh_call_interval_t;
 
 typedef struct wh_scene wh_scene_t;
 
@@ -115,11 +135,13 @@ void wh_scene_destroy(wh_scene_t* scene);
 /* Calls every due placement, in ascending z, ties in table order. */
 void wh_scene_step(wh_scene_t* scene, uint64_t tick);
 /* Writes the whole frame from the running placements' layers. */
-void wh_scene_compose(const wh_scene_t* scene, pc_fb_t* fb);
+void wh_scene_compose(wh_scene_t* scene, pc_fb_t* fb);
 size_t wh_scene_count(const wh_scene_t* scene);
 wh_placement_state_t wh_scene_state(const wh_scene_t* scene, size_t index);
+/* Reads the interval's numbers and starts the next one; zeros when there were no calls. */
+wh_call_interval_t wh_scene_take_interval(wh_scene_t* scene, size_t index);
 /* The layer's RGBA bytes (width * height * 4), or NULL for a bad index or a placement without one. */
-const uint8_t* wh_scene_layer(const wh_scene_t* scene, size_t index);
+const uint8_t* wh_scene_layer(wh_scene_t* scene, size_t index);
 
 #ifdef __cplusplus
 }

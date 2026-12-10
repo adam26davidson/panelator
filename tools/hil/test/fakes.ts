@@ -41,13 +41,13 @@ export const panelLine = (over: Record<string, string | number> = {}) => {
 export const widgetStatus = (sha: string, up = 5, over: Parameters<typeof status>[2] & { overruns?: number; stopped?: number } = {}) =>
   `${status(sha, up, over)} frame_us_avg=9000 widgets_us_max=2000 compose_us_max=3000 overruns=${over.overruns ?? 0} stopped=${over.stopped ?? 0}`;
 export const runtimeLine = (over: { mode?: string; placements?: number } = {}) =>
-  `panelator runtime wamr=2.4.6 mode=${over.mode ?? "interp"} mem=psram budget_us=4000 placements=${over.placements ?? 3}`;
+  `panelator runtime wamr=2.4.6 mode=${over.mode ?? "interp"} mem=psram budget_us=${config.expected.runtime.budget_us} placements=${over.placements ?? 3}`;
 export const placementLine = (i: number, state = "running", detail = "ok") =>
   `panelator placement scene=spike i=${i} module=m x=0 y=0 w=4 h=4 z=${i} opacity=255 hz=1 state=${state} detail=${detail}`;
 export const frameLines = () =>
   [...goldenHashes(config.expected.runtime.scenes)].map(([key, sha256]) => `panelator frame ${key} sha256=${sha256}`);
 export const conformanceLine = (errors = 0) => `panelator conformance scenes=4 frames=31 errors=${errors} ms=900`;
-export const budgetLine = (ended = 4200, result = "overrun", budget = 4000) =>
+export const budgetLine = (ended = config.expected.runtime.budget_us + 200, result = "overrun", budget = config.expected.runtime.budget_us) =>
   `panelator budget budget_us=${budget} ended_us=${ended} result=${result}`;
 /** What the runtime prints between the panel line and the content loop. */
 export const runtimeLines = (mode = "interp") => [
@@ -91,7 +91,18 @@ export const closed = (reason = "peer_closed", code = 1001) => `panelator relay 
 /** A silence on the serial line, in milliseconds. */
 export const gap = (ms: number) => `gap:${ms}`;
 
-/** What a healthy board prints while the five network tests run. */
+/** A calls line (spec 191 AC-3). */
+export const callsLine = (i: number, o: { hz?: number; calls?: number; us_avg?: number; us_max?: number; overruns?: number } = {}) =>
+  `panelator calls i=${i} module=m${i} hz=${o.hz ?? 1} calls=${o.calls ?? 0} us_avg=${o.us_avg ?? 300} us_max=${o.us_max ?? 900} overruns=${o.overruns ?? 0}`;
+/** A status line of the window of spike-load with its three calls lines. */
+export const spikeSample = (sha: string, up: number, o: NetStatus & { calls?: number } = {}) => [
+  netStatus(sha, up, o),
+  ...[0, 1, 2].map((i) => callsLine(i, { calls: o.calls ?? up })),
+];
+/** The window of spike-load: 120 s of status lines after the reconnect test. */
+export const spikeWindow = (sha: string, from = 55) => Array.from({ length: 25 }, (_, k) => spikeSample(sha, from + 5 * k)).flat();
+
+/** What a healthy board prints while the five network tests run, and then the window of spike-load. */
 export const network = (sha: string) => ({
   join: [netLine(), wifiUp, tasksLine()],
   connect: [certRetry, connected],
@@ -100,6 +111,7 @@ export const network = (sha: string) => ({
   down: [netStatus(sha, 35, { net: "wifi" }), netStatus(sha, 40, { net: "wifi" }), netStatus(sha, 45, { net: "wifi" }), gap(20_000)],
   again: [connected, netStatus(sha, 50, { connects: 2 })],
   silent: [closed("timeout", 0), connected],
+  spike: spikeWindow(sha),
 });
 export const networkLines = (sha: string, over: Partial<ReturnType<typeof network>> = {}) => Object.values({ ...network(sha), ...over }).flat();
 

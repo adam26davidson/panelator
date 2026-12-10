@@ -1,6 +1,7 @@
 #include "pc_text.h"
 
 #include <stdbool.h>
+#include <string.h>
 
 const pc_font_t* pc_font(int32_t id) {
   return id == 1 || id == 2 ? &pc_fonts[id - 1] : NULL;
@@ -67,6 +68,8 @@ static const pc_glyph_t* find(const pc_font_t* font, uint32_t code) {
   return low < font->count && font->glyphs[low].code == code ? &font->glyphs[low] : NULL;
 }
 
+/* The glyph's set bits, clipped to the layer once: the rows and columns of the glyph that lie on it, then a store of
+ * the colour for each set bit among them (spec 191 AC-16; the pixels are those pc_layer_pixel would set one by one). */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ABI's argument order
 static void draw_glyph(pc_layer_t* layer, const pc_font_t* font, const pc_glyph_t* glyph, int64_t pen, int64_t y, uint32_t color) {
   const int64_t left = pen + glyph->x_off;
@@ -74,12 +77,21 @@ static void draw_glyph(pc_layer_t* layer, const pc_font_t* font, const pc_glyph_
   if (left >= (int64_t)layer->width || left + glyph->width <= 0 || top >= (int64_t)layer->height || top + glyph->height <= 0) {
     return;
   }
+  const uint32_t first_column = left < 0 ? (uint32_t)-left : 0U;
+  const uint32_t first_row = top < 0 ? (uint32_t)-top : 0U;
+  const int64_t right_room = (int64_t)layer->width - left;
+  const int64_t bottom_room = (int64_t)layer->height - top;
+  const uint32_t end_column = right_room < glyph->width ? (uint32_t)right_room : glyph->width;
+  const uint32_t end_row = bottom_room < glyph->height ? (uint32_t)bottom_room : glyph->height;
+  const uint8_t bytes[PC_LAYER_BYTES_PER_LED] = {(uint8_t)(color >> 24U), (uint8_t)(color >> 16U), (uint8_t)(color >> 8U), (uint8_t)color};
+  pc_layer_need_rows(layer, (uint32_t)(top + first_row), (uint32_t)(top + end_row));
   const size_t stride = ((size_t)glyph->width + 7U) / 8U;
-  for (uint32_t row = 0; row < glyph->height; row++) {
+  for (uint32_t row = first_row; row < end_row; row++) {
     const uint8_t* bits = font->bitmap + glyph->offset + row * stride;
-    for (uint32_t column = 0; column < glyph->width; column++) {
+    uint8_t* out = layer->pixels + ((size_t)(top + row) * layer->width + (size_t)(left + first_column)) * PC_LAYER_BYTES_PER_LED;
+    for (uint32_t column = first_column; column < end_column; column++, out += PC_LAYER_BYTES_PER_LED) {
       if ((bits[column / 8U] & (0x80U >> (column % 8U))) != 0U) {
-        pc_layer_pixel(layer, left + column, top + row, color);
+        memcpy(out, bytes, PC_LAYER_BYTES_PER_LED);
       }
     }
   }

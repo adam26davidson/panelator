@@ -112,7 +112,7 @@ The render task initialises and calls WAMR; it is a pthread, because WAMR's ESP-
 
 ### The budget
 
-Each live `pn_update` has `PANELATOR_WIDGET_BUDGET_US` (4000) and each `pn_init` `PANELATOR_WIDGET_INIT_BUDGET_US` (100000); both are drafts until the runtime measurement. A call draws into a copy of its layer. When it overruns, the host terminates it, discards the copy (the layer keeps what it showed), counts the overrun and destroys the instance; a fresh one runs `pn_init` before the next due update. A `pn_init` that overruns leaves the placement in error `budget`.
+Each live `pn_update` has `PANELATOR_WIDGET_BUDGET_US` (5500, the published budget *B* of spec 191 AC-12, [`sdk/widget-budget.md`](../sdk/widget-budget.md)) and each `pn_init` `PANELATOR_WIDGET_INIT_BUDGET_US` (100000, a draft the runtime spike did not measure). The default execution mode is `interp`, the mode the runtime spike chose ([ADR 0019](../docs/decisions/0019-wasm-execution-mode.md)); `aot` still builds and can be dispatched. A call draws into a copy of its layer. When it overruns, the host terminates it, discards the copy (the layer keeps what it showed), counts the overrun and destroys the instance; a fresh one runs `pn_init` before the next due update. A `pn_init` that overruns leaves the placement in error `budget`.
 
 WAMR's code notices a termination request at branches and calls (read in its sources for both modes).
 
@@ -278,3 +278,9 @@ It finds the board, flashes the image, waits for the banner, prints the banner's
 - The runner `adam-t480-hil`, registered for `adam26davidson/panelator` with the labels `self-hosted` and `panelator-hil`, running as a user that can run `docker` and open the serial device (group `uucp`), with Node on it. Nothing else: `esptool` and the serial reader run from the pinned image.
 - The test board attached by its UART bridge port (labelled TTL, a CH34x bridge), `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`, and left attached. The harness reaches the board through the bridge only: reset and download mode are its DTR and RTS lines. `PANELATOR_HIL_PORT` overrides the port.
 - The repository's fork pull request approval policy `all_external_contributors`, beside the workflow's own fork rule.
+
+## Live scenes, calls and module lines, measurement runs (spec 191)
+
+- The live scene (`PANELATOR_LIVE_SCENE`) is `firmware/scenes/<name>.json` when that file exists and the conformance suite's `sdk/conformance/scenes/<name>.json` otherwise; a name both directories hold is refused. Assets are always the suite's. `spike-plus5` (the three spike widgets and five more full-panel layers) lives in `firmware/scenes/`.
+- After each status line the firmware prints, for each live placement, `panelator calls i=<n> module=<name> hz=<n> calls=<n> us_avg=<n> us_max=<n> overruns=<n> copy_us=<n> draw_us=<n> text_us=<n> image_us=<n>` (`us_avg` and `us_max` since the previous status line). The last four are spec 191 AC-16's profile, per-call means over the same calls as `us_avg`: the layer's copy, made by a call's first drawing import and not before a fill, and the time inside the drawing (fill, pixel, line, rect, circle), text and image imports. After the runtime line it prints `panelator module name=<name> sha256=<64 hex>` for each embedded module: the SHA-256 of the `.wasm` file the module was built from.
+- The `hil` workflow's dispatch takes `scene` (default `spike`) and `budget_us` (default empty: the Kconfig default); `build.sh` reads them as `PANELATOR_LIVE_SCENE` and `PANELATOR_WIDGET_BUDGET_US`. The check is `hil` for the default mode, `spike` and no budget, else `hil-<mode>[-<scene>][-b<budget_us>]`, for example `hil-interp-spike-plus5-b16000`. Only a `hil` run stores a last-good image.

@@ -13,6 +13,30 @@ if [ "$mode" != interp ] && [ "$mode" != aot ]; then
   exit 1
 fi
 
+# The live scene and the per-call budget of a measurement run (spec 191 AC-5). Unset or empty, the Kconfig defaults hold.
+scene="${PANELATOR_LIVE_SCENE:-}"
+budget="${PANELATOR_WIDGET_BUDGET_US:-}"
+if [ -n "$scene" ] && ! [[ "$scene" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+  echo "build.sh: PANELATOR_LIVE_SCENE must match [a-z0-9][a-z0-9-]*, got '$scene'" >&2
+  exit 1
+fi
+# Kconfig's range for PANELATOR_WIDGET_BUDGET_US is 100 to 1000000.
+if [ -n "$budget" ] && { ! [[ "$budget" =~ ^[1-9][0-9]{2,6}$ ]] || [ "$budget" -gt 1000000 ]; }; then
+  echo "build.sh: PANELATOR_WIDGET_BUDGET_US must be a decimal integer from 100 to 1000000, got '$budget'" >&2
+  exit 1
+fi
+# The values reach the build as one more sdkconfig defaults file (firmware/CMakeLists.txt); a cached sdkconfig would
+# win over it, so it is dropped whenever the run's overrides change.
+extra="$here/build/sdkconfig.run"
+mkdir -p "$here/build"
+wanted=""
+if [ -n "$scene" ]; then wanted+="CONFIG_PANELATOR_LIVE_SCENE=\"$scene\""$'\n'; fi
+if [ -n "$budget" ]; then wanted+="CONFIG_PANELATOR_WIDGET_BUDGET_US=$budget"$'\n'; fi
+if [ "$wanted" != "$(cat "$extra" 2>/dev/null || true)" ] && { [ -n "$wanted" ] || [ -e "$extra" ]; }; then
+  rm -f "$here/build/sdkconfig" "$here/build/sdkconfig.aot"
+fi
+if [ -n "$wanted" ]; then printf '%s' "$wanted" >"$extra"; else rm -f "$extra"; fi
+
 # What the image embeds, built on the host before the container (spec 128 AC-12).
 embed="$root/target/firmware"
 "$root/sdk/rust/build-widgets.sh"
