@@ -100,6 +100,17 @@ describe("catalogue (AC-1, AC-8)", () => {
   ])("fails loading for %s", (_n, fn, re) => {
     expect(mutate(fn)).toThrow(re);
   });
+  it("spec 208 AC-1: no setup or renew_steps step of the repository catalogue carries its own number", () => {
+    const c = repoCatalogue();
+    for (const e of Object.values(c))
+      for (const step of [...e.setup, ...(e.renew_steps ?? [])]) expect(step).not.toMatch(/^\s*\d+\.\s/);
+  });
+  it("spec 208 AC-3: a numbered setup or renew_steps step does not load; a number elsewhere in a step does", () => {
+    const rule = "a setup or renew_steps step carries no number of its own; the scheduler numbers the steps";
+    expect(mutate((e) => { e[1].setup[0] = "1. x"; })).toThrow(`credentials.yaml: telegram-bot: ${rule}`);
+    expect(mutate((e) => { e[2].renew_steps[1] = " 2. x"; })).toThrow(`credentials.yaml: aws-sso: ${rule}`);
+    expect(mutate((e) => { e[0].setup.push("Run x on port 2. Then y", "Use region us-east-2."); e[2].renew_steps.push("Use region us-east-2."); })).not.toThrow();
+  });
   it("loads an optional renew_steps list (spec 068 AC-2) and rejects an empty one", () => {
     const c = repoCatalogue();
     expect(c["aws-sso"].renew_steps?.[0]).toContain("aws sso login --sso-session default");
@@ -175,7 +186,9 @@ describe("cred set and cred check (AC-3, AC-5, AC-10, AC-11)", () => {
     const out = await t.cred("set", "github-app-key", other.priv);
     expect(out.exitCode).toBe(1);
     expect(out.lines[0]).toBe("github-app-key: check failed: GitHub refused the JWT (401)");
-    expect(out.lines.slice(1)).toEqual(t.catalogue["github-app-key"].setup);
+    // Spec 208 AC-2: the printed steps are numbered from 1; the catalogue's own steps carry no number.
+    expect(out.lines.slice(1)).toEqual(t.catalogue["github-app-key"].setup.map((s, i) => `${i + 1}. ${s}`));
+    expect(out.lines[1]).toMatch(/^1\. Open the App's settings on GitHub/);
     expect((await t.store.readIndex())["github-app-key"].last_check).toBe("failed: GitHub refused the JWT (401)");
     expect(await t.store.readSecret("github-app-key")).toBe(other.priv);
     expect((await t.log.list())[0].status).toBe("applied");
