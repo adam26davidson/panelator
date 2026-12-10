@@ -15,6 +15,7 @@ relay is `crates/relay/`.
 | Crate | What it is |
 |---|---|
 | `crates/relay/` | The WebSocket relay stub of spec 111, test equipment for the runtime spike. See its [README](crates/relay/README.md). |
+| `crates/wire/` | The wire types of spec 210: screen config, widget manifest and relay messages, their rules and CBOR form, and the emitter of the generated `schemas/product/`. See its [README](crates/wire/README.md). |
 
 ## Checks
 

@@ -1,0 +1,43 @@
+# panelator-wire: the wire types
+
+Every value that crosses a boundary in milestone 2 is defined once, here, in Rust (spec 210,
+[ADR 0027](../../../docs/decisions/0027-wire-types-and-cbor-shape.md)). Everything else is produced from
+these types and checked against them.
+
+| Module | What it holds |
+|---|---|
+| `screen` | `ScreenConfig`, `Panel`, `Placement`, `WidgetRef`: the screen config the web app edits and the backend stores; `check_placement_size` (a placement's size against its widget's manifest). |
+| `manifest` | `WidgetManifest` and its parts: the widget manifest of product spec 10. |
+| `version` | Versions: semantic versioning's core with an optional pre-release. |
+| `message` | `BoardMessage` (`hello`), `BackendMessage` (`config_push`), `BoardScreen`, `BoardPlacement`; `encode`, `decode_board_message`, `decode_backend_message` and `DecodeError`: the relay messages and their CBOR form. |
+| `canonical` | `canonical_json`: a config's RFC 8785 form, the bytes a widget reads through `config_read`. |
+| `problem` | `Problem`: one validation failure, a JSON Pointer and a message. |
+| `fixtures`, `emit` | The fixtures as Rust values, and every file of `schemas/product/` built in memory. |
+
+Each type's `validate` checks every limit its JSON Schema states (ranges, patterns, lengths, item counts)
+and the rules a schema cannot state (unique ids, a placement inside its panel, a manifest's sizes in
+order), so a value that passes `validate` validates against its schema. The decoders run `validate`
+after reading the shape, so a value that breaks a limit is a `limit` error.
+
+## `schemas/product/` is generated
+
+The binary `panelator-emit-schemas` writes the four schemas and `fixtures/` (with `index.json`) to
+`schemas/product/` and removes any other file there. Never edit that directory by hand: change the types
+or `src/fixtures.rs` and run, from any directory,
+
+```
+pnpm -F @panelator/schema-types generate
+```
+
+which runs the emitter and then writes `web/src/shared/api/wire.gen.ts` from the schemas. The test
+`committed` (run by `backend/check.sh`, so by CI's `test` job) fails when a file of `schemas/product/`
+differs from what Rust emits, and `tools/schema-types/test/schema-types.test.ts` (run by `pnpm test`)
+fails when the TypeScript differs from what the schemas generate or a fixture does not validate.
+
+## Tests
+
+- `tests/round_trip.rs`: every entry of the fixture index decodes, re-encodes and is refused as the index
+  says (the relay round trips of product spec 13).
+- `tests/committed.rs`: the committed output is what Rust emits.
+- `tests/rules.rs`, `tests/messages.rs` and the unit tests in `src/`: the rules, the CBOR form and the
+  RFC 8785 form.
