@@ -10,6 +10,7 @@ import type { Notification, Notifier } from "../src/notify/types.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { fakeChannel } from "./helpers/fake-channel.ts";
 import { installEnospc, type EnospcSwitch } from "./helpers/enospc-fs.mjs";
+import { TelegramApiError } from "../src/telegram/client.ts";
 
 let sw: EnospcSwitch | undefined;
 afterEach(() => sw?.restore());
@@ -126,5 +127,157 @@ describe("pieces", () => {
     const inner: Notifier = { notify: async () => ({ channel: "log" }) };
     const tn = TelegramNotifier(inner, { telegram: () => null, alertsPath: join(dir, "a.json"), outboxPath: dir, now: () => new Date(), log: (r) => logged.push(r) });
     expect(await tn.notify(n)).toEqual({ channel: "log" });
+  });
+});
+
+describe("TelegramNotifier while the outbox cannot be written (spec 207)", () => {
+  /** A notifier on a fresh state dir; `on` decides whether the chat is reachable; ENOSPC is armed but off. */
+  function setup(dir = mkdtempSync(join(tmpdir(), "panelator-test-207-"))) {
+    const ch = fakeChannel();
+    const state = { on: true, refuse: 0 };
+    const channel = {
+      async sendReply(text: string): Promise<number> {
+        if (state.refuse > 0) { state.refuse--; throw new TelegramApiError(400, "Bad Request: message is too long", true); }
+        return ch.sendReply(text);
+      },
+    } as unknown as ReturnType<typeof fakeChannel>;
+    const logged: Record<string, unknown>[] = [];
+    let t = Date.parse("2026-12-10T10:00:00Z");
+    const inner: Notifier = { notify: async (_n, r) => r ?? { channel: "log" } };
+    const make = () => TelegramNotifier(inner, { telegram: () => (state.on ? channel : null), alertsPath: join(dir, "alerts.json"), outboxPath: join(dir, "outbox.json"), now: () => new Date((t += 1000)), log: (r) => logged.push(r) });
+    const tn = make();
+    sw?.restore();
+    sw = installEnospc(dir);
+    sw.on = false;
+    const box = () => { try { return JSON.parse(readFileSync(join(dir, "outbox.json"), "utf8")) as { identity: string; queued_at: string; repeats: number; cleared_at?: string }[]; } catch { return []; } };
+    const kinds = (k: string) => logged.filter((r) => r.kind === k);
+    return { dir, ch, state, tn, make, logged, box, kinds };
+  }
+  const note = (label: string): Notification => ({ issue: 0, gate: "infra", label, text: `t-${label}` });
+
+  async function queueThree(w: ReturnType<typeof setup>) {
+    w.state.on = false;
+    for (const l of ["a", "b", "c"]) expect(await w.tn.notify(note(l))).toEqual({ channel: "queued" });
+    w.state.on = true;
+    sw!.on = true;
+  }
+
+  it("AC-1: each entry is sent once while removals fail; one unwritten line", async () => {
+    const w = setup();
+    await queueThree(w);
+    expect(await w.tn.flush!()).toBe(3);
+    expect(w.ch.sent.map((s) => s.split(":")[1]!.split("\n")[0]!.trim())).toEqual(["a", "b", "c"]);
+    expect(await w.tn.flush!()).toBe(0);
+    expect(w.ch.sent).toHaveLength(3);
+    expect(w.kinds("telegram-outbox-sent")).toHaveLength(3);
+    const un = w.kinds("telegram-outbox-unwritten");
+    expect(un).toHaveLength(1);
+    expect(un[0]).toMatchObject({ identity: "0:infra:a", error: expect.stringMatching(/ENOSPC/) });
+    expect(w.box()).toHaveLength(3);
+  });
+
+  it("AC-1: a refused entry is not sent again and its refusal is logged once", async () => {
+    const w = setup();
+    w.state.on = false;
+    await w.tn.notify(note("a"));
+    w.state.on = true;
+    sw!.on = true;
+    w.state.refuse = 1;
+    expect(await w.tn.flush!()).toBe(0);
+    w.state.refuse = 1;
+    expect(await w.tn.flush!()).toBe(0);
+    expect(w.state.refuse).toBe(1);
+    expect(w.kinds("telegram-outbox-refused")).toHaveLength(1);
+    expect(w.kinds("telegram-outbox-unwritten")).toHaveLength(1);
+  });
+
+  it("AC-2: once writes succeed, a flush empties the file and sends nothing", async () => {
+    const w = setup();
+    await queueThree(w);
+    await w.tn.flush!();
+    sw!.on = false;
+    expect(await w.tn.flush!()).toBe(0);
+    expect(w.ch.sent).toHaveLength(3);
+    expect(w.box()).toEqual([]);
+  });
+
+  it("AC-2: a notice for a handled identity is queued as a new entry; a clear leaves the handled entry out", async () => {
+    const w = setup();
+    w.state.on = false;
+    await w.tn.notify(note("a"));
+    const old = w.box()[0]!;
+    w.state.on = true;
+    sw!.on = true;
+    expect(await w.tn.flush!()).toBe(1);
+    sw!.on = false;
+    w.state.on = false;
+    expect(await w.tn.notify(note("a"))).toEqual({ channel: "queued" });
+    const b = w.box();
+    expect(b).toHaveLength(1);
+    expect(b[0]).toMatchObject({ identity: old.identity, repeats: 1 });
+    expect(b[0]!.queued_at).not.toBe(old.queued_at);
+    w.state.on = true;
+    expect(await w.tn.flush!()).toBe(1);
+    expect(await w.tn.flush!()).toBe(0);
+    expect(w.ch.sent).toHaveLength(2);
+
+    const v = setup();
+    v.state.on = false;
+    await v.tn.notify(note("a"));
+    await v.tn.notify(note("b"));
+    v.state.on = true;
+    sw!.on = true;
+    const real = v.ch.sendReply.bind(v.ch);
+    let calls = 0;
+    v.ch.sendReply = async (t: string) => { if (++calls > 1) throw new Error("down"); return real(t); };
+    expect(await v.tn.flush!()).toBe(1);
+    sw!.on = false;
+    await v.tn.clear!({ issue: 0, gate: "infra" });
+    const c = v.box();
+    expect(c.map((e) => e.identity)).toEqual(["0:infra:b"]);
+    expect(c[0]!.cleared_at).toBeDefined();
+  });
+
+  it("AC-3: a fresh notice is sent at once though the handled entry cannot be removed", async () => {
+    const w = setup();
+    w.state.on = false;
+    await w.tn.notify(note("a"));
+    w.state.on = true;
+    sw!.on = true;
+    expect(await w.tn.notify(note("b"))).toEqual({ channel: "telegram" });
+    expect(w.ch.sent).toHaveLength(2);
+    expect(await w.tn.notify(note("c"))).toEqual({ channel: "telegram" });
+    expect(w.ch.sent).toHaveLength(3);
+    expect(w.ch.sent[2]).toContain("t-c");
+  });
+
+  it("AC-4: a restart repeats each still-filed entry once", async () => {
+    const w = setup();
+    await queueThree(w);
+    await w.tn.flush!();
+    sw!.on = false;
+    const again = w.make();
+    expect(await again.flush!()).toBe(3);
+    expect(await again.flush!()).toBe(0);
+    expect(w.ch.sent).toHaveLength(6);
+    expect(w.box()).toEqual([]);
+  });
+
+  it("AC-5: the issue's case", async () => {
+    const w = setup();
+    w.state.on = false;
+    await w.tn.notify(note("a"));
+    w.state.on = true;
+    sw!.on = true;
+    const r: number[] = [];
+    for (let i = 0; i < 5; i++) r.push(await w.tn.flush!());
+    expect(r).toEqual([1, 0, 0, 0, 0]);
+    expect(w.ch.sent).toHaveLength(1);
+    expect(w.kinds("telegram-outbox-sent")).toHaveLength(1);
+    expect(w.kinds("telegram-outbox-unwritten")).toHaveLength(1);
+    sw!.on = false;
+    expect(await w.tn.flush!()).toBe(0);
+    expect(w.ch.sent).toHaveLength(1);
+    expect(w.box()).toEqual([]);
   });
 });
