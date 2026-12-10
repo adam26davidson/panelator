@@ -126,18 +126,7 @@ spike's result can move all of it.
 - `specs/183-flip-wait-outside-the-frame/spec.md` (issue #659; a correction to the present path of spec 123: the DMA buffer flip waits beside the content loop, no new part of this design)
 - `specs/191-runtime-spike-measurement/spec.md` (issue #436)
 - `specs/210-screen-config-and-type-sharing/spec.md` (issue #437)
-- planned: first-builtin-widget
-  title: Built-in widget: the clock, with its manifest and config schema
-  brief: Milestone 2's one built-in widget (product spec 10, 11, 9.2). Turn the spike's clock into the
-    built-in clock in `widgets/` on the Rust SDK: configurable format and timezone, a manifest with the
-    fields of product spec 10 (the custom config UI field reserved), a JSON Schema for its config, size
-    constraints and update rate, and golden frames. The manifest validates against the JSON Schema that
-    `screen-config-and-type-sharing` emits from its Rust types, which own the manifest's format; this
-    child writes the clock's manifest to that format and does not define it. Add to the SDK and the ABI document what the manifest
-    and config reading need. Its UI design covers the widget at its default and minimum sizes. The other
-    four built-in widgets wait for feeds and assets in `rest-of-v0`.
-  after: specs/191-runtime-spike-measurement/spec.md, specs/210-screen-config-and-type-sharing/spec.md
-  class: class:product
+- `specs/216-first-builtin-widget/spec.md` (issue #438)
 - planned: backend-screen-store-and-relay
   title: Backend: Postgres, the screen store and the relay that pushes a screen config to a board
   brief: Milestone 2 (product spec 5, 4, 5.4). Add Postgres with sqlx compile-time checked queries and
@@ -158,7 +147,7 @@ spike's result can move all of it.
     backend the board renders its last applied config (the offline rule). Host-side unit tests for the
     decoders and the compositor, HIL tests for push, apply and offline boot. Identity, WiFi provisioning
     and claiming are `firmware-provisioning`.
-  after: specs/210-screen-config-and-type-sharing/spec.md, first-builtin-widget
+  after: specs/210-screen-config-and-type-sharing/spec.md, specs/216-first-builtin-widget/spec.md
   class: class:product
 - planned: layout-editor
   title: Web app: the layout editor with the simulator showing the draft, and apply pushing it to the board
@@ -169,7 +158,7 @@ spike's result can move all of it.
     apply that saves the screen through the backend, which pushes it over the relay. A draft never
     replaces the applied screen. Parity is tested: the applied screen's frame in the simulator equals the
     Rust test host's. The live toggle, the named pickers and live control are in `rest-of-v0`.
-  after: first-builtin-widget, backend-screen-store-and-relay
+  after: specs/216-first-builtin-widget/spec.md, backend-screen-store-and-relay
   class: class:product
 - planned: backend-accounts-and-login
   title: Backend: accounts with email magic link, Google and GitHub login
