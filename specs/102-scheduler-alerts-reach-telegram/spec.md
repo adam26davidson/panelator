@@ -150,7 +150,7 @@ of them); a reply to one is handled by spec 099 AC-7.
   `telegram-send-failed` line stays once per outage, as spec 099 AC-6 says,
   and the `failing` flag is reset by the first send that succeeds, a flush's
   or a fresh notice's.
-- AC-3. Amended by [206-refused-alert-does-not-block-outbox](../206-refused-alert-does-not-block-outbox/spec.md) AC-2: an entry whose send the Bot API refuses as a bad request (400, not naming the chat) is dropped with a `telegram-outbox-refused` line carrying its text and the flush goes on to the next entry, and every message is cut to Telegram's 4096-character limit (its AC-1). **The outbox is sent when the channel is back.** `TelegramNotifier`
+- AC-3. Amended by [207-sent-notice-not-resent-when-outbox-unwritable](../207-sent-notice-not-resent-when-outbox-unwritable/spec.md) AC-1: an entry whose send resolved but whose removal write fails is remembered in memory and not sent again, the flush goes on, and `notify` and every later write read the outbox without such entries (its AC-2 and AC-3). Amended by [206-refused-alert-does-not-block-outbox](../206-refused-alert-does-not-block-outbox/spec.md) AC-2: an entry whose send the Bot API refuses as a bad request (400, not naming the chat) is dropped with a `telegram-outbox-refused` line carrying its text and the flush goes on to the next entry, and every message is cut to Telegram's 4096-character limit (its AC-1). **The outbox is sent when the channel is back.** `TelegramNotifier`
   gains `flush(): Promise<number>` (the number sent), forwarded unchanged by
   `recordedNotifier` and `rateLimited`, so `Notifier` gains an optional
   `flush`. Given the outbox is non-empty and `deps.telegram()` returns a

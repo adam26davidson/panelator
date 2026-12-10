@@ -118,7 +118,7 @@ in the log anyway.
   the notification (spec 102 AC-2, spec 099 AC-6) carries the full text, so
   nothing is lost from the record. The cut message still has no reply
   markup and no mention (spec 102 AC-8).
-- AC-2. **A refused entry is dropped and the flush goes on.** `telegram.ts`
+- AC-2. Amended by [207-sent-notice-not-resent-when-outbox-unwritable](../207-sent-notice-not-resent-when-outbox-unwritable/spec.md) AC-1: a refused entry whose removal write fails is remembered in memory and not sent again while the flush goes on. **A refused entry is dropped and the flush goes on.** `telegram.ts`
   exports `isRefusal(e: unknown): boolean`, true exactly when `e` is a
   `TelegramApiError` with `bot_api` true, `error_code` 400, and a
   `description` that does not contain `chat` (compared case-insensitively).
