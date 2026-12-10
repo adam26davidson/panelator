@@ -676,12 +676,22 @@ together on `b1f96c2` against change 7 (`41e64de`):
   53.62-54.49), late rose 707 (711), frame_us_avg 18284 (18359); spike-image
   `us_avg` max 1570 / 1674 (1589 / 1675), spike-clock 2809 / 3402 / 3642
   (2697 / 3183 / 3263).
-- aot, run 48446006331: pending when this was written.
+- aot, run 48446006331,
+  https://github.com/adam26davidson/panelator/runs/148828831395, failure by
+  the rule:
+  `spike-load mode=aot scene=spike-plus5 budget_us=16000 window_s=123 pass=false`;
+  fps 54.63-55.47 (was 54.49-55.27), late rose 621 (635), frame_us_avg
+  18031 (18092), frame_us_max 30497; spike-image `us_avg` max 1457 / 1623,
+  spike-clock 2198 / 2699 / 2886, spike-scroll 541 / 980 / 1075; failed
+  conditions 2 and 3.
 
-In interp neither moved the frame beyond noise; the images' calls are
-unchanged, so the blit is bound by PSRAM, not by its stores. Whether they
-are kept is decided with the aot run and the next profile's `text_us` and
-`image_us`.
+Neither moved the frame beyond noise in either mode, and the images' calls
+are unchanged, so the blit is bound by PSRAM, not by its stores. Change 9
+is therefore reverted (`82a5265`, by hand, because change 11 rewrote the
+lines around it); its numbers stay here. Change 8 is kept: change 11's
+drawing of text makes a glyph's rows held once per glyph, on change 8's
+clipped loop, where the loop it replaced asked per set bit; reverting it
+would undo part of change 11, which is measured faster.
 
 ### Change 10: lit rows (`a4b05a2`), superseded
 
@@ -734,6 +744,29 @@ about 0 for the scrolls, halved for the clocks), and composition fell by
 about 1.9 ms a frame. The conversion, at about 4.2 ms, is now the largest
 cost after composition.
 
+The aot profiling run over change 11 (48449239311,
+https://github.com/adam26davidson/panelator/runs/148837046114; profile on,
+never judging):
+`spike-load mode=aot scene=spike-plus5 budget_us=16000 window_s=123 pass=false`;
+fps 59.72-60.12, late rose 10, overruns 0, rx 2468, tx 604, frame_us_max
+28849, frame_us_avg 15560, compose_us_max 8794, present_us_max 12397;
+only condition 3 failed (`late rose by 10, at most 3`). Its profile (µs
+per frame, one interval at uptime 165 s): widgets 3272, composition 6731,
+present wait 1200 (max 6537), conversion 4222 (max 5132), rest 39. Per
+layer, call / draw / text / image / composition: image i=0 1420 / 0 / 0 /
+1131 / 839; clock i=1 2399 / 422 / 1280 / 0 / 402; scroll i=2 524 / 2 / 280
+/ 0 / 211; clock i=3 2490 / 454 / 1375 / 0 / 586; scroll i=4 470 / 1 / 248
+/ 0 / 1124; image i=5 1560 / 0 / 0 / 1283 / 1792; clock i=6 2401 / 447 /
+1360 / 0 / 585; scroll i=7 522 / 1 / 285 / 0 / 1124.
+
+| µs per frame, over change 11 | interp | aot |
+|---|---|---|
+| widget calls | 3528 | 3272 |
+| composition | 6802 | 6731 |
+| present: wait for the previous flip (max) | 1067 (6965) | 1200 (6537) |
+| present: conversion (max) | 4200 (5227) | 4222 (5132) |
+| rest of the render loop | 40 | 39 |
+
 ### Change 12: the conversion writes two columns' words at once (`ae64609`, `pc_hub75.c`)
 
 When the driver's words are 4-byte aligned and the stride even, columns
@@ -752,7 +785,19 @@ width against the driver's per-pixel algorithm.
   us_max 2624 / 2731; spike-clock 123, 2865 / 2904 / 3236, 3907 / 4370 /
   4160; spike-scroll 7362 (condition 5 holds), 645 / 543 / 599, 1294 /
   1213 / 1281. Only condition 3 failed: `late rose by 16, at most 3`.
-- aot, run 48452509114: on the board when this was written.
+- aot, run 48452509114,
+  https://github.com/adam26davidson/panelator/runs/148841132955 (no
+  profile), failure by the rule:
+  `spike-load mode=aot scene=spike-plus5 budget_us=16000 window_s=123 pass=false`;
+  fps 59.73-60.16, late rose 9, overruns 0, rx 2457, tx 614,
+  frame_us_max 25515, frame_us_avg 15621, widgets_us_max 12704,
+  compose_us_max 8522, present_us_max 12349, min free_heap 5551871,
+  free_psram 5544632; spike-image calls 3688, us_avg max 1467 / 1550,
+  us_max 2284 / 2403; spike-clock 123, 2172 / 2259 / 2347, 2645 / 2504 /
+  2711; spike-scroll 7368 (condition 5 holds), 565 / 504 / 558, 1033 /
+  1010 / 1054. Its conformance line: `panelator conformance scenes=4
+  frames=31 errors=0 ms=3730`. Only condition 3 failed: `late rose by 9,
+  at most 3`.
 
 Against change 11 alone (the interp profiling run over `6c5fcd3`, late 14,
 frame_us_avg 15861) the frame did not move beyond noise. The plain run of
@@ -793,8 +838,31 @@ PSRAM, and at a layer's end waits for the last and ends it, so no preload
 runs outside the compositor. A preload only fills the cache. A host test
 checks the hints (each read row after the first, lazy rows excluded, the
 visible columns, the end mark, none for a layer off the panel) and that the
-frame is the same with and without them. Runs: pending when this was
-written.
+frame is the same with and without them. Runs (no profile), on `1083eb0`
+(the dev-log commit over `7922c06`, the same firmware): interp 48458096239,
+aot 48458113117, pending when this was written.
+
+Why the wait for the flip matters under lag. `flipDMABuffer` returns only
+once the DMA has read the new buffer's chain to its end (`flip_us_max` is
+about 15.6 ms with the panel refreshing at about 102 Hz), and the next
+present converts into the other buffer only after that. A frame that
+starts on time draws for 8-12 ms first and seldom waits; a frame that
+starts late, straight after a long one, waits for the flip and then
+converts, so while the pacing is behind, a frame costs about the flip's
+latency plus the conversion, close to a whole period, and a lag is worked
+off slowly. A shorter conversion therefore counts twice.
+
+### Change 14: the conversion at depth 8 with constant shifts (`f7178df`, `pc_hub75.c`)
+
+The word-pair path looped over the planes with the depth known only at run
+time: each plane's bits were a shift by a count and a branch on which half
+of the spread bits it is in. At the panel's depth of 8 the eight planes are
+now written out with constant shifts (one bit-field extract each on the
+Xtensa). Other depths and the one-word path are unchanged; the host test
+compares every depth and both paths with the driver's per-pixel algorithm.
+Runs (no profile), on `f7178df`: interp 48458680623, aot 48458697636,
+pending when this was written; they measure changes 13 and 14 together,
+against change 13's runs above.
 
 ### Runs pending at the end of this stage's dispatching
 
@@ -803,13 +871,10 @@ No board run was dispatched after these; each is to be read with
 
 | run | commit | mode | what it measures |
 |---|---|---|---|
-| 48446006331 | `b1f96c2` | aot | changes 8 and 9 |
-| 48449139453 | `6c5fcd3` | interp | change 11 |
-| 48449153919 | `6c5fcd3` | aot | change 11 |
-| 48449226415 | `8509122` (profiling) | interp | the profile over change 11 |
-| 48449239311 | `8509122` (profiling) | aot | the profile over change 11 |
-| 48452496304 | `ae64609` | interp | change 12 |
-| 48452509114 | `ae64609` | aot | change 12 |
+| 48458096239 | `1083eb0` (`7922c06`) | interp | change 13 |
+| 48458113117 | `1083eb0` (`7922c06`) | aot | change 13 |
+| 48458680623 | `f7178df` | interp | changes 13 and 14 |
+| 48458697636 | `f7178df` | aot | changes 13 and 14 |
 
 ## Not yet done (AC-16)
 
