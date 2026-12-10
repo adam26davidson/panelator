@@ -143,7 +143,7 @@ describe("TelegramNotifier while the outbox cannot be written (spec 207)", () =>
     } as unknown as ReturnType<typeof fakeChannel>;
     const logged: Record<string, unknown>[] = [];
     let t = Date.parse("2026-12-10T10:00:00Z");
-    const inner: Notifier = { notify: async (_n, r) => r ?? { channel: "log" } };
+    const inner: Notifier = { notify: async (_n, r) => ({ channel: r?.channel ?? "log" }) };
     const make = () => TelegramNotifier(inner, { telegram: () => (state.on ? channel : null), alertsPath: join(dir, "alerts.json"), outboxPath: join(dir, "outbox.json"), now: () => new Date((t += 1000)), log: (r) => logged.push(r) });
     const tn = make();
     sw?.restore();
