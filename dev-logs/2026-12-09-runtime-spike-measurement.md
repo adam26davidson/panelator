@@ -714,6 +714,29 @@ Runs (no profile): interp run 48449139453, aot run 48449153919. Profiling
 runs over it (commit `8509122`, reverted by `f07a95c`; never judging):
 interp 48449226415, aot 48449239311. All pending when this was written.
 
+### Change 12: the conversion writes two columns' words at once (`ae64609`, `pc_hub75.c`)
+
+When the driver's words are 4-byte aligned and the stride even, columns
+x and x + 1 of a plane are one 32-bit load and store instead of two 16-bit
+ones; otherwise one word at a time. The host test runs both paths and an odd
+width against the driver's per-pixel algorithm. Runs: interp 48452496304,
+aot 48452509114, pending when this was written.
+
+### Runs pending at the end of this stage's dispatching
+
+No board run was dispatched after these; each is to be read with
+`gh run view <id>` and its check run on the commit:
+
+| run | commit | mode | what it measures |
+|---|---|---|---|
+| 48446006331 | `b1f96c2` | aot | changes 8 and 9 |
+| 48449139453 | `6c5fcd3` | interp | change 11 |
+| 48449153919 | `6c5fcd3` | aot | change 11 |
+| 48449226415 | `8509122` (profiling) | interp | the profile over change 11 |
+| 48449239311 | `8509122` (profiling) | aot | the profile over change 11 |
+| 48452496304 | `ae64609` | interp | change 12 |
+| 48452509114 | `ae64609` | aot | change 12 |
+
 ## Not yet done (AC-16)
 
 - The numbers of the runs named pending above, and whether changes 8 and 9
