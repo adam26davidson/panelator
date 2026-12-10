@@ -31,6 +31,7 @@ typedef struct {
   uint32_t draw_us;
   uint32_t text_us;
   uint32_t image_us;
+  uint32_t compose_us; /* the profile: the layer's composition, mean per frame since the previous take */
 } pn_calls_t;
 
 /* The number of live placements, 0 with the pattern. Callable from any task. */

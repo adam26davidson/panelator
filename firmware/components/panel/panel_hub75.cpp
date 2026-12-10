@@ -103,11 +103,12 @@ extern "C" pc_panel_failure_t panel_start(const pc_panel_config_t* config, const
 
 extern "C" panel_present_t panel_present(const pc_fb_t* fb) {
   if (s_driver == nullptr) {
-    return {0};
+    return {0, 0};
   }
   // Waits for the previous handover only. With portMAX_DELAY the take returns only with the semaphore.
+  const int64_t waits = esp_timer_get_time();
   (void)xSemaphoreTake(s_back_free, portMAX_DELAY);
-  const panel_present_t result = {s_flip_us};
+  const panel_present_t result = {s_flip_us, static_cast<uint32_t>(esp_timer_get_time() - waits)};
   uint8_t* shadow = s_shadow[s_back];
   const uint8_t* source = fb->pixels;
   const int width = static_cast<int>(fb->width);

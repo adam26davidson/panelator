@@ -23,6 +23,9 @@ typedef struct {
 
 /* The whole frame: black, then each layer in the order given (ascending z), clipped. */
 void pc_compose(pc_fb_t* fb, const pc_compose_layer_t* layers, size_t count);
+/* pc_compose in its two steps, for the profile's time per layer (spec 191 AC-16): the frame black, then one layer. */
+void pc_compose_clear(pc_fb_t* fb);
+void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer);
 
 /* value / 255, exactly, for value below 65535: the compositor's division (exported for its host test). */
 uint32_t pc_div255(uint32_t value);

@@ -55,7 +55,25 @@ typedef struct {
   uint32_t draw_us;
   uint32_t text_us;
   uint32_t image_us;
+  /* The profile's composition of this placement's layer, mean per frame (spec 191 AC-16). */
+  uint32_t compose_us;
 } pc_calls_line_t;
+
+/* The profile line of spec 191 AC-16, after the calls lines in profiling builds only: means and longest per frame since
+ * the previous status line of the widget calls, the composition, the present path's wait for the previous flip and its
+ * conversion into the driver's buffer, and the rest of the frame. */
+typedef struct {
+  uint32_t frames;
+  uint32_t widgets_us_avg;
+  uint32_t compose_us_avg;
+  uint32_t wait_us_avg;
+  uint32_t wait_us_max;
+  uint32_t convert_us_avg;
+  uint32_t convert_us_max;
+  uint32_t rest_us_avg;
+} pc_profile_line_t;
+
+int pc_format_profile(char* buf, size_t size, const pc_profile_line_t* line);
 
 int pc_format_calls(char* buf, size_t size, const pc_calls_line_t* line);
 /* sha256 is 64 hex digits (spec 191 AC-4). */
