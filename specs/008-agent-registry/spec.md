@@ -130,7 +130,7 @@ records as chain stages.
   section 4: a `finding_queued` event alone makes an agent due only once
   `standing.event_debounce` has passed since its last run, and a first attempt
   ending `result: invalid` gets one repair turn before it counts as a failure.)
-- AC-4. **Events wake agents.** The scheduler emits these events in code,
+- AC-4. Amended by [220-yanked-crate-warns-in-pr-checks](../220-yanked-crate-warns-in-pr-checks/spec.md) AC-5: `ci_failure_main` is also emitted for a failed check named in `watched_checks`, which no PR requires. **Events wake agents.** The scheduler emits these events in code,
   each with a payload: `merge` (an issue PR or spec PR merged: issue, PR,
   SHA), `finding_queued` (lines appended to the findings queue: the count),
   `issue_abandoned` (spec 006 AC-5: the issue), `maintainer_reply` (spec 006

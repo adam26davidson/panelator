@@ -3,8 +3,12 @@
 Status: written 2026-12-10 from the delivery-system design for issue #884;
 specs derived from that design need no maintainer approval (design section 11).
 It marks as amended [spec 064](../064-disk-sweep-and-infra-health/spec.md)
-AC-5 (the infra health limits; AC-6 here). Spec 064 is built; the mark is
-plain, and this spec's build carries it out.
+AC-5 (the infra health limits; AC-6 here),
+[spec 008](../008-agent-registry/spec.md) AC-4 (the `ci_failure_main`
+event; AC-5 here) and
+[spec 036](../036-main-checks-watcher-needs-subscriber/spec.md) AC-2 (the
+watcher's read; AC-5 here). Specs 064, 008 and 036 are built; the marks are
+plain, and this spec's build carries them out.
 Class: dependency. Domain: backend *(agent's call, as in specs 064 and 214:
 the work is one line of `deny.toml`, a shell script, a workflow, and a small
 change to the scheduler and to one standing agent's prompt, all read by the
