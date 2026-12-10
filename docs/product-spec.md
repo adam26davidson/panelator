@@ -318,6 +318,35 @@ dogfooded.
 2. **Board-side layout.** JSON screen config in flash, one built-in widget,
    web app edits and pushes it through the relay, simulator parity.
 3. **Provisioning.** Captive portal, claim code, board appears in the account.
+4. **Text and image widgets.** The rest of the drawing host API (text in the
+   three host fonts, host scroll and fade, image blit from an asset), widget
+   logs and the key-value store, the overrun rule, assets, the plain text and
+   the image or gif widgets, and the image, font and colour pickers.
+5. **OTA and the hosted launch.** OTA with the stable and beta channels, ABI
+   range enforcement, the hosted instance with its observability, the budget
+   page, the privacy page and the user documentation. This is the first
+   public version: the clock, text and images on one screen.
+6. **Data feeds.** The feed workers, transit for NYC and Munich, calendar by
+   ICS URL, arbitrary URLs, connected integrations with Google Calendar, and
+   the transit and calendar widgets with their pickers.
+7. **Screens and live control.** Several screens per board, switching, events
+   and rules, overrides, cut and fade, live editing, live control and
+   telemetry.
+8. **Marketplace.** Namespaces, publishing with validation, the permission
+   sheet, version pinning, report and takedown, self-hosters fetching from
+   the hosted marketplace, the AssemblyScript SDK, the templates and the SDK
+   guide.
+
+Milestones 4 to 8 and their order were set on 2026-12-10, once the runtime
+spike had passed with the interpreter (milestone 1,
+[ADR 0019](decisions/0019-wasm-execution-mode.md)). Asked which milestones
+follow provisioning, the maintainer chose "A. Launch in the middle: 4
+text/images → 5 hosted launch → 6 feeds → 7 screens/control → 8 marketplace"
+(maintainer answer, question #7582302710). The other orders offered were the
+complete dashboard first, with the hosted launch at milestone 7, and the
+hosted launch first, at milestone 4. The marketplace follows the hosted
+launch in any order, because publishing exists only on the hosted instance
+(9.3).
 
 ## 13. Testing contracts
 
@@ -353,7 +382,7 @@ The predecessor repo `char-matrix-dashboard` is frozen with a pointer here.
 
 ## Children
 
-- `docs/designs/product-v0-build.md` (issue #422; sections 3 to 13 as ordered work: milestones 1 to 3 as spec-sized children, and one child that breaks down the rest of v0 after the runtime spike)
+- `docs/designs/product-v0-build.md` (issue #422; sections 3 to 14 as ordered work: milestones 1 to 8 as spec-sized children; the children of milestones 4 to 8 were added for issue #447)
 - `specs/119-hardware-carrier-pcb/spec.md` (issue #427; product spec sections 2 and 14: the carrier design moves into `hardware/` under CERN-OHL-S v2 with its README and pin mapping, and the root README states both licences)
 - `specs/142-predecessor-freeze/spec.md` (issue #560; product spec section 14, last sentence: the maintainer froze `char-matrix-dashboard` with the spec 119 pointer and archived it, and the root README records the freeze, held in place by the test of `tools/hardware-check/`)
 - `specs/179-readme-names-private-predecessor/spec.md` (issue #724; product spec section 14: the root README names the private predecessor `char-matrix-dashboard` without a link, and the test of `tools/hardware-check/` keeps a URL to it out; ADR 0024)
