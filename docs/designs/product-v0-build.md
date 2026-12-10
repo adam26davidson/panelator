@@ -125,17 +125,7 @@ spike's result can move all of it.
 - `specs/158-spec-128-check-host-mark-and-fps-wording/spec.md` (issue #682; a text correction to specs 106 and 128: spec 128's missing mark on spec 106 AC-6 and the wording of spec 128 AC-17, no new part of this design)
 - `specs/183-flip-wait-outside-the-frame/spec.md` (issue #659; a correction to the present path of spec 123: the DMA buffer flip waits beside the content loop, no new part of this design)
 - `specs/191-runtime-spike-measurement/spec.md` (issue #436)
-- planned: screen-config-and-type-sharing
-  title: Screen config and relay message types in Rust, emitted as JSON Schema, TypeScript types and CBOR fixtures
-  brief: Milestone 2 (product spec 6, 4, 10, 13). Define in a backend crate the Rust types for a screen
-    config (placements with widget, position and size at LED granularity, z-order and per-placement config
-    values), the widget manifest of product spec 10, and the relay message families milestone 2 needs
-    (hello with firmware version and panel geometry, config push), annotated with `schemars`. Emit JSON
-    Schema into `schemas/`, generate TypeScript types from it for `web/`, generate CBOR fixtures for the
-    firmware's decoders, and fail CI when the committed schemas differ from what Rust emits. Round-trip
-    tests run against the fixtures. Storage and the relay service are `backend-screen-store-and-relay`.
-  after: specs/191-runtime-spike-measurement/spec.md
-  class: class:product
+- `specs/210-screen-config-and-type-sharing/spec.md` (issue #437)
 - planned: first-builtin-widget
   title: Built-in widget: the clock, with its manifest and config schema
   brief: Milestone 2's one built-in widget (product spec 10, 11, 9.2). Turn the spike's clock into the
@@ -146,7 +136,7 @@ spike's result can move all of it.
     child writes the clock's manifest to that format and does not define it. Add to the SDK and the ABI document what the manifest
     and config reading need. Its UI design covers the widget at its default and minimum sizes. The other
     four built-in widgets wait for feeds and assets in `rest-of-v0`.
-  after: specs/191-runtime-spike-measurement/spec.md, screen-config-and-type-sharing
+  after: specs/191-runtime-spike-measurement/spec.md, specs/210-screen-config-and-type-sharing/spec.md
   class: class:product
 - planned: backend-screen-store-and-relay
   title: Backend: Postgres, the screen store and the relay that pushes a screen config to a board
@@ -157,7 +147,7 @@ spike's result can move all of it.
     config push on apply and on reconnect, built on the types of `screen-config-and-type-sharing`. There
     are no accounts yet, so every connected board belongs to the one local user until
     `backend-accounts-and-login`; nothing is deployed to the hosted instance.
-  after: screen-config-and-type-sharing
+  after: specs/210-screen-config-and-type-sharing/spec.md
   class: class:product
 - planned: firmware-screen-config
   title: Firmware: screen configs stored in flash, applied from the relay and rendered with no backend
@@ -168,7 +158,7 @@ spike's result can move all of it.
     backend the board renders its last applied config (the offline rule). Host-side unit tests for the
     decoders and the compositor, HIL tests for push, apply and offline boot. Identity, WiFi provisioning
     and claiming are `firmware-provisioning`.
-  after: screen-config-and-type-sharing, first-builtin-widget
+  after: specs/210-screen-config-and-type-sharing/spec.md, first-builtin-widget
   class: class:product
 - planned: layout-editor
   title: Web app: the layout editor with the simulator showing the draft, and apply pushing it to the board
