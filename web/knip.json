@@ -1,7 +1,7 @@
 {
   "workspaces": {
     "web": {
-      "entry": ["checks.test.ts", "steiger.config.ts"],
+      "entry": ["checks.test.ts", "steiger.config.ts", "src/shared/api/index.ts"],
       "project": ["src/**/*.{ts,tsx}", "*.ts"],
       "ignoreDependencies": ["tailwindcss", "@playwright/browser-chromium"]
     },
