@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { checkUniqueNumbers, checkDesignTree, designTreeReport, loadDesignTree } from "../src/gates/design-tree.ts";
 import { childMarker } from "../src/children/markers.ts";
 import type { IssueData } from "../src/types.ts";
+import { SPLIT_BOT, SPLIT_D, SPLIT_ROOT, splitIssues } from "./helpers/split-tree.ts";
 
 const repoRoot = join(import.meta.dirname, "..", "..", "..");
 const tree = (o: Record<string, string>) => new Map(Object.entries(o));
@@ -153,6 +154,13 @@ describe("designTreeReport (spec 031 AC-10)", () => {
     expect(entries[0]).toMatchObject({ slug: "a", recordedIssue: 5, done: true, effectiveClass: "class:tooling" });
     expect(entries[1]!.recordedIssue).toBeUndefined();
     expect(entries[1]!.done).toBe(false);
+  });
+
+  it("judges a planned child linked to a split sub-design by the sub-design's children (spec 209 AC-3)", () => {
+    const report = (x: "open" | "done") =>
+      designTreeReport(SPLIT_ROOT, { issues: splitIssues(x, "done"), botLogin: SPLIT_BOT }).get(SPLIT_D)!.find((e) => e.slug === "a")!;
+    expect(report("open")).toMatchObject({ recordedIssue: 10, done: false, dead: false });
+    expect(report("done")).toMatchObject({ recordedIssue: 10, done: true, dead: false });
   });
 
   describe("exists and dead (spec 073 AC-1)", () => {
