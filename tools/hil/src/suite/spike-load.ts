@@ -28,6 +28,14 @@ const sampleAt = (board: Board, at: number): Sample | null => {
   return { at, line, status, calls };
 };
 
+/** The console text of placement i's calls line after the sample's status line. */
+const callsText = (board: Board, s: Sample, i: number): string => {
+  for (let k = s.at + 1; k < board.lines().length && !STATUS_PATTERN.test(board.lines()[k]!); k++) {
+    if (parseCalls(board.lines()[k]!)?.i === i) return board.lines()[k]!;
+  }
+  return "";
+};
+
 const max = (values: (number | undefined)[]): number => Math.max(0, ...values.map((v) => v ?? 0));
 const min = (values: (number | undefined)[]): number => Math.min(...values.map((v) => v ?? Number.POSITIVE_INFINITY));
 
@@ -125,8 +133,13 @@ export const spikeLoad: HilTest = {
       `min free_heap=${min(samples.map((s) => s.status.free_heap))} free_psram=${min(samples.map((s) => s.status.free_psram))}`,
       ...placements,
     ];
+    // Three status lines of the window (its first, middle and last), each with its calls lines, for the dev-log (AC-13).
+    const quoted = [...new Set([0, Math.floor((samples.length - 1) / 2), samples.length - 1])].flatMap((k) => {
+      const s = samples[k]!;
+      return [s.line, ...[...s.calls.keys()].sort((x, y) => x - y).map((i) => callsText(board, s, i))];
+    });
     const pass = failed.length === 0;
-    const message = [head(dt, pass), ...numbers, ...(pass ? [] : ["failed:", ...failed])].join("\n");
+    const message = [head(dt, pass), ...numbers, ...(pass ? [] : ["failed:", ...failed]), "lines:", ...quoted].join("\n");
     return pass ? { status: "pass", message } : { status: "fail", message };
   },
 };

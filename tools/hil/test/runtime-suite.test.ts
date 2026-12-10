@@ -74,7 +74,13 @@ describe("runtime-boot (AC-16)", () => {
   });
 
   it("expects the mode given", async () => {
-    expect((await run(boot({ runtime: runtimeLine({ mode: "aot" }) }), "aot"))["runtime-boot"]).toEqual({ status: "pass" });
+    expect((await run(boot({ runtime: runtimeLine({ mode: "aot" }) }), "aot"))["runtime-boot"]).toEqual({ status: "pass", message: runtimeLine({ mode: "aot" }) });
+  });
+
+  it("keeps the runtime line and the module lines after it in its message (spec 191 AC-11, AC-13)", async () => {
+    const modules = ["spike-clock", "spike-scroll", "spike-image"].map((name, k) => `panelator module name=${name} sha256=${String(k).repeat(64)}`);
+    const outcome = (await run(boot({ placed: [...modules, ...placements] })))["runtime-boot"];
+    expect(outcome).toEqual({ status: "pass", message: [runtimeLine(), ...modules].join("\n") });
   });
 
   it("fails without a runtime line, and what starts from it is skipped", async () => {

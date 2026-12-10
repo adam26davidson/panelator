@@ -61,6 +61,11 @@ describe("spike-load (spec 191 AC-8)", () => {
     expect(message).toContain("rise late=0 overruns=0 rx=2400 tx=600");
     expect(message).toContain("min free_heap=200000 free_psram=8000000");
     expect(message).toContain("i=1 module=m1 hz=1 calls=120 us_avg_max=300 us_max=900");
+    // Three status lines of the window, each followed by its calls lines (AC-13).
+    const quoted = message.split("\n").slice(message.split("\n").indexOf("lines:") + 1);
+    expect(quoted.filter((l) => l.startsWith("panelator status ")).length).toBe(3);
+    expect(quoted[0]).toMatch(/^panelator status .*net=up/);
+    expect(quoted[1]).toMatch(/^panelator calls i=0 /);
   });
 
   it.each([
