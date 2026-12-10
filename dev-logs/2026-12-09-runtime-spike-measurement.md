@@ -839,8 +839,23 @@ runs outside the compositor. A preload only fills the cache. A host test
 checks the hints (each read row after the first, lazy rows excluded, the
 visible columns, the end mark, none for a layer off the panel) and that the
 frame is the same with and without them. Runs (no profile), on `1083eb0`
-(the dev-log commit over `7922c06`, the same firmware): interp 48458096239,
-aot 48458113117, pending when this was written.
+(the dev-log commit over `7922c06`, the same firmware):
+
+- interp, run 48458096239,
+  https://github.com/adam26davidson/panelator/runs/148853074035, failure by
+  the rule:
+  `spike-load mode=interp scene=spike-plus5 budget_us=16000 window_s=123 pass=false`;
+  fps 59.38-60.14, late rose 32 (was 16 on change 12), overruns 0,
+  frame_us_max 30477, frame_us_avg 16154 (15961), widgets_us_max 17963,
+  compose_us_max 9035 (8671), present_us_max 11707; spike-clock `us_avg`
+  max 3585 / 3848 / 3200 (2865 / 2904 / 3236); failed conditions 2 (two
+  lines at 59.38) and 3.
+- aot, run 48458113117: see below.
+
+Slower, not faster: the preload engine suspends the cache's own work while
+it runs and each hint waits for the last, so a row's preload costs about
+what its misses did, and the clocks, drawing while no preload runs, got
+slower too. Change 13 is reverted with change 15 (below) in `17c608e`.
 
 Why the wait for the flip matters under lag. `flipDMABuffer` returns only
 once the DMA has read the new buffer's chain to its end (`flip_us_max` is
@@ -860,9 +875,38 @@ of the spread bits it is in. At the panel's depth of 8 the eight planes are
 now written out with constant shifts (one bit-field extract each on the
 Xtensa). Other depths and the one-word path are unchanged; the host test
 compares every depth and both paths with the driver's per-pixel algorithm.
-Runs (no profile), on `f7178df`: interp 48458680623, aot 48458697636,
-pending when this was written; they measure changes 13 and 14 together,
-against change 13's runs above.
+Runs (no profile), on `f7178df`, measuring changes 13 and 14 together
+against change 13's runs above:
+
+- interp, run 48458680623,
+  https://github.com/adam26davidson/panelator/runs/148855568995,
+  **success**:
+  `spike-load mode=interp scene=spike-plus5 budget_us=16000 window_s=123 pass=true`;
+  fps 59.84-60.17, late rose 0, overruns 0, rx 2459, tx 615,
+  frame_us_max 25409, frame_us_avg 14376 (was 16154), widgets_us_max
+  14280, compose_us_max 9114, present_us_max 9221 (was 11707), min
+  free_heap 5783143, free_psram 5773448; spike-image calls 3687, `us_avg`
+  max 1736 / 1764, `us_max` 2560 / 2843; spike-clock 123, 2497 / 2501 /
+  2657, 3255 / 2821 / 3381; spike-scroll 7375-7376, 684 / 583 / 635, 1318
+  / 1240 / 1320.
+- aot, run 48458697636: see below.
+
+The present's longest fell by about 2.5 ms and the mean frame by about
+1.8 ms: the conversion at depth 8 is the gain (change 13 alone was slower).
+So change 14 is kept, and change 13 is reverted.
+
+### Change 15: the image blit's asset rows preloaded (`4a3579a`), reverted unmeasured
+
+The same hint from the image blit for its asset's next row. It used change
+13's hook and is reverted with it in `17c608e`, before any run.
+
+### The firmware that judges: `17c608e`
+
+`17c608e` is `f7178df` without changes 9 and 13: the kept changes 1, 2, 4,
+6, 7, 8, 11, 12 and 14 (and `dc033e4`, the relay fix `7eda044`, the profile
+behind its option, off). The four runs of AC-10 at budget 16000 on it:
+interp `spike-plus5` 48460763212, aot `spike-plus5` 48460779718, and the
+two `spike` runs dispatched from the dev-log commit after it.
 
 ### Runs pending at the end of this stage's dispatching
 
@@ -871,10 +915,10 @@ No board run was dispatched after these; each is to be read with
 
 | run | commit | mode | what it measures |
 |---|---|---|---|
-| 48458096239 | `1083eb0` (`7922c06`) | interp | change 13 |
 | 48458113117 | `1083eb0` (`7922c06`) | aot | change 13 |
-| 48458680623 | `f7178df` | interp | changes 13 and 14 |
 | 48458697636 | `f7178df` | aot | changes 13 and 14 |
+| 48460763212 | `17c608e` | interp | judging, `spike-plus5` |
+| 48460779718 | `17c608e` | aot | judging, `spike-plus5` |
 
 ## Not yet done (AC-16)
 
