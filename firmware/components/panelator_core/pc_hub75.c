@@ -52,17 +52,45 @@ static bool word_pairs(const pc_hub75_pair_t* pair) {
   return ((uintptr_t)pair->words % 4U) == 0U && (pair->stride % 2U) == 0U;
 }
 
+/* Plane d's two columns from their spread bits: column x's six bits in the low half, column x + 1's in the high. */
+#define PLANE_PAIR(bits_a, bits_b, shift) ((((bits_a) >> (shift)) & COLOUR_BITS) | ((((bits_b) >> (shift)) & COLOUR_BITS) << 16U))
+#define KEEP_PAIR (~(COLOUR_BITS | (COLOUR_BITS << 16U)))
+
+/* The word-pair path at the full depth of 8, the panel's (spec 191 AC-16): the eight planes written out with constant
+ * shifts, so that each plane's bits are one extract instead of a shift by a count and a branch on the plane. */
+static void write_pairs_depth8(const pc_hub75_pair_t* pair, const uint8_t* top, const uint8_t* bottom, const pc_hub75_spread_t* table) {
+  const size_t s = pair->stride / 2U;
+  for (uint32_t x = 0; x + 1U < pair->width; x += 2U, top += 6, bottom += 6) {
+    const spread_t a = spread_pixel(table, top, bottom);
+    const spread_t b = spread_pixel(table, top + 3, bottom + 3);
+    word_pair_t* w = (word_pair_t*)(pair->words + x);
+    w[0] = (w[0] & KEEP_PAIR) | PLANE_PAIR(a.lo, b.lo, 0U);
+    w[s] = (w[s] & KEEP_PAIR) | PLANE_PAIR(a.lo, b.lo, 8U);
+    w[2U * s] = (w[2U * s] & KEEP_PAIR) | PLANE_PAIR(a.lo, b.lo, 16U);
+    w[3U * s] = (w[3U * s] & KEEP_PAIR) | PLANE_PAIR(a.lo, b.lo, 24U);
+    w[4U * s] = (w[4U * s] & KEEP_PAIR) | PLANE_PAIR(a.hi, b.hi, 0U);
+    w[5U * s] = (w[5U * s] & KEEP_PAIR) | PLANE_PAIR(a.hi, b.hi, 8U);
+    w[6U * s] = (w[6U * s] & KEEP_PAIR) | PLANE_PAIR(a.hi, b.hi, 16U);
+    w[7U * s] = (w[7U * s] & KEEP_PAIR) | PLANE_PAIR(a.hi, b.hi, 24U);
+  }
+}
+
 void pc_hub75_write_pair(const pc_hub75_pair_t* pair, const uint8_t* top, const uint8_t* bottom, const pc_hub75_spread_t* table) {
   const uint32_t depth = pair->depth > PC_HUB75_MAX_DEPTH ? PC_HUB75_MAX_DEPTH : pair->depth;
   uint32_t x = 0;
-  if (word_pairs(pair)) {
+  if (word_pairs(pair) && depth == PC_HUB75_MAX_DEPTH) {
+    write_pairs_depth8(pair, top, bottom, table);
+    x = pair->width & ~1U;
+    top += (size_t)x * 3U;
+    bottom += (size_t)x * 3U;
+  } else if (word_pairs(pair)) {
     const size_t stride32 = pair->stride / 2U;
     for (; x + 1U < pair->width; x += 2U, top += 6, bottom += 6) {
       const spread_t first = spread_pixel(table, top, bottom);
       const spread_t second = spread_pixel(table, top + 3, bottom + 3);
       word_pair_t* word = (word_pair_t*)(pair->words + x);
       for (uint32_t d = 0; d < depth; d++, word += stride32) {
-        *word = (*word & ~(COLOUR_BITS | (COLOUR_BITS << 16U))) | plane_bits(first, d) | ((uint32_t)plane_bits(second, d) << 16U);
+        *word = (*word & KEEP_PAIR) | plane_bits(first, d) | ((uint32_t)plane_bits(second, d) << 16U);
       }
     }
   }
