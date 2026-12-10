@@ -19,17 +19,19 @@ typedef struct {
   uint32_t width;  /* 1 to PC_LAYER_MAX_SIDE */
   uint32_t height; /* 1 to PC_LAYER_MAX_SIDE */
   uint8_t* pixels; /* width * height * 4 bytes: red, green, blue, alpha */
-  /* When lit_known, every pixel outside rows lit_y0 to lit_y1 (the end excluded) has alpha 0, so the compositor need
-   * not read them (spec 191 AC-16). A fill makes it known; each later write of a colour with alpha above 0 widens the
-   * rows. Zero-initialised, nothing is known. A copy into the layer from elsewhere (pc_layer_copy_outside, a block
-   * copy) is the caller's to account for. */
-  bool lit_known;
-  uint32_t lit_y0;
-  uint32_t lit_y1;
+  /* A fill writes no pixel (spec 191 AC-16): with lazy set, only rows lazy_y0 to lazy_y1 (the end excluded) of pixels
+   * hold the layer, and every other row is lazy_color throughout. A drawing first writes lazy_color into the rows it
+   * touches that are not yet held, then draws. Zero-initialised, lazy is false and every row is in pixels. */
+  bool lazy;
+  uint32_t lazy_color;
+  uint32_t lazy_y0;
+  uint32_t lazy_y1;
 } pc_layer_t;
 
-/* Widens the layer's lit rows by rows y0 to y1 (the end excluded) when color's alpha is above 0. */
-void pc_layer_lit(pc_layer_t* layer, uint32_t y0, uint32_t y1, uint32_t color);
+/* Writes the fill colour into every row not yet held, so that pixels holds the whole layer and lazy is false. */
+void pc_layer_materialize(pc_layer_t* layer);
+/* Makes rows y0 to y1 (clipped, the end excluded) held, for a writer outside this file (the text). */
+void pc_layer_need_rows(pc_layer_t* layer, uint32_t y0, uint32_t y1);
 
 /* Frames of raw RGB, rows top to bottom, one after another. */
 typedef struct {
@@ -69,7 +71,8 @@ bool pc_layer_image_area(const pc_layer_t* layer, const pc_asset_t* asset, int32
 /* Grows *into by add when the two together are one rectangle (the same rows and touching or overlapping columns, or
  * the reverse, or one holding the other); false, leaving *into, when they are not. */
 bool pc_layer_area_merge(pc_layer_area_t* into, pc_layer_area_t add);
-/* Copies from, a layer's worth of pixels of the same size, onto the layer everywhere outside keep (keep inside it). */
+/* Copies from, a layer's worth of pixels of the same size that holds every row (not lazy), onto the layer everywhere
+ * outside keep (keep inside it). The layer must not be lazy either. */
 void pc_layer_copy_outside(pc_layer_t* layer, const uint8_t* from, pc_layer_area_t keep);
 
 #ifdef __cplusplus

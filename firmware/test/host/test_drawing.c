@@ -15,6 +15,7 @@ static pc_layer_t s_layer = {.width = SIDE, .height = SIDE, .pixels = s_pixels};
 
 void setUp(void) {
   memset(s_pixels, 0, sizeof s_pixels);
+  s_layer.lazy = false;
 }
 void tearDown(void) {
 }
@@ -207,69 +208,86 @@ static int32_t rand_in(int32_t low, int32_t high) {
   return low + (int32_t)((s_rand >> 8U) % (uint32_t)(high - low + 1));
 }
 
-/* After any drawing, every pixel outside the lit rows has alpha 0, and composing with the rows known gives the frame
- * composing without them gives (spec 191 AC-16). */
-static void the_lit_rows_hold_every_pixel_that_is_not_transparent(void) {
+/* A fill writes nothing until a drawing touches a row (spec 191 AC-16): after any sequence of drawing calls the lazy
+ * layer, written out, equals the same calls on a layer written out after every fill, and composing either gives the
+ * same frame. */
+static void a_lazy_fill_draws_what_a_written_fill_draws(void) {
   static const uint8_t rgb[4 * 3 * 3] = {9, 8, 7, 6, 5, 4, 3, 2, 1};
   const pc_asset_t asset = {.name = "a", .rgb = rgb, .width = 4, .height = 3, .frames = 1};
-  for (int round = 0; round < 400; round++) {
-    memset(s_pixels, 0, sizeof s_pixels);
-    s_layer.lit_known = false;
+  static uint8_t eager_pixels[SIDE * SIDE * 4];
+  for (int round = 0; round < 600; round++) {
+    memset(s_pixels, 0x5A, sizeof s_pixels);
+    memset(eager_pixels, 0x5A, sizeof eager_pixels);
+    pc_layer_t lazy = {.width = SIDE, .height = SIDE, .pixels = s_pixels};
+    pc_layer_t eager = {.width = SIDE, .height = SIDE, .pixels = eager_pixels};
     const uint32_t colors[] = {0x11223300U, 0x112233FFU, 0x44556680U};
-    pc_layer_fill(&s_layer, colors[rand_in(0, 2) == 1 ? 1 : 0]);
-    const int ops = rand_in(0, 6);
+    const int ops = rand_in(0, 7);
     for (int op = 0; op < ops; op++) {
       const uint32_t color = colors[rand_in(0, 2)];
       const int32_t x = rand_in(-6, SIDE + 2);
       const int32_t y = rand_in(-20, SIDE + 2);
-      switch (rand_in(0, 6)) {
-        case 0:
-          pc_layer_pixel(&s_layer, x, y, color);
-          break;
-        case 1:
-          pc_layer_line(&s_layer, x, y, rand_in(-6, SIDE + 6), rand_in(-6, SIDE + 6), color);
-          break;
-        case 2:
-          pc_layer_rect(&s_layer, x, y, rand_in(0, 9), rand_in(0, 9), color, rand_in(0, 1) != 0);
-          break;
-        case 3:
-          pc_layer_circle(&s_layer, x, y, rand_in(0, 7), color, rand_in(0, 1) != 0);
-          break;
-        case 4:
-          (void)pc_text(&s_layer, rand_in(1, 2), x, y, (const uint8_t*)"Ag", 2, color);
-          break;
-        case 5:
-          (void)pc_layer_image(&s_layer, &asset, 0, x, y);
-          break;
-        default:
-          if (rand_in(0, 3) == 0) {
-            pc_layer_fill(&s_layer, color);
-          }
-          break;
+      const int32_t a = rand_in(-6, SIDE + 6);
+      const int32_t b = rand_in(-6, SIDE + 6);
+      const int32_t r = rand_in(0, 9);
+      const bool filled = rand_in(0, 1) != 0;
+      const int32_t font = rand_in(1, 2);
+      pc_layer_t* layers[2] = {&lazy, &eager};
+      const int kind = rand_in(0, 6);
+      for (int k = 0; k < 2; k++) {
+        pc_layer_t* layer = layers[k];
+        switch (kind) {
+          case 0:
+            pc_layer_pixel(layer, x, y, color);
+            break;
+          case 1:
+            pc_layer_line(layer, x, y, a, b, color);
+            break;
+          case 2:
+            pc_layer_rect(layer, x, y, r, r / 2 + 1, color, filled);
+            break;
+          case 3:
+            pc_layer_circle(layer, x, y, r, color, filled);
+            break;
+          case 4:
+            (void)pc_text(layer, font, x, y, (const uint8_t*)"Ag", 2, color);
+            break;
+          case 5:
+            (void)pc_layer_image(layer, &asset, 0, x, y);
+            break;
+          default:
+            pc_layer_fill(layer, color);
+            break;
+        }
       }
-    }
-    TEST_ASSERT_TRUE(s_layer.lit_known);
-    for (uint32_t row = 0; row < SIDE; row++) {
-      if (row >= s_layer.lit_y0 && row < s_layer.lit_y1) {
-        continue;
-      }
-      for (uint32_t column = 0; column < SIDE; column++) {
-        TEST_ASSERT_EQUAL_UINT8(0, s_pixels[(row * SIDE + column) * 4U + 3U]);
-      }
+      pc_layer_materialize(&eager);
     }
     uint8_t with[SIDE * SIDE * 3];
     uint8_t without[SIDE * SIDE * 3];
     pc_fb_t fb_with = {.width = SIDE, .height = SIDE, .pixels = with};
     pc_fb_t fb_without = {.width = SIDE, .height = SIDE, .pixels = without};
-    pc_compose_layer_t layer = {.rgba = s_pixels, .width = SIDE, .height = SIDE, .x = rand_in(-3, 3), .y = rand_in(-3, 3), .opacity = 200};
-    pc_compose(&fb_without, &layer, 1);
-    layer.rows_known = true;
-    layer.row_from = s_layer.lit_y0;
-    layer.row_to = s_layer.lit_y1;
-    pc_compose(&fb_with, &layer, 1);
+    const int32_t at_x = rand_in(-3, 3);
+    const int32_t at_y = rand_in(-3, 3);
+    const uint8_t opacity = (uint8_t)rand_in(0, 255);
+    memset(with, 0x33, sizeof with);
+    memset(without, 0x33, sizeof without);
+    const pc_compose_layer_t from_lazy = {.rgba = s_pixels,
+                                          .width = SIDE,
+                                          .height = SIDE,
+                                          .x = at_x,
+                                          .y = at_y,
+                                          .opacity = opacity,
+                                          .lazy = lazy.lazy,
+                                          .lazy_color = lazy.lazy_color,
+                                          .lazy_y0 = lazy.lazy_y0,
+                                          .lazy_y1 = lazy.lazy_y1};
+    const pc_compose_layer_t from_eager = {.rgba = eager_pixels, .width = SIDE, .height = SIDE, .x = at_x, .y = at_y, .opacity = opacity};
+    pc_compose_layer(&fb_with, &from_lazy);
+    pc_compose_layer(&fb_without, &from_eager);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(without, with, sizeof with);
+    pc_layer_materialize(&lazy);
+    TEST_ASSERT_FALSE(lazy.lazy);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(eager_pixels, s_pixels, sizeof eager_pixels);
   }
-  s_layer.lit_known = false;
 }
 
 static void the_image_blit(void) {
@@ -366,6 +384,7 @@ static void clipped_blits_and_runs(void) {
   }
   setUp();
   pc_layer_fill(&s_layer, 0x01020304U);
+  pc_layer_materialize(&s_layer); /* a fill writes its rows when they are needed (spec 191 AC-16) */
   for (size_t i = 0; i < (size_t)SIDE * SIDE; i++) {
     const uint8_t expected[] = {1, 2, 3, 4};
     TEST_ASSERT_EQUAL_MEMORY(expected, s_pixels + i * 4, 4);
@@ -468,7 +487,7 @@ int main(void) {
   RUN_TEST(lines_and_rectangles);
   RUN_TEST(extreme_arguments_finish);
   RUN_TEST(text_advances);
-  RUN_TEST(the_lit_rows_hold_every_pixel_that_is_not_transparent);
+  RUN_TEST(a_lazy_fill_draws_what_a_written_fill_draws);
   RUN_TEST(text_sets_the_pixels_of_each_glyph_at_every_clipping_offset);
   RUN_TEST(the_image_blit);
   RUN_TEST(clipped_blits_and_runs);

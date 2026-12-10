@@ -19,10 +19,12 @@ typedef struct {
   int32_t x;
   int32_t y;
   uint8_t opacity;
-  /* When rows_known, the layer's rows outside row_from to row_to (the end excluded) hold alpha 0 and are not read. */
-  bool rows_known;
-  uint32_t row_from;
-  uint32_t row_to;
+  /* As pc_layer_t's (spec 191 AC-16): when lazy, the rows outside lazy_y0 to lazy_y1 (the end excluded) are
+   * lazy_color throughout and rgba is not read there. */
+  bool lazy;
+  uint32_t lazy_color;
+  uint32_t lazy_y0;
+  uint32_t lazy_y1;
 } pc_compose_layer_t;
 
 /* The whole frame: black, then each layer in the order given (ascending z), clipped. */

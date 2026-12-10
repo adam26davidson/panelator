@@ -141,7 +141,7 @@ wh_placement_state_t wh_scene_state(const wh_scene_t* scene, size_t index);
 /* Reads the interval's numbers and starts the next one; zeros when there were no calls. */
 wh_call_interval_t wh_scene_take_interval(wh_scene_t* scene, size_t index);
 /* The layer's RGBA bytes (width * height * 4), or NULL for a bad index or a placement without one. */
-const uint8_t* wh_scene_layer(const wh_scene_t* scene, size_t index);
+const uint8_t* wh_scene_layer(wh_scene_t* scene, size_t index);
 
 #ifdef __cplusplus
 }

@@ -84,6 +84,7 @@ static void draw_glyph(pc_layer_t* layer, const pc_font_t* font, const pc_glyph_
   const uint32_t end_column = right_room < glyph->width ? (uint32_t)right_room : glyph->width;
   const uint32_t end_row = bottom_room < glyph->height ? (uint32_t)bottom_room : glyph->height;
   const uint8_t bytes[PC_LAYER_BYTES_PER_LED] = {(uint8_t)(color >> 24U), (uint8_t)(color >> 16U), (uint8_t)(color >> 8U), (uint8_t)color};
+  pc_layer_need_rows(layer, (uint32_t)(top + first_row), (uint32_t)(top + end_row));
   const size_t stride = ((size_t)glyph->width + 7U) / 8U;
   for (uint32_t row = first_row; row < end_row; row++) {
     const uint8_t* bits = font->bitmap + glyph->offset + row * stride;
@@ -94,7 +95,6 @@ static void draw_glyph(pc_layer_t* layer, const pc_font_t* font, const pc_glyph_
       }
     }
   }
-  pc_layer_lit(layer, (uint32_t)(top + first_row), (uint32_t)(top + end_row), color);
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ABI's argument order
