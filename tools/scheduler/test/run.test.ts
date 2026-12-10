@@ -7,6 +7,7 @@ import { piAdapter } from "../src/adapters/pi.ts";
 import { lastJsonObject, runStage, type RunnerContext, type StageRequest } from "../src/runner/run.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import type { StageDefinition } from "../src/types.ts";
+import { FRESH_WITH_ANSWER_NOTE } from "../src/stages/prompt.ts";
 
 const script = join(import.meta.dirname, "fixtures", "stage-script.ts");
 const planDef: StageDefinition = {
@@ -98,6 +99,24 @@ describe("runStage", () => {
     expect(await promptOf(() => {})).not.toContain(note);
     expect(await promptOf((req) => { req.input.answer = "Question #10: done"; req.resume = { sessionId: "s", harness: "fake", model: "m" }; })).not.toContain(note);
     expect(await promptOf((req) => { req.input.answer = "Question #10: done"; req.conversation = true; })).not.toContain(note);
+  });
+  it("puts resume_tree after the fresh-run note, and into a resumed run's reply prompt; input.json records it (spec 205 AC-4)", async () => {
+    const run = async (patch: (req: StageRequest) => void): Promise<{ prompt: string; input: { resume_tree?: string } }> => {
+      const { paths, ctx, req } = setup({ result: goodPlan });
+      await ensureStateDirs(paths);
+      patch(req);
+      const out = await runStage(ctx, req);
+      return { prompt: readFileSync(join(paths.runs, out.runId, "prompt.md"), "utf8"), input: JSON.parse(readFileSync(join(paths.runs, out.runId, "input.json"), "utf8")) };
+    };
+    const tree = "`origin/main` moved since this stage asked and is now at abc1234.";
+    const fresh = await run((req) => { req.input.answer = "Question #10: done"; req.input.resume_tree = tree; });
+    expect(fresh.prompt).toContain(`${FRESH_WITH_ANSWER_NOTE}\n\n${tree}\n`);
+    expect(fresh.input.resume_tree).toBe(tree);
+    const plain = await run((req) => { req.input.answer = "Question #10: done"; });
+    expect(plain.prompt.endsWith(`\n\n${FRESH_WITH_ANSWER_NOTE}\n`)).toBe(true);
+    expect(plain.input.resume_tree).toBeUndefined();
+    const resumed = await run((req) => { req.input.answer = "Question #10: done"; req.input.resume_tree = tree; req.resume = { sessionId: "s", harness: "fake", model: "m" }; });
+    expect(resumed.prompt).toContain(`Question #10: done\n\n${tree}\n\nContinue plan in`);
   });
   it('a failure after an agent turn is not a resume fallback',async()=>{
     const {paths,ctx,req}=setup({result:goodPlan,exitCode:1});await ensureStateDirs(paths);req.resume={sessionId:'old-session',harness:'fake',model:'m'};

@@ -108,6 +108,9 @@
     "held_work": {
       "type": "string"
     },
+    "resume_tree": {
+      "type": "string"
+    },
     "mention_accounts": {
       "type": "string"
     },

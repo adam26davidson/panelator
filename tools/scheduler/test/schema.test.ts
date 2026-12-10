@@ -344,6 +344,11 @@ describe("spec 029 schemas", () => {
     expect(claim({ ...initialChainState(7), reserved: { spec: null, adr: null } })).toBe(true);
     expect(claim({ ...initialChainState(7), reserved: { spec: "065", adr: null } })).toBe(false);
   });
+  it("stage-input accepts resume_tree as a string only (spec 205 AC-4)", () => {
+    const base = { issue: { number: 1, title: "t", body: "b" }, spec: "s", result_path: "/r", profile_instructions: "p" };
+    expect(validate("stage-input", { ...base, resume_tree: "`origin/main` moved" }).ok).toBe(true);
+    expect(validate("stage-input", { ...base, resume_tree: 3 }).ok).toBe(false);
+  });
   it("stage-input accepts reported_actions as a string only (spec 062)", () => {
     const base = { issue: { number: 1, title: "t", body: "b" }, spec: "s", result_path: "/r", profile_instructions: "p" };
     expect(validate("stage-input", { ...base, reported_actions: "#1 (capability, answered t): Question: q Answer: a" }).ok).toBe(true);

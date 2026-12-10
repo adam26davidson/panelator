@@ -868,7 +868,8 @@ describe("driver: a full volume postpones runs (spec 059)", () => {
     expect(resumes.map((r) => r?.sessionId)).toEqual(["asking-session", "asking-session"]);
     const runId = (logs.find((l) => l.kind === "stage") as { run_id: string }).run_id;
     expect(runId).not.toBe(refusedRun);
-    expect(readFileSync(join(paths.runs, runId, "prompt.md"), "utf8")).toMatch(/^Question #1: done\n\nContinue review in work mode\./);
+    // Spec 205 AC-2: the PR's branch is left behind the moved main, and the reply prompt says so before the Continue line.
+    expect(readFileSync(join(paths.runs, runId, "prompt.md"), "utf8")).toMatch(/^Question #1: done\n\n`origin\/main` moved since this stage asked[^]*because a pull request is bound to this branch\.[^]*\n\nContinue review in work mode\./);
     const usage = readdirSync(paths.usage).map((f) => JSON.parse(readFileSync(join(paths.usage, f), "utf8")));
     expect(usage.find((u) => u.run_id === runId)).toMatchObject({ resumed_session_id: "asking-session" });
     // The resumed preparation: no rebase onto the moved main, so none to undo.

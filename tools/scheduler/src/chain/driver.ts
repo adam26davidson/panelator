@@ -819,6 +819,69 @@ async function syncWorktree(deps: DriverDeps, claim: Claim): Promise<void> {
   await settleHeldOnPr(deps, claim, branch);
 }
 
+/** Spec 205: a path list from `from` to `to`: one backticked path per line, at most 50, then `and <k> more`. */
+async function pathList(worktree: string, from: string, to: string): Promise<string> {
+  const paths = (await gitOut(worktree, "-c", "core.quotePath=false", "diff", "--name-only", from, to)).split("\n").filter(Boolean);
+  if (!paths.length) return "(none)";
+  const shown = paths.slice(0, 50).map((p) => `\`${p}\``);
+  if (paths.length > 50) shown.push(`and ${paths.length - 50} more`);
+  return shown.join("\n");
+}
+
+const shortId = (sha: string): string => sha.slice(0, 7);
+
+/**
+ * Spec 205 AC-1 to AC-3: the preparation of a resumed step (a resumed session or a conversation turn). It fetches, then
+ * fast-forwards the chain's branch to `origin/main` only when that discards nothing (no PR, on the chain's branch, a
+ * clean tree, a head that is a strict ancestor of `origin/main`); anything else is left exactly as it is. Returns the
+ * note that tells the stage how its tree stands against the `origin/main` that moved while it waited, or undefined.
+ */
+async function prepareResumedTree(deps: DriverDeps, claim: Claim, stage: AgentStageName): Promise<string | undefined> {
+  const wt = claim.worktree;
+  const branch = branchOf(claim.state);
+  const held = heldOn(claim.state, branch);
+  // B: the commit the asking session last saw.
+  const before = await worktreeHead(wt);
+  const seen = held && (await refExists(wt, held.head)) ? (await gitOut(wt, "rev-parse", `${held.head}^{commit}`)).trim() : before;
+  await deps.fetchOrigin();
+  const main = (await gitOut(wt, "rev-parse", "origin/main")).trim();
+  const current = (await gitOut(wt, "rev-parse", "--abbrev-ref", "HEAD")).trim();
+  const dirty = (await gitOut(wt, "status", "--porcelain")).trim() !== "";
+  const reason: { key: "pr" | "branch" | "uncommitted" | "commits"; text: string } | null =
+    claim.state.pr !== null ? { key: "pr", text: "a pull request is bound to this branch" }
+    : current !== branch ? { key: "branch", text: "the worktree is on another branch than the chain's" }
+    : dirty ? { key: "uncommitted", text: "the tree has uncommitted changes" }
+    : null;
+  if (reason === null && before !== main && (await isAncestor(wt, before, main))) {
+    // A fast-forward: nothing is discarded, so no patch is saved; the hold is unchanged (spec 011 AC-5 settles it later).
+    await gitOut(wt, "reset", "-q", "--hard", main);
+    deps.log({ kind: "resume-tree-advanced", issue: claim.issue, stage, branch, from: before, to: main });
+  }
+  const head = await worktreeHead(wt);
+  if (!(await isAncestor(wt, main, head))) {
+    const why = reason ?? { key: "commits" as const, text: "the branch holds commits of its own" };
+    const behind = Number((await gitOut(wt, "rev-list", "--count", `${head}..${main}`)).trim());
+    const base = (await gitOut(wt, "merge-base", head, main)).trim();
+    const where = current === "HEAD" ? "a detached HEAD" : `\`${current}\``;
+    deps.log({ kind: "resume-tree-behind", issue: claim.issue, stage, branch: current, head, main, behind, reason: why.key });
+    return [
+      `\`origin/main\` moved since this stage asked and is now at ${shortId(main)}, with ${behind} commit${behind === 1 ? "" : "s"} the worktree does not have.`,
+      `The worktree is on ${where} at ${shortId(head)}; the scheduler left it as it is because ${why.text}.`,
+      `The paths that differ between the tree's base (${shortId(base)}) and \`origin/main\`:\n${await pathList(wt, base, main)}`,
+      "A file read in the worktree shows the tree's version: a path missing from the tree, or older there, may exist or be newer on `origin/main`. A result that depends on `origin/main`'s version of a file says so instead of reporting the file missing.",
+    ].join("\n\n");
+  }
+  if (head === main && seen !== head && (await isAncestor(wt, seen, head))) {
+    const moved = Number((await gitOut(wt, "rev-list", "--count", `${seen}..${main}`)).trim());
+    return [
+      `\`origin/main\` moved since this stage asked, and the scheduler fast-forwarded the worktree's branch \`${branch}\` from ${shortId(seen)} to ${shortId(main)}, with ${moved} commit${moved === 1 ? "" : "s"}.`,
+      `The paths that changed:\n${await pathList(wt, seen, main)}`,
+      "A file you read before asking may have changed: read it again before relying on it.",
+    ].join("\n\n");
+  }
+  return undefined;
+}
+
 /**
  * Spec 011 AC-2, AC-5 with a PR bound: held work on the PR's branch is kept when the worktree's head is it or builds on
  * it (the held head then follows the worktree's head); otherwise the sync above dropped it (its patch saved), and the
@@ -960,6 +1023,8 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
 
   // Spec 059 AC-3: no run is launched into a full volume; the error is transient, so the loop postpones the claim.
   await checkHostSpace(deps.paths, claim.worktree, { freeSpace: deps.freeSpace, log: deps.log });
+  // Spec 205 AC-1: a resumed step fetches and fast-forwards a branch with no work of its own, and notes how its tree stands.
+  const resumeTree = state.conversation || state.resumeSession ? await prepareResumedTree(deps, claim, stage) : undefined;
   if(!state.conversation&&!state.resumeSession)await syncWorktree(deps, claim);
   // Spec 015 AC-1: the head before the driver's own rebase, to go back to when the run ends without a result.
   let beforeRebase: string | null = null;
@@ -1040,6 +1105,8 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   const answered = stage === "review" ? await answeredQuestions(deps, claim.issue, claim.worktree) : checkAnswers?.answered;
   const input = await buildInput(deps, claim, issue.title, issue.body, specText, ci, answered, checkAnswers?.reported);
   if (input.pr && prBody !== undefined) input.pr.body = prBody;
+  // Spec 205 AC-2 to AC-4: every run of a resumed step carries the note (a resumed run, a turn, a fresh fallback run).
+  if (resumeTree !== undefined) input.resume_tree = resumeTree;
 
   input.decision=state.decision??undefined;
   const beforePatch=state.conversation?await uncommittedPatch(claim.worktree):'';
