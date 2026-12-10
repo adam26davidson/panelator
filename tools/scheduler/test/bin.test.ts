@@ -89,7 +89,7 @@ describe("panelator-scheduler aws sso-expiry (spec 068 AC-2)", () => {
   }
   it("prints the cached expiry, none for a non-SSO profile, and exits 1 with a reason otherwise", () => {
     const ok = sso(["--profile", "panelator-delivery"]);
-    expect([ok.status, ok.stdout.trim(), ok.stderr]).toEqual([0, "2027-01-01T00:00:00Z", ""]); expect([ok.status, ok.stdout.trim()]).toEqual([0, "2027-01-01T00:00:00Z"]);
+    expect([ok.status, ok.stdout.trim(), ok.stderr]).toEqual([0, "2099-01-01T00:00:00Z", ""]);
     expect(ok.stdout + ok.stderr).not.toContain("SSOSECRET");
     expect(sso([], { AWS_PROFILE: "legacy" }).stdout.trim()).toBe("2027-02-01T00:00:00Z");
     expect(sso(["--profile", "plain"]).stdout.trim()).toBe("none");

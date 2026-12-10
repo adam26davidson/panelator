@@ -623,7 +623,7 @@ describe("ssoExpiry (spec 068 AC-2)", () => {
   const FIX = join(import.meta.dirname, "fixtures", "aws-home");
   const env = { HOME: FIX };
   it("reads expiresAt for an sso_session profile and for a legacy start URL, and says none for a plain profile", () => {
-    expect(ssoExpiry("panelator-delivery", env)).toEqual({ expires_at: "2027-01-01T00:00:00Z", renewable: false });
+    expect(ssoExpiry("panelator-delivery", env)).toEqual({ expires_at: "2099-01-01T00:00:00Z", renewable: true });
     expect(ssoExpiry("legacy", env)).toEqual({ expires_at: "2027-02-01T00:00:00Z", renewable: false });
     expect(ssoExpiry("plain", env)).toEqual({ none: true });
   });

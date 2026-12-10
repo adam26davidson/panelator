@@ -619,13 +619,13 @@ describe("credential check input (spec 099 AC-12)", () => {
 describe("the aws-sso check (spec 068 AC-1, AC-2)", () => {
   const FIXHOME = join(import.meta.dirname, "fixtures", "aws-home");
   const ACCT = "123456789012";
-  async function awsSetup(opts: { block?: boolean; account?: string; profile?: string; secret?: string | null } = {}) {
+  async function awsSetup(opts: { block?: boolean; account?: string; profile?: string; secret?: string | null; home?: string } = {}) {
     const t = await setup();
     const fx = mkdtempSync(join(tmpdir(), "fxaws-"));
     writeFileSync(join(fx, "identity.json"), JSON.stringify({ Account: opts.account ?? ACCT, Arn: "arn:x" }));
     writeFileSync(join(fx, "calls.log"), "");
     const config = { profile: "panelator-delivery", account_id: ACCT, region: "us-east-2", pull_interval_h: 24 };
-    const env = { ...process.env, HOME: FIXHOME, FAKE_AWS_DIR: fx };
+    const env = { ...process.env, HOME: opts.home ?? FIXHOME, FAKE_AWS_DIR: fx };
     const mk = (profile: string) => awsCli({ profile, region: config.region }, { command: join(import.meta.dirname, "helpers", "fake-aws"), env });
     const probe: CheckContext = { ...t.probe, aws: { config: opts.block === false ? undefined : config, cli: mk, env } };
     if (opts.secret !== null) await t.store.writeSecret("aws-sso", opts.secret ?? opts.profile ?? "panelator-delivery", "maintainer");
@@ -637,14 +637,14 @@ describe("the aws-sso check (spec 068 AC-1, AC-2)", () => {
     expect(await runCheck(t.entry, t.probe)).toEqual({ status: "ok" });
     expect(t.calls()).toEqual([["sts", "get-caller-identity", "--profile", "panelator-delivery", "--region", "us-east-2", "--output", "json"]]);
     const i = (await t.store.readIndex())["aws-sso"];
-    expect([i.last_check, i.expires_at]).toEqual(["ok", "2027-01-01T00:00:00.000Z"]);
+    expect([i.last_check, i.expires_at, i.renewable]).toEqual(["ok", "2099-01-01T00:00:00.000Z", true]);
     expect(JSON.stringify(i)).not.toContain("SSOSECRET");
   });
   it("fails for another account but still records the expiry", async () => {
     const t = await awsSetup({ account: "999999999999" });
     const r = await runCheck(t.entry, t.probe);
     expect(r).toMatchObject({ status: "failed", reason: expect.stringContaining("999999999999") });
-    expect((await t.store.readIndex())["aws-sso"].expires_at).toBe("2027-01-01T00:00:00.000Z");
+    expect((await t.store.readIndex())["aws-sso"].expires_at).toBe("2099-01-01T00:00:00.000Z");
   });
   it("is skipped without an aws block, reads nothing and leaves last_check null", async () => {
     const t = await awsSetup({ block: false });
@@ -683,6 +683,24 @@ describe("the aws-sso check (spec 068 AC-1, AC-2)", () => {
     expect((await t.store.readIndex())["aws-sso"].renewable).toBe(true);
     expect((await runCheck(t.entry, t.probe)).status).toBe("ok"); // a plain profile: none clears renewable
     expect((await t.store.readIndex())["aws-sso"]).not.toHaveProperty("renewable");
+  });
+  it("a renewable session whose access token is lapsing or lapsed records the registration's time and produces no credential_expiry (spec 068 AC-2, issue #456)", async () => {
+    const home = mkdtempSync(join(tmpdir(), "aws-renew-"));
+    mkdirSync(join(home, ".aws", "sso", "cache"), { recursive: true });
+    writeFileSync(join(home, ".aws", "config"), "[sso-session default]\nsso_start_url = https://example.awsapps.com/start\nsso_region = us-east-2\n\n[profile panelator-delivery]\nsso_session = default\nsso_account_id = 123456789012\nsso_role_name = PanelatorDelivery\n");
+    const cache = join(home, ".aws", "sso", "cache", "7505d64a54e061b7acd54ccd58b49dc43500b635.json"); // sha1("default")
+    const reg = new Date(Date.now() + 60 * 86400000).toISOString();
+    for (const offset of [-3600000, 3600000]) {
+      const expiresAt = new Date(Date.now() + offset).toISOString();
+      writeFileSync(cache, JSON.stringify({ startUrl: "https://example.awsapps.com/start", accessToken: "SSOSECRET-ACCESS", refreshToken: "SSOSECRET-REFRESH", clientSecret: "SSOSECRET-CLIENT", expiresAt, registrationExpiresAt: reg }));
+      const t = await awsSetup({ home });
+      expect(await runCheck(t.entry, t.probe)).toEqual({ status: "ok" });
+      const i = (await t.store.readIndex())["aws-sso"];
+      expect(i).toMatchObject({ last_check: "ok", expires_at: new Date(reg).toISOString(), renewable: true });
+      expect(JSON.stringify(i)).not.toContain("SSOSECRET");
+      const statePath = join(mkdtempSync(join(tmpdir(), "exp-")), "state.json");
+      expect(await expiryEvents({ store: t.store, catalogue: { "aws-sso": t.entry }, warnDays: 7, statePath, now: () => new Date() })).toEqual([]);
+    }
   });
   it("the producer skips a renewable credential already warned for its expires_at, unless the last check failed", async () => {
     const t = await awsSetup();
