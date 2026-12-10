@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LogNotifier } from "../src/notify/log.ts";
 import { rateLimited } from "../src/notify/rate-limit.ts";
 import type { Notification, Notifier } from "../src/notify/types.ts";
@@ -379,6 +379,57 @@ describe("TelegramNotifier outbox (spec 102 AC-1 to AC-3, AC-6, AC-8)", () => {
     const { readdirSync } = await import("node:fs");
     const contacts = readdirSync(paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => rd102(join(paths.events, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))).filter((e) => e.kind === "maintainer.contact");
     expect(contacts.map((e) => e.payload.channel)).toEqual(["queued", "queued"]);
+  });
+});
+
+// ---- issue #452: writes of notify/sent.json are serialized (spec 102 AC-5) ----
+const writes452 = vi.hoisted(() => ({ inFlight: new Map<string, number>(), maxOverlap: new Map<string, number>() }));
+vi.mock("../src/credentials/check.ts", async (importActual) => {
+  const real = await importActual<typeof import("../src/credentials/check.ts")>();
+  return {
+    ...real,
+    writeJsonAtomic: async (path: string, data: unknown) => {
+      const cur = (writes452.inFlight.get(path) ?? 0) + 1;
+      writes452.inFlight.set(path, cur);
+      writes452.maxOverlap.set(path, Math.max(writes452.maxOverlap.get(path) ?? 0, cur));
+      try { await real.writeJsonAtomic(path, data); } finally { writes452.inFlight.set(path, writes452.inFlight.get(path)! - 1); }
+    },
+  };
+});
+
+describe("rateLimited serializes its saves (issue #452, spec 102 AC-5)", () => {
+  const t0 = Date.parse("2026-12-10T00:00:00Z");
+  const deferred = () => { let release!: () => void; const p = new Promise<void>((r) => { release = r; }); return { p, release }; };
+  it("two concurrent notices never write sent.json together, and the file holds both", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "rl452-")), "notify", "sent.json");
+    const calls: Notification[] = [];
+    const rl = rateLimited({ notify: async (x) => { calls.push(x); } }, { hours: 4, repeatHours: 24, path }, () => new Date(t0));
+    const a = { issue: 1, gate: "abandoned", label: "a", text: "t" };
+    const b = { issue: 0, gate: "standing", label: "filer:failed:spawn: spawn E2BIG with a longer label", text: "t" };
+    await Promise.all([rl.notify(a), rl.notify(b)]);
+    expect(writes452.maxOverlap.get(path)).toBe(1);
+    expect(Object.keys(JSON.parse(readFileSync(path, "utf8"))).sort()).toEqual(["0:standing:filer:failed:spawn: spawn E2BIG with a longer label", "1:abandoned:a"]);
+    expect(ex102(path + ".tmp")).toBe(false);
+    const after = rateLimited({ notify: async (x) => { calls.push(x); } }, { hours: 4, repeatHours: 24, path }, () => new Date(t0 + 3_600_000));
+    expect(await after.notify(a)).toEqual({ channel: "suppressed" });
+    expect(await after.notify(b)).toEqual({ channel: "suppressed" });
+    expect(calls).toHaveLength(2);
+  });
+  it("the file read after concurrent notices and a clear equals the final map", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "rl452-")), "sent.json");
+    const gate = deferred();
+    const rl = rateLimited({ notify: async () => { await gate.p; } }, { hours: 4, repeatHours: 24, path }, () => new Date(t0));
+    const a = { issue: 0, gate: "standing", label: "f:failed:x", text: "t" };
+    const b = { issue: 2, gate: "abandoned", label: "b", text: "t" };
+    const pa = rl.notify(a);
+    const pb = rl.notify(b);
+    await new Promise((r) => setTimeout(r, 0));
+    const pc = rl.clear!({ issue: 0, gate: "standing", labelPrefix: "f:failed:" });
+    gate.release();
+    await Promise.all([pa, pb, pc]);
+    expect(writes452.maxOverlap.get(path)).toBe(1);
+    expect(Object.keys(JSON.parse(readFileSync(path, "utf8")))).toEqual(["2:abandoned:b"]);
+    expect(ex102(path + ".tmp")).toBe(false);
   });
 });
 

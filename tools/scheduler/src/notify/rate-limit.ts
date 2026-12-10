@@ -34,10 +34,17 @@ export function rateLimited(inner: Notifier, opts: { hours: number; repeatHours:
   const get = () => (sent ??= load(opts.path));
   const windowMs = (gate: string) => (LASTING_GATES.includes(gate) ? opts.repeatHours : opts.hours) * 3_600_000;
   const longest = Math.max(opts.hours, opts.repeatHours) * 3_600_000;
-  const save = async (m: Map<string, number>) => {
-    const o: Record<string, string> = {};
-    for (const [k, t] of m) o[k] = new Date(t).toISOString();
-    await writeJsonAtomic(opts.path, o);
+  // Issue #452: one write queue per limiter, as the outbox's `locked`, so no two writes share `<path>.tmp`.
+  // The object is built when the write runs, so the last write holds the map's latest state. Errors are swallowed.
+  let tail: Promise<void> = Promise.resolve();
+  const save = (m: Map<string, number>): Promise<void> => {
+    const write = async () => {
+      const o: Record<string, string> = {};
+      for (const [k, t] of m) o[k] = new Date(t).toISOString();
+      await writeJsonAtomic(opts.path, o);
+    };
+    tail = tail.then(write).catch(() => {});
+    return tail;
   };
   return {
     async notify(n) {
@@ -48,7 +55,7 @@ export function rateLimited(inner: Notifier, opts: { hours: number; repeatHours:
       if (last !== undefined && now - last < windowMs(n.gate)) return { channel: "suppressed" };
       m.set(key, now);
       for (const [k, t] of m) if (now - t >= longest) m.delete(k);
-      const save_ = save(m).catch(() => {});
+      const save_ = save(m);
       let res: Awaited<ReturnType<Notifier["notify"]>>;
       try {
         res = await inner.notify(n);
@@ -57,7 +64,7 @@ export function rateLimited(inner: Notifier, opts: { hours: number; repeatHours:
         await save_;
         if (last === undefined) m.delete(key);
         else m.set(key, last);
-        await save(m).catch(() => {});
+        await save(m);
         throw e;
       }
       await save_;
@@ -70,7 +77,7 @@ export function rateLimited(inner: Notifier, opts: { hours: number; repeatHours:
       const m = await get();
       let changed = false;
       for (const k of [...m.keys()]) if (matches(k, sel)) { m.delete(k); changed = true; }
-      if (changed) await save(m).catch(() => {});
+      if (changed) await save(m);
       await inner.clear?.(sel);
     },
   };
