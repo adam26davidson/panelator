@@ -7,6 +7,7 @@ import { blockedMarker, childMarker, unblockedMarker } from "../src/children/mar
 import type { IssueComment } from "../src/github/types.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import type { IssueData, LabelEvent } from "../src/types.ts";
+import { SPLIT_D, SPLIT_S, splitDesigns, splitIssues } from "./helpers/split-tree.ts";
 
 const BOT = "panelator-pipeline[bot]";
 const D = "docs/delivery-system-design.md";
@@ -424,5 +425,60 @@ describe("liftFilerBlocks through the scan (spec 066 AC-7)", () => {
     expect(r.unblocked).toEqual([good.number]);
     expect(r.errors).toEqual([`#${bad.number}: unblock: nope`]);
     for (const i of [until, hand, stranger, other]) expect(gh.get(i.number).labels).toContain("blocked");
+  });
+});
+
+describe("a sibling split into a sub-design is done only when its children are (spec 209 AC-2)", () => {
+  let paths: ReturnType<typeof statePaths>;
+  let log: Record<string, unknown>[];
+  beforeEach(async () => {
+    paths = statePaths(mkdtempSync(join(tmpdir(), "children-")));
+    await ensureStateDirs(paths);
+    log = [];
+  });
+  const run = (gh: FakeGh, designs: Map<string, string>) =>
+    fileDesignChildren({ gh, paths, botLogin: BOT, now: () => new Date("2026-12-10T00:00:00Z"), log: (r) => log.push(r), designs });
+  const withAfter = (ref: string) => {
+    const d = splitDesigns();
+    d.set(SPLIT_D, d.get(SPLIT_D)!.replace("after: docs/designs/s.md", `after: ${ref}`));
+    return d;
+  };
+
+  for (const ref of [SPLIT_S, "a"]) {
+    it(`blocks b (after: ${ref}) while x is open, unblocks it once both close done, then does nothing`, async () => {
+      const designs = withAfter(ref);
+      const gh = new FakeGh(splitIssues("open", "done"));
+      const r1 = await run(gh, designs);
+      expect(r1.filed).toHaveLength(1);
+      const b = gh.get(r1.filed[0]!);
+      expect(b.title).toBe("Waits on the split child");
+      expect(b.labels).toContain("blocked");
+      expect(gh.comments.get(b.number)!.map((c) => c.body)).toEqual([
+        `Blocked until #10 are done (after: ${ref} in ${SPLIT_D}).\n\n${blockedMarker(SPLIT_D, "b")}`,
+      ]);
+
+      gh.get(12).labels = ["abandoned"];
+      gh.get(11).state = "closed";
+      expect((await run(gh, designs)).unblocked).toEqual([]);
+      expect(b.labels).toContain("blocked");
+
+      gh.get(12).labels = [];
+      expect((await run(gh, designs)).unblocked).toEqual([b.number]);
+      expect(b.labels).not.toContain("blocked");
+      const unblocked = (gh.comments.get(b.number) ?? []).filter((c) => c.body.includes(unblockedMarker(SPLIT_D, "b")));
+      expect(unblocked.map((c) => c.body)).toEqual([`Unblocked: #10 are done.\n\n${unblockedMarker(SPLIT_D, "b")}`]);
+
+      expect(await run(gh, designs)).toEqual({ filed: [], unblocked: [], errors: [] });
+      expect(gh.comments.get(b.number)).toHaveLength(2);
+    });
+  }
+
+  it("logs a nested spec child with no issue as child-after-unknown with its path", async () => {
+    const designs = splitDesigns();
+    designs.set(SPLIT_S, designs.get(SPLIT_S)! + "- `specs/300-z/spec.md`\n");
+    const gh = new FakeGh(splitIssues("done", "done"));
+    const r = await run(gh, designs);
+    expect(gh.get(r.filed[0]!).labels).not.toContain("blocked");
+    expect(log).toContainEqual({ kind: "child-after-unknown", design: SPLIT_D, slug: "b", ref: "specs/300-z/spec.md" });
   });
 });

@@ -10,7 +10,8 @@ import type { StatePaths } from "../state/paths.ts";
 import type { IssueData, LabelEvent } from "../types.ts";
 import { liftFilerBlocks } from "../filer/blocked.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
-import { blockedMarker, childMarker, isChildIssue, isDone, resolveChildIssue, unblockedMarker } from "./markers.ts";
+import { childJudge } from "./done.ts";
+import { blockedMarker, childMarker, isChildIssue, resolveChildIssue, unblockedMarker } from "./markers.ts";
 
 const BLOCKED = "blocked";
 const VALIDATED = "validated";
@@ -101,20 +102,22 @@ export async function fileDesignChildren(d: ChildrenDeps): Promise<ChildrenResul
     if (entries.length) planned.push({ design, entries, all });
   }
 
-  /** Who an `after:` reference is, and whether that sibling is done. */
+  // Spec 209 AC-2: one judgement per scan; an issue the scan files is open, so it changes no judgement.
+  const judge = childJudge(d.designs, issues, d.botLogin);
+
+  /** Who an `after:` reference is, and whether that sibling is done (a split sibling by its sub-design's children). */
   const sibling = (design: string, all: ChildEntry[], slug: string, ref: string, quiet: boolean): { label: string; done: boolean } => {
     const plannedSibling = all.find((e) => e.kind === "planned" && e.slug === ref);
-    if (plannedSibling) {
-      const r = resolveChildIssue(plannedSibling, design, issues, d.botLogin);
-      return { label: r.number !== null ? `#${r.number}` : ref, done: !!r.issue && !r.dead && isDone(r.issue) };
+    const fileSibling = plannedSibling ? undefined : all.find((e) => e.kind === "file" && e.path === ref);
+    const target = plannedSibling ?? fileSibling;
+    if (!target) {
+      if (!quiet) d.log({ kind: "child-after-unknown", design, slug, ref });
+      return { label: ref, done: true };
     }
-    const fileSibling = all.find((e) => e.kind === "file" && e.path === ref);
-    if (fileSibling?.issue !== undefined) {
-      const issue = issues.find((i) => i.number === fileSibling.issue);
-      return { label: `#${fileSibling.issue}`, done: !!issue && isDone(issue) };
-    }
-    if (!quiet) d.log({ kind: "child-after-unknown", design, slug, ref });
-    return { label: ref, done: true };
+    const number = plannedSibling ? resolveChildIssue(plannedSibling, design, issues, d.botLogin).number : (fileSibling!.issue ?? null);
+    const j = judge.entryDone(design, target);
+    if (!quiet) for (const u of j.unknown) d.log({ kind: "child-after-unknown", design, slug, ref: u });
+    return { label: number !== null ? `#${number}` : ref, done: j.done };
   };
 
   for (const { design, entries, all } of planned) {
