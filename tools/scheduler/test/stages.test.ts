@@ -350,6 +350,21 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(read("spec")).toContain("**Sensitive paths in section 4.**");
     expect(criteria).toMatch(/^9\. /m);
   });
+  it("spec.md, the spec profile and specs/README.md say a spec PR rewrites the siblings' after: and keeps the issue (spec 212 AC-3, AC-4)", () => {
+    const flat = (t: string) => t.replace(/\s+/g, " ");
+    const spec = flat(read("spec"));
+    const para = spec.slice(spec.indexOf("**A design's breakdown.**"), spec.indexOf("**A split.**"));
+    expect(para).toContain("rewrites every sibling `after:` that names the child's slug to the spec's path");
+    expect(para).toContain("names no sibling");
+    expect(para).toContain("is how the scheduler judges the child done");
+    expect(para).toContain("before the implementation exists");
+    expect(flat(readFileSync(`${agentsDir}/profiles/spec/instructions.md`, "utf8"))).toContain(
+      "with the file bullet, keeping `(issue #<n>)`, and rewrites each sibling's `after: <slug>` to the spec's path",
+    );
+    const readme = flat(readFileSync(`${agentsDir}/../specs/README.md`, "utf8"));
+    expect(readme).toContain("rewrites the siblings' `after:` references from the slug to the spec's path");
+    expect(readme).toContain("requires `issue #<n>` on a spec bullet named by an `after:`");
+  });
   it("every committed prompt renders with a full StageInput", () => {
     for (const d of Object.values(loadStageDefinitions(`${agentsDir}/stages`))) expect(() => renderPrompt(d.prompt, full)).not.toThrow();
   });
