@@ -62,7 +62,7 @@ add_custom_command(OUTPUT ${FONTS_C}
   DEPENDS ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf VERBATIM)
 add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${CORE}/pc_fb.c ${CORE}/pc_pacing.c
   ${CORE}/pc_pattern.c ${CORE}/pc_compose.c ${CORE}/pc_sha256.c ${CORE}/pc_lines.c ${CORE}/pc_net.c
-  ${CORE}/pc_cbor.c ${CORE}/pc_net_lines.c ${CORE}/wasm/pc_layer.c
+  ${CORE}/pc_cbor.c ${CORE}/pc_net_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
   ${CORE}/wasm/pc_text.c ${FONTS_C})
 target_include_directories(panelator_core PUBLIC ${CORE}/include ${CORE}/wasm)
 target_compile_options(panelator_core PRIVATE ${OURS})
@@ -109,6 +109,11 @@ add_executable(test_panelator_panel test_panelator_panel.c)
 target_link_libraries(test_panelator_panel PRIVATE panelator_core unity)
 target_compile_options(test_panelator_panel PRIVATE ${OURS})
 add_test(NAME panelator_panel COMMAND test_panelator_panel)
+
+add_executable(test_hub75 test_hub75.c)
+target_link_libraries(test_hub75 PRIVATE panelator_core unity)
+target_compile_options(test_hub75 PRIVATE ${OURS})
+add_test(NAME hub75 COMMAND test_hub75)
 
 add_executable(test_network test_network.c)
 target_link_libraries(test_network PRIVATE panelator_core unity)
