@@ -115,7 +115,10 @@ problem it finds, not only the first.
   schema; an unknown field is refused on decoding (`deny_unknown_fields`, so
   `additionalProperties: false` in the schema). Each limit of AC-2 to AC-6
   that a JSON Schema can express (lengths, ranges, patterns, item counts)
-  is in the emitted schema; the rest are checked by the type's `validate`.
+  is in the emitted schema, and the type's `validate` checks every limit
+  of AC-2 to AC-6, those the schema also expresses and the rules it cannot
+  state, so a value that passes `validate` also validates against its
+  schema.
   No directory of the crate is named `relay`, so the crate is not a
   sensitive path (`agents/sensitive-paths.txt`).
 
@@ -138,7 +141,9 @@ problem it finds, not only the first.
   | `z` | an integer -32768 to 32767; a higher `z` draws over a lower one, and equal `z` draw in array order, the later over the earlier (spec 107 AC-5) |
   | `config` | a JSON object, the placement's config values |
 
-  `ScreenConfig::validate` adds the rules a schema cannot state: placement
+  `ScreenConfig::validate` checks every limit of the two tables (an
+  integer out of its range, text that does not match its pattern, more
+  than 64 placements) and adds the rules a schema cannot state: placement
   ids are unique, `x + width <= panel.width` and `y + height <=
   panel.height`, and each placement's config has an RFC 8785 form (AC-7) of
   at most 8192 bytes. Given the accepted screen-config fixtures (AC-9), when
@@ -165,7 +170,8 @@ problem it finds, not only the first.
   | `config_ui` | reserved for custom config UI (product spec 7.4): absent or `null` in v0; any other value is refused |
 
   A feed or event `name` matches `^[a-z0-9][a-z0-9-]{0,31}$`.
-  `WidgetManifest::validate` adds: feed names are unique, event names are
+  `WidgetManifest::validate` checks every limit of the table, of the feed
+  and event names and of AC-4, and adds: feed names are unique, event names are
   unique, `min <= default <= max` in each dimension, and a manifest that is
   not `resizable` has `min`, `default` and `max` equal. Given the accepted
   manifest fixtures, when each is parsed and validated, then it passes;
@@ -198,8 +204,10 @@ problem it finds, not only the first.
     `screen`, a board screen: `panel` as in AC-2 and `placements`, at most
     64, each with `id`, `widget`, `x`, `y`, `width`, `height` and `z` as in
     AC-2 and `config`, the text of the placement's config in its RFC 8785
-    form (AC-7), at most 8192 bytes. `BoardScreen::validate` checks the
-    rules of AC-2 that a schema cannot state.
+    form (AC-7), at most 8192 bytes. `BoardScreen::validate` checks every
+    limit listed here and in AC-2 (counts, ranges, patterns, byte lengths)
+    and the rules of AC-2 that a schema cannot state; `decode_board_message`
+    checks the limits of a `hello` the same way.
 
   The encoding is one CBOR data item (RFC 8949): a map with text keys equal
   to the JSON names, `type` first, then the fields in the order the Rust
@@ -210,9 +218,12 @@ problem it finds, not only the first.
   `malformed` (not one well-formed data item), `trailing-bytes` (bytes after
   the item), `unknown-type` (a `type` the enum lacks; the error carries the
   name, so a receiver can skip a family it does not know), `shape` (a
-  missing, unknown or mistyped field, naming it) and `limit` (a rule of
-  `validate`, with its problems). A decoder accepts map members in any
-  order.
+  missing, unknown or mistyped field, naming it) and `limit` (a value of
+  the right type that breaks a limit or rule `validate` checks, such as an
+  integer out of range, text that does not match its pattern or is too
+  long, or more than 64 placements, with its problems; an integer too
+  large for its field's Rust type may be `shape` instead). A decoder
+  accepts map members in any order.
 
 - AC-7. **A config's text and the config push.** Given a screen config,
   when `BoardScreen::from_screen_config` converts it, then the result has
