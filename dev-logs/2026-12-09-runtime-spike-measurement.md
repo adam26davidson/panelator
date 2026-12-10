@@ -1081,7 +1081,9 @@ calls lines; the rule is unchanged). The firmware of `95adf8d` is that of
 default of the budget, which the `budget_us` input overrides; so these four
 runs at budget 16000 measure the judging firmware again. They do not
 replace the runs above in the choice or in *B*; they are its record with
-the lines, and each says below whether it agrees.
+the lines, and each says below whether it agrees. The two `spike-plus5`
+runs were dispatched from `95adf8d`, the two `spike` runs from `06c6be1`, a
+dev-log commit over it (the same firmware).
 
 The calls lines' trailing `copy_us` to `compose_us` fields are the
 profile's (`PANELATOR_WASM_PROFILE`), 0 because the profile is off.
@@ -1143,7 +1145,176 @@ panelator calls i=6 module=spike-clock hz=1 calls=227 us_avg=2462 us_max=2481 ov
 panelator calls i=7 module=spike-scroll hz=60 calls=13552 us_avg=625 us_max=1235 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
 ```
 
-Pending at this commit: aot `spike-plus5` (workflow run 48474113122, on `95adf8d`); interp and aot `spike` at 16000, dispatched from the commit that adds this line. Read them with `gh run view <id>`.
+**aot, `spike-plus5`** — workflow run 48474113122, check `hil-aot-spike-plus5-b16000`, https://github.com/adam26davidson/panelator/runs/148911829388, success:
+
+```
+== runtime-boot pass
+panelator runtime wamr=2.4.6 mode=aot mem=psram budget_us=16000 placements=8
+panelator module name=spike-clock sha256=62c2b5dd66b1ea0a41576993a9bdb7ecb28524e4eebd759be7036ac19305efcc
+panelator module name=spike-scroll sha256=57f072638f1e905909a7c6f95a45ce5b1e76a9a2166af076a56c5a622d7490bd
+panelator module name=spike-image sha256=a8c475fc659e6768297a62dda469102ca395b0b5f4ced38885776dcd67497ade
+panelator module name=overrun sha256=8801e2584f879a7bc42a9cc487a44a08270c698d3e88c8ba01e072512565ce32
+== golden-frames pass
+panelator conformance scenes=4 frames=31 errors=0 ms=3740
+== call-budget pass
+panelator budget budget_us=16000 ended_us=16307 result=overrun
+== spike-load pass
+spike-load mode=aot scene=spike-plus5 budget_us=16000 window_s=123 pass=true
+fps min=59.85 max=60.16
+rise late=0 overruns=0 rx=2460 tx=615
+max frame_us_max=23080 frame_us_avg=13450 widgets_us_max=13340 compose_us_max=8612 present_us_max=9531
+min free_heap=5552123 free_psram=5544884
+i=0 module=spike-image hz=30 calls=3688 us_avg_max=1481 us_max=2342
+i=1 module=spike-clock hz=1 calls=123 us_avg_max=2145 us_max=2559
+i=2 module=spike-scroll hz=60 calls=7376 us_avg_max=551 us_max=1050
+i=3 module=spike-clock hz=1 calls=123 us_avg_max=2330 us_max=2813
+i=4 module=spike-scroll hz=60 calls=7377 us_avg_max=497 us_max=1005
+i=5 module=spike-image hz=30 calls=3688 us_avg_max=1639 us_max=2491
+i=6 module=spike-clock hz=1 calls=123 us_avg_max=2326 us_max=2593
+i=7 module=spike-scroll hz=60 calls=7376 us_avg_max=570 us_max=1057
+lines:
+panelator status sha=95adf8d5c354db5bfbee96e8db2d96039a9a7d10 uptime_s=108 resets=0 free_heap=5555011 free_psram=5547772 frames=6223 late=21 fps=59.92 frame_us_max=23052 frame_us_avg=13426 widgets_us_max=12811 compose_us_max=8609 overruns=0 stopped=0 present_us_max=8916 flip_us_max=15608 net=up connects=3 rx=414 rx_bytes=425178 rx_malformed=0 tx=253 tx_bytes=16698 tx_skipped=0
+panelator calls i=0 module=spike-image hz=30 calls=3115 us_avg=1486 us_max=2157 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=105 us_avg=2117 us_max=2470 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=6227 us_avg=519 us_max=885 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=3 module=spike-clock hz=1 calls=105 us_avg=2276 us_max=2576 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=4 module=spike-scroll hz=60 calls=6228 us_avg=468 us_max=874 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=5 module=spike-image hz=30 calls=3117 us_avg=1638 us_max=2259 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=6 module=spike-clock hz=1 calls=105 us_avg=2327 us_max=2710 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=7 module=spike-scroll hz=60 calls=6231 us_avg=532 us_max=959 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=95adf8d5c354db5bfbee96e8db2d96039a9a7d10 uptime_s=169 resets=0 free_heap=5553687 free_psram=5546448 frames=9911 late=21 fps=59.95 frame_us_max=20243 frame_us_avg=13211 widgets_us_max=11396 compose_us_max=8281 overruns=0 stopped=0 present_us_max=9039 flip_us_max=15435 net=up connects=3 rx=1645 rx_bytes=1689415 rx_malformed=0 tx=561 tx_bytes=37026 tx_skipped=0
+panelator calls i=0 module=spike-image hz=30 calls=4959 us_avg=1448 us_max=2194 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=166 us_avg=2049 us_max=2060 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=9915 us_avg=515 us_max=922 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=3 module=spike-clock hz=1 calls=166 us_avg=2194 us_max=2213 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=4 module=spike-scroll hz=60 calls=9916 us_avg=457 us_max=948 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=5 module=spike-image hz=30 calls=4961 us_avg=1589 us_max=2491 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=6 module=spike-clock hz=1 calls=166 us_avg=2241 us_max=2254 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=7 module=spike-scroll hz=60 calls=9918 us_avg=528 us_max=969 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=95adf8d5c354db5bfbee96e8db2d96039a9a7d10 uptime_s=231 resets=0 free_heap=5555247 free_psram=5548008 frames=13600 late=21 fps=59.96 frame_us_max=23080 frame_us_avg=13188 widgets_us_max=12378 compose_us_max=8269 overruns=0 stopped=0 present_us_max=8743 flip_us_max=15567 net=up connects=3 rx=2874 rx_bytes=2951598 rx_malformed=0 tx=868 tx_bytes=57288 tx_skipped=0
+panelator calls i=0 module=spike-image hz=30 calls=6803 us_avg=1461 us_max=2078 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=228 us_avg=2132 us_max=2315 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=13603 us_avg=522 us_max=893 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=3 module=spike-clock hz=1 calls=228 us_avg=2267 us_max=2482 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=4 module=spike-scroll hz=60 calls=13605 us_avg=466 us_max=800 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=5 module=spike-image hz=30 calls=6805 us_avg=1569 us_max=2390 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=6 module=spike-clock hz=1 calls=228 us_avg=2308 us_max=2593 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=7 module=spike-scroll hz=60 calls=13607 us_avg=533 us_max=959 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+```
+
+**interp, `spike`** — workflow run 48475424776, check `hil-interp-b16000`, https://github.com/adam26davidson/panelator/runs/148914297875, success:
+
+```
+== runtime-boot pass
+panelator runtime wamr=2.4.6 mode=interp mem=psram budget_us=16000 placements=3
+panelator module name=spike-clock sha256=62c2b5dd66b1ea0a41576993a9bdb7ecb28524e4eebd759be7036ac19305efcc
+panelator module name=spike-scroll sha256=57f072638f1e905909a7c6f95a45ce5b1e76a9a2166af076a56c5a622d7490bd
+panelator module name=spike-image sha256=a8c475fc659e6768297a62dda469102ca395b0b5f4ced38885776dcd67497ade
+panelator module name=overrun sha256=8801e2584f879a7bc42a9cc487a44a08270c698d3e88c8ba01e072512565ce32
+== golden-frames pass
+panelator conformance scenes=4 frames=31 errors=0 ms=4002
+== call-budget pass
+panelator budget budget_us=16000 ended_us=16320 result=overrun
+== spike-load pass
+spike-load mode=interp scene=spike budget_us=16000 window_s=121 pass=true
+fps min=59.88 max=60.12
+rise late=0 overruns=0 rx=2428 tx=605
+max frame_us_max=11207 frame_us_avg=5630 widgets_us_max=6705 compose_us_max=2082 present_us_max=8628
+min free_heap=6670639 free_psram=6659300
+i=0 module=spike-image hz=30 calls=3642 us_avg_max=1587 us_max=2589
+i=1 module=spike-clock hz=1 calls=122 us_avg_max=2625 us_max=3696
+i=2 module=spike-scroll hz=60 calls=7284 us_avg_max=675 us_max=1308
+lines:
+panelator status sha=06c6be1af1554e6ae5e477d672c8470ebcbcef92 uptime_s=106 resets=0 free_heap=6670639 free_psram=6659300 frames=6092 late=18 fps=59.95 frame_us_max=9021 frame_us_avg=5640 widgets_us_max=4761 compose_us_max=2077 overruns=0 stopped=0 present_us_max=6289 flip_us_max=15622 net=up connects=3 rx=396 rx_bytes=406692 rx_malformed=0 tx=249 tx_bytes=16434 tx_skipped=0
+panelator calls i=0 module=spike-image hz=30 calls=3048 us_avg=1564 us_max=2313 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=102 us_avg=2348 us_max=2517 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=6095 us_avg=678 us_max=1148 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=06c6be1af1554e6ae5e477d672c8470ebcbcef92 uptime_s=166 resets=0 free_heap=6673783 free_psram=6662444 frames=9733 late=18 fps=60.00 frame_us_max=10800 frame_us_avg=5609 widgets_us_max=6295 compose_us_max=1994 overruns=0 stopped=0 present_us_max=6298 flip_us_max=15525 net=up connects=3 rx=1610 rx_bytes=1653470 rx_malformed=0 tx=552 tx_bytes=36432 tx_skipped=0
+panelator calls i=0 module=spike-image hz=30 calls=4868 us_avg=1549 us_max=2349 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=163 us_avg=2560 us_max=3536 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=9736 us_avg=656 us_max=1133 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=06c6be1af1554e6ae5e477d672c8470ebcbcef92 uptime_s=227 resets=0 free_heap=6673655 free_psram=6662444 frames=13376 late=18 fps=60.08 frame_us_max=8377 frame_us_avg=5552 widgets_us_max=4664 compose_us_max=2014 overruns=0 stopped=0 present_us_max=5685 flip_us_max=15557 net=up connects=3 rx=2824 rx_bytes=2900248 rx_malformed=0 tx=854 tx_bytes=56364 tx_skipped=1
+panelator calls i=0 module=spike-image hz=30 calls=6690 us_avg=1572 us_max=2442 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=224 us_avg=2327 us_max=2359 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=13379 us_avg=630 us_max=1114 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+```
+
+**aot, `spike`** — workflow run 48475450382, check `hil-aot-b16000`, https://github.com/adam26davidson/panelator/runs/148919302950, success:
+
+```
+== runtime-boot pass
+panelator runtime wamr=2.4.6 mode=aot mem=psram budget_us=16000 placements=3
+panelator module name=spike-clock sha256=62c2b5dd66b1ea0a41576993a9bdb7ecb28524e4eebd759be7036ac19305efcc
+panelator module name=spike-scroll sha256=57f072638f1e905909a7c6f95a45ce5b1e76a9a2166af076a56c5a622d7490bd
+panelator module name=spike-image sha256=a8c475fc659e6768297a62dda469102ca395b0b5f4ced38885776dcd67497ade
+panelator module name=overrun sha256=8801e2584f879a7bc42a9cc487a44a08270c698d3e88c8ba01e072512565ce32
+== golden-frames pass
+panelator conformance scenes=4 frames=31 errors=0 ms=3730
+== call-budget pass
+panelator budget budget_us=16000 ended_us=16325 result=overrun
+== spike-load pass
+spike-load mode=aot scene=spike budget_us=16000 window_s=121 pass=true
+fps min=59.8 max=60.13
+rise late=0 overruns=0 rx=2426 tx=607
+max frame_us_max=10425 frame_us_avg=5415 widgets_us_max=5835 compose_us_max=2087 present_us_max=7369
+min free_heap=6580711 free_psram=6571728
+i=0 module=spike-image hz=30 calls=3640 us_avg_max=1394 us_max=2202
+i=1 module=spike-clock hz=1 calls=121 us_avg_max=2328 us_max=2954
+i=2 module=spike-scroll hz=60 calls=7282 us_avg_max=531 us_max=1050
+lines:
+panelator status sha=06c6be1af1554e6ae5e477d672c8470ebcbcef92 uptime_s=101 resets=0 free_heap=6583775 free_psram=6574828 frames=5810 late=18 fps=60.20 frame_us_max=8826 frame_us_avg=5489 widgets_us_max=4931 compose_us_max=2081 overruns=0 stopped=0 present_us_max=6218 flip_us_max=15602 net=up connects=3 rx=286 rx_bytes=293722 rx_malformed=0 tx=221 tx_bytes=14586 tx_skipped=0
+panelator calls i=0 module=spike-image hz=30 calls=2907 us_avg=1394 us_max=2056 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=98 us_avg=2108 us_max=2216 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=5812 us_avg=540 us_max=957 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=06c6be1af1554e6ae5e477d672c8470ebcbcef92 uptime_s=161 resets=0 free_heap=6584047 free_psram=6575064 frames=9448 late=18 fps=60.08 frame_us_max=8282 frame_us_avg=5321 widgets_us_max=4573 compose_us_max=2003 overruns=0 stopped=0 present_us_max=5256 flip_us_max=15605 net=up connects=3 rx=1497 rx_bytes=1537419 rx_malformed=0 tx=524 tx_bytes=34584 tx_skipped=0
+panelator calls i=0 module=spike-image hz=30 calls=4726 us_avg=1373 us_max=1963 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=158 us_avg=2294 us_max=2437 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=9452 us_avg=497 us_max=949 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=06c6be1af1554e6ae5e477d672c8470ebcbcef92 uptime_s=222 resets=0 free_heap=6580879 free_psram=6571932 frames=13091 late=18 fps=59.91 frame_us_max=8004 frame_us_avg=5335 widgets_us_max=4052 compose_us_max=1899 overruns=0 stopped=0 present_us_max=5646 flip_us_max=15601 net=up connects=3 rx=2712 rx_bytes=2785224 rx_malformed=0 tx=828 tx_bytes=54648 tx_skipped=0
+panelator calls i=0 module=spike-image hz=30 calls=6547 us_avg=1382 us_max=2148 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=219 us_avg=2051 us_max=2057 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=13094 us_avg=519 us_max=873 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+```
+
+Each window's status lines say `net=up connects=3`: the relay was connected
+through the window, after `relay-reconnect`'s three connections.
+
+**The board's module lines against the browser's files (AC-11).** All four
+runs printed the same module lines, which equal, name by name, the SHA-256
+of each file `sdk/rust/build-widgets.sh` wrote to `target/widgets/` in the
+run whose golden tests passed under Node and in Chromium (the table in
+"AC-11"):
+
+| module | board, `panelator module` (all four runs) | `target/widgets/<module>.wasm` | equal |
+|---|---|---|---|
+| spike-clock | `62c2b5dd66b1ea0a41576993a9bdb7ecb28524e4eebd759be7036ac19305efcc` | `62c2b5dd66b1ea0a41576993a9bdb7ecb28524e4eebd759be7036ac19305efcc` | yes |
+| spike-scroll | `57f072638f1e905909a7c6f95a45ce5b1e76a9a2166af076a56c5a622d7490bd` | `57f072638f1e905909a7c6f95a45ce5b1e76a9a2166af076a56c5a622d7490bd` | yes |
+| spike-image | `a8c475fc659e6768297a62dda469102ca395b0b5f4ced38885776dcd67497ade` | `a8c475fc659e6768297a62dda469102ca395b0b5f4ced38885776dcd67497ade` | yes |
+
+The fourth module line, `overrun`, is the never-returning fixture of spec
+128 AC-14 that `call-budget` runs; it is not a widget and the browser does
+not run it. In `aot` the line is the hash of the `.wasm` that `wamrc`
+compiled (AC-4), so both modes print the same hashes.
+
+**Agreement with the runs that judged.** All four pass `spike-load` again,
+as on `17c608e`. The largest `us_max` of interp's `spike-plus5` window is
+4357 µs (spike-clock, i=6) against 4235 µs on `17c608e`: 1.25 × 4357 =
+5446.25 gives the same *B*, 5500 µs. Memory per added layer: interp, heap
+(6670639 − 5782923) / 5 = 177543 bytes, PSRAM (6659300 − 5773228) / 5 =
+177214 bytes; aot, heap (6580711 − 5552123) / 5 = 205717 bytes, PSRAM
+(6571728 − 5544884) / 5 = 205368 bytes (rounded down), within 0.1 % of the
+figures above.
+
+| | interp `spike` | aot `spike` | interp `spike-plus5` | aot `spike-plus5` |
+|---|---|---|---|---|
+| workflow run | 48475424776 | 48475450382 | 48474098717 | 48474113122 |
+| `spike-load` | pass | pass | pass | pass |
+| fps | 59.88-60.12 | 59.8-60.13 | 59.84-60.16 | 59.85-60.16 |
+| frame_us_avg (most) | 5630 | 5415 | 13766 | 13450 |
+| frame_us_max | 11207 | 10425 | 28419 | 23080 |
+| largest `us_max` | 3696 | 2954 | 4357 | 2813 |
+| least free_heap | 6670639 | 6580711 | 5782923 | 5552123 |
+| least free_psram | 6659300 | 6571728 | 5773228 | 5544884 |
 
 ## AC-10's confirmation runs
 
