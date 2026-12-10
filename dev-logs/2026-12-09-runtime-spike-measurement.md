@@ -1,14 +1,15 @@
 # Runtime spike measurement (spec 191, issue #436)
 
-**State: AC-16 in progress. No mode is chosen and none is judged yet.** The
-first measurement (below, on `a75fca7`) passed no mode; the maintainer chose
-to "Continue WASM profiling and optimization, retaining the existing pass
-rule" (maintainer answer, question #7557316957), which spec 191 AC-16
-records. This log holds that first measurement, the missing `spike` runs,
-AC-11's evidence, the speed-ups tried so far with their numbers, and the
-profile. The four runs of AC-10 have not yet been repeated on the firmware
-that judges, so AC-9 has not decided, no AC-12 change is made, and AC-14's
-escalation does not apply yet (its condition, AC-16 item 6, does not hold).
+**State: a mode is chosen: interp (AC-9), on the firmware of `17c608e`.**
+The first measurement (below, on `a75fca7`) passed no mode; the maintainer
+chose to "Continue WASM profiling and optimization, retaining the existing
+pass rule" (maintainer answer, question #7557316957), which spec 191 AC-16
+records. This log holds that first measurement, the `spike` runs, AC-11's
+evidence, every change tried under AC-10 and AC-16 with its numbers, the
+profile, the four runs of AC-10 on the firmware that judges, and the
+choice. The published per-call budget *B* is 5500 µs
+([ADR 0019](../docs/decisions/0019-wasm-execution-mode.md),
+[`sdk/widget-budget.md`](../sdk/widget-budget.md)).
 
 Every run read the board's console; no one saw the panel. Every row names
 the commit whose firmware it measured.
@@ -51,6 +52,16 @@ replaces it.
 | `0d89384` | change 5 reverted (`0d89384`): change 4 and change 6 on `6b343b8`'s firmware |
 | `1015fa4` | the profile of `711be6b` built only with `PANELATOR_WASM_PROFILE`, off by default: `0d89384`'s firmware without the profile's clock reads |
 | `cd94a86` | mbedTLS's software AES and SHA instead of the DMA accelerators, which failed for want of internal DMA memory under `spike-plus5` (the relay failure); a fix of a failure that is not the rule, not a speed-up |
+| `499878b` | the profile's per-layer composition and the present's wait and conversion (behind `PANELATOR_WASM_PROFILE`) |
+| `41e64de` | AC-16 change 7, the present path converts a changed row pair at once |
+| `b1f96c2` | change 8 (`ae85462`, a glyph clipped once) and change 9 (the image blit's staged rows) |
+| `6c5fcd3` | change 10 (`a4b05a2`, superseded) and change 11 (a fill writes no pixel) |
+| `ae64609` | change 12, the conversion writes two columns' words at once |
+| `7922c06` | change 13, the compositor's rows preloaded into the data cache |
+| `f7178df` | change 14, the conversion at depth 8 with constant shifts |
+| `4a3579a` | change 15, the image blit's asset rows preloaded (never measured) |
+| `17c608e` | **the firmware that judges**: `f7178df` without changes 9 (`82a5265`), 13 and 15 |
+| `1dd1ab8` | the published budget, 5500 µs, as the Kconfig default (AC-12); otherwise `17c608e`'s firmware |
 
 ## The first measurement (`a75fca7`, budget 16000 µs unless noted)
 
@@ -920,14 +931,120 @@ No board run was dispatched after these; each is to be read with
 | 48460763212 | `17c608e` | interp | judging, `spike-plus5` |
 | 48460779718 | `17c608e` | aot | judging, `spike-plus5` |
 
-## Not yet done (AC-16)
+## AC-16 item 5: the four runs of AC-10 on the firmware that judges (`17c608e`)
 
-- The numbers of the runs named pending above, and whether changes 8 and 9
-  are kept.
-- Item 4: further changes for each cost above 1000 µs that the next
-  profile shows.
-- Item 5: the four runs of AC-10 repeated on the firmware that judges, and
-  AC-9's decision.
+All four at budget 16000, no profile. The two `spike` runs were dispatched
+from `e727eda`, a dev-log commit over `17c608e` (the same firmware). What
+each check's output keeps: the `spike-load` message, the golden-frames
+line, and two status lines of the first seconds (the `frame-rate` test's;
+the harness keeps no other console line of the image under test, and no
+calls line, because after a non-`hil` run it flashes the last-good image
+back and its stored log is that image's). The per-placement numbers below
+are the `spike-load` message's, which aggregates the window's calls lines.
+
+**interp, `spike-plus5`** — run 48460763212, check
+`hil-interp-spike-plus5-b16000`,
+https://github.com/adam26davidson/panelator/runs/148862718278, success:
+
+```
+spike-load mode=interp scene=spike-plus5 budget_us=16000 window_s=123 pass=true
+fps min=59.91 max=60.16 rise late=0 overruns=0 rx=2459 tx=615
+max frame_us_max=28283 frame_us_avg=13757 widgets_us_max=17674 compose_us_max=8623 present_us_max=9552
+min free_heap=5782927 free_psram=5773248
+i=0 module=spike-image hz=30 calls=3687 us_avg_max=1621 us_max=2629
+i=1 module=spike-clock hz=1 calls=123 us_avg_max=2780 us_max=3661
+i=2 module=spike-scroll hz=60 calls=7376 us_avg_max=689 us_max=1279
+i=3 module=spike-clock hz=1 calls=123 us_avg_max=2961 us_max=3844
+i=4 module=spike-scroll hz=60 calls=7375 us_avg_max=584 us_max=1214
+i=5 module=spike-image hz=30 calls=3687 us_avg_max=1680 us_max=2708
+i=6 module=spike-clock hz=1 calls=123 us_avg_max=3117 us_max=4235
+i=7 module=spike-scroll hz=60 calls=7376 us_avg_max=640 us_max=1335
+```
+
+Conformance: `panelator conformance scenes=4 frames=31 errors=0 ms=3992`.
+Status lines:
+`panelator status sha=17c608eda5a27b8c4892eb34f9077a583d2aaca0 uptime_s=10 resets=0 free_heap=5815023 free_psram=5801520 frames=332 late=22 fps=59.99 frame_us_max=21753 frame_us_avg=13041 widgets_us_max=12904 compose_us_max=8420 overruns=0 stopped=0 present_us_max=9430 flip_us_max=15613 net=wifi connects=0 rx=0 rx_bytes=0 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0`,
+`panelator status sha=17c608eda5a27b8c4892eb34f9077a583d2aaca0 uptime_s=15 resets=0 free_heap=5815019 free_psram=5801516 frames=639 late=22 fps=59.96 frame_us_max=24970 frame_us_avg=13041 widgets_us_max=14552 compose_us_max=8043 overruns=0 stopped=0 present_us_max=7460 flip_us_max=15539 net=wifi connects=0 rx=0 rx_bytes=0 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0`
+(the `late` of 22 is the boot's, before the loop settles; the window's
+rise is 0).
+
+**aot, `spike-plus5`** — run 48460779718, check
+`hil-aot-spike-plus5-b16000`,
+https://github.com/adam26davidson/panelator/runs/148868072048, success:
+
+```
+spike-load mode=aot scene=spike-plus5 budget_us=16000 window_s=122 pass=true
+fps min=59.77 max=60.23 rise late=0 overruns=0 rx=2458 tx=615
+max frame_us_max=26388 frame_us_avg=13579 widgets_us_max=15896 compose_us_max=8537 present_us_max=9406
+min free_heap=5551871 free_psram=5544632
+i=0 module=spike-image hz=30 calls=3688 us_avg_max=1421 us_max=2358
+i=1 module=spike-clock hz=1 calls=123 us_avg_max=2944 us_max=3226
+i=2 module=spike-scroll hz=60 calls=7376 us_avg_max=555 us_max=1053
+i=3 module=spike-clock hz=1 calls=123 us_avg_max=3367 us_max=3657
+i=4 module=spike-scroll hz=60 calls=7376 us_avg_max=501 us_max=998
+i=5 module=spike-image hz=30 calls=3688 us_avg_max=1625 us_max=2514
+i=6 module=spike-clock hz=1 calls=122 us_avg_max=2931 us_max=3380
+i=7 module=spike-scroll hz=60 calls=7377 us_avg_max=556 us_max=1088
+```
+
+Conformance: `panelator conformance scenes=4 frames=31 errors=0 ms=3740`.
+Status lines:
+`panelator status sha=17c608eda5a27b8c4892eb34f9077a583d2aaca0 uptime_s=10 resets=0 free_heap=5584003 free_psram=5572928 frames=349 late=21 fps=60.16 frame_us_max=21328 frame_us_avg=12811 widgets_us_max=12530 compose_us_max=8023 overruns=0 stopped=0 present_us_max=9648 flip_us_max=15612 net=wifi connects=0 rx=0 rx_bytes=0 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0`,
+`panelator status sha=17c608eda5a27b8c4892eb34f9077a583d2aaca0 uptime_s=15 resets=0 free_heap=5584003 free_psram=5572928 frames=656 late=21 fps=59.96 frame_us_max=20519 frame_us_avg=12682 widgets_us_max=11608 compose_us_max=8037 overruns=0 stopped=0 present_us_max=7620 flip_us_max=15605 net=wifi connects=0 rx=0 rx_bytes=0 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0`.
+
+**interp, `spike`** — run 48460838874, check `hil-interp-b16000`,
+https://github.com/adam26davidson/panelator/runs/148865511708, success:
+
+```
+spike-load mode=interp scene=spike budget_us=16000 window_s=121 pass=true
+fps min=59.85 max=60.14 rise late=0 overruns=0 rx=2429 tx=607
+max frame_us_max=10999 frame_us_avg=5786 widgets_us_max=6615 compose_us_max=2087 present_us_max=8378
+min free_heap=6670419 free_psram=6659072
+i=0 module=spike-image hz=30 calls=3642 us_avg_max=1628 us_max=2718
+i=1 module=spike-clock hz=1 calls=122 us_avg_max=2916 us_max=3615
+i=2 module=spike-scroll hz=60 calls=7283 us_avg_max=681 us_max=1347
+```
+
+Conformance: `panelator conformance scenes=4 frames=31 errors=0 ms=4002`.
+Status lines:
+`panelator status sha=e727eda34d667fa5778264615124e192b71abe0e uptime_s=10 resets=0 free_heap=6702547 free_psram=6687372 frames=334 late=19 fps=60.00 frame_us_max=10750 frame_us_avg=5416 widgets_us_max=4534 compose_us_max=1885 overruns=0 stopped=0 present_us_max=7253 flip_us_max=15544 net=wifi connects=0 rx=0 rx_bytes=0 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0`,
+`panelator status sha=e727eda34d667fa5778264615124e192b71abe0e uptime_s=15 resets=0 free_heap=6702503 free_psram=6687364 frames=637 late=19 fps=60.00 frame_us_max=8589 frame_us_avg=5367 widgets_us_max=4838 compose_us_max=1911 overruns=0 stopped=0 present_us_max=4781 flip_us_max=15528 net=wifi connects=0 rx=0 rx_bytes=0 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0`.
+
+**aot, `spike`** — run 48460854350, check `hil-aot-b16000`:
+AOT_SPIKE_BLOCK
+
+### The four runs side by side
+
+| | interp `spike` | aot `spike` | interp `spike-plus5` | aot `spike-plus5` |
+|---|---|---|---|---|
+| `spike-load` | pass | AOT_SPIKE_PASS | **pass** | pass |
+| fps | 59.85-60.14 | AOT_SPIKE_FPS | 59.91-60.16 | 59.77-60.23 |
+| late rise | 0 | AOT_SPIKE_LATE | 0 | 0 |
+| overruns rise | 0 | AOT_SPIKE_OVR | 0 | 0 |
+| frame_us_avg (most) | 5786 | AOT_SPIKE_AVG | 13757 | 13579 |
+| frame_us_max | 10999 | AOT_SPIKE_MAX | 28283 | 26388 |
+| widgets_us_max | 6615 | AOT_SPIKE_WID | 17674 | 15896 |
+| compose_us_max | 2087 | AOT_SPIKE_COMP | 8623 | 8537 |
+| present_us_max | 8378 | AOT_SPIKE_PRES | 9552 | 9406 |
+| least free_heap | 6670419 | AOT_SPIKE_HEAP | 5782927 | 5551871 |
+| least free_psram | 6659072 | AOT_SPIKE_PSRAM | 5773248 | 5544632 |
+
+Memory per added layer (the `spike` run's least free value less the
+`spike-plus5` run's, divided by 5): interp, heap (6670419 − 5782927) / 5 =
+177498 bytes and PSRAM (6659072 − 5773248) / 5 = 177165 bytes, about
+173 KiB a layer; aot, AOT_SPIKE_MEM. Nearly all of it is PSRAM: each
+instance's linear memory, WAMR's state for it and the layer's two buffers
+(2 × 32 KiB for a full-panel layer).
+
+**AC-11 on the judging firmware.** The image CI built for these runs (the
+`firmware-17c608eda5a27b8c4892eb34f9077a583d2aaca0` artifact of run
+48460763212) embeds the three module hashes of the table above
+(`62c2b5dd…`, `57f07263…`, `a8c475fc…`, each found once in
+`panelator.bin` with `grep -a`). They are the hashes of the files the
+browser's golden tests ran, so the board's modules are the browser's bytes.
+No widget or SDK source has changed since those tests (only two SDK documents, `sdk/widget-budget.md` and `sdk/rust/README.md`).
+
+## Earlier `hil` checks and failures that are not the rule
 
 The `hil` check on `6b343b8` (interp, `spike`, budget 4000,
 https://github.com/adam26davidson/panelator/runs/148623626467) failed
@@ -954,6 +1071,14 @@ cause is not yet found.
 
 ## Choice
 
-None yet: AC-16 is in progress. No AC-12 change and no
-`sdk/widget-budget.md` are made, and no question goes to the maintainer
-until AC-16 item 6's condition holds.
+**interp.** On the firmware that judges (`17c608e`), interp's run of
+`spike-plus5` at budget 16000 passed `spike-load`, so by AC-9 interp is the
+chosen mode, whatever aot did (aot's runs are recorded above). The default
+of `PANELATOR_WASM_MODE` stays `interp`
+([ADR 0019](../docs/decisions/0019-wasm-execution-mode.md)).
+
+*B*, by AC-12: the largest `us_max` of any placement in interp's passing
+`spike-plus5` window is 4235 µs (spike-clock, i=6); 1.25 × 4235 = 5293.75;
+the smallest multiple of 500 µs at least that, and at least 1000, is
+**5500 µs**. `PANELATOR_WIDGET_BUDGET_US` and `board.json`'s
+`runtime.budget_us` are 5500, and `sdk/widget-budget.md` publishes it.

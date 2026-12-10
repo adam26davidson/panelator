@@ -61,7 +61,11 @@ drew. In the same window the longest composition of all eight layers took
 
 ## Memory
 
-Each added full-panel layer costs MEMORY_PER_LAYER, the difference between
-the `spike` and `spike-plus5` runs' least free values, divided by 5. A
+Each added full-panel layer cost about 173 KiB in the interpreter: 177,498
+bytes of heap and 177,165 bytes of PSRAM. That is the difference between the
+`spike` and `spike-plus5` runs' least free values, divided by 5. Nearly all
+of it is PSRAM: the instance's linear memory, WAMR's state for it, and the
+layer's two buffers (2 × 32 KiB for a full panel). With eight layers the
+board still had 5,773,248 bytes of PSRAM free. A
 widget's linear memory is at most the ABI's 4 pages (256 KiB,
 [widget ABI](../docs/widget-abi.md)).
