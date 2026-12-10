@@ -92,7 +92,7 @@ exist").
   Nothing else in the file changes. `infra` is no longer offered: no area of
   the repository maps to it, and its profile's spec will give it one.
 
-- AC-2. Amended by [213-plan-waits-for-predecessor-issues](../213-plan-waits-for-predecessor-issues/spec.md) AC-2: a `waiting` result carries no `domain` and skips the check. **The I4 check accepts only an implementation profile.** Given a plan
+- AC-2. **The I4 check accepts only an implementation profile.** Given a plan
   result without `escalation` whose `domain` is not among the implementation
   profiles, when the chain driver handles the plan stage's result, then it
   returns `stage_failed` for `plan`, as today. The implementation profiles are
