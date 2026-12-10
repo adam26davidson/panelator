@@ -354,7 +354,7 @@ AC-1's, built by AC-7.
   `token.json` present. The probe never reads `app.private_key_path`: given
   the store has the test key and the configuration path holds a different
   valid key, then the probe's JWT verifies against the test key.
-- AC-3. **`cred set` reports whether the key it stored works.** Given `cred
+- AC-3. Amended by [208-catalogue-steps-numbered-once](../208-catalogue-steps-numbered-once/spec.md) AC-2: the `setup` steps printed after a failed check are numbered by the command, `1. ` onward. **`cred set` reports whether the key it stored works.** Given `cred
   set github-app-key` with the test key on stdin, then the blob is written,
   the index entry has `set_by: maintainer`, the probe runs over the stored
   blob, `last_checked_at` is set and `last_check` is `ok`, the command
