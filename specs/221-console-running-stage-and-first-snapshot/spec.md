@@ -100,13 +100,22 @@ Vitest with Testing Library and a faked `GET /state`.
 *The stage list* is `plan, implement, verify, review, fix, merge`, in that
 order (spec 051 AC-2). *The running stage* of a claim on the issue track is
 the one spec 051's build already marks `running`: the claim's `stage`, the
-asking stage during a question check, `plan` for a claim at `claimed`. *The
-claim's trail* is every `chain.transition` event (spec 026 AC-2) whose
-`issue` is the claim's issue and whose `at` is not before the claim's
-`started_at`, in the order the store holds them. A stage is *entered* by a
+asking stage during a question check, `plan` for a claim at `claimed`.
+*The chain's start* is the newest `chain.transition` event (spec 026 AC-2)
+of the claim's issue whose `from` is `claimed`: the chain's first step,
+which a fresh claim takes and a resumed one does not. A claim that continues
+an earlier one after a maintainer's answer or an unblock is a new claim
+with a new `started_at` (the pause and the block remove the claim, the
+resume writes one), and its own first transition leaves `paused` or
+`blocked`; the chain's start is still the transition that began the chain,
+before the pause. *The claim's trail* is every `chain.transition` event
+whose `issue` is the claim's issue and whose `at` is not before the
+chain's start, in the order the store holds them; when the issue has no
+transition from `claimed`, the trail is empty. A stage is *entered* by a
 transition whose `to` is its name and *left* by one whose `from` is its
-name. A claim's *runs* are its usage records, as today: those of its issue
-that started at or after its `started_at`.
+name. A claim's *runs* are its issue's usage records that started at or
+after the chain's start when the trail is not empty, and those that started
+at or after the claim's `started_at` when it is empty (as today).
 
 **The snapshot**
 
@@ -135,6 +144,14 @@ that started at or after its `started_at`.
   | plan, implement, verify, review, merge | merge | done | done | done | done | pending | running |
   | plan, implement, verify (red), fix, verify, review, merge | merge | done | done | done | done | pending | running |
   | plan, verify, review (a trail that never enters implement) | review | done | pending | done | running | pending | pending |
+  | plan, implement, verify, review, (paused, review), fix: review asked, the maintainer answered, the resumed claim's review sent the chain to fix | fix | done | done | done | done | running | pending |
+  | plan, implement, verify (red), fix, (blocked, verify), review: fix's PR blocked, then unblocked | review | done | done | done | pending | pending | pending |
+
+  A pause or a block is not a stage of the list: the rows with one hold the
+  transitions into and out of it in their trail, and the stages entered
+  before it count as entered. In the last row the second verify passed, so
+  verify reads `done`, and fix, listed after the running review, reads
+  `pending` as every stage after the running one does.
 
   In the second row a review whose newest run ended `failed` or `timeout`
   reads `failed`, as it does today. *(agent's call: rule 1 comes first, so
@@ -142,14 +159,20 @@ that started at or after its `started_at`.
   `pending`: the bar shows the chain's current pass, and the failure is in
   the run records and the claim's history.)*
 - AC-2. **Without a trail, the earlier rule.** Given a claim on the issue
-  track whose trail is empty (the event index does not exist, cannot be
-  opened or read, or holds no transition of the claim), then each stage
+  track whose trail is empty (the event index file does not exist;
+  `openIndex` or the query of the trail throws, as it does when a lock
+  outlasts the index's busy timeout or a month file of the store cannot be
+  read; or the index holds no transition of the issue from `claimed`), then
+  each stage
   before the running one is `failed` when the newest of the claim's runs of
   it has an outcome other than `ok` and `done` otherwise, as before this
   spec. No error is thrown and the snapshot is valid against the schema
   (spec 051 AC-2, "a missing source is null or empty, never an error"). The
   existing tests of `current` in `tools/scheduler/test/console.test.ts`,
-  which write no events, pass unchanged.
+  which write no events, pass unchanged. An index file that is not a
+  database is not this case: `openIndex` deletes it and rebuilds it from the
+  store's month files (spec 026 AC-3), so the build reads the whole trail
+  and AC-1 applies.
 - AC-3. **Nothing else in the snapshot changes.** Given any state
   directory, then every field of the snapshot but the `status` of stages
   before the running one of an issue-track claim is what it was, the four
@@ -290,11 +313,20 @@ that loads them on open is current at each build.
   `fix` and at `merge` with the transitions of each row of AC-1's table
   recorded in the event store and assert the six statuses of that row; one
   more gives the second row's review a newest run with outcome `failed`
-  and asserts `review: failed`.
-- AC-2: the existing tests of `current` pass unchanged, and a test with a
-  claim, runs and an event index that cannot be read (a file that is not a
-  database at the index's path) asserts the earlier statuses and a valid
-  snapshot.
+  and asserts `review: failed`. The rows with a pause and a block are built
+  as the service leaves them: the claim's `started_at` is after the pause
+  or the block ended, the transitions before it are in the store, and the
+  test asserts the row's statuses, plan, implement and verify among them.
+- AC-2: the existing tests of `current` pass unchanged. A test with a
+  claim, runs with a failed review, the claim's transitions in the store, an
+  existing index file, and an entry in the events directory with a month
+  file's name that is a directory holding a file (so its size is not
+  zero on any file system, and `openIndex` throws when it reads it to load
+  the store) asserts the earlier statuses (`failed` review, `done` for the rest
+  before the running stage), that the build does not throw, and a valid
+  snapshot. A second test puts a file that is not a database at the index's
+  path with the claim's transitions in the store and asserts AC-1's
+  statuses for that trail.
 - AC-3: a test asserts the snapshot of a state directory with a trail is
   valid against `console-state` and that the event store's files are
   byte for byte the same after the build.
