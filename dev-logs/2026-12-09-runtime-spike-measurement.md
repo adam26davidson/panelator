@@ -712,7 +712,27 @@ out bytes are equal; the golden frames pass on the host.
 
 Runs (no profile): interp run 48449139453, aot run 48449153919. Profiling
 runs over it (commit `8509122`, reverted by `f07a95c`; never judging):
-interp 48449226415, aot 48449239311. All pending when this was written.
+interp 48449226415, aot 48449239311.
+
+The interp profiling run (48449226415,
+https://github.com/adam26davidson/panelator/runs/148831977218; profile on,
+so it does not judge):
+`spike-load mode=interp scene=spike-plus5 budget_us=16000 window_s=123 pass=false`;
+fps 59.53-60.12, late rose 14, overruns 0, rx 2452, tx 604, frame_us_max
+31183, frame_us_avg 15861, widgets_us_max 18392, compose_us_max 8681,
+present_us_max 11634, min free_heap 5782847, free_psram 5773296; scroll
+calls 7388 (condition 5 holds). Only condition 3 failed: `late rose by 14,
+at most 3`. Its profile (µs per frame, one interval): widgets 3528,
+composition 6802, present wait 1067 (max 6965), conversion 4200 (max 5227),
+rest 40. Per layer, call / draw / text / image / composition: scroll i=4
+526 / 1 / 243 / 0 / 1119 and i=7 574 / 1 / 280 / 0 / 1128 (were 1075 / 519 /
+188 / 0 / 1794 and 1130 / 560 / 190 / 0 / 1799); clock i=3 2799 / 450 /
+1390 / 0 / 582 and i=6 2820 / 464 / 1371 / 0 / 588 (were 2879 / 866 / 1140 /
+0 / 911 and 2867 / 865 / 1121 / 0 / 914); images unchanged (1595 and 1608 a
+call, composition 823 and 1792). So the fills' writes are gone (draw_us
+about 0 for the scrolls, halved for the clocks), and composition fell by
+about 1.9 ms a frame. The conversion, at about 4.2 ms, is now the largest
+cost after composition.
 
 ### Change 12: the conversion writes two columns' words at once (`ae64609`, `pc_hub75.c`)
 
