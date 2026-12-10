@@ -130,7 +130,7 @@ of them); a reply to one is handled by spec 099 AC-7.
 
 **The outbox** (spec 099 AC-6, amended; spec 068 AC-4, amended)
 
-- AC-2. **A notice the chat cannot take is queued, not dropped.** Given a
+- AC-2. Amended by [206-refused-alert-does-not-block-outbox](../206-refused-alert-does-not-block-outbox/spec.md) AC-3: a fresh notice whose send the Bot API refuses as a bad request (400, not naming the chat) is logged with `channel: "log"` and `telegram-send-refused`, not queued. **A notice the chat cannot take is queued, not dropped.** Given a
   notification for a gate AC-1 sends, when Telegram is off (`deps.telegram()`
   returns null) or the send throws, then the notice is appended to the outbox
   `telegram/outbox.json` (`StatePaths.telegramOutbox`, a JSON array written
@@ -150,7 +150,7 @@ of them); a reply to one is handled by spec 099 AC-7.
   `telegram-send-failed` line stays once per outage, as spec 099 AC-6 says,
   and the `failing` flag is reset by the first send that succeeds, a flush's
   or a fresh notice's.
-- AC-3. **The outbox is sent when the channel is back.** `TelegramNotifier`
+- AC-3. Amended by [206-refused-alert-does-not-block-outbox](../206-refused-alert-does-not-block-outbox/spec.md) AC-2: an entry whose send the Bot API refuses as a bad request (400, not naming the chat) is dropped with a `telegram-outbox-refused` line carrying its text and the flush goes on to the next entry, and every message is cut to Telegram's 4096-character limit (its AC-1). **The outbox is sent when the channel is back.** `TelegramNotifier`
   gains `flush(): Promise<number>` (the number sent), forwarded unchanged by
   `recordedNotifier` and `rateLimited`, so `Notifier` gains an optional
   `flush`. Given the outbox is non-empty and `deps.telegram()` returns a

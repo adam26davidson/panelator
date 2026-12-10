@@ -212,7 +212,7 @@ credentials file of AC-1 is present and valid at service start.
   harness, model and session id, and its worktree. The question check's
   session is never recorded (it is independent and does not resume). Given a
   question from verify (spec 006 AC-17), then `session` is null.
-- AC-13. **Every reply goes first to the session that asked.** Given a
+- AC-13. Amended by [205-resumed-run-sees-moved-main](../205-resumed-run-sees-moved-main/spec.md) AC-4: the reply prompt also carries, after the answer, a note on how the worktree stands against an `origin/main` that moved since the stage asked. **Every reply goes first to the session that asked.** Given a
   reply to a question with a recorded `session` (AC-12), then the chain does
   not take the spec 006 section 4 `paused` row yet. The asking stage runs as
   a continuation of that session in the same worktree: the Claude adapter

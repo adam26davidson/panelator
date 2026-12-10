@@ -432,3 +432,146 @@ describe("rateLimited serializes its saves (issue #452, spec 102 AC-5)", () => {
     expect(ex102(path + ".tmp")).toBe(false);
   });
 });
+
+// ---- spec 206 ----
+import { CUT_SUFFIX, MESSAGE_MAX, fitMessage, isRefusal } from "../src/notify/telegram.ts";
+import { TelegramApiError } from "../src/telegram/client.ts";
+
+describe("TelegramNotifier refusals and the message limit (spec 206)", () => {
+  /** `refuse(call)` decides, per 1-based call, what the stub throws; undefined accepts. */
+  function stub206(refuse: (call: number) => Error | undefined = () => undefined) {
+    const sent: { text: string; replyTo?: number; markup?: unknown }[] = [];
+    let calls = 0;
+    const state = { refuse };
+    const chan = { sendReply: async (text: string, replyTo?: number, markup?: unknown) => {
+      calls++;
+      const err = state.refuse(calls);
+      if (err) throw err;
+      sent.push({ text, replyTo, markup });
+      return 100 + sent.length;
+    } } as unknown as TelegramChannel;
+    return { chan, sent, state, calls: () => calls };
+  }
+  const tooLong = () => new TelegramApiError(400, "Bad Request: message is too long", true);
+  const chatNotFound = () => new TelegramApiError(400, "Bad Request: chat not found", true);
+  function setup(c: { current: TelegramChannel | null }) {
+    const dir = mkdtempSync(join(tmpdir(), "ob206-"));
+    const logs: Record<string, unknown>[] = [];
+    const service = join(dir, "service.log");
+    const clock = { v: Date.parse("2026-12-10T10:00:00Z") };
+    const tn = TelegramNotifier(new LogNotifier(service), { telegram: () => c.current, alertsPath: join(dir, "alerts.json"), outboxPath: join(dir, "outbox.json"), now: () => new Date(clock.v), log: (r) => logs.push(r) });
+    const box = () => readOutbox(join(dir, "outbox.json"));
+    const lines = () => rd102(service, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    return { dir, logs, tn, box, lines, clock };
+  }
+  const ab = (label: string, text = "t") => ({ issue: 5, gate: "abandoned", label, text });
+
+  it("AC-1: a long direct message is cut to exactly the limit, the log keeps the full text", async () => {
+    const s = stub206(); const t = setup({ current: s.chan });
+    const long = "x".repeat(5000);
+    expect(await t.tn.notify(ab("a", long))).toEqual({ channel: "telegram" });
+    const m = s.sent[0]!.text;
+    expect(MESSAGE_MAX).toBe(4096);
+    expect(m).toHaveLength(4096);
+    expect(m.endsWith(CUT_SUFFIX)).toBe(true);
+    expect(m.startsWith("abandoned: a #5\n\n")).toBe(true);
+    expect(s.sent[0]!.markup).toBeUndefined();
+    expect(t.lines()[0]).toMatchObject({ kind: "notify", channel: "telegram", text: long });
+  });
+  it("AC-1: a long queued message is cut on the flush with its queued line; the outbox kept the full text", async () => {
+    const c = { current: null as TelegramChannel | null };
+    const t = setup(c);
+    const long = "y".repeat(5000);
+    await t.tn.notify(ab("a", long));
+    expect((await t.box())[0]!.text).toBe(long);
+    const s = stub206(); c.current = s.chan;
+    expect(await t.tn.flush!()).toBe(1);
+    const m = s.sent[0]!.text;
+    expect(m).toHaveLength(4096);
+    expect(m.startsWith("abandoned: a #5\nqueued 2026-12-10T10:00:00.000Z\n\n")).toBe(true);
+    expect(m.endsWith(CUT_SUFFIX)).toBe(true);
+  });
+  it("AC-1: a message of exactly the limit is unchanged; a cut inside a surrogate pair keeps no lone half", async () => {
+    const exact = "z".repeat(4096);
+    expect(fitMessage(exact)).toBe(exact);
+    expect(fitMessage("short")).toBe("short");
+    const keep = MESSAGE_MAX - CUT_SUFFIX.length;
+    // one ASCII char puts the high half of a pair at the last kept index when `keep` is odd, else none needed
+    const pad = keep % 2 === 1 ? "" : "a";
+    const emoji = pad + "😀".repeat(3000);
+    const out = fitMessage(emoji);
+    expect(out).toHaveLength(4095);
+    expect(out.endsWith(CUT_SUFFIX)).toBe(true);
+    expect(out.isWellFormed()).toBe(true);
+    const s = stub206(); const t = setup({ current: s.chan });
+    // direct form: heading "abandoned: e #5\n\n" is 17 units; pad so the cut lands inside a pair
+    const head = "abandoned: e #5\n\n".length;
+    const p2 = (keep - head) % 2 === 1 ? "" : "a";
+    await t.tn.notify(ab("e", p2 + "😀".repeat(3000)));
+    expect(s.sent[0]!.text).toHaveLength(4095);
+    expect(s.sent[0]!.text.isWellFormed()).toBe(true);
+  });
+  it("AC-2: isRefusal accepts only a Bot API 400 not about the chat", () => {
+    expect(isRefusal(tooLong())).toBe(true);
+    expect(isRefusal(new TelegramApiError(400, "Bad Request: message is too long", false))).toBe(false);
+    for (const code of [401, 403, 429, 500]) expect(isRefusal(new TelegramApiError(code, "Bad Request: message is too long", true))).toBe(false);
+    expect(isRefusal(chatNotFound())).toBe(false);
+    expect(isRefusal(new TelegramApiError(400, "Bad Request: group CHAT was upgraded", true))).toBe(false);
+    expect(isRefusal(new Error("boom"))).toBe(false);
+    expect(isRefusal(undefined)).toBe(false);
+  });
+  it("AC-2: a refused middle entry is dropped and logged; the flush goes on", async () => {
+    const c = { current: null as TelegramChannel | null };
+    const t = setup(c);
+    await t.tn.notify(ab("a", "ta")); await t.tn.notify(ab("b", "tb")); await t.tn.notify(ab("c", "tc"));
+    const s = stub206((n) => (n === 2 ? tooLong() : undefined)); c.current = s.chan;
+    expect(await t.tn.flush!()).toBe(2);
+    expect(s.sent.map((m) => m.text.split("\n")[0])).toEqual(["abandoned: a #5", "abandoned: c #5"]);
+    expect(await t.box()).toEqual([]);
+    const refused = t.logs.filter((l) => l.kind === "telegram-outbox-refused");
+    expect(refused).toEqual([{ kind: "telegram-outbox-refused", identity: "5:abandoned:b", queued_at: "2026-12-10T10:00:00.000Z", repeats: 1, error: tooLong().message, text: "tb" }]);
+    expect(t.logs.filter((l) => l.kind === "telegram-send-failed")).toHaveLength(0);
+    expect(await readAlertIds(join(t.dir, "alerts.json"))).toEqual([101, 102]);
+  });
+  it("AC-2: after a refusal, a non-refusal failure stops the flush as before", async () => {
+    const c = { current: null as TelegramChannel | null };
+    const t = setup(c);
+    await t.tn.notify(ab("a")); await t.tn.notify(ab("b")); await t.tn.notify(ab("c"));
+    const s = stub206((n) => (n === 1 ? tooLong() : n === 2 ? new Error("down") : undefined)); c.current = s.chan;
+    expect(await t.tn.flush!()).toBe(0);
+    expect((await t.box()).map((e) => e.label)).toEqual(["b", "c"]);
+    expect(t.logs.filter((l) => l.kind === "telegram-send-failed")).toHaveLength(1);
+  });
+  it("AC-3: a refused fresh notice is logged, not queued; the next one goes out at once", async () => {
+    const s = stub206(() => tooLong()); const t = setup({ current: s.chan });
+    expect(await t.tn.notify(ab("a"))).toEqual({ channel: "log" });
+    expect(await t.box()).toEqual([]);
+    expect(t.logs.filter((l) => l.kind === "telegram-send-refused")).toEqual([{ kind: "telegram-send-refused", identity: "5:abandoned:a", error: tooLong().message }]);
+    expect(t.logs.filter((l) => l.kind === "telegram-send-failed")).toHaveLength(0);
+    expect(t.lines().map((l) => l.channel)).toEqual(["log"]);
+    s.state.refuse = () => undefined;
+    expect(await t.tn.notify(ab("b"))).toEqual({ channel: "telegram" });
+    expect(s.sent).toHaveLength(1);
+  });
+  it("AC-4: a 400 about the chat is an outage: queued, and the flush stops at the head", async () => {
+    const s = stub206(() => chatNotFound()); const c = { current: s.chan as TelegramChannel | null }; const t = setup(c);
+    expect(await t.tn.notify(ab("a"))).toEqual({ channel: "queued" });
+    expect(await t.tn.notify(ab("b"))).toEqual({ channel: "queued" });
+    expect(await t.tn.flush!()).toBe(0);
+    expect((await t.box()).map((e) => e.label)).toEqual(["a", "b"]);
+    expect(t.logs.filter((l) => l.kind === "telegram-send-failed")).toHaveLength(1);
+    expect(t.logs.filter((l) => String(l.kind).endsWith("-refused"))).toHaveLength(0);
+  });
+  it("AC-5: the issue's case: a head entry refused for length no longer holds back the rest", async () => {
+    const c = { current: null as TelegramChannel | null };
+    const t = setup(c);
+    await t.tn.notify(ab("first", "f")); await t.tn.notify(ab("second", "s"));
+    const s = stub206((n) => (n === 1 ? tooLong() : undefined)); c.current = s.chan;
+    expect(await t.tn.flush!()).toBe(1);
+    expect(s.sent.map((m) => m.text.split("\n")[0])).toEqual(["abandoned: second #5"]);
+    expect(await t.box()).toEqual([]);
+    expect(t.logs.filter((l) => l.kind === "telegram-outbox-refused")).toMatchObject([{ identity: "5:abandoned:first" }]);
+    expect(await t.tn.notify(ab("third"))).toEqual({ channel: "telegram" });
+    expect(s.sent.at(-1)!.text.split("\n")[0]).toBe("abandoned: third #5");
+  });
+});
