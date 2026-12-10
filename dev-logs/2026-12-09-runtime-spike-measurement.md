@@ -649,9 +649,16 @@ Its numbers (no profile), against the same firmware without it (`4927966`
   compose_us_max 10945, present_us_max 9621 (was 10538), overruns 0; scroll
   calls 6667-6668 where 6588 are needed, so condition 5 now holds;
   conditions 2 and 3 failed.
-- aot, run 48445202069: pending when this was written.
+- aot, run 48445202069,
+  https://github.com/adam26davidson/panelator/runs/148820224223, failure by
+  the rule:
+  `spike-load mode=aot scene=spike-plus5 budget_us=16000 window_s=123 pass=false`;
+  fps 54.49-55.27 (was 47.55-48.33), late rose 635 (was 1471),
+  frame_us_avg 18092 (was 20707), frame_us_max 31703, widgets_us_max
+  17090, compose_us_max 10882, present_us_max 9344 (was 10757), overruns 0;
+  scroll calls 6744-6745 (condition 5 holds); conditions 2 and 3 failed.
 
-Kept: the frame is 2.7 ms shorter in interp. The conversion should have
+Kept: the frame is 2.7 ms shorter in interp and 2.6 ms in aot. The conversion should have
 dropped by more than that; the next profile (below) shows how much of the
 present is now the wait for the previous flip.
 
