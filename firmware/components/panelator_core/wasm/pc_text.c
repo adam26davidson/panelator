@@ -94,6 +94,7 @@ static void draw_glyph(pc_layer_t* layer, const pc_font_t* font, const pc_glyph_
       }
     }
   }
+  pc_layer_lit(layer, (uint32_t)(top + first_row), (uint32_t)(top + end_row), color);
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ABI's argument order

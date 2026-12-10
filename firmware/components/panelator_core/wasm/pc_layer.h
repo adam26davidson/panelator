@@ -19,7 +19,17 @@ typedef struct {
   uint32_t width;  /* 1 to PC_LAYER_MAX_SIDE */
   uint32_t height; /* 1 to PC_LAYER_MAX_SIDE */
   uint8_t* pixels; /* width * height * 4 bytes: red, green, blue, alpha */
+  /* When lit_known, every pixel outside rows lit_y0 to lit_y1 (the end excluded) has alpha 0, so the compositor need
+   * not read them (spec 191 AC-16). A fill makes it known; each later write of a colour with alpha above 0 widens the
+   * rows. Zero-initialised, nothing is known. A copy into the layer from elsewhere (pc_layer_copy_outside, a block
+   * copy) is the caller's to account for. */
+  bool lit_known;
+  uint32_t lit_y0;
+  uint32_t lit_y1;
 } pc_layer_t;
+
+/* Widens the layer's lit rows by rows y0 to y1 (the end excluded) when color's alpha is above 0. */
+void pc_layer_lit(pc_layer_t* layer, uint32_t y0, uint32_t y1, uint32_t color);
 
 /* Frames of raw RGB, rows top to bottom, one after another. */
 typedef struct {

@@ -6,6 +6,19 @@ size_t pc_layer_bytes(const pc_layer_t* layer) {
   return (size_t)layer->width * layer->height * PC_LAYER_BYTES_PER_LED;
 }
 
+void pc_layer_lit(pc_layer_t* layer, uint32_t y0, uint32_t y1, uint32_t color) {
+  if (!layer->lit_known || (color & 0xFFU) == 0U || y0 >= y1) {
+    return;
+  }
+  if (layer->lit_y0 >= layer->lit_y1) {
+    layer->lit_y0 = y0;
+    layer->lit_y1 = y1;
+    return;
+  }
+  layer->lit_y0 = y0 < layer->lit_y0 ? y0 : layer->lit_y0;
+  layer->lit_y1 = y1 > layer->lit_y1 ? y1 : layer->lit_y1;
+}
+
 static void put(uint8_t* at, uint32_t color) {
   at[0] = (uint8_t)(color >> 24U);
   at[1] = (uint8_t)(color >> 16U);
@@ -18,6 +31,7 @@ void pc_layer_pixel(pc_layer_t* layer, int64_t x, int64_t y, uint32_t color) {
     return;
   }
   put(layer->pixels + ((size_t)y * layer->width + (size_t)x) * PC_LAYER_BYTES_PER_LED, color);
+  pc_layer_lit(layer, (uint32_t)y, (uint32_t)y + 1U, color);
 }
 
 /* count pixels of one colour from at on: the first is written, then the written run is copied onto what follows it,
@@ -48,10 +62,14 @@ static void span(pc_layer_t* layer, int64_t first, int64_t last, int64_t y, uint
     return;
   }
   run(layer->pixels + ((size_t)y * layer->width + (size_t)from) * PC_LAYER_BYTES_PER_LED, (size_t)(to - from) + 1U, color);
+  pc_layer_lit(layer, (uint32_t)y, (uint32_t)y + 1U, color);
 }
 
 void pc_layer_fill(pc_layer_t* layer, uint32_t color) {
   run(layer->pixels, (size_t)layer->width * layer->height, color);
+  layer->lit_known = true;
+  layer->lit_y0 = 0;
+  layer->lit_y1 = (color & 0xFFU) == 0U ? 0U : layer->height;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ABI's argument order
@@ -263,6 +281,7 @@ int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame
       done += n;
     }
   }
+  pc_layer_lit(layer, area.y0, area.y1, 0xFFU);
   return 0;
 }
 

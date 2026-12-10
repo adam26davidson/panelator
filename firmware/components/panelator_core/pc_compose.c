@@ -34,7 +34,7 @@ uint32_t pc_div255(uint32_t value) {
 void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer) {
   /* The layer's columns and rows that lie on the panel. */
   const int64_t first_i = layer->x < 0 ? -(int64_t)layer->x : 0;
-  const int64_t first_j = layer->y < 0 ? -(int64_t)layer->y : 0;
+  int64_t first_j = layer->y < 0 ? -(int64_t)layer->y : 0;
   int64_t end_i = (int64_t)fb->width - layer->x;
   int64_t end_j = (int64_t)fb->height - layer->y;
   if (end_i > (int64_t)layer->width) {
@@ -42,6 +42,14 @@ void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer) {
   }
   if (end_j > (int64_t)layer->height) {
     end_j = layer->height;
+  }
+  /* Rows known to hold alpha 0 change nothing (spec 191 AC-16). */
+  if (layer->rows_known) {
+    first_j = first_j > (int64_t)layer->row_from ? first_j : (int64_t)layer->row_from;
+    end_j = end_j < (int64_t)layer->row_to ? end_j : (int64_t)layer->row_to;
+    if (first_j >= end_j) {
+      return;
+    }
   }
   if (first_i >= end_i) {
     return;
