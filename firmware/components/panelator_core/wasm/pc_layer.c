@@ -226,6 +226,9 @@ bool pc_layer_image_area(const pc_layer_t* layer, const pc_asset_t* asset, int32
   return true;
 }
 
+/* Pixels staged at a time by the image blit: 512 bytes of the calling task's stack. */
+#define BLIT_RUN 128U
+
 int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame, int32_t x, int32_t y) {
   if (asset == NULL) {
     return -1;
@@ -240,14 +243,24 @@ int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame
   const uint8_t* source = asset->rgb + (size_t)frame * asset->width * asset->height * 3U;
   /* The area is inside the layer and the image: the copy itself needs no checks. */
   const size_t columns = (size_t)(area.x1 - area.x0);
+  /* Each run of a row is made in a small buffer and written to the layer with one block copy: the layer is in PSRAM on
+   * the board, where a block copy costs less than four byte stores a pixel (spec 191 AC-16). */
+  uint8_t staged[BLIT_RUN * PC_LAYER_BYTES_PER_LED];
   for (uint32_t row = area.y0; row < area.y1; row++) {
     const uint8_t* rgb = source + ((size_t)((int64_t)row - y) * asset->width + (size_t)((int64_t)area.x0 - x)) * 3U;
     uint8_t* out = layer->pixels + ((size_t)row * layer->width + (size_t)area.x0) * PC_LAYER_BYTES_PER_LED;
-    for (size_t i = 0; i < columns; i++, rgb += 3, out += PC_LAYER_BYTES_PER_LED) {
-      out[0] = rgb[0];
-      out[1] = rgb[1];
-      out[2] = rgb[2];
-      out[3] = 0xFFU;
+    for (size_t done = 0; done < columns;) {
+      const size_t n = columns - done < BLIT_RUN ? columns - done : BLIT_RUN;
+      uint8_t* at = staged;
+      for (size_t i = 0; i < n; i++, rgb += 3, at += PC_LAYER_BYTES_PER_LED) {
+        at[0] = rgb[0];
+        at[1] = rgb[1];
+        at[2] = rgb[2];
+        at[3] = 0xFFU;
+      }
+      memcpy(out, staged, n * PC_LAYER_BYTES_PER_LED);
+      out += n * PC_LAYER_BYTES_PER_LED;
+      done += n;
     }
   }
   return 0;
