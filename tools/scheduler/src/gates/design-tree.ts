@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isDone, resolveChildIssue } from "../children/markers.ts";
+import { childJudge } from "../children/done.ts";
+import { resolveChildIssue } from "../children/markers.ts";
 import { childSlugOfPath, parseChildEntries, parseChildren, parseSpec, type ChildEntry } from "../spec/parse.ts";
 import type { IssueData } from "../types.ts";
 
@@ -145,6 +146,8 @@ export function designTreeReport(
 ): Map<string, ReportEntry[]> {
   const files = loadDesignTree(root);
   const out = new Map<string, ReportEntry[]>();
+  // Spec 209 AC-3: the same judgement of done as the children scan, over the files loaded here.
+  const judge = opts.issues ? childJudge(files, opts.issues, opts.botLogin ?? "") : null;
   for (const [path, text] of files) {
     if (!TOP_DESIGNS.includes(path) && !path.startsWith("docs/designs/")) continue;
     const entries: ReportEntry[] = (parseChildEntries(text) ?? []).map((e) => ({ ...e }));
@@ -155,7 +158,7 @@ export function designTreeReport(
       if (!opts.issues) continue;
       const r = resolveChildIssue(e, path, opts.issues, opts.botLogin ?? "");
       if (r.number !== null) e.recordedIssue = r.number;
-      e.done = !!r.issue && !r.dead && isDone(r.issue);
+      e.done = judge!.entryDone(path, e).done;
       e.dead = r.number !== null && (!r.issue || (r.issue.state === "closed" && r.issue.labels.includes("abandoned")));
     }
     out.set(path, entries);
