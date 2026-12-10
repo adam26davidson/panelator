@@ -1011,28 +1011,43 @@ Status lines:
 `panelator status sha=e727eda34d667fa5778264615124e192b71abe0e uptime_s=15 resets=0 free_heap=6702503 free_psram=6687364 frames=637 late=19 fps=60.00 frame_us_max=8589 frame_us_avg=5367 widgets_us_max=4838 compose_us_max=1911 overruns=0 stopped=0 present_us_max=4781 flip_us_max=15528 net=wifi connects=0 rx=0 rx_bytes=0 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0`.
 
 **aot, `spike`** — run 48460854350, check `hil-aot-b16000`:
-AOT_SPIKE_BLOCK
+https://github.com/adam26davidson/panelator/runs/148870338337, success:
+
+```
+spike-load mode=aot scene=spike budget_us=16000 window_s=121 pass=true
+fps min=59.87 max=60.2 rise late=0 overruns=0 rx=2425 tx=606
+max frame_us_max=9133 frame_us_avg=5442 widgets_us_max=5308 compose_us_max=2025 present_us_max=7151
+min free_heap=6580631 free_psram=6571684
+i=0 module=spike-image hz=30 calls=3640 us_avg_max=1454 us_max=2309
+i=1 module=spike-clock hz=1 calls=121 us_avg_max=2209 us_max=2729
+i=2 module=spike-scroll hz=60 calls=7280 us_avg_max=542 us_max=1003
+```
+
+Conformance: `panelator conformance scenes=4 frames=31 errors=0 ms=3730`.
+Status lines:
+`panelator status sha=e727eda34d667fa5778264615124e192b71abe0e uptime_s=10 resets=0 free_heap=6612763 free_psram=6599984 frames=352 late=20 fps=60.00 frame_us_max=8846 frame_us_avg=5223 widgets_us_max=4066 compose_us_max=2039 overruns=0 stopped=0 present_us_max=6758 flip_us_max=15548 net=wifi connects=0 rx=0 rx_bytes=0 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0`,
+`panelator status sha=e727eda34d667fa5778264615124e192b71abe0e uptime_s=15 resets=0 free_heap=6612727 free_psram=6599984 frames=655 late=20 fps=60.00 frame_us_max=7772 frame_us_avg=5177 widgets_us_max=4058 compose_us_max=1932 overruns=0 stopped=0 present_us_max=4885 flip_us_max=15611 net=wifi connects=0 rx=0 rx_bytes=0 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0`.
 
 ### The four runs side by side
 
 | | interp `spike` | aot `spike` | interp `spike-plus5` | aot `spike-plus5` |
 |---|---|---|---|---|
-| `spike-load` | pass | AOT_SPIKE_PASS | **pass** | pass |
-| fps | 59.85-60.14 | AOT_SPIKE_FPS | 59.91-60.16 | 59.77-60.23 |
-| late rise | 0 | AOT_SPIKE_LATE | 0 | 0 |
-| overruns rise | 0 | AOT_SPIKE_OVR | 0 | 0 |
-| frame_us_avg (most) | 5786 | AOT_SPIKE_AVG | 13757 | 13579 |
-| frame_us_max | 10999 | AOT_SPIKE_MAX | 28283 | 26388 |
-| widgets_us_max | 6615 | AOT_SPIKE_WID | 17674 | 15896 |
-| compose_us_max | 2087 | AOT_SPIKE_COMP | 8623 | 8537 |
-| present_us_max | 8378 | AOT_SPIKE_PRES | 9552 | 9406 |
-| least free_heap | 6670419 | AOT_SPIKE_HEAP | 5782927 | 5551871 |
-| least free_psram | 6659072 | AOT_SPIKE_PSRAM | 5773248 | 5544632 |
+| `spike-load` | pass | pass | **pass** | pass |
+| fps | 59.85-60.14 | 59.87-60.2 | 59.91-60.16 | 59.77-60.23 |
+| late rise | 0 | 0 | 0 | 0 |
+| overruns rise | 0 | 0 | 0 | 0 |
+| frame_us_avg (most) | 5786 | 5442 | 13757 | 13579 |
+| frame_us_max | 10999 | 9133 | 28283 | 26388 |
+| widgets_us_max | 6615 | 5308 | 17674 | 15896 |
+| compose_us_max | 2087 | 2025 | 8623 | 8537 |
+| present_us_max | 8378 | 7151 | 9552 | 9406 |
+| least free_heap | 6670419 | 6580631 | 5782927 | 5551871 |
+| least free_psram | 6659072 | 6571684 | 5773248 | 5544632 |
 
 Memory per added layer (the `spike` run's least free value less the
 `spike-plus5` run's, divided by 5): interp, heap (6670419 − 5782927) / 5 =
 177498 bytes and PSRAM (6659072 − 5773248) / 5 = 177165 bytes, about
-173 KiB a layer; aot, AOT_SPIKE_MEM. Nearly all of it is PSRAM: each
+173 KiB a layer; aot, heap (6580631 − 5551871) / 5 = 205752 bytes and PSRAM (6571684 − 5544632) / 5 = 205410 bytes (rounded down), about 201 KiB a layer (the AOT code of each instance is in PSRAM too). Nearly all of it is PSRAM: each
 instance's linear memory, WAMR's state for it and the layer's two buffers
 (2 × 32 KiB for a full-panel layer).
 
@@ -1043,6 +1058,13 @@ instance's linear memory, WAMR's state for it and the layer's two buffers
 `panelator.bin` with `grep -a`). They are the hashes of the files the
 browser's golden tests ran, so the board's modules are the browser's bytes.
 No widget or SDK source has changed since those tests (only two SDK documents, `sdk/widget-budget.md` and `sdk/rust/README.md`).
+
+## AC-10's confirmation runs
+
+On the pull request's head, with the published budget: the `hil` check
+(interp, `spike`, 5500 µs) and one dispatched run of interp with
+`spike-plus5` and no budget input (so at 5500 µs). Recorded here when they
+report.
 
 ## Earlier `hil` checks and failures that are not the rule
 

@@ -60,12 +60,14 @@ runs are from `e727eda`, which builds the same firmware), each at budget
 | mode | scene | `spike-load` | run |
 |---|---|---|---|
 | interp | spike-plus5 | `spike-load mode=interp scene=spike-plus5 budget_us=16000 window_s=123 pass=true` | https://github.com/adam26davidson/panelator/runs/148862718278 |
-| aot | spike-plus5 | AOT_PLUS5_LINE | AOT_PLUS5_URL |
-| interp | spike | INTERP_SPIKE_LINE | INTERP_SPIKE_URL |
-| aot | spike | AOT_SPIKE_LINE | AOT_SPIKE_URL |
+| aot | spike-plus5 | `spike-load mode=aot scene=spike-plus5 budget_us=16000 window_s=122 pass=true` | https://github.com/adam26davidson/panelator/runs/148868072048 |
+| interp | spike | `spike-load mode=interp scene=spike budget_us=16000 window_s=121 pass=true` | https://github.com/adam26davidson/panelator/runs/148865511708 |
+| aot | spike | `spike-load mode=aot scene=spike budget_us=16000 window_s=121 pass=true` | https://github.com/adam26davidson/panelator/runs/148870338337 |
 
 Interp with `spike-plus5`: 59.91-60.16 fps, `late` rose 0, no overruns,
-mean frame 13757 µs. The longest call was 4235 µs, a spike-clock call.
+mean frame 13757 µs. The longest call was 4235 µs, a spike-clock call. AOT
+passed too (mean frame 13579 µs), but the rule prefers the interpreter
+whenever it passes.
 
 ## Decision
 
