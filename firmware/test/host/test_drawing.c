@@ -490,6 +490,31 @@ static void the_prefetch_hint(void) {
   TEST_ASSERT_EQUAL_size_t(0, s_hints);
 }
 
+/* The image blit gives the same hint for its asset: while it copies a row, the next row's visible part. */
+static void the_blit_prefetch_hint(void) {
+  static const uint8_t rgb[3 * 4 * 3] = {1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16, 17, 18,
+                                         19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36};
+  const pc_asset_t asset = {.name = "a", .rgb = rgb, .width = 3, .height = 4, .frames = 1};
+  static uint8_t plain[SIDE * SIDE * 4];
+  memset(s_pixels, 0, sizeof s_pixels);
+  pc_compose_set_prefetch(NULL);
+  TEST_ASSERT_EQUAL_INT32(0, pc_layer_image(&s_layer, &asset, 0, -1, 1));
+  memcpy(plain, s_pixels, sizeof plain);
+  memset(s_pixels, 0, sizeof s_pixels);
+  s_hints = 0;
+  pc_compose_set_prefetch(record_hint);
+  TEST_ASSERT_EQUAL_INT32(0, pc_layer_image(&s_layer, &asset, 0, -1, 1));
+  pc_compose_set_prefetch(NULL);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(plain, s_pixels, sizeof plain);
+  /* Rows 1 to 4 of the layer are the asset's rows 0 to 3, its columns 1 and 2: rows 1 to 3 of the asset are named. */
+  TEST_ASSERT_EQUAL_size_t(4, s_hints);
+  for (size_t r = 1; r < 4U; r++) {
+    TEST_ASSERT_EQUAL_PTR(rgb + (r * 3U + 1U) * 3U, s_hint_at[r - 1U]);
+    TEST_ASSERT_EQUAL_size_t(6, s_hint_bytes[r - 1U]);
+  }
+  TEST_ASSERT_NULL(s_hint_at[3]);
+}
+
 static void z_order_and_clipping(void) {
   const int32_t z[] = {2, 1, 2, -5};
   size_t order[4];
@@ -559,6 +584,7 @@ int main(void) {
   RUN_TEST(the_division_by_255);
   RUN_TEST(the_composition_formula);
   RUN_TEST(the_prefetch_hint);
+  RUN_TEST(the_blit_prefetch_hint);
   RUN_TEST(z_order_and_clipping);
   RUN_TEST(the_due_rule);
   RUN_TEST(sha256_vectors);

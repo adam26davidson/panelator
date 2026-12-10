@@ -74,6 +74,12 @@ void pc_compose_set_prefetch(pc_compose_prefetch_fn prefetch) {
   s_prefetch = prefetch;
 }
 
+void pc_prefetch_hint(const void* at, size_t bytes) {
+  if (s_prefetch != NULL) {
+    s_prefetch(at, bytes);
+  }
+}
+
 static bool held(const pc_compose_layer_t* layer, int64_t j) {
   return !layer->lazy || (j >= (int64_t)layer->lazy_y0 && j < (int64_t)layer->lazy_y1);
 }
