@@ -31,7 +31,7 @@ uint32_t pc_div255(uint32_t value) {
   return div255(value);
 }
 
-static void blit(pc_fb_t* fb, const pc_compose_layer_t* layer) {
+void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer) {
   /* The layer's columns and rows that lie on the panel. */
   const int64_t first_i = layer->x < 0 ? -(int64_t)layer->x : 0;
   const int64_t first_j = layer->y < 0 ? -(int64_t)layer->y : 0;
@@ -69,9 +69,13 @@ static void blit(pc_fb_t* fb, const pc_compose_layer_t* layer) {
   }
 }
 
-void pc_compose(pc_fb_t* fb, const pc_compose_layer_t* layers, size_t count) {
+void pc_compose_clear(pc_fb_t* fb) {
   memset(fb->pixels, 0, (size_t)fb->width * fb->height * PC_FB_BYTES_PER_LED);
+}
+
+void pc_compose(pc_fb_t* fb, const pc_compose_layer_t* layers, size_t count) {
+  pc_compose_clear(fb);
   for (size_t i = 0; i < count; i++) {
-    blit(fb, &layers[i]);
+    pc_compose_layer(fb, &layers[i]);
   }
 }

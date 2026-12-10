@@ -36,6 +36,8 @@ typedef struct {
   uint32_t max_us;
   uint64_t copy_sum_us;
   uint64_t host_sum_us[WH_HOST_GROUPS];
+  uint64_t compose_sum_us;
+  uint32_t compose_n;
 } accumulated_t;
 static accumulated_t s_accumulated[WH_MAX_PLACEMENTS];
 static portMUX_TYPE s_calls_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -176,6 +178,8 @@ pn_frame_t pn_runtime_frame(uint64_t frame, pc_fb_t* fb) {
     for (size_t g = 0; g < WH_HOST_GROUPS; g++) {
       acc->host_sum_us[g] += interval.host_sum_us[g];
     }
+    acc->compose_sum_us += interval.compose_sum_us;
+    acc->compose_n += interval.compose_n;
     portEXIT_CRITICAL(&s_calls_lock);
   }
   return out;
@@ -206,6 +210,9 @@ bool pn_runtime_take_calls(size_t index, pn_calls_t* out) {
   out->draw_us = (uint32_t)(acc->host_sum_us[WH_HOST_DRAW] / n);
   out->text_us = (uint32_t)(acc->host_sum_us[WH_HOST_TEXT] / n);
   out->image_us = (uint32_t)(acc->host_sum_us[WH_HOST_IMAGE] / n);
+  out->compose_us = acc->compose_n == 0U ? 0U : (uint32_t)(acc->compose_sum_us / acc->compose_n);
+  acc->compose_sum_us = 0;
+  acc->compose_n = 0;
   acc->copy_sum_us = 0;
   memset(acc->host_sum_us, 0, sizeof acc->host_sum_us);
   acc->interval_n = 0;

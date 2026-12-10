@@ -1,7 +1,7 @@
 // The rule of spec 191 AC-8, on the fake serial source and the fake relay rig.
 import { describe, expect, it } from "vitest";
 import { LiveBoard, Log } from "../src/board.ts";
-import { parseCalls, parseModule } from "../src/lines.ts";
+import { parseCalls, parseModule, parseProfile } from "../src/lines.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
 import { banner, bootLines, callsLine, config, FakeClock, FakeRelay, FakeSerial, netStatus, network, networkLines, NET, SHA, spikeSample, spikeWindow } from "./fakes.ts";
 
@@ -30,6 +30,22 @@ describe("the lines (spec 191 AC-3, AC-4)", () => {
     // The profile fields of AC-16, then any later field.
     expect(parseCalls(`${callsLine(1)} copy_us=41 draw_us=7 text_us=0 image_us=260 later=3`)?.profile).toEqual({ copy_us: 41, draw_us: 7, text_us: 0, image_us: 260 });
     expect(parseCalls(callsLine(1))?.profile).toBeUndefined();
+    expect(parseCalls(`${callsLine(1)} copy_us=41 draw_us=7 text_us=0 image_us=260 compose_us=1375`)?.profile?.compose_us).toBe(1375);
+    expect(
+      parseProfile(
+        "panelator profile frames=300 widgets_us_avg=5600 compose_us_avg=10800 wait_us_avg=120 wait_us_max=9000 convert_us_avg=4100 convert_us_max=4700 rest_us_avg=30 later=1",
+      ),
+    ).toEqual({
+      frames: 300,
+      widgets_us_avg: 5600,
+      compose_us_avg: 10800,
+      wait_us_avg: 120,
+      wait_us_max: 9000,
+      convert_us_avg: 4100,
+      convert_us_max: 4700,
+      rest_us_avg: 30,
+    });
+    expect(parseProfile("panelator profile frames=x")).toBeNull();
     expect(parseModule(`panelator module name=spike-clock sha256=${"ab".repeat(32)}`)).toEqual({ name: "spike-clock", sha256: "ab".repeat(32) });
     expect(parseModule("panelator module name=x sha256=ab")).toBeNull();
   });

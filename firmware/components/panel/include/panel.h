@@ -28,6 +28,7 @@ typedef struct {
   /* How long the handover this call waited on (or found complete) took, from the present task's start of the flip
    * to its return; 0 on the first call. */
   uint32_t flip_us;
+  uint32_t wait_us; /* how long this call waited for that handover (the profile of spec 191 AC-16) */
 } panel_present_t;
 
 /* Starts a frame's flip and does not wait for it (spec 183 AC-1). When the handover of the previous call is not yet

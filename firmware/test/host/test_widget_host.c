@@ -241,6 +241,14 @@ static void calls_are_counted_per_placement(void) {
   TEST_ASSERT_EQUAL_UINT64(0, again.host_sum_us[WH_HOST_DRAW] + again.host_sum_us[WH_HOST_TEXT] + again.host_sum_us[WH_HOST_IMAGE]);
   TEST_ASSERT_EQUAL_UINT32(0, wh_scene_take_interval(scene, 1).count);
   TEST_ASSERT_EQUAL_UINT32(0, wh_scene_take_interval(scene, 9).count);
+  /* The profile's composition per layer (spec 191 AC-16): one per frame composed, for a placement still running. */
+  uint8_t pixels[4 * 4 * 3];
+  pc_fb_t fb = {.width = 4, .height = 4, .pixels = pixels};
+  wh_scene_compose(scene, &fb);
+  wh_scene_compose(scene, &fb);
+  const wh_call_interval_t composed = wh_scene_take_interval(scene, 0);
+  TEST_ASSERT_EQUAL_UINT32(2, composed.compose_n);
+  TEST_ASSERT_EQUAL_UINT32(0, wh_scene_take_interval(scene, 0).compose_n);
   wh_scene_destroy(scene);
 }
 
@@ -304,11 +312,27 @@ static void the_line_texts(void) {
                                  .copy_us = 41,
                                  .draw_us = 7,
                                  .text_us = 0,
-                                 .image_us = 260};
+                                 .image_us = 260,
+                                 .compose_us = 1375};
   pc_format_calls(line, sizeof line, &calls);
   TEST_ASSERT_EQUAL_STRING(
-      "panelator calls i=2 module=spike-image hz=1 calls=120 us_avg=310 us_max=912 overruns=0 copy_us=41 draw_us=7 text_us=0 image_us=260",
+      "panelator calls i=2 module=spike-image hz=1 calls=120 us_avg=310 us_max=912 overruns=0 copy_us=41 draw_us=7 text_us=0 image_us=260 "
+      "compose_us=1375",
       line);
+  const pc_profile_line_t profile = {.frames = 300,
+                                     .widgets_us_avg = 5600,
+                                     .compose_us_avg = 10800,
+                                     .wait_us_avg = 120,
+                                     .wait_us_max = 9000,
+                                     .convert_us_avg = 4100,
+                                     .convert_us_max = 4700,
+                                     .rest_us_avg = 30};
+  pc_format_profile(line, sizeof line, &profile);
+  TEST_ASSERT_EQUAL_STRING(
+      "panelator profile frames=300 widgets_us_avg=5600 compose_us_avg=10800 wait_us_avg=120 wait_us_max=9000 convert_us_avg=4100 "
+      "convert_us_max=4700 rest_us_avg=30",
+      line);
+  TEST_ASSERT_EQUAL_INT(-1, pc_format_profile(line, 10, &profile));
   TEST_ASSERT_EQUAL_INT(-1, pc_format_calls(line, 10, &calls));
   pc_format_module(line, sizeof line, "spike-clock", "ab");
   TEST_ASSERT_EQUAL_STRING("panelator module name=spike-clock sha256=ab", line);

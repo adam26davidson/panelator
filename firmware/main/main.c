@@ -180,11 +180,30 @@ static void status_task(void* arg) {
                                       .copy_us = calls.copy_us,
                                       .draw_us = calls.draw_us,
                                       .text_us = calls.text_us,
-                                      .image_us = calls.image_us};
+                                      .image_us = calls.image_us,
+                                      .compose_us = calls.compose_us};
       if (pc_format_calls(line, sizeof line, &fields) > 0) {
         console_line(line);
       }
     }
+#if CONFIG_PANELATOR_WASM_PROFILE
+    /* The profile line (spec 191 AC-16), in profiling builds only. */
+    if (render.widgets && render.window_frames > 0U) {
+      const uint32_t n = render.window_frames;
+      const uint64_t parts = render.widgets_us_sum + render.compose_us_sum + render.wait_us_sum + render.convert_us_sum;
+      const pc_profile_line_t profile = {.frames = n,
+                                         .widgets_us_avg = (uint32_t)(render.widgets_us_sum / n),
+                                         .compose_us_avg = (uint32_t)(render.compose_us_sum / n),
+                                         .wait_us_avg = (uint32_t)(render.wait_us_sum / n),
+                                         .wait_us_max = render.wait_us_max,
+                                         .convert_us_avg = (uint32_t)(render.convert_us_sum / n),
+                                         .convert_us_max = render.convert_us_max,
+                                         .rest_us_avg = render.window_us_sum > parts ? (uint32_t)((render.window_us_sum - parts) / n) : 0U};
+      if (pc_format_profile(line, sizeof line, &profile) > 0) {
+        console_line(line);
+      }
+    }
+#endif
     vTaskDelay(pdMS_TO_TICKS(STATUS_PERIOD_MS));
   }
 }

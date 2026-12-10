@@ -28,6 +28,8 @@ typedef struct {
   uint64_t copy_us;    /* the profile (spec 191 AC-16): the last call's layer copy */
   uint64_t copy_sum_us;
   uint64_t host_sum_us[WH_HOST_GROUPS];
+  uint64_t compose_sum_us; /* the profile: this layer's composition, over compose_n frames */
+  uint32_t compose_n;
   pc_last_run_t last;
   atomic_bool fired;
 } placement_t;
@@ -38,6 +40,11 @@ struct wh_scene {
   size_t order[WH_MAX_PLACEMENTS];
   placement_t placements[WH_MAX_PLACEMENTS];
 };
+
+/* The profile of spec 191 AC-16, in profiling builds only (Kconfig PANELATOR_WASM_PROFILE, off by default). */
+#ifndef WH_PROFILE
+#define WH_PROFILE 0
+#endif
 
 static const wh_platform_t* s_platform = NULL;
 
@@ -412,22 +419,29 @@ void wh_scene_step(wh_scene_t* scene, uint64_t tick) {
   }
 }
 
-void wh_scene_compose(const wh_scene_t* scene, pc_fb_t* fb) {
-  pc_compose_layer_t layers[WH_MAX_PLACEMENTS];
-  size_t count = 0;
+void wh_scene_compose(wh_scene_t* scene, pc_fb_t* fb) {
+  pc_compose_clear(fb);
   for (size_t i = 0; i < scene->count; i++) {
-    const placement_t* placement = &scene->placements[scene->order[i]];
+    placement_t* placement = &scene->placements[scene->order[i]];
     if (placement->error != WH_OK) {
       continue;
     }
-    layers[count++] = (pc_compose_layer_t){.rgba = placement->committed,
-                                           .width = placement->def->width,
-                                           .height = placement->def->height,
-                                           .x = placement->def->x,
-                                           .y = placement->def->y,
-                                           .opacity = placement->def->opacity};
+    const pc_compose_layer_t layer = {.rgba = placement->committed,
+                                      .width = placement->def->width,
+                                      .height = placement->def->height,
+                                      .x = placement->def->x,
+                                      .y = placement->def->y,
+                                      .opacity = placement->def->opacity};
+#if WH_PROFILE
+    /* The profile's time per layer (spec 191 AC-16): two clock reads a layer, in profiling builds only. */
+    const uint64_t started = s_platform->monotonic_us(s_platform->ctx);
+    pc_compose_layer(fb, &layer);
+    placement->compose_sum_us += s_platform->monotonic_us(s_platform->ctx) - started;
+    placement->compose_n++;
+#else
+    pc_compose_layer(fb, &layer);
+#endif
   }
-  pc_compose(fb, layers, count);
 }
 
 size_t wh_scene_count(const wh_scene_t* scene) {
@@ -450,7 +464,11 @@ wh_call_interval_t wh_scene_take_interval(wh_scene_t* scene, size_t index) {
   wh_call_interval_t interval = {
       .count = placement->interval_n, .sum_us = placement->sum_us, .max_us = placement->max_us, .copy_sum_us = placement->copy_sum_us};
   memcpy(interval.host_sum_us, placement->host_sum_us, sizeof interval.host_sum_us);
+  interval.compose_sum_us = placement->compose_sum_us;
+  interval.compose_n = placement->compose_n;
   memset(placement->host_sum_us, 0, sizeof placement->host_sum_us);
+  placement->compose_sum_us = 0;
+  placement->compose_n = 0;
   placement->copy_sum_us = 0;
   placement->sum_us = 0;
   placement->interval_n = 0;
