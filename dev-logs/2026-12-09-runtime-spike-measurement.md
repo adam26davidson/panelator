@@ -664,7 +664,7 @@ wrote four bytes a pixel into the PSRAM layer; it now builds each run of up
 to 128 pixels in a stack buffer and writes it with one block copy. Measured
 together on `b1f96c2` against change 7 (`41e64de`):
 
-- interp, https://github.com/adam26davidson/panelator/runs/148814964040
+- interp, https://github.com/adam26davidson/panelator/runs/148817318442
   (run 48445992790), failure by the rule: fps 53.91-54.69 (was
   53.62-54.49), late rose 707 (711), frame_us_avg 18284 (18359); spike-image
   `us_avg` max 1570 / 1674 (1589 / 1675), spike-clock 2809 / 3402 / 3642
