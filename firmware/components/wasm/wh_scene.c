@@ -16,10 +16,11 @@ typedef struct {
   wasm_module_inst_t instance; /* NULL after an overrun until the next due update */
   wasm_exec_env_t env;
   uint8_t* committed; /* the layer as composed */
-  /* What pc_layer_t's lit rows say of committed (spec 191 AC-16): carried into each call and back when it commits. */
-  bool lit_known;
-  uint32_t lit_y0;
-  uint32_t lit_y1;
+  /* What pc_layer_t's lazy rows say of committed (spec 191 AC-16): carried into each call and back when it commits. */
+  bool lazy;
+  uint32_t lazy_color;
+  uint32_t lazy_y0;
+  uint32_t lazy_y1;
   uint8_t* scratch; /* what a call draws into */
   wh_call_state_t state;
   wh_error_t error;
@@ -192,15 +193,20 @@ static uint32_t limit_of(const wh_scene_t* scene, uint32_t budget_us) {
  * import, and not at all when that is a fill, which writes every pixel (spec 191 AC-16); a call that draws nothing
  * leaves the layer as it was. Image imports that together write one rectangle make the copy of the pixels outside it
  * only, when the call returns in time. */
+static void lazy_to(const placement_t* placement, pc_layer_t* layer) {
+  layer->lazy = placement->lazy;
+  layer->lazy_color = placement->lazy_color;
+  layer->lazy_y0 = placement->lazy_y0;
+  layer->lazy_y1 = placement->lazy_y1;
+}
+
 static call_result_t draw_call(placement_t* placement, const char* name, uint32_t limit_us, wasm_val_t* argument) {
   placement->state.copy_us = 0;
   memset(placement->state.host_us, 0, sizeof placement->state.host_us);
   placement->state.layer.pixels = placement->scratch;
-  /* The call's layer starts as the committed one, whose copy the imports make when they need it: so do its lit rows,
-   * which a fill resets and every other drawing only widens. */
-  placement->state.layer.lit_known = placement->lit_known;
-  placement->state.layer.lit_y0 = placement->lit_y0;
-  placement->state.layer.lit_y1 = placement->lit_y1;
+  /* The call's layer starts as the committed one, whose copy the imports make when they need it: so does its record
+   * of the rows a fill has not written. */
+  lazy_to(placement, &placement->state.layer);
   placement->state.stale_from = placement->committed;
   placement->state.deferred = false;
   const call_result_t result = call(placement, name, limit_us, argument, NULL);
@@ -210,17 +216,16 @@ static call_result_t draw_call(placement_t* placement, const char* name, uint32_
   if (result == CALL_OK && placement->state.stale_from == NULL) {
     placement->scratch = placement->committed;
     placement->committed = placement->state.layer.pixels;
-    placement->lit_known = placement->state.layer.lit_known;
-    placement->lit_y0 = placement->state.layer.lit_y0;
-    placement->lit_y1 = placement->state.layer.lit_y1;
+    placement->lazy = placement->state.layer.lazy;
+    placement->lazy_color = placement->state.layer.lazy_color;
+    placement->lazy_y0 = placement->state.layer.lazy_y0;
+    placement->lazy_y1 = placement->state.layer.lazy_y1;
   }
   placement->state.stale_from = NULL;
   placement->state.deferred = false;
   placement->copy_us = placement->state.copy_us;
   placement->state.layer.pixels = placement->committed;
-  placement->state.layer.lit_known = placement->lit_known;
-  placement->state.layer.lit_y0 = placement->lit_y0;
-  placement->state.layer.lit_y1 = placement->lit_y1;
+  lazy_to(placement, &placement->state.layer);
   return result;
 }
 
@@ -447,9 +452,10 @@ void wh_scene_compose(wh_scene_t* scene, pc_fb_t* fb) {
                                       .x = placement->def->x,
                                       .y = placement->def->y,
                                       .opacity = placement->def->opacity,
-                                      .rows_known = placement->lit_known,
-                                      .row_from = placement->lit_y0,
-                                      .row_to = placement->lit_y1};
+                                      .lazy = placement->lazy,
+                                      .lazy_color = placement->lazy_color,
+                                      .lazy_y0 = placement->lazy_y0,
+                                      .lazy_y1 = placement->lazy_y1};
 #if WH_PROFILE
     /* The profile's time per layer (spec 191 AC-16): two clock reads a layer, in profiling builds only. */
     const uint64_t started = s_platform->monotonic_us(s_platform->ctx);
@@ -494,6 +500,15 @@ wh_call_interval_t wh_scene_take_interval(wh_scene_t* scene, size_t index) {
   return interval;
 }
 
-const uint8_t* wh_scene_layer(const wh_scene_t* scene, size_t index) {
-  return index < scene->count ? scene->placements[index].committed : NULL;
+const uint8_t* wh_scene_layer(wh_scene_t* scene, size_t index) {
+  if (index >= scene->count) {
+    return NULL;
+  }
+  /* Every row written out, so that the bytes are the layer's (rows a fill left are written now; nothing changes). */
+  placement_t* placement = &scene->placements[index];
+  pc_layer_t layer = {.width = placement->def->width, .height = placement->def->height, .pixels = placement->committed};
+  lazy_to(placement, &layer);
+  pc_layer_materialize(&layer);
+  placement->lazy = false;
+  return placement->committed;
 }

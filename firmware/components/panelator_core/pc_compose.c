@@ -31,10 +31,47 @@ uint32_t pc_div255(uint32_t value) {
   return div255(value);
 }
 
+/* A row of the layer that is one colour (a lazy row, spec 191 AC-16): its effect on each value under it is one of 256,
+ * so the three channels are tables made once per layer, and nothing of the layer is read. */
+typedef struct {
+  uint32_t alpha;
+  uint8_t rgb[3];
+  uint8_t table[3][256];
+} solid_t;
+
+static void solid_make(solid_t* solid, uint32_t color, const uint8_t* scaled) {
+  solid->alpha = scaled[color & 0xFFU];
+  for (uint32_t c = 0; c < 3U; c++) {
+    solid->rgb[c] = (uint8_t)(color >> (24U - 8U * c));
+    if (solid->alpha != 0U && solid->alpha != 255U) {
+      for (uint32_t under = 0; under < 256U; under++) {
+        solid->table[c][under] = mix(solid->rgb[c], under, solid->alpha);
+      }
+    }
+  }
+}
+
+static void solid_row(const solid_t* solid, uint8_t* under, size_t count) {
+  if (solid->alpha == 0U) {
+    return;
+  }
+  for (size_t i = 0; i < count; i++, under += PC_FB_BYTES_PER_LED) {
+    if (solid->alpha == 255U) {
+      under[0] = solid->rgb[0];
+      under[1] = solid->rgb[1];
+      under[2] = solid->rgb[2];
+    } else {
+      under[0] = solid->table[0][under[0]];
+      under[1] = solid->table[1][under[1]];
+      under[2] = solid->table[2][under[2]];
+    }
+  }
+}
+
 void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer) {
   /* The layer's columns and rows that lie on the panel. */
   const int64_t first_i = layer->x < 0 ? -(int64_t)layer->x : 0;
-  int64_t first_j = layer->y < 0 ? -(int64_t)layer->y : 0;
+  const int64_t first_j = layer->y < 0 ? -(int64_t)layer->y : 0;
   int64_t end_i = (int64_t)fb->width - layer->x;
   int64_t end_j = (int64_t)fb->height - layer->y;
   if (end_i > (int64_t)layer->width) {
@@ -42,14 +79,6 @@ void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer) {
   }
   if (end_j > (int64_t)layer->height) {
     end_j = layer->height;
-  }
-  /* Rows known to hold alpha 0 change nothing (spec 191 AC-16). */
-  if (layer->rows_known) {
-    first_j = first_j > (int64_t)layer->row_from ? first_j : (int64_t)layer->row_from;
-    end_j = end_j < (int64_t)layer->row_to ? end_j : (int64_t)layer->row_to;
-    if (first_j >= end_j) {
-      return;
-    }
   }
   if (first_i >= end_i) {
     return;
@@ -59,9 +88,17 @@ void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer) {
   for (uint32_t a = 0; a < 256U; a++) {
     scaled[a] = (uint8_t)div255(a * layer->opacity + 127U);
   }
+  static solid_t s_solid; /* 776 bytes, off the stack; the compositor runs on one task */
+  if (layer->lazy) {
+    solid_make(&s_solid, layer->lazy_color, scaled);
+  }
   for (int64_t j = first_j; j < end_j; j++) {
-    const uint8_t* source = layer->rgba + ((size_t)j * layer->width + (size_t)first_i) * 4U;
     uint8_t* under = fb->pixels + ((size_t)(layer->y + j) * fb->width + (size_t)(layer->x + first_i)) * PC_FB_BYTES_PER_LED;
+    if (layer->lazy && (j < (int64_t)layer->lazy_y0 || j >= (int64_t)layer->lazy_y1)) {
+      solid_row(&s_solid, under, (size_t)(end_i - first_i));
+      continue;
+    }
+    const uint8_t* source = layer->rgba + ((size_t)j * layer->width + (size_t)first_i) * 4U;
     for (int64_t i = first_i; i < end_i; i++, source += 4, under += PC_FB_BYTES_PER_LED) {
       const uint32_t alpha = scaled[source[3]];
       if (alpha == 255U) {

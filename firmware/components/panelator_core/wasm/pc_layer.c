@@ -6,17 +6,42 @@ size_t pc_layer_bytes(const pc_layer_t* layer) {
   return (size_t)layer->width * layer->height * PC_LAYER_BYTES_PER_LED;
 }
 
-void pc_layer_lit(pc_layer_t* layer, uint32_t y0, uint32_t y1, uint32_t color) {
-  if (!layer->lit_known || (color & 0xFFU) == 0U || y0 >= y1) {
+static void put(uint8_t* at, uint32_t color);
+static void run(uint8_t* at, size_t count, uint32_t color);
+
+/* Rows y0 to y1 (clipped, the end excluded) are made held: the ones not yet held get the fill colour. */
+static void need_rows(pc_layer_t* layer, uint32_t y0, uint32_t y1) {
+  if (!layer->lazy) {
     return;
   }
-  if (layer->lit_y0 >= layer->lit_y1) {
-    layer->lit_y0 = y0;
-    layer->lit_y1 = y1;
+  y1 = y1 < layer->height ? y1 : layer->height;
+  if (y0 >= y1) {
     return;
   }
-  layer->lit_y0 = y0 < layer->lit_y0 ? y0 : layer->lit_y0;
-  layer->lit_y1 = y1 > layer->lit_y1 ? y1 : layer->lit_y1;
+  const size_t row = (size_t)layer->width;
+  if (layer->lazy_y0 >= layer->lazy_y1) {
+    run(layer->pixels + (size_t)y0 * row * PC_LAYER_BYTES_PER_LED, (size_t)(y1 - y0) * row, layer->lazy_color);
+    layer->lazy_y0 = y0;
+    layer->lazy_y1 = y1;
+    return;
+  }
+  if (y0 < layer->lazy_y0) {
+    run(layer->pixels + (size_t)y0 * row * PC_LAYER_BYTES_PER_LED, (size_t)(layer->lazy_y0 - y0) * row, layer->lazy_color);
+    layer->lazy_y0 = y0;
+  }
+  if (y1 > layer->lazy_y1) {
+    run(layer->pixels + (size_t)layer->lazy_y1 * row * PC_LAYER_BYTES_PER_LED, (size_t)(y1 - layer->lazy_y1) * row, layer->lazy_color);
+    layer->lazy_y1 = y1;
+  }
+}
+
+void pc_layer_materialize(pc_layer_t* layer) {
+  need_rows(layer, 0, layer->height);
+  layer->lazy = false;
+}
+
+void pc_layer_need_rows(pc_layer_t* layer, uint32_t y0, uint32_t y1) {
+  need_rows(layer, y0, y1);
 }
 
 static void put(uint8_t* at, uint32_t color) {
@@ -30,8 +55,8 @@ void pc_layer_pixel(pc_layer_t* layer, int64_t x, int64_t y, uint32_t color) {
   if (x < 0 || y < 0 || x >= (int64_t)layer->width || y >= (int64_t)layer->height) {
     return;
   }
+  need_rows(layer, (uint32_t)y, (uint32_t)y + 1U);
   put(layer->pixels + ((size_t)y * layer->width + (size_t)x) * PC_LAYER_BYTES_PER_LED, color);
-  pc_layer_lit(layer, (uint32_t)y, (uint32_t)y + 1U, color);
 }
 
 /* count pixels of one colour from at on: the first is written, then the written run is copied onto what follows it,
@@ -61,15 +86,16 @@ static void span(pc_layer_t* layer, int64_t first, int64_t last, int64_t y, uint
   if (from > to) {
     return;
   }
+  need_rows(layer, (uint32_t)y, (uint32_t)y + 1U);
   run(layer->pixels + ((size_t)y * layer->width + (size_t)from) * PC_LAYER_BYTES_PER_LED, (size_t)(to - from) + 1U, color);
-  pc_layer_lit(layer, (uint32_t)y, (uint32_t)y + 1U, color);
 }
 
 void pc_layer_fill(pc_layer_t* layer, uint32_t color) {
-  run(layer->pixels, (size_t)layer->width * layer->height, color);
-  layer->lit_known = true;
-  layer->lit_y0 = 0;
-  layer->lit_y1 = (color & 0xFFU) == 0U ? 0U : layer->height;
+  /* Every row becomes the colour without a write: rows are written when a drawing touches them (need_rows). */
+  layer->lazy = true;
+  layer->lazy_color = color;
+  layer->lazy_y0 = 0;
+  layer->lazy_y1 = 0;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ABI's argument order
@@ -261,6 +287,7 @@ int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame
   const uint8_t* source = asset->rgb + (size_t)frame * asset->width * asset->height * 3U;
   /* The area is inside the layer and the image: the copy itself needs no checks. */
   const size_t columns = (size_t)(area.x1 - area.x0);
+  need_rows(layer, area.y0, area.y1);
   /* Each run of a row is made in a small buffer and written to the layer with one block copy: the layer is in PSRAM on
    * the board, where a block copy costs less than four byte stores a pixel (spec 191 AC-16). */
   uint8_t staged[BLIT_RUN * PC_LAYER_BYTES_PER_LED];
@@ -281,7 +308,6 @@ int32_t pc_layer_image(pc_layer_t* layer, const pc_asset_t* asset, int32_t frame
       done += n;
     }
   }
-  pc_layer_lit(layer, area.y0, area.y1, 0xFFU);
   return 0;
 }
 

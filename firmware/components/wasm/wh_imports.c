@@ -70,6 +70,13 @@ static void copy_stale(wh_call_state_t* state) {
   const uint64_t started = timed_start();
   if (state->deferred) {
     pc_layer_copy_outside(&state->layer, state->stale_from, state->area);
+  } else if (state->layer.lazy) {
+    /* Only the rows the composed layer holds: the others are its fill colour, which the copy's record says too. */
+    const size_t row = (size_t)state->layer.width * PC_LAYER_BYTES_PER_LED;
+    if (state->layer.lazy_y0 < state->layer.lazy_y1) {
+      memcpy(state->layer.pixels + state->layer.lazy_y0 * row, state->stale_from + state->layer.lazy_y0 * row,
+             (size_t)(state->layer.lazy_y1 - state->layer.lazy_y0) * row);
+    }
   } else {
     memcpy(state->layer.pixels, state->stale_from, pc_layer_bytes(&state->layer));
   }
@@ -183,7 +190,9 @@ static int32_t pn_draw_image(wasm_exec_env_t env, int32_t name_ptr, int32_t name
   /* Before the call's copy is made, an image that writes one rectangle, or one that with the images before it makes
    * one rectangle, is drawn without it: what it writes would overwrite the copy there (spec 191 AC-16). */
   pc_layer_area_t area;
-  if (state->stale_from != NULL && pc_layer_image_area(&state->layer, asset, frame, x, y, &area)) {
+  /* The copy outside the area needs the composed layer with every row written, so a layer with rows a fill left (spec
+   * 191 AC-16) is copied as usual, which copies only its written rows. */
+  if (state->stale_from != NULL && !state->layer.lazy && pc_layer_image_area(&state->layer, asset, frame, x, y, &area)) {
     if (!state->deferred) {
       state->deferred = true;
       state->area = area;
