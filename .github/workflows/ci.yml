@@ -37,9 +37,14 @@ jobs:
           path: |
             ~/.cargo/bin/cargo-nextest
             ~/.cargo/bin/cargo-deny
-          key: cargo-tools-${{ runner.os }}-nextest-0.9.152-deny-0.22.0
+            ~/.cargo/bin/sqlx
+            ~/.cargo/bin/cargo-sqlx
+          key: cargo-tools-${{ runner.os }}-nextest-0.9.152-deny-0.22.0-sqlx-0.9.1
+      # sqlx-cli for backend/check.sh's migrations and offline-data check (spec 217 AC-19), Postgres and rustls only.
       - if: steps.cargo-tools.outputs.cache-hit != 'true'
-        run: cargo install --locked --version 0.9.152 cargo-nextest && cargo install --locked --version 0.22.0 cargo-deny
+        run: >-
+          cargo install --locked --version 0.9.152 cargo-nextest && cargo install --locked --version 0.22.0 cargo-deny
+          && cargo install --locked --version 0.9.1 sqlx-cli --no-default-features --features postgres,rustls
       - run: sdk/rust/check.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -56,6 +61,8 @@ jobs:
           name: relay-stub
           path: backend/target/release/panelator-relay-stub
           if-no-files-found: error
+      # The Compose file shipped to self-hosters, started once and asked for its health (spec 217 AC-22).
+      - run: backend/compose-smoke.sh
       # The firmware (spec 106): host checks on every run, the container build when firmware or workflows changed.
       - name: Install the clang tools when missing
         run: |
