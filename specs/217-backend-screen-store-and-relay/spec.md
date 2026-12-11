@@ -81,7 +81,8 @@ user, and nothing is deployed.
   them (AC-12).
 - **The web app**: the editor, the simulator and every call to this API are
   `layout-editor`. Nothing under `web/` changes except the generated
-  `web/src/shared/api/wire.gen.ts`. The Compose file does not serve the web
+  `web/src/shared/api/wire.gen.ts` and the type re-exports of
+  `web/src/shared/api/index.ts` (AC-13). The Compose file does not serve the web
   app yet; the child that first ships the web app adds it.
 - **A widget's module and the clock's manifest**: `first-builtin-widget`.
   This spec reads manifests from a directory (AC-15) and ships none. Serving
@@ -181,9 +182,20 @@ sent.
   stderr and exits with status 2 without listening. Given SIGTERM or SIGINT,
   then it stops accepting, closes every board's connection with status 1001,
   lets requests in flight finish, and exits with status 0 within 5 seconds.
-  `panelator-backend health [--url <url>]` (default
-  `http://127.0.0.1:8080/healthz`) exits 0 when that URL answers 200 and 1
-  otherwise, so a container needs no other tool for its health check.
+  `panelator-backend health [--url <url>] [--tls-cert <file>]` exits 0 when
+  the URL answers 200 within 5 seconds and 1 otherwise, so a container needs
+  no other tool for its health check. It reads `--listen`'s and
+  `--tls-cert`'s variables as `serve` does (an option on its command line
+  winning). Without a certificate its default URL is
+  `http://127.0.0.1:<port>/healthz`; given a certificate, it is
+  `https://127.0.0.1:<port>/healthz`, where `<port>` is the port of
+  `PANELATOR_LISTEN` (8080 when unset). Over `https` it trusts exactly the
+  certificate in that file: the TLS handshake succeeds only when the
+  listener presents that certificate as its leaf, whatever names the
+  certificate holds, so a self-hoster's certificate for their own domain
+  passes on the loopback address and nothing else is trusted. An `https`
+  URL given without a certificate, or a file that does not parse as a PEM
+  certificate, exits 1 naming the cause. It reads no key.
 
 - AC-6. **TLS, and no authentication, said where it is seen.** Given both
   TLS options, then the one listener serves TLS 1.2 and 1.3 (rustls, ALPN
@@ -303,7 +315,14 @@ sent.
   cover them as they cover the rest. The regenerate command writes
   `web/src/shared/api/wire.gen.ts` from every committed schema of the
   directory, a definition several schemas share exported once, and the file
-  is committed regenerated. The wire crate gains no dependency.
+  is committed regenerated. `web/src/shared/api/index.ts`, the web app's
+  shared `api` segment, re-exports by name, as a type export, every type the
+  generator emits for the API schemas (`BoardList`, `Board`, `ScreenList`,
+  `ScreenSummary`, `Screen`, `ScreenWrite`, `ApplyRequest`, `ApplyResult`,
+  `AppliedScreen`, `WidgetList`, `ApiError`, and each shared definition they
+  name that the segment does not already re-export), beside the names it
+  re-exports today; it gains no other export and no code. The wire crate
+  gains no dependency.
 
 - AC-14. **Boards.** `GET /api/v0/boards` returns `{ "boards": [...] }`,
   ordered by name, each a `Board`: `id`, `name`, `firmware_version`,
@@ -420,7 +439,9 @@ sent.
   built), its data in a named volume, its port published nowhere, with a
   health check; and `backend`, built from the Dockerfile, started once
   `postgres` is healthy, with `DATABASE_URL` pointing at it, a health check
-  that runs `panelator-backend health`, `restart: unless-stopped`, and its
+  that runs `panelator-backend health` with no option, so that it reaches
+  the listener over plain HTTP when the TLS variables are unset and over TLS,
+  trusting the mounted certificate, when they are set (AC-5), `restart: unless-stopped`, and its
   port published on `${PANELATOR_PUBLISH:-127.0.0.1:8080}`. The database
   password comes from `POSTGRES_PASSWORD`, which Compose requires to be set
   (`${POSTGRES_PASSWORD:?...}`); no password, key or certificate is in the
@@ -460,7 +481,12 @@ sent.
     hello;
   - the binary: AC-5's listening line with port 0, each start failure's
     status 2, TLS with a certificate from the relay crate's `gen-cert` code
-    (AC-6) and the signalled stop.
+    (AC-6), the signalled stop, and `health` (AC-5): exit 0 against a plain
+    listener with no TLS variable; with `PANELATOR_TLS_CERT` and
+    `PANELATOR_TLS_KEY` set to a generated pair and no option, exit 0 against
+    the TLS listener started from the same variables; exit 1 against that
+    TLS listener when `health` is given another generated certificate, when
+    it is given none and the URL is `http`, and when nothing listens.
 
 - AC-24. **Documents.** `backend/README.md` lists the two crates, the new
   scripts, Docker and `sqlx-cli` among what a developer needs, how to add a
@@ -535,7 +561,7 @@ panelator-backend serve --database-url <url> [--listen <addr:port>]
     [--tls-cert <file> --tls-key <file>] [--manifests <dir>]
     [--allowed-origin <origin>]... [--max-boards <1..4096>]
     [--log-level <trace|debug|info|warn|error>]
-panelator-backend health [--url <url>]
+panelator-backend health [--url <url>] [--tls-cert <file>]
 ```
 
 Exit status: 0 after a signalled stop or a healthy `health`; 2 for a
