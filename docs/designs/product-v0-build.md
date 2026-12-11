@@ -456,7 +456,9 @@ child runs the load check on a screen of the built-in widgets.
     boots it; the new image marks itself good only after it has rendered and reached the relay, otherwise
     the bootloader rolls back and the board reports the failed version. Auto-update applies an offered build
     only inside the board's update window; update now applies at once. The reboot command, and hello
-    carrying the channel and the supported ABI range. Rendering holds 60 Hz while a download runs on the
+    carrying the channel and the supported ABI range, with a test that holds the declared range equal to
+    the ABI versions the widget runtime loads (one source for both, or a test that fails when they
+    differ). Rendering holds 60 Hz while a download runs on the
     network core. HIL tests update to a newer build, refuse a build with a bad signature, and roll back a
     build that cannot reach the relay; the harness can still recover the board over USB.
   after: firmware-release-workflow-and-signing, backend-ota-distribution
@@ -468,8 +470,9 @@ child runs the load check on a screen of the built-in widgets.
     placed: outside the range, the apply is refused with a problem that names the widget, the versions, and
     whether a firmware update would fix it. The ABI document gains the range rule and the promise that the
     previous major stays supported for at least one firmware release cycle, with what a release cycle is in
-    terms of the stable channel. A test holds the firmware's declared range equal to what the runtime loads.
-    The marketplace's install uses this check in `backend-marketplace-install-and-takedown`.
+    terms of the stable channel. The test that holds the firmware's declared range equal to what its
+    runtime loads is the firmware's, in `firmware-ota`; this child tests the comparison against the range
+    as hello carries it in the wire crate's fixtures. The marketplace's install uses this check in `backend-marketplace-install-and-takedown`.
   after: backend-ota-distribution
   class: class:product
 - planned: web-firmware-updates
@@ -502,8 +505,10 @@ child runs the load check on a screen of the built-in widgets.
     with TLS, CloudFront only if the spec shows a need, and nothing else AWS-specific. A deploy workflow
     puts every merge to `main` that changes the backend or the web app on the instance, runs the migrations
     forward, and rolls back when the health endpoint fails; an external uptime check and the error alerts
-    reach the maintainer. The firmware's default backend URL and the release workflow's publishing point
-    here. The domain, the AWS access, the SES sending identity and the monthly cost against the charter's
+    reach the maintainer. The firmware's default backend URL points here. For firmware builds, the
+    instance's registry of `backend-ota-distribution` is configured to read this repository's GitHub
+    Releases and its store is the S3 bucket; the release workflow is not changed here and holds no
+    instance credential. The domain, the AWS access, the SES sending identity and the monthly cost against the charter's
     AWS cap are capability questions with their requests (credential, funds). The instance serves the web
     app as it is on `main`; its public pages are `web-budget-and-privacy-pages`.
   after: backend-observability, backend-ota-distribution, firmware-release-workflow-and-signing
@@ -546,10 +551,16 @@ child runs the load check on a screen of the built-in widgets.
   class: class:product
 - planned: first-release-and-launch-check
   title: Launch check: the first stable release, and the rig's board updating itself from the hosted instance
-  brief: Milestone 5's proof (product spec 3, 5.4, 13). Cut the first stable firmware release through the
-    release workflow; a HIL test provisions the rig's board against the hosted instance, claims it into a
-    test account, applies a screen of clock, text and image, and takes a beta update over the air and a
-    rollback, with the uptime check and the alert path shown working. It records the run, the instance's
+  brief: Milestone 5's proof (product spec 3, 5.4, 13). The first stable release is not cut by this child
+    or by the release workflow: it is a beta build of `firmware-release-workflow-and-signing` that the
+    scheduler promoted under spec 070 AC-10 (or the maintainer promoted with `firmware promote`, AC-12),
+    and nothing in this child clears or sets a prerelease flag. The check requires one to exist: its first
+    step reads the repository's releases and, when no release is stable, stops before touching the rig and
+    reports the criteria the newest beta still waits on (`panelator-scheduler firmware`), and the spec says
+    the stage then asks the maintainer, as a question, to promote a build or wait for the scheduler. With a
+    stable release present, a HIL test flashes it and provisions the rig's board against the hosted instance, claims it into a
+    test account, applies a screen of clock, text and image, switches the board to the beta channel and
+    takes a newer beta build over the air, and shows a rollback, with the uptime check and the alert path shown working. It records the run, the instance's
     cost per day and the board's numbers in `dev-logs/`, and lists anything that keeps the instance from
     being announced as findings. It changes no product behaviour.
   after: firmware-ota, web-firmware-updates, web-budget-and-privacy-pages, user-documentation
