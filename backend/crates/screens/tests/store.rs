@@ -258,6 +258,47 @@ async fn apply_copies_and_survives_edit_and_delete(pool: PgPool) {
     assert_eq!(row.applied_at, Some(at));
 }
 
+// An apply must not read an old MVCC snapshot while a writer is replacing the checked revision.
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn apply_waits_for_a_concurrent_screen_write(pool: PgPool) {
+    let store = Store::from_pool(pool.clone());
+    let b = board(&store, &pool, "kitchen").await;
+    let s = store
+        .create_screen(b, "one", &config(0))
+        .await
+        .expect("create");
+    let mut edit = pool.begin().await.expect("begin edit");
+    sqlx::query("UPDATE screens SET revision = 2 WHERE id = $1")
+        .bind(s.id)
+        .execute(&mut *edit)
+        .await
+        .expect("uncommitted edit");
+    let applying = store.clone();
+    let apply = tokio::spawn(async move { applying.apply(b, s.id, 1, &PANEL).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0)",
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("blocked sessions");
+            if blocked || apply.is_finished() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("apply finishes or waits on the edit");
+    edit.commit().await.expect("commit edit");
+    assert!(matches!(
+        apply.await.expect("apply task"),
+        Err(StoreError::Stale(2))
+    ));
+    assert!(store.applied(b).await.expect("applied").is_none());
+}
+
 #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
 async fn health_answers(pool: PgPool) {
     Store::from_pool(pool).health().await.expect("health");

@@ -474,8 +474,8 @@ impl Store {
         Ok(())
     }
 
-    /// Applies a screen: in one statement (so one transaction), copies its config, the time and
-    /// its id into the board, only when the screen is still at `expected` and the board still has
+    /// Applies a screen: locks the screen against concurrent edits, then in the same transaction
+    /// copies its config, the time and its id into the board, only when it is at `expected` and the board still has
     /// `panel`, the one the config was checked against. Returns the time of the apply.
     ///
     /// # Errors
@@ -488,6 +488,19 @@ impl Store {
         expected: u32,
         panel: &Panel,
     ) -> Result<OffsetDateTime> {
+        let mut tx = self.pool.begin().await?;
+        let current = sqlx::query_scalar!(
+            "SELECT revision FROM screens WHERE id = $1 AND board_id = $2 FOR UPDATE",
+            screen,
+            board
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .map(revision)
+        .ok_or(StoreError::NotFound)?;
+        if current != expected {
+            return Err(StoreError::Stale(current));
+        }
         let applied = sqlx::query_scalar!(
             r#"UPDATE boards AS b
                SET applied_config = s.config, applied_at = now(), applied_screen_id = s.id
@@ -501,17 +514,13 @@ impl Store {
             i32::from(panel.width),
             i32::from(panel.height),
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
         if let Some(at) = applied {
+            tx.commit().await?;
             return Ok(at);
         }
-        let current = self.current_revision(board, screen).await?;
-        if current == expected {
-            Err(StoreError::PanelChanged)
-        } else {
-            Err(StoreError::Stale(current))
-        }
+        Err(StoreError::PanelChanged)
     }
 
     /// A board's applied screen, `None` when it has none.

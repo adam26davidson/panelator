@@ -23,8 +23,9 @@ and claiming children add theirs by a migration.
 ## The applied screen
 
 A screen is a draft. Saving it never changes what a board runs. Applying it copies its config, the
-time and its id into the board's row in one statement, and only when the screen is still at the
-revision that was checked and the board still has the panel it was checked against. A board is
+time and its id into the board's row in one transaction, locking the screen against concurrent
+edits, and only when it is still at the revision that was checked and the board still has the
+panel it was checked against. A board is
 always sent that copy: editing the screen afterwards changes nothing on the board, and deleting it
 keeps the copy and clears `applied_screen_id`.
 
