@@ -139,7 +139,10 @@ async fn get<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         .map_err(|e| e.to_string())?;
     tokio::spawn(conn);
     let request = hyper::Request::get(&target.path)
-        .header(hyper::header::HOST, format!("{}:{}", target.host, target.port))
+        .header(
+            hyper::header::HOST,
+            format!("{}:{}", target.host, target.port),
+        )
         .body(Empty::<Bytes>::new())
         .map_err(|e| e.to_string())?;
     let response = sender

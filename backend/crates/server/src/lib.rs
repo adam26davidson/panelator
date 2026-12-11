@@ -28,7 +28,11 @@ pub use board_store::RelayStore;
 pub const DATABASE_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Parser, Debug)]
-#[command(name = "panelator-backend", version, about = "The panelator backend (spec 217).")]
+#[command(
+    name = "panelator-backend",
+    version,
+    about = "The panelator backend (spec 217)."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -54,15 +58,19 @@ pub struct ServeArgs {
     listen: SocketAddr,
     /// The PEM certificate (and its chain); with --tls-key.
     #[arg(long, env = "PANELATOR_TLS_CERT")]
-    tls_cert: Option<PathBuf>,
+    tls_cert: Option<String>,
     /// The PEM private key; with --tls-cert.
     #[arg(long, env = "PANELATOR_TLS_KEY")]
-    tls_key: Option<PathBuf>,
+    tls_key: Option<String>,
     /// The catalogue's directory of widget manifests.
     #[arg(long, env = "PANELATOR_MANIFESTS")]
-    manifests: Option<PathBuf>,
+    manifests: Option<String>,
     /// A web origin allowed to call the API; repeat for more.
-    #[arg(long = "allowed-origin", env = "PANELATOR_ALLOWED_ORIGINS", value_delimiter = ',')]
+    #[arg(
+        long = "allowed-origin",
+        env = "PANELATOR_ALLOWED_ORIGINS",
+        value_delimiter = ','
+    )]
     allowed_origins: Vec<String>,
     /// Open board connections at most, 1 to 4096.
     #[arg(long, env = "PANELATOR_MAX_BOARDS", default_value_t = 64,
@@ -82,7 +90,7 @@ pub struct HealthArgs {
     url: Option<String>,
     /// The listener's certificate, the only one trusted over https.
     #[arg(long, env = "PANELATOR_TLS_CERT")]
-    tls_cert: Option<PathBuf>,
+    tls_cert: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -93,9 +101,9 @@ enum Command {
     Health(HealthArgs),
 }
 
-/// An empty variable (as Compose passes an unset one) counts as absent.
-fn present(p: Option<PathBuf>) -> Option<PathBuf> {
-    p.filter(|p| !p.as_os_str().is_empty())
+/// An empty value (as Compose passes an unset variable) counts as absent.
+fn present(p: Option<String>) -> Option<PathBuf> {
+    p.filter(|p| !p.is_empty()).map(PathBuf::from)
 }
 
 /// Runs the command line; `main` only calls this.
@@ -205,8 +213,8 @@ async fn serve(args: ServeArgs) -> ExitCode {
         );
     }
     println!(
-        "{}",
-        serde_json::json!({ "event": "listening", "addr": addr.to_string(), "tls": server.is_tls() })
+        "{{\"event\":\"listening\",\"addr\":\"{addr}\",\"tls\":{}}}",
+        server.is_tls()
     );
     match server.run(stop_signal(), relay).await {
         Ok(()) => ExitCode::SUCCESS,
