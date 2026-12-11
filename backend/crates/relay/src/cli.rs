@@ -82,6 +82,14 @@ pub struct ServeArgs {
     /// Seconds between `stats` events, 1 to 3600. Default 1.
     #[arg(long, value_name = "SECONDS", default_value_t = 1, value_parser = value_parser!(u32).range(1..=3600), env = "PANELATOR_STUB_STATS_INTERVAL", hide_env_values = true)]
     pub stats_interval: u32,
+    /// A screen config (JSON) pushed to each board that greets the stub, as a config push.
+    #[arg(
+        long,
+        value_name = "FILE",
+        env = "PANELATOR_STUB_PUSH_SCREEN",
+        hide_env_values = true
+    )]
+    pub push_screen: Option<PathBuf>,
     /// Level of the logs on stderr: trace, debug, info, warn or error. Default info.
     #[arg(
         long,
@@ -199,6 +207,8 @@ mod tests {
             "--max-connections",
             "--stats-interval",
             "--log-level",
+            "--push-screen",
+            "PANELATOR_STUB_PUSH_SCREEN",
             "0 to 1000",
             "0 to 1048576",
             "1 to 1048576",

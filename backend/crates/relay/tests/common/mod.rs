@@ -147,6 +147,7 @@ pub fn base_config() -> Config {
         max_connections: 4,
         stats_interval: Duration::from_millis(200),
         timings: Timings::default(),
+        push: None,
     }
 }
 

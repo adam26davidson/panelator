@@ -26,6 +26,7 @@ clap = { workspace = true }
 futures-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
+panelator-wire = { path = "../wire", version = "0.1.0" }
 rcgen = { workspace = true }
 rustls = { workspace = true }
 rustls-pki-types = { workspace = true }

@@ -41,7 +41,13 @@ prints the option on stderr and exits with status 2 without listening.
 | `--max-up-size <n>` | bytes, 1 to 1048576 | 65536 | `PANELATOR_STUB_MAX_UP_SIZE` |
 | `--max-connections <n>` | 1 to 64 | 4 | `PANELATOR_STUB_MAX_CONNECTIONS` |
 | `--stats-interval <s>` | seconds, 1 to 3600 | 1 | `PANELATOR_STUB_STATS_INTERVAL` |
+| `--push-screen <file>` | a screen config as JSON, pushed to each board that greets the stub | none | `PANELATOR_STUB_PUSH_SCREEN` |
 | `--log-level <l>` | trace, debug, info, warn, error | info | `PANELATOR_STUB_LOG_LEVEL` |
+
+`--push-screen` is read once at start, validated, converted with `BoardScreen::from_screen_config` and encoded by
+`panelator_wire::encode` as a config push; an unreadable or invalid file names its problems on stderr and exits 2
+without listening. With it the downlink filler of a connection starts only after the connection's first binary
+frame, so that the push is the first frame the board gets after its hello. The stub stores nothing.
 
 TLS 1.2 and 1.3 only, ALPN `http/1.1`; there is no plaintext mode. The endpoint is `GET /relay-stub`;
 another path is 404, a request without an upgrade is 4xx, and a connection beyond `--max-connections` is
@@ -82,6 +88,10 @@ stdout carries only events, one JSON object per line, flushed when written, each
 - `listening`: `addr`, `path`, `down_rate`, `down_size`, `max_up_size`, `max_connections`.
 - `connected`: `conn` (from 1, never reused), `peer`.
 - `handshake_failed`: `peer`, `error`.
+- `hello`: `conn`, `firmware_version`, `panel` (`width`, `height`), `bytes`: a connection's first binary frame
+  decoded with `decode_board_message` as a hello (with or without `--push-screen`; any other first frame prints
+  nothing).
+- `push`: `conn`, `bytes`, `sha256`: the screen of `--push-screen` was sent after a hello.
 - `stats` (one per open connection every `--stats-interval`): `conn`, `sent`, `sent_bytes`, `skipped`,
   `received`, `received_bytes`, `malformed` (data frames only; `sent_bytes` counts filler content
   bytes, `received_bytes` counts complete binary payload bytes, including their CBOR heads).
