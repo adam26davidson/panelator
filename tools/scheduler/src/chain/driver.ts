@@ -62,6 +62,7 @@ import { HARNESS_AUTH, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker } from "./question.ts";
 import type { Action, ChainEvent, ChainState } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
+import { buildRecord, checkReReview, prepareReReview } from "./review-record.ts";
 
 const execFileP = promisify(execFile);
 
@@ -978,7 +979,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
       deps.log({ kind: "stage-result-kept", issue: claim.issue, stage, run_id: kept.run_id });
       const issue = await fetchIssue(deps, claim.issue);
       const specText = specOnMain(deps.repoDir, specPathFromIssueBody(issue.body));
-      return stageEvent(deps, claim, stage, kept.result, { issueBody: issue.body, specText, sensitiveGlobs, start: kept.start, security: kept.security, sensitive: kept.sensitive });
+      return stageEvent(deps, claim, stage, kept.result, { runId: kept.run_id, issueBody: issue.body, specText, sensitiveGlobs, start: kept.start, security: kept.security, sensitive: kept.sensitive });
     }
     // Another stage's or attempt's: the next claim write drops it.
     delete claim.stageRun;
@@ -1110,6 +1111,14 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   const answered = stage === "review" ? await answeredQuestions(deps, claim.issue, claim.worktree) : checkAnswers?.answered;
   const input = await buildInput(deps, claim, issue.title, issue.body, specText, ci, answered, checkAnswers?.reported);
   if (input.pr && prBody !== undefined) input.pr.body = prBody;
+  // Spec 228 AC-4, AC-5: a normal review of a pull request already reviewed gets the earlier record and the diff since.
+  if (stage === "review" && !security && !state.conversation && state.pr) {
+    const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile: profile?.name ?? "", rescue: state.rescueRun });
+    if (rr.handed) {
+      input.re_review = rr.text;
+      deps.log({ kind: "review-record", issue: claim.issue, handed: true, from_run_id: rr.from_run_id, reviewed_head: rr.reviewed_head, head: rr.head, paths: rr.paths, diff_chars: rr.diff_chars });
+    } else deps.log({ kind: "review-record", issue: claim.issue, handed: false, reason: rr.reason });
+  }
   // Spec 205 AC-2 to AC-4: every run of a resumed step carries the note (a resumed run, a turn, a fresh fallback run).
   if (resumeTree !== undefined) input.resume_tree = resumeTree;
 
@@ -1286,10 +1295,26 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
       reviewer_model: out.usage.model, security,
     }, { issue: claim.issue, run_id: out.runId });
   }
-  return stageEvent(deps, claim, stage, out.result, { issueBody: issue.body, specText, sensitiveGlobs, start, security, sensitive, mainSha });
+  return stageEvent(deps, claim, stage, out.result, { runId: out.runId, issueBody: issue.body, specText, sensitiveGlobs, start, security, sensitive, mainSha });
 }
 
-interface StageContext { mainSha?: string; issueBody: string; specText: string; sensitiveGlobs: string[]; start: string; security: boolean; sensitive: boolean }
+/**
+ * Spec 228 AC-3, AC-7: on the normal pass, refuse a re-review that narrows the judgement, else keep (or drop) the record on
+ * the claim. Returns the refusal's reason, or null. The security pass leaves the record as it is.
+ */
+async function keepReviewRecord(deps: DriverDeps, claim: Claim, result: ReviewResult, runId: string, security: boolean): Promise<string | null> {
+  const state = claim.state;
+  if (security || !state.pr || !("verdict" in result)) return null;
+  const profile = pickProfile(deps, deps.stages.review, state, false)?.name ?? "";
+  const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile, rescue: state.rescueRun });
+  const refused = rr.handed && claim.review_record ? checkReReview(result, claim.review_record, rr.paths) : null;
+  const next = refused === null ? buildRecord(result, { pr: state.pr.number, head_sha: state.pr.head_sha, profile, run_id: runId }) : null;
+  if (next) claim.review_record = next;
+  else delete claim.review_record;
+  return refused;
+}
+
+interface StageContext { runId: string; mainSha?: string; issueBody: string; specText: string; sensitiveGlobs: string[]; start: string; security: boolean; sensitive: boolean }
 
 /** The event of a stage run that ended `ok`, after the checks on its result (the PR binding, the scope gates). */
 async function stageEvent(deps: DriverDeps, claim: Claim, stage: AgentStageName, result: unknown, ctx: StageContext): Promise<ChainEvent> {
@@ -1313,8 +1338,11 @@ async function stageEvent(deps: DriverDeps, claim: Claim, stage: AgentStageName,
       if ("escalation" in plan && plan.escalation) return { type: "stage_ok", stage: "plan", result: plan, head: await holdWork(deps, claim, "plan") };
       return { type: "stage_ok", stage: "plan", result: plan };
     }
-    case "review":
+    case "review": {
+      const refused = await keepReviewRecord(deps, claim, result as ReviewResult, ctx.runId, security);
+      if (refused !== null) return { type: "stage_failed", stage: "review", reason: refused };
       return { type: "stage_ok", stage: "review", result: result as never, security, sensitive };
+    }
     case "question-check":
       return { type: "stage_ok", stage: "question-check", result: result as never };
     case "spec":
