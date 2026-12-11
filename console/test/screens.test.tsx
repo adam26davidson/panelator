@@ -64,6 +64,61 @@ describe.each(SCREENS)("$title: every state", ({ path, title, empty, data }) => 
     mount(path, makeNet({ snapshot: emptySnapshot }));
     expect(await screen.findByText(empty)).toBeTruthy();
   });
+  it("no snapshot yet says so in place of the content (spec 221 AC-6)", async () => {
+    const { container } = mount(path, makeNet({ snapshot: null }));
+    expect(await screen.findByText("No snapshot yet")).toBeTruthy();
+    await heading(title);
+    const msg = screen.getByRole("status");
+    expect(
+      within(msg).getByRole("heading", { level: 2, name: "Waiting for the scheduler's first snapshot" }),
+    ).toBeTruthy();
+    expect(msg.querySelector("p")?.textContent).toBe(WAITING_TEXT);
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(container.querySelector(".c-skel")).toBeNull();
+    expect(container.querySelector(".c-spin")).toBeNull();
+    expect(screen.queryByText(data)).toBeNull();
+    for (const l of screen.getAllByRole("link", { name: /Questions/ })) expect(l.textContent).toBe("Questions");
+    for (const l of screen.getAllByRole("link", { name: new RegExp(`^${title}`) }))
+      expect(l.getAttribute("aria-current")).toBe("page");
+    expect(screen.getAllByText("@maintainer").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Can't reach the console API")).toBeNull();
+    expect(container.querySelectorAll("input, select, textarea")).toHaveLength(0);
+    // The only buttons are the account's: nothing that posts a change is shown.
+    const buttons = screen.queryAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    expect(new Set(buttons)).toEqual(new Set(["Account: @maintainer", "Sign out"]));
+  });
+});
+
+const WAITING_TEXT =
+  "You are signed in, but the scheduler has not sent its state to this console yet. It sends its first snapshot once the console block is in agents/scheduler.yaml and the scheduler is running. This page checks every 10 seconds and fills in when the snapshot arrives.";
+
+describe("no snapshot yet (spec 221 AC-7, AC-8)", () => {
+  it("fills in by itself when the first snapshot arrives", async () => {
+    const net = makeNet({ snapshot: null });
+    mount("/", net);
+    expect(await screen.findByText("No snapshot yet")).toBeTruthy();
+    net.snapshot = snapshot;
+    expect((await screen.findAllByText(/Event store retention and compaction/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Waiting for the scheduler's first snapshot")).toBeNull();
+    expect(screen.getByText(/Updated 18 s ago/)).toBeTruthy();
+  });
+  it("a failing poll keeps the message, says Offline with the banner, and recovers", async () => {
+    const net = makeNet({ snapshot: null });
+    mount("/questions", net);
+    expect(await screen.findByText("No snapshot yet")).toBeTruthy();
+    net.failing = true;
+    expect(await screen.findByText("Can't reach the console API")).toBeTruthy();
+    expect(screen.getByText(/^Offline$/)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("No snapshot yet. Retrying every 10 s.");
+    expect(screen.getByRole("button", { name: "Retry now" })).toBeTruthy();
+    expect(screen.getByText("Waiting for the scheduler's first snapshot")).toBeTruthy();
+    expect(screen.queryByText("No snapshot yet")).toBeNull();
+    net.failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
+    expect(await screen.findByText("No snapshot yet")).toBeTruthy();
+    expect(screen.queryByText("Can't reach the console API")).toBeNull();
+    expect(screen.getByText("Waiting for the scheduler's first snapshot")).toBeTruthy();
+  });
 });
 
 describe("sign-in refused", () => {

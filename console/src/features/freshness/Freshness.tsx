@@ -32,6 +32,13 @@ export function FreshnessChip() {
         Offline
       </span>
     );
+  if (view.status === "waiting")
+    return (
+      <span className="c-fresh waiting">
+        <span className="c-dot hollow" />
+        No snapshot yet
+      </span>
+    );
   return (
     <span className="c-fresh loading">
       <span className="c-spin" />

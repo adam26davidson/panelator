@@ -8,7 +8,8 @@ import type { ChangeEntry, ConsoleState } from "../src/shared/api/types.ts";
 import { NOW, snapshot } from "./fixtures.ts";
 
 export interface Net {
-  snapshot: ConsoleState;
+  /** Null until the scheduler's first push: the table then holds no state and `GET /state` answers `snapshot: null`. */
+  snapshot: ConsoleState | null;
   ageS: number;
   failing: boolean;
   unauthorized: boolean;
@@ -35,6 +36,7 @@ export function makeNet(over: Partial<Pick<Net, "snapshot" | "ageS" | "failing" 
     settle(c) {
       const sent = net.posts[c.id - 1];
       c = { ...c, id: net.ids[c.id - 1] ?? c.id };
+      if (!net.snapshot) return;
       net.snapshot = {
         ...net.snapshot,
         changes: [
@@ -53,7 +55,7 @@ export function makeNet(over: Partial<Pick<Net, "snapshot" | "ageS" | "failing" 
       const headers: Record<string, string> = { host: "c.example" };
       if (init?.method === "POST") headers.origin = "https://c.example";
       if (api.cookie && !net.unauthorized && !net.loggedOut) headers.cookie = `session=${api.cookie}`;
-      if (url === "/state") await api.table.putState(net.snapshot, NOW - net.ageS * 1000);
+      if (url === "/state" && net.snapshot) await api.table.putState(net.snapshot, NOW - net.ageS * 1000);
       const res = await handle(api.deps, {
         method: init?.method ?? "GET",
         path: u.pathname,
