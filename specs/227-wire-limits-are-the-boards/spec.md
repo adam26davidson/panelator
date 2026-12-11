@@ -9,7 +9,11 @@ spec derived from its parent design needs no maintainer approval
 placement limit and the encoded size; AC-1 and AC-2 here), AC-6 (the same
 limits on the config push and in the decoder's `limit`; AC-1 and AC-2 here)
 and AC-9 (the rejected fixture of too many placements; AC-3 here). Spec 210
-is built (issue #437 closed). It amends
+is built (issue #437 closed). It also marks as amended
+[spec 224](../224-firmware-screen-config/spec.md) AC-3 (the decoder's 64
+placements become 16; AC-1 here), with the clause "applying once 227 is
+built": spec 224 is unbuilt (issue #440 open) and its own build carries
+the amendment out, so this spec changes no firmware file. It amends
 [ADR 0027](../../docs/decisions/0027-wire-types-and-cbor-shape.md)
 decision 7, marked in this PR.
 Class: product. Domain: backend (no sensitive path: section 4).
@@ -76,7 +80,7 @@ board closed on.
 - **The hello carrying a board's limits.** Every v0 board shares them; a
   later spec adds such a field once boards differ (ADR 0029).
 - **The default of `PANELATOR_RELAY_MAX_DOWN`.** It is 16384 on `main`, and
-  `firmware-screen-config` (issue #440, spec 224 in its spec PR #978) sets
+  `firmware-screen-config` (issue #440, spec 224) sets
   it to the range's top, 65536, with the receive buffer that needs. This
   spec holds the range's top equal to the wire's limit (AC-4); a board
   built with a smaller value is a build choice outside the default image.
@@ -209,12 +213,18 @@ usize`. `MAX_PLACEMENTS` keeps its name and type.
   (ADR 0027) and `backend/check.sh` runs on every pull request in CI's
   `test` job; the crate's tests already read `sdk/`, `schemas/` and
   `widgets/` the same way.
-- **Spec 224's decoder.** Spec 224 (issue #440, in its spec PR) tests the
-  board's decoder against `schemas/product/fixtures/index.json`. With this
-  spec built, the index's 17-placement push expects `limit`; the board's
-  own refusal of more than `WH_MAX_PLACEMENTS` (its AC-7, reason
-  `placements`) remains for a decoder that lets it through, and a push the
-  backend sends never reaches it.
+- **Spec 224's decoder.** Spec 224 (issue #440, on `main`, unbuilt) has
+  its hand-written decoder hold at most 64 placements (its AC-3) and test
+  every rejected fixture of `schemas/product/fixtures/index.json` against
+  the kind the index names (its AC-4). Spec 224 AC-3 carries the mark
+  "Amended by spec 227 AC-1, applying once 227 is built": the decoder
+  holds at most 16 placements and returns `limit` for more, so the index's
+  17-placement push expects `limit` there too. Spec 224's own build carries
+  this out; the plain amendment is right because that spec is unbuilt, and
+  this spec's build changes no firmware file. The board's refusal of more
+  than `WH_MAX_PLACEMENTS` (spec 224 AC-7, reason `placements`) remains for
+  a decoder that lets it through, and a push the backend sends never
+  reaches it.
 
 ## 6. Verification
 

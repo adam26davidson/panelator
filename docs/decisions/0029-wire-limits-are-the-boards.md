@@ -89,8 +89,9 @@ decision 7's reason); what changes is that they are the board's.
 - The backend's write and apply checks (spec 217 AC-16, AC-17) refuse such
   screens through `ScreenConfig::validate` with no change to spec 217's
   text.
-- The firmware's hand-written decoder (`firmware-screen-config`, spec 224)
-  is tested against the same fixture index, so it reports `limit` for 17
-  placements.
+- The firmware's hand-written decoder (`firmware-screen-config`, spec 224,
+  unbuilt) holds 64 placements in its text; spec 224 AC-3 is marked as
+  amended by spec 227, and its own build makes the decoder hold 16 and
+  return `limit` for 17, so it passes the same fixture index.
 - An acknowledgement of a config push remains `rest-of-v0`'s, for the
   refusals no limit can predict.
