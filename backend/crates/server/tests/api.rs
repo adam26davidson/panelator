@@ -511,7 +511,10 @@ async fn origins_media_types_and_sizes(pool: PgPool) {
         a,
         "GET",
         "/api/v0/boards",
-        &[("origin", "https://panel.test:8443"), ("host", "panel.test")],
+        &[
+            ("origin", "https://panel.test:8443"),
+            ("host", "panel.test"),
+        ],
         None,
     )
     .await;

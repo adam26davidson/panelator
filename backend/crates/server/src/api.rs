@@ -394,7 +394,11 @@ fn host_authority(host: &str, origin: &str) -> String {
     if host.contains(':') && !host.ends_with(']') {
         host
     } else {
-        let default = if origin.starts_with("https://") { 443 } else { 80 };
+        let default = if origin.starts_with("https://") {
+            443
+        } else {
+            80
+        };
         format!("{host}:{default}")
     }
 }
