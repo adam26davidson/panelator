@@ -53,6 +53,30 @@ the maintainer, for the reasons given: decide it yourself, and do not ask it aga
 the decision is a large one, write it as an ADR in `docs/decisions/` (a new file, with its
 reasoning; the file is `docs/decisions/{{adr_number}}-<slug>.md`, the number the scheduler reserved for this run); an ADR you add is always in the PR's scope.
 
+**The pull request's description.** After your push has succeeded and before you write the
+result, read the pull request's description (`gh pr view <number> --json body --jq .body`) and
+bring it in line with the head you return, writing it back with
+`gh pr edit <number> --body-file <file>` (a file outside the worktree, so it is never
+committed):
+
+- correct or remove every statement in it that the head now contradicts: an item listed as not
+  done that your commits did, a file or behaviour described as it was before them;
+- where it reports the output of a command you ran in this run (`pnpm test` and its counts among
+  them), replace that output with what you observed;
+- mark as observed before this fix, or remove, any reported output that your commits could have
+  changed and that you did not observe again;
+- add what this run changed: one line for each item you addressed, saying what you changed.
+
+Leave every statement that is still true as it is. Keep the first line (`Closes #<issue>`, or
+`Refs #<issue>` on a spec or design pull request) and a `Track: correction` line where there
+is one, and write no closing keyword (`closes`, `fixes`, `resolves` and their other forms)
+before an issue reference anywhere else: those words close that issue when the pull request
+merges. Do not edit the description when you made no commit and no statement in it is untrue
+(a head returned unchanged with `out_of_scope` among these cases), when you escalate, or when
+your push was rejected: it would then describe commits the pull request does not have. If the
+edit fails, try it once more; if it fails again, return your result as usual and say so in
+`findings`.
+
 When the run edits the pull request's description, it reports only commands this run actually
 ran, each with the output it observed, quoted rather than paraphrased where a criterion asks for
 output; a check the plan or spec names which the run did not make is stated as not run, never

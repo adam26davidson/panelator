@@ -1,0 +1,21 @@
+{
+  "scene": "clock-default",
+  "panel": {
+    "height": 32,
+    "width": 64
+  },
+  "frames": [
+    {
+      "tick": 0,
+      "sha256": "6832a6b481e5489017eae2b6c64711326f09c4695425802ce332fa35bed08820"
+    },
+    {
+      "tick": 60,
+      "sha256": "d17452ca050bb562fd8980645badb6d0d6eb99ae4c68278db708bf32e5a36fbd"
+    },
+    {
+      "tick": 120,
+      "sha256": "cabfd1dca823a3a8cbc3d1a7289ac670d00cebb355d5866295a241ef2605e753"
+    }
+  ]
+}

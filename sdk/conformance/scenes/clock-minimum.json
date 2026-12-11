@@ -1,0 +1,11 @@
+{
+  "abi": "0.1",
+  "panel": { "width": 25, "height": 8 },
+  "start_unix_ms": 1798757998000,
+  "utc_offset_s": 3600,
+  "ticks": [0, 120],
+  "assets": [],
+  "placements": [
+    { "module": "clock", "x": 0, "y": 0, "width": 25, "height": 8, "z": 0, "opacity": 255, "config": {}, "seed": 1 }
+  ]
+}

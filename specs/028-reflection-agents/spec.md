@@ -263,7 +263,7 @@ scheduler (spec 008 AC-5).
   defers 8 to 11 (a test asserts it). Given an item whose `class` is not a
   class label, or whose body is under 200 characters, then the item is
   deferred with that reason and the rest of the result is still applied.
-- AC-8. **Reflection never acts above level 1.** Given a reflection result
+- AC-8. Amended by [223-bottleneck-items-rank-ahead-of-age](../223-bottleneck-items-rank-ahead-of-age/spec.md) AC-7: the apply may also call `listOpenIssuesByLabel`, `labelEvents` and `addLabels`, the last only with the configured bottleneck label. **Reflection never acts above level 1.** Given a reflection result
   whose `actions` carry a kind not in the agent's `actions` list, or level
   2, then it is refused and queued as spec 008 AC-8 says. Given a result
   whose plan item asks for a change to `docs/charter.md`, then the item is

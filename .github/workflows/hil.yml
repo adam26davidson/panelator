@@ -158,3 +158,9 @@ jobs:
           name: hil-result
           path: hil-result.json
           if-no-files-found: ignore
+      # The laptop's runner reuses one checkout, and every run's fetch leaves a pack that no ref reaches (120 packs,
+      # 7 GiB by 2026-12-11): drop them at the end of every run. It never fails the job.
+      - name: Prune the checkout's unreachable objects
+        if: always()
+        continue-on-error: true
+        run: git -c gc.auto=0 reflog expire --expire=now --all && git gc --prune=now --quiet || true

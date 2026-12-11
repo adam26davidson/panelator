@@ -243,3 +243,25 @@ describe("hil.yml (AC-8)", () => {
     expect(runs.join("\n")).toContain("--build-failed");
   });
 });
+
+describe("the self-hosted runner's reused checkout", () => {
+  // Every job on the laptop's runner reuses one checkout, whose fetches leave unreachable packs behind: each such
+  // job ends by pruning them, always, and the prune can never fail the job.
+  const jobs = readdirSync(join(root, ".github/workflows"))
+    .filter((f) => /\.ya?ml$/.test(f))
+    .flatMap((f) => Object.entries<any>(yaml(`.github/workflows/${f}`).jobs).map(([id, job]) => ({ name: `${f}:${id}`, job })))
+    .filter(({ job }) => [job["runs-on"]].flat().includes("self-hosted"));
+  it("is used by hil.yml's board job", () => {
+    expect(jobs.map((j) => j.name)).toContain("hil.yml:board");
+  });
+  it("is pruned as the last step of every self-hosted job, always, without failing it", () => {
+    for (const { name, job } of jobs) {
+      const last = job.steps.at(-1);
+      expect(last.run, name).toContain("git gc --prune=now");
+      expect(last.run, name).toContain("reflog expire --expire=now --all");
+      expect(last.run.trim(), name).toMatch(/\|\| true$/);
+      expect(last.if, name).toBe("always()");
+      expect(last["continue-on-error"], name).toBe(true);
+    }
+  });
+});

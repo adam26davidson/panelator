@@ -7,7 +7,9 @@ targets = [
 
 [advisories]
 version = 2
-yanked = "deny"
+# A yank only warns in the required test check; the daily yanked workflow on main
+# (.github/workflows/yanked.yml, tools/check-yanked.sh) denies it (spec 220).
+yanked = "warn"
 
 [bans]
 multiple-versions = "warn"

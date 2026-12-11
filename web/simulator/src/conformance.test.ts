@@ -10,7 +10,7 @@ const hex = (c: number[]) => `#${c.map((v) => v.toString(16).padStart(2, "0")).j
 
 describe("golden frames (AC-11)", () => {
   it("states the SHA-256 of each module it runs", () => {
-    for (const f of ["spike-clock.wasm", "spike-scroll.wasm", "spike-image.wasm"]) {
+    for (const f of ["spike-clock.wasm", "spike-scroll.wasm", "spike-image.wasm", "clock.wasm"]) {
       console.log(
         `module ${f} sha256 ${createHash("sha256")
           .update(readBytes(join(widgets, f)))
@@ -19,7 +19,16 @@ describe("golden frames (AC-11)", () => {
     }
   });
 
-  for (const name of ["spike-clock", "spike-scroll", "spike-image", "spike"]) {
+  for (const name of [
+    "spike-clock",
+    "spike-scroll",
+    "spike-image",
+    "spike",
+    "clock-default",
+    "clock-minimum",
+    "clock-formats",
+    "clock-zones",
+  ]) {
     it(`scene ${name}: every captured frame equals its golden frame`, async () => {
       const scene = loadScene(name);
       const golden = JSON.parse(readFileSync(join(suite, "golden", name, "frames.json"), "utf8")) as {

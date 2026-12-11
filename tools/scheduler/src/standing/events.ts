@@ -17,13 +17,18 @@ export async function emit(paths:StatePaths,registry:Record<string,StandingDefin
 export function hasSubscriber(registry:Record<string,StandingDefinition>,event:string):boolean {
  return Object.values(registry).some(d=>d.trigger.events?.includes(event));
 }
+/** The workflow run id in a check run's `details_url` (`…/actions/runs/<run>/job/<job>`), or null. */
+export function workflowRunId(url:string|null):number|null {
+ const m=url?/\/actions\/runs\/(\d+)(?:\/|$)/.exec(url):null;return m?Number(m[1]):null;
+}
 export async function watchMainChecks(gh:GitHubClient,paths:StatePaths,registry:Record<string,StandingDefinition>,sha:string,required:string[],now=new Date()):Promise<void> {
  let previous:Record<string,string>={};try{previous=JSON.parse(await readFile(paths.mainChecks,'utf8'));}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
  const checks=await gh.checks(sha,required);
  await recordChecks(paths,now,{sha},checks);const next:Record<string,string>={$sha:sha};
  for(const r of checks.runs.filter(r=>!required.length||required.includes(r.name))) {
   const failed=checks.failed.some(f=>f.id===r.id);next[r.name]=failed?'failed':r.status==='completed'?'passing':'pending';
-  if(failed&&(previous.$sha!==sha||previous[r.name]!=='failed'))await emit(paths,registry,'ci_failure_main',{check:r.name,run_id:r.id,sha},now);
+  // The payload's run id is the workflow run's (spec 008 AC-4), which `rerun_workflow` takes; `r.id` is the check run's, the job's id, which GitHub's re-run endpoint answers 404. A check without a workflow run in its URL has none.
+  if(failed&&(previous.$sha!==sha||previous[r.name]!=='failed'))await emit(paths,registry,'ci_failure_main',{check:r.name,run_id:workflowRunId(r.details_url),sha},now);
  }
  await writeFile(paths.mainChecks+'.tmp',JSON.stringify(next));await rename(paths.mainChecks+'.tmp',paths.mainChecks);
 }

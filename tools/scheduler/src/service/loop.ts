@@ -20,6 +20,7 @@ import {CAPABILITY_CLOSED_MARKER,hasCapabilityClosedComment,isCapabilityIssue} f
 import type {StandingDefinition} from '../types.ts';
 import type {ParameterStore} from '../parameters/store.ts';
 import {hasSubscriber,watchMainChecks} from '../standing/events.ts';
+import {mainWatchedChecks} from '../config.ts';
 import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {record} from '../events/store.ts';
@@ -235,7 +236,7 @@ export class Scheduler {
       if (next.includes(issue.number) || claimed.has(issue.number)) continue;
       const validated = issue.labelEvents.find((e) => e.label === "validated" && e.action === "labeled");
       await record(d.paths, "issue.eligible", d.now(), {
-        rank, work: classify(issue), cls: classOf(issue, d.cfg.labels), stops_pipeline: issue.labels.includes(d.cfg.labels.stops_pipeline), validated_at: validated?.at ?? null, created_at: issue.createdAt,
+        rank, work: classify(issue), cls: classOf(issue, d.cfg.labels), stops_pipeline: issue.labels.includes(d.cfg.labels.stops_pipeline), bottleneck: issue.labels.includes(d.cfg.labels.bottleneck), validated_at: validated?.at ?? null, created_at: issue.createdAt,
       }, { issue: issue.number });
       next.push(issue.number);
     }
@@ -794,7 +795,7 @@ export class Scheduler {
       }
       if(d.registry && hasSubscriber(d.registry,'ci_failure_main'))try {
         const sha=execFileSync('git',['rev-parse','origin/main'],{cwd:d.repoDir,encoding:'utf8'}).trim();
-        await watchMainChecks(d.gh,d.paths,d.registry,sha,d.cfg.required_checks,d.now());
+        await watchMainChecks(d.gh,d.paths,d.registry,sha,mainWatchedChecks(d.cfg),d.now());
       }catch(e){info.errors.push(`main checks: ${(e as Error).message}`);}
       await pruneUsage(d.paths, d.now()).catch((e) => info.errors.push(`prune: ${(e as Error).message}`));
       // Spec 064 AC-1, AC-2: the scheduler's own sweep of the temp and state volumes; a failure never stops the tick.

@@ -161,9 +161,30 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../../sdk/conformance/scenes"
         );
-        let expected = |module: &str| match module {
+        // The clock's placements have configs of their own: keyed by scene file and index.
+        let clock = |scene: &str, index: usize| match (scene, index) {
+            ("clock-default.json" | "clock-minimum.json", 0) | ("clock-formats.json", 4) => "{}",
+            ("clock-formats.json", 0) => {
+                r#"{"date_format":"mdy","hour_format":"12h","show_seconds":false}"#
+            }
+            ("clock-formats.json", 1) => r#"{"date_format":"dmy","hour_format":"12h"}"#,
+            ("clock-formats.json", 2) => r#"{"hour_format":"12h","show_date":false}"#,
+            ("clock-formats.json", 3) => r#"{"show_date":false}"#,
+            ("clock-formats.json", 5) => r#"{"show_date":false,"show_seconds":false}"#,
+            ("clock-zones.json", 0) => r#"{"timezone":"board"}"#,
+            ("clock-zones.json", 1) => r#"{"timezone":"UTC"}"#,
+            ("clock-zones.json", 2) => r#"{"timezone":"America/New_York"}"#,
+            ("clock-zones.json", 3) => r#"{"timezone":"Asia/Kolkata"}"#,
+            ("clock-zones.json", 4) => r#"{"timezone":"Australia/Lord_Howe"}"#,
+            ("clock-zones.json", 5) => r#"{"timezone":"Mars/Olympus"}"#,
+            other => {
+                panic!("no expected text for the clock placement {other:?}: add it to this test")
+            }
+        };
+        let expected = |scene: &str, index: usize, module: &str| match module {
             "spike-clock" | "spike-image" => "{}",
             "spike-scroll" => r#"{"text":"panelator 60 Hz"}"#,
+            "clock" => clock(scene, index),
             other => panic!("no expected text for the scene module {other}: add it to this test"),
         };
         let mut seen = 0;
@@ -176,18 +197,20 @@ mod tests {
             }
             let scene: Value =
                 serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
-            for placement in scene["placements"].as_array().expect("placements") {
+            let file = path.file_name().and_then(|f| f.to_str()).expect("a name");
+            let placements = scene["placements"].as_array().expect("placements");
+            for (index, placement) in placements.iter().enumerate() {
                 let module = placement["module"].as_str().expect("module");
                 assert_eq!(
                     canon(&placement["config"]),
-                    expected(module),
+                    expected(file, index, module),
                     "{}",
                     path.display()
                 );
                 seen += 1;
             }
         }
-        assert!(seen >= 4, "read {seen} placements");
+        assert!(seen >= 18, "read {seen} placements");
     }
 
     /// RFC 8785 section 3.2.3: sorting by UTF-16 code units.

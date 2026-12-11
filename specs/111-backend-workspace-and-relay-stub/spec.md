@@ -30,6 +30,8 @@ toolchain and `deny.toml` this spec reuses);
 
 ## 1. Goal
 
+> Amended by [217-backend-screen-store-and-relay](../217-backend-screen-store-and-relay/spec.md) AC-12: the relay proper is built in this crate beside the stub, which is not replaced and stays the HIL rig's test equipment.
+
 `backend/` holds only `.gitkeep`. The runtime spike (product spec 12.1) has
 to render at 60 Hz *while relay traffic flows*, and there is nothing for the
 board to hold a connection to. After this spec:
@@ -117,7 +119,7 @@ it.
   new directory under `backend/crates/`, and that code on a sensitive path
   (`agents/sensitive-paths.txt`) sits in a directory of that name so the
   security review sees it.
-- AC-3. **The Rust checks of product spec 13.** `backend/check.sh` runs
+- AC-3. Amended by [217-backend-screen-store-and-relay](../217-backend-screen-store-and-relay/spec.md) AC-19: the script also checks the sqlx offline query data and runs the tests against a Postgres it is given or starts. **The Rust checks of product spec 13.** `backend/check.sh` runs
   from any working directory and fails when any step fails. Its steps, each
   over the whole backend workspace and with `--locked` where the command
   takes it: `cargo fmt --all --check`; `cargo clippy --workspace

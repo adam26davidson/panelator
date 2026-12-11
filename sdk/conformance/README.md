@@ -14,9 +14,12 @@ Same module, same scene, same frames, in every host (product spec 13).
 | `golden/<scene>/frames.json` | The scene's name, the panel size and, per captured tick, the SHA-256 in hex of the frame's raw bytes (RGB, rows top to bottom). |
 
 The scenes are `spike-clock`, `spike-scroll` and `spike-image` (one widget each) and `spike` (the
-three together: overlap, z-order, a transparent layer over an image, layer opacity below 255).
-The modules they name are the three spike widgets in `widgets/`, built by
-`sdk/rust/build-widgets.sh` into `target/widgets/`. Modules are not committed: any build of the
+three together: overlap, z-order, a transparent layer over an image, layer opacity below 255), and
+the four clock scenes of spec 216: `clock-default` (the default size and config, across midnight),
+`clock-minimum` (the minimum size), `clock-formats` (the formats at several sizes) and
+`clock-zones` (the timezones, across New York's change to daylight saving time). A placement's
+`module` is any module's name: the modules these scenes name are the three spike widgets and the
+built-in `clock` in `widgets/`, built by `sdk/rust/build-widgets.sh` into `target/widgets/`. Modules are not committed: any build of the
 same sources that conforms must produce the same frames.
 
 ## Using it from another host
@@ -40,7 +43,12 @@ A host refuses a module whose memory declares no maximum or one over 4 pages, as
 panelator-test-host run   <scene> --modules <dir> --out <dir>
 panelator-test-host check <scene> --modules <dir> --golden <dir> [--actual <dir>]
 panelator-test-host inspect <module>
+panelator-test-host manifest <manifest.json> <module.wasm>
 ```
+
+`manifest` exits 0 when the manifest's `abi`, `update_hz` and `size.default` are the module's
+declarations, else 1 after naming each field that differs with both values (the document's "The
+manifest"); it does not validate the manifest.
 
 `check` exits 0 when every captured frame equals its golden frame, else 1 after printing the first
 differing tick and pixel with both colours (`--actual` keeps the frames it produced).
@@ -56,7 +64,8 @@ sdk/rust/build-widgets.sh
 PANELATOR_BLESS=1 cargo nextest run -p panelator-test-host golden_
 ```
 
-writes `golden/<scene>/` for the four scenes and nothing else. `assets/spike-image.rgb` is
+writes `golden/<scene>/` for the eight scenes, the four spike scenes and the four clock scenes, and
+nothing else. `assets/spike-image.rgb` is
 committed; were it ever missing, it is written first (the scenes cannot load without it, and the
 `golden_` filter does not select the test that writes it) by
 

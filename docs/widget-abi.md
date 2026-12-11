@@ -69,8 +69,8 @@ wrong signature fails the load, naming it.
 | `pn_update` | `(tick: i64)` | called when an update is due with the current tick; it may draw |
 
 The four declarations are constant, take no host state and call no import. A host calls them once,
-after instantiation and before `pn_init`. Until the manifest exists they are the only declaration
-of rate and size; a placement's actual size is its layer's.
+after instantiation and before `pn_init`. The widget's manifest states them again and says which
+other sizes a placement may have (see "The manifest"); a placement's actual size is its layer's.
 
 ## Imports
 
@@ -271,13 +271,33 @@ layer pixel with channels `s` and alpha `pa`, and the placement's `opacity` (0 t
 run in an error naming the placement, the export and the tick. (Fuel is the test host's;
 what a board does on an overrun is a later part of the ABI.)
 
+## The manifest
+
+A widget's manifest is a JSON file in the format of `schemas/product/widget-manifest.schema.json`,
+kept beside the module (the built-in clock's is `widgets/clock/manifest.json`). A host of 0.1 does
+not read it.
+
+A module and its manifest agree: the manifest's `abi` is the version `pn_abi_version` states
+(`major.minor`), its `update_hz` is `pn_update_hz`, and its `size.default` is `pn_width` by
+`pn_height`, so the declared size is the manifest's default size. `panelator-test-host manifest
+<manifest.json> <module.wasm>` checks these three and nothing else.
+
+A placement's layer may have any size the manifest's `size` allows, from `min` to `max` (for a
+widget that is not `resizable`, the default size only). The module learns it from `layer_width`
+and `layer_height`; it does not change during the placement's life, and the module draws for the
+size it has.
+
+The manifest's `config_schema` is the JSON Schema of the config document. A host hands the config
+over without checking it against the schema, so a module treats a member that is missing or does
+not fit as its default and never traps on a config.
+
 ## The conformance profile
 
 `sdk/conformance/` holds the scenes, fonts, assets and golden frames; its `README.md` says how a
 host uses them. A scene is a JSON file with: `abi` (`"0.1"`); `panel` (`width`, `height`);
 `start_unix_ms`; `utc_offset_s`; `ticks`, the ascending list of ticks to capture; `assets` (each
 `name`, `file` relative to `sdk/conformance/assets/`, `width`, `height`, `frames`; the file's length
-is their product times 3); and `placements`, each with `module` (a spike module's name), `x`, `y`,
+is their product times 3); and `placements`, each with `module` (a module's name: the file `<name>.wasm`), `x`, `y`,
 `width`, `height`, `z`, `opacity`, `config` (a JSON object) and `seed` (a non-zero 32-bit number).
 A host rejects a scene with an unknown or missing field, naming it. It refuses a scene whose
 `panel`'s or whose placement's `width` or `height` is outside the ranges above (1 to 16384 for the
@@ -293,6 +313,10 @@ and each placement's `random_u32` is xorshift32 on its own state, starting at it
 values for seed 1 are 270369, 67634689 and 2647435461; for seed 2, 540738, 134253570 and 697882754;
 for seed 3, 811107, 201886211 and 3025432647 (as `i32` they are the same bits).
 
+The suite's scenes are the four spike scenes `spike-clock`, `spike-scroll`, `spike-image` and
+`spike` (modules `spike-clock`, `spike-scroll` and `spike-image`) and the four clock scenes
+`clock-default`, `clock-minimum`, `clock-formats` and `clock-zones` (module `clock`): eight in all.
+
 A golden frame is a composed frame: `golden/<scene>/tick-<n>.png` (8-bit RGB PNG) and
 `golden/<scene>/frames.json` with the scene's name, the panel size and, per captured tick, the
 SHA-256 in hex of the frame's raw bytes (RGB, rows top to bottom). A host that cannot read PNG
@@ -302,6 +326,5 @@ compares the hashes.
 
 Left to later versions of the ABI (product spec 3.2 and 3.3): data feeds and feed age, events,
 the key-value store, logging, host animations (scroll, fade), Unifont, truffle-shuffle and uploaded
-fonts, the overrun and inactive-screen rules, the manifest file, ABI range enforcement and how
-long a previous major is supported, and placements whose size differs from the declared size
-beyond the layer's own size.
+fonts, the overrun and inactive-screen rules, ABI range enforcement and how long a previous major
+is supported.

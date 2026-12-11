@@ -1,0 +1,16 @@
+{
+  "abi": "0.1",
+  "panel": { "width": 128, "height": 64 },
+  "start_unix_ms": 1798757998000,
+  "utc_offset_s": 3600,
+  "ticks": [0, 120],
+  "assets": [],
+  "placements": [
+    { "module": "clock", "x": 0, "y": 0, "width": 64, "height": 32, "z": 0, "opacity": 255, "config": {"date_format":"mdy","hour_format":"12h","show_seconds":false}, "seed": 1 },
+    { "module": "clock", "x": 64, "y": 0, "width": 64, "height": 32, "z": 0, "opacity": 255, "config": {"date_format":"dmy","hour_format":"12h"}, "seed": 2 },
+    { "module": "clock", "x": 0, "y": 32, "width": 88, "height": 16, "z": 0, "opacity": 255, "config": {"hour_format":"12h","show_date":false}, "seed": 3 },
+    { "module": "clock", "x": 88, "y": 32, "width": 40, "height": 8, "z": 0, "opacity": 255, "config": {"show_date":false}, "seed": 4 },
+    { "module": "clock", "x": 0, "y": 48, "width": 64, "height": 16, "z": 0, "opacity": 255, "config": {}, "seed": 5 },
+    { "module": "clock", "x": 64, "y": 48, "width": 40, "height": 16, "z": 0, "opacity": 255, "config": {"show_date":false,"show_seconds":false}, "seed": 6 }
+  ]
+}

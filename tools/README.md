@@ -234,6 +234,11 @@ console:
 
 An unknown key is a config error. The maintainer login is the top-level `maintainer`.
 
+The snapshot carries every unanswered question and the 50 answered last, and is cut to 300000 bytes (the oldest answered
+questions, then actions, then changes, then the metrics report; spec 219): a cut snapshot carries `trimmed` and is logged
+once as `snapshot-trimmed` (and `snapshot-fits` when the cut ends), and a snapshot still over the bound is not sent and is
+logged as `push-failed`.
+
 `console/infra/pipeline-policy.json` is the list of permissions the maintainer grants to the `PanelatorDelivery`
 permission set (added to its inline policy) so the pipeline can deploy, check and destroy the console (spec 129).
 
@@ -315,6 +320,13 @@ per plan, counting those a crashed attempt already filed; the rest are listed as
 are items with an unknown class, a body under 200 characters, or a `metric_change` without a `## Rationale`. The
 previous plan issue of the same agent (the `plan_issue` of its latest `reflection.plan` event) is closed with a link
 to the new one, only when it is open and authored by the App.
+
+A plan of an agent listed in `reflection_bottleneck.agents` (`agents/scheduler.yaml`, default `delivery-reflection`)
+also puts the `bottleneck` label (`labels.bottleneck`) on the issues of its items of kind `bottleneck`, new or
+existing, in the plan's order, while fewer than `reflection_bottleneck.max_open` (default 3) open issues not labelled
+`abandoned` carry it; it skips an issue that is not open, is `abandoned`, or whose label someone other than the App
+removed, and the plan's item lines say `ranked ahead` or why not (spec 223). The shortlist ranks a labelled issue
+inside its kind of work, after the work share and before oldest first. The scheduler never removes the label.
 
 ## HIL spike measurement (spec 191)
 

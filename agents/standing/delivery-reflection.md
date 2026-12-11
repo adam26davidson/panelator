@@ -55,7 +55,11 @@ Return one JSON object, a standing-result with a `plan`, and write it to {{resul
  "plan": {"title", "summary", "observations": [{"what", "evidence"}],
    "items": [{"title", "body", "class", "kind", "existing_issue"?}],
    "metrics_note", "open_questions_note", "deferred": [{"title", "why"}]}}
-`kind` is one of bottleneck, charter, automate_contact, metric_change, agent_change, other. `class`
+`kind` is one of bottleneck, charter, automate_contact, metric_change, agent_change, other. The
+first items of kind bottleneck in the plan's order, new or pointing at an existing issue, are
+ranked ahead of older issues of the same kind of work, and only a few open issues hold that place
+at a time: use the kind only for a change that removes a measured delay or cost of delivery, and
+put the items that remove the most first. `class`
 is one of class:product, class:bug, class:tooling and class:dependency. Each item's `body` (at least 200 characters) says what to change, why (cite the
 evidence: metric buckets, issue numbers, event counts), and how to tell it worked (which metric or
 event should move). Point an item at an existing open bot issue with `existing_issue` rather than
