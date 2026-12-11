@@ -185,7 +185,7 @@ module reads through `layer_width` and `layer_height`. *The instant* is
   defines for that string, a transition time below 0 or above 24 hours
   included. A zone is left out when, at any full hour UTC from 2027-01-01 to
   2036-12-31, its rule gives another offset than its TZif data does (a zone
-  whose changes the database tabulates year by year, as Morocco's). The
+  whose changes the database tabulates year by year, as Gaza's). The
   file's header comment names the tz database release (2026a or later), the
   command that regenerates it, and the zones left out. Given the table,
   then:
@@ -434,7 +434,7 @@ and `zones::find`.
   browser has its own, the test host would need a third), and the three
   would disagree whenever their releases differ, against product spec 13's
   identical frames. Inside the module the table is the same bytes in every
-  host. It costs about 5 KiB of names and 88 distinct rules (tz database
+  host. It costs about 5 KiB of names and 61 distinct rules (tz database
   2026f has 312 zones in `zone1970.tab`), well inside the module's 64 KiB.
   The price is that a zone's rule changes only with a new version of the
   widget, which for a built-in widget arrives with a firmware update.
