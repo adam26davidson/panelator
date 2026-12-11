@@ -26,6 +26,8 @@ export interface StageInput {
   held_work?: string;
   /** Spec 205 AC-2, AC-3: on a resumed step, how the worktree stands against the `origin/main` that moved while it waited. */
   resume_tree?: string;
+  /** Spec 228 AC-4: the earlier review's record and the diff since its head, for a re-review. */
+  re_review?: string;
   /** Spec 175 AC-3: the accounts this run may `@`-mention. */
   mention_accounts: string;
   result_path: string;
@@ -70,6 +72,7 @@ export function renderPrompt(template: string, input: StageInput): string {
     answered_questions: input.answered_questions ?? NONE,
     reported_actions: input.reported_actions ?? NONE,
     held_work: input.held_work ?? NONE,
+    re_review: input.re_review ?? NONE,
     result_path: input.result_path,
     profile_instructions: input.profile_instructions,
   };
