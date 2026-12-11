@@ -5,6 +5,19 @@ import { describe, expect, it } from "vitest";
 import { defaultConfigPath, loadConfig } from "../src/config.ts";
 
 describe("loadConfig", () => {
+  it("reads watched_checks, the empty list when absent, and refuses a non-list or a required name (spec 220 AC-5)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cfg-"));
+    const p = join(dir, "s.yaml");
+    const base = "repo: a/b\nmaintainer: a\napp: {bot_login: bot}\nrequired_checks: [test]\n";
+    writeFileSync(p, base);
+    expect(loadConfig(p).watched_checks).toEqual([]);
+    writeFileSync(p, base + "watched_checks: [yanked]\n");
+    expect(loadConfig(p).watched_checks).toEqual(["yanked"]);
+    for (const block of ["watched_checks: yanked", "watched_checks: {a: 1}", "watched_checks: [1]", "watched_checks: [test]"]) {
+      writeFileSync(p, base + block + "\n");
+      expect(() => loadConfig(p), block).toThrow(/watched_checks/);
+    }
+  });
   it('defaults Telegram and rejects unknown keys and invalid timeouts',()=>{
     const dir=mkdtempSync(join(tmpdir(),'cfg-'));const p=join(dir,'s.yaml');const base='repo: a/b\nmaintainer: a\napp: {bot_login: bot}\n';
     writeFileSync(p,base);expect(loadConfig(p).telegram?.long_poll_timeout_s).toBe(50);expect(loadConfig(p).telegram?.credentials_path).not.toContain('~');
@@ -70,6 +83,7 @@ describe("loadConfig", () => {
     expect(c.liveness_hours).toBe(2);
     expect(c.state_dir.startsWith("/")).toBe(true);
     expect(c.required_checks).toEqual(["test"]);
+    expect(c.watched_checks).toEqual(["yanked"]);
     expect(c.rescue_model).toBe("claude-fable-5-2");
     expect(c.labels.stops_pipeline).toBe("stops-pipeline");
     // Spec 129 AC-7: the console block, the rest at its defaults.

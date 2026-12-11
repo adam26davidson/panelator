@@ -118,6 +118,36 @@ describe('Scheduler.tick: main check watcher (spec 036)',()=>{
   await h.use(h.subscribed);await h.s.tick();
   expect(h.checkCalls()).toHaveLength(1);expect((await h.readAgentState(h.paths,'action-audit'))!.pending_events).toEqual([]);
  },30000);
+ // Spec 220 AC-5: the watcher also reads the watched checks, which no PR requires.
+ const yankedRoute=(runs:{id:number,name:string,conclusion:string}[]):Route=>({method:'GET',path:/^\/repos\/o\/r\/commits\/[0-9a-f]+\/check-runs$/,reply:()=>({body:{total_count:runs.length,check_runs:runs.map(r=>({...r,status:'completed'}))}})});
+ async function watchedHarness(runs:{id:number,name:string,conclusion:string}[]){
+  const h=await setup([yankedRoute(runs),...routes([])]);
+  const {loadRegistry}=await import('../src/standing/registry.ts');
+  const {EVENT_NAMES}=await import('../src/standing/events.ts');
+  const {registryActionsCheck}=await import('../src/actions/index.ts');
+  const {loadParameterDefinitions}=await import('../src/parameters/definitions.ts');
+  const {ParameterStore}=await import('../src/parameters/store.ts');
+  const {initializeAgents,readAgentState}=await import('../src/standing/state.ts');
+  const loaded=loadRegistry(join(agentsDir,'standing'),EVENT_NAMES,registryActionsCheck(join(agentsDir,'actions.yaml')));
+  const registry={...loaded,'infra-health':{...loaded['infra-health'],trigger:{...loaded['infra-health'].trigger,events:['ci_failure_main']}}};
+  h.deps.cfg.required_checks=['test'];h.deps.cfg.watched_checks=['yanked'];h.deps.registry=registry;
+  h.deps.parameters=new ParameterStore(h.paths,loadParameterDefinitions(join(agentsDir,'parameters.yaml'),h.deps.cfg,registry));await initializeAgents(h.paths,registry,h.deps.parameters,h.deps.now());
+  const sha=git(h.pair.repo,'rev-parse','origin/main').trim();
+  const events=async()=>(await readAgentState(h.paths,'infra-health'))!.pending_events.filter(e=>e.event==='ci_failure_main').map(e=>e.payload);
+  return {...h,sha,events};
+ }
+ it('a failed watched check emits ci_failure_main once per sha and is recorded beside the required ones (spec 220 AC-5)',async()=>{
+  const h=await watchedHarness([{id:9,name:'test',conclusion:'success'},{id:11,name:'yanked',conclusion:'failure'},{id:12,name:'other',conclusion:'failure'}]);
+  await h.s.tick();await h.s.tick();
+  expect(await h.events()).toEqual([{check:'yanked',run_id:11,sha:h.sha}]);
+  expect(JSON.parse(readFileSync(h.paths.mainChecks,'utf8'))).toEqual({$sha:h.sha,test:'passing',yanked:'failed'});
+ },30000);
+ it('a head with no watched run has no key for it and emits nothing (spec 220 AC-5)',async()=>{
+  const h=await watchedHarness([{id:9,name:'test',conclusion:'success'}]);
+  await h.s.tick();
+  expect(await h.events()).toEqual([]);
+  expect(JSON.parse(readFileSync(h.paths.mainChecks,'utf8'))).toEqual({$sha:h.sha,test:'passing'});
+ },30000);
  it('an undefined or empty registry makes no check-run call (AC-4)',async()=>{
   const h=await harness();h.deps.registry=undefined;await h.s.tick();expect(h.checkCalls()).toHaveLength(0);
   h.deps.registry={};await h.s.tick();expect(h.checkCalls()).toHaveLength(0);
