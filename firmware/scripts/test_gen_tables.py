@@ -66,16 +66,39 @@ class Directories(unittest.TestCase):
             out = os.path.join(tmp, "t.c")
             args = [sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_tables.py"),
                     "--conformance", root, "--live", "spike", "--out", out]
-            names = ["spike-clock", "spike-scroll", "spike-image"]
+            names = ["spike-clock", "spike-scroll", "spike-image", "clock"]
             modules = [a for n in names for a in ("--module", f"{n}={aot}")]
             for n in names:
                 with open(os.path.join(tmp, f"{n}.wasm"), "wb") as handle:
                     handle.write(b"wasm bytes")
-            subprocess.run(args + modules + ["--wasm-dir", tmp], check=True)
+            manifest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "widgets", "clock", "manifest.json")
+            subprocess.run(args + modules + ["--widget", f"clock={manifest}", "--wasm-dir", tmp], check=True)
             with open(out, encoding="utf-8") as handle:
                 text = handle.read()
             self.assertIn(hashlib.sha256(b"wasm bytes").hexdigest(), text)
             self.assertNotIn(hashlib.sha256(b"aot bytes").hexdigest(), text)
+
+    def test_builtin_widget_table_is_read_from_the_manifest(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "sdk", "conformance")
+        manifest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "widgets", "clock", "manifest.json")
+        with open(manifest, encoding="utf-8") as handle:
+            data = json.load(handle)
+        with tempfile.TemporaryDirectory() as tmp:
+            wasm = os.path.join(tmp, "m.wasm")
+            with open(wasm, "wb") as handle:
+                handle.write(b"x")
+            out = os.path.join(tmp, "t.c")
+            args = [sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_tables.py"),
+                    "--conformance", root, "--live", "spike", "--out", out]
+            modules = [a for n in ["spike-clock", "spike-scroll", "spike-image", "clock"] for a in ("--module", f"{n}={wasm}")]
+            subprocess.run(args + modules + ["--widget", f"clock={manifest}"], check=True)
+            with open(out, encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertIn(f'{{"{data["namespace"]}", "{data["name"]}", "{data["version"]}", "clock", ', text)
+            self.assertIn("pn_builtin_count = 1U", text)
+            self.assertIn('"clock-zones"', text)
+            refused = subprocess.run(args + modules + ["--widget", f"nothing={manifest}"], capture_output=True)
+            self.assertNotEqual(refused.returncode, 0)
 
 
 if __name__ == "__main__":

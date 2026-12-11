@@ -1,0 +1,250 @@
+/* Host tests of a screen as a scene and of the compositor (spec 224 AC-7, AC-8, AC-11, AC-15, AC-16). */
+#include <stdio.h>
+#include <string.h>
+
+#include "fixture_tables.h"
+#include "golden_generated.h"
+#include "host_platform.h"
+#include "pc_cbor_msg.h"
+#include "pc_lines.h"
+#include "pc_sha256.h"
+#include "pn_tables.h"
+#include "unity.h"
+#include "wh_screen.h"
+
+void setUp(void) {
+}
+void tearDown(void) {
+}
+
+static const pn_blob_t* module_named(const char* name) {
+  for (size_t i = 0; i < pn_module_count; i++) {
+    if (strcmp(pn_modules[i].name, name) == 0) {
+      return &pn_modules[i];
+    }
+  }
+  TEST_FAIL_MESSAGE(name);
+  return NULL;
+}
+
+static pc_text_t text_of(const char* s) {
+  return (pc_text_t){s, strlen(s)};
+}
+
+static pc_screen_t clock_screen(uint16_t width, uint16_t height) {
+  pc_screen_t screen = {.panel_width = width, .panel_height = height, .count = 1};
+  screen.placements[0] = (pc_placement_t){.id = text_of("clock"),
+                                          .widget_namespace = text_of("panelator"),
+                                          .widget_name = text_of("clock"),
+                                          .widget_version = text_of("0.1.0"),
+                                          .width = width,
+                                          .height = height,
+                                          .config = text_of("{}")};
+  return screen;
+}
+
+static const wh_scene_table_t* conformance_scene(const char* name) {
+  for (size_t i = 0; i < pn_conformance_count; i++) {
+    if (strcmp(pn_conformance_scenes[i].name, name) == 0) {
+      return &pn_conformance_scenes[i];
+    }
+  }
+  TEST_FAIL_MESSAGE(name);
+  return NULL;
+}
+
+/* The built-in table comes from the manifest. */
+static void the_clock_is_in_the_table(void) {
+  TEST_ASSERT_EQUAL_size_t(1, pn_builtin_count);
+  TEST_ASSERT_EQUAL_STRING("panelator", pn_builtins[0].widget_namespace);
+  TEST_ASSERT_EQUAL_STRING("clock", pn_builtins[0].name);
+}
+
+/* AC-16 (b): a screen of the clock gives the golden frames of clock-default. */
+static void a_clock_screen_gives_the_golden_frames(void) {
+  const wh_scene_table_t* suite = conformance_scene("clock-default");
+  const pc_screen_t screen = clock_screen((uint16_t)suite->panel_width, (uint16_t)suite->panel_height);
+  static wh_screen_scene_t built;
+  wh_screen_build(&screen, pn_builtins, pn_builtin_count, &built);
+  built.placements[0].seed = suite->def.placements[0].seed;
+  const wh_scene_options_t options = {.conformance = true, .start_unix_ms = suite->start_unix_ms, .utc_offset_s = suite->utc_offset_s};
+  wh_scene_t* scene = wh_scene_create(&built.def, &options);
+  TEST_ASSERT_NOT_NULL(scene);
+  pc_fb_t fb;
+  TEST_ASSERT_TRUE(pc_fb_alloc(&fb, suite->panel_width, suite->panel_height));
+  uint64_t tick = 0;
+  size_t matched = 0;
+  for (size_t captured = 0; captured < suite->tick_count; captured++) {
+    for (; tick <= suite->ticks[captured]; tick++) {
+      wh_scene_step(scene, tick);
+      wh_scene_compose(scene, &fb);
+    }
+    char hex[PC_SHA256_HEX];
+    pc_sha256_hex(fb.pixels, (size_t)fb.width * fb.height * PC_FB_BYTES_PER_LED, hex);
+    char line[256];
+    TEST_ASSERT_GREATER_THAN_INT(0, pc_format_frame(line, sizeof line, "clock-default", suite->ticks[captured], hex));
+    bool found = false;
+    for (size_t g = 0; g < sizeof k_golden_lines / sizeof k_golden_lines[0]; g++) {
+      found = found || strcmp(k_golden_lines[g], line) == 0;
+    }
+    TEST_ASSERT_TRUE_MESSAGE(found, line);
+    matched++;
+  }
+  TEST_ASSERT_EQUAL_size_t(suite->tick_count, matched);
+  pc_fb_free(&fb);
+  wh_scene_destroy(scene);
+}
+
+static const fx_push_t* push_named(const char* file) {
+  for (size_t i = 0; i < fx_push_count; i++) {
+    if (strcmp(fx_pushes[i].file, file) == 0) {
+      return &fx_pushes[i];
+    }
+  }
+  TEST_FAIL_MESSAGE(file);
+  return NULL;
+}
+
+static pc_rgb_t expected_at(int x, int y) {
+  const pc_rgb_t red = {255, 0, 0};
+  const pc_rgb_t green = {0, 255, 0};
+  const pc_rgb_t blue = {0, 0, 255};
+  if (x >= 64 && y >= 32) {
+    return blue; /* clock-2 and weather share z 1, and clock-2 is the later */
+  }
+  if (x >= 8 && x < 104 && y >= 4 && y < 36) {
+    return green;
+  }
+  return red;
+}
+
+static wh_scene_t* scene_of_three(const wh_builtin_t* table, size_t count, wh_screen_scene_t* built) {
+  static pc_screen_t screen;
+  const fx_push_t* push = push_named("config-push-three-placements.cbor");
+  TEST_ASSERT_EQUAL_INT(PC_MSG_OK, pc_msg_decode_config_push(push->bytes, push->length, &screen, NULL));
+  wh_screen_build(&screen, table, count, built);
+  const wh_scene_options_t options = {.init_budget_us = 100000U, .update_budget_us = 100000U};
+  wh_scene_t* scene = wh_scene_create(&built->def, &options);
+  TEST_ASSERT_NOT_NULL(scene);
+  return scene;
+}
+
+/* AC-16 (c): every pixel shows the placement highest in z that covers it, the later of two with equal z. */
+static void the_compositor_orders_by_z_and_then_message_order(void) {
+  const pn_blob_t* red = module_named("fill-red");
+  const pn_blob_t* green = module_named("fill-green");
+  const pn_blob_t* blue = module_named("fill-blue");
+  const wh_builtin_t table[] = {
+      {"example", "gradient", "0.2.0", "fill-red", red->data, red->len},
+      {"example", "weather-ticker", "0.3.1-beta.1", "fill-green", green->data, green->len},
+      {"example", "digital-clock", "1.0.0", "fill-blue", blue->data, blue->len},
+  };
+  static wh_screen_scene_t built;
+  wh_scene_t* scene = scene_of_three(table, 3, &built);
+  pc_fb_t fb;
+  TEST_ASSERT_TRUE(pc_fb_alloc(&fb, 128, 64));
+  wh_scene_step(scene, 0);
+  wh_scene_compose(scene, &fb);
+  for (int y = 0; y < 64; y++) {
+    for (int x = 0; x < 128; x++) {
+      const pc_rgb_t got = pc_fb_get(&fb, x, y);
+      const pc_rgb_t want = expected_at(x, y);
+      TEST_ASSERT_TRUE_MESSAGE(got.r == want.r && got.g == want.g && got.b == want.b, "pixel");
+    }
+  }
+  pc_fb_free(&fb);
+  wh_scene_destroy(scene);
+}
+
+/* AC-16 (d): with an empty table every placement is missing and the frame is black. */
+static void a_missing_widget_draws_nothing(void) {
+  static wh_screen_scene_t built;
+  wh_scene_t* scene = scene_of_three(NULL, 0, &built);
+  TEST_ASSERT_EQUAL_size_t(3, wh_scene_count(scene));
+  for (size_t i = 0; i < 3; i++) {
+    TEST_ASSERT_EQUAL_STRING("missing", wh_error_token(wh_scene_state(scene, i).error));
+  }
+  TEST_ASSERT_EQUAL_STRING("digital-clock", built.def.placements[2].module_name);
+  pc_fb_t fb;
+  TEST_ASSERT_TRUE(pc_fb_alloc(&fb, 128, 64));
+  wh_scene_step(scene, 0);
+  wh_scene_compose(scene, &fb);
+  for (size_t i = 0; i < (size_t)128 * 64 * PC_FB_BYTES_PER_LED; i++) {
+    TEST_ASSERT_EQUAL_UINT8(0, fb.pixels[i]);
+  }
+  pc_fb_free(&fb);
+  wh_scene_destroy(scene);
+}
+
+/* A version must match exactly, and the others of the screen run. */
+static void only_the_exact_version_matches(void) {
+  const pn_blob_t* red = module_named("fill-red");
+  const wh_builtin_t table[] = {
+      {"example", "gradient", "0.2.1", "fill-red", red->data, red->len},
+      {"example", "weather-ticker", "0.3.1-beta.1", "fill-red", red->data, red->len},
+  };
+  static wh_screen_scene_t built;
+  wh_scene_t* scene = scene_of_three(table, 2, &built);
+  TEST_ASSERT_EQUAL_STRING("missing", wh_error_token(wh_scene_state(scene, 0).error));
+  TEST_ASSERT_EQUAL_STRING("ok", wh_error_token(wh_scene_state(scene, 1).error));
+  TEST_ASSERT_EQUAL_STRING("missing", wh_error_token(wh_scene_state(scene, 2).error));
+  wh_scene_destroy(scene);
+}
+
+static const uint8_t k_sha_a[WH_SCREEN_SHA_BYTES] = {1};
+static const uint8_t k_sha_b[WH_SCREEN_SHA_BYTES] = {2};
+
+/* AC-16 (e), (f) and AC-15: the decision, on two panel sizes. */
+static void the_decisions(void) {
+  pc_screen_t screen = clock_screen(64, 32);
+  wh_screen_running_t none = {.running = false};
+  wh_screen_running_t running = {.running = true};
+  memcpy(running.sha256, k_sha_a, sizeof k_sha_a);
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_APPLY, wh_screen_decide(&screen, 64, 32, k_sha_a, &none));
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_APPLY, wh_screen_decide(&screen, 64, 32, k_sha_b, &running));
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_UNCHANGED, wh_screen_decide(&screen, 64, 32, k_sha_a, &running));
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_REFUSE_PANEL, wh_screen_decide(&screen, 63, 32, k_sha_a, &running));
+  TEST_ASSERT_EQUAL_STRING("panel", wh_screen_reason(WH_SCREEN_REFUSE_PANEL));
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_REFUSE_PANEL, wh_screen_decide(&screen, 64, 33, k_sha_a, &none));
+  /* The same screen on another board's panel is applied there. */
+  const pc_screen_t small = clock_screen(32, 16);
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_APPLY, wh_screen_decide(&small, 32, 16, k_sha_a, &none));
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_REFUSE_PANEL, wh_screen_decide(&small, 64, 32, k_sha_a, &none));
+  screen.count = WH_MAX_PLACEMENTS + 1U;
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_REFUSE_PLACEMENTS, wh_screen_decide(&screen, 64, 32, k_sha_a, &none));
+  TEST_ASSERT_EQUAL_STRING("placements", wh_screen_reason(WH_SCREEN_REFUSE_PLACEMENTS));
+  TEST_ASSERT_NULL(wh_screen_reason(WH_SCREEN_APPLY));
+  /* A refusal leaves a running scene as it was. */
+  const pn_blob_t* red = module_named("fill-red");
+  const wh_builtin_t table[] = {{"panelator", "clock", "0.1.0", "fill-red", red->data, red->len}};
+  const pc_screen_t one = clock_screen(32, 16);
+  static wh_screen_scene_t built;
+  wh_screen_build(&one, table, 1, &built);
+  const wh_scene_options_t options = {.init_budget_us = 100000U, .update_budget_us = 100000U};
+  wh_scene_t* scene = wh_scene_create(&built.def, &options);
+  TEST_ASSERT_NOT_NULL(scene);
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_REFUSE_PANEL, wh_screen_decide(&screen, 128, 64, k_sha_b, &running));
+  pc_fb_t fb;
+  TEST_ASSERT_TRUE(pc_fb_alloc(&fb, 32, 16));
+  wh_scene_step(scene, 0);
+  wh_scene_compose(scene, &fb);
+  TEST_ASSERT_EQUAL_UINT8(255, pc_fb_get(&fb, 31, 15).r);
+  pc_fb_free(&fb);
+  wh_scene_destroy(scene);
+}
+
+int main(void) {
+  if (!wh_start(host_platform())) {
+    return 1;
+  }
+  UNITY_BEGIN();
+  RUN_TEST(the_clock_is_in_the_table);
+  RUN_TEST(a_clock_screen_gives_the_golden_frames);
+  RUN_TEST(the_compositor_orders_by_z_and_then_message_order);
+  RUN_TEST(a_missing_widget_draws_nothing);
+  RUN_TEST(only_the_exact_version_matches);
+  RUN_TEST(the_decisions);
+  const int failed = UNITY_END();
+  wh_stop();
+  return failed;
+}

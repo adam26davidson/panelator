@@ -1,0 +1,68 @@
+/* A decoded screen as the widget host's scene (spec 224 AC-7, AC-8, AC-11): the built-in widget table, the checks
+ * beyond the decoder, the scene definition and the decision between applying a screen and leaving it be. Portable. */
+#ifndef PANELATOR_WH_SCREEN_H
+#define PANELATOR_WH_SCREEN_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "pc_cbor_msg.h"
+#include "wh_host.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define WH_SCREEN_NAME_BYTES 40U
+#define WH_SCREEN_SHA_BYTES 32U
+
+/* One built-in widget: what its manifest names, and its module. */
+typedef struct {
+  const char* widget_namespace;
+  const char* name;
+  const char* version;
+  const char* module_name;
+  const uint8_t* module;
+  size_t module_len;
+} wh_builtin_t;
+
+/* The scene of a screen. Valid while the screen's bytes and the table live. */
+typedef struct {
+  wh_placement_def_t placements[WH_MAX_PLACEMENTS];
+  char names[WH_MAX_PLACEMENTS][WH_SCREEN_NAME_BYTES];
+  wh_scene_def_t def;
+} wh_screen_scene_t;
+
+/* Fills out from a screen of at most WH_MAX_PLACEMENTS placements, in the message's order: the module of the row whose
+ * namespace, name and version all equal the placement's, its geometry and z, opacity 255 and the config's bytes as the
+ * message holds them. A placement no row matches is marked missing. */
+void wh_screen_build(const pc_screen_t* screen, const wh_builtin_t* table, size_t table_count, wh_screen_scene_t* out);
+
+/* What the board decides about a decoded screen. */
+typedef enum {
+  WH_SCREEN_APPLY,
+  WH_SCREEN_UNCHANGED,
+  WH_SCREEN_REFUSE_PANEL,
+  WH_SCREEN_REFUSE_PLACEMENTS,
+} wh_screen_decision_t;
+
+/* The reason token of a refusal ("panel" or "placements"), NULL for the others. */
+const char* wh_screen_reason(wh_screen_decision_t decision);
+
+/* The screen now running, if one from a push or the store. */
+typedef struct {
+  bool running;
+  uint8_t sha256[WH_SCREEN_SHA_BYTES];
+} wh_screen_running_t;
+
+/* Refuses a screen laid out for another panel or with more placements than the host runs; otherwise it is unchanged
+ * when its SHA-256 is that of the running screen, and applied when not. */
+wh_screen_decision_t wh_screen_decide(const pc_screen_t* screen, uint32_t panel_width, uint32_t panel_height,
+                                      const uint8_t sha256[WH_SCREEN_SHA_BYTES], const wh_screen_running_t* running);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

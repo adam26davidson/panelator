@@ -69,7 +69,7 @@ target_compile_options(panelator_core PRIVATE ${OURS})
 
 # The widget host.
 set(WH ${FIRMWARE}/components/wasm)
-add_library(widget_host STATIC ${WH}/wh_scene.c ${WH}/wh_imports.c ${WH}/wh_load.c ${WH}/wh_inspect.c ${WH}/wh_conformance.c)
+add_library(widget_host STATIC ${WH}/wh_scene.c ${WH}/wh_imports.c ${WH}/wh_load.c ${WH}/wh_inspect.c ${WH}/wh_conformance.c ${WH}/wh_screen.c)
 target_include_directories(widget_host PUBLIC ${WH}/include)
 target_include_directories(widget_host SYSTEM PRIVATE ${WAMR_ROOT_DIR}/core/iwasm/include ${WAMR_ROOT_DIR}/core/iwasm/interpreter
   ${WAMR_ROOT_DIR}/core/iwasm/common ${WAMR_ROOT_DIR}/core/shared/utils ${WAMR_ROOT_DIR}/core/shared/platform/include
@@ -80,7 +80,7 @@ target_compile_options(widget_host PRIVATE ${OURS})
 target_compile_definitions(widget_host PRIVATE WH_PROFILE=1)
 
 # The tables of the scenes, with the widgets and the fixtures as modules.
-set(MODULES spike-clock spike-scroll spike-image)
+set(MODULES spike-clock spike-scroll spike-image clock)
 set(MODULE_ARGS "")
 set(MODULE_FILES "")
 foreach(m ${MODULES})
@@ -97,8 +97,8 @@ set(TABLES_C ${CMAKE_BINARY_DIR}/pn_tables_generated.c)
 set(GOLDEN_H ${CMAKE_BINARY_DIR}/golden_generated.h)
 add_custom_command(OUTPUT ${TABLES_C} ${GOLDEN_H}
   COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_tables.py --conformance ${ROOT}/sdk/conformance --live spike
-          --out ${TABLES_C} --golden ${GOLDEN_H} ${MODULE_ARGS}
-  DEPENDS ${FIRMWARE}/scripts/gen_tables.py ${MODULE_FILES} VERBATIM)
+          --widget clock=${ROOT}/widgets/clock/manifest.json --out ${TABLES_C} --golden ${GOLDEN_H} ${MODULE_ARGS}
+  DEPENDS ${FIRMWARE}/scripts/gen_tables.py ${ROOT}/widgets/clock/manifest.json ${MODULE_FILES} VERBATIM)
 
 add_executable(test_panelator_core test_panelator_core.c)
 target_link_libraries(test_panelator_core PRIVATE panelator_core unity)
@@ -151,6 +151,13 @@ target_include_directories(test_widget_host PRIVATE ${CMAKE_BINARY_DIR} ${CMAKE_
 target_link_libraries(test_widget_host PRIVATE widget_host unity)
 target_compile_options(test_widget_host PRIVATE ${OURS})
 add_test(NAME widget_host COMMAND test_widget_host)
+
+add_executable(test_screen_scene test_screen_scene.c host_platform.c ${TABLES_C} ${FIXTURE_TABLES_C})
+target_compile_definitions(test_screen_scene PRIVATE _POSIX_C_SOURCE=200809L)
+target_include_directories(test_screen_scene PRIVATE ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_LIST_DIR})
+target_link_libraries(test_screen_scene PRIVATE widget_host unity)
+target_compile_options(test_screen_scene PRIVATE ${OURS})
+add_test(NAME screen_scene COMMAND test_screen_scene)
 
 add_test(NAME gen_tables COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_gen_tables.py)
 
