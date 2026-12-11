@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT applied_config AS \"applied_config: Json<ScreenConfig>\", applied_at,\n                      applied_screen_id\n               FROM boards WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "applied_config: Json<ScreenConfig>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "boards",
+            "name": "applied_config"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "applied_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "boards",
+            "name": "applied_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "applied_screen_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "boards",
+            "name": "applied_screen_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "a0c6d09bdd113e8e42a406a0cba1925a163a690d8097f20dddc51501e0e0e4eb"
+}
