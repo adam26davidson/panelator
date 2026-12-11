@@ -9,11 +9,18 @@ use serde_json::{Map, Value};
 
 use crate::canonical::canonical_json;
 use crate::manifest::WidgetManifest;
+use crate::message::BoardScreen;
 use crate::problem::{ID_PATTERN, NAME_PATTERN, Problem, Problems, is_id, is_name};
 use crate::version::{VERSION_MAX_BYTES, VERSION_PATTERN, is_version};
 
-/// The most placements a screen holds.
-pub const MAX_PLACEMENTS: usize = 64;
+/// The most placements a screen holds: the widget host's `WH_MAX_PLACEMENTS` in
+/// `firmware/components/wasm/include/wh_host.h`, held equal by the `board_limits` test (spec 227,
+/// ADR 0029).
+pub const MAX_PLACEMENTS: usize = 16;
+/// The largest encoded relay message a board receives, in bytes: the top of the range of
+/// `PANELATOR_RELAY_MAX_DOWN` in `firmware/main/Kconfig.projbuild`, held equal by the
+/// `board_limits` test (spec 227, ADR 0029).
+pub const MAX_MESSAGE_BYTES: usize = 65536;
 /// The longest RFC 8785 form of a placement's config, in bytes.
 pub const MAX_CONFIG_BYTES: usize = 8192;
 /// The longest side of a panel, in LEDs (ADR 0018).
@@ -191,14 +198,15 @@ impl Placement {
 pub struct ScreenConfig {
     /// The geometry the screen is laid out for.
     pub panel: Panel,
-    /// At most 64 placements, in order.
-    #[schemars(length(max = 64))]
+    /// At most 16 placements, in order.
+    #[schemars(length(max = 16))]
     pub placements: Vec<Placement>,
 }
 
 impl ScreenConfig {
     /// Checks every limit of spec 210 AC-2 and the rules a schema cannot state: unique placement
     /// ids, each placement inside the panel, each config's RFC 8785 form at most 8192 bytes.
+    /// The screen's encoded config push is also at most [`MAX_MESSAGE_BYTES`] (spec 227 AC-2).
     ///
     /// # Errors
     /// Every problem found.
@@ -210,19 +218,28 @@ impl ScreenConfig {
             self.placements.iter().map(Placement::geometry),
             &mut problems,
         );
+        let mut configs = Vec::with_capacity(self.placements.len());
         for (i, p) in self.placements.iter().enumerate() {
             let at = format!("/placements/{i}/config");
             match canonical_json(&p.config) {
-                Ok(text) if text.len() > MAX_CONFIG_BYTES => problems.push(
-                    at,
-                    format!(
-                        "the config's RFC 8785 form must be at most {MAX_CONFIG_BYTES} bytes, is {}",
-                        text.len()
-                    ),
-                ),
-                Ok(_) => {}
+                Ok(text) => {
+                    if text.len() > MAX_CONFIG_BYTES {
+                        problems.push(
+                            at,
+                            format!(
+                                "the config's RFC 8785 form must be at most {MAX_CONFIG_BYTES} bytes, is {}",
+                                text.len()
+                            ),
+                        );
+                    }
+                    configs.push(text);
+                }
                 Err(message) => problems.push(at, message),
             }
+        }
+        if configs.len() == self.placements.len() {
+            let board = BoardScreen::with_configs(self, configs);
+            board.check_push_size(&mut problems);
         }
         problems.finish()
     }

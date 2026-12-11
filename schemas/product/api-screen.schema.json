@@ -146,12 +146,12 @@
           "$ref": "#/$defs/Panel"
         },
         "placements": {
-          "description": "At most 64 placements, in order.",
+          "description": "At most 16 placements, in order.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Placement"
           },
-          "maxItems": 64
+          "maxItems": 16
         }
       },
       "additionalProperties": false,

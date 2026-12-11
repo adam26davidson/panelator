@@ -359,10 +359,10 @@ pub fn all() -> Vec<Fixture> {
         cbor_bytes(&telemetry),
     ));
     out.push(reject(
-        "config-push-65-placements.cbor",
+        "config-push-17-placements.cbor",
         BACKEND_MESSAGE_SCHEMA,
         "limit",
-        encode(&push(sixty_five())),
+        encode(&push(seventeen())),
     ));
     out.extend(rejected_json());
     out.extend(api_fixtures());
@@ -370,14 +370,14 @@ pub fn all() -> Vec<Fixture> {
     out
 }
 
-/// A board screen of 65 one-LED placements, one more than a screen holds.
-fn sixty_five() -> BoardScreen {
+/// A board screen of 17 one-LED placements, one more than a screen holds.
+fn seventeen() -> BoardScreen {
     BoardScreen {
         panel: Panel {
             width: 128,
             height: 64,
         },
-        placements: (0..65u16)
+        placements: (0..17u16)
             .map(|i| BoardPlacement {
                 id: format!("p{i}"),
                 widget: WidgetRef {
