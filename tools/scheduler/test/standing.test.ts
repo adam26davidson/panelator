@@ -149,10 +149,10 @@ it('the watcher reads the required and the watched checks in one call (spec 220 
  const {paths,registry,now}=await stateSetup();
  registry['findings-filer'].trigger.events!.push('ci_failure_main');
  const calls:unknown[][]=[];
- const gh={checks:async(...a:unknown[])=>{calls.push(a);return {runs:[{name:'test',id:9,status:'completed'},{name:'yanked',id:11,status:'completed'}],failed:[{name:'yanked',id:11}]};}} as unknown as GitHubClient;
+ const gh={checks:async(...a:unknown[])=>{calls.push(a);return {runs:[{name:'test',id:9,status:'completed'},{name:'yanked',id:11,status:'completed',details_url:'https://github.com/o/r/actions/runs/1011/job/11'}],failed:[{name:'yanked',id:11}]};}} as unknown as GitHubClient;
  await watchMainChecks(gh,paths,registry,'sha',mainWatchedChecks({required_checks:['test'],watched_checks:['yanked']}),now);
  expect(calls).toEqual([['sha',['test','yanked']]]);
- expect((await readAgentState(paths,'findings-filer'))?.pending_events.map(e=>e.payload)).toEqual([{check:'yanked',run_id:11,sha:'sha'}]);
+ expect((await readAgentState(paths,'findings-filer'))?.pending_events.map(e=>e.payload)).toEqual([{check:'yanked',run_id:1011,sha:'sha'}]);
  expect(JSON.parse(await readFile(paths.mainChecks,'utf8'))).toEqual({$sha:'sha',test:'passing',yanked:'failed'});
  // An empty required list still means every check run on the head, the watched ones among them.
  expect(mainWatchedChecks({required_checks:[],watched_checks:['yanked']})).toEqual([]);
