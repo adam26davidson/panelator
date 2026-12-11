@@ -144,7 +144,7 @@ static bool read_step(reader_t* r) {
   return true;
 }
 
-bool pc_cbor_well_formed(const uint8_t* data, size_t size) {
+bool pc_cbor_first_item(const uint8_t* data, size_t size, size_t* length) {
   if (data == NULL) {
     return false;
   }
@@ -154,7 +154,13 @@ bool pc_cbor_well_formed(const uint8_t* data, size_t size) {
       return false;
     }
   } while (r.depth > 0U);
-  return r.at == size;
+  *length = r.at;
+  return true;
+}
+
+bool pc_cbor_well_formed(const uint8_t* data, size_t size) {
+  size_t length = 0;
+  return pc_cbor_first_item(data, size, &length) && length == size;
 }
 
 size_t pc_cbor_bytes_head(uint32_t length, uint8_t out[PC_CBOR_HEAD_MAX]) {

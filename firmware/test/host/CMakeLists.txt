@@ -62,7 +62,7 @@ add_custom_command(OUTPUT ${FONTS_C}
   DEPENDS ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf VERBATIM)
 add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${CORE}/pc_fb.c ${CORE}/pc_pacing.c
   ${CORE}/pc_pattern.c ${CORE}/pc_compose.c ${CORE}/pc_sha256.c ${CORE}/pc_lines.c ${CORE}/pc_net.c
-  ${CORE}/pc_cbor.c ${CORE}/pc_net_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
+  ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_net_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
   ${CORE}/wasm/pc_text.c ${FONTS_C})
 target_include_directories(panelator_core PUBLIC ${CORE}/include ${CORE}/wasm)
 target_compile_options(panelator_core PRIVATE ${OURS})
@@ -119,6 +119,20 @@ add_executable(test_network test_network.c)
 target_link_libraries(test_network PRIVATE panelator_core unity)
 target_compile_options(test_network PRIVATE ${OURS})
 add_test(NAME network COMMAND test_network)
+
+# The fixtures of schemas/product/, as C tables (spec 224 AC-4).
+set(FIXTURE_DIR ${ROOT}/schemas/product/fixtures)
+file(GLOB FIXTURE_FILES ${FIXTURE_DIR}/*)
+set(FIXTURE_TABLES_C ${CMAKE_BINARY_DIR}/fixture_tables_generated.c)
+add_custom_command(OUTPUT ${FIXTURE_TABLES_C}
+  COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_fixture_tables.py --fixtures ${FIXTURE_DIR} --out ${FIXTURE_TABLES_C}
+  DEPENDS ${FIRMWARE}/scripts/gen_fixture_tables.py ${FIXTURE_FILES} VERBATIM)
+add_executable(test_messages test_messages.c ${FIXTURE_TABLES_C})
+target_include_directories(test_messages PRIVATE ${CMAKE_CURRENT_LIST_DIR})
+target_link_libraries(test_messages PRIVATE panelator_core unity)
+target_compile_options(test_messages PRIVATE ${OURS})
+add_test(NAME messages COMMAND test_messages)
+add_test(NAME gen_fixture_tables COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_gen_fixture_tables.py)
 
 add_executable(test_drawing test_drawing.c)
 target_link_libraries(test_drawing PRIVATE panelator_core unity)
