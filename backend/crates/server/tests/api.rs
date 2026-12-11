@@ -545,7 +545,10 @@ async fn origins_media_types_and_sizes(pool: PgPool) {
         a,
         "POST",
         &screens,
-        &[("content-type", "text/plain")],
+        &[
+            ("content-type", "text/plain"),
+            ("origin", "http://editor.test:5173"),
+        ],
         Some(body),
     )
     .await;
@@ -553,11 +556,26 @@ async fn origins_media_types_and_sizes(pool: PgPool) {
         (r.status, r.body["error"].as_str()),
         (415, Some("unsupported_media_type"))
     );
+    assert_eq!(
+        r.headers["access-control-allow-origin"],
+        "http://editor.test:5173"
+    );
     let big = vec![b' '; 1024 * 1024 + 1];
-    let r = request(a, "POST", &screens, &[], Some(big)).await;
+    let r = request(
+        a,
+        "POST",
+        &screens,
+        &[("origin", "http://editor.test:5173")],
+        Some(big),
+    )
+    .await;
     assert_eq!(
         (r.status, r.body["error"].as_str()),
         (413, Some("payload_too_large"))
+    );
+    assert_eq!(
+        r.headers["access-control-allow-origin"],
+        "http://editor.test:5173"
     );
     assert_eq!(get(a, &screens).await.body, json!({ "screens": [] }));
 

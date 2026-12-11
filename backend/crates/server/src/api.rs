@@ -390,6 +390,13 @@ fn cors_headers(headers: &mut HeaderMap, origin: &HeaderValue) {
     headers.insert(header::VARY, HeaderValue::from_static("Origin"));
 }
 
+fn with_cors(mut response: Response, origin: Option<&HeaderValue>) -> Response {
+    if let Some(origin) = origin {
+        cors_headers(response.headers_mut(), origin);
+    }
+    response
+}
+
 /// Whether a request carries a body (a declared length above 0, or a chunked one).
 fn has_body(headers: &HeaderMap) -> bool {
     headers.contains_key(header::TRANSFER_ENCODING)
@@ -458,35 +465,38 @@ async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response
         );
         return response;
     }
+    let cors_origin = origin.as_ref().filter(|_| allowed_cors);
     let req = if !relay && has_body(req.headers()) {
         if !is_json(req.headers()) {
-            return Failure::new(
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                "unsupported_media_type",
-                "a body must be application/json",
-            )
-            .into_response();
+            return with_cors(
+                Failure::new(
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    "unsupported_media_type",
+                    "a body must be application/json",
+                )
+                .into_response(),
+                cors_origin,
+            );
         }
         let (parts, body) = req.into_parts();
         match axum::body::to_bytes(body, MAX_BODY).await {
             Ok(bytes) => Request::from_parts(parts, Body::from(bytes)),
             Err(_) => {
-                return Failure::new(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "payload_too_large",
-                    format!("a body holds at most {MAX_BODY} bytes"),
-                )
-                .into_response();
+                return with_cors(
+                    Failure::new(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "payload_too_large",
+                        format!("a body holds at most {MAX_BODY} bytes"),
+                    )
+                    .into_response(),
+                    cors_origin,
+                );
             }
         }
     } else {
         req
     };
-    let mut response = next.run(req).await;
-    if allowed_cors && let Some(origin) = &origin {
-        cors_headers(response.headers_mut(), origin);
-    }
-    response
+    with_cors(next.run(req).await, cors_origin)
 }
 
 /// Every route: the API, `/healthz` and the relay's, behind [`guard`] where AC-7 asks.
