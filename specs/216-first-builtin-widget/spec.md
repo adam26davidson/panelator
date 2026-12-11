@@ -7,8 +7,10 @@ marks five units of
 [107-widget-abi-and-rust-sdk](../107-widget-abi-and-rust-sdk/spec.md): AC-1
 and AC-4 (by AC-11), AC-11 and AC-12 (by AC-12) and AC-13 (by AC-10); and one
 unit of [115-simulator-engine](../115-simulator-engine/spec.md): AC-11 (by
-AC-13). Both specs are built (issues #430 and #435 closed), so the marks are
-plain and this spec's build carries out the amended text.
+AC-13); and one unit of
+[116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md): AC-10 (by
+AC-13). The three specs are built (issues #430, #435 and #522 closed), so the marks are plain and this spec's
+build carries out the amended text.
 Class: product. Domain: widget (no sensitive path: section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
@@ -341,7 +343,12 @@ module reads through `layer_width` and `layer_height`. *The instant* is
 
 - AC-13. **Golden frames in two hosts.** `sdk/conformance/golden/` holds the
   frames of the four scenes in the suite's form (spec 107 AC-12), written
-  with `PANELATOR_BLESS=1` as the suite's `README.md` says. Given the built
+  with `PANELATOR_BLESS=1` as the suite's `README.md` says. That README's
+  "Regenerating frames" section says the command writes `golden/<scene>/`
+  for the eight scenes, the four spike scenes and the four clock scenes, and
+  nothing else, in place of "the four scenes" that
+  [spec 116](../116-widget-abi-host-rules/spec.md) AC-10 asks; the rest of
+  that section, and the command itself, are unchanged. Given the built
   modules, when the test host's tests run, then one golden test per clock
   scene compares every frame with its PNG and hash, and the suite's
   consistency test covers the four scenes. Given the browser engine's Node
