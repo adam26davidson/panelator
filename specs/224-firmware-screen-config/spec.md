@@ -9,8 +9,13 @@ AC-5 and AC-6) and AC-15 (by AC-18); three units of
 [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md): AC-9 (by
 AC-10), AC-10 (by AC-13) and AC-12 (by AC-12); and one unit of
 [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md):
-AC-8 (by AC-19). The three specs are built (issues #433, #431 and #436
-closed), so the marks are plain and this spec's build carries them out.
+AC-8 (by AC-19). It also marks AC-11 of spec 128 (by AC-1); four units of
+[111-backend-workspace-and-relay-stub](../111-backend-workspace-and-relay-stub/spec.md):
+AC-9, AC-10, AC-12 and AC-14 (by AC-17); and three units of
+[106-firmware-project-and-hil](../106-firmware-project-and-hil/spec.md):
+AC-8, AC-12 and AC-13 (by AC-18). The five specs are built (issues #433,
+#431, #436, #432 and #428 closed), so the marks are plain and this spec's
+build carries them out.
 Class: product. Domain: firmware (sensitive paths: section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
