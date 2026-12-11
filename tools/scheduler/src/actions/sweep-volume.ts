@@ -37,7 +37,8 @@ export const sweepVolumeKind: ActionKind = {
         if (l.kind === "missing-worktree") prune = true;
         else {
           freed += (await walkCount(l.path, { left: Infinity })).count;
-          if (l.kind === "test-root") await rm(l.path, { recursive: true, force: true });
+          // A worktree's Cargo output holds no work: it is rebuilt from the worktree's sources.
+          if (l.kind === "test-root" || l.kind === "build-output") await rm(l.path, { recursive: true, force: true });
           else {
             const patch = await saveWork(c, l);
             if (patch) patches.push(patch);

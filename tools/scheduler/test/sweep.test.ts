@@ -10,7 +10,7 @@ import { writeClaim } from "../src/state/claims.ts";
 import { writeAgentState } from "../src/standing/state.ts";
 import { ActionLog } from "../src/actions/log.ts";
 import { applyAction, KINDS, loadActionLevels, registryActionsCheck, type ActionContext } from "../src/actions/index.ts";
-import { HOLDER_WALK_MAX, holders, newSweepMemory, readDiskSweep, staleLeftovers, sweepVolumes, TEST_ROOT_PREFIX, type SweepDeps } from "../src/service/sweep.ts";
+import { cargoTargets, HOLDER_WALK_MAX, holders, lastBuilt, newSweepMemory, readDiskSweep, staleLeftovers, sweepVolumes, TEST_ROOT_PREFIX, type SweepDeps } from "../src/service/sweep.ts";
 import { readJsonLines } from "../src/filer/input.ts";
 import { StateFileError } from "../src/state/json-file.ts";
 import type { FreeSpace } from "../src/runner/host-space.ts";
@@ -43,6 +43,18 @@ async function world() {
   return { pair, tmp, paths, worktree, deps: { paths, repoDir: pair.repo, now: () => NOW } };
 }
 
+/** A Cargo target directory as Cargo leaves it: `CACHEDIR.TAG`, a profile with deps, all last written `min` minutes ago. */
+const cargoTarget = (workspace: string, min: number): string => {
+  mkdirSync(workspace, { recursive: true });
+  writeFileSync(join(workspace, "Cargo.toml"), "[workspace]\n");
+  const target = join(workspace, "target");
+  put(join(target, "debug", "deps"), 4);
+  put(join(target, "debug", ".fingerprint"), 1);
+  writeFileSync(join(target, "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n");
+  for (const d of [join(target, "debug", "deps"), join(target, "debug", ".fingerprint"), join(target, "debug"), target]) age(d, min);
+  return target;
+};
+
 it("TEST_ROOT_PREFIX is the test helper's PREFIX", () => expect(TEST_ROOT_PREFIX).toBe(PREFIX));
 
 describe("staleLeftovers", () => {
@@ -71,6 +83,36 @@ describe("staleLeftovers", () => {
     require_rm(gone);
     const listed = await staleLeftovers(w.paths.root, "stale", { ...w.deps, activeIssues: () => [4] });
     expect(listed.map((l) => `${l.kind}:${l.name}`).sort()).toEqual(["missing-worktree:issue-6", "worktree:issue-5"].sort());
+  });
+
+  it("lists the Cargo output of a held worktree no chain is running in, never the worktree, at each age", async () => {
+    const w = await world();
+    const made = [1, 2, 3, 4].map((n) => w.worktree(n, false));
+    await writeClaim(w.paths, { issue: 1, state: initialChainState(1), worktree: made[0], started_at: NOW.toISOString(), last_activity_at: NOW.toISOString(), run_id: null });
+    writeFileSync(join(w.paths.paused, "2.json"), "{}");
+    writeFileSync(join(w.paths.blocked, "3.json"), "{}");
+    await writeClaim(w.paths, { issue: 4, state: initialChainState(4), worktree: made[3], started_at: NOW.toISOString(), last_activity_at: NOW.toISOString(), run_id: null });
+    cargoTarget(made[0], 600); cargoTarget(join(made[0], "backend"), 600);
+    cargoTarget(join(made[1], "backend"), 20);
+    cargoTarget(join(made[2], "backend"), 10);
+    cargoTarget(join(made[3], "backend"), 600);
+    for (const p of made) age(p, 600);
+    const listed = async (a: "stale" | "urgent") => (await staleLeftovers(w.paths.root, a, { ...w.deps, activeIssues: () => [4] })).map((l) => `${l.kind}:${l.name}`).sort();
+    expect(await listed("stale")).toEqual(["build-output:issue-1/backend/target", "build-output:issue-1/target"]);
+    expect(await listed("urgent")).toEqual(["build-output:issue-1/backend/target", "build-output:issue-1/target", "build-output:issue-2/backend/target"]);
+  });
+
+  it("judges a target by its newest write two levels down, and takes only a target Cargo marked beside a Cargo.toml", async () => {
+    const w = await world();
+    const wt = w.worktree(1, false);
+    const target = cargoTarget(join(wt, "backend"), 600);
+    age(join(target, "debug", "deps"), 5);
+    expect(NOW.getTime() - (await lastBuilt(target))).toBe(5 * 60_000);
+    mkdirSync(join(wt, "web", "target"), { recursive: true });
+    writeFileSync(join(wt, "web", "target", "CACHEDIR.TAG"), "x");
+    put(join(wt, "target"));
+    writeFileSync(join(wt, "Cargo.toml"), "[workspace]\n");
+    expect(await cargoTargets(wt)).toEqual([target]);
   });
 
   it("judges an old standing worktree with no running agent stale", async () => {
@@ -150,6 +192,24 @@ describe("sweep_volume", () => {
     expect(lines.map((l) => l.kind)).toEqual(["disk-sweep", "disk-sweep"]);
     expect(lines[1]).toMatchObject({ removed: ["issue-8"], patches: [join(w.paths.patchesSweep, patches[0])] });
     expect(snapshot().runs).toEqual(["f0", "f1", "f2"]);
+  });
+
+  it("removes the Cargo output of a blocked worktree and keeps its files, its commits and its registration", async () => {
+    const w = await world();
+    const w9 = w.worktree(9, true);
+    writeFileSync(join(w.paths.blocked, "9.json"), "{}");
+    const target = cargoTarget(join(w9, "backend"), 600);
+    age(w9, 600);
+    const lines: Record<string, unknown>[] = [];
+    expect((await run(ctxOf(w, lines), { path: w.paths.root, age: "stale" })).status).toBe("applied");
+    expect(existsSync(target)).toBe(false);
+    expect(readFileSync(join(w9, "new.txt"), "utf8")).toBe("work\n");
+    expect(readFileSync(join(w9, "backend", "Cargo.toml"), "utf8")).toBe("[workspace]\n");
+    expect(git(w9, "log", "-1", "--format=%s")).toContain("unpushed work");
+    expect(git(w.pair.repo, "worktree", "list")).toContain("issue-9");
+    expect(existsSync(w.paths.patchesSweep) ? readdirSync(w.paths.patchesSweep) : []).toEqual([]);
+    // target, CACHEDIR.TAG, debug, deps and its 4 files, .fingerprint and its file
+    expect(lines).toEqual([expect.objectContaining({ kind: "disk-sweep", removed: ["issue-9/backend/target"], freed_inodes: 10, patches: [] })]);
   });
 
   it("at the urgent age takes a root 20 minutes old and leaves one 10 minutes old", async () => {
