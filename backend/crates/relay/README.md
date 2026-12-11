@@ -1,4 +1,45 @@
-# panelator-relay: the relay stub
+# panelator-relay: the relay service and the relay stub
+
+This crate holds two different things:
+
+- **The relay service** (`panelator_relay::service`, spec 217) is the relay proper: the endpoint a
+  board dials to be configured. The backend (`backend/crates/server/`, binary `panelator-backend`)
+  serves it; this crate has no binary for it. It is described in the next section.
+- **The relay stub** (`panelator-relay-stub`, spec 111) is test equipment: the HIL rig's traffic
+  generator (specs 182 and 191). It is not the relay protocol and configures nothing. It is
+  described after.
+
+## The relay service
+
+`GET /relay/{name}`, an HTTP/1.1 WebSocket upgrade with no subprotocol and no extension. `{name}`
+matches `^[a-z0-9][a-z0-9-]{0,38}$` and is the board's identity until board identity and claiming
+replace it with the board's key; it is configured on the board as the path of its relay URL. It is
+not a credential: the service authenticates nobody.
+
+- Another name is 404, a request without an upgrade a 4xx, and an upgrade while the most board
+  connections (the backend's `--max-boards`) are open 503. Accepting a connection creates no board.
+- The service sends nothing until the board's first binary frame, which must arrive within 10
+  seconds (else close 1008) and decode as a `hello` (else close 1007, store untouched). The hello is
+  recorded through the `BoardStore` trait, which the server implements over Postgres; a store failure
+  closes with 1011. From then until the connection ends the board counts as connected.
+- After the hello, when the board has an applied screen laid out for the hello's panel, it is sent
+  one config push (`BackendMessage::config_push` of `BoardScreen::from_screen_config`). A screen for
+  another panel is not sent and is logged as a warning naming both geometries.
+- `Relay::notify_applied(name)` asks for a push after an apply. Pushes to a board go one at a time;
+  at most one waits, a newer request replacing it, and each reads the applied screen from the store
+  when it is sent, so the last push carries what the store holds.
+- Frames: no frame or message over 65536 bytes is accepted, from the upgrade on (close 1009); a text
+  frame closes with 1003; after the hello a second hello or an undecodable frame closes with 1007,
+  and a frame of an unknown type is counted, logged at debug and ignored.
+- Liveness: a ping every 10 seconds; a connection with no frame for 30 seconds is closed. A newer
+  connection under the same name closes the earlier one with 4001 once its hello is recorded.
+  `Relay::shutdown()` closes every connection with 1001.
+- No log line holds a config's content.
+
+Tests: `tests/relay_service.rs`, on loopback with a real WebSocket client and a store of the test's
+own.
+
+## The relay stub
 
 `panelator-relay-stub` is **test equipment for milestone 1** (spec 111). It is a WebSocket endpoint over
 TLS that sends CBOR messages to a board at a configured rate and size, and counts what the board sends,
@@ -10,9 +51,9 @@ so the runtime spike can run relay traffic while rendering.
 
 The frames are **not a protocol**. Each one the stub sends is one CBOR byte string of filler: its content
 means nothing and may change in any release. A receiver may check only that a frame is well-formed CBOR
-and how long it is. The real relay is built later in this crate.
+and how long it is. The real relay is the relay service above.
 
-## Run it
+### Run it
 
 ```
 panelator-relay-stub gen-cert --out "$dir" --san <the laptop's address or name on the rig's network>
@@ -25,7 +66,7 @@ The board is given `wss://<that address>:8443/relay-stub` and `ca.pem`. Build wi
 `backend/build-relay-stub.sh`, or download the `relay-stub` artifact of a CI run (an artifact does not
 keep the executable bit: `chmod +x panelator-relay-stub`). The binary needs no file beside it.
 
-## `serve`
+### `serve`
 
 Every option can also be given as the environment variable `PANELATOR_STUB_<OPTION>` (upper case, `-` as
 `_`); the command line wins. A value outside its range, an unknown option or a missing required one
@@ -55,7 +96,7 @@ answered 503. The stub pings every 10 seconds and closes a connection that has s
 An uplink binary frame larger than `--max-up-size` closes the connection with 1009, a text frame with
 1003. SIGTERM or SIGINT closes every connection with 1001 and exits 0 within 5 seconds.
 
-## `gen-cert`
+### `gen-cert`
 
 ```
 panelator-relay-stub gen-cert --out <dir> --san <name-or-ip>... [--days <1..825>] [--force]
@@ -75,12 +116,12 @@ is 2, unless `--force`.
 
 `gen-cert` has no environment-variable options. The CA private key is discarded after signing.
 
-## Exit status
+### Exit status
 
 0 after a signalled stop or a finished `gen-cert`; 2 for a configuration or file error before
 listening; 1 for a failure while running.
 
-## Events on stdout
+### Events on stdout
 
 stdout carries only events, one JSON object per line, flushed when written, each with `event` and `ts`
 (milliseconds since the Unix epoch). The first line is `listening`. Logs go to stderr.

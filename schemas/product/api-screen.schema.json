@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Screen",
+  "description": "A screen: a saved draft of a board's layout.",
+  "type": "object",
+  "properties": {
+    "board_id": {
+      "description": "The id of the board it belongs to.",
+      "type": "string"
+    },
+    "config": {
+      "description": "Its config.",
+      "$ref": "#/$defs/ScreenConfig"
+    },
+    "created_at": {
+      "description": "When it was created, RFC 3339 in UTC.",
+      "type": "string"
+    },
+    "id": {
+      "description": "The screen's id, a UUID.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Its name: 1 to 64 characters, none a control character, unique within the board.",
+      "type": "string"
+    },
+    "revision": {
+      "description": "Its revision: 1 when created, one more on every write.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 1
+    },
+    "updated_at": {
+      "description": "When it was last written, RFC 3339 in UTC.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "board_id",
+    "name",
+    "revision",
+    "config",
+    "created_at",
+    "updated_at"
+  ],
+  "$defs": {
+    "Panel": {
+      "description": "A panel's geometry in LEDs.",
+      "type": "object",
+      "properties": {
+        "height": {
+          "description": "Height in LEDs, 1 to 16384.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 16384,
+          "minimum": 1
+        },
+        "width": {
+          "description": "Width in LEDs, 1 to 16384.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 16384,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ]
+    },
+    "Placement": {
+      "description": "One widget on a screen, at LED granularity.",
+      "type": "object",
+      "properties": {
+        "config": {
+          "description": "The placement's config values.",
+          "type": "object",
+          "additionalProperties": true
+        },
+        "height": {
+          "description": "Its height in LEDs, 1 to 4096.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 4096,
+          "minimum": 1
+        },
+        "id": {
+          "description": "The placement's identity across edits, unique within the screen.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+        },
+        "widget": {
+          "description": "The widget it shows.",
+          "$ref": "#/$defs/WidgetRef"
+        },
+        "width": {
+          "description": "Its width in LEDs, 1 to 4096.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 4096,
+          "minimum": 1
+        },
+        "x": {
+          "description": "The column of its top-left LED, 0 to 16383.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 16383,
+          "minimum": 0
+        },
+        "y": {
+          "description": "The row of its top-left LED, 0 to 16383.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 16383,
+          "minimum": 0
+        },
+        "z": {
+          "description": "Its order: a higher `z` draws over a lower one, equal `z` in array order (later over earlier).",
+          "type": "integer",
+          "format": "int16",
+          "maximum": 32767,
+          "minimum": -32768
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "widget",
+        "x",
+        "y",
+        "width",
+        "height",
+        "z",
+        "config"
+      ]
+    },
+    "ScreenConfig": {
+      "description": "A screen: the panel it is laid out for and its placements, in order.",
+      "type": "object",
+      "properties": {
+        "panel": {
+          "description": "The geometry the screen is laid out for.",
+          "$ref": "#/$defs/Panel"
+        },
+        "placements": {
+          "description": "At most 64 placements, in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Placement"
+          },
+          "maxItems": 64
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "panel",
+        "placements"
+      ]
+    },
+    "WidgetRef": {
+      "description": "Which widget a placement shows: its namespace, name and version.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The widget's name within its namespace.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+        },
+        "namespace": {
+          "description": "The widget's namespace.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+        },
+        "version": {
+          "description": "The widget's version.",
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "namespace",
+        "name",
+        "version"
+      ]
+    }
+  }
+}

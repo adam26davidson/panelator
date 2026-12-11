@@ -1,0 +1,556 @@
+//! The HTTP API (spec 217 AC-13 to AC-18), `/healthz`, and the rules every request under `/api/`
+//! or to the relay meets (AC-7).
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{FromRequestParts, Request, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use bytes::Bytes;
+use panelator_relay::service::Relay;
+use panelator_screens::{BoardRow, ScreenRow, Store, StoreError};
+use panelator_wire::Problem;
+use panelator_wire::api::{
+    ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardApplied, BoardList, Screen,
+    ScreenList, ScreenSummary, ScreenWrite, WidgetList,
+};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
+
+use crate::catalogue::Catalogue;
+
+/// The largest request body, in bytes.
+pub const MAX_BODY: usize = 1024 * 1024;
+
+/// What every handler shares.
+#[derive(Clone)]
+pub struct AppState {
+    /// The store.
+    pub store: Store,
+    /// The relay service.
+    pub relay: Relay,
+    /// The catalogue.
+    pub catalogue: Arc<Catalogue>,
+    /// The web origins allowed besides a request's own.
+    pub allowed_origins: Arc<Vec<String>>,
+}
+
+/// A failure, answered with AC-13's body.
+#[derive(Debug)]
+pub struct Failure(StatusCode, ApiError);
+
+impl Failure {
+    fn new(status: StatusCode, code: &str, message: impl Into<String>) -> Self {
+        Self(status, ApiError::new(code, message))
+    }
+    fn bad_request(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
+    }
+    fn not_found(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, "not_found", message)
+    }
+    fn invalid(problems: Vec<Problem>) -> Self {
+        let n = problems.len();
+        let mut e = ApiError::new(
+            "invalid",
+            format!(
+                "the screen has {n} problem{}",
+                if n == 1 { "" } else { "s" }
+            ),
+        );
+        e.problems = Some(problems);
+        Self(StatusCode::UNPROCESSABLE_ENTITY, e)
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        (self.0, axum::Json(self.1)).into_response()
+    }
+}
+
+impl From<StoreError> for Failure {
+    fn from(e: StoreError) -> Self {
+        match e {
+            StoreError::NotFound => Self::not_found("no such board or screen"),
+            StoreError::Stale(revision) => {
+                let mut body = ApiError::new(
+                    "stale",
+                    format!("the screen is at revision {revision}; read it again"),
+                );
+                body.revision = Some(revision);
+                Self(StatusCode::CONFLICT, body)
+            }
+            StoreError::NameTaken => Self::new(
+                StatusCode::CONFLICT,
+                "name_taken",
+                "another screen of the board has that name",
+            ),
+            StoreError::TooMany => Self::new(
+                StatusCode::CONFLICT,
+                "too_many",
+                format!(
+                    "a board holds at most {} screens",
+                    panelator_screens::MAX_SCREENS
+                ),
+            ),
+            StoreError::PanelChanged => Self::invalid(vec![Problem::new(
+                "/config/panel",
+                "the board's panel changed since the screen was checked",
+            )]),
+            StoreError::Unavailable(e) => {
+                tracing::warn!("the store cannot be reached: {e}");
+                Self::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "unavailable",
+                    "the store cannot be reached; nothing was changed",
+                )
+            }
+            StoreError::Other(e) => {
+                tracing::error!("store error: {e}");
+                Self::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal",
+                    "the store failed",
+                )
+            }
+        }
+    }
+}
+
+type ApiResult<T> = Result<T, Failure>;
+
+fn json<T: Serialize>(status: StatusCode, value: &T) -> Response {
+    (status, axum::Json(value)).into_response()
+}
+
+fn stamp(t: OffsetDateTime) -> String {
+    t.to_offset(time::UtcOffset::UTC)
+        .format(&Rfc3339)
+        .unwrap_or_default()
+}
+
+/// The path parameters, with axum's rejection (a segment whose percent-decoding is not UTF-8, for
+/// one) answered as `bad_request` in the API's error body (AC-13).
+struct Path<T>(T);
+
+impl<T, S> FromRequestParts<S> for Path<T>
+where
+    T: DeserializeOwned + Send,
+    S: Send + Sync,
+{
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        axum::extract::Path::<T>::from_request_parts(parts, state)
+            .await
+            .map(|axum::extract::Path(value)| Self(value))
+            .map_err(|rejection| Failure::bad_request(rejection.body_text()))
+    }
+}
+
+fn id(text: &str) -> ApiResult<Uuid> {
+    Uuid::parse_str(text).map_err(|_| Failure::bad_request(format!("{text:?} is not a UUID")))
+}
+
+fn body<T: DeserializeOwned>(bytes: &Bytes) -> ApiResult<T> {
+    serde_json::from_slice(bytes).map_err(|e| Failure::bad_request(e.to_string()))
+}
+
+fn board_body(state: &AppState, b: BoardRow) -> Board {
+    Board {
+        id: b.id.to_string(),
+        connected: state.relay.is_connected(&b.name),
+        name: b.name,
+        firmware_version: b.firmware_version,
+        panel: b.panel,
+        last_hello_at: stamp(b.last_hello_at),
+        applied: b.applied_at.map(|at| BoardApplied {
+            screen_id: b.applied_screen_id.map(|i| i.to_string()),
+            applied_at: stamp(at),
+        }),
+    }
+}
+
+fn screen_body(s: ScreenRow) -> Screen {
+    Screen {
+        id: s.id.to_string(),
+        board_id: s.board_id.to_string(),
+        name: s.name,
+        revision: s.revision,
+        config: s.config,
+        created_at: stamp(s.created_at),
+        updated_at: stamp(s.updated_at),
+    }
+}
+
+async fn boards(State(st): State<AppState>) -> ApiResult<Response> {
+    let rows = st.store.boards().await?;
+    let boards = rows.into_iter().map(|b| board_body(&st, b)).collect();
+    Ok(json(StatusCode::OK, &BoardList { boards }))
+}
+
+async fn board(State(st): State<AppState>, Path(board): Path<String>) -> ApiResult<Response> {
+    let row = st.store.board(id(&board)?).await?;
+    Ok(json(StatusCode::OK, &board_body(&st, row)))
+}
+
+async fn screens(State(st): State<AppState>, Path(board): Path<String>) -> ApiResult<Response> {
+    let board = st.store.board(id(&board)?).await?;
+    let rows = st.store.screens(board.id).await?;
+    let screens = rows
+        .into_iter()
+        .map(|s| ScreenSummary {
+            applied: board.applied_screen_id == Some(s.id),
+            id: s.id.to_string(),
+            name: s.name,
+            revision: s.revision,
+            updated_at: stamp(s.updated_at),
+        })
+        .collect();
+    Ok(json(StatusCode::OK, &ScreenList { screens }))
+}
+
+async fn create_screen(
+    State(st): State<AppState>,
+    Path(board): Path<String>,
+    bytes: Bytes,
+) -> ApiResult<Response> {
+    let board = id(&board)?;
+    let write: ScreenWrite = body(&bytes)?;
+    if write.revision.is_some() {
+        return Err(Failure::bad_request(
+            "a new screen has no revision: leave it out",
+        ));
+    }
+    let row = st.store.board(board).await?;
+    let problems = st
+        .catalogue
+        .check(Some(&write.name), &write.config, &row.panel);
+    if !problems.is_empty() {
+        return Err(Failure::invalid(problems));
+    }
+    let screen = st
+        .store
+        .create_screen(board, &write.name, &write.config)
+        .await?;
+    Ok(json(StatusCode::CREATED, &screen_body(screen)))
+}
+
+async fn get_screen(
+    State(st): State<AppState>,
+    Path((board, screen)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let row = st.store.screen(id(&board)?, id(&screen)?).await?;
+    Ok(json(StatusCode::OK, &screen_body(row)))
+}
+
+async fn put_screen(
+    State(st): State<AppState>,
+    Path((board, screen)): Path<(String, String)>,
+    bytes: Bytes,
+) -> ApiResult<Response> {
+    let (board, screen) = (id(&board)?, id(&screen)?);
+    let write: ScreenWrite = body(&bytes)?;
+    let Some(revision) = write.revision else {
+        return Err(Failure::bad_request(
+            "a replacement carries the revision it read",
+        ));
+    };
+    let row = st.store.board(board).await?;
+    let current = st.store.screen(board, screen).await?;
+    if current.revision != revision {
+        return Err(StoreError::Stale(current.revision).into());
+    }
+    let problems = st
+        .catalogue
+        .check(Some(&write.name), &write.config, &row.panel);
+    if !problems.is_empty() {
+        return Err(Failure::invalid(problems));
+    }
+    let saved = st
+        .store
+        .replace_screen(board, screen, revision, &write.name, &write.config)
+        .await?;
+    Ok(json(StatusCode::OK, &screen_body(saved)))
+}
+
+async fn delete_screen(
+    State(st): State<AppState>,
+    Path((board, screen)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    st.store.delete_screen(id(&board)?, id(&screen)?).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn apply(
+    State(st): State<AppState>,
+    Path((board, screen)): Path<(String, String)>,
+    bytes: Bytes,
+) -> ApiResult<Response> {
+    let (board, screen) = (id(&board)?, id(&screen)?);
+    let request: ApplyRequest = body(&bytes)?;
+    let row = st.store.board(board).await?;
+    let current = st.store.screen(board, screen).await?;
+    if current.revision != request.revision {
+        return Err(StoreError::Stale(current.revision).into());
+    }
+    let problems = st.catalogue.check(None, &current.config, &row.panel);
+    if !problems.is_empty() {
+        return Err(Failure::invalid(problems));
+    }
+    let at = st
+        .store
+        .apply(board, screen, request.revision, &row.panel)
+        .await?;
+    let pushed = st.relay.notify_applied(&row.name);
+    tracing::info!(board = %row.name, %screen, revision = request.revision, pushed, "screen applied");
+    Ok(json(
+        StatusCode::OK,
+        &ApplyResult {
+            applied_at: stamp(at),
+            pushed,
+        },
+    ))
+}
+
+async fn applied(State(st): State<AppState>, Path(board): Path<String>) -> ApiResult<Response> {
+    let applied = st
+        .store
+        .applied(id(&board)?)
+        .await?
+        .ok_or_else(|| Failure::not_found("the board has no applied screen"))?;
+    Ok(json(
+        StatusCode::OK,
+        &AppliedScreen {
+            screen_id: applied.screen_id.map(|i| i.to_string()),
+            applied_at: stamp(applied.applied_at),
+            config: applied.config,
+        },
+    ))
+}
+
+async fn widgets(State(st): State<AppState>) -> Response {
+    json(
+        StatusCode::OK,
+        &WidgetList {
+            widgets: st.catalogue.manifests(),
+        },
+    )
+}
+
+async fn healthz(State(st): State<AppState>) -> Response {
+    match st.store.health().await {
+        Ok(()) => json(StatusCode::OK, &serde_json::json!({ "status": "ok" })),
+        Err(e) => {
+            tracing::warn!("health check: {e}");
+            json(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &serde_json::json!({ "status": "unavailable" }),
+            )
+        }
+    }
+}
+
+async fn not_found() -> Failure {
+    Failure::not_found("no such path")
+}
+
+async fn method_not_allowed() -> Failure {
+    Failure::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "method_not_allowed",
+        "the path does not take that method",
+    )
+}
+
+/// `Origin`'s host and port, when it is an `http` or `https` origin.
+fn origin_authority(origin: &str) -> Option<String> {
+    let (scheme, rest) = origin.split_once("://")?;
+    let default = match scheme {
+        "http" => "80",
+        "https" => "443",
+        _ => return None,
+    };
+    let rest = rest.to_ascii_lowercase();
+    Some(if rest.contains(':') && !rest.ends_with(']') {
+        rest
+    } else {
+        format!("{rest}:{default}")
+    })
+}
+
+/// `Host` with its port, a `Host` without one taking the default of the `Origin`'s scheme.
+fn host_authority(host: &str, origin: &str) -> String {
+    let host = host.to_ascii_lowercase();
+    if host.contains(':') && !host.ends_with(']') {
+        host
+    } else {
+        let default = if origin.starts_with("https://") {
+            443
+        } else {
+            80
+        };
+        format!("{host}:{default}")
+    }
+}
+
+/// Whether the request is a CORS preflight.
+fn is_preflight(req: &Request) -> bool {
+    req.method() == Method::OPTIONS
+        && req
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD)
+}
+
+fn cors_headers(headers: &mut HeaderMap, origin: &HeaderValue) {
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
+    headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+}
+
+fn with_cors(mut response: Response, origin: Option<&HeaderValue>) -> Response {
+    if let Some(origin) = origin {
+        cors_headers(response.headers_mut(), origin);
+    }
+    response
+}
+
+/// Whether a request carries a body (a declared length above 0, or a chunked one).
+fn has_body(headers: &HeaderMap) -> bool {
+    headers.contains_key(header::TRANSFER_ENCODING)
+        || headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok())
+            .is_some_and(|n| n > 0)
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"))
+}
+
+/// Whether the listener serves TLS, for the default port of a `Host` without one.
+#[derive(Clone, Copy)]
+pub struct Tls(pub bool);
+
+/// AC-7: the origin rule, CORS for the allowed origins, 415 and 413.
+async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    let relay = req.uri().path().starts_with("/relay/");
+    let origin = req.headers().get(header::ORIGIN).cloned();
+    let mut allowed_cors = false;
+    if let Some(origin) = &origin {
+        let text = origin.to_str().unwrap_or("");
+        let listed = st.allowed_origins.iter().any(|o| o == text);
+        let own = !relay
+            && origin_authority(text).is_some_and(|o| {
+                req.headers()
+                    .get(header::HOST)
+                    .and_then(|h| h.to_str().ok())
+                    .is_some_and(|h| host_authority(h, text) == o)
+            });
+        if !listed && !own {
+            return Failure::new(
+                StatusCode::FORBIDDEN,
+                "forbidden_origin",
+                "requests from this origin are not allowed",
+            )
+            .into_response();
+        }
+        allowed_cors = listed;
+    }
+    if allowed_cors && is_preflight(&req) {
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        let headers = response.headers_mut();
+        if let Some(origin) = &origin {
+            cors_headers(headers, origin);
+        }
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, PUT, DELETE"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("content-type"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_MAX_AGE,
+            HeaderValue::from_static("600"),
+        );
+        return response;
+    }
+    let cors_origin = origin.as_ref().filter(|_| allowed_cors);
+    let req = if !relay && has_body(req.headers()) {
+        if !is_json(req.headers()) {
+            return with_cors(
+                Failure::new(
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    "unsupported_media_type",
+                    "a body must be application/json",
+                )
+                .into_response(),
+                cors_origin,
+            );
+        }
+        let (parts, body) = req.into_parts();
+        match axum::body::to_bytes(body, MAX_BODY).await {
+            Ok(bytes) => Request::from_parts(parts, Body::from(bytes)),
+            Err(_) => {
+                return with_cors(
+                    Failure::new(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "payload_too_large",
+                        format!("a body holds at most {MAX_BODY} bytes"),
+                    )
+                    .into_response(),
+                    cors_origin,
+                );
+            }
+        }
+    } else {
+        req
+    };
+    with_cors(next.run(req).await, cors_origin)
+}
+
+/// Every route: the API, `/healthz` and the relay's, behind [`guard`] where AC-7 asks.
+pub fn router(state: AppState) -> Router {
+    let api = Router::new()
+        .route("/api/v0/boards", get(boards))
+        .route("/api/v0/boards/{board}", get(board))
+        .route(
+            "/api/v0/boards/{board}/screens",
+            get(screens).post(create_screen),
+        )
+        .route(
+            "/api/v0/boards/{board}/screens/{screen}",
+            get(get_screen).put(put_screen).delete(delete_screen),
+        )
+        .route(
+            "/api/v0/boards/{board}/screens/{screen}/apply",
+            axum::routing::post(apply),
+        )
+        .route("/api/v0/boards/{board}/applied", get(applied))
+        .route("/api/v0/widgets", get(widgets))
+        .method_not_allowed_fallback(method_not_allowed)
+        .fallback(not_found)
+        .with_state(state.clone());
+    let guarded = api
+        .merge(state.relay.router())
+        .layer(middleware::from_fn_with_state(state.clone(), guard));
+    Router::new()
+        .route("/healthz", get(healthz))
+        .with_state(state)
+        .merge(guarded)
+}

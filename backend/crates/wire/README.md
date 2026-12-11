@@ -11,6 +11,7 @@ these types and checked against them.
 | `version` | Versions: semantic versioning's core with an optional pre-release. |
 | `message` | `BoardMessage` (`hello`), `BackendMessage` (`config_push`), `BoardScreen`, `BoardPlacement`; `encode`, `decode_board_message`, `decode_backend_message` and `DecodeError`: the relay messages and their CBOR form. |
 | `canonical` | `canonical_json`: a config's RFC 8785 form, the bytes a widget reads through `config_read`. |
+| `api` | The bodies of the backend's HTTP API (spec 217 AC-13): `BoardList`, `Board`, `BoardApplied`, `ScreenList`, `ScreenSummary`, `Screen`, `ScreenWrite`, `ApplyRequest`, `ApplyResult`, `AppliedScreen`, `WidgetList` and `ApiError`. Ids and times are strings (a UUID, RFC 3339 in UTC), so the crate needs no other dependency. |
 | `problem` | `Problem`: one validation failure, a JSON Pointer and a message. |
 | `fixtures`, `emit` | The fixtures as Rust values, and every file of `schemas/product/` built in memory. |
 
@@ -21,7 +22,7 @@ after reading the shape, so a value that breaks a limit is a `limit` error.
 
 ## `schemas/product/` is generated
 
-The binary `panelator-emit-schemas` writes the four schemas and `fixtures/` (with `index.json`) to
+The binary `panelator-emit-schemas` writes the schemas of the four wire types and of the ten API bodies and `fixtures/` (with `index.json`) to
 `schemas/product/` and removes any other file there. Never edit that directory by hand: change the types
 or `src/fixtures.rs` and run, from any directory,
 

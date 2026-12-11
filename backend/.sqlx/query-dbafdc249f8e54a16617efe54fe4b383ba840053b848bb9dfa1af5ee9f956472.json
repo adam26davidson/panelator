@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE boards AS b\n               SET applied_config = s.config, applied_at = now(), applied_screen_id = s.id\n               FROM screens AS s\n               WHERE b.id = $1 AND s.id = $2 AND s.board_id = b.id AND s.revision = $3\n                 AND b.width = $4 AND b.height = $5\n               RETURNING b.applied_at AS \"applied_at!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "applied_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "boards",
+            "name": "applied_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "dbafdc249f8e54a16617efe54fe4b383ba840053b848bb9dfa1af5ee9f956472"
+}

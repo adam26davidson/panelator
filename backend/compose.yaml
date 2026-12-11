@@ -1,0 +1,53 @@
+# The backend and its Postgres (spec 217 AC-21): the file later given to self-hosters.
+#
+#   POSTGRES_PASSWORD=<a password> docker compose -f backend/compose.yaml up --build -d
+#
+# Optional, from the environment: PANELATOR_PUBLISH (where the port is published, default
+# 127.0.0.1:8080), PANELATOR_TLS_CERT and PANELATOR_TLS_KEY (paths inside the container of a mounted
+# PEM certificate and key; see backend/README.md), PANELATOR_ALLOWED_ORIGINS, PANELATOR_LOG_LEVEL.
+# The backend authenticates nobody yet: do not publish it where others can reach it.
+name: panelator
+
+services:
+  postgres:
+    # The one pin of the Postgres image; backend/dev-db.sh reads it from here.
+    image: postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    environment:
+      POSTGRES_USER: panelator
+      POSTGRES_DB: panelator
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD to the database password}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "panelator", "-d", "panelator"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://panelator:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD to the database password}@postgres:5432/panelator
+      PANELATOR_LISTEN: 0.0.0.0:8080
+      PANELATOR_TLS_CERT: ${PANELATOR_TLS_CERT:-}
+      PANELATOR_TLS_KEY: ${PANELATOR_TLS_KEY:-}
+      PANELATOR_ALLOWED_ORIGINS: ${PANELATOR_ALLOWED_ORIGINS:-}
+      PANELATOR_LOG_LEVEL: ${PANELATOR_LOG_LEVEL:-info}
+    ports:
+      - ${PANELATOR_PUBLISH:-127.0.0.1:8080}:8080
+    healthcheck:
+      test: ["CMD", "panelator-backend", "health"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
