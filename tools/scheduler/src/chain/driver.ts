@@ -1028,6 +1028,8 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   if(!state.conversation&&!state.resumeSession)await syncWorktree(deps, claim);
   // Spec 015 AC-1: the head before the driver's own rebase, to go back to when the run ends without a result.
   let beforeRebase: string | null = null;
+  // The head the failed check ran on, when this fix's rebase moved it (spec 149 AC-1); the out-of-scope block's base comes from it.
+  let checkedHead: string | null = null;
   // The spec stage and the question check work from origin/main and are never rebased (spec section 4).
   // Spec 011: held work on the PR's branch is not rebased: the rewritten commits would be unpushed and diverged, and
   // the next preparation would drop them. The resumed stage pushes it; a later stage rebases.
@@ -1050,6 +1052,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
       if (rebase.moved) {
         if (stage === "fix") {
           // Spec 149 AC-1: a fix starts on a pushed rebase, so its own plain push fast-forwards and no rebase is left to undo.
+          checkedHead = before;
           try { await pushRebased(deps, claim, before, stage); } catch (e) {
             await gitOut(claim.worktree, "reset", "-q", "--hard", before);
             throw e;
@@ -1062,8 +1065,10 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
 
   // TI1: where this run starts; a recording run's marks must be in what it adds after this commit.
   const start = await worktreeHead(claim.worktree);
-  // Spec 060 AC-6: where main stood before the run, for a fix's out-of-scope verdict.
-  const mainSha = stage === "fix" ? await originMain(deps) : undefined;
+  // Spec 060 AC-6: the main a fix's out-of-scope block measures changes from. That is the base of the head the failed check
+  // ran on: when this run's rebase already brought in main's fix, main's head is past it, and a paths block on it would wait
+  // for a second change that never comes (issue #447 on 2026-12-10 waited on a Cargo.lock main had already fixed).
+  const mainSha = stage === "fix" ? await blockBase(deps, claim.worktree, checkedHead) : undefined;
   /**
    * Spec 015 AC-1: a run that ends without a result and left the rebased head as it was (no commit, a clean tree) gets the
    * rebase undone: it was never pushed, and the next preparation's sync would otherwise drop it as diverged work.
@@ -1375,6 +1380,17 @@ async function codeEvent(
   const verdict = "out_of_scope" in fix ? fix.out_of_scope : undefined;
   if (!verdict) return { type: "stage_ok", stage, result: fix, scope };
   return { type: "stage_ok", stage, result: fix, scope, mainSha: mainSha ?? (await originMain(deps)), outOfScope: await judgeOutOfScope(deps, claim, issueBody, r.head_sha, verdict.paths) };
+}
+
+/** Main's head, or the merge base of `checked` and it when the fix's rebase moved the head off `checked`; main's head when that base cannot be read. */
+async function blockBase(deps: DriverDeps, worktree: string, checked: string | null): Promise<string> {
+  const main = await originMain(deps);
+  if (!checked) return main;
+  try {
+    return (await gitOut(worktree, "merge-base", checked, main)).trim() || main;
+  } catch {
+    return main;
+  }
 }
 
 /** `git rev-parse origin/main` in the scheduler's checkout. */

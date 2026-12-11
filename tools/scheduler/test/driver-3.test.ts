@@ -157,6 +157,11 @@ describe("driver: a fix run starts on a pushed rebase (spec 149)", () => {
       expect(history).not.toMatch(/out_of_scope ignored/);
       expect(history).toContain("fix: cause outside the PR's scope: chromium is missing on the runner (paths: .github/workflows/ci.yml)");
       expect(w.r.claim.state.pr?.head_sha).toBe(w.after);
+      // The block measures main's changes from the failed head's base, not from the main the rebase moved onto.
+      const main = git(w.claim.worktree, "rev-parse", "origin/main").trim();
+      const base = git(w.claim.worktree, "merge-base", w.before, main).trim();
+      expect(base).not.toBe(main);
+      expect(w.r.claim.state.blocked?.on).toMatchObject({ kind: "paths", main_sha: base });
     }, 60_000);
 
     it("a fix that returns the pushed head without a verdict is spec 101's unchanged head", async () => {
