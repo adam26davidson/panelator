@@ -270,15 +270,17 @@ const SECRET = "sekrit-key-123";
 function fakeNet() {
   const calls: { url: string; method: string; body?: string; auth?: string }[] = [];
   let failPut = false;
+  let answer: { status: number; body: string } | null = null;
   const queue: unknown[][] = [];
   const fetch = async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body as string | undefined, auth: (init?.headers as Record<string, string> | undefined)?.authorization });
+    if (method === "PUT" && answer) return new Response(answer.body, { status: answer.status });
     if (method === "PUT" && failPut) return new Response("no", { status: 500 });
     if (url.includes("/changes?")) return new Response(JSON.stringify({ changes: queue.shift() ?? [] }));
     return new Response("{}");
   };
-  return { calls, fetch, queue, fail: (v: boolean) => { failPut = v; } };
+  return { calls, fetch, queue, fail: (v: boolean) => { failPut = v; }, answer: (a: { status: number; body: string } | null) => { answer = a; } };
 }
 
 describe("push (spec 051 AC-3)", () => {
@@ -318,6 +320,78 @@ describe("push (spec 051 AC-3)", () => {
     expect(net.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
     t += 30_000; timers[0](); await new Promise((r) => setTimeout(r, 5));
     expect(net.calls.filter((c) => c.method === "PUT")).toHaveLength(2);
+  });
+});
+
+describe("push of a cut or oversized snapshot (spec 219 AC-3, AC-4)", () => {
+  const T = (questions: number) => ({ questions, actions: 0, changes: 0, metrics: false });
+  it("logs snapshot-trimmed once over several cut pushes, and snapshot-fits once after", async () => {
+    const net = fakeNet();
+    let t = 0;
+    let next: Record<string, unknown> = { generated_at: "x", v: 0 };
+    const logs: Record<string, unknown>[] = [];
+    const p = new ConsolePusher({ cfg: ccfg, fetch: net.fetch, readKey: async () => SECRET, now: () => new Date(t), log: (r) => logs.push(r), build: async () => next as { generated_at: string } });
+    await p.tick();
+    expect(logs).toEqual([]);
+    for (const [i, n] of [3, 3, 7].entries()) { next = { generated_at: "x", v: i + 1, trimmed: T(n) }; t += 60_000; await p.tick(); }
+    expect(net.calls.filter((c) => c.method === "PUT")).toHaveLength(4);
+    expect(logs).toEqual([{ kind: "console", status: "snapshot-trimmed", trimmed: T(3), limit_bytes: 300000 }]);
+    next = { generated_at: "x", v: 9 }; t += 60_000; await p.tick();
+    next = { generated_at: "x", v: 10 }; t += 60_000; await p.tick();
+    expect(logs.filter((l) => l.status === "snapshot-fits")).toHaveLength(1);
+    expect(logs.at(-1)).toEqual({ kind: "console", status: "snapshot-fits" });
+    expect(net.calls.filter((c) => c.method === "PUT")).toHaveLength(6);
+  });
+  it("sends nothing over the bound, logs one push-failed with the size, and recovers when it fits", async () => {
+    const net = fakeNet();
+    let t = 0;
+    let pad = 300_001;
+    const logs: Record<string, unknown>[] = [];
+    let keyReads = 0;
+    const p = new ConsolePusher({ cfg: ccfg, fetch: net.fetch, readKey: async () => { keyReads++; return SECRET; }, now: () => new Date(t), log: (r) => logs.push(r), build: async () => ({ generated_at: "x", trimmed: T(1), pad: "p".repeat(pad) }) });
+    await p.tick();
+    const size = Buffer.byteLength(JSON.stringify({ generated_at: "x", trimmed: T(1), pad: "p".repeat(300_001) }));
+    pad += 500; t += 1000; await p.tick();
+    pad += 9000; t += 1000; await p.tick();
+    expect(net.calls.filter((c) => c.method === "PUT")).toHaveLength(0);
+    expect(keyReads).toBe(0);
+    const failed = logs.filter((l) => l.status === "push-failed");
+    expect(failed).toEqual([{ kind: "console", status: "push-failed", reason: "snapshot over 300000 bytes after trimming", bytes: size }]);
+    pad = 10; t += 1000; await p.tick();
+    expect(net.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+    expect(logs.at(-1)).toMatchObject({ status: "push-recovered" });
+  });
+});
+
+describe("a refused push names its cause (spec 219 AC-5)", () => {
+  const attempt = async (status: number, body: string | null) => {
+    const net = fakeNet();
+    const logs: Record<string, unknown>[] = [];
+    const p = new ConsolePusher({ cfg: ccfg, fetch: body === null ? async () => ({ ok: false, status, text: async () => { throw new Error("unreadable"); } }) as unknown as Response : net.fetch, readKey: async () => SECRET, now: () => new Date(0), log: (r) => logs.push(r), build: async () => ({ generated_at: "x" }) });
+    net.answer({ status, body: body ?? "" });
+    await p.tick();
+    return { logs, reason: logs.find((l) => l.status === "push-failed")?.reason as string };
+  };
+  it("carries the answer's text, flattened and cut to 200 characters", async () => {
+    expect((await attempt(413, "snapshot too large: over 390000 bytes")).reason).toBe("PUT /state answered 413: snapshot too large: over 390000 bytes");
+    expect((await attempt(502, "bad\r\ngateway\n")).reason).toBe("PUT /state answered 502: bad  gateway ");
+    expect((await attempt(500, "z".repeat(500))).reason).toBe(`PUT /state answered 500: ${"z".repeat(200)}`);
+  });
+  it("is the bare status for an empty body or one that cannot be read", async () => {
+    expect((await attempt(500, "")).reason).toBe("PUT /state answered 500");
+    expect((await attempt(503, null)).reason).toBe("PUT /state answered 503");
+  });
+  it("never logs the API key a body quotes", async () => {
+    const r = await attempt(403, `refused header authorization: Bearer ${SECRET}\nagain ${SECRET}`);
+    expect(r.reason).toBe("PUT /state answered 403: refused header authorization: Bearer [redacted] again [redacted]");
+    expect(JSON.stringify(r.logs)).not.toContain(SECRET);
+  });
+  it("logs no part of a key that straddles the 200th character", async () => {
+    const body = "x".repeat(195) + SECRET + "tail";
+    const r = await attempt(400, body);
+    expect(r.reason).toBe(`PUT /state answered 400: ${"x".repeat(195)}[reda`);
+    const logged = JSON.stringify(r.logs);
+    for (let i = 3; i <= SECRET.length; i++) expect(logged).not.toContain(SECRET.slice(0, i));
   });
 });
 
