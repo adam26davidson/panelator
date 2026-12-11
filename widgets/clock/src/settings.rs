@@ -144,10 +144,12 @@ impl Settings {
     }
 }
 
-/// A well-formedness check of a JSON document, without an allocator.
+/// A well-formedness check of a JSON document, without an allocator or recursion.
 mod json {
-    /// Nesting deeper than this is not read.
-    const MAX_DEPTH: usize = 16;
+    /// The deepest nesting the walk holds. A document of at most [`super::MAX_CONFIG`] bytes
+    /// opens and closes each container, so it nests at most half as deep: every config the
+    /// clock reads fits.
+    const MAX_DEPTH: usize = super::MAX_CONFIG / 2;
 
     fn ws(d: &[u8], mut i: usize) -> usize {
         while matches!(d.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
@@ -165,43 +167,70 @@ mod json {
         if d.get(i) != Some(&b'{') {
             return false;
         }
-        value(d, i, 0).is_some_and(|end| ws(d, end) == d.len())
+        walk(d, i).is_some_and(|end| ws(d, end) == d.len())
     }
 
-    /// The index after the value at `i`.
-    fn value(d: &[u8], i: usize, depth: usize) -> Option<usize> {
-        match *d.get(i)? {
-            b'{' => container(d, i, depth, b'}', true),
-            b'[' => container(d, i, depth, b']', false),
-            b'"' => string(d, i),
-            b't' => literal(d, i, b"true"),
-            b'f' => literal(d, i, b"false"),
-            b'n' => literal(d, i, b"null"),
-            _ => number(d, i),
-        }
+    /// A member's key and its colon at `i`: the index of the member's value.
+    fn key(d: &[u8], i: usize) -> Option<usize> {
+        let i = ws(d, string(d, i)?);
+        (d.get(i) == Some(&b':')).then(|| ws(d, i + 1))
     }
 
-    fn container(d: &[u8], i: usize, depth: usize, close: u8, keyed: bool) -> Option<usize> {
-        if depth >= MAX_DEPTH {
-            return None;
-        }
-        let mut i = ws(d, i + 1);
-        if d.get(i) == Some(&close) {
-            return Some(i + 1);
-        }
+    /// The index after the value at `i`, walked iteratively with a stack of open containers
+    /// (`true` for an object, `false` for an array).
+    fn walk(d: &[u8], mut i: usize) -> Option<usize> {
+        let mut stack = [false; MAX_DEPTH];
+        let mut depth = 0usize;
         loop {
-            if keyed {
-                i = ws(d, string(d, i)?);
-                if d.get(i) != Some(&b':') {
-                    return None;
-                }
-                i = ws(d, i + 1);
-            }
-            i = ws(d, value(d, i, depth + 1)?);
+            // A value starts at `i`.
+            i = ws(d, i);
             match *d.get(i)? {
-                b',' => i = ws(d, i + 1),
-                c if c == close => return Some(i + 1),
-                _ => return None,
+                open @ (b'{' | b'[') => {
+                    let keyed = open == b'{';
+                    if depth == MAX_DEPTH {
+                        return None;
+                    }
+                    stack[depth] = keyed;
+                    depth += 1;
+                    i = ws(d, i + 1);
+                    if d.get(i) == Some(if keyed { &b'}' } else { &b']' }) {
+                        i += 1;
+                        depth -= 1;
+                    } else {
+                        if keyed {
+                            i = key(d, i)?;
+                        }
+                        continue;
+                    }
+                }
+                b'"' => i = string(d, i)?,
+                b't' => i = literal(d, i, b"true")?,
+                b'f' => i = literal(d, i, b"false")?,
+                b'n' => i = literal(d, i, b"null")?,
+                _ => i = number(d, i)?,
+            }
+            // A value ended at `i`: close containers until another value follows.
+            loop {
+                if depth == 0 {
+                    return Some(i);
+                }
+                i = ws(d, i);
+                let keyed = stack[depth - 1];
+                let close = if keyed { b'}' } else { b']' };
+                match *d.get(i)? {
+                    b',' => {
+                        i = ws(d, i + 1);
+                        if keyed {
+                            i = key(d, i)?;
+                        }
+                        break;
+                    }
+                    c if c == close => {
+                        i += 1;
+                        depth -= 1;
+                    }
+                    _ => return None,
+                }
             }
         }
     }
@@ -344,9 +373,56 @@ mod tests {
             b"\xff",
             br#"{"hour_format":"12h","a":01}"#,
             br#"{"hour_format":"12h""show_date":false}"#,
-            br#"{"hour_format":"12h","a":[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]}"#,
+            br#"{"hour_format":"12h","a":[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]}"#,
+            br#"{"hour_format":"12h","a":[[1]]]}"#,
+            br#"{"hour_format":"12h","a":[1}}"#,
+            br#"{"hour_format":"12h","a":{"b"}}"#,
+            br#"{"hour_format":"12h","a":[1,]}"#,
         ] {
             assert_eq!(Settings::parse(doc), Settings::default(), "{doc:?}");
         }
+    }
+
+    /// A well-formed config of at most 256 bytes is read however deeply a value nests.
+    #[test]
+    fn a_deeply_nested_value_does_not_hide_the_other_members() {
+        let s =
+            Settings::parse(br#"{"hour_format":"12h","a":[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]}"#);
+        assert_eq!(
+            s,
+            Settings {
+                hour_format: HourFormat::H12,
+                ..Settings::default()
+            }
+        );
+        let s = Settings::parse(
+            br#"{"show_date":[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]],"hour_format":"12h","date_format":"dmy"}"#,
+        );
+        assert_eq!(
+            s,
+            Settings {
+                hour_format: HourFormat::H12,
+                date_format: DateFormat::Dmy,
+                ..Settings::default()
+            }
+        );
+        let s = Settings::parse(
+            br#"{"show_seconds":{"a":{"b":{"c":[{"d":[[{}]]}]}}},"show_date":false}"#,
+        );
+        assert_eq!(
+            s,
+            Settings {
+                show_date: false,
+                ..Settings::default()
+            }
+        );
+        // The deepest a document of at most 256 bytes can nest a member's value.
+        let mut deep = br#"{"hour_format":"12h","a":"#.to_vec();
+        let n = (super::MAX_CONFIG - deep.len() - 1) / 2;
+        deep.extend(core::iter::repeat_n(b'[', n));
+        deep.extend(core::iter::repeat_n(b']', n));
+        deep.push(b'}');
+        assert!(deep.len() <= super::MAX_CONFIG);
+        assert_eq!(Settings::parse(&deep).hour_format, HourFormat::H12);
     }
 }
