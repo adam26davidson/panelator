@@ -193,7 +193,7 @@ async fn the_endpoint_and_the_name() {
     let mut cfg = fast();
     cfg.max_boards = 1;
     let (relay, addr) = start(store.clone(), cfg).await;
-    for bad in ["Kitchen", "-a", "a_b", &"a".repeat(40)] {
+    for bad in ["Kitchen", "-a", "a_b", "%FF", &"a".repeat(40)] {
         let e = connect_async(format!("ws://{addr}/relay/{bad}"))
             .await
             .unwrap_err();

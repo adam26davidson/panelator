@@ -498,6 +498,27 @@ async fn origins_media_types_and_sizes(pool: PgPool) {
     .await;
     assert_eq!(ok.status, 200);
     assert!(ok.headers.get("access-control-allow-origin").is_none());
+    let behind_proxy = request(
+        a,
+        "GET",
+        "/api/v0/boards",
+        &[("origin", "https://panel.test"), ("host", "panel.test")],
+        None,
+    )
+    .await;
+    assert_eq!(behind_proxy.status, 200);
+    let other_port = request(
+        a,
+        "GET",
+        "/api/v0/boards",
+        &[("origin", "https://panel.test:8443"), ("host", "panel.test")],
+        None,
+    )
+    .await;
+    assert_eq!(
+        (other_port.status, other_port.body["error"].as_str()),
+        (403, Some("forbidden_origin"))
+    );
     let foreign = request(
         a,
         "GET",

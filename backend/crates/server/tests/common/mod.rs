@@ -133,8 +133,10 @@ pub async fn request(
     tokio::spawn(conn);
     let mut req = hyper::Request::builder()
         .method(method)
-        .uri(path)
-        .header("host", addr.to_string());
+        .uri(path);
+    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")) {
+        req = req.header("host", addr.to_string());
+    }
     let has_type = headers
         .iter()
         .any(|(k, _)| k.eq_ignore_ascii_case("content-type"));

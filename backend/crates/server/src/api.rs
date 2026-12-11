@@ -388,12 +388,14 @@ fn origin_authority(origin: &str) -> Option<String> {
     })
 }
 
-fn host_authority(host: &str, tls: bool) -> String {
+/// `Host` with its port, a `Host` without one taking the default of the `Origin`'s scheme.
+fn host_authority(host: &str, origin: &str) -> String {
     let host = host.to_ascii_lowercase();
     if host.contains(':') && !host.ends_with(']') {
         host
     } else {
-        format!("{host}:{}", if tls { 443 } else { 80 })
+        let default = if origin.starts_with("https://") { 443 } else { 80 };
+        format!("{host}:{default}")
     }
 }
 
@@ -447,13 +449,12 @@ async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response
     if let Some(origin) = &origin {
         let text = origin.to_str().unwrap_or("");
         let listed = st.allowed_origins.iter().any(|o| o == text);
-        let tls = req.extensions().get::<Tls>().is_some_and(|t| t.0);
         let own = !relay
             && origin_authority(text).is_some_and(|o| {
                 req.headers()
                     .get(header::HOST)
                     .and_then(|h| h.to_str().ok())
-                    .is_some_and(|h| host_authority(h, tls) == o)
+                    .is_some_and(|h| host_authority(h, text) == o)
             });
         if !listed && !own {
             return Failure::new(

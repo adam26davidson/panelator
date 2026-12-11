@@ -15,6 +15,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -220,9 +221,12 @@ impl Relay {
 
 async fn upgrade(
     State(relay): State<Relay>,
-    Path(name): Path<String>,
+    name: Result<Path<String>, PathRejection>,
     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
+    let Ok(Path(name)) = name else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     if !is_board_name(&name) {
         return StatusCode::NOT_FOUND.into_response();
     }
