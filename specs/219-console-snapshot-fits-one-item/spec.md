@@ -139,11 +139,18 @@ the table stores. *Unanswered* means status `open` or `reminded`.
   fits again is pushed and logged as `push-recovered`.
 - AC-5. **A refused push says why in the log.** Given `PUT /state` answers
   with a status that is not 2xx and a body, then the `push-failed` reason is
-  `PUT /state answered <status>: <text>`, where `<text>` is the body's first
-  200 characters with line breaks replaced by spaces; given an empty body,
-  or a body that cannot be read, then the reason is `PUT /state answered
-  <status>` as today. The API key appears in no log line (the existing test
-  of spec 051 AC-1 still passes with a failing answer that has a body).
+  `PUT /state answered <status>: <text>`, where `<text>` is the body with
+  every occurrence of the API key replaced by `[redacted]`, then line breaks
+  replaced by spaces, then cut to its first 200 characters; the key is
+  replaced before the cut, so a key that straddles the cut is not logged in
+  part. Given an empty body, or a body that cannot be read, then the reason
+  is `PUT /state answered <status>` as today. Given a non-2xx answer whose
+  body contains the API key (a gateway or proxy error quoting the request's
+  `authorization` header, or an endpoint that echoes the request), then the
+  `push-failed` reason contains `[redacted]` and not the key, and no log
+  line contains the key; the same holds when the key starts before the
+  200th character of the body and ends after it. The existing test of spec
+  051 AC-1 still passes with a failing answer that has a body.
 
 **The hosted side**
 
@@ -272,7 +279,10 @@ added.
   over several cut pushes with differing counts and one `snapshot-fits`
   after; for AC-4 no `PUT` recorded by the fake network, one `push-failed`
   over several ticks with differing sizes, and `push-recovered` after; for
-  AC-5 the reason with and without a body; for AC-6 the 413 with the stored
+  AC-5 the reason with and without a body, a body that contains the API
+  key (the reason holds `[redacted]` and no log line holds the key), and a
+  body whose key straddles the 200th character (no part of the key that
+  the cut leaves is logged); for AC-6 the 413 with the stored
   snapshot and its age unchanged, the boundary size stored, and 401 without
   the key.
 - The existing tests of spec 051 in both files pass unchanged, apart from
