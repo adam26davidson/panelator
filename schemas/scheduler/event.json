@@ -90,7 +90,9 @@
             "type": "integer"
           },
           "track": true,
-          "rescue": true
+          "rescue": true,
+          "failed_checks": { "type": "array", "items": { "type": "string" } },
+          "failed_step": { "type": ["string", "null"] }
         },
         "required": [
           "from",

@@ -76,6 +76,24 @@ describe("reflection input (spec 028 AC-5)", () => {
     });
   });
 
+  it("spec 229 AC-5: a block gives its cause, blocked hours and slot wait; a transition names the failed check", async () => {
+    const paths = await world();
+    const T = (at: string, kind: Parameters<typeof record>[1], payload: Record<string, unknown>) => record(paths, kind, at, payload, { issue: 103 });
+    await T("2026-11-08T18:54:00.000Z", "chain.transition", { from: "verify", to: "fix", event: "checks", attempt: 1, fixes: 0, track: "spec", rescue: false, failed_checks: ["test"], failed_step: "Run sdk/rust/check.sh" });
+    await T("2026-11-08T19:01:00.000Z", "block.started", { kind: "paths", reason: "paths", check: "test", paths: ["Cargo.lock"], source: "fix", cause: "yanked", ends_when: "main changes a file equal to or under one of the paths" });
+    await T("2026-11-08T23:12:18.000Z", "block.ended", { kind: "paths", main_sha: "a" });
+    await T("2026-11-09T00:04:15.000Z", "issue.claimed", {});
+    await T("2026-11-09T01:00:00.000Z", "block.started", { kind: "board" });
+    const input = await buildReflectionInput(deps(paths), registry()["delivery-reflection"]!, "run-1", FROM, mkdtempSync(join(tmpdir(), "root-")));
+    const [t] = input.issues as { issue: number; transitions: Record<string, unknown>[]; blocks: Record<string, unknown>[] }[];
+    expect(t!.issue).toBe(103);
+    expect(t!.transitions[0]).toMatchObject({ failed_checks: ["test"], failed_step: "Run sdk/rust/check.sh" });
+    expect(t!.blocks[0]).toMatchObject({ kind: "paths", reason: "paths", check: "test", paths: ["Cargo.lock"], source: "fix", cause: "yanked", ended_at: "2026-11-08T23:12:18.000Z", reclaimed_at: "2026-11-09T00:04:15.000Z", blocked_hours: 4.19, slot_wait_hours: 0.87 });
+    // A block recorded before this spec, still open: what the events do not give is null.
+    expect(t!.blocks[1]).toMatchObject({ kind: "board", reason: null, check: null, ends_when: null, ended_at: null, reclaimed_at: null, blocked_hours: null, slot_wait_hours: null });
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
+  });
+
   it("builds the timeline of an issue from its events and records the run's metrics.snapshot", async () => {
     const paths = await world();
     await record(paths, "issue.eligible", "2026-11-04T00:00:00.000Z", { rank: 1, work: "system", cls: "class:tooling", stops_pipeline: false, validated_at: "2026-11-04T00:00:00.000Z", created_at: "2026-11-03T00:00:00.000Z" }, { issue: 7 });
