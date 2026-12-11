@@ -6,6 +6,7 @@ import {mkdtemp,readFile,writeFile} from 'node:fs/promises';
 import {statePaths,ensureStateDirs} from '../src/state/paths.ts';
 import {initializeAgents,readAgentState,writeAgentState,updateAgentState,pruneRemovedAgents} from '../src/standing/state.ts';
 import {emit,EVENT_NAMES,watchMainChecks} from '../src/standing/events.ts';
+import {mainWatchedChecks} from '../src/config.ts';
 import {loadParameterDefinitions} from '../src/parameters/definitions.ts';
 import {ParameterStore} from '../src/parameters/store.ts';
 import {buildAuditInput} from '../src/standing/audit-input.ts';
@@ -143,6 +144,18 @@ it('persists main check transitions without repeating after restart',async()=>{
  expect(JSON.parse(await readFile(paths.mainChecks,'utf8'))).toEqual({$sha:'sha',test:'failed'});
  await watchMainChecks(gh,paths,registry,'new-sha',['test'],now);
  expect((await readAgentState(paths,'findings-filer'))?.pending_events).toHaveLength(2);
+});
+it('the watcher reads the required and the watched checks in one call (spec 220 AC-5)',async()=>{
+ const {paths,registry,now}=await stateSetup();
+ registry['findings-filer'].trigger.events!.push('ci_failure_main');
+ const calls:unknown[][]=[];
+ const gh={checks:async(...a:unknown[])=>{calls.push(a);return {runs:[{name:'test',id:9,status:'completed'},{name:'yanked',id:11,status:'completed'}],failed:[{name:'yanked',id:11}]};}} as unknown as GitHubClient;
+ await watchMainChecks(gh,paths,registry,'sha',mainWatchedChecks({required_checks:['test'],watched_checks:['yanked']}),now);
+ expect(calls).toEqual([['sha',['test','yanked']]]);
+ expect((await readAgentState(paths,'findings-filer'))?.pending_events.map(e=>e.payload)).toEqual([{check:'yanked',run_id:11,sha:'sha'}]);
+ expect(JSON.parse(await readFile(paths.mainChecks,'utf8'))).toEqual({$sha:'sha',test:'passing',yanked:'failed'});
+ // An empty required list still means every check run on the head, the watched ones among them.
+ expect(mainWatchedChecks({required_checks:[],watched_checks:['yanked']})).toEqual([]);
 });
 it('emit with an excluded agent delivers to every other subscriber and changes nothing else (spec 020 AC-1, AC-3, AC-4)',async()=>{
  const paths=statePaths(await mkdtemp(join(tmpdir(),'standing-')));await ensureStateDirs(paths);

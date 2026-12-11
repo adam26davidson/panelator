@@ -26,6 +26,8 @@ export interface Config {
   firmware?: FirmwareConfig;
   /** check-run names the verify stage waits on; [] means every check run on the head SHA */
   required_checks: string[];
+  /** Spec 220 AC-5: checks on main's head whose failure emits `ci_failure_main` and which no PR needs. */
+  watched_checks: string[];
   state_dir: string;
   labels: {
     priority: string;
@@ -100,12 +102,24 @@ export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "
 export const defaultConfigPath = join(repoRoot, "agents", "scheduler.yaml");
 export const agentsDir = join(repoRoot, "agents");
 
+/**
+ * Spec 220 AC-5: the check names the main check watcher reads, the required and the watched ones.
+ * An empty `required_checks` means every check run on the head, as before, so the list stays empty then.
+ */
+export function mainWatchedChecks(cfg: Pick<Config, "required_checks" | "watched_checks">): string[] {
+  return cfg.required_checks.length ? [...cfg.required_checks, ...cfg.watched_checks.filter((c) => !cfg.required_checks.includes(c))] : [];
+}
+
 export function expandHome(p: string): string {
   return p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
 }
 
 export function loadConfig(path: string): Config {
   const raw = parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  const requiredChecks = Array.isArray(raw.required_checks) ? (raw.required_checks as string[]) : [];
+  const watchedChecks = raw.watched_checks ?? [];
+  if (!Array.isArray(watchedChecks) || watchedChecks.some((c) => typeof c !== "string" || !c)) throw new Error("config watched_checks must be a list of strings");
+  for (const c of watchedChecks as string[]) if (requiredChecks.includes(c)) throw new Error(`config watched_checks names ${c}, which is also in required_checks`);
   const num = (k: string, d: number) => {
     const v = raw[k] ?? d;
     if (typeof v !== "number" || Number.isNaN(v)) throw new Error(`config ${k} must be a number`);
@@ -165,7 +179,8 @@ export function loadConfig(path: string): Config {
     notify_repeat_hours: num("notify_repeat_hours", 24),
     bounds: { design_revisions: designRevisions, board_bricks: boardBricks },
     ...(firmware ? { firmware } : {}),
-    required_checks: Array.isArray(raw.required_checks) ? (raw.required_checks as string[]) : [],
+    required_checks: requiredChecks,
+    watched_checks: watchedChecks as string[],
     state_dir: expandHome(String(raw.state_dir ?? "~/.local/state/panelator-scheduler")),
     labels: {
       priority: String(labels.priority ?? "priority"),
