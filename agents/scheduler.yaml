@@ -27,6 +27,8 @@ firmware:                    # spec 070 AC-1: the board gate and stable promotio
   hil_workflow: hil.yml
   release_tag_prefix: firmware-v
 required_checks: [test]
+# Spec 220 AC-5: checks on main's head whose failure emits ci_failure_main and which no PR needs.
+watched_checks: [yanked]
 state_dir: ~/.local/state/panelator-scheduler
 labels:
   priority: priority

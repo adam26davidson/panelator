@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { checkCredentialNames } from "../src/credentials/catalogue.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
@@ -203,5 +204,68 @@ describe("the charter and the maintainer's recorded decisions are protected (AC-
     const p = resolveProfile(agentsDir, "security");
     expect(p.instructions).not.toMatch(/until the maintainer looks/);
     expect(p.instructions).toMatch(/fix loop/);
+  });
+});
+
+describe("the sensitive-path list covers the firmware's networking and the HIL harness (spec 214)", () => {
+  const ADDED = [
+    "firmware/**/net/**", "firmware/**/relay/**", "firmware/**/net.*", "firmware/**/relay.*",
+    "firmware/**/pc_net*", "firmware/**/pc_cbor*", "tools/hil/",
+  ];
+  it("keeps every glob it held, in order, and adds the seven once each (AC-1, AC-2)", () => {
+    const g = readSensitiveGlobs(agentsDir);
+    for (const a of ADDED) expect(g.filter((x) => x === a), a).toHaveLength(1);
+    expect(g.filter((x) => !ADDED.includes(x))).toEqual([
+      "backend/**/auth/**", "backend/**/sandbox/**", "backend/**/provisioning/**", "backend/**/relay/**",
+      "firmware/**/provisioning/**", "firmware/**/wasm/**", "tools/scheduler/", "agents/", ".github/",
+      "docs/charter.md", "docs/product-spec.md", "docs/delivery-system-design.md", "docs/design-tree.md",
+      "specs/001-scheduler-core/spec.md", "specs/006-no-human-stops/spec.md", "AGENTS.md", "package.json",
+      "pnpm-workspace.yaml", "**/vitest.config.*",
+    ]);
+  });
+  it("makes today's networking, relay and harness files sensitive and leaves their neighbours alone (AC-3)", () => {
+    const g = readSensitiveGlobs(agentsDir);
+    const sensitive = [
+      "firmware/main/net.c", "firmware/main/net.h", "firmware/main/relay.c", "firmware/main/relay.h",
+      "firmware/components/panelator_core/pc_net.c", "firmware/components/panelator_core/pc_net_lines.c",
+      "firmware/components/panelator_core/pc_cbor.c", "firmware/components/panelator_core/include/pc_net.h",
+      "firmware/components/panelator_core/include/pc_net_lines.h", "firmware/components/panelator_core/include/pc_cbor.h",
+      "tools/hil/src/net-config.ts", "tools/hil/src/relay-stub.ts", "tools/hil/src/run.ts", "tools/hil/src/suite/network.ts",
+      "tools/hil/test/firmware-net.test.ts", "backend/crates/relay/src/tls.rs", "backend/crates/relay/src/certs.rs",
+    ];
+    const plain = [
+      "firmware/main/main.c", "firmware/main/render.c", "firmware/main/tasks.h", "firmware/sdkconfig.defaults",
+      "firmware/scripts/build.sh",
+    ];
+    for (const p of [...sensitive, ...plain]) expect(existsSync(join(repoRoot, p)), `${p} exists`).toBe(true);
+    for (const p of sensitive) expect(isSensitive([p], g), `${p} is sensitive`).toEqual([p]);
+    for (const p of plain) expect(isSensitive([p], g), `${p} is not sensitive`).toEqual([]);
+    for (const p of ["firmware/main/net/wifi.c", "firmware/components/relay/client.c"]) expect(isSensitive([p], g), `${p} is sensitive`).toEqual([p]);
+    for (const p of ["firmware/main/subnet.c", "firmware/main/network_stats.c"]) expect(isSensitive([p], g), `${p} is not sensitive`).toEqual([]);
+  });
+  it("lists every firmware source that includes a network or TLS header (AC-4)", () => {
+    const g = readSensitiveGlobs(agentsDir);
+    const net = /^\s*#\s*include\s*["<](?:esp_wifi|esp_netif|esp_tls|esp_transport|esp_websocket_client|esp_http_client|esp_http_server|esp_https_server|esp_https_ota|esp_crt_bundle|lwip\/|mbedtls\/|psa\/|sys\/socket\.h|netdb\.h)/m;
+    const skip = new Set(["firmware/build", "firmware/managed_components"]);
+    const found: string[] = [];
+    const walk = (rel: string): void => {
+      for (const e of readdirSync(join(repoRoot, rel), { withFileTypes: true })) {
+        const p = `${rel}/${e.name}`;
+        if (e.isSymbolicLink()) continue;
+        if (e.isDirectory()) {
+          if (!skip.has(p)) walk(p);
+        } else if (e.isFile() && /\.(?:c|h|cc|cpp|hpp)$/.test(e.name) && net.test(readFileSync(join(repoRoot, p), "utf8"))) {
+          found.push(p);
+        }
+      }
+    };
+    walk("firmware");
+    expect(found).toContain("firmware/main/net.c");
+    expect(found).toContain("firmware/main/relay.c");
+    const missing = found.filter((p) => isSensitive([p], g).length === 0);
+    expect(
+      missing,
+      `not on agents/sensitive-paths.txt: ${missing.join(", ")}. Firmware code that uses the network or TLS stack sits under a directory named net, relay or provisioning (firmware/README.md), and the list changes only through a spec.`,
+    ).toEqual([]);
   });
 });

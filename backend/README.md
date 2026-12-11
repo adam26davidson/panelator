@@ -24,6 +24,9 @@ backend/check.sh               # fmt, clippy pedantic as errors, cargo-deny, car
 backend/build-relay-stub.sh    # builds the stub in release mode, prints the binary's path
 ```
 
+A crate version yanked upstream is a warning in the cargo-deny step; `tools/check-yanked.sh`, run daily
+on `main` by `.github/workflows/yanked.yml`, is what fails for one (spec 220).
+
 Both run from any directory. You need the toolchain `rust-toolchain.toml` pins (rustup installs it on
 first use), `cargo-nextest` 0.9.152 and `cargo-deny` 0.22.0 (the versions `.github/workflows/ci.yml`
 installs):

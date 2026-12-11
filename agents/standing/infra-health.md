@@ -48,8 +48,16 @@ line, a restart, or nothing yet) was not a suspend, which you state from the log
 the maintainer to read the host's journal.
 
 Limits. Every action needs a `why` of at least 20 characters naming the evidence.
-- A failed `main` workflow (event `ci_failure_main`): request `rerun_workflow` once per run id, never
-  twice for the same run id. A `main` failure a re-run did not clear is a finding, not an action.
+- A failed `main` workflow (event `ci_failure_main`, any check but `yanked`): request `rerun_workflow`
+  once per run id, never twice for the same run id. A `main` failure a re-run did not clear is a
+  finding, not an action.
+- A failed `yanked` check (event `ci_failure_main` whose `check` is `yanked`): do not request
+  `rerun_workflow`, since a re-run cannot clear a yank. File one finding per event: a crate version
+  pinned in `Cargo.lock` or `backend/Cargo.lock` was yanked upstream, or the yank check could not run;
+  the log of the run (`run_id`) says which, and names the workspace and the crate. `where` is
+  `.github/workflows/yanked.yml`. The fix for a yank is a lockfile update on `main` (`cargo update -p
+  <crate>` in that workspace), a correction of spec 220 AC-1. It is not `stops_pipeline`: no pull
+  request's required check fails for it.
 - A standing agent whose `failed_runs` is three or more (three runs in a row that each ended failed) and
   that the maintainer has not paused or resumed since (see `paused_by` in the agent state): request
   `pause_agent` for it. The state's `failures` is the retry owed (0 or 1), not a count of runs.

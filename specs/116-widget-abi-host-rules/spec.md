@@ -284,7 +284,7 @@ what it must say.
   sorted names; where a value written in the file differs from what the
   two hosts compute, the hosts' agreement with RFC 8785 decides and the
   file is corrected, not the hosts bent to it.
-- AC-10. **The conformance README.** `sdk/conformance/README.md`:
+- AC-10. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-13: "Regenerating frames" says the command writes `golden/<scene>/` for the eight scenes, the four spike scenes and the four clock scenes, and nothing else. **The conformance README.** `sdk/conformance/README.md`:
   - its table gains the row for `config/vectors.json`;
   - step 1 of "Using it from another host" says the placement is given the
     config in the document's canonical form (in place of "the config as its

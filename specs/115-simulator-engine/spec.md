@@ -275,7 +275,7 @@ are spec 112's.
 
 **The tests**
 
-- AC-11. **Golden frames under Node.** The engine's `test` script runs
+- AC-11. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-13: the test also runs the clock's four scenes with `clock.wasm`. **Golden frames under Node.** The engine's `test` script runs
   Vitest in the Node environment over `web/simulator/src/**/*.test.ts`.
   One test per scene of the suite (`spike-clock`, `spike-scroll`,
   `spike-image`, `spike`) runs `runConformance` on the modules and requires,
