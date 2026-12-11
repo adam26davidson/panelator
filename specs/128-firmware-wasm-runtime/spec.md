@@ -213,7 +213,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   state is `error`, token `budget`. The other placements and the compositor
   are not delayed by more than the budget plus the time ending takes (AC-16
   bounds it on the board).
-- AC-9. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-2: the live scene is `firmware/scenes/<name>.json` when that file exists and the suite's otherwise, and a name both hold is refused. **The compiled-in table.** A generator in `firmware/scripts/` turns
+- AC-9. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-10: the content loop draws the live scene only while no screen config is stored or pushed. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-2: the live scene is `firmware/scenes/<name>.json` when that file exists and the suite's otherwise, and a name both hold is refused. **The compiled-in table.** A generator in `firmware/scripts/` turns
   scene files of the suite into C tables at build time: the four scenes
   for AC-10, and the live scene, named by `PANELATOR_LIVE_SCENE` (default
   `spike`: the three widgets "as the board will run them", spec 107 AC-17).
@@ -231,7 +231,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   number generator. The modules are those `sdk/rust/build-widgets.sh`
   writes to `target/widgets/`, embedded unchanged (or their AOT files);
   none is committed.
-- AC-10. **The conformance run.** Given `PANELATOR_CONFORMANCE` is on
+- AC-10. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-13: the run also covers the clock's four scenes. **The conformance run.** Given `PANELATOR_CONFORMANCE` is on
   (default on; a child that ships images to users decides its default then),
   when the render task has printed the panel line and before the content
   loop starts, then it runs each of the four scenes as the document's
@@ -277,7 +277,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   Given the image does not fit ESP-IDF's default partition table, then
   `sdkconfig.defaults` selects ESP-IDF's stock large single-app table; no
   custom table is added.
-- AC-12. **`build.sh` builds what the image embeds.** Amending spec 106
+- AC-12. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-12: the image also embeds the built-in clock, and `build.sh` passes `PANELATOR_RELAY_UP_RATE` to the build. **`build.sh` builds what the image embeds.** Amending spec 106
   AC-1: before the container runs, `build.sh` runs
   `sdk/rust/build-widgets.sh` on the host (the toolchain of
   `rust-toolchain.toml`), assembles the fixture modules, and in `aot` mode
