@@ -148,7 +148,11 @@ export async function staleLeftovers(volume: string, age: SweepAge, deps: ListDe
       if (issue) {
         const n = Number(issue[1]);
         if (active.has(n)) continue;
-        held = protectedIssues.has(n) || (await readClaim(paths, n).catch(() => ({}))) !== null;
+        const claim = await readClaim(paths, n).catch(() => ({}) as { run_id?: string | null });
+        // A claim with a stage run in it is active whatever process lists: the infra-health agent's `sweep_volume` has no
+        // `activeIssues`, and its build may be reading `target/`.
+        if (claim?.run_id) continue;
+        held = protectedIssues.has(n) || claim !== null;
       } else if (standing) {
         if ((await readAgentState(paths, standing[1]).catch(() => null))?.running) continue;
       } else continue;

@@ -102,6 +102,15 @@ describe("staleLeftovers", () => {
     expect(await listed("urgent")).toEqual(["build-output:issue-1/backend/target", "build-output:issue-1/target", "build-output:issue-2/backend/target"]);
   });
 
+  it("never lists the Cargo output of a claim with a stage run in it, even without activeIssues (the agent's sweep_volume)", async () => {
+    const w = await world();
+    const wt = w.worktree(1, false);
+    await writeClaim(w.paths, { issue: 1, state: initialChainState(1), worktree: wt, started_at: NOW.toISOString(), last_activity_at: NOW.toISOString(), run_id: "1-review-1-x" });
+    cargoTarget(join(wt, "backend"), 600);
+    age(wt, 600);
+    expect(await staleLeftovers(w.paths.root, "urgent", w.deps)).toEqual([]);
+  });
+
   it("judges a target by its newest write two levels down, and takes only a target Cargo marked beside a Cargo.toml", async () => {
     const w = await world();
     const wt = w.worktree(1, false);
