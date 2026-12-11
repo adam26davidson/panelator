@@ -8,6 +8,8 @@
 - `check.sh`: the Rust checks of product spec 13: `cargo fmt --check`, clippy with
   `clippy::pedantic` as errors (host and SDK on the build machine's target; SDK and widgets on
   `wasm32-unknown-unknown`), `cargo deny check`, the widget build and `cargo nextest run`.
+  A crate version yanked upstream is a warning in the `cargo deny check` step; `tools/check-yanked.sh`,
+  run daily on `main` by `.github/workflows/yanked.yml`, is what fails for one (spec 220).
 
 ## A widget's budget
 
