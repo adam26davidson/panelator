@@ -127,17 +127,7 @@ spike's result can move all of it.
 - `specs/191-runtime-spike-measurement/spec.md` (issue #436)
 - `specs/210-screen-config-and-type-sharing/spec.md` (issue #437)
 - `specs/216-first-builtin-widget/spec.md` (issue #438)
-- planned: backend-screen-store-and-relay
-  title: Backend: Postgres, the screen store and the relay that pushes a screen config to a board
-  brief: Milestone 2 (product spec 5, 4, 5.4). Add Postgres with sqlx compile-time checked queries and
-    sqlx offline in CI, a Docker Compose file that runs the backend and Postgres (the one later shipped
-    to self-hosters), boards and their screens (screens belong to a board), an HTTP API the web app uses
-    to read and write a screen and apply it, and the relay proper in place of the stub: a board's hello,
-    config push on apply and on reconnect, built on the types of `screen-config-and-type-sharing`. There
-    are no accounts yet, so every connected board belongs to the one local user until
-    `backend-accounts-and-login`; nothing is deployed to the hosted instance.
-  after: specs/210-screen-config-and-type-sharing/spec.md
-  class: class:product
+- `specs/217-backend-screen-store-and-relay/spec.md` (issue #439)
 - planned: firmware-screen-config
   title: Firmware: screen configs stored in flash, applied from the relay and rendered with no backend
   brief: Milestone 2 (product spec 3, 4, 13). LittleFS for configs and assets, hand-written CBOR decoders
@@ -158,7 +148,7 @@ spike's result can move all of it.
     apply that saves the screen through the backend, which pushes it over the relay. A draft never
     replaces the applied screen. Parity is tested: the applied screen's frame in the simulator equals the
     Rust test host's. The live toggle, the named pickers and live control are in `rest-of-v0`.
-  after: specs/216-first-builtin-widget/spec.md, backend-screen-store-and-relay
+  after: specs/216-first-builtin-widget/spec.md, specs/217-backend-screen-store-and-relay/spec.md
   class: class:product
 - planned: backend-accounts-and-login
   title: Backend: accounts with email magic link, Google and GitHub login
@@ -168,7 +158,7 @@ spike's result can move all of it.
     each as a capability question with its request, and keep a local mode that needs none for tests and
     self-hosters' first run. Connected integrations (Google Calendar) are a separate subsystem left to
     `rest-of-v0`. Boards and claiming are `board-identity-and-claiming`.
-  after: backend-screen-store-and-relay
+  after: specs/217-backend-screen-store-and-relay/spec.md
   class: class:product
 - planned: board-identity-and-claiming
   title: Backend: boards authenticate with their own key and are claimed into an account by a short code
