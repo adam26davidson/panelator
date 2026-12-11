@@ -6,16 +6,20 @@ import { Icon } from "../../shared/ui/Icon.tsx";
 import { LineChart } from "../../shared/ui/LineChart.tsx";
 import { Skel } from "../../shared/ui/parts.tsx";
 
-function StageProgress({ stages }: { stages: Claim["stages"] }) {
+/** Spec 221 AC-4, AC-5: the stage named is the running one, never a failed one; with none running, the claim's `stage`. */
+function StageProgress({ stages, stage }: { stages: Claim["stages"]; stage: string }) {
   const cols = { gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` };
-  const i = Math.max(
-    0,
-    stages.findIndex((s) => s.status === "running" || s.status === "failed"),
-  );
-  const at = stages[i];
+  const i = stages.findIndex((s) => s.status === "running");
+  const at = i < 0 ? null : stages[i];
+  const next = at ? stages[i + 1] : undefined;
   return (
     <div className="c-section" style={{ gap: 6 }}>
-      <div className="c-stages" style={cols} role="img" aria-label={`Stage ${i + 1} of ${stages.length}: ${at?.name}`}>
+      <div
+        className="c-stages"
+        style={cols}
+        role="img"
+        aria-label={at ? `Stage ${i + 1} of ${stages.length}: ${at.name}` : `Stage: ${stage}`}
+      >
         {stages.map((s) => (
           <div key={s.name} className={`c-seg ${s.status}`} />
         ))}
@@ -28,14 +32,20 @@ function StageProgress({ stages }: { stages: Claim["stages"] }) {
           </span>
         ))}
       </div>
-      <div className="c-stage-caption">
-        <b style={{ color: "var(--color-accent)" }}>{at?.name}</b>
-        <span className="c-muted">
-          {" "}
-          · stage {i + 1} of {stages.length}
-          {stages[i + 1] ? ` · next: ${stages[i + 1].name}` : ""}
-        </span>
-      </div>
+      {at ? (
+        <div className="c-stage-caption">
+          <b style={{ color: "var(--color-accent)" }}>{at.name}</b>
+          <span className="c-muted">
+            {" "}
+            · stage {i + 1} of {stages.length}
+            {next ? ` · next: ${next.name}` : ""}
+          </span>
+        </div>
+      ) : (
+        <div className="c-stage-caption always">
+          <b>{stage}</b>
+        </div>
+      )}
     </div>
   );
 }
@@ -56,7 +66,7 @@ function CurrentCard({ c, repo }: { c: Claim; repo: string }) {
           </a>
         ) : null}
       </div>
-      <StageProgress stages={c.stages} />
+      <StageProgress stages={c.stages} stage={c.stage} />
       <dl className="c-meta">
         <div className="c-kv">
           <dt>Model</dt>

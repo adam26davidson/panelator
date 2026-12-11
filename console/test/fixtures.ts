@@ -306,3 +306,36 @@ export const emptySnapshot: ConsoleState = {
   agents: [],
   parameters: [],
 };
+
+type Status = ConsoleState["current"][number]["stages"][number]["status"];
+/** The snapshot with its large claim at `stage` and the six statuses given, in the stage list's order (spec 221). */
+const withStages = (stage: string, statuses: Status[], pr: number | null = 205): ConsoleState => {
+  const [first, ...rest] = snapshot.current;
+  const { pr: _pr, ...claim } = first;
+  return {
+    ...snapshot,
+    current: [
+      {
+        ...claim,
+        stage,
+        ...(pr === null ? {} : { pr }),
+        stages: ["plan", "implement", "verify", "review", "fix", "merge"].map((name, i) => ({
+          name,
+          status: statuses[i],
+        })),
+      },
+      ...rest,
+    ],
+  };
+};
+
+/** Spec 221 AC-4: a red verify sent the chain to fix; review has not run. */
+export const fixAfterRedVerify = withStages("fix", ["done", "done", "failed", "pending", "running", "pending"]);
+/** Spec 221 AC-1's fifth row: a pending fix before a running merge. */
+export const mergeAfterFix = withStages("merge", ["done", "done", "done", "done", "pending", "running"]);
+/** Spec 221 AC-5: a question check whose asking stage the claim does not record; no stage is running, no PR yet. */
+export const noRunningStage = withStages(
+  "question-check",
+  ["pending", "pending", "pending", "pending", "pending", "pending"],
+  null,
+);

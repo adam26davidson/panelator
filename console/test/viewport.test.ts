@@ -3,7 +3,8 @@ import { extname, join } from "node:path";
 import { chromium } from "playwright-core";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { snapshot } from "./fixtures.ts";
+import type { ConsoleState } from "../src/shared/api/types.ts";
+import { fixAfterRedVerify, noRunningStage, snapshot } from "./fixtures.ts";
 
 // The built app in a real browser at the design's three viewports (390x844, 820x1180, 1440x900), with the API faked.
 const dist = join(import.meta.dirname, "..", "dist");
@@ -25,12 +26,14 @@ afterAll(async () => {
   await browser?.close();
 });
 
-async function open(width: number, height: number, route: string) {
+/** `snap` is the faked `GET /state` snapshot; null answers as the API does before the scheduler's first push. */
+async function open(width: number, height: number, route: string, snap: ConsoleState | null = snapshot) {
   const page = await browser.newPage({ viewport: { width, height } });
   await page.route("http://console.test/**", async (r) => {
     const url = new URL(r.request().url());
     if (url.pathname === "/state") {
-      return r.fulfill({ json: { login: "maintainer", snapshot, received_at: snapshot.generated_at, age_s: 18 } });
+      if (!snap) return r.fulfill({ json: { login: "maintainer", snapshot: null, received_at: null, age_s: null } });
+      return r.fulfill({ json: { login: "maintainer", snapshot: snap, received_at: snap.generated_at, age_s: 18 } });
     }
     const file = join(dist, url.pathname);
     if (url.pathname.startsWith("/assets/") && existsSync(file)) {
@@ -95,5 +98,43 @@ describe.each(VIEWPORTS)("$name ($width px)", ({ width, height }) => {
       }
       await page.close();
     }
+  }, 60_000);
+
+  it("no snapshot yet: the message and the chip on every screen, the shell as usual (spec 221 AC-6)", async () => {
+    for (const route of ROUTES) {
+      const page = await open(width, height, route, null);
+      expect(await page.locator(".c-waiting").isVisible(), `${route} message`).toBe(true);
+      expect(await page.locator(".c-fresh.waiting").textContent(), `${route} chip`).toBe("No snapshot yet");
+      expect(await page.locator(".c-tabs").first().isVisible(), `${route} tabs`).toBe(width < 720);
+      expect(await page.locator(".c-rail").first().isVisible(), `${route} rail`).toBe(width >= 720);
+      const layout = await page.evaluate(() => ({
+        wide: document.documentElement.scrollWidth <= window.innerWidth,
+        small: [...document.querySelectorAll<HTMLElement>(".c-waiting, .c-waiting *, .c-fresh")]
+          .filter((el) => Number.parseFloat(getComputedStyle(el).fontSize) < 14)
+          .map((el) => el.className),
+        busy: document.querySelectorAll('[aria-busy="true"], .c-skel').length,
+      }));
+      expect(layout, route).toEqual({ wide: true, small: [], busy: 0 });
+      await page.close();
+    }
+  }, 60_000);
+
+  it("stage progress names the running stage: the caption below 720px, the labels from it (spec 221 AC-4)", async () => {
+    const page = await open(width, height, "/", fixAfterRedVerify);
+    const caption = page.locator(".c-current .c-stage-caption");
+    expect(await caption.isVisible()).toBe(width < 720);
+    expect(await caption.textContent()).toBe("fix · stage 5 of 6 · next: merge");
+    expect(await page.locator(".c-current .c-stage-labels").isVisible()).toBe(width >= 720);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.close();
+  }, 60_000);
+
+  it("with no running stage the caption shows at every width (spec 221 AC-5)", async () => {
+    const page = await open(width, height, "/", noRunningStage);
+    const caption = page.locator(".c-current .c-stage-caption");
+    expect(await caption.isVisible()).toBe(true);
+    expect(await caption.textContent()).toBe("question-check");
+    expect(await page.locator(".c-current .c-stages").getAttribute("aria-label")).toBe("Stage: question-check");
+    await page.close();
   }, 60_000);
 });

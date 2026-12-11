@@ -1,6 +1,7 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { FreshnessBanner, FreshnessChip } from "../../features/freshness/Freshness.tsx";
+import { WaitingMessage } from "../../features/freshness/WaitingMessage.tsx";
 import { SignIn } from "../../pages/sign-in/SignIn.tsx";
 import type { ConsoleState } from "../../shared/api/types.ts";
 import { Rail, SCREENS, type ScreenName, TabBar } from "../../widgets/nav/nav.tsx";
@@ -56,7 +57,7 @@ function Shell({ screen, narrow, children }: { screen: ScreenName; narrow?: bool
 
 /**
  * Gates a screen on the console's state: signed out leads to sign-in naming the screen, loading shows the shell with skeleton
- * blocks, and a snapshot renders the screen (spec 051 AC-14).
+ * blocks, an answer without a snapshot shows the waiting message (spec 221 AC-6), and a snapshot renders the screen (spec 051 AC-14).
  */
 export function Screen({
   screen,
@@ -76,7 +77,13 @@ export function Screen({
   }
   return (
     <Shell screen={screen} narrow={narrow}>
-      {view.status === "ready" ? children(view.snapshot, view.now) : skeleton}
+      {view.status === "ready" ? (
+        children(view.snapshot, view.now)
+      ) : view.status === "waiting" ? (
+        <WaitingMessage />
+      ) : (
+        skeleton
+      )}
     </Shell>
   );
 }

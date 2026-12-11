@@ -855,6 +855,94 @@ describe("current claims and agent cost (spec 051 AC-2)", () => {
   });
 });
 
+import { readdirSync } from "node:fs";
+import { record } from "../src/events/store.ts";
+import { openIndex } from "../src/events/index.ts";
+
+describe("stage statuses from the chain's trail (spec 221 AC-1 to AC-3)", () => {
+  const run = (issue: number, stage: string, started_at: string, outcome: "ok" | "failed" = "ok") => ({
+    run_id: `${issue}-${stage}-1-${started_at.replace(/[-:]/g, "").slice(0, 15)}`, issue, stage, attempt: 1, outcome, harness: "claude" as const, model: "m", cost_usd: 1,
+    input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 1, wall_seconds: 5, started_at, ended_at: started_at, events_path: "x",
+  });
+  const at = (m: number) => new Date(Date.UTC(2026, 10, 22, 8, m)).toISOString();
+  const names = (c: { stages: { name: string; status: string }[] }) => c.stages.map((x) => `${x.name}:${x.status}`).join(" ");
+  /** Records the trail's transitions one minute apart from 08:00, creates the index, and writes the claim at its stage. */
+  async function chain(paths: ReturnType<typeof statePaths>, issue: number, stage: string, hops: string[], claimedAt = 0, index = true) {
+    for (let i = 1; i < hops.length; i++) await record(paths, "chain.transition", at(i), { from: hops[i - 1], to: hops[i], event: "x", attempt: 1, fixes: 0, track: "issue", rescue: false }, { issue });
+    if (index) openIndex(paths).close();
+    const started = at(claimedAt);
+    await writeClaim(paths, { issue, state: { ...initialChainState(issue), track: "issue", stage } as never, worktree: "/w", started_at: started, last_activity_at: started, run_id: null });
+  }
+  const rows: [string, string, string[], string, number?][] = [
+    ["verify red, fix", "fix", ["claimed", "plan", "implement", "verify", "fix"], "done done failed pending running pending"],
+    ["verify, review, fix", "fix", ["claimed", "plan", "implement", "verify", "review", "fix"], "done done done done running pending"],
+    ["a second verify red", "fix", ["claimed", "plan", "implement", "verify", "review", "fix", "verify", "fix"], "done done failed pending running pending"],
+    ["review to merge", "merge", ["claimed", "plan", "implement", "verify", "review", "merge"], "done done done done pending running"],
+    ["merge after fix", "merge", ["claimed", "plan", "implement", "verify", "fix", "verify", "review", "merge"], "done done done done pending running"],
+    ["never enters implement", "review", ["claimed", "plan", "verify", "review"], "done pending done running pending pending"],
+    ["resumed after a pause", "fix", ["claimed", "plan", "implement", "verify", "review", "paused", "review", "fix"], "done done done done running pending", 6],
+    ["resumed after a block", "review", ["claimed", "plan", "implement", "verify", "fix", "verify", "blocked", "verify", "review"], "done done done running pending pending", 7],
+  ];
+  const expected = (cells: string) => cells.split(" ").map((st, i) => `${["plan", "implement", "verify", "review", "fix", "merge"][i]}:${st}`).join(" ");
+  for (const [title, stage, hops, cells, claimedAt] of rows) {
+    it(`AC-1: ${title}`, async () => {
+      const { base, paths } = await consoleCtx();
+      await chain(paths, 70, stage, hops, claimedAt);
+      const s = await buildConsoleState(base);
+      expect(names(s.current[0])).toBe(expected(cells));
+      expect(validate("console-state", s)).toEqual({ ok: true });
+    });
+  }
+  it("AC-1: a review whose newest run failed before fix reads failed", async () => {
+    const { base, paths } = await consoleCtx();
+    await chain(paths, 71, "fix", ["claimed", "plan", "implement", "verify", "review", "fix"]);
+    await writeUsageRecord(paths, run(71, "review", at(4), "ok"));
+    await writeUsageRecord(paths, run(71, "review", at(5), "failed"));
+    expect(names((await buildConsoleState(base)).current[0])).toBe(expected("done done done failed running pending"));
+  });
+  it("AC-1: the runs counted start at the chain's start, not at a resumed claim's", async () => {
+    const { base, paths } = await consoleCtx();
+    await chain(paths, 72, "fix", ["claimed", "plan", "implement", "verify", "review", "paused", "review", "fix"], 6);
+    await writeUsageRecord(paths, run(72, "plan", at(1), "failed"));
+    expect(names((await buildConsoleState(base)).current[0])).toBe(expected("failed done done done running pending"));
+  });
+  it("AC-2: an index that cannot be loaded gives the earlier statuses, without an error", async () => {
+    const { base, paths } = await consoleCtx();
+    await chain(paths, 73, "fix", ["claimed", "plan", "implement", "verify", "fix"]);
+    await writeUsageRecord(paths, run(73, "review", "2026-11-22T09:01:00Z", "failed"));
+    mkdirSync(join(paths.events, "2026-01.jsonl"));
+    writeFileSync(join(paths.events, "2026-01.jsonl", "f"), "x");
+    const s = await buildConsoleState(base);
+    expect(names(s.current[0])).toBe(expected("done done done failed running pending"));
+    expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+  it("AC-2: without an index file, or with no transition from claimed, the earlier statuses", async () => {
+    const { base, paths } = await consoleCtx();
+    await chain(paths, 74, "fix", ["claimed", "plan", "implement", "verify", "fix"], 0, false);
+    expect(names((await buildConsoleState(base)).current[0])).toBe(expected("done done done done running pending"));
+    const second = await consoleCtx();
+    await chain(second.paths, 75, "fix", ["paused", "fix"]);
+    expect(names((await buildConsoleState(second.base)).current[0])).toBe(expected("done done done done running pending"));
+  });
+  it("AC-2: an index file that is not a database is rebuilt from the store, so AC-1 applies", async () => {
+    const { base, paths } = await consoleCtx();
+    await chain(paths, 76, "fix", ["claimed", "plan", "implement", "verify", "fix"], 0, false);
+    writeFileSync(paths.eventsIndex, "not a database, just text that is long enough to not be empty");
+    expect(names((await buildConsoleState(base)).current[0])).toBe(expected("done done failed pending running pending"));
+  });
+  it("AC-3: the snapshot is valid and the event store's files are unchanged by the build", async () => {
+    const { base, paths } = await consoleCtx();
+    await chain(paths, 77, "fix", ["claimed", "plan", "implement", "verify", "fix"]);
+    const months = () => readdirSync(paths.events).filter((f) => f.endsWith(".jsonl")).map((f) => [f, readFileSync(join(paths.events, f), "utf8")]);
+    const before = months();
+    expect(before.length).toBeGreaterThan(0);
+    const s = await buildConsoleState(base);
+    expect(validate("console-state", s)).toEqual({ ok: true });
+    expect(months()).toEqual(before);
+    expect(s.current[0]).toMatchObject({ issue: 77, stage: "fix", model: "", cost_usd: 0 });
+  });
+});
+
 interface Statement { Sid: string; Effect: string; Action: string | string[]; Resource: string | string[]; Condition?: Record<string, Record<string, string>> }
 const list = (v: string | string[]) => (Array.isArray(v) ? v : [v]);
 const SERVICE_OF: Record<string, string> = { S3: "s3", CloudFront: "cloudfront", DynamoDB: "dynamodb", IAM: "iam", Lambda: "lambda", ApiGatewayV2: "apigateway" };

@@ -5,6 +5,7 @@ import { readCost } from "../aws/book.ts";
 import type { ActionLog } from "../actions/log.ts";
 import type { ParameterStore } from "../parameters/store.ts";
 import type { Config } from "../config.ts";
+import type { DatabaseSync } from "node:sqlite";
 import { openIndex } from "../events/index.ts";
 import { computeMetrics, type MetricReport } from "../metrics/compute.ts";
 import type { MetricDefinition } from "../metrics/definitions.ts";
@@ -91,7 +92,43 @@ async function questions(ctx: ConsoleStateContext) {
 /** The chain stages at work; a claim at any other stage (waiting, paused, blocked, done, released, abandoned) is not running. */
 const WORKING = new Set(["claimed", "plan", "implement", "verify", "review", "fix", "merge", "spec", "design", "question-check"]);
 
-async function current(ctx: ConsoleStateContext, now: Date, usage: UsageRecord[]) {
+type Transition = { at: string; from: string; to: string };
+type Status = "done" | "running" | "pending" | "failed";
+
+/**
+ * Spec 221: the claim's trail, every `chain.transition` of the issue from the chain's start (its newest transition
+ * from `claimed`) on, in the store's order; empty without an index, when it cannot be read, or with no such transition.
+ */
+function trailOf(db: DatabaseSync | null, issue: number): Transition[] {
+  if (!db) return [];
+  try {
+    const rows = db.prepare("SELECT at, payload FROM events WHERE kind = 'chain.transition' AND issue = ? ORDER BY rowid").all(issue) as { at: string; payload: string }[];
+    const all = rows.map((r) => {
+      const p = JSON.parse(r.payload) as { from?: unknown; to?: unknown };
+      return { at: r.at, from: String(p.from ?? ""), to: String(p.to ?? "") };
+    });
+    const start = all.findLast((t) => t.from === "claimed");
+    if (!start) return [];
+    return all.filter((t) => Date.parse(t.at) >= Date.parse(start.at));
+  } catch { return []; }
+}
+
+/** Spec 221 AC-1: a stage before the running one, from the claim's trail and its runs since the chain's start. */
+function pastStatus(name: string, trail: Transition[], runs: UsageRecord[]): Status {
+  const lastEntered = (x: string) => trail.findLastIndex((t) => t.to === x);
+  const mine = lastEntered(name);
+  if (mine < 0) return "pending";
+  if (STAGES.slice(0, STAGES.indexOf(name)).some((x) => lastEntered(x) > mine)) return "pending";
+  const last = runs.filter((u) => u.stage === name).at(-1);
+  if (last && last.outcome !== "ok") return "failed";
+  if (name === "verify") {
+    const out = trail.findLast((t) => t.from === "verify");
+    if (out && out.to !== "review" && out.to !== "merge") return "failed";
+  }
+  return "done";
+}
+
+async function current(ctx: ConsoleStateContext, now: Date, usage: UsageRecord[], db: DatabaseSync | null) {
   const claims = (await listClaims(ctx.paths)).sort((a, b) => a.started_at.localeCompare(b.started_at));
   const titles = ctx.issues?.() ?? new Map();
   const out = [];
@@ -100,14 +137,19 @@ async function current(ctx: ConsoleStateContext, now: Date, usage: UsageRecord[]
     if (!WORKING.has(s.stage)) continue;
     const mine = usage.filter((u) => u.issue === c.issue && u.started_at >= c.started_at).sort((a, b) => a.started_at.localeCompare(b.started_at));
     const track = s.track === "issue" ? null : s.track;
-    let stages: { name: string; status: "done" | "running" | "pending" | "failed" }[];
+    let stages: { name: string; status: Status }[];
     if (track) stages = [{ name: track, status: "running" }];
     else {
       const asking = s.stage === "question-check" ? (s.askingStage ?? s.conversation?.asking ?? s.resumeStage ?? null) : null;
       const at = s.stage === "claimed" ? 0 : STAGES.indexOf(asking ?? s.stage);
+      const trail = trailOf(db, c.issue);
+      const start = trail[0]?.at;
+      const runs = start === undefined ? mine
+        : usage.filter((u) => u.issue === c.issue && Date.parse(u.started_at) >= Date.parse(start)).sort((a, b) => a.started_at.localeCompare(b.started_at));
       stages = STAGES.map((name, i) => {
         if (i === at) return { name, status: "running" as const };
         if (i > at) return { name, status: "pending" as const };
+        if (trail.length) return { name, status: pastStatus(name, trail, runs) };
         const last = mine.filter((u) => u.stage === name).at(-1);
         return { name, status: last && last.outcome !== "ok" ? ("failed" as const) : ("done" as const) };
       });
@@ -130,12 +172,15 @@ function tile(report: MetricReport | null, name: string): number | null {
   return last?.value ?? null;
 }
 
-async function metricsReport(ctx: ConsoleStateContext, now: Date): Promise<MetricReport | null> {
+/** The event index, opened read-only once for each build (spec 221 AC-3); null when it does not exist or cannot be opened. */
+function openEvents(ctx: ConsoleStateContext): DatabaseSync | null {
   if (!existsSync(ctx.paths.eventsIndex)) return null;
-  try {
-    const db = openIndex(ctx.paths, { readOnly: true });
-    try { return computeMetrics(db, ctx.metrics, { from: new Date(now.getTime() - 52 * 7 * DAY), to: now, includeRetired: true }); } finally { db.close(); }
-  } catch { return null; }
+  try { return openIndex(ctx.paths, { readOnly: true }); } catch { return null; }
+}
+
+function metricsReport(ctx: ConsoleStateContext, now: Date, db: DatabaseSync | null): MetricReport | null {
+  if (!db) return null;
+  try { return computeMetrics(db, ctx.metrics, { from: new Date(now.getTime() - 52 * 7 * DAY), to: now, includeRetired: true }); } catch { return null; }
 }
 
 /** Spec 219 AC-2: the byte size the pushed snapshot is cut to, well under the table item's 400 KB. */
@@ -195,9 +240,14 @@ export async function buildConsoleState(ctx: ConsoleStateContext) {
 
 async function buildFullState(ctx: ConsoleStateContext) {
   const now = ctx.now();
-  const report = await metricsReport(ctx, now);
+  const db = openEvents(ctx);
+  try { return await buildWith(ctx, now, db); } finally { try { db?.close(); } catch { /* closed */ } }
+}
+
+async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync | null) {
+  const report = metricsReport(ctx, now, db);
   const records = await usageSince(ctx, new Date(now.getTime() - 30 * DAY));
-  const cur = await current(ctx, now, records).catch(() => []);
+  const cur = await current(ctx, now, records, db).catch(() => []);
   const cost = await readCost(ctx.paths).catch(() => null);
   const cap = await ctx.parameters.read("aws_cap_usd").then((v) => (typeof v.value === "number" ? v.value : null)).catch(() => null);
   const titles = ctx.issues?.() ?? new Map();
