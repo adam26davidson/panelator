@@ -1,7 +1,7 @@
 //! The conformance suite as run by the reference host: the golden frames of `sdk/conformance/`,
 //! its consistency, and the three-way agreement of the document, the host and the SDK.
 //!
-//! The golden tests need the spike modules (`sdk/rust/build-widgets.sh`); without them they fail,
+//! The golden tests need the spike modules and the clock (`sdk/rust/build-widgets.sh`); without them they fail,
 //! they do not skip. With `PANELATOR_BLESS=1` they write the golden files instead of comparing.
 
 use std::collections::BTreeSet;
@@ -33,14 +33,23 @@ fn bless() -> bool {
     std::env::var("PANELATOR_BLESS").is_ok_and(|v| v == "1")
 }
 
-const SCENES: [&str; 4] = ["spike-clock", "spike-scroll", "spike-image", "spike"];
-const MODULES: [&str; 3] = ["spike-clock", "spike-scroll", "spike-image"];
+const SCENES: [&str; 8] = [
+    "spike-clock",
+    "spike-scroll",
+    "spike-image",
+    "spike",
+    "clock-default",
+    "clock-minimum",
+    "clock-formats",
+    "clock-zones",
+];
+const MODULES: [&str; 4] = ["spike-clock", "spike-scroll", "spike-image", "clock"];
 
 fn run_scene(name: &str) -> (Scene, Run) {
     for m in MODULES {
         assert!(
             modules().join(format!("{m}.wasm")).exists(),
-            "the spike modules are not built: run sdk/rust/build-widgets.sh ({m}.wasm is missing)"
+            "the widget modules are not built: run sdk/rust/build-widgets.sh ({m}.wasm is missing)"
         );
     }
     let scene = Scene::load(&conformance().join(format!("scenes/{name}.json"))).unwrap();
@@ -86,6 +95,26 @@ fn golden_spike_image() {
 #[test]
 fn golden_spike() {
     golden_test("spike");
+}
+
+#[test]
+fn golden_clock_default() {
+    golden_test("clock-default");
+}
+
+#[test]
+fn golden_clock_minimum() {
+    golden_test("clock-minimum");
+}
+
+#[test]
+fn golden_clock_formats() {
+    golden_test("clock-formats");
+}
+
+#[test]
+fn golden_clock_zones() {
+    golden_test("clock-zones");
 }
 
 #[test]
@@ -259,13 +288,13 @@ fn the_document_the_host_and_the_sdk_name_the_same_imports_with_the_same_signatu
 }
 
 #[test]
-fn the_spike_modules_load_are_small_and_import_exactly_the_abi_between_them() {
+fn the_modules_load_are_small_and_import_exactly_the_abi_between_them() {
     let mut union = BTreeSet::new();
     for m in MODULES {
         let path = modules().join(format!("{m}.wasm"));
         let bytes = std::fs::read(&path).unwrap_or_else(|e| {
             panic!(
-                "the spike modules are not built (sdk/rust/build-widgets.sh): {}: {e}",
+                "the widget modules are not built (sdk/rust/build-widgets.sh): {}: {e}",
                 path.display()
             )
         });
@@ -282,15 +311,16 @@ fn the_spike_modules_load_are_small_and_import_exactly_the_abi_between_them() {
 }
 
 #[test]
-fn the_declarations_of_the_spike_modules_are_those_of_the_spec() {
+fn the_declarations_of_the_modules_are_those_of_the_specs() {
     let want = [
         ("spike-clock", 1, 64, 32),
         ("spike-scroll", 60, 128, 16),
         ("spike-image", 30, 128, 64),
+        ("clock", 1, 64, 32),
     ];
     for (m, hz, w, h) in want {
         let bytes = std::fs::read(modules().join(format!("{m}.wasm")))
-            .expect("the spike modules are not built (sdk/rust/build-widgets.sh)");
+            .expect("the widget modules are not built (sdk/rust/build-widgets.sh)");
         let i = Instance::new(&bytes, Setup::minimal()).unwrap();
         assert_eq!(
             (i.info.update_hz, i.info.width, i.info.height),
