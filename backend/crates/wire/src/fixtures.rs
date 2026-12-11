@@ -439,6 +439,7 @@ fn rejected_json() -> Vec<Fixture> {
 }
 
 /// One accepted JSON fixture of each API body (spec 217 AC-13).
+#[allow(clippy::too_many_lines)] // one value per fixture, written out
 fn api_fixtures() -> Vec<Fixture> {
     use crate::api::{
         ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardApplied, BoardList, Screen,

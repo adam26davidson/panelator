@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO boards (id, name, firmware_version, width, height)\n               VALUES ($1, $2, $3, $4, $5)\n               ON CONFLICT (name) DO UPDATE\n                 SET firmware_version = EXCLUDED.firmware_version,\n                     width = EXCLUDED.width, height = EXCLUDED.height, last_hello_at = now()\n               RETURNING applied_config AS \"applied_config: Json<ScreenConfig>\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "applied_config: Json<ScreenConfig>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "boards",
+            "name": "applied_config"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "90e5b0b36f105c6637ca555674875f3f4dfa8dd4868e1ead1e571c119672d49a"
+}
