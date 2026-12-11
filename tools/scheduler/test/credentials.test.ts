@@ -440,6 +440,20 @@ describe("shims (spec 099 AC-2)", () => {
     expect(await writeShims(run, [], { configPath: "x", binDir })).toBeNull();
     expect(existsSync(join(run, "bin"))).toBe(false);
   });
+  it("gives every stage the Cargo settings that keep a worktree's build output small, unless the scheduler's environment sets them", async () => {
+    const { cargoEnv } = await import("../src/runner/credentials.ts");
+    const saved = { inc: process.env.CARGO_INCREMENTAL, debug: process.env.CARGO_PROFILE_DEV_DEBUG };
+    delete process.env.CARGO_INCREMENTAL; delete process.env.CARGO_PROFILE_DEV_DEBUG;
+    try {
+      expect(stageEnv("/b", "/s")).toMatchObject({ CARGO_INCREMENTAL: "0", CARGO_PROFILE_DEV_DEBUG: "line-tables-only" });
+      expect(stageEnv("/b", "/s")).not.toHaveProperty("CARGO_TARGET_DIR");
+      expect(stageEnv("/b", "/s")).not.toHaveProperty("CARGO_BUILD_BUILD_DIR");
+      expect(cargoEnv({ CARGO_INCREMENTAL: "1" })).toEqual({ CARGO_PROFILE_DEV_DEBUG: "line-tables-only" });
+    } finally {
+      if (saved.inc !== undefined) process.env.CARGO_INCREMENTAL = saved.inc;
+      if (saved.debug !== undefined) process.env.CARGO_PROFILE_DEV_DEBUG = saved.debug;
+    }
+  });
   it("puts the shim directory first on PATH only when there is one", () => {
     expect(stageEnv("/b", "/s", undefined, undefined, "/r/bin").PATH.startsWith("/r/bin:/b:")).toBe(true);
     expect(stageEnv("/b", "/s").PATH.startsWith("/b:")).toBe(true);

@@ -31,7 +31,7 @@ export type SweepAge = "stale" | "urgent";
 export const AGE_MS: Record<SweepAge, number> = { stale: STALE_MS, urgent: URGENT_STALE_MS };
 
 export interface Leftover {
-  kind: "test-root" | "worktree" | "missing-worktree";
+  kind: "test-root" | "worktree" | "missing-worktree" | "build-output";
   name: string;
   path: string;
 }
@@ -84,7 +84,42 @@ async function entries(dir: string): Promise<string[]> {
   });
 }
 
-/** The things the system created on this volume and can recreate, older than `age`. A closed list: nothing else is ever listed. */
+/**
+ * The Cargo build output of a worktree: a `target` directory beside a `Cargo.toml`, at the worktree's root or one
+ * level down (the repository's two Cargo workspaces, `.` and `backend/`), that Cargo marked with its `CACHEDIR.TAG`.
+ */
+export async function cargoTargets(worktree: string): Promise<string[]> {
+  const out: string[] = [];
+  const dirs = [worktree, ...(await entries(worktree)).filter((n) => n !== ".git" && n !== "node_modules").map((n) => join(worktree, n))];
+  for (const dir of dirs) {
+    const target = join(dir, "target");
+    if (existsSync(join(dir, "Cargo.toml")) && (await lstat(target).catch(() => null))?.isDirectory() && existsSync(join(target, "CACHEDIR.TAG"))) out.push(target);
+  }
+  return out;
+}
+
+/** When Cargo last wrote to `target`: the newest `mtime` of it and the directories two levels under it (`debug/`, `debug/deps/`, `debug/.fingerprint/`, ...). */
+export async function lastBuilt(target: string): Promise<number> {
+  let newest = 0;
+  let level = [target];
+  for (let depth = 0; depth <= 2 && level.length; depth++) {
+    const next: string[] = [];
+    for (const dir of level) {
+      const st = await lstat(dir).catch(() => null);
+      if (!st?.isDirectory()) continue;
+      newest = Math.max(newest, st.mtimeMs);
+      if (depth < 2) next.push(...(await entries(dir)).map((n) => join(dir, n)));
+    }
+    level = next;
+  }
+  return newest;
+}
+
+/**
+ * The things the system created on this volume and can recreate, older than `age`. A closed list: nothing else is ever
+ * listed. On the state root, an issue worktree with an active chain is never touched; one kept for its claim, paused or
+ * blocked record keeps its files but not its Cargo build output (`build-output`), which can run to gigabytes per worktree.
+ */
 export async function staleLeftovers(volume: string, age: SweepAge, deps: ListDeps): Promise<Leftover[]> {
   const out: Leftover[] = [];
   const { paths } = deps;
@@ -104,18 +139,29 @@ export async function staleLeftovers(volume: string, age: SweepAge, deps: ListDe
         const m = /^(\d+)\.json$/.exec(n);
         if (m) protectedIssues.add(Number(m[1]));
       }
+    const active = new Set<number>(deps.activeIssues?.() ?? []);
     for (const name of await entries(paths.worktrees)) {
       const path = join(paths.worktrees, name);
       const issue = /^issue-(\d+)$/.exec(name);
       const standing = /^standing-(.+)$/.exec(name);
+      let held = false;
       if (issue) {
         const n = Number(issue[1]);
-        if (protectedIssues.has(n) || (await readClaim(paths, n).catch(() => ({}))) !== null) continue;
+        if (active.has(n)) continue;
+        const claim = await readClaim(paths, n).catch(() => ({}) as { run_id?: string | null });
+        // A claim with a stage run in it is active whatever process lists: the infra-health agent's `sweep_volume` has no
+        // `activeIssues`, and its build may be reading `target/`.
+        if (claim?.run_id) continue;
+        held = protectedIssues.has(n) || claim !== null;
       } else if (standing) {
         if ((await readAgentState(paths, standing[1]).catch(() => null))?.running) continue;
       } else continue;
       const st = await lstat(path).catch(() => null);
-      if (st?.isDirectory() && older(st.mtimeMs, age, deps.now())) out.push({ kind: "worktree", name, path });
+      if (!st?.isDirectory()) continue;
+      if (!held && older(st.mtimeMs, age, deps.now())) out.push({ kind: "worktree", name, path });
+      // A worktree kept for its chain (blocked, paused, waiting) but with no run in it: its Cargo output goes, the
+      // worktree stays. The next build in it recreates the output.
+      else for (const target of await cargoTargets(path)) if (older(await lastBuilt(target), age, deps.now())) out.push({ kind: "build-output", name: join(name, relative(path, target)), path: target });
     }
     const prefix = paths.worktrees + "/";
     for (const path of await listWorktrees(deps.repoDir).catch(() => [] as string[]))
