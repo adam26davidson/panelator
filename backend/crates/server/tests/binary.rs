@@ -1,0 +1,337 @@
+//! The binary started as a process (spec 217 AC-23, fourth bullet): the listening line with port 0,
+//! each start failure's status 2, TLS with a certificate from the relay crate's `gen-cert` code,
+//! the signalled stop and `health`.
+
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use panelator_relay::certs::write_set;
+use panelator_wire::{BoardMessage, Hello, Panel, encode};
+use serde_json::Value;
+use sqlx::PgPool;
+use tokio_tungstenite::tungstenite::Message;
+
+const BIN: &str = env!("CARGO_BIN_EXE_panelator-backend");
+
+fn database_url() -> String {
+    std::env::var("DATABASE_URL").expect("DATABASE_URL: the backend's tests need a Postgres")
+}
+
+/// The URL of the test's own database.
+fn url_of(pool: &PgPool) -> String {
+    let base = database_url();
+    let name = pool
+        .connect_options()
+        .get_database()
+        .expect("a database")
+        .to_owned();
+    let (head, _) = base.rsplit_once('/').expect("a URL with a path");
+    format!("{head}/{name}")
+}
+
+/// `panelator-backend serve`, with no variable of the backend's set.
+fn serve_cmd() -> Command {
+    let mut c = backend();
+    c.arg("serve");
+    c
+}
+
+fn backend() -> Command {
+    let mut c = Command::new(BIN);
+    for var in [
+        "PANELATOR_LISTEN",
+        "PANELATOR_TLS_CERT",
+        "PANELATOR_TLS_KEY",
+        "PANELATOR_MANIFESTS",
+        "PANELATOR_ALLOWED_ORIGINS",
+        "PANELATOR_MAX_BOARDS",
+        "PANELATOR_LOG_LEVEL",
+    ] {
+        c.env_remove(var);
+    }
+    c
+}
+
+struct Running {
+    child: Child,
+    line: Value,
+    raw: String,
+}
+
+impl Running {
+    fn port(&self) -> u16 {
+        let addr: std::net::SocketAddr = self.line["addr"].as_str().unwrap().parse().unwrap();
+        addr.port()
+    }
+    fn terminate(&mut self) -> (i32, Duration) {
+        let started = Instant::now();
+        Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        let status = self.child.wait().unwrap();
+        (status.code().unwrap_or(-1), started.elapsed())
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn serve(mut c: Command) -> Running {
+    c.stdout(Stdio::piped()).stderr(Stdio::inherit());
+    let mut child = c.spawn().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(stdout).read_line(&mut line);
+        let _ = tx.send(line);
+    });
+    let line = rx
+        .recv_timeout(Duration::from_secs(40))
+        .expect("the listening line");
+    let raw = line.trim_end().to_owned();
+    let line: Value = serde_json::from_str(&raw).unwrap_or_else(|_| panic!("{raw:?}"));
+    Running { child, line, raw }
+}
+
+fn start_status(mut c: Command) -> (i32, String) {
+    let out = c.output().unwrap();
+    assert!(out.stdout.is_empty(), "nothing on stdout without listening");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn health(c: &mut Command) -> i32 {
+    c.arg("health")
+        .output()
+        .unwrap()
+        .status
+        .code()
+        .unwrap_or(-1)
+}
+
+#[tokio::test]
+async fn listens_and_stops_on_a_signal() {
+    let mut c = serve_cmd();
+    // Empty variables, as Compose passes unset ones, count as absent.
+    c.env("DATABASE_URL", database_url())
+        .env("PANELATOR_TLS_CERT", "")
+        .env("PANELATOR_TLS_KEY", "")
+        .env("PANELATOR_MANIFESTS", "")
+        .env("PANELATOR_ALLOWED_ORIGINS", "")
+        .args(["--listen", "127.0.0.1:0"]);
+    let mut running = serve(c);
+    assert!(
+        running
+            .raw
+            .starts_with(r#"{"event":"listening","addr":"127.0.0.1:"#)
+            && running.raw.ends_with(r#","tls":false}"#),
+        "{}",
+        running.raw
+    );
+    assert_eq!(running.line["event"], "listening");
+    assert_eq!(running.line["tls"], false);
+    let port = running.port();
+    assert_ne!(port, 0);
+
+    // health against the plain listener, its port from the variable.
+    let mut h = backend();
+    h.env("PANELATOR_LISTEN", format!("127.0.0.1:{port}"))
+        .env("PANELATOR_TLS_CERT", "");
+    assert_eq!(health(&mut h), 0);
+
+    let (mut ws, _) =
+        tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/relay/binary-test"))
+            .await
+            .unwrap();
+    let hello = BoardMessage::Hello(Hello {
+        firmware_version: "0.1.0".into(),
+        panel: Panel {
+            width: 8,
+            height: 8,
+        },
+    });
+    ws.send(Message::Binary(encode(&hello).into()))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (code, took) = tokio::task::spawn_blocking(move || running.terminate())
+        .await
+        .unwrap();
+    assert_eq!(code, 0);
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    let close = loop {
+        match ws.next().await {
+            Some(Ok(Message::Close(frame))) => break frame.map(|f| u16::from(f.code)),
+            Some(Ok(_)) => {}
+            _ => break None,
+        }
+    };
+    assert_eq!(close, Some(1001));
+    // Nothing listens now.
+    let mut h = backend();
+    h.env("PANELATOR_LISTEN", format!("127.0.0.1:{port}"));
+    assert_eq!(health(&mut h), 1);
+}
+
+#[test]
+fn start_failures_exit_2() {
+    let manifests = tempfile::tempdir().unwrap();
+    std::fs::write(manifests.path().join("manifest.json"), "{}").unwrap();
+    let cases: Vec<(&str, Vec<String>, bool)> = vec![
+        ("no database URL", vec![], false),
+        (
+            "max-boards 0",
+            vec!["--max-boards".into(), "0".into()],
+            true,
+        ),
+        (
+            "max-boards 4097",
+            vec!["--max-boards".into(), "4097".into()],
+            true,
+        ),
+        (
+            "bad listen",
+            vec!["--listen".into(), "nowhere".into()],
+            true,
+        ),
+        (
+            "bad log level",
+            vec!["--log-level".into(), "loud".into()],
+            true,
+        ),
+        ("unknown option", vec!["--colour".into()], true),
+        (
+            "unreadable certificate",
+            vec![
+                "--tls-cert".into(),
+                "/nonexistent.pem".into(),
+                "--tls-key".into(),
+                "/nonexistent.key".into(),
+            ],
+            true,
+        ),
+        (
+            "a certificate without a key",
+            vec!["--tls-cert".into(), "/nonexistent.pem".into()],
+            true,
+        ),
+        (
+            "invalid catalogue",
+            vec!["--manifests".into(), manifests.path().display().to_string()],
+            true,
+        ),
+    ];
+    for (what, args, with_db) in cases {
+        let mut c = backend();
+        c.env_remove("DATABASE_URL");
+        if with_db {
+            c.env("DATABASE_URL", database_url());
+        }
+        c.arg("serve").args(&args).arg("--listen=127.0.0.1:0");
+        // `serve` is already the first argument here.
+        let out = c.output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{what}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.stdout.is_empty(), "{what}");
+    }
+}
+
+#[test]
+fn a_database_that_does_not_answer_exits_2_and_is_not_printed() {
+    let mut c = serve_cmd();
+    c.env("DATABASE_URL", "postgres://user:sekrit@127.0.0.1:1/nothing")
+        .args(["--listen", "127.0.0.1:0"]);
+    let started = Instant::now();
+    let (code, stderr) = start_status(c);
+    assert_eq!(code, 2);
+    assert!(
+        started.elapsed() >= Duration::from_secs(25),
+        "it waits for the database"
+    );
+    assert!(!stderr.contains("sekrit"), "{stderr}");
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn a_failing_migration_exits_2(pool: PgPool) {
+    sqlx::query("UPDATE _sqlx_migrations SET checksum = '\\x00'::bytea")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut c = serve_cmd();
+    c.env("DATABASE_URL", url_of(&pool))
+        .args(["--listen", "127.0.0.1:0"]);
+    let (code, stderr) = tokio::task::spawn_blocking(move || start_status(c))
+        .await
+        .unwrap();
+    assert_eq!(code, 2);
+    assert!(stderr.contains("migration"), "{stderr}");
+}
+
+fn cert_set(dir: &Path) -> (String, String) {
+    write_set(dir, &["panelator.example".into()], 1, false).unwrap();
+    (
+        dir.join("server.pem").display().to_string(),
+        dir.join("server.key").display().to_string(),
+    )
+}
+
+#[test]
+fn tls_and_health() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (cert, key) = cert_set(one.path());
+    let (other_cert, _) = cert_set(two.path());
+    let mut c = serve_cmd();
+    c.env("DATABASE_URL", database_url())
+        .env("PANELATOR_LISTEN", "127.0.0.1:0")
+        .env("PANELATOR_TLS_CERT", &cert)
+        .env("PANELATOR_TLS_KEY", &key);
+    let running = serve(c);
+    assert_eq!(running.line["tls"], true);
+    let port = running.port();
+    let listen = format!("127.0.0.1:{port}");
+
+    // The same variables and no option: https, trusting the certificate, whatever its names.
+    let mut h = backend();
+    h.env("PANELATOR_LISTEN", &listen)
+        .env("PANELATOR_TLS_CERT", &cert)
+        .env("PANELATOR_TLS_KEY", &key);
+    assert_eq!(health(&mut h), 0);
+
+    // Another certificate is not trusted.
+    let mut h = backend();
+    h.env("PANELATOR_LISTEN", &listen)
+        .args(["health", "--tls-cert", &other_cert]);
+    assert_eq!(h.output().unwrap().status.code(), Some(1));
+
+    // No certificate and an http URL: the TLS listener does not answer it.
+    let mut h = backend();
+    h.args(["health", "--url", &format!("http://{listen}/healthz")]);
+    assert_eq!(h.output().unwrap().status.code(), Some(1));
+
+    // An https URL without a certificate, and a file that is not a certificate.
+    let mut h = backend();
+    h.args(["health", "--url", &format!("https://{listen}/healthz")]);
+    let out = h.output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("tls-cert"));
+    let mut h = backend();
+    h.env("PANELATOR_LISTEN", &listen)
+        .args(["health", "--tls-cert", &key]);
+    assert_eq!(h.output().unwrap().status.code(), Some(1));
+    drop(running);
+}
