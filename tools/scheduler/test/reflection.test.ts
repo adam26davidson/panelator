@@ -716,6 +716,12 @@ describe("the reflection's bottleneck items rank ahead (spec 223 AC-3 to AC-5)",
     expect(items(w, out.planIssue).filter((l) => l.includes(", ranked ahead"))).toHaveLength(3);
   });
 
+  it("tells the delivery reflection what the kind does, naming no number (AC-8)", () => {
+    const text = readFileSync(join(agentsDir, "standing", "delivery-reflection.md"), "utf8");
+    expect(text).toContain("ranked ahead");
+    expect(text.split("ranked ahead")[1]!.split("most first.")[0]).not.toMatch(/\d/);
+  });
+
   it("does not re-add a label another account removed, and re-adds one only the App removed (AC-4)", async () => {
     const removed = (actor: string) => [{ label: "bottleneck", actor: "bot", action: "labeled" as const, at: "1" }, { label: "bottleneck", actor, action: "unlabeled" as const, at: "2" }];
     const w = await applyWorld(B, [open(5, { labelEvents: removed("adam26davidson") }), open(6, { labelEvents: removed("bot") })]);

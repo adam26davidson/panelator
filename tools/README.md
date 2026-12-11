@@ -321,6 +321,13 @@ are items with an unknown class, a body under 200 characters, or a `metric_chang
 previous plan issue of the same agent (the `plan_issue` of its latest `reflection.plan` event) is closed with a link
 to the new one, only when it is open and authored by the App.
 
+A plan of an agent listed in `reflection_bottleneck.agents` (`agents/scheduler.yaml`, default `delivery-reflection`)
+also puts the `bottleneck` label (`labels.bottleneck`) on the issues of its items of kind `bottleneck`, new or
+existing, in the plan's order, while fewer than `reflection_bottleneck.max_open` (default 3) open issues not labelled
+`abandoned` carry it; it skips an issue that is not open, is `abandoned`, or whose label someone other than the App
+removed, and the plan's item lines say `ranked ahead` or why not (spec 223). The shortlist ranks a labelled issue
+inside its kind of work, after the work share and before oldest first. The scheduler never removes the label.
+
 ## HIL spike measurement (spec 191)
 
 `tools/hil` runs the test `spike-load` last in the suite: it judges one window of `spike.window_s` seconds (board.json, 120) of status lines, with the relay rig's traffic flowing, against the rule of spec 191 AC-8 and prints `spike-load mode=... scene=... budget_us=... window_s=... pass=...` with the window's numbers. `cli.ts run` takes `--scene` (default `runtime.live_scene`) and `--budget-us` (default `runtime.budget_us`); `runtime-boot` and `call-budget` expect what they name. Only a run whose check is `hil` stores a last-good image.
