@@ -242,7 +242,12 @@ sent.
   1008. Given the first frame fails to decode (`malformed`, `trailing-bytes`,
   `shape`, `limit` or `unknown-type`), then it is closed with status 1007
   and the store is not touched. Given the store fails, then the connection
-  is closed with status 1011 and the board may retry.
+  is closed with status 1011 and the board may retry. The frame rules of
+  AC-11 (b) hold from the upgrade on, the first frame included: given a
+  text frame before the hello, the connection is closed with status 1003,
+  and given a first binary frame over 65536 bytes, with status 1009, the
+  frame never buffered beyond that size; the store is not touched in
+  either case.
 
 - AC-10. **Config push when a board connects.** Given a board whose hello
   was recorded and which has an applied screen whose panel equals the
@@ -262,7 +267,9 @@ sent.
   status 1007; given `unknown-type`, then the frame is counted, logged at
   debug with the type's name and otherwise ignored (ADR 0027 decision 4).
   (b) Given a text frame, status 1003; given a binary frame over 65536
-  bytes, status 1009, the frame never buffered beyond that size. (c) The
+  bytes, status 1009, the frame never buffered beyond that size. The
+  WebSocket's frame and message size limit is set to 65536 bytes when the
+  connection is accepted, so it holds for the first frame too (AC-9). (c) The
   backend pings every 10 seconds and closes a connection on which no frame
   of any kind arrived for 30 seconds, the stub's intervals, constants a
   test may shorten. (d) Given a board name already connected, when a second
@@ -463,9 +470,15 @@ sent.
     two-writers case of AC-16, the screen limit, apply's transaction and
     AC-18 after an edit and after a delete;
   - the relay service, on loopback with a real WebSocket client and a store
-    of the test's own behind the trait (no database): AC-8, AC-9 (each
-    decode failure from the rejected fixtures of `schemas/product/fixtures/`,
-    the timeout with a shortened interval, a store failure), AC-10 (the
+    of the test's own behind the trait (no database): AC-8, AC-9 (the
+    decode failures `malformed`, `trailing-bytes`, `shape` and
+    `unknown-type` from the rejected fixtures of `schemas/product/fixtures/`;
+    `limit` from a frame the test builds itself, the encoding of a hello
+    whose `firmware_version` is the empty string, since no committed
+    rejected fixture is a hello that breaks a limit and this spec adds
+    none; the timeout with a shortened interval; a store failure; a text
+    first frame closed with 1003 and a first binary frame of more than
+    65536 bytes closed with 1009, the store untouched in both), AC-10 (the
     bytes received equal the committed `.cbor` fixture of the config push
     converted from the same accepted screen config; nothing for another
     panel), and AC-11 (a) to (e), the ordering of (e) on tokio's paused
