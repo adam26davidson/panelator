@@ -334,7 +334,7 @@ changed through the backend's API.
   after: board-identity-and-claiming, layout-editor
   class: class:product
 - planned: web-board-timezone
-  title: Web app: a board's timezone setting, offered from the browser's
+  title: Web app: a board's timezone setting, with the browser's own zone offered first
   brief: Milestone 3 (product spec 7, 11; design-tree R3.Q8; design section 7). In the account's board
     view of `web-login-and-boards`, a board's timezone shown and changed through the API of
     `backend-board-time`: a searchable list of the tz database's zone names with each zone's current
