@@ -14,6 +14,11 @@ slots: 1
 liveness_hours: 2
 retry_cost_limit_usd: 1.0
 reflection_max_issues: 8     # issues one reflection plan may file; the rest are deferred in the plan (spec 028)
+# Spec 223: the reflections whose plan items of kind bottleneck get labels.bottleneck,
+# while fewer than max_open open issues carry it (0 turns the labelling off).
+reflection_bottleneck:
+  agents: [delivery-reflection]
+  max_open: 3
 rescue_model: claude-fable-5-2   # strongest model, for rescue attempts (spec 006)
 notify_rate_limit_hours: 4
 # Window of a lasting-condition gate (standing, infra, chain_error, aws, credential-expiry), spec 102.
@@ -33,6 +38,7 @@ state_dir: ~/.local/state/panelator-scheduler
 labels:
   priority: priority
   stops_pipeline: stops-pipeline   # agent-set: recurrence stops every run or every PR (spec 063)
+  bottleneck: bottleneck           # agent-set: a reflection's bottleneck item, ranked ahead inside its kind of work (spec 223)
   feature_classes: [class:product]
   debt_classes: [class:bug, class:tooling, class:dependency]
 systemd:

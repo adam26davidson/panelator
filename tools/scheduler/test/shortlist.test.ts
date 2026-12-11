@@ -8,7 +8,7 @@ import type { IssueData } from "../src/types.ts";
 
 const BOT = "panelator-pipeline[bot]";
 const ME = "adam26davidson";
-const labels = { priority: "priority", stops_pipeline: "stops-pipeline", feature_classes: ["class:product"], debt_classes: ["class:bug", "class:tooling", "class:dependency"] };
+const labels = { priority: "priority", stops_pipeline: "stops-pipeline", bottleneck: "bottleneck", feature_classes: ["class:product"], debt_classes: ["class:bug", "class:tooling", "class:dependency"] };
 const good = readFileSync(join(import.meta.dirname, "fixtures", "specs", "good-backend.md"), "utf8");
 
 function issue(n: number, over: Partial<IssueData> = {}): IssueData {
