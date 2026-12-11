@@ -108,9 +108,9 @@ describe("the five screen tests (spec 224 AC-19)", () => {
   });
 
   it.each([
-    ["a screen applied again", { repush: [screens(SHA).apply[0]!, ...screens(SHA).repush.slice(1)] }, "no screen source=push state=unchanged"],
+    ["a screen applied again", { repush: [screens(SHA).apply[1]!, ...screens(SHA).repush.slice(1)] }, "no screen source=push state=unchanged"],
     ["another sha256", { repush: screens(SHA).repush.map((l) => l.replace(SCREEN_SHA, "6".repeat(64))) }, "unchanged line has sha256"],
-    ["a rebuilt scene", { repush: [screens(SHA).repush[0]!, screens(SHA).apply[1]!, ...screens(SHA).repush.slice(1)] }, "was rebuilt"],
+    ["a rebuilt scene", { repush: [screens(SHA).repush[0]!, screens(SHA).apply[0]!, ...screens(SHA).repush.slice(1)] }, "was rebuilt"],
     ["a clock that started again", { repush: screens(SHA).repush.map((l) => l.replace("calls=13", "calls=0")) }, "started again"],
   ])("screen-repush fails with %s", async (_n, over, message) => {
     const { outcomes } = await run(boot(over));
@@ -123,7 +123,7 @@ describe("the five screen tests (spec 224 AC-19)", () => {
     ["another reason", { refused: screens(SHA).refused.map((l) => l.replace("reason=panel", "reason=limit")) }, "refused for limit"],
     ["a count that did not rise", { refused: screens(SHA).refused.map((l) => l.replace("push_refused=1", "push_refused=0")) }, "push_refused is 0"],
     ["a closed connection", { refused: [screens(SHA).refused[0]!, "panelator relay state=closed reason=peer_closed code=1000 after_s=3", ...screens(SHA).refused.slice(1)] }, "closed after the refusal"],
-    ["an applied line after it", { refused: [screens(SHA).refused[0]!, screens(SHA).apply[0]!, ...screens(SHA).refused.slice(1)] }, "an applied line followed"],
+    ["an applied line after it", { refused: [screens(SHA).refused[0]!, screens(SHA).apply[1]!, ...screens(SHA).refused.slice(1)] }, "an applied line followed"],
   ])("screen-refused fails with %s", async (_n, over, message) => {
     const { outcomes } = await run(boot(over));
     expect(outcomes["screen-refused"]).toMatchObject(failing(message));

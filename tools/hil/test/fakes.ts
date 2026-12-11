@@ -120,12 +120,12 @@ const appliedLine = (source = "push") => `panelator screen source=${source} stat
 /** What a healthy board prints during the five screen tests, and then after the reset of the last (spec 224 AC-19). */
 export const screens = (sha: string) => ({
   hello: [`panelator hello bytes=${HELLO_BYTES} version=0.0.0-dev+g${sha} w=128 h=64`],
-  apply: [appliedLine(), screenPlacement, ...screenSample(sha, 200, 10), ...screenSample(sha, 201, 11), ...screenSample(sha, 202, 12)],
+  apply: [screenPlacement, appliedLine(), ...screenSample(sha, 200, 10), ...screenSample(sha, 201, 11), ...screenSample(sha, 202, 12)],
   repush: [`panelator screen source=push state=unchanged sha256=${SCREEN_SHA} stored=1`, ...screenSample(sha, 203, 13)],
   refused: ["panelator screen source=push state=refused reason=panel", ...screenSample(sha, 204, 14, { push_refused: 1 })],
   offline: [
     "reboot", "ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), storageLine, ...runtimeLines().slice(0, -2),
-    appliedLine("boot"), screenPlacement, "panelator relay state=retry attempt=1 error=connect in_ms=1000",
+    screenPlacement, appliedLine("boot"), "panelator relay state=retry attempt=1 error=connect in_ms=1000",
     ...screenSample(sha, 20, 1), ...screenSample(sha, 21, 2), ...screenSample(sha, 22, 3),
   ],
 });

@@ -108,11 +108,11 @@ async function expectScreen(board: Board, from: number, seconds: number, source:
 /** The firmware version of an image built from this banner (spec 224 AC-5). */
 const versionOf = (board: Board): string => `0.0.0-dev+g${parseBanner(board.lines()[bannerAt(board)]!)!.sha.slice(0, 40)}`;
 
-/** The placement line of the screen's first placement after `from`: running, and the widget the file names. */
+/** The placement line of the screen's first placement from `from` on: running, and the widget the file names. The board prints it before the applied line (spec 224 AC-9), so `from` is the start of the boot or connection. */
 async function expectPlacement(board: Board, from: number, module: string): Promise<void> {
   const at = await lineIndex(board, /panelator placement scene=screen i=0 /, from, board.now() + board.config.timeouts_s.screen_apply * 1000);
   const placed = at < 0 ? null : parsePlacement(board.lines()[at]!);
-  check(placed?.module === module && placed.state === "running", `no placement line scene=screen i=0 module=${module} state=running after the applied line`);
+  check(placed?.module === module && placed.state === "running", `no placement line scene=screen i=0 module=${module} state=running with the applied line`);
 }
 
 /** The status lines from `from` on, as many as `count`, waiting for them. */
@@ -186,7 +186,7 @@ export const screenApply: HilTest = test("screen-apply", "screen-hello", async (
   const { at, line } = await expectScreen(board, bannerAt(board), timeouts_s.screen_apply, "push", "applied");
   check(line.sha256 === push!.sha256 && line.bytes === push!.bytes, `the applied line has sha256 ${String(line.sha256)} and ${String(line.bytes)} bytes, the push ${String(push!.sha256)} and ${String(push!.bytes)}`);
   check(line.stored === 1 && line.placements === 1, `the applied line is not placements=1 stored=1: ${board.lines()[at]}`);
-  await expectPlacement(board, at, board.config.expected.screens.module);
+  await expectPlacement(board, bannerAt(board), board.config.expected.screens.module);
   const state = stateOf(board);
   state.sha256 = line.sha256;
   state.bytes = line.bytes;
@@ -245,7 +245,7 @@ export const screenOffline: HilTest = test("screen-offline", "screen-refused", a
   const bannerFrom = await expectLine(board, /panelator boot /, mark, timeouts_s.banner, "boot banner after the reset");
   const { at, line } = await expectScreen(board, bannerFrom, timeouts_s.runtime + timeouts_s.conformance, "boot", "applied");
   check(line.sha256 === state.sha256 && line.placements === 1, `the boot's screen is ${String(line.sha256)} with ${String(line.placements)} placements, not ${String(state.sha256)} with 1`);
-  await expectPlacement(board, at, screens.module);
+  await expectPlacement(board, bannerFrom, screens.module);
   const held = await holdsTheScreen(board, at + 1, undefined);
   const relayLines = board.lines().slice(at).filter((l) => /panelator relay /.test(l));
   check(relayLines.every((l) => /state=retry /.test(l)), `relay lines other than retry with no backend: ${relayLines.join(" | ")}`);
