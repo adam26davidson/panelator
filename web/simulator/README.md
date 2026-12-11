@@ -30,7 +30,7 @@ and the clock as arguments.
 `sdk/conformance/` as the document's profile says and returns a copy of the frame at each captured
 tick; compare each with `golden/<scene>/tick-<n>.png` or its hash in `frames.json`. `pnpm test` in
 this package builds the modules (`sdk/rust/build-widgets.sh`, which needs the toolchain of
-`rust-toolchain.toml`) and runs the four scenes under Node. The same function runs in Chromium in the
+`rust-toolchain.toml`) and runs the eight scenes under Node. The same function runs in Chromium in the
 app's `e2e`. The engine never writes a golden file.
 
 ## Known limits
