@@ -1,8 +1,8 @@
 set(tables "${CMAKE_CURRENT_BINARY_DIR}/pn_tables_generated.c")
-idf_component_register(SRCS "main.c" "render.c" "tasks.c" "net.c" "relay.c" "wasm/pn_platform.c" "wasm/pn_runtime.c" "wasm/pn_aot_memory.c"
+idf_component_register(SRCS "main.c" "render.c" "tasks.c" "net.c" "relay.c" "wasm/pn_platform.c" "wasm/pn_runtime.c" "wasm/pn_screen.c" "wasm/pn_aot_memory.c"
                             "${tables}"
                        INCLUDE_DIRS "." "wasm"
-                       REQUIRES board panel panelator_core wasm nvs_flash esp_psram esp_timer spi_flash esp_system heap pthread
+                       REQUIRES board panel panelator_core wasm storage nvs_flash esp_psram esp_timer spi_flash esp_system heap pthread
                                 esp_hw_support esp_mm soc
                                 esp_wifi esp_netif esp_event tcp_transport esp-tls mbedtls)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
@@ -28,7 +28,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
   endif()
   set(module_args "")
   set(module_files "")
-  foreach(m spike-clock spike-scroll spike-image overrun)
+  foreach(m spike-clock spike-scroll spike-image clock overrun)
     if(NOT EXISTS "${modules}/${m}.${ext}")
       message(FATAL_ERROR "${modules}/${m}.${ext} is missing: build with firmware/scripts/build.sh")
     endif()
@@ -39,8 +39,8 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
   add_custom_command(OUTPUT "${tables}"
     COMMAND ${python} "${CMAKE_CURRENT_LIST_DIR}/../scripts/gen_tables.py" --conformance "${root}/sdk/conformance"
             --scenes "${root}/firmware/scenes" --wasm-dir "${root}/target/firmware/modules"
-            --live "${CONFIG_PANELATOR_LIVE_SCENE}" --out "${tables}" ${module_args}
+            --widget "clock=${root}/widgets/clock/manifest.json" --live "${CONFIG_PANELATOR_LIVE_SCENE}" --out "${tables}" ${module_args}
     DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../scripts/gen_tables.py" ${module_files} ${scene_files}
-            "${root}/sdk/conformance/assets/spike-image.rgb"
+            "${root}/sdk/conformance/assets/spike-image.rgb" "${root}/widgets/clock/manifest.json"
     VERBATIM)
 endif()

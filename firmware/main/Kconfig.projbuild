@@ -68,8 +68,8 @@ endmenu
 menu "panelator relay"
 
     config PANELATOR_RELAY_UP_RATE
-        int "Up frames a second (0 sends none)"
-        default 5
+        int "Filler frames a second up (0 sends none)"
+        default 0
         range 0 100
 
     config PANELATOR_RELAY_UP_SIZE
@@ -79,7 +79,7 @@ menu "panelator relay"
 
     config PANELATOR_RELAY_MAX_DOWN
         int "Largest down message accepted, bytes"
-        default 16384
+        default 65536
         range 256 65536
 
 endmenu
