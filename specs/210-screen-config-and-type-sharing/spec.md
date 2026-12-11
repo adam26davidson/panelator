@@ -122,7 +122,7 @@ problem it finds, not only the first.
   No directory of the crate is named `relay`, so the crate is not a
   sensitive path (`agents/sensitive-paths.txt`).
 
-- AC-2. **The screen config.** The JSON value the web app edits and the
+- AC-2. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-1: a screen config holds at most 16 placements, and its encoded config push is at most 65536 bytes by AC-2 there. **The screen config.** The JSON value the web app edits and the
   backend stores is:
 
   | Field | Type and limits |
@@ -194,7 +194,7 @@ problem it finds, not only the first.
   bound. It does not compare the reference's namespace, name or version
   with the manifest's; finding the manifest is the caller's.
 
-- AC-6. **The relay messages.** There are two enums, one per direction,
+- AC-6. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-1: a config push holds at most 16 placements and encodes to at most 65536 bytes by AC-2 there, and `limit` covers both. **The relay messages.** There are two enums, one per direction,
   each internally tagged by a text member `type` (ADR 0027):
 
   - `BoardMessage` (board to backend) has one variant, `hello`:
@@ -248,7 +248,7 @@ problem it finds, not only the first.
   is its root type's name. Given two runs of the emitter, then the bytes of
   every file are identical.
 
-- AC-9. **The fixtures.** Given the emitter, when it runs, then
+- AC-9. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-3: the rejected fixture of too many placements is a config push of 17 placements. **The fixtures.** Given the emitter, when it runs, then
   `schemas/product/fixtures/` holds the values the crate's `fixtures`
   module defines, and an `index.json` that lists every fixture file with
   its schema's file name and either `"expect": "accept"` or
