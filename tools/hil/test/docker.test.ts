@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { chipQueryArgs, dockerFlasher, flashArgs, imageName, readerArgs, type Exec } from "../src/docker.ts";
+import { chipQueryArgs, dockerFlasher, eraseStorageArgs, flashArgs, imageName, readerArgs, type Exec } from "../src/docker.ts";
 import { makeBuild } from "./fakes.ts";
 import { storagePartition } from "../src/partition-table.ts";
 import { readFlasherArgs } from "../src/flasher-args.ts";
@@ -35,15 +35,15 @@ describe("the storage partition is erased wherever an image is flashed (spec 224
     expect(storagePartition(tableWithStorage())).toMatchObject({ offset: 0xc00000, size: 0x400000 });
     const dir = makeBuild();
     writeFileSync(join(dir, "partition_table/partition-table.bin"), tableWithStorage());
-    const a = flashArgs(IMAGE, "/dev/ttyUSB0", dir, readFlasherArgs(dir));
-    const erase = a.indexOf("erase_region");
-    expect(a.slice(erase, erase + 3)).toEqual(["erase_region", "0xc00000", "0x400000"]);
-    expect(erase).toBeLessThan(a.indexOf("write_flash"));
+    const a = eraseStorageArgs(IMAGE, "/dev/ttyUSB0", dir, readFlasherArgs(dir));
+    expect(a.slice(-3)).toEqual(["erase_region", "0xc00000", "0x400000"]);
+    expect(a).not.toContain("write_flash");
+    expect(flashArgs(IMAGE, "/dev/ttyUSB0", dir, readFlasherArgs(dir))).not.toContain("erase_region");
   });
   it("flashes a table without storage as before", () => {
     const dir = makeBuild();
     expect(storagePartition(Buffer.from(readFileSync(join(dir, "partition_table/partition-table.bin"))))).toBeNull();
-    expect(flashArgs(IMAGE, "/dev/ttyUSB0", dir, readFlasherArgs(dir))).not.toContain("erase_region");
+    expect(eraseStorageArgs(IMAGE, "/dev/ttyUSB0", dir, readFlasherArgs(dir))).toEqual([]);
   });
   it("restore and the flash back go through the same flasher call, so they erase too", () => {
     const dir = makeBuild();
@@ -55,6 +55,7 @@ describe("the storage partition is erased wherever an image is flashed (spec 224
     };
     return dockerFlasher(IMAGE, exec, (p) => p).flash("/dev/ttyUSB0", dir).then(() => {
       expect(seen[0]).toContain("erase_region");
+      expect(seen[1]).toContain("write_flash");
     });
   });
 });
