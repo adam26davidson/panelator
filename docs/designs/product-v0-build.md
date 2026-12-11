@@ -104,6 +104,18 @@ spike's result can move all of it.
   HIL workflow that spec 070 section 8 describes; every later firmware child
   adds its tests to that suite. Until the workflow is on `main`, no other
   firmware child is unblocked.
+- **In milestone 2 the rig's relay peer is the stub.** The HIL suite runs
+  the board against `panelator-relay-stub` (spec 111), which the HIL
+  workflow already builds; the backend of `backend-screen-store-and-relay`
+  needs a Postgres that the workflow does not start.
+  `firmware-screen-config` adds to the stub, as test equipment, what its HIL
+  tests need the peer to do, using the wire crate of
+  `screen-config-and-type-sharing`, so the board's hand-written CBOR is
+  checked against the Rust source of the format. It therefore does not wait
+  for the backend child. Running the rig against the backend is no part of
+  milestone 2; this rule says nothing of milestone 3, whose children's own
+  specs choose their peers, and the brief of `hil-provision-claim-push`
+  names a backend running on the laptop.
 - **Checks arrive with the layer.** Each skeleton child adds its layer's
   checks from product spec 13 to CI and to `pnpm test` or a job beside it
   (the required check is `test`), and later children keep them green.
