@@ -669,6 +669,10 @@ body {
     display: none;
   }
 }
+/* Spec 221 AC-5: with no running stage the caption is the only place the stage is named, so it shows at every width. */
+.c-stage-caption.always {
+  display: block;
+}
 .c-meta {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

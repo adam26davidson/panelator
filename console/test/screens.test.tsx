@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { SignInRefused } from "../src/pages/sign-in/SignIn.tsx";
-import { emptySnapshot, snapshot } from "./fixtures.ts";
+import { emptySnapshot, fixAfterRedVerify, mergeAfterFix, noRunningStage, snapshot } from "./fixtures.ts";
 import { makeNet, mount } from "./harness.tsx";
 
 afterEach(cleanup);
@@ -165,6 +165,43 @@ describe("Home", () => {
     fireEvent.click(screen.getByRole("link", { name: /Median issue-to-merge/ }));
     await heading("History");
     await waitFor(() => expect(document.getElementById("history-issue_to_merge_days")?.className).toContain("c-focus"));
+  });
+});
+
+describe("Home's stage progress (spec 221 AC-4, AC-5)", () => {
+  const card = async () => {
+    await heading("Home");
+    return screen.getByLabelText("Running now");
+  };
+  const caption = (c: HTMLElement) => c.querySelector(".c-stage-caption")?.textContent ?? "";
+  it("names the running stage, not a failed one before it", async () => {
+    mount("/", makeNet({ snapshot: fixAfterRedVerify }));
+    const c = await card();
+    expect(within(c).getByRole("img", { name: "Stage 5 of 6: fix" })).toBeTruthy();
+    expect(caption(c)).toBe("fix · stage 5 of 6 · next: merge");
+    const labels = [...c.querySelectorAll(".c-stage-labels span")].map((s) => `${s.className}:${s.textContent}`);
+    expect(labels).toEqual([
+      "done:✓ plan",
+      "done:✓ implement",
+      "failed:✕ verify",
+      "pending:review",
+      "running:fix",
+      "pending:merge",
+    ]);
+  });
+  it("leaves out next when the running stage is the last", async () => {
+    mount("/", makeNet({ snapshot: mergeAfterFix }));
+    const c = await card();
+    expect(within(c).getByRole("img", { name: "Stage 6 of 6: merge" })).toBeTruthy();
+    expect(caption(c)).toBe("merge · stage 6 of 6");
+  });
+  it("with no running stage names the claim's stage alone, at every width", async () => {
+    mount("/", makeNet({ snapshot: noRunningStage }));
+    const c = await card();
+    expect(within(c).getByRole("img", { name: "Stage: question-check" })).toBeTruthy();
+    expect(caption(c)).toBe("question-check");
+    expect(c.querySelector(".c-stage-caption")?.classList.contains("always")).toBe(true);
+    expect(within(c).queryByRole("link", { name: /PR #/ })).toBeNull();
   });
 });
 
