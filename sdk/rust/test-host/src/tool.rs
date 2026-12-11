@@ -150,3 +150,53 @@ pub fn inspect(wasm: &[u8]) -> String {
         Err(e) => format!("load error: {e}\n"),
     }
 }
+
+/// `manifest`: whether a module and its manifest agree (spec 216 AC-10). Reads only the
+/// manifest's `abi`, `update_hz` and `size.default`, and does not validate the manifest. Returns
+/// one line for each field that differs, naming it with the manifest's value and the module's;
+/// empty when they agree. An error when the manifest is not JSON or the module does not load.
+///
+/// # Errors
+/// When the manifest is not JSON or the module does not load.
+pub fn manifest_check(manifest: &[u8], wasm: &[u8]) -> Result<Vec<String>, String> {
+    let m: serde_json::Value =
+        serde_json::from_slice(manifest).map_err(|e| format!("manifest: {e}"))?;
+    let i = Instance::new(wasm, Setup::minimal())
+        .map_err(|e| format!("load error: {e}"))?
+        .info;
+    let show = |v: &serde_json::Value| {
+        if v.is_null() {
+            "absent".to_string()
+        } else {
+            v.to_string()
+        }
+    };
+    let mut diffs = vec![];
+    let abi = format!("{}.{}", i.abi_version >> 16, i.abi_version & 0xFFFF);
+    if m["abi"].as_str() != Some(abi.as_str()) {
+        diffs.push(format!(
+            "abi: manifest {}, module \"{abi}\"",
+            show(&m["abi"])
+        ));
+    }
+    if m["update_hz"].as_i64() != Some(i64::from(i.update_hz)) {
+        diffs.push(format!(
+            "update_hz: manifest {}, module {}",
+            show(&m["update_hz"]),
+            i.update_hz
+        ));
+    }
+    let d = &m["size"]["default"];
+    if d["width"].as_i64() != Some(i64::from(i.width))
+        || d["height"].as_i64() != Some(i64::from(i.height))
+    {
+        diffs.push(format!(
+            "size.default: manifest {} by {}, module {} by {}",
+            show(&d["width"]),
+            show(&d["height"]),
+            i.width,
+            i.height
+        ));
+    }
+    Ok(diffs)
+}

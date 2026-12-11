@@ -1,4 +1,4 @@
-//! `panelator-test-host run|check|inspect`; see `sdk/conformance/README.md`.
+//! `panelator-test-host run|check|inspect|manifest`; see `sdk/conformance/README.md`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -9,16 +9,18 @@ use panelator_test_host::tool;
 const USAGE: &str = "usage:
   panelator-test-host run <scene> --modules <dir> --out <dir> [--fuel <n>]
   panelator-test-host check <scene> --modules <dir> --golden <dir> [--actual <dir>] [--fuel <n>]
-  panelator-test-host inspect <module>";
+  panelator-test-host inspect <module>
+  panelator-test-host manifest <manifest.json> <module.wasm>";
 
 struct Args {
     positional: Option<String>,
+    second: Option<String>,
     flags: Vec<(String, String)>,
 }
 
 impl Args {
     fn parse(args: &[String]) -> Result<Args, String> {
-        let (mut positional, mut flags) = (None, vec![]);
+        let (mut positional, mut second, mut flags) = (None, None, vec![]);
         let mut it = args.iter();
         while let Some(a) = it.next() {
             if let Some(name) = a.strip_prefix("--") {
@@ -26,11 +28,17 @@ impl Args {
                 flags.push((name.to_string(), v.clone()));
             } else if positional.is_none() {
                 positional = Some(a.clone());
+            } else if second.is_none() {
+                second = Some(a.clone());
             } else {
                 return Err(format!("unexpected argument {a}"));
             }
         }
-        Ok(Args { positional, flags })
+        Ok(Args {
+            positional,
+            second,
+            flags,
+        })
     }
 
     fn flag(&self, name: &str) -> Option<&str> {
@@ -57,6 +65,10 @@ fn real_main(args: &[String]) -> Result<bool, String> {
     let command = args.first().ok_or(USAGE)?;
     let a = Args::parse(&args[1..])?;
     let target = PathBuf::from(a.positional.clone().ok_or(USAGE)?);
+    if command != "manifest" && a.second.is_some() {
+        return Err(USAGE.to_string());
+    }
+    let read = |p: &PathBuf| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
     match command.as_str() {
         "run" => {
             tool::run_to_dir(&target, &a.path("modules")?, &a.path("out")?, a.fuel()?)?;
@@ -77,9 +89,17 @@ fn real_main(args: &[String]) -> Result<bool, String> {
             Ok(c.ok)
         }
         "inspect" => {
-            let bytes = std::fs::read(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+            let bytes = read(&target)?;
             print!("{}", tool::inspect(&bytes));
             Ok(true)
+        }
+        "manifest" => {
+            let module = PathBuf::from(a.second.clone().ok_or(USAGE)?);
+            let diffs = tool::manifest_check(&read(&target)?, &read(&module)?)?;
+            for d in &diffs {
+                eprintln!("{d}");
+            }
+            Ok(diffs.is_empty())
         }
         _ => Err(USAGE.to_string()),
     }
