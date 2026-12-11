@@ -62,7 +62,7 @@ add_custom_command(OUTPUT ${FONTS_C}
   DEPENDS ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf VERBATIM)
 add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${CORE}/pc_fb.c ${CORE}/pc_pacing.c
   ${CORE}/pc_pattern.c ${CORE}/pc_compose.c ${CORE}/pc_sha256.c ${CORE}/pc_lines.c ${CORE}/pc_net.c
-  ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_net_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
+  ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_net_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
   ${CORE}/wasm/pc_text.c ${FONTS_C})
 target_include_directories(panelator_core PUBLIC ${CORE}/include ${CORE}/wasm)
 target_compile_options(panelator_core PRIVATE ${OURS})
@@ -133,6 +133,12 @@ target_link_libraries(test_messages PRIVATE panelator_core unity)
 target_compile_options(test_messages PRIVATE ${OURS})
 add_test(NAME messages COMMAND test_messages)
 add_test(NAME gen_fixture_tables COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_gen_fixture_tables.py)
+
+add_executable(test_screen_store test_screen_store.c)
+target_link_libraries(test_screen_store PRIVATE panelator_core unity)
+target_compile_definitions(test_screen_store PRIVATE _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
+target_compile_options(test_screen_store PRIVATE ${OURS})
+add_test(NAME screen_store COMMAND test_screen_store)
 
 add_executable(test_drawing test_drawing.c)
 target_link_libraries(test_drawing PRIVATE panelator_core unity)
