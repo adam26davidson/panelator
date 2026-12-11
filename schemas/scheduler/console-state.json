@@ -420,6 +420,34 @@
           }
         }
       }
+    },
+    "trimmed": {
+      "description": "What the scheduler cut to keep the snapshot under its byte bound (spec 219 AC-2): entries removed from each list, and whether the metrics report was dropped. Absent when nothing was cut.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "questions",
+        "actions",
+        "changes",
+        "metrics"
+      ],
+      "properties": {
+        "questions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "changes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "metrics": {
+          "type": "boolean"
+        }
+      }
     }
   }
 }

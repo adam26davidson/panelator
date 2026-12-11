@@ -48,6 +48,9 @@ function fromQuestion(q: NonNullable<QuestionLogEntry["question"]>) {
   return { text: q.question, kind: q.kind, options: q.options.map((o, i) => ({ label: o.label, cost: o.cost, recommended: i === at })) };
 }
 
+/** Spec 219 AC-1: how many answered questions the snapshot carries, those answered last. */
+export const ANSWERED_QUESTIONS_KEPT = 50;
+
 async function questions(ctx: ConsoleStateContext) {
   let rows: QuestionLogEntry[] = [];
   try { rows = await readJsonLines<QuestionLogEntry>(ctx.paths.questionsLog); } catch { return []; }
@@ -70,7 +73,11 @@ async function questions(ctx: ConsoleStateContext) {
     } else if (cur.status === undefined) cur.status = "open";
     by.set(id, cur);
   }
-  return [...by.values()].map((q) => ({
+  // Spec 219 AC-1: every unanswered question, and of the answered ones the ANSWERED_QUESTIONS_KEPT answered last, in log order.
+  const answered = [...by.values()].filter((q) => q.status === "answered")
+    .sort((a, b) => String(b.answered_at ?? "").localeCompare(String(a.answered_at ?? "")));
+  const dropped = new Set(answered.slice(ANSWERED_QUESTIONS_KEPT));
+  return [...by.values()].filter((q) => !dropped.has(q)).map((q) => ({
     question_comment_id: q.question_comment_id as number, issue: q.issue as number, kind: (q.kind as string) ?? "other", text: (q.text as string) ?? "",
     options: (q.options as { label: string; cost: string; recommended: boolean }[]) ?? [], asked_at: (q.asked_at as string) ?? "", status: q.status as "open" | "reminded" | "answered",
     ...(q.answered_at ? { answered_at: q.answered_at as string } : {}),
@@ -131,8 +138,62 @@ async function metricsReport(ctx: ConsoleStateContext, now: Date): Promise<Metri
   } catch { return null; }
 }
 
-/** The `console-state` document of spec 051 AC-2. A missing source is null or empty, never an error. */
+/** Spec 219 AC-2: the byte size the pushed snapshot is cut to, well under the table item's 400 KB. */
+export const SNAPSHOT_MAX_BYTES = 300_000;
+
+/** What `fitSnapshot` removed: entries from each list, and whether the metrics report was dropped. */
+export interface Trimmed { questions: number; actions: number; changes: number; metrics: boolean }
+
+interface Fittable {
+  questions: { status: string; answered_at?: string }[];
+  actions: unknown[]; changes: unknown[]; metrics: unknown;
+}
+
+const sizeOf = (v: unknown) => Buffer.byteLength(JSON.stringify(v), "utf8");
+
+/**
+ * Spec 219 AC-2: the snapshot unchanged when it is at most `maxBytes` UTF-8 bytes; otherwise cut, in order and only
+ * while still over, answered questions (earliest answered first), actions and changes (oldest first), then the metrics
+ * report, each step removing the fewest entries that make it fit. A cut snapshot carries `trimmed`, counted in its size.
+ * Unanswered questions and every other field are never cut, so the result may still be over (the pusher refuses it).
+ */
+export function fitSnapshot<T extends Fittable>(snapshot: T, maxBytes = SNAPSHOT_MAX_BYTES): T & { trimmed?: Trimmed } {
+  if (sizeOf(snapshot) <= maxBytes) return snapshot;
+  const answered = snapshot.questions.map((q, i) => ({ q, i })).filter((x) => x.q.status === "answered")
+    .sort((a, b) => (a.q.answered_at ?? "").localeCompare(b.q.answered_at ?? "") || a.i - b.i).map((x) => x.q);
+  const t: Trimmed = { questions: 0, actions: 0, changes: 0, metrics: false };
+  const make = (): T & { trimmed: Trimmed } => {
+    const drop = new Set(answered.slice(0, t.questions));
+    return {
+      ...snapshot, questions: snapshot.questions.filter((q) => !drop.has(q)), actions: snapshot.actions.slice(t.actions),
+      changes: snapshot.changes.slice(t.changes), metrics: t.metrics ? null : snapshot.metrics, trimmed: { ...t },
+    };
+  };
+  const over = () => sizeOf(make()) > maxBytes;
+  // Removing one more entry always shrinks the document (an entry and its comma outweigh a count's extra digit), so the fewest is found by bisection.
+  const steps: ["questions" | "actions" | "changes", number][] = [["questions", answered.length], ["actions", snapshot.actions.length], ["changes", snapshot.changes.length]];
+  for (const [k, n] of steps) {
+    if (!over()) return make();
+    t[k] = n;
+    if (n === 0 || over()) continue;
+    let lo = 1, hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      t[k] = mid;
+      if (over()) lo = mid + 1; else hi = mid;
+    }
+    t[k] = lo;
+  }
+  if (over()) t.metrics = true;
+  return make();
+}
+
+/** The `console-state` document of spec 051 AC-2, cut to `SNAPSHOT_MAX_BYTES` (spec 219 AC-2). A missing source is null or empty, never an error. */
 export async function buildConsoleState(ctx: ConsoleStateContext) {
+  return fitSnapshot(await buildFullState(ctx));
+}
+
+async function buildFullState(ctx: ConsoleStateContext) {
   const now = ctx.now();
   const report = await metricsReport(ctx, now);
   const records = await usageSince(ctx, new Date(now.getTime() - 30 * DAY));

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { ConsoleConfig } from "../config.ts";
+import { SNAPSHOT_MAX_BYTES, type Trimmed } from "./state.ts";
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type Log = (rec: Record<string, unknown>) => void;
@@ -12,12 +13,24 @@ export async function readApiKey(path: string): Promise<string> {
 }
 
 export interface PusherDeps {
-  cfg: ConsoleConfig; build: () => Promise<{ generated_at: string }>; fetch: Fetch; readKey?: () => Promise<string>;
+  cfg: ConsoleConfig; build: () => Promise<{ generated_at: string; trimmed?: Trimmed }>; fetch: Fetch; readKey?: () => Promise<string>;
   now: () => Date; log: Log;
   /** Test seam for the debounce timer. */
   setTimer?: (fn: () => void, ms: number) => unknown;
   /** The PUT's abort timeout (default 10 s), so a console that accepts and never answers cannot hold the queue. */
   timeout_ms?: number;
+}
+
+/** A failed attempt whose `push-failed` record carries fields beside the reason. */
+class PushError extends Error {
+  readonly extra: Record<string, unknown>;
+  constructor(message: string, extra: Record<string, unknown>) { super(message); this.extra = extra; }
+}
+
+/** Spec 219 AC-5: the answer's text for the log, the key replaced before line breaks are flattened and the text cut, so no part of it is logged. */
+function answerText(body: string, apiKey: string): string {
+  const t = apiKey ? body.split(apiKey).join("[redacted]") : body;
+  return t.replace(/[\r\n]/g, " ").slice(0, 200);
 }
 
 /** Spec 051 AC-3: push the snapshot when it changed or `push_min_s` has passed; event pushes are debounced; outcomes push at once. */
@@ -26,6 +39,8 @@ export class ConsolePusher {
   #last: string | null = null;
   #lastAt = -Infinity;
   #failed: string | null = null;
+  /** Whether the snapshot built for the previous attempt was cut (spec 219 AC-3). */
+  #trimmed = false;
   #lastTry = -Infinity;
   #timer: unknown = null;
   #inflight: Promise<boolean> = Promise.resolve(true);
@@ -36,11 +51,21 @@ export class ConsolePusher {
     this.#lastTry = d.now().getTime();
     try {
       const snap = await d.build();
+      const cut = snap.trimmed !== undefined;
+      if (cut && !this.#trimmed) d.log({ kind: "console", status: "snapshot-trimmed", trimmed: snap.trimmed, limit_bytes: SNAPSHOT_MAX_BYTES });
+      else if (!cut && this.#trimmed) d.log({ kind: "console", status: "snapshot-fits" });
+      this.#trimmed = cut;
       const { generated_at: _g, ...rest } = snap;
       const key = JSON.stringify(rest);
+      const body = JSON.stringify(snap);
+      const bytes = Buffer.byteLength(body, "utf8");
+      if (bytes > SNAPSHOT_MAX_BYTES) throw new PushError(`snapshot over ${SNAPSHOT_MAX_BYTES} bytes after trimming`, { bytes });
       const apiKey = await (d.readKey ?? (() => readApiKey(d.cfg.credentials_path)))();
-      const res = await d.fetch(`${d.cfg.url}/state`, { method: "PUT", signal: AbortSignal.timeout(d.timeout_ms ?? 10_000), headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, body: JSON.stringify(snap) });
-      if (!res.ok) throw new Error(`PUT /state answered ${res.status}`);
+      const res = await d.fetch(`${d.cfg.url}/state`, { method: "PUT", signal: AbortSignal.timeout(d.timeout_ms ?? 10_000), headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, body });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(text ? `PUT /state answered ${res.status}: ${answerText(text, apiKey)}` : `PUT /state answered ${res.status}`);
+      }
       this.#last = key;
       this.#lastAt = d.now().getTime();
       if (this.#failed) d.log({ kind: "console", status: "push-recovered" });
@@ -48,7 +73,7 @@ export class ConsolePusher {
       return true;
     } catch (e) {
       const msg = (e as Error).message;
-      if (this.#failed !== msg) d.log({ kind: "console", status: "push-failed", reason: msg });
+      if (this.#failed !== msg) d.log({ kind: "console", status: "push-failed", reason: msg, ...(e instanceof PushError ? e.extra : {}) });
       this.#failed = msg;
       return false;
     }
