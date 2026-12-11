@@ -422,19 +422,24 @@ child runs the load check on a screen of the built-in widgets.
   title: Firmware: the release workflow builds signed images for the beta and stable channels
   brief: Milestone 5 (product spec 3; spec 070 section 8). A release workflow beside `hil.yml`: a firmware
     commit on `main` whose `hil` check passed is built in the pinned container, given a version, signed, and
-    published as a beta build with a manifest (version, channel, size, hash, signature, the ABI range it
-    supports); a beta becomes stable by a rule the spec fixes (a soak time on the rig with no failed run),
-    with no person in the loop. The signing key never enters the repository or a pull-request job: ask for
+    published as spec 070 section 8 fixes: a GitHub Release with tag `<release_tag_prefix><version>`
+    pointing at the merged commit, marked prerelease (beta), carrying the image and a manifest (version,
+    size, hash, signature, the ABI range it supports). The workflow sets no channel after publishing and
+    promotes nothing: a beta becomes stable only when the scheduler clears the prerelease flag under spec
+    070 AC-10 (or the maintainer's commands of AC-12), so the channel is the release's flag and the
+    manifest does not carry it. The signing key never enters the repository or a pull-request job: ask for
     it as a capability question with a credential request, and state who can sign. The image's public key
-    and the two-slot partition table are in the firmware project so `firmware-ota` can verify. Where builds
-    are published until the hosted instance exists is the spec's call. The workflow files are sensitive
-    paths; name them.
+    and the two-slot partition table are in the firmware project so `firmware-ota` can verify. The workflow
+    files are sensitive paths; name them.
   after: hil-text-and-image-screen
   class: class:product
 - planned: backend-ota-distribution
   title: Backend: firmware builds per channel, the update and reboot commands, and a board's update settings
-  brief: Milestone 5 (product spec 3, 4, 5). A registry of firmware builds per channel fed by the release
-    workflow's manifests, with the image served to boards from the backend's store. Per board: the channel
+  brief: Milestone 5 (product spec 3, 4, 5). A registry of firmware builds per channel fed by the GitHub
+    Releases of `firmware-release-workflow-and-signing` (their images and manifests), with the image served
+    to boards from the backend's store. A build's channel is the release's prerelease flag (beta while set,
+    stable once cleared, spec 070 section 8), read again on a schedule so a promotion or demotion by the
+    scheduler moves the build between channels; the backend never sets the flag. Per board: the channel
     (stable by default), auto-update (on by default) and the update window, a fixed night window in the
     board's timezone until the sleep schedule of `firmware-live-control-and-telemetry` replaces it. The
     command family in the wire crate (reboot, update with the build's manifest) with schemas and fixtures,
@@ -499,9 +504,9 @@ child runs the load check on a screen of the built-in widgets.
     forward, and rolls back when the health endpoint fails; an external uptime check and the error alerts
     reach the maintainer. The firmware's default backend URL and the release workflow's publishing point
     here. The domain, the AWS access, the SES sending identity and the monthly cost against the charter's
-    AWS cap are capability questions with their requests (credential, funds). The web app serves a public
-    home page.
-  after: backend-observability, backend-ota-distribution
+    AWS cap are capability questions with their requests (credential, funds). The instance serves the web
+    app as it is on `main`; its public pages are `web-budget-and-privacy-pages`.
+  after: backend-observability, backend-ota-distribution, firmware-release-workflow-and-signing
   class: class:product
 - planned: backend-shared-budget
   title: Backend: the shared budget read from Cost Explorer daily, with the degradation ladder's levels
@@ -517,14 +522,16 @@ child runs the load check on a screen of the built-in widgets.
   after: hosted-instance-deploy
   class: class:product
 - planned: web-budget-and-privacy-pages
-  title: Web app: the public budget page, the privacy page, and the degradation notice
-  brief: Milestone 5 (product spec 5.5, 5.6). A public budget page showing balance, burn rate, projected
-    runway and the degradation ladder with the current level marked; a short privacy page that says what is
+  title: Web app: the public home page, the budget page, the privacy page, and the degradation notice
+  brief: Milestone 5 (product spec 1, 5.5, 5.6). A public home page that says what panelator is and
+    links to login and to the budget and privacy pages (with the privacy page, what Google's verification
+    in `backend-integrations-and-google-calendar` points at); a public budget page showing balance, burn
+    rate, projected runway and the degradation ladder with the current level marked; a short privacy page that says what is
     stored, for how long (quoting the retention list of `backend-observability`), where, how to delete an
     account, and who to write to, in terms that hold for EU users; and a notice across the web app when the
     ladder is at any level above normal. Both pages are linked from the home page and the login screen and
-    hidden on a self-hosted instance that sets no budget. Its UI design covers the two pages and the notice
-    at the three viewports.
+    hidden on a self-hosted instance that sets no budget. Its UI design covers the three pages and the
+    notice at the three viewports.
   after: backend-shared-budget
   class: class:product
 - planned: user-documentation
@@ -535,7 +542,7 @@ child runs the load check on a screen of the built-in widgets.
     backups, the portal's backend URL field, what a self-hosted instance lacks: publishing and the budget);
     and an architecture overview of board, relay, backend and web app that matches `main`. The web app links
     to them. The SDK guide is `sdk-templates-and-guide`.
-  after: web-firmware-updates, hosted-instance-deploy
+  after: web-firmware-updates, hosted-instance-deploy, firmware-ota
   class: class:product
 - planned: first-release-and-launch-check
   title: Launch check: the first stable release, and the rig's board updating itself from the hosted instance
@@ -555,7 +562,10 @@ child runs the load check on a screen of the built-in widgets.
     board is subscribed to the feeds its applied screens' placements declare. The feed update family with
     schemas and fixtures; the relay pushes a changed value, and the current value with its age when a board
     connects. A feed's value goes only to boards allowed to see it (shared kinds to every subscriber,
-    private kinds to the owner's boards). The source model is a plugin interface the transit, calendar and
+    private kinds to the owner's boards). For the editor's simulator: an API and a live channel (beside
+    that of `backend-widget-reports`) that give the owner's session the current value and age of each feed
+    a draft's placements declare and push its changes, under the same owner check, and a draft's feeds
+    are polled while a session watches them even when no applied screen uses them. The source model is a plugin interface the transit, calendar and
     URL children implement. When the budget ladder stops data feeds, polling stops and boards keep their
     last values.
   after: first-release-and-launch-check
@@ -640,7 +650,8 @@ child runs the load check on a screen of the built-in widgets.
   title: Simulator: the browser engine reads the same normalised feeds from the backend
   brief: Milestone 6 (product spec 7.1). The browser engine implements the feed imports and passes their
     conformance scenes; in the editor the simulator is given the current values and ages of the feeds the
-    draft's placements declare, from the backend, and follows their changes, so the draft shows what the
+    draft's placements declare, from the API and live channel of `backend-feed-framework`, and follows
+    their changes, so the draft shows what the
     board would. A feed with no value yet and a stale feed can be previewed. The pickers are
     `web-feed-pickers-and-integrations`.
   after: abi-data-feeds
@@ -707,14 +718,17 @@ child runs the load check on a screen of the built-in widgets.
   after: hil-feeds-end-to-end
   class: class:product
 - planned: firmware-screens-and-switching
-  title: Firmware: a board's screens in flash, with manual switching, rotation, schedule, cut and fade
+  title: Firmware: a board's screens in flash, with rotation, schedule, cut and fade
   brief: Milestone 7 (product spec 8.1, 8.4, 3.2, 4). The decoders for the extended config push; every
-    screen of the set stored, one shown; switching by command, by rotation with each screen's dwell, and by
-    time of day in the board's timezone, all working with no backend. The transition into a screen is a cut
+    screen of the set stored, one shown; one switching mechanism that the default screen, rotation with
+    each screen's dwell, and the schedule by time of day in the board's timezone use, all working with no
+    backend, and that the rules, overrides and the manual switch of later children reuse (the switch-screen
+    message and its handling are `backend-live-control-and-telemetry` and
+    `firmware-live-control-and-telemetry`). The transition into a screen is a cut
     or a fade done by the compositor between two composed frames, at 60 Hz within the frame budget (measure
     it). Placements of a hidden screen are stopped and their memory freed, except those the inactive-screen
     rule keeps, which `firmware-events-and-rules` adds. A board that held one screen keeps showing it after
-    the update. HIL tests cover each kind of switching and an offline reboot.
+    the update. HIL tests cover rotation, the schedule and an offline reboot.
   after: backend-screens-switching-and-rules
   class: class:product
 - planned: firmware-events-and-rules
