@@ -293,6 +293,34 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     ].join("\n");
     expect(t).toContain(`\n\n${para}\n\nAddress each item`);
   });
+  it("fix.md has the run bring the pull request's description up to date (spec 222 AC-7)", () => {
+    const t = readFileSync(join(agentsDir, "stages", "fix.md"), "utf8").replace(/\s+/g, " ");
+    const at = t.indexOf("When the run edits the pull request's description");
+    expect(at).not.toBe(-1);
+    expect(t).toContain(
+      "When the run edits the pull request's description, it reports only commands this run " +
+        "actually ran, each with the output it observed, quoted rather than paraphrased where a " +
+        "criterion asks for output; a check the plan or spec names which the run did not make is " +
+        "stated as not run, never described as done.",
+    );
+    const before = t.slice(0, at);
+    for (const phrase of [
+      "gh pr view <number> --json body --jq .body",
+      "gh pr edit <number> --body-file",
+      "that the head now contradicts",
+      "replace that output with what you observed",
+      "observed before this fix",
+      "one line for each item you addressed",
+      "Keep the first line",
+      "`Track: correction`",
+      "no closing keyword",
+      "you made no commit",
+      "your push was rejected",
+      "say so in `findings`",
+    ]) {
+      expect(before).toContain(phrase);
+    }
+  });
   it("fix.md marks a recorded ADR", () => {
     expect(read("fix")).toContain("(maintainer answer, question #");
   });
