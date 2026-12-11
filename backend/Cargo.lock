@@ -1222,6 +1222,7 @@ dependencies = [
  "futures-util",
  "hyper",
  "hyper-util",
+ "panelator-wire",
  "rcgen",
  "rustls",
  "rustls-pki-types",
