@@ -145,13 +145,16 @@ at or after the claim's `started_at` when it is empty (as today).
   | plan, implement, verify (red), fix, verify, review, merge | merge | done | done | done | done | pending | running |
   | plan, verify, review (a trail that never enters implement) | review | done | pending | done | running | pending | pending |
   | plan, implement, verify, review, (paused, review), fix: review asked, the maintainer answered, the resumed claim's review sent the chain to fix | fix | done | done | done | done | running | pending |
-  | plan, implement, verify (red), fix, (blocked, verify), review: fix's PR blocked, then unblocked | review | done | done | done | pending | pending | pending |
+  | plan, implement, verify (red), fix, verify, (blocked, verify), review: the second verify's firmware gate blocked the chain, then it was unblocked | review | done | done | done | running | pending | pending |
 
   A pause or a block is not a stage of the list: the rows with one hold the
   transitions into and out of it in their trail, and the stages entered
-  before it count as entered. In the last row the second verify passed, so
-  verify reads `done`, and fix, listed after the running review, reads
-  `pending` as every stage after the running one does.
+  before it count as entered. On the issue track the one block a chain
+  takes is entered from verify (the firmware gate in the chain's verify
+  checks), so the last row's trail holds verify->blocked, blocked->verify
+  and verify->review: the newest transition that leaves verify goes to
+  review, so verify reads `done`, and fix, listed after the running review,
+  reads `pending` as every stage after the running one does.
 
   In the second row a review whose newest run ended `failed` or `timeout`
   reads `failed`, as it does today. *(agent's call: rule 1 comes first, so
@@ -310,7 +313,7 @@ that loads them on open is current at each build.
 `lint` scripts are clean.
 
 - AC-1: tests in `tools/scheduler/test/console.test.ts` build a claim at
-  `fix` and at `merge` with the transitions of each row of AC-1's table
+  the row's running stage (`fix`, `review` or `merge`) with the transitions of each row of AC-1's table
   recorded in the event store and assert the six statuses of that row; one
   more gives the second row's review a newest run with outcome `failed`
   and asserts `review: failed`. The rows with a pause and a block are built
