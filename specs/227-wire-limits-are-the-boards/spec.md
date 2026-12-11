@@ -11,9 +11,9 @@ limits on the config push and in the decoder's `limit`; AC-1 and AC-2 here)
 and AC-9 (the rejected fixture of too many placements; AC-3 here). Spec 210
 is built (issue #437 closed). It also marks as amended
 [spec 224](../224-firmware-screen-config/spec.md) AC-3 (the decoder's 64
-placements become 16; AC-1 here), with the clause "applying once 227 is
-built": spec 224 is unbuilt (issue #440 open) and its own build carries
-the amendment out, so this spec changes no firmware file. It amends
+placements become 16; AC-1 here), with the plain mark: spec 224 is
+unbuilt (issue #440 open) and its own build carries the amendment out, so
+this spec changes no firmware file. It amends
 [ADR 0027](../../docs/decisions/0027-wire-types-and-cbor-shape.md)
 decision 7, marked in this PR.
 Class: product. Domain: backend (no sensitive path: section 4).
@@ -217,10 +217,10 @@ usize`. `MAX_PLACEMENTS` keeps its name and type.
   its hand-written decoder hold at most 64 placements (its AC-3) and test
   every rejected fixture of `schemas/product/fixtures/index.json` against
   the kind the index names (its AC-4). Spec 224 AC-3 carries the mark
-  "Amended by spec 227 AC-1, applying once 227 is built": the decoder
+  the plain mark "Amended by spec 227 AC-1": the decoder
   holds at most 16 placements and returns `limit` for more, so the index's
   17-placement push expects `limit` there too. Spec 224's own build carries
-  this out; the plain amendment is right because that spec is unbuilt, and
+  this out, so the plain mark is right in either build order, and
   this spec's build changes no firmware file. The board's refusal of more
   than `WH_MAX_PLACEMENTS` (spec 224 AC-7, reason `placements`) remains for
   a decoder that lets it through, and a push the backend sends never

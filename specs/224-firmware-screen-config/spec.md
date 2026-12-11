@@ -146,7 +146,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
 
 **Messages**
 
-- AC-3. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-1, applying once 227 is built: the decoder holds at most 16 placements and returns `limit` for more. **A hand-written decoder for the config push.** A portable function
+- AC-3. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-1: the decoder holds at most 16 placements and returns `limit` for more. **A hand-written decoder for the config push.** A portable function
   takes bytes and fills a fixed-size screen value (the panel, the count, and
   for each of at most 64 placements `id`, the widget's `namespace`, `name`
   and `version`, `x`, `y`, `width`, `height`, `z` and `config`, each text as
