@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # The backend's image (spec 217 AC-21). Build with the repository root as the context:
 #   docker build -f backend/Dockerfile .
 # Base images are pinned by digest; the build image's Rust is the release rust-toolchain.toml pins.
@@ -12,9 +11,7 @@ WORKDIR /src
 COPY backend/ backend/
 COPY widgets/ widgets/
 ENV SQLX_OFFLINE=true
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/backend/target \
-    cd backend \
+RUN cd backend \
  && cargo build --release --locked -p panelator-backend \
  && mkdir -p /out \
  && cp target/release/panelator-backend /out/
