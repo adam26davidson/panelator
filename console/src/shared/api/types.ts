@@ -107,6 +107,8 @@ export interface ConsoleState {
   agents: Agent[];
   parameters: Parameter[];
   changes: ChangeEntry[];
+  /** What the scheduler cut to keep the snapshot under its byte bound (spec 219 AC-2); not rendered. */
+  trimmed?: { questions: number; actions: number; changes: number; metrics: boolean };
 }
 
 /** `GET /state`: the latest snapshot and its age (spec 051 AC-6). */
