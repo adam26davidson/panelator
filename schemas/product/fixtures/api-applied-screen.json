@@ -1,0 +1,28 @@
+{
+  "screen_id": "5f4e3d2c-1b0a-4f9e-8d7c-6b5a49382716",
+  "applied_at": "2026-12-10T09:30:00Z",
+  "config": {
+    "panel": {
+      "width": 64,
+      "height": 32
+    },
+    "placements": [
+      {
+        "id": "clock",
+        "widget": {
+          "namespace": "example",
+          "name": "digital-clock",
+          "version": "1.0.0"
+        },
+        "x": 0,
+        "y": 0,
+        "width": 64,
+        "height": 32,
+        "z": 0,
+        "config": {
+          "format": "24h"
+        }
+      }
+    ]
+  }
+}

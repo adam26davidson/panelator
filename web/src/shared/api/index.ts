@@ -1,6 +1,14 @@
-// The wire types shared with the backend and the firmware, generated from schemas/product/ (spec 210).
+// The wire types shared with the backend and the firmware, and the bodies of the backend's HTTP API, generated from
+// schemas/product/ (specs 210 and 217).
 export type {
+  ApiError,
+  AppliedScreen,
+  ApplyRequest,
+  ApplyResult,
   BackendMessage,
+  Board,
+  BoardApplied,
+  BoardList,
   BoardMessage,
   BoardPlacement,
   BoardScreen,
@@ -8,9 +16,15 @@ export type {
   FeedDeclaration,
   Panel,
   Placement,
+  Problem,
+  Screen,
   ScreenConfig,
+  ScreenList,
+  ScreenSummary,
+  ScreenWrite,
   Size,
   SizeConstraints,
+  WidgetList,
   WidgetManifest,
   WidgetRef,
 } from "./wire.gen";

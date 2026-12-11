@@ -1,9 +1,13 @@
-//! Builds every file of `schemas/product/` in memory (spec 210 AC-8, AC-9): the four schemas, the
-//! fixtures and their index.
+//! Builds every file of `schemas/product/` in memory (spec 210 AC-8, AC-9; spec 217 AC-13): the
+//! schemas of the four wire types and of the ten API bodies, the fixtures and their index.
 
 use schemars::{JsonSchema, schema_for};
 use serde::Serialize;
 
+use crate::api::{
+    ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList, ScreenList, ScreenWrite,
+    WidgetList,
+};
 use crate::fixtures::{self, Expect};
 use crate::{BackendMessage, BoardMessage, ScreenConfig, WidgetManifest};
 
@@ -15,6 +19,27 @@ pub const WIDGET_MANIFEST_SCHEMA: &str = "widget-manifest.schema.json";
 pub const BOARD_MESSAGE_SCHEMA: &str = "board-message.schema.json";
 /// The schema of a message from the backend.
 pub const BACKEND_MESSAGE_SCHEMA: &str = "backend-message.schema.json";
+
+/// The schema of the list of boards.
+pub const API_BOARD_LIST_SCHEMA: &str = "api-board-list.schema.json";
+/// The schema of a board.
+pub const API_BOARD_SCHEMA: &str = "api-board.schema.json";
+/// The schema of a board's list of screens.
+pub const API_SCREEN_LIST_SCHEMA: &str = "api-screen-list.schema.json";
+/// The schema of a screen.
+pub const API_SCREEN_SCHEMA: &str = "api-screen.schema.json";
+/// The schema of a screen's write.
+pub const API_SCREEN_WRITE_SCHEMA: &str = "api-screen-write.schema.json";
+/// The schema of an apply's request.
+pub const API_APPLY_REQUEST_SCHEMA: &str = "api-apply-request.schema.json";
+/// The schema of an apply's result.
+pub const API_APPLY_RESULT_SCHEMA: &str = "api-apply-result.schema.json";
+/// The schema of a board's applied screen.
+pub const API_APPLIED_SCREEN_SCHEMA: &str = "api-applied-screen.schema.json";
+/// The schema of the catalogue.
+pub const API_WIDGET_LIST_SCHEMA: &str = "api-widget-list.schema.json";
+/// The schema of a failure.
+pub const API_ERROR_SCHEMA: &str = "api-error.schema.json";
 
 /// One file of `schemas/product/`: its path relative to that directory, with `/` between
 /// components, and its bytes.
@@ -48,6 +73,16 @@ pub fn files() -> Vec<File> {
         schema::<WidgetManifest>(WIDGET_MANIFEST_SCHEMA),
         schema::<BoardMessage>(BOARD_MESSAGE_SCHEMA),
         schema::<BackendMessage>(BACKEND_MESSAGE_SCHEMA),
+        schema::<BoardList>(API_BOARD_LIST_SCHEMA),
+        schema::<Board>(API_BOARD_SCHEMA),
+        schema::<ScreenList>(API_SCREEN_LIST_SCHEMA),
+        schema::<crate::api::Screen>(API_SCREEN_SCHEMA),
+        schema::<ScreenWrite>(API_SCREEN_WRITE_SCHEMA),
+        schema::<ApplyRequest>(API_APPLY_REQUEST_SCHEMA),
+        schema::<ApplyResult>(API_APPLY_RESULT_SCHEMA),
+        schema::<AppliedScreen>(API_APPLIED_SCREEN_SCHEMA),
+        schema::<WidgetList>(API_WIDGET_LIST_SCHEMA),
+        schema::<ApiError>(API_ERROR_SCHEMA),
     ];
     let all = fixtures::all();
     let index: Vec<serde_json::Value> = all

@@ -1,0 +1,31 @@
+{
+  "boards": [
+    {
+      "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "name": "hall",
+      "firmware_version": "0.4.1",
+      "panel": {
+        "width": 64,
+        "height": 32
+      },
+      "connected": false,
+      "last_hello_at": "2026-12-10T09:30:00Z",
+      "applied": null
+    },
+    {
+      "id": "0b7c6f1e-3d2a-4c5b-9e8f-1a2b3c4d5e6f",
+      "name": "kitchen",
+      "firmware_version": "0.4.1",
+      "panel": {
+        "width": 64,
+        "height": 32
+      },
+      "connected": true,
+      "last_hello_at": "2026-12-10T09:30:00Z",
+      "applied": {
+        "screen_id": "5f4e3d2c-1b0a-4f9e-8d7c-6b5a49382716",
+        "applied_at": "2026-12-10T09:30:00Z"
+      }
+    }
+  ]
+}

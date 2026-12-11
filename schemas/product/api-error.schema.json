@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ApiError",
+  "description": "The body of every failure.",
+  "type": "object",
+  "properties": {
+    "error": {
+      "description": "The code: `bad_request`, `forbidden_origin`, `not_found`, `method_not_allowed`, `stale`,\n`name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid` or\n`unavailable`.",
+      "type": "string"
+    },
+    "message": {
+      "description": "What went wrong, for a person.",
+      "type": "string"
+    },
+    "problems": {
+      "description": "Every problem found, for `invalid`.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/Problem"
+      }
+    },
+    "revision": {
+      "description": "The current revision, for `stale`.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "error",
+    "message"
+  ],
+  "$defs": {
+    "Problem": {
+      "description": "One entry of a list of validation failures. A validation that fails returns every problem it\nfinds, not only the first.",
+      "type": "object",
+      "properties": {
+        "message": {
+          "description": "What is wrong, naming the rule.",
+          "type": "string"
+        },
+        "pointer": {
+          "description": "The JSON Pointer (RFC 6901) to the offending value, `\"\"` for the whole value.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pointer",
+        "message"
+      ]
+    }
+  }
+}
