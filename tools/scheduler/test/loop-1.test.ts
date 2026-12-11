@@ -107,6 +107,18 @@ describe("Scheduler.tick", () => {
     ]);
   }, 30_000);
 
+  it("records issue.eligible with bottleneck for an issue with and without the label (spec 223 AC-6)", async () => {
+    const { s, paths } = await setup(routes([issue(2), issue(1, ["validated", "class:product", "bottleneck"])]));
+    await s.tick();
+    const db = openIndex(paths);
+    const rows = db.prepare("SELECT issue, payload FROM events WHERE kind = 'issue.eligible' ORDER BY issue").all() as { issue: number; payload: string }[];
+    db.close();
+    expect(rows.map((r) => [r.issue, JSON.parse(r.payload)])).toEqual([
+      [1, expect.objectContaining({ bottleneck: true, stops_pipeline: false })],
+      [2, expect.objectContaining({ bottleneck: false, stops_pipeline: false })],
+    ]);
+  }, 30_000);
+
   it("writes a new claim with no slot field (spec 034 AC-1)", async () => {
     const { s, paths } = await setup(routes([issue(3, ["validated"])]));
     expect((await s.tick()).claimed).toEqual([3]);

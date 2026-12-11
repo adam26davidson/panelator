@@ -117,6 +117,9 @@
           "stops_pipeline": {
             "type": "boolean"
           },
+          "bottleneck": {
+            "type": "boolean"
+          },
           "validated_at": {
             "type": [
               "string",
