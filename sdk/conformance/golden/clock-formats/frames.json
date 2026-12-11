@@ -1,0 +1,17 @@
+{
+  "scene": "clock-formats",
+  "panel": {
+    "height": 64,
+    "width": 128
+  },
+  "frames": [
+    {
+      "tick": 0,
+      "sha256": "85eec0d9bc050066ad526881761b8d76208577c93c3b672689b5ee813ff7e5b6"
+    },
+    {
+      "tick": 120,
+      "sha256": "10bd6fb6bf67dbf54e20dc6bf3c8b99f4cebc07833f99c81bf919e018a36c783"
+    }
+  ]
+}

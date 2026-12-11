@@ -2,14 +2,33 @@
 
 - `panelator-widget/`: the Rust SDK on [widget ABI 0.1](../../docs/widget-abi.md).
 - `test-host/`: `panelator-test-host`, the reference host. It runs modules as a scene against the
-  retained-layer model and writes or checks frames (`run`, `check`, `inspect`). The conformance
+  retained-layer model and writes or checks frames (`run`, `check`, `inspect`), and checks a module
+  against its manifest (`manifest`). The conformance
   suite it is tested with is `sdk/conformance/`.
-- `build-widgets.sh`: builds the three spike widgets (`widgets/`) to `target/widgets/*.wasm`.
+- `build-widgets.sh`: builds the three spike widgets and the built-in clock (`widgets/`) to
+  `target/widgets/*.wasm`, each at most 64 KiB.
 - `check.sh`: the Rust checks of product spec 13: `cargo fmt --check`, clippy with
   `clippy::pedantic` as errors (host and SDK on the build machine's target; SDK and widgets on
   `wasm32-unknown-unknown`), `cargo deny check`, the widget build and `cargo nextest run`.
   A crate version yanked upstream is a warning in the `cargo deny check` step; `tools/check-yanked.sh`,
   run daily on `main` by `.github/workflows/yanked.yml`, is what fails for one (spec 220).
+
+## A widget's manifest and size
+
+A widget that is placed by users has a manifest, `manifest.json` beside its crate (the clock's is
+`widgets/clock/manifest.json`), in the format of `schemas/product/widget-manifest.schema.json`:
+its name, version and licence, the ABI version, the sizes a placement may have (`min`, `default`,
+`max`, `resizable`), the update rate and the JSON Schema of its config (`docs/widget-abi.md`, "The
+manifest"). The module's `UPDATE_HZ` and `SIZE` are the manifest's `update_hz` and default size;
+the layer a placement gets may have any size the manifest allows, so the widget reads it with
+`layer::size()` and draws for it. Check that a module and its manifest agree with
+
+```
+panelator-test-host manifest widgets/clock/manifest.json target/widgets/clock.wasm
+```
+
+which exits 1 naming each field that differs. A config that does not fit the schema still reaches
+the module: read each member with its default.
 
 ## A widget's budget
 
