@@ -80,8 +80,11 @@ does not wait for the backend child. The reasons:
   board's hand-written CBOR against the Rust source of the format, which is
   what the design's rule "Rust types are the source of the wire format"
   asks of the firmware.
-- The brief of `hil-provision-claim-push` already gives that child the first
-  run of the rig against "a backend running on the laptop".
+- No milestone 2 child needs the rig against the backend. Milestone 3 is
+  where the design first asks for it: the brief of `hil-provision-claim-push`
+  claims the board "on a backend running on the laptop". Which peer each
+  milestone 3 child's HIL tests use, `firmware-provisioning`'s among them,
+  is for that child's own spec, so the bullet binds milestone 2 only.
 - A firmware child and a backend child that need nothing from one another
   can then be built in either order, whichever the scheduler picks first.
 
@@ -112,8 +115,9 @@ design section 10).
 - **What the stub gains and what the HIL tests check**: the spec of issue
   #440. This spec names no option, event or test.
 - **Which peer `firmware-provisioning`'s HIL tests use** in milestone 3: its
-  own spec says. The new bullet speaks of milestone 2 only, and repeats what
-  the brief of `hil-provision-claim-push` already says about that child.
+  own spec says. The new bullet speaks of milestone 2 only, says in so many
+  words that it says nothing of milestone 3, and repeats only what the brief
+  of `hil-provision-claim-push` already says about that child.
 - **Spec 217 section 2's pointer** ("the HIL rig's use of this backend:
   `firmware-screen-config`") and **spec 182's two forward pointers** to "the
   PR that replaces the stub" (its section 2 and section 4). They are
@@ -174,8 +178,10 @@ the implementation inserts these lines, and changes nothing else:
   tests need the peer to do, using the wire crate of
   `screen-config-and-type-sharing`, so the board's hand-written CBOR is
   checked against the Rust source of the format. It therefore does not wait
-  for the backend child. The rig first runs against the backend in
-  `hil-provision-claim-push`.
+  for the backend child. Running the rig against the backend is no part of
+  milestone 2; this rule says nothing of milestone 3, whose children's own
+  specs choose their peers, and the brief of `hil-provision-claim-push`
+  names a backend running on the laptop.
 ```
 
 The spec PR itself adds `specs/225-rig-relay-peer-in-milestone-2/spec.md`
