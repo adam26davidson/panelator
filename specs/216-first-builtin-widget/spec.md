@@ -60,7 +60,10 @@ the simulator's tests and the spike's measurements are built on its frames.
 ## 2. Out of scope
 
 - **The manifest's format, its schema and `WidgetManifest::validate`**: spec
-  210. Nothing under `schemas/` or in `backend/crates/wire/src/` changes.
+  210. Nothing under `schemas/` changes, and the manifest's types and
+  `WidgetManifest::validate` in `backend/crates/wire/src/` are as before; the
+  wire crate's only source change is the expected text that its existing test
+  of the conformance scenes' configs gains for the clock's scenes (AC-12).
 - **The clock on the board.** Shipping the module in the firmware image and
   checking its frames on the device is `firmware-screen-config`; no file
   under `firmware/` changes, and the firmware's scene list keeps the spike
@@ -328,6 +331,13 @@ module reads through `layer_width` and `layer_height`. *The instant* is
   unit test of the clock crate checks, for each placement above and each
   captured tick, the content AC-3 chooses and the texts of AC-2 and AC-4,
   so that the frames rest on tested text and not only on a blessed image.
+  The wire crate's test `conformance_scene_configs`
+  (`backend/crates/wire/src/canonical.rs`, spec 210 AC-7), which reads every
+  scene under `sdk/conformance/scenes/`, gains the expected canonical text of
+  the config of each clock placement above, keyed so that the clock's
+  placements with different configs each have their own text (for example
+  by scene file and placement index, or by module and config), and passes
+  over the eight scenes; the spike modules' expected texts are unchanged.
 
 - AC-13. **Golden frames in two hosts.** `sdk/conformance/golden/` holds the
   frames of the four scenes in the suite's form (spec 107 AC-12), written
@@ -343,8 +353,9 @@ module reads through `layer_width` and `layer_height`. *The instant* is
 - AC-14. **The checks.** Given the change, then `sdk/rust/check.sh`
   (rustfmt, clippy pedantic as errors on the host and for
   `wasm32-unknown-unknown`, cargo-deny, the widget build, nextest, with the
-  clock and `clock-zonegen` as workspace members), `backend/check.sh` and
-  `pnpm test` pass, with no change under `.github/`. The spike widgets, their
+  clock and `clock-zonegen` as workspace members), `backend/check.sh` (with
+  the wire crate's `conformance_scene_configs` over the clock's scenes,
+  AC-12) and `pnpm test` pass, with no change under `.github/`. The spike widgets, their
   scenes and their golden frames are byte for byte as before.
 
 ## 4. Interfaces and files
@@ -387,6 +398,10 @@ Changed:
 - `sdk/rust/README.md`, `sdk/rust/panelator-widget/README.md`,
   `sdk/conformance/README.md` (AC-11, AC-12).
 - `web/simulator/src/conformance.test.ts` (AC-13).
+- `backend/crates/wire/src/canonical.rs` (the test
+  `conformance_scene_configs` gains the clock placements' expected config
+  text, AC-12; spec 210 AC-7 already asks for every scene's configs, so no
+  unit of spec 210 is marked).
 
 Public Rust interface of the crate `clock` (names fixed, signatures as the
 implementation needs): `Settings` and `Settings::parse` (a config document's
@@ -454,7 +469,8 @@ and `zones::find`.
 
 - `sdk/rust/check.sh` passes, with the clock's unit tests, the four golden
   tests, the consistency test and `tests/manifest.rs`.
-- `backend/check.sh` passes, with `builtin_manifests`.
+- `backend/check.sh` passes, with `builtin_manifests` and the wire crate's
+  `conformance_scene_configs` reading the clock's four scenes (AC-12).
 - `pnpm test` passes, with `builtin-manifests.test.ts` and the engine's
   conformance test over eight scenes. Changing `update_hz` in the manifest
   by hand makes AC-10's test fail; removing a zone from the manifest's enum
