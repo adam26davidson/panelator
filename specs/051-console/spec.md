@@ -116,7 +116,7 @@ AC-4.
   behaviour of earlier specs is unchanged (the recorded chains in
   `tools/scheduler/test/e2e.test.ts` pass unchanged). A test asserts the key
   appears in no log line, run record or stage environment.
-- AC-2. Amended by [219-console-snapshot-fits-one-item](../219-console-snapshot-fits-one-item/spec.md) AC-1 and AC-2: `questions` carries every unanswered question and the 50 answered last, and the snapshot is cut to 300000 bytes, oldest answered questions, actions and changes first, carrying `trimmed` when it was. Amended by [129-console-deploy](../129-console-deploy/spec.md) section 5: the snapshot also carries `repo`, the repository the scheduler serves. **The snapshot.** `buildConsoleState(ctx)` in
+- AC-2. Amended by [219-console-snapshot-fits-one-item](../219-console-snapshot-fits-one-item/spec.md) AC-1 and AC-2: `questions` carries every unanswered question and the 50 answered last, and the snapshot is cut to 300000 bytes, oldest answered questions, actions and changes first, carrying `trimmed` when it was. Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) AC-1: a stage before the running one is `pending`, `failed` or `done` as the claim's `chain.transition` events and runs say, so a verify that did not pass reads `failed` and a stage that has not run since the work before it reads `pending`. Amended by [129-console-deploy](../129-console-deploy/spec.md) section 5: the snapshot also carries `repo`, the repository the scheduler serves. **The snapshot.** `buildConsoleState(ctx)` in
   `tools/scheduler/src/console/state.ts` returns `console-state`
   (`schemas/scheduler/console-state.json`):
   - `generated_at`, and `tick_s` (the poll interval, so the app can judge
@@ -246,7 +246,7 @@ AC-4.
 
 **The screens**
 
-- AC-8. **Home (direction A).** Given a signed-in maintainer on any
+- AC-8. Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) AC-4: the stage the large card names as current is the one whose status is `running`, never a failed stage before it, and with none running the card names the claim's `stage` alone. **Home (direction A).** Given a signed-in maintainer on any
   viewport, then Home shows: a banner with the count of open questions
   linking to Questions, absent when there are none; one large card for the
   oldest entry of `current` (issue, title, the stage progress with the
@@ -278,7 +278,7 @@ AC-4.
   switch posts `set_parameter_mode`; a locked parameter shows that the
   system cannot change it; a pending change is shown until its outcome
   arrives and a refusal shows its reason.
-- AC-14. **Freshness and failure are visible.** Every screen shows the
+- AC-14. Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) AC-6: a signed-in console whose API holds no snapshot yet says so on every screen, in place of the loading skeleton, and fills in when the first snapshot arrives. **Freshness and failure are visible.** Every screen shows the
   snapshot's age; older than three times `tick_s` it is marked stale. Given
   the API unreachable, then the app says so and keeps the last snapshot it
   had. Given no session, then every screen leads to sign-in.
@@ -466,6 +466,8 @@ says.
   built and untested in the cloud and is not deployed elsewhere.
 
 ## 7. UI design
+
+> Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) section 6: every screen also has the state "no snapshot yet", and Home's stage progress has stories with a failed or pending stage before the running one; both are designed in `specs/221-console-running-stage-and-first-snapshot/design/`.
 
 Screens: home, questions, history, actions, agents, parameters
 
