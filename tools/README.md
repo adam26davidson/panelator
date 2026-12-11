@@ -234,6 +234,11 @@ console:
 
 An unknown key is a config error. The maintainer login is the top-level `maintainer`.
 
+The snapshot carries every unanswered question and the 50 answered last, and is cut to 300000 bytes (the oldest answered
+questions, then actions, then changes, then the metrics report; spec 219): a cut snapshot carries `trimmed` and is logged
+once as `snapshot-trimmed` (and `snapshot-fits` when the cut ends), and a snapshot still over the bound is not sent and is
+logged as `push-failed`.
+
 `console/infra/pipeline-policy.json` is the list of permissions the maintainer grants to the `PanelatorDelivery`
 permission set (added to its inline policy) so the pipeline can deploy, check and destroy the console (spec 129).
 
