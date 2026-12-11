@@ -260,7 +260,7 @@ records as chain stages.
   value, not the file. Given the parameter is locked by the maintainer, then
   a later change to the interval in the agent's file changes the default
   only; the value stays.
-- AC-14. Amended by [063-pipeline-stopping-finding-ranks-first](../063-pipeline-stopping-finding-ranks-first/spec.md) AC-4: after the maintainer's priority label and before the preferred kind, an issue carrying the configured stops-pipeline label ranks first. **The shortlist ranks by the work share.** An eligible issue is
+- AC-14. Amended by [223-bottleneck-items-rank-ahead-of-age](../223-bottleneck-items-rank-ahead-of-age/spec.md) AC-1: inside each kind of work, an issue carrying the configured bottleneck label ranks before one without it, and oldest first decides after that. Amended by [063-pipeline-stopping-finding-ranks-first](../063-pipeline-stopping-finding-ranks-first/spec.md) AC-4: after the maintainer's priority label and before the preferred kind, an issue carrying the configured stops-pipeline label ranks first. **The shortlist ranks by the work share.** An eligible issue is
   classified as `system` or `product` work: `product` when its spec (read on
   `origin/main`, as the gates read it) has a `Parent:` chain ending at
   `docs/product-spec.md`, `system` when it ends at
