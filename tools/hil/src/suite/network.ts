@@ -59,6 +59,11 @@ const test = (name: string, body: (board: Board, relay: BoardRelay) => Promise<T
   },
 });
 
+/** Records how a test outside this file ended (spike-load), for the tests that start from it (spec 224 AC-19). */
+export const recordOutcome = (board: Board, name: string, status: TestOutcome["status"]): void => {
+  stateOf(board).ended.set(name, { status, lines: board.lines().length });
+};
+
 /** How a network test of this run ended, or undefined when it has not run. */
 export const networkOutcome = (board: Board, name: string): { status: TestOutcome["status"]; lines: number } | undefined =>
   stateOf(board).ended.get(name);
@@ -87,14 +92,14 @@ async function statusFrom(board: Board, from: number): Promise<{ at: number; lin
   return { at, line, status: status! };
 }
 
-interface Window {
+export interface Window {
   first: Status;
   second: Status;
   both: string;
 }
 
 /** The status lines read from `from` on, as windows of two consecutive ones. */
-function windows(board: Board, from: number): Window[] {
+export function windows(board: Board, from: number): Window[] {
   const seen = board.lines().slice(from).flatMap((line) => {
     const status = parseStatus(line);
     return status ? [{ line, status }] : [];
@@ -103,7 +108,7 @@ function windows(board: Board, from: number): Window[] {
 }
 
 /** The rendering rule (AC-14). Returns what to say when nothing could be judged. */
-async function judgeRendering(board: Board, judged: Window[]): Promise<string | undefined> {
+export async function judgeRendering(board: Board, judged: Window[]): Promise<string | undefined> {
   const { panel, relay } = board.config.expected;
   const baseline = seenAt(board, PANEL_PATTERN) < 0 ? null : await statusPair(board);
   if (!baseline || "missing" in baseline || baseline.first.fps === undefined || baseline.second.fps === undefined) {
@@ -230,10 +235,19 @@ export const relayTraffic = test("relay-traffic", async (board) => {
   } else {
     if (stats.malformed !== 0) wrong.push(`the stub counted ${String(stats.malformed)} malformed frames`);
     if (!(Number(stats.received) > 0)) wrong.push("the stub received nothing");
-    if (stats.received_bytes !== Number(stats.received) * framed(up_size)) {
-      wrong.push(`the stub received ${String(stats.received_bytes)} bytes in ${String(stats.received)} frames, not ${framed(up_size)} each`);
+    // Each connection's first frame is the board's hello (spec 224 AC-18): the filler's bytes plus the hello's.
+    const hello = stub.events().find((e) => e.event === "hello" && e.conn === stats.conn);
+    if (!hello) {
+      wrong.push(`the stub saw no hello on connection ${String(stats.conn)}`);
+    } else if (stats.received_bytes !== (Number(stats.received) - 1) * framed(up_size) + Number(hello.bytes)) {
+      wrong.push(
+        `the stub received ${String(stats.received_bytes)} bytes in ${String(stats.received)} frames, not ${framed(up_size)} each and one hello of ${String(hello.bytes)}`,
+      );
     }
   }
+  // Filler is no screen: it adds no screen line and no push_refused (spec 224 AC-6).
+  if (second.push_refused !== undefined && second.push_refused !== 0) wrong.push(`push_refused is ${second.push_refused}`);
+  if (board.lines().some((l) => /panelator screen source=push state=refused /.test(l))) wrong.push("the board refused a screen: filler is not one");
   check(wrong.length === 0, `${wrong.join("; ")}: ${both}`);
   return passed(await judgeRendering(board, [window]));
 });

@@ -43,14 +43,25 @@ export interface RelayExpected {
   unpinned_tasks: string[];
 }
 
+/** What the screen tests expect (spec 224 AC-19): the file under tools/hil/screens/, the widget it runs and its rate. */
+export interface ScreensExpected {
+  file: string;
+  module: string;
+  hz: number;
+  /** How far the widget's calls may be from the rate times the window's seconds. */
+  calls_slack: number;
+  /** How many LEDs narrower the panel of screen-refused's screen is. */
+  narrower_by: number;
+}
+
 export type Mode = "interp" | "aot";
 
 export interface BoardConfig {
-  expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected };
+  expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected; screens: ScreensExpected };
   port_prefixes: string[];
   /** The spike measurement (spec 191 AC-7, AC-8). */
   spike: { window_s: number };
-  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number };
+  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number };
 }
 
 export function loadConfig(path = new URL("../board.json", import.meta.url)): BoardConfig {

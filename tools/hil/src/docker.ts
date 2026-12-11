@@ -5,6 +5,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { readFlasherArgs, type FlasherArgs } from "./flasher-args.ts";
+import { storagePartition } from "./partition-table.ts";
 import type { ExtraImage, Flasher, ToolResult } from "./flasher.ts";
 import type { NvsGenerator } from "./net-config.ts";
 import type { Serial, SerialOptions, SerialSession } from "./serial.ts";
@@ -51,6 +52,17 @@ export function dockerNvs(image: string, exec: Exec = dockerExec, user = `${proc
   };
 }
 
+/**
+ * The esptool command that erases the build's `storage` partition, found in its partition table as `nvs` is (spec 224
+ * AC-18): so every run starts with no stored screen. Empty for a table without `storage` (an image from before it).
+ */
+export function eraseStorageArgs(dir: string, args: FlasherArgs): string[] {
+  const table = Object.values(args.flash_files).find((f) => f.endsWith("partition-table.bin"));
+  if (!table) return [];
+  const storage = storagePartition(readFileSync(join(dir, table)));
+  return storage ? ["erase_region", `0x${storage.offset.toString(16)}`, `0x${storage.size.toString(16)}`] : [];
+}
+
 export function flashArgs(image: string, device: string, dir: string, args: FlasherArgs, extra?: ExtraImage): string[] {
   const s = args.flash_settings;
   const files = Object.entries(args.flash_files).sort((a, b) => Number(a[0]) - Number(b[0]));
@@ -58,6 +70,7 @@ export function flashArgs(image: string, device: string, dir: string, args: Flas
     "run", "--rm", "--device", device, "-v", `${resolve(dir)}:/img:ro`, ...(extra ? extraMount(extra) : []), "-w", "/img", image,
     "esptool.py", "--chip", args.extra_esptool_args?.chip ?? "esp32s3", "--port", device, "--baud", BAUD,
     "--before", "default_reset", "--after", "no_reset",
+    ...eraseStorageArgs(dir, args),
     "write_flash", "--flash_mode", s.flash_mode, "--flash_size", s.flash_size, "--flash_freq", s.flash_freq,
     ...files.flatMap(([offset, file]) => [offset, file]),
     ...(extra ? extraFile(extra) : []),

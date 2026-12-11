@@ -45,6 +45,8 @@ jobs:
       # The inputs reach build.sh through the environment only, and it validates them (spec 191 AC-5).
       PANELATOR_LIVE_SCENE: ${{ inputs.scene }}
       PANELATOR_WIDGET_BUDGET_US: ${{ inputs.budget_us }}
+      # The rig keeps judging rendering under milestone 1's load: the default image sends no filler (spec 224 AC-18).
+      PANELATOR_RELAY_UP_RATE: "5"
     steps:
       - uses: actions/checkout@v4
         with:

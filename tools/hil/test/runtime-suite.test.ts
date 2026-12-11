@@ -39,7 +39,7 @@ describe("what the suite expects of the runtime (AC-15)", () => {
   it("is configuration", () => {
     expect(config.expected.runtime).toEqual({
       placements: 3, live_scene: "spike", budget_us: 5500, budget_slack_us: 1000,
-      scenes: ["spike-clock", "spike-scroll", "spike-image", "spike"],
+      scenes: ["spike-clock", "spike-scroll", "spike-image", "spike", "clock-default", "clock-formats", "clock-minimum", "clock-zones"],
     });
     expect(config.timeouts_s).toMatchObject({ runtime: 15, conformance: 120 });
   });
@@ -53,13 +53,13 @@ describe("what the suite expects of the runtime (AC-15)", () => {
       frame_us_avg: 9000, widgets_us_max: 2000, compose_us_max: 3000, overruns: 2, stopped: 1,
     });
     expect(parseStatus(status(SHA))).not.toHaveProperty("overruns");
-    expect(frameLines()).toHaveLength(31);
+    expect(frameLines()).toHaveLength(40);
   });
 
   it("passes every test on a healthy board", async () => {
     const outcomes = await run(boot());
-    // The five network tests and spike-load are skipped without a relay rig (network.test.ts runs them).
-    expect(Object.values(outcomes).map((o) => o.status)).toEqual([...Array<string>(7).fill("pass"), ...Array<string>(6).fill("skip")]);
+    // The five network tests, spike-load and the five screen tests are skipped without a relay rig (network.test.ts runs them).
+    expect(Object.values(outcomes).map((o) => o.status)).toEqual([...Array<string>(7).fill("pass"), ...Array<string>(11).fill("skip")]);
   });
 });
 

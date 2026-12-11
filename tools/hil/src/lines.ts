@@ -37,6 +37,11 @@ export interface Status {
   tx?: number;
   tx_bytes?: number;
   tx_skipped?: number;
+  /** The screen (spec 224 AC-14), read by name; absent in an older image's line. */
+  screen?: "live" | "config" | "pattern";
+  pushes?: number;
+  push_refused?: number;
+  rx_unknown?: number;
 }
 
 const PRESENT_FIELDS = ["present_us_max", "flip_us_max"] as const;
@@ -86,6 +91,12 @@ export function parseStatus(line: string): Status | null {
   // The fields after these are read by name: other children append theirs in the order they are built.
   for (const field of PRESENT_FIELDS) {
     const found = new RegExp(`\\s${field}=(\\d+)(?=\\s|$)`).exec(m[15]!);
+    if (found) runtime[field] = Number(found[1]);
+  }
+  const screen = / screen=(live|config|pattern)(?=\s|$)/.exec(text);
+  if (screen) runtime.screen = screen[1] as NonNullable<Status["screen"]>;
+  for (const field of ["pushes", "push_refused", "rx_unknown"] as const) {
+    const found = new RegExp(`\\s${field}=(\\d+)(?=\\s|$)`).exec(text);
     if (found) runtime[field] = Number(found[1]);
   }
   const n = NET_FIELDS.exec(text);
@@ -320,4 +331,57 @@ export function parseProfile(line: string): ProfileLine | null {
 export function parseModule(line: string): ModuleLine | null {
   const m = match(MODULE, line);
   return m ? { name: m[1]!, sha256: m[2]! } : null;
+}
+
+// The screen's lines (spec 224 AC-14).
+export const HELLO_PATTERN = /panelator hello /;
+export const SCREEN_PATTERN = /panelator screen /;
+export const STORAGE_PATTERN = /panelator storage /;
+
+export interface HelloLine {
+  bytes: number;
+  version: string;
+  w: number;
+  h: number;
+}
+export interface ScreenLine {
+  source: "boot" | "push";
+  state: "applied" | "unchanged" | "none" | "refused" | "failed";
+  placements?: number;
+  bytes?: number;
+  sha256?: string;
+  stored?: number;
+  reason?: string;
+}
+
+const HELLO = /^panelator hello bytes=(\d+) version=(\S+) w=(\d+) h=(\d+)(?:\s.*)?$/;
+const SCREEN = /^panelator screen source=(boot|push) state=(applied|unchanged|none|refused|failed)((?:\s.*)?)$/;
+const STORAGE = /^panelator storage state=(mounted|formatted|failed)(?:\s.*)?$/;
+
+export function parseHello(line: string): HelloLine | null {
+  const m = match(HELLO, line);
+  return m ? { bytes: Number(m[1]), version: m[2]!, w: Number(m[3]), h: Number(m[4]) } : null;
+}
+
+export function parseScreen(line: string): ScreenLine | null {
+  const m = match(SCREEN, line);
+  if (!m) return null;
+  const out: ScreenLine = { source: m[1] as ScreenLine["source"], state: m[2] as ScreenLine["state"] };
+  const field = (name: string): string | undefined => new RegExp(`\\s${name}=(\\S+)`).exec(m[3]!)?.[1];
+  const number = (name: string): number | undefined => (field(name) === undefined ? undefined : Number(field(name)));
+  const set = <K extends keyof ScreenLine>(key: K, value: ScreenLine[K] | undefined): void => {
+    if (value !== undefined) out[key] = value;
+  };
+  set("placements", number("placements"));
+  set("bytes", number("bytes"));
+  set("sha256", field("sha256"));
+  set("stored", number("stored"));
+  set("reason", field("reason"));
+  return out;
+}
+
+/** The state of a storage line, or null for another line. */
+export function parseStorage(line: string): "mounted" | "formatted" | "failed" | null {
+  const m = match(STORAGE, line);
+  return m ? (m[1] as "mounted" | "formatted" | "failed") : null;
 }
