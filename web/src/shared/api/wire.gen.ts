@@ -243,3 +243,217 @@ export interface BoardScreen {
    */
   placements: BoardPlacement[];
 }
+/**
+ * A board as its latest hello describes it, and its applied screen.
+ */
+export interface Board {
+  /**
+   * Its applied screen, null when none was ever applied.
+   */
+  applied?: BoardApplied | null;
+  /**
+   * Whether a connection that completed its hello is open now.
+   */
+  connected: boolean;
+  /**
+   * The firmware version of its latest hello.
+   */
+  firmware_version: string;
+  /**
+   * The board's id, a UUID.
+   */
+  id: string;
+  /**
+   * When its latest hello arrived, RFC 3339 in UTC.
+   */
+  last_hello_at: string;
+  /**
+   * The name the board dials the relay under.
+   */
+  name: string;
+  panel: Panel;
+}
+/**
+ * Which screen a board was last given, and when.
+ */
+export interface BoardApplied {
+  /**
+   * When it was applied, RFC 3339 in UTC.
+   */
+  applied_at: string;
+  /**
+   * The applied screen's id, null when that screen was deleted since.
+   */
+  screen_id?: string | null;
+}
+/**
+ * `GET /api/v0/boards`: every board, ordered by name.
+ */
+export interface BoardList {
+  /**
+   * The boards, ordered by name.
+   */
+  boards: Board[];
+}
+/**
+ * A screen without its config.
+ */
+export interface ScreenSummary {
+  /**
+   * Whether it is the board's applied screen.
+   */
+  applied: boolean;
+  /**
+   * The screen's id, a UUID.
+   */
+  id: string;
+  /**
+   * Its name, unique within the board.
+   */
+  name: string;
+  /**
+   * Its revision: 1 when created, one more on every write.
+   */
+  revision: number;
+  /**
+   * When it was last written, RFC 3339 in UTC.
+   */
+  updated_at: string;
+}
+/**
+ * `GET /api/v0/boards/{board}/screens`: a board's screens, ordered by name.
+ */
+export interface ScreenList {
+  /**
+   * The screens, ordered by name.
+   */
+  screens: ScreenSummary[];
+}
+/**
+ * A screen: a saved draft of a board's layout.
+ */
+export interface Screen {
+  /**
+   * The id of the board it belongs to.
+   */
+  board_id: string;
+  config: ScreenConfig;
+  /**
+   * When it was created, RFC 3339 in UTC.
+   */
+  created_at: string;
+  /**
+   * The screen's id, a UUID.
+   */
+  id: string;
+  /**
+   * Its name: 1 to 64 characters, none a control character, unique within the board.
+   */
+  name: string;
+  /**
+   * Its revision: 1 when created, one more on every write.
+   */
+  revision: number;
+  /**
+   * When it was last written, RFC 3339 in UTC.
+   */
+  updated_at: string;
+}
+/**
+ * The body of a screen's creation (`POST`, no `revision`) or replacement (`PUT`, with the
+ * `revision` the writer read).
+ */
+export interface ScreenWrite {
+  config: ScreenConfig;
+  /**
+   * The screen's name: 1 to 64 characters, none a control character.
+   */
+  name: string;
+  /**
+   * The revision the writer read; required by `PUT`.
+   */
+  revision?: number | null;
+}
+/**
+ * The body of an apply: the revision of the screen the caller means.
+ */
+export interface ApplyRequest {
+  /**
+   * The screen's revision.
+   */
+  revision: number;
+}
+/**
+ * The answer to an apply.
+ */
+export interface ApplyResult {
+  /**
+   * When it was applied, RFC 3339 in UTC.
+   */
+  applied_at: string;
+  /**
+   * Whether the push was handed to an open connection; false when the board is not connected,
+   * in which case it receives the screen when it next connects.
+   */
+  pushed: boolean;
+}
+/**
+ * `GET /api/v0/boards/{board}/applied`: the config the board was sent.
+ */
+export interface AppliedScreen {
+  /**
+   * When it was applied, RFC 3339 in UTC.
+   */
+  applied_at: string;
+  config: ScreenConfig;
+  /**
+   * The applied screen's id, null when that screen was deleted since.
+   */
+  screen_id?: string | null;
+}
+/**
+ * `GET /api/v0/widgets`: the catalogue, ordered by namespace, name and version.
+ */
+export interface WidgetList {
+  /**
+   * The manifests.
+   */
+  widgets: WidgetManifest[];
+}
+/**
+ * One entry of a list of validation failures. A validation that fails returns every problem it
+ * finds, not only the first.
+ */
+export interface Problem {
+  /**
+   * What is wrong, naming the rule.
+   */
+  message: string;
+  /**
+   * The JSON Pointer (RFC 6901) to the offending value, `""` for the whole value.
+   */
+  pointer: string;
+}
+/**
+ * The body of every failure.
+ */
+export interface ApiError {
+  /**
+   * The code: `bad_request`, `forbidden_origin`, `not_found`, `method_not_allowed`, `stale`,
+   * `name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid` or
+   * `unavailable`.
+   */
+  error: string;
+  /**
+   * What went wrong, for a person.
+   */
+  message: string;
+  /**
+   * Every problem found, for `invalid`.
+   */
+  problems?: Problem[] | null;
+  /**
+   * The current revision, for `stale`.
+   */
+  revision?: number | null;
+}

@@ -7,6 +7,7 @@
 //! unknown fields, and has a `validate` that checks every limit its schema states and the rules the
 //! schema cannot state, so a value that passes `validate` validates against its schema.
 
+pub mod api;
 mod canonical;
 pub mod emit;
 pub mod fixtures;

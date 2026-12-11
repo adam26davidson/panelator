@@ -51,6 +51,7 @@ fn json_round_trip(schema: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
             push.screen.validate().map_err(|_| "validate".to_string())?;
             Ok(pretty(&v))
         }
+        other if other.starts_with("api-") => api_round_trip(other, text),
         other => Err(format!("unknown schema {other}")),
     }
 }
@@ -102,5 +103,32 @@ fn round_trip() {
                 assert_eq!(result.err().as_deref(), entry["error"].as_str(), "{file}");
             }
         }
+    }
+}
+
+/// Parses and serialises a fixture of an API body (spec 217 AC-13).
+fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
+    use panelator_wire::api::{
+        ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList, Screen, ScreenList,
+        ScreenWrite, WidgetList,
+    };
+    fn go<T: serde::de::DeserializeOwned + serde::Serialize>(
+        text: &str,
+    ) -> Result<Vec<u8>, String> {
+        let v: T = serde_json::from_str(text).map_err(|e| format!("parse: {e}"))?;
+        Ok(pretty(&v))
+    }
+    match schema {
+        "api-board-list.schema.json" => go::<BoardList>(text),
+        "api-board.schema.json" => go::<Board>(text),
+        "api-screen-list.schema.json" => go::<ScreenList>(text),
+        "api-screen.schema.json" => go::<Screen>(text),
+        "api-screen-write.schema.json" => go::<ScreenWrite>(text),
+        "api-apply-request.schema.json" => go::<ApplyRequest>(text),
+        "api-apply-result.schema.json" => go::<ApplyResult>(text),
+        "api-applied-screen.schema.json" => go::<AppliedScreen>(text),
+        "api-widget-list.schema.json" => go::<WidgetList>(text),
+        "api-error.schema.json" => go::<ApiError>(text),
+        other => Err(format!("unknown schema {other}")),
     }
 }

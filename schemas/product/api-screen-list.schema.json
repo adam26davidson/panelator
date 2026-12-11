@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ScreenList",
+  "description": "`GET /api/v0/boards/{board}/screens`: a board's screens, ordered by name.",
+  "type": "object",
+  "properties": {
+    "screens": {
+      "description": "The screens, ordered by name.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ScreenSummary"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "screens"
+  ],
+  "$defs": {
+    "ScreenSummary": {
+      "description": "A screen without its config.",
+      "type": "object",
+      "properties": {
+        "applied": {
+          "description": "Whether it is the board's applied screen.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The screen's id, a UUID.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name, unique within the board.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "Its revision: 1 when created, one more on every write.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        "updated_at": {
+          "description": "When it was last written, RFC 3339 in UTC.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "revision",
+        "updated_at",
+        "applied"
+      ]
+    }
+  }
+}

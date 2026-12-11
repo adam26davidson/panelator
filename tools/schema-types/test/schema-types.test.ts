@@ -36,6 +36,26 @@ describe("the generated TypeScript (AC-12 a)", () => {
       expect(generated).toMatch(new RegExp(`^export (type|interface) ${name}\\b`, "m"));
     }
   });
+
+  it("is generated from every committed schema of the directory (spec 217 AC-13)", () => {
+    const onDisk = readdirSync(productDir).filter((file) => file.endsWith(".schema.json"));
+    expect(new Set(Object.values(schemaFiles))).toEqual(new Set(onDisk));
+    expect(onDisk.filter((file) => file.startsWith("api-"))).toHaveLength(10);
+  });
+
+  it("exports a type several schemas hold once, root type or definition", async () => {
+    const generated = await generate(readSchemas());
+    for (const name of ["Panel", "Board", "ScreenConfig", "WidgetManifest", "Problem"]) {
+      expect(generated.match(new RegExp(`^export (type|interface) ${name}\\b`, "gm"))).toHaveLength(1);
+    }
+  });
+
+  it("refuses a root type that differs from a definition of the same name", async () => {
+    const schemas = readSchemas();
+    const list = structuredClone(schemas.BoardList) as { $defs: Record<string, Record<string, unknown>> };
+    list.$defs.Board = { ...list.$defs.Board, description: "another" };
+    await expect(generate({ ...schemas, BoardList: list })).rejects.toThrow(/Board/);
+  });
 });
 
 describe("the fixtures against their schemas (AC-12 b)", () => {

@@ -1,0 +1,178 @@
+//! The bodies of the backend's HTTP API (spec 217 AC-13 to AC-18), by the rules of spec 210 AC-1:
+//! `snake_case`, unknown fields refused, a JSON Schema each. The crate gains no dependency, so ids
+//! are strings holding a UUID in its hyphenated lower-case form and times are strings holding
+//! RFC 3339 in UTC; the server converts.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{Panel, Problem, ScreenConfig, WidgetManifest};
+
+/// `GET /api/v0/boards`: every board, ordered by name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoardList {
+    /// The boards, ordered by name.
+    pub boards: Vec<Board>,
+}
+
+/// A board as its latest hello describes it, and its applied screen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Board {
+    /// The board's id, a UUID.
+    pub id: String,
+    /// The name the board dials the relay under.
+    pub name: String,
+    /// The firmware version of its latest hello.
+    pub firmware_version: String,
+    /// The panel of its latest hello.
+    pub panel: Panel,
+    /// Whether a connection that completed its hello is open now.
+    pub connected: bool,
+    /// When its latest hello arrived, RFC 3339 in UTC.
+    pub last_hello_at: String,
+    /// Its applied screen, null when none was ever applied.
+    pub applied: Option<BoardApplied>,
+}
+
+/// Which screen a board was last given, and when.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoardApplied {
+    /// The applied screen's id, null when that screen was deleted since.
+    pub screen_id: Option<String>,
+    /// When it was applied, RFC 3339 in UTC.
+    pub applied_at: String,
+}
+
+/// `GET /api/v0/boards/{board}/screens`: a board's screens, ordered by name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenList {
+    /// The screens, ordered by name.
+    pub screens: Vec<ScreenSummary>,
+}
+
+/// A screen without its config.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenSummary {
+    /// The screen's id, a UUID.
+    pub id: String,
+    /// Its name, unique within the board.
+    pub name: String,
+    /// Its revision: 1 when created, one more on every write.
+    #[schemars(range(min = 1))]
+    pub revision: u32,
+    /// When it was last written, RFC 3339 in UTC.
+    pub updated_at: String,
+    /// Whether it is the board's applied screen.
+    pub applied: bool,
+}
+
+/// A screen: a saved draft of a board's layout.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Screen {
+    /// The screen's id, a UUID.
+    pub id: String,
+    /// The id of the board it belongs to.
+    pub board_id: String,
+    /// Its name: 1 to 64 characters, none a control character, unique within the board.
+    pub name: String,
+    /// Its revision: 1 when created, one more on every write.
+    #[schemars(range(min = 1))]
+    pub revision: u32,
+    /// Its config.
+    pub config: ScreenConfig,
+    /// When it was created, RFC 3339 in UTC.
+    pub created_at: String,
+    /// When it was last written, RFC 3339 in UTC.
+    pub updated_at: String,
+}
+
+/// The body of a screen's creation (`POST`, no `revision`) or replacement (`PUT`, with the
+/// `revision` the writer read).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenWrite {
+    /// The screen's name: 1 to 64 characters, none a control character.
+    pub name: String,
+    /// The screen's config.
+    pub config: ScreenConfig,
+    /// The revision the writer read; required by `PUT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub revision: Option<u32>,
+}
+
+/// The body of an apply: the revision of the screen the caller means.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyRequest {
+    /// The screen's revision.
+    #[schemars(range(min = 1))]
+    pub revision: u32,
+}
+
+/// The answer to an apply.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyResult {
+    /// When it was applied, RFC 3339 in UTC.
+    pub applied_at: String,
+    /// Whether the push was handed to an open connection; false when the board is not connected,
+    /// in which case it receives the screen when it next connects.
+    pub pushed: bool,
+}
+
+/// `GET /api/v0/boards/{board}/applied`: the config the board was sent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AppliedScreen {
+    /// The applied screen's id, null when that screen was deleted since.
+    pub screen_id: Option<String>,
+    /// When it was applied, RFC 3339 in UTC.
+    pub applied_at: String,
+    /// The config as it was applied.
+    pub config: ScreenConfig,
+}
+
+/// `GET /api/v0/widgets`: the catalogue, ordered by namespace, name and version.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WidgetList {
+    /// The manifests.
+    pub widgets: Vec<WidgetManifest>,
+}
+
+/// The body of every failure.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApiError {
+    /// The code: `bad_request`, `forbidden_origin`, `not_found`, `method_not_allowed`, `stale`,
+    /// `name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid` or
+    /// `unavailable`.
+    pub error: String,
+    /// What went wrong, for a person.
+    pub message: String,
+    /// Every problem found, for `invalid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problems: Option<Vec<Problem>>,
+    /// The current revision, for `stale`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
+}
+
+impl ApiError {
+    /// A failure with no problems and no revision.
+    pub fn new(error: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            error: error.into(),
+            message: message.into(),
+            problems: None,
+            revision: None,
+        }
+    }
+}
