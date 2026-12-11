@@ -207,17 +207,7 @@ child runs the load check on a screen of the built-in widgets.
 - `specs/210-screen-config-and-type-sharing/spec.md` (issue #437)
 - `specs/216-first-builtin-widget/spec.md` (issue #438)
 - `specs/217-backend-screen-store-and-relay/spec.md` (issue #439)
-- planned: firmware-screen-config
-  title: Firmware: screen configs stored in flash, applied from the relay and rendered with no backend
-  brief: Milestone 2 (product spec 3, 4, 13). LittleFS for configs and assets, hand-written CBOR decoders
-    for hello and config push tested against the fixtures from `schemas/`, a hello carrying firmware
-    version and panel geometry, and a config push that is validated, stored and applied by building the
-    placements and layers it names. The built-in clock module ships in the image. After a reboot with no
-    backend the board renders its last applied config (the offline rule). Host-side unit tests for the
-    decoders and the compositor, HIL tests for push, apply and offline boot. Identity, WiFi provisioning
-    and claiming are `firmware-provisioning`.
-  after: specs/210-screen-config-and-type-sharing/spec.md, specs/216-first-builtin-widget/spec.md
-  class: class:product
+- `specs/224-firmware-screen-config/spec.md` (issue #440)
 - planned: layout-editor
   title: Web app: the layout editor with the simulator showing the draft, and apply pushing it to the board
   brief: Milestone 2 (product spec 7.1, 7.2, 7.3, 7.4, 12.2). A screen editor with free placement at LED
@@ -259,7 +249,7 @@ child runs the load check on a screen of the built-in widgets.
     URL, defaulting to the hosted instance. After WiFi succeeds show the claim code until claimed, then
     the board's name and a tick. A factory reset (from the web, or a physical hold) wipes key and WiFi.
     NVS holds identity and WiFi. HIL tests cover what the rig can drive without a person.
-  after: firmware-screen-config, board-identity-and-claiming
+  after: specs/224-firmware-screen-config/spec.md, board-identity-and-claiming
   class: class:product
 - planned: web-login-and-boards
   title: Web app: login, claiming a board by its code, and the account's boards

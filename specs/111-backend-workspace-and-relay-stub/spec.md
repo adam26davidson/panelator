@@ -176,7 +176,7 @@ it.
 
 **The stub: traffic**
 
-- AC-9. **Downlink at a configured rate and size.** Given `--down-rate <r>`
+- AC-9. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-17: given `--push-screen`, the first downlink frame of a connection that greets is the config push, before any filler. **Downlink at a configured rate and size.** Given `--down-rate <r>`
   (messages per second, an integer 0 to 1000, default 10) and `--down-size
   <s>` (bytes, an integer 0 to 1048576, default 256), then from the moment a
   connection is accepted the stub sends it one binary frame every `1/r`
@@ -189,7 +189,7 @@ it.
   long it is. Measured on the stub's clock over any window of at least 5
   seconds on a connection whose peer keeps reading, the number of frames
   sent is `r` times the window's length, within one frame and 2 percent.
-- AC-10. **Uplink is accepted and counted, never interpreted.** Given the
+- AC-10. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-17: the stub decodes each connection's first binary frame as a hello, prints the `hello` event when it decodes, and with `--push-screen` answers it with a config push. **Uplink is accepted and counted, never interpreted.** Given the
   client sends a binary frame of at most `--max-up-size <n>` bytes (default
   65536, 1 to 1048576), then the stub counts it and its bytes, counts it as
   `malformed` as well when it is not well-formed CBOR, replies nothing and
@@ -207,7 +207,7 @@ it.
   counted in `skipped`, memory for the connection does not grow with time,
   the other connections keep their rate, and AC-8's timeout still ends the
   connection when the peer also stops answering.
-- AC-12. **Invalid configuration never starts.** Given a value outside its
+- AC-12. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-17: `serve` gains `--push-screen <file>` (`PANELATOR_STUB_PUSH_SCREEN`), and an unreadable or invalid screen file also exits with status 2 without listening. **Invalid configuration never starts.** Given a value outside its
   range in AC-5, AC-7, AC-9, AC-10 or AC-14, an unknown option or a missing
   required one, when `serve` starts, then it names the option on stderr and
   exits with status 2 without listening. Every option of `serve` can also be
@@ -225,7 +225,7 @@ it.
   status 0 within 5 seconds whether or not the peers answer. A stub that is
   killed outright simply drops its connections; that is the rig's way to
   test an unannounced loss.
-- AC-14. **Events on stdout, logs on stderr.** stdout carries only events:
+- AC-14. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-17: the events also include `hello` and `push`. **Events on stdout, logs on stderr.** stdout carries only events:
   one JSON object per line, flushed when written, each with `event` and `ts`
   (milliseconds since the Unix epoch):
   - `listening`: `addr` (`ip:port`), `path` (`/relay-stub`), `down_rate`,
