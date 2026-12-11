@@ -67,6 +67,13 @@ async fn boards_routes(pool: PgPool) {
         (bad.status, bad.body["error"].as_str()),
         (400, Some("bad_request"))
     );
+    // A segment whose percent-decoding is not UTF-8 gets the same body.
+    let not_utf8 = get(a, "/api/v0/boards/%FF").await;
+    assert_eq!(
+        (not_utf8.status, not_utf8.body["error"].as_str()),
+        (400, Some("bad_request"))
+    );
+    assert!(not_utf8.body["message"].is_string());
     let nowhere = get(a, "/api/v0/nothing").await;
     assert_eq!(
         (nowhere.status, nowhere.body["error"].as_str()),
@@ -121,6 +128,18 @@ async fn screens_routes(pool: PgPool) {
     .await;
     assert_eq!(
         (unknown.status, unknown.body["error"].as_str()),
+        (400, Some("bad_request"))
+    );
+
+    let not_utf8 = send_json(
+        a,
+        "PUT",
+        &format!("{screens}/%C3%28"),
+        &json!({ "name": "x", "config": one_placement(), "revision": 1 }),
+    )
+    .await;
+    assert_eq!(
+        (not_utf8.status, not_utf8.body["error"].as_str()),
         (400, Some("bad_request"))
     );
 

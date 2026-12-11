@@ -340,6 +340,9 @@ struct Writer {
     sink: SplitSink<WebSocket, Message>,
     ctl: mpsc::Receiver<Ctl>,
     push: Arc<Push>,
+    /// Told when the applied screen could not be read for a push: the reader then ends the
+    /// connection with 1011, so the board reconnects and is sent the screen after its hello.
+    store_failed: Arc<Notify>,
 }
 
 impl Writer {
@@ -354,6 +357,7 @@ impl Writer {
         if !self.send_push(initial.as_ref()).await {
             return;
         }
+        let mut failed = false;
         loop {
             tokio::select! {
                 biased;
@@ -367,7 +371,7 @@ impl Writer {
                     }
                     None => return,
                 },
-                () = self.push.wake.notified() => {
+                () = self.push.wake.notified(), if !failed => {
                     if !self.push.wanted.swap(false, Ordering::SeqCst) {
                         continue;
                     }
@@ -375,7 +379,14 @@ impl Writer {
                         Ok(config) => {
                             if !self.send_push(config.as_ref()).await { return }
                         }
-                        Err(e) => tracing::warn!(board = %self.name, "reading the applied screen failed: {e}"),
+                        Err(e) => {
+                            tracing::warn!(
+                                board = %self.name,
+                                "reading the applied screen failed, closing the connection: {e}"
+                            );
+                            failed = true;
+                            self.store_failed.notify_one();
+                        }
                     }
                 }
             }
@@ -406,6 +417,7 @@ async fn run(relay: Relay, name: String, mut socket: WebSocket) {
     let id = relay.inner.next_id.fetch_add(1, Ordering::Relaxed);
     let push = Arc::new(Push::default());
     let replaced = Arc::new(Notify::new());
+    let store_failed = Arc::new(Notify::new());
     {
         let mut boards = relay.boards();
         let earlier = boards.connected.insert(
@@ -440,10 +452,20 @@ async fn run(relay: Relay, name: String, mut socket: WebSocket) {
             sink,
             ctl: ctl_rx,
             push,
+            store_failed: store_failed.clone(),
         }
         .run(initial),
     );
-    let code = read_loop(&relay, &name, stream, &ctl_tx, &replaced, &mut stop).await;
+    let code = read_loop(
+        &relay,
+        &name,
+        stream,
+        &ctl_tx,
+        &replaced,
+        &store_failed,
+        &mut stop,
+    )
+    .await;
     {
         let mut boards = relay.boards();
         if boards.connected.get(&name).is_some_and(|e| e.id == id) {
@@ -477,6 +499,7 @@ async fn read_loop(
     mut stream: SplitStream<WebSocket>,
     ctl: &mpsc::Sender<Ctl>,
     replaced: &Notify,
+    store_failed: &Notify,
     stop: &mut watch::Receiver<bool>,
 ) -> Option<u16> {
     let cfg = relay.inner.cfg;
@@ -504,6 +527,7 @@ async fn read_loop(
             _ = ping.tick() => { let _ = ctl.try_send(Ctl::Ping); }
             () = sleep_until(idle) => return Some(1000),
             () = replaced.notified() => return Some(CLOSE_REPLACED),
+            () = store_failed.notified() => return Some(1011),
             _ = stop.wait_for(|s| *s) => return Some(1001),
         }
     }

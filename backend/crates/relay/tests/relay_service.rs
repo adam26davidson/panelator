@@ -4,6 +4,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -61,6 +62,8 @@ struct TestStore {
     hellos: Mutex<Vec<(String, Hello)>>,
     applied: Mutex<Option<ScreenConfig>>,
     fail: bool,
+    /// When set, the next read of the applied screen fails, once.
+    fail_applied_once: AtomicBool,
     /// When set, each read of the applied screen waits for a permit.
     gate: Option<Arc<Semaphore>>,
 }
@@ -99,6 +102,9 @@ impl BoardStore for TestStore {
         Box::pin(async move {
             if let Some(gate) = &self.gate {
                 gate.acquire().await.unwrap().forget();
+            }
+            if self.fail_applied_once.swap(false, Ordering::SeqCst) {
+                return Err(StoreError("the pool timed out".into()));
             }
             Ok(self.applied.lock().unwrap().clone())
         })
@@ -274,6 +280,30 @@ async fn a_store_failure_closes_with_1011() {
     send(&mut ws, hello_frame(64, 32)).await;
     assert_eq!(close_code(&mut ws).await, 1011);
     assert!(!relay.is_connected("kitchen"));
+}
+
+#[tokio::test]
+async fn a_failed_read_for_a_push_closes_with_1011_and_the_board_gets_it_on_reconnect() {
+    let store = Arc::new(TestStore::default());
+    store.set(Some(config_fixture("screen-config-empty.json")));
+    let (relay, addr) = start(store.clone(), fast()).await;
+    let mut ws = connect(addr, "kitchen").await;
+    send(&mut ws, hello_frame(64, 32)).await;
+    assert_eq!(binary(&mut ws).await, fixture("config-push-empty.cbor"));
+    // Screen B is applied, and the writer's read of it fails once.
+    store.set(Some(config_fixture("screen-config-one-placement.json")));
+    store.fail_applied_once.store(true, Ordering::SeqCst);
+    assert!(relay.notify_applied("kitchen"));
+    assert_eq!(close_code(&mut ws).await, 1011);
+    assert!(!relay.is_connected("kitchen"));
+    // The board reconnects and receives the applied screen after its hello.
+    let mut ws = connect(addr, "kitchen").await;
+    send(&mut ws, hello_frame(64, 32)).await;
+    assert_eq!(
+        binary(&mut ws).await,
+        fixture("config-push-one-placement.cbor")
+    );
+    assert!(relay.is_connected("kitchen"));
 }
 
 #[tokio::test]
