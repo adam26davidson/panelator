@@ -6,6 +6,9 @@ This design is the product spec's breakdown into spec-sized children, in the
 maintainer's milestone order. It adds no product decision and changes none.
 Milestones 4 to 8 and their children (section 6) were added on 2026-12-10 for
 issue #447, after the maintainer set them (question #7582302710).
+Section 7 and the children `backend-board-time`, `firmware-board-time` and
+`web-board-timezone` were added on 2026-12-11 for issue #985: no child gave
+the board the time of day or its timezone.
 Parent: docs/product-spec.md
 Derives from: [product spec](../product-spec.md) sections 2 to 14, section 12
 above all; [design-tree](../design-tree.md) R2.Q8 (the first milestone and
@@ -23,7 +26,9 @@ one flat design);
 [ADR 0019](../decisions/0019-wasm-execution-mode.md) and
 [the spike's dev-log](../../dev-logs/2026-12-09-runtime-spike-measurement.md)
 (the interpreter, the 5500 µs budget and what a frame has left, which the
-children of milestones 4 to 8 build on).
+children of milestones 4 to 8 build on);
+[ADR 0028](../decisions/0028-board-time-from-its-relay.md) (the board's time
+and timezone, section 7).
 
 ## 1. Intent
 
@@ -60,8 +65,8 @@ section 10).
 | Milestone (product spec 12) | Children, in build order | Product spec sections they build |
 |---|---|---|
 | 1. Runtime spike | `firmware-project-and-hil`, `firmware-panel-driver`, `widget-abi-and-rust-sdk`, `firmware-wasm-runtime`, `backend-workspace-and-relay-stub`, `firmware-relay-client`, `web-app-skeleton`, `simulator-engine`, `runtime-spike-measurement` | 2 (the board), 3 (toolchain, cores), 3.1, 3.2, the drawing part of 3.3, 4 (the socket only), 7 (toolchain), 7.1 (the engine), 9.2 (the Rust SDK), 12.1, 13 (ABI conformance and golden frames, per-layer checks) |
-| 2. Board-side layout | `screen-config-and-type-sharing`, `first-builtin-widget`, `backend-screen-store-and-relay`, `firmware-screen-config`, `layout-editor` | 3 (LittleFS), 4 (hello, config push, the offline rule), 5 (Postgres, relay, screen configs), 6, 7.1 (the LED look), 7.2, 7.3 (draft and apply), 7.4 (generated forms), 10, 11 (the clock), 13 (relay round-trips) |
-| 3. Provisioning | `backend-accounts-and-login`, `board-identity-and-claiming`, `firmware-provisioning`, `web-login-and-boards`, `hil-provision-claim-push` | 4 (identity), 4.1, 5.1 (login, ownership), 13 (the end-to-end test) |
+| 2. Board-side layout | `screen-config-and-type-sharing`, `first-builtin-widget`, `backend-screen-store-and-relay`, `firmware-screen-config`, `layout-editor`, `backend-board-time`, `firmware-board-time` | 3 (LittleFS), 4 (hello, config push, the offline rule), 5 (Postgres, relay, screen configs), 6, 7.1 (the LED look), 7.2, 7.3 (draft and apply), 7.4 (generated forms), 10, 11 (the clock, and the time it shows), 13 (relay round-trips) |
+| 3. Provisioning | `backend-accounts-and-login`, `board-identity-and-claiming`, `firmware-provisioning`, `web-login-and-boards`, `web-board-timezone`, `hil-provision-claim-push` | 4 (identity), 4.1, 5.1 (login, ownership), 13 (the end-to-end test) |
 | 4. Text and image widgets | `abi-fonts-and-host-animations`, `abi-widget-storage-and-logs`, `firmware-fonts-and-host-animations`, `backend-widget-reports`, `firmware-widget-storage-logs-and-overruns`, `simulator-fonts-animations-storage-and-logs`, `web-widget-logs-and-errors`, `backend-assets`, `firmware-assets`, `web-assets-and-pickers`, `builtin-text-widget`, `builtin-image-widget`, `hil-text-and-image-screen` | 3.2 (host animations, the overrun rule), 3.3 (fonts, the key-value store, logs), 4 (asset push), 5.3, 7.4 (the image, font and colour pickers), 11 (text, image) |
 | 5. OTA and the hosted launch | `firmware-release-workflow-and-signing`, `backend-ota-distribution`, `firmware-ota`, `backend-abi-range-enforcement`, `web-firmware-updates`, `backend-observability`, `hosted-instance-deploy`, `backend-shared-budget`, `web-budget-and-privacy-pages`, `user-documentation`, `first-release-and-launch-check` | 3 (OTA), 3.4, 4 (command), 5.4, 5.5, 5.6, 7.5 (trigger update), 14 (user docs) |
 | 6. Data feeds | `backend-feed-framework`, `abi-data-feeds`, `backend-transit-nyc`, `backend-transit-munich`, `backend-calendar-ics`, `backend-integrations-and-google-calendar`, `backend-url-feeds`, `firmware-data-feeds`, `simulator-data-feeds`, `web-feed-pickers-and-integrations`, `builtin-transit-widget`, `builtin-calendar-widget`, `hil-feeds-end-to-end` | 3.3 (feeds, feed age), 4 (feed update), 5.1 (integrations), 5.2, 5.6 (encryption at rest), 7.4 (the transit and calendar pickers), 11 (transit, calendar), 13 (the normaliser tests) |
@@ -188,6 +193,36 @@ child runs the load check on a screen of the built-in widgets.
   normaliser tests of product spec 13 are in the two transit children; the
   user documentation is in milestone 5 and the SDK guide in milestone 8.
 
+## 7. The board's time *(agent's calls)*
+
+No child gave the board the time of day or its timezone (issue #985): on the
+board `time_unix_ms` was the live scene's start time plus the time since the
+content loop started, and `time_utc_offset_s` the scene's constant, while the
+clock of milestone 2, the OTA window of milestone 5 and the schedule by time
+of day of milestone 7 assume both. [ADR 0028](../decisions/0028-board-time-from-its-relay.md)
+records the decisions and the options weighed; in short:
+
+- **The time comes from the relay**, not from a time server: the backend
+  sends its UTC time after the board's hello, every hour and with every
+  timezone change, over the one authenticated connection the board already
+  holds. The board contacts no other party.
+- **The timezone is a board setting** (design-tree R3.Q8), an IANA zone name
+  kept by the backend, `UTC` until the owner sets another. It travels with
+  the time as the name and the zone's POSIX TZ rule; the board stores the
+  rule and computes the offset in effect itself, so daylight-saving changes
+  happen with no backend.
+- **Before the board knows the time** `time_unix_ms` counts from 0 at boot,
+  so a clock plainly shows it has not been set. The conformance profile is
+  unchanged: a scene still fixes both values.
+- **The relay certificate's dates** are checked on every connection after
+  the board has taken a time from the relay in this boot; the first
+  connection of a boot cannot check them.
+
+`backend-board-time` and `firmware-board-time` are milestone 2, because the
+clock is its built-in widget; `web-board-timezone` is milestone 3, where the
+web app first lists a board's settings. Until it merges the setting is
+changed through the backend's API.
+
 ## Children
 
 - `specs/106-firmware-project-and-hil/spec.md` (issue #428)
@@ -218,6 +253,45 @@ child runs the load check on a screen of the built-in widgets.
     replaces the applied screen. Parity is tested: the applied screen's frame in the simulator equals the
     Rust test host's. The live toggle, the named pickers and live control are in `rest-of-v0`.
   after: specs/216-first-builtin-widget/spec.md, specs/217-backend-screen-store-and-relay/spec.md
+  class: class:product
+- planned: backend-board-time
+  title: Backend: the board's time and timezone sent over the relay, and the timezone as a board setting
+  brief: Milestone 2 (product spec 4, 11; design-tree R3.Q8; design section 7, ADR 0028). In the wire
+    crate of spec 210, with its JSON Schema and CBOR fixtures, a backend-to-board message carrying the
+    backend's UTC time in milliseconds, the board's timezone as an IANA zone name, and that zone's POSIX
+    TZ rule (the footer of the zone's TZif data in the tz database the backend ships; a fixture for a zone
+    with daylight saving, one without, and one with a half-hour offset). The store of spec 217 gains the
+    board's timezone, `UTC` for every board until set, with a migration; the API gains reading and
+    setting it, refusing a name the tz database lacks, its request and response types in the wire crate
+    like the rest. The relay sends the message right after a board's hello, every hour while the
+    connection lasts, and at once to a connected board whose timezone is set. Tests cover the rule
+    produced for the fixture zones, the three sending moments and the refused name. The board's side and
+    the relay stub's part on the rig are `firmware-board-time`; the setting in the web app is
+    `web-board-timezone`.
+  after: specs/217-backend-screen-store-and-relay/spec.md
+  class: class:product
+- planned: firmware-board-time
+  title: Firmware: the board's clock set from the relay, its timezone rule kept in NVS, and certificate dates checked once set
+  brief: Milestone 2 (product spec 3, 4, 11; design section 7, ADR 0028). The hand-written decoder for the
+    time message of `backend-board-time`, tested on the host against its fixtures. On the board the
+    platform's wall clock becomes the board's clock for every scene it shows, stored screen or live
+    scene: it counts from 0 at boot until a time arrives, then from the time received, on the monotonic
+    timer; the scene's `start_unix_ms` and `utc_offset_s` apply only in the conformance run. A portable
+    evaluator in `components/panelator_core/` gives the offset in effect of a POSIX TZ rule at a UTC time
+    (standard and daylight offsets, `M`, `J` and day-of-year transition rules, transition times), tested
+    on the host against offsets from the tz database for the fixture zones across their transitions; the
+    rule received is kept in NVS, read at boot, and a rule that does not parse leaves the stored one in
+    place and is reported on a line. `time_utc_offset_s` is the stored rule's offset at the current time.
+    After the first time of a boot, every later relay connection also refuses a certificate outside its
+    validity dates as the `cert` error. The widget ABI document says what a device gives before it knows
+    the time, and `firmware/README.md` replaces its note on dates. The relay stub gains sending the
+    message, as test equipment for the rig, whose peer in milestone 2 is the stub. HIL tests: the board
+    prints the time it took, a clock placement shows it, the offset follows a rule pushed with a
+    transition close ahead, and a reconnection after the time is set refuses an expired certificate. It
+    builds on the decoders of `firmware-screen-config` (issue #440); its plan stage makes the issue wait
+    for #440 if that is still open (spec 213). The spec names the sensitive paths it changes (the relay
+    client, the stub, `tools/hil/`).
+  after: backend-board-time
   class: class:product
 - planned: backend-accounts-and-login
   title: Backend: accounts with email magic link, Google and GitHub login
@@ -258,6 +332,17 @@ child runs the load check on a screen of the built-in widgets.
     connection state, the editor of `layout-editor` opened per board, a factory-reset action and
     delete-account. Its UI design covers these screens at the three viewports.
   after: board-identity-and-claiming, layout-editor
+  class: class:product
+- planned: web-board-timezone
+  title: Web app: a board's timezone setting, with the browser's own zone offered first
+  brief: Milestone 3 (product spec 7, 11; design-tree R3.Q8; design section 7). In the account's board
+    view of `web-login-and-boards`, a board's timezone shown and changed through the API of
+    `backend-board-time`: a searchable list of the tz database's zone names with each zone's current
+    offset, the browser's own zone offered first, and the board's local time shown beside the choice so
+    the owner sees what the clock will show. A board still on `UTC` shows a hint offering the browser's
+    zone. Saving sends the time and rule to a connected board at once (the backend's part). Its UI design
+    covers the setting at the three viewports.
+  after: backend-board-time, web-login-and-boards
   class: class:product
 - planned: hil-provision-claim-push
   title: End-to-end on the rig: provision, claim, push a screen, see the frame
