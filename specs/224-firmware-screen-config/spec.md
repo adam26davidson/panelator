@@ -220,8 +220,12 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   (`rx`, `rx_bytes`, and `rx_malformed` when it is not well-formed CBOR) and
   decodes it (AC-3). Given a config push, then it goes through AC-7 to AC-9.
   Given `unknown-type`, then it is counted (`rx_unknown`) and dropped: a
-  family this firmware does not know yet (ADR 0027 decision 4). Given any
-  other kind, then it is counted (`push_refused`), reported (AC-14) and
+  family this firmware does not know yet (ADR 0027 decision 4). Given a
+  well-formed frame whose top level is not a map, as the stub's downlink
+  filler is (spec 111 AC-9: one CBOR byte string), then the decoder still
+  returns `shape`, but the relay task treats it as `unknown-type`: counted
+  (`rx_unknown`) and drops it with no line and no `push_refused`: filler is
+  not a refused screen. Given any other kind, then it is counted (`push_refused`), reported (AC-14) and
   dropped. No frame's content closes the connection, restarts the board or
   stops the picture: the backend sends the applied screen again after every
   hello (spec 217 AC-10), so closing on a refused push would loop. A frame
@@ -352,7 +356,8 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   AC-3 are printed for the running screen's placements. The status line
   gains, at its end and in this order, `screen=<live|config|pattern>`
   (`config` while a stored or pushed screen runs), `pushes=<n>` (config
-  pushes received since boot), `push_refused=<n>` and `rx_unknown=<n>`. No
+  pushes received since boot), `push_refused=<n>` and `rx_unknown=<n>`
+  (filler frames and unknown families). No
   earlier field moves or changes meaning.
 
 - AC-15. **Geometry is configuration, and rendering keeps its core.** No
@@ -408,15 +413,23 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   `PANELATOR_RELAY_UP_RATE=5`, so the rig keeps judging rendering under
   milestone 1's load, and `board.json`'s `relay.up_rate` stays 5. (c) The
   tests of spec 182 AC-15 that count what the stub received expect each
-  connection's first frame to be the hello: the stub's `received` and
+  connection's first frame to be the hello, and the filler they count never
+  adds a screen line or a `push_refused` (AC-6): the stub's `received` and
   `received_bytes` are the filler's plus one hello of the `hello` event's
   `bytes` per connection.
 
 - AC-19. **Five HIL tests,** after `spike-load`, in this order, each skipped
   with a message when the one it starts from did not succeed, and failing
   with the lines seen and the stub's events otherwise. The screens are files
-  under `tools/hil/screens/`, written as the web app would save them
-  (`ScreenConfig` JSON) and laid out from the expected panel of `board.json`.
+  under `tools/hil/screens/`, holding the
+  `placements` as the web app would save them (`ScreenConfig` JSON); a
+  committed file holds no `panel`, and the harness sets `panel` from
+  `expected.panel` of `board.json` (one LED narrower for `screen-refused`)
+  when it writes the file the stub reads, so no committed file holds the
+  panel's size (AC-15). The stubs of these five tests run with
+  `--down-rate 0`, so no filler follows the push, and `screen-refused` judges
+  the rise of `push_refused` from the status line before the stub restart,
+  which is 1, not its value.
   - `screen-hello`: this boot printed a storage line that is not `failed`
     and `screen source=boot state=none`. The harness starts the stub with
     `--push-screen` the clock screen (one `panelator/clock` placement, the
@@ -437,7 +450,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
     line, and the clock's `calls` did not start again from 0.
   - `screen-refused`: the stub is restarted with a screen laid out for a
     panel one LED narrower; the board prints `state=refused reason=panel`,
-    the next status line says `screen=config` and `push_refused=1`, the
+    the next status line says `screen=config` and `push_refused` risen by 1, the
     relay stays `connected`, and no `applied` line follows.
   - `screen-offline`: the harness ends every stub and resets the board.
     Within the boot's timeouts it prints `screen source=boot state=applied
