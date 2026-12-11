@@ -207,6 +207,10 @@ reflection input carries all of it per issue.
     `slot_wait_hours` is `reclaimed_at - ended_at`, in hours to two decimals;
     a field the events do not give is `null` (a block not yet ended, a
     `block.started` recorded before this spec with only `kind`).
+  The delivery reflection's prompt (`agents/standing/delivery-reflection.md`)
+  gains one sentence: a timeline's `transitions` name the failed check and
+  step, and its `blocks` give each block's cause, its blocked hours and its
+  slot wait, so a plan item about a block names them.
   A test over a recorded event set with a paths block that ends at 23:12:18
   and is re-claimed at 00:04:15 asserts `blocked_hours` and
   `slot_wait_hours` of that block and the `failed_checks` of the `verify` to
@@ -276,9 +280,7 @@ is not marked: its `by: "age"` is carried on the same events.
   `schemas/scheduler/reflection-input.json`: the fields of AC-1 to AC-5,
   regenerated or edited as the schema tooling requires, where they restrict
   the fields.
-- `agents/stages/` or the delivery reflection's prompt, if it lists the
-  timeline's fields: the new fields in a sentence. `agents/` is named here
-  so the scope gate admits that line if the prompt needs it.
+- `agents/standing/delivery-reflection.md`: the sentence of AC-5.
 - Tests under `tools/scheduler/test/`: the driver and client tests (AC-1),
   the chain and driver tests of the block (AC-2), the loop tests that hold
   spec 060 AC-7's cases (AC-3, AC-4, with full and free slots, an age end
@@ -291,7 +293,7 @@ is not marked: its `by: "age"` is carried on the same events.
 
 Sensitive paths the implementation changes or adds: `tools/scheduler/`
 (source, `tools/scheduler/test/` with its fixtures and helpers) and
-`agents/` (only if the reflection prompt lists the timeline's fields). The
+`agents/standing/delivery-reflection.md` (one sentence of the prompt). The
 change records more about decisions the scheduler already makes and moves
 one event to the moment its condition is first seen; it does not change the
 sensitive-path list, the security review criteria or instructions, what
