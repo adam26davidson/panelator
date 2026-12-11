@@ -236,7 +236,7 @@ export class Scheduler {
       if (next.includes(issue.number) || claimed.has(issue.number)) continue;
       const validated = issue.labelEvents.find((e) => e.label === "validated" && e.action === "labeled");
       await record(d.paths, "issue.eligible", d.now(), {
-        rank, work: classify(issue), cls: classOf(issue, d.cfg.labels), stops_pipeline: issue.labels.includes(d.cfg.labels.stops_pipeline), validated_at: validated?.at ?? null, created_at: issue.createdAt,
+        rank, work: classify(issue), cls: classOf(issue, d.cfg.labels), stops_pipeline: issue.labels.includes(d.cfg.labels.stops_pipeline), bottleneck: issue.labels.includes(d.cfg.labels.bottleneck), validated_at: validated?.at ?? null, created_at: issue.createdAt,
       }, { issue: issue.number });
       next.push(issue.number);
     }

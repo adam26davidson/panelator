@@ -31,7 +31,7 @@ import {parseDuration} from './registry.ts';
 import {record} from '../events/store.ts';
 import {openIndex} from '../events/index.ts';
 import {buildReflectionInput,periodStart} from '../reflection/input.ts';
-import {applyReflectionResult,type ReflectionResult} from '../reflection/apply.ts';
+import {applyReflectionResult,bottleneckOf,type ReflectionResult} from '../reflection/apply.ts';
 import type {MetricDefinition} from '../metrics/definitions.ts';
 import type {AwsContext} from '../aws/context.ts';
 const exec=promisify(execFile);
@@ -182,7 +182,7 @@ export async function runStandingAgent(d:StandingDeps,def:StandingDefinition,sta
    ...(d.catalogue&&d.checkContext?{credentials:{store:d.checkContext.store,catalogue:d.catalogue,probe:d.checkContext,configPaths:{'github-app-key':d.cfg.app.private_key_path,'telegram-bot':d.cfg.telegram?.credentials_path??''},
     shim:{configPath:d.configPath??'',binDir:d.binDir,cataloguePath:d.cataloguePath,runDir:join(d.paths.runs,result.runId,'renew')},
     onRenewFailure:(name:string,reason:string)=>{renewFailures.push({name,reason});}}}:{})};
-  if(reflective)await applyReflectionResult({paths:d.paths,gh:d.gh,botLogin:d.botLogin,classes:filer.classes,maxIssues:d.cfg.reflection_max_issues,now:d.now,log:d.log,applyDirect},{def,result:body as unknown as ReflectionResult,planKey:reflection!.plan_key,runId,input:reflectionInput as never});
+  if(reflective)await applyReflectionResult({paths:d.paths,gh:d.gh,botLogin:d.botLogin,classes:filer.classes,maxIssues:d.cfg.reflection_max_issues,bottleneck:bottleneckOf(d.cfg,def.name),now:d.now,log:d.log,applyDirect},{def,result:body as unknown as ReflectionResult,planKey:reflection!.plan_key,runId,input:reflectionInput as never});
   else await applyDirect();
   actionCount=body.actions?.length??0;findingCount=body.findings?.length??0;
   summary=body.summary;outcome='ok';

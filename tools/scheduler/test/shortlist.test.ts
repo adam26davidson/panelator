@@ -8,7 +8,7 @@ import type { IssueData } from "../src/types.ts";
 
 const BOT = "panelator-pipeline[bot]";
 const ME = "adam26davidson";
-const labels = { priority: "priority", stops_pipeline: "stops-pipeline", feature_classes: ["class:product"], debt_classes: ["class:bug", "class:tooling", "class:dependency"] };
+const labels = { priority: "priority", stops_pipeline: "stops-pipeline", bottleneck: "bottleneck", feature_classes: ["class:product"], debt_classes: ["class:bug", "class:tooling", "class:dependency"] };
 const good = readFileSync(join(import.meta.dirname, "fixtures", "specs", "good-backend.md"), "utf8");
 
 function issue(n: number, over: Partial<IssueData> = {}): IssueData {
@@ -42,6 +42,22 @@ describe("rankIssues", () => {
       const ranked=rankIssues([a,b],labels,{feature:0,debt:0,system:1,product:0},share);
       expect(ranked[0].number).toBe(share>0.5?1:2);
     }
+  });
+  it("ranks the bottleneck label inside the kind of work, after the share and before age (spec 223 AC-1)", () => {
+    const systemPreferred = { feature: 0, debt: 0, system: 0, product: 0 };
+    const productPreferred = { feature: 0, debt: 0, system: 4, product: 0 };
+    const older = issue(1, { labels: ["validated", "class:tooling"] });
+    const younger = issue(2, { labels: ["validated", "class:tooling", "bottleneck"] });
+    // (a) two system issues, system preferred: the younger labelled one first.
+    expect(rankIssues([older, younger], labels, systemPreferred).map((i) => i.number)).toEqual([2, 1]);
+    // (b) product preferred: an unlabelled product issue ahead of a labelled system issue.
+    const product = issue(3, { labels: ["validated", "class:product"] });
+    expect(rankIssues([younger, product], labels, productPreferred).map((i) => i.number)).toEqual([3, 2]);
+    // (c) and (d): priority and stops-pipeline ahead of the bottleneck label alone.
+    const prio = issue(4, { labels: ["validated", "class:tooling", "priority"] });
+    const stops = issue(5, { labels: ["validated", "class:tooling", "stops-pipeline"] });
+    expect(rankIssues([younger, prio], labels, systemPreferred).map((i) => i.number)).toEqual([4, 2]);
+    expect(rankIssues([younger, stops], labels, systemPreferred).map((i) => i.number)).toEqual([5, 2]);
   });
 });
 
