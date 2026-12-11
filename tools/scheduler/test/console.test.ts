@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ActionLog } from "../src/actions/log.ts";
 import { loadConfig } from "../src/config.ts";
-import { buildConsoleState } from "../src/console/state.ts";
+import { ANSWERED_QUESTIONS_KEPT, buildConsoleState, fitSnapshot, SNAPSHOT_MAX_BYTES } from "../src/console/state.ts";
 import { ParameterStore } from "../src/parameters/store.ts";
 import { validate } from "../src/schema/validate.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
@@ -62,6 +62,126 @@ describe("buildConsoleState (spec 051 AC-2)", () => {
     const s = await buildConsoleState(base);
     expect(s.changes).toHaveLength(50);
     expect(s.changes[0].id).toBe(11);
+    expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+});
+
+const qline = (id: number, event: string, at: string, text = "Which?") => ({ issue: id, at, event, asking_stage: "plan", question_comment_id: id, ...(event === "asked" ? { question: { kind: "product", question: text, options: [{ label: "A", cost: "c" }], recommendation: "A" } } : {}), ...(event === "answered" ? { reply_comment_id: id + 1000, answer: "A" } : {}) });
+const day = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 3_600_000).toISOString();
+const sizeOf = (v: unknown) => Buffer.byteLength(JSON.stringify(v), "utf8");
+
+describe("answered questions bounded by count (spec 219 AC-1)", () => {
+  it("keeps every unanswered question and the 50 answered last, in log order", async () => {
+    const { base, paths } = await consoleCtx();
+    const lines: unknown[] = [];
+    // 60 answered, asked in id order but answered in reverse id order, so the 10 answered earliest are ids 51..60.
+    for (let i = 1; i <= 60; i++) lines.push(qline(i, "asked", day(i)));
+    for (let i = 1; i <= 3; i++) lines.push(qline(100 + i, "asked", day(100 + i)));
+    for (let i = 60; i >= 1; i--) lines.push(qline(i, "answered", day(300 - i)));
+    writeFileSync(paths.questionsLog, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    const s = await buildConsoleState(base);
+    expect(ANSWERED_QUESTIONS_KEPT).toBe(50);
+    expect(s.questions).toHaveLength(53);
+    expect(s.questions.map((q) => q.question_comment_id)).toEqual([...Array.from({ length: 50 }, (_, i) => i + 1), 101, 102, 103]);
+    expect(s.questions.filter((q) => q.status === "open")).toHaveLength(3);
+    expect(s.trimmed).toBeUndefined();
+    expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+  it("with 50 answered questions or fewer, carries them all", async () => {
+    const { base, paths } = await consoleCtx();
+    const lines: unknown[] = [];
+    for (let i = 1; i <= 50; i++) lines.push(qline(i, "asked", day(i)), qline(i, "answered", day(200 + i)));
+    lines.push(qline(77, "asked", day(77)));
+    writeFileSync(paths.questionsLog, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    const s = await buildConsoleState(base);
+    expect(s.questions.map((q) => q.question_comment_id)).toEqual([...Array.from({ length: 50 }, (_, i) => i + 1), 77]);
+  });
+});
+
+describe("fitSnapshot (spec 219 AC-2)", () => {
+  const q = (id: number, status: "open" | "answered", answered_at?: string, pad = 0) => ({ question_comment_id: id, status, text: "x".repeat(pad), ...(answered_at ? { answered_at } : {}) });
+  const snap = (o: Partial<{ questions: ReturnType<typeof q>[]; actions: Record<string, unknown>[]; changes: Record<string, unknown>[]; metrics: Record<string, unknown> | null }> = {}) => ({
+    generated_at: "t", agents: [{ name: "a" }], parameters: [{ name: "p" }], current: [{ issue: 1 }], up_next: [], tiles: { x: 1 },
+    questions: [], actions: [], changes: [], metrics: { m: "y".repeat(100) }, ...o,
+  });
+  it("returns a snapshot within the bound unchanged, with no trimmed", () => {
+    const s = snap({ questions: [q(1, "answered", day(1), 50)], actions: [{ id: 1 }] });
+    const r = fitSnapshot(s, sizeOf(s));
+    expect(r).toEqual(s);
+    expect("trimmed" in r).toBe(false);
+    expect(fitSnapshot(s)).toEqual(s);
+  });
+  it("removes the answered questions answered earliest when they alone make up the excess", () => {
+    const questions = [q(1, "answered", day(5), 100), q(2, "open", undefined, 100), q(3, "answered", day(1), 100), q(4, "answered", day(9), 100), q(5, "answered", day(3), 100)];
+    const s = snap({ questions, actions: [{ id: 1 }], changes: [{ id: 2 }] });
+    const max = sizeOf(s) - 150; // more than one question's worth, less than two
+    const r = fitSnapshot(s, max);
+    expect(sizeOf(r)).toBeLessThanOrEqual(max);
+    expect(r.questions.map((x) => x.question_comment_id)).toEqual([1, 2, 4]);
+    expect(r.trimmed).toEqual({ questions: 2, actions: 0, changes: 0, metrics: false });
+    expect(r.actions).toEqual(s.actions); expect(r.changes).toEqual(s.changes); expect(r.metrics).toEqual(s.metrics);
+    expect(r.agents).toEqual(s.agents); expect(r.current).toEqual(s.current); expect(r.parameters).toEqual(s.parameters);
+  });
+  it("removes the fewest entries: one byte over drops one answered question", () => {
+    const s = snap({ questions: [q(1, "answered", day(2), 100), q(2, "answered", day(1), 100)] });
+    const max = sizeOf({ ...s, questions: [s.questions[0]], trimmed: { questions: 1, actions: 0, changes: 0, metrics: false } });
+    expect(max).toBeLessThan(sizeOf(s));
+    const r = fitSnapshot(s, max);
+    expect(r.trimmed?.questions).toBe(1);
+    expect(r.questions.map((x) => x.question_comment_id)).toEqual([1]);
+  });
+  it("then removes actions from the front, keeping the newest", () => {
+    const actions = Array.from({ length: 40 }, (_, i) => ({ id: i, why: "w".repeat(50) }));
+    const s = snap({ questions: [q(1, "answered", day(1), 100), q(2, "open", undefined, 10)], actions, changes: [{ id: 9 }] });
+    const max = sizeOf(s) - 1000;
+    const r = fitSnapshot(s, max);
+    expect(sizeOf(r)).toBeLessThanOrEqual(max);
+    expect(r.questions.map((x) => x.question_comment_id)).toEqual([2]);
+    expect(r.trimmed?.questions).toBe(1);
+    const n = r.trimmed?.actions ?? 0;
+    expect(n).toBeGreaterThan(0);
+    expect(r.actions).toEqual(actions.slice(n));
+    expect(r.actions.at(-1)).toEqual(actions.at(-1));
+    expect(r.trimmed).toMatchObject({ changes: 0, metrics: false });
+    expect(r.changes).toEqual(s.changes);
+    // the fewest: one action fewer removed would not fit
+    expect(sizeOf({ ...r, actions: actions.slice(n - 1), trimmed: { ...r.trimmed, actions: n - 1 } })).toBeGreaterThan(max);
+  });
+  it("then changes from the front, then drops metrics", () => {
+    const changes = Array.from({ length: 10 }, (_, i) => ({ id: i, args: "a".repeat(30) }));
+    const s = snap({ actions: [{ id: 1 }], changes });
+    const max = sizeOf({ ...s, actions: [], changes: changes.slice(5), trimmed: { questions: 0, actions: 1, changes: 5, metrics: false } });
+    const r = fitSnapshot(s, max);
+    expect(r.trimmed).toEqual({ questions: 0, actions: 1, changes: 5, metrics: false });
+    expect(r.changes).toEqual(changes.slice(5));
+    expect(r.metrics).toEqual(s.metrics);
+    const r2 = fitSnapshot(s, sizeOf({ ...s, actions: [], changes: [], metrics: null, trimmed: { questions: 0, actions: 1, changes: 10, metrics: true } }));
+    expect(r2.trimmed).toEqual({ questions: 0, actions: 1, changes: 10, metrics: true });
+    expect(r2.metrics).toBeNull();
+  });
+  it("when unanswered questions alone exceed the bound, cuts all it may and keeps them all", () => {
+    const open = Array.from({ length: 5 }, (_, i) => q(i + 1, "open", undefined, 200));
+    const s = snap({ questions: [...open, q(9, "answered", day(1), 10)], actions: [{ id: 1 }], changes: [{ id: 2 }] });
+    const r = fitSnapshot(s, 500);
+    expect(r.questions).toEqual(open);
+    expect(r.actions).toEqual([]); expect(r.changes).toEqual([]); expect(r.metrics).toBeNull();
+    expect(r.trimmed).toEqual({ questions: 1, actions: 1, changes: 1, metrics: true });
+    expect(sizeOf(r)).toBeGreaterThan(500);
+  });
+  it("buildConsoleState cuts a state directory whose logs exceed 300000 bytes, and the result is valid", async () => {
+    const { base, paths } = await consoleCtx();
+    const lines: unknown[] = [];
+    for (let i = 1; i <= 50; i++) lines.push(qline(i, "asked", day(i), "q".repeat(5000)), qline(i, "answered", day(100 + i)));
+    lines.push(qline(500, "asked", day(500), "open one"));
+    writeFileSync(paths.questionsLog, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    const acts = Array.from({ length: 200 }, (_, i) => ({ id: `a${i}`, at: day(i), agent: "x", run_id: "r", kind: "pause_agent", args: { name: "x" }, why: "w".repeat(1000), status: "applied", undo: null }));
+    writeFileSync(paths.actionsLog, acts.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    expect(SNAPSHOT_MAX_BYTES).toBe(300000);
+    const s = await buildConsoleState(base);
+    expect(sizeOf(s)).toBeLessThanOrEqual(300000);
+    expect(s.trimmed).toBeDefined();
+    expect(s.trimmed?.questions).toBeGreaterThan(0);
+    expect(s.questions.some((x) => x.question_comment_id === 500)).toBe(true);
     expect(validate("console-state", s)).toEqual({ ok: true });
   });
 });

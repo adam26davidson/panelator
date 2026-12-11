@@ -507,6 +507,13 @@ describe("console schemas (spec 051)", () => {
     const snap = { generated_at: "t", repo: "a/b", tick_s: 45, questions: [], current: [], next_tick_at: null, up_next: [], tiles: { merged_per_week: null, issue_to_merge_days: null, rework_per_merge: null, aws: { actual_usd: null, forecast_usd: null, cap_usd: null } }, metrics: null, actions: [], agents: [], parameters: [], changes: [] };
     expect(validate("console-state", snap).ok).toBe(true);
   });
+  it("accepts a snapshot with trimmed, rejects an unknown key inside it (spec 219 AC-2)", () => {
+    const snap = { generated_at: "t", repo: "a/b", tick_s: 45, questions: [], current: [], next_tick_at: null, up_next: [], tiles: { merged_per_week: null, issue_to_merge_days: null, rework_per_merge: null, aws: { actual_usd: null, forecast_usd: null, cap_usd: null } }, metrics: null, actions: [], agents: [], parameters: [], changes: [] };
+    const trimmed = { questions: 3, actions: 0, changes: 0, metrics: false };
+    expect(validate("console-state", { ...snap, trimmed }).ok).toBe(true);
+    expect(validate("console-state", { ...snap, trimmed: { ...trimmed, bytes: 1 } }).ok).toBe(false);
+    expect(validate("console-state", { ...snap, trimmed: { ...trimmed, actions: -1 } }).ok).toBe(false);
+  });
 });
 
 describe("spec 113 closedWork (AC-6)", () => {
