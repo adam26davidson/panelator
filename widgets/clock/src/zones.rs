@@ -388,11 +388,16 @@ pub static ZONES: [(&str, &Rule); 310] = [
     ("UTC", &R0),
 ];
 
-/// The rule of the zone `name`, when the table has it.
+/// The index in [`ZONES`] of the zone `name`, when the table has it.
 #[must_use]
-pub fn find(name: &str) -> Option<&'static Rule> {
+pub fn index(name: &str) -> Option<usize> {
     ZONES
         .binary_search_by(|(n, _)| n.as_bytes().cmp(name.as_bytes()))
         .ok()
-        .map(|i| ZONES[i].1)
+}
+
+/// The rule of the zone `name`, when the table has it.
+#[must_use]
+pub fn find(name: &str) -> Option<&'static Rule> {
+    index(name).map(|i| ZONES[i].1)
 }

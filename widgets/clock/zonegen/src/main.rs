@@ -382,13 +382,17 @@ fn render(release: &str, kept: &[(String, Rule)], left_out: &[String]) -> String
     }
     s.push_str("];\n\n");
     s.push_str(
-        "/// The rule of the zone `name`, when the table has it.\n\
+        "/// The index in [`ZONES`] of the zone `name`, when the table has it.\n\
          #[must_use]\n\
-         pub fn find(name: &str) -> Option<&'static Rule> {\n    \
+         pub fn index(name: &str) -> Option<usize> {\n    \
          ZONES\n        \
          .binary_search_by(|(n, _)| n.as_bytes().cmp(name.as_bytes()))\n        \
-         .ok()\n        \
-         .map(|i| ZONES[i].1)\n\
+         .ok()\n\
+         }\n\n\
+         /// The rule of the zone `name`, when the table has it.\n\
+         #[must_use]\n\
+         pub fn find(name: &str) -> Option<&'static Rule> {\n    \
+         index(name).map(|i| ZONES[i].1)\n\
          }\n",
     );
     s
