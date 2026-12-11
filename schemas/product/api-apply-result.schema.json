@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ApplyResult",
+  "description": "The answer to an apply.",
+  "type": "object",
+  "properties": {
+    "applied_at": {
+      "description": "When it was applied, RFC 3339 in UTC.",
+      "type": "string"
+    },
+    "pushed": {
+      "description": "Whether the push was handed to an open connection; false when the board is not connected,\nin which case it receives the screen when it next connects.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "applied_at",
+    "pushed"
+  ]
+}

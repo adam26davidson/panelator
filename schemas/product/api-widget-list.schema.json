@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WidgetList",
+  "description": "`GET /api/v0/widgets`: the catalogue, ordered by namespace, name and version.",
+  "type": "object",
+  "properties": {
+    "widgets": {
+      "description": "The manifests.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/WidgetManifest"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "widgets"
+  ],
+  "$defs": {
+    "EventDeclaration": {
+      "description": "An event the widget emits.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The event's name.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "FeedDeclaration": {
+      "description": "A data feed the widget declares.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The feed's name.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "Size": {
+      "description": "A size in LEDs, each side 1 to 4096.",
+      "type": "object",
+      "properties": {
+        "height": {
+          "description": "Height in LEDs, 1 to 4096.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 4096,
+          "minimum": 1
+        },
+        "width": {
+          "description": "Width in LEDs, 1 to 4096.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 4096,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ]
+    },
+    "SizeConstraints": {
+      "description": "The sizes a widget can be placed at.",
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "The size a new placement gets.",
+          "$ref": "#/$defs/Size"
+        },
+        "max": {
+          "description": "The largest size.",
+          "$ref": "#/$defs/Size"
+        },
+        "min": {
+          "description": "The smallest size.",
+          "$ref": "#/$defs/Size"
+        },
+        "resizable": {
+          "description": "Whether a placement may have another size than `default`.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max",
+        "default",
+        "resizable"
+      ]
+    },
+    "WidgetManifest": {
+      "description": "A widget's manifest (product spec 10).",
+      "type": "object",
+      "properties": {
+        "abi": {
+          "description": "The ABI version the widget is built for, as spec 107 AC-2 writes it (`0.1`).",
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,4})\\.(0|[1-9][0-9]{0,4})$"
+        },
+        "config_schema": {
+          "description": "The JSON Schema of its config.",
+          "type": "object",
+          "additionalProperties": true
+        },
+        "config_ui": {
+          "description": "Reserved for custom config UI (product spec 7.4): absent or `null` in v0.",
+          "type": "null"
+        },
+        "events": {
+          "description": "The events it emits, at most 16; empty when it emits none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EventDeclaration"
+          },
+          "maxItems": 16
+        },
+        "feeds": {
+          "description": "The data feeds it declares, at most 16.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FeedDeclaration"
+          },
+          "maxItems": 16
+        },
+        "license": {
+          "description": "The licence's SPDX expression, 1 to 64 bytes.",
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "name": {
+          "description": "The widget's name within its namespace.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+        },
+        "namespace": {
+          "description": "The widget's namespace.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+        },
+        "size": {
+          "description": "The sizes it can be placed at.",
+          "$ref": "#/$defs/SizeConstraints"
+        },
+        "storage_bytes": {
+          "description": "The key-value storage it uses, in bytes.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "update_hz": {
+          "description": "Updates per second, 0 to 60: 0 for \"on data change only\".",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 60,
+          "minimum": 0
+        },
+        "version": {
+          "description": "The widget's version.",
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "namespace",
+        "name",
+        "version",
+        "license",
+        "abi",
+        "size",
+        "update_hz",
+        "feeds",
+        "events",
+        "storage_bytes",
+        "config_schema"
+      ]
+    }
+  }
+}

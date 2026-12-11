@@ -3,11 +3,13 @@
 
 use std::fmt;
 
-use serde::Serialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// One entry of a list of validation failures. A validation that fails returns every problem it
 /// finds, not only the first.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Problem {
     /// The JSON Pointer (RFC 6901) to the offending value, `""` for the whole value.
     pub pointer: String,

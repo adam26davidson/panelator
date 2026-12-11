@@ -1,0 +1,114 @@
+{
+  "widgets": [
+    {
+      "namespace": "example",
+      "name": "digital-clock",
+      "version": "1.0.0",
+      "license": "MIT",
+      "abi": "0.1",
+      "size": {
+        "min": {
+          "width": 64,
+          "height": 32
+        },
+        "max": {
+          "width": 64,
+          "height": 32
+        },
+        "default": {
+          "width": 64,
+          "height": 32
+        },
+        "resizable": false
+      },
+      "update_hz": 1,
+      "feeds": [],
+      "events": [],
+      "storage_bytes": 0,
+      "config_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "enum": [
+              "12h",
+              "24h"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "namespace": "example",
+      "name": "weather-ticker",
+      "version": "0.3.1-beta.1",
+      "license": "Apache-2.0 OR MIT",
+      "abi": "0.1",
+      "size": {
+        "min": {
+          "width": 32,
+          "height": 16
+        },
+        "max": {
+          "width": 256,
+          "height": 64
+        },
+        "default": {
+          "width": 96,
+          "height": 32
+        },
+        "resizable": true
+      },
+      "update_hz": 30,
+      "feeds": [
+        {
+          "name": "weather"
+        },
+        {
+          "name": "forecast"
+        }
+      ],
+      "events": [
+        {
+          "name": "tapped"
+        },
+        {
+          "name": "alert-raised"
+        }
+      ],
+      "storage_bytes": 4096,
+      "config_schema": {
+        "properties": {
+          "city": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "thresholds": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "units": {
+            "properties": {
+              "temperature": {
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              },
+              "wind": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "city"
+        ],
+        "type": "object"
+      }
+    }
+  ]
+}
