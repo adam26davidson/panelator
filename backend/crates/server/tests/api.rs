@@ -657,3 +657,16 @@ async fn an_unreachable_store_is_unavailable(pool: PgPool) {
     assert_eq!(h.status, 503);
     backend.stop().await;
 }
+
+/// The image's catalogue: every `widgets/*/manifest.json` of the repository loads (spec 217 AC-15,
+/// AC-21).
+#[tokio::test]
+async fn the_built_in_manifests_load() {
+    let widgets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../widgets");
+    let catalogue = Catalogue::load(&widgets).expect("the built-in manifests");
+    let expected = std::fs::read_dir(&widgets)
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().path().join("manifest.json").is_file())
+        .count();
+    assert_eq!(catalogue.manifests().len(), expected);
+}
