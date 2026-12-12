@@ -21,10 +21,16 @@ impl BoardStore for RelayStore {
                 .map_err(|e| StoreError(e.to_string()))?;
             Ok(match outcome {
                 HelloOutcome::Released => Welcome::Released,
-                HelloOutcome::Board { id, name, applied } => Welcome::Board {
+                HelloOutcome::Board {
+                    id,
+                    name,
+                    applied,
+                    timezone,
+                } => Welcome::Board {
                     id: id.to_string(),
                     name,
                     applied,
+                    zone: zone_of(timezone),
                 },
             })
         })

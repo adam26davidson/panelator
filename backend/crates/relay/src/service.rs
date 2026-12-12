@@ -25,14 +25,14 @@ use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use panelator_wire::{
     Auth, BackendMessage, BoardMessage, BoardScreen, Challenge, ClaimCode, Claimed, ConfigPush,
-    DecodeError, Hello, Panel, ScreenConfig, base64url, decode_base64url, decode_board_message,
-    encode,
+    DecodeError, Hello, MAX_UNIX_MS, Panel, ScreenConfig, Time, base64url, decode_base64url,
+    decode_board_message, encode,
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use tokio::sync::{Notify, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, interval_at, sleep_until, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep_until, timeout};
 
 /// The largest frame or message a board may send, in bytes (AC-11 b).
 pub const MAX_FRAME: usize = 65536;
@@ -104,6 +104,26 @@ impl std::error::Error for StoreError {}
 /// A boxed future, so the trait can be used as an object.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// A board's timezone and its POSIX TZ rule (spec 233 AC-12): the server knows the tz database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Zone {
+    /// The zone name.
+    pub timezone: String,
+    /// The zone's rule.
+    pub rule: String,
+}
+
+/// The backend's clock: milliseconds since the Unix epoch, read when a `time` frame is written.
+pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+/// The system clock, held to the largest `unix_ms` a `time` carries.
+fn system_clock() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(MAX_UNIX_MS))
+        .min(MAX_UNIX_MS)
+}
+
 /// What the store says of a key that passed the challenge.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Welcome {
@@ -117,6 +137,8 @@ pub enum Welcome {
         name: Option<String>,
         /// Its applied config.
         applied: Option<ScreenConfig>,
+        /// Its timezone and the zone's rule (spec 233 AC-9).
+        zone: Zone,
     },
 }
 
@@ -138,6 +160,10 @@ pub trait BoardStore: Send + Sync + 'static {
         &'a self,
         key: &'a BoardKey,
     ) -> BoxFuture<'a, Result<Option<ScreenConfig>, StoreError>>;
+
+    /// Reads the board's timezone and rule again, for a `time` sent because the timezone was set
+    /// (spec 233 AC-10 d).
+    fn zone<'a>(&'a self, key: &'a BoardKey) -> BoxFuture<'a, Result<Zone, StoreError>>;
 }
 
 /// The relay's limits and intervals; a test may shorten the intervals.
@@ -155,6 +181,8 @@ pub struct RelayConfig {
     pub idle_timeout: Duration,
     /// For a close frame to be written before the writer is given up.
     pub close_grace: Duration,
+    /// Between the `time` messages of a connection (spec 233 AC-11): 3600 s.
+    pub time_interval: Duration,
 }
 
 impl Default for RelayConfig {
@@ -166,6 +194,7 @@ impl Default for RelayConfig {
             ping_interval: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(30),
             close_grace: Duration::from_secs(1),
+            time_interval: Duration::from_secs(3600),
         }
     }
 }
@@ -184,6 +213,9 @@ impl Push {
     }
 }
 
+/// A request for a `time` carrying the store's zone: at most one waits (spec 233 AC-10 c).
+type TimeRequest = Push;
+
 enum Ctl {
     Ping,
     Send(Bytes),
@@ -193,6 +225,7 @@ enum Ctl {
 struct Entry {
     id: u64,
     push: Arc<Push>,
+    time: Arc<TimeRequest>,
     replaced: Arc<Notify>,
     released: Arc<Notify>,
     ctl: mpsc::Sender<Ctl>,
@@ -208,6 +241,8 @@ struct Boards {
     /// How many applies were announced per key, to catch one that lands between a hello's read
     /// of the store and the connection's registration.
     applies: HashMap<BoardKey, u64>,
+    /// The same for timezone writes (spec 233 AC-10 d).
+    zone_writes: HashMap<BoardKey, u64>,
 }
 
 struct Inner {
@@ -219,6 +254,7 @@ struct Inner {
     unknown_frames: AtomicU64,
     stop: watch::Sender<bool>,
     rng: SystemRandom,
+    clock: Clock,
 }
 
 /// The relay service. Cheap to clone.
@@ -231,6 +267,12 @@ impl Relay {
     /// A relay over `store`.
     #[must_use]
     pub fn new(store: Arc<dyn BoardStore>, cfg: RelayConfig) -> Self {
+        Self::with_clock(store, cfg, Arc::new(system_clock))
+    }
+
+    /// A relay over `store` whose `time` messages read `clock` (a test sets it).
+    #[must_use]
+    pub fn with_clock(store: Arc<dyn BoardStore>, cfg: RelayConfig, clock: Clock) -> Self {
         Self {
             inner: Arc::new(Inner {
                 store,
@@ -241,6 +283,7 @@ impl Relay {
                 unknown_frames: AtomicU64::new(0),
                 stop: watch::channel(false).0,
                 rng: SystemRandom::new(),
+                clock,
             }),
         }
     }
@@ -280,6 +323,21 @@ impl Relay {
         match boards.connected.get(key) {
             Some(entry) => {
                 entry.push.request();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Asks for a `time` with the board's timezone, read from the store when it is written, and
+    /// says whether an open connection took it (spec 233 AC-7).
+    #[must_use]
+    pub fn notify_timezone(&self, key: &BoardKey) -> bool {
+        let mut boards = self.boards();
+        *boards.zone_writes.entry(*key).or_default() += 1;
+        match boards.connected.get(key) {
+            Some(entry) => {
+                entry.time.request();
                 true
             }
             None => false,
@@ -519,6 +577,9 @@ struct Writer {
     sink: SplitSink<WebSocket, Message>,
     ctl: mpsc::Receiver<Ctl>,
     push: Arc<Push>,
+    time: Arc<TimeRequest>,
+    /// The zone the connection last carried, and what the hourly `time` repeats.
+    zone: Zone,
     /// Told when the applied screen could not be read for a push: the reader then ends the
     /// connection with 1011, so the board reconnects and is sent the screen after its hello.
     store_failed: Arc<Notify>,
@@ -532,6 +593,17 @@ impl Writer {
         }
     }
 
+    /// Writes a `time` with the clock read now and the connection's zone.
+    async fn send_time(&mut self) -> bool {
+        let frame = Bytes::from(encode(&BackendMessage::Time(Time {
+            unix_ms: (self.relay.inner.clock)().min(MAX_UNIX_MS),
+            timezone: self.zone.timezone.clone(),
+            rule: self.zone.rule.clone(),
+        })));
+        tracing::debug!(board = %self.board, timezone = %self.zone.timezone, "sending the time");
+        self.sink.send(Message::Binary(frame)).await.is_ok()
+    }
+
     async fn run(mut self, first: Bytes, initial: Option<ScreenConfig>) {
         if self.sink.send(Message::Binary(first)).await.is_err() {
             return;
@@ -539,6 +611,12 @@ impl Writer {
         if !self.send_push(initial.as_ref()).await {
             return;
         }
+        if !self.send_time().await {
+            return;
+        }
+        let every = self.relay.inner.cfg.time_interval;
+        let mut hourly = interval_at(Instant::now() + every, every);
+        hourly.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut failed = false;
         loop {
             tokio::select! {
@@ -556,6 +634,29 @@ impl Writer {
                     }
                     None => return,
                 },
+                _ = hourly.tick() => {
+                    // The hourly time repeats the zone the connection last carried (AC-11).
+                    if !self.send_time().await { return }
+                }
+                () = self.time.wake.notified(), if !failed => {
+                    if !self.time.wanted.swap(false, Ordering::SeqCst) {
+                        continue;
+                    }
+                    match self.relay.inner.store.zone(&self.key).await {
+                        Ok(zone) => {
+                            self.zone = zone;
+                            if !self.send_time().await { return }
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                board = %self.board,
+                                "reading the timezone failed, closing the connection: {e}"
+                            );
+                            failed = true;
+                            self.store_failed.notify_one();
+                        }
+                    }
+                }
                 () = self.push.wake.notified(), if !failed => {
                     if !self.push.wanted.swap(false, Ordering::SeqCst) {
                         continue;
@@ -621,7 +722,13 @@ async fn run(relay: Relay, mut socket: WebSocket) {
     let Some(key) = verify_auth(&auth, &nonce) else {
         return close_now(socket, CLOSE_BAD_SIGNATURE, cfg.close_grace).await;
     };
-    let seen = relay.boards().applies.get(&key).copied().unwrap_or(0);
+    let (seen, seen_zone) = {
+        let boards = relay.boards();
+        (
+            boards.applies.get(&key).copied().unwrap_or(0),
+            boards.zone_writes.get(&key).copied().unwrap_or(0),
+        )
+    };
     let welcome = match relay.inner.store.hello(&key, &hello).await {
         Ok(welcome) => welcome,
         Err(e) => {
@@ -629,7 +736,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
             return close_now(socket, 1011, cfg.close_grace).await;
         }
     };
-    let (board, name, initial) = match welcome {
+    let (board, name, initial, zone) = match welcome {
         Welcome::Released => {
             let frame = Bytes::from(encode(&BackendMessage::FactoryReset));
             let _ = timeout(cfg.close_grace, socket.send(Message::Binary(frame))).await;
@@ -638,10 +745,16 @@ async fn run(relay: Relay, mut socket: WebSocket) {
             }
             return close_now(socket, 1000, cfg.close_grace).await;
         }
-        Welcome::Board { id, name, applied } => (id, name, applied),
+        Welcome::Board {
+            id,
+            name,
+            applied,
+            zone,
+        } => (id, name, applied, zone),
     };
     let id = relay.inner.next_id.fetch_add(1, Ordering::Relaxed);
     let push = Arc::new(Push::default());
+    let time = Arc::new(TimeRequest::default());
     let replaced = Arc::new(Notify::new());
     let released = Arc::new(Notify::new());
     let store_failed = Arc::new(Notify::new());
@@ -664,6 +777,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
             Entry {
                 id,
                 push: push.clone(),
+                time: time.clone(),
                 replaced: replaced.clone(),
                 released: released.clone(),
                 ctl: ctl_tx.clone(),
@@ -678,6 +792,9 @@ async fn run(relay: Relay, mut socket: WebSocket) {
         }
         if boards.applies.get(&key).copied().unwrap_or(0) != seen {
             push.request();
+        }
+        if boards.zone_writes.get(&key).copied().unwrap_or(0) != seen_zone {
+            time.request();
         }
         Bytes::from(frame)
     };
@@ -698,6 +815,8 @@ async fn run(relay: Relay, mut socket: WebSocket) {
             sink,
             ctl: ctl_rx,
             push,
+            time,
+            zone,
             store_failed: store_failed.clone(),
         }
         .run(first_frame, initial),

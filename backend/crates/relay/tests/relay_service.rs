@@ -5,14 +5,14 @@
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use panelator_relay::service::{
     BoardKey, BoardStore, BoxFuture, CLOSE_BAD_SIGNATURE, CLOSE_REPLACED, Relay, RelayConfig,
-    StoreError, Welcome, signed_bytes, verify_auth,
+    StoreError, Welcome, Zone, signed_bytes, verify_auth,
 };
 use panelator_wire::{
     Auth, BackendMessage, BoardMessage, Hello, Panel, ScreenConfig, base64url,
@@ -153,6 +153,23 @@ struct TestStore {
     fail_applied_once: AtomicBool,
     /// When set, each read of the applied screen waits for a permit.
     gate: Option<Arc<Semaphore>>,
+    /// The board's zone; UTC when `None`.
+    zone: Mutex<Option<Zone>>,
+    /// How many times the zone was read again.
+    zone_reads: AtomicUsize,
+    /// When set, the next read of the zone fails, once.
+    fail_zone_once: AtomicBool,
+    /// When set, `hello` fails when the zone is read (spec 233 AC-12).
+    fail_hello_zone: AtomicBool,
+    /// When set, `hello` waits for a permit after it has read the zone.
+    hello_gate: Option<Arc<Semaphore>>,
+}
+
+fn zone(timezone: &str, rule: &str) -> Zone {
+    Zone {
+        timezone: timezone.into(),
+        rule: rule.into(),
+    }
 }
 
 impl TestStore {
@@ -161,6 +178,16 @@ impl TestStore {
     }
     fn claim(&self, name: &str) {
         *self.name.lock().unwrap() = Some(name.to_owned());
+    }
+    fn set_zone(&self, zone: Zone) {
+        *self.zone.lock().unwrap() = Some(zone);
+    }
+    fn current_zone(&self) -> Zone {
+        self.zone
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| zone("UTC", "UTC0"))
     }
     fn hello_count(&self) -> usize {
         self.hellos.lock().unwrap().len()
@@ -180,12 +207,20 @@ impl BoardStore for TestStore {
             if self.released.lock().unwrap().contains(key) {
                 return Ok(Welcome::Released);
             }
+            if self.fail_hello_zone.load(Ordering::SeqCst) {
+                return Err(StoreError("the zone cannot be read".into()));
+            }
             self.hellos.lock().unwrap().push((*key, hello.clone()));
-            Ok(Welcome::Board {
+            let welcome = Welcome::Board {
                 id: "board-1".into(),
                 name: self.name.lock().unwrap().clone(),
                 applied: self.applied.lock().unwrap().clone(),
-            })
+                zone: self.current_zone(),
+            };
+            if let Some(gate) = &self.hello_gate {
+                gate.acquire().await.unwrap().forget();
+            }
+            Ok(welcome)
         })
     }
 
@@ -210,6 +245,16 @@ impl BoardStore for TestStore {
             Ok(self.applied.lock().unwrap().clone())
         })
     }
+
+    fn zone<'a>(&'a self, _key: &'a BoardKey) -> BoxFuture<'a, Result<Zone, StoreError>> {
+        Box::pin(async move {
+            self.zone_reads.fetch_add(1, Ordering::SeqCst);
+            if self.fail_zone_once.swap(false, Ordering::SeqCst) {
+                return Err(StoreError("the pool timed out".into()));
+            }
+            Ok(self.current_zone())
+        })
+    }
 }
 
 fn fast() -> RelayConfig {
@@ -220,6 +265,7 @@ fn fast() -> RelayConfig {
         ping_interval: Duration::from_secs(60),
         idle_timeout: Duration::from_secs(60),
         close_grace: Duration::from_millis(500),
+        time_interval: Duration::from_secs(3600),
     }
 }
 
@@ -288,6 +334,14 @@ async fn handshake(addr: SocketAddr, client: &Client) -> Ws {
     let nonce = challenge(&mut ws).await;
     send(&mut ws, client.auth(&nonce)).await;
     ws
+}
+
+/// The next frame, which must be a `time`.
+async fn time_frame(ws: &mut Ws) -> panelator_wire::Time {
+    match decode_backend_message(&binary(ws).await).unwrap() {
+        BackendMessage::Time(t) => t,
+        other => panic!("expected a time, got {other:?}"),
+    }
 }
 
 async fn code_of(ws: &mut Ws) -> String {
@@ -575,6 +629,7 @@ async fn an_unclaimed_board_is_sent_a_code_and_a_claimed_one_its_name_then_the_p
     let mut ws = handshake(addr, &client).await;
     let code = code_of(&mut ws).await;
     assert_eq!(code.len(), 9);
+    time_frame(&mut ws).await;
     assert!(code.bytes().enumerate().all(|(i, c)| if i == 4 {
         c == b'-'
     } else {
@@ -606,6 +661,7 @@ async fn an_unclaimed_board_is_sent_a_code_and_a_claimed_one_its_name_then_the_p
         binary(&mut ws).await,
         fixture("config-push-one-placement.cbor")
     );
+    time_frame(&mut ws).await;
     assert_eq!(next(&mut ws, Duration::from_millis(200)).await, None);
 }
 
@@ -616,6 +672,7 @@ async fn codes_are_new_per_connection_and_die_with_it() {
     let client = Client::generate();
     let mut first = handshake(addr, &client).await;
     let one = code_of(&mut first).await;
+    time_frame(&mut first).await;
     let mut second = handshake(addr, &client).await;
     let two = code_of(&mut second).await;
     assert_ne!(one, two);
@@ -644,6 +701,7 @@ async fn release_sends_factory_reset_and_closes() {
     assert!(!relay.release(&client.public));
     let mut ws = handshake(addr, &client).await;
     let code = code_of(&mut ws).await;
+    time_frame(&mut ws).await;
     assert!(relay.release(&client.public));
     assert_eq!(
         decode_backend_message(&binary(&mut ws).await),
@@ -665,6 +723,7 @@ async fn a_failed_read_for_a_push_closes_with_1011_and_the_board_gets_it_on_reco
     let mut ws = handshake(addr, &client).await;
     let _ = binary(&mut ws).await;
     assert_eq!(binary(&mut ws).await, fixture("config-push-empty.cbor"));
+    time_frame(&mut ws).await;
     // Screen B is applied, and the writer's read of it fails once.
     store.set(Some(config_fixture("screen-config-one-placement.json")));
     store.fail_applied_once.store(true, Ordering::SeqCst);
@@ -678,6 +737,7 @@ async fn a_failed_read_for_a_push_closes_with_1011_and_the_board_gets_it_on_reco
         binary(&mut ws).await,
         fixture("config-push-one-placement.cbor")
     );
+    time_frame(&mut ws).await;
     assert!(relay.is_connected(&client.public));
 }
 
@@ -689,6 +749,7 @@ async fn nothing_is_pushed_for_another_panel_or_no_screen() {
     let client = Client::generate();
     let mut ws = handshake(addr, &client).await;
     let _ = binary(&mut ws).await;
+    time_frame(&mut ws).await;
     assert_eq!(next(&mut ws, Duration::from_millis(300)).await, None);
     store.set(Some(config_fixture("screen-config-three-placements.json")));
     assert!(relay.notify_applied(&client.public));
@@ -733,6 +794,7 @@ async fn frames_after_the_auth() {
         let client = Client::generate();
         let mut ws = handshake(addr, &client).await;
         let _ = code_of(&mut ws).await;
+        time_frame(&mut ws).await;
         ws.send(message).await.unwrap();
         match expect {
             Some(code) => assert_eq!(close_code(&mut ws).await, code, "{what}"),
@@ -776,6 +838,7 @@ async fn a_newer_connection_replaces_the_earlier_with_4001() {
     let client = Client::generate();
     let mut first = handshake(addr, &client).await;
     let _ = code_of(&mut first).await;
+    time_frame(&mut first).await;
     let mut second = connect(addr).await;
     send(&mut second, hello_frame(64, 32)).await;
     let nonce = challenge(&mut second).await;
@@ -799,6 +862,7 @@ async fn pushes_go_one_at_a_time_and_the_last_is_the_store_s() {
     let client = Client::generate();
     let mut ws = handshake(addr, &client).await;
     let _ = binary(&mut ws).await;
+    time_frame(&mut ws).await;
     assert_eq!(next(&mut ws, Duration::from_millis(200)).await, None);
 
     // The first push is decided and its read of the store is held at the gate.
@@ -836,6 +900,7 @@ async fn shutdown_closes_with_1001() {
     let client = Client::generate();
     let mut ws = handshake(addr, &client).await;
     let _ = code_of(&mut ws).await;
+    time_frame(&mut ws).await;
     let r = relay.clone();
     let stopping = tokio::spawn(async move { r.shutdown().await });
     assert_eq!(close_code(&mut ws).await, 1001);
@@ -856,4 +921,216 @@ fn a_typed_code_is_read_as_the_panel_shows_it() {
     assert_eq!(normalize_code("7K2M-9QXDD"), None);
     assert_eq!(normalize_code("UUUU-UUUU"), None);
     assert_eq!(normalize_code("7K2M-9QX\u{e9}"), None);
+}
+
+// ---- spec 233: the board's time -------------------------------------------------------------
+
+const BERLIN: (&str, &str) = ("Europe/Berlin", "CET-1CEST,M3.5.0,M10.5.0/3");
+
+/// A clock the test sets, and how many times the relay read it.
+#[derive(Clone, Default)]
+struct TestClock {
+    now: Arc<std::sync::atomic::AtomicU64>,
+    reads: Arc<AtomicUsize>,
+}
+
+impl TestClock {
+    fn set(&self, ms: u64) {
+        self.now.store(ms, Ordering::SeqCst);
+    }
+    fn clock(&self) -> panelator_relay::service::Clock {
+        let (now, reads) = (self.now.clone(), self.reads.clone());
+        Arc::new(move || {
+            reads.fetch_add(1, Ordering::SeqCst);
+            now.load(Ordering::SeqCst)
+        })
+    }
+}
+
+async fn start_clock(
+    store: Arc<TestStore>,
+    cfg: RelayConfig,
+    clock: &TestClock,
+) -> (Relay, SocketAddr) {
+    let relay = Relay::with_clock(store, cfg, clock.clock());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = relay.router();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (relay, addr)
+}
+
+fn berlin() -> Zone {
+    zone(BERLIN.0, BERLIN.1)
+}
+
+#[tokio::test]
+async fn time_follows_the_frames_sent_on_connecting() {
+    // AC-9, with a config push: the name, the push, then the time.
+    let store = Arc::new(TestStore::default());
+    store.claim("Kitchen");
+    store.set(Some(config_fixture("screen-config-one-placement.json")));
+    store.set_zone(berlin());
+    let clock = TestClock::default();
+    clock.set(1_798_761_600_000);
+    let (_relay, addr) = start_clock(store.clone(), fast(), &clock).await;
+    let mut ws = handshake(addr, &Client::generate()).await;
+    assert!(matches!(
+        decode_backend_message(&binary(&mut ws).await),
+        Ok(BackendMessage::Claimed(_))
+    ));
+    assert_eq!(
+        binary(&mut ws).await,
+        fixture("config-push-one-placement.cbor")
+    );
+    assert_eq!(
+        binary(&mut ws).await,
+        fixture("time-europe-berlin.cbor"),
+        "the time of the fixture: the store's zone and its rule"
+    );
+    assert_eq!(next(&mut ws, Duration::from_millis(200)).await, None);
+
+    // Without a push, an unclaimed board: its code, then the time of the default zone.
+    let store = Arc::new(TestStore::default());
+    let (_relay, addr) = start_clock(store, fast(), &clock).await;
+    let mut ws = handshake(addr, &Client::generate()).await;
+    let _ = code_of(&mut ws).await;
+    let t = time_frame(&mut ws).await;
+    assert_eq!((t.timezone.as_str(), t.rule.as_str()), ("UTC", "UTC0"));
+    assert_eq!(t.unix_ms, 1_798_761_600_000);
+}
+
+#[tokio::test]
+async fn the_clock_is_read_at_the_write_and_a_newer_request_replaces_the_older() {
+    // AC-10 a, c, e: the writer is held at a push's read of the store while two timezone
+    // requests arrive and the clock moves; the push is written first, then one time carrying
+    // the newest zone and the clock as it is then.
+    let gate = Arc::new(Semaphore::new(0));
+    let store = Arc::new(TestStore {
+        gate: Some(gate.clone()),
+        ..TestStore::default()
+    });
+    store.claim("Kitchen");
+    let clock = TestClock::default();
+    clock.set(1000);
+    let (relay, addr) = start_clock(store.clone(), fast(), &clock).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let _ = binary(&mut ws).await;
+    assert_eq!(time_frame(&mut ws).await.unix_ms, 1000);
+    store.set(Some(config_at(1)));
+    assert!(relay.notify_applied(&client.public));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    store.set_zone(zone("Asia/Kolkata", "IST-5:30"));
+    assert!(relay.notify_timezone(&client.public));
+    store.set_zone(berlin());
+    assert!(relay.notify_timezone(&client.public));
+    clock.set(5000);
+    gate.add_permits(10);
+    assert!(matches!(
+        decode_backend_message(&binary(&mut ws).await),
+        Ok(BackendMessage::ConfigPush(_))
+    ));
+    let t = time_frame(&mut ws).await;
+    assert_eq!(
+        (t.unix_ms, t.timezone.as_str(), t.rule.as_str()),
+        (5000, BERLIN.0, BERLIN.1)
+    );
+    assert_eq!(next(&mut ws, Duration::from_millis(300)).await, None);
+    // A board that is not connected is not sent anything.
+    assert!(!relay.notify_timezone(&Client::generate().public));
+}
+
+#[tokio::test]
+async fn the_last_time_carries_the_stores_zone_after_a_write_racing_a_connection() {
+    // AC-10 d: the zone is written after the hello read it and before the connection is
+    // registered, so the write finds no connection to notify.
+    let gate = Arc::new(Semaphore::new(0));
+    let store = Arc::new(TestStore {
+        hello_gate: Some(gate.clone()),
+        ..TestStore::default()
+    });
+    store.claim("Kitchen");
+    let clock = TestClock::default();
+    let (relay, addr) = start_clock(store.clone(), fast(), &clock).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    while store.hello_count() == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    store.set_zone(berlin());
+    assert!(!relay.notify_timezone(&client.public), "not connected yet");
+    gate.add_permits(1);
+    let _ = binary(&mut ws).await;
+    assert_eq!(time_frame(&mut ws).await.timezone, "UTC");
+    let last = time_frame(&mut ws).await;
+    assert_eq!((last.timezone.as_str(), last.rule.as_str()), BERLIN);
+    assert_eq!(next(&mut ws, Duration::from_millis(300)).await, None);
+}
+
+#[tokio::test]
+async fn the_time_is_sent_again_every_interval_and_a_timezone_write_does_not_move_it() {
+    // AC-11: an interval of 600 ms; a write at 300 ms after the first time. Had the write moved
+    // the schedule, the second hourly time would come 900 ms after the first.
+    let store = Arc::new(TestStore::default());
+    store.claim("Kitchen");
+    let clock = TestClock::default();
+    let mut cfg = fast();
+    cfg.time_interval = Duration::from_millis(600);
+    let (relay, addr) = start_clock(store.clone(), cfg, &clock).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let _ = binary(&mut ws).await;
+    clock.set(1);
+    let _ = time_frame(&mut ws).await;
+    let first = std::time::Instant::now();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    clock.set(2);
+    store.set_zone(berlin());
+    assert!(relay.notify_timezone(&client.public));
+    let set = time_frame(&mut ws).await;
+    assert_eq!((set.unix_ms, set.timezone.as_str()), (2, BERLIN.0));
+    clock.set(3);
+    let second = time_frame(&mut ws).await;
+    let at_second = first.elapsed();
+    assert_eq!(
+        (second.unix_ms, second.timezone.as_str()),
+        (3, BERLIN.0),
+        "the zone the connection last carried"
+    );
+    assert!(
+        at_second < Duration::from_millis(750),
+        "the second time came {at_second:?} after the first"
+    );
+    clock.set(4);
+    let third = time_frame(&mut ws).await;
+    assert_eq!(third.unix_ms, 4);
+    assert!(first.elapsed() < Duration::from_millis(1350));
+
+    // Once the connection ends nothing more is written: the clock is not read again.
+    drop(ws);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!relay.is_connected(&client.public));
+    let reads = clock.reads.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(clock.reads.load(Ordering::SeqCst), reads);
+}
+
+#[tokio::test]
+async fn a_zone_that_cannot_be_read_closes_with_1011() {
+    // AC-12: at connection (the hello), and later (a requested time).
+    let store = Arc::new(TestStore::default());
+    store.fail_hello_zone.store(true, Ordering::SeqCst);
+    let (relay, addr) = start(store.clone(), fast()).await;
+    let mut ws = handshake(addr, &Client::generate()).await;
+    assert_eq!(close_code(&mut ws).await, 1011);
+
+    store.fail_hello_zone.store(false, Ordering::SeqCst);
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let _ = code_of(&mut ws).await;
+    let _ = time_frame(&mut ws).await;
+    store.fail_zone_once.store(true, Ordering::SeqCst);
+    assert!(relay.notify_timezone(&client.public));
+    assert_eq!(close_code(&mut ws).await, 1011);
 }

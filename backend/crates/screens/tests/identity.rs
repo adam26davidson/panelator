@@ -236,3 +236,96 @@ async fn the_sweep_keeps_what_is_held(pool: PgPool) {
         .expect("sweep");
     assert_eq!((swept.boards, swept.released_keys), (1, 0));
 }
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn a_board_reads_utc_until_its_timezone_is_set(pool: PgPool) {
+    // Spec 233 AC-5: every board the store creates reads UTC.
+    let store = Store::from_pool(pool.clone());
+    let a = account(&pool, 1).await;
+    store.hello(&key(1), "1", &PANEL).await.expect("hello");
+    let row = store.claim(a, &key(1), "kitchen").await.expect("claim");
+    assert_eq!(store.board_timezone(a, row.id).await.expect("read"), "UTC");
+    assert_eq!(
+        store.timezone_by_key(&key(1)).await.expect("read"),
+        Some("UTC".into())
+    );
+    let set = store
+        .set_timezone(a, row.id, "Europe/Berlin")
+        .await
+        .expect("set");
+    assert_eq!(set, key(1));
+    assert_eq!(
+        store.board_timezone(a, row.id).await.expect("read"),
+        "Europe/Berlin"
+    );
+    match store.hello(&key(1), "1", &PANEL).await.expect("hello") {
+        HelloOutcome::Board { timezone, .. } => assert_eq!(timezone, "Europe/Berlin"),
+        HelloOutcome::Released => panic!("released"),
+    }
+    assert_eq!(store.timezone_by_key(&key(9)).await.expect("read"), None);
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn another_accounts_board_has_no_timezone_to_read_or_set(pool: PgPool) {
+    let store = Store::from_pool(pool.clone());
+    let a = account(&pool, 1).await;
+    let b = account(&pool, 2).await;
+    store.hello(&key(1), "1", &PANEL).await.expect("hello");
+    let row = store.claim(a, &key(1), "kitchen").await.expect("claim");
+    assert!(matches!(
+        store.board_timezone(b, row.id).await,
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        store.set_timezone(b, row.id, "Asia/Kolkata").await,
+        Err(StoreError::NotFound)
+    ));
+    assert_eq!(store.board_timezone(a, row.id).await.expect("read"), "UTC");
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn the_column_refuses_an_empty_or_65_byte_name(pool: PgPool) {
+    let store = Store::from_pool(pool.clone());
+    let a = account(&pool, 1).await;
+    store.hello(&key(1), "1", &PANEL).await.expect("hello");
+    let row = store.claim(a, &key(1), "kitchen").await.expect("claim");
+    assert!(store.set_timezone(a, row.id, "").await.is_err());
+    assert!(
+        store
+            .set_timezone(a, row.id, &"a".repeat(65))
+            .await
+            .is_err()
+    );
+    assert!(store.set_timezone(a, row.id, &"a".repeat(64)).await.is_ok());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_board_created_before_the_migration_reads_utc(pool: PgPool) {
+    // The store's migrations up to spec 232's, then a board, then the rest.
+    panelator_screens::MIGRATOR
+        .run_to(20_261_213_000_000, &pool)
+        .await
+        .expect("earlier migrations");
+    sqlx::query("INSERT INTO boards (id, public_key, firmware_version, width, height) VALUES ($1, $2, '1', 64, 32)")
+        .bind(Uuid::from_u128(5))
+        .bind(key(5).as_slice())
+        .execute(&pool)
+        .await
+        .expect("board");
+    panelator_screens::MIGRATOR
+        .run(&pool)
+        .await
+        .expect("migrate");
+    let before: String = sqlx::query_scalar("SELECT timezone FROM boards WHERE id = $1")
+        .bind(Uuid::from_u128(5))
+        .fetch_one(&pool)
+        .await
+        .expect("timezone");
+    assert_eq!(before, "UTC");
+    let store = Store::from_pool(pool);
+    store.hello(&key(6), "1", &PANEL).await.expect("hello");
+    assert_eq!(
+        store.timezone_by_key(&key(6)).await.expect("read"),
+        Some("UTC".into())
+    );
+}

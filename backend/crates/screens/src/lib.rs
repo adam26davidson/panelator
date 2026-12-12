@@ -40,6 +40,8 @@ pub enum HelloOutcome {
         name: Option<String>,
         /// Its applied config.
         applied: Option<ScreenConfig>,
+        /// Its timezone, a zone name (spec 233 AC-5).
+        timezone: String,
     },
 }
 
@@ -248,7 +250,7 @@ impl Store {
                ON CONFLICT (public_key) DO UPDATE
                  SET firmware_version = EXCLUDED.firmware_version,
                      width = EXCLUDED.width, height = EXCLUDED.height, last_hello_at = now()
-               RETURNING id, name, applied_config AS "applied_config: Json<ScreenConfig>""#,
+               RETURNING id, name, timezone, applied_config AS "applied_config: Json<ScreenConfig>""#,
             Uuid::new_v4(),
             key.as_slice(),
             firmware_version,
@@ -263,6 +265,7 @@ impl Store {
                 id: r.id,
                 name: r.name,
                 applied: r.applied_config.map(|j| j.0),
+                timezone: r.timezone,
             },
         })
     }
@@ -293,6 +296,58 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.flatten().map(|j| j.0))
+    }
+
+    /// The timezone of the board with `key`, `None` when no board has it.
+    ///
+    /// # Errors
+    /// The database's failure.
+    pub async fn timezone_by_key(&self, key: &BoardKey) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar!(
+            "SELECT timezone FROM boards WHERE public_key = $1",
+            key.as_slice()
+        )
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// The timezone of the board `board` of `account` (spec 233 AC-6).
+    ///
+    /// # Errors
+    /// [`StoreError::NotFound`] for a board the account does not own, or the database's failure.
+    pub async fn board_timezone(&self, account: Uuid, board: Uuid) -> Result<String> {
+        sqlx::query_scalar!(
+            "SELECT timezone FROM boards WHERE id = $1 AND account_id = $2",
+            board,
+            account
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StoreError::NotFound)
+    }
+
+    /// Sets the timezone of the board `board` of `account`, returning the board's key (spec 233
+    /// AC-7). The caller has checked `timezone` against the tz database.
+    ///
+    /// # Errors
+    /// [`StoreError::NotFound`] for a board the account does not own, or the database's failure.
+    pub async fn set_timezone(
+        &self,
+        account: Uuid,
+        board: Uuid,
+        timezone: &str,
+    ) -> Result<BoardKey> {
+        let key = sqlx::query_scalar!(
+            "UPDATE boards SET timezone = $3 WHERE id = $1 AND account_id = $2
+             RETURNING public_key",
+            board,
+            account,
+            timezone
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StoreError::NotFound)?;
+        Ok(key_of(key))
     }
 
     /// Claims the unclaimed board with `key` for `account` under `name`, in one statement that
