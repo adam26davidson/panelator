@@ -1024,6 +1024,29 @@ describe("chain: answers (AC-18)", () => {
     const spFix = transition({ ...sp.state, stage: "fix" }, fixOk("c".repeat(40)));
     expect(spFix.state).toMatchObject({ answerQuestionId: 5, answerKind: "product" });
   });
+  it("a postponed run of an answered stage sends no failure line, keeps the answer, and the run after the wait still replies (issue #663)", () => {
+    const resumeSession = { harness: "claude" as const, model: "claude-opus-5-5", session_id: "s", worktree: "/w" };
+    const answeredSpec = at("spec", { track: "spec", specMode: "answer", answer: "Question #5: use lru", answerQuestionId: 5, answerQuestionIds: [5], answerKind: "product", resumeSession });
+    let s = answeredSpec;
+    // Every postponement, however many, is silent.
+    for (let i = 0; i < 3; i++) {
+      const w = transition(s, { type: "stage_failed", stage: "spec", reason: "429", postpone: true, until: AT });
+      expect(w.actions.filter((a) => a.type === "thread_reply")).toEqual([]);
+      expect(w.state).toMatchObject({ stage: "waiting", resumeStage: "spec", answer: "Question #5: use lru", answerQuestionId: 5, resumeSession });
+      s = transition(w.state, { type: "start" }).state;
+      expect(s).toMatchObject({ stage: "spec", answer: "Question #5: use lru", resumeSession });
+    }
+    // The real outcome after the wait gets its line: a success ...
+    const ok = transition(s, specOk(revised));
+    expect(ok.actions[0]).toEqual({ type: "thread_reply", text: "Done: recorded in PR #8" });
+    // ... or a genuine failure.
+    const failed = transition(s, { type: "stage_failed", stage: "spec", reason: "boom" });
+    expect(failed.actions[0]).toEqual({ type: "thread_reply", text: "The spec run failed; the chain retries" });
+    // The same for an answered work stage on the issue track.
+    const im = transition(at("implement", { plan, answer: "a", answerQuestionId: 5, answerKind: "capability" }), { type: "stage_failed", stage: "implement", reason: "429", postpone: true });
+    expect(im.actions.filter((a) => a.type === "thread_reply")).toEqual([]);
+    expect(im.state).toMatchObject({ stage: "waiting", answer: "a" });
+  });
 });
 
 describe("chain: answer chains and unrecorded answers (final review T3, T4, T-minor 3)", () => {

@@ -1101,7 +1101,8 @@ export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAU
    return {state:{...next.state,stage:asking,track:state.track,pr:state.pr,specMode:state.specMode,askingStage:asking,conversation:{asking,retried:false,next:{...next.state,resumeSession:null},actions:next.actions},resumeSession:state.resumeSession,timeoutRetries:0},actions:[{type:'run_stage',stage:asking,attempt:state.attempt,conversation:true}]};
   }
  }
- if(state.answer&&(event.type==='stage_ok'||event.type==='stage_failed')&&!(event.type==='stage_ok'&&'escalation' in event.result&&event.result.escalation)&&!next.actions.some(a=>a.type==='pause')&&next.state.stage!=='question-check'){
+ // Issue #663: a postponed run failed nothing and spent nothing; the answer stays in the state for the run after the wait.
+ if(state.answer&&(event.type==='stage_ok'||event.type==='stage_failed')&&!(event.type==='stage_failed'&&event.postpone)&&!(event.type==='stage_ok'&&'escalation' in event.result&&event.result.escalation)&&!next.actions.some(a=>a.type==='pause')&&next.state.stage!=='question-check'){
   const result=event.type==='stage_ok'?event.result as unknown as {pr_number?:number}:null;
   const text=event.type==='stage_failed'?`The ${event.stage} run failed; the chain retries`:event.stage==='spec'&&result?.pr_number?`Done: recorded in PR #${result.pr_number}`:'Done: continuing with your answer';
   next.actions.unshift({type:'thread_reply',text});
