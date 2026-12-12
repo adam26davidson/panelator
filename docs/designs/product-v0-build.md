@@ -287,16 +287,7 @@ changed through the backend's API.
   class: class:product
 - `specs/231-backend-accounts-and-login/spec.md` (issue #442)
 - `specs/232-board-identity-and-claiming/spec.md` (issue #443)
-- planned: firmware-provisioning
-  title: Firmware: first-boot identity, the SoftAP captive portal and the claim code on the panel
-  brief: Milestone 3 (product spec 4, 4.1, 3). On first boot generate a keypair in NVS and authenticate
-    to the relay with it. While unprovisioned, run a SoftAP captive portal and show the AP name and a QR
-    code that joins it; the portal takes WiFi credentials and, in a hidden advanced field, the backend
-    URL, defaulting to the hosted instance. After WiFi succeeds show the claim code until claimed, then
-    the board's name and a tick. A factory reset (from the web, or a physical hold) wipes key and WiFi.
-    NVS holds identity and WiFi. HIL tests cover what the rig can drive without a person.
-  after: specs/224-firmware-screen-config/spec.md, specs/232-board-identity-and-claiming/spec.md
-  class: class:product
+- `specs/235-firmware-provisioning/spec.md` (issue #444)
 - planned: web-login-and-boards
   title: Web app: login, claiming a board by its code, and the account's boards
   brief: Milestone 3 (product spec 5.1, 4, 12.3). Login screens for the three methods, a claim flow that
@@ -323,7 +314,7 @@ changed through the backend's API.
     screen with the clock, and checks the board's frame against the golden frame. It adds what the
     harness needs to drive the portal and read a frame, and writes the first full run up in `dev-logs/`.
     It changes no product behaviour; a defect it finds is a finding for the child that owns it.
-  after: firmware-provisioning, web-login-and-boards
+  after: specs/235-firmware-provisioning/spec.md, web-login-and-boards
   class: class:product
 - planned: abi-fonts-and-host-animations
   title: Widget ABI 0.2: Unifont, truffle-shuffle and the host's scroll and fade
