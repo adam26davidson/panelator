@@ -168,6 +168,15 @@ export const Json: Story = {
     const root = canvasElement.ownerDocument;
     const tab = [...root.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "JSON");
     tab?.click();
+    await new Promise((r) => setTimeout(r, 50));
+    const area = root.querySelector<HTMLTextAreaElement>("textarea");
+    if (!area) return;
+    // A text that does not parse, applied: the error with its position, the config unchanged.
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    set?.call(area, '{\n  "a": 1,\n}');
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    [...root.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === "Use this JSON")?.click();
   },
 };
 export const Loading: StoryObj = {

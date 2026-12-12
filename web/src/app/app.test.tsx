@@ -255,24 +255,35 @@ describe("nothing else changes the board (AC-19)", () => {
   it("sends no apply request for edits, saves, switching the view or the screen, or leaving", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     serve({
-      ...editorRoutes(BOARD, []),
-      "POST /api/v0/boards/b1/screens": json(201, screenOf("s9", "Screen 1")),
+      ...editorRoutes({ ...BOARD, applied: { applied_at: "2026-12-12T09:00:00Z", screen_id: "s1" } }),
+      "GET /api/v0/boards/b1/applied": json(200, {
+        ...screenOf("s1", "Alpha"),
+        applied_at: "2026-12-12T09:00:00Z",
+        screen_id: "s1",
+      }),
+      "PUT /api/v0/boards/b1/screens/s2": json(200, screenOf("s2", "Beta")),
       "GET /api/v0/boards": json(200, { boards: [BOARD] }),
     });
     await renderApp(createAppRouter, "/boards/b1");
+    await userEvent.click(await screen.findByRole("button", { name: "+ Add widget" }));
     await userEvent.click(await screen.findByRole("button", { name: "Add clock 0.1.0" }));
     const panel = await screen.findByRole("application");
     panel.focus();
     await userEvent.keyboard("{ArrowRight}{Shift>}{ArrowDown}{/Shift}");
     await userEvent.click(screen.getByRole("radio", { name: "Raw pixels" }));
+    await userEvent.click(await screen.findByRole("radio", { name: "Applied" }));
     await userEvent.click(screen.getByRole("radio", { name: "Draft" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Screen" }), "s2");
+    await screen.findByRole("heading", { level: 1, name: "Beta" });
+    await userEvent.click(await screen.findByRole("button", { name: "+ Add widget" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Add clock 0.1.0" }));
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(requests.some((r) => r.method === "POST")).toBe(true));
+    await waitFor(() => expect(requests.some((r) => r.method === "PUT")).toBe(true));
     await userEvent.click(await screen.findByRole("link", { name: /kitchen, all boards/ }));
     expect(await screen.findByRole("heading", { level: 1, name: "Boards" })).toBeTruthy();
     expect(requests.filter((r) => r.path.endsWith("/apply"))).toEqual([]);
     expect(requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`)).toEqual([
-      "POST /api/v0/boards/b1/screens",
+      "PUT /api/v0/boards/b1/screens/s2",
     ]);
   });
 });

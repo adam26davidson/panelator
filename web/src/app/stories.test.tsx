@@ -36,6 +36,22 @@ describe("the stories", () => {
     );
   });
 
+  it("shows the parse error in the editor's json story (its play runs)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const mod = files["../pages/editor/ui/Editor.stories.tsx"];
+    // biome-ignore lint/suspicious/noExplicitAny: composeStories takes any CSF module
+    const { Json } = composeStories(mod as any) as unknown as Record<
+      string,
+      ComponentType & { play?: (c: unknown) => Promise<void> }
+    >;
+    if (!Json) throw new Error("no Json story");
+    const { container } = render(<Json />);
+    await waitFor(() => expect(container.textContent).not.toBe(""));
+    await Json.play?.({ canvasElement: container });
+    expect(await screen.findByText(/Not valid JSON/)).toBeTruthy();
+    expect(screen.getByText("The config is unchanged.")).toBeTruthy();
+  });
+
   for (const [file, module] of Object.entries(files)) {
     // biome-ignore lint/suspicious/noExplicitAny: composeStories takes any CSF module
     const stories = composeStories(module as any) as Record<string, ComponentType>;
