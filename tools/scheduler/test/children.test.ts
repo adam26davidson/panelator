@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, readdirSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -392,8 +393,8 @@ describe("liftFilerBlocks through the scan (spec 066 AC-7)", () => {
     expect(gh.get(target.number).labels).toContain("blocked");
   });
 
-  it("keeps the block for an abandoned predecessor and counts an unknown number as done", async () => {
-    const gh = new FakeGh([{ number: 94, state: "closed", labels: ["abandoned"] }]);
+  it("holds the block for an open abandoned predecessor and counts an unknown number as done", async () => {
+    const gh = new FakeGh([{ number: 94, state: "open", labels: ["abandoned"] }]);
     const a = gh.add({ labels: ["blocked"] });
     await gh.comment(a.number, blockedBy("94"));
     const b = gh.add({ labels: ["blocked"] });
@@ -402,6 +403,82 @@ describe("liftFilerBlocks through the scan (spec 066 AC-7)", () => {
     expect(r.unblocked).toEqual([b.number]);
     expect(gh.get(a.number).labels).toContain("blocked");
     expect(log).toContainEqual({ kind: "filer-blocked-by-unknown", issue: b.number, blocked_by: 999 });
+  });
+
+  const triage = (...rows: object[]) => {
+    mkdirSync(dirname(paths.findingsTriage), { recursive: true });
+    writeFileSync(paths.findingsTriage, rows.map((r) => JSON.stringify(r) + "\n").join(""));
+  };
+  const rewrite = (n: number, to: number) => ({ ref: `issue:${n}`, outcome: "rewrite", issue: to });
+  const UNBUILT = " The work of an issue closed without being built does not exist: this issue's spec must not assume it.";
+
+  it("spec 218 AC-4: lifts a block on a number closed without being built", async () => {
+    const gh = new FakeGh([{ number: 94, state: "closed", labels: ["abandoned"] }]);
+    const a = gh.add({ labels: ["blocked"] });
+    await gh.comment(a.number, blockedBy("94"));
+    const r = await run(gh);
+    expect(r.unblocked).toEqual([a.number]);
+    expect(gh.get(a.number).labels).not.toContain("blocked");
+    expect(gh.comments.get(a.number)!.at(-1)!.body).toBe(
+      `Unblocked: nothing is left to wait for (#94 was closed without being built).${UNBUILT}\n\n<!-- panelator-unblocked-by:94 -->`,
+    );
+    expect(log).toContainEqual({ kind: "filer-unblocked", issue: a.number, blocked_by: [94], unbuilt: [94] });
+    expect(log).toContainEqual({ kind: "filer-blocked-by-unbuilt", issue: a.number, blocked_by: 94 });
+  });
+
+  it("spec 218 AC-4: re-points a superseded number, once, then lifts when the replacement is done", async () => {
+    const gh = new FakeGh([
+      { number: 94, state: "closed", labels: ["abandoned"] },
+      { number: 132, state: "closed" },
+      { number: 150, state: "open" },
+    ]);
+    triage(rewrite(94, 150));
+    const a = gh.add({ labels: ["blocked"] });
+    await gh.comment(a.number, blockedBy("94,132"));
+    expect((await run(gh)).unblocked).toEqual([]);
+    expect(gh.comments.get(a.number)!.at(-1)!.body).toBe(
+      "Blocked until #132, #150 are done (#94 was superseded by #150).\n\n<!-- panelator-blocked-by:132,150 -->",
+    );
+    expect(gh.get(a.number).labels).toContain("blocked");
+    expect(log).toContainEqual({ kind: "filer-block-repointed", issue: a.number, from: 94, to: 150 });
+    const n = gh.comments.get(a.number)!.length;
+    await run(gh);
+    expect(gh.comments.get(a.number)!.length).toBe(n);
+    gh.get(150).state = "closed";
+    expect((await run(gh)).unblocked).toEqual([a.number]);
+    expect(gh.comments.get(a.number)!.at(-1)!.body).toBe("Unblocked: #132, #150 are done.\n\n<!-- panelator-unblocked-by:132,150 -->");
+  });
+
+  it("spec 218 AC-4: drops an unbuilt number and keeps waiting for an open one", async () => {
+    const gh = new FakeGh([{ number: 94, state: "closed", labels: ["abandoned"] }, { number: 132, state: "open" }]);
+    const a = gh.add({ labels: ["blocked"] });
+    await gh.comment(a.number, blockedBy("94,132"));
+    await run(gh);
+    expect(gh.comments.get(a.number)!.at(-1)!.body).toBe(
+      "Blocked until #132 are done (#94 was closed without being built).\n\n<!-- panelator-blocked-by:132 -->",
+    );
+    expect(gh.get(a.number).labels).toContain("blocked");
+  });
+
+  it("spec 218 AC-4: lifts in one comment when the replacement is already done", async () => {
+    const gh = new FakeGh([{ number: 94, state: "closed", labels: ["abandoned"] }, { number: 150, state: "closed" }]);
+    triage(rewrite(94, 150));
+    const a = gh.add({ labels: ["blocked"] });
+    await gh.comment(a.number, blockedBy("94"));
+    expect((await run(gh)).unblocked).toEqual([a.number]);
+    expect(gh.comments.get(a.number)!.at(-1)!.body).toBe(
+      "Unblocked: #150 are done (#94 was superseded by #150).\n\n<!-- panelator-unblocked-by:150 -->",
+    );
+  });
+
+  it("spec 218 AC-4: an unreadable triage log skips the pass and goes to errors", async () => {
+    const gh = new FakeGh([{ number: 94, state: "closed" }]);
+    const a = gh.add({ labels: ["blocked"] });
+    await gh.comment(a.number, blockedBy("94"));
+    mkdirSync(paths.findingsTriage, { recursive: true });
+    const r = await run(gh);
+    expect(r.unblocked).toEqual([]);
+    expect(r.errors.some((e) => e.startsWith("filer blocks: "))).toBe(true);
   });
 
   it("never lifts a blocked_until block, a hand-set block, a stranger's marker or another author's issue; one failure does not stop the rest", async () => {

@@ -3,7 +3,7 @@ import type {IssueData,Question} from '../types.ts';
 import {validate} from '../schema/validate.ts';
 import {record as recordEvt} from '../events/store.ts';
 import {createIssueRecorded} from '../events/filed.ts';
-import {BLOCKED_LABEL,blockedByComment,blockedUntilComment,hasBlockedUntilMarker,isDone,latestBlockedBy,parseBlockedBy} from './blocked.ts';
+import {BLOCKED_LABEL,blockedByComment,blockedUntilComment,hasBlockedUntilMarker,isDone,isUnbuilt,latestBlockedBy,parseBlockedBy,resolveSuperseded,supersessions} from './blocked.ts';
 import {neutraliseMarkers} from '../github/markers.ts';
 import {correctionLines,correctionTargetReason} from '../chain/correction.ts';
 import {readJsonLines,recordKey,settledCursor,advisoryAttempts,isRestingDiscard,checkTriageRows,isCapabilityIssue,hasCapabilityClosedComment,ADVISORY_ATTEMPTS,CAPABILITY_MARKER,CAPABILITY_TITLE,CAPABILITY_CLOSED_MARKER,type AdvisoryFailure,type FilerDeps,type FilerInput,type TriageEntry} from './input.ts';
@@ -75,9 +75,9 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
  let all:IssueData[]|undefined;
  const allIssues=async()=>all??=await d.gh.listIssues({state:'all',labelEvents:false});
  // Issues this batch made, which the listing above does not hold, and the issue each rewrite put in its predecessor's place (spec 066 AC-3, AC-6).
- const madeNow=new Set<number>(),superseded=new Map<number,number>();
+ const madeNow=new Set<number>(),superseded=supersessions(triage),closedNow=new Set<number>();
  const created=(number:number,title:string,body:string,labels:string[])=>{madeNow.add(number);open?.push({number,title,author:d.botLogin,body,labels,state:'open',labelEvents:[],createdAt:d.now().toISOString()});return number;};
- const closed=(number:number)=>{if(open)open=open.filter(i=>i.number!==number);};
+ const closed=(number:number)=>{closedNow.add(number);if(open)open=open.filter(i=>i.number!==number);};
  const capabilityIssue=async()=>capability!==undefined?capability:(capability=(await openBotIssues()).find(i=>isCapabilityIssue(i,d.botLogin))?.number??null);
  const lastRows=()=>{const m=new Map<string,TriageEntry>();for(const t of triage)m.set(t.ref,t);return [...m.values()];};
  const heldUnderIssue=()=>lastRows().some(t=>t.held&&t.capability_issue!==undefined);
@@ -103,10 +103,12 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
    let waitsFor:number[]|undefined;
    if(dec.issue?.blocked_by) {
     waitsFor=[];
-    for(const n of [...new Set(dec.issue.blocked_by.map(n=>superseded.get(n)??n))].sort((a,b)=>a-b)) {
+    for(const n of [...new Set(dec.issue.blocked_by.map(n=>resolveSuperseded(n,superseded)))].sort((a,b)=>a-b)) {
      const dep=madeNow.has(n)?null:(await allIssues()).find(i=>i.number===n);
+     if(closedNow.has(n)){row.reason+=` (blocked_by #${n} was closed without being built)`;continue;}
      if(!madeNow.has(n)&&!dep){row.reason+=` (blocked_by #${n} does not exist)`;d.log?.({kind:'filer-blocked-by-unknown',run_id:runId,ref:dec.ref,issue:n});}
      else if(dep&&isDone(dep))row.reason+=` (blocked_by #${n} is done)`;
+     else if(dep&&isUnbuilt(dep))row.reason+=` (blocked_by #${n} was closed without being built)`;
      else waitsFor.push(n);
     }
    }
@@ -185,15 +187,16 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
     if(triage.filter(t=>t.ref===dec.ref&&t.outcome==='retry').length>=2){row.outcome='defer';row.reason='retry limit of two exhausted';break;}
     await d.gh.comment(abandoned!.issue.number,strip(`Retry: ${dec.reason}`)+`\n\n${marker}`);await d.gh.removeLabel(abandoned!.issue.number,'abandoned');row.issue=abandoned!.issue.number;break;
    case 'rewrite': {
-    row.issue=await file();await d.gh.closeIssue(abandoned!.issue.number,strip(`Superseded by #${row.issue}: ${dec.reason}`));closed(abandoned!.issue.number);
-    // The issues that waited on the old one now wait on its replacement (spec 066 AC-6).
+    row.issue=await file();
+    // The issues that waited on the old one now wait on its replacement, before the old one closes (spec 066 AC-6, spec 218 AC-3).
     const from=abandoned!.issue.number,to=row.issue;superseded.set(from,to);
     for(const i of (await openBotIssues()).filter(i=>i.number!==to&&i.labels.includes(BLOCKED_LABEL))) {
      const waits=latestBlockedBy(await d.gh.listComments(i.number),d.botLogin);
      if(!waits?.includes(from))continue;
-     await d.gh.comment(i.number,blockedByComment([...new Set(waits.map(n=>n===from?to:n))],{from,to}));
+     await d.gh.comment(i.number,blockedByComment([...new Set(waits.map(n=>n===from?to:n))],`#${from} was superseded by #${to}`));
      d.log?.({kind:'filer-block-repointed',run_id:runId,issue:i.number,from,to});
     }
+    await d.gh.closeIssue(from,strip(`Superseded by #${row.issue}: ${dec.reason}`));closed(from);
     break;
    }
    case 'close':await d.gh.closeIssue(abandoned!.issue.number,strip(dec.reason));closed(abandoned!.issue.number);row.issue=abandoned!.issue.number;break;

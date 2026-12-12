@@ -45,7 +45,7 @@ describe('the filer prompt (spec 025 AC-1)',()=>{
   const p=filer().prompt;
   expect(p).toMatch(/final message/);expect(p).not.toContain('{{result_path}}');expect(p).not.toMatch(/\bwrite (the )?json\b/i);
   expect(p).toMatch(/`issue`/);expect(p).toMatch(/rests_on_pr/);expect(p).toMatch(/rests_on_pr_closed/);
-  expect(p).toContain('"blocked_by":[');expect(p).toContain('"blocked_until":');expect(p).toContain('lifted by hand');
+  expect(p).toContain('"blocked_by":[');expect(p).toContain('"blocked_until":');expect(p).toContain('lifted by hand');expect(p).toContain('closed without being built');
  });
  it('rendering leaves the examples intact',()=>{
   const rendered=renderStandingPrompt(filer().prompt,{agent:'a',events:'e',since:'s',parameters:'p',profile_instructions:''});
