@@ -574,6 +574,7 @@ async fn a_push_screen_is_sent_after_the_hello_and_before_any_filler() {
             assert_eq!(p.screen.placements[0].id, "clock");
             assert_eq!(p.screen.placements[0].config, "{}");
         }
+        other => panic!("expected a config push, got {other:?}"),
     }
     // The filler follows.
     let next = next_binary(&mut ws).await;
