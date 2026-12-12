@@ -1,6 +1,6 @@
 export { Button, ButtonLink } from "./button";
 export { Frame } from "./frame";
-export { LedPanel, type LedPanelHandle, type Look, lookReason, useLook } from "./led-panel";
+export { LedPanel, type LedPanelHandle, type Look, useLook } from "./led-panel";
 export { Connection, Dot, Tag } from "./marks";
 export { Message } from "./message";
 export { PageHeading } from "./page-heading";

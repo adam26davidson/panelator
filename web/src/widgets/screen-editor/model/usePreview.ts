@@ -46,8 +46,6 @@ export function usePreview(config: ScreenConfig, panel: RefObject<LedPanelHandle
   const settled = useDebounced(key, REBUILD_MS);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `settled` is the serialised config
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;

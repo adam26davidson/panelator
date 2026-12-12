@@ -15,7 +15,7 @@ export type Look = "led" | "raw";
 
 const STORAGE_KEY = "panelator.look";
 /** Below this many CSS pixels per LED a disc and its gap cannot be told apart (spec 230 AC-15). */
-export const MIN_LED_SCALE = 3;
+const MIN_LED_SCALE = 3;
 
 /** The look the user chose, `led` by default, remembered in `localStorage`. */
 export function useLook(initial: Look = "led"): [Look, (look: Look) => void] {
@@ -39,7 +39,7 @@ export function useLook(initial: Look = "led"): [Look, (look: Look) => void] {
 }
 
 /** Why the LED look cannot be drawn at this scale, or null when it can. */
-export function lookReason(scale: number, webgl: boolean): string | null {
+function lookReason(scale: number, webgl: boolean): string | null {
   if (scale < MIN_LED_SCALE)
     return `LED look needs at least ${MIN_LED_SCALE} screen pixels per LED; this panel has ${scale}.`;
   if (!webgl) return "LED look is unavailable: this browser cannot create WebGL2.";
@@ -121,7 +121,8 @@ export function LedPanel({
         made = null;
       }
       if (!made) setGlFailed(true);
-      return (drawer.current = made);
+      drawer.current = made;
+      return made;
     }
     const context = el.getContext("2d");
     if (!context) return null;
@@ -130,12 +131,14 @@ export function LedPanel({
     small.height = panel.height;
     const smallContext = small.getContext("2d");
     context.imageSmoothingEnabled = false;
-    return (drawer.current = (frame) => {
+    const draw = (frame: Uint8Array | null) => {
       const rgba = frame ? toRgba(frame, panel.width, panel.height) : new Uint8Array(panel.width * panel.height * 4);
       smallContext?.putImageData(new ImageData(new Uint8ClampedArray(rgba), panel.width, panel.height), 0, 0);
       context.imageSmoothingEnabled = false;
       context.drawImage(small, 0, 0, el.width, el.height);
-    });
+    };
+    drawer.current = draw;
+    return draw;
   }, [drawn, scale, dpr, panel]);
 
   // A new canvas (look, size or ratio changed) draws the last frame again.

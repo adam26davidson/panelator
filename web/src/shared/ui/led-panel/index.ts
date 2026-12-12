@@ -1,1 +1,1 @@
-export { LedPanel, type LedPanelHandle, type Look, lookReason, useLook } from "./LedPanel";
+export { LedPanel, type LedPanelHandle, type Look, useLook } from "./LedPanel";

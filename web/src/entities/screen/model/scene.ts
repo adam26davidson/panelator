@@ -1,8 +1,15 @@
-import { type ModuleRow, moduleFor } from "@/entities/widget";
 import type { Placement, ScreenConfig } from "@/shared/api";
 
+/** One row of the module table (`entities/widget` holds the table; this is its shape). */
+interface ModuleRow {
+  namespace: string;
+  name: string;
+  version: string;
+  file: string;
+}
+
 /** A placement of the conformance profile (`sdk/conformance/README.md`). */
-export interface ScenePlacement {
+interface ScenePlacement {
   module: string;
   x: number;
   y: number;
@@ -14,7 +21,7 @@ export interface ScenePlacement {
   seed: number;
 }
 
-export interface ScreenScene {
+interface ScreenScene {
   panel: { width: number; height: number };
   placements: ScenePlacement[];
   /** The ids of the placements with no module row. */
@@ -29,7 +36,9 @@ export function screenScene(config: ScreenConfig, table: readonly ModuleRow[]): 
   const placements: ScenePlacement[] = [];
   const missing: string[] = [];
   config.placements.forEach((p, i) => {
-    const row = moduleFor(table, p.widget);
+    const row = table.find(
+      (r) => r.namespace === p.widget.namespace && r.name === p.widget.name && r.version === p.widget.version,
+    );
     if (!row) {
       missing.push(p.id);
       return;

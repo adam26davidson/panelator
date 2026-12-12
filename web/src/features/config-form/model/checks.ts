@@ -7,7 +7,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 /** The properties of a schema whose root is an object with properties, in the schema's order, else null. */
 export function rootProperties(schema: Schema | undefined): [string, Schema][] | null {
-  if (!schema || schema.type !== "object" || !isObject(schema.properties)) return null;
+  if (schema?.type !== "object" || !isObject(schema.properties)) return null;
   return Object.entries(schema.properties).map(([k, v]) => [k, isObject(v) ? v : {}]);
 }
 
