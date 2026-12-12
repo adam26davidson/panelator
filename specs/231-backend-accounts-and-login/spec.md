@@ -250,7 +250,14 @@ signed-in request* carries a session cookie that AC-11 accepts.
   `last_seen_at` and `expires_at` on and sends the cookie again. Responses
   to an allowed origin (spec 217 AC-7) also carry
   `Access-Control-Allow-Credentials: true`, so a web app served from
-  another origin of `--allowed-origin` can send the cookie.
+  another origin of `--allowed-origin` on the same site as the public URL
+  (the same scheme and registrable domain, as the Vite dev server on
+  `http://localhost:5173` is to the API on `http://localhost:8080`) can
+  send the cookie. A browser withholds a `SameSite=Lax` cookie from a
+  cross-site `fetch` whatever these headers say, so the web app and the
+  API are served from one site (section 5);
+  `backend/crates/server/README.md` says so beside `--allowed-origin` and
+  the session cookie.
 
 - AC-12. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-9: a signed-in account reads and changes only the boards it owns, and the warning says anyone who reaches the address can create an account and claim a board whose code they can see. **The API behind a session.** Given a request to any path under
   `/api/v0/` other than those under `/api/v0/auth/`, when it is not a
@@ -465,7 +472,10 @@ DELETE /api/v0/account                           -> 204 | 401
   API. An `HttpOnly` cookie keeps the session out of the page's script;
   `SameSite=Lax`, spec 217's origin rule and its JSON-only bodies together
   refuse the cross-site requests a cookie would otherwise allow, with no
-  CSRF token to carry.
+  CSRF token to carry. The same rule binds the web app: it reaches the API
+  from an origin on the API's site, never from another registrable domain,
+  and every later deployment (`web-login-and-boards`'s set-up,
+  `hosted-instance-deploy`) serves the two on one site.
 - **The userinfo endpoint, not the ID token.** Reading Google's userinfo
   with the access token, over TLS from the token exchange, gives the same
   `sub` and verified address without verifying a signed token against
