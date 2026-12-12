@@ -117,6 +117,23 @@ function judgeOutcome(events: unknown[], exitCode: number | null, timedOut: bool
   return { outcome: "ok", reason: null, apiErrorStatus, finalText };
 }
 
+/**
+ * Issue #1033: what this run spent. A resumed session's `total_cost_usd` (and `modelUsage`) carries the cost of the
+ * session's earlier runs; `model_usage_since_last_result` holds only what this process spent before each result, so the
+ * run's cost is their sum over the run's results. Without that field the total is taken as before, except that a run
+ * whose result reports no token used spent nothing, whatever the session had spent before.
+ */
+function runCost(events: unknown[], result: Rec, tokens: number): number | null {
+  const results = events.map(rec).filter((e) => e.type === "result");
+  if (results.every((r) => isObject(r.model_usage_since_last_result))) {
+    let sum = 0;
+    for (const r of results) for (const m of Object.values(r.model_usage_since_last_result as Rec)) sum += Number(rec(m).costUSD ?? 0);
+    return sum;
+  }
+  if (isObject(result.usage) && tokens === 0) return 0;
+  return typeof result.total_cost_usd === "number" ? result.total_cost_usd : null;
+}
+
 function usage(events: unknown[]): Usage {
   const assistants = events.map(rec).filter((e) => e.type === "assistant");
   const tool_calls = assistants.reduce((n, e) => {
@@ -126,12 +143,15 @@ function usage(events: unknown[]): Usage {
   const result = claudeResult(events);
   if (result) {
     const u = rec(result.usage);
-    return {
-      cost_usd: typeof result.total_cost_usd === "number" ? result.total_cost_usd : null,
+    const tokens = {
       input_tokens: Number(u.input_tokens ?? 0),
       output_tokens: Number(u.output_tokens ?? 0),
       cache_read_tokens: Number(u.cache_read_input_tokens ?? 0),
       cache_write_tokens: Number(u.cache_creation_input_tokens ?? 0),
+    };
+    return {
+      cost_usd: runCost(events, result, Object.values(tokens).reduce((a, b) => a + b, 0)),
+      ...tokens,
       turns: Number(result.num_turns ?? 0),
       tool_calls,
     };

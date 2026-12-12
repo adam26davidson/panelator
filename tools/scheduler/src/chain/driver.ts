@@ -990,7 +990,12 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   // and on which model. A resumed session or conversation keeps its model and meets a limit as a 429.
   const quota = await quotaParams(deps.parameters);
   const what = `issue:${claim.issue}`;
-  const primaryModel = state.rescueRun ? deps.cfg.rescue_model : def.model;
+  // Spec 013 section 4, issue #1033: the session's model is the one the asking session ran on (a quota fallback's, when
+  // the question was asked there), not the stage's. Resumed on the stage's model, a session asked on the fallback met
+  // the stage model's limit on every tick, and no launch decision ever moved it.
+  const sameHarness = (h: Harness): boolean => !!state.resumeSession && (state.resumeSession.harness === h || state.resumeSession.harness === deps.adapterFor(h).harness);
+  const resumedModel = !state.rescueRun && state.resumeSession && sameHarness(def.harness) ? state.resumeSession.model : null;
+  const primaryModel = state.rescueRun ? deps.cfg.rescue_model : resumedModel ?? def.model;
   const primaryHarness = state.rescueRun ? harnessForModel(primaryModel) : def.harness;
   const tier = state.rescueRun ? "strong" : def.tier;
   let firstRun: { model: string; harness: Harness } | null = null;
@@ -1146,7 +1151,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
         },
         { def, input, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,
-          resume:!fresh&&state.resumeSession&&(state.resumeSession.harness===h||state.resumeSession.harness===deps.adapterFor(h).harness)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model}:undefined }, 
+          resume:!fresh&&state.resumeSession&&sameHarness(h)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model}:undefined }, 
       );
       // I2: a killed run can leave processes behind in its scope; stop the unit (best-effort).
       if ((out.outcome === "timeout" || out.outcome === "bounds") && deps.systemdScope) await deps.stopUnit(stageUnit(runId)).catch(() => {});
@@ -1195,7 +1200,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
     throw Object.assign(new Error(`run ${r.runId} could not reach the model API: ${reason}`), status !== null && status >= 500 && status <= 599 ? { status } : {});
   };
   let out = firstRun ? await exec(firstRun.model, firstRun.harness, state.rescueRun ? "rescue-fallback" : "fallback")
-    : state.rescueRun ? await exec(deps.cfg.rescue_model, harnessForModel(deps.cfg.rescue_model), "rescue") : await exec();
+    : state.rescueRun ? await exec(deps.cfg.rescue_model, harnessForModel(deps.cfg.rescue_model), "rescue") : await exec(resumedModel ?? undefined);
   deps.log({ kind: "stage", issue: claim.issue, stage, attempt, outcome: out.outcome, reason: out.reason, run_id: out.runId, rescue: state.rescueRun || undefined, ...(firstRun ? { fallback: firstRun.model } : {}) });
   await rejectHostRefused(out);
   if (!state.conversation) await rejectTransient(out);

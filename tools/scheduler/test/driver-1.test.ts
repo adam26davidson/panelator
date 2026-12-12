@@ -528,6 +528,69 @@ describe("driver: quota (spec 013)", () => {
       expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-opus-5-5"]);
       expect(r.claim.state.stage).toBe("implement");
     }, 60_000);
+
+    describe("a resumed asking session under the stage model's limit (issue #1033)", () => {
+      const CAP: Question = { kind: "capability", question: "Can you renew the SSO login?", options: [{ label: "done", cost: "a login" }], recommendation: "done" };
+      const asking = (worktree: string, model: string) => ({ harness: "fake" as const, model, session_id: "asking-session", worktree });
+      function answeredPlan(claim: Claim, model: string): Claim {
+        const paused = { ...claim.state, stage: "paused" as const, question: CAP, askingStage: "plan" as const, resumeSession: asking(claim.worktree, model) };
+        return { ...claim, state: transition(paused, { type: "answered", answer: "done", questionId: 1 }).state };
+      }
+      const fableLimited = (paths: ReturnType<typeof statePaths>) => observeRun(paths, {
+        run_id: "u", issue: 7, stage: "plan", attempt: 1, outcome: "failed", harness: "claude", model: "claude-fable-5-2", cost_usd: 0, input_tokens: 0, output_tokens: 0,
+        cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: NOW, ended_at: NOW, events_path: "",
+      }, { outcome: "failed", reason: FABLE, apiErrorStatus: 429, finalText: null }, new Date(NOW));
+
+      it("a session asked on the fallback model resumes there, not on the limited stage model (the #970 loop)", async () => {
+        // #970: the session was asked on Opus, Fable is limited for days, and every run reported the session's cumulative
+        // cost (over the cap): each tick resumed on Fable, met the 429 and was relaunched at the next tick, for ever.
+        const w = await over({ "claude-fable-5-2": [FABLE, FABLE, FABLE], "claude-opus-5-5": [plan] });
+        await fableLimited(w.paths);
+        const c = answeredPlan(w.claim, "claude-opus-5-5");
+        await writeClaim(w.paths, c);
+        let r = await step(w.deps, c);
+        for (let i = 0; i < 2 && r.claim.state.stage === "waiting"; i++) r = await step(w.deps, at(r.claim, { stage: "plan", postponedUntil: null }));
+        expect(w.adapter.ran).toEqual(["plan:claude-opus-5-5"]);
+        expect(w.adapter.resumes).toEqual(["asking-session"]);
+        expect(r.claim.state).toMatchObject({ stage: "implement", resumeSession: null, attempt: 1 });
+        const usage = readdirSync(w.paths.usage).filter((f) => f.startsWith("7-")).map((f) => JSON.parse(readFileSync(join(w.paths.usage, f), "utf8")));
+        expect(usage).toEqual([expect.objectContaining({ model: "claude-opus-5-5", resumed_session_id: "asking-session" })]);
+      }, 60_000);
+
+      it("a session on the limited stage model that is relaunched over the cap takes the in-run fallback at its next resume, which costs nothing", async () => {
+        const w = await over({ "claude-fable-5-2": [FABLE, FABLE], "claude-opus-5-5": [plan] });
+        // The first resume did work before the limit cut it off; the next is refused before any turn (the claude adapter's cost, issue #1033).
+        const costs = [0.5, 0];
+        const base = w.adapter.usage;
+        w.adapter.usage = (e) => ({ ...base(e), cost_usd: costs.shift() ?? 0 });
+        const c = answeredPlan(w.claim, "claude-fable-5-2");
+        await writeClaim(w.paths, c);
+        let r = await step(w.deps, c);
+        expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+        expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: new Date(NOW).toISOString(), resumeSession: asking(w.claim.worktree, "claude-fable-5-2") });
+        r = await step(w.deps, at(r.claim, { stage: "plan", postponedUntil: null }));
+        // Spec 190 AC-2: the resume meets the limit at no cost and takes the in-run retry, a fresh run (spec 124 AC-3).
+        expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-fable-5-2", "plan:claude-opus-5-5"]);
+        expect(w.adapter.resumes).toEqual(["asking-session", "asking-session", undefined]);
+        expect(r.claim.state).toMatchObject({ stage: "implement", resumeSession: null, attempt: 1 });
+        expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([{ kind: "quota-fallback", issue: 7, stage: "plan", from: "claude-fable-5-2", to: "claude-opus-5-5", key: "claude:fable" }]);
+      }, 60_000);
+
+      it("a session whose own model is limited waits for that model's reset, and resumes there after it", async () => {
+        const w = await over({ "claude-opus-5-5": [OPUS, plan] });
+        const c = answeredPlan(w.claim, "claude-opus-5-5");
+        await writeClaim(w.paths, c);
+        let r = await step(w.deps, c);
+        expect(w.adapter.ran).toEqual(["plan:claude-opus-5-5"]);
+        expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T21:00:00.000Z", resumeSession: asking(w.claim.worktree, "claude-opus-5-5") });
+        w.setNow("2026-10-29T21:01:00Z");
+        r = await step(w.deps, r.claim);
+        for (let i = 0; i < 2 && w.adapter.ran.length < 2; i++) r = await step(w.deps, r.claim);
+        expect(w.adapter.ran).toEqual(["plan:claude-opus-5-5", "plan:claude-opus-5-5"]);
+        expect(w.adapter.resumes).toEqual(["asking-session", "asking-session"]);
+        expect(r.claim.state.stage).toBe("implement");
+      }, 60_000);
+    });
   });
 
   it("caps a session wait at quota.session_window as set in the parameter store (AC-1, AC-8)", async () => {
