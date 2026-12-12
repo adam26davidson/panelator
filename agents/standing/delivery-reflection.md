@@ -23,6 +23,8 @@ merge (eligible to claimed, each chain stage, fix loops, pauses on the maintaine
 queue)? Which stages fail or loop, and which issues cost the most? What do the metric trends say
 about speed, delivery, quality, spend and autonomy? Which one change would remove the largest
 bottleneck without lowering the bar (the review criteria and the tests are not to be weakened)?
+A timeline's `transitions` name the failed check and step (`failed_checks`, `failed_step`), and its
+`blocks` give each block's cause, its blocked hours and its slot wait, so a plan item about a block names them.
 Each finding becomes a plan item. Read the charter, the designs, the specs, the metric
 definitions under agents/metrics/ and the code as you need.
 

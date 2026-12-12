@@ -19,6 +19,8 @@ export interface BlockedRecord {
   checked_sha?: string | null;
   /** Spec 126 AC-3: whether that read found the check pending or without a run on `checked_sha`. */
   check_pending?: boolean;
+  /** Spec 229 AC-3: set when the condition first held; the record then waits for a free slot. */
+  ended?: { at: string; main_sha: string; by?: "age" };
 }
 
 const file = (p: StatePaths, issue: number) => join(p.blocked, `${issue}.json`);

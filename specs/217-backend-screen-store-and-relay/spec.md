@@ -109,7 +109,7 @@ sent.
 
 **The store**
 
-- AC-1. **Crates by domain.** Given the backend workspace, then it has two
+- AC-1. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-1: a third crate, `backend/crates/auth/`, gives the server its login routes and session check and reaches the store through a trait, the store keeping every SQL statement and migration. **Crates by domain.** Given the backend workspace, then it has two
   new members. `backend/crates/screens/` (`panelator-screens`) is a library
   that owns every SQL statement and migration and depends on no HTTP or
   WebSocket crate. `backend/crates/server/` (`panelator-backend`) is a
@@ -152,14 +152,14 @@ sent.
   the source whose data is missing or stale, when `backend/check.sh` runs,
   then it fails at AC-19's prepare check.
 
-- AC-4. **The one local user.** Given a board named `kitchen` sends its
+- AC-4. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-12: only a signed-in caller reads the API, and every signed-in account sees every board until `board-identity-and-claiming`. **The one local user.** Given a board named `kitchen` sends its
   first valid hello, then the store creates the board with that name, and
   every later hello under the name updates the same row. Every board in the
   store is visible to every caller of the API; no request names a user.
 
 **The process**
 
-- AC-5. **`panelator-backend serve`.** Its options, each also read from the
+- AC-5. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-4: `serve` also takes the public and web URLs, the mail sender and the two OAuth clients, with the same exit status 2 for an invalid one. **`panelator-backend serve`.** Its options, each also read from the
   environment variable named, the command line winning:
 
   | Option | Variable | Meaning, range and default |
@@ -197,7 +197,7 @@ sent.
   URL given without a certificate, or a file that does not parse as a PEM
   certificate, exits 1 naming the cause. It reads no key.
 
-- AC-6. **TLS, and no authentication, said where it is seen.** Given both
+- AC-6. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-12: API callers are authenticated by a session, and the warning says that every account can read and change every screen and anyone who reaches the address can create an account and connect as any board. **TLS, and no authentication, said where it is seen.** Given both
   TLS options, then the one listener serves TLS 1.2 and 1.3 (rustls, ALPN
   `http/1.1`, as the stub's listener does) for the relay endpoint and the
   API alike; given neither, it serves plain HTTP, for a loopback address or
@@ -293,7 +293,7 @@ sent.
 
 **The HTTP API**
 
-- AC-13. **Conventions, and the types are shared.** Every path is under
+- AC-13. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-16: the codes gain `unauthenticated` 401, `invalid_token` 401 and `too_many_requests` 429, and the API types gain `EmailLoginRequest`, `EmailVerifyRequest`, `LoginMethods` and `Account` with their schemas. **Conventions, and the types are shared.** Every path is under
   `/api/v0/`; bodies are JSON (UTF-8); ids are UUIDs in their hyphenated
   lower-case form; times are RFC 3339 in UTC. A failure's body is
   `{ "error": "<code>", "message": "<text>" }` with `problems` (a list of
@@ -456,7 +456,7 @@ sent.
   through from the environment, and the README of AC-24 says how to mount a
   certificate.
 
-- AC-22. **The Compose file is run.** `backend/compose-smoke.sh`, from any
+- AC-22. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-17: the smoke checks that `GET /api/v0/boards` answers 401 `unauthenticated` and `GET /api/v0/auth/methods` names email only, in place of the empty board list. **The Compose file is run.** `backend/compose-smoke.sh`, from any
   directory: with a generated password, a project name of its own and a
   free loopback port, it runs `docker compose up --build --wait`, checks
   that `/healthz` answers 200 and `GET /api/v0/boards` answers

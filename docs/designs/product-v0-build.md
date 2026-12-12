@@ -238,22 +238,13 @@ changed through the backend's API.
 - `specs/158-spec-128-check-host-mark-and-fps-wording/spec.md` (issue #682; a text correction to specs 106 and 128: spec 128's missing mark on spec 106 AC-6 and the wording of spec 128 AC-17, no new part of this design)
 - `specs/183-flip-wait-outside-the-frame/spec.md` (issue #659; a correction to the present path of spec 123: the DMA buffer flip waits beside the content loop, no new part of this design)
 - `specs/225-rig-relay-peer-in-milestone-2/spec.md` (issue #968; section 4 says that in milestone 2 the HIL rig's relay peer is the stub, so `firmware-screen-config` does not wait for the backend child; a text addition to this design, no new part of it)
+- `specs/227-wire-limits-are-the-boards/spec.md` (issue #986; the wire's limits of spec 210 become the board's, 16 placements and an encoded config push of at most 65536 bytes, ADR 0029; a correction inside the part spec 210 covers, no new part of this design)
 - `specs/191-runtime-spike-measurement/spec.md` (issue #436)
 - `specs/210-screen-config-and-type-sharing/spec.md` (issue #437)
 - `specs/216-first-builtin-widget/spec.md` (issue #438)
 - `specs/217-backend-screen-store-and-relay/spec.md` (issue #439)
 - `specs/224-firmware-screen-config/spec.md` (issue #440)
-- planned: layout-editor
-  title: Web app: the layout editor with the simulator showing the draft, and apply pushing it to the board
-  brief: Milestone 2 (product spec 7.1, 7.2, 7.3, 7.4, 12.2). A screen editor with free placement at LED
-    granularity, overlaps with z-order, and resize within the widget's declared sizes; a config form
-    generated from the manifest's JSON Schema with a raw JSON editor as fallback; the simulator showing
-    the draft with the emulated LED look (round LEDs, gaps, glow) and a raw-pixels toggle; and an explicit
-    apply that saves the screen through the backend, which pushes it over the relay. A draft never
-    replaces the applied screen. Parity is tested: the applied screen's frame in the simulator equals the
-    Rust test host's. The live toggle, the named pickers and live control are in `rest-of-v0`.
-  after: specs/216-first-builtin-widget/spec.md, specs/217-backend-screen-store-and-relay/spec.md
-  class: class:product
+- `specs/230-layout-editor/spec.md` (issue #441)
 - planned: backend-board-time
   title: Backend: the board's time and timezone sent over the relay, and the timezone as a board setting
   brief: Milestone 2 (product spec 4, 11; design-tree R3.Q8; design section 7, ADR 0028). In the wire
@@ -293,16 +284,7 @@ changed through the backend's API.
     client, the stub, `tools/hil/`).
   after: backend-board-time
   class: class:product
-- planned: backend-accounts-and-login
-  title: Backend: accounts with email magic link, Google and GitHub login
-  brief: Milestone 3 (product spec 5.1, 5.6). Accounts and sessions with the three login methods of
-    product spec 5.1, the API of `backend-screen-store-and-relay` put behind a session, and delete-account
-    wiping everything the account owns. Sending mail and the two OAuth clients need credentials: ask for
-    each as a capability question with its request, and keep a local mode that needs none for tests and
-    self-hosters' first run. Connected integrations (Google Calendar) are a separate subsystem left to
-    `rest-of-v0`. Boards and claiming are `board-identity-and-claiming`.
-  after: specs/217-backend-screen-store-and-relay/spec.md
-  class: class:product
+- `specs/231-backend-accounts-and-login/spec.md` (issue #442)
 - planned: board-identity-and-claiming
   title: Backend: boards authenticate with their own key and are claimed into an account by a short code
   brief: Milestone 3 (product spec 4, 5.1). The relay authenticates a board by the public key it presents
@@ -313,7 +295,7 @@ changed through the backend's API.
     the crate of `screen-config-and-type-sharing` with their schemas and fixtures. The one-local-user
     rule of milestone 2 ends here. The board's side is `firmware-provisioning`, the screens are
     `web-login-and-boards`.
-  after: backend-accounts-and-login
+  after: specs/231-backend-accounts-and-login/spec.md
   class: class:product
 - planned: firmware-provisioning
   title: Firmware: first-boot identity, the SoftAP captive portal and the claim code on the panel
@@ -331,7 +313,7 @@ changed through the backend's API.
     takes the code shown on the panel, a list of the account's boards with name, firmware version and
     connection state, the editor of `layout-editor` opened per board, a factory-reset action and
     delete-account. Its UI design covers these screens at the three viewports.
-  after: board-identity-and-claiming, layout-editor
+  after: board-identity-and-claiming, specs/230-layout-editor/spec.md
   class: class:product
 - planned: web-board-timezone
   title: Web app: a board's timezone setting, with the browser's own zone offered first
@@ -586,8 +568,10 @@ changed through the backend's API.
     reach the maintainer. The firmware's default backend URL points here. For firmware builds, the
     instance's registry of `backend-ota-distribution` is configured to read this repository's GitHub
     Releases and its store is the S3 bucket; the release workflow is not changed here and holds no
-    instance credential. The domain, the AWS access, the SES sending identity and the monthly cost against the charter's
-    AWS cap are capability questions with their requests (credential, funds). The instance serves the web
+    instance credential. The domain, the AWS access, the SES sending identity with its SMTP credentials, the
+    Google and GitHub OAuth clients that `specs/231-backend-accounts-and-login/spec.md` takes as configuration
+    (registered for the instance's domain, with that spec's callback URLs and scopes), and the monthly cost
+    against the charter's AWS cap are capability questions with their requests (credential, funds). The instance serves the web
     app as it is on `main`; its public pages are `web-budget-and-privacy-pages`.
   after: backend-observability, backend-ota-distribution, firmware-release-workflow-and-signing
   class: class:product

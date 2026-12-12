@@ -1,7 +1,10 @@
 //! The rules of the screen config, the manifest, versions and a placement's size (spec 210 AC-2 to
 //! AC-5).
 
-use panelator_wire::{Problem, ScreenConfig, WidgetManifest, check_placement_size, fixtures};
+use panelator_wire::{
+    BackendMessage, BoardPlacement, BoardScreen, ConfigPush, Problem, ScreenConfig, WidgetManifest,
+    canonical_json, check_placement_size, encode, fixtures,
+};
 use serde_json::{Value, json};
 
 fn placement(id: &str, x: u64, width: u64) -> Value {
@@ -81,18 +84,101 @@ fn every_limit_is_checked_and_every_problem_returned() {
 }
 
 #[test]
-fn at_most_64_placements() {
-    let many: Vec<Value> = (0..65).map(|i| placement(&format!("p{i}"), i, 1)).collect();
+fn at_most_16_placements() {
+    let many: Vec<Value> = (0..17).map(|i| placement(&format!("p{i}"), i, 1)).collect();
     let mut s = screen(&many);
     for p in &mut s.placements {
         p.height = 1;
     }
-    assert_eq!(
-        pointers(&s.validate().expect_err("refused")),
-        ["/placements"]
-    );
+    let problems = s.validate().expect_err("refused");
+    assert_eq!(pointers(&problems), ["/placements"]);
+    assert!(problems[0].message.contains("16"), "{problems:?}");
+    let board_problems = panelator_wire::BoardScreen::from_screen_config(&s).expect_err("refused");
+    assert_eq!(pointers(&board_problems), ["/placements"]);
     s.placements.pop();
     assert_eq!(s.validate(), Ok(()));
+}
+
+/// Sixteen placements whose configs pad the encoded push: 15 of `fill` bytes of text and the last of `last`.
+fn padded(fill: usize, last: usize) -> ScreenConfig {
+    let mut s = screen(
+        &(0..16)
+            .map(|i| placement(&format!("p{i}"), i, 1))
+            .collect::<Vec<_>>(),
+    );
+    for (i, p) in s.placements.iter_mut().enumerate() {
+        let n = if i == 15 { last } else { fill };
+        p.config.insert("k".into(), Value::String("x".repeat(n)));
+    }
+    s
+}
+
+/// The encoded push of a screen config, measured without validation.
+fn push_len(s: &ScreenConfig) -> usize {
+    let board = BoardScreen {
+        panel: s.panel.clone(),
+        placements: s
+            .placements
+            .iter()
+            .map(|p| BoardPlacement {
+                id: p.id.clone(),
+                widget: p.widget.clone(),
+                x: p.x,
+                y: p.y,
+                width: p.width,
+                height: p.height,
+                z: p.z,
+                config: canonical_json(&p.config).expect("canonical"),
+            })
+            .collect(),
+    };
+    encode(&BackendMessage::ConfigPush(ConfigPush { screen: board })).len()
+}
+
+fn padded_to(target: usize) -> ScreenConfig {
+    (3000..8000)
+        .map(|last| padded(4000, last))
+        .find(|s| push_len(s) == target)
+        .expect("a padding reaches the length")
+}
+
+#[test]
+fn encoded_push_of_at_most_65536_bytes() {
+    let ok = padded_to(65536);
+    assert_eq!(push_len(&ok), 65536);
+    assert_eq!(ok.validate(), Ok(()));
+    assert!(BoardScreen::from_screen_config(&ok).is_ok());
+
+    let over = padded_to(65537);
+    let problems = over.validate().expect_err("refused");
+    assert_eq!(pointers(&problems), ["/placements"]);
+    assert!(problems[0].message.contains("65537"), "{problems:?}");
+    assert!(problems[0].message.contains("65536"), "{problems:?}");
+    assert!(BoardScreen::from_screen_config(&over).is_err());
+}
+
+#[test]
+fn encoded_push_problem_comes_with_the_others() {
+    let mut s = padded(4000, 4000);
+    s.panel.width = 0;
+    let got = pointers(&s.validate().expect_err("refused")).join(" ");
+    // 16 placements of 4000 bytes are under the limit; make it over.
+    assert!(got.contains("/panel/width"));
+    let mut big = padded(4400, 4400);
+    big.panel.width = 0;
+    let problems = big.validate().expect_err("refused");
+    let ptrs = pointers(&problems);
+    assert!(
+        ptrs.contains(&"/panel/width") && ptrs.contains(&"/placements"),
+        "{ptrs:?}"
+    );
+}
+
+#[test]
+fn sixteen_configs_of_8000_bytes_fail_only_the_push() {
+    let s = padded(7990, 7990);
+    let problems = s.validate().expect_err("refused");
+    assert_eq!(pointers(&problems), ["/placements"]);
 }
 
 #[test]

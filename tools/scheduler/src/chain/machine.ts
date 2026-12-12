@@ -809,7 +809,7 @@ function block(state: ChainState, condition: Exclude<BlockCondition, { kind: "bo
       // Spec 070 AC-3: no check failed here, so the comment says what is missing.
       { type: "comment", text: (own ? `This PR changes firmware and cannot be tested on the board yet: ${own.where} does not exist on its branch. The PR stays open; the chain waits for main to gain it, then rebases the PR and verifies again. This has been filed as a finding.` : text + latest).replaceAll("@", "(at)") },
       { type: "notify", gate: "infra", label: "", text: `Issue #${state.issue}: the ${track} PR waits for main (${where}).` },
-      { type: "block", condition },
+      { type: "block", condition, ...(cause ? { cause } : {}) },
     ],
   };
 }

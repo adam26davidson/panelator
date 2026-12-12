@@ -290,6 +290,41 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
     await log.release("chain:7", h.s);
   }, 30_000);
 
+  it("spec 229 AC-3, AC-4: the end is recorded while the slot is held, the claim when it frees, with one block.ended", async () => {
+    const log = grantLog();
+    const h = await setup(routes([waiting(["validated", "class:product", "in-progress"]), issue(8, ["validated", "class:product", "priority"])]), 1, log.drive);
+    const base = mainHead(h);
+    await block(h, { kind: "paths", paths: ["Cargo.lock"], main_sha: base, source: "fix" });
+    const first = await h.s.tick();
+    await settled(h.s, 1);
+    expect(first.claimed).toEqual([8]);
+    moveMain(h, { "Cargo.lock": "x\n" });
+    const held = await h.s.tick();
+    expect(held.claimed).not.toContain(7);
+    const [rec] = await listBlocked(h.paths);
+    expect(rec!.ended).toMatchObject({ main_sha: mainHead(h) });
+    expect(await readClaim(h.paths, 7)).toBeNull();
+    const ended = (h: Harness) => {
+      const db = openIndex(h.paths);
+      const rows = db.prepare("SELECT payload FROM events WHERE issue = 7 AND kind = 'block.ended'").all() as { payload: string }[];
+      db.close();
+      return rows.map((r) => JSON.parse(r.payload));
+    };
+    expect(ended(h)).toStrictEqual([{ kind: "paths", main_sha: mainHead(h) }]);
+    expect(serviceRecords(h.paths).filter((r) => r.kind === "block-ended")).toHaveLength(1);
+    expect(serviceRecords(h.paths).some((r) => r.kind === "unblocked")).toBe(false);
+    await h.s.tick();
+    expect(ended(h)).toHaveLength(1);
+    await log.release("chain:8", h.s);
+    await rmClaim(h, 8);
+    expect((await h.s.tick()).claimed).toContain(7);
+    expect(await listBlocked(h.paths)).toEqual([]);
+    expect((await readClaim(h.paths, 7))!.pendingEvent).toEqual({ type: "unblocked", main_sha: mainHead(h) });
+    expect(serviceRecords(h.paths).find((r) => r.kind === "unblocked")).toMatchObject({ issue: 7, ended_at: expect.any(String) });
+    expect(ended(h)).toHaveLength(1);
+    await log.release("chain:7", h.s);
+  }, 30_000);
+
   it("a directory path covers files under it; a plain path does not (AC-7)", async () => {
     const h = await setup(routes([waiting(["validated", "class:product", "in-progress"])]), 1, holdingDrive().drive);
     await block(h, { kind: "paths", paths: ["docs/designs"], main_sha: mainHead(h) });

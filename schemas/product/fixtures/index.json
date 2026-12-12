@@ -68,7 +68,7 @@
     {
       "error": "limit",
       "expect": "reject",
-      "file": "config-push-65-placements.cbor",
+      "file": "config-push-17-placements.cbor",
       "schema": "backend-message.schema.json"
     },
     {

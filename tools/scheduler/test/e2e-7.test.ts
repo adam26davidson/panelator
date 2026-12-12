@@ -9,7 +9,8 @@ import type { StageRun } from "../src/adapters/types.ts";
 import { initialChainState, ledgerOf, MAX_BLOCKS } from "../src/chain/machine.ts";
 import type { BlockedRecord } from "../src/state/blocked.ts";
 import { writeLedger } from "../src/state/ledger.ts";
-import { listClaims, writeClaim } from "../src/state/claims.ts";
+import { listClaims, removeClaim, writeClaim } from "../src/state/claims.ts";
+import { openIndex } from "../src/events/index.ts";
 import { OUT_OF_SCOPE, UNCHANGED_WITH_FINDING, MERGE_MAIN_FIX, chainWorld, NETWORK_DOWN, type ChainWorld } from "./helpers/e2e-routes.ts";
 import { git } from "./helpers/repo-pair.ts";
 import { recordDowntime } from "../src/service/host.ts";
@@ -571,4 +572,70 @@ describe("end to end: a block on paths a fix named ends by age (spec 125 AC-7, A
     expect(blockedRecord(w)).toBeNull();
     expect(await listClaims(w.paths)).toEqual([]);
   }, 180_000);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Spec 229 AC-6: the failed check, the block's cause and its end are events; the end comes before the re-claim.
+
+describe("end to end: a block ends while both slots are held, and the claim follows (spec 229 AC-6)", () => {
+  const FAILED = { status: "completed", conclusion: "failure" };
+  const GREEN = { status: "completed", conclusion: "success" };
+  const CAUSE = "wasmi is yanked from crates.io; Cargo.lock pins it and the PR changes no lockfile";
+  const eventsOf = (w: ChainWorld, kinds: string[]) => {
+    const db = openIndex(w.paths);
+    const rows = db.prepare(`SELECT kind, payload FROM events WHERE issue = 7 AND kind IN (${kinds.map(() => "?").join(",")}) ORDER BY at, rowid`).all(...kinds) as { kind: string; payload: string }[];
+    db.close();
+    return rows.map((r) => ({ ...JSON.parse(r.payload), ev: r.kind }));
+  };
+  const holder = (issue: number) => {
+    const now = new Date().toISOString();
+    return { ...{ issue, state: { ...initialChainState(issue), stage: "waiting" as const, postponedUntil: "2099-01-01T00:00:00Z" }, worktree: `/nonexistent/${issue}`, started_at: now, last_activity_at: now, run_id: null } };
+  };
+
+  it("records the failed check and step, the block's cause, the end on the tick main moves, and the claim when a slot frees", async () => {
+    let w!: ChainWorld;
+    const a = agents(() => w);
+    let bad = "";
+    const spec = a.spec(12, { "specs/010-thing/spec.md": specOf() });
+    w = await chainWorld({
+      files: repoFiles({ spec: null }), slots: 2,
+      results: { plan: [PLAN], review: [APPROVE, APPROVE], spec: [(run: StageRun) => { const r = spec(run); bad = r.head_sha; return r; }], fix: [OUT_OF_SCOPE(["Cargo.lock"], CAUSE)], implement: [a.implement(13, { "a.txt": "pr 13\n" })] },
+    });
+    w.setChecks((sha) => (sha === bad ? FAILED : GREEN));
+    await w.tick();
+    await w.tick();
+    expect(w.adapter.ran).toEqual(["spec", "fix"]);
+    const rec = JSON.parse(readFileSync(join(w.paths.blocked, "7.json"), "utf8")) as BlockedRecord;
+    expect(rec.condition).toMatchObject({ kind: "paths", paths: ["Cargo.lock"] });
+
+    const started = eventsOf(w, ["chain.transition", "block.started"]);
+    expect(started.find((e) => e.ev === "chain.transition" && e.from === "verify" && e.to === "fix")).toMatchObject({ event: "checks", failed_checks: ["test"], failed_step: "Run sdk/rust/check.sh" });
+    expect(started.find((e) => e.ev === "block.started")).toMatchObject({
+      reason: "paths", kind: "paths", paths: ["Cargo.lock"], source: "fix", check: "test", cause: CAUSE,
+      ends_when: "main changes a file equal to or under one of the paths, or 24 hours of scheduler running time pass",
+    });
+
+    // Both slots are held by other chains; main's head moves with a change to Cargo.lock.
+    await writeClaim(w.paths, holder(98));
+    await writeClaim(w.paths, holder(99));
+    w.moveMain({ "Cargo.lock": "fixed\n" });
+    await w.tick();
+    const ended = eventsOf(w, ["block.ended", "issue.claimed"]).filter((e) => e.ev === "block.ended");
+    expect(ended).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(w.paths.blocked, "7.json"), "utf8")).ended).toBeTruthy();
+    expect((await listClaims(w.paths)).map((c) => c.issue)).not.toContain(7);
+    expect(w.adapter.ran).toEqual(["spec", "fix"]);
+    await w.tick();
+    expect(existsSync(join(w.paths.blocked, "7.json"))).toBe(true);
+
+    // One slot frees: the claim follows, with no second block.ended, and the chain verifies again.
+    await removeClaim(w.paths, 99);
+    await w.tick();
+    const after = eventsOf(w, ["block.ended", "issue.claimed"]);
+    expect(after.filter((e) => e.ev === "block.ended")).toHaveLength(1);
+    expect(after.at(-1)!.ev).toBe("issue.claimed");
+    expect(serviceRecords(w).filter((r) => r.kind === "unblocked")).toHaveLength(1);
+    expect(existsSync(join(w.paths.blocked, "7.json"))).toBe(false);
+    expect(w.adapter.ran.slice(0, 3)).toEqual(["spec", "fix", "review"]);
+  }, 120_000);
 });

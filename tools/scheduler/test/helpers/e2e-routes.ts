@@ -348,6 +348,8 @@ export async function chainWorld(opts: {
     },
     { method: "POST", path: /^\/repos\/o\/r\/actions\/runs\/(\d+)\/rerun-failed-jobs$/, reply: (m) => { rerunFailedJobs.push(Number(m[1])); return { status: 201, body: {} }; } },
     { method: "POST", path: /^\/repos\/o\/r\/check-runs\/(\d+)\/rerequest$/, reply: (m) => { rerequested.push(Number(m[1])); return { status: 201, body: {} }; } },
+    // Spec 229 AC-1: the job's steps; the failed one is named on the chain.transition of a failed check.
+    { method: "GET", path: /^\/repos\/o\/r\/actions\/jobs\/\d+$/, reply: () => ({ body: { steps: [{ name: "Set up job", conclusion: "success" }, { name: "Run sdk/rust/check.sh", conclusion: "failure" }] } }) },
     { method: "GET", path: /^\/repos\/o\/r\/actions\/jobs\/\d+\/logs$/, reply: () => ({ body: "FAIL tools/design-stage/test/render.test.ts\nError: browserType.launch: Executable doesn't exist\n" }) },
   ];
   const gh = mockGitHub(routes);

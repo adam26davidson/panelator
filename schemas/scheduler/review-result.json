@@ -64,6 +64,42 @@
         },
         "escalation": {
           "$ref": "question.json"
+        },
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "criterion",
+              "judged",
+              "evidence",
+              "carried"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "criterion": {
+                "type": "string",
+                "pattern": "^(AC-[0-9]+|rule:.+)$"
+              },
+              "judged": {
+                "enum": [
+                  "met",
+                  "not_met",
+                  "not_applicable"
+                ]
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "carried": {
+                "type": "boolean"
+              }
+            }
+          }
         }
       },
       "if": {

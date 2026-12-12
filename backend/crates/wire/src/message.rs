@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::canonical::canonical_json;
 use crate::problem::{Problem, Problems};
-use crate::screen::{Geometry, MAX_CONFIG_BYTES, Panel, ScreenConfig, WidgetRef, check_placements};
+use crate::screen::{
+    Geometry, MAX_CONFIG_BYTES, MAX_MESSAGE_BYTES, Panel, ScreenConfig, WidgetRef, check_placements,
+};
 
 /// A message from a board to the backend.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -74,8 +76,8 @@ pub struct ConfigPush {
 pub struct BoardScreen {
     /// The geometry the screen is laid out for.
     pub panel: Panel,
-    /// At most 64 placements, in order.
-    #[schemars(length(max = 64))]
+    /// At most 16 placements, in order.
+    #[schemars(length(max = 16))]
     pub placements: Vec<BoardPlacement>,
 }
 
@@ -143,7 +145,48 @@ impl BoardScreen {
                 MAX_CONFIG_BYTES,
             );
         }
+        self.check_push_size(&mut problems);
         problems.finish()
+    }
+
+    /// Adds a problem at `/placements` when the encoded config push of this screen is longer than
+    /// [`MAX_MESSAGE_BYTES`] (spec 227 AC-2).
+    pub(crate) fn check_push_size(&self, problems: &mut Problems) {
+        let len = encode(&BackendMessage::ConfigPush(ConfigPush {
+            screen: self.clone(),
+        }))
+        .len();
+        if len > MAX_MESSAGE_BYTES {
+            problems.push(
+                "/placements",
+                format!(
+                    "the encoded config push must be at most {MAX_MESSAGE_BYTES} bytes, is {len}"
+                ),
+            );
+        }
+    }
+
+    /// The screen of `screen` with each placement's config text given, in order.
+    pub(crate) fn with_configs(screen: &ScreenConfig, configs: Vec<String>) -> Self {
+        let placements = screen
+            .placements
+            .iter()
+            .zip(configs)
+            .map(|(p, config)| BoardPlacement {
+                id: p.id.clone(),
+                widget: p.widget.clone(),
+                x: p.x,
+                y: p.y,
+                width: p.width,
+                height: p.height,
+                z: p.z,
+                config,
+            })
+            .collect();
+        Self {
+            panel: screen.panel.clone(),
+            placements,
+        }
     }
 
     /// The screen as the board runs it: the same panel, the placements in the same order with the
@@ -153,26 +196,17 @@ impl BoardScreen {
     /// The problems of [`ScreenConfig::validate`], when the screen config fails it.
     pub fn from_screen_config(screen: &ScreenConfig) -> Result<Self, Vec<Problem>> {
         screen.validate()?;
-        let mut placements = Vec::with_capacity(screen.placements.len());
-        for (i, p) in screen.placements.iter().enumerate() {
-            let config = canonical_json(&p.config).map_err(|message| {
-                vec![Problem::new(format!("/placements/{i}/config"), message)]
-            })?;
-            placements.push(BoardPlacement {
-                id: p.id.clone(),
-                widget: p.widget.clone(),
-                x: p.x,
-                y: p.y,
-                width: p.width,
-                height: p.height,
-                z: p.z,
-                config,
-            });
-        }
-        Ok(Self {
-            panel: screen.panel.clone(),
-            placements,
-        })
+        let configs = screen
+            .placements
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                canonical_json(&p.config).map_err(|message| {
+                    vec![Problem::new(format!("/placements/{i}/config"), message)]
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::with_configs(screen, configs))
     }
 }
 

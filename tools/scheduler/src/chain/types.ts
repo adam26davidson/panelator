@@ -154,6 +154,8 @@ export type ChainEvent =
   | { type: "checks"; status: "green" | "failed" | "pending"; log?: string; sensitive: boolean; at: string; pending?: string[];
       /** Spec 060 AC-1: on a spec or design PR, main's head and the required checks failed on it; `failedId` is the failed check run's id. */
       main?: { sha: string; failed: string[] }; failedId?: number;
+      /** Spec 229 AC-1: the names of the failed required checks, and the first failed step of the first one's job. */
+      failed?: string[]; step?: string | null;
       /** Spec 097 AC-1: on a pending result with no run for a required check, GitHub reports the PR not mergeable (`mergeable: false`). */
       conflicts?: boolean;
       /** Spec 070 AC-3, AC-5: the board gate stops the chain; the rest of the event is not read. */
@@ -195,7 +197,7 @@ export type Action =
   | { type: "rerun_checks"; sha: string }
   /** Spec 060: re-request one failed check run, and the block and resume of a chain waiting on main. */
   | { type: "rerun_check"; id: number }
-  | { type: "block"; condition: BlockCondition }
+  | { type: "block"; condition: BlockCondition; /** Spec 229 AC-2: the fix verdict's cause, recorded on block.started. */ cause?: string }
   | { type: "rebase_push" }
   /** Spec 070 AC-6: after a board block's rebase, re-run the head's HIL run if the head is still `head`. */
   | { type: "rerun_hil"; head: string };

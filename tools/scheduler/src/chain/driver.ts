@@ -45,6 +45,7 @@ import { record } from "../events/store.ts";
 import { recordChecks } from "../events/ci.ts";
 import { boardGate, hilRunToRepeat } from "../firmware/gate.ts";
 import { listBlocked, writeBlocked } from "../state/blocked.ts";
+import { blockEndsWhen } from "../service/loop.ts";
 import { emptyTelegram, listPaused, writePaused, type PausedRecord } from "../state/paused.ts";
 import { savePatch } from "../state/patches.ts";
 import type { StatePaths } from "../state/paths.ts";
@@ -62,6 +63,7 @@ import { HARNESS_AUTH, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker } from "./question.ts";
 import type { Action, ChainEvent, ChainState } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
+import { buildRecord, checkReReview, prepareReReview } from "./review-record.ts";
 
 const execFileP = promisify(execFile);
 
@@ -978,7 +980,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
       deps.log({ kind: "stage-result-kept", issue: claim.issue, stage, run_id: kept.run_id });
       const issue = await fetchIssue(deps, claim.issue);
       const specText = specOnMain(deps.repoDir, specPathFromIssueBody(issue.body));
-      return stageEvent(deps, claim, stage, kept.result, { issueBody: issue.body, specText, sensitiveGlobs, start: kept.start, security: kept.security, sensitive: kept.sensitive });
+      return stageEvent(deps, claim, stage, kept.result, { runId: kept.run_id, issueBody: issue.body, specText, sensitiveGlobs, start: kept.start, security: kept.security, sensitive: kept.sensitive });
     }
     // Another stage's or attempt's: the next claim write drops it.
     delete claim.stageRun;
@@ -1110,6 +1112,14 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   const answered = stage === "review" ? await answeredQuestions(deps, claim.issue, claim.worktree) : checkAnswers?.answered;
   const input = await buildInput(deps, claim, issue.title, issue.body, specText, ci, answered, checkAnswers?.reported);
   if (input.pr && prBody !== undefined) input.pr.body = prBody;
+  // Spec 228 AC-4, AC-5: a normal review of a pull request already reviewed gets the earlier record and the diff since.
+  if (stage === "review" && !security && !state.conversation && state.pr) {
+    const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile: profile?.name ?? "", rescue: state.rescueRun });
+    if (rr.handed) {
+      input.re_review = rr.text;
+      deps.log({ kind: "review-record", issue: claim.issue, handed: true, from_run_id: rr.from_run_id, reviewed_head: rr.reviewed_head, head: rr.head, paths: rr.paths, diff_chars: rr.diff_chars });
+    } else deps.log({ kind: "review-record", issue: claim.issue, handed: false, reason: rr.reason });
+  }
   // Spec 205 AC-2 to AC-4: every run of a resumed step carries the note (a resumed run, a turn, a fresh fallback run).
   if (resumeTree !== undefined) input.resume_tree = resumeTree;
 
@@ -1286,10 +1296,26 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
       reviewer_model: out.usage.model, security,
     }, { issue: claim.issue, run_id: out.runId });
   }
-  return stageEvent(deps, claim, stage, out.result, { issueBody: issue.body, specText, sensitiveGlobs, start, security, sensitive, mainSha });
+  return stageEvent(deps, claim, stage, out.result, { runId: out.runId, issueBody: issue.body, specText, sensitiveGlobs, start, security, sensitive, mainSha });
 }
 
-interface StageContext { mainSha?: string; issueBody: string; specText: string; sensitiveGlobs: string[]; start: string; security: boolean; sensitive: boolean }
+/**
+ * Spec 228 AC-3, AC-7: on the normal pass, refuse a re-review that narrows the judgement, else keep (or drop) the record on
+ * the claim. Returns the refusal's reason, or null. The security pass leaves the record as it is.
+ */
+async function keepReviewRecord(deps: DriverDeps, claim: Claim, result: ReviewResult, runId: string, security: boolean): Promise<string | null> {
+  const state = claim.state;
+  if (security || !state.pr || !("verdict" in result)) return null;
+  const profile = pickProfile(deps, deps.stages.review, state, false)?.name ?? "";
+  const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile, rescue: state.rescueRun });
+  const refused = rr.handed && claim.review_record ? checkReReview(result, claim.review_record, rr.paths) : null;
+  const next = refused === null ? buildRecord(result, { pr: state.pr.number, head_sha: state.pr.head_sha, profile, run_id: runId }) : null;
+  if (next) claim.review_record = next;
+  else delete claim.review_record;
+  return refused;
+}
+
+interface StageContext { runId: string; mainSha?: string; issueBody: string; specText: string; sensitiveGlobs: string[]; start: string; security: boolean; sensitive: boolean }
 
 /** The event of a stage run that ended `ok`, after the checks on its result (the PR binding, the scope gates). */
 async function stageEvent(deps: DriverDeps, claim: Claim, stage: AgentStageName, result: unknown, ctx: StageContext): Promise<ChainEvent> {
@@ -1313,8 +1339,11 @@ async function stageEvent(deps: DriverDeps, claim: Claim, stage: AgentStageName,
       if ("escalation" in plan && plan.escalation) return { type: "stage_ok", stage: "plan", result: plan, head: await holdWork(deps, claim, "plan") };
       return { type: "stage_ok", stage: "plan", result: plan };
     }
-    case "review":
+    case "review": {
+      const refused = await keepReviewRecord(deps, claim, result as ReviewResult, ctx.runId, security);
+      if (refused !== null) return { type: "stage_failed", stage: "review", reason: refused };
       return { type: "stage_ok", stage: "review", result: result as never, security, sensitive };
+    }
     case "question-check":
       return { type: "stage_ok", stage: "question-check", result: result as never };
     case "spec":
@@ -1506,12 +1535,14 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps) }) : null;
   if (gate && "block" in gate) return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmware: gate };
   if (summary.status !== "failed" && gate?.hil === "failed") {
-    return { type: "checks", status: "failed", log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString() };
+    return { type: "checks", status: "failed", log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: null };
   }
   if (summary.status === "failed") {
     const first = summary.failed[0];
     const log = await deps.gh.jobLogExcerpt(first.id).catch(() => `(no log for ${first.name})`);
-    const failed = { type: "checks" as const, status: "failed" as const, log: `${first.name}\n${log}`, sensitive, at: deps.now().toISOString(), failedId: first.id };
+    // Spec 229 AC-1: a failed read of the job never fails verify.
+    const step = await deps.gh.failedStep(first.id).catch((e: Error) => { deps.log({ kind: "failed-step-unknown", issue: claim.issue, id: first.id, error: e.message }); return null; });
+    const failed = { type: "checks" as const, status: "failed" as const, log: `${first.name}\n${log}`, sensitive, at: deps.now().toISOString(), failedId: first.id, failed: summary.failed.map((f) => f.name), step };
     if (claim.state.track === "issue") return failed;
     return { ...failed, main: await mainChecks(deps, claim.issue) };
   }
@@ -1673,6 +1704,20 @@ async function rerunCheck(deps: DriverDeps, claim: Claim, id: number): Promise<v
   }
 }
 
+/** Spec 229 AC-2: why the chain blocked, on which check, and what ends the block. */
+function blockStartedPayload(state: ChainState, a: Extract<Action, { type: "block" }>): Record<string, unknown> {
+  const c = a.condition;
+  const base = { kind: c.kind, main_sha: c.main_sha, ends_when: blockEndsWhen(c) };
+  switch (c.kind) {
+    case "main_green": return { ...base, reason: "main_red", check: c.check };
+    case "board": return { ...base, reason: "board", check: null };
+    case "paths":
+      return c.source === "gate"
+        ? { ...base, reason: "paths", check: state.blocked?.check ?? null, paths: c.paths, source: "gate" }
+        : { ...base, reason: "paths", check: state.blocked?.check ?? null, paths: c.paths, source: "fix", ...(a.cause ? { cause: a.cause.slice(0, 1000) } : {}) };
+  }
+}
+
 /** Spec 060 AC-4: the record, then the claim goes; the worktree and the in-progress label stay. A crash between the two is completed by the loop. */
 async function blockIssue(deps: DriverDeps, claim: Claim, a: Extract<Action, { type: "block" }>): Promise<void> {
   const pr = claim.state.pr;
@@ -1680,7 +1725,7 @@ async function blockIssue(deps: DriverDeps, claim: Claim, a: Extract<Action, { t
   const since = deps.now().toISOString();
   const state = { ...claim.state, blocked: claim.state.blocked && { ...claim.state.blocked, since } };
   await writeBlocked(deps.paths, { issue: claim.issue, state, worktree: claim.worktree, since, condition: a.condition, pr: { number: pr.number, head_sha: pr.head_sha }, last_check: null });
-  await record(deps.paths, "block.started", deps.now(), { kind: a.condition.kind }, { issue: claim.issue });
+  await record(deps.paths, "block.started", deps.now(), blockStartedPayload(claim.state, a), { issue: claim.issue });
   await removeClaim(deps.paths, claim.issue);
   await record(deps.paths, "issue.released", deps.now(), { reason: "blocked" }, { issue: claim.issue });
 }
@@ -1948,9 +1993,11 @@ async function logQuestion(deps: DriverDeps, before: ChainState, after: ChainSta
 }
 
 /** `chain.transition` on every change of stage, and `pr.opened` when the PR appears or changes (spec 012 AC-2). */
-export async function recordTransition(deps: DriverDeps, issue: number, before: ChainState, after: ChainState, event: string): Promise<void> {
+export async function recordTransition(deps: DriverDeps, issue: number, before: ChainState, after: ChainState, event: string, cause?: ChainEvent): Promise<void> {
   if (before.stage !== after.stage) {
-    await record(deps.paths, "chain.transition", deps.now(), { from: before.stage, to: after.stage, event, attempt: after.attempt, fixes: after.fixes, track: after.track, rescue: after.rescueRun }, { issue });
+    // Spec 229 AC-1: a failed checks event names the failed checks and the failed step.
+    const failed = cause?.type === "checks" && cause.status === "failed" ? { failed_checks: cause.failed ?? [], failed_step: cause.step ?? null } : {};
+    await record(deps.paths, "chain.transition", deps.now(), { from: before.stage, to: after.stage, event, attempt: after.attempt, fixes: after.fixes, track: after.track, rescue: after.rescueRun, ...failed }, { issue });
   }
   if (after.pr && after.pr.number !== before.pr?.number) await record(deps.paths, "pr.opened", deps.now(), { pr: after.pr.number, track: after.track }, { issue });
 }
@@ -1993,7 +2040,7 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   // AC-7: the ledger is written whenever a counter or the history changes, before any action.
   if (JSON.stringify(ledgerOf(before)) !== JSON.stringify(ledgerOf(state))) await writeLedger(deps.paths, claim.issue, ledgerOf(state));
   await logQuestion(deps, before, state, event);
-  await recordTransition(deps, claim.issue, before, state, event.type);
+  await recordTransition(deps, claim.issue, before, state, event.type, event);
   if (state.stage === "abandoned") {
     // AC-5: the whole action list is on disk before the first action, so a crash finishes it from where it stopped.
     claim = { ...claim, pendingActions: actions };

@@ -25,9 +25,9 @@ export type BackendMessage = {
 export interface ScreenConfig {
   panel: Panel;
   /**
-   * At most 64 placements, in order.
+   * At most 16 placements, in order.
    *
-   * @maxItems 64
+   * @maxItems 16
    */
   placements: Placement[];
 }
@@ -237,9 +237,9 @@ export interface BoardPlacement {
 export interface BoardScreen {
   panel: Panel;
   /**
-   * At most 64 placements, in order.
+   * At most 16 placements, in order.
    *
-   * @maxItems 64
+   * @maxItems 16
    */
   placements: BoardPlacement[];
 }

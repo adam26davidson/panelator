@@ -55,7 +55,7 @@ to change once boards run it.
    false`). The fixtures and the hand-written decoders then agree on exactly
    one accepted shape; a later field is added by a spec that also says how
    older firmware, which states its version in the hello, is treated.
-7. **Limits are part of the types**: panel sides 1 to 16384 and layer sides
+7. Amended by [ADR 0029](0029-wire-limits-are-the-boards.md): the limits are the board's, at most 16 placements and an encoded config push of at most 65536 bytes. **Limits are part of the types**: panel sides 1 to 16384 and layer sides
    1 to 4096 (ADR 0018), at most 64 placements, a placement's config text at
    most 8192 bytes, short ids by pattern. A decoder on a board with fixed
    memory needs bounds, and stating them once in Rust puts them in the
