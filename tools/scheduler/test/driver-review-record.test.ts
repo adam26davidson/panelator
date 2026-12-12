@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { step } from "../src/chain/driver.ts";
 import { writeClaim, type ReviewRecord } from "../src/state/claims.ts";
+import { openIndex } from "../src/events/index.ts";
 import { at, commitIn, inputOf, plan, setup, rateLimited } from "./helpers/driver-harness.ts";
 
 // Spec 228: the review record kept on the claim, handed to the next normal review and checked.
@@ -24,6 +25,7 @@ async function world(results: (sha: string) => Record<string, unknown[]>, files:
   const handed = () => logs.filter((l) => l.kind === "review-record");
   return { ...w, reviewed, rec, claim, run, logs, handed };
 }
+const withEarlier = (r: ReturnType<typeof res>, e: { finding: number; settled: boolean }[] = [{ finding: 1, settled: true }]) => ({ ...r, earlier_findings: e });
 const good = [E("AC-1", "met", ["a.txt:1"], true), E("AC-2", "met", ["work.txt:1"]), E("AC-3", "not_applicable", [], true)];
 
 describe("driver: the review record (spec 228)", () => {
@@ -39,7 +41,7 @@ describe("driver: the review record (spec 228)", () => {
   }, 60_000);
 
   it("hands the record and the diff since after a fix (AC-4) and accepts a well-formed re-review that replaces the record (AC-7)", async () => {
-    const w = await world(() => ({ review: [res(good)] }));
+    const w = await world(() => ({ review: [withEarlier(res(good))] }));
     const r = await w.run(w.claim({}, w.rec()));
     const input = inputOf(w.paths, "7-review-");
     const t = input.re_review!;
@@ -99,7 +101,7 @@ describe("driver: the review record (spec 228)", () => {
   }, 60_000);
 
   it("on a sensitive diff the security pass gets no record and leaves the claim's record alone (AC-5, AC-8)", async () => {
-    const w = await world(() => ({ review: [res(good), res([E("AC-9", "met", [".github/x.yml:1"])])] }), [{ ".github/x.yml": "1\n" }, { ".github/x.yml": "2\n" }]);
+    const w = await world(() => ({ review: [withEarlier(res(good)), res([E("AC-9", "met", [".github/x.yml:1"])])] }), [{ ".github/x.yml": "1\n" }, { ".github/x.yml": "2\n" }]);
     const first = await w.run(w.claim({}, w.rec()));
     expect(first.claim.state).toMatchObject({ stage: "review", securityPass: true });
     const kept = first.claim.review_record;
@@ -112,5 +114,41 @@ describe("driver: the review record (spec 228)", () => {
     expect(secInput.re_review).toBeUndefined();
     expect(w.handed().length).toBe(nLogs);
     expect(JSON.parse(readFileSync(`${w.paths.claims}/7.json`, "utf8")).review_record.run_id).toBe(kept?.run_id);
+  }, 60_000);
+
+  const reviewEvents = (paths: Parameters<typeof openIndex>[0]) => {
+    const db = openIndex(paths);
+    try { return (db.prepare("SELECT payload FROM events WHERE kind = 'review.result' ORDER BY at, rowid").all() as { payload: string }[]).map((r) => JSON.parse(r.payload) as Record<string, unknown>); } finally { db.close(); }
+  };
+  const NULLS = { findings_repeated: null, findings_introduced: null, findings_late: null, findings_unclassified: null, earlier_settled: null, earlier_unsettled: null };
+
+  it("records re_review false and null counts for a first review (spec 234 AC-6)", async () => {
+    const w = await world(() => ({ review: [res([E("AC-1")])] }));
+    await w.run(w.claim());
+    expect(reviewEvents(w.paths)[0]).toMatchObject({ re_review: false, ...NULLS });
+  }, 60_000);
+
+  it("records the counts of a re-review's findings (spec 234 AC-6)", async () => {
+    const w = await world(() => ({ review: [{ ...res([E("AC-1", "met", ["a.txt:1"], true), E("AC-2", "not_met", ["work.txt:1"]), E("AC-3", "not_applicable", [], true)], "changes_requested", [
+      { criterion: "AC-2", file: "work.txt", line: 1, scenario: "still" }, { criterion: "AC-1", file: "a.txt", line: 1, scenario: "late" }]), earlier_findings: [{ finding: 1, settled: false }] }] }));
+    await w.run(w.claim({}, w.rec()));
+    expect(reviewEvents(w.paths)[0]).toMatchObject({ re_review: true, findings: 2, findings_repeated: 1, findings_introduced: 0, findings_late: 1, findings_unclassified: 0, earlier_settled: 0, earlier_unsettled: 1 });
+  }, 60_000);
+
+  it("refuses a re-review whose earlier_findings leaves out an earlier finding, the event still recorded (spec 234 AC-4)", async () => {
+    const w = await world(() => ({ review: [withEarlier(res(good), []), withEarlier(res(good), [])] }));
+    const r = await w.run(w.claim({}, w.rec()));
+    expect(r.claim.review_record).toBeUndefined();
+    expect(JSON.stringify(r.claim.state.history)).toContain("review: re-review leaves out earlier finding 1");
+    expect(reviewEvents(w.paths)[0]).toMatchObject({ re_review: true });
+  }, 60_000);
+
+  it("records re_review false for the security pass (spec 234 AC-6)", async () => {
+    const w = await world(() => ({ review: [withEarlier(res(good)), res([E("AC-9", "met", [".github/x.yml:1"])])] }), [{ ".github/x.yml": "1\n" }, { ".github/x.yml": "2\n" }]);
+    const first = await w.run(w.claim({}, w.rec()));
+    await w.run(first.claim);
+    const ev = reviewEvents(w.paths);
+    expect(ev[0]).toMatchObject({ re_review: true, security: false });
+    expect(ev[1]).toMatchObject({ re_review: false, security: true, ...NULLS });
   }, 60_000);
 });

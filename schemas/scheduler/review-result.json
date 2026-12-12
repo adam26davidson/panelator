@@ -65,6 +65,26 @@
         "escalation": {
           "$ref": "question.json"
         },
+        "earlier_findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "finding",
+              "settled"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "finding": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "settled": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
         "criteria": {
           "type": "array",
           "items": {

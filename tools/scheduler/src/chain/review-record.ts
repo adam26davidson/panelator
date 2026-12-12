@@ -91,3 +91,110 @@ export function checkReReview(result: ReviewResult, record: ReviewRecord, paths:
   }
   return null;
 }
+
+/**
+ * Spec 234 AC-4: the first way a re-review's `earlier_findings` is incomplete or contradicts its findings, as the reason
+ * `review: re-review <what>`, or null. Applied after `checkReReview`; not applied to a verdict `escalate`.
+ */
+export function checkEarlierFindings(result: ReviewResult, record: ReviewRecord): string | null {
+  if (result.verdict === "escalate") return null;
+  const earlier = record.findings_on_pr;
+  if (earlier.length === 0) return null;
+  const fail = (what: string): string => `review: re-review ${what}`;
+  const entries = result.earlier_findings;
+  if (!entries) return fail("result has no earlier_findings");
+  for (const e of entries) if (e.finding > earlier.length) return fail(`names earlier finding ${e.finding}, which the record does not hold`);
+  const seen = new Set<number>();
+  for (const e of entries) {
+    if (seen.has(e.finding)) return fail(`names earlier finding ${e.finding} twice`);
+    seen.add(e.finding);
+  }
+  for (let n = 1; n <= earlier.length; n++) if (!seen.has(n)) return fail(`leaves out earlier finding ${n}`);
+  const cited = new Set(result.findings_on_pr.map((f) => f.criterion));
+  for (const e of entries) {
+    const criterion = earlier[e.finding - 1]!.criterion;
+    if (!e.settled && !cited.has(criterion)) return fail(`has earlier finding ${e.finding} unsettled with no finding citing ${criterion}`);
+  }
+  return null;
+}
+
+/** A closed range of lines at the current head. */
+export type LineRange = readonly [number, number];
+
+/** Spec 234 AC-5: the changed line ranges per file at the current head, from the hunk headers of `git diff -U0`. */
+export function parseHunkRanges(diff: string): Map<string, LineRange[]> {
+  const out = new Map<string, LineRange[]>();
+  let file: string | null = null;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("+++ ")) {
+      const p = line.slice(4).trim();
+      file = p === "/dev/null" ? null : p.replace(/^b\//, "");
+      if (file && !out.has(file)) out.set(file, []);
+      continue;
+    }
+    const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (!m || !file) continue;
+    const s = Number(m[1]);
+    const c = m[2] === undefined ? 1 : Number(m[2]);
+    out.get(file)!.push(c >= 1 ? [s, s + c - 1] : [s, s + 1]);
+  }
+  return out;
+}
+
+export interface FindingCounts {
+  findings_repeated: number | null;
+  findings_introduced: number | null;
+  findings_late: number | null;
+  findings_unclassified: number | null;
+  earlier_settled: number | null;
+  earlier_unsettled: number | null;
+}
+
+export const NO_COUNTS: FindingCounts = {
+  findings_repeated: null, findings_introduced: null, findings_late: null, findings_unclassified: null, earlier_settled: null, earlier_unsettled: null,
+};
+
+/** Spec 234 AC-5: a finding within this many lines of a changed range counts as introduced. */
+export const INTRODUCED_WINDOW = 3;
+
+/** Spec 234 AC-5: the pure classification of a re-review's findings. */
+export function classifyFindings(result: ReviewResult, record: ReviewRecord, ranges: Map<string, LineRange[]>, filesAtHead: ReadonlySet<string>): FindingCounts {
+  const entries = result.earlier_findings;
+  const unsettled = new Set<string>();
+  for (const e of entries ?? []) {
+    const f = record.findings_on_pr[e.finding - 1];
+    if (!e.settled && f) unsettled.add(`${f.criterion}\0${f.file}`);
+  }
+  let repeated = 0, introduced = 0, late = 0, unclassified = 0;
+  for (const f of result.findings_on_pr) {
+    if (unsettled.has(`${f.criterion}\0${f.file}`)) repeated++;
+    else if (!filesAtHead.has(f.file)) unclassified++;
+    else if ((ranges.get(f.file) ?? []).some(([a, b]) => f.line >= a - INTRODUCED_WINDOW && f.line <= b + INTRODUCED_WINDOW)) introduced++;
+    else late++;
+  }
+  return {
+    findings_repeated: repeated, findings_introduced: introduced, findings_late: late, findings_unclassified: unclassified,
+    earlier_settled: entries ? entries.filter((e) => e.settled).length : null,
+    earlier_unsettled: entries ? entries.filter((e) => !e.settled).length : null,
+  };
+}
+
+/** Spec 234 AC-5: the counts for a re-review, or all null when a git call fails. Never throws. */
+export async function countFindings(git: Git, result: ReviewResult, record: ReviewRecord, rr: { reviewed_head: string; head: string; paths: string[] }): Promise<FindingCounts> {
+  try {
+    const files = [...new Set(result.findings_on_pr.map((f) => f.file))];
+    const atHead = new Set<string>();
+    for (const f of files) {
+      try {
+        await git("cat-file", "-e", `${rr.head}:${f}`);
+        atHead.add(f);
+      } catch {
+        // Not a file at the head: unclassified.
+      }
+    }
+    const diff = rr.paths.length ? await git("diff", "-U0", "--no-color", rr.reviewed_head, rr.head, "--", ...rr.paths) : "";
+    return classifyFindings(result, record, parseHunkRanges(diff), atHead);
+  } catch {
+    return NO_COUNTS;
+  }
+}
