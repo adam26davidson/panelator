@@ -239,6 +239,7 @@ changed through the backend's API.
 - `specs/183-flip-wait-outside-the-frame/spec.md` (issue #659; a correction to the present path of spec 123: the DMA buffer flip waits beside the content loop, no new part of this design)
 - `specs/225-rig-relay-peer-in-milestone-2/spec.md` (issue #968; section 4 says that in milestone 2 the HIL rig's relay peer is the stub, so `firmware-screen-config` does not wait for the backend child; a text addition to this design, no new part of it)
 - `specs/227-wire-limits-are-the-boards/spec.md` (issue #986; the wire's limits of spec 210 become the board's, 16 placements and an encoded config push of at most 65536 bytes, ADR 0029; a correction inside the part spec 210 covers, no new part of this design)
+- `specs/237-screen-fallback-is-the-previous-screen/spec.md` (issue #1010; a screen whose scene cannot be created falls back to the screen that ran before it, from its kept bytes, as spec 224's build does, and spec 224 AC-9 is amended to say so; a correction inside the part spec 224 covers, no new part of this design)
 - `specs/191-runtime-spike-measurement/spec.md` (issue #436)
 - `specs/210-screen-config-and-type-sharing/spec.md` (issue #437)
 - `specs/216-first-builtin-widget/spec.md` (issue #438)

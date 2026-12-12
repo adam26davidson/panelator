@@ -260,7 +260,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   parity unseen. The scene's order of stepping and composition is the widget
   host's (ascending `z`, ties in the message's order: spec 107 AC-5).
 
-- AC-9. **Apply, then store.** Given a screen that passed AC-3 and AC-7,
+- AC-9. Amended by [237-screen-fallback-is-the-previous-screen](../237-screen-fallback-is-the-previous-screen/spec.md) AC-1: a screen whose scene cannot be created falls back to the screen that ran before it, from its kept bytes, else the live scene, and the store is not read. **Apply, then store.** Given a screen that passed AC-3 and AC-7,
   then the relay task hands the message to the render task through a
   one-place mailbox (a newer message replaces one still waiting; the render
   task takes it between frames and is never made to wait for the relay
@@ -550,7 +550,7 @@ replaces the stub with the backend); the lines and status fields of AC-14
   screen. Storing first would let a reboot show a screen that never ran;
   applying first means a failed save costs only that a reboot shows the
   screen before it.
-- **The old scene is destroyed before the new one is created.** Sixteen
+- **The old scene is destroyed before the new one is created.** Amended by [237-screen-fallback-is-the-previous-screen](../237-screen-fallback-is-the-previous-screen/spec.md) AC-1: the fallback is the screen that ran before, from its kept bytes, else the live scene. Sixteen
   instances may hold 4 MB of the 8 MB of PSRAM between them (four pages
   each), so two scenes cannot be promised to fit side by side. A screen that
   cannot be created falls back to the stored one.
