@@ -1,0 +1,193 @@
+import { useId, useMemo, useRef, useState } from "react";
+import { screenScene, useDraftStore } from "@/entities/screen";
+import { MODULE_TABLE } from "@/entities/widget";
+import { configKey, splitProblems } from "@/features/save-apply";
+import type { AppliedScreen, Panel, WidgetManifest } from "@/shared/api";
+import { Button, type LedPanelHandle, Message, Segmented, useLook } from "@/shared/ui";
+import { usePreview } from "../model/usePreview";
+import { AddControl } from "./AddControl";
+import { Inspector } from "./Inspector";
+import { Layers } from "./Layers";
+import { PanelEditor } from "./PanelEditor";
+
+export type View = "draft" | "applied";
+const VIEW_LABEL = { draft: "Draft", applied: "Applied" } as const;
+const LOOK_LABEL = { led: "LED look", raw: "Raw pixels" } as const;
+
+const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/**
+ * The editing surface of the layout editor (spec 230 AC-8 to AC-14): the view controls, the panel with the live
+ * preview and its overlay, the add control, the layers list and the inspector. The draft lives in the draft store.
+ * `preview` false leaves the panel unlit (stories and unit tests, which do not run the engine).
+ */
+export function ScreenEditor({
+  catalogue,
+  applied,
+  boardPanel,
+  screenName,
+  view,
+  onView,
+  preview = true,
+  startAddOpen = false,
+}: {
+  catalogue: WidgetManifest[];
+  applied: AppliedScreen | null;
+  boardPanel: Panel;
+  screenName: string;
+  view: View;
+  onView: (view: View) => void;
+  preview?: boolean;
+  startAddOpen?: boolean;
+}) {
+  const draft = useDraftStore((s) => s.draft);
+  const selectedId = useDraftStore((s) => s.selected);
+  const problems = useDraftStore((s) => s.problems);
+  const [look, setLook] = useLook();
+  const [support, setSupport] = useState<{ scale: number; reason: string | null }>({ scale: 1, reason: null });
+  const [said, say] = useState("");
+  const handle = useRef<LedPanelHandle | null>(null);
+  const panelId = useId();
+  const captionId = useId();
+
+  const showing = view === "applied" && applied ? applied.config : draft?.config;
+  const editable = view === "draft";
+  const { error, again } = usePreview(
+    showing ?? { panel: boardPanel, placements: [] },
+    handle,
+    preview && showing !== undefined,
+  );
+  const missing = useMemo(() => new Set(showing ? screenScene(showing, MODULE_TABLE).missing : []), [showing]);
+  if (!draft || !showing) return null;
+
+  const split = splitProblems(problems);
+  const counts = new Map<string, number>();
+  for (const q of split.placements) {
+    const id = draft.config.placements[q.index]?.id;
+    if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  const selectedIndex = draft.config.placements.findIndex((p) => p.id === selectedId);
+  const selected = editable ? draft.config.placements[selectedIndex] : undefined;
+  const fieldProblems: Record<string, string> = {};
+  const configProblems: { key: string | null; message: string }[] = [];
+  for (const q of split.placements.filter((x) => x.index === selectedIndex)) {
+    const key = configKey(q.rest);
+    if (key !== undefined) configProblems.push({ key, message: q.message });
+    else fieldProblems[q.rest.slice(1)] = q.message;
+  }
+
+  const placements = showing.placements;
+  const name = `${VIEW_LABEL[view]}${view === "applied" ? " screen" : ""} of ${screenName}, ${showing.panel.width} by ${showing.panel.height} LEDs, ${placements.length} ${placements.length === 1 ? "widget" : "widgets"}`;
+  const differs = draft.config.panel.width !== boardPanel.width || draft.config.panel.height !== boardPanel.height;
+  const ledDisabled = support.reason !== null;
+  return (
+    <div className="grid gap-8 desktop:grid-cols-[1fr_var(--size-inspector)]">
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex flex-col gap-3 tablet:flex-row tablet:items-center tablet:justify-between">
+          <Segmented
+            label="Show on the panel"
+            options={["Draft", "Applied"]}
+            value={VIEW_LABEL[view]}
+            disabled={applied ? undefined : "Applied"}
+            onChange={(v) => onView(v === "Draft" ? "draft" : "applied")}
+          />
+          <Segmented
+            label="Look"
+            options={["LED look", "Raw pixels"]}
+            value={LOOK_LABEL[ledDisabled ? "raw" : look]}
+            disabled={ledDisabled ? "LED look" : undefined}
+            onChange={(v) => setLook(v === "LED look" ? "led" : "raw")}
+          />
+        </div>
+        {!applied && (
+          <p className="text-sm text-muted">Applied is unavailable: nothing has been applied to this board yet.</p>
+        )}
+        {view === "applied" && applied && (
+          <p className="text-sm text-muted">
+            <strong>What the board was last sent</strong>, applied {time(applied.applied_at)}. Read-only: switch to
+            Draft to edit.
+          </p>
+        )}
+        {support.reason && <p className="text-sm text-muted">{support.reason}</p>}
+        {differs && (
+          <Message tone="warn" role="alert" title="This screen is for another panel size">
+            <p className="text-sm text-muted">
+              It is laid out for a {draft.config.panel.width} × {draft.config.panel.height} panel; this board is{" "}
+              {boardPanel.width} × {boardPanel.height}. Apply will be refused until they match. You are editing it at
+              its own size.
+            </p>
+          </Message>
+        )}
+        <PanelEditor
+          id={panelId}
+          panel={showing.panel}
+          placements={placements}
+          missing={missing}
+          catalogue={catalogue}
+          selected={editable ? selectedId : null}
+          editable={editable}
+          look={look}
+          label={name}
+          describedBy={captionId}
+          handle={handle}
+          onSupport={setSupport}
+          say={say}
+        />
+        <p id={captionId} className="text-sm text-muted">
+          {showing.panel.width} × {showing.panel.height} LEDs.
+          {editable &&
+            " Drag a widget to move it, drag its corner handle to resize. On the panel: arrow keys move by 1 LED, Shift + arrow by 8; Alt + arrow resizes."}
+        </p>
+        {error && (
+          <div role="alert" className="flex flex-col gap-2 rounded-md border-(length:--line) border-danger p-4">
+            <p className="font-semibold text-danger">The preview stopped</p>
+            <p className="text-sm">Editing still works; the preview runs again on your next change.</p>
+            <p className="text-sm font-semibold">What the engine reported</p>
+            <pre className="overflow-x-auto rounded-sm bg-surface p-2 font-mono text-sm whitespace-pre-wrap">
+              {error}
+            </pre>
+            <div>
+              <Button variant="secondary" onClick={again}>
+                Run again
+              </Button>
+            </div>
+          </div>
+        )}
+        <AddControl
+          config={draft.config}
+          catalogue={catalogue}
+          startOpen={startAddOpen}
+          disabledReason={editable ? null : "Switch to Draft to add widgets."}
+          onAdded={(id, x, y) => {
+            say(`${id} added at x ${x}, y ${y}.`);
+            document.getElementById(panelId)?.focus();
+          }}
+        />
+      </div>
+      <div className="grid min-w-0 gap-8 tablet:grid-cols-[var(--size-side)_1fr] desktop:grid-cols-1 desktop:content-start">
+        <Layers
+          placements={placements}
+          catalogue={catalogue}
+          missing={missing}
+          selected={editable ? selectedId : null}
+          problemCounts={counts}
+          selectable={editable}
+          say={say}
+        />
+        <div className="flex flex-col gap-6">
+          <Inspector
+            placement={selected}
+            catalogue={catalogue}
+            fieldProblems={fieldProblems}
+            configProblems={configProblems}
+            readOnlyView={!editable}
+            say={say}
+          />
+        </div>
+      </div>
+      <div aria-live="polite" className="sr-only">
+        {said}
+      </div>
+    </div>
+  );
+}
