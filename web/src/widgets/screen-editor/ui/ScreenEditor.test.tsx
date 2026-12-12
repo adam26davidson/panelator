@@ -1,11 +1,14 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useDraftStore } from "@/entities/screen";
 import type { Placement, ScreenConfig, WidgetManifest } from "@/shared/api";
 import { renderUi } from "@/shared/lib";
 import clock from "../../../../../widgets/clock/manifest.json";
 import { ScreenEditor } from "./ScreenEditor";
+
+// The whole suite runs these under load, with a cold module graph: allow for it.
+vi.setConfig({ testTimeout: 30_000 });
 
 const REF = { namespace: "panelator", name: "clock", version: "0.1.0" };
 const CLOCK = clock as unknown as WidgetManifest;

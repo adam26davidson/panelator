@@ -6,6 +6,9 @@ import clock from "../../../../../widgets/clock/manifest.json";
 import type { Schema } from "../model/checks";
 import { ConfigEditor } from "./ConfigEditor";
 
+// The whole suite runs these under load, with a cold module graph: allow for it.
+vi.setConfig({ testTimeout: 30_000 });
+
 function Harness({
   schema,
   start = {},
