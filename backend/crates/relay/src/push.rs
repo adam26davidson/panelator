@@ -59,7 +59,9 @@ mod tests {
     fn a_good_screen_is_a_decodable_push() {
         let push = from_json(GOOD).unwrap();
         let message = panelator_wire::decode_backend_message(&push.bytes).unwrap();
-        let BackendMessage::ConfigPush(p) = message;
+        let BackendMessage::ConfigPush(p) = message else {
+            panic!("expected a config push, got {message:?}")
+        };
         assert_eq!(p.screen.placements[0].config, "{}");
         assert_eq!(push.sha256, sha256_hex(&push.bytes));
     }
