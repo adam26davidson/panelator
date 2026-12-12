@@ -761,6 +761,34 @@
         }
       }
     },
+    "review_record": {
+      "description": "Spec 228 AC-3: the last normal review's per-criterion record, handed to the next re-review.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pr", "head_sha", "profile", "run_id", "verdict", "findings_on_pr", "criteria"],
+      "properties": {
+        "pr": { "type": "integer" },
+        "head_sha": { "type": "string", "minLength": 1 },
+        "profile": { "type": "string", "minLength": 1 },
+        "run_id": { "type": "string", "minLength": 1 },
+        "verdict": { "enum": ["approve", "changes_requested"] },
+        "findings_on_pr": { "type": "array", "items": { "type": "object" } },
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["criterion", "judged", "evidence", "carried"],
+            "properties": {
+              "criterion": { "type": "string", "pattern": "^(AC-[0-9]+|rule:.+)$" },
+              "judged": { "enum": ["met", "not_met", "not_applicable"] },
+              "evidence": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "carried": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
     "stageRun": {
       "description": "Spec 015 AC-10: a stage run that ended ok, recorded before its result is checked.",
       "type": "object",
