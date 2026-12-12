@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use bytes::Bytes;
-use futures_util::stream::SplitSink;
+use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use panelator_wire::{BoardMessage, decode_board_message};
 use tokio::sync::{mpsc, watch};
@@ -141,6 +141,27 @@ fn greet(
     }
 }
 
+/// Reads on until the board echoes the close. Dropping a socket with unread data resets the connection, and the
+/// reset can discard the close frame before the board has read it. A short wait: a client that does not echo
+/// must not hold the stub.
+async fn drain_after_shutdown(
+    reason: &Reason,
+    stream: &mut SplitStream<WebSocket>,
+    grace: Duration,
+) {
+    if *reason != Reason::Shutdown {
+        return;
+    }
+    let _ = timeout(grace.min(Duration::from_millis(250)), async {
+        while let Some(Ok(message)) = stream.next().await {
+            if matches!(message, Message::Close(_)) {
+                break;
+            }
+        }
+    })
+    .await;
+}
+
 /// Runs the connection until one reason ends it, then emits `disconnected`.
 pub async fn run(socket: WebSocket, ctx: Context) {
     let Context {
@@ -239,6 +260,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
     if timeout(timings.close_grace, &mut writer).await.is_err() {
         writer.abort();
     }
+    drain_after_shutdown(&reason, &mut stream, timings.close_grace).await;
     events.emit(&Event::Disconnected {
         conn,
         reason,
