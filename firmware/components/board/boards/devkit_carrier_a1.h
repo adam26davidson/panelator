@@ -13,6 +13,11 @@
 /* The console: UART0, the devkit's USB-to-UART port. */
 #define BOARD_CONSOLE_UART_NUM 0
 
+/* The reset button (spec 235 AC-13): the devkit's BOOT button, pressed low, read with the internal pull-up. At boot it
+ * selects the ROM's download mode, so the firmware reads it only once the content loop has started. */
+#define BOARD_RESET_BUTTON_GPIO 0
+#define BOARD_RESET_BUTTON_PRESSED_LEVEL 0
+
 #define BOARD_HUB75_R1_GPIO 42
 #define BOARD_HUB75_G1_GPIO 41
 #define BOARD_HUB75_B1_GPIO 40

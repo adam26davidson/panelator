@@ -99,8 +99,8 @@ typedef struct {
 
 /* The one decoder of a backend message: reads type, then the variant it names. Members come in any order. A missing,
  * unknown, repeated or mistyped member is PC_MSG_SHAPE; text of the right type that breaks a length, pattern or
- * canonical-encoding rule is PC_MSG_LIMIT. On PC_MSG_OK msg->type says which member of msg is filled; the rest of msg
- * is unspecified for any other kind. */
+ * canonical-encoding rule is PC_MSG_LIMIT. On PC_MSG_OK msg->type says which member of msg is filled. For any other
+ * kind msg->type is the type the message named (config_push when it named none) and the rest of msg is unspecified. */
 pc_msg_kind_t pc_msg_decode_backend(const uint8_t* data, size_t size, pc_backend_msg_t* msg);
 
 /* The name of a variant as its type member spells it ("claim_code"); "unknown" out of range. */

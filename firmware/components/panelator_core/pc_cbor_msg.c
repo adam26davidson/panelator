@@ -631,6 +631,7 @@ static pc_msg_kind_t read_variant(const cursor_t* c, const char* member, pc_text
 
 static pc_msg_kind_t decode_variant(const cursor_t* c, pc_backend_type_t type, pc_backend_msg_t* msg) {
   static const char* const members[] = {NULL, "nonce", "code", "name", NULL};
+  msg->type = type; /* so that a refusal can be told by the type that was named */
   pc_text_t name = {NULL, 0};
   pc_text_t text = {NULL, 0};
   const pc_msg_kind_t read = read_variant(c, members[type], &name, &text);
@@ -661,6 +662,7 @@ static pc_msg_kind_t decode_variant(const cursor_t* c, pc_backend_type_t type, p
 }
 
 pc_msg_kind_t pc_msg_decode_backend(const uint8_t* data, size_t size, pc_backend_msg_t* msg) {
+  msg->type = PC_BACKEND_CONFIG_PUSH; /* what a message that names no type is counted as */
   const pc_msg_kind_t item = check_item(data, size);
   if (item != PC_MSG_OK) {
     return item;

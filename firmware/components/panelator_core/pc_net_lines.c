@@ -230,7 +230,7 @@ int pc_format_button_released(char* buf, size_t size, uint32_t held_ms) {
 int pc_format_reset(char* buf, size_t size, pc_reset_source_t source, bool nvs_ok, pc_reset_storage_t storage) {
   static const char* const storages[] = {"ok", "failed", "none"};
   int used = start(buf, size);
-  if ((source != PC_RESET_RELAY && source != PC_RESET_BUTTON) || (int)storage < 0 || storage > PC_STORAGE_NONE) {
+  if ((source != PC_RESET_RELAY && source != PC_RESET_BUTTON) || (int)storage < 0 || storage > PC_RESET_STORAGE_NONE) {
     return refuse(buf, size);
   }
   append(buf, size, &used, "panelator reset source=%s nvs=%s storage=%s", source == PC_RESET_RELAY ? "relay" : "button",

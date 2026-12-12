@@ -67,7 +67,7 @@ int pc_format_setup_screen(char* buf, size_t size, const char* screen);
 int pc_format_button_held(char* buf, size_t size);
 int pc_format_button_released(char* buf, size_t size, uint32_t held_ms);
 typedef enum { PC_RESET_RELAY = 0, PC_RESET_BUTTON } pc_reset_source_t;
-typedef enum { PC_STORAGE_OK = 0, PC_STORAGE_FAILED, PC_STORAGE_NONE } pc_reset_storage_t;
+typedef enum { PC_RESET_STORAGE_OK = 0, PC_RESET_STORAGE_FAILED, PC_RESET_STORAGE_NONE } pc_reset_storage_t;
 int pc_format_reset(char* buf, size_t size, pc_reset_source_t source, bool nvs_ok, pc_reset_storage_t storage);
 
 #ifdef __cplusplus
