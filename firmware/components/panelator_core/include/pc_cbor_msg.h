@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PC_MSG_MAX_PLACEMENTS 64U
+#define PC_MSG_MAX_PLACEMENTS 16U /* spec 227 AC-1: the wire's MAX_PLACEMENTS, the widget host's WH_MAX_PLACEMENTS */
 #define PC_MSG_MAX_CONFIG 8192U
 #define PC_MSG_MAX_PANEL_SIDE 16384U
 #define PC_MSG_MAX_LAYER_SIDE 4096U
