@@ -37,11 +37,15 @@ export function HomePage() {
       </dl>
       <div className="flex flex-col gap-4 rounded-md border-(length:--line) border-border bg-surface p-4">
         <p className="text-muted">
-          <strong className="font-semibold text-text">Under construction.</strong> The editor and board control are not
-          in this app yet. The simulator page runs the runtime spike's three widgets.
+          <strong className="font-semibold text-text">Under construction.</strong> The editor is here: lay out a board's
+          screen, preview it, and apply it to the board. Board control (brightness, sleep, switching screens) is not in
+          this app yet. The simulator page runs the runtime spike's three widgets.
         </p>
-        <div className="flex flex-col tablet:flex-row">
-          <ButtonLink variant="primary" to="/simulator">
+        <div className="flex flex-col gap-3 tablet:flex-row">
+          <ButtonLink variant="primary" to="/boards">
+            Edit a board's screen
+          </ButtonLink>
+          <ButtonLink variant="secondary" to="/simulator">
             Open the simulator
           </ButtonLink>
         </div>
