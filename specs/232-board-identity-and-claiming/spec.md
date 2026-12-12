@@ -195,7 +195,7 @@ connection has passed AC-5 and is open. *A signed-in request* is spec 231's.
   given a key already connected, when a second connection with it passes
   this criterion, then the earlier connection is closed with 4001.
 
-- AC-6. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-9, applying once 233 is built: after these frames the board is also sent `time`. **What a board is sent after its key.** Given a board passes AC-5,
+- AC-6. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-9: after these frames the board is also sent `time`. **What a board is sent after its key.** Given a board passes AC-5,
   then, as its first frames after the challenge:
   - unclaimed: one `claim_code` with a code of AC-7;
   - claimed: one `claimed` with the board's name, then the config push of
