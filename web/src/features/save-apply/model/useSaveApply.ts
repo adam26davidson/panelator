@@ -47,6 +47,7 @@ export function useSaveApply({
   unsaved,
   onCreated,
   onApplied,
+  initial = null,
 }: {
   board: string;
   boardName: string;
@@ -54,12 +55,14 @@ export function useSaveApply({
   /** The id of a screen the first save created. */
   onCreated?: (id: string) => void;
   onApplied?: (result: ApplyResult) => void;
+  /** A message to show at first (stories). */
+  initial?: Message | null;
 }) {
   const client = useQueryClient();
   const saveMutation = useSaveScreen(board);
   const applyMutation = useApplyScreen(board);
   const [busy, setBusy] = useState<"save" | "apply" | null>(null);
-  const [message, setMessage] = useState<Message | null>(null);
+  const [message, setMessage] = useState<Message | null>(initial);
   const inFlight = useRef(false);
   const latest = useRef({ unsaved, onCreated, onApplied });
   latest.current = { unsaved, onCreated, onApplied };
@@ -67,7 +70,11 @@ export function useSaveApply({
 
   // The next edit of the draft removes the message.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the edit count is the trigger
-  useEffect(() => setMessage(null), [edits]);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) first.current = false;
+    else setMessage(null);
+  }, [edits]);
 
   const doSave = useCallback(async (): Promise<Screen | null> => {
     const store = useDraftStore.getState();

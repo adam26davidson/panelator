@@ -25,6 +25,13 @@ describe("the stories", () => {
         "ButtonLink.stories.tsx",
         "PanelView.stories.tsx",
         "SimulatorView.stories.tsx",
+        "Boards.stories.tsx",
+        "Editor.stories.tsx",
+        "LedPanel.stories.tsx",
+        "Marks.stories.tsx",
+        "Message.stories.tsx",
+        "Segmented.stories.tsx",
+        "WideColumn.stories.tsx",
       ]),
     );
   });

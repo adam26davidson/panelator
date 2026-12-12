@@ -11,6 +11,8 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
+import { BoardsPage } from "@/pages/boards";
+import { EditorPage } from "@/pages/editor";
 import { ErrorPage } from "@/pages/error";
 import { HomePage } from "@/pages/home";
 import { NotFoundPage } from "@/pages/not-found";
@@ -65,19 +67,43 @@ function makeSimulator(root: ReturnType<typeof makeRoot>) {
   return createRoute({ getParentRoute: () => root, path: "/simulator", component: SimulatorPage });
 }
 
+function makeBoards(root: ReturnType<typeof makeRoot>) {
+  return createRoute({ getParentRoute: () => root, path: "/boards", component: BoardsPage });
+}
+
+function makeEditor(root: ReturnType<typeof makeRoot>) {
+  return createRoute({
+    getParentRoute: () => root,
+    path: "/boards/$board",
+    component: () => <EditorPage />,
+    validateSearch: (search: Record<string, unknown>): { screen?: string } =>
+      typeof search.screen === "string" && search.screen !== "" ? { screen: search.screen } : {},
+  });
+}
+
 const DEFAULTS = { defaultErrorComponent: RouteError, defaultNotFoundComponent: NotFoundPage };
 
 /** The app's router on `history`. A test passes a memory history; the browser passes its own. */
 export function createAppRouter(history: RouterHistory) {
   const root = makeRoot();
-  return createRouter({ routeTree: root.addChildren([makeHome(root), makeSimulator(root)]), history, ...DEFAULTS });
+  return createRouter({
+    routeTree: root.addChildren([makeHome(root), makeSimulator(root), makeBoards(root), makeEditor(root)]),
+    history,
+    ...DEFAULTS,
+  });
 }
 
 /** The same router with more routes under the root, for tests that need a route that fails. */
 export function createAppRouterWith(history: RouterHistory, more: (root: ReturnType<typeof makeRoot>) => AnyRoute[]) {
   const root = makeRoot();
   return createRouter({
-    routeTree: root.addChildren([makeHome(root), makeSimulator(root), ...more(root)]),
+    routeTree: root.addChildren([
+      makeHome(root),
+      makeSimulator(root),
+      makeBoards(root),
+      makeEditor(root),
+      ...more(root),
+    ]),
     history,
     ...DEFAULTS,
   });

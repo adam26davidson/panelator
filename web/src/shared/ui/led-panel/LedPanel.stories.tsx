@@ -8,6 +8,7 @@ const meta = {
   decorators: [
     (Story) => (
       <div className="mx-auto flex w-full max-w-wide flex-col gap-3 px-4 py-6 tablet:px-6">
+        <p className="text-sm text-muted">The engine does not run in stories: the canvas is the unlit panel.</p>
         <Story />
       </div>
     ),

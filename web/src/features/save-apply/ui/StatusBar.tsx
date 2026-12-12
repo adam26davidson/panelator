@@ -24,15 +24,15 @@ export function StatusBar({
 }) {
   const dot = status === "Unsaved changes" ? "warn" : status === "Applied" ? "ok" : "ring";
   return (
-    <div className="flex flex-col gap-3 rounded-md border-(length:--line) border-border bg-surface p-4 tablet:flex-row tablet:items-center tablet:justify-between">
-      <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-3 rounded-md border-(length:--line) border-border bg-surface p-3 tablet:flex-row tablet:items-center tablet:gap-6 tablet:p-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p role="status" className="flex items-center gap-2 font-semibold">
           <Dot look={dot} />
           {status}
         </p>
         <p className="text-sm text-muted">{status === "Unsaved changes" && isNew ? NEW_SENTENCE : SENTENCE[status]}</p>
       </div>
-      <div className="grid grid-cols-2 gap-3 tablet:flex">
+      <div className="grid grid-cols-2 gap-3 tablet:flex tablet:flex-none">
         <Button variant="secondary" disabled={status !== "Unsaved changes" || busy !== null} onClick={onSave}>
           {busy === "save" ? "Saving…" : "Save"}
         </Button>

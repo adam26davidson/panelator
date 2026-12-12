@@ -1,0 +1,168 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, useBlocker } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { type Status, statusOf, useDraftStore } from "@/entities/screen";
+import { type Message, SaveMessage, StatusBar, useSaveApply } from "@/features/save-apply";
+import type { AppliedScreen, Board, Screen, ScreenSummary, WidgetManifest } from "@/shared/api";
+import { Connection, type Look, Tag, WideColumn } from "@/shared/ui";
+import { ScreenEditor, type View } from "@/widgets/screen-editor";
+
+const LEAVE = "Leave this screen? Your unsaved changes will be lost.";
+
+/** The head: the back link and connection, the screen's name, and the screen select when there are several. */
+function Head({
+  board,
+  name,
+  isNew,
+  screens,
+  screenId,
+  onSelect,
+}: {
+  board: Board;
+  name: string;
+  isNew: boolean;
+  screens: ScreenSummary[];
+  screenId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-3 tablet:flex-row tablet:items-end tablet:justify-between tablet:gap-6">
+      <div className="flex min-w-0 flex-col gap-2">
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <Link
+            to="/boards"
+            className="-ml-1 inline-flex min-h-tap items-center gap-1 rounded-sm px-1 font-mono text-base font-semibold text-accent underline decoration-1 underline-offset-4 hover:text-accent-hover"
+          >
+            <span aria-hidden="true" className="font-sans text-xl leading-none">
+              ‹
+            </span>
+            {board.name}
+            <span className="sr-only">, all boards</span>
+          </Link>
+          <Connection connected={board.connected} />
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 tabIndex={-1} className="text-xl font-bold leading-tight tablet:text-2xl">
+            {name}
+          </h1>
+          {isNew && <Tag>new, not saved yet</Tag>}
+        </div>
+      </div>
+      {screens.length > 1 && (
+        <label className="flex flex-col gap-1 tablet:w-[240px]">
+          <span className="text-sm text-muted">Screen</span>
+          <select
+            value={screenId ?? ""}
+            onChange={(e) => onSelect(e.target.value)}
+            className="min-h-tap rounded-sm border-(length:--line) border-border-strong bg-bg px-3 text-base text-text"
+          >
+            {screens.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The editor with its data in hand (spec 230 AC-6 to AC-18): the head, the status bar, the messages and the editing
+ * surface. The draft is in the draft store; this view reads it, never the queries' data, for what is being edited.
+ */
+export function EditorScreen({
+  board,
+  screens,
+  screenId,
+  saved,
+  applied,
+  catalogue,
+  onSelectScreen,
+  onCreated,
+  preview = true,
+  initialMessage = null,
+  initialView = "draft",
+  initialLook,
+  startAddOpen,
+}: {
+  board: Board;
+  screens: ScreenSummary[];
+  screenId: string | null;
+  saved: Screen | null;
+  applied: AppliedScreen | null;
+  catalogue: WidgetManifest[];
+  onSelectScreen: (id: string) => void;
+  onCreated: (id: string) => void;
+  preview?: boolean;
+  initialMessage?: Message | null;
+  initialView?: View;
+  initialLook?: Look;
+  startAddOpen?: boolean;
+}) {
+  const draft = useDraftStore((s) => s.draft);
+  const client = useQueryClient();
+  const [view, setView] = useState<View>(initialView);
+  const status: Status = draft ? statusOf(draft, saved, applied) : "Unsaved changes";
+  const unsaved = status === "Unsaved changes";
+  const sa = useSaveApply({
+    board: board.id,
+    boardName: board.name,
+    unsaved,
+    onCreated,
+    onApplied: (r) => r.pushed && setView("applied"),
+    initial: initialMessage,
+  });
+
+  // Leaving through the app's links asks first (AC-16); the screen select asks for itself; a reload uses beforeunload.
+  const isUnsaved = () => {
+    const d = useDraftStore.getState().draft;
+    if (!d) return false;
+    const known = d.screenId ? client.getQueryData<Screen>(["screen", board.id, d.screenId]) : null;
+    return statusOf(d, known, null) === "Unsaved changes";
+  };
+  useBlocker({
+    shouldBlockFn: ({ current, next }) => {
+      if (current.pathname === next.pathname || !isUnsaved()) return false;
+      return !window.confirm(LEAVE);
+    },
+    enableBeforeUnload: () => isUnsaved(),
+  });
+  useEffect(() => {
+    if (draft) document.title = `${draft.name} · ${board.name} · panelator`;
+  }, [draft, board.name]);
+
+  if (!draft) return null;
+  const select = (id: string) => {
+    if (id === screenId) return;
+    if (isUnsaved() && !window.confirm(LEAVE)) return;
+    setView("draft");
+    onSelectScreen(id);
+  };
+  return (
+    <WideColumn>
+      <Head
+        board={board}
+        name={draft.name}
+        isNew={draft.screenId === null}
+        screens={screens}
+        screenId={screenId}
+        onSelect={select}
+      />
+      <StatusBar status={status} isNew={draft.screenId === null} busy={sa.busy} onSave={sa.save} onApply={sa.apply} />
+      {sa.message && <SaveMessage message={sa.message} boardName={board.name} onLoadSaved={sa.loadSaved} />}
+      <ScreenEditor
+        catalogue={catalogue}
+        applied={applied}
+        boardPanel={board.panel}
+        screenName={draft.name}
+        view={view}
+        onView={setView}
+        preview={preview}
+        startAddOpen={startAddOpen ?? (draft.screenId === null && draft.config.placements.length === 0)}
+        {...(initialLook ? { initialLook } : {})}
+      />
+    </WideColumn>
+  );
+}

@@ -8,6 +8,7 @@ const REFRESH_MS = 15_000;
 export function useBoards() {
   return useQuery({
     queryKey: ["boards"],
+    retry: false,
     queryFn: () => apiRequest<BoardList>("GET", "/api/v0/boards"),
     refetchInterval: REFRESH_MS,
   });
@@ -17,6 +18,7 @@ export function useBoards() {
 export function useBoard(id: string) {
   return useQuery({
     queryKey: ["board", id],
+    retry: false,
     queryFn: () => apiRequest<Board>("GET", `/api/v0/boards/${encodeURIComponent(id)}`),
     refetchInterval: REFRESH_MS,
   });
