@@ -20,6 +20,7 @@
     --color-accent-soft: #e8f0fc; --color-ok-soft: #e5f4ec; --color-danger-soft: #fdecea;
     --color-warn: #7a4100; --color-warn-soft: #fff3dc;
     --color-violet: #5b3fc4; --color-violet-soft: #efebfb;
+    --color-on-solid: #ffffff; --color-warn-border: #f0d4a4; --color-danger-border: #f4c1bc;
     --color-series-1: #2a78d6; --color-series-2: #eb6834;
     --shadow-1: 0 1px 2px rgba(20,24,31,.06), 0 1px 3px rgba(20,24,31,.08);
   }
@@ -42,7 +43,7 @@ user and the charter asks for nothing more; a dark theme would be its own valida
   <tr><th></th><th>Token</th><th>Value</th><th>Use</th><th>Text contrast (WCAG)</th></tr>
   <tr><td><div class="sw" style="background:#ffffff"></div></td><td><code>--color-bg</code></td><td>#ffffff</td><td>cards, rail, tab bar, inputs</td><td>—</td></tr>
   <tr><td><div class="sw" style="background:#f6f7f9"></div></td><td><code>--color-surface</code></td><td>#f6f7f9</td><td>page, sign-in, locked note</td><td>—</td></tr>
-  <tr><td><div class="sw" style="background:#14181f"></div></td><td><code>--color-text</code></td><td>#14181f</td><td>body text, tooltip</td><td>17.8 on bg · 16.6 on surface</td></tr>
+  <tr><td><div class="sw" style="background:#14181f"></div></td><td><code>--color-text</code></td><td>#14181f</td><td>body text, tooltip, GitHub sign-in button</td><td>17.8 on bg · 16.6 on surface</td></tr>
   <tr><td><div class="sw" style="background:#4a5360"></div></td><td><code>--color-muted</code></td><td>#4a5360</td><td>secondary text, axes</td><td>7.8 on bg · 7.3 on surface · 6.3 on track</td></tr>
   <tr><td><div class="sw" style="background:#0b5fd6"></div></td><td><code>--color-accent</code></td><td>#0b5fd6</td><td>links, primary buttons, running stage, pending</td><td>5.8 on bg · 5.1 on accent-soft · white on it 5.8</td></tr>
   <tr><td><div class="sw" style="background:#e8f0fc"></div></td><td><code>--color-accent-soft</code></td><td>#e8f0fc</td><td>current nav item, pending note</td><td>—</td></tr>
@@ -54,6 +55,9 @@ user and the charter asks for nothing more; a dark theme would be its own valida
   <tr><td><div class="sw" style="background:#fdecea"></div></td><td><code>--color-danger-soft</code></td><td>#fdecea</td><td>offline banner, refused note</td><td>—</td></tr>
   <tr><td><div class="sw" style="background:#5b3fc4"></div></td><td><code>--color-violet</code></td><td>#5b3fc4</td><td>questions banner, product kind, quality goal</td><td>white on it 7.1 · 6.1 on violet-soft</td></tr>
   <tr><td><div class="sw" style="background:#efebfb"></div></td><td><code>--color-violet-soft</code></td><td>#efebfb</td><td>kind and goal badges</td><td>—</td></tr>
+  <tr><td><div class="sw" style="background:#ffffff"></div></td><td><code>--color-on-solid</code></td><td>#ffffff</td><td>text and icons on a fill of accent, danger, violet or text (primary button, count badge, questions banner, chart tooltip, GitHub sign-in button); fill of the banner's count pill</td><td>5.8 on accent · 6.6 on danger · 7.1 on violet · 17.8 on text</td></tr>
+  <tr><td><div class="sw" style="background:#f0d4a4"></div></td><td><code>--color-warn-border</code></td><td>#f0d4a4</td><td>border of the stale banner (decorative)</td><td>—</td></tr>
+  <tr><td><div class="sw" style="background:#f4c1bc"></div></td><td><code>--color-danger-border</code></td><td>#f4c1bc</td><td>border of the offline banner (decorative)</td><td>—</td></tr>
   <tr><td><div class="sw" style="background:#d5d9e0"></div></td><td><code>--color-border</code></td><td>#d5d9e0</td><td>card and row borders (decorative)</td><td>—</td></tr>
   <tr><td><div class="sw" style="background:#e3e7ed"></div></td><td><code>--color-track</code></td><td>#e3e7ed</td><td>pending stages, meter track, segmented control, skeletons, grid lines</td><td>—</td></tr>
   <tr><td><div class="sw" style="background:#2a78d6"></div></td><td><code>--color-series-1</code></td><td>#2a78d6</td><td>chart series 1 (a metric, the new metric), spend meter</td><td>graphic 4.4:1 on bg (≥ 3)</td></tr>
