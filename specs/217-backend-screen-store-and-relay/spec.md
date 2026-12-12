@@ -122,7 +122,7 @@ sent.
   crates is named `relay`, `auth`, `sandbox` or `provisioning`. All three
   inherit the workspace's package fields, lints and dependency versions.
 
-- AC-2. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-3: boards gain their key, their account and `claimed_at`, the name is set at the claim and unique within the account, the milestone-2 rows are deleted, and released keys are kept in `released_keys`. **The tables.** Given an empty database, when the store's
+- AC-2. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-5: `boards` also has `timezone`, `UTC` until set. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-3: boards gain their key, their account and `claimed_at`, the name is set at the claim and unique within the account, the milestone-2 rows are deleted, and released keys are kept in `released_keys`. **The tables.** Given an empty database, when the store's
   migrations (`backend/crates/screens/migrations/`, embedded in the binary
   with `sqlx::migrate!`) have run, then it holds:
   - `boards`: an id (UUID), `name` (unique, the name of AC-8),
@@ -249,7 +249,7 @@ sent.
   frame never buffered beyond that size; the store is not touched in
   either case.
 
-- AC-10. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-6: a claimed board is sent `claimed` before the push, and an unclaimed one a claim code and no push. **Config push when a board connects.** Given a board whose hello
+- AC-10. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-9: the board is also sent `time` after the push, or alone when no push is sent. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-6: a claimed board is sent `claimed` before the push, and an unclaimed one a claim code and no push. **Config push when a board connects.** Given a board whose hello
   was recorded and which has an applied screen whose panel equals the
   hello's panel, then the backend sends it one binary frame: the encoding
   (`panelator_wire::encode`) of `BackendMessage::config_push` carrying
@@ -293,7 +293,7 @@ sent.
 
 **The HTTP API**
 
-- AC-13. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-14: the API types gain `ClaimRequest` and `FactoryResetResult` with their schemas. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-16: the codes gain `unauthenticated` 401, `invalid_token` 401 and `too_many_requests` 429, and the API types gain `EmailLoginRequest`, `EmailVerifyRequest`, `LoginMethods` and `Account` with their schemas. **Conventions, and the types are shared.** Every path is under
+- AC-13. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-13: the API types gain `BoardTimezone`, `TimezoneResult`, `TimezoneList` and `TimezoneZone` with their schemas. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-14: the API types gain `ClaimRequest` and `FactoryResetResult` with their schemas. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-16: the codes gain `unauthenticated` 401, `invalid_token` 401 and `too_many_requests` 429, and the API types gain `EmailLoginRequest`, `EmailVerifyRequest`, `LoginMethods` and `Account` with their schemas. **Conventions, and the types are shared.** Every path is under
   `/api/v0/`; bodies are JSON (UTF-8); ids are UUIDs in their hyphenated
   lower-case form; times are RFC 3339 in UTC. A failure's body is
   `{ "error": "<code>", "message": "<text>" }` with `problems` (a list of

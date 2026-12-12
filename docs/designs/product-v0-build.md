@@ -245,22 +245,7 @@ changed through the backend's API.
 - `specs/217-backend-screen-store-and-relay/spec.md` (issue #439)
 - `specs/224-firmware-screen-config/spec.md` (issue #440)
 - `specs/230-layout-editor/spec.md` (issue #441)
-- planned: backend-board-time
-  title: Backend: the board's time and timezone sent over the relay, and the timezone as a board setting
-  brief: Milestone 2 (product spec 4, 11; design-tree R3.Q8; design section 7, ADR 0028). In the wire
-    crate of spec 210, with its JSON Schema and CBOR fixtures, a backend-to-board message carrying the
-    backend's UTC time in milliseconds, the board's timezone as an IANA zone name, and that zone's POSIX
-    TZ rule (the footer of the zone's TZif data in the tz database the backend ships; a fixture for a zone
-    with daylight saving, one without, and one with a half-hour offset). The store of spec 217 gains the
-    board's timezone, `UTC` for every board until set, with a migration; the API gains reading and
-    setting it, refusing a name the tz database lacks, its request and response types in the wire crate
-    like the rest. The relay sends the message right after a board's hello, every hour while the
-    connection lasts, and at once to a connected board whose timezone is set. Tests cover the rule
-    produced for the fixture zones, the three sending moments and the refused name. The board's side and
-    the relay stub's part on the rig are `firmware-board-time`; the setting in the web app is
-    `web-board-timezone`.
-  after: specs/217-backend-screen-store-and-relay/spec.md
-  class: class:product
+- `specs/233-backend-board-time/spec.md` (issue #994)
 - planned: firmware-board-time
   title: Firmware: the board's clock set from the relay, its timezone rule kept in NVS, and certificate dates checked once set
   brief: Milestone 2 (product spec 3, 4, 11; design section 7, ADR 0028). The hand-written decoder for the
@@ -282,7 +267,7 @@ changed through the backend's API.
     builds on the decoders of `firmware-screen-config` (issue #440); its plan stage makes the issue wait
     for #440 if that is still open (spec 213). The spec names the sensitive paths it changes (the relay
     client, the stub, `tools/hil/`).
-  after: backend-board-time
+  after: specs/233-backend-board-time/spec.md
   class: class:product
 - `specs/231-backend-accounts-and-login/spec.md` (issue #442)
 - `specs/232-board-identity-and-claiming/spec.md` (issue #443)
@@ -313,7 +298,7 @@ changed through the backend's API.
     the owner sees what the clock will show. A board still on `UTC` shows a hint offering the browser's
     zone. Saving sends the time and rule to a connected board at once (the backend's part). Its UI design
     covers the setting at the three viewports.
-  after: backend-board-time, web-login-and-boards
+  after: specs/233-backend-board-time/spec.md, web-login-and-boards
   class: class:product
 - planned: hil-provision-claim-push
   title: End-to-end on the rig: provision, claim, push a screen, see the frame
