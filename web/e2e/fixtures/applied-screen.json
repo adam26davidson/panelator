@@ -1,0 +1,39 @@
+{
+  "screen_id": "00000000-0000-4000-8000-000000000001",
+  "applied_at": "2026-12-12T09:14:00Z",
+  "config": {
+    "panel": { "width": 128, "height": 64 },
+    "placements": [
+      {
+        "id": "clock-1",
+        "widget": { "namespace": "panelator", "name": "clock", "version": "0.1.0" },
+        "x": 0,
+        "y": 0,
+        "width": 128,
+        "height": 32,
+        "z": 0,
+        "config": { "hour_format": "12h", "show_date": false }
+      },
+      {
+        "id": "clock-2",
+        "widget": { "namespace": "panelator", "name": "clock", "version": "0.1.0" },
+        "x": 20,
+        "y": 10,
+        "width": 64,
+        "height": 32,
+        "z": 1,
+        "config": { "show_seconds": false, "timezone": "America/New_York", "date_format": "dmy" }
+      },
+      {
+        "id": "clock-3",
+        "widget": { "namespace": "panelator", "name": "clock", "version": "0.1.0" },
+        "x": 70,
+        "y": 40,
+        "width": 25,
+        "height": 8,
+        "z": 1,
+        "config": { "show_seconds": false, "show_date": false }
+      }
+    ]
+  }
+}
