@@ -776,7 +776,7 @@ describe('218 AC-2, AC-3: a filing follows the record; a rewrite re-points befor
   gh.listOpenIssuesByAuthor.mockResolvedValue([bot(94,[]),bot(140,['blocked'])] as never);
   gh.listComments.mockImplementation((async(n:number)=>n===140?[botComment('<!-- panelator-blocked-by:94 -->')]:[]) as never);gh.createIssue.mockResolvedValue(150);
   await applyFilerResult(d,'run',{...input,records:[],abandoned:[abandonedRec(94)]},{summary:'s',decisions:[{ref:'issue:94',outcome:'rewrite',reason:'b',issue:blockedIssue()}]});
-  const c=gh.comment.mock.invocationCallOrder[gh.comment.mock.calls.findIndex(x=>x[0]===140)],k=gh.closeIssue.mock.invocationCallOrder[gh.closeIssue.mock.calls.findIndex(x=>x[0]===94)];
+  const c=gh.comment.mock.invocationCallOrder[gh.comment.mock.calls.findIndex(x=>(x as unknown[])[0]===140)],k=gh.closeIssue.mock.invocationCallOrder[gh.closeIssue.mock.calls.findIndex(x=>(x as unknown[])[0]===94)];
   expect(c).toBeLessThan(k);
  });
 });
