@@ -100,7 +100,7 @@ AC-17 on the runner.
 
 **Configuration**
 
-- AC-1. **The network configuration lives in NVS, never in the image.**
+- AC-1. Amended by [235-firmware-provisioning](../235-firmware-provisioning/spec.md) AC-15: `ca` may be absent, and the static test allows the one Kconfig symbol `PANELATOR_DEFAULT_BACKEND_URL`, a public address. **The network configuration lives in NVS, never in the image.**
   The firmware reads, from NVS namespace `net` of the default `nvs`
   partition, the keys `ssid` (string, 1 to 32 bytes), `pass` (string, empty
   for an open network or 8 to 63 bytes), `url` (string, at most 256 bytes)
@@ -116,7 +116,7 @@ AC-17 on the runner.
   given the image no longer fits its 1 MB app partition, ESP-IDF's stock
   large single-app table selected in `sdkconfig.defaults` as spec 128 AC-11
   allows; no custom table is added.
-- AC-2. **The URL and the check of the configuration.** `url` is
+- AC-2. Amended by [235-firmware-provisioning](../235-firmware-provisioning/spec.md) AC-15: an absent `ca` is not `missing`, and the configuration is then returned with no CA. **The URL and the check of the configuration.** `url` is
   `wss://<host>[:<port>]/<path>`, where `<host>` is an IPv4 literal or a DNS
   name (letters, digits, `-` and `.`, at most 253 bytes), `<port>` is 1 to
   65535 (default 443) and `<path>` is at least `/`; any other scheme
@@ -128,7 +128,7 @@ AC-17 on the runner.
   with that key. Host tests cover every rule above, URLs at each length
   limit, and a CA of 3999 bytes (valid) and of 4000 bytes (`invalid` with
   key `ca`). *(agent's call)*
-- AC-3. **The net line.** Once per boot, when networking is to start (AC-9),
+- AC-3. Amended by [235-firmware-provisioning](../235-firmware-provisioning/spec.md) AC-6 and AC-15: with `missing` or `invalid` the board starts its captive portal instead of no networking, and prints the net line again once the portal has saved a configuration; `config=ok` gains `trust=<ca|bundle>` at its end. **The net line.** Once per boot, when networking is to start (AC-9),
   the firmware prints exactly one line, a portable text:
   - `panelator net config=ok host=<host> port=<n> path=<path> up_rate=<n> up_size=<n> max_down=<n>`,
     or
@@ -154,7 +154,7 @@ AC-17 on the runner.
   and prints `panelator wifi state=down reason=<n>` (ESP-IDF's disconnect
   reason code) once per loss; given it has an IPv4 address, then
   `panelator wifi state=up ip=<a.b.c.d> rssi=<dBm>`.
-- AC-5. **One WebSocket over TLS, from a task of the table.** The relay task
+- AC-5. Amended by [235-firmware-provisioning](../235-firmware-provisioning/spec.md) AC-15: with `ca` absent the chain is verified against ESP-IDF's bundle of common CAs, with the same host check. **One WebSocket over TLS, from a task of the table.** The relay task
   is an entry of spec 123's task table, pinned to core 0 and created through
   its one function. It is the only code that opens the connection, which is
   built on ESP-IDF's `tcp_transport` (its WebSocket transport over its SSL

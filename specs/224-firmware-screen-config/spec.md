@@ -213,7 +213,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   sends nothing but messages, since the backend of spec 217 closes a
   connection on a frame that is no message.
 
-- AC-6. **Frames from the backend.** After the hello, given a binary frame
+- AC-6. Amended by [235-firmware-provisioning](../235-firmware-provisioning/spec.md) AC-5: `challenge`, `claim_code`, `claimed` and `factory_reset` are read by their own decoders and are no longer `unknown-type`, and one that fails is counted in `msg_refused`. **Frames from the backend.** After the hello, given a binary frame
   of at most `max_down` bytes (`PANELATOR_RELAY_MAX_DOWN`, 256 to 65536,
   default now 65536; the receive buffer is allocated once, before the first
   attempt, from PSRAM), then the relay task counts it as spec 182 AC-7 does
@@ -282,7 +282,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   like any other, and the content rate holds again in every status window
   that begins after the `applied` line.
 
-- AC-10. **Boot: the stored screen, with no backend.** Given a boot, when
+- AC-10. Amended by [235-firmware-provisioning](../235-firmware-provisioning/spec.md) AC-10: a setup screen of spec 235 is drawn in place of the live scene while one applies, and a valid claim code is drawn over a stored screen. **Boot: the stored screen, with no backend.** Given a boot, when
   the widget runtime starts (after the conformance run, before the content
   loop), then the board loads the store (AC-2), decodes and checks the bytes
   as a push (AC-3, AC-7), and creates their scene (AC-8) as the first one
