@@ -98,6 +98,44 @@
       "required": [
         "type"
       ]
+    },
+    {
+      "description": "The backend's time, the board's timezone and its rule (spec 233 AC-1).",
+      "type": "object",
+      "properties": {
+        "rule": {
+          "description": "The zone's POSIX TZ rule: 1 to 64 bytes, each 0x21 to 0x7e.",
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[!-~]+$"
+        },
+        "timezone": {
+          "description": "The board's timezone: an IANA zone name of 1 to 64 bytes.",
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9/_+-]+$"
+        },
+        "type": {
+          "type": "string",
+          "const": "time"
+        },
+        "unix_ms": {
+          "description": "Milliseconds since 1970-01-01T00:00:00Z, leap seconds not counted: 0 to 2^53 - 1.",
+          "type": "integer",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "unix_ms",
+        "timezone",
+        "rule"
+      ]
     }
   ],
   "$defs": {

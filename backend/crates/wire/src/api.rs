@@ -226,6 +226,45 @@ pub struct FactoryResetResult {
     pub sent: bool,
 }
 
+/// The board's timezone: `GET` and `PUT /api/v0/boards/{board}/timezone` (spec 233 AC-6, AC-7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoardTimezone {
+    /// A zone name of the backend's tz database: 1 to 64 bytes of `[A-Za-z0-9/_+-]`.
+    #[schemars(length(min = 1, max = 64), regex(pattern = r"^[A-Za-z0-9/_+-]+$"))]
+    pub timezone: String,
+}
+
+/// The answer to `PUT /api/v0/boards/{board}/timezone` (spec 233 AC-7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimezoneResult {
+    /// The timezone now set.
+    pub timezone: String,
+    /// True when `time` was handed to an open connection; false when the board gets it when it
+    /// next connects.
+    pub sent: bool,
+}
+
+/// `GET /api/v0/timezones`: every zone the backend accepts (spec 233 AC-8).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimezoneList {
+    /// The zones, each once, in byte order of their names.
+    pub zones: Vec<TimezoneZone>,
+}
+
+/// A zone of the list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimezoneZone {
+    /// The zone's name.
+    pub name: String,
+    /// Its offset from UTC in seconds at the time of the request, east positive.
+    #[schemars(range(min = -86400, max = 86400))]
+    pub utc_offset_s: i32,
+}
+
 /// The body of every failure.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

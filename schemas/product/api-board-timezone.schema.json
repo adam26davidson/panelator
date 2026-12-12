@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BoardTimezone",
+  "description": "The board's timezone: `GET` and `PUT /api/v0/boards/{board}/timezone` (spec 233 AC-6, AC-7).",
+  "type": "object",
+  "properties": {
+    "timezone": {
+      "description": "A zone name of the backend's tz database: 1 to 64 bytes of `[A-Za-z0-9/_+-]`.",
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9/_+-]+$"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "timezone"
+  ]
+}

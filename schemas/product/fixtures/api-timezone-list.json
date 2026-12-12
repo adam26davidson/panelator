@@ -1,0 +1,16 @@
+{
+  "zones": [
+    {
+      "name": "Asia/Kolkata",
+      "utc_offset_s": 19800
+    },
+    {
+      "name": "Europe/Berlin",
+      "utc_offset_s": 3600
+    },
+    {
+      "name": "UTC",
+      "utc_offset_s": 0
+    }
+  ]
+}

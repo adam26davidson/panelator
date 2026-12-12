@@ -11,7 +11,7 @@ use crate::emit::{
 };
 use crate::{
     Auth, BackendMessage, BoardMessage, BoardPlacement, BoardScreen, Challenge, ClaimCode, Claimed,
-    ConfigPush, Hello, Panel, ScreenConfig, WidgetManifest, WidgetRef, base64url, encode,
+    ConfigPush, Hello, Panel, ScreenConfig, Time, WidgetManifest, WidgetRef, base64url, encode,
 };
 
 /// The public key of the fixtures' test board: 65 bytes, base64url. Its private half is a test
@@ -384,6 +384,7 @@ pub fn all() -> Vec<Fixture> {
     ));
     out.extend(rejected_json());
     out.extend(identity_fixtures());
+    out.extend(time_fixtures());
     out.extend(api_fixtures());
     out.sort_by(|a, b| a.file.cmp(&b.file));
     out
@@ -467,6 +468,62 @@ fn identity_fixtures() -> Vec<Fixture> {
     out
 }
 
+/// The `unix_ms` of the `time` fixtures: 2027-01-01T00:00:00Z.
+const FIXTURE_UNIX_MS: u64 = 1_798_761_600_000;
+
+/// The fixtures of spec 233 AC-2: `time` for three zones, and three rejected.
+fn time_fixtures() -> Vec<Fixture> {
+    let time = |timezone: &str, rule: &str| Time {
+        unix_ms: FIXTURE_UNIX_MS,
+        timezone: timezone.into(),
+        rule: rule.into(),
+    };
+    let mut out = Vec::new();
+    for (stem, zone, rule) in [
+        (
+            "time-europe-berlin",
+            "Europe/Berlin",
+            "CET-1CEST,M3.5.0,M10.5.0/3",
+        ),
+        ("time-america-sao-paulo", "America/Sao_Paulo", "<-03>3"),
+        ("time-asia-kolkata", "Asia/Kolkata", "IST-5:30"),
+    ] {
+        let message = BackendMessage::Time(time(zone, rule));
+        out.extend(message_pair(
+            stem,
+            BACKEND_MESSAGE_SCHEMA,
+            pretty(&message),
+            encode(&message),
+        ));
+    }
+    let long = BackendMessage::Time(time("Europe/Berlin", &"A".repeat(65)));
+    out.push(reject(
+        "time-rule-65-bytes.cbor",
+        BACKEND_MESSAGE_SCHEMA,
+        "limit",
+        encode(&long),
+    ));
+    let spaced = BackendMessage::Time(time("Europe/Berlin", "CET-1 CEST"));
+    out.push(reject(
+        "time-rule-space.cbor",
+        BACKEND_MESSAGE_SCHEMA,
+        "limit",
+        encode(&spaced),
+    ));
+    let mut text = cbor_value(&BackendMessage::Time(time(
+        "Europe/Berlin",
+        "CET-1CEST,M3.5.0,M10.5.0/3",
+    )));
+    set_member(&mut text, "unix_ms", Some(Cbor::Text("now".into())));
+    out.push(reject(
+        "time-unix-ms-text.cbor",
+        BACKEND_MESSAGE_SCHEMA,
+        "shape",
+        cbor_bytes(&text),
+    ));
+    out
+}
+
 /// A board screen of 17 one-LED placements, one more than a screen holds.
 fn seventeen() -> BoardScreen {
     BoardScreen {
@@ -540,15 +597,18 @@ fn rejected_json() -> Vec<Fixture> {
 fn api_fixtures() -> Vec<Fixture> {
     use crate::api::{
         Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardApplied,
-        BoardList, ClaimRequest, EmailLoginRequest, EmailVerifyRequest, FactoryResetResult,
-        LoginKind, LoginMethods, Screen, ScreenList, ScreenSummary, ScreenWrite, WidgetList,
+        BoardList, BoardTimezone, ClaimRequest, EmailLoginRequest, EmailVerifyRequest,
+        FactoryResetResult, LoginKind, LoginMethods, Screen, ScreenList, ScreenSummary,
+        ScreenWrite, TimezoneList, TimezoneResult, TimezoneZone, WidgetList,
     };
     use crate::emit::{
         API_ACCOUNT_SCHEMA, API_APPLIED_SCREEN_SCHEMA, API_APPLY_REQUEST_SCHEMA,
-        API_APPLY_RESULT_SCHEMA, API_BOARD_LIST_SCHEMA, API_BOARD_SCHEMA, API_CLAIM_REQUEST_SCHEMA,
-        API_EMAIL_LOGIN_REQUEST_SCHEMA, API_EMAIL_VERIFY_REQUEST_SCHEMA, API_ERROR_SCHEMA,
-        API_FACTORY_RESET_RESULT_SCHEMA, API_LOGIN_METHODS_SCHEMA, API_SCREEN_LIST_SCHEMA,
-        API_SCREEN_SCHEMA, API_SCREEN_WRITE_SCHEMA, API_WIDGET_LIST_SCHEMA,
+        API_APPLY_RESULT_SCHEMA, API_BOARD_LIST_SCHEMA, API_BOARD_SCHEMA,
+        API_BOARD_TIMEZONE_SCHEMA, API_CLAIM_REQUEST_SCHEMA, API_EMAIL_LOGIN_REQUEST_SCHEMA,
+        API_EMAIL_VERIFY_REQUEST_SCHEMA, API_ERROR_SCHEMA, API_FACTORY_RESET_RESULT_SCHEMA,
+        API_LOGIN_METHODS_SCHEMA, API_SCREEN_LIST_SCHEMA, API_SCREEN_SCHEMA,
+        API_SCREEN_WRITE_SCHEMA, API_TIMEZONE_LIST_SCHEMA, API_TIMEZONE_RESULT_SCHEMA,
+        API_WIDGET_LIST_SCHEMA,
     };
     const BOARD_ID: &str = "0b7c6f1e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
     const SCREEN_ID: &str = "5f4e3d2c-1b0a-4f9e-8d7c-6b5a49382716";
@@ -703,6 +763,41 @@ fn api_fixtures() -> Vec<Fixture> {
             "api-factory-reset-result.json",
             API_FACTORY_RESET_RESULT_SCHEMA,
             pretty(&FactoryResetResult { sent: true }),
+        ),
+        accept_json(
+            "api-board-timezone.json",
+            API_BOARD_TIMEZONE_SCHEMA,
+            pretty(&BoardTimezone {
+                timezone: "Europe/Berlin".into(),
+            }),
+        ),
+        accept_json(
+            "api-timezone-result.json",
+            API_TIMEZONE_RESULT_SCHEMA,
+            pretty(&TimezoneResult {
+                timezone: "Europe/Berlin".into(),
+                sent: true,
+            }),
+        ),
+        accept_json(
+            "api-timezone-list.json",
+            API_TIMEZONE_LIST_SCHEMA,
+            pretty(&TimezoneList {
+                zones: vec![
+                    TimezoneZone {
+                        name: "Asia/Kolkata".into(),
+                        utc_offset_s: 19800,
+                    },
+                    TimezoneZone {
+                        name: "Europe/Berlin".into(),
+                        utc_offset_s: 3600,
+                    },
+                    TimezoneZone {
+                        name: "UTC".into(),
+                        utc_offset_s: 0,
+                    },
+                ],
+            }),
         ),
         accept_json(
             "api-account.json",

@@ -188,6 +188,78 @@ pub enum BackendMessage {
     Claimed(Claimed),
     /// The board is to wipe itself.
     FactoryReset,
+    /// The backend's time, the board's timezone and its rule (spec 233 AC-1).
+    Time(Time),
+}
+
+/// The longest zone name a `time` carries, in bytes.
+pub const MAX_TIMEZONE_BYTES: usize = 64;
+/// The longest POSIX TZ rule a `time` carries, in bytes.
+pub const MAX_TZ_RULE_BYTES: usize = 64;
+/// The largest `unix_ms`: 2^53 - 1, so the JSON form is exact in a browser.
+pub const MAX_UNIX_MS: u64 = 9_007_199_254_740_991;
+
+/// Whether `text` matches `^[A-Za-z0-9/_+-]+$`: the bytes of a zone name.
+#[must_use]
+pub fn is_zone_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'+' | b'-'))
+}
+
+/// The problems of `name` as a zone name (spec 233 AC-1): 1 to 64 bytes of `[A-Za-z0-9/_+-]`.
+#[must_use]
+pub fn timezone_problems(pointer: &str, name: &str) -> Vec<Problem> {
+    let mut problems = Problems::default();
+    problems.bytes(pointer, name, 1, MAX_TIMEZONE_BYTES);
+    if !name.is_empty() {
+        problems.pattern(pointer, name, "^[A-Za-z0-9/_+-]+$", is_zone_name);
+    }
+    problems.0
+}
+
+/// The time, the timezone and its rule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Time {
+    /// Milliseconds since 1970-01-01T00:00:00Z, leap seconds not counted: 0 to 2^53 - 1.
+    #[schemars(range(max = 9_007_199_254_740_991_u64))]
+    pub unix_ms: u64,
+    /// The board's timezone: an IANA zone name of 1 to 64 bytes.
+    #[schemars(length(min = 1, max = 64), regex(pattern = r"^[A-Za-z0-9/_+-]+$"))]
+    pub timezone: String,
+    /// The zone's POSIX TZ rule: 1 to 64 bytes, each 0x21 to 0x7e.
+    #[schemars(length(min = 1, max = 64), regex(pattern = r"^[!-~]+$"))]
+    pub rule: String,
+}
+
+impl Time {
+    /// Checks every limit of the message.
+    ///
+    /// # Errors
+    /// Every problem found.
+    pub fn validate(&self) -> Result<(), Vec<Problem>> {
+        let mut problems = Problems::default();
+        if self.unix_ms > MAX_UNIX_MS {
+            problems.push(
+                "/unix_ms",
+                format!(
+                    "must be an integer from 0 to {MAX_UNIX_MS}, is {}",
+                    self.unix_ms
+                ),
+            );
+        }
+        problems
+            .0
+            .extend(timezone_problems("/timezone", &self.timezone));
+        problems.bytes("/rule", &self.rule, 1, MAX_TZ_RULE_BYTES);
+        if !self.rule.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+            problems.push("/rule", "must hold only the bytes 0x21 to 0x7e");
+        }
+        problems.finish()
+    }
 }
 
 /// A challenge: 32 random bytes.
@@ -742,6 +814,16 @@ pub fn decode_backend_message(bytes: &[u8]) -> Result<BackendMessage, DecodeErro
         "factory_reset" => {
             f.finish()?;
             Ok(BackendMessage::FactoryReset)
+        }
+        "time" => {
+            let time = Time {
+                unix_ms: f.int("unix_ms", "an integer from 0 to 18446744073709551615")?,
+                timezone: f.text("timezone")?,
+                rule: f.text("rule")?,
+            };
+            f.finish()?;
+            time.validate().map_err(DecodeError::Limit)?;
+            Ok(BackendMessage::Time(time))
         }
         _ => Err(DecodeError::UnknownType(name)),
     }

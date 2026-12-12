@@ -56,6 +56,7 @@ fn json_round_trip(schema: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
                 BackendMessage::ClaimCode(m) => m.validate(),
                 BackendMessage::Claimed(m) => m.validate(),
                 BackendMessage::FactoryReset => Ok(()),
+                BackendMessage::Time(m) => m.validate(),
             }
             .map_err(|_| "validate".to_string())?;
             Ok(pretty(&v))
@@ -119,8 +120,8 @@ fn round_trip() {
 fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
     use panelator_wire::api::{
         Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList,
-        ClaimRequest, EmailLoginRequest, EmailVerifyRequest, FactoryResetResult, LoginMethods,
-        Screen, ScreenList, ScreenWrite, WidgetList,
+        BoardTimezone, ClaimRequest, EmailLoginRequest, EmailVerifyRequest, FactoryResetResult,
+        LoginMethods, Screen, ScreenList, ScreenWrite, TimezoneList, TimezoneResult, WidgetList,
     };
     fn go<T: serde::de::DeserializeOwned + serde::Serialize>(
         text: &str,
@@ -145,6 +146,9 @@ fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
         "api-account.schema.json" => go::<Account>(text),
         "api-claim-request.schema.json" => go::<ClaimRequest>(text),
         "api-factory-reset-result.schema.json" => go::<FactoryResetResult>(text),
+        "api-board-timezone.schema.json" => go::<BoardTimezone>(text),
+        "api-timezone-result.schema.json" => go::<TimezoneResult>(text),
+        "api-timezone-list.schema.json" => go::<TimezoneList>(text),
         other => Err(format!("unknown schema {other}")),
     }
 }
