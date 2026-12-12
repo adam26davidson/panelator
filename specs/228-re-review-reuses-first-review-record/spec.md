@@ -127,7 +127,7 @@ reading and reasoning through the whole pull request again.
 
 ## 3. Acceptance criteria
 
-- **AC-1. The review prompt asks for a per-criterion record.**
+- **AC-1. Amended by [234-review-reports-every-finding-in-one-pass](../234-review-reports-every-finding-in-one-pass/spec.md) AC-2 and AC-3: the result also carries `earlier_findings` as a seventh field, and the fields sentence and result line name it. The review prompt asks for a per-criterion record.**
   Given `agents/stages/review.md`, when it is rendered, then it asks the review
   to return, beside its other fields, `criteria`: an array with one entry for
   every acceptance criterion the pull request is judged against, one for every
@@ -216,7 +216,7 @@ reading and reasoning through the whole pull request again.
   settled is not raised again (the existing history rule). The paragraph says
   it does not apply to the security pass, which never receives a record.
 
-- **AC-7. The driver refuses a re-review that narrows the judgement.**
+- **AC-7. Amended by [234-review-reports-every-finding-in-one-pass](../234-review-reports-every-finding-in-one-pass/spec.md) AC-4: a re-review is also refused, after these checks, for an incomplete or contradictory `earlier_findings`. The driver refuses a re-review that narrows the judgement.**
   Given a review run that was handed a record (AC-4) and ends `ok` with a
   result whose verdict is `approve` or `changes_requested`, when the driver
   checks the result (also a kept run's result, spec 015 AC-10), then it
