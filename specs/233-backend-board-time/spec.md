@@ -10,9 +10,8 @@ gains `time`; AC-1 here);
 `timezone`; AC-5 here), AC-10 (the board is also sent `time` when it
 connects; AC-9 here) and AC-13 (three more API types; AC-13 here); and
 [spec 232](../232-board-identity-and-claiming/spec.md) AC-6 (`time` follows
-the frames a board is sent after its key; AC-9 here). Specs 210 and 217 are
-built; spec 232 is not yet built (issue #443 is open), so its mark applies
-once this spec is built.
+the frames a board is sent after its key; AC-9 here). Specs 210, 217 and 232
+are built.
 Class: product. Domain: backend (sensitive paths: everything under
 `backend/crates/relay/`, matched by `backend/**/relay/**`; section 4).
 Parent: docs/designs/product-v0-build.md
@@ -88,8 +87,7 @@ database* is the compiled tz database built into the backend's binary
 zone name* is a name the tz database has, links included, compared exactly
 (byte for byte). *A zone's rule* is the footer of the zone's TZif data in the
 tz database: the text between the last two newline bytes of a TZif file of
-version 2 or later (RFC 9636). *A board becomes connected* when
-spec 217 AC-9 records its hello, or, once spec 232 is built, when it passes
+version 2 or later (RFC 9636). *A board becomes connected* when it passes
 spec 232 AC-5. *A connected board* is one that became connected and whose
 connection is open. *A signed-in request* is spec 231's.
 
@@ -158,7 +156,7 @@ connection is open. *A signed-in request* is spec 231's.
   `BoardTimezone`, `{ "timezone": "<zone name>" }`, the board's timezone as
   the store holds it, or `not_found` when the board does not exist. The route
   follows every rule of the other routes under `/api/v0/boards/{board}` (spec
-  217 AC-7 and AC-13, spec 231's session, and, once spec 232 is built, its
+  217 AC-7 and AC-13, spec 231's session, and spec 232
   AC-9: `not_found` for a board the account does not own).
 
 - AC-7. **Setting it.** Given a signed-in `PUT
@@ -190,8 +188,8 @@ connection is open. *A signed-in request* is spec 231's.
 **The sending**
 
 - AC-9. **When a board connects.** Given a board becomes connected, then
-  right after the frames it is sent on connecting (spec 217 AC-10's config
-  push or nothing; once spec 232 is built, the frames of its AC-6), the
+  right after the frames it is sent on connecting (the frames of spec 232
+  AC-6), the
   backend sends it one binary frame, the encoding of `time` with the
   board's timezone as the store held it when the board became connected and
   that zone's rule. No other frame sent on that connection after the board
