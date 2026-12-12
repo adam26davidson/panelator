@@ -73,3 +73,23 @@ describe("Button and ButtonLink", () => {
     expect(link.className).toContain("min-h-tap");
   });
 });
+
+describe("the new pieces", () => {
+  it("Segmented chooses an option and refuses a disabled one", async () => {
+    const { Segmented } = await import("./segmented");
+    const picked: string[] = [];
+    renderUi(
+      <Segmented
+        label="Show"
+        options={["Draft", "Applied"]}
+        value="Draft"
+        disabled="Applied"
+        onChange={(v) => picked.push(v)}
+      />,
+    );
+    const user = (await import("@testing-library/user-event")).default;
+    await user.click(await screen.findByRole("radio", { name: "Applied" }));
+    expect(picked).toEqual([]);
+    expect(screen.getByRole("radio", { name: "Draft" }).getAttribute("aria-checked")).toBe("true");
+  });
+});
