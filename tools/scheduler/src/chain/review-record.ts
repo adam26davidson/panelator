@@ -45,9 +45,11 @@ export async function prepareReReview(git: Git, i: HandInput): Promise<ReReview>
   } catch {
     return { handed: false, reason: "reviewed head missing" };
   }
-  const paths = [...new Set([...(await changedAt(git, rec.head_sha)), ...(await changedAt(git, i.head))])].sort();
+  const union = [...new Set([...(await changedAt(git, rec.head_sha)), ...(await changedAt(git, i.head))])].sort();
   // An empty pathspec after `--` would diff the whole tree.
-  const diff = paths.length ? await git("diff", rec.head_sha, i.head, "--", ...paths) : "";
+  const diff = union.length ? await git("diff", rec.head_sha, i.head, "--", ...union) : "";
+  // The paths the diff since touches: the files in that diff, not the whole union.
+  const paths = union.length ? lines(await git("diff", "--name-only", "-z", rec.head_sha, i.head, "--", ...union)).sort() : [];
   if (diff.length > MAX_DIFF_CHARS) return { handed: false, reason: "diff too long" };
   const text = [
     `Reviewed head: ${rec.head_sha} (run ${rec.run_id})`,

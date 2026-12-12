@@ -52,15 +52,21 @@ describe("prepareReReview (AC-4, AC-5)", () => {
   const git: Git = async (...a) => g(...a);
   const commit = (m: string) => { g("add", "-A"); g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", m); return g("rev-parse", "HEAD"); };
   g("init", "-q", "-b", "main");
-  writeFileSync(join(dir, "a.ts"), "1\n"); writeFileSync(join(dir, "m.ts"), "1\n");
+  writeFileSync(join(dir, "a.ts"), "1\n"); writeFileSync(join(dir, "m.ts"), "1\n"); writeFileSync(join(dir, "b.ts"), "1\n");
   const base = commit("base");
   g("update-ref", "refs/remotes/origin/main", base);
   g("checkout", "-qb", "pr");
-  writeFileSync(join(dir, "a.ts"), "2\n");
+  writeFileSync(join(dir, "a.ts"), "2\n"); writeFileSync(join(dir, "b.ts"), "2\n");
   const reviewed = commit("pr 1");
+  // main moves (m.ts changes on main only) and the branch is rebased onto it.
+  g("checkout", "-q", "main");
+  writeFileSync(join(dir, "m.ts"), "main-change\n");
+  const moved = commit("main moves");
+  g("update-ref", "refs/remotes/origin/main", moved);
+  g("checkout", "-q", "pr");
+  g("-c", "user.name=t", "-c", "user.email=t@t", "rebase", "-q", "main");
   writeFileSync(join(dir, "a.ts"), "3\n");
   const head = commit("fix");
-  // main moves and the branch is rebased: m.ts changes on main only.
   const input = (over = {}) => ({ record: record({ head_sha: reviewed }), pr: 7, head, profile: "backend", rescue: false, ...over });
 
   it("hands the record, in order, with the diff since and not main's own change", async () => {
@@ -70,6 +76,9 @@ describe("prepareReReview (AC-4, AC-5)", () => {
     expect(r.paths).toEqual(["a.ts"]);
     expect(r.text).toContain("-2\n+3");
     expect(r.text).not.toContain("m.ts");
+    expect(r.text).not.toContain("main-change");
+    // b.ts is a PR file but the fix did not touch it: not in the paths the diff since touches.
+    expect(r.paths).not.toContain("b.ts");
     const at = ["Reviewed head:", "Current head:", "Earlier verdict:", "Record (criteria):", "Paths the diff since touches:", "Diff since the reviewed head:"].map((k) => r.text.indexOf(k));
     expect(at).toEqual([...at].sort((x, y) => x - y));
     expect(at.every((x) => x >= 0)).toBe(true);
