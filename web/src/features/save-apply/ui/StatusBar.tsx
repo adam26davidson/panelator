@@ -1,0 +1,45 @@
+import type { Status } from "@/entities/screen";
+import { Button, Dot } from "@/shared/ui";
+
+const SENTENCE: Record<Status, string> = {
+  "Unsaved changes": "Only this tab has these changes. Save keeps them; Apply also sends them to the board.",
+  "Saved, not applied": "Saved. The board still shows the screen last applied.",
+  Applied: "The board shows this screen.",
+};
+const NEW_SENTENCE = "This screen is not saved yet. Save creates it; Apply also sends it to the board.";
+
+/** The status of the draft with its save and apply controls (spec 230 AC-16). */
+export function StatusBar({
+  status,
+  isNew,
+  busy,
+  onSave,
+  onApply,
+}: {
+  status: Status;
+  isNew: boolean;
+  busy: "save" | "apply" | null;
+  onSave: () => void;
+  onApply: () => void;
+}) {
+  const dot = status === "Unsaved changes" ? "warn" : status === "Applied" ? "ok" : "ring";
+  return (
+    <div className="flex flex-col gap-3 rounded-md border-(length:--line) border-border bg-surface p-4 tablet:flex-row tablet:items-center tablet:justify-between">
+      <div className="flex flex-col gap-1">
+        <p role="status" className="flex items-center gap-2 font-semibold">
+          <Dot look={dot} />
+          {status}
+        </p>
+        <p className="text-sm text-muted">{status === "Unsaved changes" && isNew ? NEW_SENTENCE : SENTENCE[status]}</p>
+      </div>
+      <div className="grid grid-cols-2 gap-3 tablet:flex">
+        <Button variant="secondary" disabled={status !== "Unsaved changes" || busy !== null} onClick={onSave}>
+          {busy === "save" ? "Saving…" : "Save"}
+        </Button>
+        <Button variant="primary" disabled={status === "Applied" || busy !== null} onClick={onApply}>
+          {busy === "apply" ? "Applying…" : "Apply"}
+        </Button>
+      </div>
+    </div>
+  );
+}
