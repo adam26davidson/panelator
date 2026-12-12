@@ -59,7 +59,10 @@ export function toRgba(frame: Uint8Array, width: number, height: number): Uint8A
 let probed: boolean | undefined;
 export function webgl2Available(): boolean {
   if (probed !== undefined) return probed;
-  if (typeof WebGL2RenderingContext === "undefined") return (probed = false);
+  if (typeof WebGL2RenderingContext === "undefined") {
+    probed = false;
+    return false;
+  }
   const probe = document.createElement("canvas");
   const gl = probe.getContext("webgl2");
   probed = gl !== null;

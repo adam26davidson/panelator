@@ -3,7 +3,7 @@ import type { Problem } from "@/shared/api";
 const PLACEMENT = /^\/config\/placements\/(\d+)(\/.*)?$/;
 
 /** A problem at a placement: the rest of its pointer (`/x`, `/config/hour_format`, `""`) and its message. */
-export interface PlacementProblem {
+interface PlacementProblem {
   index: number;
   rest: string;
   message: string;

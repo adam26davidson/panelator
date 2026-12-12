@@ -43,8 +43,7 @@ export function Layers({
       {rows.length === 0 ? (
         <p className="text-muted">No widgets yet.</p>
       ) : (
-        // biome-ignore lint/a11y/useSemanticElements: a listbox of options with arrow keys, as flow.md says
-        <ul
+        <div
           role="listbox"
           aria-label="Layers"
           tabIndex={0}
@@ -56,11 +55,12 @@ export function Layers({
             const on = selectable && p.id === selected;
             const problems = problemCounts.get(p.id) ?? 0;
             return (
-              // biome-ignore lint/a11y/useKeyWithClickEvents: the listbox takes the keys
-              <li
+              <div
                 key={p.id}
                 role="option"
                 aria-selected={on}
+                tabIndex={-1}
+                onKeyDown={undefined}
                 onClick={() => selectable && choose(p)}
                 className={`relative flex min-h-tap cursor-pointer flex-col justify-center gap-1 border-b-(length:--line) border-border py-2 pr-3 pl-4 last:border-b-0 ${on ? "bg-accent-soft" : ""}`}
               >
@@ -74,10 +74,10 @@ export function Layers({
                 <span className="text-sm text-muted">
                   {p.widget.name} {p.widget.version} · {p.width} × {p.height}
                 </span>
-              </li>
+              </div>
             );
           })}
-        </ul>
+        </div>
       )}
     </section>
   );

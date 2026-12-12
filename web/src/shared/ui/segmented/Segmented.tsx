@@ -22,6 +22,7 @@ export function Segmented<T extends string>({
         const on = o === value;
         const off = disabled === o;
         return (
+          // biome-ignore lint/a11y/useSemanticElements: the design draws a radio group as one bar of buttons
           <button
             key={o}
             type="button"

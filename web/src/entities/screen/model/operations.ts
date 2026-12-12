@@ -1,4 +1,4 @@
-import type { Placement, ScreenConfig, SizeConstraints, WidgetManifest, WidgetRef } from "@/shared/api";
+import type { Placement, ScreenConfig, SizeConstraints, WidgetManifest } from "@/shared/api";
 
 /** The most placements a screen holds (spec 227). */
 export const MAX_PLACEMENTS = 16;
@@ -86,7 +86,7 @@ export function resizePlacement(
   height: number,
   size: SizeConstraints | undefined,
 ): ScreenConfig {
-  if (!size || !size.resizable) return config;
+  if (!size?.resizable) return config;
   const { panel } = config;
   return replace(config, id, (p) => {
     const w = Math.max(size.min.width, Math.min(Math.round(width), size.max.width, panel.width - p.x));
@@ -122,6 +122,3 @@ export function removePlacement(config: ScreenConfig, id: string): ScreenConfig 
 export function setPlacementConfig(config: ScreenConfig, id: string, value: Placement["config"]): ScreenConfig {
   return replace(config, id, (p) => ({ ...p, config: value }));
 }
-
-/** `placement.widget` as a reference. */
-export const refOf = (p: Placement): WidgetRef => p.widget;

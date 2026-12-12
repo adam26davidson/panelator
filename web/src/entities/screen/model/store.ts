@@ -11,7 +11,7 @@ import {
 } from "./operations";
 
 /** The screen being edited: a name, a config and the revision it was read at (null for a screen not yet created). */
-export interface Draft {
+interface Draft {
   screenId: string | null;
   name: string;
   config: ScreenConfig;

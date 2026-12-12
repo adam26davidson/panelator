@@ -61,7 +61,7 @@ export function AddControl({
                     <span className="text-sm text-muted">
                       {!available
                         ? "No preview in this web app"
-                        : blocked && blocked.startsWith("Needs")
+                        : blocked?.startsWith("Needs")
                           ? blocked
                           : `${m.namespace} · ${m.size.default.width} × ${m.size.default.height} LEDs by default`}
                     </span>

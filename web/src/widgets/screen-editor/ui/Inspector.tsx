@@ -140,28 +140,40 @@ function InspectorBody({
             value={p.x}
             readOnly={false}
             problem={fieldProblems.x}
-            onCommit={(n) => (store.getState().move(p.id, n, now().y), now().x)}
+            onCommit={(n) => {
+              store.getState().move(p.id, n, now().y);
+              return now().x;
+            }}
           />
           <NumberField
             label="Y"
             value={p.y}
             readOnly={false}
             problem={fieldProblems.y}
-            onCommit={(n) => (store.getState().move(p.id, now().x, n), now().y)}
+            onCommit={(n) => {
+              store.getState().move(p.id, now().x, n);
+              return now().y;
+            }}
           />
           <NumberField
             label="Width"
             value={p.width}
             readOnly={!resizable}
             problem={fieldProblems.width}
-            onCommit={(n) => (store.getState().resize(p.id, n, now().height, size), now().width)}
+            onCommit={(n) => {
+              store.getState().resize(p.id, n, now().height, size);
+              return now().width;
+            }}
           />
           <NumberField
             label="Height"
             value={p.height}
             readOnly={!resizable}
             problem={fieldProblems.height}
-            onCommit={(n) => (store.getState().resize(p.id, now().width, n, size), now().height)}
+            onCommit={(n) => {
+              store.getState().resize(p.id, now().width, n, size);
+              return now().height;
+            }}
           />
         </div>
         <p className="text-sm text-muted">{boundsText}</p>

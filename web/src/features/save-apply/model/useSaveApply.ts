@@ -69,7 +69,6 @@ export function useSaveApply({
   const edits = useDraftStore((s) => s.edits);
 
   // The next edit of the draft removes the message.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the edit count is the trigger
   const first = useRef(true);
   useEffect(() => {
     if (first.current) first.current = false;
