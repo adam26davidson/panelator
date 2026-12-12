@@ -265,6 +265,12 @@ impl Relay {
         self.boards().connected.contains_key(key)
     }
 
+    /// The keys of the boards connected now.
+    #[must_use]
+    pub fn connected_keys(&self) -> Vec<BoardKey> {
+        self.boards().connected.keys().copied().collect()
+    }
+
     /// Asks for a push of the board's applied screen, read from the store when it is sent, and says
     /// whether an open connection that passed the challenge took it (AC-17).
     #[must_use]

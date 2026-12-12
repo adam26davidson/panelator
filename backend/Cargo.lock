@@ -1491,6 +1491,7 @@ dependencies = [
  "panelator-relay",
  "panelator-screens",
  "panelator-wire",
+ "ring",
  "rustls",
  "rustls-pki-types",
  "serde",

@@ -7,13 +7,15 @@ use panelator_auth::{
     Account, AccountStore, Attempt, Clock, LinkOutcome, Provider, Session, StoreFailure,
     StoreResult, TokenHash,
 };
+use panelator_relay::service::Relay;
 use panelator_screens::{AccountRow, Store, StoreError};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-/// The screen store, as the auth crate sees it.
-#[derive(Clone, Debug)]
-pub struct ServerStore(pub Store);
+/// The screen store, as the auth crate sees it, with the relay that sends a deleted account's
+/// connected boards `factory_reset` (spec 232 AC-12).
+#[derive(Clone)]
+pub struct ServerStore(pub Store, pub Relay);
 
 fn failure(e: &StoreError) -> StoreFailure {
     if matches!(e, StoreError::Unavailable(_)) {
@@ -182,20 +184,37 @@ impl AccountStore for ServerStore {
     }
 
     async fn delete_account(&self, id: Uuid) -> StoreResult<bool> {
-        self.0.delete_account(id).await.map_err(|e| failure(&e))
+        let keys = self.0.delete_account(id).await.map_err(|e| failure(&e))?;
+        let Some(keys) = keys else {
+            return Ok(false);
+        };
+        // After the commit: each connected board is sent `factory_reset` and closed; the others
+        // get it when they next connect.
+        for key in keys {
+            if self.1.release(&key)
+                && let Err(e) = self.0.reset_sent(&key).await
+            {
+                tracing::warn!("recording a reset failed: {e}");
+            }
+        }
+        Ok(true)
     }
 }
 
 /// Deletes what AC-15 says to delete, now and then every `every`, until dropped or aborted.
-pub async fn sweep_forever(store: Store, clock: Clock, every: Duration) {
+pub async fn sweep_forever(store: Store, relay: Relay, clock: Clock, every: Duration) {
     loop {
-        match store.sweep(clock()).await {
-            Ok(s) if s.sessions + s.links + s.attempts > 0 => tracing::info!(
-                sessions = s.sessions,
-                links = s.links,
-                attempts = s.attempts,
-                "swept expired sign-in records"
-            ),
+        match store.sweep(clock(), &relay.connected_keys()).await {
+            Ok(s) if s.sessions + s.links + s.attempts + s.boards + s.released_keys > 0 => {
+                tracing::info!(
+                    sessions = s.sessions,
+                    links = s.links,
+                    attempts = s.attempts,
+                    boards = s.boards,
+                    released_keys = s.released_keys,
+                    "swept expired sign-in records"
+                )
+            }
             Ok(_) => {}
             Err(e) => tracing::warn!("the sweep of sign-in records failed: {e}"),
         }

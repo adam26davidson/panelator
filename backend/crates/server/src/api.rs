@@ -1,7 +1,8 @@
 //! The HTTP API (spec 217 AC-13 to AC-18), `/healthz`, and the rules every request under `/api/`
 //! or to the relay meets (AC-7).
 
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Router;
 use axum::body::Body;
@@ -12,14 +13,14 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use bytes::Bytes;
-use panelator_auth::{AccountStore, Auth, Mailer};
-use panelator_relay::service::Relay;
+use panelator_auth::{AccountStore, Auth, Clock, Mailer, SignedIn};
+use panelator_relay::service::{Relay, normalize_code};
 use panelator_screens::{BoardRow, ScreenRow, Store, StoreError};
-use panelator_wire::Problem;
 use panelator_wire::api::{
-    ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardApplied, BoardList, Screen,
-    ScreenList, ScreenSummary, ScreenWrite, WidgetList,
+    ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardApplied, BoardList,
+    ClaimRequest, FactoryResetResult, Screen, ScreenList, ScreenSummary, ScreenWrite, WidgetList,
 };
+use panelator_wire::{Problem, board_name_problems};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
@@ -42,7 +43,14 @@ pub struct AppState {
     pub catalogue: Arc<Catalogue>,
     /// The web origins allowed besides a request's own.
     pub allowed_origins: Arc<Vec<String>>,
+    /// The clock the claim limit reads; a test controls it.
+    pub clock: Clock,
+    /// When each account's claims were answered `not_found`, in memory (spec 232 AC-8).
+    pub claim_misses: Arc<Mutex<HashMap<Uuid, VecDeque<OffsetDateTime>>>>,
 }
+
+/// Claims answered `not_found` that an account may have in an hour.
+const CLAIM_MISSES_PER_HOUR: usize = 10;
 
 /// A failure, answered with AC-13's body.
 #[derive(Debug)]
@@ -63,7 +71,7 @@ impl Failure {
         let mut e = ApiError::new(
             "invalid",
             format!(
-                "the screen has {n} problem{}",
+                "the request has {n} problem{}",
                 if n == 1 { "" } else { "s" }
             ),
         );
@@ -93,7 +101,7 @@ impl From<StoreError> for Failure {
             StoreError::NameTaken => Self::new(
                 StatusCode::CONFLICT,
                 "name_taken",
-                "another screen of the board has that name",
+                "another screen of the board, or another board of the account, has that name",
             ),
             StoreError::TooMany => Self::new(
                 StatusCode::CONFLICT,
@@ -169,7 +177,7 @@ fn body<T: DeserializeOwned>(bytes: &Bytes) -> ApiResult<T> {
 fn board_body(state: &AppState, b: BoardRow) -> Board {
     Board {
         id: b.id.to_string(),
-        connected: state.relay.is_connected(&b.name),
+        connected: state.relay.is_connected(&b.public_key),
         name: b.name,
         firmware_version: b.firmware_version,
         panel: b.panel,
@@ -193,19 +201,27 @@ fn screen_body(s: ScreenRow) -> Screen {
     }
 }
 
-async fn boards(State(st): State<AppState>) -> ApiResult<Response> {
-    let rows = st.store.boards().await?;
+async fn boards(State(st): State<AppState>, SignedIn(account): SignedIn) -> ApiResult<Response> {
+    let rows = st.store.boards(account).await?;
     let boards = rows.into_iter().map(|b| board_body(&st, b)).collect();
     Ok(json(StatusCode::OK, &BoardList { boards }))
 }
 
-async fn board(State(st): State<AppState>, Path(board): Path<String>) -> ApiResult<Response> {
-    let row = st.store.board(id(&board)?).await?;
+async fn board(
+    State(st): State<AppState>,
+    SignedIn(account): SignedIn,
+    Path(board): Path<String>,
+) -> ApiResult<Response> {
+    let row = st.store.board(account, id(&board)?).await?;
     Ok(json(StatusCode::OK, &board_body(&st, row)))
 }
 
-async fn screens(State(st): State<AppState>, Path(board): Path<String>) -> ApiResult<Response> {
-    let board = st.store.board(id(&board)?).await?;
+async fn screens(
+    State(st): State<AppState>,
+    SignedIn(account): SignedIn,
+    Path(board): Path<String>,
+) -> ApiResult<Response> {
+    let board = st.store.board(account, id(&board)?).await?;
     let rows = st.store.screens(board.id).await?;
     let screens = rows
         .into_iter()
@@ -222,17 +238,18 @@ async fn screens(State(st): State<AppState>, Path(board): Path<String>) -> ApiRe
 
 async fn create_screen(
     State(st): State<AppState>,
+    SignedIn(account): SignedIn,
     Path(board): Path<String>,
     bytes: Bytes,
 ) -> ApiResult<Response> {
     let board = id(&board)?;
+    let row = st.store.board(account, board).await?;
     let write: ScreenWrite = body(&bytes)?;
     if write.revision.is_some() {
         return Err(Failure::bad_request(
             "a new screen has no revision: leave it out",
         ));
     }
-    let row = st.store.board(board).await?;
     let problems = st
         .catalogue
         .check(Some(&write.name), &write.config, &row.panel);
@@ -248,25 +265,28 @@ async fn create_screen(
 
 async fn get_screen(
     State(st): State<AppState>,
+    SignedIn(account): SignedIn,
     Path((board, screen)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    let row = st.store.screen(id(&board)?, id(&screen)?).await?;
+    let board = st.store.board(account, id(&board)?).await?;
+    let row = st.store.screen(board.id, id(&screen)?).await?;
     Ok(json(StatusCode::OK, &screen_body(row)))
 }
 
 async fn put_screen(
     State(st): State<AppState>,
+    SignedIn(account): SignedIn,
     Path((board, screen)): Path<(String, String)>,
     bytes: Bytes,
 ) -> ApiResult<Response> {
     let (board, screen) = (id(&board)?, id(&screen)?);
+    let row = st.store.board(account, board).await?;
     let write: ScreenWrite = body(&bytes)?;
     let Some(revision) = write.revision else {
         return Err(Failure::bad_request(
             "a replacement carries the revision it read",
         ));
     };
-    let row = st.store.board(board).await?;
     let current = st.store.screen(board, screen).await?;
     if current.revision != revision {
         return Err(StoreError::Stale(current.revision).into());
@@ -286,20 +306,23 @@ async fn put_screen(
 
 async fn delete_screen(
     State(st): State<AppState>,
+    SignedIn(account): SignedIn,
     Path((board, screen)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    st.store.delete_screen(id(&board)?, id(&screen)?).await?;
+    let board = st.store.board(account, id(&board)?).await?;
+    st.store.delete_screen(board.id, id(&screen)?).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn apply(
     State(st): State<AppState>,
+    SignedIn(account): SignedIn,
     Path((board, screen)): Path<(String, String)>,
     bytes: Bytes,
 ) -> ApiResult<Response> {
     let (board, screen) = (id(&board)?, id(&screen)?);
+    let row = st.store.board(account, board).await?;
     let request: ApplyRequest = body(&bytes)?;
-    let row = st.store.board(board).await?;
     let current = st.store.screen(board, screen).await?;
     if current.revision != request.revision {
         return Err(StoreError::Stale(current.revision).into());
@@ -312,8 +335,8 @@ async fn apply(
         .store
         .apply(board, screen, request.revision, &row.panel)
         .await?;
-    let pushed = st.relay.notify_applied(&row.name);
-    tracing::info!(board = %row.name, %screen, revision = request.revision, pushed, "screen applied");
+    let pushed = st.relay.notify_applied(&row.public_key);
+    tracing::info!(board = %row.id, %screen, revision = request.revision, pushed, "screen applied");
     Ok(json(
         StatusCode::OK,
         &ApplyResult {
@@ -323,10 +346,15 @@ async fn apply(
     ))
 }
 
-async fn applied(State(st): State<AppState>, Path(board): Path<String>) -> ApiResult<Response> {
+async fn applied(
+    State(st): State<AppState>,
+    SignedIn(account): SignedIn,
+    Path(board): Path<String>,
+) -> ApiResult<Response> {
+    let board = st.store.board(account, id(&board)?).await?;
     let applied = st
         .store
-        .applied(id(&board)?)
+        .applied(board.id)
         .await?
         .ok_or_else(|| Failure::not_found("the board has no applied screen"))?;
     Ok(json(
@@ -337,6 +365,84 @@ async fn applied(State(st): State<AppState>, Path(board): Path<String>) -> ApiRe
             config: applied.config,
         },
     ))
+}
+
+/// `POST /api/v0/boards/claim` (spec 232 AC-8).
+async fn claim(
+    State(st): State<AppState>,
+    SignedIn(account): SignedIn,
+    bytes: Bytes,
+) -> ApiResult<Response> {
+    let request: ClaimRequest = body(&bytes)?;
+    let code = normalize_code(&request.code);
+    let mut problems = Vec::new();
+    if code.is_none() {
+        problems.push(Problem::new(
+            "/code",
+            "must be 8 symbols of 0123456789ABCDEFGHJKMNPQRSTVWXYZ, spaces and - aside",
+        ));
+    }
+    problems.extend(board_name_problems("/name", &request.name));
+    let Some(code) = code.filter(|_| problems.is_empty()) else {
+        return Err(Failure::invalid(problems));
+    };
+    let now = (st.clock)();
+    {
+        let mut misses = st
+            .claim_misses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let list = misses.entry(account).or_default();
+        while list
+            .front()
+            .is_some_and(|t| *t <= now - time::Duration::hours(1))
+        {
+            list.pop_front();
+        }
+        if list.len() >= CLAIM_MISSES_PER_HOUR {
+            return Err(Failure::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_requests",
+                "too many codes were not found; try again later",
+            ));
+        }
+    }
+    let missed = |st: &AppState| {
+        st.claim_misses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(account)
+            .or_default()
+            .push_back(now);
+        Failure::not_found("no board shows that code")
+    };
+    let Some(key) = st.relay.board_with_code(&code) else {
+        return Err(missed(&st));
+    };
+    let row = match st.store.claim(account, &key, &request.name).await {
+        Ok(row) => row,
+        Err(StoreError::NotFound) => return Err(missed(&st)),
+        Err(e) => return Err(e.into()),
+    };
+    let told = st.relay.claimed(&key, &row.name);
+    tracing::info!(board = %row.id, told, "board claimed");
+    Ok(json(StatusCode::CREATED, &board_body(&st, row)))
+}
+
+/// `POST /api/v0/boards/{board}/factory-reset` (spec 232 AC-10).
+async fn factory_reset(
+    State(st): State<AppState>,
+    SignedIn(account): SignedIn,
+    Path(board): Path<String>,
+) -> ApiResult<Response> {
+    let board = id(&board)?;
+    let key = st.store.release(account, board).await?;
+    let sent = st.relay.release(&key);
+    if sent && let Err(e) = st.store.reset_sent(&key).await {
+        tracing::warn!(%board, "recording a reset failed: {e}");
+    }
+    tracing::info!(%board, sent, "board released");
+    Ok(json(StatusCode::OK, &FactoryResetResult { sent }))
 }
 
 async fn widgets(State(st): State<AppState>) -> Response {
@@ -452,7 +558,7 @@ pub struct Tls(pub bool);
 
 /// AC-7: the origin rule, CORS for the allowed origins, 415 and 413.
 async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response {
-    let relay = req.uri().path().starts_with("/relay/");
+    let relay = req.uri().path() == "/relay" || req.uri().path().starts_with("/relay/");
     let origin = req.headers().get(header::ORIGIN).cloned();
     let mut allowed_cors = false;
     if let Some(origin) = &origin {
@@ -538,6 +644,11 @@ where
 {
     let api = Router::new()
         .route("/api/v0/boards", get(boards))
+        .route("/api/v0/boards/claim", axum::routing::post(claim))
+        .route(
+            "/api/v0/boards/{board}/factory-reset",
+            axum::routing::post(factory_reset),
+        )
         .route("/api/v0/boards/{board}", get(board))
         .route(
             "/api/v0/boards/{board}/screens",

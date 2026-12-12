@@ -269,11 +269,11 @@ async fn the_milestone_path_of_an_account(pool: PgPool) {
     }
     assert!(!set.contains("Secure"), "an http public URL: {set}");
     let cookie = set.split(';').next().unwrap().to_owned();
-    // The account lists boards.
+    // The account lists its boards: the default account's board is not among them (spec 232 AC-9).
     let _ws = board(a, &backend.relay, "kitchen", 64, 32).await;
     let boards = request(a, "GET", "/api/v0/boards", &[("cookie", &cookie)], None).await;
     assert_eq!(boards.status, 200);
-    assert_eq!(boards.body["boards"].as_array().unwrap().len(), 1);
+    assert_eq!(boards.body["boards"].as_array().unwrap().len(), 0);
     let me = request(a, "GET", "/api/v0/account", &[("cookie", &cookie)], None).await;
     assert_eq!(
         (me.status, me.body["email"].clone()),
@@ -488,6 +488,7 @@ async fn the_sweep_runs_at_start_and_deletes_what_expired(pool: PgPool) {
     let clock = backend.clock.clone();
     let task = tokio::spawn(sweep_forever(
         backend.store.clone(),
+        backend.relay.clone(),
         Arc::new(move || *clock.0.lock().unwrap()),
         Duration::from_millis(50),
     ));
