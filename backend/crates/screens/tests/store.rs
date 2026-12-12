@@ -2,7 +2,7 @@
 //! bullet): AC-2's constraints, AC-4, the revision rule and the two writers of AC-16, the screen
 //! limit, apply's transaction and AC-18 after an edit and after a delete.
 
-use panelator_screens::{MAX_SCREENS, Store, StoreError};
+use panelator_screens::{BoardKey, HelloOutcome, MAX_SCREENS, Store, StoreError};
 use panelator_wire::{Panel, ScreenConfig};
 use serde_json::json;
 use sqlx::PgPool;
@@ -29,25 +29,47 @@ fn config(placements: usize) -> ScreenConfig {
     .expect("a screen config")
 }
 
+const ACCOUNT: Uuid = Uuid::from_u128(1);
+
+fn key(n: u8) -> BoardKey {
+    let mut k = [n; 65];
+    k[0] = 4;
+    k
+}
+
+/// A claimed board named `name` of the test account, its key made from the name's first byte.
 async fn board(store: &Store, pool: &PgPool, name: &str) -> Uuid {
-    store.hello(name, "0.1.0", &PANEL).await.expect("hello");
-    sqlx::query_scalar("SELECT id FROM boards WHERE name = $1")
-        .bind(name)
-        .fetch_one(pool)
-        .await
-        .expect("board id")
+    sqlx::query(
+        "INSERT INTO accounts (id, email, created_at, last_login_at) VALUES ($1, 'a@x.y', now(), now()) ON CONFLICT DO NOTHING",
+    )
+    .bind(ACCOUNT)
+    .execute(pool)
+    .await
+    .expect("account");
+    let k = key(name.as_bytes()[0]);
+    store.hello(&k, "0.1.0", &PANEL).await.expect("hello");
+    store.claim(ACCOUNT, &k, name).await.expect("claim").id
 }
 
 #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
 async fn the_constraints_hold(pool: PgPool) {
+    let k = "decode('04' || repeat('11', 64), 'hex')";
     let bad = [
-        "INSERT INTO boards (id, name, firmware_version, width, height) VALUES (gen_random_uuid(), 'a', '1', 0, 1)",
-        "INSERT INTO boards (id, name, firmware_version, width, height) VALUES (gen_random_uuid(), 'a', '1', 1, 16385)",
-        "INSERT INTO boards (id, name, firmware_version, width, height) VALUES (gen_random_uuid(), 'Bad Name', '1', 1, 1)",
-        "INSERT INTO boards (id, name, firmware_version, width, height) VALUES (gen_random_uuid(), 'a', '', 1, 1)",
+        format!("INSERT INTO boards (id, public_key, firmware_version, width, height) VALUES (gen_random_uuid(), {k}, '1', 0, 1)"),
+        format!("INSERT INTO boards (id, public_key, firmware_version, width, height) VALUES (gen_random_uuid(), {k}, '1', 1, 16385)"),
+        format!("INSERT INTO boards (id, public_key, firmware_version, width, height) VALUES (gen_random_uuid(), {k}, '', 1, 1)"),
+        "INSERT INTO boards (id, public_key, firmware_version, width, height) VALUES (gen_random_uuid(), decode('04', 'hex'), '1', 1, 1)".to_owned(),
+        // A name without an account.
+        format!("INSERT INTO boards (id, public_key, name, firmware_version, width, height) VALUES (gen_random_uuid(), {k}, 'a', '1', 1, 1)"),
     ];
     for sql in bad {
-        assert!(sqlx::query(sql).execute(&pool).await.is_err(), "{sql}");
+        assert!(
+            sqlx::query(sqlx::AssertSqlSafe(sql.clone()))
+                .execute(&pool)
+                .await
+                .is_err(),
+            "{sql}"
+        );
     }
     let store = Store::from_pool(pool.clone());
     let id = board(&store, &pool, "kitchen").await;
@@ -87,25 +109,27 @@ async fn the_constraints_hold(pool: PgPool) {
 #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
 async fn a_hello_creates_then_updates_one_board(pool: PgPool) {
     let store = Store::from_pool(pool.clone());
-    assert_eq!(
-        store
-            .hello("kitchen", "0.1.0", &PANEL)
-            .await
-            .expect("hello"),
-        None
-    );
-    let first = store.boards().await.expect("boards");
+    let id = board(&store, &pool, "kitchen").await;
+    let first = store.boards(ACCOUNT).await.expect("boards");
     assert_eq!(first.len(), 1);
     let bigger = Panel {
         width: 128,
         height: 64,
     };
-    store
-        .hello("kitchen", "0.2.0", &bigger)
+    let again = store
+        .hello(&key(b'k'), "0.2.0", &bigger)
         .await
         .expect("hello");
-    store.hello("hall", "0.2.0", &PANEL).await.expect("hello");
-    let boards = store.boards().await.expect("boards");
+    assert_eq!(
+        again,
+        HelloOutcome::Board {
+            id,
+            name: Some("kitchen".into()),
+            applied: None
+        }
+    );
+    board(&store, &pool, "hall").await;
+    let boards = store.boards(ACCOUNT).await.expect("boards");
     assert_eq!(
         boards.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
         ["hall", "kitchen"]
@@ -218,15 +242,19 @@ async fn apply_copies_and_survives_edit_and_delete(pool: PgPool) {
     assert_eq!(applied.applied_at, at);
     assert_eq!(applied.config, config(1));
     assert_eq!(
-        store.applied_by_name("kitchen").await.expect("by name"),
+        store.applied_by_key(&key(b'k')).await.expect("by key"),
         Some(config(1))
     );
     assert_eq!(
         store
-            .hello("kitchen", "0.1.0", &PANEL)
+            .hello(&key(b'k'), "0.1.0", &PANEL)
             .await
             .expect("hello"),
-        Some(config(1))
+        HelloOutcome::Board {
+            id: b,
+            name: Some("kitchen".into()),
+            applied: Some(config(1))
+        }
     );
 
     // An edit after the apply does not change what the board was sent.
@@ -253,7 +281,7 @@ async fn apply_copies_and_survives_edit_and_delete(pool: PgPool) {
     let after = store.applied(b).await.expect("applied").expect("some");
     assert_eq!(after.screen_id, None);
     assert_eq!(after.config, config(1));
-    let row = store.board(b).await.expect("board");
+    let row = store.board(ACCOUNT, b).await.expect("board");
     assert_eq!(row.applied_screen_id, None);
     assert_eq!(row.applied_at, Some(at));
 }

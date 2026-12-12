@@ -122,8 +122,8 @@ async fn delete_account_wipes_everything(pool: PgPool) {
         .unwrap();
     assert_eq!(link(&store, "a@x.y", 3, now()).await, LinkOutcome::Created);
     assert_eq!(link(&store, "b@x.y", 4, now()).await, LinkOutcome::Created);
-    assert!(store.delete_account(a.id).await.unwrap());
-    assert!(!store.delete_account(a.id).await.unwrap());
+    assert!(store.delete_account(a.id).await.unwrap().is_some());
+    assert!(store.delete_account(a.id).await.unwrap().is_none());
     for (table, left) in [
         ("login_identities", 1),
         ("sessions", 1),
@@ -338,11 +338,11 @@ async fn the_sweep_deletes_what_expired(pool: PgPool) {
         )
         .await
         .unwrap();
-    let swept = store.sweep(t + Duration::days(2)).await.unwrap();
+    let swept = store.sweep(t + Duration::days(2), &[]).await.unwrap();
     assert_eq!((swept.sessions, swept.links, swept.attempts), (1, 2, 2));
-    let swept = store.sweep(t + Duration::minutes(70)).await.unwrap();
+    let swept = store.sweep(t + Duration::minutes(70), &[]).await.unwrap();
     assert_eq!((swept.sessions, swept.links, swept.attempts), (0, 0, 0));
-    let first = store.sweep(t + Duration::minutes(5)).await.unwrap();
+    let first = store.sweep(t + Duration::minutes(5), &[]).await.unwrap();
     assert_eq!(first.links, 0);
     let identities: i64 = sqlx::query_scalar("SELECT count(*) FROM login_identities")
         .fetch_one(&pool)
