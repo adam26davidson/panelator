@@ -14,7 +14,7 @@ mod connection;
 pub mod events;
 pub mod push;
 pub mod server;
-mod sha256;
 pub mod service;
+mod sha256;
 pub mod tls;
 mod traffic;
