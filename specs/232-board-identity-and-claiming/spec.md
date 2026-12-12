@@ -15,8 +15,11 @@ AC-14 (only the caller's boards; AC-9 here), and as superseded its AC-4 (the
 one local user; AC-9 here);
 [spec 231](../231-backend-accounts-and-login/spec.md) AC-12 (every account
 sees only its boards, and the warning; AC-9 here) and AC-14 (delete-account
-releases the account's boards; AC-12 here). Specs 210, 217 and 231 are
-built.
+releases the account's boards; AC-12 here), and
+[spec 230](../230-layout-editor/spec.md) AC-5 (the `empty` state; AC-9 here)
+and section 6 (the manual run; AC-4 here). Specs 210, 217 and 231 are
+built; spec 230 is not yet built (#441 open), and its marks are plain
+because spec 232 is built.
 Class: product. Domain: backend (sensitive paths: everything under
 `backend/crates/relay/`, matched by `backend/**/relay/**`, and
 `backend/crates/auth/`, matched by `backend/**/auth/**`; section 4).
