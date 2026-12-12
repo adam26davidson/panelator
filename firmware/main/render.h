@@ -8,6 +8,7 @@
 
 #include "pc_fb.h"
 #include "pc_panel.h"
+#include "pc_setup.h"
 
 typedef struct {
   pc_fb_t* fb;
@@ -45,6 +46,9 @@ bool render_start(const render_setup_t* setup);
 
 /* Blocks until the content loop has started (spec 182 AC-9). Only after render_start returned true. */
 void render_wait_loop(void);
+
+/* The setup screen the last frame chose (spec 235 AC-10), for the status line. Any task. */
+pc_setup_screen_t render_setup_screen(void);
 
 /* A consistent snapshot of the counters; starts a new window. All 0 while no render task runs. */
 render_counters_t render_take_counters(void);

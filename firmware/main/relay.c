@@ -5,9 +5,11 @@
 #include <string.h>
 
 #include "console.h"
+#include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_tls.h"
 #include "esp_transport.h"
@@ -26,7 +28,11 @@
 #include "pc_sha256.h"
 #include "pc_store.h"
 #include "pn_screen.h"
+#include "provisioning/identity.h"
+#include "provisioning/portal.h"
+#include "provisioning/wipe.h"
 #include "sdkconfig.h"
+#include "setup_state.h"
 #include "storage.h"
 #include "tasks.h"
 #include "wh_screen.h"
@@ -42,6 +48,8 @@
 #define UP_RATE ((uint32_t)CONFIG_PANELATOR_RELAY_UP_RATE)
 #define UP_SIZE ((uint32_t)CONFIG_PANELATOR_RELAY_UP_SIZE)
 #define FILLER 0x5a
+/* The auth frame: a map and two base64url texts of 87 and 86 characters. */
+#define AUTH_FRAME_MAX 256U
 
 #define CLOSE_PROTOCOL 1002U
 #define CLOSE_UNSUPPORTED 1003U
@@ -62,6 +70,7 @@ typedef struct {
   uint64_t pushes;
   uint64_t push_refused;
   uint64_t rx_unknown;
+  uint64_t msg_refused;
 } counters_t;
 
 static counters_t s_counters;
@@ -74,7 +83,8 @@ static uint8_t* s_rx;
 static uint8_t* s_tx;
 static size_t s_tx_len;
 static char s_line[PC_LINE_MAX];
-static pc_screen_t s_decoded;
+static pc_backend_msg_t s_msg;
+static pc_net_trust_t s_trust;
 /* The message waiting to be stored once the render task has applied it (spec 224 AC-9). */
 static uint8_t* s_pending;
 static size_t s_pending_len;
@@ -117,10 +127,23 @@ static int require_names(void* arg, mbedtls_x509_crt* certificate, int depth, ui
   return 0;
 }
 
-/* esp-tls's hook for the trust anchors of a connection. It is given ESP-IDF's certificate bundle by name only: what it
- * sets here is the one configured CA, and nothing else is trusted. */
-static esp_err_t trust_configured_ca(void* conf) {
+/* ESP-IDF's verification callback of the bundle (esp_crt_bundle.c); the bundle's header does not declare it. */
+int esp_crt_verify_callback(void* buf, mbedtls_x509_crt* crt, int depth, uint32_t* flags);
+
+static int bundle_verify(void* arg, mbedtls_x509_crt* certificate, int depth, uint32_t* flags) {
+  const int result = esp_crt_verify_callback(arg, certificate, depth, flags);
+  return result != 0 ? result : require_names(arg, certificate, depth, flags);
+}
+
+/* esp-tls's hook for the trust anchors of a connection (spec 235 AC-15): the one configured CA, and nothing else is
+ * trusted, or with no CA written, ESP-IDF's bundle of common CAs. Both with the host checked against the names. */
+static esp_err_t trust_anchors(void* conf) {
   mbedtls_ssl_config* ssl = (mbedtls_ssl_config*)conf;
+  if (s_trust == PC_NET_TRUST_BUNDLE) {
+    const esp_err_t err = esp_crt_bundle_attach(conf);
+    mbedtls_ssl_conf_verify(ssl, bundle_verify, NULL);
+    return err;
+  }
   mbedtls_ssl_conf_authmode(ssl, MBEDTLS_SSL_VERIFY_REQUIRED);
   mbedtls_ssl_conf_ca_chain(ssl, &s_ca, NULL);
   mbedtls_ssl_conf_verify(ssl, require_names, NULL);
@@ -176,7 +199,7 @@ static bool link_open(link_t* link, pc_relay_error_t* error) {
   if (link->ws == NULL) {
     return false;
   }
-  esp_transport_ssl_crt_bundle_attach(link->ssl, trust_configured_ca);
+  esp_transport_ssl_crt_bundle_attach(link->ssl, trust_anchors);
   const esp_transport_ws_config_t config = {.ws_path = s_config.url.path, .propagate_control_frames = true};
   if (esp_transport_ws_set_config(link->ws, &config) != ESP_OK) {
     return false;
@@ -246,20 +269,9 @@ static void refuse(const char* reason) {
   print_screen_line(&line);
 }
 
-/* A message received (spec 224 AC-6, AC-7, AC-11): a config push goes to the render task, never closes the connection. */
-static void on_message(size_t length) {
-  pc_text_t type = {NULL, 0};
-  const pc_msg_kind_t kind = pc_msg_decode_config_push(s_rx, length, &s_decoded, &type);
-  /* A family this firmware does not know, and the stub's filler (one byte string): neither is a refused screen. */
-  if (kind == PC_MSG_UNKNOWN_TYPE || (kind == PC_MSG_SHAPE && pc_msg_is_non_map_item(s_rx, length))) {
-    count(&s_counters.rx_unknown);
-    return;
-  }
+/* A config push (spec 224 AC-6, AC-7, AC-11): it goes to the render task and never closes the connection. */
+static void on_config_push(size_t length) {
   count(&s_counters.pushes);
-  if (kind != PC_MSG_OK) {
-    refuse(pc_msg_kind_name(kind));
-    return;
-  }
   if (strcmp(pn_screen_kind(), "pattern") == 0) {
     refuse("pattern");
     return;
@@ -270,7 +282,7 @@ static void on_message(size_t length) {
   sha_of(s_rx, length, sha, hex);
   bool stored = false;
   const wh_screen_running_t running = pn_screen_running(&stored);
-  const wh_screen_decision_t decision = wh_screen_decide(&s_decoded, pc_panel_fb_width(&panel), panel.height, sha, &running);
+  const wh_screen_decision_t decision = wh_screen_decide(&s_msg.screen, pc_panel_fb_width(&panel), panel.height, sha, &running);
   if (decision == WH_SCREEN_REFUSE_PANEL || decision == WH_SCREEN_REFUSE_PLACEMENTS) {
     refuse(wh_screen_reason(decision));
     return;
@@ -338,14 +350,79 @@ static void report_applied(void) {
   }
 }
 
-static void count_message(size_t length) {
+/* The answer to a challenge (spec 235 AC-2): the auth frame. False when the frame cannot be sent. */
+static bool answer_challenge(const link_t* link) {
+  if (!identity_ready()) {
+    print(pc_format_auth(s_line, sizeof s_line, NULL, 0U));
+    return true;
+  }
+  uint8_t point[PC_MSG_POINT_BYTES];
+  uint8_t signature[PC_MSG_SIGNATURE_BYTES];
+  uint8_t frame[AUTH_FRAME_MAX];
+  size_t length = 0;
+  if (identity_sign(s_msg.nonce, point, signature)) {
+    length = pc_msg_encode_auth(point, signature, frame, sizeof frame);
+  }
+  if (length == 0U) {
+    print(pc_format_auth(s_line, sizeof s_line, NULL, 0U)); /* no signature can be made: as with no key */
+    return true;
+  }
+  if (!send_frame(link, WS_TRANSPORT_OPCODES_BINARY, frame, length)) {
+    return false;
+  }
+  print(pc_format_auth(s_line, sizeof s_line, identity_fingerprint(), (uint32_t)length));
+  return true;
+}
+
+/* Each frame from the backend, by its type (spec 235 AC-5). False when the connection is to close. */
+static bool on_message(const link_t* link, size_t length) {
+  const pc_msg_kind_t kind = pc_msg_decode_backend(s_rx, length, &s_msg);
+  /* A family this firmware does not know, and the stub's filler (one byte string): neither is a refused screen. */
+  if (kind == PC_MSG_UNKNOWN_TYPE || (kind == PC_MSG_SHAPE && pc_msg_is_non_map_item(s_rx, length))) {
+    count(&s_counters.rx_unknown);
+    return true;
+  }
+  if (kind != PC_MSG_OK) {
+    if (s_msg.type == PC_BACKEND_CONFIG_PUSH) {
+      count(&s_counters.pushes);
+      refuse(pc_msg_kind_name(kind));
+    } else {
+      count(&s_counters.msg_refused);
+      print(pc_format_message_refused(s_line, sizeof s_line, s_msg.type, kind));
+    }
+    return true;
+  }
+  switch (s_msg.type) {
+    case PC_BACKEND_CHALLENGE:
+      return answer_challenge(link);
+    case PC_BACKEND_CLAIM_CODE:
+      setup_set_code(s_msg.code);
+      print(pc_format_claim(s_line, sizeof s_line, false));
+      break;
+    case PC_BACKEND_CLAIMED:
+      setup_set_code(NULL);
+      setup_set_claimed(s_msg.name);
+      print(pc_format_claim(s_line, sizeof s_line, true));
+      break;
+    case PC_BACKEND_FACTORY_RESET:
+      (void)wipe_all(PC_RESET_RELAY);
+      esp_restart();
+      break;
+    default:
+      on_config_push(length);
+      break;
+  }
+  return true;
+}
+
+static bool count_message(const link_t* link, size_t length) {
   const bool good = pc_cbor_well_formed(s_rx, length);
   portENTER_CRITICAL(&s_lock);
   s_counters.rx++;
   s_counters.rx_bytes += length;
   s_counters.rx_malformed += good ? 0U : 1U;
   portEXIT_CRITICAL(&s_lock);
-  on_message(length);
+  return on_message(link, length);
 }
 
 /* A failed read: the connection's own error, or else a frame the transport refused (a reserved opcode or bit, a
@@ -430,8 +507,12 @@ static received_t receive(const link_t* link, inbound_t* in, ended_t* ended) {
   in->have += (size_t)n;
   in->remaining -= (size_t)n <= in->remaining ? (size_t)n : in->remaining;
   if (in->remaining == 0U && esp_transport_ws_get_fin_flag(link->ws)) {
-    count_message(in->have);
+    const bool open = count_message(link, in->have);
     *in = (inbound_t){0};
+    if (!open) {
+      *ended = (ended_t){PC_RELAY_PEER_LOST, 0U};
+      return ENDED;
+    }
   }
   return RECEIVED;
 }
@@ -601,6 +682,7 @@ static void run_for_ever(void) {
     print(pc_format_relay_connected(s_line, sizeof s_line, attempt, (uint32_t)((connected - start) / 1000U)));
     const ended_t ended = session(&link);
     set_connected(false);
+    setup_set_code(NULL); /* a code lives as long as its connection */
     link_close(&link);
     const uint64_t up_us = now_us() - connected;
     print(pc_format_relay_closed(s_line, sizeof s_line, ended.reason, ended.code, up_us / 1000000U));
@@ -609,21 +691,32 @@ static void run_for_ever(void) {
   }
 }
 
-/* The configuration, its line and the buffers; false when networking is not to start. */
-static bool prepare(void) {
+/* Reads the configuration, parses the CA when it is the trust (spec 235 AC-15). */
+static pc_net_config_result_t load_config(void) {
+  net_config_free(&s_config);
   pc_net_config_result_t config = net_config_load(&s_config);
+  const pc_net_values_t values = {s_config.ssid, s_config.pass, s_config.url_text, s_config.ca};
+  s_trust = pc_net_trust(&values);
+  mbedtls_x509_crt_free(&s_ca);
   mbedtls_x509_crt_init(&s_ca);
-  if (config.status == PC_NET_CONFIG_OK &&
+  if (config.status == PC_NET_CONFIG_OK && s_trust == PC_NET_TRUST_CA &&
       mbedtls_x509_crt_parse(&s_ca, (const unsigned char*)s_config.ca, strlen(s_config.ca) + 1U) != 0) {
     config = (pc_net_config_result_t){PC_NET_CONFIG_INVALID, "ca"};
   }
+  return config;
+}
+
+static void print_net(pc_net_config_result_t config) {
   const pc_net_line_t line = {
-      .config = config, .url = &s_config.url, .up_rate = UP_RATE, .up_size = UP_SIZE, .max_down = (uint32_t)MAX_DOWN};
+      .config = config, .url = &s_config.url, .trust = s_trust, .up_rate = UP_RATE, .up_size = UP_SIZE, .max_down = (uint32_t)MAX_DOWN};
   print(pc_format_net(s_line, sizeof s_line, &line));
-  if (config.status != PC_NET_CONFIG_OK) {
-    return false;
+}
+
+/* The buffers, once, from PSRAM where a screen needs it (spec 224 AC-6); false when networking is not to start. */
+static bool allocate_buffers(void) {
+  if (s_rx != NULL) {
+    return true;
   }
-  /* Once, from PSRAM: a screen is up to 64 KB (spec 224 AC-6). */
   s_rx = heap_caps_malloc(RX_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   uint8_t head[PC_CBOR_HEAD_MAX];
   const size_t head_len = pc_cbor_bytes_head(UP_SIZE, head);
@@ -640,7 +733,32 @@ static bool prepare(void) {
 
 static void relay_task(void* arg) {
   (void)arg;
-  if (prepare() && net_wifi_start(&s_config)) {
+  pc_net_config_result_t config = load_config();
+  char ssid[PC_NET_SSID_MAX + 1U];
+  char password[SETUP_PORTAL_PASSWORD_CHARS + 1U];
+  pc_portal_step_t step = PC_PORTAL_STEP_WIFI;
+  /* The driver first: the key is made once the radio's entropy is on (spec 235 AC-1). */
+  bool started = net_init();
+  if (started) {
+    started = config.status == PC_NET_CONFIG_OK ? allocate_buffers() && net_wifi_start(&s_config) : net_portal_start(ssid, password, &step);
+  }
+  if (started) {
+    (void)identity_init();
+  }
+  print_net(config);
+  if (started && config.status != PC_NET_CONFIG_OK) {
+    /* The portal (spec 235 AC-6, AC-8) serves until the configuration it writes is joined, and then networking goes on. */
+    if (portal_run(ssid, password)) {
+      config = load_config();
+      print_net(config);
+      started = config.status == PC_NET_CONFIG_OK && allocate_buffers();
+    } else {
+      started = false;
+    }
+  } else if (!started && config.status != PC_NET_CONFIG_OK) {
+    print(pc_format_portal_failed(s_line, sizeof s_line, step));
+  }
+  if (started) {
     portENTER_CRITICAL(&s_lock);
     s_counters.configured = true;
     portEXIT_CRITICAL(&s_lock);
@@ -669,4 +787,5 @@ void relay_status(pc_status_t* status) {
   status->pushes = counters.pushes;
   status->push_refused = counters.push_refused;
   status->rx_unknown = counters.rx_unknown;
+  status->msg_refused = counters.msg_refused;
 }
