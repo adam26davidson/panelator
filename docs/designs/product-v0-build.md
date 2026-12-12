@@ -285,18 +285,7 @@ changed through the backend's API.
   after: backend-board-time
   class: class:product
 - `specs/231-backend-accounts-and-login/spec.md` (issue #442)
-- planned: board-identity-and-claiming
-  title: Backend: boards authenticate with their own key and are claimed into an account by a short code
-  brief: Milestone 3 (product spec 4, 5.1). The relay authenticates a board by the public key it presents
-    and a signature, with no secret in firmware; an unclaimed board is given a short claim code; an
-    account that enters the code owns the board; an account owns several boards and screens stay with
-    their board; a factory reset started from the web releases the claim. Delete-account of `backend-accounts-and-login` also removes the account's claims
-    and what its boards hold, per product spec 5.6. The message types are added in
-    the crate of `screen-config-and-type-sharing` with their schemas and fixtures. The one-local-user
-    rule of milestone 2 ends here. The board's side is `firmware-provisioning`, the screens are
-    `web-login-and-boards`.
-  after: specs/231-backend-accounts-and-login/spec.md
-  class: class:product
+- `specs/232-board-identity-and-claiming/spec.md` (issue #443)
 - planned: firmware-provisioning
   title: Firmware: first-boot identity, the SoftAP captive portal and the claim code on the panel
   brief: Milestone 3 (product spec 4, 4.1, 3). On first boot generate a keypair in NVS and authenticate
@@ -305,7 +294,7 @@ changed through the backend's API.
     URL, defaulting to the hosted instance. After WiFi succeeds show the claim code until claimed, then
     the board's name and a tick. A factory reset (from the web, or a physical hold) wipes key and WiFi.
     NVS holds identity and WiFi. HIL tests cover what the rig can drive without a person.
-  after: specs/224-firmware-screen-config/spec.md, board-identity-and-claiming
+  after: specs/224-firmware-screen-config/spec.md, specs/232-board-identity-and-claiming/spec.md
   class: class:product
 - planned: web-login-and-boards
   title: Web app: login, claiming a board by its code, and the account's boards
@@ -313,7 +302,7 @@ changed through the backend's API.
     takes the code shown on the panel, a list of the account's boards with name, firmware version and
     connection state, the editor of `layout-editor` opened per board, a factory-reset action and
     delete-account. Its UI design covers these screens at the three viewports.
-  after: board-identity-and-claiming, specs/230-layout-editor/spec.md
+  after: specs/232-board-identity-and-claiming/spec.md, specs/230-layout-editor/spec.md
   class: class:product
 - planned: web-board-timezone
   title: Web app: a board's timezone setting, with the browser's own zone offered first

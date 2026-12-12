@@ -252,7 +252,7 @@ signed-in request* carries a session cookie that AC-11 accepts.
   `Access-Control-Allow-Credentials: true`, so a web app served from
   another origin of `--allowed-origin` can send the cookie.
 
-- AC-12. **The API behind a session.** Given a request to any path under
+- AC-12. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-9: a signed-in account reads and changes only the boards it owns, and the warning says anyone who reaches the address can create an account and claim a board whose code they can see. **The API behind a session.** Given a request to any path under
   `/api/v0/` other than those under `/api/v0/auth/`, when it is not a
   signed-in request, then it is answered `unauthenticated` 401 and nothing
   is read or changed; the origin rule, 415 and 413 of spec 217 AC-7 come
@@ -277,7 +277,7 @@ signed-in request* carries a session cookie that AC-11 accepts.
     spec 217 AC-7 like the rest of the API; `start` and `callback` are
     reached by top-level `GET` navigations, which carry no `Origin` header.
 
-- AC-14. **Delete-account.** Given a signed-in `DELETE /api/v0/account`,
+- AC-14. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-12: the same transaction also releases every board of the account. **Delete-account.** Given a signed-in `DELETE /api/v0/account`,
   then in one transaction the backend deletes the account, and with it its
   sessions and identities (by the cascade of AC-2) and every login link for
   its address, and answers 204 clearing the session cookie. The address can
