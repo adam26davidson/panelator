@@ -154,6 +154,16 @@ its own (`Origin`'s host and port equal to `Host`) is answered 403 and changes n
 upgrade with any `Origin` is refused the same way unless the origin is allowed; a board sends none.
 An allowed origin's preflight and responses carry the CORS headers for it, never `*`.
 
+### The board's timezone (spec 233)
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/v0/boards/{board}/timezone` | none | 200 `BoardTimezone` `{ timezone }` (`UTC` until set); 404 `not_found` for a board the account does not own |
+| `PUT /api/v0/boards/{board}/timezone` | `BoardTimezone` | 200 `TimezoneResult` `{ timezone, sent }` (`sent` true when `time` was handed to an open connection, false when the board gets it when it next connects); 400 `bad_request` for a body that is not a `BoardTimezone`; 404; 422 `invalid` with one problem at `/timezone` for a name the tz database lacks (compared byte for byte, links included); 503 `unavailable` |
+| `GET /api/v0/timezones` | none | 200 `TimezoneList` `{ zones: [{ name, utc_offset_s }] }`: every name `PUT` accepts, once, in byte order, with the offset at the time of the request |
+
+The tz database is `jiff-tzdb`'s, built into the binary (`src/tz.rs`).
+
 ## The relay endpoint
 
 `GET /relay` over the same listener (a board names nothing; every path under `/relay/` is 404); the

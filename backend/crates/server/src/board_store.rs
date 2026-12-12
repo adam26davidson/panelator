@@ -1,8 +1,27 @@
 //! The store behind the relay's trait (spec 217 section 4, spec 232 AC-5).
 
-use panelator_relay::service::{BoardKey, BoardStore, BoxFuture, StoreError, Welcome};
+use panelator_relay::service::{BoardKey, BoardStore, BoxFuture, StoreError, Welcome, Zone};
+
+use crate::tz;
 use panelator_screens::{HelloOutcome, Store};
 use panelator_wire::{Hello, ScreenConfig};
+
+/// The zone `timezone` with its rule from the tz database. A name the database lacks (a tz
+/// release dropped it) is read as `UTC`, so a board is never left without a rule.
+fn zone_of(timezone: String) -> Zone {
+    if let Some(rule) = tz::rule(&timezone) {
+        Zone {
+            rule: rule.to_owned(),
+            timezone,
+        }
+    } else {
+        tracing::warn!(%timezone, "a timezone the tz database lacks; sending UTC");
+        Zone {
+            timezone: "UTC".into(),
+            rule: "UTC0".into(),
+        }
+    }
+}
 
 /// The screen store as the relay sees it.
 pub struct RelayStore(pub Store);
@@ -54,6 +73,18 @@ impl BoardStore for RelayStore {
                 .applied_by_key(key)
                 .await
                 .map_err(|e| StoreError(e.to_string()))
+        })
+    }
+
+    fn zone<'a>(&'a self, key: &'a BoardKey) -> BoxFuture<'a, Result<Zone, StoreError>> {
+        Box::pin(async move {
+            let timezone = self
+                .0
+                .timezone_by_key(key)
+                .await
+                .map_err(|e| StoreError(e.to_string()))?
+                .ok_or_else(|| StoreError("no board has the key".into()))?;
+            Ok(zone_of(timezone))
         })
     }
 }

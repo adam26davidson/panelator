@@ -459,8 +459,22 @@ pub async fn reconnect(
     }
 }
 
-/// The next binary frame, or `None` when none arrives in `wait`.
+/// The next binary frame that is not a `time` (spec 233: every connection is sent one after its
+/// other first frames; the tests of the time read it with [`next_raw`]), or `None` when none
+/// arrives in `wait`.
 pub async fn next_binary(ws: &mut Ws, wait: Duration) -> Option<Vec<u8>> {
+    let end = tokio::time::Instant::now() + wait;
+    loop {
+        let left = end.saturating_duration_since(tokio::time::Instant::now());
+        let frame = next_raw(ws, left).await?;
+        if !matches!(decode_backend_message(&frame), Ok(BackendMessage::Time(_))) {
+            return Some(frame);
+        }
+    }
+}
+
+/// The next binary frame, or `None` when none arrives in `wait`.
+pub async fn next_raw(ws: &mut Ws, wait: Duration) -> Option<Vec<u8>> {
     tokio::time::timeout(wait, async {
         loop {
             match ws.next().await {

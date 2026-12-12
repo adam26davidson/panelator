@@ -18,6 +18,7 @@ relay is `crates/relay/`.
 | `crates/relay/` | The relay service of spec 217 (the endpoint a board dials, its hello and config push) and the WebSocket relay stub of spec 111, the HIL rig's traffic generator. See its [README](crates/relay/README.md). |
 | `crates/screens/` | The screen store of spec 217: boards, their screens and each board's applied screen in Postgres, its migrations and every SQL statement. See its [README](crates/screens/README.md). |
 | `crates/server/` | The backend itself, the binary `panelator-backend` (spec 217): the process, the HTTP API, the widget catalogue and the wiring of the store to the relay. See its [README](crates/server/README.md). |
+| `crates/server/` (tz) | The server crate also holds the tz database (spec 233): `jiff-tzdb` embeds the compiled database in the binary and `jiff` reads a zone's offset from its TZif data; the backend never reads the host's `/usr/share/zoneinfo`. The relay crate holds no tz crate. A tz release reaches boards when that dependency is bumped and the backend is rebuilt. |
 | `crates/wire/` | The wire types of spec 210: screen config, widget manifest and relay messages, their rules and CBOR form, and the emitter of the generated `schemas/product/`. See its [README](crates/wire/README.md). |
 
 ## Checks

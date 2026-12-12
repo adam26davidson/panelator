@@ -24,6 +24,8 @@ bytes = { workspace = true }
 clap = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }
+jiff = { workspace = true }
+jiff-tzdb = { workspace = true }
 hyper-util = { workspace = true }
 jsonschema = { workspace = true }
 panelator-auth = { workspace = true }

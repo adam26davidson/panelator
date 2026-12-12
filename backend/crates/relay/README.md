@@ -62,6 +62,18 @@ names a board by its id.
   connection under the same key closes the earlier one with 4001 once its `auth` verifies.
   `Relay::shutdown()` closes every connection with 1001.
 - No log line holds a config's content.
+- The time (spec 233): `Welcome::Board` carries the board's `Zone` (`timezone` and the zone's POSIX
+  rule), and the service sends a `time` frame (`unix_ms`, `timezone`, `rule`) at three moments:
+  right after the frames a board is sent on connecting (its name or claim code, and its config
+  push, so no other frame comes before it); every `RelayConfig::time_interval` (3600 s) counted
+  from that first `time`, carrying the zone the connection last carried; and at once when
+  `Relay::notify_timezone(key)` is called after a timezone write, carrying the zone
+  `BoardStore::zone` reads then. `unix_ms` is the backend's clock (`Relay::with_clock`; the system
+  clock by default) read when the frame is written, so a `time` that waited behind a config push is
+  not stale. At most one requested `time` waits; a newer replaces it. A timezone write between a
+  hello's read and the connection's registration is caught by a counter, as an apply is, so the
+  last `time` carries the store's zone. A store failure reading the zone closes the connection with
+  1011. No log line holds a `unix_ms`.
 
 Tests: `tests/relay_service.rs`, on loopback with a real WebSocket client and a store of the test's
 own.
