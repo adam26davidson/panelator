@@ -150,7 +150,7 @@ static void test_mutations_and_truncations(void) {
       free(exact);
     }
     for (size_t at = 0; at < f->length; at++) {
-      for (unsigned v = 0; v < 256U; v += 5U) {
+      for (unsigned v = 0; v < 256U; v++) {
         memcpy(copy, f->bytes, f->length);
         copy[at] = (uint8_t)v;
         (void)pc_msg_decode_config_push(copy, f->length, &screen, NULL);
