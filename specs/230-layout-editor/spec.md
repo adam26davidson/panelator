@@ -149,7 +149,7 @@ array order. *A whole LED* is one integer step of `x`, `y`, `width` or
 
 **Boards and screens**
 
-- AC-5. **The boards page.** `/boards` lists `GET /api/v0/boards` in its
+- AC-5. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-9: the list holds only the account's claimed boards, so the `empty` state says a board appears once it is claimed into this account, not once it connects. **The boards page.** `/boards` lists `GET /api/v0/boards` in its
   order: each board's name, its panel as `<width> × <height> LEDs`, whether
   it is connected, and whether it has an applied screen (with its time).
   Each board's name links to `/boards/<id>`. No board yields the state
@@ -491,7 +491,7 @@ Used as they are: the generated types of `web/src/shared/api/index.ts`
   deliberate break made locally and reverted (for example `screenScene`
   dropping `z`, or the test host given a different `utc_offset_s`), with
   the tick the parity test named.
-- Once, by hand: the implementing run starts the backend of spec 217
+- Once, by hand: Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-4: every path under `/relay/` answers 404 and an unclaimed board is not listed (AC-9 there), so the client dials `GET /relay`, answers the challenge with a P-256 key (AC-5 there), and the board is claimed by its code through `POST /api/v0/boards/claim` (AC-8 there) before it appears on `/boards`. The implementing run starts the backend of spec 217
   against a local Postgres with `--manifests widgets` and no TLS, and the
   dev server with `PANELATOR_API` pointing at it, and opens `/boards`,
   which shows `empty`. A throwaway WebSocket client (not committed) then
