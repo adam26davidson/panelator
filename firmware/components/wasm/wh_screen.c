@@ -70,3 +70,19 @@ wh_screen_decision_t wh_screen_decide(const pc_screen_t* screen, uint32_t panel_
   }
   return WH_SCREEN_APPLY;
 }
+
+wh_screen_outcome_t wh_screen_fall_back(const wh_screen_message_t* pushed, const wh_screen_message_t* kept, wh_screen_record_t* record,
+                                        wh_screen_create_fn create, void* context) {
+  if (create(context, pushed->bytes, pushed->length)) {
+    record->screen.running = true;
+    memcpy(record->screen.sha256, pushed->sha256, WH_SCREEN_SHA_BYTES);
+    record->stored = false;
+    return WH_SCREEN_RAN_PUSHED;
+  }
+  if (kept != NULL && create(context, kept->bytes, kept->length)) {
+    return WH_SCREEN_RAN_KEPT;
+  }
+  record->screen.running = false;
+  record->stored = false;
+  return WH_SCREEN_RAN_LIVE;
+}
