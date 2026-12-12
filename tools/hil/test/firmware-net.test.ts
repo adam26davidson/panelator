@@ -16,6 +16,11 @@ const files = () =>
     .map((e) => relative(ROOT, join(e.parentPath, e.name)))
     .filter((f) => !SKIPPED.test(f));
 
+/** The one Kconfig symbol of this firmware's the rule below would otherwise refuse (spec 235 AC-15): its value is a public address. */
+const ALLOWED_SYMBOL = "PANELATOR_DEFAULT_BACKEND_URL";
+const ALLOWED = new RegExp(`(?<![A-Za-z0-9_])(CONFIG_)?${ALLOWED_SYMBOL}(?![A-Za-z0-9_])`, "g");
+const withoutAllowed = (text: string) => text.replace(ALLOWED, "");
+
 const SECRETS = [
   /BEGIN CERTIFICATE/,
   /CONFIG_ESP_WIFI_SSID/,
@@ -28,7 +33,16 @@ describe("the network configuration is never in the image (AC-1)", () => {
     const all = files();
     expect(all).toContain("firmware/main/relay.c");
     expect(all).toContain("firmware/sdkconfig.defaults");
-    expect(all.filter((f) => SECRETS.some((pattern) => pattern.test(read(f))))).toEqual([]);
+    expect(all.filter((f) => SECRETS.some((pattern) => pattern.test(withoutAllowed(read(f)))))).toEqual([]);
+  });
+
+  it("allows exactly one such symbol: any other whose name ends in URL is refused", () => {
+    const refused = (text: string) => SECRETS.some((pattern) => pattern.test(withoutAllowed(text)));
+    expect(refused(`config ${ALLOWED_SYMBOL}\n`)).toBe(false);
+    expect(refused(`CONFIG_${ALLOWED_SYMBOL}=""\n`)).toBe(false);
+    expect(refused("config PANELATOR_BACKEND_URL\n")).toBe(true);
+    expect(refused(`config ${ALLOWED_SYMBOL}_EXTRA_URL\n`)).toBe(true);
+    expect(refused("config PANELATOR_DEFAULT_BACKEND_URL2_PASS\n")).toBe(true);
   });
 
   it("holds no backend URL", () => {
