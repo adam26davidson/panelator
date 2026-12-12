@@ -158,10 +158,9 @@ async fn listens_and_stops_on_a_signal() {
         .env("PANELATOR_TLS_CERT", "");
     assert_eq!(health(&mut h), 0);
 
-    let (mut ws, _) =
-        tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/relay/binary-test"))
-            .await
-            .unwrap();
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/relay"))
+        .await
+        .unwrap();
     let hello = BoardMessage::Hello(Hello {
         firmware_version: "0.1.0".into(),
         panel: Panel {

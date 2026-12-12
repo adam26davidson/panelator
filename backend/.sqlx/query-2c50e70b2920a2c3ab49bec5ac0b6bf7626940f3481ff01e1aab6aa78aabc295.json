@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, firmware_version, width, height, created_at, last_hello_at,\n                    applied_at, applied_screen_id\n             FROM boards WHERE id = $1",
+  "query": "SELECT id, public_key, name AS \"name!\", firmware_version, width, height, created_at,\n                    last_hello_at, applied_at, applied_screen_id\n             FROM boards WHERE account_id = $1 ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -16,7 +16,18 @@
       },
       {
         "ordinal": 1,
-        "name": "name",
+        "name": "public_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "boards",
+            "name": "public_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "firmware_version",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "width",
         "type_info": "Int4",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "height",
         "type_info": "Int4",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "last_hello_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "applied_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "applied_screen_id",
         "type_info": "Uuid",
         "origin": {
@@ -111,6 +122,7 @@
     "nullable": [
       false,
       false,
+      true,
       false,
       false,
       false,
@@ -120,5 +132,5 @@
       true
     ]
   },
-  "hash": "755522d88a662ea1f4fed97fa4783cd9323b630007b055ebf0ac94955b02484b"
+  "hash": "2c50e70b2920a2c3ab49bec5ac0b6bf7626940f3481ff01e1aab6aa78aabc295"
 }

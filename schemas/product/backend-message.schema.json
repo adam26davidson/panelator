@@ -21,6 +21,83 @@
         "type",
         "screen"
       ]
+    },
+    {
+      "description": "The nonce the board signs (spec 232 AC-1).",
+      "type": "object",
+      "properties": {
+        "nonce": {
+          "description": "32 bytes as canonical base64url (43 characters).",
+          "type": "string",
+          "maxLength": 43,
+          "minLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+        },
+        "type": {
+          "type": "string",
+          "const": "challenge"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "nonce"
+      ]
+    },
+    {
+      "description": "The code an unclaimed board shows.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "Two groups of four symbols of `0123456789ABCDEFGHJKMNPQRSTVWXYZ` joined by `-`.",
+          "type": "string",
+          "pattern": "^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$"
+        },
+        "type": {
+          "type": "string",
+          "const": "claim_code"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "code"
+      ]
+    },
+    {
+      "description": "The board's name, once claimed.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "A board name: 1 to 32 bytes, each 0x20 to 0x7e, the first and last not a space.",
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 1,
+          "pattern": "^[!-~]([ -~]{0,30}[!-~])?$"
+        },
+        "type": {
+          "type": "string",
+          "const": "claimed"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "name"
+      ]
+    },
+    {
+      "description": "The board is to wipe itself.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "factory_reset"
+        }
+      },
+      "required": [
+        "type"
+      ]
     }
   ],
   "$defs": {

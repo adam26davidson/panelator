@@ -22,7 +22,7 @@ pub struct BoardList {
 pub struct Board {
     /// The board's id, a UUID.
     pub id: String,
-    /// The name the board dials the relay under.
+    /// The name the account gave the board when it claimed it (spec 232 AC-9).
     pub name: String,
     /// The firmware version of its latest hello.
     pub firmware_version: String,
@@ -199,6 +199,31 @@ pub struct Account {
     pub created_at: String,
     /// `email` and the providers it has an identity for, in that order.
     pub logins: Vec<LoginKind>,
+}
+
+/// `POST /api/v0/boards/claim`: the code a board shows and the name the account gives it (spec 232
+/// AC-8).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimRequest {
+    /// The code as typed: spaces and `-` are ignored, case is ignored, `O` reads as `0`, `I` and
+    /// `L` as `1`; what is left must be 8 symbols of the Crockford alphabet.
+    pub code: String,
+    /// The board's name: 1 to 32 bytes, each 0x20 to 0x7e, the first and last not a space.
+    #[schemars(
+        length(min = 1, max = 32),
+        regex(pattern = r"^[!-~]([ -~]{0,30}[!-~])?$")
+    )]
+    pub name: String,
+}
+
+/// The answer to `POST /api/v0/boards/{board}/factory-reset` (spec 232 AC-10).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FactoryResetResult {
+    /// True when the reset was handed to an open connection; false when the board gets it on its
+    /// next connection.
+    pub sent: bool,
 }
 
 /// The body of every failure.

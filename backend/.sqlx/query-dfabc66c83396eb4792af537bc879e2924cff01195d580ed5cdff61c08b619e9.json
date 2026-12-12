@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM boards WHERE account_id IS NULL AND last_hello_at <= $1\n             AND public_key <> ALL($2::bytea[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "ByteaArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dfabc66c83396eb4792af537bc879e2924cff01195d580ed5cdff61c08b619e9"
+}

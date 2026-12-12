@@ -17,9 +17,14 @@ use panelator_backend::accounts::ServerStore;
 use panelator_backend::api::{AppState, router};
 use panelator_backend::catalogue::Catalogue;
 use panelator_backend::listener::Server;
-use panelator_relay::service::{Relay, RelayConfig};
+use panelator_relay::service::{BoardKey, Relay, RelayConfig, signed_bytes};
 use panelator_screens::Store;
-use panelator_wire::{BoardMessage, Hello, Panel, encode};
+use panelator_wire::{
+    Auth as WireAuth, BackendMessage, BoardMessage, Hello, Panel, base64url,
+    decode_backend_message, decode_base64url, encode,
+};
+use ring::rand::SystemRandom;
+use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use serde_json::Value;
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -145,8 +150,15 @@ pub async fn start_with(pool: PgPool, catalogue: Option<&Path>, allowed: &[&str]
     let store = Store::from_pool(pool);
     let clock = TestClock(Arc::new(Mutex::new(OffsetDateTime::now_utc())));
     let mailer = CaptureMailer::default();
+    let relay = Relay::new(
+        Arc::new(RelayStore(store.clone())),
+        RelayConfig {
+            close_grace: Duration::from_millis(300),
+            ..RelayConfig::default()
+        },
+    );
     let auth = Auth::new(
-        ServerStore(store.clone()),
+        ServerStore(store.clone(), relay.clone()),
         mailer.clone(),
         AuthConfig {
             public_url: "http://backend.test".into(),
@@ -164,18 +176,16 @@ pub async fn start_with(pool: PgPool, catalogue: Option<&Path>, allowed: &[&str]
         Some(dir) => Catalogue::load(dir).expect("catalogue"),
         None => Catalogue::default(),
     };
-    let relay = Relay::new(
-        Arc::new(RelayStore(store.clone())),
-        RelayConfig {
-            close_grace: Duration::from_millis(300),
-            ..RelayConfig::default()
-        },
-    );
     let state = AppState {
         store: store.clone(),
         relay: relay.clone(),
         catalogue: Arc::new(catalogue),
         allowed_origins: Arc::new(allowed.iter().map(|s| (*s).to_owned()).collect()),
+        clock: {
+            let c = clock.clone();
+            Arc::new(move || *c.0.lock().unwrap())
+        },
+        claim_misses: Arc::default(),
     };
     let server = Server::bind("127.0.0.1:0".parse().unwrap(), None, router(state, &auth))
         .await
@@ -305,9 +315,68 @@ pub async fn send_json(addr: SocketAddr, method: &str, path: &str, body: &Value)
     .await
 }
 
-/// A board that connects and says hello; waits until the backend counts it as connected.
-pub async fn board(addr: SocketAddr, relay: &Relay, name: &str, width: u16, height: u16) -> Ws {
-    let mut ws = connect_async(format!("ws://{addr}/relay/{name}"))
+/// A board's key pair, as the test plays the board.
+#[derive(Clone)]
+pub struct Player {
+    pkcs8: Vec<u8>,
+    pub key: BoardKey,
+}
+
+impl Player {
+    pub fn new() -> Self {
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        let pair =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &pkcs8, &rng).unwrap();
+        let key = pair.public_key().as_ref().try_into().unwrap();
+        Self { pkcs8, key }
+    }
+
+    pub fn auth(&self, nonce: &[u8]) -> Vec<u8> {
+        let rng = SystemRandom::new();
+        let pair =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &self.pkcs8, &rng).unwrap();
+        let signature = pair.sign(&rng, &signed_bytes(nonce)).unwrap();
+        encode(&BoardMessage::Auth(WireAuth {
+            public_key: base64url(&self.key),
+            signature: base64url(signature.as_ref()),
+        }))
+    }
+}
+
+/// A connection of a board that proved its key; it derefs to the socket.
+pub struct TestBoard {
+    pub ws: Ws,
+    pub player: Player,
+}
+
+impl std::ops::Deref for TestBoard {
+    type Target = Ws;
+    fn deref(&self) -> &Ws {
+        &self.ws
+    }
+}
+
+impl std::ops::DerefMut for TestBoard {
+    fn deref_mut(&mut self) -> &mut Ws {
+        &mut self.ws
+    }
+}
+
+/// The next frame, decoded.
+pub async fn next_message(ws: &mut Ws, wait: Duration) -> Option<BackendMessage> {
+    next_binary(ws, wait)
+        .await
+        .map(|b| decode_backend_message(&b).expect("a backend message"))
+}
+
+/// Connects, says hello, answers the challenge; the connection is `player`'s once the backend
+/// counts it as connected (or, for a released key, is about to be sent `factory_reset`).
+pub async fn connect_as(addr: SocketAddr, player: &Player, width: u16, height: u16) -> Ws {
+    let mut ws = connect_async(format!("ws://{addr}/relay"))
         .await
         .expect("connect")
         .0;
@@ -318,13 +387,76 @@ pub async fn board(addr: SocketAddr, relay: &Relay, name: &str, width: u16, heig
     ws.send(Message::Binary(encode(&hello).into()))
         .await
         .unwrap();
-    for _ in 0..100 {
-        if relay.is_connected(name) {
-            return ws;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    let Some(BackendMessage::Challenge(c)) = next_message(&mut ws, Duration::from_secs(3)).await
+    else {
+        panic!("no challenge");
+    };
+    let nonce = decode_base64url(&c.nonce, 32).unwrap();
+    ws.send(Message::Binary(player.auth(&nonce).into()))
+        .await
+        .unwrap();
+    ws
+}
+
+/// An unclaimed board: connects and returns it with the code it was shown.
+pub async fn unclaimed(
+    addr: SocketAddr,
+    relay: &Relay,
+    width: u16,
+    height: u16,
+) -> (TestBoard, String) {
+    let player = Player::new();
+    let mut ws = connect_as(addr, &player, width, height).await;
+    let Some(BackendMessage::ClaimCode(code)) = next_message(&mut ws, Duration::from_secs(3)).await
+    else {
+        panic!("no claim code");
+    };
+    assert!(relay.is_connected(&player.key));
+    (TestBoard { ws, player }, code.code)
+}
+
+/// A board claimed by the default account under `name`: connects, claims, reads `claimed`.
+pub async fn board(
+    addr: SocketAddr,
+    relay: &Relay,
+    name: &str,
+    width: u16,
+    height: u16,
+) -> TestBoard {
+    let (mut board, code) = unclaimed(addr, relay, width, height).await;
+    let claim = send_json(
+        addr,
+        "POST",
+        "/api/v0/boards/claim",
+        &serde_json::json!({ "code": code, "name": name }),
+    )
+    .await;
+    assert_eq!(claim.status, 201, "{}", claim.body);
+    assert!(matches!(
+        next_message(&mut board.ws, Duration::from_secs(3)).await,
+        Some(BackendMessage::Claimed(c)) if c.name == name
+    ));
+    board
+}
+
+/// A claimed board connecting again: its `claimed` is read, a push (if any) is left to the test.
+pub async fn reconnect(
+    addr: SocketAddr,
+    relay: &Relay,
+    player: &Player,
+    width: u16,
+    height: u16,
+) -> TestBoard {
+    let mut ws = connect_as(addr, player, width, height).await;
+    assert!(matches!(
+        next_message(&mut ws, Duration::from_secs(3)).await,
+        Some(BackendMessage::Claimed(_))
+    ));
+    assert!(relay.is_connected(&player.key));
+    TestBoard {
+        ws,
+        player: player.clone(),
     }
-    panic!("{name} never counted as connected");
 }
 
 /// The next binary frame, or `None` when none arrives in `wait`.

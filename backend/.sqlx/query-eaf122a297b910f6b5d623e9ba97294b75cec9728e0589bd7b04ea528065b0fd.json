@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM released_keys WHERE reset_sent_at <= $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eaf122a297b910f6b5d623e9ba97294b75cec9728e0589bd7b04ea528065b0fd"
+}

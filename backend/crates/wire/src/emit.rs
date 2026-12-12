@@ -5,8 +5,9 @@ use schemars::{JsonSchema, schema_for};
 use serde::Serialize;
 
 use crate::api::{
-    Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList,
-    EmailLoginRequest, EmailVerifyRequest, LoginMethods, ScreenList, ScreenWrite, WidgetList,
+    Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList, ClaimRequest,
+    EmailLoginRequest, EmailVerifyRequest, FactoryResetResult, LoginMethods, ScreenList,
+    ScreenWrite, WidgetList,
 };
 use crate::fixtures::{self, Expect};
 use crate::{BackendMessage, BoardMessage, ScreenConfig, WidgetManifest};
@@ -46,6 +47,10 @@ pub const API_EMAIL_VERIFY_REQUEST_SCHEMA: &str = "api-email-verify-request.sche
 pub const API_LOGIN_METHODS_SCHEMA: &str = "api-login-methods.schema.json";
 /// The schema of an account.
 pub const API_ACCOUNT_SCHEMA: &str = "api-account.schema.json";
+/// The schema of a claim request.
+pub const API_CLAIM_REQUEST_SCHEMA: &str = "api-claim-request.schema.json";
+/// The schema of a factory reset's result.
+pub const API_FACTORY_RESET_RESULT_SCHEMA: &str = "api-factory-reset-result.schema.json";
 /// The schema of a failure.
 pub const API_ERROR_SCHEMA: &str = "api-error.schema.json";
 
@@ -95,6 +100,8 @@ pub fn files() -> Vec<File> {
         schema::<EmailVerifyRequest>(API_EMAIL_VERIFY_REQUEST_SCHEMA),
         schema::<LoginMethods>(API_LOGIN_METHODS_SCHEMA),
         schema::<Account>(API_ACCOUNT_SCHEMA),
+        schema::<ClaimRequest>(API_CLAIM_REQUEST_SCHEMA),
+        schema::<FactoryResetResult>(API_FACTORY_RESET_RESULT_SCHEMA),
     ];
     let all = fixtures::all();
     let index: Vec<serde_json::Value> = all

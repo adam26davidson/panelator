@@ -6,7 +6,8 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    board, board_id, fixture, fixture_json, get, next_binary, request, send_json, start, start_with,
+    Player, board, board_id, fixture, fixture_json, get, next_binary, reconnect, request,
+    send_json, start, start_with,
 };
 use panelator_backend::catalogue::Catalogue;
 use serde_json::{Value, json};
@@ -385,6 +386,7 @@ async fn apply_checks_again_against_the_board_as_it_is(pool: PgPool) {
     let (backend, _dir) = start(pool).await;
     let a = backend.addr;
     let ws = board(a, &backend.relay, "kitchen", 64, 32).await;
+    let player = ws.player.clone();
     let b = board_id(a, "kitchen").await;
     let s = send_json(
         a,
@@ -396,7 +398,7 @@ async fn apply_checks_again_against_the_board_as_it_is(pool: PgPool) {
     .body;
     drop(ws);
     // The board comes back with another panel.
-    let _ws = board(a, &backend.relay, "kitchen", 128, 64).await;
+    let _ws = reconnect(a, &backend.relay, &player, 128, 64).await;
     let path = format!(
         "/api/v0/boards/{b}/screens/{}/apply",
         s["id"].as_str().unwrap()
@@ -419,6 +421,7 @@ async fn the_milestone_path(pool: PgPool) {
     let a = backend.addr;
     let push = fixture("config-push-one-placement.cbor");
     let mut ws = board(a, &backend.relay, "kitchen", 64, 32).await;
+    let player = ws.player.clone();
     assert_eq!(next_binary(&mut ws, NONE).await, None);
     let b = board_id(a, "kitchen").await;
     let s = send_json(
@@ -444,7 +447,7 @@ async fn the_milestone_path(pool: PgPool) {
     // Disconnect, reconnect: the push again.
     drop(ws);
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let mut ws = board(a, &backend.relay, "kitchen", 64, 32).await;
+    let mut ws = reconnect(a, &backend.relay, &player, 64, 32).await;
     assert_eq!(next_binary(&mut ws, WAIT).await, Some(push));
     drop(ws);
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -468,7 +471,7 @@ async fn the_milestone_path(pool: PgPool) {
     )
     .await;
     assert_eq!(away.body["pushed"], false);
-    let mut ws = board(a, &backend.relay, "kitchen", 64, 32).await;
+    let mut ws = reconnect(a, &backend.relay, &player, 64, 32).await;
     let got = next_binary(&mut ws, WAIT).await.expect("a push on hello");
     let expected = panelator_wire::encode(&panelator_wire::BackendMessage::ConfigPush(
         panelator_wire::ConfigPush {
@@ -626,7 +629,7 @@ async fn origins_media_types_and_sizes(pool: PgPool) {
     for origin in [own.as_str(), "http://evil.test"] {
         let mut req =
             tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
-                format!("ws://{a}/relay/hall"),
+                format!("ws://{a}/relay"),
             )
             .unwrap();
         req.headers_mut().insert("origin", origin.parse().unwrap());
@@ -636,7 +639,7 @@ async fn origins_media_types_and_sizes(pool: PgPool) {
             other => panic!("{other}"),
         }
     }
-    assert!(!backend.relay.is_connected("hall"));
+    assert!(!backend.relay.is_connected(&Player::new().key));
     backend.stop().await;
 }
 

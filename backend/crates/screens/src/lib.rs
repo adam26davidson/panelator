@@ -2,8 +2,9 @@
 //! screen, in Postgres through sqlx's compile-time checked queries. It owns every SQL statement
 //! and migration of the backend.
 //!
-//! Boards belong to no account yet: every signed-in account sees every board (spec 231 AC-12).
-//! Accounts and their sessions are in the `accounts` module (spec 231).
+//! A board is its key (spec 232): it is made unclaimed by its first hello, claimed into an account
+//! by a code, and released by a factory reset. Every board read the API makes is scoped to an
+//! account. Accounts and their sessions are in the `accounts` module (spec 231).
 
 use std::time::Duration;
 
@@ -18,6 +19,29 @@ use uuid::Uuid;
 
 /// The store's migrations, embedded in the binary.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// A board's key: the 65 bytes of its SEC1 uncompressed P-256 point.
+pub type BoardKey = [u8; 65];
+
+fn key_of(bytes: Vec<u8>) -> BoardKey {
+    bytes.try_into().unwrap_or([0; 65])
+}
+
+/// What a hello finds (spec 232 AC-5).
+#[derive(Clone, Debug, PartialEq)]
+pub enum HelloOutcome {
+    /// The key was released.
+    Released,
+    /// The board the key stands for, made unclaimed when the key was new.
+    Board {
+        /// Its id.
+        id: Uuid,
+        /// Its name when claimed.
+        name: Option<String>,
+        /// Its applied config.
+        applied: Option<ScreenConfig>,
+    },
+}
 
 /// The most screens a board holds (AC-16).
 pub const MAX_SCREENS: i64 = 32;
@@ -78,7 +102,9 @@ type Result<T> = std::result::Result<T, StoreError>;
 pub struct BoardRow {
     /// Its id.
     pub id: Uuid,
-    /// The name it dials under.
+    /// Its key.
+    pub public_key: BoardKey,
+    /// The name its account gave it at its claim.
     pub name: String,
     /// The firmware version of its latest hello.
     pub firmware_version: String,
@@ -204,58 +230,142 @@ impl Store {
         Ok(())
     }
 
-    /// Records a board's hello under `name`, creating the board when the name is new (AC-4), and
-    /// returns its applied config.
+    /// Records a board's hello under `key`, making an unclaimed board when the key is new, unless
+    /// the key is released (spec 232 AC-5).
     ///
     /// # Errors
     /// The database's failure.
     pub async fn hello(
         &self,
-        name: &str,
+        key: &BoardKey,
         firmware_version: &str,
         panel: &Panel,
-    ) -> Result<Option<ScreenConfig>> {
+    ) -> Result<HelloOutcome> {
         let row = sqlx::query!(
-            r#"INSERT INTO boards (id, name, firmware_version, width, height)
-               VALUES ($1, $2, $3, $4, $5)
-               ON CONFLICT (name) DO UPDATE
+            r#"INSERT INTO boards (id, public_key, firmware_version, width, height)
+               SELECT $1, $2, $3, $4, $5
+               WHERE NOT EXISTS (SELECT 1 FROM released_keys WHERE public_key = $2)
+               ON CONFLICT (public_key) DO UPDATE
                  SET firmware_version = EXCLUDED.firmware_version,
                      width = EXCLUDED.width, height = EXCLUDED.height, last_hello_at = now()
-               RETURNING applied_config AS "applied_config: Json<ScreenConfig>""#,
+               RETURNING id, name, applied_config AS "applied_config: Json<ScreenConfig>""#,
             Uuid::new_v4(),
-            name,
+            key.as_slice(),
             firmware_version,
             i32::from(panel.width),
             i32::from(panel.height),
         )
-        .fetch_one(&self.pool)
+        .fetch_optional(&self.pool)
         .await?;
-        Ok(row.applied_config.map(|j| j.0))
+        Ok(match row {
+            None => HelloOutcome::Released,
+            Some(r) => HelloOutcome::Board {
+                id: r.id,
+                name: r.name,
+                applied: r.applied_config.map(|j| j.0),
+            },
+        })
     }
 
-    /// The applied config of the board named `name`, `None` when it has none or does not exist.
+    /// Records that the released `key` was sent `factory_reset`.
     ///
     /// # Errors
     /// The database's failure.
-    pub async fn applied_by_name(&self, name: &str) -> Result<Option<ScreenConfig>> {
+    pub async fn reset_sent(&self, key: &BoardKey) -> Result<()> {
+        sqlx::query!(
+            "UPDATE released_keys SET reset_sent_at = now() WHERE public_key = $1",
+            key.as_slice()
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The applied config of the board with `key`, `None` when it has none or does not exist.
+    ///
+    /// # Errors
+    /// The database's failure.
+    pub async fn applied_by_key(&self, key: &BoardKey) -> Result<Option<ScreenConfig>> {
         let row = sqlx::query_scalar!(
-            r#"SELECT applied_config AS "applied_config: Json<ScreenConfig>" FROM boards WHERE name = $1"#,
-            name
+            r#"SELECT applied_config AS "applied_config: Json<ScreenConfig>" FROM boards WHERE public_key = $1"#,
+            key.as_slice()
         )
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.flatten().map(|j| j.0))
     }
 
-    /// Every board, ordered by name.
+    /// Claims the unclaimed board with `key` for `account` under `name`, in one statement that
+    /// holds only while the board has no account (spec 232 AC-8).
+    ///
+    /// # Errors
+    /// [`StoreError::NotFound`] when the board is gone or already claimed,
+    /// [`StoreError::NameTaken`] when another board of the account has the name, or the
+    /// database's failure.
+    pub async fn claim(&self, account: Uuid, key: &BoardKey, name: &str) -> Result<BoardRow> {
+        let r = sqlx::query!(
+            "UPDATE boards SET account_id = $1, name = $2, claimed_at = now()
+             WHERE public_key = $3 AND account_id IS NULL
+             RETURNING id, public_key, name AS \"name!\", firmware_version, width, height,
+                       created_at, last_hello_at, applied_at, applied_screen_id",
+            account,
+            name,
+            key.as_slice()
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StoreError::NotFound)?;
+        Ok(BoardRow {
+            id: r.id,
+            public_key: key_of(r.public_key),
+            name: r.name,
+            firmware_version: r.firmware_version,
+            panel: Panel {
+                width: side(r.width),
+                height: side(r.height),
+            },
+            created_at: r.created_at,
+            last_hello_at: r.last_hello_at,
+            applied_at: r.applied_at,
+            applied_screen_id: r.applied_screen_id,
+        })
+    }
+
+    /// Releases the board `board` of `account`: its key goes into `released_keys` and its row,
+    /// screens and applied screen are deleted, in one transaction (spec 232 AC-10). Returns the key.
+    ///
+    /// # Errors
+    /// [`StoreError::NotFound`] for a board the account does not own, or the database's failure.
+    pub async fn release(&self, account: Uuid, board: Uuid) -> Result<BoardKey> {
+        let mut tx = self.pool.begin().await?;
+        let key = sqlx::query_scalar!(
+            "DELETE FROM boards WHERE id = $1 AND account_id = $2 RETURNING public_key",
+            board,
+            account
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(StoreError::NotFound)?;
+        sqlx::query!(
+            "INSERT INTO released_keys (public_key) VALUES ($1) ON CONFLICT (public_key) DO NOTHING",
+            key
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(key_of(key))
+    }
+
+    /// The boards of `account`, ordered by name.
     ///
     /// # Errors
     /// The database's failure.
-    pub async fn boards(&self) -> Result<Vec<BoardRow>> {
+    pub async fn boards(&self, account: Uuid) -> Result<Vec<BoardRow>> {
         let rows = sqlx::query!(
-            "SELECT id, name, firmware_version, width, height, created_at, last_hello_at,
-                    applied_at, applied_screen_id
-             FROM boards ORDER BY name"
+            "SELECT id, public_key, name AS \"name!\", firmware_version, width, height, created_at,
+                    last_hello_at, applied_at, applied_screen_id
+             FROM boards WHERE account_id = $1 ORDER BY name",
+            account
         )
         .fetch_all(&self.pool)
         .await?;
@@ -263,6 +373,7 @@ impl Store {
             .into_iter()
             .map(|r| BoardRow {
                 id: r.id,
+                public_key: key_of(r.public_key),
                 name: r.name,
                 firmware_version: r.firmware_version,
                 panel: Panel {
@@ -277,22 +388,25 @@ impl Store {
             .collect())
     }
 
-    /// One board.
+    /// One board of `account`.
     ///
     /// # Errors
-    /// [`StoreError::NotFound`], or the database's failure.
-    pub async fn board(&self, id: Uuid) -> Result<BoardRow> {
+    /// [`StoreError::NotFound`] for a board the account does not own (unclaimed, another
+    /// account's or unknown), or the database's failure.
+    pub async fn board(&self, account: Uuid, id: Uuid) -> Result<BoardRow> {
         let r = sqlx::query!(
-            "SELECT id, name, firmware_version, width, height, created_at, last_hello_at,
-                    applied_at, applied_screen_id
-             FROM boards WHERE id = $1",
-            id
+            "SELECT id, public_key, name AS \"name!\", firmware_version, width, height, created_at,
+                    last_hello_at, applied_at, applied_screen_id
+             FROM boards WHERE id = $1 AND account_id = $2",
+            id,
+            account
         )
         .fetch_optional(&self.pool)
         .await?
         .ok_or(StoreError::NotFound)?;
         Ok(BoardRow {
             id: r.id,
+            public_key: key_of(r.public_key),
             name: r.name,
             firmware_version: r.firmware_version,
             panel: Panel {
@@ -311,7 +425,10 @@ impl Store {
     /// # Errors
     /// [`StoreError::NotFound`] for an unknown board, or the database's failure.
     pub async fn screens(&self, board: Uuid) -> Result<Vec<ScreenSummaryRow>> {
-        self.board(board).await?;
+        sqlx::query_scalar!("SELECT id FROM boards WHERE id = $1", board)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(StoreError::NotFound)?;
         let rows = sqlx::query!(
             "SELECT id, name, revision, updated_at FROM screens WHERE board_id = $1 ORDER BY name",
             board

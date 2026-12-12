@@ -3,21 +3,59 @@
 /**
  * A message from a board to the backend.
  */
-export type BoardMessage = {
-  /**
-   * The firmware's version: 1 to 64 bytes, each 0x20 to 0x7e.
-   */
-  firmware_version: string;
-  panel: Panel;
-  type: "hello";
-};
+export type BoardMessage =
+  | {
+      /**
+       * The firmware's version: 1 to 64 bytes, each 0x20 to 0x7e.
+       */
+      firmware_version: string;
+      panel: Panel;
+      type: "hello";
+    }
+  | {
+      /**
+       * The 65 bytes of the SEC1 uncompressed P-256 point, first byte `0x04`, as canonical
+       * base64url (87 characters).
+       */
+      public_key: string;
+      /**
+       * `r` then `s`, 32 bytes each, as canonical base64url (86 characters).
+       */
+      signature: string;
+      type: "auth";
+    };
 /**
  * A message from the backend to a board.
  */
-export type BackendMessage = {
-  screen: BoardScreen;
-  type: "config_push";
-};
+export type BackendMessage =
+  | {
+      screen: BoardScreen;
+      type: "config_push";
+    }
+  | {
+      /**
+       * 32 bytes as canonical base64url (43 characters).
+       */
+      nonce: string;
+      type: "challenge";
+    }
+  | {
+      /**
+       * Two groups of four symbols of `0123456789ABCDEFGHJKMNPQRSTVWXYZ` joined by `-`.
+       */
+      code: string;
+      type: "claim_code";
+    }
+  | {
+      /**
+       * A board name: 1 to 32 bytes, each 0x20 to 0x7e, the first and last not a space.
+       */
+      name: string;
+      type: "claimed";
+    }
+  | {
+      type: "factory_reset";
+    };
 /**
  * How an account can sign in (spec 231 AC-13).
  */
@@ -272,7 +310,7 @@ export interface Board {
    */
   last_hello_at: string;
   /**
-   * The name the board dials the relay under.
+   * The name the account gave the board when it claimed it (spec 232 AC-9).
    */
   name: string;
   panel: Panel;
@@ -516,4 +554,29 @@ export interface Account {
    * `email` and the providers it has an identity for, in that order.
    */
   logins: LoginKind[];
+}
+/**
+ * `POST /api/v0/boards/claim`: the code a board shows and the name the account gives it (spec 232
+ * AC-8).
+ */
+export interface ClaimRequest {
+  /**
+   * The code as typed: spaces and `-` are ignored, case is ignored, `O` reads as `0`, `I` and
+   * `L` as `1`; what is left must be 8 symbols of the Crockford alphabet.
+   */
+  code: string;
+  /**
+   * The board's name: 1 to 32 bytes, each 0x20 to 0x7e, the first and last not a space.
+   */
+  name: string;
+}
+/**
+ * The answer to `POST /api/v0/boards/{board}/factory-reset` (spec 232 AC-10).
+ */
+export interface FactoryResetResult {
+  /**
+   * True when the reset was handed to an open connection; false when the board gets it on its
+   * next connection.
+   */
+  sent: boolean;
 }

@@ -8,8 +8,10 @@ backend and depends on no HTTP or WebSocket crate.
 
 `migrations/` (embedded in the binary as `MIGRATOR`) creates:
 
-- `boards`: `id` (UUID), `name` (unique, the name a board dials the relay under,
-  `^[a-z0-9][a-z0-9-]{0,38}$`), `firmware_version`, `width` and `height` (1 to 16384) from the
+- `boards`: `id` (UUID), `public_key` (the board's 65-byte P-256 key, unique; spec 232),
+  `account_id` (null while unclaimed; `ON DELETE CASCADE`), `name` and `claimed_at` (null exactly
+  when `account_id` is; a board name is 1 to 32 bytes of 0x20 to 0x7e, not starting or ending in a
+  space, unique within the account), `firmware_version`, `width` and `height` (1 to 16384) from the
   board's latest hello, `created_at`, `last_hello_at`, and the applied screen: `applied_config`
   (JSONB, null until a screen is applied), `applied_at` and `applied_screen_id` (null when that
   screen was deleted since; `ON DELETE SET NULL`).
@@ -17,8 +19,21 @@ backend and depends on no HTTP or WebSocket crate.
   control character, unique within the board), `config` (JSONB, a screen config of spec 210),
   `revision` (1 when created, one more on every write), `created_at`, `updated_at`.
 
-There is no account or owner column: every board belongs to the one local user until the account
-and claiming children add theirs by a migration.
+- `released_keys` (spec 232): `public_key` (primary key), `released_at`, `reset_sent_at` (null
+  until the board was sent `factory_reset`). It holds no account id and nothing else.
+
+## Identity and claiming (spec 232)
+
+The migration `20261213000000_board_identity.sql` deleted every board of milestone 2. A hello is
+recorded under the key and makes an unclaimed board when the key is new, unless the key is in
+`released_keys` (`HelloOutcome::Released`). `claim` is one conditional `UPDATE` that holds only
+while the board has no account. `release` and `delete_account` put the keys in `released_keys` and
+delete the board rows, with their screens and applied screens, in one transaction. Every board read
+of the API takes an account id: a board the account does not own is `NotFound`.
+
+`sweep` also deletes unclaimed boards that are not connected (the caller passes the keys of the
+connected ones) and whose last hello is over 30 days old, and `released_keys` rows whose
+`reset_sent_at` is over 30 days old. A released key never sent its reset stays.
 
 ## The applied screen
 

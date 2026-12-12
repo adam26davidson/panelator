@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO released_keys (public_key) SELECT unnest($1::bytea[])\n             ON CONFLICT (public_key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "ByteaArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "84f76a05e2f31bae5de19660c50f82a7c256c6e85253141520c6d902d295ebbe"
+}

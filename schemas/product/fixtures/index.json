@@ -32,6 +32,11 @@
     },
     {
       "expect": "accept",
+      "file": "api-claim-request.json",
+      "schema": "api-claim-request.schema.json"
+    },
+    {
+      "expect": "accept",
       "file": "api-email-login-request.json",
       "schema": "api-email-login-request.schema.json"
     },
@@ -54,6 +59,11 @@
       "expect": "accept",
       "file": "api-error.json",
       "schema": "api-error.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-factory-reset-result.json",
+      "schema": "api-factory-reset-result.schema.json"
     },
     {
       "expect": "accept",
@@ -84,6 +94,72 @@
       "expect": "accept",
       "file": "api-widget-list.json",
       "schema": "api-widget-list.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "auth-non-canonical-signature.cbor",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "auth-short-public-key.cbor",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "encoding": "auth.cbor",
+      "expect": "accept",
+      "file": "auth.cbor",
+      "schema": "board-message.schema.json",
+      "value": "auth.json"
+    },
+    {
+      "expect": "accept",
+      "file": "auth.json",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "encoding": "challenge.cbor",
+      "expect": "accept",
+      "file": "challenge.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "challenge.json"
+    },
+    {
+      "expect": "accept",
+      "file": "challenge.json",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "claim-code-lower-case.cbor",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "claim-code.cbor",
+      "expect": "accept",
+      "file": "claim-code.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "claim-code.json"
+    },
+    {
+      "expect": "accept",
+      "file": "claim-code.json",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "claimed.cbor",
+      "expect": "accept",
+      "file": "claimed.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "claimed.json"
+    },
+    {
+      "expect": "accept",
+      "file": "claimed.json",
+      "schema": "backend-message.schema.json"
     },
     {
       "error": "limit",
@@ -150,6 +226,18 @@
       "error": "malformed",
       "expect": "reject",
       "file": "config-push-truncated.cbor",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "factory-reset.cbor",
+      "expect": "accept",
+      "file": "factory-reset.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "factory-reset.json"
+    },
+    {
+      "expect": "accept",
+      "file": "factory-reset.json",
       "schema": "backend-message.schema.json"
     },
     {

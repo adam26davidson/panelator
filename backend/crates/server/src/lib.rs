@@ -229,7 +229,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         );
     }
     let auth = Auth::new(
-        ServerStore(store.clone()),
+        ServerStore(store.clone(), relay.clone()),
         login.mailer,
         AuthConfig {
             public_url: login.public_url,
@@ -240,12 +240,19 @@ async fn serve(args: ServeArgs) -> ExitCode {
             clock: clock.clone(),
         },
     );
-    let sweeper = tokio::spawn(accounts::sweep_forever(store.clone(), clock, SWEEP_EVERY));
+    let sweeper = tokio::spawn(accounts::sweep_forever(
+        store.clone(),
+        relay.clone(),
+        clock.clone(),
+        SWEEP_EVERY,
+    ));
     let state = api::AppState {
         store,
         relay: relay.clone(),
         catalogue: Arc::new(catalogue),
         allowed_origins: Arc::new(allowed),
+        clock,
+        claim_misses: Arc::default(),
     };
     let server = match listener::Server::bind(args.listen, tls, api::router(state, &auth)).await {
         Ok(s) => s,
@@ -256,7 +263,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
     };
     if !addr.ip().is_loopback() {
         tracing::warn!(
-            "listening on {addr}: every account can read and change every screen, and anyone who can reach this address can create an account and connect as any board"
+            "listening on {addr}: anyone who can reach this address can create an account and claim any board whose code they can see"
         );
     }
     println!(

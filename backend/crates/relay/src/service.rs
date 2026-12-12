@@ -1,6 +1,7 @@
-//! The relay service of spec 217 (AC-8 to AC-11): the WebSocket endpoint a board dials, which reads
-//! the board's hello and sends it a config push when it connects and whenever a screen is applied,
-//! in the types and CBOR form of spec 210.
+//! The relay service of spec 217 (AC-8 to AC-11) as spec 232 changes it: the WebSocket endpoint a
+//! board dials, which reads the board's hello, challenges it, checks its key's signature, tells it
+//! a claim code or its name, and sends it a config push when it connects and whenever a screen is
+//! applied, in the types and CBOR form of spec 210.
 //!
 //! The relay reaches the store only through [`BoardStore`], which the server crate implements; it
 //! knows nothing of the database.
@@ -13,10 +14,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::rejection::PathRejection;
+use axum::extract::State;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -24,9 +24,12 @@ use bytes::Bytes;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use panelator_wire::{
-    BackendMessage, BoardMessage, BoardScreen, ConfigPush, DecodeError, Hello, Panel, ScreenConfig,
-    decode_board_message, encode,
+    Auth, BackendMessage, BoardMessage, BoardScreen, Challenge, ClaimCode, Claimed, ConfigPush,
+    DecodeError, Hello, Panel, ScreenConfig, base64url, decode_base64url, decode_board_message,
+    encode,
 };
+use ring::rand::{SecureRandom, SystemRandom};
+use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use tokio::sync::{Notify, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, interval_at, sleep_until, timeout};
@@ -34,8 +37,57 @@ use tokio::time::{Instant, interval_at, sleep_until, timeout};
 /// The largest frame or message a board may send, in bytes (AC-11 b).
 pub const MAX_FRAME: usize = 65536;
 
-/// The close status for a connection replaced by a newer one under the same name (AC-11 d).
+/// The close status for a connection replaced by a newer one under the same key (AC-11 d).
 pub const CLOSE_REPLACED: u16 = 4001;
+
+/// The close status for a key or signature that fails (spec 232 AC-5).
+pub const CLOSE_BAD_SIGNATURE: u16 = 4003;
+
+/// A board's key: the 65 bytes of its SEC1 uncompressed P-256 point.
+pub type BoardKey = [u8; 65];
+
+/// The bytes before the nonce in what a board signs (spec 232 AC-5).
+pub const SIGNED_PREFIX: &[u8] = b"panelator-relay-auth-v1\0";
+
+/// The Crockford alphabet of claim codes.
+const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// The bytes a board signs for `nonce`.
+#[must_use]
+pub fn signed_bytes(nonce: &[u8]) -> Vec<u8> {
+    let mut out = SIGNED_PREFIX.to_vec();
+    out.extend_from_slice(nonce);
+    out
+}
+
+/// Reads a typed claim code (spec 232 AC-8): spaces and `-` taken out, upper-cased, `O` as `0`,
+/// `I` and `L` as `1`; the result is the canonical `XXXX-XXXX`, or `None` when what is left is not
+/// 8 symbols of the Crockford alphabet.
+#[must_use]
+pub fn normalize_code(typed: &str) -> Option<String> {
+    let symbols: Vec<char> = typed
+        .chars()
+        .filter(|c| *c != ' ' && *c != '-')
+        .map(|c| match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            other => other,
+        })
+        .collect();
+    if symbols.len() != 8
+        || !symbols
+            .iter()
+            .all(|c| c.is_ascii() && CROCKFORD.contains(&(*c as u8)))
+    {
+        return None;
+    }
+    let (a, b) = symbols.split_at(4);
+    Some(format!(
+        "{}-{}",
+        a.iter().collect::<String>(),
+        b.iter().collect::<String>()
+    ))
+}
 
 /// A failure of the store behind the relay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,20 +104,39 @@ impl std::error::Error for StoreError {}
 /// A boxed future, so the trait can be used as an object.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// What the store says of a key that passed the challenge.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Welcome {
+    /// The key was released: the board is to wipe itself.
+    Released,
+    /// The board the key stands for.
+    Board {
+        /// The board's id, for log lines.
+        id: String,
+        /// Its name when claimed.
+        name: Option<String>,
+        /// Its applied config.
+        applied: Option<ScreenConfig>,
+    },
+}
+
 /// The store as the relay sees it; the server crate implements it over Postgres.
 pub trait BoardStore: Send + Sync + 'static {
-    /// Records a hello under `name`, creating the board when the name is new, and returns the
-    /// board's applied config (AC-9, AC-10).
+    /// Records a hello under `key`, creating an unclaimed board when the key is new (spec 232
+    /// AC-5), unless the key is released.
     fn hello<'a>(
         &'a self,
-        name: &'a str,
+        key: &'a BoardKey,
         hello: &'a Hello,
-    ) -> BoxFuture<'a, Result<Option<ScreenConfig>, StoreError>>;
+    ) -> BoxFuture<'a, Result<Welcome, StoreError>>;
+
+    /// Records that a released key was sent `factory_reset`.
+    fn reset_sent<'a>(&'a self, key: &'a BoardKey) -> BoxFuture<'a, Result<(), StoreError>>;
 
     /// Reads the board's applied config again, for a push after an apply (AC-11 e).
     fn applied<'a>(
         &'a self,
-        name: &'a str,
+        key: &'a BoardKey,
     ) -> BoxFuture<'a, Result<Option<ScreenConfig>, StoreError>>;
 }
 
@@ -76,6 +147,8 @@ pub struct RelayConfig {
     pub max_boards: usize,
     /// For the first frame to arrive (10 s).
     pub hello_timeout: Duration,
+    /// For the `auth` to arrive after the challenge (10 s).
+    pub auth_timeout: Duration,
     /// Between pings (10 s).
     pub ping_interval: Duration,
     /// Without any frame, after which a connection is closed (30 s).
@@ -89,23 +162,12 @@ impl Default for RelayConfig {
         Self {
             max_boards: 64,
             hello_timeout: Duration::from_secs(10),
+            auth_timeout: Duration::from_secs(10),
             ping_interval: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(30),
             close_grace: Duration::from_secs(1),
         }
     }
-}
-
-/// Whether `name` is a board name of AC-8.
-#[must_use]
-pub fn is_board_name(name: &str) -> bool {
-    let b = name.as_bytes();
-    !b.is_empty()
-        && b.len() <= 39
-        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b[1..]
-            .iter()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
 /// A pending push: at most one waits, a newer request replaces it (AC-11 e).
@@ -122,18 +184,30 @@ impl Push {
     }
 }
 
+enum Ctl {
+    Ping,
+    Send(Bytes),
+    Close(u16),
+}
+
 struct Entry {
     id: u64,
     push: Arc<Push>,
     replaced: Arc<Notify>,
+    released: Arc<Notify>,
+    ctl: mpsc::Sender<Ctl>,
+    /// The claim code this connection holds while its board is unclaimed.
+    code: Option<String>,
 }
 
 #[derive(Default)]
 struct Boards {
-    connected: HashMap<String, Entry>,
-    /// How many applies were announced per name, to catch one that lands between a hello's read
+    connected: HashMap<BoardKey, Entry>,
+    /// The codes valid now, kept in memory only (spec 232 AC-7).
+    codes: HashMap<String, BoardKey>,
+    /// How many applies were announced per key, to catch one that lands between a hello's read
     /// of the store and the connection's registration.
-    applies: HashMap<String, u64>,
+    applies: HashMap<BoardKey, u64>,
 }
 
 struct Inner {
@@ -144,6 +218,7 @@ struct Inner {
     next_id: AtomicU64,
     unknown_frames: AtomicU64,
     stop: watch::Sender<bool>,
+    rng: SystemRandom,
 }
 
 /// The relay service. Cheap to clone.
@@ -165,14 +240,15 @@ impl Relay {
                 next_id: AtomicU64::new(0),
                 unknown_frames: AtomicU64::new(0),
                 stop: watch::channel(false).0,
+                rng: SystemRandom::new(),
             }),
         }
     }
 
-    /// The routes of AC-8: `GET /relay/{name}`.
+    /// The routes of spec 232 AC-4: `GET /relay`. Nothing under `/relay/` is routed.
     pub fn router(&self) -> Router {
         Router::new()
-            .route("/relay/{name}", get(upgrade))
+            .route("/relay", get(upgrade))
             .with_state(self.clone())
     }
 
@@ -183,25 +259,75 @@ impl Relay {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether a connection under `name` that completed its hello is open now.
+    /// Whether a connection under `key` that passed the challenge is open now.
     #[must_use]
-    pub fn is_connected(&self, name: &str) -> bool {
-        self.boards().connected.contains_key(name)
+    pub fn is_connected(&self, key: &BoardKey) -> bool {
+        self.boards().connected.contains_key(key)
+    }
+
+    /// The keys of the boards connected now.
+    #[must_use]
+    pub fn connected_keys(&self) -> Vec<BoardKey> {
+        self.boards().connected.keys().copied().collect()
     }
 
     /// Asks for a push of the board's applied screen, read from the store when it is sent, and says
-    /// whether an open connection that completed its hello took it (AC-17).
+    /// whether an open connection that passed the challenge took it (AC-17).
     #[must_use]
-    pub fn notify_applied(&self, name: &str) -> bool {
+    pub fn notify_applied(&self, key: &BoardKey) -> bool {
         let mut boards = self.boards();
-        *boards.applies.entry(name.to_owned()).or_default() += 1;
-        match boards.connected.get(name) {
+        *boards.applies.entry(*key).or_default() += 1;
+        match boards.connected.get(key) {
             Some(entry) => {
                 entry.push.request();
                 true
             }
             None => false,
         }
+    }
+
+    /// The key of the connected, unclaimed board that shows `code` (the canonical `XXXX-XXXX`).
+    #[must_use]
+    pub fn board_with_code(&self, code: &str) -> Option<BoardKey> {
+        self.boards().codes.get(code).copied()
+    }
+
+    /// Spends the code of `key`'s connection and sends it `claimed` with `name`; false when the
+    /// board is not connected or holds no code.
+    #[must_use]
+    pub fn claimed(&self, key: &BoardKey, name: &str) -> bool {
+        let frame = Bytes::from(encode(&BackendMessage::Claimed(Claimed {
+            name: name.to_owned(),
+        })));
+        let mut boards = self.boards();
+        let Some(code) = boards.connected.get_mut(key).and_then(|e| e.code.take()) else {
+            return false;
+        };
+        boards.codes.remove(&code);
+        boards
+            .connected
+            .get(key)
+            .is_some_and(|e| e.ctl.try_send(Ctl::Send(frame)).is_ok())
+    }
+
+    /// Sends `factory_reset` to the connection of `key` and closes it with 1000; says whether a
+    /// connection took it.
+    #[must_use]
+    pub fn release(&self, key: &BoardKey) -> bool {
+        let frame = Bytes::from(encode(&BackendMessage::FactoryReset));
+        let mut boards = self.boards();
+        let Some(entry) = boards.connected.get_mut(key) else {
+            return false;
+        };
+        if let Some(code) = entry.code.take() {
+            boards.codes.remove(&code);
+        }
+        let Some(entry) = boards.connected.get(key) else {
+            return false;
+        };
+        let sent = entry.ctl.try_send(Ctl::Send(frame)).is_ok();
+        entry.released.notify_one();
+        sent
     }
 
     /// How many frames of an unknown type were ignored (AC-11 a).
@@ -217,19 +343,36 @@ impl Relay {
         let wait = self.inner.cfg.close_grace + Duration::from_millis(500);
         let _ = timeout(wait, self.inner.slots.acquire_many(all)).await;
     }
+
+    /// A code of 8 uniform Crockford symbols that no other valid code equals.
+    fn fresh_code(&self, boards: &Boards) -> String {
+        loop {
+            let mut bytes = [0u8; 8];
+            // The system's random source failing is not recoverable; a panic ends the task only.
+            self.inner
+                .rng
+                .fill(&mut bytes)
+                .expect("the system random source");
+            let symbols: Vec<char> = bytes
+                .iter()
+                .map(|b| char::from(CROCKFORD[usize::from(b & 31)]))
+                .collect();
+            let code = format!(
+                "{}-{}",
+                symbols[..4].iter().collect::<String>(),
+                symbols[4..].iter().collect::<String>()
+            );
+            if !boards.codes.contains_key(&code) {
+                return code;
+            }
+        }
+    }
 }
 
 async fn upgrade(
     State(relay): State<Relay>,
-    name: Result<Path<String>, PathRejection>,
     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-    let Ok(Path(name)) = name else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    if !is_board_name(&name) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     let ws = match ws {
         Ok(ws) => ws,
         Err(rejection) => return rejection.into_response(),
@@ -243,14 +386,9 @@ async fn upgrade(
     ws.max_frame_size(MAX_FRAME)
         .max_message_size(MAX_FRAME)
         .on_upgrade(move |socket| async move {
-            run(relay, name, socket).await;
+            run(relay, socket).await;
             drop(permit);
         })
-}
-
-enum Ctl {
-    Ping,
-    Close(u16),
 }
 
 fn close_message(code: u16) -> Message {
@@ -275,15 +413,20 @@ async fn close_now(mut socket: WebSocket, code: u16, grace: Duration) {
     let _ = timeout(grace, socket.send(close_message(code))).await;
 }
 
-/// What happened to the first frame.
-enum First {
-    Hello(Hello),
+/// What happened to a frame read before the connection has a writer.
+enum First<T> {
+    Got(T),
     Close(u16),
     Gone,
 }
 
-async fn first_frame(socket: &mut WebSocket, cfg: &RelayConfig) -> First {
-    let deadline = Instant::now() + cfg.hello_timeout;
+/// Reads the first binary frame within `limit`, decoded by `decode`.
+async fn next_frame<T>(
+    socket: &mut WebSocket,
+    limit: Duration,
+    decode: impl Fn(&[u8]) -> Result<T, u16>,
+) -> First<T> {
+    let deadline = Instant::now() + limit;
     loop {
         let msg = tokio::select! {
             msg = socket.recv() => msg,
@@ -295,25 +438,56 @@ async fn first_frame(socket: &mut WebSocket, cfg: &RelayConfig) -> First {
             Some(Ok(Message::Text(_))) => return First::Close(1003),
             Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
             Some(Ok(Message::Binary(b))) => {
-                return match decode_board_message(&b) {
-                    Ok(BoardMessage::Hello(hello)) => First::Hello(hello),
-                    Err(e) => {
-                        tracing::debug!("first frame refused: {}", e.kind());
-                        First::Close(1007)
-                    }
+                return match decode(&b) {
+                    Ok(v) => First::Got(v),
+                    Err(code) => First::Close(code),
                 };
             }
         }
     }
 }
 
+fn decode_hello(bytes: &[u8]) -> Result<Hello, u16> {
+    match decode_board_message(bytes) {
+        Ok(BoardMessage::Hello(hello)) => Ok(hello),
+        Ok(BoardMessage::Auth(_)) => Err(1008),
+        Err(e) => {
+            tracing::debug!("first frame refused: {}", e.kind());
+            Err(1007)
+        }
+    }
+}
+
+fn decode_auth(bytes: &[u8]) -> Result<Auth, u16> {
+    match decode_board_message(bytes) {
+        Ok(BoardMessage::Auth(auth)) => Ok(auth),
+        Ok(BoardMessage::Hello(_)) | Err(DecodeError::UnknownType(_)) => Err(1008),
+        Err(e) => {
+            tracing::debug!("auth frame refused: {}", e.kind());
+            Err(1007)
+        }
+    }
+}
+
+/// The key of `auth` when its signature verifies over `nonce` (spec 232 AC-5): ECDSA over P-256
+/// with SHA-256, `r` then `s`, a value of `s` in either half of the group order accepted.
+#[must_use]
+pub fn verify_auth(auth: &Auth, nonce: &[u8]) -> Option<BoardKey> {
+    let key: BoardKey = decode_base64url(&auth.public_key, 65)?.try_into().ok()?;
+    let signature = decode_base64url(&auth.signature, 64)?;
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &key)
+        .verify(&signed_bytes(nonce), &signature)
+        .ok()?;
+    Some(key)
+}
+
 /// The frame of a config push for a board whose hello gave `panel`, or `None` (logged) when there
 /// is nothing to send (AC-10).
-fn push_frame(name: &str, panel: &Panel, config: Option<&ScreenConfig>) -> Option<Bytes> {
+fn push_frame(board: &str, panel: &Panel, config: Option<&ScreenConfig>) -> Option<Bytes> {
     let config = config?;
     if &config.panel != panel {
         tracing::warn!(
-            board = name,
+            board,
             "the applied screen is laid out for a {}x{} panel and the board reports {}x{}; nothing sent",
             config.panel.width,
             config.panel.height,
@@ -328,7 +502,7 @@ fn push_frame(name: &str, panel: &Panel, config: Option<&ScreenConfig>) -> Optio
         )))),
         Err(problems) => {
             tracing::error!(
-                board = name,
+                board,
                 problems = problems.len(),
                 "the applied screen no longer converts to a board screen; nothing sent"
             );
@@ -339,7 +513,8 @@ fn push_frame(name: &str, panel: &Panel, config: Option<&ScreenConfig>) -> Optio
 
 struct Writer {
     relay: Relay,
-    name: String,
+    key: BoardKey,
+    board: String,
     panel: Panel,
     sink: SplitSink<WebSocket, Message>,
     ctl: mpsc::Receiver<Ctl>,
@@ -351,13 +526,16 @@ struct Writer {
 
 impl Writer {
     async fn send_push(&mut self, config: Option<&ScreenConfig>) -> bool {
-        match push_frame(&self.name, &self.panel, config) {
+        match push_frame(&self.board, &self.panel, config) {
             Some(frame) => self.sink.send(Message::Binary(frame)).await.is_ok(),
             None => true,
         }
     }
 
-    async fn run(mut self, initial: Option<ScreenConfig>) {
+    async fn run(mut self, first: Bytes, initial: Option<ScreenConfig>) {
+        if self.sink.send(Message::Binary(first)).await.is_err() {
+            return;
+        }
         if !self.send_push(initial.as_ref()).await {
             return;
         }
@@ -369,6 +547,9 @@ impl Writer {
                     Some(Ctl::Ping) => {
                         if self.sink.send(Message::Ping(Bytes::new())).await.is_err() { return }
                     }
+                    Some(Ctl::Send(frame)) => {
+                        if self.sink.send(Message::Binary(frame)).await.is_err() { return }
+                    }
                     Some(Ctl::Close(code)) => {
                         let _ = self.sink.send(close_message(code)).await;
                         return;
@@ -379,13 +560,13 @@ impl Writer {
                     if !self.push.wanted.swap(false, Ordering::SeqCst) {
                         continue;
                     }
-                    match self.relay.inner.store.applied(&self.name).await {
+                    match self.relay.inner.store.applied(&self.key).await {
                         Ok(config) => {
                             if !self.send_push(config.as_ref()).await { return }
                         }
                         Err(e) => {
                             tracing::warn!(
-                                board = %self.name,
+                                board = %self.board,
                                 "reading the applied screen failed, closing the connection: {e}"
                             );
                             failed = true;
@@ -398,86 +579,153 @@ impl Writer {
     }
 }
 
-async fn run(relay: Relay, name: String, mut socket: WebSocket) {
+#[allow(clippy::too_many_lines)] // the connection's steps, in order
+async fn run(relay: Relay, mut socket: WebSocket) {
     let cfg = relay.inner.cfg;
     let mut stop = relay.inner.stop.subscribe();
     let first = tokio::select! {
-        first = first_frame(&mut socket, &cfg) => first,
+        first = next_frame(&mut socket, cfg.hello_timeout, decode_hello) => first,
         _ = stop.wait_for(|s| *s) => First::Close(1001),
     };
     let hello = match first {
-        First::Hello(hello) => hello,
+        First::Got(hello) => hello,
         First::Close(code) => return close_now(socket, code, cfg.close_grace).await,
         First::Gone => return,
     };
-    let seen = relay.boards().applies.get(&name).copied().unwrap_or(0);
-    let initial = match relay.inner.store.hello(&name, &hello).await {
-        Ok(applied) => applied,
+    let mut nonce = [0u8; 32];
+    if relay.inner.rng.fill(&mut nonce).is_err() {
+        return close_now(socket, 1011, cfg.close_grace).await;
+    }
+    let challenge = Challenge {
+        nonce: base64url(&nonce),
+    };
+    let sent = timeout(
+        cfg.close_grace,
+        socket.send(Message::Binary(Bytes::from(encode(
+            &BackendMessage::Challenge(challenge),
+        )))),
+    )
+    .await;
+    if !matches!(sent, Ok(Ok(()))) {
+        return;
+    }
+    let second = tokio::select! {
+        second = next_frame(&mut socket, cfg.auth_timeout, decode_auth) => second,
+        _ = stop.wait_for(|s| *s) => First::Close(1001),
+    };
+    let auth = match second {
+        First::Got(auth) => auth,
+        First::Close(code) => return close_now(socket, code, cfg.close_grace).await,
+        First::Gone => return,
+    };
+    let Some(key) = verify_auth(&auth, &nonce) else {
+        return close_now(socket, CLOSE_BAD_SIGNATURE, cfg.close_grace).await;
+    };
+    let seen = relay.boards().applies.get(&key).copied().unwrap_or(0);
+    let welcome = match relay.inner.store.hello(&key, &hello).await {
+        Ok(welcome) => welcome,
         Err(e) => {
-            tracing::warn!(board = %name, "recording the hello failed: {e}");
+            tracing::warn!("recording a hello failed: {e}");
             return close_now(socket, 1011, cfg.close_grace).await;
         }
+    };
+    let (board, name, initial) = match welcome {
+        Welcome::Released => {
+            let frame = Bytes::from(encode(&BackendMessage::FactoryReset));
+            let _ = timeout(cfg.close_grace, socket.send(Message::Binary(frame))).await;
+            if let Err(e) = relay.inner.store.reset_sent(&key).await {
+                tracing::warn!("recording a reset failed: {e}");
+            }
+            return close_now(socket, 1000, cfg.close_grace).await;
+        }
+        Welcome::Board { id, name, applied } => (id, name, applied),
     };
     let id = relay.inner.next_id.fetch_add(1, Ordering::Relaxed);
     let push = Arc::new(Push::default());
     let replaced = Arc::new(Notify::new());
+    let released = Arc::new(Notify::new());
     let store_failed = Arc::new(Notify::new());
-    {
+    let (ctl_tx, ctl_rx) = mpsc::channel(16);
+    let first_frame = {
         let mut boards = relay.boards();
+        let code = name.is_none().then(|| relay.fresh_code(&boards));
+        let frame = match (&name, &code) {
+            (Some(name), _) => encode(&BackendMessage::Claimed(Claimed { name: name.clone() })),
+            (None, Some(code)) => {
+                encode(&BackendMessage::ClaimCode(ClaimCode { code: code.clone() }))
+            }
+            (None, None) => unreachable!("an unclaimed board gets a code"),
+        };
+        if let Some(code) = &code {
+            boards.codes.insert(code.clone(), key);
+        }
         let earlier = boards.connected.insert(
-            name.clone(),
+            key,
             Entry {
                 id,
                 push: push.clone(),
                 replaced: replaced.clone(),
+                released: released.clone(),
+                ctl: ctl_tx.clone(),
+                code,
             },
         );
         if let Some(earlier) = earlier {
+            if let Some(code) = earlier.code {
+                boards.codes.remove(&code);
+            }
             earlier.replaced.notify_one();
         }
-        if boards.applies.get(&name).copied().unwrap_or(0) != seen {
+        if boards.applies.get(&key).copied().unwrap_or(0) != seen {
             push.request();
         }
-    }
+        Bytes::from(frame)
+    };
     tracing::info!(
-        board = %name,
+        board = %board,
         firmware = %hello.firmware_version,
         "board connected with a {}x{} panel",
         hello.panel.width,
         hello.panel.height
     );
     let (sink, stream) = socket.split();
-    let (ctl_tx, ctl_rx) = mpsc::channel(4);
     let writer = tokio::spawn(
         Writer {
             relay: relay.clone(),
-            name: name.clone(),
+            key,
+            board: board.clone(),
             panel: hello.panel.clone(),
             sink,
             ctl: ctl_rx,
             push,
             store_failed: store_failed.clone(),
         }
-        .run(initial),
+        .run(first_frame, initial),
     );
     let code = read_loop(
         &relay,
-        &name,
+        &board,
         stream,
         &ctl_tx,
-        &replaced,
-        &store_failed,
+        &Signals {
+            replaced: &replaced,
+            released: &released,
+            store_failed: &store_failed,
+        },
         &mut stop,
     )
     .await;
     {
         let mut boards = relay.boards();
-        if boards.connected.get(&name).is_some_and(|e| e.id == id) {
-            boards.connected.remove(&name);
+        if boards.connected.get(&key).is_some_and(|e| e.id == id)
+            && let Some(entry) = boards.connected.remove(&key)
+            && let Some(code) = entry.code
+        {
+            boards.codes.remove(&code);
         }
     }
     finish(writer, ctl_tx, code, cfg.close_grace).await;
-    tracing::info!(board = %name, "board disconnected");
+    tracing::info!(board = %board, "board disconnected");
 }
 
 async fn finish(
@@ -496,14 +744,20 @@ async fn finish(
     }
 }
 
+/// What ends a connection from outside its reader.
+struct Signals<'a> {
+    replaced: &'a Notify,
+    released: &'a Notify,
+    store_failed: &'a Notify,
+}
+
 /// Reads until the connection ends; returns the close status to send, if any.
 async fn read_loop(
     relay: &Relay,
-    name: &str,
+    board: &str,
     mut stream: SplitStream<WebSocket>,
     ctl: &mpsc::Sender<Ctl>,
-    replaced: &Notify,
-    store_failed: &Notify,
+    signals: &Signals<'_>,
     stop: &mut watch::Receiver<bool>,
 ) -> Option<u16> {
     let cfg = relay.inner.cfg;
@@ -519,19 +773,21 @@ async fn read_loop(
                     Some(Ok(Message::Text(_))) => return Some(1003),
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                     Some(Ok(Message::Binary(b))) => {
-                        // A second hello, or any failure but an unknown type, ends the connection.
+                        // A second hello or auth, or any failure but an unknown type, ends the
+                        // connection.
                         let Err(DecodeError::UnknownType(kind)) = decode_board_message(&b) else {
                             return Some(1007);
                         };
                         relay.inner.unknown_frames.fetch_add(1, Ordering::Relaxed);
-                        tracing::debug!(board = name, "ignored a frame of the unknown type {kind:?}");
+                        tracing::debug!(board, "ignored a frame of the unknown type {kind:?}");
                     }
                 }
             }
             _ = ping.tick() => { let _ = ctl.try_send(Ctl::Ping); }
             () = sleep_until(idle) => return Some(1000),
-            () = replaced.notified() => return Some(CLOSE_REPLACED),
-            () = store_failed.notified() => return Some(1011),
+            () = signals.replaced.notified() => return Some(CLOSE_REPLACED),
+            () = signals.released.notified() => return Some(1000),
+            () = signals.store_failed.notified() => return Some(1011),
             _ = stop.wait_for(|s| *s) => return Some(1001),
         }
     }

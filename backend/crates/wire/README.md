@@ -9,9 +9,9 @@ these types and checked against them.
 | `screen` | `ScreenConfig`, `Panel`, `Placement`, `WidgetRef`: the screen config the web app edits and the backend stores; `check_placement_size` (a placement's size against its widget's manifest). |
 | `manifest` | `WidgetManifest` and its parts: the widget manifest of product spec 10. |
 | `version` | Versions: semantic versioning's core with an optional pre-release. |
-| `message` | `BoardMessage` (`hello`), `BackendMessage` (`config_push`), `BoardScreen`, `BoardPlacement`; `encode`, `decode_board_message`, `decode_backend_message` and `DecodeError`: the relay messages and their CBOR form. |
+| `message` | `BoardMessage` (`hello`, and from spec 232 `auth`), `BackendMessage` (`config_push`, and from spec 232 `challenge`, `claim_code`, `claimed` and `factory_reset`; the key, signature and nonce are canonical base64url text, `board_name_problems` is the rule of a board name), `BoardScreen`, `BoardPlacement`; `encode`, `decode_board_message`, `decode_backend_message` and `DecodeError`: the relay messages and their CBOR form. |
 | `canonical` | `canonical_json`: a config's RFC 8785 form, the bytes a widget reads through `config_read`. |
-| `api` | The bodies of the backend's HTTP API (spec 217 AC-13): `BoardList`, `Board`, `BoardApplied`, `ScreenList`, `ScreenSummary`, `Screen`, `ScreenWrite`, `ApplyRequest`, `ApplyResult`, `AppliedScreen`, `WidgetList`, `ApiError`, and (spec 231) `EmailLoginRequest`, `EmailVerifyRequest`, `LoginMethods`, `LoginKind` and `Account`. Ids and times are strings (a UUID, RFC 3339 in UTC), so the crate needs no other dependency. |
+| `api` | The bodies of the backend's HTTP API (spec 217 AC-13): `BoardList`, `Board`, `BoardApplied`, `ScreenList`, `ScreenSummary`, `Screen`, `ScreenWrite`, `ApplyRequest`, `ApplyResult`, `AppliedScreen`, `WidgetList`, `ApiError`, and (spec 231) `EmailLoginRequest`, `EmailVerifyRequest`, `LoginMethods`, `LoginKind` and `Account`, and (spec 232) `ClaimRequest` and `FactoryResetResult`. Ids and times are strings (a UUID, RFC 3339 in UTC), so the crate needs no other dependency. |
 | `problem` | `Problem`: one validation failure, a JSON Pointer and a message. |
 | `fixtures`, `emit` | The fixtures as Rust values, and every file of `schemas/product/` built in memory. |
 

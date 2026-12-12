@@ -11,28 +11,55 @@ This crate holds two different things:
 
 ## The relay service
 
-`GET /relay/{name}`, an HTTP/1.1 WebSocket upgrade with no subprotocol and no extension. `{name}`
-matches `^[a-z0-9][a-z0-9-]{0,38}$` and is the board's identity until board identity and claiming
-replace it with the board's key; it is configured on the board as the path of its relay URL. It is
-not a credential: the service authenticates nobody.
+`GET /relay`, an HTTP/1.1 WebSocket upgrade with no subprotocol and no extension. A board names
+nothing: it is its key (spec 232, ADR 0031), a P-256 key it made itself, with no secret in its
+firmware. Every path under `/relay/` is 404, a request without an upgrade a 4xx, and an upgrade
+while the most board connections (the backend's `--max-boards`) are open 503. Accepting a
+connection creates no board.
 
-- Another name is 404, a request without an upgrade a 4xx, and an upgrade while the most board
-  connections (the backend's `--max-boards`) are open 503. Accepting a connection creates no board.
-- The service sends nothing until the board's first binary frame, which must arrive within 10
-  seconds (else close 1008) and decode as a `hello` (else close 1007, store untouched). The hello is
-  recorded through the `BoardStore` trait, which the server implements over Postgres; a store failure
-  closes with 1011. From then until the connection ends the board counts as connected.
-- After the hello, when the board has an applied screen laid out for the hello's panel, it is sent
+**The sequence.** `hello` (first binary frame, within 10 seconds, else close 1008; undecodable,
+close 1007), then the store is *not* touched. The backend sends one binary frame `challenge` with a
+nonce of 32 bytes from the operating system's random source, new for every connection. The board's
+next binary frame must arrive within 10 seconds and decode as `auth` `{ public_key, signature }`:
+the key is the 65 bytes of the SEC1 uncompressed point, the signature is ECDSA over P-256 with
+SHA-256, `r` then `s`, 32 bytes each big-endian (an `s` in either half of the group order is
+accepted), both as canonical base64url text. **What is signed:** the ASCII text
+`panelator-relay-auth-v1`, one byte `0x00`, and the 32 bytes of the nonce.
+
+| Failure | Close |
+|---|---|
+| `auth` fails to decode | 1007 |
+| another message (`unknown-type` too) in its place, or 10 seconds | 1008 |
+| a key not on the curve, or a signature that does not verify | 4003 |
+| the store fails | 1011 |
+| the key is released: `factory_reset` is sent, the reset recorded, no board made | 1000 |
+
+In each failure the store is not touched but the last two. Otherwise the hello is recorded under
+the key, making an unclaimed board when the key is new, and the board is connected until the
+connection ends. A second connection of a key that passes `auth` closes the earlier with 4001; a
+second `hello` or `auth` closes with 1007.
+
+**What the board is sent next**, as its first frames: an unclaimed board one `claim_code`; a claimed
+one `claimed` with its name, then its applied screen's `config_push` when it has one. A claim code
+is 8 symbols drawn uniformly from the operating system's random source out of
+`0123456789ABCDEFGHJKMNPQRSTVWXYZ`, sent as `XXXX-XXXX`. It is made for each connection of an
+unclaimed board, differs from every other valid code, and is valid only while that connection is
+open and the board unclaimed. Codes live in the relay's memory only. `Relay::board_with_code`
+finds the board, `Relay::claimed` spends the code and sends `claimed`, `Relay::release` sends
+`factory_reset` and closes with 1000. No log line holds a code, a nonce or a signature; a log line
+names a board by its id.
+
+- After `auth`, when the board has an applied screen laid out for the hello's panel, it is sent
   one config push (`BackendMessage::config_push` of `BoardScreen::from_screen_config`). A screen for
   another panel is not sent and is logged as a warning naming both geometries.
-- `Relay::notify_applied(name)` asks for a push after an apply. Pushes to a board go one at a time;
+- `Relay::notify_applied(key)` asks for a push after an apply. Pushes to a board go one at a time;
   at most one waits, a newer request replacing it, and each reads the applied screen from the store
   when it is sent, so the last push carries what the store holds.
 - Frames: no frame or message over 65536 bytes is accepted, from the upgrade on (close 1009); a text
-  frame closes with 1003; after the hello a second hello or an undecodable frame closes with 1007,
+  frame closes with 1003; after `auth` a second hello or `auth`, or an undecodable frame, closes with 1007,
   and a frame of an unknown type is counted, logged at debug and ignored.
 - Liveness: a ping every 10 seconds; a connection with no frame for 30 seconds is closed. A newer
-  connection under the same name closes the earlier one with 4001 once its hello is recorded.
+  connection under the same key closes the earlier one with 4001 once its `auth` verifies.
   `Relay::shutdown()` closes every connection with 1001.
 - No log line holds a config's content.
 

@@ -6,7 +6,7 @@ use panelator_wire::api::LoginKind;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{Result, Store};
+use crate::{BoardKey, Result, Store};
 
 /// An account with the ways it can sign in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +63,10 @@ pub struct Swept {
     pub links: u64,
     /// Attempts past their expiry.
     pub attempts: u64,
+    /// Unclaimed boards not heard from for 30 days.
+    pub boards: u64,
+    /// Released keys whose reset was sent over 30 days ago.
+    pub released_keys: u64,
 }
 
 fn provider_kind(provider: &str) -> Option<LoginKind> {
@@ -338,31 +342,52 @@ impl Store {
     }
 
     /// Deletes the account, with its sessions and identities (by cascade) and every login link
-    /// for its address, in one transaction (spec 231 AC-14). `false` when there was none.
+    /// for its address, in one transaction (spec 231 AC-14), after releasing its boards (spec 232 AC-12).
+    /// `None` when there was no such account, else the keys of the boards released.
     ///
     /// # Errors
     /// The database's failure.
-    pub async fn delete_account(&self, id: Uuid) -> Result<bool> {
+    pub async fn delete_account(&self, id: Uuid) -> Result<Option<Vec<BoardKey>>> {
         let mut tx = self.pool.begin().await?;
-        let email = sqlx::query_scalar!("DELETE FROM accounts WHERE id = $1 RETURNING email", id)
+        let email = sqlx::query_scalar!("SELECT email FROM accounts WHERE id = $1 FOR UPDATE", id)
             .fetch_optional(&mut *tx)
             .await?;
         let Some(email) = email else {
-            return Ok(false);
+            return Ok(None);
         };
+        // The boards go with their screens; only their keys stay, with no link to the account
+        // (spec 232 AC-12).
+        let keys = sqlx::query_scalar!(
+            "DELETE FROM boards WHERE account_id = $1 RETURNING public_key",
+            id
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "INSERT INTO released_keys (public_key) SELECT unnest($1::bytea[])
+             ON CONFLICT (public_key) DO NOTHING",
+            &keys
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!("DELETE FROM accounts WHERE id = $1", id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query!("DELETE FROM login_links WHERE email = $1", email)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        Ok(true)
+        Ok(Some(keys.into_iter().map(crate::key_of).collect()))
     }
 
-    /// Deletes sessions past `expires_at`, login links made over an hour before `now` and
-    /// attempts past `expires_at` (spec 231 AC-15).
+    /// Deletes sessions past `expires_at`, login links made over an hour before `now`, attempts
+    /// past `expires_at` (spec 231 AC-15), unclaimed boards not in `connected` whose last hello is
+    /// over 30 days before `now`, and released keys whose reset was sent over 30 days before `now`
+    /// (spec 232 AC-13).
     ///
     /// # Errors
     /// The database's failure.
-    pub async fn sweep(&self, now: OffsetDateTime) -> Result<Swept> {
+    pub async fn sweep(&self, now: OffsetDateTime, connected: &[BoardKey]) -> Result<Swept> {
         let hour_ago = now - Duration::hours(1);
         let sessions = sqlx::query!("DELETE FROM sessions WHERE expires_at <= $1", now)
             .execute(&self.pool)
@@ -376,10 +401,30 @@ impl Store {
             .execute(&self.pool)
             .await?
             .rows_affected();
+        let month_ago = now - Duration::days(30);
+        let held: Vec<Vec<u8>> = connected.iter().map(|k| k.to_vec()).collect();
+        let boards = sqlx::query!(
+            "DELETE FROM boards WHERE account_id IS NULL AND last_hello_at <= $1
+             AND public_key <> ALL($2::bytea[])",
+            month_ago,
+            &held
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        let released_keys = sqlx::query!(
+            "DELETE FROM released_keys WHERE reset_sent_at <= $1",
+            month_ago
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
         Ok(Swept {
             sessions,
             links,
             attempts,
+            boards,
+            released_keys,
         })
     }
 }
