@@ -15,6 +15,7 @@ export default defineConfig([
       "./src/features/save-apply/**",
       "./src/widgets/screen-editor/**",
       "./src/entities/widget/**",
+      "./src/entities/screen/**",
     ],
     rules: { "fsd/insignificant-slice": "off" },
   },
