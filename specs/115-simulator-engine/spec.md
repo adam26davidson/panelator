@@ -375,11 +375,11 @@ are spec 112's.
   Leaving the page stops the run. The page's view takes its state as
   properties, so each state renders with no WebAssembly and no canvas
   context.
-- AC-15. **Home leads to it.** Home gains one link to `/simulator`, and
+- AC-15. Amended by [230-layout-editor](../230-layout-editor/spec.md) AC-20: Home also links to `/boards`, and its note says the editor is here. **Home leads to it.** Home gains one link to `/simulator`, and
   its copy no longer says the simulator is absent; the words and the
   place are the design's (section 7). Home offers no other new link or
   control.
-- AC-16. **The page's tests.** Unit tests (jsdom, spec 112 AC-11) render
+- AC-16. Amended by [230-layout-editor](../230-layout-editor/spec.md) AC-20: the Home test requires the two links and the copy of spec 230. **The page's tests.** Unit tests (jsdom, spec 112 AC-11) render
   each state of AC-14 from its properties, the view with a second panel
   size, and Home's link. Each state has a story, and spec 112's story
   test renders them. Two existing tests of the app encode what this spec
