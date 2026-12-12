@@ -467,6 +467,7 @@ says.
 
 ## 7. UI design
 
+> Amended by [215-console-colours-come-from-tokens](../215-console-colours-come-from-tokens/spec.md) AC-1: `design/console-kit.tsx` and `design/tokens.html` are also edited by spec 215's build, which adds three colour tokens to the token set and replaces the kit's literal colours with tokens, changing no render.
 > Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) section 6: every screen also has the state "no snapshot yet", and Home's stage progress has stories with a failed or pending stage before the running one; both are designed in `specs/221-console-running-stage-and-first-snapshot/design/`.
 
 Screens: home, questions, history, actions, agents, parameters
