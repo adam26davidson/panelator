@@ -78,6 +78,11 @@ static bool try_scene(const uint8_t* message, size_t length) {
   return true;
 }
 
+static bool create_scene(void* context, const uint8_t* message, size_t length) {
+  (void)context;
+  return try_scene(message, length);
+}
+
 static void set_running(const uint8_t sha[WH_SCREEN_SHA_BYTES], bool running, bool stored) {
   portENTER_CRITICAL(&s_lock);
   s_running.running = running;
@@ -170,24 +175,34 @@ void pn_screen_poll(void) {
   uint8_t sha[WH_SCREEN_SHA_BYTES];
   char hex[PC_SHA256_HEX];
   sha_of(message, length, sha, hex);
-  if (try_scene(message, length)) {
+  portENTER_CRITICAL(&s_lock);
+  wh_screen_record_t record = {.screen = s_running, .stored = s_stored};
+  portEXIT_CRITICAL(&s_lock);
+  wh_screen_message_t pushed = {.bytes = message, .length = length};
+  memcpy(pushed.sha256, sha, WH_SCREEN_SHA_BYTES);
+  const wh_screen_message_t kept = {.bytes = s_message, .length = s_message_len};
+  const wh_screen_outcome_t outcome = wh_screen_fall_back(&pushed, s_message != NULL ? &kept : NULL, &record, create_scene, NULL);
+  portENTER_CRITICAL(&s_lock);
+  s_running = record.screen;
+  s_stored = record.stored;
+  portEXIT_CRITICAL(&s_lock);
+  if (outcome == WH_SCREEN_RAN_PUSHED) {
     free(s_message);
     s_message = message;
     s_message_len = length;
-    set_running(sha, true, false);
     report(sha, false);
     return;
   }
-  /* No scene was made, and the old one is gone: the screen that ran before, from its kept bytes, else the live scene. */
+  /* No scene was made from the push: its bytes go. The screen that ran before runs again from its kept bytes, else the
+   * live scene. */
   free(message);
   report(sha, true);
-  if (s_message != NULL && try_scene(s_message, s_message_len)) {
-    return;
+  if (outcome == WH_SCREEN_RAN_LIVE) {
+    free(s_message);
+    s_message = NULL;
+    s_message_len = 0;
+    (void)pn_runtime_set_live();
   }
-  free(s_message);
-  s_message = NULL;
-  set_running(NULL, false, false);
-  (void)pn_runtime_set_live();
 }
 
 const char* pn_screen_kind(void) {

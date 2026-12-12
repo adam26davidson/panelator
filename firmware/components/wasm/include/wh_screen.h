@@ -61,6 +61,36 @@ typedef struct {
 wh_screen_decision_t wh_screen_decide(const pc_screen_t* screen, uint32_t panel_width, uint32_t panel_height,
                                       const uint8_t sha256[WH_SCREEN_SHA_BYTES], const wh_screen_running_t* running);
 
+/* The running screen with its saved flag (spec 224 AC-11). */
+typedef struct {
+  wh_screen_running_t screen;
+  bool stored;
+} wh_screen_record_t;
+
+/* Which scene runs after a push (spec 237 AC-1). */
+typedef enum {
+  WH_SCREEN_RAN_PUSHED,
+  WH_SCREEN_RAN_KEPT,
+  WH_SCREEN_RAN_LIVE,
+} wh_screen_outcome_t;
+
+/* A message's bytes (not owned) and, for a pushed one, its SHA-256. */
+typedef struct {
+  const uint8_t* bytes;
+  size_t length;
+  uint8_t sha256[WH_SCREEN_SHA_BYTES];
+} wh_screen_message_t;
+
+/* Creates the scene of a message and reports whether it did. */
+typedef bool (*wh_screen_create_fn)(void* context, const uint8_t* message, size_t length);
+
+/* Tries the pushed message's scene; when it is not created, the kept message's (NULL: none); when that is not created
+ * either, or none was kept, the live scene runs. Updates *record: the pushed screen's SHA-256 with stored false after
+ * the first, untouched after the second, not running after the third. Allocates, frees and opens nothing (spec 237
+ * AC-3). */
+wh_screen_outcome_t wh_screen_fall_back(const wh_screen_message_t* pushed, const wh_screen_message_t* kept, wh_screen_record_t* record,
+                                        wh_screen_create_fn create, void* context);
+
 #ifdef __cplusplus
 }
 #endif
