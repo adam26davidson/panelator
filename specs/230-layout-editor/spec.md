@@ -166,7 +166,11 @@ array order. *A whole LED* is one integer step of `x`, `y`, `width` or
   its `screen`. Given the board has more than one screen, a select names
   them and changes the `screen` parameter. An unknown board or screen id
   yields `not-found` with a link to `/boards`. The board is read again
-  every 15 seconds so its connection state stays current.
+  every 15 seconds so its connection state stays current. Given one of
+  these reads fails after the editor has loaded, then the editor keeps
+  editing, shows no failure region, and shows the connection as unknown
+  (not the last known state) until a read succeeds again *(agent's call:
+  a cached `connected` would claim a link nobody has seen for minutes)*.
 
 - AC-7. **A screen for another panel.** Given the draft's `panel` differs
   from the board's, then the editor shows both sizes and says that apply
@@ -317,7 +321,12 @@ array order. *A whole LED* is one integer step of `x`, `y`, `width` or
   saves, switching the view or the screen, and leaving the page, without
   apply, then the app sends no `…/apply` request. A unit test drives the
   editor through each action against a mocked `fetch` and asserts the
-  requests made.
+  requests made. Its mocked board has two screens and an applied screen,
+  so that each action really happens: the test edits the draft, saves it,
+  switches the view to `Applied` and back to `Draft`, changes the screen
+  select to the other screen and back, and leaves the page. After each
+  step it asserts that the view or the URL's `screen` changed as asked,
+  so the test fails rather than passes when a step did nothing.
 
 **Home, tests and checks**
 
