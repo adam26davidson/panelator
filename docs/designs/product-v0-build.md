@@ -244,17 +244,7 @@ changed through the backend's API.
 - `specs/216-first-builtin-widget/spec.md` (issue #438)
 - `specs/217-backend-screen-store-and-relay/spec.md` (issue #439)
 - `specs/224-firmware-screen-config/spec.md` (issue #440)
-- planned: layout-editor
-  title: Web app: the layout editor with the simulator showing the draft, and apply pushing it to the board
-  brief: Milestone 2 (product spec 7.1, 7.2, 7.3, 7.4, 12.2). A screen editor with free placement at LED
-    granularity, overlaps with z-order, and resize within the widget's declared sizes; a config form
-    generated from the manifest's JSON Schema with a raw JSON editor as fallback; the simulator showing
-    the draft with the emulated LED look (round LEDs, gaps, glow) and a raw-pixels toggle; and an explicit
-    apply that saves the screen through the backend, which pushes it over the relay. A draft never
-    replaces the applied screen. Parity is tested: the applied screen's frame in the simulator equals the
-    Rust test host's. The live toggle, the named pickers and live control are in `rest-of-v0`.
-  after: specs/216-first-builtin-widget/spec.md, specs/217-backend-screen-store-and-relay/spec.md
-  class: class:product
+- `specs/230-layout-editor/spec.md` (issue #441)
 - planned: backend-board-time
   title: Backend: the board's time and timezone sent over the relay, and the timezone as a board setting
   brief: Milestone 2 (product spec 4, 11; design-tree R3.Q8; design section 7, ADR 0028). In the wire
@@ -332,7 +322,7 @@ changed through the backend's API.
     takes the code shown on the panel, a list of the account's boards with name, firmware version and
     connection state, the editor of `layout-editor` opened per board, a factory-reset action and
     delete-account. Its UI design covers these screens at the three viewports.
-  after: board-identity-and-claiming, layout-editor
+  after: board-identity-and-claiming, specs/230-layout-editor/spec.md
   class: class:product
 - planned: web-board-timezone
   title: Web app: a board's timezone setting, with the browser's own zone offered first
