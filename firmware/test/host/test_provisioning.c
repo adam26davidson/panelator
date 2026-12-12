@@ -630,12 +630,12 @@ static void test_every_formatter(void) {
   EXPECT_REFUSED(pc_format_setup_screen(buf, size, NULL));
   EXPECT_LINE("panelator button state=held", pc_format_button_held(buf, size));
   EXPECT_LINE("panelator button state=released held_ms=3012", pc_format_button_released(buf, size, 3012));
-  EXPECT_LINE("panelator reset source=relay nvs=ok storage=ok", pc_format_reset(buf, size, PC_RESET_RELAY, true, PC_STORAGE_OK));
+  EXPECT_LINE("panelator reset source=relay nvs=ok storage=ok", pc_format_reset(buf, size, PC_RESET_RELAY, true, PC_RESET_STORAGE_OK));
   EXPECT_LINE("panelator reset source=button nvs=failed storage=failed",
-              pc_format_reset(buf, size, PC_RESET_BUTTON, false, PC_STORAGE_FAILED));
-  EXPECT_LINE("panelator reset source=relay nvs=ok storage=none", pc_format_reset(buf, size, PC_RESET_RELAY, true, PC_STORAGE_NONE));
+              pc_format_reset(buf, size, PC_RESET_BUTTON, false, PC_RESET_STORAGE_FAILED));
+  EXPECT_LINE("panelator reset source=relay nvs=ok storage=none", pc_format_reset(buf, size, PC_RESET_RELAY, true, PC_RESET_STORAGE_NONE));
   // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
-  EXPECT_REFUSED(pc_format_reset(buf, size, (pc_reset_source_t)3, true, PC_STORAGE_OK));
+  EXPECT_REFUSED(pc_format_reset(buf, size, (pc_reset_source_t)3, true, PC_RESET_STORAGE_OK));
   // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
   EXPECT_REFUSED(pc_format_reset(buf, size, PC_RESET_RELAY, true, (pc_reset_storage_t)3));
 }
