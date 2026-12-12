@@ -65,6 +65,10 @@ add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${
   ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_net_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
   ${CORE}/wasm/pc_text.c ${FONTS_C})
 target_include_directories(panelator_core PUBLIC ${CORE}/include ${CORE}/wasm)
+# The setup screens and the button, and the vendored QR code library (not ours to hold to our warnings).
+target_sources(panelator_core PRIVATE ${CORE}/pc_setup.c ${CORE}/pc_button.c ${CORE}/third_party/qrcodegen/qrcodegen.c)
+target_include_directories(panelator_core PUBLIC ${CORE}/third_party/qrcodegen)
+set_source_files_properties(${CORE}/third_party/qrcodegen/qrcodegen.c PROPERTIES COMPILE_OPTIONS -w)
 target_compile_options(panelator_core PRIVATE ${OURS})
 
 # The widget host.
@@ -139,6 +143,11 @@ target_link_libraries(test_screen_store PRIVATE panelator_core unity)
 target_compile_definitions(test_screen_store PRIVATE _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
 target_compile_options(test_screen_store PRIVATE ${OURS})
 add_test(NAME screen_store COMMAND test_screen_store)
+
+add_executable(test_setup test_setup.c)
+target_link_libraries(test_setup PRIVATE panelator_core unity)
+target_compile_options(test_setup PRIVATE ${OURS})
+add_test(NAME setup COMMAND test_setup)
 
 add_executable(test_drawing test_drawing.c)
 target_link_libraries(test_drawing PRIVATE panelator_core unity)
