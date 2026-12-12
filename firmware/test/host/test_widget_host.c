@@ -29,14 +29,14 @@ static void the_suite_gives_the_golden_frames(void) {
   s_count = 0;
   wh_conformance_run(pn_conformance_scenes, pn_conformance_count, collect, NULL);
   const size_t golden = sizeof k_golden_lines / sizeof k_golden_lines[0];
-  TEST_ASSERT_EQUAL_UINT(31, golden);
+  TEST_ASSERT_EQUAL_UINT(40, golden);
   TEST_ASSERT_EQUAL_UINT(golden + 1U, s_count);
   for (size_t i = 0; i < golden; i++) {
     printf("%s\n", s_lines[i]);
     TEST_ASSERT_EQUAL_STRING(k_golden_lines[i], s_lines[i]);
   }
   printf("%s\n", s_lines[golden]);
-  TEST_ASSERT_EQUAL_INT(0, strncmp(s_lines[golden], "panelator conformance scenes=4 frames=31 errors=0 ms=", 53));
+  TEST_ASSERT_EQUAL_INT(0, strncmp(s_lines[golden], "panelator conformance scenes=8 frames=40 errors=0 ms=", 53));
 }
 
 static void the_range_rule(void) {

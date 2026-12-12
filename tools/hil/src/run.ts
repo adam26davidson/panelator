@@ -16,6 +16,7 @@ import { findPort, type PortDeps } from "./port.ts";
 import type { RelayRig } from "./relay-stub.ts";
 import { restoreLastGood, type Hardware } from "./restore.ts";
 import { cutLog, emptyBoard, type BoardFields, type HilResult, type Kind, type Outcome, type TestResult } from "./result.ts";
+import type { SerialSession } from "./serial.ts";
 import { suite, type HilTest } from "./suite/index.ts";
 
 export interface RunInput {
@@ -257,9 +258,15 @@ async function flashing(
   let banner: Banner | null = null;
   try {
   if (flashed.ok) {
-    const session = await deps.serial.open(port, { reset: true });
+    // The session a test reads through; the board's reset (spec 224 AC-19) swaps what is behind it.
+    let current = await deps.serial.open(port, { reset: true });
+    const session: SerialSession = { nextLine: (ms) => current.nextLine(ms), close: () => current.close() };
+    const reopen = async (): Promise<void> => {
+      await current.close();
+      current = await deps.serial.open(port, { reset: true, again: true });
+    };
     try {
-      const board = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode);
+      const board = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode, reopen);
       board.relay = network?.relay;
       for (const test of deps.tests ?? suite) {
         const [outcome, ms] = await timed(deps.clock, async () => {

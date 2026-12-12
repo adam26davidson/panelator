@@ -64,13 +64,25 @@ describe("the registered imports are the document's (AC-5)", () => {
 });
 
 describe("the image's memory layout (AC-2, AC-11)", () => {
-  it("selects a stock partition table, the large single-app one, and no custom table (spec 182 AC-1)", () => {
+  it("selects the image's own partition table: nvs, phy_init, a 3 MB app and 4 MB of LittleFS last (spec 224 AC-1)", () => {
     const settings = ["firmware/sdkconfig.defaults", "firmware/sdkconfig.defaults.aot"].flatMap((file) =>
       read(file)
         .split("\n")
         .filter((line) => line.startsWith("CONFIG_PARTITION_TABLE")),
     );
-    expect(settings).toEqual(["CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y"]);
+    expect(settings).toEqual(["CONFIG_PARTITION_TABLE_CUSTOM=y", 'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"', 'CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"']);
+    const rows = read("firmware/partitions.csv")
+      .split("\n")
+      .filter((l) => l !== "" && !l.startsWith("#"))
+      .map((l) => l.split(",").map((f) => f.trim()));
+    expect(rows.map((r) => r.slice(0, 5))).toEqual([
+      ["nvs", "data", "nvs", "0x9000", "0x6000"],
+      ["phy_init", "data", "phy", "0xf000", "0x1000"],
+      ["factory", "app", "factory", "0x10000", "3M"],
+      ["storage", "data", "littlefs", "0xC00000", "4M"],
+    ]);
+    expect(0xc00000 + 4 * 1024 * 1024).toBe(16 * 1024 * 1024);
+    expect(read("firmware/components/storage/idf_component.yml")).toContain("joltwallet/littlefs");
   });
 
   it.each(["os_mmap", "os_munmap", "os_get_dbus_mirror", "os_dcache_flush"])("replaces WAMR's %s for AOT code", (name) => {

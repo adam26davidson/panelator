@@ -139,6 +139,9 @@ describe("hil.yml (AC-8)", () => {
     expect(inputs.budget_us).toMatchObject({ type: "string", default: "" });
     expect(wf.jobs.build.env.PANELATOR_LIVE_SCENE).toBe("${{ inputs.scene }}");
     expect(wf.jobs.build.env.PANELATOR_WIDGET_BUDGET_US).toBe("${{ inputs.budget_us }}");
+    // The rig keeps milestone 1's load while the default image sends no filler (spec 224 AC-18).
+    expect(String(wf.jobs.build.env.PANELATOR_RELAY_UP_RATE)).toBe("5");
+    expect(JSON.parse(readFileSync(join(root, "tools/hil/board.json"), "utf8")).expected.relay.up_rate).toBe(5);
     // No input is written into a run: line.
     for (const job of Object.values<any>(wf.jobs)) for (const step of job.steps) expect(step.run ?? "").not.toMatch(/\$\{\{\s*inputs\./);
     // The default mode of the workflow is the Kconfig default.

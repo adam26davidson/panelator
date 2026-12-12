@@ -36,3 +36,8 @@ export function nvsPartition(bytes: Uint8Array): Partition {
   if (!nvs) throw new Error("the partition table has no nvs partition");
   return nvs;
 }
+
+/** The `storage` partition (data, littlefs: subtype 0x83) of spec 224 AC-1, or null for a table that has none. */
+export function storagePartition(bytes: Uint8Array): Partition | null {
+  return parsePartitionTable(bytes).find((p) => p.type === 1 && p.subtype === 0x83 && p.label === "storage") ?? null;
+}

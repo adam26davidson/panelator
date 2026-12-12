@@ -118,7 +118,8 @@ const char* wh_wamr_version(void) {
 }
 
 const char* wh_error_token(wh_error_t error) {
-  static const char* const k_tokens[] = {"ok", "version", "import", "export", "start", "memory", "declaration", "load", "trap", "budget"};
+  static const char* const k_tokens[] = {"ok",          "version", "import", "export", "start",  "memory",
+                                         "declaration", "load",    "trap",   "budget", "missing"};
   return (int)error >= 0 && (size_t)error < sizeof k_tokens / sizeof k_tokens[0] ? k_tokens[error] : "load";
 }
 
@@ -347,7 +348,7 @@ wh_scene_t* wh_scene_create(const wh_scene_def_t* def, const wh_scene_options_t*
     placement->state.utc_offset_s = options->utc_offset_s;
     placement->state.random = source->seed;
     z[i] = source->z;
-    const wh_error_t error = make_layer(placement) ? load(scene, placement) : WH_ERR_LOAD;
+    const wh_error_t error = source->missing ? WH_ERR_MISSING : (make_layer(placement) ? load(scene, placement) : WH_ERR_LOAD);
     if (error != WH_OK) {
       end_placement(placement, error);
     }

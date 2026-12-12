@@ -5,7 +5,7 @@ import { parseCalls, parseModule, parseProfile } from "../src/lines.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
 import { banner, bootLines, callsLine, config, FakeClock, FakeRelay, FakeSerial, netStatus, network, networkLines, NET, SHA, spikeSample, spikeWindow } from "./fakes.ts";
 
-const boot = (spike: string[]) => [...bootLines(SHA).slice(0, -networkLines(SHA).length), ...networkLines(SHA, { spike })];
+const boot = (spike: string[]) => [...bootLines(SHA).slice(0, -networkLines(SHA).length), ...networkLines(SHA, { spike, hello: [], apply: [], repush: [], refused: [], offline: [] })];
 
 async function run(lines: string[], names = suite.map((t) => t.name)) {
   const clock = new FakeClock();

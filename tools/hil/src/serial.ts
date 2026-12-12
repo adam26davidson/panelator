@@ -5,6 +5,8 @@ export interface SerialOptions {
    * them resets the board, and nothing resets it.
    */
   reset: boolean;
+  /** Set when a test resets the board it is reading (spec 224 AC-19): the same boot's console goes on. */
+  again?: boolean;
 }
 
 export interface SerialSession {

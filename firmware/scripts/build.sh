@@ -16,6 +16,7 @@ fi
 # The live scene and the per-call budget of a measurement run (spec 191 AC-5). Unset or empty, the Kconfig defaults hold.
 scene="${PANELATOR_LIVE_SCENE:-}"
 budget="${PANELATOR_WIDGET_BUDGET_US:-}"
+up_rate="${PANELATOR_RELAY_UP_RATE:-}"
 if [ -n "$scene" ] && ! [[ "$scene" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
   echo "build.sh: PANELATOR_LIVE_SCENE must match [a-z0-9][a-z0-9-]*, got '$scene'" >&2
   exit 1
@@ -25,6 +26,11 @@ if [ -n "$budget" ] && { ! [[ "$budget" =~ ^[1-9][0-9]{2,6}$ ]] || [ "$budget" -
   echo "build.sh: PANELATOR_WIDGET_BUDGET_US must be a decimal integer from 100 to 1000000, got '$budget'" >&2
   exit 1
 fi
+# Kconfig's range for PANELATOR_RELAY_UP_RATE is 0 to 100 (spec 224 AC-12).
+if [ -n "$up_rate" ] && { ! [[ "$up_rate" =~ ^(0|[1-9][0-9]{0,2})$ ]] || [ "$up_rate" -gt 100 ]; }; then
+  echo "build.sh: PANELATOR_RELAY_UP_RATE must be a decimal integer from 0 to 100, got '$up_rate'" >&2
+  exit 1
+fi
 # The values reach the build as one more sdkconfig defaults file (firmware/CMakeLists.txt); a cached sdkconfig would
 # win over it, so it is dropped whenever the run's overrides change.
 extra="$here/build/sdkconfig.run"
@@ -32,6 +38,7 @@ mkdir -p "$here/build"
 wanted=""
 if [ -n "$scene" ]; then wanted+="CONFIG_PANELATOR_LIVE_SCENE=\"$scene\""$'\n'; fi
 if [ -n "$budget" ]; then wanted+="CONFIG_PANELATOR_WIDGET_BUDGET_US=$budget"$'\n'; fi
+if [ -n "$up_rate" ]; then wanted+="CONFIG_PANELATOR_RELAY_UP_RATE=$up_rate"$'\n'; fi
 if [ "$wanted" != "$(cat "$extra" 2>/dev/null || true)" ] && { [ -n "$wanted" ] || [ -e "$extra" ]; }; then
   rm -f "$here/build/sdkconfig" "$here/build/sdkconfig.aot"
 fi
@@ -42,7 +49,7 @@ embed="$root/target/firmware"
 "$root/sdk/rust/build-widgets.sh"
 (cd "$root" && cargo run -q -p panelator-assemble-fixtures -- firmware/test/host/fixtures "$embed/fixtures")
 mkdir -p "$embed/modules"
-cp "$root"/target/widgets/spike-{clock,scroll,image}.wasm "$embed/fixtures/overrun.wasm" "$embed/modules/"
+cp "$root"/target/widgets/spike-{clock,scroll,image}.wasm "$root/target/widgets/clock.wasm" "$embed/fixtures/overrun.wasm" "$embed/modules/"
 if [ "$mode" = aot ]; then
   "$here/scripts/build-wamrc.sh"
   commit="$(tr -d '[:space:]' <"$here/wamr-commit.txt")"

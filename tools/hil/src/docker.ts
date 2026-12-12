@@ -5,6 +5,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { readFlasherArgs, type FlasherArgs } from "./flasher-args.ts";
+import { storagePartition } from "./partition-table.ts";
 import type { ExtraImage, Flasher, ToolResult } from "./flasher.ts";
 import type { NvsGenerator } from "./net-config.ts";
 import type { Serial, SerialOptions, SerialSession } from "./serial.ts";
@@ -49,6 +50,24 @@ export function dockerNvs(image: string, exec: Exec = dockerExec, user = `${proc
       return { ok: r.code === 0, output: r.output };
     },
   };
+}
+
+/**
+ * The esptool command that erases the build's `storage` partition, found in its partition table as `nvs` is (spec 224
+ * AC-18): so every run starts with no stored screen. Empty for a table without `storage` (an image from before it).
+ */
+export function eraseStorageArgs(image: string, device: string, dir: string, args: FlasherArgs): string[] {
+  const table = Object.values(args.flash_files).find((f) => f.endsWith("partition-table.bin"));
+  if (!table) return [];
+  const storage = storagePartition(readFileSync(join(dir, table)));
+  if (!storage) return [];
+  // A command of its own: esptool's erase_region takes no chained command after it.
+  return [
+    "run", "--rm", "--device", device, image,
+    "esptool.py", "--chip", args.extra_esptool_args?.chip ?? "esp32s3", "--port", device, "--baud", BAUD,
+    "--before", "default_reset", "--after", "no_reset",
+    "erase_region", `0x${storage.offset.toString(16)}`, `0x${storage.size.toString(16)}`,
+  ];
 }
 
 export function flashArgs(image: string, device: string, dir: string, args: FlasherArgs, extra?: ExtraImage): string[] {
@@ -104,7 +123,14 @@ export function dockerFlasher(image: string, exec: Exec = dockerExec, resolveDev
       return { ok: r.code === 0, output: r.output } satisfies ToolResult;
     },
     async flash(port, dir, extra) {
-      const r = await exec(flashArgs(image, resolveDevice(port), dir, readFlasherArgs(dir), extra), timeoutS.flash * 1000);
+      const device = resolveDevice(port);
+      const flasherArgs = readFlasherArgs(dir);
+      const erase = eraseStorageArgs(image, device, dir, flasherArgs);
+      if (erase.length > 0) {
+        const e = await exec(erase, timeoutS.flash * 1000);
+        if (e.code !== 0) return { ok: false, output: e.output } satisfies ToolResult;
+      }
+      const r = await exec(flashArgs(image, device, dir, flasherArgs, extra), timeoutS.flash * 1000);
       return { ok: r.code === 0, output: r.output } satisfies ToolResult;
     },
   };

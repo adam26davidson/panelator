@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "pc_fb.h"
+#include "wh_conformance.h"
 
 /* Starts WAMR, prints the runtime and placement lines, loads the live scene and runs the conformance run and the
  * budget check. True when the content loop is to draw the widgets, false when it draws the pattern. */
@@ -38,6 +39,13 @@ typedef struct {
 size_t pn_runtime_placements(void);
 /* Reads placement i's numbers and starts its next interval. Callable from any task. */
 bool pn_runtime_take_calls(size_t index, pn_calls_t* out);
+
+/* Replaces the running scene by the one of table (spec 224 AC-9): the old one is destroyed first, the new one created with
+ * the budgets of the live scene, and its placement lines are printed. The table and all it points to must outlive the
+ * scene. False when the scene cannot be created: then no scene runs. Render task only. */
+bool pn_runtime_set_scene(const wh_scene_table_t* table);
+/* The build's live scene again (spec 128 AC-9). Render task only. */
+bool pn_runtime_set_live(void);
 
 /* The content loop starts: the live clock runs from here. */
 void pn_runtime_loop_begins(void);

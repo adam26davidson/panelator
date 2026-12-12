@@ -20,9 +20,11 @@
 #include "panelator_core.h"
 #include "pc_fb.h"
 #include "pc_lines.h"
+#include "pc_screen_lines.h"
 #include "pn_runtime.h"
 #include "relay.h"
 #include "render.h"
+#include "storage.h"
 #include "tasks.h"
 
 #define STATUS_PERIOD_MS 5000U
@@ -284,6 +286,11 @@ void app_main(void) {
   }
 
   const int32_t resets = update_reset_count(reason);
+  /* The screen's volume, before the render task starts (spec 224 AC-1); a failure never restarts the board. */
+  const storage_info_t volume = storage_mount();
+  if (pc_format_storage(line, sizeof line, volume.state, volume.total, volume.used) > 0) {
+    console_line(line);
+  }
   /* The panel first: the first status line then covers start-up, and every later window a running loop. */
   const bool rendering = start_panel();
   if (!task_create(&k_tasks[TASK_STATUS], status_task, (void*)(intptr_t)resets, NULL)) {

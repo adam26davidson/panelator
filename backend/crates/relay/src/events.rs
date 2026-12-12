@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use panelator_wire::Panel;
 use serde::Serialize;
 
 /// The cumulative counters of a connection (frames and payload bytes of data frames only).
@@ -77,6 +78,26 @@ pub enum Event {
         peer: SocketAddr,
         /// A short text.
         error: String,
+    },
+    /// The first binary frame of a connection decoded as a board's hello (spec 224 AC-17).
+    Hello {
+        /// The connection number.
+        conn: u64,
+        /// The firmware's version.
+        firmware_version: String,
+        /// The panel's geometry.
+        panel: Panel,
+        /// The frame's length in bytes.
+        bytes: usize,
+    },
+    /// The configured screen was sent to a board.
+    Push {
+        /// The connection number.
+        conn: u64,
+        /// The message's length in bytes.
+        bytes: usize,
+        /// Its SHA-256.
+        sha256: String,
     },
     /// The counters of an open connection.
     Stats {

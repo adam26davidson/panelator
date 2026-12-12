@@ -18,6 +18,8 @@ export interface StubOptions {
   port: number;
   downRate: number;
   downSize: number;
+  /** A screen config file the stub pushes to a board that greets it (spec 224 AC-17). */
+  pushScreen?: string;
 }
 
 export interface Stub {
@@ -51,6 +53,7 @@ export const serveArgs = (o: StubOptions): string[] => [
   "--tls-key", join(o.certDir, "server.key"),
   "--down-rate", String(o.downRate),
   "--down-size", String(o.downSize),
+  ...(o.pushScreen === undefined ? [] : ["--push-screen", o.pushScreen]),
 ];
 
 class Process implements Stub {

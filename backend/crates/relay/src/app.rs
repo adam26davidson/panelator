@@ -70,6 +70,13 @@ fn serve(args: &ServeArgs) -> ExitCode {
         Ok(t) => t,
         Err(e) => return config_error(&e),
     };
+    let push = match &args.push_screen {
+        Some(path) => match crate::push::load(path) {
+            Ok(push) => Some(push),
+            Err(e) => return config_error(&ConfigError(e)),
+        },
+        None => None,
+    };
     let cfg = Config {
         listen: args.listen,
         down_rate: args.down_rate,
@@ -78,6 +85,7 @@ fn serve(args: &ServeArgs) -> ExitCode {
         max_connections: args.max_connections as usize,
         stats_interval: Duration::from_secs(u64::from(args.stats_interval)),
         timings: Timings::default(),
+        push,
     };
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
