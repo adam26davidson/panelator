@@ -283,7 +283,8 @@ layers to move it, resize it and set it up.` With one, from the top, 24px apart:
 A field: its label (the title, else the key; 16px semibold) and at the right end either the tag
 `default` (the key is absent; the control shows the default) or the link button
 `Use default` (the key is written; removes it). The control: a select (enum of strings), a 24px
-checkbox before the label (boolean), a number input (integer, number; `step="1"` for integers), a
+checkbox before the label (boolean; the label wraps the box and its text and fills the field's
+44px row, so the whole row up to `Use default` is the tap target), a number input (integer, number; `step="1"` for integers), a
 text input (string). Help text, the description, under it (14px muted). An invalid entry shows its
 message under the help in danger (`Must be at least 1.`, `Must be a whole number.`, `Must match
 <pattern>.`, `At most <n> characters.`), sets `aria-invalid`, and leaves the config as it was. A

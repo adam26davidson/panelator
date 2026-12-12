@@ -382,7 +382,7 @@ function Field({
     <div className="flex flex-col gap-1 border-b-(length:--line) border-border py-3">
       {inline ? (
         <div className="flex min-h-tap items-center justify-between gap-3">
-          <label className="flex cursor-pointer items-center gap-3 font-semibold">
+          <label className="flex min-h-tap flex-1 cursor-pointer items-center gap-3 self-stretch font-semibold">
             {children}
             {label}
           </label>
