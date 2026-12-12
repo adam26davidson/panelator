@@ -34,6 +34,9 @@ def c_text(text):
             out.append("\\%03o" % b)
     return '"' + "".join(out) + '"'
 
+# Fixtures of the messages spec 232 added (auth, challenge, claim_code, claimed, factory_reset).
+RELAY_AUTH_PREFIXES = ("auth", "challenge", "claim-code", "claimed", "factory-reset")
+
 
 def rows(fixtures):
     """The relay-message rows of an index, each with its twin value read: (entry, bytes, value or None)."""
@@ -56,6 +59,8 @@ def generate(directory):
             data = f.read()
         ident = entry["file"][: -len(".cbor")].replace("-", "_")
         accept = entry["expect"] == "accept"
+        if entry["file"].startswith(RELAY_AUTH_PREFIXES):
+            continue  # the identity messages of spec 232 are not read by this board yet
         if entry["schema"] == BOARD and not accept:
             continue  # a rejected board message is not for the hello encoder
         lines.append("static const uint8_t bytes_%s[] = %s;" % (ident, c_bytes(data)))
