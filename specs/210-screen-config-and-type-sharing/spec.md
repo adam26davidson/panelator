@@ -194,7 +194,7 @@ problem it finds, not only the first.
   bound. It does not compare the reference's namespace, name or version
   with the manifest's; finding the manifest is the caller's.
 
-- AC-6. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-1: a config push holds at most 16 placements and encodes to at most 65536 bytes by AC-2 there, and `limit` covers both. **The relay messages.** There are two enums, one per direction,
+- AC-6. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-1: `BoardMessage` also has `auth`, and `BackendMessage` also has `challenge`, `claim_code`, `claimed` and `factory_reset`. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-1: a config push holds at most 16 placements and encodes to at most 65536 bytes by AC-2 there, and `limit` covers both. **The relay messages.** There are two enums, one per direction,
   each internally tagged by a text member `type` (ADR 0027):
 
   - `BoardMessage` (board to backend) has one variant, `hello`:

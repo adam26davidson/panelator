@@ -122,7 +122,7 @@ sent.
   crates is named `relay`, `auth`, `sandbox` or `provisioning`. All three
   inherit the workspace's package fields, lints and dependency versions.
 
-- AC-2. **The tables.** Given an empty database, when the store's
+- AC-2. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-3: boards gain their key, their account and `claimed_at`, the name is set at the claim and unique within the account, the milestone-2 rows are deleted, and released keys are kept in `released_keys`. **The tables.** Given an empty database, when the store's
   migrations (`backend/crates/screens/migrations/`, embedded in the binary
   with `sqlx::migrate!`) have run, then it holds:
   - `boards`: an id (UUID), `name` (unique, the name of AC-8),
@@ -152,7 +152,7 @@ sent.
   the source whose data is missing or stale, when `backend/check.sh` runs,
   then it fails at AC-19's prepare check.
 
-- AC-4. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-12: only a signed-in caller reads the API, and every signed-in account sees every board until `board-identity-and-claiming`. **The one local user.** Given a board named `kitchen` sends its
+- AC-4. Superseded by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-9: Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-12: only a signed-in caller reads the API, and every signed-in account sees every board until `board-identity-and-claiming`. **The one local user.** Given a board named `kitchen` sends its
   first valid hello, then the store creates the board with that name, and
   every later hello under the name updates the same row. Every board in the
   store is visible to every caller of the API; no request names a user.
@@ -197,7 +197,7 @@ sent.
   URL given without a certificate, or a file that does not parse as a PEM
   certificate, exits 1 naming the cause. It reads no key.
 
-- AC-6. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-12: API callers are authenticated by a session, and the warning says that every account can read and change every screen and anyone who reaches the address can create an account and connect as any board. **TLS, and no authentication, said where it is seen.** Given both
+- AC-6. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-5: boards are authenticated by their key. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-12: API callers are authenticated by a session, and the warning says that every account can read and change every screen and anyone who reaches the address can create an account and connect as any board. **TLS, and no authentication, said where it is seen.** Given both
   TLS options, then the one listener serves TLS 1.2 and 1.3 (rustls, ALPN
   `http/1.1`, as the stub's listener does) for the relay endpoint and the
   API alike; given neither, it serves plain HTTP, for a loopback address or
@@ -222,7 +222,7 @@ sent.
 
 **The relay**
 
-- AC-8. **The endpoint and the board's name.** Given an HTTP/1.1 WebSocket
+- AC-8. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-4: the endpoint is `GET /relay`, every path under `/relay/` answers 404, and a board is known by its key. **The endpoint and the board's name.** Given an HTTP/1.1 WebSocket
   upgrade for `GET /relay/<name>` where `<name>` matches
   `^[a-z0-9][a-z0-9-]{0,38}$`, then the backend accepts it with no
   subprotocol and no extension. The name is the board's identity until
@@ -232,7 +232,7 @@ sent.
   upgrade while `--max-boards` connections are open 503. Accepting a
   connection creates no board (AC-9 does).
 
-- AC-9. **The hello.** Given an accepted connection, then the backend sends
+- AC-9. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-5: after the hello the backend sends a challenge, and the store records the hello only after the board's `auth` verifies. **The hello.** Given an accepted connection, then the backend sends
   nothing until the board's first binary frame, which must arrive within 10
   seconds and decode with `decode_board_message` to a `hello`. Given it
   does, then the store records the board's firmware version, panel and the
@@ -249,7 +249,7 @@ sent.
   frame never buffered beyond that size; the store is not touched in
   either case.
 
-- AC-10. **Config push when a board connects.** Given a board whose hello
+- AC-10. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-6: a claimed board is sent `claimed` before the push, and an unclaimed one a claim code and no push. **Config push when a board connects.** Given a board whose hello
   was recorded and which has an applied screen whose panel equals the
   hello's panel, then the backend sends it one binary frame: the encoding
   (`panelator_wire::encode`) of `BackendMessage::config_push` carrying
@@ -261,7 +261,7 @@ sent.
   no longer converts (it cannot happen for one AC-17 stored) is logged as an
   error and not sent; the connection stays.
 
-- AC-11. **A connection after its hello.** (a) Given a binary frame that
+- AC-11. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-5: a second `auth` also closes with 1007, and (d) applies to the board's key, not a name. **A connection after its hello.** (a) Given a binary frame that
   decodes to a second `hello`, or one that fails as `malformed`,
   `trailing-bytes`, `shape` or `limit`, then the connection is closed with
   status 1007; given `unknown-type`, then the frame is counted, logged at
@@ -293,7 +293,7 @@ sent.
 
 **The HTTP API**
 
-- AC-13. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-16: the codes gain `unauthenticated` 401, `invalid_token` 401 and `too_many_requests` 429, and the API types gain `EmailLoginRequest`, `EmailVerifyRequest`, `LoginMethods` and `Account` with their schemas. **Conventions, and the types are shared.** Every path is under
+- AC-13. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-14: the API types gain `ClaimRequest` and `FactoryResetResult` with their schemas. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-16: the codes gain `unauthenticated` 401, `invalid_token` 401 and `too_many_requests` 429, and the API types gain `EmailLoginRequest`, `EmailVerifyRequest`, `LoginMethods` and `Account` with their schemas. **Conventions, and the types are shared.** Every path is under
   `/api/v0/`; bodies are JSON (UTF-8); ids are UUIDs in their hyphenated
   lower-case form; times are RFC 3339 in UTC. A failure's body is
   `{ "error": "<code>", "message": "<text>" }` with `problems` (a list of
@@ -331,7 +331,7 @@ sent.
   re-exports today; it gains no other export and no code. The wire crate
   gains no dependency.
 
-- AC-14. **Boards.** `GET /api/v0/boards` returns `{ "boards": [...] }`,
+- AC-14. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-9: the list holds only the caller's boards, and the API claims and releases boards (AC-8, AC-10 there). **Boards.** `GET /api/v0/boards` returns `{ "boards": [...] }`,
   ordered by name, each a `Board`: `id`, `name`, `firmware_version`,
   `panel` (`{ width, height }`), `connected` (whether a connection that
   completed its hello is open now), `last_hello_at`, and `applied`, null or
