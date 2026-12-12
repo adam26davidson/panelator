@@ -2,6 +2,7 @@
 //! a store of the test's own behind `BoardStore`, no database.
 #![allow(clippy::single_match_else, reason = "the cases read as a table")]
 
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,9 +11,15 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use panelator_relay::service::{
-    BoardStore, BoxFuture, CLOSE_REPLACED, Relay, RelayConfig, StoreError,
+    BoardKey, BoardStore, BoxFuture, CLOSE_BAD_SIGNATURE, CLOSE_REPLACED, Relay, RelayConfig,
+    StoreError, Welcome, signed_bytes, verify_auth,
 };
-use panelator_wire::{BoardMessage, Hello, Panel, ScreenConfig, encode};
+use panelator_wire::{
+    Auth, BackendMessage, BoardMessage, Hello, Panel, ScreenConfig, base64url,
+    decode_backend_message, encode,
+};
+use ring::rand::SystemRandom;
+use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -57,10 +64,90 @@ fn hello_frame(width: u16, height: u16) -> Vec<u8> {
     encode(&BoardMessage::Hello(hello(width, height)))
 }
 
+/// The private half of the key of the committed `auth` fixture (spec 232 AC-1): a test constant.
+const FIXTURE_PKCS8: [u8; 138] = [
+    48, 129, 135, 2, 1, 0, 48, 19, 6, 7, 42, 134, 72, 206, 61, 2, 1, 6, 8, 42, 134, 72, 206, 61, 3,
+    1, 7, 4, 109, 48, 107, 2, 1, 1, 4, 32, 83, 230, 241, 5, 12, 137, 42, 108, 113, 206, 255, 158,
+    44, 103, 52, 77, 59, 17, 156, 22, 0, 27, 29, 198, 82, 166, 242, 30, 202, 114, 125, 189, 161,
+    68, 3, 66, 0, 4, 161, 34, 80, 74, 156, 8, 149, 8, 33, 140, 34, 154, 10, 67, 51, 168, 17, 148,
+    44, 52, 80, 229, 149, 200, 237, 170, 126, 213, 7, 14, 26, 220, 175, 50, 146, 52, 113, 133, 46,
+    243, 32, 159, 187, 65, 156, 43, 168, 232, 2, 245, 36, 107, 74, 185, 156, 14, 28, 17, 135, 155,
+    130, 237, 92, 2,
+];
+
+/// The order of the P-256 group, big-endian.
+const ORDER: [u8; 32] = [
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
+];
+
+/// `ORDER - s`, the other `s` of the same signature.
+fn mirrored(s: &[u8]) -> Vec<u8> {
+    let mut out = [0u8; 32];
+    let mut borrow = 0i16;
+    for i in (0..32).rev() {
+        let mut d = i16::from(ORDER[i]) - i16::from(s[i]) - borrow;
+        borrow = i16::from(d < 0);
+        if d < 0 {
+            d += 256;
+        }
+        out[i] = u8::try_from(d).unwrap();
+    }
+    out.to_vec()
+}
+
+/// A board's key pair, as the test plays the board.
+struct Client {
+    pair: EcdsaKeyPair,
+    public: BoardKey,
+}
+
+impl Client {
+    fn from_pkcs8(bytes: &[u8]) -> Self {
+        let pair = EcdsaKeyPair::from_pkcs8(
+            &ECDSA_P256_SHA256_FIXED_SIGNING,
+            bytes,
+            &SystemRandom::new(),
+        )
+        .unwrap();
+        let public = pair.public_key().as_ref().try_into().unwrap();
+        Self { pair, public }
+    }
+    fn generate() -> Self {
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        Self::from_pkcs8(pkcs8.as_ref())
+    }
+    fn fixture() -> Self {
+        Self::from_pkcs8(&FIXTURE_PKCS8)
+    }
+    fn sign(&self, nonce: &[u8]) -> Vec<u8> {
+        self.pair
+            .sign(&SystemRandom::new(), &signed_bytes(nonce))
+            .unwrap()
+            .as_ref()
+            .to_vec()
+    }
+    fn auth(&self, nonce: &[u8]) -> Vec<u8> {
+        auth_frame(&self.public, &self.sign(nonce))
+    }
+}
+
+fn auth_frame(key: &[u8], signature: &[u8]) -> Vec<u8> {
+    encode(&BoardMessage::Auth(Auth {
+        public_key: base64url(key),
+        signature: base64url(signature),
+    }))
+}
+
 #[derive(Default)]
 struct TestStore {
-    hellos: Mutex<Vec<(String, Hello)>>,
+    hellos: Mutex<Vec<(BoardKey, Hello)>>,
     applied: Mutex<Option<ScreenConfig>>,
+    /// The name every board of this store has; unclaimed when `None`.
+    name: Mutex<Option<String>>,
+    released: Mutex<HashSet<BoardKey>>,
+    resets: Mutex<Vec<BoardKey>>,
     fail: bool,
     /// When set, the next read of the applied screen fails, once.
     fail_applied_once: AtomicBool,
@@ -72,6 +159,9 @@ impl TestStore {
     fn set(&self, config: Option<ScreenConfig>) {
         *self.applied.lock().unwrap() = config;
     }
+    fn claim(&self, name: &str) {
+        *self.name.lock().unwrap() = Some(name.to_owned());
+    }
     fn hello_count(&self) -> usize {
         self.hellos.lock().unwrap().len()
     }
@@ -80,24 +170,35 @@ impl TestStore {
 impl BoardStore for TestStore {
     fn hello<'a>(
         &'a self,
-        name: &'a str,
+        key: &'a BoardKey,
         hello: &'a Hello,
-    ) -> BoxFuture<'a, Result<Option<ScreenConfig>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Welcome, StoreError>> {
         Box::pin(async move {
             if self.fail {
                 return Err(StoreError("the database is down".into()));
             }
-            self.hellos
-                .lock()
-                .unwrap()
-                .push((name.to_owned(), hello.clone()));
-            Ok(self.applied.lock().unwrap().clone())
+            if self.released.lock().unwrap().contains(key) {
+                return Ok(Welcome::Released);
+            }
+            self.hellos.lock().unwrap().push((*key, hello.clone()));
+            Ok(Welcome::Board {
+                id: "board-1".into(),
+                name: self.name.lock().unwrap().clone(),
+                applied: self.applied.lock().unwrap().clone(),
+            })
+        })
+    }
+
+    fn reset_sent<'a>(&'a self, key: &'a BoardKey) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            self.resets.lock().unwrap().push(*key);
+            Ok(())
         })
     }
 
     fn applied<'a>(
         &'a self,
-        _name: &'a str,
+        _key: &'a BoardKey,
     ) -> BoxFuture<'a, Result<Option<ScreenConfig>, StoreError>> {
         Box::pin(async move {
             if let Some(gate) = &self.gate {
@@ -115,6 +216,7 @@ fn fast() -> RelayConfig {
     RelayConfig {
         max_boards: 8,
         hello_timeout: Duration::from_secs(5),
+        auth_timeout: Duration::from_secs(5),
         ping_interval: Duration::from_secs(60),
         idle_timeout: Duration::from_secs(60),
         close_grace: Duration::from_millis(500),
@@ -130,8 +232,8 @@ async fn start(store: Arc<TestStore>, cfg: RelayConfig) -> (Relay, SocketAddr) {
     (relay, addr)
 }
 
-async fn connect(addr: SocketAddr, name: &str) -> Ws {
-    connect_async(format!("ws://{addr}/relay/{name}"))
+async fn connect(addr: SocketAddr) -> Ws {
+    connect_async(format!("ws://{addr}/relay"))
         .await
         .expect("connect")
         .0
@@ -171,6 +273,30 @@ async fn send(ws: &mut Ws, bytes: Vec<u8>) {
     ws.send(Message::Binary(Bytes::from(bytes))).await.unwrap();
 }
 
+/// The nonce of the challenge that follows a hello.
+async fn challenge(ws: &mut Ws) -> Vec<u8> {
+    let BackendMessage::Challenge(c) = decode_backend_message(&binary(ws).await).unwrap() else {
+        panic!("expected a challenge");
+    };
+    panelator_wire::decode_base64url(&c.nonce, 32).unwrap()
+}
+
+/// Hello, challenge, auth: the connection is the client's board's.
+async fn handshake(addr: SocketAddr, client: &Client) -> Ws {
+    let mut ws = connect(addr).await;
+    send(&mut ws, hello_frame(64, 32)).await;
+    let nonce = challenge(&mut ws).await;
+    send(&mut ws, client.auth(&nonce)).await;
+    ws
+}
+
+async fn code_of(ws: &mut Ws) -> String {
+    match decode_backend_message(&binary(ws).await).unwrap() {
+        BackendMessage::ClaimCode(c) => c.code,
+        other => panic!("expected a claim code, got {other:?}"),
+    }
+}
+
 async fn raw_status(addr: SocketAddr, request: &str) -> u16 {
     let mut tcp = TcpStream::connect(addr).await.unwrap();
     tcp.write_all(request.as_bytes()).await.unwrap();
@@ -188,12 +314,12 @@ fn status_of(e: &tokio_tungstenite::tungstenite::Error) -> u16 {
 }
 
 #[tokio::test]
-async fn the_endpoint_and_the_name() {
+async fn the_endpoint_has_no_name() {
     let store = Arc::new(TestStore::default());
     let mut cfg = fast();
     cfg.max_boards = 1;
     let (relay, addr) = start(store.clone(), cfg).await;
-    for bad in ["Kitchen", "-a", "a_b", "%FF", &"a".repeat(40)] {
+    for bad in ["kitchen", "", "a/b"] {
         let e = connect_async(format!("ws://{addr}/relay/{bad}"))
             .await
             .unwrap_err();
@@ -201,28 +327,30 @@ async fn the_endpoint_and_the_name() {
     }
     let plain = raw_status(
         addr,
-        "GET /relay/kitchen HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        "GET /relay HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     )
     .await;
     assert!((400..500).contains(&plain), "{plain}");
 
-    let (mut first, response) = connect_async(format!("ws://{addr}/relay/kitchen"))
-        .await
-        .unwrap();
+    let (mut first, response) = connect_async(format!("ws://{addr}/relay")).await.unwrap();
     assert!(response.headers().get("sec-websocket-protocol").is_none());
     assert!(response.headers().get("sec-websocket-extensions").is_none());
     // Accepting a connection creates no board.
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(store.hello_count(), 0);
-    assert!(!relay.is_connected("kitchen"));
-    let e = connect_async(format!("ws://{addr}/relay/hall"))
+    let e = connect_async(format!("ws://{addr}/relay"))
         .await
         .unwrap_err();
     assert_eq!(status_of(&e), 503);
+    // Nor does the hello: the store is touched after the key is proved.
     send(&mut first, hello_frame(64, 32)).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(relay.is_connected("kitchen"));
-    assert_eq!(store.hellos.lock().unwrap()[0].0, "kitchen");
+    let nonce = challenge(&mut first).await;
+    assert_eq!(store.hello_count(), 0);
+    let client = Client::generate();
+    send(&mut first, client.auth(&nonce)).await;
+    let _ = code_of(&mut first).await;
+    assert!(relay.is_connected(&client.public));
+    assert_eq!(store.hellos.lock().unwrap()[0].0, client.public);
 }
 
 #[tokio::test]
@@ -239,7 +367,7 @@ async fn first_frames_that_fail_close_with_1007_and_touch_nothing() {
         ("limit", encode(&BoardMessage::Hello(limit))),
     ];
     for (kind, bytes) in frames {
-        let mut ws = connect(addr, "kitchen").await;
+        let mut ws = connect(addr).await;
         send(&mut ws, bytes).await;
         assert_eq!(close_code(&mut ws).await, 1007, "{kind}");
     }
@@ -250,10 +378,10 @@ async fn first_frames_that_fail_close_with_1007_and_touch_nothing() {
 async fn text_and_oversized_first_frames() {
     let store = Arc::new(TestStore::default());
     let (_relay, addr) = start(store.clone(), fast()).await;
-    let mut ws = connect(addr, "kitchen").await;
+    let mut ws = connect(addr).await;
     ws.send(Message::Text("hello".into())).await.unwrap();
     assert_eq!(close_code(&mut ws).await, 1003);
-    let mut ws = connect(addr, "kitchen").await;
+    let mut ws = connect(addr).await;
     send(&mut ws, vec![0; 65537]).await;
     assert_eq!(close_code(&mut ws).await, 1009);
     assert_eq!(store.hello_count(), 0);
@@ -265,8 +393,154 @@ async fn no_hello_in_time_closes_with_1008() {
     let mut cfg = fast();
     cfg.hello_timeout = Duration::from_millis(200);
     let (_relay, addr) = start(store, cfg).await;
-    let mut ws = connect(addr, "kitchen").await;
+    let mut ws = connect(addr).await;
     assert_eq!(close_code(&mut ws).await, 1008);
+}
+
+type Make = Box<dyn Fn(&[u8]) -> Vec<u8>>;
+
+#[tokio::test]
+async fn failed_auth_closes_with_the_right_status_and_touches_nothing() {
+    let store = Arc::new(TestStore::default());
+    let mut cfg = fast();
+    cfg.auth_timeout = Duration::from_millis(300);
+    let (relay, addr) = start(store.clone(), cfg).await;
+    let client = Client::generate();
+    let other = Client::generate();
+
+    // A signature by another key, one over another nonce, one with a bit flipped.
+    let mut bad: Vec<(&str, Make, u16)> = Vec::new();
+    let (p, o) = (client.public, other.public);
+    bad.push((
+        "another key's signature",
+        Box::new(move |n| auth_frame(&p, &Client::fixture().sign(n))),
+        4003,
+    ));
+    bad.push((
+        "another nonce",
+        Box::new({
+            let c = Client::fixture();
+            move |_| auth_frame(&c.public, &c.sign(&[7; 32]))
+        }),
+        4003,
+    ));
+    bad.push((
+        "a flipped bit",
+        Box::new({
+            let c = Client::fixture();
+            move |n| {
+                let mut s = c.sign(n);
+                s[10] ^= 1;
+                auth_frame(&c.public, &s)
+            }
+        }),
+        4003,
+    ));
+    bad.push((
+        "a key off the curve",
+        Box::new({
+            let c = Client::fixture();
+            move |n| {
+                let mut k = c.public;
+                k[64] ^= 1;
+                auth_frame(&k, &c.sign(n))
+            }
+        }),
+        4003,
+    ));
+    bad.push((
+        "a config push",
+        Box::new(|_| fixture("config-push-empty.cbor")),
+        1008,
+    ));
+    bad.push(("another hello", Box::new(|_| hello_frame(64, 32)), 1008));
+    bad.push((
+        "an unknown type",
+        Box::new(|_| fixture("telemetry.cbor")),
+        1008,
+    ));
+    bad.push((
+        "a short key",
+        Box::new(move |n| {
+            let a = Auth {
+                public_key: base64url(&o)[..86].to_owned(),
+                signature: base64url(&client_sig(n)),
+            };
+            encode(&BoardMessage::Auth(a))
+        }),
+        1007,
+    ));
+    for (what, make, code) in bad {
+        let mut ws = connect(addr).await;
+        send(&mut ws, hello_frame(64, 32)).await;
+        let nonce = challenge(&mut ws).await;
+        send(&mut ws, make(&nonce)).await;
+        assert_eq!(close_code(&mut ws).await, code, "{what}");
+    }
+    // No auth in time.
+    let mut ws = connect(addr).await;
+    send(&mut ws, hello_frame(64, 32)).await;
+    let _ = challenge(&mut ws).await;
+    assert_eq!(close_code(&mut ws).await, 1008);
+    assert_eq!(store.hello_count(), 0);
+    assert!(store.resets.lock().unwrap().is_empty());
+    assert!(!relay.is_connected(&client.public));
+}
+
+fn client_sig(nonce: &[u8]) -> Vec<u8> {
+    Client::fixture().sign(nonce)
+}
+
+#[tokio::test]
+async fn a_signature_with_s_in_either_half_is_accepted() {
+    let store = Arc::new(TestStore::default());
+    let (relay, addr) = start(store, fast()).await;
+    let client = Client::generate();
+    for flip in [false, true] {
+        let mut ws = connect(addr).await;
+        send(&mut ws, hello_frame(64, 32)).await;
+        let nonce = challenge(&mut ws).await;
+        let sig = client.sign(&nonce);
+        let mut mirror = sig.clone();
+        mirror[32..].copy_from_slice(&mirrored(&sig[32..]));
+        let chosen = if flip { mirror } else { sig };
+        send(&mut ws, auth_frame(&client.public, &chosen)).await;
+        let _ = code_of(&mut ws).await;
+        assert!(relay.is_connected(&client.public));
+        drop(ws);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_committed_auth_fixture_verifies() {
+    let auth = match panelator_wire::decode_board_message(&fixture("auth.cbor")).unwrap() {
+        BoardMessage::Auth(a) => a,
+        other @ BoardMessage::Hello(_) => panic!("{other:?}"),
+    };
+    let nonce = match decode_backend_message(&fixture("challenge.cbor")).unwrap() {
+        BackendMessage::Challenge(c) => panelator_wire::decode_base64url(&c.nonce, 32).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(verify_auth(&auth, &nonce), Some(Client::fixture().public));
+    assert_eq!(verify_auth(&auth, &[0; 32]), None);
+}
+
+#[tokio::test]
+async fn a_released_key_is_sent_factory_reset_and_closed_with_1000() {
+    let store = Arc::new(TestStore::default());
+    let client = Client::generate();
+    store.released.lock().unwrap().insert(client.public);
+    let (relay, addr) = start(store.clone(), fast()).await;
+    let mut ws = handshake(addr, &client).await;
+    assert_eq!(
+        decode_backend_message(&binary(&mut ws).await),
+        Ok(BackendMessage::FactoryReset)
+    );
+    assert_eq!(close_code(&mut ws).await, 1000);
+    assert_eq!(*store.resets.lock().unwrap(), vec![client.public]);
+    assert_eq!(store.hello_count(), 0);
+    assert!(!relay.is_connected(&client.public));
 }
 
 #[tokio::test]
@@ -276,81 +550,165 @@ async fn a_store_failure_closes_with_1011() {
         ..TestStore::default()
     });
     let (relay, addr) = start(store, fast()).await;
-    let mut ws = connect(addr, "kitchen").await;
-    send(&mut ws, hello_frame(64, 32)).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
     assert_eq!(close_code(&mut ws).await, 1011);
-    assert!(!relay.is_connected("kitchen"));
+    assert!(!relay.is_connected(&client.public));
+}
+
+#[tokio::test]
+async fn two_connections_get_different_nonces() {
+    let store = Arc::new(TestStore::default());
+    let (_relay, addr) = start(store, fast()).await;
+    let mut a = connect(addr).await;
+    let mut b = connect(addr).await;
+    send(&mut a, hello_frame(64, 32)).await;
+    send(&mut b, hello_frame(64, 32)).await;
+    assert_ne!(challenge(&mut a).await, challenge(&mut b).await);
+}
+
+#[tokio::test]
+async fn an_unclaimed_board_is_sent_a_code_and_a_claimed_one_its_name_then_the_push() {
+    let store = Arc::new(TestStore::default());
+    let (relay, addr) = start(store.clone(), fast()).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let code = code_of(&mut ws).await;
+    assert_eq!(code.len(), 9);
+    assert!(code.bytes().enumerate().all(|(i, c)| if i == 4 {
+        c == b'-'
+    } else {
+        b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&c)
+    }));
+    assert_eq!(relay.board_with_code(&code), Some(client.public));
+    assert_eq!(relay.board_with_code("0000-0000"), None);
+    // The code is spent by the claim, and the board is told its name.
+    store.claim("Kitchen");
+    store.set(Some(config_fixture("screen-config-one-placement.json")));
+    assert!(relay.claimed(&client.public, "Kitchen"));
+    assert_eq!(
+        decode_backend_message(&binary(&mut ws).await),
+        Ok(BackendMessage::Claimed(panelator_wire::Claimed {
+            name: "Kitchen".into()
+        }))
+    );
+    assert_eq!(relay.board_with_code(&code), None);
+    assert!(!relay.claimed(&client.public, "Kitchen"));
+    drop(ws);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // A claimed board: its name, then the push; no code.
+    let mut ws = handshake(addr, &client).await;
+    assert!(matches!(
+        decode_backend_message(&binary(&mut ws).await),
+        Ok(BackendMessage::Claimed(_))
+    ));
+    assert_eq!(
+        binary(&mut ws).await,
+        fixture("config-push-one-placement.cbor")
+    );
+    assert_eq!(next(&mut ws, Duration::from_millis(200)).await, None);
+}
+
+#[tokio::test]
+async fn codes_are_new_per_connection_and_die_with_it() {
+    let store = Arc::new(TestStore::default());
+    let (relay, addr) = start(store, fast()).await;
+    let client = Client::generate();
+    let mut first = handshake(addr, &client).await;
+    let one = code_of(&mut first).await;
+    let mut second = handshake(addr, &client).await;
+    let two = code_of(&mut second).await;
+    assert_ne!(one, two);
+    assert_eq!(relay.board_with_code(&one), None);
+    assert_eq!(relay.board_with_code(&two), Some(client.public));
+    assert_eq!(close_code(&mut first).await, CLOSE_REPLACED);
+    drop(second);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(relay.board_with_code(&two), None);
+    // Several boards at once hold different codes.
+    let mut seen = HashSet::new();
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        let c = Client::generate();
+        let mut ws = handshake(addr, &c).await;
+        assert!(seen.insert(code_of(&mut ws).await));
+        held.push(ws);
+    }
+}
+
+#[tokio::test]
+async fn release_sends_factory_reset_and_closes() {
+    let store = Arc::new(TestStore::default());
+    let (relay, addr) = start(store, fast()).await;
+    let client = Client::generate();
+    assert!(!relay.release(&client.public));
+    let mut ws = handshake(addr, &client).await;
+    let code = code_of(&mut ws).await;
+    assert!(relay.release(&client.public));
+    assert_eq!(
+        decode_backend_message(&binary(&mut ws).await),
+        Ok(BackendMessage::FactoryReset)
+    );
+    assert_eq!(close_code(&mut ws).await, 1000);
+    assert_eq!(relay.board_with_code(&code), None);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!relay.is_connected(&client.public));
 }
 
 #[tokio::test]
 async fn a_failed_read_for_a_push_closes_with_1011_and_the_board_gets_it_on_reconnect() {
     let store = Arc::new(TestStore::default());
+    store.claim("Kitchen");
     store.set(Some(config_fixture("screen-config-empty.json")));
     let (relay, addr) = start(store.clone(), fast()).await;
-    let mut ws = connect(addr, "kitchen").await;
-    send(&mut ws, hello_frame(64, 32)).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let _ = binary(&mut ws).await;
     assert_eq!(binary(&mut ws).await, fixture("config-push-empty.cbor"));
     // Screen B is applied, and the writer's read of it fails once.
     store.set(Some(config_fixture("screen-config-one-placement.json")));
     store.fail_applied_once.store(true, Ordering::SeqCst);
-    assert!(relay.notify_applied("kitchen"));
+    assert!(relay.notify_applied(&client.public));
     assert_eq!(close_code(&mut ws).await, 1011);
-    assert!(!relay.is_connected("kitchen"));
-    // The board reconnects and receives the applied screen after its hello.
-    let mut ws = connect(addr, "kitchen").await;
-    send(&mut ws, hello_frame(64, 32)).await;
+    assert!(!relay.is_connected(&client.public));
+    // The board reconnects and receives the applied screen after its name.
+    let mut ws = handshake(addr, &client).await;
+    let _ = binary(&mut ws).await;
     assert_eq!(
         binary(&mut ws).await,
         fixture("config-push-one-placement.cbor")
     );
-    assert!(relay.is_connected("kitchen"));
-}
-
-#[tokio::test]
-async fn the_push_on_connect_is_the_committed_fixture() {
-    let store = Arc::new(TestStore::default());
-    store.set(Some(config_fixture("screen-config-one-placement.json")));
-    let (_relay, addr) = start(store.clone(), fast()).await;
-    let mut ws = connect(addr, "kitchen").await;
-    send(&mut ws, hello_frame(64, 32)).await;
-    assert_eq!(
-        binary(&mut ws).await,
-        fixture("config-push-one-placement.cbor")
-    );
-    // Every connection gets it again after its hello.
-    drop(ws);
-    let mut ws = connect(addr, "kitchen").await;
-    send(&mut ws, hello_frame(64, 32)).await;
-    assert_eq!(
-        binary(&mut ws).await,
-        fixture("config-push-one-placement.cbor")
-    );
+    assert!(relay.is_connected(&client.public));
 }
 
 #[tokio::test]
 async fn nothing_is_pushed_for_another_panel_or_no_screen() {
     let store = Arc::new(TestStore::default());
+    store.claim("Kitchen");
     let (relay, addr) = start(store.clone(), fast()).await;
-    let mut ws = connect(addr, "kitchen").await;
-    send(&mut ws, hello_frame(64, 32)).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let _ = binary(&mut ws).await;
     assert_eq!(next(&mut ws, Duration::from_millis(300)).await, None);
     store.set(Some(config_fixture("screen-config-three-placements.json")));
-    let mut other = connect(addr, "hall").await;
-    send(&mut other, hello_frame(64, 32)).await;
-    assert_eq!(next(&mut other, Duration::from_millis(300)).await, None);
-    assert!(relay.notify_applied("hall"));
-    assert_eq!(next(&mut other, Duration::from_millis(300)).await, None);
-    assert!(relay.is_connected("hall"));
+    assert!(relay.notify_applied(&client.public));
+    assert_eq!(next(&mut ws, Duration::from_millis(300)).await, None);
+    assert!(relay.is_connected(&client.public));
 }
 
 #[tokio::test]
-async fn frames_after_the_hello() {
+async fn frames_after_the_auth() {
     let store = Arc::new(TestStore::default());
     let (relay, addr) = start(store, fast()).await;
-    let cases: [(&str, Message, Option<u16>); 6] = [
+    let cases: [(&str, Message, Option<u16>); 7] = [
         (
             "hello",
             Message::Binary(hello_frame(64, 32).into()),
+            Some(1007),
+        ),
+        (
+            "auth",
+            Message::Binary(fixture("auth.cbor").into()),
             Some(1007),
         ),
         (
@@ -372,14 +730,15 @@ async fn frames_after_the_hello() {
         ),
     ];
     for (what, message, expect) in cases {
-        let mut ws = connect(addr, "kitchen").await;
-        send(&mut ws, hello_frame(64, 32)).await;
+        let client = Client::generate();
+        let mut ws = handshake(addr, &client).await;
+        let _ = code_of(&mut ws).await;
         ws.send(message).await.unwrap();
         match expect {
             Some(code) => assert_eq!(close_code(&mut ws).await, code, "{what}"),
             None => {
                 assert_eq!(next(&mut ws, Duration::from_millis(300)).await, None);
-                assert!(relay.is_connected("kitchen"));
+                assert!(relay.is_connected(&client.public));
                 assert_eq!(relay.unknown_frames(), 1);
             }
         }
@@ -393,8 +752,8 @@ async fn pings_and_the_idle_close() {
     cfg.ping_interval = Duration::from_millis(100);
     cfg.idle_timeout = Duration::from_millis(600);
     let (relay, addr) = start(store, cfg).await;
-    let mut ws = connect(addr, "kitchen").await;
-    send(&mut ws, hello_frame(64, 32)).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
     let ping = timeout(Duration::from_secs(2), async {
         loop {
             if let Some(Ok(Message::Ping(_))) = ws.next().await {
@@ -407,23 +766,25 @@ async fn pings_and_the_idle_close() {
     // The client library answers pings with pongs only while it is read; stop reading so nothing
     // arrives and the idle limit closes the connection.
     tokio::time::sleep(Duration::from_millis(900)).await;
-    assert!(!relay.is_connected("kitchen"));
+    assert!(!relay.is_connected(&client.public));
 }
 
 #[tokio::test]
 async fn a_newer_connection_replaces_the_earlier_with_4001() {
     let store = Arc::new(TestStore::default());
     let (relay, addr) = start(store, fast()).await;
-    let mut first = connect(addr, "kitchen").await;
-    send(&mut first, hello_frame(64, 32)).await;
-    let mut second = connect(addr, "kitchen").await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    // Not before the newer one's hello.
-    assert_eq!(next(&mut first, Duration::from_millis(200)).await, None);
+    let client = Client::generate();
+    let mut first = handshake(addr, &client).await;
+    let _ = code_of(&mut first).await;
+    let mut second = connect(addr).await;
     send(&mut second, hello_frame(64, 32)).await;
+    let nonce = challenge(&mut second).await;
+    // Not before the newer one proves its key.
+    assert_eq!(next(&mut first, Duration::from_millis(200)).await, None);
+    send(&mut second, client.auth(&nonce)).await;
     assert_eq!(close_code(&mut first).await, CLOSE_REPLACED);
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(relay.is_connected("kitchen"));
+    assert!(relay.is_connected(&client.public));
 }
 
 #[tokio::test]
@@ -433,20 +794,22 @@ async fn pushes_go_one_at_a_time_and_the_last_is_the_store_s() {
         gate: Some(gate.clone()),
         ..TestStore::default()
     });
+    store.claim("Kitchen");
     let (relay, addr) = start(store.clone(), fast()).await;
-    let mut ws = connect(addr, "kitchen").await;
-    send(&mut ws, hello_frame(64, 32)).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let _ = binary(&mut ws).await;
     assert_eq!(next(&mut ws, Duration::from_millis(200)).await, None);
 
     // The first push is decided and its read of the store is held at the gate.
     store.set(Some(config_at(1)));
-    assert!(relay.notify_applied("kitchen"));
+    assert!(relay.notify_applied(&client.public));
     tokio::time::sleep(Duration::from_millis(100)).await;
     // Two more applies while it waits: at most one more push waits, and it carries the newest.
     store.set(Some(config_at(2)));
-    assert!(relay.notify_applied("kitchen"));
+    assert!(relay.notify_applied(&client.public));
     store.set(Some(config_at(3)));
-    assert!(relay.notify_applied("kitchen"));
+    assert!(relay.notify_applied(&client.public));
     gate.add_permits(10);
     let expected = encode(&panelator_wire::BackendMessage::ConfigPush(
         panelator_wire::ConfigPush {
@@ -463,18 +826,23 @@ async fn pushes_go_one_at_a_time_and_the_last_is_the_store_s() {
         frames.len()
     );
     assert_eq!(frames.last(), Some(&expected));
-    assert!(!relay.notify_applied("hall"));
+    assert!(!relay.notify_applied(&Client::generate().public));
 }
 
 #[tokio::test]
 async fn shutdown_closes_with_1001() {
     let store = Arc::new(TestStore::default());
     let (relay, addr) = start(store, fast()).await;
-    let mut ws = connect(addr, "kitchen").await;
-    send(&mut ws, hello_frame(64, 32)).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let _ = code_of(&mut ws).await;
     let r = relay.clone();
     let stopping = tokio::spawn(async move { r.shutdown().await });
     assert_eq!(close_code(&mut ws).await, 1001);
     stopping.await.unwrap();
+}
+
+#[test]
+fn the_bad_signature_status_is_4003() {
+    assert_eq!(CLOSE_BAD_SIGNATURE, 4003);
 }

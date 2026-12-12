@@ -24,6 +24,9 @@ pub const FIXTURE_SIGNATURE: &str =
     "6gGeugAX99JTuhK95LCw7chnNJlMT_vt9RBfQgf_kFMtNM2NvAaDybDr0gom-UMhM9wFPrlQ-i0c10UedwgI8Q";
 
 /// The nonce of the `challenge` fixture: the bytes 0 to 31.
+///
+/// # Panics
+/// Never: an index below 32 fits a byte.
 #[must_use]
 pub fn fixture_nonce() -> [u8; 32] {
     std::array::from_fn(|i| u8::try_from(i).expect("below 256"))

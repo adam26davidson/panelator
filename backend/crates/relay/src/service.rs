@@ -14,9 +14,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::Router;
+use axum::extract::State;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -74,12 +74,19 @@ pub fn normalize_code(typed: &str) -> Option<String> {
             other => other,
         })
         .collect();
-    if symbols.len() != 8 || !symbols.iter().all(|c| c.is_ascii() && CROCKFORD.contains(&(*c as u8)))
+    if symbols.len() != 8
+        || !symbols
+            .iter()
+            .all(|c| c.is_ascii() && CROCKFORD.contains(&(*c as u8)))
     {
         return None;
     }
     let (a, b) = symbols.split_at(4);
-    Some(format!("{}-{}", a.iter().collect::<String>(), b.iter().collect::<String>()))
+    Some(format!(
+        "{}-{}",
+        a.iter().collect::<String>(),
+        b.iter().collect::<String>()
+    ))
 }
 
 /// A failure of the store behind the relay.
@@ -336,7 +343,10 @@ impl Relay {
         loop {
             let mut bytes = [0u8; 8];
             // The system's random source failing is not recoverable; a panic ends the task only.
-            self.inner.rng.fill(&mut bytes).expect("the system random source");
+            self.inner
+                .rng
+                .fill(&mut bytes)
+                .expect("the system random source");
             let symbols: Vec<char> = bytes
                 .iter()
                 .map(|b| char::from(CROCKFORD[usize::from(b & 31)]))
@@ -453,8 +463,10 @@ fn decode_auth(bytes: &[u8]) -> Result<Auth, u16> {
     }
 }
 
-/// The key of `auth` when its signature verifies over `nonce` (spec 232 AC-5).
-fn verified_key(auth: &Auth, nonce: &[u8]) -> Option<BoardKey> {
+/// The key of `auth` when its signature verifies over `nonce` (spec 232 AC-5): ECDSA over P-256
+/// with SHA-256, `r` then `s`, a value of `s` in either half of the group order accepted.
+#[must_use]
+pub fn verify_auth(auth: &Auth, nonce: &[u8]) -> Option<BoardKey> {
     let key: BoardKey = decode_base64url(&auth.public_key, 65)?.try_into().ok()?;
     let signature = decode_base64url(&auth.signature, 64)?;
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &key)
@@ -561,6 +573,7 @@ impl Writer {
     }
 }
 
+#[allow(clippy::too_many_lines)] // the connection's steps, in order
 async fn run(relay: Relay, mut socket: WebSocket) {
     let cfg = relay.inner.cfg;
     let mut stop = relay.inner.stop.subscribe();
@@ -599,7 +612,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
         First::Close(code) => return close_now(socket, code, cfg.close_grace).await,
         First::Gone => return,
     };
-    let Some(key) = verified_key(&auth, &nonce) else {
+    let Some(key) = verify_auth(&auth, &nonce) else {
         return close_now(socket, CLOSE_BAD_SIGNATURE, cfg.close_grace).await;
     };
     let seen = relay.boards().applies.get(&key).copied().unwrap_or(0);
@@ -698,12 +711,11 @@ async fn run(relay: Relay, mut socket: WebSocket) {
     .await;
     {
         let mut boards = relay.boards();
-        if boards.connected.get(&key).is_some_and(|e| e.id == id) {
-            if let Some(entry) = boards.connected.remove(&key) {
-                if let Some(code) = entry.code {
-                    boards.codes.remove(&code);
-                }
-            }
+        if boards.connected.get(&key).is_some_and(|e| e.id == id)
+            && let Some(entry) = boards.connected.remove(&key)
+            && let Some(code) = entry.code
+        {
+            boards.codes.remove(&code);
         }
     }
     finish(writer, ctl_tx, code, cfg.close_grace).await;
