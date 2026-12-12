@@ -25,6 +25,12 @@
   --color-focus: #ffffff;
   /* spec 115: an unlit LED */
   --color-panel-off: #000000;
+  /* spec 230: the selected placement's outline and handle, an unselected one's outline, the hatch of a placement
+     with no preview, and the warning tone */
+  --color-select: #ffd166;
+  --color-placement: #e9edf2;
+  --color-hatch: #606a7a;
+  --color-warn: #f5c26b;
 
   /* type */
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -72,6 +78,8 @@
   --size-wide: 1376px;
   --size-side: 280px;
   --size-control: 120px;
+  /* spec 230: the layers-and-inspector column beside the panel */
+  --size-inspector: 384px;
 
   --line: 1px;
   --line-focus: 2px;
@@ -98,6 +106,7 @@
   --container-wide: var(--size-wide);
   --spacing-side: var(--size-side);
   --spacing-control: var(--size-control);
+  --spacing-inspector: var(--size-inspector);
 }
 
 @layer base {
@@ -112,4 +121,9 @@
   h1:focus {
     outline: none;
   }
+}
+
+/* The hatched fill of a placement with no preview (spec 230): 2px of hatch every 8px at 135 degrees. */
+.hatch {
+  background: repeating-linear-gradient(135deg, var(--color-hatch) 0 2px, transparent 2px 8px);
 }

@@ -28,6 +28,7 @@
     "react-dom": "catalog:",
     "tailwindcss": "catalog:",
     "vite": "catalog:",
+    "zustand": "catalog:",
     "@panelator/simulator": "workspace:*"
   },
   "devDependencies": {

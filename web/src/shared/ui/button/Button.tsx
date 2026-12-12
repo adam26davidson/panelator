@@ -1,15 +1,18 @@
 import { Link, type LinkProps } from "@tanstack/react-router";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-type ButtonVariant = "primary" | "secondary";
+type ButtonVariant = "primary" | "secondary" | "danger";
 
 const LOOKS: Record<ButtonVariant, string> = {
   primary: "border-transparent bg-accent text-on-accent hover:bg-accent-hover",
   secondary: "border-border-strong bg-transparent text-text hover:bg-raised",
+  danger: "border-danger bg-transparent text-danger hover:bg-raised",
 };
 
+const DISABLED = "disabled:cursor-not-allowed disabled:border-border disabled:bg-transparent disabled:text-muted";
+
 function look(variant: ButtonVariant): string {
-  return `inline-flex min-h-tap cursor-pointer items-center justify-center rounded-sm border-(length:--line) px-6 font-semibold leading-tight no-underline ${LOOKS[variant]}`;
+  return `inline-flex min-h-tap cursor-pointer items-center justify-center rounded-sm border-(length:--line) px-6 font-semibold leading-tight no-underline ${LOOKS[variant]} ${DISABLED}`;
 }
 
 /** A `button` in the primary or secondary look, 44px tall. */
