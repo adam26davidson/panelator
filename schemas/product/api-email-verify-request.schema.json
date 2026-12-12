@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EmailVerifyRequest",
+  "description": "`POST /api/v0/auth/email/verify`: the token of a mailed link (spec 231 AC-7).",
+  "type": "object",
+  "properties": {
+    "token": {
+      "description": "The token from the link's fragment.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "token"
+  ]
+}

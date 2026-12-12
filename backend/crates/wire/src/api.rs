@@ -147,13 +147,67 @@ pub struct WidgetList {
     pub widgets: Vec<WidgetManifest>,
 }
 
+/// `POST /api/v0/auth/email`: the address a sign-in link is asked for (spec 231 AC-5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EmailLoginRequest {
+    /// The address, at most 254 bytes; trimmed and lower-cased by the backend.
+    pub email: String,
+}
+
+/// `POST /api/v0/auth/email/verify`: the token of a mailed link (spec 231 AC-7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EmailVerifyRequest {
+    /// The token from the link's fragment.
+    pub token: String,
+}
+
+/// `GET /api/v0/auth/methods`: which login methods the backend offers (spec 231 AC-13).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LoginMethods {
+    /// Email links; always true.
+    pub email: bool,
+    /// Google login is on.
+    pub google: bool,
+    /// GitHub login is on.
+    pub github: bool,
+}
+
+/// How an account can sign in (spec 231 AC-13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginKind {
+    /// A mailed link.
+    Email,
+    /// Google.
+    Google,
+    /// GitHub.
+    Github,
+}
+
+/// The signed-in account (spec 231 AC-13).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Account {
+    /// The account's id, a UUID.
+    pub id: String,
+    /// Its address, lower-cased.
+    pub email: String,
+    /// When it was created, RFC 3339 in UTC.
+    pub created_at: String,
+    /// `email` and the providers it has an identity for, in that order.
+    pub logins: Vec<LoginKind>,
+}
+
 /// The body of every failure.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApiError {
     /// The code: `bad_request`, `forbidden_origin`, `not_found`, `method_not_allowed`, `stale`,
-    /// `name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid` or
-    /// `unavailable`.
+    /// `name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid`,
+    /// `unavailable`, `unauthenticated`, `invalid_token` or `too_many_requests`.
     pub error: String,
     /// What went wrong, for a person.
     pub message: String,

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EmailLoginRequest",
+  "description": "`POST /api/v0/auth/email`: the address a sign-in link is asked for (spec 231 AC-5).",
+  "type": "object",
+  "properties": {
+    "email": {
+      "description": "The address, at most 254 bytes; trimmed and lower-cased by the backend.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "email"
+  ]
+}

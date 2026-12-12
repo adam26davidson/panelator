@@ -1,6 +1,7 @@
 // The wire types shared with the backend and the firmware, and the bodies of the backend's HTTP API, generated from
 // schemas/product/ (specs 210 and 217).
 export type {
+  Account,
   ApiError,
   AppliedScreen,
   ApplyRequest,
@@ -12,8 +13,12 @@ export type {
   BoardMessage,
   BoardPlacement,
   BoardScreen,
+  EmailLoginRequest,
+  EmailVerifyRequest,
   EventDeclaration,
   FeedDeclaration,
+  LoginKind,
+  LoginMethods,
   Panel,
   Placement,
   Problem,

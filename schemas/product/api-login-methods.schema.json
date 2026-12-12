@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LoginMethods",
+  "description": "`GET /api/v0/auth/methods`: which login methods the backend offers (spec 231 AC-13).",
+  "type": "object",
+  "properties": {
+    "email": {
+      "description": "Email links; always true.",
+      "type": "boolean"
+    },
+    "github": {
+      "description": "GitHub login is on.",
+      "type": "boolean"
+    },
+    "google": {
+      "description": "Google login is on.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "email",
+    "google",
+    "github"
+  ]
+}

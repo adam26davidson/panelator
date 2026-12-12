@@ -109,8 +109,9 @@ fn round_trip() {
 /// Parses and serialises a fixture of an API body (spec 217 AC-13).
 fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
     use panelator_wire::api::{
-        ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList, Screen, ScreenList,
-        ScreenWrite, WidgetList,
+        Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList,
+        EmailLoginRequest, EmailVerifyRequest, LoginMethods, Screen, ScreenList, ScreenWrite,
+        WidgetList,
     };
     fn go<T: serde::de::DeserializeOwned + serde::Serialize>(
         text: &str,
@@ -129,6 +130,10 @@ fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
         "api-applied-screen.schema.json" => go::<AppliedScreen>(text),
         "api-widget-list.schema.json" => go::<WidgetList>(text),
         "api-error.schema.json" => go::<ApiError>(text),
+        "api-email-login-request.schema.json" => go::<EmailLoginRequest>(text),
+        "api-email-verify-request.schema.json" => go::<EmailVerifyRequest>(text),
+        "api-login-methods.schema.json" => go::<LoginMethods>(text),
+        "api-account.schema.json" => go::<Account>(text),
         other => Err(format!("unknown schema {other}")),
     }
 }

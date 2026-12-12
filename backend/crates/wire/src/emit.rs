@@ -1,12 +1,12 @@
 //! Builds every file of `schemas/product/` in memory (spec 210 AC-8, AC-9; spec 217 AC-13): the
-//! schemas of the four wire types and of the ten API bodies, the fixtures and their index.
+//! schemas of the four wire types and of the fourteen API bodies, the fixtures and their index.
 
 use schemars::{JsonSchema, schema_for};
 use serde::Serialize;
 
 use crate::api::{
-    ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList, ScreenList, ScreenWrite,
-    WidgetList,
+    Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList,
+    EmailLoginRequest, EmailVerifyRequest, LoginMethods, ScreenList, ScreenWrite, WidgetList,
 };
 use crate::fixtures::{self, Expect};
 use crate::{BackendMessage, BoardMessage, ScreenConfig, WidgetManifest};
@@ -38,6 +38,14 @@ pub const API_APPLY_RESULT_SCHEMA: &str = "api-apply-result.schema.json";
 pub const API_APPLIED_SCREEN_SCHEMA: &str = "api-applied-screen.schema.json";
 /// The schema of the catalogue.
 pub const API_WIDGET_LIST_SCHEMA: &str = "api-widget-list.schema.json";
+/// The schema of an email login request.
+pub const API_EMAIL_LOGIN_REQUEST_SCHEMA: &str = "api-email-login-request.schema.json";
+/// The schema of an email verify request.
+pub const API_EMAIL_VERIFY_REQUEST_SCHEMA: &str = "api-email-verify-request.schema.json";
+/// The schema of the login methods.
+pub const API_LOGIN_METHODS_SCHEMA: &str = "api-login-methods.schema.json";
+/// The schema of an account.
+pub const API_ACCOUNT_SCHEMA: &str = "api-account.schema.json";
 /// The schema of a failure.
 pub const API_ERROR_SCHEMA: &str = "api-error.schema.json";
 
@@ -83,6 +91,10 @@ pub fn files() -> Vec<File> {
         schema::<AppliedScreen>(API_APPLIED_SCREEN_SCHEMA),
         schema::<WidgetList>(API_WIDGET_LIST_SCHEMA),
         schema::<ApiError>(API_ERROR_SCHEMA),
+        schema::<EmailLoginRequest>(API_EMAIL_LOGIN_REQUEST_SCHEMA),
+        schema::<EmailVerifyRequest>(API_EMAIL_VERIFY_REQUEST_SCHEMA),
+        schema::<LoginMethods>(API_LOGIN_METHODS_SCHEMA),
+        schema::<Account>(API_ACCOUNT_SCHEMA),
     ];
     let all = fixtures::all();
     let index: Vec<serde_json::Value> = all

@@ -18,6 +18,10 @@ export type BackendMessage = {
   screen: BoardScreen;
   type: "config_push";
 };
+/**
+ * How an account can sign in (spec 231 AC-13).
+ */
+export type LoginKind = "email" | "google" | "github";
 
 /**
  * A screen: the panel it is laid out for and its placements, in order.
@@ -440,8 +444,8 @@ export interface Problem {
 export interface ApiError {
   /**
    * The code: `bad_request`, `forbidden_origin`, `not_found`, `method_not_allowed`, `stale`,
-   * `name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid` or
-   * `unavailable`.
+   * `name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid`,
+   * `unavailable`, `unauthenticated`, `invalid_token` or `too_many_requests`.
    */
   error: string;
   /**
@@ -456,4 +460,60 @@ export interface ApiError {
    * The current revision, for `stale`.
    */
   revision?: number | null;
+}
+/**
+ * `POST /api/v0/auth/email`: the address a sign-in link is asked for (spec 231 AC-5).
+ */
+export interface EmailLoginRequest {
+  /**
+   * The address, at most 254 bytes; trimmed and lower-cased by the backend.
+   */
+  email: string;
+}
+/**
+ * `POST /api/v0/auth/email/verify`: the token of a mailed link (spec 231 AC-7).
+ */
+export interface EmailVerifyRequest {
+  /**
+   * The token from the link's fragment.
+   */
+  token: string;
+}
+/**
+ * `GET /api/v0/auth/methods`: which login methods the backend offers (spec 231 AC-13).
+ */
+export interface LoginMethods {
+  /**
+   * Email links; always true.
+   */
+  email: boolean;
+  /**
+   * GitHub login is on.
+   */
+  github: boolean;
+  /**
+   * Google login is on.
+   */
+  google: boolean;
+}
+/**
+ * The signed-in account (spec 231 AC-13).
+ */
+export interface Account {
+  /**
+   * When it was created, RFC 3339 in UTC.
+   */
+  created_at: string;
+  /**
+   * Its address, lower-cased.
+   */
+  email: string;
+  /**
+   * The account's id, a UUID.
+   */
+  id: string;
+  /**
+   * `email` and the providers it has an identity for, in that order.
+   */
+  logins: LoginKind[];
 }
