@@ -151,6 +151,37 @@ describe("claudeAdapter.usage (AC-24)", () => {
       cost_usd: 0.0246593, input_tokens: 20, output_tokens: 12, cache_read_tokens: 500, cache_write_tokens: 100, turns: 2, tool_calls: 1,
     });
   });
+  describe("a resumed session's cost is this run's, not the session's (issue #1033)", () => {
+    const init = { type: "system", subtype: "init", session_id: "27cf9d20", model: "claude-fable-5-2" };
+    const zero = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    // The result line of run 970-spec-1-20261212T165534 (trimmed): a 429 before any turn of a session that had spent 1.01819 on Opus.
+    const limited = {
+      type: "result", subtype: "success", is_error: true, num_turns: 1, api_error_status: 429, session_id: "27cf9d20", total_cost_usd: 1.01819, usage: zero,
+      modelUsage: { "claude-opus-5-5": { inputTokens: 36, outputTokens: 16686, cacheReadInputTokens: 1002830, cacheCreationInputTokens: 60470, costUSD: 1.01819 } },
+      model_usage_since_last_result: {},
+      result: "You've hit your Fable limit · resets Dec 17, 11am (Europe/Berlin).",
+    };
+    it("a resumed run refused before any turn costs nothing (the #970 run)", () => {
+      expect(claudeAdapter.usage([init, limited]).cost_usd).toBe(0);
+    });
+    it("without model_usage_since_last_result, a run that used no token still costs nothing", () => {
+      const { model_usage_since_last_result: _, ...older } = limited;
+      expect(claudeAdapter.usage([init, older]).cost_usd).toBe(0);
+    });
+    it("a resumed run that worked costs what it spent since its start (run 463-implement-1-20261206T142532's numbers)", () => {
+      const worked = {
+        type: "result", subtype: "success", is_error: false, num_turns: 30, total_cost_usd: 3.3470869,
+        usage: { input_tokens: 40, output_tokens: 5983, cache_read_input_tokens: 900000, cache_creation_input_tokens: 40000 },
+        modelUsage: { "claude-sonnet-5-5": { costUSD: 3.3470869 } }, model_usage_since_last_result: { "claude-sonnet-5-5": { costUSD: 0.9464855 } },
+      };
+      expect(claudeAdapter.usage([init, worked])).toMatchObject({ cost_usd: 0.9464855, output_tokens: 5983 });
+    });
+    it("sums every result of the run, across models", () => {
+      const a = { type: "result", subtype: "success", total_cost_usd: 2.5, usage: { output_tokens: 10 }, model_usage_since_last_result: { "claude-fable-5-2": { costUSD: 0.25 } } };
+      const b = { type: "result", subtype: "success", total_cost_usd: 3, usage: { output_tokens: 10 }, model_usage_since_last_result: { "claude-fable-5-2": { costUSD: 0.2 }, "claude-haiku-5-5": { costUSD: 0.05 } } };
+      expect(claudeAdapter.usage([init, a, b]).cost_usd).toBeCloseTo(0.5, 10);
+    });
+  });
   it("sums assistant messages with null cost when there is no result", async () => {
     expect(claudeAdapter.usage(await fx("claude-partial-tail.jsonl"))).toEqual({
       cost_usd: null, input_tokens: 5, output_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0,
