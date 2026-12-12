@@ -250,7 +250,11 @@ signed-in request* carries a session cookie that AC-11 accepts.
   `last_seen_at` and `expires_at` on and sends the cookie again. Responses
   to an allowed origin (spec 217 AC-7) also carry
   `Access-Control-Allow-Credentials: true`, so a web app served from
-  another origin of `--allowed-origin` can send the cookie.
+  another origin of `--allowed-origin` on the same site as the API (for
+  example `http://localhost:5173` to `http://localhost:8080`) can send the
+  cookie. Browsers withhold a `SameSite=Lax` cookie from a cross-site fetch
+  whatever the CORS headers say, so the web app and the API are deployed on
+  one site.
 
 - AC-12. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-9: a signed-in account reads and changes only the boards it owns, and the warning says anyone who reaches the address can create an account and claim a board whose code they can see. **The API behind a session.** Given a request to any path under
   `/api/v0/` other than those under `/api/v0/auth/`, when it is not a

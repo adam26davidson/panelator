@@ -111,7 +111,10 @@ endpoint need no session.
 The session cookie is `panelator_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age` 30 days,
 `Secure` when the public URL is `https`); a session expires 30 days after it was last used, and a
 request more than an hour after the last use sends the cookie again. Responses to an allowed origin
-carry `Access-Control-Allow-Credentials: true`. The flows are described in
+carry `Access-Control-Allow-Credentials: true`. The cookie reaches the API from an allowed origin
+only when that origin is on the same site (the same registrable domain) as the API, because
+browsers withhold a `SameSite=Lax` cookie from cross-site fetches whatever the CORS headers say; a
+deployment keeps the web app and the API on one site. The flows are described in
 `backend/crates/auth/README.md`.
 
 A write (POST, PUT) is checked before anything is stored and every problem is returned: the name
