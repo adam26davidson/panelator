@@ -80,6 +80,8 @@ pub struct Config {
     pub timings: Timings,
     /// The config push sent to a board that greets the stub (spec 224 AC-17).
     pub push: Option<Push>,
+    /// The challenge mode of spec 235 AC-18, when asked for.
+    pub challenge: Option<crate::challenge::ChallengeConfig>,
 }
 
 #[derive(Clone)]
@@ -118,6 +120,7 @@ async fn upgrade(
         timings: st.cfg.timings,
         shutdown: st.shutdown.clone(),
         push: st.cfg.push.clone(),
+        challenge: st.cfg.challenge.clone(),
     };
     ws.max_frame_size(limit)
         .max_message_size(limit)

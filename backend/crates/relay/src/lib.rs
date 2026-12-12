@@ -9,7 +9,8 @@
 pub mod app;
 pub mod cbor;
 pub mod certs;
-mod cli;
+pub mod challenge;
+pub(crate) mod cli;
 mod connection;
 pub mod events;
 pub mod push;
