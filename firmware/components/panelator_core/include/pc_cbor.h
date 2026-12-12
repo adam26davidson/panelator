@@ -25,6 +25,17 @@ bool pc_cbor_first_item(const uint8_t* data, size_t size, size_t* length);
 /* The head of a definite-length byte string of length bytes, in its shortest encoding; returns the bytes written. */
 size_t pc_cbor_bytes_head(uint32_t length, uint8_t out[PC_CBOR_HEAD_MAX]);
 
+/* base64url without padding (RFC 4648 section 5), as spec 232 fixes it. */
+#define PC_BASE64URL_LEN(n) (((size_t)(n) * 4U + 2U) / 3U)
+
+/* Writes the canonical text of n bytes and a terminating NUL; returns the text's length, or 0 and nothing written when
+ * the buffer holds fewer than PC_BASE64URL_LEN(n) + 1 bytes or n is 0. */
+size_t pc_base64url_encode(const uint8_t* data, size_t n, char* out, size_t capacity);
+
+/* Reads canonical base64url of exactly expected bytes: the length that fits, no padding, no '+' or '/', the unused
+ * bits of the last character zero. False, with out unspecified, for anything else. */
+bool pc_base64url_decode(const char* text, size_t length, uint8_t* out, size_t expected);
+
 #ifdef __cplusplus
 }
 #endif

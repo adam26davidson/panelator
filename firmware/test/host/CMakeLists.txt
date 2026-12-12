@@ -65,6 +65,9 @@ add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${
   ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_net_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
   ${CORE}/wasm/pc_text.c ${FONTS_C})
 target_include_directories(panelator_core PUBLIC ${CORE}/include ${CORE}/wasm)
+# The portal's portable parts (spec 235 AC-7, AC-8).
+target_sources(panelator_core PRIVATE ${CORE}/provisioning/pc_dns.c ${CORE}/provisioning/pc_form.c ${CORE}/provisioning/pc_page.c)
+target_include_directories(panelator_core PUBLIC ${CORE}/provisioning)
 # The setup screens and the button, and the vendored QR code library (not ours to hold to our warnings).
 target_sources(panelator_core PRIVATE ${CORE}/pc_setup.c ${CORE}/pc_button.c ${CORE}/third_party/qrcodegen/qrcodegen.c)
 target_include_directories(panelator_core PUBLIC ${CORE}/third_party/qrcodegen)
@@ -136,6 +139,17 @@ target_include_directories(test_messages PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(test_messages PRIVATE panelator_core unity)
 target_compile_options(test_messages PRIVATE ${OURS})
 add_test(NAME messages COMMAND test_messages)
+
+add_executable(test_codec test_codec.c ${FIXTURE_TABLES_C})
+target_include_directories(test_codec PRIVATE ${CMAKE_CURRENT_LIST_DIR})
+target_link_libraries(test_codec PRIVATE panelator_core unity)
+target_compile_options(test_codec PRIVATE ${OURS})
+add_test(NAME codec COMMAND test_codec)
+
+add_executable(test_provisioning test_provisioning.c)
+target_link_libraries(test_provisioning PRIVATE panelator_core unity)
+target_compile_options(test_provisioning PRIVATE ${OURS})
+add_test(NAME provisioning COMMAND test_provisioning)
 add_test(NAME gen_fixture_tables COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_gen_fixture_tables.py)
 
 add_executable(test_screen_store test_screen_store.c)

@@ -68,6 +68,44 @@ bool pc_msg_is_non_map_item(const uint8_t* data, size_t size);
  * is not 1 to 64 bytes each 0x20 to 0x7e, a side outside 1 to 16384, or a buffer too small. */
 size_t pc_msg_encode_hello(const char* version, uint32_t width, uint32_t height, uint8_t* out, size_t capacity);
 
+/* The auth message of spec 210 AC-6 / spec 232 (BoardMessage::auth): a map of type, public_key, signature, in that
+ * order, definite lengths, shortest heads, the two byte strings as canonical base64url. Returns the length written, or
+ * 0 and nothing written for a point whose first byte is not 0x04 or a buffer too small. */
+#define PC_MSG_POINT_BYTES 65U
+#define PC_MSG_SIGNATURE_BYTES 64U
+#define PC_MSG_NONCE_BYTES 32U
+#define PC_MSG_CODE_CHARS 9U
+#define PC_MSG_NAME_MAX 32U
+size_t pc_msg_encode_auth(const uint8_t point[PC_MSG_POINT_BYTES], const uint8_t signature[PC_MSG_SIGNATURE_BYTES], uint8_t* out,
+                          size_t capacity);
+
+/* The messages the backend sends (spec 235 AC-3). */
+typedef enum {
+  PC_BACKEND_CONFIG_PUSH = 0,
+  PC_BACKEND_CHALLENGE,
+  PC_BACKEND_CLAIM_CODE,
+  PC_BACKEND_CLAIMED,
+  PC_BACKEND_FACTORY_RESET,
+} pc_backend_type_t;
+
+typedef struct {
+  pc_backend_type_t type;
+  pc_screen_t screen;                /* config_push */
+  uint8_t nonce[PC_MSG_NONCE_BYTES]; /* challenge */
+  char code[PC_MSG_CODE_CHARS + 1U]; /* claim_code: XXXX-XXXX, terminated */
+  char name[PC_MSG_NAME_MAX + 1U];   /* claimed, terminated */
+  pc_text_t unknown_type;            /* PC_MSG_UNKNOWN_TYPE: the type's name, in data */
+} pc_backend_msg_t;
+
+/* The one decoder of a backend message: reads type, then the variant it names. Members come in any order. A missing,
+ * unknown, repeated or mistyped member is PC_MSG_SHAPE; text of the right type that breaks a length, pattern or
+ * canonical-encoding rule is PC_MSG_LIMIT. On PC_MSG_OK msg->type says which member of msg is filled; the rest of msg
+ * is unspecified for any other kind. */
+pc_msg_kind_t pc_msg_decode_backend(const uint8_t* data, size_t size, pc_backend_msg_t* msg);
+
+/* The name of a variant as its type member spells it ("claim_code"); "unknown" out of range. */
+const char* pc_backend_type_name(pc_backend_type_t type);
+
 #ifdef __cplusplus
 }
 #endif

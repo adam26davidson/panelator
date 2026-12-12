@@ -24,6 +24,12 @@ class Tables(unittest.TestCase):
         self.assertIn("fx_hello_count = 1", out)
         self.assertIn('"trailing-bytes"', out)
 
+    def test_real_index_has_the_identity_messages(self):
+        out = generate(REAL)
+        self.assertIn("fx_backend_count = 5", out)
+        self.assertIn("fx_auth_count = 1", out)
+        self.assertIn('"claim_code"', out)
+
     def test_a_fixture_added_to_the_index_is_a_row(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "x.cbor"), "wb") as f:

@@ -185,3 +185,78 @@ size_t pc_cbor_bytes_head(uint32_t length, uint8_t out[PC_CBOR_HEAD_MAX]) {
   }
   return 1U + bytes;
 }
+
+static const char b64_alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+size_t pc_base64url_encode(const uint8_t* data, size_t n, char* out, size_t capacity) {
+  if (data == NULL || out == NULL || n == 0U || capacity < PC_BASE64URL_LEN(n) + 1U) {
+    return 0;
+  }
+  size_t at = 0;
+  size_t i = 0;
+  for (; n - i >= 3U; i += 3U) {
+    const uint32_t v = ((uint32_t)data[i] << 16U) | ((uint32_t)data[i + 1U] << 8U) | data[i + 2U];
+    out[at++] = b64_alphabet[(v >> 18U) & 63U];
+    out[at++] = b64_alphabet[(v >> 12U) & 63U];
+    out[at++] = b64_alphabet[(v >> 6U) & 63U];
+    out[at++] = b64_alphabet[v & 63U];
+  }
+  if (n - i == 1U) {
+    const uint32_t v = (uint32_t)data[i] << 16U;
+    out[at++] = b64_alphabet[(v >> 18U) & 63U];
+    out[at++] = b64_alphabet[(v >> 12U) & 63U];
+  } else if (n - i == 2U) {
+    const uint32_t v = ((uint32_t)data[i] << 16U) | ((uint32_t)data[i + 1U] << 8U);
+    out[at++] = b64_alphabet[(v >> 18U) & 63U];
+    out[at++] = b64_alphabet[(v >> 12U) & 63U];
+    out[at++] = b64_alphabet[(v >> 6U) & 63U];
+  }
+  out[at] = '\0';
+  return at;
+}
+
+static int b64_value(char c) {
+  if (c >= 'A' && c <= 'Z') {
+    return c - 'A';
+  }
+  if (c >= 'a' && c <= 'z') {
+    return c - 'a' + 26;
+  }
+  if (c >= '0' && c <= '9') {
+    return c - '0' + 52;
+  }
+  if (c == '-') {
+    return 62;
+  }
+  return c == '_' ? 63 : -1;
+}
+
+bool pc_base64url_decode(const char* text, size_t length, uint8_t* out, size_t expected) {
+  if (text == NULL || out == NULL || expected == 0U || length != PC_BASE64URL_LEN(expected)) {
+    return false;
+  }
+  uint32_t acc = 0;
+  unsigned bits = 0;
+  size_t at = 0;
+  for (size_t i = 0; i < length; i++) {
+    const int v = b64_value(text[i]);
+    if (v < 0) {
+      return false;
+    }
+    acc = (acc << 6U) | (uint32_t)v;
+    bits += 6U;
+    if (bits >= 8U) {
+      bits -= 8U;
+      if (at < expected) {
+        out[at] = (uint8_t)(acc >> bits);
+      }
+      at++;
+      acc &= (1U << bits) - 1U;
+    }
+  }
+  /* What is left are the unused bits of the last character: they are zero in the canonical text. */
+  if (acc != 0U) {
+    return false;
+  }
+  return true;
+}
