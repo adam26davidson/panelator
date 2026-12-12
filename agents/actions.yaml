@@ -18,7 +18,7 @@ undo:
   description: Reverse a recorded reversible action.
 sweep_volume:
   level: 1
-  description: "Remove stale leftovers the system created on a checked volume: leaked test roots and orphaned worktrees."
+  description: "Remove stale leftovers the system created on a checked volume: leaked test roots, orphaned worktrees and the Cargo build output of worktrees no chain is running in."
 cred_set:
   level: 1
   description: Store a credential read from stdin and run its check (maintainer command only).

@@ -1243,6 +1243,31 @@ describe("driver: a check failing outside the PR's scope (spec 060)", () => {
     expect(sha).toHaveLength(40);
   }, 60_000);
 
+  // Spec 220 AC-5: the `yanked` check is watched on main only; no chain reads it.
+  const yankedRun: Record<string, unknown> = { id: 77, name: "yanked", status: "completed", conclusion: "failure", details_url: "https://github.com/o/r/actions/runs/700/job/800" };
+  const passingRun: Record<string, unknown> = { ...failedRun, id: 42, conclusion: "success" };
+  it("spec 220 AC-5: a failed yanked run beside a passing test run on the PR's head and main's head does not fail verify", async () => {
+    const { deps, claim, gh, paths } = await setup(() => ({}), (sha) => routesFor(sha, () => [passingRun, yankedRun]), onSpec7);
+    expect(deps.cfg.watched_checks).toEqual(["yanked"]);
+    const logs: Record<string, unknown>[] = [];
+    deps.log = (rec) => { logs.push(rec); };
+    const r = await step(deps, verifyingSpec(claim, git(claim.worktree, "rev-parse", "HEAD").trim())).catch(() => null);
+    expect(r?.claim.state.stage).toBe("review");
+    expect(existsSync(join(paths.blocked, "7.json"))).toBe(false);
+    expect(gh.calls.some((c) => c.url.endsWith("/rerun-failed-jobs"))).toBe(false);
+    expect(logs.some((l) => String(l.kind).startsWith("rerun-check"))).toBe(false);
+  }, 60_000);
+
+  it("spec 220 AC-5: main's comparison reports no failed check when only yanked fails there", async () => {
+    const { deps, claim, gh, paths, pair } = await setup(() => ({}), (sha) => routesFor(sha, (ref) => (ref === mainSha(pair) ? [passingRun, yankedRun] : [failedRun, yankedRun])), onSpec7);
+    const base = mainSha(pair);
+    await step(deps, verifyingSpec(claim, git(claim.worktree, "rev-parse", "HEAD").trim())).catch(() => null);
+    expect(gh.calls.some((c) => c.url.startsWith(`/repos/o/r/commits/${base}/check-runs`))).toBe(true);
+    expect(existsSync(join(paths.blocked, "7.json"))).toBe(false);
+    // The PR's own failure is `test`'s, re-run once; the yanked run is never re-run.
+    expect(gh.calls.filter((c) => c.method === "POST" && c.url.endsWith("/rerun-failed-jobs")).map((c) => c.url)).toEqual(["/repos/o/r/actions/runs/500/rerun-failed-jobs"]);
+  }, 60_000);
+
   it("a main read that fails is logged and blocks nothing; the first failure is re-run once, a refusal is logged (AC-1, AC-3)", async () => {
     const { deps, claim, gh, pair } = await setup(() => ({}), (sha) => routesFor(sha, (ref) => (ref === mainSha(pair) ? 422 : [failedRun]), 422), onSpec7);
     const logs: Record<string, unknown>[] = [];

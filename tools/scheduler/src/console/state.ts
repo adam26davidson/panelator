@@ -5,6 +5,7 @@ import { readCost } from "../aws/book.ts";
 import type { ActionLog } from "../actions/log.ts";
 import type { ParameterStore } from "../parameters/store.ts";
 import type { Config } from "../config.ts";
+import type { DatabaseSync } from "node:sqlite";
 import { openIndex } from "../events/index.ts";
 import { computeMetrics, type MetricReport } from "../metrics/compute.ts";
 import type { MetricDefinition } from "../metrics/definitions.ts";
@@ -48,6 +49,9 @@ function fromQuestion(q: NonNullable<QuestionLogEntry["question"]>) {
   return { text: q.question, kind: q.kind, options: q.options.map((o, i) => ({ label: o.label, cost: o.cost, recommended: i === at })) };
 }
 
+/** Spec 219 AC-1: how many answered questions the snapshot carries, those answered last. */
+export const ANSWERED_QUESTIONS_KEPT = 50;
+
 async function questions(ctx: ConsoleStateContext) {
   let rows: QuestionLogEntry[] = [];
   try { rows = await readJsonLines<QuestionLogEntry>(ctx.paths.questionsLog); } catch { return []; }
@@ -70,7 +74,11 @@ async function questions(ctx: ConsoleStateContext) {
     } else if (cur.status === undefined) cur.status = "open";
     by.set(id, cur);
   }
-  return [...by.values()].map((q) => ({
+  // Spec 219 AC-1: every unanswered question, and of the answered ones the ANSWERED_QUESTIONS_KEPT answered last, in log order.
+  const answered = [...by.values()].filter((q) => q.status === "answered")
+    .sort((a, b) => String(b.answered_at ?? "").localeCompare(String(a.answered_at ?? "")));
+  const dropped = new Set(answered.slice(ANSWERED_QUESTIONS_KEPT));
+  return [...by.values()].filter((q) => !dropped.has(q)).map((q) => ({
     question_comment_id: q.question_comment_id as number, issue: q.issue as number, kind: (q.kind as string) ?? "other", text: (q.text as string) ?? "",
     options: (q.options as { label: string; cost: string; recommended: boolean }[]) ?? [], asked_at: (q.asked_at as string) ?? "", status: q.status as "open" | "reminded" | "answered",
     ...(q.answered_at ? { answered_at: q.answered_at as string } : {}),
@@ -84,7 +92,43 @@ async function questions(ctx: ConsoleStateContext) {
 /** The chain stages at work; a claim at any other stage (waiting, paused, blocked, done, released, abandoned) is not running. */
 const WORKING = new Set(["claimed", "plan", "implement", "verify", "review", "fix", "merge", "spec", "design", "question-check"]);
 
-async function current(ctx: ConsoleStateContext, now: Date, usage: UsageRecord[]) {
+type Transition = { at: string; from: string; to: string };
+type Status = "done" | "running" | "pending" | "failed";
+
+/**
+ * Spec 221: the claim's trail, every `chain.transition` of the issue from the chain's start (its newest transition
+ * from `claimed`) on, in the store's order; empty without an index, when it cannot be read, or with no such transition.
+ */
+function trailOf(db: DatabaseSync | null, issue: number): Transition[] {
+  if (!db) return [];
+  try {
+    const rows = db.prepare("SELECT at, payload FROM events WHERE kind = 'chain.transition' AND issue = ? ORDER BY rowid").all(issue) as { at: string; payload: string }[];
+    const all = rows.map((r) => {
+      const p = JSON.parse(r.payload) as { from?: unknown; to?: unknown };
+      return { at: r.at, from: String(p.from ?? ""), to: String(p.to ?? "") };
+    });
+    const start = all.findLast((t) => t.from === "claimed");
+    if (!start) return [];
+    return all.filter((t) => Date.parse(t.at) >= Date.parse(start.at));
+  } catch { return []; }
+}
+
+/** Spec 221 AC-1: a stage before the running one, from the claim's trail and its runs since the chain's start. */
+function pastStatus(name: string, trail: Transition[], runs: UsageRecord[]): Status {
+  const lastEntered = (x: string) => trail.findLastIndex((t) => t.to === x);
+  const mine = lastEntered(name);
+  if (mine < 0) return "pending";
+  if (STAGES.slice(0, STAGES.indexOf(name)).some((x) => lastEntered(x) > mine)) return "pending";
+  const last = runs.filter((u) => u.stage === name).at(-1);
+  if (last && last.outcome !== "ok") return "failed";
+  if (name === "verify") {
+    const out = trail.findLast((t) => t.from === "verify");
+    if (out && out.to !== "review" && out.to !== "merge") return "failed";
+  }
+  return "done";
+}
+
+async function current(ctx: ConsoleStateContext, now: Date, usage: UsageRecord[], db: DatabaseSync | null) {
   const claims = (await listClaims(ctx.paths)).sort((a, b) => a.started_at.localeCompare(b.started_at));
   const titles = ctx.issues?.() ?? new Map();
   const out = [];
@@ -93,14 +137,19 @@ async function current(ctx: ConsoleStateContext, now: Date, usage: UsageRecord[]
     if (!WORKING.has(s.stage)) continue;
     const mine = usage.filter((u) => u.issue === c.issue && u.started_at >= c.started_at).sort((a, b) => a.started_at.localeCompare(b.started_at));
     const track = s.track === "issue" ? null : s.track;
-    let stages: { name: string; status: "done" | "running" | "pending" | "failed" }[];
+    let stages: { name: string; status: Status }[];
     if (track) stages = [{ name: track, status: "running" }];
     else {
       const asking = s.stage === "question-check" ? (s.askingStage ?? s.conversation?.asking ?? s.resumeStage ?? null) : null;
       const at = s.stage === "claimed" ? 0 : STAGES.indexOf(asking ?? s.stage);
+      const trail = trailOf(db, c.issue);
+      const start = trail[0]?.at;
+      const runs = start === undefined ? mine
+        : usage.filter((u) => u.issue === c.issue && Date.parse(u.started_at) >= Date.parse(start)).sort((a, b) => a.started_at.localeCompare(b.started_at));
       stages = STAGES.map((name, i) => {
         if (i === at) return { name, status: "running" as const };
         if (i > at) return { name, status: "pending" as const };
+        if (trail.length) return { name, status: pastStatus(name, trail, runs) };
         const last = mine.filter((u) => u.stage === name).at(-1);
         return { name, status: last && last.outcome !== "ok" ? ("failed" as const) : ("done" as const) };
       });
@@ -123,20 +172,82 @@ function tile(report: MetricReport | null, name: string): number | null {
   return last?.value ?? null;
 }
 
-async function metricsReport(ctx: ConsoleStateContext, now: Date): Promise<MetricReport | null> {
+/** The event index, opened read-only once for each build (spec 221 AC-3); null when it does not exist or cannot be opened. */
+function openEvents(ctx: ConsoleStateContext): DatabaseSync | null {
   if (!existsSync(ctx.paths.eventsIndex)) return null;
-  try {
-    const db = openIndex(ctx.paths, { readOnly: true });
-    try { return computeMetrics(db, ctx.metrics, { from: new Date(now.getTime() - 52 * 7 * DAY), to: now, includeRetired: true }); } finally { db.close(); }
-  } catch { return null; }
+  try { return openIndex(ctx.paths, { readOnly: true }); } catch { return null; }
 }
 
-/** The `console-state` document of spec 051 AC-2. A missing source is null or empty, never an error. */
+function metricsReport(ctx: ConsoleStateContext, now: Date, db: DatabaseSync | null): MetricReport | null {
+  if (!db) return null;
+  try { return computeMetrics(db, ctx.metrics, { from: new Date(now.getTime() - 52 * 7 * DAY), to: now, includeRetired: true }); } catch { return null; }
+}
+
+/** Spec 219 AC-2: the byte size the pushed snapshot is cut to, well under the table item's 400 KB. */
+export const SNAPSHOT_MAX_BYTES = 300_000;
+
+/** What `fitSnapshot` removed: entries from each list, and whether the metrics report was dropped. */
+export interface Trimmed { questions: number; actions: number; changes: number; metrics: boolean }
+
+interface Fittable {
+  questions: { status: string; answered_at?: string }[];
+  actions: unknown[]; changes: unknown[]; metrics: unknown;
+}
+
+const sizeOf = (v: unknown) => Buffer.byteLength(JSON.stringify(v), "utf8");
+
+/**
+ * Spec 219 AC-2: the snapshot unchanged when it is at most `maxBytes` UTF-8 bytes; otherwise cut, in order and only
+ * while still over, answered questions (earliest answered first), actions and changes (oldest first), then the metrics
+ * report, each step removing the fewest entries that make it fit. A cut snapshot carries `trimmed`, counted in its size.
+ * Unanswered questions and every other field are never cut, so the result may still be over (the pusher refuses it).
+ */
+export function fitSnapshot<T extends Fittable>(snapshot: T, maxBytes = SNAPSHOT_MAX_BYTES): T & { trimmed?: Trimmed } {
+  if (sizeOf(snapshot) <= maxBytes) return snapshot;
+  const answered = snapshot.questions.map((q, i) => ({ q, i })).filter((x) => x.q.status === "answered")
+    .sort((a, b) => (a.q.answered_at ?? "").localeCompare(b.q.answered_at ?? "") || a.i - b.i).map((x) => x.q);
+  const t: Trimmed = { questions: 0, actions: 0, changes: 0, metrics: false };
+  const make = (): T & { trimmed: Trimmed } => {
+    const drop = new Set(answered.slice(0, t.questions));
+    return {
+      ...snapshot, questions: snapshot.questions.filter((q) => !drop.has(q)), actions: snapshot.actions.slice(t.actions),
+      changes: snapshot.changes.slice(t.changes), metrics: t.metrics ? null : snapshot.metrics, trimmed: { ...t },
+    };
+  };
+  const over = () => sizeOf(make()) > maxBytes;
+  // Removing one more entry always shrinks the document (an entry and its comma outweigh a count's extra digit), so the fewest is found by bisection.
+  const steps: ["questions" | "actions" | "changes", number][] = [["questions", answered.length], ["actions", snapshot.actions.length], ["changes", snapshot.changes.length]];
+  for (const [k, n] of steps) {
+    if (!over()) return make();
+    t[k] = n;
+    if (n === 0 || over()) continue;
+    let lo = 1, hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      t[k] = mid;
+      if (over()) lo = mid + 1; else hi = mid;
+    }
+    t[k] = lo;
+  }
+  if (over()) t.metrics = true;
+  return make();
+}
+
+/** The `console-state` document of spec 051 AC-2, cut to `SNAPSHOT_MAX_BYTES` (spec 219 AC-2). A missing source is null or empty, never an error. */
 export async function buildConsoleState(ctx: ConsoleStateContext) {
+  return fitSnapshot(await buildFullState(ctx));
+}
+
+async function buildFullState(ctx: ConsoleStateContext) {
   const now = ctx.now();
-  const report = await metricsReport(ctx, now);
+  const db = openEvents(ctx);
+  try { return await buildWith(ctx, now, db); } finally { try { db?.close(); } catch { /* closed */ } }
+}
+
+async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync | null) {
+  const report = metricsReport(ctx, now, db);
   const records = await usageSince(ctx, new Date(now.getTime() - 30 * DAY));
-  const cur = await current(ctx, now, records).catch(() => []);
+  const cur = await current(ctx, now, records, db).catch(() => []);
   const cost = await readCost(ctx.paths).catch(() => null);
   const cap = await ctx.parameters.read("aws_cap_usd").then((v) => (typeof v.value === "number" ? v.value : null)).catch(() => null);
   const titles = ctx.issues?.() ?? new Map();

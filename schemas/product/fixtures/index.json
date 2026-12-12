@@ -1,9 +1,74 @@
 {
   "fixtures": [
     {
+      "expect": "accept",
+      "file": "api-applied-screen.json",
+      "schema": "api-applied-screen.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-apply-request.json",
+      "schema": "api-apply-request.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-apply-result.json",
+      "schema": "api-apply-result.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-board-list.json",
+      "schema": "api-board-list.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-board.json",
+      "schema": "api-board.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-error-invalid.json",
+      "schema": "api-error.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-error-stale.json",
+      "schema": "api-error.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-error.json",
+      "schema": "api-error.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-screen-list.json",
+      "schema": "api-screen-list.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-screen-write-revision.json",
+      "schema": "api-screen-write.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-screen-write.json",
+      "schema": "api-screen-write.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-screen.json",
+      "schema": "api-screen.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-widget-list.json",
+      "schema": "api-widget-list.schema.json"
+    },
+    {
       "error": "limit",
       "expect": "reject",
-      "file": "config-push-65-placements.cbor",
+      "file": "config-push-17-placements.cbor",
       "schema": "backend-message.schema.json"
     },
     {

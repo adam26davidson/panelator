@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BoardList",
+  "description": "`GET /api/v0/boards`: every board, ordered by name.",
+  "type": "object",
+  "properties": {
+    "boards": {
+      "description": "The boards, ordered by name.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Board"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "boards"
+  ],
+  "$defs": {
+    "Board": {
+      "description": "A board as its latest hello describes it, and its applied screen.",
+      "type": "object",
+      "properties": {
+        "applied": {
+          "description": "Its applied screen, null when none was ever applied.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardApplied"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "connected": {
+          "description": "Whether a connection that completed its hello is open now.",
+          "type": "boolean"
+        },
+        "firmware_version": {
+          "description": "The firmware version of its latest hello.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The board's id, a UUID.",
+          "type": "string"
+        },
+        "last_hello_at": {
+          "description": "When its latest hello arrived, RFC 3339 in UTC.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name the board dials the relay under.",
+          "type": "string"
+        },
+        "panel": {
+          "description": "The panel of its latest hello.",
+          "$ref": "#/$defs/Panel"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "firmware_version",
+        "panel",
+        "connected",
+        "last_hello_at"
+      ]
+    },
+    "BoardApplied": {
+      "description": "Which screen a board was last given, and when.",
+      "type": "object",
+      "properties": {
+        "applied_at": {
+          "description": "When it was applied, RFC 3339 in UTC.",
+          "type": "string"
+        },
+        "screen_id": {
+          "description": "The applied screen's id, null when that screen was deleted since.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "applied_at"
+      ]
+    },
+    "Panel": {
+      "description": "A panel's geometry in LEDs.",
+      "type": "object",
+      "properties": {
+        "height": {
+          "description": "Height in LEDs, 1 to 16384.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 16384,
+          "minimum": 1
+        },
+        "width": {
+          "description": "Width in LEDs, 1 to 16384.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 16384,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ]
+    }
+  }
+}

@@ -26,6 +26,9 @@ export interface Deps {
   sleep: (ms: number) => Promise<void>;
 }
 
+/** Spec 219 AC-6: the largest snapshot `PUT /state` stores, in UTF-8 bytes; under DynamoDB's 400 KB item with room for the item's other attributes. */
+export const STATE_MAX_BYTES = 390000;
+
 const KINDS = ["set_parameter", "pause_agent", "resume_agent", "undo", "set_parameter_mode"];
 const SESSION_DAYS = 30;
 const COOKIE = "session";
@@ -212,6 +215,9 @@ export async function handle(d: Deps, r: Req): Promise<Res> {
         snap = JSON.parse(r.body);
       } catch {
         return text(400, "bad json");
+      }
+      if (Buffer.byteLength(JSON.stringify(snap), "utf8") > STATE_MAX_BYTES) {
+        return text(413, `snapshot too large: over ${STATE_MAX_BYTES} bytes`);
       }
       await d.table.putState(snap, d.now());
       return json(200, { ok: true });

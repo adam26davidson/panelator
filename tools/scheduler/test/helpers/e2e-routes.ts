@@ -137,6 +137,9 @@ export async function standingWorld(results:Record<string,Scripted[]>,freeSpace:
     {method:'GET',path:/^\/repos\/o\/r\/issues\/(\d+)\/comments$/,reply:m=>({body:comments.get(Number(m[1]))??[]})},
     {method:'POST',path:/^\/repos\/o\/r\/issues\/(\d+)\/comments$/,reply:(m,b)=>{const cs=comments.get(Number(m[1]))??[];const c={id:cs.length+1,body:(b as {body:string}).body,user:{login:BOT},created_at:now.toISOString()};cs.push(c);comments.set(Number(m[1]),cs);return {body:c};}},
     {method:'POST',path:/^\/repos\/o\/r\/issues$/,reply:(_m,b)=>{if(hooks.failCreateAt&&++hooks.creates===hooks.failCreateAt)return {status:422,body:{message:'mock: create failed'}};const i=b as {title:string;body:string;labels:string[]};const number=nextNumber++;issues.push({number,title:i.title,body:i.body,user:{login:BOT},labels:i.labels.map(name=>({name})),created_at:now.toISOString()});return {status:201,body:{number}};}},
+    // Spec 223: the reflection's apply labels its bottleneck items (addLabels). Only that label is served: these worlds
+    // script their slots on every other label call (the claim's in-progress) answering 404, as an unrouted call does.
+    {method:'POST',path:/^\/repos\/o\/r\/issues\/(\d+)\/labels$/,reply:(m,b)=>{if(JSON.stringify((b as {labels:string[]}).labels)!=='["bottleneck"]')return {status:404,body:{message:'mock: no route for a label other than bottleneck'}};const i=issues.find(i=>i.number===Number(m[1]))??closed.get(Number(m[1]));if(!i)return {status:404,body:{message:'Not Found'}};for(const name of (b as {labels:string[]}).labels)if(!i.labels.some(l=>l.name===name))i.labels.push({name});return {body:i.labels};}},
     {method:'DELETE',path:/^\/repos\/o\/r\/issues\/(\d+)\/labels\/abandoned$/,reply:m=>{const i=issues.find(i=>i.number===Number(m[1]));if(i)i.labels=i.labels.filter(l=>l.name!=='abandoned');return {status:204,body:null};}},
     // Spec 028: a PATCH with a body sets it (setIssueBody); any other PATCH closes, which takes the issue out of the open list and keeps it for a read by number.
     {method:'PATCH',path:/^\/repos\/o\/r\/issues\/(\d+)$/,reply:(m,b)=>{const i=issues.findIndex(i=>i.number===Number(m[1]));if(i<0)return {body:{}};if(typeof (b as {body?:string}).body==='string'){issues[i]!.body=(b as {body:string}).body;return {body:{}};}closed.set(issues[i]!.number,issues[i]!);issues.splice(i,1);return {body:{}};}},
@@ -345,6 +348,8 @@ export async function chainWorld(opts: {
     },
     { method: "POST", path: /^\/repos\/o\/r\/actions\/runs\/(\d+)\/rerun-failed-jobs$/, reply: (m) => { rerunFailedJobs.push(Number(m[1])); return { status: 201, body: {} }; } },
     { method: "POST", path: /^\/repos\/o\/r\/check-runs\/(\d+)\/rerequest$/, reply: (m) => { rerequested.push(Number(m[1])); return { status: 201, body: {} }; } },
+    // Spec 229 AC-1: the job's steps; the failed one is named on the chain.transition of a failed check.
+    { method: "GET", path: /^\/repos\/o\/r\/actions\/jobs\/\d+$/, reply: () => ({ body: { steps: [{ name: "Set up job", conclusion: "success" }, { name: "Run sdk/rust/check.sh", conclusion: "failure" }] } }) },
     { method: "GET", path: /^\/repos\/o\/r\/actions\/jobs\/\d+\/logs$/, reply: () => ({ body: "FAIL tools/design-stage/test/render.test.ts\nError: browserType.launch: Executable doesn't exist\n" }) },
   ];
   const gh = mockGitHub(routes);

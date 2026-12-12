@@ -186,10 +186,19 @@ export interface ReviewFinding {
   scenario: string;
 }
 
+/** Spec 228 AC-1, AC-2: one entry of a review's per-criterion record. */
+export interface CriterionEntry {
+  criterion: string;
+  judged: "met" | "not_met" | "not_applicable";
+  evidence: string[];
+  carried: boolean;
+}
+
 export interface ReviewResult {
   verdict: "approve" | "changes_requested" | "escalate";
   findings_on_pr: ReviewFinding[];
   declined_to_judge: string[];
+  criteria?: CriterionEntry[];
   escalation?: Question;
   findings?: Finding[];
 }

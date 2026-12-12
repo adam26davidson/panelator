@@ -65,6 +65,25 @@ async function planWithFates(d: Pick<ReflectionDeps, "gh">, db: DatabaseSync, p:
   return { agent: p.agent, plan_key: p.plan_key, at: p.at, plan_issue: p.plan_issue, title: p.plan.title, plan: p.plan, filed, pointed_at, deferred: p.deferred ?? [] };
 }
 
+const hours = (from: string, to: string): number => Math.round(((Date.parse(to) - Date.parse(from)) / 3_600_000) * 100) / 100;
+
+/** Spec 229 AC-5: one entry per `block.started`, with its end (the first `block.ended` before the next block) and its re-claim. */
+function blocksOf(ev: Row[]) {
+  const starts = ev.filter((e) => e.kind === "block.started");
+  return starts.map((e, i) => {
+    const next = starts[i + 1];
+    const before = (x: Row) => !next || x.at < next.at;
+    const ended = ev.find((x) => x.kind === "block.ended" && x.at >= e.at && before(x));
+    const reclaimed = ended ? ev.find((x) => x.kind === "issue.claimed" && x.at >= ended.at && before(x)) : undefined;
+    const p = e.payload;
+    return {
+      started_at: e.at, kind: p.kind ?? null, reason: p.reason ?? null, check: p.check ?? null, paths: p.paths ?? null, source: p.source ?? null,
+      cause: p.cause ?? null, ends_when: p.ends_when ?? null, ended_at: ended?.at ?? null, by: ended?.payload.by ?? null, reclaimed_at: reclaimed?.at ?? null,
+      blocked_hours: ended ? hours(e.at, ended.at) : null, slot_wait_hours: ended && reclaimed ? hours(ended.at, reclaimed.at) : null,
+    };
+  });
+}
+
 /** One issue's timeline from its events (AC-5 `issues`). */
 export function timeline(db: DatabaseSync, issue: number) {
   const ev = rows(db, "SELECT * FROM events WHERE issue = ? ORDER BY at, rowid", issue);
@@ -75,7 +94,8 @@ export function timeline(db: DatabaseSync, issue: number) {
     eligible_at: of("issue.eligible")[0]?.at ?? null,
     claimed_at: of("issue.claimed").map((e) => e.at),
     released: of("issue.released").map((e) => ({ at: e.at, reason: e.payload.reason })),
-    transitions: of("chain.transition").map((e) => ({ at: e.at, from: e.payload.from, to: e.payload.to, event: e.payload.event })),
+    transitions: of("chain.transition").map((e) => ({ at: e.at, from: e.payload.from, to: e.payload.to, event: e.payload.event, ...(e.payload.failed_checks ? { failed_checks: e.payload.failed_checks, failed_step: e.payload.failed_step ?? null } : {}) })),
+    blocks: blocksOf(ev),
     runs,
     reviews: of("review.result").map((e) => ({ at: e.at, verdict: e.payload.verdict, findings: e.payload.findings, security: e.payload.security })),
     questions: of("question").map((e) => ({ at: e.at, event: e.payload.event, stage: e.payload.asking_stage })),
@@ -229,7 +249,7 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
       week[r.kind] = (week[r.kind] ?? 0) + 1;
     }
     // Complete and in issue order: no LIMIT and no cap, so a period grown after failed runs drops nothing (AC-5).
-    const numbers = (db.prepare(`SELECT DISTINCT issue FROM events WHERE issue IS NOT NULL AND issue > 0 AND at >= ? AND at < ? AND (kind = 'merge' OR kind = 'pause.started' OR (kind = 'issue.released' AND json_extract(payload, '$.reason') = 'abandoned')) ORDER BY issue`).all(f, t) as { issue: number }[]).map((r) => r.issue);
+    const numbers = (db.prepare(`SELECT DISTINCT issue FROM events WHERE issue IS NOT NULL AND issue > 0 AND at >= ? AND at < ? AND (kind = 'merge' OR kind = 'pause.started' OR kind = 'block.started' OR (kind = 'issue.released' AND json_extract(payload, '$.reason') = 'abandoned')) ORDER BY issue`).all(f, t) as { issue: number }[]).map((r) => r.issue);
     const agents: Record<string, unknown> = {};
     for (const [name, s] of Object.entries(await listAgentStates(d.paths))) agents[name] = { last_run: s.last_run, next_run: s.next_run, paused: s.paused, failures: s.failures };
     const plans = planEvents(db);

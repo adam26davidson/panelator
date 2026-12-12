@@ -15,6 +15,8 @@ export interface Config {
   retry_cost_limit_usd: number;
   /** Spec 028 AC-7: issues one reflection plan may file; the rest are written into the plan as deferred. */
   reflection_max_issues: number;
+  /** Spec 223 AC-2: the reflections whose bottleneck items get the bottleneck label, and the cap on open issues carrying it. */
+  reflection_bottleneck: { agents: string[]; max_open: number };
   /** the strongest model, used for rescue attempts (spec 006 AC-1) */
   rescue_model: string;
   notify_rate_limit_hours: number;
@@ -26,10 +28,14 @@ export interface Config {
   firmware?: FirmwareConfig;
   /** check-run names the verify stage waits on; [] means every check run on the head SHA */
   required_checks: string[];
+  /** Spec 220 AC-5: checks on main's head whose failure emits `ci_failure_main` and which no PR needs. */
+  watched_checks: string[];
   state_dir: string;
   labels: {
     priority: string;
     stops_pipeline: string;
+    /** Spec 223 AC-1: ranks an issue ahead inside its kind of work. */
+    bottleneck: string;
     feature_classes: string[];
     debt_classes: string[];
   };
@@ -100,12 +106,24 @@ export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "
 export const defaultConfigPath = join(repoRoot, "agents", "scheduler.yaml");
 export const agentsDir = join(repoRoot, "agents");
 
+/**
+ * Spec 220 AC-5: the check names the main check watcher reads, the required and the watched ones.
+ * An empty `required_checks` means every check run on the head, as before, so the list stays empty then.
+ */
+export function mainWatchedChecks(cfg: Pick<Config, "required_checks" | "watched_checks">): string[] {
+  return cfg.required_checks.length ? [...cfg.required_checks, ...cfg.watched_checks.filter((c) => !cfg.required_checks.includes(c))] : [];
+}
+
 export function expandHome(p: string): string {
   return p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
 }
 
 export function loadConfig(path: string): Config {
   const raw = parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  const requiredChecks = Array.isArray(raw.required_checks) ? (raw.required_checks as string[]) : [];
+  const watchedChecks = raw.watched_checks ?? [];
+  if (!Array.isArray(watchedChecks) || watchedChecks.some((c) => typeof c !== "string" || !c)) throw new Error("config watched_checks must be a list of strings");
+  for (const c of watchedChecks as string[]) if (requiredChecks.includes(c)) throw new Error(`config watched_checks names ${c}, which is also in required_checks`);
   const num = (k: string, d: number) => {
     const v = raw[k] ?? d;
     if (typeof v !== "number" || Number.isNaN(v)) throw new Error(`config ${k} must be a number`);
@@ -145,6 +163,12 @@ export function loadConfig(path: string): Config {
     throw new Error("config bounds.board_bricks must be a positive integer");
   }
   const firmware = loadFirmware(raw.firmware);
+  const rb = raw.reflection_bottleneck ?? {};
+  if (typeof rb !== "object" || rb === null || Array.isArray(rb)) throw new Error("config reflection_bottleneck must be an object");
+  const rbAgents = (rb as Record<string, unknown>).agents ?? ["delivery-reflection"];
+  if (!Array.isArray(rbAgents) || rbAgents.some((x) => typeof x !== "string")) throw new Error("config reflection_bottleneck.agents must be a list of strings");
+  const rbMax = (rb as Record<string, unknown>).max_open ?? 3;
+  if (typeof rbMax !== "number" || !Number.isInteger(rbMax) || rbMax < 0) throw new Error("config reflection_bottleneck.max_open must be an integer >= 0");
   const cfg: Config = {
     telegram:{credentials_path:expandHome(String(tg.credentials_path??'~/.config/panelator/telegram.json')),long_poll_timeout_s:timeout},
     repo: str("repo"),
@@ -160,16 +184,19 @@ export function loadConfig(path: string): Config {
     liveness_hours: num("liveness_hours", 2),
     retry_cost_limit_usd: num("retry_cost_limit_usd", 1),
     reflection_max_issues: num("reflection_max_issues", 8),
+    reflection_bottleneck: { agents: rbAgents as string[], max_open: rbMax },
     rescue_model: typeof raw.rescue_model === "string" && raw.rescue_model ? raw.rescue_model : "claude-fable-5-2",
     notify_rate_limit_hours: num("notify_rate_limit_hours", 4),
     notify_repeat_hours: num("notify_repeat_hours", 24),
     bounds: { design_revisions: designRevisions, board_bricks: boardBricks },
     ...(firmware ? { firmware } : {}),
-    required_checks: Array.isArray(raw.required_checks) ? (raw.required_checks as string[]) : [],
+    required_checks: requiredChecks,
+    watched_checks: watchedChecks as string[],
     state_dir: expandHome(String(raw.state_dir ?? "~/.local/state/panelator-scheduler")),
     labels: {
       priority: String(labels.priority ?? "priority"),
       stops_pipeline: String(labels.stops_pipeline ?? "stops-pipeline"),
+      bottleneck: String(labels.bottleneck ?? "bottleneck"),
       feature_classes: (labels.feature_classes as string[]) ?? ["class:product"],
       debt_classes: (labels.debt_classes as string[]) ?? ["class:bug", "class:tooling", "class:dependency"],
     },

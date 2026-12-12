@@ -43,5 +43,14 @@ Config is read as bytes and looked up by key: `config::read(&mut buf)` fills `bu
 `config::str(&buf[..n], "text", &mut out)`, `config::i64(doc, key)` and `config::bool(doc, key)`.
 Images are blitted by name (`image::blit`); the module never holds the bytes.
 
+`SIZE` is the declared size; a placement's layer may have any size the widget's manifest allows,
+so read it with `layer::size()` and draw for it. A widget's manifest (`manifest.json` beside the
+crate, in the format of `schemas/product/widget-manifest.schema.json`) repeats `UPDATE_HZ` and
+`SIZE` (as its default size), lists the sizes a placement may have and holds the JSON Schema of
+the config; `panelator-test-host manifest <manifest.json> <module.wasm>` checks that the two agree
+(`docs/widget-abi.md`, "The manifest"; `widgets/clock/` is a complete example). The host does not
+check the config against the schema, so a member that is missing or of another type takes its
+default and never makes the widget trap.
+
 The pure parts (config readers, `time::local`) have unit tests that run on the build machine's own
 target; `sdk/rust/check.sh` runs them with the rest.

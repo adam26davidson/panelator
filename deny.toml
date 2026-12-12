@@ -7,7 +7,9 @@ targets = [
 
 [advisories]
 version = 2
-yanked = "deny"
+# A yank only warns in the required test check; the daily yanked workflow on main
+# (.github/workflows/yanked.yml, tools/check-yanked.sh) denies it (spec 220).
+yanked = "warn"
 
 [bans]
 multiple-versions = "warn"
@@ -20,5 +22,8 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 
 [licenses]
 version = 2
-allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "0BSD"]
+allow = [
+  "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "0BSD",
+  "MIT-0", # borrow-or-share, through jsonschema (the backend's catalogue, spec 217): MIT without the attribution clause
+]
 confidence-threshold = 0.9

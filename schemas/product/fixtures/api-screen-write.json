@@ -1,0 +1,27 @@
+{
+  "name": "Morning",
+  "config": {
+    "panel": {
+      "width": 64,
+      "height": 32
+    },
+    "placements": [
+      {
+        "id": "clock",
+        "widget": {
+          "namespace": "example",
+          "name": "digital-clock",
+          "version": "1.0.0"
+        },
+        "x": 0,
+        "y": 0,
+        "width": 64,
+        "height": 32,
+        "z": 0,
+        "config": {
+          "format": "24h"
+        }
+      }
+    ]
+  }
+}

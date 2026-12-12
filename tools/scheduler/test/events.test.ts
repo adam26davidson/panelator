@@ -75,7 +75,8 @@ describe("recordEvent (spec 026 AC-1)", () => {
     expect(files.length).toBeGreaterThan(0);
     const hits = files.flatMap((f) => readFileSync(f, "utf8").split("\n").filter((l) => /slot/.test(l)));
     for (const l of hits) {
-      expect(l).toMatch(/\bslots?\b(?!\.)|slots\.sample/);
+      // Spec 229 AC-5: `slot_wait_hours` is a duration between two events, not a slot of issue.claimed.
+      expect(l).toMatch(/\bslots?\b(?!\.)|slots\.sample|slot_wait_hours/);
       expect(l).not.toMatch(/payload\.slot|'slot'|"slot"|\.slot\b/);
     }
     const fixture = readFileSync(join(root, "test", "fixtures", "events", "2026-09.jsonl"), "utf8").split("\n").filter((l) => l.includes('"issue.claimed"'));
@@ -88,6 +89,13 @@ describe("recordEvent (spec 026 AC-1)", () => {
     const payload = { rank: 0, work: "system", cls: "none", validated_at: null, created_at: "2026-10-01T00:00:00Z" };
     await expect(recordEvent(p, ev({ kind: "issue.eligible", payload }))).rejects.toThrow(/invalid issue.eligible event/);
     await recordEvent(p, ev({ kind: "issue.eligible", payload: { ...payload, stops_pipeline: false } }));
+  });
+
+  it("accepts bottleneck in an issue.eligible payload but does not require it (spec 223 AC-6)", async () => {
+    const p = await fresh();
+    const payload = { rank: 0, work: "system", cls: "none", stops_pipeline: false, validated_at: null, created_at: "2026-10-01T00:00:00Z" };
+    await recordEvent(p, ev({ kind: "issue.eligible", payload: { ...payload, bottleneck: true } }));
+    await expect(recordEvent(p, ev({ kind: "issue.eligible", payload: { ...payload, bottleneck: "yes" } }))).rejects.toThrow(/invalid issue.eligible event/);
   });
 
   it("keeps the schema's kind list equal to the code's", () => {

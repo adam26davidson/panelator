@@ -20,6 +20,7 @@ import {CAPABILITY_CLOSED_MARKER,hasCapabilityClosedComment,isCapabilityIssue} f
 import type {StandingDefinition} from '../types.ts';
 import type {ParameterStore} from '../parameters/store.ts';
 import {hasSubscriber,watchMainChecks} from '../standing/events.ts';
+import {mainWatchedChecks} from '../config.ts';
 import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {record} from '../events/store.ts';
@@ -101,6 +102,17 @@ export const BLOCK_PENDING_RECHECK_S = 300;
 export const BLOCK_PATHS_MAX_S = 86400;
 
 /** I3: a token this close to expiry is refreshed at the start of a tick. */
+/** Spec 229 AC-2: what ends a block, in words; one function beside the test of the condition (`#blockHolds`). */
+export function blockEndsWhen(c: BlockCondition): string {
+  switch (c.kind) {
+    case "main_green": return `required check ${c.check} is neither failed nor pending on main's head`;
+    case "paths": return c.source === "gate"
+      ? "main changes a file equal to or under one of the paths"
+      : `main changes a file equal to or under one of the paths, or ${BLOCK_PATHS_MAX_S / 3600} hours of scheduler running time pass`;
+    case "board": return "the test board's state is ok or unknown";
+  }
+}
+
 export const TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;
 
 export interface TickInfo {
@@ -235,7 +247,7 @@ export class Scheduler {
       if (next.includes(issue.number) || claimed.has(issue.number)) continue;
       const validated = issue.labelEvents.find((e) => e.label === "validated" && e.action === "labeled");
       await record(d.paths, "issue.eligible", d.now(), {
-        rank, work: classify(issue), cls: classOf(issue, d.cfg.labels), stops_pipeline: issue.labels.includes(d.cfg.labels.stops_pipeline), validated_at: validated?.at ?? null, created_at: issue.createdAt,
+        rank, work: classify(issue), cls: classOf(issue, d.cfg.labels), stops_pipeline: issue.labels.includes(d.cfg.labels.stops_pipeline), bottleneck: issue.labels.includes(d.cfg.labels.bottleneck), validated_at: validated?.at ?? null, created_at: issue.createdAt,
       }, { issue: issue.number });
       next.push(issue.number);
     }
@@ -584,8 +596,9 @@ export class Scheduler {
   }
 
   /**
-   * Spec 060 AC-7: a blocked record whose condition holds on origin/main becomes a claim again, with an `unblocked` event
-   * for the chain's first step. It takes a free slot only (a blocked chain holds none), so nothing is read while the slots are full.
+   * Spec 060 AC-7 as amended by spec 229 AC-3, AC-4: every tick tests a record's condition on origin/main, slot or none, and
+   * records `block.ended` and writes `ended` when it first holds. A record that has ended becomes a claim again, with an
+   * `unblocked` event for the chain's first step, when a slot is free (a blocked chain holds none).
    */
   async #handleBlocked(slots: number, open: Set<number> | null, info: TickInfo): Promise<void> {
     const d = this.#deps;
@@ -604,12 +617,24 @@ export class Scheduler {
           d.serviceLog.write({ kind: "blocked-dropped", issue: rec.issue });
           continue;
         }
+        // Spec 229 AC-3: the condition is tested on every tick, slot or none; the end is recorded when it first holds.
+        let cur = rec;
+        if (!rec.ended) {
+          const head = execFileSync("git", ["rev-parse", "origin/main"], { cwd: d.repoDir, encoding: "utf8" }).trim();
+          const { holds, rec: next, by } = await this.#blockHolds(rec, head);
+          if (next !== rec) await writeBlocked(d.paths, next);
+          if (!holds) continue;
+          // The event first: a crash between the two records a second block.ended on the next tick, never none.
+          await record(d.paths, "block.ended", d.now(), { kind: rec.condition.kind, main_sha: head, ...(by ? { by } : {}) }, { issue: rec.issue });
+          cur = { ...next, ended: { at: d.now().toISOString(), main_sha: head, ...(by ? { by } : {}) } };
+          await writeBlocked(d.paths, cur);
+          d.serviceLog.write({ kind: "block-ended", issue: rec.issue, condition: rec.condition, main_sha: head, ...(by ? { by } : {}) });
+        }
+        // Spec 229 AC-4: the claim follows when a slot is free.
         const heldNow = new Set([...(await listClaims(d.paths)).map((c) => c.issue), ...this.#active.keys()]).size + this.#activeStanding.size;
         if (heldNow >= slots) continue;
         const head = execFileSync("git", ["rev-parse", "origin/main"], { cwd: d.repoDir, encoding: "utf8" }).trim();
-        const { holds, rec: next, by } = await this.#blockHolds(rec, head);
-        if (next !== rec) await writeBlocked(d.paths, next);
-        if (!holds) continue;
+        const by = cur.ended?.by;
         const now = d.now().toISOString();
         const claim: Claim = {
           issue: rec.issue, state: rec.state, worktree: rec.worktree, started_at: now, last_activity_at: now, run_id: null,
@@ -617,8 +642,7 @@ export class Scheduler {
         };
         await writeClaim(d.paths, claim);
         await removeBlocked(d.paths, rec.issue);
-        d.serviceLog.write({ kind: "unblocked", issue: rec.issue, condition: rec.condition, main_sha: head, ...(by ? { by } : {}) });
-        await record(d.paths, "block.ended", d.now(), { kind: rec.condition.kind, main_sha: head, ...(by ? { by } : {}) }, { issue: rec.issue });
+        d.serviceLog.write({ kind: "unblocked", issue: rec.issue, condition: rec.condition, main_sha: head, ended_at: cur.ended?.at ?? null, ...(by ? { by } : {}) });
         await record(d.paths, "issue.claimed", d.now(), {}, { issue: rec.issue });
         info.claimed.push(rec.issue);
         this.#start(claim);
@@ -794,7 +818,7 @@ export class Scheduler {
       }
       if(d.registry && hasSubscriber(d.registry,'ci_failure_main'))try {
         const sha=execFileSync('git',['rev-parse','origin/main'],{cwd:d.repoDir,encoding:'utf8'}).trim();
-        await watchMainChecks(d.gh,d.paths,d.registry,sha,d.cfg.required_checks,d.now());
+        await watchMainChecks(d.gh,d.paths,d.registry,sha,mainWatchedChecks(d.cfg),d.now());
       }catch(e){info.errors.push(`main checks: ${(e as Error).message}`);}
       await pruneUsage(d.paths, d.now()).catch((e) => info.errors.push(`prune: ${(e as Error).message}`));
       // Spec 064 AC-1, AC-2: the scheduler's own sweep of the temp and state volumes; a failure never stops the tick.

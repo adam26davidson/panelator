@@ -1,0 +1,17 @@
+{
+  "scene": "clock-minimum",
+  "panel": {
+    "height": 8,
+    "width": 25
+  },
+  "frames": [
+    {
+      "tick": 0,
+      "sha256": "fe21e2e77d04ee5b5a8a7dc0f829e532b6d7f6bac1537cdfeeeb6ef3f24c4bf0"
+    },
+    {
+      "tick": 120,
+      "sha256": "4fcae4e6266a9ecbdf32c2465989397a77f267f8231c36eb04e92b05dfca6785"
+    }
+  ]
+}

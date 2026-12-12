@@ -268,6 +268,13 @@ export class GitHubClient {
     return cleanJobLog(text, lines);
   }
 
+  /** Spec 229 AC-1: the name of the first step of an Actions job whose conclusion is `failure`, or null when none. A failed read throws; the driver catches it. */
+  async failedStep(jobId: number): Promise<string | null> {
+    const res = await this.octokit.request("GET /repos/{owner}/{repo}/actions/jobs/{job_id}", { ...this.base, job_id: jobId });
+    const steps = (res.data as { steps?: { name: string; conclusion: string | null }[] }).steps ?? [];
+    return steps.find((st) => st.conclusion === "failure")?.name ?? null;
+  }
+
   async createIssue(title:string,body:string,labels:string[]):Promise<number> {
     const {data}=await this.octokit.request('POST /repos/{owner}/{repo}/issues',{...this.base,title,body,labels,request:{retries:0}}); return data.number;
   }

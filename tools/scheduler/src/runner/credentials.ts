@@ -1,5 +1,20 @@
 import { join } from "node:path";
 
+/**
+ * Cargo settings every stage run gets, so a worktree's Rust build output stays small: each worktree builds into its own
+ * `target/` (a shared one would let one branch's build pass as fresh in another, Cargo judging workspace crates by mtime),
+ * and with four slots several can build at once. No incremental cache, and debug info as line tables only, which keeps
+ * file and line in backtraces. A value the scheduler's own environment sets is kept.
+ */
+export const CARGO_STAGE_ENV: Readonly<Record<string, string>> = {
+  CARGO_INCREMENTAL: "0",
+  CARGO_PROFILE_DEV_DEBUG: "line-tables-only",
+};
+
+export function cargoEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return Object.fromEntries(Object.entries(CARGO_STAGE_ENV).filter(([k]) => env[k] === undefined));
+}
+
 /** Environment every stage gets so gh and git authenticate as the App without seeing the token (spec section 12). */
 export function stageEnv(binDir: string, stateDir: string, identity?: { name: string; email: string }, run?: { actor: string; runId: string }, shimDir?: string | null): Record<string, string> {
   const env: Record<string, string> = {
@@ -18,6 +33,7 @@ export function stageEnv(binDir: string, stateDir: string, identity?: { name: st
     SSH_AUTH_SOCK: "",
     GH_TOKEN: "",
     GITHUB_TOKEN: "",
+    ...cargoEnv(),
   };
   if (identity) {
     env.GIT_AUTHOR_NAME = identity.name;

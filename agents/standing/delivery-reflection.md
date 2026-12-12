@@ -23,6 +23,8 @@ merge (eligible to claimed, each chain stage, fix loops, pauses on the maintaine
 queue)? Which stages fail or loop, and which issues cost the most? What do the metric trends say
 about speed, delivery, quality, spend and autonomy? Which one change would remove the largest
 bottleneck without lowering the bar (the review criteria and the tests are not to be weakened)?
+A timeline's `transitions` name the failed check and step (`failed_checks`, `failed_step`), and its
+`blocks` give each block's cause, its blocked hours and its slot wait, so a plan item about a block names them.
 Each finding becomes a plan item. Read the charter, the designs, the specs, the metric
 definitions under agents/metrics/ and the code as you need.
 
@@ -55,7 +57,11 @@ Return one JSON object, a standing-result with a `plan`, and write it to {{resul
  "plan": {"title", "summary", "observations": [{"what", "evidence"}],
    "items": [{"title", "body", "class", "kind", "existing_issue"?}],
    "metrics_note", "open_questions_note", "deferred": [{"title", "why"}]}}
-`kind` is one of bottleneck, charter, automate_contact, metric_change, agent_change, other. `class`
+`kind` is one of bottleneck, charter, automate_contact, metric_change, agent_change, other. The
+first items of kind bottleneck in the plan's order, new or pointing at an existing issue, are
+ranked ahead of older issues of the same kind of work, and only a few open issues hold that place
+at a time: use the kind only for a change that removes a measured delay or cost of delivery, and
+put the items that remove the most first. `class`
 is one of class:product, class:bug, class:tooling and class:dependency. Each item's `body` (at least 200 characters) says what to change, why (cite the
 evidence: metric buckets, issue numbers, event counts), and how to tell it worked (which metric or
 event should move). Point an item at an existing open bot issue with `existing_issue` rather than

@@ -213,6 +213,10 @@ The tasks line, printed once after WiFi first comes up, names every task pinned 
 
 The relay task (`main/tasks.h`), ESP-IDF's WiFi, `tcpip`, event loop and timer tasks are on core 0.
 
+## Sensitive paths
+
+Code on a sensitive path (`agents/sensitive-paths.txt`) gets the security review after the firmware review, and a spec that changes it names the path in its interfaces and files section. New firmware code that uses WiFi, sockets, TLS, HTTP or the crypto library sits under a directory named `net`, `relay` or `provisioning`, which the list matches. The flat files `main/net.*` and `main/relay.*`, and the portable `pc_net*` and `pc_cbor*` of `components/panelator_core/`, are matched by name. The HIL harness, `tools/hil/`, is sensitive as a whole, since it handles the rig's WiFi passphrase and the stub's TLS key. A test (`tools/scheduler/test/profiles.test.ts`) fails when a source under `firmware/` that includes a network or TLS header is on no listed path.
+
 ## Host checks
 
 `firmware/scripts/check-host.sh` needs `cmake`, a C compiler, `clang-format-18` and `clang-tidy-18`. It runs clang-format over every `.c`, `.h`, `.cpp` and `.hpp` (outside `build/`, `third_party/` and `managed_components/`), builds `test/host/` with `-Wall -Wextra -Werror` and the address and undefined-behaviour sanitizers, runs clang-tidy over the portable components and their tests, and runs `ctest` (Unity, vendored under `test/host/third_party/unity/`). Logic goes in components that include no ESP-IDF header (`components/panelator_core/`), where this covers it; `main/` stays thin glue.

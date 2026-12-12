@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { type Deps, handle, type Req } from "../api/handlers.ts";
+import { type Deps, handle, type Req, STATE_MAX_BYTES } from "../api/handlers.ts";
 import { MemoryTable } from "../api/table.ts";
 
 const KEY = "scheduler-key";
@@ -234,5 +234,36 @@ describe("routes (AC-5, AC-6)", () => {
     expect(
       (await handle(s.d, s.req("POST", "/changes/9/result", { headers: auth(), body: '{"status":"applied"}' }))).status,
     ).toBe(404);
+  });
+});
+
+describe("a snapshot the table cannot hold (spec 219 AC-6)", () => {
+  // A body whose stringified size is exactly `n` bytes.
+  const sized = (n: number) => JSON.stringify({ pad: "p".repeat(n - '{"pad":""}'.length) });
+  it("is answered 413 and leaves the stored snapshot and its age as they were", async () => {
+    const s = setup();
+    const { cookie } = await s.signIn();
+    const h = { host: "c.example", cookie: `session=${cookie}` };
+    expect((await handle(s.d, s.req("PUT", "/state", { headers: auth(), body: '{"a":1}' }))).status).toBe(200);
+    s.tick(5000);
+    const r = await handle(s.d, s.req("PUT", "/state", { headers: auth(), body: sized(STATE_MAX_BYTES + 1) }));
+    expect(r.status).toBe(413);
+    expect(r.body).toBe("snapshot too large: over 390000 bytes");
+    s.tick(5000);
+    const g = JSON.parse((await handle(s.d, s.req("GET", "/state", { headers: h }))).body);
+    expect(g).toMatchObject({ snapshot: { a: 1 }, age_s: 10 });
+  });
+  it("stores a snapshot of exactly STATE_MAX_BYTES", async () => {
+    const s = setup();
+    const body = sized(STATE_MAX_BYTES);
+    expect(Buffer.byteLength(body)).toBe(390000);
+    expect((await handle(s.d, s.req("PUT", "/state", { headers: auth(), body }))).status).toBe(200);
+    expect((await s.table.getState())?.snapshot).toEqual(JSON.parse(body));
+  });
+  it("answers 401 without the key whatever the size", async () => {
+    const s = setup();
+    const body = sized(STATE_MAX_BYTES + 10);
+    expect((await handle(s.d, s.req("PUT", "/state", { headers: auth("wrong"), body }))).status).toBe(401);
+    expect((await handle(s.d, s.req("PUT", "/state", { headers: { host: "c.example" }, body }))).status).toBe(401);
   });
 });

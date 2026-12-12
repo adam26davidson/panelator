@@ -77,7 +77,7 @@ where an AC needs a subscriber).
   `agents/standing/` as of this spec is such a registry), when a tick runs,
   then `gh.checks` is not called, no `main-checks.json` is written, and
   the tick's `errors` carries no `main checks:` entry.
-- AC-2. **A subscriber turns the watcher on.** Given a registry in which
+- AC-2. Amended by [220-yanked-crate-warns-in-pr-checks](../220-yanked-crate-warns-in-pr-checks/spec.md) AC-5: the watcher's read also covers the configured `watched_checks`, and a failed watched check appends the event as a failed required check does. **A subscriber turns the watcher on.** Given a registry in which
   one agent subscribes, when a tick runs, then `gh.checks` is called once
   with the SHA of `origin/main` and the configured `required_checks`, and
   a failed required check appends one `ci_failure_main` event to that

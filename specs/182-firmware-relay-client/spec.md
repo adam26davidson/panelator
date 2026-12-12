@@ -201,7 +201,7 @@ AC-17 on the runner.
   fake random source: the ceilings for attempts 1 to 8 (1, 2, 4, 8, 16, 30,
   30, 30 seconds), both ends of the range for each, no overflow at attempt
   2^31, and the reset.
-- AC-7. **The traffic: filler up, well-formed CBOR down, never
+- AC-7. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-5 and AC-6: the first frame of every connection is the hello, the filler's default rate is 0, a received frame is decoded as a backend message, and the receive buffer is PSRAM's with `max_down` 65536 by default. **The traffic: filler up, well-formed CBOR down, never
   interpreted.** While the connection is up:
   - *Up.* The relay task sends one binary frame every `1/up_rate` seconds
     on the deadline grid of spec 123 AC-9's pacing rule (a frame whose
@@ -318,7 +318,7 @@ AC-17 on the runner.
   failing window fails the test with the window's two lines
   and the baseline's. Given `frame-rate` had no window (it was skipped), the
   relay tests judge no rendering and say so in their message.
-- AC-15. **Five HIL tests,** after `runtime-steady`, in this order. Each is
+- AC-15. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-18: what the stub received includes each connection's hello, and the rig's image is built with the filler's rate 5. **Five HIL tests,** after `runtime-steady`, in this order. Each is
   skipped with a message when the line or test it starts from did not
   succeed, and fails with the lines seen and the stub's events otherwise.
   - `wifi-join`: within the `wifi` timeout the net line says `config=ok`

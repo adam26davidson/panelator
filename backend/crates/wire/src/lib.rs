@@ -7,6 +7,7 @@
 //! unknown fields, and has a `validate` that checks every limit its schema states and the rules the
 //! schema cannot state, so a value that passes `validate` validates against its schema.
 
+pub mod api;
 mod canonical;
 pub mod emit;
 pub mod fixtures;
@@ -23,7 +24,10 @@ pub use message::{
     RelayMessage, decode_backend_message, decode_board_message, encode,
 };
 pub use problem::Problem;
-pub use screen::{Panel, Placement, ScreenConfig, WidgetRef, check_placement_size};
+pub use screen::{
+    MAX_MESSAGE_BYTES, MAX_PLACEMENTS, Panel, Placement, ScreenConfig, WidgetRef,
+    check_placement_size,
+};
 pub use version::is_version;
 
 /// The command that writes `schemas/product/` and the generated TypeScript again.

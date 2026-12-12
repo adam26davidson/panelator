@@ -1,0 +1,13 @@
+# The context of backend/Dockerfile (spec 217 AC-21): only what the image is built from.
+*
+!rust-toolchain.toml
+!backend/
+!widgets/
+# Never build output, dependencies or history, wherever they are.
+target/
+**/target/
+node_modules/
+**/node_modules/
+.git/
+firmware/build/
+**/build/

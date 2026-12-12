@@ -130,7 +130,7 @@ records as chain stages.
   section 4: a `finding_queued` event alone makes an agent due only once
   `standing.event_debounce` has passed since its last run, and a first attempt
   ending `result: invalid` gets one repair turn before it counts as a failure.)
-- AC-4. **Events wake agents.** The scheduler emits these events in code,
+- AC-4. Amended by [220-yanked-crate-warns-in-pr-checks](../220-yanked-crate-warns-in-pr-checks/spec.md) AC-5: `ci_failure_main` is also emitted for a failed check named in `watched_checks`, which no PR requires. **Events wake agents.** The scheduler emits these events in code,
   each with a payload: `merge` (an issue PR or spec PR merged: issue, PR,
   SHA), `finding_queued` (lines appended to the findings queue: the count),
   `issue_abandoned` (spec 006 AC-5: the issue), `maintainer_reply` (spec 006
@@ -260,7 +260,7 @@ records as chain stages.
   value, not the file. Given the parameter is locked by the maintainer, then
   a later change to the interval in the agent's file changes the default
   only; the value stays.
-- AC-14. Amended by [063-pipeline-stopping-finding-ranks-first](../063-pipeline-stopping-finding-ranks-first/spec.md) AC-4: after the maintainer's priority label and before the preferred kind, an issue carrying the configured stops-pipeline label ranks first. **The shortlist ranks by the work share.** An eligible issue is
+- AC-14. Amended by [223-bottleneck-items-rank-ahead-of-age](../223-bottleneck-items-rank-ahead-of-age/spec.md) AC-1: inside each kind of work, an issue carrying the configured bottleneck label ranks before one without it, and oldest first decides after that. Amended by [063-pipeline-stopping-finding-ranks-first](../063-pipeline-stopping-finding-ranks-first/spec.md) AC-4: after the maintainer's priority label and before the preferred kind, an issue carrying the configured stops-pipeline label ranks first. **The shortlist ranks by the work share.** An eligible issue is
   classified as `system` or `product` work: `product` when its spec (read on
   `origin/main`, as the gates read it) has a `Parent:` chain ending at
   `docs/product-spec.md`, `system` when it ends at

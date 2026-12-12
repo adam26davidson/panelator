@@ -1,0 +1,10 @@
+{
+  "error": "invalid",
+  "message": "the screen config has 1 problem",
+  "problems": [
+    {
+      "pointer": "/config/placements/0/widget",
+      "message": "example/digital-clock 1.0.0 is not in the catalogue"
+    }
+  ]
+}

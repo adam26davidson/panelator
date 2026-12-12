@@ -359,24 +359,25 @@ pub fn all() -> Vec<Fixture> {
         cbor_bytes(&telemetry),
     ));
     out.push(reject(
-        "config-push-65-placements.cbor",
+        "config-push-17-placements.cbor",
         BACKEND_MESSAGE_SCHEMA,
         "limit",
-        encode(&push(sixty_five())),
+        encode(&push(seventeen())),
     ));
     out.extend(rejected_json());
+    out.extend(api_fixtures());
     out.sort_by(|a, b| a.file.cmp(&b.file));
     out
 }
 
-/// A board screen of 65 one-LED placements, one more than a screen holds.
-fn sixty_five() -> BoardScreen {
+/// A board screen of 17 one-LED placements, one more than a screen holds.
+fn seventeen() -> BoardScreen {
     BoardScreen {
         panel: Panel {
             width: 128,
             height: 64,
         },
-        placements: (0..65u16)
+        placements: (0..17u16)
             .map(|i| BoardPlacement {
                 id: format!("p{i}"),
                 widget: WidgetRef {
@@ -434,5 +435,138 @@ fn rejected_json() -> Vec<Fixture> {
             "validate",
             pretty(&manifest(&too_big)),
         ),
+    ]
+}
+
+/// One accepted JSON fixture of each API body (spec 217 AC-13).
+#[allow(clippy::too_many_lines)] // one value per fixture, written out
+fn api_fixtures() -> Vec<Fixture> {
+    use crate::api::{
+        ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardApplied, BoardList, Screen,
+        ScreenList, ScreenSummary, ScreenWrite, WidgetList,
+    };
+    use crate::emit::{
+        API_APPLIED_SCREEN_SCHEMA, API_APPLY_REQUEST_SCHEMA, API_APPLY_RESULT_SCHEMA,
+        API_BOARD_LIST_SCHEMA, API_BOARD_SCHEMA, API_ERROR_SCHEMA, API_SCREEN_LIST_SCHEMA,
+        API_SCREEN_SCHEMA, API_SCREEN_WRITE_SCHEMA, API_WIDGET_LIST_SCHEMA,
+    };
+    const BOARD_ID: &str = "0b7c6f1e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
+    const SCREEN_ID: &str = "5f4e3d2c-1b0a-4f9e-8d7c-6b5a49382716";
+    const AT: &str = "2026-12-10T09:30:00Z";
+    let config = screen_configs()
+        .into_iter()
+        .find(|(stem, _)| *stem == "screen-config-one-placement")
+        .expect("the one-placement fixture")
+        .1;
+    let board = Board {
+        id: BOARD_ID.into(),
+        name: "kitchen".into(),
+        firmware_version: "0.4.1".into(),
+        panel: config.panel.clone(),
+        connected: true,
+        last_hello_at: AT.into(),
+        applied: Some(BoardApplied {
+            screen_id: Some(SCREEN_ID.into()),
+            applied_at: AT.into(),
+        }),
+    };
+    let mut away = board.clone();
+    away.id = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d".into();
+    away.name = "hall".into();
+    away.connected = false;
+    away.applied = None;
+    let screen = Screen {
+        id: SCREEN_ID.into(),
+        board_id: BOARD_ID.into(),
+        name: "Morning".into(),
+        revision: 3,
+        config: config.clone(),
+        created_at: "2026-12-09T18:00:00Z".into(),
+        updated_at: AT.into(),
+    };
+    let mut stale = ApiError::new("stale", "the screen is at revision 4, not 3");
+    stale.revision = Some(4);
+    let mut invalid = ApiError::new("invalid", "the screen config has 1 problem");
+    invalid.problems = Some(vec![crate::Problem::new(
+        "/config/placements/0/widget",
+        "example/digital-clock 1.0.0 is not in the catalogue",
+    )]);
+    vec![
+        accept_json(
+            "api-board-list.json",
+            API_BOARD_LIST_SCHEMA,
+            pretty(&BoardList {
+                boards: vec![away, board.clone()],
+            }),
+        ),
+        accept_json("api-board.json", API_BOARD_SCHEMA, pretty(&board)),
+        accept_json(
+            "api-screen-list.json",
+            API_SCREEN_LIST_SCHEMA,
+            pretty(&ScreenList {
+                screens: vec![ScreenSummary {
+                    id: SCREEN_ID.into(),
+                    name: "Morning".into(),
+                    revision: 3,
+                    updated_at: AT.into(),
+                    applied: true,
+                }],
+            }),
+        ),
+        accept_json("api-screen.json", API_SCREEN_SCHEMA, pretty(&screen)),
+        accept_json(
+            "api-screen-write.json",
+            API_SCREEN_WRITE_SCHEMA,
+            pretty(&ScreenWrite {
+                name: "Morning".into(),
+                config: config.clone(),
+                revision: None,
+            }),
+        ),
+        accept_json(
+            "api-screen-write-revision.json",
+            API_SCREEN_WRITE_SCHEMA,
+            pretty(&ScreenWrite {
+                name: "Morning".into(),
+                config: config.clone(),
+                revision: Some(3),
+            }),
+        ),
+        accept_json(
+            "api-apply-request.json",
+            API_APPLY_REQUEST_SCHEMA,
+            pretty(&ApplyRequest { revision: 3 }),
+        ),
+        accept_json(
+            "api-apply-result.json",
+            API_APPLY_RESULT_SCHEMA,
+            pretty(&ApplyResult {
+                applied_at: AT.into(),
+                pushed: true,
+            }),
+        ),
+        accept_json(
+            "api-applied-screen.json",
+            API_APPLIED_SCREEN_SCHEMA,
+            pretty(&AppliedScreen {
+                screen_id: Some(SCREEN_ID.into()),
+                applied_at: AT.into(),
+                config,
+            }),
+        ),
+        accept_json(
+            "api-widget-list.json",
+            API_WIDGET_LIST_SCHEMA,
+            pretty(&WidgetList {
+                widgets: manifests().into_iter().map(|(_, m)| m).collect(),
+            }),
+        ),
+        accept_json(
+            "api-error.json",
+            API_ERROR_SCHEMA,
+            pretty(&ApiError::new("not_found", "no board has that id")),
+        ),
+        accept_json("api-error-stale.json", API_ERROR_SCHEMA, pretty(&stale)),
+        accept_json("api-error-invalid.json", API_ERROR_SCHEMA, pretty(&invalid)),
     ]
 }

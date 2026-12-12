@@ -33,7 +33,8 @@ export const Icon: Record<
   | "sliders"
   | "question"
   | "chart"
-  | "github",
+  | "github"
+  | "clock",
   I
 > = {
   chevron: (s) => svg(<path d="m9 6 6 6-6 6" />, s),
@@ -55,6 +56,14 @@ export const Icon: Record<
       s,
     ),
   check: (s) => svg(<path d="m5 12 5 5 9-10" />, s),
+  clock: (s) =>
+    svg(
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" />
+      </>,
+      s,
+    ),
   x: (s) =>
     svg(
       <>

@@ -6,7 +6,16 @@ backend/**/provisioning/**
 backend/**/relay/**
 firmware/**/provisioning/**
 firmware/**/wasm/**
+# the firmware's networking and relay code (process-spec section 5: the relay): directories for code written later, file names for the flat files of spec 182
+firmware/**/net/**
+firmware/**/relay/**
+firmware/**/net.*
+firmware/**/relay.*
+firmware/**/pc_net*
+firmware/**/pc_cbor*
 tools/scheduler/
+# the HIL harness runs on the rig's host and handles the rig's WiFi passphrase and the stub's TLS key (spec 182 AC-17)
+tools/hil/
 agents/
 .github/
 # the charter and the maintainer's recorded decisions (spec 006 AC-10)

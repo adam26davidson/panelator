@@ -14,23 +14,99 @@ relay is `crates/relay/`.
 
 | Crate | What it is |
 |---|---|
-| `crates/relay/` | The WebSocket relay stub of spec 111, test equipment for the runtime spike. See its [README](crates/relay/README.md). |
+| `crates/relay/` | The relay service of spec 217 (the endpoint a board dials, its hello and config push) and the WebSocket relay stub of spec 111, the HIL rig's traffic generator. See its [README](crates/relay/README.md). |
+| `crates/screens/` | The screen store of spec 217: boards, their screens and each board's applied screen in Postgres, its migrations and every SQL statement. See its [README](crates/screens/README.md). |
+| `crates/server/` | The backend itself, the binary `panelator-backend` (spec 217): the process, the HTTP API, the widget catalogue and the wiring of the store to the relay. See its [README](crates/server/README.md). |
 | `crates/wire/` | The wire types of spec 210: screen config, widget manifest and relay messages, their rules and CBOR form, and the emitter of the generated `schemas/product/`. See its [README](crates/wire/README.md). |
 
 ## Checks
 
 ```
-backend/check.sh               # fmt, clippy pedantic as errors, cargo-deny, cargo-nextest, release build
+backend/check.sh               # fmt, clippy pedantic as errors, cargo-deny, migrations, sqlx prepare --check,
+                               # cargo-nextest against a Postgres, release builds
 backend/build-relay-stub.sh    # builds the stub in release mode, prints the binary's path
+backend/dev-db.sh              # a throwaway Postgres in Docker; prints its URL, removed when you stop the script
+backend/compose-smoke.sh       # starts compose.yaml once, checks /healthz and GET /api/v0/boards, removes it all
 ```
 
-Both run from any directory. You need the toolchain `rust-toolchain.toml` pins (rustup installs it on
-first use), `cargo-nextest` 0.9.152 and `cargo-deny` 0.22.0 (the versions `.github/workflows/ci.yml`
-installs):
+A crate version yanked upstream is a warning in the cargo-deny step; `tools/check-yanked.sh`, run daily
+on `main` by `.github/workflows/yanked.yml`, is what fails for one (spec 220).
+
+All run from any directory. You need the toolchain `rust-toolchain.toml` pins (rustup installs it on
+first use), `cargo-nextest` 0.9.152, `cargo-deny` 0.22.0 and `sqlx-cli` 0.9.1 (the versions
+`.github/workflows/ci.yml` installs), and Docker:
 
 ```
 cargo install --locked --version 0.9.152 cargo-nextest
 cargo install --locked --version 0.22.0 cargo-deny
+cargo install --locked --version 0.9.1 sqlx-cli --no-default-features --features postgres,rustls
 ```
 
-CI's `test` job runs `backend/check.sh` and uploads the stub as the artifact `relay-stub`.
+The build, clippy and the release builds run with `SQLX_OFFLINE=true`: the queries are checked
+against the committed data in `backend/.sqlx/`, so the workspace builds with no database. The tests
+need a real Postgres: `check.sh` uses `DATABASE_URL` when it is set, and otherwise starts one with
+`dev-db.sh` under a name of its own and removes it when it exits, however it exits. With neither it
+fails naming both. `pnpm test` runs none of this.
+
+CI's `test` job runs `backend/check.sh`, uploads the stub as the artifact `relay-stub`, and runs
+`backend/compose-smoke.sh`.
+
+## The database
+
+To work on the store or the server, start a database and point `DATABASE_URL` at it:
+
+```
+backend/dev-db.sh                       # prints postgres://panelator:panelator@127.0.0.1:<port>/panelator
+export DATABASE_URL=<that URL>
+cargo sqlx migrate run --source backend/crates/screens/migrations
+cargo nextest run --manifest-path backend/Cargo.toml --workspace
+```
+
+**A migration** is a new file in `crates/screens/migrations/`, named `<UTC timestamp>_<what>.sql`
+(`cd backend && cargo sqlx migrate add --source crates/screens/migrations <what>` writes one). A migration that has merged to `main` is never edited:
+a change is always a new file.
+
+**After changing a query** (or adding one) in `crates/screens/src/`, refresh the offline data with the
+database migrated and commit `backend/.sqlx/`:
+
+```
+cd backend && cargo sqlx prepare --workspace -- --all-targets
+```
+
+`check.sh` fails at its prepare check when the data is missing or stale.
+
+## Running it with Docker Compose
+
+`compose.yaml` runs the backend (built from `Dockerfile`, the repository root as context) and
+Postgres; it is the file later given to self-hosters. The database's data is in a named volume and
+its port is published nowhere.
+
+```
+POSTGRES_PASSWORD=<a password> docker compose -f backend/compose.yaml up --build -d
+curl http://127.0.0.1:8080/healthz
+```
+
+Variables: `POSTGRES_PASSWORD` (required), `PANELATOR_PUBLISH` (where the backend's port is
+published, default `127.0.0.1:8080`), `PANELATOR_ALLOWED_ORIGINS`, `PANELATOR_LOG_LEVEL`, and
+`PANELATOR_TLS_CERT` with `PANELATOR_TLS_KEY`. The backend authenticates nobody yet: keep it on a
+loopback address or a network you trust (see `crates/server/README.md`).
+
+**A certificate.** A board connects only over TLS. To serve TLS from the container, mount a
+directory holding the PEM certificate (with its chain) and key, and name the files as the container
+sees them, for example in a `compose.override.yaml` beside `compose.yaml`:
+
+```yaml
+services:
+  backend:
+    volumes:
+      - ./certs:/certs:ro
+```
+
+```
+PANELATOR_TLS_CERT=/certs/server.pem PANELATOR_TLS_KEY=/certs/server.key \
+POSTGRES_PASSWORD=<a password> docker compose -f backend/compose.yaml -f backend/compose.override.yaml up -d
+```
+
+The container's health check (`panelator-backend health`) then asks over https, trusting exactly
+that certificate. The key must be readable by the container's user (uid 10001). `panelator-relay-stub
+gen-cert` makes a certificate and key for a development machine or the rig.

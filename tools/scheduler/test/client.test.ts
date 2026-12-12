@@ -221,6 +221,18 @@ describe("pull requests, checks, merge (AC-14)", () => {
     expect(excerpt.split("\n")).toHaveLength(50);
     expect(excerpt.endsWith("line 299")).toBe(true);
   });
+  it("names the first failed step of a job (spec 229 AC-1)", async () => {
+    const { c } = client([{ method: "GET", path: /^\/repos\/o\/r\/actions\/jobs\/7$/, reply: () => ({ status: 200, body: { steps: [{ name: "Set up job", conclusion: "success" }, { name: "Run sdk/rust/check.sh", conclusion: "failure" }, { name: "Post", conclusion: "failure" }] } }) }]);
+    expect(await c.failedStep(7)).toBe("Run sdk/rust/check.sh");
+  });
+  it("gives null for a job with no failed step", async () => {
+    const { c } = client([{ method: "GET", path: /^\/repos\/o\/r\/actions\/jobs\/7$/, reply: () => ({ status: 200, body: { steps: [{ name: "a", conclusion: "success" }] } }) }]);
+    expect(await c.failedStep(7)).toBeNull();
+  });
+  it("rejects when the job read fails", async () => {
+    const { c } = client([{ method: "GET", path: /^\/repos\/o\/r\/actions\/jobs\/7$/, reply: () => ({ status: 404, body: { message: "Not Found" } }) }]);
+    await expect(c.failedStep(7)).rejects.toThrow();
+  });
   it("decodes a binary (octet-stream) job log before taking the tail", async () => {
     const text = Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n");
     const gh = mockGitHub([]);

@@ -2,7 +2,7 @@ import { readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizeChainState } from "../chain/machine.ts";
 import type { Action, ChainEvent, ChainState } from "../chain/types.ts";
-import type { AgentStageName } from "../types.ts";
+import type { AgentStageName, CriterionEntry, ReviewFinding } from "../types.ts";
 import { validate } from "../schema/validate.ts";
 import type { StatePaths } from "./paths.ts";
 
@@ -26,8 +26,20 @@ export interface Claim {
    * run checks the result again instead of running the stage again. Every transition clears it.
    */
   stageRun?: StageRunRecord;
+  /** Spec 228 AC-3: the last normal review's record, handed to the next review of the same pull request and profile. */
+  review_record?: ReviewRecord;
   /** Spec 015 AC-5: the claim's consecutive transient failures; the chain is not started again before `retry_at`. */
   outage?: Outage;
+}
+
+export interface ReviewRecord {
+  pr: number;
+  head_sha: string;
+  profile: string;
+  run_id: string;
+  verdict: "approve" | "changes_requested";
+  findings_on_pr: ReviewFinding[];
+  criteria: CriterionEntry[];
 }
 
 export interface StageRunRecord {

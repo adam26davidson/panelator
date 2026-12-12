@@ -1,0 +1,16 @@
+{
+  "abi": "0.1",
+  "panel": { "width": 128, "height": 64 },
+  "start_unix_ms": 1805007598000,
+  "utc_offset_s": 3600,
+  "ticks": [0, 120],
+  "assets": [],
+  "placements": [
+    { "module": "clock", "x": 0, "y": 0, "width": 64, "height": 16, "z": 0, "opacity": 255, "config": {"timezone":"board"}, "seed": 1 },
+    { "module": "clock", "x": 64, "y": 0, "width": 64, "height": 16, "z": 0, "opacity": 255, "config": {"timezone":"UTC"}, "seed": 2 },
+    { "module": "clock", "x": 0, "y": 16, "width": 64, "height": 16, "z": 0, "opacity": 255, "config": {"timezone":"America/New_York"}, "seed": 3 },
+    { "module": "clock", "x": 64, "y": 16, "width": 64, "height": 16, "z": 0, "opacity": 255, "config": {"timezone":"Asia/Kolkata"}, "seed": 4 },
+    { "module": "clock", "x": 0, "y": 32, "width": 64, "height": 16, "z": 0, "opacity": 255, "config": {"timezone":"Australia/Lord_Howe"}, "seed": 5 },
+    { "module": "clock", "x": 64, "y": 32, "width": 64, "height": 16, "z": 0, "opacity": 255, "config": {"timezone":"Mars/Olympus"}, "seed": 6 }
+  ]
+}

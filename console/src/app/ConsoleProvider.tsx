@@ -7,6 +7,8 @@ type Freshness = "fresh" | "stale" | "offline" | "loading";
 
 export type View =
   | { status: "loading"; fresh: Freshness }
+  /** Spec 221 AC-6: `GET /state` answered and holds no snapshot yet; offline when a later poll failed (AC-8). */
+  | { status: "waiting"; fresh: "waiting" | "offline" }
   | { status: "signed-out"; fresh: Freshness }
   | { status: "ready"; fresh: Freshness; snapshot: ConsoleState; ageS: number; now: number };
 
@@ -55,7 +57,8 @@ export function ConsoleProvider({
   const view = useMemo<View>(() => {
     if (q.error instanceof Unauthorized) return { status: "signed-out", fresh: "loading" };
     const snap = q.data?.snapshot;
-    if (!q.data || !snap) return { status: "loading", fresh: q.isError ? "offline" : "loading" };
+    if (!q.data) return { status: "loading", fresh: q.isError ? "offline" : "loading" };
+    if (!snap) return { status: "waiting", fresh: q.isError ? "offline" : "waiting" };
     const ageS = (q.data.age_s ?? 0) + Math.max(0, (now - q.data.fetchedAt) / 1000);
     const fresh: Freshness = q.isError ? "offline" : ageS > 3 * snap.tick_s ? "stale" : "fresh";
     return { status: "ready", fresh, snapshot: snap, ageS, now };

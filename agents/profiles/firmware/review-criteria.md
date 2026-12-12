@@ -27,9 +27,10 @@ evidence. Judge from what you can read, and name what you could not judge in
    change only as the spec says, and no step of the required `test` job is
    removed or weakened.
 7. The PR edits nothing outside the plan's file scope (lockfiles and
-   `schemas/` excepted). A change under `firmware/**/provisioning/**` or
-   `firmware/**/wasm/**` is a sensitive path and also gets the security
-   review.
+   `schemas/` excepted). A change on a sensitive path
+   (`agents/sensitive-paths.txt`: under `firmware/`, the provisioning, WASM
+   host, networking and relay code; and the HIL harness, `tools/hil/`) also
+   gets the security review.
 
 Judge only against these criteria and the spec's acceptance criteria. Every
 finding cites the criterion and the file and line.

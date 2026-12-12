@@ -101,7 +101,7 @@ text for the other hosts and this section is what the document must say.
 
 **The document and the module**
 
-- AC-1. **The document.** Given `docs/widget-abi.md`, then it states, each
+- AC-1. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-11: the document also has a heading "The manifest", and "Not in 0.1" no longer names the manifest file or placements of another size than the declared one. **The document.** Given `docs/widget-abi.md`, then it states, each
   under its own heading: the version (AC-2); the module's form and limits
   (AC-3); the exports (AC-4); the imports as one table with module name,
   function name, parameter types, result type and meaning (AC-6 to AC-10);
@@ -138,7 +138,7 @@ text for the other hosts and this section is what the document must say.
   `runtime-spike-measurement`)*. Given a module that breaks any of these,
   when the host loads it, then the load fails with an error naming the rule
   and the offending import, export or feature.
-- AC-4. **Exports.** Besides `memory`, a module exports exactly these
+- AC-4. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-11: a module's manifest, where it has one, states the same ABI version and rate, and its default size is the declared size. **Exports.** Besides `memory`, a module exports exactly these
   functions; a missing one or a wrong signature fails the load, naming it.
 
   | Export | Signature | Meaning |
@@ -241,7 +241,7 @@ text for the other hosts and this section is what the document must say.
 
 **The test host and the conformance material**
 
-- AC-11. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-4: a panel is 1 to 16384 a side and a placement 1 to 4096, and a host refuses a scene outside them. **Scenes, stepping and composition.** A scene is a JSON file under
+- AC-11. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-12: a placement's `module` is any module's name, the built-in clock's as well as a spike module's. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-4: a panel is 1 to 16384 a side and a placement 1 to 4096, and a host refuses a scene outside them. **Scenes, stepping and composition.** A scene is a JSON file under
   `sdk/conformance/scenes/` with: `abi` (`"0.1"`); `panel` (`width`,
   `height`: any size, product spec 2); `start_unix_ms`; `utc_offset_s`;
   `ticks`, the ascending list of ticks to capture; `assets` (each `name`,
@@ -268,7 +268,7 @@ text for the other hosts and this section is what the document must say.
   per run), ends the run with an error naming the placement, the export and
   the tick; no frame is written for that tick or later. Given the same
   scene and modules, then two runs produce byte-identical output.
-- AC-12. **The conformance directory.** `sdk/conformance/` holds
+- AC-12. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-12: the directory also holds the clock's four scenes and their golden frames. **The conformance directory.** `sdk/conformance/` holds
   `README.md` (what each part is, how another host uses it, how frames are
   regenerated); `fonts/spleen-5x8.bdf` and `fonts/spleen-8x16.bdf`,
   unmodified from one named upstream Spleen release, with its licence file
@@ -283,7 +283,7 @@ text for the other hosts and this section is what the document must say.
   read PNG compares against. A host test fails when a PNG's pixels and its
   hash disagree, when a golden file exists for a tick the scene does not
   capture, or when one is missing.
-- AC-13. **Building the modules.** `rust-toolchain.toml` at the repository
+- AC-13. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-10: the script also builds the clock to `target/widgets/clock.wasm`. **Building the modules.** `rust-toolchain.toml` at the repository
   root pins one stable Rust release by full version with the components
   `rustfmt` and `clippy` and the target `wasm32-unknown-unknown` (given the
   file already exists when this is implemented, then it is kept and the
