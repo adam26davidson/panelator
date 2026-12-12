@@ -30,8 +30,7 @@ const declarations = (css: string): Map<string, string[]> => {
   }
   return out;
 };
-const colours = (css: string) =>
-  new Map([...declarations(css)].filter(([name]) => name.startsWith("--color-")));
+const colours = (css: string) => new Map([...declarations(css)].filter(([name]) => name.startsWith("--color-")));
 
 const LITERAL = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![0-9a-f])|\b(?:rgba?|hsla?)\(/gi;
 const NEW_TOKENS: Record<string, string> = {
@@ -44,7 +43,10 @@ describe("the console's colours come from tokens (spec 215)", () => {
   it("has no colour literal outside a token declaration", () => {
     const stripped = (css: string) => css.replace(/--[\w-]+\s*:[^;]*;/g, "");
     const found: string[] = [];
-    for (const [file, css] of [[KIT, kitCss()], [STYLES, read(STYLES)]] as const) {
+    for (const [file, css] of [
+      [KIT, kitCss()],
+      [STYLES, read(STYLES)],
+    ] as const) {
       for (const lit of stripped(css).match(LITERAL) ?? []) found.push(`${file}: ${lit}`);
     }
     expect(found).toEqual([]);
