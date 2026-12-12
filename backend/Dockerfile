@@ -23,7 +23,12 @@ RUN mkdir -p /out/manifests \
     done
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin panelator
+# The binary trusts the system's roots for the SMTP server and for Google's and GitHub's HTTPS calls
+# (spec 231), and this image ships none.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin panelator
 COPY --from=build /out/panelator-backend /usr/local/bin/panelator-backend
 COPY --from=build /out/manifests /usr/share/panelator/manifests
 ENV PANELATOR_MANIFESTS=/usr/share/panelator/manifests \

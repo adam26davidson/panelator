@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Account",
+  "description": "The signed-in account (spec 231 AC-13).",
+  "type": "object",
+  "properties": {
+    "created_at": {
+      "description": "When it was created, RFC 3339 in UTC.",
+      "type": "string"
+    },
+    "email": {
+      "description": "Its address, lower-cased.",
+      "type": "string"
+    },
+    "id": {
+      "description": "The account's id, a UUID.",
+      "type": "string"
+    },
+    "logins": {
+      "description": "`email` and the providers it has an identity for, in that order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LoginKind"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "email",
+    "created_at",
+    "logins"
+  ],
+  "$defs": {
+    "LoginKind": {
+      "description": "How an account can sign in (spec 231 AC-13).",
+      "oneOf": [
+        {
+          "description": "A mailed link.",
+          "type": "string",
+          "const": "email"
+        },
+        {
+          "description": "Google.",
+          "type": "string",
+          "const": "google"
+        },
+        {
+          "description": "GitHub.",
+          "type": "string",
+          "const": "github"
+        }
+      ]
+    }
+  }
+}

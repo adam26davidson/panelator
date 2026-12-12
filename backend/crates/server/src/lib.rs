@@ -1,14 +1,17 @@
 //! The backend of spec 217: `panelator-backend serve` runs the HTTP API and the relay endpoint over
 //! one listener, on the screen store; `panelator-backend health` asks a running one for its health.
 //!
-//! The backend authenticates nobody until the account and board identity children: anyone who can
-//! reach its address can read and change every screen and connect as any board.
+//! The API is behind a session (spec 231): a person signs in with an emailed link, Google or GitHub.
+//! Boards belong to no account until the board identity child: every signed-in account can read and
+//! change every screen, and anyone who can reach the address can connect as any board.
 
+pub mod accounts;
 pub mod api;
 mod board_store;
 pub mod catalogue;
 pub mod health;
 pub mod listener;
+pub mod login;
 
 use std::ffi::OsString;
 use std::net::SocketAddr;
@@ -17,12 +20,17 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use accounts::ServerStore;
 use clap::{Parser, Subcommand, ValueEnum};
+use panelator_auth::{Auth, AuthConfig, Providers};
 use panelator_relay::service::{Relay, RelayConfig};
 use panelator_screens::Store;
 use tracing_subscriber::filter::LevelFilter;
 
 pub use board_store::RelayStore;
+
+/// How often the sign-in records are swept (spec 231 AC-15).
+pub const SWEEP_EVERY: Duration = Duration::from_secs(3600);
 
 /// How long `serve` waits for the database to accept connections.
 pub const DATABASE_WAIT: Duration = Duration::from_secs(30);
@@ -79,6 +87,8 @@ pub struct ServeArgs {
     /// trace, debug, info, warn or error.
     #[arg(long, env = "PANELATOR_LOG_LEVEL", value_enum, default_value = "info")]
     log_level: Level,
+    #[command(flatten)]
+    login: login::LoginArgs,
 }
 
 /// The options of `health` (AC-5).
@@ -96,7 +106,7 @@ pub struct HealthArgs {
 #[derive(Subcommand, Debug)]
 enum Command {
     /// Run the backend.
-    Serve(ServeArgs),
+    Serve(Box<ServeArgs>),
     /// Exit 0 when the backend answers 200 within 5 seconds, 1 otherwise.
     Health(HealthArgs),
 }
@@ -131,7 +141,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         }
     };
     match cli.command {
-        Command::Serve(args) => runtime.block_on(serve(args)),
+        Command::Serve(args) => runtime.block_on(serve(*args)),
         Command::Health(args) => runtime.block_on(health::run(
             args.url,
             present(args.tls_cert),
@@ -146,6 +156,7 @@ fn fail(message: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+#[allow(clippy::too_many_lines)] // one start-up sequence, each step a failure that exits 2
 async fn serve(args: ServeArgs) -> ExitCode {
     let level = match args.log_level {
         Level::Trace => LevelFilter::TRACE,
@@ -159,6 +170,10 @@ async fn serve(args: ServeArgs) -> ExitCode {
         .with_max_level(level)
         .with_ansi(false)
         .try_init();
+    let login = match args.login.setup(args.listen) {
+        Ok(l) => l,
+        Err(e) => return fail(&e),
+    };
     let tls = match (present(args.tls_cert), present(args.tls_key)) {
         (Some(cert), Some(key)) => match panelator_relay::tls::load_config(&cert, &key) {
             Ok(c) => Some(c),
@@ -194,13 +209,45 @@ async fn serve(args: ServeArgs) -> ExitCode {
             ..RelayConfig::default()
         },
     );
+    let clock = panelator_auth::system_clock();
+    tracing::info!(
+        "login methods on: email{}{}",
+        if login.google.is_some() {
+            ", google"
+        } else {
+            ""
+        },
+        if login.github.is_some() {
+            ", github"
+        } else {
+            ""
+        }
+    );
+    if !login.smtp {
+        tracing::warn!(
+            "no --smtp-url: login links are written to this log instead of mailed (local mail mode)"
+        );
+    }
+    let auth = Auth::new(
+        ServerStore(store.clone()),
+        login.mailer,
+        AuthConfig {
+            public_url: login.public_url,
+            web_url: login.web_url,
+            google: login.google,
+            github: login.github,
+            providers: Providers::real(),
+            clock: clock.clone(),
+        },
+    );
+    let sweeper = tokio::spawn(accounts::sweep_forever(store.clone(), clock, SWEEP_EVERY));
     let state = api::AppState {
         store,
         relay: relay.clone(),
         catalogue: Arc::new(catalogue),
         allowed_origins: Arc::new(allowed),
     };
-    let server = match listener::Server::bind(args.listen, tls, api::router(state)).await {
+    let server = match listener::Server::bind(args.listen, tls, api::router(state, &auth)).await {
         Ok(s) => s,
         Err(e) => return fail(&format!("cannot listen on {}: {e}", args.listen)),
     };
@@ -209,14 +256,16 @@ async fn serve(args: ServeArgs) -> ExitCode {
     };
     if !addr.ip().is_loopback() {
         tracing::warn!(
-            "listening on {addr}: anyone who can reach this address can read and change every screen and connect as any board; the backend authenticates nobody yet"
+            "listening on {addr}: every account can read and change every screen, and anyone who can reach this address can create an account and connect as any board"
         );
     }
     println!(
         "{{\"event\":\"listening\",\"addr\":\"{addr}\",\"tls\":{}}}",
         server.is_tls()
     );
-    match server.run(stop_signal(), relay).await {
+    let result = server.run(stop_signal(), relay).await;
+    sweeper.abort();
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!("the listener failed: {e}");

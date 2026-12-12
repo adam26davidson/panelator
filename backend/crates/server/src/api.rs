@@ -12,6 +12,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use bytes::Bytes;
+use panelator_auth::{AccountStore, Auth, Mailer};
 use panelator_relay::service::Relay;
 use panelator_screens::{BoardRow, ScreenRow, Store, StoreError};
 use panelator_wire::Problem;
@@ -413,6 +414,10 @@ fn is_preflight(req: &Request) -> bool {
 
 fn cors_headers(headers: &mut HeaderMap, origin: &HeaderValue) {
     headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+        HeaderValue::from_static("true"),
+    );
     headers.insert(header::VARY, HeaderValue::from_static("Origin"));
 }
 
@@ -524,8 +529,13 @@ async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response
     with_cors(next.run(req).await, cors_origin)
 }
 
-/// Every route: the API, `/healthz` and the relay's, behind [`guard`] where AC-7 asks.
-pub fn router(state: AppState) -> Router {
+/// Every route: the API (behind the session of spec 231 AC-12, except the routes of `auth`),
+/// `/healthz` and the relay's, behind [`guard`] where AC-7 asks.
+pub fn router<S, M>(state: AppState, auth: &Auth<S, M>) -> Router
+where
+    S: AccountStore,
+    M: Mailer,
+{
     let api = Router::new()
         .route("/api/v0/boards", get(boards))
         .route("/api/v0/boards/{board}", get(board))
@@ -543,10 +553,12 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v0/boards/{board}/applied", get(applied))
         .route("/api/v0/widgets", get(widgets))
+        .with_state(state.clone())
+        .merge(auth.router())
         .method_not_allowed_fallback(method_not_allowed)
-        .fallback(not_found)
-        .with_state(state.clone());
-    let guarded = api
+        .fallback(not_found);
+    let guarded = auth
+        .protect(api)
         .merge(state.relay.router())
         .layer(middleware::from_fn_with_state(state.clone(), guard));
     Router::new()

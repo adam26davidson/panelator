@@ -442,13 +442,16 @@ fn rejected_json() -> Vec<Fixture> {
 #[allow(clippy::too_many_lines)] // one value per fixture, written out
 fn api_fixtures() -> Vec<Fixture> {
     use crate::api::{
-        ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardApplied, BoardList, Screen,
+        Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardApplied,
+        BoardList, EmailLoginRequest, EmailVerifyRequest, LoginKind, LoginMethods, Screen,
         ScreenList, ScreenSummary, ScreenWrite, WidgetList,
     };
     use crate::emit::{
-        API_APPLIED_SCREEN_SCHEMA, API_APPLY_REQUEST_SCHEMA, API_APPLY_RESULT_SCHEMA,
-        API_BOARD_LIST_SCHEMA, API_BOARD_SCHEMA, API_ERROR_SCHEMA, API_SCREEN_LIST_SCHEMA,
-        API_SCREEN_SCHEMA, API_SCREEN_WRITE_SCHEMA, API_WIDGET_LIST_SCHEMA,
+        API_ACCOUNT_SCHEMA, API_APPLIED_SCREEN_SCHEMA, API_APPLY_REQUEST_SCHEMA,
+        API_APPLY_RESULT_SCHEMA, API_BOARD_LIST_SCHEMA, API_BOARD_SCHEMA,
+        API_EMAIL_LOGIN_REQUEST_SCHEMA, API_EMAIL_VERIFY_REQUEST_SCHEMA, API_ERROR_SCHEMA,
+        API_LOGIN_METHODS_SCHEMA, API_SCREEN_LIST_SCHEMA, API_SCREEN_SCHEMA,
+        API_SCREEN_WRITE_SCHEMA, API_WIDGET_LIST_SCHEMA,
     };
     const BOARD_ID: &str = "0b7c6f1e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
     const SCREEN_ID: &str = "5f4e3d2c-1b0a-4f9e-8d7c-6b5a49382716";
@@ -568,5 +571,38 @@ fn api_fixtures() -> Vec<Fixture> {
         ),
         accept_json("api-error-stale.json", API_ERROR_SCHEMA, pretty(&stale)),
         accept_json("api-error-invalid.json", API_ERROR_SCHEMA, pretty(&invalid)),
+        accept_json(
+            "api-email-login-request.json",
+            API_EMAIL_LOGIN_REQUEST_SCHEMA,
+            pretty(&EmailLoginRequest {
+                email: "person@example.com".into(),
+            }),
+        ),
+        accept_json(
+            "api-email-verify-request.json",
+            API_EMAIL_VERIFY_REQUEST_SCHEMA,
+            pretty(&EmailVerifyRequest {
+                token: "q1w2e3r4t5y6u7i8o9p0a1s2d3f4g5h6j7k8l9z0x1c".into(),
+            }),
+        ),
+        accept_json(
+            "api-login-methods.json",
+            API_LOGIN_METHODS_SCHEMA,
+            pretty(&LoginMethods {
+                email: true,
+                google: true,
+                github: false,
+            }),
+        ),
+        accept_json(
+            "api-account.json",
+            API_ACCOUNT_SCHEMA,
+            pretty(&Account {
+                id: "7d1c2b3a-4e5f-4a6b-8c9d-0e1f2a3b4c5d".into(),
+                email: "person@example.com".into(),
+                created_at: AT.into(),
+                logins: vec![LoginKind::Email, LoginKind::Google],
+            }),
+        ),
     ]
 }

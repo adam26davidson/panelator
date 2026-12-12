@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO accounts (id, email, created_at, last_login_at) VALUES ($1, $2, $3, $3)\n         ON CONFLICT (email) DO UPDATE SET last_login_at = EXCLUDED.last_login_at\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0e6b0a30eea3404c794aeb5b3b7feb7cb251916749772d0c588cc6f338ef0dfc"
+}

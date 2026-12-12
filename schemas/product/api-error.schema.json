@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "error": {
-      "description": "The code: `bad_request`, `forbidden_origin`, `not_found`, `method_not_allowed`, `stale`,\n`name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid` or\n`unavailable`.",
+      "description": "The code: `bad_request`, `forbidden_origin`, `not_found`, `method_not_allowed`, `stale`,\n`name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid`,\n`unavailable`, `unauthenticated`, `invalid_token` or `too_many_requests`.",
       "type": "string"
     },
     "message": {

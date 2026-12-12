@@ -2,9 +2,13 @@
 //! screen, in Postgres through sqlx's compile-time checked queries. It owns every SQL statement
 //! and migration of the backend.
 //!
-//! There are no accounts yet: every board belongs to the one local user (AC-4).
+//! Boards belong to no account yet: every signed-in account sees every board (spec 231 AC-12).
+//! Accounts and their sessions are in the `accounts` module (spec 231).
 
 use std::time::Duration;
+
+mod accounts;
+pub use accounts::{AccountRow, AttemptRow, LinkOutcome, SessionRow, Swept};
 
 use panelator_wire::{Panel, ScreenConfig};
 use sqlx::postgres::{PgPool, PgPoolOptions};

@@ -2,6 +2,11 @@
   "fixtures": [
     {
       "expect": "accept",
+      "file": "api-account.json",
+      "schema": "api-account.schema.json"
+    },
+    {
+      "expect": "accept",
       "file": "api-applied-screen.json",
       "schema": "api-applied-screen.schema.json"
     },
@@ -27,6 +32,16 @@
     },
     {
       "expect": "accept",
+      "file": "api-email-login-request.json",
+      "schema": "api-email-login-request.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-email-verify-request.json",
+      "schema": "api-email-verify-request.schema.json"
+    },
+    {
+      "expect": "accept",
       "file": "api-error-invalid.json",
       "schema": "api-error.schema.json"
     },
@@ -39,6 +54,11 @@
       "expect": "accept",
       "file": "api-error.json",
       "schema": "api-error.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-login-methods.json",
+      "schema": "api-login-methods.schema.json"
     },
     {
       "expect": "accept",

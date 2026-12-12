@@ -35,6 +35,10 @@ export const schemaFiles = {
   AppliedScreen: "api-applied-screen.schema.json",
   WidgetList: "api-widget-list.schema.json",
   ApiError: "api-error.schema.json",
+  EmailLoginRequest: "api-email-login-request.schema.json",
+  EmailVerifyRequest: "api-email-verify-request.schema.json",
+  LoginMethods: "api-login-methods.schema.json",
+  Account: "api-account.schema.json",
 } as const;
 
 type Schema = Record<string, unknown>;
