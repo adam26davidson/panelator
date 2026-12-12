@@ -5,7 +5,13 @@
 # Optional, from the environment: PANELATOR_PUBLISH (where the port is published, default
 # 127.0.0.1:8080), PANELATOR_TLS_CERT and PANELATOR_TLS_KEY (paths inside the container of a mounted
 # PEM certificate and key; see backend/README.md), PANELATOR_ALLOWED_ORIGINS, PANELATOR_LOG_LEVEL.
-# The backend authenticates nobody yet: do not publish it where others can reach it.
+# Login (spec 231), each empty by default: PANELATOR_PUBLIC_URL (the backend's origin as browsers
+# reach it), PANELATOR_WEB_URL (the web app's base URL), PANELATOR_SMTP_URL and PANELATOR_MAIL_FROM
+# (mail the sign-in link; unset, the link is written to the log: `docker compose logs backend`),
+# PANELATOR_GOOGLE_CLIENT_ID, PANELATOR_GOOGLE_CLIENT_SECRET, PANELATOR_GITHUB_CLIENT_ID and
+# PANELATOR_GITHUB_CLIENT_SECRET (Google and GitHub login are on when both of a pair are set).
+# Boards belong to no account yet: every account sees every board, and anyone who can reach the
+# address can create an account and connect as any board; do not publish it where others can.
 name: panelator
 
 services:
@@ -39,6 +45,14 @@ services:
       PANELATOR_TLS_KEY: ${PANELATOR_TLS_KEY:-}
       PANELATOR_ALLOWED_ORIGINS: ${PANELATOR_ALLOWED_ORIGINS:-}
       PANELATOR_LOG_LEVEL: ${PANELATOR_LOG_LEVEL:-info}
+      PANELATOR_PUBLIC_URL: ${PANELATOR_PUBLIC_URL:-}
+      PANELATOR_WEB_URL: ${PANELATOR_WEB_URL:-}
+      PANELATOR_SMTP_URL: ${PANELATOR_SMTP_URL:-}
+      PANELATOR_MAIL_FROM: ${PANELATOR_MAIL_FROM:-}
+      PANELATOR_GOOGLE_CLIENT_ID: ${PANELATOR_GOOGLE_CLIENT_ID:-}
+      PANELATOR_GOOGLE_CLIENT_SECRET: ${PANELATOR_GOOGLE_CLIENT_SECRET:-}
+      PANELATOR_GITHUB_CLIENT_ID: ${PANELATOR_GITHUB_CLIENT_ID:-}
+      PANELATOR_GITHUB_CLIENT_SECRET: ${PANELATOR_GITHUB_CLIENT_SECRET:-}
     ports:
       - ${PANELATOR_PUBLISH:-127.0.0.1:8080}:8080
     healthcheck:

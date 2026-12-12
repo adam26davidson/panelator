@@ -1487,6 +1487,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "jsonschema",
+ "panelator-auth",
  "panelator-relay",
  "panelator-screens",
  "panelator-wire",
@@ -1503,6 +1504,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
 ]
 

@@ -1,16 +1,19 @@
 //! Shared helpers: an in-process backend on a test database, an HTTP client and a board.
 #![allow(dead_code, reason = "each test file uses some of the helpers")]
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
+use panelator_auth::{Auth, AuthConfig, MailError, Mailer, Providers};
 use panelator_backend::RelayStore;
+use panelator_backend::accounts::ServerStore;
 use panelator_backend::api::{AppState, router};
 use panelator_backend::catalogue::Catalogue;
 use panelator_backend::listener::Server;
@@ -19,6 +22,7 @@ use panelator_screens::Store;
 use panelator_wire::{BoardMessage, Hello, Panel, encode};
 use serde_json::Value;
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 use tokio_tungstenite::tungstenite::Message;
@@ -49,14 +53,88 @@ pub fn manifests_dir() -> tempfile::TempDir {
     dir
 }
 
+/// The clock the backend's flows read; a test moves it.
+#[derive(Clone)]
+pub struct TestClock(pub Arc<Mutex<OffsetDateTime>>);
+
+impl TestClock {
+    pub fn advance(&self, by: time::Duration) {
+        *self.0.lock().unwrap() += by;
+    }
+}
+
+/// Keeps the links it is asked to mail.
+#[derive(Clone, Default)]
+pub struct CaptureMailer(pub Arc<Mutex<Vec<(String, String)>>>);
+
+impl Mailer for CaptureMailer {
+    #[allow(clippy::unused_async_trait_impl)]
+    async fn send_login_link(&self, address: &str, link: &str) -> Result<(), MailError> {
+        self.0.lock().unwrap().push((address.into(), link.into()));
+        Ok(())
+    }
+}
+
+impl CaptureMailer {
+    pub fn last_token(&self) -> String {
+        let sent = self.0.lock().unwrap();
+        sent.last()
+            .expect("a mail")
+            .1
+            .split_once("#token=")
+            .expect("a token")
+            .1
+            .to_string()
+    }
+}
+
+/// The session cookie each backend's requests carry unless a request names a `cookie` header
+/// (an empty one sends none).
+static COOKIES: LazyLock<Mutex<HashMap<SocketAddr, String>>> = LazyLock::new(Mutex::default);
+
+pub const WEB: &str = "http://web.test";
+
 pub struct Backend {
     pub addr: SocketAddr,
     pub relay: Relay,
+    pub store: Store,
+    pub clock: TestClock,
+    pub mailer: CaptureMailer,
+    /// The default session cookie, `panelator_session=<token>`.
+    pub cookie: String,
     stop: Option<oneshot::Sender<()>>,
     done: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Backend {
+    /// Asks for a link for `email`, uses it, and returns the session cookie, `name=value`.
+    pub async fn sign_in(&self, email: &str) -> String {
+        let a = request_as(
+            self.addr,
+            "POST",
+            "/api/v0/auth/email",
+            &[("cookie", "")],
+            Some(serde_json::to_vec(&serde_json::json!({ "email": email })).unwrap()),
+        )
+        .await;
+        assert_eq!(a.status, 202, "{}", a.body);
+        let token = self.mailer.last_token();
+        let a = request_as(
+            self.addr,
+            "POST",
+            "/api/v0/auth/email/verify",
+            &[("cookie", "")],
+            Some(serde_json::to_vec(&serde_json::json!({ "token": token })).unwrap()),
+        )
+        .await;
+        assert_eq!(a.status, 200, "{}", a.body);
+        let set = a.headers[hyper::header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .to_string();
+        set.split(';').next().unwrap().to_string()
+    }
+
     pub async fn stop(mut self) {
         let _ = self.stop.take().unwrap().send(());
         self.done.take().unwrap().await.unwrap();
@@ -65,6 +143,23 @@ impl Backend {
 
 pub async fn start_with(pool: PgPool, catalogue: Option<&Path>, allowed: &[&str]) -> Backend {
     let store = Store::from_pool(pool);
+    let clock = TestClock(Arc::new(Mutex::new(OffsetDateTime::now_utc())));
+    let mailer = CaptureMailer::default();
+    let auth = Auth::new(
+        ServerStore(store.clone()),
+        mailer.clone(),
+        AuthConfig {
+            public_url: "http://backend.test".into(),
+            web_url: WEB.into(),
+            google: None,
+            github: None,
+            providers: Providers::real(),
+            clock: {
+                let c = clock.clone();
+                Arc::new(move || *c.0.lock().unwrap())
+            },
+        },
+    );
     let catalogue = match catalogue {
         Some(dir) => Catalogue::load(dir).expect("catalogue"),
         None => Catalogue::default(),
@@ -77,12 +172,12 @@ pub async fn start_with(pool: PgPool, catalogue: Option<&Path>, allowed: &[&str]
         },
     );
     let state = AppState {
-        store,
+        store: store.clone(),
         relay: relay.clone(),
         catalogue: Arc::new(catalogue),
         allowed_origins: Arc::new(allowed.iter().map(|s| (*s).to_owned()).collect()),
     };
-    let server = Server::bind("127.0.0.1:0".parse().unwrap(), None, router(state))
+    let server = Server::bind("127.0.0.1:0".parse().unwrap(), None, router(state, &auth))
         .await
         .unwrap();
     let addr = server.local_addr().unwrap();
@@ -99,12 +194,19 @@ pub async fn start_with(pool: PgPool, catalogue: Option<&Path>, allowed: &[&str]
             .await
             .unwrap();
     });
-    Backend {
+    let mut backend = Backend {
         addr,
         relay,
+        store,
+        clock,
+        mailer,
+        cookie: String::new(),
         stop: Some(tx),
         done: Some(done),
-    }
+    };
+    backend.cookie = backend.sign_in("person@example.com").await;
+    COOKIES.lock().unwrap().insert(addr, backend.cookie.clone());
+    backend
 }
 
 pub async fn start(pool: PgPool) -> (Backend, tempfile::TempDir) {
@@ -118,8 +220,29 @@ pub struct Answer {
     pub body: Value,
 }
 
-/// One request; `body` is sent as `application/json` unless a content type is given in `headers`.
+/// One request with the backend's default session unless `headers` names a `cookie`.
 pub async fn request(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Option<Vec<u8>>,
+) -> Answer {
+    let cookie = COOKIES.lock().unwrap().get(&addr).cloned();
+    let mut all: Vec<(&str, &str)> = headers.to_vec();
+    if let Some(c) = cookie.as_deref()
+        && !headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+    {
+        all.push(("cookie", c));
+    }
+    request_as(addr, method, path, &all, body).await
+}
+
+/// One request exactly as given; `body` is sent as `application/json` unless a content type is
+/// given in `headers`.
+pub async fn request_as(
     addr: SocketAddr,
     method: &str,
     path: &str,
@@ -142,6 +265,9 @@ pub async fn request(
         req = req.header("content-type", "application/json");
     }
     for (k, v) in headers {
+        if k.eq_ignore_ascii_case("cookie") && v.is_empty() {
+            continue;
+        }
         req = req.header(*k, *v);
     }
     let req = req

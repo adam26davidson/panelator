@@ -4,10 +4,12 @@ The backend of spec 217: one process, `panelator-backend serve`, that keeps boar
 screens in Postgres (`panelator-screens`), serves the HTTP API the web app uses and the relay
 endpoint a board dials (`panelator_relay::service`), and pushes a board its applied screen.
 
-> **No authentication yet.** The backend authenticates neither boards nor API callers until the
-> account and board identity children. Anyone who can reach its address can read and change every
-> screen and connect as any board. It is not exposed to the internet before those children; when
-> `--listen` is not a loopback address it logs a warning saying so at start.
+> **Accounts, not yet boards' owners.** The API is behind a session (spec 231): a person signs in
+> with an emailed link, Google or GitHub. Boards belong to no account until
+> `board-identity-and-claiming`, so every account can read and change every screen, and anyone who
+> can reach the address can create an account and connect as any board. It is not exposed to the
+> internet before that child; when `--listen` is not a loopback address it logs a warning saying so
+> at start.
 
 ## `serve`
 
@@ -23,6 +25,12 @@ counts as unset.
 | `--allowed-origin <origin>` | `PANELATOR_ALLOWED_ORIGINS` (comma-separated) | zero or more web origins |
 | `--max-boards <n>` | `PANELATOR_MAX_BOARDS` | open board connections, 1 to 4096, default 64 |
 | `--log-level <l>` | `PANELATOR_LOG_LEVEL` | trace, debug, info, warn, error; default info |
+| `--public-url <url>` | `PANELATOR_PUBLIC_URL` | the backend's origin as browsers reach it, `http` or `https`, no path; default `http://localhost:<port of --listen>` (with port 0, give it) |
+| `--web-url <url>` | `PANELATOR_WEB_URL` | the web app's base URL, where links and redirects land; default the public URL |
+| `--smtp-url <url>` | `PANELATOR_SMTP_URL` | `smtps://user:pass@host:port` (TLS from the start) or `smtp://user:pass@host:port` (STARTTLS required); unset: local mail mode, the login link is written to the log; never printed or logged |
+| `--mail-from <address>` | `PANELATOR_MAIL_FROM` | the sender of the login mail; required with `--smtp-url` |
+| `--google-client-id <id>`, `--google-client-secret <s>` | `PANELATOR_GOOGLE_CLIENT_ID`, `PANELATOR_GOOGLE_CLIENT_SECRET` | both or neither; Google login is on when both are set |
+| `--github-client-id <id>`, `--github-client-secret <s>` | `PANELATOR_GITHUB_CLIENT_ID`, `PANELATOR_GITHUB_CLIENT_SECRET` | both or neither; GitHub login is on when both are set |
 
 At start it connects to the database (waiting up to 30 seconds), runs the migrations, loads the
 catalogue, binds, and prints one line on stdout:
@@ -30,7 +38,13 @@ catalogue, binds, and prints one line on stdout:
 option, an unreadable certificate or key, an invalid catalogue, a database that does not answer in
 time or a failing migration is named on stderr and exits 2 without listening. SIGTERM or SIGINT
 stops accepting, closes every board's connection with 1001, lets requests in flight finish and
-exits 0 within 5 seconds. A failure while running exits 1.
+exits 0 within 5 seconds. A failure while running exits 1. One of a pair of client options without the other, `--mail-from`
+missing or not an address while `--smtp-url` is set, an SMTP URL of another scheme or without a host,
+or a public or web URL that does not parse, has another scheme or (public URL) carries a path, query
+or fragment, is named on stderr and exits 2 without listening; no secret is printed or logged. At
+start the backend logs at info which login methods are on and, in local mail mode, one warning that
+login links are written to the log. Every hour, and once at start, it deletes expired sessions,
+login links made over an hour ago and expired OAuth attempts.
 
 With both TLS options the one listener serves TLS 1.2 and 1.3 (ALPN `http/1.1`) for the API and the
 relay alike; with neither, plain HTTP, for a loopback address or a TLS-terminating proxy in front.
@@ -74,6 +88,30 @@ ids are lower-case hyphenated UUIDs; times are RFC 3339 in UTC. The body types a
 | `GET /api/v0/widgets` | | 200 `WidgetList` `{ "widgets": [WidgetManifest] }` |
 | `GET /healthz` | | 200 `{ "status": "ok" }` when the store answers, else 503 |
 
+Every route under `/api/v0/` except those under `/api/v0/auth/` needs a signed-in request: a
+`panelator_session` cookie the backend accepts. Without one the answer is `unauthenticated` 401 and
+nothing is read or changed (the origin rule, 415 and 413 come first). `/healthz` and the relay
+endpoint need no session.
+
+### Accounts and login (spec 231)
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/v0/auth/methods` | | 200 `LoginMethods` `{ email: true, google, github }` |
+| `POST /api/v0/auth/email` | `EmailLoginRequest` `{ email }` | 202 `{}`, the same whether or not an account has the address; mails (or, in local mail mode, logs) `<web URL>/login/email#token=<token>`, valid once for 15 minutes; 422 `invalid` (problem at `/email`), 429 `too_many_requests` (5 an hour per address, 500 in all), 503 `unavailable` when the mail cannot be handed over within 10 seconds |
+| `POST /api/v0/auth/email/verify` | `EmailVerifyRequest` `{ token }` | 200 `Account` and the session cookie; 401 `invalid_token` for an unknown, used or expired token |
+| `GET /api/v0/auth/{google\|github}/start` | | 302 to the provider, with the cookie `panelator_oauth`; 404 `not_found` when the provider is off |
+| `GET /api/v0/auth/{google\|github}/callback` | | 302 to `<web URL>/` with the session cookie, or to `<web URL>/login?error=<code>`, `<code>` one of `state`, `denied`, `provider`, `no_verified_email` |
+| `POST /api/v0/auth/logout` | | 204, clearing the cookie; also without a session |
+| `GET /api/v0/account` | | 200 `Account`: `id`, `email`, `created_at`, `logins` (`email` and the providers it has an identity for) |
+| `DELETE /api/v0/account` | | 204, clearing the cookie: the account, its sessions, identities and login links are deleted in one transaction |
+
+The session cookie is `panelator_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age` 30 days,
+`Secure` when the public URL is `https`); a session expires 30 days after it was last used, and a
+request more than an hour after the last use sends the cookie again. Responses to an allowed origin
+carry `Access-Control-Allow-Credentials: true`. The flows are described in
+`backend/crates/auth/README.md`.
+
 A write (POST, PUT) is checked before anything is stored and every problem is returned: the name
 (1 to 64 characters, no control character; `/name`), the config's own rules (under `/config`), its
 panel equals the board's (`/config/panel`), each placement's widget is in the catalogue
@@ -100,7 +138,10 @@ for `invalid` and `revision` (the current one) for `stale`:
 | `payload_too_large` | 413 | a body over 1 MiB |
 | `unsupported_media_type` | 415 | a body that is not `application/json` |
 | `invalid` | 422 | the write's or the apply's check failed |
-| `unavailable` | 503 | the store cannot be reached; nothing was changed |
+| `unavailable` | 503 | the store cannot be reached; nothing was changed; or the login mail could not be sent |
+| `unauthenticated` | 401 | the request carries no accepted session |
+| `invalid_token` | 401 | the login link's token is unknown, used or expired |
+| `too_many_requests` | 429 | too many login links were asked for |
 
 **Browsers.** A request under `/api/` with an `Origin` that is neither one of `--allowed-origin` nor
 its own (`Origin`'s host and port equal to `Host`) is answered 403 and changes nothing. A relay
@@ -130,6 +171,7 @@ out for the hello's panel; after an apply, it is pushed again.
 
 ## Tests
 
-`tests/api.rs` (the routes against a database and a WebSocket client playing the board) and
+`tests/api.rs` (the routes against a database and a WebSocket client playing the board),
+`tests/accounts.rs` (the session, the account routes and the milestone path) and
 `tests/binary.rs` (the process: the listening line, start failures, TLS, the signalled stop and
 `health`) need `DATABASE_URL`; `backend/check.sh` provides one.

@@ -14,6 +14,7 @@ relay is `crates/relay/`.
 
 | Crate | What it is |
 |---|---|
+| `crates/auth/` | Accounts and login of spec 231: the email link, Google and GitHub flows, the session cookie and its check, the mailers and the routes under `/api/v0/auth/`; it reaches the store through a trait the server implements. Sensitive path. See its [README](crates/auth/README.md). |
 | `crates/relay/` | The relay service of spec 217 (the endpoint a board dials, its hello and config push) and the WebSocket relay stub of spec 111, the HIL rig's traffic generator. See its [README](crates/relay/README.md). |
 | `crates/screens/` | The screen store of spec 217: boards, their screens and each board's applied screen in Postgres, its migrations and every SQL statement. See its [README](crates/screens/README.md). |
 | `crates/server/` | The backend itself, the binary `panelator-backend` (spec 217): the process, the HTTP API, the widget catalogue and the wiring of the store to the relay. See its [README](crates/server/README.md). |
@@ -88,8 +89,12 @@ curl http://127.0.0.1:8080/healthz
 
 Variables: `POSTGRES_PASSWORD` (required), `PANELATOR_PUBLISH` (where the backend's port is
 published, default `127.0.0.1:8080`), `PANELATOR_ALLOWED_ORIGINS`, `PANELATOR_LOG_LEVEL`, and
-`PANELATOR_TLS_CERT` with `PANELATOR_TLS_KEY`. The backend authenticates nobody yet: keep it on a
-loopback address or a network you trust (see `crates/server/README.md`).
+`PANELATOR_TLS_CERT` with `PANELATOR_TLS_KEY`. Login (spec 231): `PANELATOR_PUBLIC_URL`,
+`PANELATOR_WEB_URL`, `PANELATOR_SMTP_URL` with `PANELATOR_MAIL_FROM`, and the client id and secret
+variables of Google and GitHub, all empty by default. With no SMTP URL the sign-in link is written to
+the backend's log: read it with `docker compose -f backend/compose.yaml logs backend`. Boards belong
+to no account yet, so every account sees every board: keep the backend on a loopback address or a
+network you trust (see `crates/server/README.md`).
 
 **A certificate.** A board connects only over TLS. To serve TLS from the container, mount a
 directory holding the PEM certificate (with its chain) and key, and name the files as the container

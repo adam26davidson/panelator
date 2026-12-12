@@ -49,6 +49,14 @@ fn backend() -> Command {
         "PANELATOR_ALLOWED_ORIGINS",
         "PANELATOR_MAX_BOARDS",
         "PANELATOR_LOG_LEVEL",
+        "PANELATOR_PUBLIC_URL",
+        "PANELATOR_WEB_URL",
+        "PANELATOR_SMTP_URL",
+        "PANELATOR_MAIL_FROM",
+        "PANELATOR_GOOGLE_CLIENT_ID",
+        "PANELATOR_GOOGLE_CLIENT_SECRET",
+        "PANELATOR_GITHUB_CLIENT_ID",
+        "PANELATOR_GITHUB_CLIENT_SECRET",
     ] {
         c.env_remove(var);
     }
@@ -334,4 +342,150 @@ fn tls_and_health() {
         .args(["health", "--tls-cert", &key]);
     assert_eq!(h.output().unwrap().status.code(), Some(1));
     drop(running);
+}
+
+/// Spec 231 AC-4: each login option's failure exits 2 without listening and without a secret in
+/// its output; an empty variable counts as unset.
+#[test]
+fn login_option_failures_exit_2_without_the_secret() {
+    let cases: Vec<(&str, Vec<&str>)> = vec![
+        ("a Google id alone", vec!["--google-client-id", "id"]),
+        (
+            "a Google secret alone",
+            vec!["--google-client-secret", "SECRETPW"],
+        ),
+        ("a GitHub id alone", vec!["--github-client-id", "id"]),
+        (
+            "a GitHub secret alone",
+            vec!["--github-client-secret", "SECRETPW"],
+        ),
+        (
+            "an SMTP URL without a sender",
+            vec!["--smtp-url", "smtp://u:SECRETPW@mail.test:587"],
+        ),
+        (
+            "a sender that is no address",
+            vec![
+                "--smtp-url",
+                "smtps://u:SECRETPW@mail.test",
+                "--mail-from",
+                "nonsense",
+            ],
+        ),
+        (
+            "an SMTP URL of another scheme",
+            vec![
+                "--smtp-url",
+                "http://u:SECRETPW@mail.test",
+                "--mail-from",
+                "a@b.c",
+            ],
+        ),
+        (
+            "an SMTP URL without a host",
+            vec!["--smtp-url", "smtp://", "--mail-from", "a@b.c"],
+        ),
+        (
+            "a public URL that does not parse",
+            vec!["--public-url", "not a url"],
+        ),
+        (
+            "a public URL of another scheme",
+            vec!["--public-url", "ftp://backend.test"],
+        ),
+        (
+            "a public URL with a path",
+            vec!["--public-url", "https://backend.test/api"],
+        ),
+        (
+            "a public URL with a query",
+            vec!["--public-url", "https://backend.test/?a=b"],
+        ),
+        (
+            "a public URL with a fragment",
+            vec!["--public-url", "https://backend.test/#a"],
+        ),
+        (
+            "a web URL of another scheme",
+            vec!["--web-url", "gopher://web.test"],
+        ),
+        ("a web URL that does not parse", vec!["--web-url", "::"]),
+    ];
+    for (what, args) in cases {
+        let mut c = backend();
+        c.env("DATABASE_URL", "postgres://user:sekrit@127.0.0.1:1/nothing");
+        c.arg("serve").args(&args).arg("--listen=127.0.0.1:0");
+        let out = c.output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(2), "{what}: {stderr}");
+        assert!(out.stdout.is_empty(), "{what}");
+        assert!(!stderr.is_empty(), "{what} names its cause");
+        assert!(!stderr.contains("SECRETPW"), "{what}: {stderr}");
+        assert!(!stderr.contains("sekrit"), "{what}: {stderr}");
+    }
+    // The secret in a variable, with its pair missing, is not printed either.
+    let mut c = backend();
+    c.env("DATABASE_URL", "postgres://user:sekrit@127.0.0.1:1/nothing")
+        .env("PANELATOR_GITHUB_CLIENT_SECRET", "SECRETPW");
+    c.arg("serve").arg("--listen=127.0.0.1:0");
+    let out = c.output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("SECRETPW"));
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn with_no_login_option_it_starts_and_warns_that_links_go_to_the_log(pool: PgPool) {
+    let mut c = serve_cmd();
+    c.env("DATABASE_URL", url_of(&pool))
+        // Compose passes an unset variable as an empty one.
+        .env("PANELATOR_SMTP_URL", "")
+        .env("PANELATOR_MAIL_FROM", "")
+        .env("PANELATOR_GOOGLE_CLIENT_ID", "")
+        .env("PANELATOR_GOOGLE_CLIENT_SECRET", "")
+        .env("PANELATOR_PUBLIC_URL", "")
+        .env("PANELATOR_WEB_URL", "")
+        .args(["--listen", "127.0.0.1:0"]);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c.spawn().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut line = String::new();
+    BufReader::new(stdout).read_line(&mut line).unwrap();
+    let listening: Value = serde_json::from_str(line.trim_end()).expect("the listening line");
+    let addr = listening["addr"].as_str().unwrap().to_owned();
+    // Asking for a link in local mail mode writes it to the log.
+    let url = format!("http://{addr}/api/v0/auth/email");
+    let status = Command::new("curl")
+        .args([
+            "-s",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "-H",
+            "content-type: application/json",
+        ])
+        .args(["-d", r#"{"email":"Person@Example.com"}"#, &url])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&status.stdout), "202");
+    Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        stderr.contains("login links are written to this log"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("login methods on: email"), "{stderr}");
+    let link_line = stderr
+        .lines()
+        .find(|l| l.contains("login link for person@example.com: "))
+        .unwrap_or_else(|| panic!("{stderr}"));
+    assert!(link_line.contains("WARN"), "{link_line}");
+    assert!(
+        link_line.contains("http://localhost:0/login/email#token="),
+        "{link_line}"
+    );
 }
