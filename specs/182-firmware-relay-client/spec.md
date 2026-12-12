@@ -128,7 +128,7 @@ AC-17 on the runner.
   with that key. Host tests cover every rule above, URLs at each length
   limit, and a CA of 3999 bytes (valid) and of 4000 bytes (`invalid` with
   key `ca`). *(agent's call)*
-- AC-3. Amended by [235-firmware-provisioning](../235-firmware-provisioning/spec.md) AC-6: with `missing` or `invalid` the board starts its captive portal instead of no networking, and prints the net line again once the portal has saved a configuration. **The net line.** Once per boot, when networking is to start (AC-9),
+- AC-3. Amended by [235-firmware-provisioning](../235-firmware-provisioning/spec.md) AC-6 and AC-15: with `missing` or `invalid` the board starts its captive portal instead of no networking, and prints the net line again once the portal has saved a configuration; `config=ok` gains `trust=<ca|bundle>` at its end. **The net line.** Once per boot, when networking is to start (AC-9),
   the firmware prints exactly one line, a portable text:
   - `panelator net config=ok host=<host> port=<n> path=<path> up_rate=<n> up_size=<n> max_down=<n>`,
     or

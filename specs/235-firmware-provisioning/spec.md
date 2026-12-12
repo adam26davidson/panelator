@@ -5,7 +5,7 @@ Status: written 2026-12-12 for issue #444, the planned child
 parent design needs no maintainer approval (delivery-system design section
 11). It marks as amended four units of
 [182-firmware-relay-client](../182-firmware-relay-client/spec.md): AC-1 and
-AC-2 (by AC-15 here), AC-3 (by AC-6 here) and AC-5 (by AC-15 here); and two
+AC-2 (by AC-15 here), AC-3 (by AC-6 and AC-15 here) and AC-5 (by AC-15 here); and two
 units of [224-firmware-screen-config](../224-firmware-screen-config/spec.md):
 AC-6 (by AC-5 here) and AC-10 (by AC-10 here). Both specs are built (issues
 #433 and #440 closed), so the marks are plain and this spec's build carries
@@ -377,7 +377,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
   a network name, password or address entered in the portal.
 
 - AC-15. **Trust, and the configuration's rules** (amending spec 182 AC-1,
-  AC-2 and AC-5). `ca` may be absent from NVS: spec 182 AC-2's check then
+  AC-2, AC-3 and AC-5). `ca` may be absent from NVS: spec 182 AC-2's check then
   returns the configuration with no CA, not `missing`, and the server's
   chain is verified against ESP-IDF's certificate bundle of common CAs
   (`esp_crt_bundle_attach`, the bundle's common list selected in
