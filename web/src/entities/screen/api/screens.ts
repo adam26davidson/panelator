@@ -6,7 +6,11 @@ const base = (board: string) => `/api/v0/boards/${encodeURIComponent(board)}/scr
 
 /** `GET …/screens`. */
 export function useScreens(board: string) {
-  return useQuery({ queryKey: ["screens", board], queryFn: () => apiRequest<ScreenList>("GET", base(board)) });
+  return useQuery({
+    queryKey: ["screens", board],
+    retry: false,
+    queryFn: () => apiRequest<ScreenList>("GET", base(board)),
+  });
 }
 
 /** `GET …/screens/<id>`; asked only for an id. */
@@ -15,6 +19,7 @@ export function useScreen(board: string, id: string | null) {
     queryKey: ["screen", board, id],
     queryFn: () => apiRequest<Screen>("GET", `${base(board)}/${encodeURIComponent(id as string)}`),
     enabled: id !== null,
+    staleTime: 10_000,
   });
 }
 

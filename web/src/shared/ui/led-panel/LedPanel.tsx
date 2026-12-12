@@ -18,12 +18,13 @@ const STORAGE_KEY = "panelator.look";
 export const MIN_LED_SCALE = 3;
 
 /** The look the user chose, `led` by default, remembered in `localStorage`. */
-export function useLook(): [Look, (look: Look) => void] {
+export function useLook(initial: Look = "led"): [Look, (look: Look) => void] {
   const [look, setLook] = useState<Look>(() => {
     try {
-      return localStorage.getItem(STORAGE_KEY) === "raw" ? "raw" : "led";
+      const stored = localStorage.getItem(STORAGE_KEY);
+      return stored === "raw" || stored === "led" ? stored : initial;
     } catch {
-      return "led";
+      return initial;
     }
   });
   const choose = useCallback((next: Look) => {

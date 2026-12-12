@@ -3,7 +3,7 @@ import { screenScene, useDraftStore } from "@/entities/screen";
 import { MODULE_TABLE } from "@/entities/widget";
 import { configKey, splitProblems } from "@/features/save-apply";
 import type { AppliedScreen, Panel, WidgetManifest } from "@/shared/api";
-import { Button, type LedPanelHandle, Message, Segmented, useLook } from "@/shared/ui";
+import { Button, type LedPanelHandle, type Look, Message, Segmented, useLook } from "@/shared/ui";
 import { usePreview } from "../model/usePreview";
 import { AddControl } from "./AddControl";
 import { Inspector } from "./Inspector";
@@ -30,6 +30,7 @@ export function ScreenEditor({
   onView,
   preview = true,
   startAddOpen = false,
+  initialLook,
 }: {
   catalogue: WidgetManifest[];
   applied: AppliedScreen | null;
@@ -39,11 +40,13 @@ export function ScreenEditor({
   onView: (view: View) => void;
   preview?: boolean;
   startAddOpen?: boolean;
+  /** The look when none is remembered (stories). */
+  initialLook?: Look;
 }) {
   const draft = useDraftStore((s) => s.draft);
   const selectedId = useDraftStore((s) => s.selected);
   const problems = useDraftStore((s) => s.problems);
-  const [look, setLook] = useLook();
+  const [look, setLook] = useLook(initialLook);
   const [support, setSupport] = useState<{ scale: number; reason: string | null }>({ scale: 1, reason: null });
   const [said, say] = useState("");
   const handle = useRef<LedPanelHandle | null>(null);
@@ -104,8 +107,8 @@ export function ScreenEditor({
         )}
         {view === "applied" && applied && (
           <p className="text-sm text-muted">
-            <strong>What the board was last sent</strong>, applied {time(applied.applied_at)}. Read-only: switch to
-            Draft to edit.
+            <strong className="font-semibold text-text">What the board was last sent</strong>, applied{" "}
+            {time(applied.applied_at)}. Read-only: switch to Draft to edit.
           </p>
         )}
         {support.reason && <p className="text-sm text-muted">{support.reason}</p>}

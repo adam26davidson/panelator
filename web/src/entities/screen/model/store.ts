@@ -25,6 +25,7 @@ interface DraftState {
   edits: number;
   problems: Problem[];
   open(draft: Draft): void;
+  clear(): void;
   openSaved(screen: Screen): void;
   select(id: string | null): void;
   add(manifest: WidgetManifest): Placement | null;
@@ -51,6 +52,7 @@ export const useDraftStore = create<DraftState>((set, get) => ({
   selected: null,
   edits: 0,
   problems: [],
+  clear: () => set({ draft: null, selected: null, edits: 0, problems: [] }),
   open: (draft) => set({ draft, selected: null, edits: 0, problems: [] }),
   openSaved: (s) =>
     set({
