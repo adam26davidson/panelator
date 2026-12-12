@@ -53,6 +53,9 @@ body {
   --color-warn-soft: #fff3dc;
   --color-violet: #5b3fc4;
   --color-violet-soft: #efebfb;
+  --color-on-solid: #ffffff;
+  --color-warn-border: #f0d4a4;
+  --color-danger-border: #f4c1bc;
   --color-series-1: #2a78d6;
   --color-series-2: #eb6834;
   --shadow-1: 0 1px 2px rgba(20, 24, 31, 0.06), 0 1px 3px rgba(20, 24, 31, 0.08);
@@ -391,7 +394,7 @@ body {
   padding: 0 6px;
   border-radius: 999px;
   background: var(--color-danger);
-  color: #fff;
+  color: var(--color-on-solid);
   font-size: var(--text-sm);
   font-weight: 700;
   line-height: 1;
@@ -428,7 +431,7 @@ body {
 .c-root a.c-btn.primary {
   background: var(--color-accent);
   border-color: var(--color-accent);
-  color: #fff;
+  color: var(--color-on-solid);
 }
 .c-btn.danger {
   color: var(--color-danger);
@@ -549,12 +552,12 @@ body {
 .c-alert.stale {
   background: var(--color-warn-soft);
   color: var(--color-warn);
-  border-color: #f0d4a4;
+  border-color: var(--color-warn-border);
 }
 .c-alert.offline {
   background: var(--color-danger-soft);
   color: var(--color-danger);
-  border-color: #f4c1bc;
+  border-color: var(--color-danger-border);
 }
 @media (min-width: 720px) {
   .c-alert {
@@ -579,14 +582,14 @@ body {
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
   background: var(--color-violet);
-  color: #fff;
+  color: var(--color-on-solid);
   text-decoration: none;
 }
 .c-root a.c-qbanner {
-  color: #fff;
+  color: var(--color-on-solid);
 }
 .c-qbanner .c-count {
-  background: #fff;
+  background: var(--color-on-solid);
   color: var(--color-violet);
 }
 .c-qbanner span.grow {
@@ -872,7 +875,7 @@ body {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--color-text);
-  color: #fff;
+  color: var(--color-on-solid);
   font-size: var(--text-sm);
   white-space: nowrap;
   box-shadow: var(--shadow-1);
@@ -1083,15 +1086,15 @@ body {
   line-height: 1.2;
 }
 .c-gh {
-  background: #14181f;
-  border-color: #14181f;
-  color: #fff;
+  background: var(--color-text);
+  border-color: var(--color-text);
+  color: var(--color-on-solid);
   min-height: 48px;
   font-size: var(--text-base);
 }
 .c-root a.c-gh,
 a.c-btn.c-gh {
-  color: #fff;
+  color: var(--color-on-solid);
 }
 
 /* empty */
