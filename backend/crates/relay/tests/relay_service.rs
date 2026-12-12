@@ -846,3 +846,14 @@ async fn shutdown_closes_with_1001() {
 fn the_bad_signature_status_is_4003() {
     assert_eq!(CLOSE_BAD_SIGNATURE, 4003);
 }
+
+#[test]
+fn a_typed_code_is_read_as_the_panel_shows_it() {
+    use panelator_relay::service::normalize_code;
+    assert_eq!(normalize_code("7k2m 9qxd").as_deref(), Some("7K2M-9QXD"));
+    assert_eq!(normalize_code("oilo-1ILO").as_deref(), Some("0110-1110"));
+    assert_eq!(normalize_code("7K2M-9QX"), None);
+    assert_eq!(normalize_code("7K2M-9QXDD"), None);
+    assert_eq!(normalize_code("UUUU-UUUU"), None);
+    assert_eq!(normalize_code("7K2M-9QX\u{e9}"), None);
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE released_keys SET reset_sent_at = now() WHERE public_key = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7642f3fdea74f7cb1b84f6e479f15e34e0739fad6126fad21d95165f233fc220"
+}

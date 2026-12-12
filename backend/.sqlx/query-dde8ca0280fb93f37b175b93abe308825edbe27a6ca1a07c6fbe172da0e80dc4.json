@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, firmware_version, width, height, created_at, last_hello_at,\n                    applied_at, applied_screen_id\n             FROM boards ORDER BY name",
+  "query": "UPDATE boards SET account_id = $1, name = $2, claimed_at = now()\n             WHERE public_key = $3 AND account_id IS NULL\n             RETURNING id, public_key, name AS \"name!\", firmware_version, width, height,\n                       created_at, last_hello_at, applied_at, applied_screen_id",
   "describe": {
     "columns": [
       {
@@ -16,7 +16,18 @@
       },
       {
         "ordinal": 1,
-        "name": "name",
+        "name": "public_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "boards",
+            "name": "public_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "firmware_version",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "width",
         "type_info": "Int4",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "height",
         "type_info": "Int4",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "last_hello_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "applied_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "applied_screen_id",
         "type_info": "Uuid",
         "origin": {
@@ -104,11 +115,16 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea"
+      ]
     },
     "nullable": [
       false,
       false,
+      true,
       false,
       false,
       false,
@@ -118,5 +134,5 @@
       true
     ]
   },
-  "hash": "5d9eceed623492470fec5097411896b2368792a2ec0f85a5024d8786b32709bf"
+  "hash": "dde8ca0280fb93f37b175b93abe308825edbe27a6ca1a07c6fbe172da0e80dc4"
 }

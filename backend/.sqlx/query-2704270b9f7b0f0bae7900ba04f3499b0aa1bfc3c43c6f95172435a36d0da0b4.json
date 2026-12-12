@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO released_keys (public_key) VALUES ($1) ON CONFLICT (public_key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2704270b9f7b0f0bae7900ba04f3499b0aa1bfc3c43c6f95172435a36d0da0b4"
+}

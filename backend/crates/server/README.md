@@ -4,12 +4,12 @@ The backend of spec 217: one process, `panelator-backend serve`, that keeps boar
 screens in Postgres (`panelator-screens`), serves the HTTP API the web app uses and the relay
 endpoint a board dials (`panelator_relay::service`), and pushes a board its applied screen.
 
-> **Accounts, not yet boards' owners.** The API is behind a session (spec 231): a person signs in
-> with an emailed link, Google or GitHub. Boards belong to no account until
-> `board-identity-and-claiming`, so every account can read and change every screen, and anyone who
-> can reach the address can create an account and connect as any board. It is not exposed to the
-> internet before that child; when `--listen` is not a loopback address it logs a warning saying so
-> at start.
+> **Accounts own boards.** The API is behind a session (spec 231): a person signs in with an
+> emailed link, Google or GitHub. A board is its key and is claimed into an account by a short code
+> (spec 232), so an account reads and changes only its own boards. Anyone who can reach the address
+> can create an account and claim any board whose code they can see, so it is not exposed to the
+> internet carelessly; when `--listen` is not a loopback address it logs a warning saying so at
+> start.
 
 ## `serve`
 
@@ -76,8 +76,10 @@ ids are lower-case hyphenated UUIDs; times are RFC 3339 in UTC. The body types a
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET /api/v0/boards` | | 200 `BoardList` `{ "boards": [Board] }`, ordered by name |
-| `GET /api/v0/boards/{board}` | | 200 `Board`: `id`, `name`, `firmware_version`, `panel`, `connected`, `last_hello_at`, `applied` (`null` or `{ screen_id, applied_at }`) |
+| `GET /api/v0/boards` | | 200 `BoardList` `{ "boards": [Board] }`: the account's boards, ordered by name |
+| `POST /api/v0/boards/claim` | `ClaimRequest` `{ code, name }` | 201 `Board`; 422 `invalid` (pointers `/code`, `/name`), 404 `not_found` (no connected board shows the code), 409 `name_taken` (another board of the account has the name; the code stays valid), 429 `too_many_requests` (10 codes answered `not_found` in an hour; nothing is looked up) |
+| `POST /api/v0/boards/{board}/factory-reset` | none | 200 `FactoryResetResult` `{ sent }` (`true` when handed to an open connection, `false` when the board gets it on its next connection); 404 |
+| `GET /api/v0/boards/{board}` (and every route below it) | | 200 `Board`: `id`, `name`, `firmware_version`, `panel`, `connected`, `last_hello_at`, `applied` (`null` or `{ screen_id, applied_at }`) |
 | `GET /api/v0/boards/{board}/screens` | | 200 `ScreenList` of `ScreenSummary` (`id`, `name`, `revision`, `updated_at`, `applied`), ordered by name |
 | `POST /api/v0/boards/{board}/screens` | `ScreenWrite` `{ name, config }` | 201 `Screen` at revision 1 |
 | `GET /api/v0/boards/{board}/screens/{screen}` | | 200 `Screen`: `id`, `board_id`, `name`, `revision`, `config`, `created_at`, `updated_at` |
@@ -150,28 +152,40 @@ An allowed origin's preflight and responses carry the CORS headers for it, never
 
 ## The relay endpoint
 
-`GET /relay/{name}` over the same listener; the rules are in `backend/crates/relay/README.md`
-("The relay service"). In short:
+`GET /relay` over the same listener (a board names nothing; every path under `/relay/` is 404); the
+rules are in `backend/crates/relay/README.md` ("The relay service"). The sequence: the board sends
+`hello`, the backend sends `challenge`, the board answers `auth`, then the backend sends `claim_code`
+(an unclaimed board) or `claimed` and, when it has an applied screen, `config_push`.
 
 | Event | Close status |
 |---|---|
-| a name not matching `^[a-z0-9][a-z0-9-]{0,38}$` | HTTP 404 |
 | no upgrade / `--max-boards` connections open | HTTP 4xx / 503 |
 | no first frame within 10 s | 1008 |
-| a first frame that is not a valid hello; after the hello, a second hello or a frame that fails to decode (an unknown type is ignored) | 1007 |
-| the store fails on the hello | 1011 |
+| a first frame that is not a valid hello; a frame that fails to decode, before or after `auth`; a second hello or `auth` | 1007 |
+| no `auth` within 10 s of the challenge, or another message (an unknown type too) in its place | 1008 |
+| a key that is not a point on the curve, or a signature that does not verify | 4003 |
+| the store fails | 1011 |
+| the key was released (`factory_reset` is sent first), or an account's factory reset | 1000 |
 | a text frame | 1003 |
 | a frame over 65536 bytes (never buffered beyond that) | 1009 |
-| a newer connection under the same name completes its hello | 4001 |
+| a newer connection of the same key passes `auth` | 4001 |
 | no frame for 30 s (pings every 10 s) | 1000 |
 | the backend stops | 1001 |
 
-After every hello the board is sent its applied screen as one `config_push`, when it has one laid
-out for the hello's panel; after an apply, it is pushed again.
+After every connection's `auth` an applied screen is sent as one `config_push`, when it has one
+laid out for the hello's panel; after an apply, it is pushed again.
+
+## Delete-account and retention (spec 232 AC-12, AC-13)
+
+`DELETE /api/v0/account` releases every board of the account in its transaction: the keys go into
+`released_keys`, the boards and their screens are deleted. After the commit each connected board is
+sent `factory_reset` and closed. The hourly sweep also deletes unclaimed boards not connected
+whose last hello is over 30 days old, and released keys whose reset was sent over 30 days ago.
 
 ## Tests
 
 `tests/api.rs` (the routes against a database and a WebSocket client playing the board),
-`tests/accounts.rs` (the session, the account routes and the milestone path) and
+`tests/accounts.rs` (the session, the account routes and the milestone path), `tests/boards.rs`
+(claiming, ownership, factory reset and delete-account) and
 `tests/binary.rs` (the process: the listening line, start failures, TLS, the signalled stop and
 `health`) need `DATABASE_URL`; `backend/check.sh` provides one.

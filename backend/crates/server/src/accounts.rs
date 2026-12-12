@@ -212,8 +212,8 @@ pub async fn sweep_forever(store: Store, relay: Relay, clock: Clock, every: Dura
                     attempts = s.attempts,
                     boards = s.boards,
                     released_keys = s.released_keys,
-                    "swept expired sign-in records"
-                )
+                    "swept expired sign-in records, stale unclaimed boards and sent resets"
+                );
             }
             Ok(_) => {}
             Err(e) => tracing::warn!("the sweep of sign-in records failed: {e}"),
