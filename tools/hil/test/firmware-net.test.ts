@@ -66,9 +66,11 @@ describe("networking is on core 0 and trusts the configured CA only (AC-4, AC-5,
     expect(read("firmware/sdkconfig.defaults").split("\n")).toContain(setting);
   });
 
-  it("opens the connection in relay.c only, with no bundle, global store or skipped check", () => {
+  it("opens the connection in relay.c only, with the bundle only for an absent CA, no global store or skipped check", () => {
     const code = files().filter((f) => /\.(c|cpp|h)$/.test(f));
     expect(code.filter((f) => /esp_transport_(connect|ssl_init|ws_init)\b/.test(read(f)))).toEqual(["firmware/main/relay.c"]);
-    expect(code.filter((f) => /esp_crt_bundle_attach\(|global_ca_store|skip_common_name|VERIFY_(NONE|OPTIONAL)/.test(read(f)))).toEqual([]);
+    // Spec 235 AC-15: with no `ca` the chain is verified against ESP-IDF's bundle, attached in relay.c only.
+    expect(code.filter((f) => /esp_crt_bundle_attach\(/.test(read(f)))).toEqual(["firmware/main/relay.c"]);
+    expect(code.filter((f) => /global_ca_store|skip_common_name|VERIFY_(NONE|OPTIONAL)/.test(read(f)))).toEqual([]);
   });
 });
