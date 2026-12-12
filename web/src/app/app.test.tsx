@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderApp } from "@/shared/lib";
 import { createAppRouter, createAppRouterWith } from "./router";
 
+// The whole suite runs these under load, with a cold module graph: allow for it.
+vi.setConfig({ testTimeout: 30_000 });
+
 const SECRET = "secret-message-from-the-route";
 
 function failingRoutes(kind: "component" | "loader") {

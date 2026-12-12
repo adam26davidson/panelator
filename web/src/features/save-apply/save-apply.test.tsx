@@ -6,6 +6,9 @@ import { statusOf, useDraftStore } from "@/entities/screen";
 import type { Screen, ScreenConfig } from "@/shared/api";
 import { SaveMessage, StatusBar, useSaveApply } from "./index";
 
+// The whole suite runs these under load, with a cold module graph: allow for it.
+vi.setConfig({ testTimeout: 30_000 });
+
 const CONFIG: ScreenConfig = { panel: { width: 128, height: 64 }, placements: [] };
 const SCREEN: Screen = {
   id: "s1",

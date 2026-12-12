@@ -174,7 +174,7 @@ test("a clock is added, dragged, resized, configured and applied; the board is s
     "POST /api/v0/boards/b1/screens",
     "POST /api/v0/boards/b1/screens/s1/apply",
   ]);
-  const config = (seen[0]?.body as { config: { placements: Record<string, unknown>[] } }).config;
+  const config = ((seen[0] as Seen).body as { config: { placements: Record<string, unknown>[] } }).config;
   expect(config.placements[0]).toMatchObject({
     id: "clock-1",
     x: 10,
