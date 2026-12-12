@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spec 230 design tokens: boards and the layout editor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    /* colour: spec 112's set and spec 115's addition, unchanged */
+    --color-bg: #0e1116; --color-surface: #161b22; --color-text: #e9edf2; --color-muted: #a7b1be;
+    --color-accent: #6cb6ff; --color-danger: #ff9189; --color-ok: #5fd39a; --color-raised: #1f2630;
+    --color-border: #2b3340; --color-border-strong: #7d8896; --color-accent-hover: #92c9ff;
+    --color-accent-soft: #152a41; --color-on-accent: #0b1320; --color-focus: #ffffff; --color-panel-off: #000000;
+    /* colour: added by spec 230 */
+    --color-select: #ffd166; --color-placement: #e9edf2; --color-hatch: #606a7a; --color-warn: #f5c26b;
+    /* type, spacing, sizes, radii, lines, breakpoints: spec 112's and 115's sets, unchanged */
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --text-sm: 14px; --text-base: 16px; --text-lg: 20px; --text-xl: 28px; --text-2xl: 36px;
+    --leading-tight: 1.2; --leading-normal: 1.55;
+    --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px;
+    --space-12: 48px; --space-16: 64px;
+    --size-tap: 44px; --size-band: 56px; --size-band-wide: 64px; --size-reading: 680px; --size-term: 144px;
+    --size-wide: 1376px; --size-side: 280px; --size-control: 120px;
+    /* sizes: added by spec 230 */
+    --size-inspector: 384px;
+    --radius-sm: 6px; --radius-md: 12px; --radius-lg: 20px;
+    --line: 1px; --line-focus: 2px;
+    --bp-tablet: 720px; --bp-desktop: 1200px;
+  }
+  body { margin: 0; padding: var(--space-8); background: var(--color-bg); color: var(--color-text);
+    font-family: var(--font-sans); font-size: var(--text-base); line-height: var(--leading-normal); color-scheme: dark; }
+  h1 { font-size: var(--text-xl); line-height: var(--leading-tight); margin: 0 0 var(--space-4); }
+  h2 { font-size: var(--text-lg); line-height: var(--leading-tight); margin: var(--space-12) 0 var(--space-3); }
+  p { margin: 0 0 var(--space-3); max-width: var(--size-reading); }
+  table { border-collapse: collapse; margin: 0 0 var(--space-4); }
+  th, td { text-align: left; padding: var(--space-2) var(--space-6) var(--space-2) 0;
+    border-bottom: var(--line) solid var(--color-border); vertical-align: top; }
+  th { font-size: var(--text-sm); color: var(--color-muted); font-weight: 600; }
+  code { font-family: var(--font-mono); font-size: var(--text-sm); }
+  .new { color: var(--color-ok); font-weight: 600; }
+  .sw { display: inline-block; width: var(--space-8); height: var(--space-6); border-radius: var(--radius-sm);
+    border: var(--line) solid var(--color-border-strong); vertical-align: middle; }
+  .demo { position: relative; width: 256px; height: 96px; background: var(--color-panel-off);
+    border: var(--line) solid var(--color-border-strong); margin-bottom: var(--space-4); }
+  .sel { position: absolute; left: 24px; top: 16px; width: 120px; height: 56px; border: 2px solid var(--color-select);
+    box-shadow: 0 0 0 1px #000, inset 0 0 0 1px #000; }
+  .sel span { position: absolute; right: -9px; bottom: -9px; width: 14px; height: 14px; background: var(--color-select);
+    border: 1px solid #000; }
+  .oth { position: absolute; left: 112px; top: 32px; width: 120px; height: 48px; border: 1px dashed var(--color-placement);
+    box-shadow: 0 0 0 1px #000; }
+  .hatch { width: 256px; height: 64px; border: 1px solid var(--color-border-strong); background: #000
+    repeating-linear-gradient(135deg, var(--color-hatch) 0 2px, transparent 2px 8px); }
+</style>
+</head>
+<body>
+<h1>Spec 230 design tokens</h1>
+<p>The boards page and the editor use the product's one token set: spec 112's
+(<code>specs/112-web-app-skeleton/design/tokens.html</code>) with spec 115's additions, in the app as
+<code>web/src/app/styles.css</code>, every name and value unchanged. This design adds five tokens, marked
+<span class="new">new</span>. The implementation adds them to <code>web/src/app/styles.css</code> with these names and
+values (colours in the <code>@theme static</code> block, the size in <code>:root</code> with the Tailwind name
+<code>--spacing-inspector</code>) and nothing else; the stories load them from
+<code>design.css</code> in this directory. The theme is dark only, as spec 112 decided.</p>
+
+<h2>Colour</h2>
+<table>
+<tr><th>Token</th><th>Value</th><th></th><th>Used on these two screens for</th></tr>
+<tr><td><code>--color-bg</code></td><td><code>#0e1116</code></td><td><span class="sw" style="background:var(--color-bg)"></span></td><td>the page; inputs, selects and the JSON editor; the failure regions' message box</td></tr>
+<tr><td><code>--color-surface</code></td><td><code>#161b22</code></td><td><span class="sw" style="background:var(--color-surface)"></span></td><td>the band; the panel's well; the status bar; message regions; the open add list; the <code>no preview</code> label's box; read-only number fields</td></tr>
+<tr><td><code>--color-text</code></td><td><code>#e9edf2</code></td><td><span class="sw" style="background:var(--color-text)"></span></td><td>headings, body, field values, status words, secondary buttons' labels</td></tr>
+<tr><td><code>--color-muted</code></td><td><code>#a7b1be</code></td><td><span class="sw" style="background:var(--color-muted)"></span></td><td>group headings, captions, help text, labels of number fields, the <code>default</code> tag, <code>Offline</code>, disabled controls' labels, unselected tabs</td></tr>
+<tr><td><code>--color-accent</code></td><td><code>#6cb6ff</code></td><td><span class="sw" style="background:var(--color-accent)"></span></td><td>the primary button (Apply); the chosen segment of both switches; the chosen tab's underline; links (board names, <code>Use default</code>); the info message's bar</td></tr>
+<tr><td><code>--color-accent-hover</code></td><td><code>#92c9ff</code></td><td><span class="sw" style="background:var(--color-accent-hover)"></span></td><td>hover of the above</td></tr>
+<tr><td><code>--color-accent-soft</code></td><td><code>#152a41</code></td><td><span class="sw" style="background:var(--color-accent-soft)"></span></td><td>the selected layer row's fill</td></tr>
+<tr><td><code>--color-on-accent</code></td><td><code>#0b1320</code></td><td><span class="sw" style="background:var(--color-on-accent)"></span></td><td>labels on accent fills</td></tr>
+<tr><td><code>--color-danger</code></td><td><code>#ff9189</code></td><td><span class="sw" style="background:var(--color-danger)"></span></td><td>Delete; the problem tag; the problems message's bar and the config's problem box; a field's error; the JSON editor's invalid border; the failure regions' eyebrow</td></tr>
+<tr><td><code>--color-ok</code></td><td><code>#5fd39a</code></td><td><span class="sw" style="background:var(--color-ok)"></span></td><td>the dot of <code>Connected</code> and of <code>Applied</code>; the sent message's bar</td></tr>
+<tr><td><code>--color-raised</code></td><td><code>#1f2630</code></td><td><span class="sw" style="background:var(--color-raised)"></span></td><td>hover fills; loading placeholders</td></tr>
+<tr><td><code>--color-border</code></td><td><code>#2b3340</code></td><td><span class="sw" style="background:var(--color-border)"></span></td><td>dividers, regions' outlines, disabled controls' outlines</td></tr>
+<tr><td><code>--color-border-strong</code></td><td><code>#7d8896</code></td><td><span class="sw" style="background:var(--color-border-strong)"></span></td><td>the panel's edge line; inputs, selects, secondary buttons, the switches' outline; the ring of <code>Offline</code> and of <code>Saved, not applied</code></td></tr>
+<tr><td><code>--color-focus</code></td><td><code>#ffffff</code></td><td><span class="sw" style="background:var(--color-focus)"></span></td><td>the focus ring, 2px, offset 2px; on the panel view, the ring around the whole panel</td></tr>
+<tr><td><code>--color-panel-off</code></td><td><code>#000000</code></td><td><span class="sw" style="background:var(--color-panel-off)"></span></td><td>an unlit LED; the LED look's gaps; the 1px edge that keeps outlines and the handle visible over lit LEDs</td></tr>
+<tr><td><code>--color-select</code> <span class="new">new</span></td><td><code>#ffd166</code></td><td><span class="sw" style="background:var(--color-select)"></span></td><td>the selected placement's 2px outline and its resize handle; the 4px bar of the selected layer row. Amber, not the accent blue, so it is told from the focus ring and the chosen segments</td></tr>
+<tr><td><code>--color-placement</code> <span class="new">new</span></td><td><code>#e9edf2</code></td><td><span class="sw" style="background:var(--color-placement)"></span></td><td>an unselected placement's 1px dashed outline</td></tr>
+<tr><td><code>--color-hatch</code> <span class="new">new</span></td><td><code>#606a7a</code></td><td><span class="sw" style="background:var(--color-hatch)"></span></td><td>the stripes of a <code>missing</code> placement's fill: 2px every 8px at 135°</td></tr>
+<tr><td><code>--color-warn</code> <span class="new">new</span></td><td><code>#f5c26b</code></td><td><span class="sw" style="background:var(--color-warn)"></span></td><td>the dot of <code>Unsaved changes</code>; the <code>no preview</code> and <code>not in catalogue</code> tags; the bar of the stale and other-panel messages</td></tr>
+</table>
+
+<h2>The panel's overlay</h2>
+<div class="demo"><div class="oth"></div><div class="sel"><span></span></div></div>
+<p>Selected (2px <code>--color-select</code>, a 1px black line outside and inside it, a 14px handle centred on the
+bottom-right corner with a 1px black edge) and unselected (1px dashed <code>--color-placement</code>, a 1px black
+line outside). The black lines keep both visible over lit LEDs of any colour. The overlay is drawn over the frame and
+never into it, in both looks; it may reach past the panel's edge into the well (the handle does).</p>
+<div class="hatch"></div>
+<p>A <code>missing</code> placement: the stripes over black, and the label <code>no preview</code> centred in a
+<code>--color-surface</code> box, 14px semibold <code>--color-text</code>.</p>
+
+<h2>Contrast</h2>
+<table>
+<tr><th>Pair</th><th>Ratio</th><th>Where</th></tr>
+<tr><td><code>--color-text</code> on <code>--color-bg</code>, <code>--color-surface</code>, <code>--color-accent-soft</code></td><td>16.1, 14.7, 12.4:1</td><td>body, regions, the selected layer row</td></tr>
+<tr><td><code>--color-muted</code> on <code>--color-bg</code>, <code>--color-accent-soft</code></td><td>8.7, 6.7:1</td><td>captions, help; the selected row's second line</td></tr>
+<tr><td><code>--color-accent</code> on <code>--color-bg</code>, <code>--color-surface</code></td><td>8.8, 8.1:1</td><td>links</td></tr>
+<tr><td><code>--color-on-accent</code> on <code>--color-accent</code></td><td>8.7:1</td><td>Apply, the chosen segments</td></tr>
+<tr><td><code>--color-danger</code> on <code>--color-bg</code>, <code>--color-accent-soft</code></td><td>8.7, 6.7:1</td><td>Delete, errors; the problem tag in the selected row</td></tr>
+<tr><td><code>--color-warn</code> on <code>--color-bg</code>, <code>--color-surface</code>, <code>--color-accent-soft</code></td><td>11.5, 10.6, 8.9:1</td><td>the warn tags in any row</td></tr>
+<tr><td><code>--color-text</code> on <code>--color-surface</code></td><td>14.7:1</td><td>the <code>no preview</code> label</td></tr>
+<tr><td><code>--color-select</code> on <code>--color-panel-off</code>, <code>--color-surface</code></td><td>14.6, 12.0:1</td><td>the selection outline and handle (non-text, 3:1 needed)</td></tr>
+<tr><td><code>--color-placement</code> on <code>--color-panel-off</code></td><td>17.9:1</td><td>unselected outlines (non-text)</td></tr>
+<tr><td><code>--color-hatch</code> on <code>--color-panel-off</code></td><td>3.8:1</td><td>the hatch (non-text)</td></tr>
+<tr><td><code>--color-border-strong</code> on <code>--color-bg</code></td><td>5.3:1</td><td>inputs' and buttons' outlines (non-text)</td></tr>
+</table>
+<p>A disabled control (muted label, <code>--color-border</code> outline, no fill) is exempt from WCAG's contrast rule;
+its label stays at 8.7:1 anyway, and a sentence beside it says why it is unavailable.</p>
+
+<h2>Type</h2>
+<table>
+<tr><th>Token</th><th>Value</th><th>Used for</th></tr>
+<tr><td><code>--font-sans</code></td><td>the system stack</td><td>everything but the values below</td></tr>
+<tr><td><code>--font-mono</code></td><td>the system monospace stack</td><td>board names, placement ids, widget names and versions, number fields, the JSON editor, API pointers, engine and API messages</td></tr>
+<tr><td><code>--text-sm</code></td><td>14px</td><td>group headings, captions, help, tags, labels of number fields, the JSON editor, the <code>no preview</code> label, secondary lines of rows. The smallest text.</td></tr>
+<tr><td><code>--text-base</code></td><td>16px</td><td>body, buttons, segments, tabs, fields, layer ids, the back link</td></tr>
+<tr><td><code>--text-lg</code></td><td>20px</td><td>board names on the boards page; the selected placement's id; regions' titles; the lead from 720px</td></tr>
+<tr><td><code>--text-xl</code>, <code>--text-2xl</code></td><td>28px, 36px</td><td>the <code>h1</code> (the screen's name, <code>Boards</code>) on mobile, and from 720px</td></tr>
+</table>
+<p>Numbers that change or are compared (positions, sizes, times) use tabular figures.</p>
+
+<h2>Spacing, sizes, radii, lines</h2>
+<table>
+<tr><th>Token</th><th>Value</th><th>Used for</th></tr>
+<tr><td><code>--space-1</code> to <code>--space-16</code></td><td>4 to 64px</td><td>every gap and padding</td></tr>
+<tr><td><code>--size-tap</code></td><td>44px</td><td>the least height of every control: buttons, segments, tabs, fields, layer rows, links, <code>Use default</code>; the hit area of the resize handle (44 × 44, centred on the corner)</td></tr>
+<tr><td><code>--size-wide</code></td><td>1376px</td><td>both screens' main column at its widest (spec 115)</td></tr>
+<tr><td><code>--size-side</code></td><td>280px</td><td>the layers column beside the inspector from 720px to 1199px</td></tr>
+<tr><td><code>--size-inspector</code> <span class="new">new</span></td><td>384px</td><td>the column of layers and inspector beside the panel from 1200px; at 1440 it leaves the panel 7 CSS px per LED for 128 LEDs</td></tr>
+<tr><td><code>--radius-sm</code>, <code>--radius-md</code></td><td>6px, 12px</td><td>controls and tags; the well, the status bar, message regions, the add list</td></tr>
+<tr><td><code>--line</code>, <code>--line-focus</code></td><td>1px, 2px</td><td>outlines, dividers, unselected placements; the selection outline, the chosen tab's underline, the focus ring</td></tr>
+</table>
+<p>The handle is 14px square (drawn), the state dots 12px (<code>--space-3</code>), message bars 4px (<code>--space-1</code>).</p>
+
+<h2>Breakpoints</h2>
+<table>
+<tr><th>Token</th><th>Value</th><th>Rendered at</th><th>The editor</th><th>Boards</th></tr>
+<tr><td>mobile</td><td>under 720px</td><td>390 × 844</td><td>one column: head, status bar (Save and Apply side by side, full width), messages, the two switches stacked full width, the panel edge to edge (3 px per LED for 128 LEDs: the LED look is still drawn), caption, add, layers, inspector</td><td>each board a stacked card</td></tr>
+<tr><td><code>--bp-tablet</code></td><td>720px</td><td>820 × 1180</td><td>one column; the switches on one row; the panel in its well (5 px per LED); under it layers (280px) beside the inspector</td><td>a four-column table</td></tr>
+<tr><td><code>--bp-desktop</code></td><td>1200px</td><td>1440 × 900</td><td>the panel column beside a 384px column of layers above the inspector, 32px apart (7 px per LED)</td><td>the same table</td></tr>
+</table>
+</body>
+</html>

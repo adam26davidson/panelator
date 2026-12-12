@@ -1,0 +1,66 @@
+/*
+ * The stylesheet of spec 230's design stories. It is the app's own token set (web/src/app/styles.css: spec 112's
+ * tokens.html with spec 115's additions) plus the tokens this design adds; tokens.html lists every one. The
+ * implementation moves the additions into web/src/app/styles.css with the same names and values.
+ */
+@import "../../../web/src/app/styles.css";
+@source "../../../web/src/shared/ui";
+@source "./";
+
+/* Added by this design: colour. */
+@theme static {
+  /* the selected placement's outline and its resize handle */
+  --color-select: #ffd166;
+  /* an unselected placement's outline (dashed) */
+  --color-placement: #e9edf2;
+  /* the hatched fill of a placement with no preview */
+  --color-hatch: #606a7a;
+  /* the status `Unsaved changes` and the warning messages' mark */
+  --color-warn: #f5c26b;
+}
+
+/* Added by this design: sizes. */
+:root {
+  /* the layers-and-inspector column beside the panel from 1200px */
+  --size-inspector: 384px;
+}
+
+@theme inline {
+  --spacing-inspector: var(--size-inspector);
+}
+
+/*
+ * Renderer only, not a token and not for the app: the design renderer's preview loads its base tokens
+ * (tools/design-stage/src/tokens.css) outside any cascade layer, where they win over the app's theme layer. The
+ * stories' root restates the app's values for the seven colours the base set also names.
+ */
+.design-root {
+  --color-bg: #0e1116;
+  --color-surface: #161b22;
+  --color-text: #e9edf2;
+  --color-muted: #a7b1be;
+  --color-accent: #6cb6ff;
+  --color-danger: #ff9189;
+  --color-ok: #5fd39a;
+  color-scheme: dark;
+}
+
+/* The hatched fill of a `missing` placement: 45° stripes, 2px of hatch every 8px, over the unlit panel. */
+.hatch {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-hatch) 0 2px,
+    transparent 2px 8px
+  );
+}
+
+/*
+ * The still of the LED look (AC-15). The app draws it with a WebGL2 shader; the stories approximate it with CSS
+ * over the same raw frame: a disc mask (diameter 0.75 of the cell, centred, black around it; inline in
+ * editor-kit.tsx) over the frame, and a blurred copy added on top for the glow. flow.md gives the shader's exact rule.
+ */
+.led-glow {
+  filter: blur(calc(var(--led) * 0.3));
+  mix-blend-mode: plus-lighter;
+  opacity: 0.55;
+}
