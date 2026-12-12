@@ -37,6 +37,13 @@
       "additionalProperties": false,
       "properties": { "number": { "type": "integer", "minimum": 1 }, "head_sha": { "type": "string" } }
     },
+    "ended": {
+      "type": "object",
+      "required": ["at", "main_sha"],
+      "additionalProperties": false,
+      "properties": { "at": { "type": "string" }, "main_sha": { "type": "string" }, "by": { "const": "age" } },
+      "description": "Spec 229 AC-3: when the condition first held."
+    },
     "checked_sha": { "type": ["string", "null"] },
     "check_pending": { "type": "boolean" },
     "last_check": { "type": ["string", "null"], "description": "When main's checks were last read for a main_green condition." }

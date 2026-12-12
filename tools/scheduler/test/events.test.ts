@@ -75,7 +75,8 @@ describe("recordEvent (spec 026 AC-1)", () => {
     expect(files.length).toBeGreaterThan(0);
     const hits = files.flatMap((f) => readFileSync(f, "utf8").split("\n").filter((l) => /slot/.test(l)));
     for (const l of hits) {
-      expect(l).toMatch(/\bslots?\b(?!\.)|slots\.sample/);
+      // Spec 229 AC-5: `slot_wait_hours` is a duration between two events, not a slot of issue.claimed.
+      expect(l).toMatch(/\bslots?\b(?!\.)|slots\.sample|slot_wait_hours/);
       expect(l).not.toMatch(/payload\.slot|'slot'|"slot"|\.slot\b/);
     }
     const fixture = readFileSync(join(root, "test", "fixtures", "events", "2026-09.jsonl"), "utf8").split("\n").filter((l) => l.includes('"issue.claimed"'));

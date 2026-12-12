@@ -1953,6 +1953,11 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
     expect(r.actions[0]).toMatchObject({ finding: { where: ".github/workflows/ci.yml", evidence: expect.stringContaining("chromium is missing") } });
   });
 
+  it("spec 229 AC-2: the block action carries the fix verdict's cause", () => {
+    const r = transition(fixing("spec"), verdict());
+    expect(r.actions.find((x) => x.type === "block")).toEqual({ type: "block", condition: { kind: "paths", paths: [".github/workflows/ci.yml"], main_sha: sha, source: "fix" }, cause: "chromium is missing on the runner" });
+  });
+
   it("AC-6: the verdict is ignored on the issue track, on a changed head and for an in-scope path, and applied as a fix", () => {
     const issue = transition(fixing("issue"), verdict({ head_sha: "a".repeat(40) }, { outOfScope: { ok: false, reason: "the issue track's fix may change any file in the plan's scope" } }));
     expect(issue.state).toMatchObject({ stage: "verify", fixes: 2 });
