@@ -1,9 +1,15 @@
-# 226. The design tree records the maintainer's milestones 4 to 8
+# 236. The design tree records the maintainer's milestones 4 to 8
 
-Status: written 2026-12-11 for issue #970; a spec derived from its parent
-design needs no maintainer approval (delivery-system design section 11).
+Status: written 2026-12-11 and completed 2026-12-12 for issue #970; a spec
+derived from its parent design needs no maintainer approval (delivery-system
+design section 11). The maintainer approved the entry of section 4, in a new
+last section of the design tree, with "Option A" (maintainer answer, question
+#7635194379).
 It marks no text. Its implementation PR adds one section with one entry
-at the end of `docs/design-tree.md` (section 4 gives the text). The entry
+at the end of `docs/design-tree.md` (section 4 gives the text). The spec
+was written under the reserved number 226, which issue #985's spec took on
+`main` while this issue waited for the answer, so it carries the next free
+number, 236. The entry
 records a decision the maintainer has already made. It adds no decision
 and changes none.
 Class: bug. Domain: backend *(agent's call, as in specs 157, 174, 188 and
@@ -37,7 +43,7 @@ decision entry to `docs/design-tree.md` needs a verified answer).
 An agent that follows the product spec's status line to the design tree
 should find milestones 4 to 8 there: the question the maintainer was
 asked, the three orders offered, the order chosen and why the others
-lost. Today `grep -n 7582302710 docs/design-tree.md` finds nothing, and
+lost. On `main` at df361564, `grep -n 7582302710 docs/design-tree.md` finds nothing, and
 R2.Q8 is the last entry about milestones. The product spec's status line
 says every decision below it has such an entry, so for section 12's last
 paragraph that line is untrue.
@@ -60,17 +66,18 @@ rewrite (spec 145 AC-6). Question #7582302710 was answered on issue #447,
 and issue #970 is a filed finding, not a rewrite of #447, so in #970's
 chain that id reads "NOT verified". The entry therefore also cites the
 answer to the question this spec asked on issue #970, which is verified
-there: that answer is the maintainer's word that the entry records their
-decision as worded. *(agent's call: no wording of the entry can avoid the
+there: the maintainer chose "Option A" (maintainer answer, question
+#7635194379), the option that adds the entry as section 4 words it, in a new
+"Later decisions" section at the end of the design tree. *(agent's call: no wording of the entry can avoid the
 need, since the entry is a decision entry whichever way it is written)*
 
-### Where the entry goes *(agent's call)*
+### Where the entry goes
 
 The design tree is the record of the requirements session of 2026-09-30 to
 2026-10-02, in rounds. The milestone answer came on 2026-12-10, from a
 question the pipeline asked. Putting it inside Round 2 beside R2.Q8 would
 date it wrongly, so it goes in a new last section, "Later decisions",
-under its own id `L1`. Later answers that need an entry can follow it as
+under its own id `L1` (maintainer answer, question #7635194379). Later answers that need an entry can follow it as
 `L2`, `L3` and so on. R2.Q8 stays as it is: the new entry names it, and it
 names nothing new.
 
@@ -105,12 +112,12 @@ as text. The "then" clauses are checked by reading them, and by
   follows the hosted launch.
 - AC-2. **The entry cites both answers.** Given the `L1` entry, then its
   decision carries `(maintainer answer, question #7582302710)`, and its
-  last sentence carries the mark of the answer to this spec's question on
-  issue #970, with that answer's id.
+  last sentence carries `(maintainer answer, question #7635194379)`, the
+  answer to this spec's question on issue #970.
 - AC-3. **Nothing else changes.** Given the implementation PR's diff, then
   it touches only `docs/design-tree.md`, it adds lines only, with no line
   removed or changed, and every added line comes after the line
-  `**Decision:** nothing more for v0.` (line 373 of `main` at f57def21).
+  `**Decision:** nothing more for v0.` (line 373 of `main` at df361564).
 - AC-4. **The links resolve and the checks pass.** Given the entry, then
   its link `decisions/0019-wasm-execution-mode.md` resolves from `docs/`,
   and `pnpm test:docs` passes from the repository root.
@@ -121,9 +128,8 @@ No code, test, schema, workflow or prompt changes. The implementation PR
 edits exactly one file, `docs/design-tree.md`, a sensitive path
 (`agents/sensitive-paths.txt`) listed here as `gates/scope.ts` requires, so
 it gets the security review as well as the ordinary review (spec 006
-AC-9). After the last line of `main` at f57def21 (`**Decision:** nothing
-more for v0.`, line 373) it appends one blank line and the text below, with
-`<id>` replaced by the id of the answer this spec records in section 6:
+AC-9). After the last line of `main` at df361564 (`**Decision:** nothing
+more for v0.`, line 373) it appends one blank line and the text below:
 
 ```
 ## Later decisions
@@ -150,7 +156,7 @@ hosted feedback comes late. C: needs hosting spend and signing first, and
 the first hosted product has only a clock on one screen. In every order
 the marketplace follows the hosted launch, because publishing exists only
 on the hosted instance (product spec 9.3). Recorded here for issue #970
-(maintainer answer, question #<id>).
+(maintainer answer, question #7635194379).
 ```
 
 The link is relative to `docs/`, where the design tree lives, so it
@@ -162,8 +168,8 @@ This spec plans no change to:
 
 - the charter;
 - a protected maintainer decision without a verified answer: the new
-  entry cites the answer to this spec's question on issue #970, verified
-  in #970's chain, and every existing entry is unchanged (AC-3);
+  entry cites the answer to this spec's question on issue #970
+  (maintainer answer, question #7635194379), verified in #970's chain, and every existing entry is unchanged (AC-3);
 - the sensitive-path list;
 - the security review criteria or instructions;
 - what decides that a sensitive diff gets the security review, that both
@@ -182,11 +188,9 @@ This spec plans no change to:
     line `grep -n "nothing more for v0" T` prints; `grep -c "^\*\*L1 " T`
     prints 1.
   - AC-2: `grep -c "question #7582302710" T` prints 1, and
-    `grep -c "question #<id>)" T`, with the recorded id, prints 1.
+    `grep -c "question #7635194379)" T` prints 1.
   - AC-4: `test -f docs/decisions/0019-wasm-execution-mode.md` succeeds.
 
 ## 6. Open decisions
 
-- Asked of the maintainer on issue #970: may `docs/design-tree.md` gain the
-  entry of section 4, recording the answer to question #7582302710? The
-  answer's id goes into the entry's last mark.
+None.
