@@ -13,6 +13,13 @@ rust-version = "1.98"
 [workspace.dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "ws", "json"] }
 bytes = "1.12.2"
+base64 = "0.23.1"
+getrandom = "0.4.4"
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "rustls-native-certs"] }
+panelator-auth = { path = "crates/auth", version = "0.1.0" }
+rustls-native-certs = "0.8.5"
+sha2 = "0.11.3"
+url = "2.5.9"
 ciborium = "0.2.2"
 ciborium-ll = "0.2.2"
 panelator-wire = { path = "crates/wire", version = "0.1.0" }
