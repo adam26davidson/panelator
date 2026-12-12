@@ -40,7 +40,7 @@ describe("the generated TypeScript (AC-12 a)", () => {
   it("is generated from every committed schema of the directory (spec 217 AC-13)", () => {
     const onDisk = readdirSync(productDir).filter((file) => file.endsWith(".schema.json"));
     expect(new Set(Object.values(schemaFiles))).toEqual(new Set(onDisk));
-    expect(onDisk.filter((file) => file.startsWith("api-"))).toHaveLength(14);
+    expect(onDisk.filter((file) => file.startsWith("api-"))).toHaveLength(16);
   });
 
   it("exports a type several schemas hold once, root type or definition", async () => {
