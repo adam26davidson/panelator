@@ -53,7 +53,8 @@ typedef enum {
   WH_ERR_DECLARATION,
   WH_ERR_LOAD,
   WH_ERR_TRAP,
-  WH_ERR_BUDGET
+  WH_ERR_BUDGET,
+  WH_ERR_MISSING /* the screen names a widget this image does not hold (spec 224 AC-8) */
 } wh_error_t;
 
 /* The token of an error as the console prints it; "ok" for WH_OK. */
@@ -78,6 +79,7 @@ typedef struct {
   const char* config; /* in the document's canonical form */
   size_t config_len;
   uint32_t seed; /* of random_u32 in the conformance profile */
+  bool missing;  /* no module: the placement is in error with the token missing and draws nothing */
 } wh_placement_def_t;
 
 typedef struct {

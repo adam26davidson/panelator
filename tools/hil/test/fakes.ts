@@ -46,16 +46,18 @@ export const placementLine = (i: number, state = "running", detail = "ok") =>
   `panelator placement scene=spike i=${i} module=m x=0 y=0 w=4 h=4 z=${i} opacity=255 hz=1 state=${state} detail=${detail}`;
 export const frameLines = () =>
   [...goldenHashes(config.expected.runtime.scenes)].map(([key, sha256]) => `panelator frame ${key} sha256=${sha256}`);
-export const conformanceLine = (errors = 0) => `panelator conformance scenes=4 frames=31 errors=${errors} ms=900`;
+export const conformanceLine = (errors = 0) => `panelator conformance scenes=8 frames=40 errors=${errors} ms=900`;
 export const budgetLine = (ended = config.expected.runtime.budget_us + 200, result = "overrun", budget = config.expected.runtime.budget_us) =>
   `panelator budget budget_us=${budget} ended_us=${ended} result=${result}`;
 /** What the runtime prints between the panel line and the content loop. */
+export const storageLine = "panelator storage state=mounted total=4063232 used=20480";
+export const screenNone = "panelator screen source=boot state=none";
 export const runtimeLines = (mode = "interp") => [
-  runtimeLine({ mode }), placementLine(0), placementLine(1), placementLine(2), ...frameLines(), conformanceLine(), budgetLine(),
+  runtimeLine({ mode }), placementLine(0), placementLine(1), placementLine(2), ...frameLines(), conformanceLine(), screenNone, budgetLine(),
 ];
 /** A healthy boot: the banner, the first status line, the panel line, the runtime's lines and three status lines. */
 export const bootLines = (sha: string, mode = "interp") => [
-  "ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), ...runtimeLines(mode),
+  "ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), storageLine, ...runtimeLines(mode),
   widgetStatus(sha, 5), widgetStatus(sha, 10), widgetStatus(sha, 15),
   ...networkLines(sha),
 ];
@@ -77,10 +79,13 @@ export interface NetStatus {
   late?: number;
   fps?: string;
   resets?: number;
+  screen?: string;
+  pushes?: number;
+  push_refused?: number;
 }
 export const netStatus = (sha: string, up: number, o: NetStatus = {}) => {
   const rx = o.rx ?? up * 20;
-  return `${widgetStatus(sha, up, { ...(o.frames === undefined ? {} : { frames: o.frames }), late: o.late ?? 0, fps: o.fps ?? "60.00" }).replace("resets=0", `resets=${o.resets ?? 0}`)} net=${o.net ?? "up"} connects=${o.connects ?? 1} rx=${rx} rx_bytes=${o.rx_bytes ?? rx * 1027} rx_malformed=${o.rx_malformed ?? 0} tx=${o.tx ?? up * 5} tx_bytes=${(o.tx ?? up * 5) * 66} tx_skipped=0`;
+  return `${widgetStatus(sha, up, { ...(o.frames === undefined ? {} : { frames: o.frames }), late: o.late ?? 0, fps: o.fps ?? "60.00" }).replace("resets=0", `resets=${o.resets ?? 0}`)} net=${o.net ?? "up"} connects=${o.connects ?? 1} rx=${rx} rx_bytes=${o.rx_bytes ?? rx * 1027} rx_malformed=${o.rx_malformed ?? 0} tx=${o.tx ?? up * 5} tx_bytes=${(o.tx ?? up * 5) * 66} tx_skipped=0 screen=${o.screen ?? "live"} pushes=${o.pushes ?? 0} push_refused=${o.push_refused ?? 0} rx_unknown=0`;
 };
 export const netLine = (host = NET.host) => `panelator net config=ok host=${host} port=${NET.port} path=/relay-stub up_rate=5 up_size=64 max_down=16384`;
 export const wifiUp = "panelator wifi state=up ip=192.168.7.31 rssi=-51";
@@ -92,8 +97,8 @@ export const closed = (reason = "peer_closed", code = 1001) => `panelator relay 
 export const gap = (ms: number) => `gap:${ms}`;
 
 /** A calls line (spec 191 AC-3). */
-export const callsLine = (i: number, o: { hz?: number; calls?: number; us_avg?: number; us_max?: number; overruns?: number } = {}) =>
-  `panelator calls i=${i} module=m${i} hz=${o.hz ?? 1} calls=${o.calls ?? 0} us_avg=${o.us_avg ?? 300} us_max=${o.us_max ?? 900} overruns=${o.overruns ?? 0}`;
+export const callsLine = (i: number, o: { hz?: number; calls?: number; us_avg?: number; us_max?: number; overruns?: number; module?: string } = {}) =>
+  `panelator calls i=${i} module=${o.module ?? `m${i}`} hz=${o.hz ?? 1} calls=${o.calls ?? 0} us_avg=${o.us_avg ?? 300} us_max=${o.us_max ?? 900} overruns=${o.overruns ?? 0}`;
 /** A status line of the window of spike-load with its three calls lines. */
 export const spikeSample = (sha: string, up: number, o: NetStatus & { calls?: number } = {}) => [
   netStatus(sha, up, o),
@@ -101,6 +106,29 @@ export const spikeSample = (sha: string, up: number, o: NetStatus & { calls?: nu
 ];
 /** The window of spike-load: 120 s of status lines after the reconnect test. */
 export const spikeWindow = (sha: string, from = 55) => Array.from({ length: 25 }, (_, k) => spikeSample(sha, from + 5 * k)).flat();
+
+export const HELLO_BYTES = 80;
+export const SCREEN_BYTES = 190;
+export const SCREEN_SHA = "5".repeat(64);
+const screenSample = (sha: string, up: number, calls: number, o: NetStatus = {}) => [
+  netStatus(sha, up, { screen: "config", pushes: 1, ...o }),
+  callsLine(0, { module: "clock", hz: 1, calls }),
+];
+const screenPlacement = "panelator placement scene=screen i=0 module=clock x=0 y=0 w=64 h=32 z=0 opacity=255 hz=1 state=running detail=ok";
+const appliedLine = (source = "push") => `panelator screen source=${source} state=applied placements=1 bytes=${SCREEN_BYTES} sha256=${SCREEN_SHA} stored=1`;
+
+/** What a healthy board prints during the five screen tests, and then after the reset of the last (spec 224 AC-19). */
+export const screens = (sha: string) => ({
+  hello: [`panelator hello bytes=${HELLO_BYTES} version=0.0.0-dev+g${sha} w=128 h=64`],
+  apply: [screenPlacement, appliedLine(), ...screenSample(sha, 200, 9), ...screenSample(sha, 201, 10), ...screenSample(sha, 202, 11), ...screenSample(sha, 203, 12)],
+  repush: [`panelator screen source=push state=unchanged sha256=${SCREEN_SHA} stored=1`, ...screenSample(sha, 204, 13)],
+  refused: ["panelator screen source=push state=refused reason=panel", ...screenSample(sha, 205, 14, { push_refused: 1 })],
+  offline: [
+    "reboot", "ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), storageLine, ...runtimeLines().slice(0, -2),
+    screenPlacement, appliedLine("boot"), "panelator relay state=retry attempt=1 error=connect in_ms=1000",
+    ...screenSample(sha, 19, 0), ...screenSample(sha, 20, 1), ...screenSample(sha, 21, 2), ...screenSample(sha, 22, 3),
+  ],
+});
 
 /** What a healthy board prints while the five network tests run, and then the window of spike-load. */
 export const network = (sha: string) => ({
@@ -112,6 +140,7 @@ export const network = (sha: string) => ({
   again: [connected, netStatus(sha, 50, { connects: 2 })],
   silent: [closed("timeout", 0), connected],
   spike: spikeWindow(sha),
+  ...screens(sha),
 });
 export const networkLines = (sha: string, over: Partial<ReturnType<typeof network>> = {}) => Object.values({ ...network(sha), ...over }).flat();
 
@@ -125,7 +154,20 @@ export class FakeSerial implements Serial {
   }
   async open(port: string, options: SerialOptions): Promise<SerialSession> {
     this.opens.push({ port, options });
-    const lines = [...(this.scripts.shift() ?? [])];
+    if (options.again) {
+      const after = this.rebooted;
+      this.rebooted = [];
+      return this.session(after);
+    }
+    const whole = [...(this.scripts.shift() ?? [])];
+    // A "reboot" line ends this read: what follows is what the board prints after a reset a test asks for.
+    const marker = whole.indexOf("reboot");
+    const lines = marker < 0 ? whole : whole.slice(0, marker);
+    if (marker >= 0) this.rebooted = whole.slice(marker + 1);
+    return this.session(lines);
+  }
+  private rebooted: string[] = [];
+  private session(lines: string[]): SerialSession {
     return {
       nextLine: async (ms) => {
         while (lines[0]?.startsWith("gap:")) {
@@ -196,7 +238,8 @@ export class FakeRelay implements RelayRig {
   stubs: FakeStub[] = [];
   stoppedAll = 0;
   failStart = false;
-  stats: Record<string, unknown> = { received: 100, received_bytes: 6600, malformed: 0 };
+  stats: Record<string, unknown> = { received: 100, received_bytes: 99 * 66 + HELLO_BYTES, malformed: 0 };
+  version = `0.0.0-dev+g${SHA}`;
   /** Events a stub does not emit. */
   silent: string[] = [];
   /** What genCert writes as ca.pem. */
@@ -210,7 +253,12 @@ export class FakeRelay implements RelayRig {
     if (this.failStart) throw new Error(`the relay stub did not start listening: cannot bind ${options.host}:${options.port}`);
     const events: StubEvent[] = options.certDir.endsWith("impostor")
       ? [{ event: "handshake_failed", peer: "192.168.7.31:5000" }]
-      : [{ event: "listening", addr: `${options.host}:${options.port}` }, { event: "connected", conn: 1 }, { event: "stats", conn: 1, ...this.stats }];
+      : [
+          { event: "listening", addr: `${options.host}:${options.port}` }, { event: "connected", conn: 1 },
+          { event: "hello", conn: 1, firmware_version: this.version, panel: { width: 128, height: 64 }, bytes: HELLO_BYTES },
+          ...(options.pushScreen === undefined ? [] : [{ event: "push", conn: 1, bytes: SCREEN_BYTES, sha256: SCREEN_SHA }]),
+          { event: "stats", conn: 1, ...this.stats },
+        ];
     const stub = new FakeStub(options, events.filter((e) => !this.silent.includes(e.event)));
     this.stubs.push(stub);
     return stub;

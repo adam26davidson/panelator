@@ -14,6 +14,16 @@ dependencies:
     source:
       type: idf
     version: 5.5.6
+  joltwallet/littlefs:
+    component_hash: dcea25bcef2de023f089f5f01e8d8c46ad1b8ffef75861ad5ffb4098555839df
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.20.4
   wasm-micro-runtime:
     component_hash: 2781ed8f60ecd24262ced40996628c28e892ce80d9fb516a7af4225ddc90e0bc
     dependencies:
@@ -34,7 +44,8 @@ dependencies:
 direct_dependencies:
 - ESP32-HUB75-MatrixPanel-DMA
 - idf
+- joltwallet/littlefs
 - wasm-micro-runtime
-manifest_hash: 8e0399a9a2dbdde4948db43315aff8ced19972a7f54b9689b9797d732977e661
+manifest_hash: 286e5bf4d87260326e8ef058bb8693b98f078ca7d565c709c6af0cd9d4d72bf9
 target: esp32s3
 version: 2.0.0

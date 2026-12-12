@@ -1,7 +1,8 @@
 # ESP32-S3-N16R8: 16 MB flash, 8 MB octal PSRAM.
-# ESP-IDF's stock large single-app table (1.5 MB app, the same nvs): with WiFi and TLS the image no longer fits the
-# default table's 1 MB (spec 182 AC-1).
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+# The image's own table (spec 224 AC-1): nvs and phy_init as before, a 3 MB app and the 4 MB LittleFS partition.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
 CONFIG_IDF_TARGET="esp32s3"
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_SPIRAM=y

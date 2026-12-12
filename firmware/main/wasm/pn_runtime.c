@@ -9,7 +9,9 @@
 #include "freertos/task.h"
 #include "panelator_core.h"
 #include "pc_lines.h"
+#include "pc_screen_lines.h"
 #include "pn_platform.h"
+#include "pn_screen.h"
 #include "pn_tables.h"
 #include "sdkconfig.h"
 #include "wh_conformance.h"
@@ -26,6 +28,8 @@
 #endif
 
 static wh_scene_t* s_scene;
+/* The table of the running scene: its name and placements, for the lines. */
+static const wh_scene_table_t* s_table = &pn_live_scene;
 
 /* What the status task reads of the live placements: the render task adds to it every frame (spec 191 AC-3). */
 typedef struct {
@@ -57,12 +61,12 @@ static void report_error(const char* token) {
 }
 
 #if CONFIG_PANELATOR_CONTENT_WIDGETS
-static void on_live_error(void* ctx, size_t index, uint64_t tick) {
+static void on_scene_error(void* ctx, size_t index, uint64_t tick) {
   (void)ctx;
   /* Not print_line: this is inside the content loop, which must not sleep. */
-  const wh_placement_def_t* def = &pn_live_scene.def.placements[index];
+  const wh_placement_def_t* def = &s_table->def.placements[index];
   const wh_placement_state_t state = wh_scene_state(s_scene, index);
-  const pc_placement_line_t fields = {.scene = pn_live_scene.name,
+  const pc_placement_line_t fields = {.scene = s_table->name,
                                       .module = def->module_name,
                                       .i = (uint32_t)index,
                                       .x = def->x,
@@ -80,19 +84,77 @@ static void on_live_error(void* ctx, size_t index, uint64_t tick) {
   }
 }
 
-static bool load_live_scene(void) {
+static bool create_scene(const wh_scene_table_t* table, bool sleeping) {
   static const wh_scene_options_t k_options = {.init_budget_us = CONFIG_PANELATOR_WIDGET_INIT_BUDGET_US,
                                                .update_budget_us = CONFIG_PANELATOR_WIDGET_BUDGET_US,
-                                               .on_error = on_live_error};
-  s_scene = wh_scene_create(&pn_live_scene.def, &k_options);
-  if (s_scene == NULL) {
+                                               .on_error = on_scene_error};
+  /* The old scene goes first, and the status task does not see it go (spec 224 AC-9). */
+  portENTER_CRITICAL(&s_calls_lock);
+  wh_scene_t* old = s_scene;
+  s_scene = NULL;
+  memset(s_accumulated, 0, sizeof s_accumulated);
+  portEXIT_CRITICAL(&s_calls_lock);
+  if (old != NULL) {
+    wh_scene_destroy(old);
+  }
+  wh_scene_t* scene = wh_scene_create(&table->def, &k_options);
+  if (scene == NULL) {
+    return false;
+  }
+  s_table = table;
+  portENTER_CRITICAL(&s_calls_lock);
+  s_scene = scene;
+  portEXIT_CRITICAL(&s_calls_lock);
+  for (size_t i = 0; i < wh_scene_count(scene); i++) {
+    if (sleeping) {
+      wh_print_placement(table, scene, i, -1, print_line, NULL);
+    } else {
+      char line[PC_LINE_MAX];
+      const wh_placement_state_t state = wh_scene_state(scene, i);
+      const wh_placement_def_t* def = &table->def.placements[i];
+      const pc_placement_line_t fields = {.scene = table->name,
+                                          .module = def->module_name,
+                                          .i = (uint32_t)i,
+                                          .x = def->x,
+                                          .y = def->y,
+                                          .w = def->width,
+                                          .h = def->height,
+                                          .z = def->z,
+                                          .opacity = def->opacity,
+                                          .hz = state.hz,
+                                          .detail = wh_error_token(state.error),
+                                          .tick = -1};
+      if (pc_format_placement(line, sizeof line, &fields) > 0) {
+        console_line(line);
+      }
+    }
+  }
+  return true;
+}
+
+static bool load_live_scene(void) {
+  if (!create_scene(&pn_live_scene, true)) {
     report_error("scene");
     return false;
   }
-  for (size_t i = 0; i < wh_scene_count(s_scene); i++) {
-    wh_print_placement(&pn_live_scene, s_scene, i, -1, print_line, NULL);
-  }
   return true;
+}
+
+bool pn_runtime_set_scene(const wh_scene_table_t* table) {
+  return create_scene(table, false);
+}
+
+bool pn_runtime_set_live(void) {
+  return create_scene(&pn_live_scene, false);
+}
+#else
+bool pn_runtime_set_scene(const wh_scene_table_t* table) {
+  (void)table;
+  return false;
+}
+
+bool pn_runtime_set_live(void) {
+  return false;
 }
 #endif
 
@@ -141,12 +203,22 @@ bool pn_runtime_start(void) {
       console_line(line);
     }
   }
+  for (size_t i = 0; i < pn_builtin_count; i++) {
+    if (pc_format_widget(line, sizeof line, pn_builtins[i].widget_namespace, pn_builtins[i].name, pn_builtins[i].version,
+                         pn_builtins[i].module_name) > 0) {
+      console_line(line);
+    }
+  }
 #if CONFIG_PANELATOR_CONTENT_WIDGETS
   widgets = load_live_scene();
 #endif
 #if CONFIG_PANELATOR_CONFORMANCE
   run_conformance();
 #endif
+  /* The stored screen is the first one shown, when there is one (spec 224 AC-10). */
+  if (pn_screen_boot(widgets)) {
+    widgets = true;
+  }
   return widgets;
 }
 
@@ -156,7 +228,13 @@ void pn_runtime_loop_begins(void) {
 
 pn_frame_t pn_runtime_frame(uint64_t frame, pc_fb_t* fb) {
   pn_frame_t out = {0};
+  /* A screen the relay task handed over is applied between frames (spec 224 AC-9). */
+  pn_screen_poll();
   const int64_t start = esp_timer_get_time();
+  if (s_scene == NULL) {
+    pc_fb_fill(fb, (pc_rgb_t){0, 0, 0});
+    return out;
+  }
   wh_scene_step(s_scene, frame);
   const int64_t stepped = esp_timer_get_time();
   wh_scene_compose(s_scene, fb);
@@ -187,7 +265,10 @@ pn_frame_t pn_runtime_frame(uint64_t frame, pc_fb_t* fb) {
 
 size_t pn_runtime_placements(void) {
 #if CONFIG_PANELATOR_CONTENT_WIDGETS
-  return s_scene != NULL ? wh_scene_count(s_scene) : 0U;
+  portENTER_CRITICAL(&s_calls_lock);
+  const size_t count = s_scene != NULL ? wh_scene_count(s_scene) : 0U;
+  portEXIT_CRITICAL(&s_calls_lock);
+  return count;
 #else
   return 0U;
 #endif
@@ -195,11 +276,12 @@ size_t pn_runtime_placements(void) {
 
 bool pn_runtime_take_calls(size_t index, pn_calls_t* out) {
 #if CONFIG_PANELATOR_CONTENT_WIDGETS
-  if (index >= pn_runtime_placements() || index >= WH_MAX_PLACEMENTS) {
+  portENTER_CRITICAL(&s_calls_lock);
+  if (s_scene == NULL || index >= wh_scene_count(s_scene) || index >= WH_MAX_PLACEMENTS) {
+    portEXIT_CRITICAL(&s_calls_lock);
     return false;
   }
-  out->module = pn_live_scene.def.placements[index].module_name;
-  portENTER_CRITICAL(&s_calls_lock);
+  out->module = s_table->def.placements[index].module_name;
   accumulated_t* acc = &s_accumulated[index];
   out->calls = acc->calls;
   out->overruns = acc->overruns;
@@ -218,8 +300,8 @@ bool pn_runtime_take_calls(size_t index, pn_calls_t* out) {
   acc->interval_n = 0;
   acc->sum_us = 0;
   acc->max_us = 0;
-  portEXIT_CRITICAL(&s_calls_lock);
   out->hz = wh_scene_state(s_scene, index).hz;
+  portEXIT_CRITICAL(&s_calls_lock);
   return true;
 #else
   (void)index;

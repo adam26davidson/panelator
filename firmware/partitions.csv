@@ -1,0 +1,8 @@
+# The image's partition table (spec 224 AC-1). nvs and phy_init are where ESP-IDF's stock tables put them. `storage`
+# (LittleFS: the screens, later the assets) is the last 4 MB of the 16 MB flash, so that firmware-ota can lay two app
+# slots and otadata in the 12 MB before it without moving what boards hold.
+# Name,     Type, SubType,  Offset,   Size,  Flags
+nvs,        data, nvs,      0x9000,   0x6000,
+phy_init,   data, phy,      0xf000,   0x1000,
+factory,    app,  factory,  0x10000,  3M,
+storage,    data, littlefs, 0xC00000, 4M,

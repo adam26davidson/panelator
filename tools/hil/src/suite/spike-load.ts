@@ -3,7 +3,7 @@ import type { Board } from "../board.ts";
 import { BANNER_PATTERN, CALLS_PATTERN, parseCalls, parseStatus, PLACEMENT_PATTERN, STATUS_PATTERN, type CallsLine, type Status } from "../lines.ts";
 import { lineIndex, seenAt } from "./find.ts";
 import type { HilTest } from "./index.ts";
-import { networkOutcome } from "./network.ts";
+import { networkOutcome, recordOutcome } from "./network.ts";
 
 /** How long the last status line of a window is waited on for its calls lines. */
 const CALLS_WITHIN_MS = 2000;
@@ -39,7 +39,7 @@ const callsText = (board: Board, s: Sample, i: number): string => {
 const max = (values: (number | undefined)[]): number => Math.max(0, ...values.map((v) => v ?? 0));
 const min = (values: (number | undefined)[]): number => Math.min(...values.map((v) => v ?? Number.POSITIVE_INFINITY));
 
-export const spikeLoad: HilTest = {
+const spikeLoadTest: HilTest = {
   name: "spike-load",
   async run(board: Board) {
     const { expected, timeouts_s, spike } = board.config;
@@ -141,5 +141,15 @@ export const spikeLoad: HilTest = {
     const pass = failed.length === 0;
     const message = [head(dt, pass), ...numbers, ...(pass ? [] : ["failed:", ...failed]), "lines:", ...quoted].join("\n");
     return pass ? { status: "pass", message } : { status: "fail", message };
+  },
+};
+
+/** The test, recording how it ended for the screen tests that start from it (spec 224 AC-19). */
+export const spikeLoad: HilTest = {
+  name: spikeLoadTest.name,
+  async run(board) {
+    const outcome = await spikeLoadTest.run(board);
+    recordOutcome(board, spikeLoadTest.name, outcome.status);
+    return outcome;
   },
 };

@@ -1,5 +1,6 @@
 #include "relay.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,11 +17,19 @@
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
 #include "net.h"
+#include "panel.h"
 #include "pc_cbor.h"
+#include "pc_cbor_msg.h"
 #include "pc_net_lines.h"
 #include "pc_pacing.h"
+#include "pc_screen_lines.h"
+#include "pc_sha256.h"
+#include "pc_store.h"
+#include "pn_screen.h"
 #include "sdkconfig.h"
+#include "storage.h"
 #include "tasks.h"
+#include "wh_screen.h"
 
 #define STEP_TIMEOUT_MS ((int)PC_RELAY_STEP_TIMEOUT_MS)
 /* How long one look for data blocks: at least a tick, so the idle task runs, and short enough to notice WiFi. */
@@ -50,6 +59,9 @@ typedef struct {
   uint64_t tx;
   uint64_t tx_bytes;
   uint64_t tx_skipped;
+  uint64_t pushes;
+  uint64_t push_refused;
+  uint64_t rx_unknown;
 } counters_t;
 
 static counters_t s_counters;
@@ -62,6 +74,11 @@ static uint8_t* s_rx;
 static uint8_t* s_tx;
 static size_t s_tx_len;
 static char s_line[PC_LINE_MAX];
+static pc_screen_t s_decoded;
+/* The message waiting to be stored once the render task has applied it (spec 224 AC-9). */
+static uint8_t* s_pending;
+static size_t s_pending_len;
+static uint8_t s_pending_sha[WH_SCREEN_SHA_BYTES];
 
 typedef struct {
   esp_transport_handle_t ssl;
@@ -196,6 +213,131 @@ static ended_t close_with(const link_t* link, pc_relay_reason_t reason, uint32_t
   return (ended_t){reason, 0U};
 }
 
+static void count(uint64_t* counter) {
+  portENTER_CRITICAL(&s_lock);
+  (*counter)++;
+  portEXIT_CRITICAL(&s_lock);
+}
+
+static void print_screen_line(const pc_screen_line_t* line) {
+  print(pc_format_screen(s_line, sizeof s_line, line));
+}
+
+static void sha_of(const uint8_t* data, size_t length, uint8_t out[WH_SCREEN_SHA_BYTES], char hex[PC_SHA256_HEX]) {
+  pc_sha256_hex(data, length, hex);
+  for (size_t i = 0; i < WH_SCREEN_SHA_BYTES; i++) {
+    unsigned byte = 0;
+    for (size_t k = 0; k < 2U; k++) {
+      const char c = hex[2U * i + k];
+      byte = (byte << 4U) | (unsigned)(c <= '9' ? c - '0' : c - 'a' + 10);
+    }
+    out[i] = (uint8_t)byte;
+  }
+}
+
+static bool save_screen(const uint8_t* message, size_t length) {
+  const pc_store_t store = {STORAGE_BASE, NULL};
+  return pc_store_save(&store, message, length) == PC_STORE_OK;
+}
+
+static void refuse(const char* reason) {
+  count(&s_counters.push_refused);
+  const pc_screen_line_t line = {.boot = false, .state = PC_SCREEN_REFUSED, .reason = reason};
+  print_screen_line(&line);
+}
+
+/* A message received (spec 224 AC-6, AC-7, AC-11): a config push goes to the render task, never closes the connection. */
+static void on_message(size_t length) {
+  pc_text_t type = {NULL, 0};
+  const pc_msg_kind_t kind = pc_msg_decode_config_push(s_rx, length, &s_decoded, &type);
+  /* A family this firmware does not know, and the stub's filler (one byte string): neither is a refused screen. */
+  if (kind == PC_MSG_UNKNOWN_TYPE || (kind == PC_MSG_SHAPE && pc_msg_is_non_map_item(s_rx, length))) {
+    count(&s_counters.rx_unknown);
+    return;
+  }
+  count(&s_counters.pushes);
+  if (kind != PC_MSG_OK) {
+    refuse(pc_msg_kind_name(kind));
+    return;
+  }
+  if (strcmp(pn_screen_kind(), "pattern") == 0) {
+    refuse("pattern");
+    return;
+  }
+  const pc_panel_config_t panel = panel_config_from_build();
+  uint8_t sha[WH_SCREEN_SHA_BYTES];
+  char hex[PC_SHA256_HEX];
+  sha_of(s_rx, length, sha, hex);
+  bool stored = false;
+  const wh_screen_running_t running = pn_screen_running(&stored);
+  const wh_screen_decision_t decision = wh_screen_decide(&s_decoded, pc_panel_fb_width(&panel), panel.height, sha, &running);
+  if (decision == WH_SCREEN_REFUSE_PANEL || decision == WH_SCREEN_REFUSE_PLACEMENTS) {
+    refuse(wh_screen_reason(decision));
+    return;
+  }
+  if (decision == WH_SCREEN_UNCHANGED) {
+    pc_screen_line_t line = {.boot = false, .state = PC_SCREEN_UNCHANGED, .sha256 = hex, .stored = -1};
+    if (!stored) {
+      stored = save_screen(s_rx, length);
+      pn_screen_set_stored(stored);
+      line.stored = stored ? 1 : 0;
+    }
+    print_screen_line(&line);
+    return;
+  }
+  /* Apply, then store: the render task takes the message, and what it did comes back to this task (session). */
+  free(s_pending);
+  s_pending = heap_caps_malloc(length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (s_pending != NULL) {
+    memcpy(s_pending, s_rx, length);
+    s_pending_len = length;
+    memcpy(s_pending_sha, sha, sizeof sha);
+  }
+  if (!pn_screen_post(s_rx, length)) {
+    const pc_screen_line_t line = {.boot = false, .state = PC_SCREEN_FAILED, .reason = "memory"};
+    print_screen_line(&line);
+  }
+}
+
+/* What the render task did with the last message: the applied line, once the screen is stored (spec 224 AC-9). */
+static void report_applied(void) {
+  pn_screen_applied_t applied;
+  if (!pn_screen_take_applied(&applied)) {
+    return;
+  }
+  if (applied.memory) {
+    const pc_screen_line_t line = {.boot = false, .state = PC_SCREEN_FAILED, .reason = "memory"};
+    print_screen_line(&line);
+    return;
+  }
+  char hex[PC_SHA256_HEX];
+  const bool mine = s_pending != NULL && memcmp(applied.sha256, s_pending_sha, sizeof s_pending_sha) == 0;
+  bool stored = false;
+  if (mine) {
+    stored = save_screen(s_pending, s_pending_len);
+    pn_screen_set_stored(stored);
+    pc_sha256_hex(s_pending, s_pending_len, hex);
+  } else {
+    static const char k_digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < WH_SCREEN_SHA_BYTES; i++) {
+      hex[2U * i] = k_digits[applied.sha256[i] >> 4U];
+      hex[2U * i + 1U] = k_digits[applied.sha256[i] & 0xfU];
+    }
+    hex[64] = '\0';
+  }
+  const pc_screen_line_t line = {.boot = false,
+                                 .state = PC_SCREEN_APPLIED,
+                                 .placements = applied.placements,
+                                 .bytes = mine ? (uint32_t)s_pending_len : 0U,
+                                 .sha256 = hex,
+                                 .stored = stored ? 1 : 0};
+  print_screen_line(&line);
+  if (mine) {
+    free(s_pending);
+    s_pending = NULL;
+  }
+}
+
 static void count_message(size_t length) {
   const bool good = pc_cbor_well_formed(s_rx, length);
   portENTER_CRITICAL(&s_lock);
@@ -203,6 +345,7 @@ static void count_message(size_t length) {
   s_counters.rx_bytes += length;
   s_counters.rx_malformed += good ? 0U : 1U;
   portEXIT_CRITICAL(&s_lock);
+  on_message(length);
 }
 
 /* A failed read: the connection's own error, or else a frame the transport refused (a reserved opcode or bit, a
@@ -308,8 +451,25 @@ static bool send_up(const link_t* link, pc_pace_grid_t grid, uint64_t* frame) {
   return true;
 }
 
+/* The first frame of every connection (spec 224 AC-5): the firmware's version and the panel's geometry. */
+static bool send_hello(const link_t* link) {
+  char version[PC_MSG_MAX_VERSION + 1U];
+  (void)snprintf(version, sizeof version, "0.0.0-dev+g%.40s", PANELATOR_COMMIT);
+  const pc_panel_config_t panel = panel_config_from_build();
+  uint8_t frame[160];
+  const size_t length = pc_msg_encode_hello(version, pc_panel_fb_width(&panel), panel.height, frame, sizeof frame);
+  if (length == 0U || !send_frame(link, WS_TRANSPORT_OPCODES_BINARY, frame, length)) {
+    return false;
+  }
+  print(pc_format_hello(s_line, sizeof s_line, (uint32_t)length, version, pc_panel_fb_width(&panel), panel.height));
+  return true;
+}
+
 /* Carries the traffic until the connection ends. */
 static ended_t session(const link_t* link) {
+  if (!send_hello(link)) {
+    return (ended_t){PC_RELAY_PEER_LOST, 0U};
+  }
   const uint32_t losses = net_wifi_losses();
   const pc_pace_grid_t grid = {.t0_us = now_us(), .hz = UP_RATE > 0U ? UP_RATE : 1U};
   uint64_t frame = 1;
@@ -317,6 +477,7 @@ static ended_t session(const link_t* link) {
   bool pinged = false;
   inbound_t in = {0};
   for (;;) {
+    report_applied();
     if (!net_wifi_up() || net_wifi_losses() != losses) {
       return (ended_t){PC_RELAY_WIFI, 0U};
     }
@@ -462,8 +623,8 @@ static bool prepare(void) {
   if (config.status != PC_NET_CONFIG_OK) {
     return false;
   }
-  /* Once, from internal RAM: the compositor has the PSRAM bus. */
-  s_rx = heap_caps_malloc(RX_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  /* Once, from PSRAM: a screen is up to 64 KB (spec 224 AC-6). */
+  s_rx = heap_caps_malloc(RX_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   uint8_t head[PC_CBOR_HEAD_MAX];
   const size_t head_len = pc_cbor_bytes_head(UP_SIZE, head);
   s_tx_len = head_len + UP_SIZE;
@@ -504,4 +665,8 @@ void relay_status(pc_status_t* status) {
   status->tx = counters.tx;
   status->tx_bytes = counters.tx_bytes;
   status->tx_skipped = counters.tx_skipped;
+  status->screen = pn_screen_kind();
+  status->pushes = counters.pushes;
+  status->push_refused = counters.push_refused;
+  status->rx_unknown = counters.rx_unknown;
 }

@@ -6,10 +6,15 @@
 #include <stdint.h>
 
 #include "wh_conformance.h"
+#include "wh_screen.h"
 
 extern const wh_scene_table_t pn_conformance_scenes[];
 extern const size_t pn_conformance_count;
 extern const wh_scene_table_t pn_live_scene;
+
+/* The widgets the image holds, from their manifests (spec 224 AC-8). */
+extern const wh_builtin_t pn_builtins[];
+extern const size_t pn_builtin_count;
 
 /* The embedded modules by name. */
 typedef struct {

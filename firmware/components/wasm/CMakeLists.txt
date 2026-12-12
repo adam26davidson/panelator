@@ -1,5 +1,5 @@
 # The widget host. One source list for both builds: the host project (firmware/test/host) compiles the same files.
-idf_component_register(SRCS "wh_scene.c" "wh_imports.c" "wh_load.c" "wh_inspect.c" "wh_conformance.c"
+idf_component_register(SRCS "wh_scene.c" "wh_imports.c" "wh_load.c" "wh_inspect.c" "wh_conformance.c" "wh_screen.c"
                        INCLUDE_DIRS "include" REQUIRES panelator_core PRIV_REQUIRES wasm-micro-runtime)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
 # The profile of spec 191 AC-16 reads the clock around each import; only a profiling build has it.

@@ -1,0 +1,14 @@
+{
+  "placements": [
+    {
+      "id": "clock",
+      "widget": { "namespace": "panelator", "name": "clock", "version": "0.1.0" },
+      "x": 0,
+      "y": 0,
+      "width": 64,
+      "height": 32,
+      "z": 0,
+      "config": {}
+    }
+  ]
+}

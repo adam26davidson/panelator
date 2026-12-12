@@ -29,6 +29,7 @@ use tower::ServiceExt;
 use crate::cbor::filler_frame;
 use crate::connection::{self, Context};
 use crate::events::{Event, EventSink};
+use crate::push::Push;
 
 /// The path of the endpoint.
 pub const PATH: &str = "/relay-stub";
@@ -77,6 +78,8 @@ pub struct Config {
     pub stats_interval: Duration,
     /// Intervals.
     pub timings: Timings,
+    /// The config push sent to a board that greets the stub (spec 224 AC-17).
+    pub push: Option<Push>,
 }
 
 #[derive(Clone)]
@@ -114,6 +117,7 @@ async fn upgrade(
         stats_interval: st.cfg.stats_interval,
         timings: st.cfg.timings,
         shutdown: st.shutdown.clone(),
+        push: st.cfg.push.clone(),
     };
     ws.max_frame_size(limit)
         .max_message_size(limit)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the C tables of the conformance scenes, the live scene, the assets and the embedded modules.
 
-gen_tables.py --conformance DIR --live NAME --out FILE --module NAME=PATH... [--scenes DIR] [--wasm-dir DIR] [--golden FILE]
+gen_tables.py --conformance DIR --live NAME --out FILE --module NAME=PATH... [--widget NAME=MANIFEST]... [--scenes DIR] [--wasm-dir DIR] [--golden FILE]
 
 The live scene is DIR/NAME.json (--scenes, firmware/scenes/) when that file exists and the suite's scenes/NAME.json
 otherwise; a name both directories hold is refused (spec 191 AC-2). A module line's hash (AC-4) is the SHA-256 of
@@ -14,7 +14,7 @@ import json
 import os
 import sys
 
-SCENES = ["spike-clock", "spike-scroll", "spike-image", "spike"]
+SCENES = ["spike-clock", "spike-scroll", "spike-image", "spike", "clock-default", "clock-formats", "clock-minimum", "clock-zones"]
 LIMIT = 2**53
 
 
@@ -94,7 +94,7 @@ def scene_tables(out, conformance, name, symbol, modules, scenes=None):
         index = modules[p["module"]]
         placements.append(
             f"    {{{c_string(p['module'])}, k_module_{index[0]}, {index[1]}U, {p['x']}, {p['y']}, {p['width']}U, {p['height']}U, "
-            f"{p['z']}, {p['opacity']}, {c_string(config)}, {len(config.encode())}U, {p['seed']}U}},"
+            f"{p['z']}, {p['opacity']}, {c_string(config)}, {len(config.encode())}U, {p['seed']}U, false}},"
         )
     out += [f"static const wh_placement_def_t k_{symbol}_placements[] = {{", *placements, "};"]
     out += [f"static const uint64_t k_{symbol}_ticks[] = {{" + ", ".join(f"{t}U" for t in scene["ticks"]) + "};"]
@@ -111,6 +111,7 @@ def main():
     parser.add_argument("--live", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--module", action="append", default=[])
+    parser.add_argument("--widget", action="append", default=[], help="a built-in widget: its module's name and manifest.json")
     parser.add_argument("--scenes", help="the firmware's own scenes directory")
     parser.add_argument("--wasm-dir", help="the directory of the .wasm files the modules were built from")
     parser.add_argument("--golden", help="also write the golden hashes as C (the host tests)")
@@ -128,6 +129,18 @@ def main():
         digest = hashlib.sha256(source).hexdigest()
         blobs.append(f"    {{{c_string(name)}, k_module_{i}, {len(data)}U, {c_string(digest)}}},")
     out += ["const pn_blob_t pn_modules[] = {", *blobs, "};", f"const size_t pn_module_count = {len(blobs)}U;"]
+    rows = []
+    for spec in args.widget:
+        name, path = spec.split("=", 1)
+        if name not in modules:
+            sys.exit(f"widget {name}: no module of that name")
+        manifest = json.loads(read(path))
+        index = modules[name]
+        rows.append(
+            f"    {{{c_string(manifest['namespace'])}, {c_string(manifest['name'])}, {c_string(manifest['version'])}, "
+            f"{c_string(name)}, k_module_{index[0]}, {index[1]}U}},"
+        )
+    out += ["const wh_builtin_t pn_builtins[] = {", *(rows or ["    {0},"]), "};", f"const size_t pn_builtin_count = {len(rows)}U;"]
     tables = [scene_tables(out, args.conformance, name, f"scene{i}", modules) for i, name in enumerate(SCENES)]
     out += ["const wh_scene_table_t pn_conformance_scenes[] = {", *(f"    {t}," for t in tables), "};"]
     out += [f"const size_t pn_conformance_count = {len(tables)}U;"]

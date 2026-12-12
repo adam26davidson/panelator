@@ -504,3 +504,105 @@ async fn stopping_returns_in_time_when_a_peer_has_stopped_reading() {
     assert_eq!(d["conn"], 1);
     assert_eq!(d["reason"], "shutdown");
 }
+
+/// The hello of the fixtures of schemas/product/fixtures/.
+fn hello_bytes() -> Vec<u8> {
+    std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../schemas/product/fixtures/hello.cbor"
+    ))
+    .unwrap()
+}
+
+const PUSH_SCREEN: &str = r#"{"panel":{"width":128,"height":64},"placements":[{"id":"clock","widget":{"namespace":"panelator","name":"clock","version":"0.1.0"},"x":0,"y":0,"width":64,"height":32,"z":0,"config":{}}]}"#;
+
+#[tokio::test]
+async fn a_hello_is_reported_with_or_without_a_screen_to_push() {
+    let mut rig = start(common::Config {
+        down_rate: 0,
+        ..base_config()
+    })
+    .await;
+    let mut ws = rig.connect().await;
+    let hello = hello_bytes();
+    ws.send(Message::Binary(hello.clone().into()))
+        .await
+        .unwrap();
+    let event = rig.event("hello").await;
+    assert_eq!(event["conn"], 1);
+    assert_eq!(event["firmware_version"], "0.2.0-dev+g1a2b3c4");
+    assert_eq!(event["panel"]["width"], 128);
+    assert_eq!(event["panel"]["height"], 64);
+    assert_eq!(event["bytes"], hello.len());
+    // A first frame that is no hello adds no event, and neither does a hello after it.
+    let mut other = rig.connect().await;
+    other
+        .send(Message::Binary(vec![0x41, 0x00].into()))
+        .await
+        .unwrap();
+    other
+        .send(Message::Binary(hello.clone().into()))
+        .await
+        .unwrap();
+    let mut third = rig.connect().await;
+    third.send(Message::Binary(hello.into())).await.unwrap();
+    let next = rig.event("hello").await;
+    assert_eq!(next["conn"], 3);
+    drop(ws);
+}
+
+#[tokio::test]
+async fn a_push_screen_is_sent_after_the_hello_and_before_any_filler() {
+    let mut rig = start(common::Config {
+        down_rate: 50,
+        down_size: 32,
+        push: Some(panelator_relay::push::from_json(PUSH_SCREEN).unwrap()),
+        ..base_config()
+    })
+    .await;
+    let mut ws = rig.connect().await;
+    ws.send(Message::Binary(hello_bytes().into()))
+        .await
+        .unwrap();
+    let first = next_binary(&mut ws).await;
+    let event = rig.event("push").await;
+    assert_eq!(event["conn"], 1);
+    assert_eq!(event["bytes"], first.len());
+    assert_eq!(event["sha256"].as_str().unwrap().len(), 64);
+    match panelator_wire::decode_backend_message(&first).unwrap() {
+        panelator_wire::BackendMessage::ConfigPush(p) => {
+            assert_eq!(p.screen.placements[0].id, "clock");
+            assert_eq!(p.screen.placements[0].config, "{}");
+        }
+    }
+    // The filler follows.
+    let next = next_binary(&mut ws).await;
+    assert!(is_well_formed(&next));
+    assert!(panelator_wire::decode_backend_message(&next).is_err());
+    drop(ws);
+}
+
+#[test]
+fn an_unreadable_or_invalid_push_screen_exits_with_status_2_without_listening() {
+    let dir = tempfile::tempdir().unwrap();
+    let bad = dir.path().join("bad.json");
+    std::fs::write(&bad, r#"{"panel":{"width":10,"height":10},"placements":[]"#).unwrap();
+    let outside = dir.path().join("outside.json");
+    std::fs::write(&outside, PUSH_SCREEN.replace("128", "32")).unwrap();
+    let certs = dir.path().join("certs");
+    panelator_relay::certs::write_set(&certs, &["localhost".into()], 1, false).unwrap();
+    for file in [bad, outside, dir.path().join("missing.json")] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_panelator-relay-stub"))
+            .args(["serve", "--listen", "127.0.0.1:0", "--tls-cert"])
+            .arg(certs.join("server.pem"))
+            .arg("--tls-key")
+            .arg(certs.join("server.key"))
+            .arg("--push-screen")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{}", file.display());
+        assert!(output.stdout.is_empty(), "no event: it did not listen");
+        assert!(!output.stderr.is_empty());
+    }
+}

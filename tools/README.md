@@ -331,3 +331,10 @@ inside its kind of work, after the work share and before oldest first. The sched
 ## HIL spike measurement (spec 191)
 
 `tools/hil` runs the test `spike-load` last in the suite: it judges one window of `spike.window_s` seconds (board.json, 120) of status lines, with the relay rig's traffic flowing, against the rule of spec 191 AC-8 and prints `spike-load mode=... scene=... budget_us=... window_s=... pass=...` with the window's numbers. `cli.ts run` takes `--scene` (default `runtime.live_scene`) and `--budget-us` (default `runtime.budget_us`); `runtime-boot` and `call-budget` expect what they name. Only a run whose check is `hil` stores a last-good image.
+
+## HIL screen tests (spec 224)
+
+- Wherever the harness flashes an image (a run's image, the last-good image, `restore`), it erases the `storage` partition, found in the build's partition table as `nvs` is: every run starts with no stored screen. A table without `storage` (a last-good image from before spec 224) is flashed as before.
+- `tools/hil/screens/` holds the screens the five tests push, as the placements of a `ScreenConfig` (`clock.json`: one `panelator/clock` placement at the manifest's default size). A committed file holds no `panel`: the harness sets it from `expected.panel` of `board.json` when it writes the file the relay stub reads (`--push-screen`), one LED narrower for `screen-refused`.
+- The tests run after `spike-load` with the stub's `--down-rate 0`: `screen-hello` (the stub's `hello` event carries `0.0.0-dev+g<sha>` and the panel, the board prints the hello line), `screen-apply`, `screen-repush`, `screen-refused` and `screen-offline` (the board is reset with every stub ended, and renders the stored screen). Each is skipped when the one before did not pass. `board.json` has the timeout `screen_apply` and `expected.screens`.
+- `hil.yml`'s build job sets `PANELATOR_RELAY_UP_RATE=5`, so the rig keeps judging rendering under milestone 1's load.

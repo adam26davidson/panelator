@@ -1,12 +1,64 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { chipQueryArgs, dockerFlasher, flashArgs, imageName, readerArgs, type Exec } from "../src/docker.ts";
+import { chipQueryArgs, dockerFlasher, eraseStorageArgs, flashArgs, imageName, readerArgs, type Exec } from "../src/docker.ts";
 import { makeBuild } from "./fakes.ts";
+import { storagePartition } from "../src/partition-table.ts";
 import { readFlasherArgs } from "../src/flasher-args.ts";
 
 const IMAGE = "example/image:1@sha256:" + "0".repeat(64);
+
+/** A partition table with nvs, phy_init, factory and storage, as firmware/partitions.csv lays them out. */
+export function tableWithStorage(): Buffer {
+  const entry = (type: number, subtype: number, offset: number, size: number, label: string): Buffer => {
+    const b = Buffer.alloc(32, 0);
+    b.writeUInt16LE(0x50aa, 0);
+    b[2] = type;
+    b[3] = subtype;
+    b.writeUInt32LE(offset, 4);
+    b.writeUInt32LE(size, 8);
+    b.write(label, 12, "utf8");
+    return b;
+  };
+  return Buffer.concat([
+    entry(1, 2, 0x9000, 0x6000, "nvs"),
+    entry(1, 1, 0xf000, 0x1000, "phy_init"),
+    entry(0, 0, 0x10000, 0x300000, "factory"),
+    entry(1, 0x83, 0xc00000, 0x400000, "storage"),
+    Buffer.alloc(32, 0xff),
+  ]);
+}
+
+describe("the storage partition is erased wherever an image is flashed (spec 224 AC-18)", () => {
+  it("finds storage in the table as nvs is found, and erases it before writing", () => {
+    expect(storagePartition(tableWithStorage())).toMatchObject({ offset: 0xc00000, size: 0x400000 });
+    const dir = makeBuild();
+    writeFileSync(join(dir, "partition_table/partition-table.bin"), tableWithStorage());
+    const a = eraseStorageArgs(IMAGE, "/dev/ttyUSB0", dir, readFlasherArgs(dir));
+    expect(a.slice(-3)).toEqual(["erase_region", "0xc00000", "0x400000"]);
+    expect(a).not.toContain("write_flash");
+    expect(flashArgs(IMAGE, "/dev/ttyUSB0", dir, readFlasherArgs(dir))).not.toContain("erase_region");
+  });
+  it("flashes a table without storage as before", () => {
+    const dir = makeBuild();
+    expect(storagePartition(Buffer.from(readFileSync(join(dir, "partition_table/partition-table.bin"))))).toBeNull();
+    expect(eraseStorageArgs(IMAGE, "/dev/ttyUSB0", dir, readFlasherArgs(dir))).toEqual([]);
+  });
+  it("restore and the flash back go through the same flasher call, so they erase too", () => {
+    const dir = makeBuild();
+    writeFileSync(join(dir, "partition_table/partition-table.bin"), tableWithStorage());
+    const seen: string[][] = [];
+    const exec: Exec = async (args) => {
+      seen.push(args);
+      return { code: 0, output: "" };
+    };
+    return dockerFlasher(IMAGE, exec, (p) => p).flash("/dev/ttyUSB0", dir).then(() => {
+      expect(seen[0]).toContain("erase_region");
+      expect(seen[1]).toContain("write_flash");
+    });
+  });
+});
 
 describe("the docker commands (AC-17)", () => {
   it("queries the chip with esptool in the image, on the resolved device", () => {

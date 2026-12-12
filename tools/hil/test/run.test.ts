@@ -38,7 +38,7 @@ describe("a flashing run (AC-12)", () => {
     const res = await runHil(input(), r.deps);
     expect(res).toMatchObject({
       outcome: "pass", kind: "pr", sha: SHA, run_id: 9,
-      board: { status: "ok", firmware_sha: SHA, uptime_s: 175, resets: 0, free_heap: 200000, free_psram: 8000000 },
+      board: { status: "ok", firmware_sha: SHA, uptime_s: 22, resets: 0, free_heap: 200000, free_psram: 8000000 },
       tests: [
         { name: "boot-banner", status: "pass" },
         { name: "panel-boot", status: "pass" },
@@ -53,6 +53,11 @@ describe("a flashing run (AC-12)", () => {
         { name: "relay-traffic", status: "pass" },
         { name: "relay-reconnect", status: "pass" },
         { name: "spike-load", status: "pass" },
+        { name: "screen-hello", status: "pass" },
+        { name: "screen-apply", status: "pass" },
+        { name: "screen-repush", status: "pass" },
+        { name: "screen-refused", status: "pass" },
+        { name: "screen-offline", status: "pass" },
       ],
     });
     expect(r.flasher.calls.filter((c) => c.startsWith("flash"))).toHaveLength(1);

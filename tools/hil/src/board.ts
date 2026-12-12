@@ -31,6 +31,8 @@ export interface Board {
   arrivedAt(index: number): number;
   /** The first line matching `pattern` that arrives (or was read but not yet consumed) within `timeoutMs`, else null. */
   waitForLine(pattern: RegExp, timeoutMs: number): Promise<string | null>;
+  /** Resets the board and goes on reading its console; absent where the run cannot (spec 224 AC-19). */
+  reset?(): Promise<void>;
 }
 
 export class Log {
@@ -54,8 +56,10 @@ export class LiveBoard implements Board {
   readonly config: BoardConfig;
   readonly mode: Mode;
   relay?: BoardRelay;
+  readonly reset: (() => Promise<void>) | undefined;
 
-  constructor(session: SerialSession, clock: Clock, log: Log, commit: string, config: BoardConfig, mode: Mode = "interp") {
+  constructor(session: SerialSession, clock: Clock, log: Log, commit: string, config: BoardConfig, mode: Mode = "interp", reopen?: () => Promise<void>) {
+    this.reset = reopen;
     this.mode = mode;
     this.session = session;
     this.clock = clock;
