@@ -29,6 +29,36 @@
         "firmware_version",
         "panel"
       ]
+    },
+    {
+      "description": "The answer to a challenge: the board's key and a signature over the nonce (spec 232 AC-1).",
+      "type": "object",
+      "properties": {
+        "public_key": {
+          "description": "The 65 bytes of the SEC1 uncompressed P-256 point, first byte `0x04`, as canonical\nbase64url (87 characters).",
+          "type": "string",
+          "maxLength": 87,
+          "minLength": 87,
+          "pattern": "^B[A-P][A-Za-z0-9_-]{84}[AEIMQUYcgkosw048]$"
+        },
+        "signature": {
+          "description": "`r` then `s`, 32 bytes each, as canonical base64url (86 characters).",
+          "type": "string",
+          "maxLength": 86,
+          "minLength": 86,
+          "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+        },
+        "type": {
+          "type": "string",
+          "const": "auth"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "public_key",
+        "signature"
+      ]
     }
   ],
   "$defs": {

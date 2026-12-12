@@ -39,6 +39,8 @@ export const schemaFiles = {
   EmailVerifyRequest: "api-email-verify-request.schema.json",
   LoginMethods: "api-login-methods.schema.json",
   Account: "api-account.schema.json",
+  ClaimRequest: "api-claim-request.schema.json",
+  FactoryResetResult: "api-factory-reset-result.schema.json",
 } as const;
 
 type Schema = Record<string, unknown>;

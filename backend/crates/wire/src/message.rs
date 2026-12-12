@@ -19,6 +19,127 @@ use crate::screen::{
 pub enum BoardMessage {
     /// The first message of a connection.
     Hello(Hello),
+    /// The answer to a challenge: the board's key and a signature over the nonce (spec 232 AC-1).
+    Auth(Auth),
+}
+
+/// The base64url alphabet of RFC 4648 section 5.
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Decodes `text` when it is canonical base64url of exactly `len` bytes: no padding, only the
+/// alphabet, and the unused bits of the last character zero (so encoding gives the text back).
+fn canonical_b64(text: &str, len: usize) -> Option<Vec<u8>> {
+    let chars = text.as_bytes();
+    if chars.len() != (len * 4).div_ceil(3) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(len);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in chars {
+        let v = u32::try_from(B64.iter().position(|a| a == c)?).ok()?;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(u8::try_from((acc >> bits) & 0xff).ok()?);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    (acc == 0 && out.len() == len).then_some(out)
+}
+
+/// `n` bytes as canonical base64url: the form `auth` and `challenge` carry.
+#[must_use]
+pub fn base64url(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity((bytes.len() * 4).div_ceil(3));
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for b in bytes {
+        acc = (acc << 8) | u32::from(*b);
+        bits += 8;
+        while bits >= 6 {
+            bits -= 6;
+            out.push(char::from(B64[((acc >> bits) & 63) as usize]));
+        }
+        acc &= (1 << bits) - 1;
+    }
+    if bits > 0 {
+        out.push(char::from(B64[((acc << (6 - bits)) & 63) as usize]));
+    }
+    out
+}
+
+/// The bytes of canonical base64url `text` of exactly `len` bytes, or `None`.
+#[must_use]
+pub fn decode_base64url(text: &str, len: usize) -> Option<Vec<u8>> {
+    canonical_b64(text, len)
+}
+
+/// The problems of `name` as a board name (spec 232 AC-2): 1 to 32 bytes, each 0x20 to 0x7e, the
+/// first and last not a space.
+#[must_use]
+pub fn board_name_problems(pointer: &str, name: &str) -> Vec<Problem> {
+    let mut problems = Problems::default();
+    problems.bytes(pointer, name, 1, 32);
+    if !name.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        problems.push(
+            pointer,
+            "must hold only the bytes 0x20 to 0x7e (printable ASCII)",
+        );
+    }
+    if name.starts_with(' ') || name.ends_with(' ') {
+        problems.push(pointer, "must not start or end with a space");
+    }
+    problems.0
+}
+
+/// The board's public key and its signature over the challenge's nonce.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Auth {
+    /// The 65 bytes of the SEC1 uncompressed P-256 point, first byte `0x04`, as canonical
+    /// base64url (87 characters).
+    #[schemars(
+        length(min = 87, max = 87),
+        regex(pattern = r"^B[A-P][A-Za-z0-9_-]{84}[AEIMQUYcgkosw048]$")
+    )]
+    pub public_key: String,
+    /// `r` then `s`, 32 bytes each, as canonical base64url (86 characters).
+    #[schemars(
+        length(min = 86, max = 86),
+        regex(pattern = r"^[A-Za-z0-9_-]{85}[AQgw]$")
+    )]
+    pub signature: String,
+}
+
+impl Auth {
+    /// Checks both texts: canonical base64url of the right length, the key's first byte `0x04`.
+    ///
+    /// # Errors
+    /// Every problem found.
+    pub fn validate(&self) -> Result<(), Vec<Problem>> {
+        let mut problems = Problems::default();
+        match canonical_b64(&self.public_key, 65) {
+            None => problems.push(
+                "/public_key",
+                "must be canonical base64url of 65 bytes (87 characters)",
+            ),
+            Some(key) if key[0] != 0x04 => {
+                problems.push(
+                    "/public_key",
+                    "must be an uncompressed point, first byte 0x04",
+                );
+            }
+            Some(_) => {}
+        }
+        if canonical_b64(&self.signature, 64).is_none() {
+            problems.push(
+                "/signature",
+                "must be canonical base64url of 64 bytes (86 characters)",
+            );
+        }
+        problems.finish()
+    }
 }
 
 /// The board's hello: its firmware version and panel geometry.
@@ -59,6 +180,109 @@ impl Hello {
 pub enum BackendMessage {
     /// The screen the board is to run.
     ConfigPush(ConfigPush),
+    /// The nonce the board signs (spec 232 AC-1).
+    Challenge(Challenge),
+    /// The code an unclaimed board shows.
+    ClaimCode(ClaimCode),
+    /// The board's name, once claimed.
+    Claimed(Claimed),
+    /// The board is to wipe itself.
+    FactoryReset,
+}
+
+/// A challenge: 32 random bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Challenge {
+    /// 32 bytes as canonical base64url (43 characters).
+    #[schemars(
+        length(min = 43, max = 43),
+        regex(pattern = r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
+    )]
+    pub nonce: String,
+}
+
+impl Challenge {
+    /// Checks the nonce is canonical base64url of 32 bytes.
+    ///
+    /// # Errors
+    /// The problem found.
+    pub fn validate(&self) -> Result<(), Vec<Problem>> {
+        if canonical_b64(&self.nonce, 32).is_some() {
+            Ok(())
+        } else {
+            Err(vec![Problem::new(
+                "/nonce",
+                "must be canonical base64url of 32 bytes (43 characters)",
+            )])
+        }
+    }
+}
+
+/// The code of the Crockford alphabet an unclaimed board shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct ClaimCode {
+    /// Two groups of four symbols of `0123456789ABCDEFGHJKMNPQRSTVWXYZ` joined by `-`.
+    #[schemars(regex(pattern = r"^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$"))]
+    pub code: String,
+}
+
+/// Whether `text` is a claim code as the board shows it: `XXXX-XXXX`.
+fn is_claim_code(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() == 9
+        && b[4] == b'-'
+        && b.iter().enumerate().all(|(i, c)| {
+            i == 4 || c.is_ascii_digit() || (c.is_ascii_uppercase() && !b"ILOU".contains(c))
+        })
+}
+
+impl ClaimCode {
+    /// Checks the code's pattern.
+    ///
+    /// # Errors
+    /// The problem found.
+    pub fn validate(&self) -> Result<(), Vec<Problem>> {
+        let mut problems = Problems::default();
+        problems.pattern(
+            "/code",
+            &self.code,
+            "^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$",
+            is_claim_code,
+        );
+        problems.finish()
+    }
+}
+
+/// The board's name, told to a claimed board.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Claimed {
+    /// A board name: 1 to 32 bytes, each 0x20 to 0x7e, the first and last not a space.
+    #[schemars(
+        length(min = 1, max = 32),
+        regex(pattern = r"^[!-~]([ -~]{0,30}[!-~])?$")
+    )]
+    pub name: String,
+}
+
+impl Claimed {
+    /// Checks the name by spec 232 AC-2.
+    ///
+    /// # Errors
+    /// Every problem found.
+    pub fn validate(&self) -> Result<(), Vec<Problem>> {
+        let problems = board_name_problems("/name", &self.name);
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems)
+        }
+    }
 }
 
 /// A config push: the screen as the board runs it.
@@ -454,6 +678,15 @@ pub fn decode_board_message(bytes: &[u8]) -> Result<BoardMessage, DecodeError> {
             hello.validate().map_err(DecodeError::Limit)?;
             Ok(BoardMessage::Hello(hello))
         }
+        "auth" => {
+            let auth = Auth {
+                public_key: f.text("public_key")?,
+                signature: f.text("signature")?,
+            };
+            f.finish()?;
+            auth.validate().map_err(DecodeError::Limit)?;
+            Ok(BoardMessage::Auth(auth))
+        }
         _ => Err(DecodeError::UnknownType(name)),
     }
 }
@@ -481,6 +714,34 @@ pub fn decode_backend_message(bytes: &[u8]) -> Result<BackendMessage, DecodeErro
                 )
             })?;
             Ok(BackendMessage::ConfigPush(ConfigPush { screen }))
+        }
+        "challenge" => {
+            let challenge = Challenge {
+                nonce: f.text("nonce")?,
+            };
+            f.finish()?;
+            challenge.validate().map_err(DecodeError::Limit)?;
+            Ok(BackendMessage::Challenge(challenge))
+        }
+        "claim_code" => {
+            let code = ClaimCode {
+                code: f.text("code")?,
+            };
+            f.finish()?;
+            code.validate().map_err(DecodeError::Limit)?;
+            Ok(BackendMessage::ClaimCode(code))
+        }
+        "claimed" => {
+            let claimed = Claimed {
+                name: f.text("name")?,
+            };
+            f.finish()?;
+            claimed.validate().map_err(DecodeError::Limit)?;
+            Ok(BackendMessage::Claimed(claimed))
+        }
+        "factory_reset" => {
+            f.finish()?;
+            Ok(BackendMessage::FactoryReset)
         }
         _ => Err(DecodeError::UnknownType(name)),
     }

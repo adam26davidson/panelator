@@ -32,7 +32,7 @@
       "type": "string"
     },
     "name": {
-      "description": "The name the board dials the relay under.",
+      "description": "The name the account gave the board when it claimed it (spec 232 AC-9).",
       "type": "string"
     },
     "panel": {

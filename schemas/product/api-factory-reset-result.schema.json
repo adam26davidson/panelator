@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FactoryResetResult",
+  "description": "The answer to `POST /api/v0/boards/{board}/factory-reset` (spec 232 AC-10).",
+  "type": "object",
+  "properties": {
+    "sent": {
+      "description": "True when the reset was handed to an open connection; false when the board gets it on its\nnext connection.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "sent"
+  ]
+}

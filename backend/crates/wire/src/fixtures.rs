@@ -10,9 +10,24 @@ use crate::emit::{
     pretty,
 };
 use crate::{
-    BackendMessage, BoardMessage, BoardPlacement, BoardScreen, ConfigPush, Hello, Panel,
-    ScreenConfig, WidgetManifest, WidgetRef, encode,
+    Auth, BackendMessage, BoardMessage, BoardPlacement, BoardScreen, Challenge, ClaimCode, Claimed,
+    ConfigPush, Hello, Panel, ScreenConfig, WidgetManifest, WidgetRef, base64url, encode,
 };
+
+/// The public key of the fixtures' test board: 65 bytes, base64url. Its private half is a test
+/// constant of the relay crate's tests.
+pub const FIXTURE_PUBLIC_KEY: &str =
+    "BKEiUEqcCJUIIYwimgpDM6gRlCw0UOWVyO2qftUHDhrcrzKSNHGFLvMgn7tBnCuo6AL1JGtKuZwOHBGHm4LtXAI";
+/// A signature by that key (ECDSA P-256 over SHA-256, `r` then `s`) over the bytes of
+/// `panelator-relay-auth-v1`, `0x00` and the nonce of [`fixture_nonce`] (spec 232 AC-5).
+pub const FIXTURE_SIGNATURE: &str =
+    "6gGeugAX99JTuhK95LCw7chnNJlMT_vt9RBfQgf_kFMtNM2NvAaDybDr0gom-UMhM9wFPrlQ-i0c10UedwgI8Q";
+
+/// The nonce of the `challenge` fixture: the bytes 0 to 31.
+#[must_use]
+pub fn fixture_nonce() -> [u8; 32] {
+    std::array::from_fn(|i| u8::try_from(i).expect("below 256"))
+}
 
 /// What a receiver does with a fixture.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -365,8 +380,87 @@ pub fn all() -> Vec<Fixture> {
         encode(&push(seventeen())),
     ));
     out.extend(rejected_json());
+    out.extend(identity_fixtures());
     out.extend(api_fixtures());
     out.sort_by(|a, b| a.file.cmp(&b.file));
+    out
+}
+
+/// The fixtures of spec 232 AC-1: each new message, and the three rejected.
+fn identity_fixtures() -> Vec<Fixture> {
+    let auth = Auth {
+        public_key: FIXTURE_PUBLIC_KEY.into(),
+        signature: FIXTURE_SIGNATURE.into(),
+    };
+    let mut out = Vec::new();
+    let board = BoardMessage::Auth(auth.clone());
+    out.extend(message_pair(
+        "auth",
+        BOARD_MESSAGE_SCHEMA,
+        pretty(&board),
+        encode(&board),
+    ));
+    let backend = [
+        (
+            "challenge",
+            BackendMessage::Challenge(Challenge {
+                nonce: base64url(&fixture_nonce()),
+            }),
+        ),
+        (
+            "claim-code",
+            BackendMessage::ClaimCode(ClaimCode {
+                code: "7K2M-9QXD".into(),
+            }),
+        ),
+        (
+            "claimed",
+            BackendMessage::Claimed(Claimed {
+                name: "Kitchen panel".into(),
+            }),
+        ),
+        ("factory-reset", BackendMessage::FactoryReset),
+    ];
+    for (stem, message) in &backend {
+        out.extend(message_pair(
+            stem,
+            BACKEND_MESSAGE_SCHEMA,
+            pretty(message),
+            encode(message),
+        ));
+    }
+    let short_key = BoardMessage::Auth(Auth {
+        public_key: FIXTURE_PUBLIC_KEY[..86].into(),
+        ..auth.clone()
+    });
+    out.push(reject(
+        "auth-short-public-key.cbor",
+        BOARD_MESSAGE_SCHEMA,
+        "limit",
+        encode(&short_key),
+    ));
+    // The last character of an 86-character signature carries four unused bits; "B" sets one.
+    let mut loose = FIXTURE_SIGNATURE.to_owned();
+    loose.pop();
+    loose.push('B');
+    let loose = BoardMessage::Auth(Auth {
+        signature: loose,
+        ..auth
+    });
+    out.push(reject(
+        "auth-non-canonical-signature.cbor",
+        BOARD_MESSAGE_SCHEMA,
+        "limit",
+        encode(&loose),
+    ));
+    out.push(reject(
+        "claim-code-lower-case.cbor",
+        BACKEND_MESSAGE_SCHEMA,
+        "limit",
+        encode(&BackendMessage::ClaimCode(ClaimCode {
+            code: "7k2m-9qxd".into(),
+        })),
+    ));
     out
 }
 
@@ -443,15 +537,15 @@ fn rejected_json() -> Vec<Fixture> {
 fn api_fixtures() -> Vec<Fixture> {
     use crate::api::{
         Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardApplied,
-        BoardList, EmailLoginRequest, EmailVerifyRequest, LoginKind, LoginMethods, Screen,
-        ScreenList, ScreenSummary, ScreenWrite, WidgetList,
+        BoardList, ClaimRequest, EmailLoginRequest, EmailVerifyRequest, FactoryResetResult,
+        LoginKind, LoginMethods, Screen, ScreenList, ScreenSummary, ScreenWrite, WidgetList,
     };
     use crate::emit::{
         API_ACCOUNT_SCHEMA, API_APPLIED_SCREEN_SCHEMA, API_APPLY_REQUEST_SCHEMA,
-        API_APPLY_RESULT_SCHEMA, API_BOARD_LIST_SCHEMA, API_BOARD_SCHEMA,
+        API_APPLY_RESULT_SCHEMA, API_BOARD_LIST_SCHEMA, API_BOARD_SCHEMA, API_CLAIM_REQUEST_SCHEMA,
         API_EMAIL_LOGIN_REQUEST_SCHEMA, API_EMAIL_VERIFY_REQUEST_SCHEMA, API_ERROR_SCHEMA,
-        API_LOGIN_METHODS_SCHEMA, API_SCREEN_LIST_SCHEMA, API_SCREEN_SCHEMA,
-        API_SCREEN_WRITE_SCHEMA, API_WIDGET_LIST_SCHEMA,
+        API_FACTORY_RESET_RESULT_SCHEMA, API_LOGIN_METHODS_SCHEMA, API_SCREEN_LIST_SCHEMA,
+        API_SCREEN_SCHEMA, API_SCREEN_WRITE_SCHEMA, API_WIDGET_LIST_SCHEMA,
     };
     const BOARD_ID: &str = "0b7c6f1e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
     const SCREEN_ID: &str = "5f4e3d2c-1b0a-4f9e-8d7c-6b5a49382716";
@@ -593,6 +687,19 @@ fn api_fixtures() -> Vec<Fixture> {
                 google: true,
                 github: false,
             }),
+        ),
+        accept_json(
+            "api-claim-request.json",
+            API_CLAIM_REQUEST_SCHEMA,
+            pretty(&ClaimRequest {
+                code: "7k2m 9qxd".into(),
+                name: "Kitchen panel".into(),
+            }),
+        ),
+        accept_json(
+            "api-factory-reset-result.json",
+            API_FACTORY_RESET_RESULT_SCHEMA,
+            pretty(&FactoryResetResult { sent: true }),
         ),
         accept_json(
             "api-account.json",

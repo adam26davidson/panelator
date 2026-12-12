@@ -28,6 +28,7 @@ hyper = { workspace = true }
 hyper-util = { workspace = true }
 panelator-wire = { workspace = true }
 rcgen = { workspace = true }
+ring = { workspace = true }
 rustls = { workspace = true }
 rustls-pki-types = { workspace = true }
 serde = { workspace = true }

@@ -20,8 +20,9 @@ mod version;
 pub use canonical::canonical_json;
 pub use manifest::{EventDeclaration, FeedDeclaration, Size, SizeConstraints, WidgetManifest};
 pub use message::{
-    BackendMessage, BoardMessage, BoardPlacement, BoardScreen, ConfigPush, DecodeError, Hello,
-    RelayMessage, decode_backend_message, decode_board_message, encode,
+    Auth, BackendMessage, BoardMessage, BoardPlacement, BoardScreen, Challenge, ClaimCode, Claimed,
+    ConfigPush, DecodeError, Hello, RelayMessage, base64url, board_name_problems,
+    decode_backend_message, decode_base64url, decode_board_message, encode,
 };
 pub use problem::Problem;
 pub use screen::{

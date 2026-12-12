@@ -1521,6 +1521,7 @@ dependencies = [
  "hyper-util",
  "panelator-wire",
  "rcgen",
+ "ring",
  "rustls",
  "rustls-pki-types",
  "serde",

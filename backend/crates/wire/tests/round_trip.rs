@@ -40,15 +40,24 @@ fn json_round_trip(schema: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
         }
         "board-message.schema.json" => {
             let v: BoardMessage = serde_json::from_str(text).map_err(|e| format!("parse: {e}"))?;
-            let BoardMessage::Hello(hello) = &v;
-            hello.validate().map_err(|_| "validate".to_string())?;
+            match &v {
+                BoardMessage::Hello(hello) => hello.validate(),
+                BoardMessage::Auth(auth) => auth.validate(),
+            }
+            .map_err(|_| "validate".to_string())?;
             Ok(pretty(&v))
         }
         "backend-message.schema.json" => {
             let v: BackendMessage =
                 serde_json::from_str(text).map_err(|e| format!("parse: {e}"))?;
-            let BackendMessage::ConfigPush(push) = &v;
-            push.screen.validate().map_err(|_| "validate".to_string())?;
+            match &v {
+                BackendMessage::ConfigPush(push) => push.screen.validate(),
+                BackendMessage::Challenge(m) => m.validate(),
+                BackendMessage::ClaimCode(m) => m.validate(),
+                BackendMessage::Claimed(m) => m.validate(),
+                BackendMessage::FactoryReset => Ok(()),
+            }
+            .map_err(|_| "validate".to_string())?;
             Ok(pretty(&v))
         }
         other if other.starts_with("api-") => api_round_trip(other, text),
@@ -110,8 +119,8 @@ fn round_trip() {
 fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
     use panelator_wire::api::{
         Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList,
-        EmailLoginRequest, EmailVerifyRequest, LoginMethods, Screen, ScreenList, ScreenWrite,
-        WidgetList,
+        ClaimRequest, EmailLoginRequest, EmailVerifyRequest, FactoryResetResult, LoginMethods,
+        Screen, ScreenList, ScreenWrite, WidgetList,
     };
     fn go<T: serde::de::DeserializeOwned + serde::Serialize>(
         text: &str,
@@ -134,6 +143,8 @@ fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
         "api-email-verify-request.schema.json" => go::<EmailVerifyRequest>(text),
         "api-login-methods.schema.json" => go::<LoginMethods>(text),
         "api-account.schema.json" => go::<Account>(text),
+        "api-claim-request.schema.json" => go::<ClaimRequest>(text),
+        "api-factory-reset-result.schema.json" => go::<FactoryResetResult>(text),
         other => Err(format!("unknown schema {other}")),
     }
 }
