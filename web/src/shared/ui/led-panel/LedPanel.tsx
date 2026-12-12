@@ -63,6 +63,7 @@ export function LedPanel({
   handle,
   overlay,
   onSupport,
+  style,
   ...box
 }: {
   panel: { width: number; height: number };
@@ -103,7 +104,9 @@ export function LedPanel({
     return () => observer.disconnect();
   }, [panel.width]);
 
-  useEffect(() => onSupport?.({ scale, reason }), [scale, reason, onSupport]);
+  const told = useRef(onSupport);
+  told.current = onSupport;
+  useEffect(() => told.current?.({ scale, reason }), [scale, reason]);
 
   // The drawer of the current canvas, made when the first frame arrives (a canvas is never touched before that).
   const ensure = useCallback((): ((frame: Uint8Array | null) => void) | null => {
@@ -163,7 +166,7 @@ export function LedPanel({
       className="-mx-4 overflow-x-auto border-y-(length:--line) border-border bg-surface py-3 tablet:mx-[0px] tablet:rounded-md tablet:border-(length:--line) tablet:p-4"
     >
       <div className="mx-auto w-fit border-(length:--line) border-border-strong bg-panel-off">
-        <div {...box} className="relative isolate" style={{ width, height }}>
+        <div {...box} className="relative isolate" style={{ ...style, width, height }}>
           <canvas
             key={`${drawn}-${scale}-${dpr}`}
             ref={canvas}
