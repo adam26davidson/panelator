@@ -139,6 +139,14 @@ describe("the five screen tests (spec 224 AC-19)", () => {
     expect(outcomes["screen-offline"]).toMatchObject(failing(message));
   });
 
+  it("judge only the windows that begin after the applied line: a slow first window after the boot passes, a slow later one fails", async () => {
+    const slowAt = (up: number) => (l: string) => (parseStatus(l)?.uptime_s === up ? l.replace("fps=60.00", "fps=49.31") : l);
+    const passing = await run(boot({ offline: screens(SHA).offline.map(slowAt(19)) }));
+    expect(passing.outcomes["screen-offline"]!.status).toBe("pass");
+    const failed = await run(boot({ offline: screens(SHA).offline.map(slowAt(21)) }));
+    expect(failed.outcomes["screen-offline"]).toMatchObject(failing("fps 49.31, below the baseline's"));
+  });
+
   it("screen-offline fails when the relay does more than retry, or when the board cannot reset, and the others still pass", async () => {
     const offline = screens(SHA).offline.flatMap((l) => (l.includes("state=retry") ? [l, connected] : [l]));
     expect((await run(boot({ offline }))).outcomes["screen-offline"]).toMatchObject(failing("relay lines other than retry"));

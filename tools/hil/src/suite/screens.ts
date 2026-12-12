@@ -138,11 +138,16 @@ async function callsAfter(board: Board, at: number, module: string): Promise<num
   return nextStatus >= 0 && nextStatus < found ? undefined : parseCalls(board.lines()[found]!)?.calls;
 }
 
-/** The two windows of the rule: the status lines after `from`, the screen config and the pushes the test says. */
+/**
+ * The two windows of the rule: the status lines after `from`, the screen config and the pushes the test says. The
+ * first status line after `from` closes a window that began before the applied line (the apply, and at boot the
+ * start of the content loop and of WiFi, fall in it), so the rule is judged on the windows after it: spec 224 AC-9
+ * holds the content rate in every window that begins after the `applied` line.
+ */
 async function holdsTheScreen(board: Board, from: number, pushes: number | undefined): Promise<{ both: string; calls: number[] }> {
   const { screens } = board.config.expected;
-  const three = await statuses(board, from, 3);
-  for (const { status, at } of three) {
+  const [straddling, ...three] = await statuses(board, from, 4);
+  for (const { status, at } of [straddling!, ...three]) {
     check(status.screen === "config", `the status line says screen=${String(status.screen)}, not config: ${board.lines()[at]}`);
     if (pushes !== undefined) check(status.pushes === pushes, `pushes is ${String(status.pushes)}, not ${pushes}: ${board.lines()[at]}`);
   }
