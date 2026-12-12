@@ -47,6 +47,12 @@ export function EditorPage({ preview = true }: { preview?: boolean }) {
     if (board.data && draft && draft.screenId === null && chosen !== null) useDraftStore.getState().clear();
   }, [board.data, chosen, draft]);
 
+  const settled = isNotFound(board.error) || (asked && !screen.data && isNotFound(screen.error));
+  const hasFailed = [board, screens, catalogue].some((q) => q.isError && !q.data) || (screen.isError && !screen.data);
+  useEffect(() => {
+    document.title = settled ? "Not found · panelator" : draft && !hasFailed ? document.title : "Editor · panelator";
+  }, [settled, hasFailed, draft]);
+
   if (isNotFound(board.error) || (asked && !screen.data && isNotFound(screen.error))) return <NotFoundRegion />;
   const failure = [board, screens, catalogue].find((q) => q.isError && !q.data);
   const failed = failure?.error ?? (screen.isError && !screen.data ? screen.error : undefined);
@@ -70,6 +76,7 @@ export function EditorPage({ preview = true }: { preview?: boolean }) {
       applied={applied.data ?? null}
       catalogue={catalogue.data.widgets}
       preview={preview}
+      connectionUnknown={board.isError}
       onSelectScreen={(id) => void navigate({ to: ".", search: { screen: id } as never })}
       onCreated={(id) => void navigate({ to: ".", search: { screen: id } as never, replace: true })}
     />

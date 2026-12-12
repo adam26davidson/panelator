@@ -119,6 +119,10 @@ function InspectorBody({
     const rank = drawOrder(after).findIndex((q) => q.id === p.id);
     say(`${p.id} is now ${count - rank} of ${count} from the front.`);
   };
+  const announce = (kind: "move" | "resize") => {
+    const q = now();
+    say(kind === "move" ? `${q.id} moved to x ${q.x}, y ${q.y}.` : `${q.id} resized to ${q.width} by ${q.height}.`);
+  };
   const boundsText = bounds
     ? `Width ${bounds.min.width} to ${bounds.max.width}, height ${bounds.min.height} to ${bounds.max.height} (the widget's sizes).`
     : manifest
@@ -142,6 +146,7 @@ function InspectorBody({
             problem={fieldProblems.x}
             onCommit={(n) => {
               store.getState().move(p.id, n, now().y);
+              announce("move");
               return now().x;
             }}
           />
@@ -152,6 +157,7 @@ function InspectorBody({
             problem={fieldProblems.y}
             onCommit={(n) => {
               store.getState().move(p.id, now().x, n);
+              announce("move");
               return now().y;
             }}
           />
@@ -162,6 +168,7 @@ function InspectorBody({
             problem={fieldProblems.width}
             onCommit={(n) => {
               store.getState().resize(p.id, n, now().height, size);
+              announce("resize");
               return now().width;
             }}
           />
@@ -172,6 +179,7 @@ function InspectorBody({
             problem={fieldProblems.height}
             onCommit={(n) => {
               store.getState().resize(p.id, now().width, n, size);
+              announce("resize");
               return now().height;
             }}
           />

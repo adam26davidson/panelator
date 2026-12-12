@@ -107,7 +107,21 @@ export function PanelEditor({
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const g = gesture.current;
-    if (!g) return;
+    if (!g) {
+      // The cursor says what a press here does: resize over the handle, move over a placement, nothing elsewhere.
+      const { px, py } = local(e);
+      const scale = scaleRef.current;
+      const live = store.getState();
+      const sel = live.draft?.config.placements.find((p) => p.id === live.selected);
+      const over = sel && canResize(sizeOf(sel)) && onHandle(sel, scale, px, py, tapSize());
+      const hit = topmostAt(
+        live.draft?.config.placements ?? placements,
+        Math.floor(px / scale),
+        Math.floor(py / scale),
+      );
+      e.currentTarget.style.cursor = over ? "nwse-resize" : hit ? "move" : "default";
+      return;
+    }
     const scale = scaleRef.current;
     const dx = Math.round((e.clientX - g.px) / scale);
     const dy = Math.round((e.clientY - g.py) / scale);
@@ -174,7 +188,7 @@ export function PanelEditor({
       id={id}
       aria-label={label}
       aria-describedby={describedBy}
-      style={{ touchAction: "none", cursor: editable ? "move" : undefined }}
+      style={{ touchAction: "none" }}
       onSupport={(s) => {
         scaleRef.current = s.scale;
         onSupport(s);

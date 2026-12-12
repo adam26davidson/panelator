@@ -17,8 +17,10 @@ function Head({
   screens,
   screenId,
   onSelect,
+  unknown,
 }: {
   board: Board;
+  unknown?: boolean;
   name: string;
   isNew: boolean;
   screens: ScreenSummary[];
@@ -39,7 +41,7 @@ function Head({
             {board.name}
             <span className="sr-only">, all boards</span>
           </Link>
-          <Connection connected={board.connected} />
+          <Connection connected={board.connected} unknown={unknown ?? false} />
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <h1 tabIndex={-1} className="text-xl font-bold leading-tight tablet:text-2xl">
@@ -86,6 +88,7 @@ export function EditorScreen({
   initialView = "draft",
   initialLook,
   startAddOpen,
+  connectionUnknown = false,
 }: {
   board: Board;
   screens: ScreenSummary[];
@@ -100,6 +103,8 @@ export function EditorScreen({
   initialView?: View;
   initialLook?: Look;
   startAddOpen?: boolean;
+  /** The board's last refresh failed: the connection reads unknown until one succeeds. */
+  connectionUnknown?: boolean;
 }) {
   const draft = useDraftStore((s) => s.draft);
   const client = useQueryClient();
@@ -149,6 +154,7 @@ export function EditorScreen({
         screens={screens}
         screenId={screenId}
         onSelect={select}
+        unknown={connectionUnknown}
       />
       <StatusBar status={status} isNew={draft.screenId === null} busy={sa.busy} onSave={sa.save} onApply={sa.apply} />
       {sa.message && <SaveMessage message={sa.message} boardName={board.name} onLoadSaved={sa.loadSaved} />}
