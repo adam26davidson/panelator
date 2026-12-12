@@ -26,11 +26,42 @@ export const hasBlockedUntilMarker = (body: string) => body.includes(BLOCKED_UNT
 
 const list = (nums: number[]) => ascending(nums).map((n) => `#${n}`).join(", ");
 
-export const blockedByComment = (nums: number[], repointed?: { from: number; to: number }) =>
-  `Blocked until ${list(nums)} are done${repointed ? ` (#${repointed.from} was superseded by #${repointed.to})` : ""}.\n\n${blockedByMarker(nums)}`;
+export const blockedByComment = (nums: number[], notes = "") =>
+  `Blocked until ${list(nums)} are done${notes ? ` (${notes})` : ""}.\n\n${blockedByMarker(nums)}`;
 export const blockedUntilComment = (text: string) =>
   `Blocked until ${text}. Nothing lifts this label by itself: remove it by hand when the condition holds.\n\n${BLOCKED_UNTIL_MARKER}`;
-export const unblockedComment = (nums: number[]) => `Unblocked: ${list(nums)} are done.\n\n${unblockedByMarker(nums)}`;
+const UNBUILT_SENTENCE =
+  " The work of an issue closed without being built does not exist: this issue's spec must not assume it.";
+/** `kept` is what was waited for and is done; `all` is the marker's numbers, for the marker (spec 218 AC-4). */
+export const unblockedComment = (all: number[], kept: number[] = all, notes = "", unbuilt = false) =>
+  `${kept.length === 0 ? `Unblocked: nothing is left to wait for (${notes}).` : `Unblocked: ${list(kept)} are done${notes ? ` (${notes})` : ""}.`}${unbuilt ? UNBUILT_SENTENCE : ""}\n\n${unblockedByMarker(all)}`;
+
+/** Spec 218 AC-1: the rewrites on record, abandoned issue to its replacement. */
+export function supersessions(rows: ReadonlyArray<{ ref: string; outcome: string; issue?: number; failed?: boolean }>): Map<number, number> {
+  const map = new Map<number, number>();
+  for (const r of rows) {
+    const m = /^issue:(\d+)$/.exec(r.ref);
+    if (!m || r.outcome !== "rewrite" || r.failed === true || typeof r.issue !== "number") continue;
+    const n = Number(m[1]);
+    if (r.issue !== n) map.set(n, r.issue);
+  }
+  return map;
+}
+
+/** Follow the map from n to the number with no entry; on a cycle, the last number before one would repeat. */
+export function resolveSuperseded(n: number, map: ReadonlyMap<number, number>): number {
+  const seen = new Set<number>([n]);
+  let cur = n;
+  for (;;) {
+    const next = map.get(cur);
+    if (next === undefined || seen.has(next)) return cur;
+    seen.add(next);
+    cur = next;
+  }
+}
+
+/** Closed and labelled `abandoned`: closed by the filer's own re-triage (or a person), never built (spec 218). */
+export const isUnbuilt = (i: IssueData) => i.state === "closed" && i.labels.includes("abandoned");
 
 /**
  * The numbers of the latest blocked-by marker comment by the bot, or null when there is none or a later bot
@@ -49,14 +80,16 @@ export function latestBlockedBy(comments: IssueComment[], botLogin: string): num
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Spec 066 AC-7: remove `blocked` from the filer's issues whose blocked-by issues are all done. */
+/** Spec 066 AC-7, amended by spec 218 AC-4: lift, re-point or shrink the filer's blocked-by blocks. */
 export async function liftFilerBlocks(d: {
   gh: Pick<ChildrenGh, "comment" | "listComments" | "removeLabel">;
   issues: IssueData[];
   botLogin: string;
+  superseded?: ReadonlyMap<number, number>;
   log: (rec: Record<string, unknown>) => void;
 }): Promise<{ unblocked: number[]; errors: string[] }> {
   const out = { unblocked: [] as number[], errors: [] as string[] };
+  const superseded = d.superseded ?? new Map<number, number>();
   for (const issue of d.issues) {
     if (issue.author !== d.botLogin || issue.state !== "open" || !issue.labels.includes(BLOCKED_LABEL)) continue;
     // A planned child's block is spec 031 AC-6's, not this pass's.
@@ -64,18 +97,37 @@ export async function liftFilerBlocks(d: {
     try {
       const nums = latestBlockedBy(await d.gh.listComments(issue.number), d.botLogin);
       if (!nums) continue;
+      const moved: Array<[number, number]> = [];
+      for (const n of ascending(nums)) {
+        const t = resolveSuperseded(n, superseded);
+        if (t !== n) moved.push([n, t]);
+      }
+      const next = ascending(nums.map((n) => resolveSuperseded(n, superseded)));
+      const unbuilt: number[] = [];
       let waiting = false;
-      for (const n of nums) {
+      for (const n of next) {
         const dep = d.issues.find((i) => i.number === n);
         if (!dep) d.log({ kind: "filer-blocked-by-unknown", issue: issue.number, blocked_by: n });
-        else if (!isDone(dep)) waiting = true;
+        else if (isDone(dep)) continue;
+        else if (isUnbuilt(dep)) unbuilt.push(n);
+        else waiting = true;
       }
-      if (waiting) continue;
-      await d.gh.removeLabel(issue.number, BLOCKED_LABEL);
-      issue.labels = issue.labels.filter((l) => l !== BLOCKED_LABEL);
-      await d.gh.comment(issue.number, unblockedComment(nums));
-      out.unblocked.push(issue.number);
-      d.log({ kind: "filer-unblocked", issue: issue.number, blocked_by: nums });
+      if (waiting && moved.length === 0 && unbuilt.length === 0) continue;
+      const kept = next.filter((n) => !unbuilt.includes(n));
+      const notes = [
+        ...moved.map(([n, t]) => `#${n} was superseded by #${t}`),
+        ...unbuilt.map((n) => `#${n} was closed without being built`),
+      ].join("; ");
+      if (waiting) await d.gh.comment(issue.number, blockedByComment(kept, notes));
+      else {
+        await d.gh.removeLabel(issue.number, BLOCKED_LABEL);
+        issue.labels = issue.labels.filter((l) => l !== BLOCKED_LABEL);
+        await d.gh.comment(issue.number, unblockedComment(next, kept, notes, unbuilt.length > 0));
+        out.unblocked.push(issue.number);
+        d.log({ kind: "filer-unblocked", issue: issue.number, blocked_by: next, ...(unbuilt.length ? { unbuilt } : {}) });
+      }
+      for (const [from, to] of moved) d.log({ kind: "filer-block-repointed", issue: issue.number, from, to });
+      for (const n of unbuilt) d.log({ kind: "filer-blocked-by-unbuilt", issue: issue.number, blocked_by: n });
     } catch (e) {
       out.errors.push(`#${issue.number}: unblock: ${message(e)}`);
     }

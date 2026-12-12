@@ -106,11 +106,13 @@ Set `issue.blocked_by` on a file or rewrite decision when the work cannot be bui
 issues it names are done (closed and not abandoned), naming only numbers from
 `input.open_issues` or quoted in the record's own text, never a guess; the scheduler files the
 issue with `blocked`, which the shortlist skips, and lifts the label when every named issue is
-done. Use `issue.blocked_until` instead only when no issue stands for the predecessor, as one
+done. An issue closed without being built ends the wait too, and the waiting issue is then
+built without it. Use `issue.blocked_until` instead only when no issue stands for the predecessor, as one
 sentence saying what must be true (the label is then lifted by hand, so say it only for work a
 design or spec calls for). Never both, and never on escalate or merge_into.
 For abandoned issues use retry (reason includes what to do differently; maximum twice),
-rewrite (new issue supersedes it), close (why not worth doing or done elsewhere), escalate
+rewrite (new issue supersedes it), close (why not worth doing or done elsewhere; the issues blocked only on it are unblocked at
+the next scan), escalate
 (possible design flaw as above) or defer (reason; offered again after seven days).
 Possible design flaws go to the spec stage and its question check, never directly to the
 maintainer. Do not write specs yourself. Investigate repeat discards and advisory failures.

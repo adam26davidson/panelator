@@ -8,7 +8,8 @@ import { parseChildEntries, type ChildEntry } from "../spec/parse.ts";
 import { appendFindings } from "../state/findings.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { IssueData, LabelEvent } from "../types.ts";
-import { liftFilerBlocks } from "../filer/blocked.ts";
+import { readJsonLines } from "../state/jsonl.ts";
+import { liftFilerBlocks, supersessions } from "../filer/blocked.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
 import { childJudge } from "./done.ts";
 import { blockedMarker, childMarker, isChildIssue, resolveChildIssue, unblockedMarker } from "./markers.ts";
@@ -218,8 +219,16 @@ export async function fileDesignChildren(d: ChildrenDeps): Promise<ChildrenResul
     }
   }
   // Spec 066 AC-7: the filer's own blocked-by blocks, judged over the same listing.
-  const lifted = await liftFilerBlocks({ gh: d.gh, issues, botLogin: d.botLogin, log: d.log });
-  result.unblocked.push(...lifted.unblocked);
-  result.errors.push(...lifted.errors);
+  let rows: Array<{ ref: string; outcome: string; issue?: number; failed?: boolean }> | undefined;
+  try {
+    rows = await readJsonLines<{ ref: string; outcome: string; issue?: number; failed?: boolean }>(d.paths.findingsTriage);
+  } catch (e) {
+    result.errors.push(`filer blocks: ${message(e)}`);
+  }
+  if (rows) {
+    const lifted = await liftFilerBlocks({ gh: d.gh, issues, botLogin: d.botLogin, superseded: supersessions(rows), log: d.log });
+    result.unblocked.push(...lifted.unblocked);
+    result.errors.push(...lifted.errors);
+  }
   return result;
 }

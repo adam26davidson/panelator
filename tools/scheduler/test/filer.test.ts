@@ -6,6 +6,7 @@ import type {GitHubClient} from '../src/github/client.ts';
 import {statePaths,ensureStateDirs} from '../src/state/paths.ts';
 import {buildFilerInput,pendingCount,readJsonLines,type FilerDeps,type FilerInput,type TriageEntry} from '../src/filer/input.ts';
 import {openIndex} from '../src/events/index.ts';
+import {supersessions,resolveSuperseded} from '../src/filer/blocked.ts';
 import {applyFilerResult,resolveClass,type Decision} from '../src/filer/apply.ts';
 // A pass-through, so a test can crash the triage log between two writes (spec 019 AC-2).
 vi.mock('node:fs/promises',async(orig)=>{const m=await orig<typeof import('node:fs/promises')>();return {...m,appendFile:vi.fn(m.appendFile)};});
@@ -599,11 +600,11 @@ it('066 AC-3: a batch with no blocked_by never lists all issues; stops_pipeline 
  await applyFilerResult(d,'run',input,{summary:'s',decisions:[fileBlocked({...blockedIssue([94]),stops_pipeline:true} as never)]});
  expect(gh.createIssue.mock.calls[0][2]).toEqual(['class:bug','validated','blocked','stops-pipeline']);
 });
-it('066 AC-3: done and unknown numbers are dropped, an abandoned one stays, all dropped files unblocked',async()=>{
+it('066 AC-3: done and unknown numbers are dropped, an abandoned one is dropped as unbuilt, all dropped files unblocked',async()=>{
  const {d,gh,input,paths}=await setup();const log=vi.fn();d.log=log;gh.listIssues.mockResolvedValue([dep(1,'closed'),dep(2,'closed',['abandoned']),dep(3,'open')]);
  await applyFilerResult(d,'run',input,{summary:'s',decisions:[fileBlocked(blockedIssue([1,2,9]))]});
- expect(calls(gh.comment)[0][1]).toContain('<!-- panelator-blocked-by:2 -->');
- const row=(await readJsonLines<TriageEntry>(paths.findingsTriage))[0];expect(row.reason).toContain('(blocked_by #1 is done)');expect(row.reason).toContain('(blocked_by #9 does not exist)');
+ expect(calls(gh.comment).length).toBe(0);
+ const row=(await readJsonLines<TriageEntry>(paths.findingsTriage))[0];expect(row.reason).toContain('(blocked_by #1 is done)');expect(row.reason).toContain('(blocked_by #9 does not exist)');expect(row.reason).toContain('(blocked_by #2 was closed without being built)');
  expect(log).toHaveBeenCalledWith({kind:'filer-blocked-by-unknown',run_id:'run',ref:'1',issue:9});
  const y=await setup();y.gh.listIssues.mockResolvedValue([dep(1,'closed')]);
  await applyFilerResult(y.d,'run',y.input,{summary:'s',decisions:[fileBlocked(blockedIssue([1]))]});
@@ -737,5 +738,45 @@ describe('pendingCount (spec 197 AC-1, AC-7)',()=>{
  it('counts refs 4 and 5 over the queue of spec 103 AC-5',()=>{
   const queue=[{},undefined,{},{},{}];
   expect(pendingCount(queue,0,[row('1'),row('3')])).toBe(2);
+ });
+});
+
+describe('218 AC-1: supersessions and resolveSuperseded',()=>{
+ const row=(ref:string,outcome:string,issue?:number,failed?:boolean)=>({ref,outcome,issue,failed});
+ it('maps unfailed rewrites and follows chains',()=>{
+  const m=supersessions([row('issue:94','rewrite',150),row('issue:150','rewrite',171),row('issue:7','rewrite',8,true),row('issue:9','close',9),row('3','rewrite',4),row('issue:5','rewrite',5)]);
+  expect([...m]).toEqual([[94,150],[150,171]]);
+  expect(resolveSuperseded(94,m)).toBe(171);expect(resolveSuperseded(150,m)).toBe(171);expect(resolveSuperseded(132,m)).toBe(132);
+ });
+ it('a later row replaces an earlier one and a cycle ends',()=>{
+  expect(supersessions([row('issue:1','rewrite',2),row('issue:1','rewrite',3)]).get(1)).toBe(3);
+  const c=supersessions([row('issue:1','rewrite',2),row('issue:2','rewrite',1)]);
+  expect(resolveSuperseded(1,c)).toBe(2);expect(resolveSuperseded(2,c)).toBe(1);
+ });
+});
+describe('218 AC-2, AC-3: a filing follows the record; a rewrite re-points before it closes',()=>{
+ it('follows an earlier batch\'s rewrite',async()=>{
+  const {d,gh,input,paths}=await setup();
+  await appendFile(paths.findingsTriage,JSON.stringify({ref:'issue:94',outcome:'rewrite',reason:'r',run_id:'old',at:'2026-01-01T00:00:00.000Z',issue:150})+'\n');
+  gh.listIssues.mockResolvedValue([dep(132,'open'),dep(150,'open')]);
+  await applyFilerResult(d,'run',input,{summary:'s',decisions:[fileBlocked(blockedIssue([94,132]))]});
+  expect(calls(gh.comment)[0][1]).toBe('Blocked until #132, #150 are done.\n\n<!-- panelator-blocked-by:132,150 -->');
+  const rows=await readJsonLines<TriageEntry>(paths.findingsTriage);expect(rows.at(-1)!.blocked_by).toEqual([132,150]);
+ });
+ it('drops a number the batch itself closed earlier',async()=>{
+  const {d,gh,input}=await setup();
+  // The listing is made after the close but still shows 97 open: the batch remembers its own close.
+  gh.listIssues.mockResolvedValue([dep(97,'open',['abandoned'])]);
+  const inp={...input,records:[{ref:'2',finding}],abandoned:[abandonedRec(97)]};
+  await applyFilerResult(d,'run',inp,{summary:'s',decisions:[{ref:'issue:97',outcome:'close',reason:'no'},fileBlocked(blockedIssue([97]),'2')]});
+  expect(gh.createIssue.mock.calls[0][2]).toEqual(['class:bug','validated']);expect(gh.comment).not.toHaveBeenCalled();
+ });
+ it('posts the re-point comment before closing the superseded issue',async()=>{
+  const {d,gh,input}=await setup();gh.listIssues.mockResolvedValue([dep(132,'open'),dep(94,'open')]);
+  gh.listOpenIssuesByAuthor.mockResolvedValue([bot(94,[]),bot(140,['blocked'])] as never);
+  gh.listComments.mockImplementation((async(n:number)=>n===140?[botComment('<!-- panelator-blocked-by:94 -->')]:[]) as never);gh.createIssue.mockResolvedValue(150);
+  await applyFilerResult(d,'run',{...input,records:[],abandoned:[abandonedRec(94)]},{summary:'s',decisions:[{ref:'issue:94',outcome:'rewrite',reason:'b',issue:blockedIssue()}]});
+  const c=gh.comment.mock.invocationCallOrder[gh.comment.mock.calls.findIndex(x=>x[0]===140)],k=gh.closeIssue.mock.invocationCallOrder[gh.closeIssue.mock.calls.findIndex(x=>x[0]===94)];
+  expect(c).toBeLessThan(k);
  });
 });
