@@ -32,29 +32,37 @@ describe("loadConfig", () => {
     writeFileSync(p, base + "reflection_max_issues: 0\n");
     expect(() => loadConfig(p)).toThrow(/reflection_max_issues/);
   });
-  it("reads labels.bottleneck and reflection_bottleneck with defaults and refuses bad values (spec 223 AC-2)", () => {
+  it("reads reflection_ranking with defaults and refuses bad values (spec 240 AC-2)", () => {
     const dir = mkdtempSync(join(tmpdir(), "cfg-"));
     const p = join(dir, "s.yaml");
     const base = "repo: a/b\nmaintainer: a\napp: {bot_login: bot}\n";
+    const all = ["bottleneck", "charter", "automate_contact", "metric_change", "agent_change", "other"];
+    const defaults = {
+      hold_days: 7,
+      agents: {
+        "delivery-reflection": { label: "bottleneck", kinds: ["bottleneck"], max_open: 3 },
+        "meta-reflection": { label: "ranked:meta", kinds: all, max_open: 3 },
+        "charter-reflection": { label: "ranked:charter", kinds: all, max_open: 3 },
+      },
+    };
     writeFileSync(p, base);
-    expect(loadConfig(p).labels.bottleneck).toBe("bottleneck");
-    expect(loadConfig(p).reflection_bottleneck).toEqual({ agents: ["delivery-reflection"], max_open: 3 });
-    writeFileSync(p, base + "reflection_bottleneck: {max_open: 5}\n");
-    expect(loadConfig(p).reflection_bottleneck).toEqual({ agents: ["delivery-reflection"], max_open: 5 });
-    writeFileSync(p, base + "labels: {bottleneck: queue-fix}\nreflection_bottleneck: {agents: [delivery-reflection, meta-reflection], max_open: 0}\n");
-    expect(loadConfig(p).labels.bottleneck).toBe("queue-fix");
-    expect(loadConfig(p).reflection_bottleneck).toEqual({ agents: ["delivery-reflection", "meta-reflection"], max_open: 0 });
-    for (const bad of ["-1", "1.5", "nope"]) {
-      writeFileSync(p, base + `reflection_bottleneck: {max_open: ${bad}}\n`);
-      expect(() => loadConfig(p), bad).toThrow(/reflection_bottleneck\.max_open/);
-    }
-    for (const bad of ["delivery-reflection", "[1]", "{a: 1}"]) {
-      writeFileSync(p, base + `reflection_bottleneck: {agents: ${bad}}\n`);
-      expect(() => loadConfig(p), bad).toThrow(/reflection_bottleneck\.agents/);
-    }
-    const c = loadConfig(defaultConfigPath);
-    expect(c.labels.bottleneck).toBe("bottleneck");
-    expect(c.reflection_bottleneck).toEqual({ agents: ["delivery-reflection"], max_open: 3 });
+    expect(loadConfig(p).reflection_ranking).toEqual(defaults);
+    writeFileSync(p, base + "reflection_ranking: {}\n");
+    expect(loadConfig(p).reflection_ranking).toEqual(defaults);
+    writeFileSync(p, base + "reflection_ranking: {hold_days: 3, agents: {a: {label: x, kinds: [other], max_open: 5}, b: {label: y, kinds: [charter]}}}\n");
+    expect(loadConfig(p).reflection_ranking).toEqual({ hold_days: 3, agents: { a: { label: "x", kinds: ["other"], max_open: 5 }, b: { label: "y", kinds: ["charter"], max_open: 3 } } });
+    const refuse = (yaml: string, re: RegExp) => { writeFileSync(p, base + yaml); expect(() => loadConfig(p), yaml).toThrow(re); };
+    for (const bad of ["-1", "1.5", "nope"]) refuse(`reflection_ranking: {hold_days: ${bad}}\n`, /reflection_ranking\.hold_days/);
+    for (const bad of ["-1", "1.5", "nope"]) refuse(`reflection_ranking: {agents: {a: {label: x, kinds: [other], max_open: ${bad}}}}\n`, /reflection_ranking\.agents\.a\.max_open/);
+    refuse("reflection_ranking: {agents: {a: {kinds: [other]}}}\n", /agents\.a\.label/);
+    refuse("reflection_ranking: {agents: {a: {label: '', kinds: [other]}}}\n", /agents\.a\.label/);
+    for (const bad of ["[]", "[nope]", "other", "[1]"]) refuse(`reflection_ranking: {agents: {a: {label: x, kinds: ${bad}}}}\n`, /agents\.a\.kinds/);
+    refuse("reflection_ranking: {agents: {a: {label: x, kinds: [other]}, b: {label: x, kinds: [other]}}}\n", /agents\.b\.label/);
+    refuse("reflection_ranking: {agents: {a: {label: priority, kinds: [other]}}}\n", /agents\.a\.label/);
+    refuse("labels: {stops_pipeline: halt}\nreflection_ranking: {agents: {a: {label: halt, kinds: [other]}}}\n", /agents\.a\.label/);
+    refuse("reflection_bottleneck: {max_open: 3}\n", /reflection_ranking replaces/);
+    refuse("labels: {bottleneck: bottleneck}\n", /reflection_ranking replaces/);
+    expect(loadConfig(defaultConfigPath).reflection_ranking).toEqual(defaults);
   });
   it("reads the aws block with defaults and rejects bad ones (spec 022 AC-1)", () => {
     const dir = mkdtempSync(join(tmpdir(), "cfg-"));

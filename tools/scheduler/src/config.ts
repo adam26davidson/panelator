@@ -15,8 +15,8 @@ export interface Config {
   retry_cost_limit_usd: number;
   /** Spec 028 AC-7: issues one reflection plan may file; the rest are written into the plan as deferred. */
   reflection_max_issues: number;
-  /** Spec 223 AC-2: the reflections whose bottleneck items get the bottleneck label, and the cap on open issues carrying it. */
-  reflection_bottleneck: { agents: string[]; max_open: number };
+  /** Spec 240 AC-2: each reflection's ranking label, the plan-item kinds it ranks and its cap; `hold_days` before a stale place passes on. */
+  reflection_ranking: { hold_days: number; agents: Record<string, RankingAgent> };
   /** the strongest model, used for rescue attempts (spec 006 AC-1) */
   rescue_model: string;
   notify_rate_limit_hours: number;
@@ -34,8 +34,6 @@ export interface Config {
   labels: {
     priority: string;
     stops_pipeline: string;
-    /** Spec 223 AC-1: ranks an issue ahead inside its kind of work. */
-    bottleneck: string;
     feature_classes: string[];
     debt_classes: string[];
   };
@@ -47,6 +45,44 @@ export interface Config {
   aws?: AwsConfig;
   /** Spec 051 AC-1: the maintainer console; absent means the console is off. */
   console?: ConsoleConfig;
+}
+
+export interface RankingAgent { label: string; kinds: string[]; max_open: number }
+
+/** The six plan-item kinds of schemas/scheduler/reflection-result.json. */
+export const ITEM_KINDS = ["bottleneck", "charter", "automate_contact", "metric_change", "agent_change", "other"];
+
+function loadRanking(raw: Record<string, unknown>, labels: { priority: string; stops_pipeline: string }): Config["reflection_ranking"] {
+  if ("reflection_bottleneck" in raw) throw new Error("config reflection_bottleneck is removed: reflection_ranking replaces it");
+  const rr = raw.reflection_ranking ?? {};
+  if (typeof rr !== "object" || rr === null || Array.isArray(rr)) throw new Error("config reflection_ranking must be an object");
+  const r = rr as Record<string, unknown>;
+  const holdDays = r.hold_days ?? 7;
+  if (typeof holdDays !== "number" || !Number.isInteger(holdDays) || holdDays < 0) throw new Error("config reflection_ranking.hold_days must be an integer >= 0");
+  const defaults: Record<string, unknown> = {
+    "delivery-reflection": { label: "bottleneck", kinds: ["bottleneck"], max_open: 3 },
+    "meta-reflection": { label: "ranked:meta", kinds: ITEM_KINDS, max_open: 3 },
+    "charter-reflection": { label: "ranked:charter", kinds: ITEM_KINDS, max_open: 3 },
+  };
+  const agentsRaw = r.agents ?? defaults;
+  if (typeof agentsRaw !== "object" || agentsRaw === null || Array.isArray(agentsRaw)) throw new Error("config reflection_ranking.agents must be an object");
+  const agents: Record<string, RankingAgent> = {};
+  const seen = new Map<string, string>();
+  for (const [name, e] of Object.entries(agentsRaw as Record<string, unknown>)) {
+    const k = `reflection_ranking.agents.${name}`;
+    if (typeof e !== "object" || e === null || Array.isArray(e)) throw new Error(`config ${k} must be an object`);
+    const en = e as Record<string, unknown>;
+    if (typeof en.label !== "string" || !en.label) throw new Error(`config ${k}.label must be a non-empty string`);
+    const kinds = en.kinds;
+    if (!Array.isArray(kinds) || !kinds.length || kinds.some((x) => typeof x !== "string" || !ITEM_KINDS.includes(x))) throw new Error(`config ${k}.kinds must be a non-empty list of ${ITEM_KINDS.join(", ")}`);
+    const maxOpen = en.max_open ?? 3;
+    if (typeof maxOpen !== "number" || !Number.isInteger(maxOpen) || maxOpen < 0) throw new Error(`config ${k}.max_open must be an integer >= 0`);
+    if (en.label === labels.priority || en.label === labels.stops_pipeline) throw new Error(`config ${k}.label equals labels.priority or labels.stops_pipeline`);
+    if (seen.has(en.label)) throw new Error(`config ${k}.label duplicates the label of ${seen.get(en.label)}`);
+    seen.set(en.label, name);
+    agents[name] = { label: en.label, kinds: [...kinds] as string[], max_open: maxOpen };
+  }
+  return { hold_days: holdDays, agents };
 }
 
 export interface FirmwareConfig { paths: string[]; hil_check: string; hil_workflow: string; release_tag_prefix: string }
@@ -163,12 +199,9 @@ export function loadConfig(path: string): Config {
     throw new Error("config bounds.board_bricks must be a positive integer");
   }
   const firmware = loadFirmware(raw.firmware);
-  const rb = raw.reflection_bottleneck ?? {};
-  if (typeof rb !== "object" || rb === null || Array.isArray(rb)) throw new Error("config reflection_bottleneck must be an object");
-  const rbAgents = (rb as Record<string, unknown>).agents ?? ["delivery-reflection"];
-  if (!Array.isArray(rbAgents) || rbAgents.some((x) => typeof x !== "string")) throw new Error("config reflection_bottleneck.agents must be a list of strings");
-  const rbMax = (rb as Record<string, unknown>).max_open ?? 3;
-  if (typeof rbMax !== "number" || !Number.isInteger(rbMax) || rbMax < 0) throw new Error("config reflection_bottleneck.max_open must be an integer >= 0");
+  if ("bottleneck" in labels) throw new Error("config labels.bottleneck is removed: reflection_ranking replaces it");
+  const rankingLabels = { priority: String(labels.priority ?? "priority"), stops_pipeline: String(labels.stops_pipeline ?? "stops-pipeline") };
+  const reflectionRanking = loadRanking(raw, rankingLabels);
   const cfg: Config = {
     telegram:{credentials_path:expandHome(String(tg.credentials_path??'~/.config/panelator/telegram.json')),long_poll_timeout_s:timeout},
     repo: str("repo"),
@@ -184,7 +217,7 @@ export function loadConfig(path: string): Config {
     liveness_hours: num("liveness_hours", 2),
     retry_cost_limit_usd: num("retry_cost_limit_usd", 1),
     reflection_max_issues: num("reflection_max_issues", 8),
-    reflection_bottleneck: { agents: rbAgents as string[], max_open: rbMax },
+    reflection_ranking: reflectionRanking,
     rescue_model: typeof raw.rescue_model === "string" && raw.rescue_model ? raw.rescue_model : "claude-fable-5-2",
     notify_rate_limit_hours: num("notify_rate_limit_hours", 4),
     notify_repeat_hours: num("notify_repeat_hours", 24),
@@ -196,7 +229,6 @@ export function loadConfig(path: string): Config {
     labels: {
       priority: String(labels.priority ?? "priority"),
       stops_pipeline: String(labels.stops_pipeline ?? "stops-pipeline"),
-      bottleneck: String(labels.bottleneck ?? "bottleneck"),
       feature_classes: (labels.feature_classes as string[]) ?? ["class:product"],
       debt_classes: (labels.debt_classes as string[]) ?? ["class:bug", "class:tooling", "class:dependency"],
     },

@@ -57,6 +57,12 @@ Return one JSON object, a standing-result with a `plan`, and write it to {{resul
  "plan": {"title", "summary", "observations": [{"what", "evidence"}],
    "items": [{"title", "body", "class", "kind", "existing_issue"?}],
    "metrics_note", "open_questions_note", "deferred": [{"title", "why"}]}}
+
+Ranking of plan items, continued: an item of an earlier plan that is still open is ranked, or kept in its place with its hold restarted,
+when this plan points an item at it with `existing_issue`. An item that later plans do not name gives its place
+to newer items a week after the last plan that named it, so check `previous_plans` for your own unbuilt items
+and point at the ones that still matter.
+
 `kind` is one of bottleneck, charter, automate_contact, metric_change, agent_change, other. The
 first items of kind bottleneck in the plan's order, new or pointing at an existing issue, are
 ranked ahead of older issues of the same kind of work, and only a few open issues hold that place

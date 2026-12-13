@@ -389,7 +389,7 @@ describe("reflection input (spec 028 AC-5)", () => {
 });
 
 import { readFileSync } from "node:fs";
-import { applyReflectionResult, bottleneckOf, planMarker, itemMarker, commentMarker, type ApplyDeps, type ReflectionResult, type PlanItem } from "../src/reflection/apply.ts";
+import { applyReflectionResult, rankingOf, planMarker, itemMarker, commentMarker, type ApplyDeps, type ReflectionResult, type PlanItem } from "../src/reflection/apply.ts";
 import { openIndex } from "../src/events/index.ts";
 
 interface FakeIssue { number: number; title: string; body: string; labels: string[]; author: string; state: "open" | "closed"; comments: { author: string; body: string }[]; labelEvents?: { label: string; actor: string; action: "labeled" | "unlabeled"; at: string }[] }
@@ -400,6 +400,7 @@ function fakeGh(seed: FakeIssue[] = []) {
   const failAt = { create: 0, n: 0, addLabels: 0, labelN: 0 };
   const addLabelCalls: { issue: number; labels: string[] }[] = [];
   const labelEventCalls: number[] = [];
+  const removeLabelCalls: { issue: number; label: string }[] = [];
   const tap = <T extends (...a: never[]) => unknown>(name: string, fn: T) => ((...a: never[]) => { called.add(name); return fn(...a); }) as T;
   const gh = {
     createIssue: tap("createIssue", async (title: string, body: string, labels: string[]) => {
@@ -422,8 +423,14 @@ function fakeGh(seed: FakeIssue[] = []) {
       const i = issues.get(n)!;
       for (const l of labels) if (!i.labels.includes(l)) { i.labels = [...i.labels, l]; (i.labelEvents ??= []).push({ label: l, actor: "bot", action: "labeled", at: "x" }); }
     }),
+    removeLabel: tap("removeLabel", async (n: number, label: string) => {
+      removeLabelCalls.push({ issue: n, label });
+      const i = issues.get(n)!;
+      i.labels = i.labels.filter((l) => l !== label);
+      (i.labelEvents ??= []).push({ label, actor: "bot", action: "unlabeled", at: "x" });
+    }),
   };
-  return { gh: gh as unknown as ApplyDeps["gh"], issues, called, failAt, addLabelCalls, labelEventCalls };
+  return { gh: gh as unknown as ApplyDeps["gh"], issues, called, failAt, addLabelCalls, removeLabelCalls, labelEventCalls };
 }
 const body = (extra = "") => `What: change X. Why: evidence from issue 12 and the merged_per_week metric shows a slow stage. How to tell: issue_to_merge_days should fall. ${extra}`.padEnd(220, ".");
 const item = (i: number, over: Partial<PlanItem> = {}): PlanItem => ({ title: `Item ${i}`, body: body(), class: "class:tooling", kind: "bottleneck", ...over });
@@ -434,13 +441,15 @@ async function applyWorld(over: Partial<ApplyDeps> = {}, seed: FakeIssue[] = [])
   let clock = NOW.getTime();
   let directCalls = 0;
   const logs: Record<string, unknown>[] = [];
-  const base: ApplyDeps = { paths, gh: f.gh, botLogin: "bot", classes: ["class:product", "class:bug", "class:tooling", "class:dependency"], maxIssues: 8, bottleneck: null, now: () => new Date((clock += 60_000)), log: (e) => { logs.push(e); }, applyDirect: async () => { directCalls++; return ["set_parameter {}: applied"]; }, ...over };
+  const base: ApplyDeps = { paths, gh: f.gh, botLogin: "bot", classes: ["class:product", "class:bug", "class:tooling", "class:dependency"], maxIssues: 8, ranking: null, now: () => new Date((clock += 60_000)), log: (e) => { logs.push(e); }, applyDirect: async () => { directCalls++; return ["set_parameter {}: applied"]; }, ...over };
   const run = (result: ReflectionResult, o: { key?: string; questions?: { issue: number | null; stage: string; sent_at: string; question: string }[]; agent?: string } = {}) =>
     applyReflectionResult(base, { def: registry()[o.agent ?? "delivery-reflection"]!, result, planKey: o.key ?? "delivery-reflection-1", runId: `standing-delivery-reflection-1-${clock}`, input: { open_questions: o.questions ?? [] } });
   const events = (kind = "reflection.plan") => { const db = openIndex(paths, { readOnly: true }); try { return db.prepare("SELECT payload FROM events WHERE kind = ?").all(kind).map((r) => JSON.parse((r as { payload: string }).payload)); } finally { db.close(); } };
   return { paths, ...f, run, events, logs, directCalls: () => directCalls, advance: () => { clock += 3_600_000; } };
 }
 const KEY = "delivery-reflection-1";
+const R = { label: "bottleneck", kinds: ["bottleneck"], maxOpen: 3, holdDays: 7 };
+const ALL_KINDS = ["bottleneck", "charter", "automate_contact", "metric_change", "agent_change", "other"];
 
 describe("reflection apply (spec 028 AC-6 to AC-9)", () => {
   it("creates a plan issue even with no items, says so, and writes the plan file and the event", async () => {
@@ -694,27 +703,32 @@ describe("reflection apply (spec 028 AC-6 to AC-9)", () => {
   });
 
   it("calls only the GitHub operations of AC-8 and writes only under the state directory", async () => {
-    // Spec 223 AC-7: the list grows by listOpenIssuesByLabel, labelEvents and addLabels, and addLabels carries only the bottleneck label.
-    const w = await applyWorld({ bottleneck: { label: "bottleneck", maxOpen: 3 } }, [{ number: 5, title: "old", body: "b", labels: [], author: "bot", state: "open", comments: [] }]);
+    // Spec 223 AC-7, spec 240 AC-8: the list grows by listOpenIssuesByLabel, labelEvents, addLabels and removeLabel, and both carry only the agent's own label.
+    const stale = { label: "bottleneck", actor: "bot", action: "labeled" as const, at: "2026-10-01T00:00:00.000Z" };
+    const seed = [5, 7, 8, 9].map((number) => ({ number, title: "old", body: "b", labels: number === 5 ? [] : ["bottleneck"], author: "bot", state: "open" as const, comments: [], labelEvents: number === 5 ? [] : [stale] }));
+    const w = await applyWorld({ ranking: R }, seed);
     await w.run(resultOf([item(0), item(1, { existing_issue: 5 })]));
-    expect([...w.called].sort()).toEqual(["addLabels", "comment", "createIssue", "issue", "labelEvents", "listComments", "listOpenIssuesByLabel", "searchOpenIssuesByMarker", "setIssueBody"]);
+    expect([...w.called].sort()).toEqual(["addLabels", "comment", "createIssue", "issue", "labelEvents", "listComments", "listOpenIssuesByLabel", "removeLabel", "searchOpenIssuesByMarker", "setIssueBody"]);
     expect(w.addLabelCalls.length).toBe(2);
+    expect(w.removeLabelCalls.length).toBe(2);
     for (const c of w.addLabelCalls) expect(c.labels).toEqual(["bottleneck"]);
+    for (const c of w.removeLabelCalls) expect(c.label).toBe("bottleneck");
     const src = readFileSync(new URL("../src/reflection/apply.ts", import.meta.url), "utf8");
-    expect(src).not.toMatch(/child_process|\.octokit|removeLabel/);
+    expect(src).not.toMatch(/child_process|\.octokit/);
     expect([...src.matchAll(/addLabels\(([^)]*)\)/g)].map((m) => m[1])).toEqual(["l.issue, [label]"]);
+    expect([...src.matchAll(/removeLabel\(([^)]*)\)/g)].map((m) => m[1])).toEqual(["c.issue, label"]);
     for (const m of src.matchAll(/(?:writeFile|rename|mkdir)\(([^,)]+)/g)) expect(m[1]).toMatch(/^(`\$\{file\}\.tmp`|dir|file)$/);
     expect(src).toMatch(/const dir = join\(d\.paths\.reflections/);
   });
 });
 
-describe("the reflection's bottleneck items rank ahead (spec 223 AC-3 to AC-5)", () => {
-  const B = { bottleneck: { label: "bottleneck", maxOpen: 3 } };
+describe("the reflection's items rank ahead (spec 223 AC-3 to AC-5, spec 240 AC-3 to AC-6)", () => {
+  const B = { ranking: R };
   const open = (number: number, over: Partial<FakeIssue> = {}): FakeIssue => ({ number, title: `old ${number}`, body: "b", labels: [], author: "bot", state: "open", comments: [], ...over });
   const five = () => resultOf([item(0), item(1), item(2), item(3, { existing_issue: 5 }), item(4, { existing_issue: 6 })]);
   const labelled = (w: { issues: Map<number, FakeIssue> }) => [...w.issues.values()].filter((i) => i.labels.includes("bottleneck")).map((i) => i.number).sort((a, b) => a - b);
   const items = (w: { issues: Map<number, FakeIssue> }, plan: number) => w.issues.get(plan)!.body.split("## Items\n")[1]!.split("\n\n")[0]!.split("\n");
-  const entries = (w: { logs: Record<string, unknown>[] }) => w.logs.filter((e) => e.kind === "reflection-bottleneck");
+  const entries = (w: { logs: Record<string, unknown>[] }) => w.logs.filter((e) => e.kind === "reflection-ranking");
 
   it("labels the first three of five bottleneck items in index order and says so in the plan and the log", async () => {
     const w = await applyWorld(B, [open(5), open(6)]);
@@ -725,7 +739,7 @@ describe("the reflection's bottleneck items rank ahead (spec 223 AC-3 to AC-5)",
       "- #101 Item 0 (bottleneck, ranked ahead)", "- #102 Item 1 (bottleneck, ranked ahead)", "- #103 Item 2 (bottleneck, ranked ahead)",
       "- #5 Item 3 (bottleneck, existing issue, not ranked ahead: cap of 3 reached)", "- #6 Item 4 (bottleneck, existing issue, not ranked ahead: cap of 3 reached)",
     ]);
-    expect(entries(w)).toEqual([{ kind: "reflection-bottleneck", agent: "delivery-reflection", plan_key: KEY, labelled: [101, 102, 103], kept: [], skipped: [{ issue: 5, reason: "cap of 3 reached" }, { issue: 6, reason: "cap of 3 reached" }] }]);
+    expect(entries(w)).toEqual([{ kind: "reflection-ranking", agent: "delivery-reflection", plan_key: KEY, label: "bottleneck", labelled: [101, 102, 103], kept: [], released: [], skipped: [{ issue: 5, reason: "cap of 3 reached" }, { issue: 6, reason: "cap of 3 reached" }] }]);
     // AC-4: the label events are never read for an issue this attempt created.
     expect(w.labelEventCalls).toEqual([]);
   });
@@ -763,10 +777,10 @@ describe("the reflection's bottleneck items rank ahead (spec 223 AC-3 to AC-5)",
     expect([...w.called]).not.toContain("labelEvents");
     expect(items(w, out.planIssue)).toEqual(["- #101 Item 0 (bottleneck)", "- #5 Item 1 (bottleneck, existing issue)"]);
     expect(entries(w)).toEqual([]);
-    const cfg = { labels: { priority: "p", stops_pipeline: "s", bottleneck: "bn", feature_classes: [], debt_classes: [] }, reflection_bottleneck: { agents: ["delivery-reflection"], max_open: 3 } };
-    expect(bottleneckOf(cfg, "delivery-reflection")).toEqual({ label: "bn", maxOpen: 3 });
-    expect(bottleneckOf(cfg, "charter-reflection")).toBeNull();
-    expect(bottleneckOf({ ...cfg, reflection_bottleneck: { agents: ["delivery-reflection"], max_open: 0 } }, "delivery-reflection")).toBeNull();
+    const cfg = { reflection_ranking: { hold_days: 4, agents: { "delivery-reflection": { label: "bn", kinds: ["bottleneck"], max_open: 3 }, "meta-reflection": { label: "m", kinds: ["other"], max_open: 0 } } } };
+    expect(rankingOf(cfg, "delivery-reflection")).toEqual({ label: "bn", kinds: ["bottleneck"], maxOpen: 3, holdDays: 4 });
+    expect(rankingOf(cfg, "charter-reflection")).toBeNull();
+    expect(rankingOf(cfg, "meta-reflection")).toBeNull();
   });
 
   it("writes no entry and makes no call for a plan without a bottleneck item", async () => {
@@ -795,12 +809,153 @@ describe("the reflection's bottleneck items rank ahead (spec 223 AC-3 to AC-5)",
     expect(text.split("ranked ahead")[1]!.split("most first.")[0]).not.toMatch(/\d/);
   });
 
+  it("tells each reflection how its items are ranked, naming no number (spec 240 AC-9)", () => {
+    for (const name of ["meta", "charter", "delivery"]) {
+      const text = readFileSync(join(agentsDir, "standing", `${name}-reflection.md`), "utf8");
+      expect(text, name).toContain("ranked ahead");
+      expect(text, name).toContain("existing_issue");
+      const para = text.split("\n\n").find((x) => x.startsWith("Ranking of plan items"))!;
+      expect(para, name).toBeTruthy();
+      expect(para, name).toContain("previous_plans");
+      expect(para, name).toMatch(/week after the last plan that named it/);
+      expect(para, name).not.toMatch(/\d/);
+      if (name !== "delivery") expect(para, name).toContain("ranked ahead of older issues of the same kind of work");
+    }
+    expect(readFileSync(join(agentsDir, "standing", "meta-reflection.md"), "utf8")).toContain("Take no direct actions");
+  });
+
   it("does not re-add a label another account removed, and re-adds one only the App removed (AC-4)", async () => {
     const removed = (actor: string) => [{ label: "bottleneck", actor: "bot", action: "labeled" as const, at: "1" }, { label: "bottleneck", actor, action: "unlabeled" as const, at: "2" }];
     const w = await applyWorld(B, [open(5, { labelEvents: removed("adam26davidson") }), open(6, { labelEvents: removed("bot") })]);
     const out = await w.run(resultOf([item(0, { existing_issue: 5 }), item(1, { existing_issue: 6 })]));
     expect(labelled(w)).toEqual([6]);
     expect(items(w, out.planIssue)).toEqual(["- #5 Item 0 (bottleneck, existing issue, not ranked ahead: label removed by hand)", "- #6 Item 1 (bottleneck, existing issue, ranked ahead)"]);
+  });
+});
+
+describe("each reflection ranks its own items with its own label and cap (spec 240 AC-3 to AC-6)", () => {
+  const META = { label: "ranked:meta", kinds: ALL_KINDS, maxOpen: 3, holdDays: 7 };
+  const CHARTER = { label: "ranked:charter", kinds: ALL_KINDS, maxOpen: 3, holdDays: 7 };
+  const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000).toISOString();
+  const ev = (label: string, actor: string, d: number, action: "labeled" | "unlabeled" = "labeled") => ({ label, actor, action, at: daysAgo(d) });
+  const open = (number: number, over: Partial<FakeIssue> = {}): FakeIssue => ({ number, title: `old ${number}`, body: "b", labels: [], author: "bot", state: "open", comments: [], ...over });
+  const carrier = (number: number, label: string, days: number, over: Partial<FakeIssue> = {}) => open(number, { labels: [label], labelEvents: [ev(label, "bot", days)], ...over });
+  const labelled = (w: { issues: Map<number, FakeIssue> }, label: string) => [...w.issues.values()].filter((i) => i.labels.includes(label)).map((i) => i.number).sort((a, b) => a - b);
+  const items = (w: { issues: Map<number, FakeIssue> }, plan: number) => w.issues.get(plan)!.body.split("## Items\n")[1]!.split("\n\n\n")[0]!.split("\n\n")[0]!.split("\n");
+  const entries = (w: { logs: Record<string, unknown>[] }) => w.logs.filter((e) => e.kind === "reflection-ranking");
+  const metaRun = (w: { run: (r: ReflectionResult, o?: { key?: string; agent?: string }) => Promise<{ planIssue: number; filed: number[] }> }, r: ReflectionResult) => w.run(r, { agent: "meta-reflection", key: "meta-reflection-1" });
+  const earlierPlan = (paths: Parameters<typeof record>[0], existing: number[], d: number) =>
+    record(paths, "reflection.plan", new Date(daysAgo(d)), { plan: { title: "t", summary: "s", observations: [], items: existing.map((e, n) => item(n, { existing_issue: e, kind: "other" })), metrics_note: "m", open_questions_note: "n", deferred: [] }, plan_key: "meta-reflection-0", plan_issue: 1, filed: [] }, { agent: "meta-reflection", run_id: "r0" });
+
+  it("(a) a meta plan ranks its first three items of any kind, in index order", async () => {
+    const w = await applyWorld({ ranking: META });
+    const out = await metaRun(w, resultOf([item(0, { kind: "metric_change", body: body("\n## Rationale\nr") }), item(1, { kind: "agent_change" }), item(2, { kind: "other" }), item(3, { kind: "other" })]));
+    expect(labelled(w, "ranked:meta")).toEqual(out.filed.slice(0, 3));
+    expect(items(w, out.planIssue)).toEqual([
+      `- #${out.filed[0]} Item 0 (metric_change, ranked ahead)`, `- #${out.filed[1]} Item 1 (agent_change, ranked ahead)`, `- #${out.filed[2]} Item 2 (other, ranked ahead)`,
+      `- #${out.filed[3]} Item 3 (other, not ranked ahead: cap of 3 reached)`,
+    ]);
+    expect(entries(w)).toEqual([{ kind: "reflection-ranking", agent: "meta-reflection", plan_key: "meta-reflection-1", label: "ranked:meta", labelled: out.filed.slice(0, 3), kept: [], released: [], skipped: [{ issue: out.filed[3], reason: "cap of 3 reached" }] }]);
+  });
+
+  it("(b) the charter's items are not limited by another agent's label", async () => {
+    const w = await applyWorld({ ranking: CHARTER }, [carrier(5, "bottleneck", 1), carrier(6, "bottleneck", 1), carrier(7, "bottleneck", 1)]);
+    const out = await w.run(resultOf([item(0, { kind: "automate_contact" }), item(1, { kind: "charter" })]), { agent: "charter-reflection", key: "charter-reflection-1" });
+    expect(labelled(w, "ranked:charter")).toEqual(out.filed);
+    expect(w.addLabelCalls.every((c) => c.labels.length === 1 && c.labels[0] === "ranked:charter")).toBe(true);
+  });
+
+  it("(c) the delivery reflection labels only its bottleneck items", async () => {
+    const w = await applyWorld({ ranking: R });
+    const out = await w.run(resultOf([item(0, { kind: "other" }), item(1)]));
+    expect(labelled(w, "bottleneck")).toEqual([out.filed[1]]);
+    expect(items(w, out.planIssue)).toEqual([`- #${out.filed[0]} Item 0 (other)`, `- #${out.filed[1]} Item 1 (bottleneck, ranked ahead)`]);
+  });
+
+  describe("(d) a stale place passes on", () => {
+    const three = (days: [number, number, number], over: Partial<FakeIssue>[] = [{}, {}, {}]) => [5, 6, 7].map((n, i) => carrier(n, "ranked:meta", days[i]!, over[i]));
+    const two = () => resultOf([item(0, { kind: "other" }), item(1, { kind: "agent_change" })]);
+
+    it("releases the oldest holds first, for both new items", async () => {
+      const w = await applyWorld({ ranking: META }, three([10, 9, 8]));
+      const out = await metaRun(w, two());
+      expect(labelled(w, "ranked:meta")).toEqual([7, ...out.filed]);
+      expect(w.removeLabelCalls).toEqual([{ issue: 5, label: "ranked:meta" }, { issue: 6, label: "ranked:meta" }]);
+      const plan = w.issues.get(out.planIssue)!.body;
+      expect(plan).toContain(`Places passed on: #5 to #${out.filed[0]}, #6 to #${out.filed[1]}`);
+      expect(entries(w)[0]).toMatchObject({ released: [{ issue: 5, for: out.filed[0] }, { issue: 6, for: out.filed[1] }], skipped: [] });
+    });
+
+    it("an earlier plan that named an issue restarts its hold", async () => {
+      const w = await applyWorld({ ranking: META }, three([10, 9, 8]));
+      await earlierPlan(w.paths, [5], 2);
+      const out = await metaRun(w, two());
+      expect(w.removeLabelCalls.map((c) => c.issue)).toEqual([6, 7]);
+      expect(labelled(w, "ranked:meta")).toEqual([5, ...out.filed]);
+    });
+
+    it("never releases a claimed issue, a maintainer's addition or a recent place", async () => {
+      const w = await applyWorld({ ranking: META }, [carrier(5, "ranked:meta", 10, { labels: ["ranked:meta", "in-progress"] }), open(6, { labels: ["ranked:meta"], labelEvents: [ev("ranked:meta", "adam26davidson", 10)] }), carrier(7, "ranked:meta", 3)]);
+      const out = await metaRun(w, two());
+      expect(w.removeLabelCalls).toEqual([]);
+      expect(items(w, out.planIssue)).toEqual([`- #${out.filed[0]} Item 0 (other, not ranked ahead: cap of 3 reached)`, `- #${out.filed[1]} Item 1 (agent_change, not ranked ahead: cap of 3 reached)`]);
+    });
+
+    it("does not release an issue the plan points at", async () => {
+      const w = await applyWorld({ ranking: META }, three([10, 9, 8]));
+      const out = await metaRun(w, resultOf([item(0, { existing_issue: 5, kind: "other" }), item(1, { kind: "agent_change" })]));
+      expect(w.removeLabelCalls).toEqual([{ issue: 6, label: "ranked:meta" }]);
+      expect(labelled(w, "ranked:meta")).toEqual([5, 7, out.filed[0]]);
+      expect(entries(w)[0]).toMatchObject({ kept: [5], labelled: [out.filed[0]] });
+    });
+
+    it("(e) a retry after a failure part way labels and releases nothing further", async () => {
+      const w = await applyWorld({ ranking: META }, three([10, 9, 8]));
+      w.failAt.addLabels = 2;
+      await expect(metaRun(w, two())).rejects.toThrow("label boom");
+      w.advance();
+      const out = await metaRun(w, two());
+      expect(labelled(w, "ranked:meta")).toEqual([7, ...out.filed]);
+      expect(w.removeLabelCalls.map((c) => c.issue)).toEqual([5, 6]);
+    });
+
+    it("(f) a failing removeLabel fails the apply, and the retry completes it", async () => {
+      const w = await applyWorld({ ranking: META }, three([10, 9, 8]));
+      const original = w.gh.removeLabel;
+      let fail = true;
+      (w.gh as { removeLabel: unknown }).removeLabel = async (n: number, l: string) => { if (fail) throw new Error("remove boom"); return original(n, l); };
+      await expect(metaRun(w, two())).rejects.toThrow("remove boom");
+      fail = false; w.advance();
+      const out = await metaRun(w, two());
+      expect(labelled(w, "ranked:meta")).toEqual([7, ...out.filed]);
+    });
+  });
+
+  it("AC-4: pointing at an open item of an earlier plan labels it", async () => {
+    const w = await applyWorld({ ranking: META }, [open(5, { body: "Plan: #1\nKind: agent_change\n\nb" })]);
+    const out = await metaRun(w, resultOf([item(0, { existing_issue: 5, kind: "agent_change" })]));
+    expect(labelled(w, "ranked:meta")).toEqual([5]);
+    expect(items(w, out.planIssue)).toEqual(["- #5 Item 0 (agent_change, existing issue, ranked ahead)"]);
+  });
+
+  it("AC-5: removal by hand is respected, one by the App is not, and an addition by hand counts but is never released", async () => {
+    const w = await applyWorld({ ranking: CHARTER }, [
+      open(5, { labelEvents: [ev("ranked:charter", "bot", 9), ev("ranked:charter", "adam26davidson", 8, "unlabeled")] }),
+      open(6, { labelEvents: [ev("ranked:charter", "bot", 9), ev("ranked:charter", "bot", 8, "unlabeled")] }),
+    ]);
+    const out = await w.run(resultOf([item(0, { existing_issue: 5, kind: "charter" }), item(1, { existing_issue: 6, kind: "charter" })]), { agent: "charter-reflection", key: "charter-reflection-1" });
+    expect(labelled(w, "ranked:charter")).toEqual([6]);
+    expect(items(w, out.planIssue)).toEqual(["- #5 Item 0 (charter, existing issue, not ranked ahead: label removed by hand)", "- #6 Item 1 (charter, existing issue, ranked ahead)"]);
+  });
+
+  it("writes no entry and removes nothing for a plan without an item of the entry's kinds, or a cap of 0", async () => {
+    const w = await applyWorld({ ranking: R }, [carrier(5, "bottleneck", 10), carrier(6, "bottleneck", 10), carrier(7, "bottleneck", 10)]);
+    await w.run(resultOf([item(0, { kind: "other" })]));
+    expect(w.removeLabelCalls).toEqual([]);
+    expect(entries(w)).toEqual([]);
+    const w0 = await applyWorld({ ranking: null });
+    await w0.run(resultOf([item(0)]));
+    expect([...w0.called]).not.toContain("listOpenIssuesByLabel");
   });
 });
 

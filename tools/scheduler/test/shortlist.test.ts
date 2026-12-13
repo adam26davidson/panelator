@@ -8,7 +8,7 @@ import type { IssueData } from "../src/types.ts";
 
 const BOT = "panelator-pipeline[bot]";
 const ME = "adam26davidson";
-const labels = { priority: "priority", stops_pipeline: "stops-pipeline", bottleneck: "bottleneck", feature_classes: ["class:product"], debt_classes: ["class:bug", "class:tooling", "class:dependency"] };
+const labels = { priority: "priority", stops_pipeline: "stops-pipeline", ranked: ["bottleneck", "ranked:meta", "ranked:charter"], feature_classes: ["class:product"], debt_classes: ["class:bug", "class:tooling", "class:dependency"] };
 const good = readFileSync(join(import.meta.dirname, "fixtures", "specs", "good-backend.md"), "utf8");
 
 function issue(n: number, over: Partial<IssueData> = {}): IssueData {
@@ -58,6 +58,18 @@ describe("rankIssues", () => {
     const stops = issue(5, { labels: ["validated", "class:tooling", "stops-pipeline"] });
     expect(rankIssues([younger, prio], labels, systemPreferred).map((i) => i.number)).toEqual([4, 2]);
     expect(rankIssues([younger, stops], labels, systemPreferred).map((i) => i.number)).toEqual([5, 2]);
+  });
+  it("ranks every reflection's label inside the kind of work (spec 240 AC-1)", () => {
+    const systemPreferred = { feature: 0, debt: 0, system: 0, product: 0 };
+    const productPreferred = { feature: 0, debt: 0, system: 4, product: 0 };
+    const older = issue(1, { labels: ["validated", "class:tooling"] });
+    const meta = issue(2, { labels: ["validated", "class:tooling", "ranked:meta"] });
+    expect(rankIssues([older, meta], labels, systemPreferred).map((i) => i.number)).toEqual([2, 1]);
+    const product = issue(3, { labels: ["validated", "class:product"] });
+    const charter = issue(4, { labels: ["validated", "class:tooling", "ranked:charter"] });
+    expect(rankIssues([charter, product], labels, productPreferred).map((i) => i.number)).toEqual([3, 4]);
+    const bottleneck = issue(1, { labels: ["validated", "class:tooling", "bottleneck"] });
+    expect(rankIssues([meta, bottleneck], labels, systemPreferred).map((i) => i.number)).toEqual([1, 2]);
   });
 });
 

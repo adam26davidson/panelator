@@ -95,6 +95,8 @@ describe("recordEvent (spec 026 AC-1)", () => {
     const p = await fresh();
     const payload = { rank: 0, work: "system", cls: "none", stops_pipeline: false, validated_at: null, created_at: "2026-10-01T00:00:00Z" };
     await recordEvent(p, ev({ kind: "issue.eligible", payload: { ...payload, bottleneck: true } }));
+    await recordEvent(p, ev({ kind: "issue.eligible", payload: { ...payload, ranked_by: ["meta-reflection"] } }));
+    await expect(recordEvent(p, ev({ kind: "issue.eligible", payload: { ...payload, ranked_by: "meta" } }))).rejects.toThrow(/invalid issue.eligible event/);
     await expect(recordEvent(p, ev({ kind: "issue.eligible", payload: { ...payload, bottleneck: "yes" } }))).rejects.toThrow(/invalid issue.eligible event/);
   });
 
