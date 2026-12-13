@@ -110,6 +110,107 @@ static const uint8_t* first_accepted(size_t* length) {
   return NULL;
 }
 
+static pc_backend_msg_t time_msg;
+
+static void test_time_fixtures_against_the_index(void) {
+  size_t accepted = 0;
+  size_t rejected = 0;
+  for (size_t i = 0; i < fx_time_count; i++) {
+    const fx_time_t* f = &fx_times[i];
+    const pc_msg_kind_t kind = pc_msg_decode_backend(f->bytes, f->length, &time_msg);
+    char message[160];
+    (void)snprintf(message, sizeof message, "%s: got %s", f->file, pc_msg_kind_name(kind));
+    if (f->accept == 0) {
+      rejected++;
+      TEST_ASSERT_EQUAL_STRING_MESSAGE(f->error, pc_msg_kind_name(kind), message);
+      continue;
+    }
+    accepted++;
+    TEST_ASSERT_EQUAL_INT_MESSAGE(PC_MSG_OK, kind, message);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("time", pc_backend_type_name(time_msg.type), message);
+    TEST_ASSERT_TRUE_MESSAGE(time_msg.unix_ms == f->unix_ms, message);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(f->timezone, time_msg.timezone, message);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(f->rule, time_msg.rule, message);
+  }
+  TEST_ASSERT_GREATER_THAN_size_t(0, accepted);
+  TEST_ASSERT_GREATER_THAN_size_t(0, rejected);
+}
+
+static void test_time_truncations_and_mutations(void) {
+  for (size_t i = 0; i < fx_time_count; i++) {
+    const fx_time_t* f = &fx_times[i];
+    if (f->accept == 0) {
+      continue;
+    }
+    uint8_t* copy = malloc(f->length);
+    TEST_ASSERT_NOT_NULL(copy);
+    for (size_t cut = 0; cut < f->length; cut++) {
+      uint8_t* exact = malloc(cut == 0U ? 1U : cut);
+      TEST_ASSERT_NOT_NULL(exact);
+      memcpy(exact, f->bytes, cut);
+      TEST_ASSERT_EQUAL_INT_MESSAGE(PC_MSG_MALFORMED, pc_msg_decode_backend(exact, cut, &time_msg), f->file);
+      free(exact);
+    }
+    for (size_t at = 0; at < f->length; at++) {
+      for (unsigned v = 0; v < 256U; v++) {
+        uint8_t* exact = malloc(f->length);
+        TEST_ASSERT_NOT_NULL(exact);
+        memcpy(exact, f->bytes, f->length);
+        exact[at] = (uint8_t)v;
+        (void)pc_msg_decode_backend(exact, f->length, &time_msg);
+        free(exact);
+      }
+    }
+    free(copy);
+  }
+}
+
+static void test_time_limits_and_shapes(void) {
+  /* {"type":"time","unix_ms":N,"timezone":"UTC","rule":"UTC0"} in a different member order. */
+  const uint8_t ok[] = {0xa4, 0x64, 'r',  'u',  'l', 'e',  0x64, 'U', 'T',  'C',  '0', 0x68, 't', 'i', 'm',
+                        'e',  'z',  'o',  'n',  'e', 0x63, 'U',  'T', 'C',  0x67, 'u', 'n',  'i', 'x', '_',
+                        'm',  's',  0x00, 0x64, 't', 'y',  'p',  'e', 0x64, 't',  'i', 'm',  'e'};
+  TEST_ASSERT_EQUAL_INT(PC_MSG_OK, pc_msg_decode_backend(ok, sizeof ok, &time_msg));
+  TEST_ASSERT_TRUE(time_msg.unix_ms == 0U);
+  TEST_ASSERT_EQUAL_STRING("UTC0", time_msg.rule);
+  uint8_t big[sizeof ok + 8U];
+  /* unix_ms as an 8-byte uint: 2^53 - 1 is accepted, 2^53 is a limit. */
+  memcpy(big, ok, 32);
+  big[32] = 0x1b;
+  for (size_t i = 0; i < 8; i++) {
+    big[33 + i] = 0;
+  }
+  memcpy(big + 41, ok + 33, sizeof ok - 33U);
+  const size_t n = sizeof ok + 8U;
+  big[40] = 0xff;
+  big[39] = 0xff;
+  big[38] = 0xff;
+  big[37] = 0xff;
+  big[36] = 0xff;
+  big[35] = 0xff;
+  big[34] = 0x1f;
+  TEST_ASSERT_EQUAL_INT(PC_MSG_OK, pc_msg_decode_backend(big, n, &time_msg));
+  TEST_ASSERT_TRUE(time_msg.unix_ms == 9007199254740991ULL);
+  big[34] = 0x20;
+  big[35] = 0;
+  big[36] = 0;
+  big[37] = 0;
+  big[38] = 0;
+  big[39] = 0;
+  big[40] = 0;
+  TEST_ASSERT_EQUAL_INT(PC_MSG_LIMIT, pc_msg_decode_backend(big, n, &time_msg));
+  /* A negative unix_ms is a shape; a repeated member is a shape. */
+  uint8_t neg[sizeof ok];
+  memcpy(neg, ok, sizeof ok);
+  neg[32] = 0x20;
+  TEST_ASSERT_EQUAL_INT(PC_MSG_SHAPE, pc_msg_decode_backend(neg, sizeof neg, &time_msg));
+  /* A timezone with a space is a limit. */
+  uint8_t sp[sizeof ok];
+  memcpy(sp, ok, sizeof ok);
+  sp[22] = ' ';
+  TEST_ASSERT_EQUAL_INT(PC_MSG_LIMIT, pc_msg_decode_backend(sp, sizeof sp, &time_msg));
+}
+
 static void test_unknown_type_returns_the_name(void) {
   /* {"type": "telemetry", "x": [1, 2]} */
   const uint8_t m[] = {0xa2, 0x64, 't', 'y', 'p', 'e', 0x69, 't', 'e', 'l', 'e', 'm', 'e', 't', 'r', 'y', 0x61, 'x', 0x82, 1, 2};
@@ -194,6 +295,9 @@ int main(void) {
   RUN_TEST(test_pushes_against_the_index);
   RUN_TEST(test_hello_against_the_index);
   RUN_TEST(test_hello_refusals);
+  RUN_TEST(test_time_fixtures_against_the_index);
+  RUN_TEST(test_time_truncations_and_mutations);
+  RUN_TEST(test_time_limits_and_shapes);
   RUN_TEST(test_unknown_type_returns_the_name);
   RUN_TEST(test_other_shapes);
   RUN_TEST(test_mutations_and_truncations);

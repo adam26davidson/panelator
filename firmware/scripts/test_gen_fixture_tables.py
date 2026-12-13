@@ -40,7 +40,7 @@ class Tables(unittest.TestCase):
             self.assertIn("fx_push_count = 1", out)
             self.assertIn("fx_hello_count = 0", out)
 
-    def test_time_fixtures_give_no_row(self):
+    def test_time_fixtures_give_a_row_each(self):
         entries = []
         with tempfile.TemporaryDirectory() as d:
             for name, expect in (("time-a.cbor", "accept"), ("time-b.cbor", "reject")):
@@ -53,15 +53,18 @@ class Tables(unittest.TestCase):
                     entry["value"] = "time-a.json"
                     entry["encoding"] = name
                 entries.append(entry)
+            with open(os.path.join(d, "time-a.json"), "w") as f:
+                json.dump({"type": "time", "unix_ms": 1234, "timezone": "Europe/Berlin", "rule": "CET-1"}, f)
             with open(os.path.join(d, "index.json"), "w") as f:
                 json.dump({"fixtures": entries}, f)
             out = generate(d)
             self.assertIn("fx_push_count = 0", out)
-            self.assertNotIn("time_a", out)
-            self.assertNotIn("time_b", out)
+            self.assertIn("fx_time_count = 2", out)
+            self.assertIn('{"time-a.cbor",bytes_time_a,sizeof(bytes_time_a),1,"",1234ULL,"Europe/Berlin","CET-1"}', out)
+            self.assertIn('{"time-b.cbor",bytes_time_b,sizeof(bytes_time_b),0,"limit",0ULL,"",""}', out)
 
     def test_real_index_with_time_fixtures_generates(self):
-        self.assertNotIn("time_europe_berlin", generate(REAL))
+        self.assertIn("bytes_time_europe_berlin", generate(REAL))
 
 
 VECTORS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "sdk", "conformance", "screen-scene", "vectors.json")

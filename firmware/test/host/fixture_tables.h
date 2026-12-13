@@ -55,6 +55,18 @@ typedef struct {
   uint8_t signature[64];
 } fx_auth_t;
 
+/* A `time` message (spec 247 AC-2): an accepted one carries its twin's three values. */
+typedef struct {
+  const char* file;
+  const uint8_t* bytes;
+  size_t length;
+  int accept;
+  const char* error;
+  uint64_t unix_ms;
+  const char* timezone;
+  const char* rule;
+} fx_time_t;
+
 /* A case of sdk/conformance/screen-scene/vectors.json (spec 242): one screen's push, a module table and the scene
  * that the board's mapping must give. */
 typedef struct {
@@ -91,6 +103,8 @@ extern const fx_hello_t fx_hellos[];
 extern const size_t fx_hello_count;
 extern const fx_backend_t fx_backends[];
 extern const size_t fx_backend_count;
+extern const fx_time_t fx_times[];
+extern const size_t fx_time_count;
 extern const fx_auth_t fx_auths[];
 extern const size_t fx_auth_count;
 
