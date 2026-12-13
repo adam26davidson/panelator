@@ -312,6 +312,8 @@ Outcomes: `pass` (the suite passed on a board that boots), `fail` (a test failed
 
 Runs go one at a time: the one runner labelled `panelator-hil` runs one job at a time, and the harness holds `<cache>/board.lock` while it touches the port.
 
+**The reset count across flashes** (spec 255). The firmware's `resets` count lives in NVS and every flash erases it, so the harness keeps the count of the last-good image itself. Before each flash it reads the board's status line (without resetting the board) and puts the line's `sha` and count in the result as `before`; it keeps the running total in `<cache>/soak-count.json`, under the board lock. A `resets` in a result is then the unexpected resets since the image became the last-good image, across the harness's flash-backs, and -1 when that is not known (no status line before a flash, a line of another commit, or a count that fell without a flash the harness made). The scheduler takes the largest count read for a soaking release, so a build that reset during its soak is not promoted. Deleting `soak-count.json` by hand is safe: the count restarts at the next flash-back, and the scheduler keeps the largest count it has already read.
+
 ## The last-good image and the restore
 
 The last-good image is in `$PANELATOR_HIL_CACHE/last-good/` (default `~/.cache/panelator-hil/last-good/`): the flashed files, their `flasher_args.json` and `commit.txt`. To put it back on the board by hand:
@@ -320,7 +322,7 @@ The last-good image is in `$PANELATOR_HIL_CACHE/last-good/` (default `~/.cache/p
 pnpm -F @panelator/hil run restore
 ```
 
-It finds the board, flashes the image, waits for the banner, prints the banner's commit and exits 0; otherwise it prints one line saying what failed and exits 1. The same function is the harness's own restore.
+It finds the board, takes the board lock (exit 1 with one line when it is not free within the lock timeout), reads the board's status line first (spec 255), flashes the image, waits for the banner, prints the banner's commit and exits 0; otherwise it prints one line saying what failed and exits 1. `net-config` does the same read first, under the lock, when `<cache>/soak-count.json` exists. The same function is the harness's own restore.
 
 ## What the runner and the board need
 
