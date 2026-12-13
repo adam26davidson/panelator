@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spec 248 design tokens: a board's timezone</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    /* colour: the app's set (spec 112's, with spec 115's, spec 230's and spec 241's additions), unchanged */
+    --color-bg: #0e1116; --color-surface: #161b22; --color-text: #e9edf2; --color-muted: #a7b1be;
+    --color-accent: #6cb6ff; --color-danger: #ff9189; --color-ok: #5fd39a; --color-raised: #1f2630;
+    --color-border: #2b3340; --color-border-strong: #7d8896; --color-accent-hover: #92c9ff;
+    --color-accent-soft: #152a41; --color-on-accent: #0b1320; --color-focus: #ffffff; --color-panel-off: #000000;
+    --color-select: #ffd166; --color-placement: #e9edf2; --color-hatch: #606a7a; --color-warn: #f5c26b;
+    --color-backdrop: #000000b8;
+    /* type, spacing, sizes, radii, lines, breakpoints: the app's set, unchanged */
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --text-sm: 14px; --text-base: 16px; --text-lg: 20px; --text-xl: 28px; --text-2xl: 36px;
+    --leading-tight: 1.2; --leading-normal: 1.55;
+    --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px;
+    --space-12: 48px; --space-16: 64px;
+    --size-tap: 44px; --size-band: 56px; --size-band-wide: 64px; --size-reading: 680px; --size-term: 144px;
+    --size-wide: 1376px; --size-side: 280px; --size-control: 120px; --size-inspector: 384px;
+    --size-form: 440px; --size-dialog: 520px;
+    /* sizes: added by spec 248 */
+    --size-listbox: 296px;
+    --radius-sm: 6px; --radius-md: 12px; --radius-lg: 20px;
+    --line: 1px; --line-focus: 2px;
+    --bp-tablet: 720px; --bp-desktop: 1200px;
+  }
+  body { margin: 0; padding: var(--space-8); background: var(--color-bg); color: var(--color-text);
+    font-family: var(--font-sans); font-size: var(--text-base); line-height: var(--leading-normal); color-scheme: dark; }
+  h1 { font-size: var(--text-xl); line-height: var(--leading-tight); margin: 0 0 var(--space-4); }
+  h2 { font-size: var(--text-lg); line-height: var(--leading-tight); margin: var(--space-12) 0 var(--space-3); }
+  p { margin: 0 0 var(--space-3); max-width: var(--size-reading); }
+  table { border-collapse: collapse; margin: 0 0 var(--space-4); }
+  th, td { text-align: left; padding: var(--space-2) var(--space-6) var(--space-2) 0;
+    border-bottom: var(--line) solid var(--color-border); vertical-align: top; }
+  th { font-size: var(--text-sm); color: var(--color-muted); font-weight: 600; }
+  code { font-family: var(--font-mono); font-size: var(--text-sm); }
+  .new { color: var(--color-ok); font-weight: 600; }
+  .sw { display: inline-block; width: var(--space-8); height: var(--space-6); border-radius: var(--radius-sm);
+    border: var(--line) solid var(--color-border-strong); vertical-align: middle; }
+  .demo-list { width: 320px; max-height: var(--size-listbox); overflow-y: auto; border: var(--line) solid var(--color-border-strong);
+    border-radius: var(--radius-md); background: var(--color-surface); padding: var(--space-1) 0; margin: 0; list-style: none; }
+  .demo-list li { min-height: 48px; display: flex; align-items: center; justify-content: space-between; padding: 0 var(--space-3); }
+  .demo-list li span { font-size: var(--text-sm); color: var(--color-muted); }
+  .demo-list li.active { background: var(--color-accent-soft); box-shadow: inset 4px 0 0 var(--color-accent); }
+</style>
+</head>
+<body>
+<h1>Spec 248 design tokens</h1>
+<p>The <code>Timezone</code> section of a board's settings uses the product's one token set: spec 112's
+(<code>specs/112-web-app-skeleton/design/tokens.html</code>) with spec 115's, spec 230's and spec 241's additions, in
+the app as <code>web/src/app/styles.css</code>, every name and value unchanged. This design adds one token, marked
+<span class="new">new</span>: the picker's list height. The active option's highlight needs no new colour: it is the
+existing <code>--color-accent-soft</code> with a 4px <code>--color-accent</code> bar. The implementation adds
+<code>--size-listbox</code> to <code>web/src/app/styles.css</code> with the same name and value, as the utility
+<code>max-h-listbox</code>. The stories load it from <code>design.css</code>.</p>
+
+<h2>Colour</h2>
+<table>
+  <tr><th>Token</th><th>Value</th><th></th><th>Used for here</th></tr>
+  <tr><td><code>--color-bg</code></td><td><code>#0e1116</code></td><td><span class="sw" style="background:#0e1116"></span></td><td>the page, the input's fill, the failure's message box</td></tr>
+  <tr><td><code>--color-surface</code></td><td><code>#161b22</code></td><td><span class="sw" style="background:#161b22"></span></td><td>the band, the open list, the hint, the notices, the load failure</td></tr>
+  <tr><td><code>--color-raised</code></td><td><code>#1f2630</code></td><td><span class="sw" style="background:#1f2630"></span></td><td>an option under the pointer, the loading placeholders</td></tr>
+  <tr><td><code>--color-accent-soft</code></td><td><code>#152a41</code></td><td><span class="sw" style="background:#152a41"></span></td><td>the active option's fill; the choice box's fill</td></tr>
+  <tr><td><code>--color-text</code></td><td><code>#e9edf2</code></td><td><span class="sw" style="background:#e9edf2"></span></td><td>text, zone names</td></tr>
+  <tr><td><code>--color-muted</code></td><td><code>#a7b1be</code></td><td><span class="sw" style="background:#a7b1be"></span></td><td>offsets, the picker's hint, terms, the offline line, the choice's label, `No zone matches.`, a disabled button's text</td></tr>
+  <tr><td><code>--color-accent</code></td><td><code>#6cb6ff</code></td><td><span class="sw" style="background:#6cb6ff"></span></td><td>the primary buttons, the active option's bar, `Your browser's zone`, the choice box's edge, the info messages' bar</td></tr>
+  <tr><td><code>--color-on-accent</code></td><td><code>#0b1320</code></td><td><span class="sw" style="background:#0b1320"></span></td><td>the primary buttons' text</td></tr>
+  <tr><td><code>--color-danger</code></td><td><code>#ff9189</code></td><td><span class="sw" style="background:#ff9189"></span></td><td>a failure at the picker and the input's edge then, the load failure's bar, the reset section</td></tr>
+  <tr><td><code>--color-ok</code></td><td><code>#5fd39a</code></td><td><span class="sw" style="background:#5fd39a"></span></td><td>`Connected`'s dot, the `sent` notice's bar</td></tr>
+  <tr><td><code>--color-warn</code></td><td><code>#f5c26b</code></td><td><span class="sw" style="background:#f5c26b"></span></td><td>`not in this backend's list`</td></tr>
+  <tr><td><code>--color-border</code></td><td><code>#2b3340</code></td><td><span class="sw" style="background:#2b3340"></span></td><td>rules between facts, the line under the browser's option, boxes' edges</td></tr>
+  <tr><td><code>--color-border-strong</code></td><td><code>#7d8896</code></td><td><span class="sw" style="background:#7d8896"></span></td><td>the input's edge, the open list's edge, a secondary button's edge</td></tr>
+  <tr><td><code>--color-focus</code></td><td><code>#ffffff</code></td><td><span class="sw" style="background:#ffffff"></span></td><td>the focus ring (the input while the list is open)</td></tr>
+</table>
+
+<h2>Contrast (WCAG AA: 4.5:1 for text, 3:1 for large text and edges)</h2>
+<table>
+  <tr><th>Foreground on background</th><th>Ratio</th></tr>
+  <tr><td>text on bg / surface / raised / accent-soft (names, the active option, the choice)</td><td>16.1:1 / 14.7:1 / 13.0:1 / 12.4:1</td></tr>
+  <tr><td>muted on bg / surface / raised / accent-soft (offsets, hints, the choice's label)</td><td>8.7:1 / 8.0:1 / 7.0:1 / 6.7:1</td></tr>
+  <tr><td>accent on surface / accent-soft (`Your browser's zone`, active or not)</td><td>8.1:1 / 6.8:1</td></tr>
+  <tr><td>on-accent on accent (primary buttons)</td><td>8.7:1</td></tr>
+  <tr><td>danger on bg (a failure at the picker)</td><td>8.7:1</td></tr>
+  <tr><td>warn on bg (`not in this backend's list`)</td><td>11.5:1</td></tr>
+  <tr><td>border-strong on bg (the input's edge, non-text)</td><td>5.3:1</td></tr>
+</table>
+
+<h2>Type</h2>
+<table>
+  <tr><th>Token</th><th>Value</th><th>Used for here</th></tr>
+  <tr><td><code>--text-sm</code></td><td>14px</td><td>offsets in the list, `Your browser's zone`, the picker's hint, terms, the choice's label and name, failures: the smallest text anywhere</td></tr>
+  <tr><td><code>--text-base</code></td><td>16px</td><td>zone names in the list, facts, the input, buttons, messages</td></tr>
+  <tr><td><code>--text-lg</code></td><td>20px</td><td>the section heading, the choice's local time</td></tr>
+  <tr><td><code>--font-sans</code></td><td>system stack</td><td>everything in the section, zone names included (the mono face would make long names wrap on mobile)</td></tr>
+</table>
+
+<h2>Spacing, sizes and radii</h2>
+<table>
+  <tr><th>Token</th><th>Value</th><th>Used for here</th></tr>
+  <tr><td><code>--size-tap</code></td><td>44px</td><td>the least height of the input, the chevron (44 × 44), the buttons; options are 48px</td></tr>
+  <tr><td><code>--size-reading</code></td><td>680px</td><td>the settings page's column, which holds the section</td></tr>
+  <tr><td><code>--size-listbox</code> <span class="new">new</span></td><td>296px</td><td>the open list's greatest height: six 48px options and its 4px padding top and bottom; more options scroll inside it</td></tr>
+  <tr><td><code>--space-1</code> … <code>--space-6</code></td><td>4px … 24px</td><td>the list's gap under the input (4px), option padding (12px), the section's gaps (8px, 16px)</td></tr>
+  <tr><td><code>--radius-sm</code> / <code>--radius-md</code></td><td>6px / 12px</td><td>the input, buttons / the list, the choice box, messages</td></tr>
+  <tr><td><code>--line</code> / <code>--line-focus</code></td><td>1px / 2px</td><td>edges / a refused input's edge, the focus ring</td></tr>
+</table>
+<p>The choice box is 248px wide from 720px (a fixed width of the component, not a token).</p>
+<ul class="demo-list" aria-label="The list at its tallest, the first option active">
+  <li class="active">America/New_York <span>UTC−05:00</span></li>
+  <li>Africa/Abidjan <span>UTC</span></li>
+  <li>Africa/Accra <span>UTC</span></li>
+  <li>Africa/Addis_Ababa <span>UTC+03:00</span></li>
+  <li>Africa/Algiers <span>UTC+01:00</span></li>
+  <li>Africa/Asmara <span>UTC+03:00</span></li>
+  <li>Africa/Asmera <span>UTC+03:00</span></li>
+</ul>
+
+<h2>Breakpoints</h2>
+<table>
+  <tr><th>Token</th><th>Value</th><th>What changes</th></tr>
+  <tr><td>(below)</td><td>&lt; 720px</td><td>mobile: terms above their values; the list at the column's width; the choice box under the input; `Use &lt;zone&gt;`, `Save timezone`, `Cancel` and `Load again` full width, stacked</td></tr>
+  <tr><td><code>--bp-tablet</code></td><td>720px</td><td>terms beside their values; the choice box beside the input; the buttons in a row at their own widths</td></tr>
+  <tr><td><code>--bp-desktop</code></td><td>1200px</td><td>nothing more: the section keeps the reading column</td></tr>
+</table>
+<p>The renders are at 390 × 844 (mobile), 820 × 1180 (tablet, above 720px) and 1440 × 900 (desktop, above 1200px).</p>
+</body>
+</html>
