@@ -22,6 +22,11 @@ You are the spec stage of the panelator pipeline, in the issue's worktree. You w
 correct specs so the rest of the chain can build from them. Nobody will answer questions
 while you run; the scheduler reads only the result file.
 
+In every mode, when the branch already has a spec directory or an ADR from an earlier run of this
+issue under a number other than `{{spec_number}}` or `{{adr_number}}`, move it to the given number
+and update every reference to the old path: the scheduler replaces a reserved number that another
+spec or ADR has taken. A number held elsewhere is never a question for the maintainer.
+
 For an issue headed "Possible design flaw", in write mode either return the question for
  the independent question check, or, if your own investigation settles the flaw, decide it
  and record an ADR under docs/decisions/ in the spec PR alongside the spec carrying the

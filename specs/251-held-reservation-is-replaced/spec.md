@@ -129,15 +129,18 @@ the service loop where a pause and a resume are named.
   nothing else holds 067, then the result passes spec 065 AC-3, the `Spec:`
   line is appended and `reserved.spec` is cleared. The same holds for an
   ADR's `adr_number` and spec 065 AC-3 and AC-4's ADR checks.
-- AC-4. **The spec prompt moves earlier work to the given number, and a
-  held number is no question.** Given `agents/stages/spec.md`, then its
-  `write` mode says that when the branch already has a spec directory or an
-  ADR, from an earlier run of this issue, under a number other than
-  `{{spec_number}}` or `{{adr_number}}`, the run moves it to the given number
-  and updates every reference to the old path. The reason given is that the
-  scheduler replaces a reserved number another spec or ADR has taken. The
-  prompt also says that a number held elsewhere is never a question for the
-  maintainer.
+- AC-4. **The prompts move earlier work to the given number, and a
+  held number is no question.** Given `agents/stages/spec.md`, then it says,
+  once and for every mode (`write`, `answer` and `revise`), that when the
+  branch already has a spec directory or an ADR, from an earlier run of this
+  issue, under a number other than `{{spec_number}}` or `{{adr_number}}`, the
+  run moves it to the given number and updates every reference to the old
+  path. The reason given is that the scheduler replaces a reserved number
+  another spec or ADR has taken. The prompt also says that a number held
+  elsewhere is never a question for the maintainer. Given
+  `agents/stages/implement.md` and `agents/stages/fix.md`, which are given
+  `{{adr_number}}`, then each says the same of an ADR the branch already has
+  under another number.
 - AC-5. **The paused chain, end to end.** A test drives this world: `main`
   ends at `specs/064-*`; chain A (issue 7) runs its spec stage with no
   `Spec:` line, is given `"065"` and returns a question, so the service
@@ -169,7 +172,8 @@ the service loop where a pause and a resume are named.
   `holders(deps, issue, ownPrs(claim))` and replaces a held one, with the log
   fields of AC-2. Its early return no longer skips a run whose reservation is
   set.
-- `agents/stages/spec.md`: the `write` mode wording of AC-4.
+- `agents/stages/spec.md`, `agents/stages/implement.md` and
+  `agents/stages/fix.md`: the wording of AC-4.
 - Tests, in `tools/scheduler/test/`: `numbers.test.ts` (AC-1: paused and
   blocked records listed, `except` skipped), the spec 065 driver tests in
   `driver-2.test.ts` (AC-2, AC-3: a replaced reservation, a kept one, a
@@ -185,7 +189,7 @@ the service loop where a pause and a resume are named.
 `tools/scheduler/`, `agents/` and `docs/delivery-system-design.md` are
 sensitive paths. The sensitive files the implementation changes or adds are
 `tools/scheduler/src/chain/numbers.ts`, `tools/scheduler/src/chain/driver.ts`,
-`agents/stages/spec.md`, and the tests and helpers under
+`agents/stages/spec.md`, `agents/stages/implement.md`, `agents/stages/fix.md`, and the tests and helpers under
 `tools/scheduler/test/`. Nothing here changes the sensitive-path list, the
 security criteria, what routes a sensitive diff to the security review, that
 both reviews must approve, or that a sensitive path must be listed in the
