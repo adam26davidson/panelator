@@ -6,7 +6,7 @@ design needs no maintainer approval (delivery-system design section 11). It
 marks as amended
 [spec 128](../128-firmware-wasm-runtime/spec.md) AC-9 (the live scene's
 clock becomes the board's; AC-6 here);
-[spec 182](../182-firmware-relay-client/spec.md) section 5, the note "No
+[spec 182](../182-firmware-relay-client/spec.md) AC-19 (the README gives the rule of AC-9 here, AC-13 here) and section 5, the note "No
 validity dates without a clock" (dates are checked once the clock is set;
 AC-9 here);
 [spec 224](../224-firmware-screen-config/spec.md) AC-4 (the host tests read

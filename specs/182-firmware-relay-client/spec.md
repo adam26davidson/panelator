@@ -427,7 +427,7 @@ AC-17 on the runner.
 
 **The record**
 
-- AC-19. **Documents.** `firmware/README.md` gains: the network
+- AC-19. Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-13: the README gives the rule of spec 247 AC-9, dates checked once the clock is set, in place of why they are not checked. **Documents.** `firmware/README.md` gains: the network
   configuration in NVS and how to write it (`net-config`), the URL rules,
   certificate checking and why validity dates are not checked, the backoff,
   the liveness rule, the traffic and its Kconfig values, the new lines and
