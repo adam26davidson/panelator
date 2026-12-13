@@ -55,6 +55,21 @@ as not run, never described as done. When the work above names an open pull requ
 branch, push to it and report its number rather than opening a second one. Write the JSON result to {{result_path}}:
 { "pr_number": <n>, "head_sha": "<40 hex>", "tasks_done": ["T1", ...], "findings": [] }
 
+**Time and waiting.** This run is stopped at the time in the environment
+variable `PANELATOR_STAGE_DEADLINE` (UTC), and a stopped run's result is
+lost: read it, and the time now with `date -u`, when you start. Before a
+command that waits (a build, a test run, a loop that polls a workflow run
+or a check), put a `timeout` on it that ends it at least 15 minutes before
+the deadline. When what remains cannot fit, commit and push what you
+have, write your result, and name in it what is left. Do not wait for the
+pull request's own checks (`test`, `hil` or any other): after your run the
+scheduler waits for them and starts a fix when one fails. Where the spec
+or your profile asks for a check's result, read it if it has reported, and
+otherwise say in your result that it had not. Stop every background
+process you started (`run_in_background`, `&`, `nohup`) before you write
+your result, and never end your turn to wait for one: the run ends five
+minutes after your last turn, whatever is still running.
+
 **The correction track (spec 200).** When the issue body has the line `Track: correction`,
 the fix corrects the landed spec its `Spec:` line names, under this rule:
 

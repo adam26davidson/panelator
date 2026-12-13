@@ -12,6 +12,8 @@ export interface SpawnOptions {
   graceMs?: number;
   scope?: { enabled: boolean; unitName: string; systemdRunBin?: string; runtimeMaxSec?: number };
   killOnEvent?: () => boolean;
+  /** Spec 245 AC-1: called before the first signal of a kill. */
+  onKill?: (why: "timeout" | "event") => void;
 }
 
 export interface SpawnResult {
@@ -74,6 +76,7 @@ export function spawnBounded(o: SpawnOptions): Promise<SpawnResult> {
     const kill = (why: "timeout" | "event") => {
       if (killing) return;
       killing = true;
+      o.onKill?.(why);
       if (why === "timeout") timedOut = true;
       else killedByEvent = true;
       killGroup(pgid, "SIGTERM");

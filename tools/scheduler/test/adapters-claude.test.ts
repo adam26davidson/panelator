@@ -44,7 +44,8 @@ describe("claudeAdapter.buildCommand (AC-18)", () => {
     expect(argv).not.toContain("--bare");
     expect(argv).not.toContain("--fallback-model");
     expect(env.CI).toBe("true");
-    expect(env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS).toBe(String(40 * 60_000));
+    expect(env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS).toBe("300000");
+    expect(claudeAdapter.buildCommand({ ...run, bounds: { ...run.bounds, timeout_min: 2 } }).env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS).toBe("120000");
   });
   it("passes the profile tool allowlist and a fallback model when given (AC-26, AC-25)", () => {
     const { argv } = claudeAdapter.buildCommand({ ...run, stage: "implement", profile: { name: "backend", dir: "/a", skillsDir: "/a/skills", instructions: "", tools: ["Read", "Bash"] }, fallbackModel: "claude-opus-5-5" } as StageRun & { fallbackModel: string });
@@ -182,9 +183,9 @@ describe("claudeAdapter.usage (AC-24)", () => {
       expect(claudeAdapter.usage([init, a, b]).cost_usd).toBeCloseTo(0.5, 10);
     });
   });
-  it("sums assistant messages with null cost when there is no result", async () => {
+  it("sums assistant messages and estimates the cost when there is no result (spec 245 AC-4)", async () => {
     expect(claudeAdapter.usage(await fx("claude-partial-tail.jsonl"))).toEqual({
-      cost_usd: null, input_tokens: 5, output_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0,
+      cost_usd: expect.closeTo(0.00006, 9), cost_estimated: true, input_tokens: 5, output_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0,
     });
   });
 });
@@ -239,5 +240,44 @@ describe("a login that failed (spec 118 AC-1)", () => {
       stdin: "Reply with the word ok.",
       env: { CI: "true" },
     });
+  });
+});
+
+describe("spec 245: timeoutDiagnosis and the estimated cost", () => {
+  const asst = (id: string, ts: string, content: unknown[], extra: Record<string, unknown> = {}) => ({ type: "assistant", timestamp: ts, message: { id, model: "claude-sonnet-5-5", content, ...extra } });
+  const stream = (notifyBeforeM2: boolean) => [
+    asst("m1", "2026-12-09T14:59:56Z", [{ type: "text", text: "a background watcher will wake me" }]),
+    asst("m0", "2026-12-09T14:59:57Z", [{ type: "tool_use", id: "bg", name: "Bash", input: { run_in_background: true } }]),
+    { type: "system", subtype: "task_started", task_id: "t1", tool_use_id: "bg" },
+    ...(notifyBeforeM2 ? [{ type: "system", subtype: "task_notification", task_id: "t1", status: "completed" }] : []),
+    asst("m2", "2026-12-09T15:55:03Z", [{ type: "tool_use", id: "x", name: "Bash", input: {} }]),
+  ];
+  it("reads the last tool, the background task and the final answer", () => {
+    expect(claudeAdapter.timeoutDiagnosis!(stream(true))).toEqual({ last_tool: "Bash", last_tool_at: "2026-12-09T15:55:03Z", last_tool_answered: false, background_running: false, final_answer_at: "2026-12-09T14:59:56Z" });
+    expect(claudeAdapter.timeoutDiagnosis!(stream(false)).background_running).toBe(true);
+    const answered = [...stream(true), { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "x" }] } }];
+    expect(claudeAdapter.timeoutDiagnosis!(answered).last_tool_answered).toBe(true);
+  });
+  it("gives null and false for a stream with no tool_use", () => {
+    expect(claudeAdapter.timeoutDiagnosis!([asst("m", "t", [{ type: "text", text: "x" }])])).toMatchObject({ last_tool: null, last_tool_answered: false, background_running: false });
+  });
+  const u = { input_tokens: 2, output_tokens: 10, cache_read_input_tokens: 100000, cache_creation_input_tokens: 5000 };
+  const two = (model: string) => ["a", "b"].flatMap((id) => [asst(id, "t", [{ type: "text", text: "x" }], { usage: u, model }), asst(id, "t", [{ type: "tool_use", id: "i" + id, name: "Read", input: {} }], { usage: u, model })]);
+  it("estimates the cost once per message when there is no result", () => {
+    const r = claudeAdapter.usage(two("claude-sonnet-5-5"));
+    expect(r).toMatchObject({ input_tokens: 4, output_tokens: 20, cache_read_tokens: 200000, cache_write_tokens: 10000, turns: 2, cost_estimated: true });
+    expect(r.cost_usd).toBeCloseTo(0.060208, 9);
+    const unknown = claudeAdapter.usage(two("claude-unknown-1"));
+    expect(unknown.cost_usd).toBeNull();
+    expect(unknown).not.toHaveProperty("cost_estimated");
+  });
+  it("adds the estimate of messages after the last result", () => {
+    const result = { type: "result", subtype: "success", is_error: false, num_turns: 1, total_cost_usd: 0.5, usage: { input_tokens: 1, output_tokens: 1 } };
+    const after = asst("z", "t", [{ type: "text", text: "x" }], { usage: u });
+    const plain = claudeAdapter.usage([result]);
+    expect(plain).not.toHaveProperty("cost_estimated");
+    const r = claudeAdapter.usage([result, after]);
+    expect(r.cost_usd).toBeCloseTo(0.5 + 0.030104, 9);
+    expect(r).toMatchObject({ cost_estimated: true, input_tokens: 3 });
   });
 });

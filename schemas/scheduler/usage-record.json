@@ -101,6 +101,70 @@
     },
     "resume_fallback": {
       "type": "string"
+    },
+    "cost_estimated": {
+      "const": true
+    },
+    "timeout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "killed_at",
+        "last_event_at",
+        "minutes_from_last_event",
+        "last_tool",
+        "last_tool_at",
+        "last_tool_answered",
+        "background_running",
+        "final_answer_at"
+      ],
+      "properties": {
+        "killed_at": {
+          "type": "string"
+        },
+        "last_event_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "minutes_from_last_event": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "last_tool": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_tool_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_tool_answered": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "background_running": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "final_answer_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     }
   }
 }

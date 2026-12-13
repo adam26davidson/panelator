@@ -89,7 +89,8 @@ function blocksOf(ev: Row[]) {
 export function timeline(db: DatabaseSync, issue: number) {
   const ev = rows(db, "SELECT * FROM events WHERE issue = ? ORDER BY at, rowid", issue);
   const of = (k: string) => ev.filter((e) => e.kind === k);
-  const runs = of("run.ended").map((e) => ({ at: e.at, run_id: e.run_id, stage: e.payload.stage, model: e.payload.model, outcome: e.payload.outcome, cost_usd: e.payload.cost_usd ?? 0 }));
+  const runs = of("run.ended").map((e) => ({ at: e.at, run_id: e.run_id, stage: e.payload.stage, model: e.payload.model, outcome: e.payload.outcome, cost_usd: e.payload.cost_usd ?? 0,
+    ...(e.payload.cost_estimated === true ? { cost_estimated: true as const } : {}), ...(e.payload.timeout ? { timeout: e.payload.timeout } : {}) }));
   return {
     issue,
     eligible_at: of("issue.eligible")[0]?.at ?? null,
