@@ -10,7 +10,10 @@ AC-10 (the result's `before`), AC-12 (the read before the flash, and the
 count carried across a flash-back), AC-13 (the restore command reads first)
 and AC-15 (a soak run reports the carried count). Both specs are built
 (issues #132 and #428 are closed), so the marks are plain and apply when this
-spec is built. *(agent's call)*
+spec is built. Also amends
+[182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-17 (the
+`net-config` command takes the board lock and reads first, AC-3), a plain
+mark that applies when this spec is built. *(agent's call)*
 Class: tooling. Domain: automation (sensitive paths `tools/hil/` and
 `tools/scheduler/`, process-spec section 5).
 Parent: docs/delivery-system-design.md
@@ -103,19 +106,23 @@ criteria with the fakes of spec 070 section 3.
 **The harness** (`tools/hil/`)
 
 - AC-1. **The carried count, and what a reported count means.** The
-  carried count is one JSON object `{ sha, carried, open }`: `sha` the
+  carried count is one JSON object `{ sha, carried, seen, open }`: `sha` the
   commit of the image it counts for, `carried` an integer (-1 meaning
-  unknown, otherwise at least 0), `open` a boolean, true while the board
+  unknown, otherwise at least 0), `seen` the board's count at the last
+  status line the harness read for this image (an integer at least 0), `open` a boolean, true while the board
   runs that image as the harness last flashed it. It is read and written
   only while the board lock of spec 106 AC-9 is held, and written to a new
   file then renamed over the old. Given a status line is reported in a
   result (in `board`, or in `before` of AC-3), whatever the run's kind,
   then its `resets` is the *reported count*: given the carried count exists,
   is `open`, and its `sha` equals the line's `sha`, then the reported count
-  is -1 when `carried` or the board's count is negative, and otherwise
-  `carried` plus the board's count; in every other case it is the board's
+  is -1 when `carried` or the board's count is negative, or when the board's
+  count is below `seen` (a count only falls when a flash erased it, so a flash
+  the harness did not account for happened; `carried` is then set to -1
+  too), and otherwise `carried` plus the board's count, and `seen` becomes
+  the board's count; in every other case it is the board's
   count unchanged. Given the file exists and is not such an object, then it
-  is treated as `{ sha: null, carried: -1, open: false }` until AC-2 or
+  is treated as `{ sha: null, carried: -1, seen: 0, open: false }` until AC-2 or
   AC-3 replaces it, and every line of an image the harness flashes back is
   reported -1 until then (AC-3). Given the file does not exist, then no
   count is adjusted and AC-3 creates it.
@@ -124,13 +131,13 @@ criteria with the fakes of spec 070 section 3.
   in one of these cases, then the carried count is written as follows:
   - a `main` run of the `hil` check that passed, whose image is stored as
     the last-good image (spec 106 AC-12 step 6): `{ sha: <its commit>,
-    carried: 0, open: true }`, whatever was there;
+    carried: 0, seen: 0, open: true }`, whatever was there;
   - a flash-back of the last-good image (spec 106 AC-12 step 6, as amended
     by specs 128 and 191), a restore inside a run (AC-12 step 4) or the
     restore command (spec 106 AC-13): given the carried count's `sha`
-    equals the last-good image's commit, then `open` is set true and
+    equals the last-good image's commit, then `open` is set true, `seen` set to 0 and
     `carried` kept; otherwise (the file missing, invalid, or for another
-    commit) `{ sha: <last-good commit>, carried: 0, open: true }`, except
+    commit) `{ sha: <last-good commit>, carried: 0, seen: 0, open: true }`, except
     that an invalid file gives `carried: -1`.
 
   The `main` run's own status lines are read before this write, so its
@@ -142,13 +149,18 @@ criteria with the fakes of spec 070 section 3.
   without asserting the lines that reset the board, as a soak run does
   (spec 106 AC-15), and reads until a status line arrives or the soak
   timeout passes (`timeouts_s.soak`, 20 s). This is *the before read*. Then,
-  given the carried count is `open`:
+  given the carried count is `open`, the harness works out what the count
+  becomes:
   - given a status line whose `sha` equals the carried count's `sha`, then
     `carried` becomes the reported count of AC-1 for that line;
   - given no status line, or one of another commit, then `carried` becomes
     -1 (the image's count since its last flash can no longer be read);
 
-  and in both cases `open` becomes false. Given the carried count is not
+  and it writes that, with `open` false, only when a write to the board's
+  flash begins; until then the file is as it was. Given the run flashes
+  nothing (the chip query fails, the run is `bricked`, or the harness
+  throws before the write), then the carried count is left as it found it,
+  except for the `seen` update of AC-1. Given the carried count is not
   `open`, missing or invalid, then the before read changes nothing in it.
   The run's result carries `before: { firmware_sha, resets }`: the line's
   `sha` and its reported count (computed before the file is changed), or
@@ -162,17 +174,28 @@ criteria with the fakes of spec 070 section 3.
   (which writes only the `nvs` partition, erasing the board's count but
   keeping its image) finds the port and a carried count exists in its
   cache, then it takes the lock the same way and performs the before read
-  first, except that a matching line leaves `open` true (the same image
+  first, except that a matching line leaves `open` true with `seen` 0 (the same image
   runs on, its own count restarting at 0); no line, or another commit's,
-  sets `carried` to -1 and `open` false as above.
+  sets `carried` to -1 and `open` false as above, written when its write
+  begins.
   Writes the harness makes in the middle of a run, after its before read
   (spec 235 AC-19), are on the image under test and need none.
-- AC-4. **The result's `before`.** `schemas/scheduler/hil-result.json`
+- AC-4. **The result's `before`, and runs of an older harness.** `schemas/scheduler/hil-result.json`
   gains the optional property `before`: an object with exactly
   `firmware_sha` (string or null) and `resets` (integer or null), both
   required, `additionalProperties: false`. A result without it stays valid,
   so a result posted by an older harness (a PR branched before this spec
-  merged) is read as today. `output.text` of the check run carries it as
+  merged) is read as today. The board job runs the harness of the commit
+  under test (`hil.yml` checks out the PR's head), so such a run flashes and
+  flashes the last-good image back without reading or closing the carried
+  count, which stays `open`. The next run of the new harness detects it when
+  it can: the board's count it reads is below `seen` (AC-1), and the count is
+  then -1, which holds the build at beta. It cannot when that count is not
+  below `seen` (for example `seen` is 0), and the resets between the
+  previous read and the old run's flash are then lost. This is a bounded
+  transitional gap, limited to PRs branched before this spec's build merged,
+  which no change in the new harness can close; the scheduler's largest
+  count (AC-5) still keeps every count that reached a result. `output.text` of the check run carries it as
   part of the JSON (spec 106 AC-10); `output.summary` is unchanged.
 
 **The scheduler** (`tools/scheduler/`)
