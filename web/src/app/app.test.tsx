@@ -379,6 +379,7 @@ describe("the band's account control (AC-3)", () => {
     expect(menu.getAttribute("aria-expanded")).toBe("false");
     await userEvent.click(menu);
     expect(menu.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement?.getAttribute("href")).toBe("/account");
     await userEvent.keyboard("{Escape}");
     expect(menu.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(menu);

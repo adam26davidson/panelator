@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ClaimFormView } from "@/features/claim-board";
-import { Frame } from "@/shared/ui";
+import { FailedState, Frame, PageHeading } from "@/shared/ui";
 import { ClaimView } from "./ClaimView";
 
 const meta = {
@@ -54,3 +54,26 @@ export const Limited: StoryObj<typeof meta> = {
   },
 };
 export const SignedOut: StoryObj<typeof meta> = { args: { code: "7KQ2-M9XD", name: "kitchen", signedOut: true } };
+
+/** `failed`: the account read failed with something other than `unauthenticated` (AC-2); the band shows nothing. */
+export const Failed: StoryObj<typeof meta> = {
+  decorators: [
+    (Story) => (
+      <Frame>
+        <Story />
+      </Frame>
+    ),
+  ],
+  render: () => (
+    <div className="mx-auto flex w-full max-w-[calc(1040px+2*var(--pad-x))] flex-col gap-6 px-(--pad-x) pt-6 pb-12 [--pad-x:var(--space-4)] tablet:pt-8 tablet:[--pad-x:var(--space-6)] desktop:[--pad-x:var(--space-8)]">
+      <div className="max-w-reading">
+        <PageHeading eyebrow="Boards" title="Claim a board" lead="Claiming puts a board in this account." />
+      </div>
+      <FailedState
+        what="This page could not be loaded"
+        message="unreachable: 502 Bad Gateway"
+        onReload={() => undefined}
+      />
+    </div>
+  ),
+};

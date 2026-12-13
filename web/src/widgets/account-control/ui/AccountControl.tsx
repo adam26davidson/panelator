@@ -41,6 +41,8 @@ export function AccountControlView({ view }: { view: AccountView }) {
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const opened = useRef(false);
+  // A story may start with the menu open; that open moves no focus.
+  const initiallyOpen = useRef(open);
   const lastPath = useRef(pathname);
 
   // A route change closes the menu.
@@ -56,7 +58,8 @@ export function AccountControlView({ view }: { view: AccountView }) {
       if (opened.current) button.current?.focus();
       return;
     }
-    if (opened.current) panel.current?.querySelector("a")?.focus();
+    if (!initiallyOpen.current) panel.current?.querySelector("a")?.focus();
+    initiallyOpen.current = false;
     opened.current = true;
     const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     const outside = (e: MouseEvent) => {
