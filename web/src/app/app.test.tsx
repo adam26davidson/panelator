@@ -703,6 +703,24 @@ describe("board settings and the factory reset (AC-10 to AC-12)", () => {
     expect(await screen.findByRole("combobox", { name: "Timezone" })).toHaveProperty("value", "Europe/Berlin");
     expect(timezone.closest("section")?.textContent).toContain("UTC+01:00");
   });
+  it("reaches the not-found state when a timezone save answers not_found (spec 248 AC-6)", async () => {
+    let gone = false;
+    serve({
+      "GET /api/v0/boards/b1": (body) =>
+        gone ? json(404, { error: "not_found", message: "no" })(body) : json(200, BOARD)(body),
+      "PUT /api/v0/boards/b1/timezone": (body) => {
+        gone = true;
+        return json(404, { error: "not_found", message: "no" })(body);
+      },
+    });
+    await renderApp(createAppRouter, "/boards/b1/settings");
+    const input = await screen.findByRole("combobox", { name: "Timezone" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "new york");
+    await userEvent.click(await screen.findByRole("option", { name: /America\/New_York/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Save timezone" }));
+    expect(await screen.findByText("This board is not in your account")).toBeTruthy();
+  });
   it("says not found for an unknown board and failed for another failure", async () => {
     serve({});
     await renderApp(createAppRouter, "/boards/b1/settings");

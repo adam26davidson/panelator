@@ -55,8 +55,8 @@ export function TimezoneSection({ board }: { board: Pick<Board, "id" | "name" | 
       setNotice({ sent: result.sent, zone: result.timezone });
     } catch (error) {
       if (error instanceof ApiFailure && error.code === "not_found") {
-        // The board left the account: the page's board read says so.
-        void client.refetchQueries({ queryKey: ["board", board.id] });
+        // The board left the account: the page's board read, made again with no cached board, shows not-found.
+        void client.resetQueries({ queryKey: ["board", board.id] });
         return;
       }
       if (fromHint) setChosen(name);

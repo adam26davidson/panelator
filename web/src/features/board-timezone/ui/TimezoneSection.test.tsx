@@ -386,10 +386,10 @@ describe("saving (AC-5, AC-6)", () => {
     await waitFor(() => expect(sent("GET /api/v0/timezones")).toHaveLength(2));
   });
 
-  it("asks for the board read again on `not_found`", async () => {
+  it("drops the cached board and reads it again on `not_found`", async () => {
     routes["PUT /api/v0/boards/b1/timezone"] = fail(404, "not_found", "no such board");
     const { queryClient } = setup("Europe/Berlin", "Europe/Berlin");
-    const refetch = vi.spyOn(queryClient, "refetchQueries");
+    const refetch = vi.spyOn(queryClient, "resetQueries");
     await ready();
     const u = await choose("new york");
     await u.click(saveButton());
