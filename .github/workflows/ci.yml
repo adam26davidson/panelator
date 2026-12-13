@@ -6,7 +6,51 @@ on:
 # The checks run as parallel jobs (spec 244); the job `test` is the one required check and succeeds only when every
 # other job did.
 jobs:
+  # Decides once whether the pull request's diff is documentation only (AGENTS.md's definition, spec 250); the jobs below
+  # wait for it, the six of spec 244 run when it is not, `docs` when it is.
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.docs_only.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is the change documentation only?
+        id: docs_only
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "not a pull request: the whole suite runs"
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          paths=$(git diff --no-renames --name-only "$BASE_SHA" HEAD)
+          echo "changed paths:"
+          echo "$paths"
+          docs_only=false
+          if [ -n "$paths" ] && ! printf '%s\n' "$paths" | grep -qvE '^(specs|docs/designs|docs/decisions)/.+\.md$|^docs/(product-spec|delivery-system-design|design-tree)\.md$'; then
+            docs_only=true
+          fi
+          echo "documentation only: $docs_only"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
+  # A documentation-only pull request: the design-tree, spec and stages checks, and nothing else (spec 250).
+  docs:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 26, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:docs
+
   node-e2e:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +81,8 @@ jobs:
       - run: pnpm -F @panelator/design-stage typecheck
 
   node-rest:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -69,6 +115,8 @@ jobs:
           SHARD: ${{ matrix.shard }}
 
   sdk-rust:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +156,8 @@ jobs:
           if-no-files-found: error
 
   backend:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -147,6 +197,8 @@ jobs:
       - run: backend/compose-smoke.sh
 
   firmware-host:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -173,6 +225,8 @@ jobs:
         run: firmware/scripts/check-host.sh
 
   firmware-build:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -220,28 +274,46 @@ jobs:
           PANELATOR_WASM_MODE=interp firmware/scripts/build.sh
           PANELATOR_WASM_MODE=aot firmware/scripts/build.sh
 
-  # The one required check: it runs even when a job failed (always) and fails unless every job succeeded.
+  # The one required check: it runs even when a job failed (always) and succeeds only when the jobs that should have run
+  # succeeded and the others were skipped (spec 250).
   test:
-    needs: [node-e2e, node-rest, sdk-rust, backend, firmware-host, firmware-build]
+    needs: [changes, docs, node-e2e, node-rest, sdk-rust, backend, firmware-host, firmware-build]
     if: always()
     runs-on: ubuntu-24.04
     steps:
       - name: Every job succeeded
         env:
-          RESULTS: node-e2e=${{ needs.node-e2e.result }} node-rest=${{ needs.node-rest.result }} sdk-rust=${{ needs.sdk-rust.result }} backend=${{ needs.backend.result }} firmware-host=${{ needs.firmware-host.result }} firmware-build=${{ needs.firmware-build.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          RESULTS: changes=${{ needs.changes.result }} docs=${{ needs.docs.result }} node-e2e=${{ needs.node-e2e.result }} node-rest=${{ needs.node-rest.result }} sdk-rust=${{ needs.sdk-rust.result }} backend=${{ needs.backend.result }} firmware-host=${{ needs.firmware-host.result }} firmware-build=${{ needs.firmware-build.result }}
         run: |
+          ids="changes docs node-e2e node-rest sdk-rust backend firmware-host firmware-build"
+          declare -A got
           bad=0
-          count=0
+          echo "DOCS_ONLY=$DOCS_ONLY"
           for pair in $RESULTS; do
-            count=$((count + 1))
             echo "$pair"
-            case "$pair" in
-              *=success) ;;
-              *) bad=1; echo "not a success: $pair" ;;
+            id=${pair%%=*}
+            case " $ids " in
+              *" $id "*) ;;
+              *) bad=1; echo "unexpected pair: $pair"; continue ;;
             esac
+            if [ -n "${got[$id]+x}" ]; then bad=1; echo "duplicate pair: $pair"; fi
+            got[$id]=${pair#*=}
           done
-          if [ "$count" -eq 0 ]; then
-            echo "no job results"
-            exit 1
-          fi
+          for id in $ids; do
+            if [ -z "${got[$id]+x}" ]; then bad=1; echo "missing pair: $id"; fi
+          done
+          want() {
+            if [ "${got[$1]-}" != "$2" ]; then bad=1; echo "$1 is '${got[$1]-}', expected $2"; fi
+          }
+          want changes success
+          case "$DOCS_ONLY" in
+            true)
+              want docs success
+              for id in node-e2e node-rest sdk-rust backend firmware-host firmware-build; do want "$id" skipped; done ;;
+            false)
+              want docs skipped
+              for id in node-e2e node-rest sdk-rust backend firmware-host firmware-build; do want "$id" success; done ;;
+            *) bad=1; echo "DOCS_ONLY is '$DOCS_ONLY', expected true or false" ;;
+          esac
           exit "$bad"
