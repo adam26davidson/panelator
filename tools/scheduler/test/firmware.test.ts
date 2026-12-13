@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
 import { applyResult, confirmBoardBack, markBricked, readBoard, sendBoardAlert } from "../src/firmware/board.ts";
-import { failureLines, parseHil, readHilReads, takeResult, type HilResult } from "../src/firmware/hil.ts";
+import { failureLines, parseHil, readHilReads, takeResult, type HilRead, type HilResult } from "../src/firmware/hil.ts";
+import { criteria } from "../src/firmware/promote.ts";
+import { derive, type FirmwareRelease } from "../src/firmware/releases.ts";
 import { isFirmwarePr, specNamesFirmware } from "../src/firmware/paths.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
@@ -103,4 +105,67 @@ describe("GitHub calls for firmware", () => {
     expect(gh.calls.at(-1)).toMatchObject({ method: "PATCH", body: { prerelease: false } });
     expect(gh.unmatched).toEqual([]);
   }, 20000);
+});
+
+describe("a soak's reset count is the largest one read for its image (spec 255 AC-5, AC-6)", () => {
+  const R = "a".repeat(40);
+  const hourAt = (h: number) => new Date(Date.parse("2026-10-12T00:00:00Z") + h * 3_600_000).toISOString();
+  const release: FirmwareRelease = {
+    tag: "v1", sha: R, published_at: hourAt(0), channel: "beta", promoted_at: null, promoted_by: null, demoted_at: null, criteria: null, hil: null, soak: null,
+  };
+  const read = (id: number, kind: "main" | "soak" | "pr", hour: number, resets: number | null, extra: Partial<HilRead> = {}): HilRead => ({
+    check_run_id: id, sha: R, kind, conclusion: "success", completed_at: hourAt(hour), outcome: "pass", firmware_sha: R, resets, ...extra,
+  });
+  const promotable = (reads: HilRead[]) => {
+    const d = derive(release, reads);
+    const r = { ...release, ...d };
+    const c = criteria({ release: r, releases: [r], soakMs: 12 * 3_600_000, board: "ok", boardLeftOk: false, descends: () => false });
+    return { soak: d.soak, promoted: Object.values(c).every(Boolean) };
+  };
+  const base = (): HilRead[] => [read(1, "main", 0, 0), read(2, "soak", 6, 0), read(3, "pr", 7, 0), read(4, "soak", 12, 0), read(5, "soak", 18, 0)];
+
+  it("case 1: a soak read of 2 followed by a pr run at 0 keeps 2", () => {
+    const reads = base();
+    reads[1] = read(2, "soak", 6, 2);
+    const r = promotable(reads);
+    expect(r.soak).toMatchObject({ resets: 2, clean: true });
+    expect(r.promoted).toBe(false);
+  });
+  it("case 2: a before of 1 gives 1 and holds the release", () => {
+    const reads = base();
+    reads[2] = read(3, "pr", 7, 0, { before_sha: R, before_resets: 1 });
+    const r = promotable(reads);
+    expect(r.soak!.resets).toBe(1);
+    expect(r.promoted).toBe(false);
+  });
+  it("case 3: a before of 0 promotes at the first tick after the soak", () => {
+    const reads = base();
+    reads[2] = read(3, "pr", 7, 0, { before_sha: R, before_resets: 0 });
+    const r = promotable(reads);
+    expect(r.soak!.resets).toBe(0);
+    expect(r.promoted).toBe(true);
+  });
+  it("case 4: -1 or a null before is unknown and holds the release", () => {
+    const a = base();
+    a[1] = read(2, "soak", 6, -1);
+    expect(promotable(a)).toMatchObject({ soak: { resets: null }, promoted: false });
+    const b = base();
+    b[2] = read(3, "pr", 7, 0, { before_sha: R, before_resets: null });
+    expect(promotable(b)).toMatchObject({ soak: { resets: null }, promoted: false });
+  });
+  it("reads an entry without before_sha and before_resets as null for both, and ignores another image's before", () => {
+    expect(promotable(base())).toMatchObject({ soak: { resets: 0 }, promoted: true });
+    const reads = base();
+    reads[2] = read(3, "pr", 7, 0, { before_sha: "c".repeat(40), before_resets: 9 });
+    expect(promotable(reads).soak!.resets).toBe(0);
+  });
+  it("writes before_sha and before_resets from a result's before, and validates a result without one", async () => {
+    const p = await world();
+    const run = (id: number, extra: Partial<HilResult>) => ({ ...hilRun(id, "pass", extra) });
+    await takeResult(p, at, run(1, { before: { firmware_sha: R, resets: 3 } }), { sha: R, pr: null });
+    await takeResult(p, at, run(2, {}), { sha: R, pr: null });
+    expect(await readHilReads(p)).toMatchObject([{ before_sha: R, before_resets: 3 }, { before_sha: null, before_resets: null }]);
+    expect(parseHil(JSON.stringify(hilResult("pass"))).ok).toBe(true);
+    expect(parseHil(JSON.stringify({ ...hilResult("pass"), before: { firmware_sha: R } })).ok).toBe(false);
+  });
 });

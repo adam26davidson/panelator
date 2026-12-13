@@ -28,6 +28,8 @@ export interface HilResult {
   run_id: number;
   board: BoardFields;
   tests: TestResult[];
+  /** The board's status line read just before the flash (spec 255 AC-3); absent in a soak run and a build-failed run. */
+  before?: { firmware_sha: string | null; resets: number | null };
   reason?: string;
   log: string;
 }
