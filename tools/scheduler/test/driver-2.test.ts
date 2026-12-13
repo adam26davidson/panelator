@@ -1632,6 +1632,64 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
     expect(issuePatched(t.gh)).toBe(false);
   }, 60_000);
 
+  describe("a reservation another holder has taken is replaced (spec 251 AC-2, AC-3)", () => {
+    const withReserved = (t: { specClaim: Claim }, reserved: { spec: number | null; adr: number | null }): Claim => ({ ...t.specClaim, state: { ...t.specClaim.state, reserved } });
+
+    it("replaces a held spec reservation, logs it, gives the new number, and checks the result against it", async () => {
+      const t = await env({ spec: [specAt("011"), specAt("012")] }, { openPrs: [{ number: 30, added: ["specs/011-hand/spec.md"] }] });
+      const c = withReserved(t, { spec: 11, adr: null });
+      await writeClaim(t.paths, c);
+      const r = await step(t.deps, c);
+      expect(inputOf(t.paths, "7-spec-1-").spec_number).toBe("012");
+      expect(t.reserved({ issue: 7, spec: "012", replaced_spec: "011", spec_held_by: "PR #30" })).toHaveLength(1);
+      expect(r.claim.state.history).toContain("spec attempt 1 failed: result: spec number 011 is not the reserved 012");
+      expect((await readClaim(t.paths, 7))!.state.reserved.spec).toBe(12);
+      await step(t.deps, r.claim);
+      expect(inputOf(t.paths, "7-spec-2-").spec_number).toBe("012");
+      expect(t.reserved({ replaced_spec: "011" })).toHaveLength(1);
+      expect(t.gh.calls.find((x) => x.method === "PATCH" && x.url === "/repos/o/r/issues/7")?.body).toEqual({ body: "Do the thing.\n\nSpec: specs/012-thing/spec.md" });
+    }, 60_000);
+
+    it("replaces a spec reservation that another claim holds", async () => {
+      const t = await env({ spec: [undefined] });
+      await writeClaim(t.paths, otherClaim(8, { spec: 11, adr: null }, "/w8"));
+      const c = withReserved(t, { spec: 11, adr: null });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-spec-1-").spec_number).toBe("012");
+      expect(t.reserved({ replaced_spec: "011", spec_held_by: "issue #8's reservation" })).toHaveLength(1);
+    }, 60_000);
+
+    it("replaces a held ADR reservation with the next free ADR number", async () => {
+      const t = await env({ spec: [undefined] }, { issueBody: "Spec: specs/010-thing/spec.md" });
+      const c = withReserved(t, { spec: null, adr: 5 });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-spec-1-").adr_number).toBe("0006");
+      expect(t.reserved({ issue: 7, adr: "0006", replaced_adr: "0005", adr_held_by: "docs/decisions/0005-x.md" })).toHaveLength(1);
+    }, 60_000);
+
+    it("gives a reservation again and logs nothing while no other holder holds it", async () => {
+      const t = await env({ spec: [undefined] });
+      const c = withReserved(t, { spec: 11, adr: 6 });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-spec-1-")).toMatchObject({ spec_number: "011", adr_number: "0006" });
+      expect(t.reserved({})).toEqual([]);
+    }, 60_000);
+
+    it("postpones the run and replaces nothing when a read fails", async () => {
+      const t = await env({ spec: [specAt("012")] }, { openPrs: [{ number: 30, added: ["specs/011-hand/spec.md"] }] });
+      const c = withReserved(t, { spec: 11, adr: null });
+      await writeClaim(t.paths, c);
+      t.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ status: 500, body: { message: "down" } }) });
+      const r = await step(t.deps, c);
+      expect(t.adapter.ran).toEqual([]);
+      expect(t.reserved({})).toEqual([]);
+      expect(r.claim.state.reserved.spec).toBe(11);
+    }, 60_000);
+  });
+
   const implPlan = { ...plan, tasks: [{ id: "T1", description: "d", files: ["a.txt"] }] };
   it("passes an implement result adding its reserved ADR and frees the number; fails one adding a held ADR (AC-2, AC-4)", async () => {
     const adr = (name: string) => (run: StageRun) => { commitIn(run.worktree, { [`docs/decisions/${name}`]: "adr\n" }); return impl(head(run.worktree)); };
@@ -1909,19 +1967,20 @@ describe("driver: a PR a mismatched implement result names on another branch (sp
 
   const boom = { status: 403, body: { message: "boom" } };
   const failing = (method: string, path: RegExp): Route[] => [{ method, path, reply: () => boom }];
-  const corrupt = (dir: "claims" | "paused" | "blocked") => async (paths: Paths) => { writeFileSync(join(paths[dir], "8.json"), "{"); };
+  const dirs = { paused: "", blocked: "" };
 
   it.each<[string, Parameters<typeof strayRun>[0], number]>([
     ["reading the PR", { routes: failing("GET", /^\/repos\/o\/r\/pulls\/20$/) }, 0],
-    ["listing the paused records", { arrange: corrupt("paused") }, 0],
-    ["listing the blocked records", { arrange: corrupt("blocked") }, 0],
+    // Corrupted while the stage runs: a record corrupt before it makes the reservation read fail first (spec 251 AC-1).
+    ["listing the paused records", { arrange: async (paths: Paths) => { dirs.paused = paths.paused; }, result: () => () => { writeFileSync(join(dirs.paused, "8.json"), "{"); return stray(OTHER); } }, 0],
+    ["listing the blocked records", { arrange: async (paths: Paths) => { dirs.blocked = paths.blocked; }, result: () => () => { writeFileSync(join(dirs.blocked, "8.json"), "{"); return stray(OTHER); } }, 0],
     ["fetching its head", { push: false }, 0],
     ["commenting", { routes: failing("POST", /^\/repos\/o\/r\/issues\/20\/comments$/) }, 1],
     ["closing", { routes: failing("PATCH", /^\/repos\/o\/r\/pulls\/20$/) }, 2],
     ["deleting the branch", { routes: failing("DELETE", /^\/repos\/o\/r\/git\/refs\/heads\/.+$/) }, 3],
   ])("keeps the failure as it is when %s throws, and takes no later step (AC-4)", async (_name, opts, taken) => {
     // A head that is not the worktree's: prBound does not read the PR, so only the cleanup meets the failing read.
-    const { r, gh, logs, paths } = await strayRun({ ...opts, result: () => stray(OTHER) });
+    const { r, gh, logs, paths } = await strayRun({ result: () => stray(OTHER), ...opts });
     failedAsToday(r.claim);
     expect(writes(gh)).toEqual(CLOSE.slice(0, taken));
     expect(strayLogs(logs)).toEqual([{ kind: "stray-pr-cleanup-failed", issue: 7, pr: 20, msg: expect.any(String) }]);

@@ -28,6 +28,11 @@ For an issue headed "Possible design flaw", in write mode either return the ques
  change (an ADR you add is `docs/decisions/{{adr_number}}-<slug>.md`, the number the scheduler reserved for this run (take no other)) (process-spec 4.2 step 3). Never decide a product decision or change a recorded
  maintainer decision yourself.
 
+**A number the scheduler replaced (every mode: `write`, `answer` and `revise`).** When the branch already has a spec
+directory or an ADR from an earlier run of this issue under a number other than `{{spec_number}}` or `{{adr_number}}`,
+move it to the given number (`git mv`) and update every reference to the old path. The reason: the scheduler replaces
+a reserved number that another spec or ADR has taken. A number held elsewhere is never a question for the maintainer.
+
 Issue {{issue}}
 
 Current spec (empty or `(none)` when there is none yet):

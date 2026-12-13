@@ -51,8 +51,9 @@ describe("collisions", () => {
 });
 
 describe("holders", () => {
-  const deps = (prs: { number: number; added: string[] }[], claims: Claim[]) => ({
+  const deps = (prs: { number: number; added: string[] }[], claims: Claim[], paused: Claim[] = [], blocked: Claim[] = []) => ({
     repoDir: "r", paths: {} as never, gh: { openPullRequestsAddedFiles: async () => prs }, listClaims: async () => claims,
+    listPaused: async () => paused as never, listBlocked: async () => blocked as never,
     mainFiles: async () => ["specs/064-a/spec.md", "docs/decisions/0010-a.md", "docs/charter.md"],
   });
   it("gathers main, open PRs and the other claims' reservations", async () => {
@@ -63,6 +64,25 @@ describe("holders", () => {
   });
   it("skips the run's own pull requests", async () => {
     expect(await holders(deps([{ number: 5, added: ["specs/065-h/spec.md"] }], []), 2, [5])).toEqual([h("spec", 64, "specs/064-a"), h("adr", 10, "docs/decisions/0010-a.md")]);
+  });
+});
+
+describe("holders of paused and blocked chains (spec 251 AC-1)", () => {
+  const mk = (paused: Claim[], blocked: Claim[], over: Partial<Record<string, unknown>> = {}) => ({
+    repoDir: "r", paths: {} as never, gh: { openPullRequestsAddedFiles: async () => [] }, listClaims: async () => [],
+    listPaused: async () => paused as never, listBlocked: async () => blocked as never,
+    mainFiles: async () => ["specs/064-a/spec.md"], ...over,
+  });
+  it("lists their reservations, skips except, and a paused number is not free", async () => {
+    const d = mk([claim(1, { spec: 65, adr: null })], [claim(2, { spec: null, adr: 3 }), claim(3, { spec: 70, adr: null })]);
+    const got = await holders(d, 3);
+    expect(got).toEqual([h("spec", 64, "specs/064-a"), h("spec", 65, "issue #1's reservation"), h("adr", 3, "issue #2's reservation")]);
+    expect(nextFree(got, "spec")).toBe(66);
+    expect(collisions(["specs/065-x/spec.md"], got)[0].holder).toBe("issue #1's reservation");
+  });
+  it("throws when a record cannot be read", async () => {
+    await expect(holders(mk([], [], { listPaused: async () => { throw new Error("eio"); } }), 9)).rejects.toThrow("eio");
+    await expect(holders(mk([], [], { listBlocked: async () => { throw new Error("eio"); } }), 9)).rejects.toThrow("eio");
   });
 });
 

@@ -3,6 +3,8 @@ import { promisify } from "node:util";
 import type { GitHubClient } from "../github/client.ts";
 import type { Claim } from "../state/claims.ts";
 import type { StatePaths } from "../state/paths.ts";
+import type { PausedRecord } from "../state/paused.ts";
+import type { BlockedRecord } from "../state/blocked.ts";
 
 const execFileP = promisify(execFile);
 
@@ -59,6 +61,9 @@ export interface NumberDeps {
   /** Test seam: the files on origin/main under specs/ and docs/decisions/. */
   mainFiles?: () => Promise<string[]>;
   listClaims: (p: StatePaths) => Promise<Claim[]>;
+  /** Spec 251 AC-1: a paused or blocked chain keeps its reservation. */
+  listPaused: (p: StatePaths) => Promise<PausedRecord[]>;
+  listBlocked: (p: StatePaths) => Promise<BlockedRecord[]>;
 }
 
 async function mainListing(repoDir: string): Promise<string[]> {
@@ -68,7 +73,7 @@ async function mainListing(repoDir: string): Promise<string[]> {
 
 /**
  * Every number held by origin/main, by an open pull request (its added files; those of `exceptPrs` are the run's own),
- * and by the reservation of every claim other than `except`.
+ * and by the reservation of every claim, paused record and blocked record other than `except`.
  */
 export async function holders(deps: NumberDeps, except: number, exceptPrs: number[] = []): Promise<Holder[]> {
   const out: Holder[] = [];
@@ -77,7 +82,12 @@ export async function holders(deps: NumberDeps, except: number, exceptPrs: numbe
     if (exceptPrs.includes(pr.number)) continue;
     for (const p of numberedPaths(pr.added)) out.push({ kind: p.kind, number: p.number, holder: `PR #${pr.number}` });
   }
-  for (const c of await deps.listClaims(deps.paths)) {
+  const held = [
+    ...(await deps.listClaims(deps.paths)),
+    ...(await deps.listPaused(deps.paths)),
+    ...(await deps.listBlocked(deps.paths)),
+  ];
+  for (const c of held) {
     if (c.issue === except) continue;
     const r = c.state.reserved;
     if (r.spec !== null) out.push({ kind: "spec", number: r.spec, holder: `issue #${c.issue}'s reservation` });
