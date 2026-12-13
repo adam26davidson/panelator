@@ -44,6 +44,8 @@ def b64url_bytes(text, length):
 
 # Fixtures of the messages spec 232 added (auth, challenge, claim_code, claimed, factory_reset).
 RELAY_AUTH_PREFIXES = ("auth", "challenge", "claim-code", "claimed", "factory-reset")
+# Fixtures of the backend's `time` message (spec 233); the board's decoder of it is firmware-board-time's.
+TIME_PREFIX = "time-"
 
 
 def rows(fixtures):
@@ -69,6 +71,8 @@ def generate(directory):
             data = f.read()
         ident = entry["file"][: -len(".cbor")].replace("-", "_")
         accept = entry["expect"] == "accept"
+        if entry["file"].startswith(TIME_PREFIX):
+            continue  # the `time` message of spec 233 is not read by this board yet
         if entry["schema"] == BOARD and not accept:
             continue  # a rejected board message is not for the encoders
         lines.append("static const uint8_t bytes_%s[] = %s;" % (ident, c_bytes(data)))

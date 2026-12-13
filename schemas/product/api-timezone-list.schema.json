@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TimezoneList",
+  "description": "`GET /api/v0/timezones`: every zone name the backend accepts, in byte order.",
+  "type": "object",
+  "properties": {
+    "zones": {
+      "description": "The zones.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/TimezoneZone"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "zones"
+  ],
+  "$defs": {
+    "TimezoneZone": {
+      "description": "A zone and its offset from UTC at the time of the request.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The zone name.",
+          "type": "string"
+        },
+        "utc_offset_s": {
+          "description": "The offset from UTC in seconds, east positive.",
+          "type": "integer",
+          "format": "int32",
+          "maximum": 86400,
+          "minimum": -86400
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "utc_offset_s"
+      ]
+    }
+  }
+}

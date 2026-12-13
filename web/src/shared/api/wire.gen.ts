@@ -55,6 +55,21 @@ export type BackendMessage =
     }
   | {
       type: "factory_reset";
+    }
+  | {
+      /**
+       * The zone's POSIX TZ rule: 1 to 64 bytes, each 0x21 to 0x7e.
+       */
+      rule: string;
+      /**
+       * The board's timezone as an IANA zone name: 1 to 64 bytes of `[A-Za-z0-9/_+-]`.
+       */
+      timezone: string;
+      type: "time";
+      /**
+       * Milliseconds since 1970-01-01T00:00:00Z, leap seconds not counted: 0 to 2^53 - 1.
+       */
+      unix_ms: number;
     };
 /**
  * How an account can sign in (spec 231 AC-13).
@@ -579,4 +594,49 @@ export interface FactoryResetResult {
    * next connection.
    */
   sent: boolean;
+}
+/**
+ * A board's timezone, as `GET` answers and `PUT` takes it (spec 233 AC-6, AC-7).
+ */
+export interface BoardTimezone {
+  /**
+   * An IANA zone name of the backend's tz database: 1 to 64 bytes of `[A-Za-z0-9/_+-]`.
+   */
+  timezone: string;
+}
+/**
+ * The answer to `PUT /api/v0/boards/{board}/timezone` (spec 233 AC-7).
+ */
+export interface TimezoneResult {
+  /**
+   * True when `time` was handed to an open connection; false when the board gets it when it
+   * next connects.
+   */
+  sent: boolean;
+  /**
+   * The timezone now set.
+   */
+  timezone: string;
+}
+/**
+ * A zone and its offset from UTC at the time of the request.
+ */
+export interface TimezoneZone {
+  /**
+   * The zone name.
+   */
+  name: string;
+  /**
+   * The offset from UTC in seconds, east positive.
+   */
+  utc_offset_s: number;
+}
+/**
+ * `GET /api/v0/timezones`: every zone name the backend accepts, in byte order.
+ */
+export interface TimezoneList {
+  /**
+   * The zones.
+   */
+  zones: TimezoneZone[];
 }

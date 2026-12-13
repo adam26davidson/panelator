@@ -41,6 +41,9 @@ export const schemaFiles = {
   Account: "api-account.schema.json",
   ClaimRequest: "api-claim-request.schema.json",
   FactoryResetResult: "api-factory-reset-result.schema.json",
+  BoardTimezone: "api-board-timezone.schema.json",
+  TimezoneResult: "api-timezone-result.schema.json",
+  TimezoneList: "api-timezone-list.schema.json",
 } as const;
 
 type Schema = Record<string, unknown>;
