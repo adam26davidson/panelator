@@ -110,7 +110,7 @@ credentials file of AC-1 is present and valid at service start.
 
 **Questions over Telegram**
 
-- AC-5. **A question is sent to the chat with buttons.** Given Telegram on
+- AC-5. Amended by [257-retried-telegram-send-is-one-contact](../257-retried-telegram-send-is-one-contact/spec.md) AC-1: a retry that sends the message after the pause completed logs a `delivered` entry with the channel and the message id, not a second `sent` entry. **A question is sent to the chat with buttons.** Given Telegram on
   and a pause (spec 006 AC-13), then after the question comment is posted on
   the issue (unchanged: it is the record and its id is the question id for
   marks and the log) one Telegram message is sent: a heading with the issue
