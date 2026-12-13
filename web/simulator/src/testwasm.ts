@@ -2,7 +2,7 @@ import { IMPORT_TABLE, type Signature } from "./abi.ts";
 
 // A test helper: small widget modules assembled as bytes (no WAT toolchain). Every module imports the sixteen functions
 // of the table in the table's order, so import `n` is function `n`.
-const CODE = { i32: 0x7f, i64: 0x7e, f32: 0x7d } as const;
+const CODE = { i32: 0x7f, i64: 0x7e, f32: 0x7d, externref: 0x6f } as const;
 type Ty = keyof typeof CODE;
 
 const uleb = (n: number): number[] => {
@@ -72,6 +72,12 @@ export interface ModuleSpec {
   width?: number;
   height?: number;
   init?: number[];
+  /** Locals declared by `pn_init`, each one local of that type. */
+  initLocals?: Ty[];
+  /** A mutable global of the type, initialised to null (`externref` only). */
+  nullGlobals?: Ty[];
+  /** Tables of the element type with the minimum 1 (`externref` only). */
+  tables?: Ty[];
   update?: number[];
   /** Linear memories (default one of 1 page with a maximum of 4); `[]` for none. */
   memories?: { min: number; max?: number }[];
@@ -95,7 +101,7 @@ export function assemble(spec: ModuleSpec = {}): Uint8Array {
     { name: "pn_update_hz", params: [], results: ["i32"], body: i32c(spec.hz ?? 60) },
     { name: "pn_width", params: [], results: ["i32"], body: i32c(spec.width ?? 8) },
     { name: "pn_height", params: [], results: ["i32"], body: i32c(spec.height ?? 8) },
-    { name: "pn_init", params: [], results: [], body: spec.init ?? [] },
+    { name: "pn_init", params: [], results: [], body: spec.init ?? [], locals: spec.initLocals },
     { name: "pn_update", params: ["i64"], results: [], body: spec.update ?? [] },
   ];
   for (const f of fns) {
@@ -116,6 +122,7 @@ export function assemble(spec: ModuleSpec = {}): Uint8Array {
     ...section(2, vec(imports.map((im, i) => [...str(im.module ?? "panelator"), ...str(im.name), 0, ...uleb(i)]))),
   );
   out.push(...section(3, vec(fns.map((_, i) => uleb(imports.length + i)))));
+  if (spec.tables) out.push(...section(4, vec(spec.tables.map((t) => [CODE[t], 0, 1]))));
   if (memories.length > 0)
     out.push(
       ...section(
@@ -123,6 +130,8 @@ export function assemble(spec: ModuleSpec = {}): Uint8Array {
         vec(memories.map((m) => (m.max === undefined ? [0, ...uleb(m.min)] : [1, ...uleb(m.min), ...uleb(m.max)]))),
       ),
     );
+  if (spec.nullGlobals)
+    out.push(...section(6, vec(spec.nullGlobals.map((t) => [CODE[t], 1, 0xd0, CODE[t], 0x0b]))));
   const exports: number[][] = [];
   if (spec.exportMemory !== false && memories.length > 0) exports.push([...str("memory"), 2, 0]);
   fns.forEach((f, i) => {
@@ -136,7 +145,7 @@ export function assemble(spec: ModuleSpec = {}): Uint8Array {
       10,
       vec(
         fns.map((f) => {
-          const b = [0, ...f.body, 0x0b];
+          const b = [...vec((f.locals ?? []).map((t) => [1, CODE[t]])), ...f.body, 0x0b];
           return [...uleb(b.length), ...b];
         }),
       ),

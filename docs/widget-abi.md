@@ -47,9 +47,14 @@ A widget is one core WebAssembly module (no component model). It
   the linker declares none;
 - uses only these WebAssembly features, the ones the stable Rust `wasm32-unknown-unknown` target
   enables by default: mutable globals, sign extension, non-trapping float-to-int conversion, bulk
-  memory, multi-value and reference types (as tables of functions; no `externref` value appears
-  in an import or export signature). Threads, SIMD, exception handling, tail calls, GC, memory64,
-  multiple memories and extended constants are never used.
+  memory, multi-value and reference types, of which a module may use `externref` only inside
+  itself (in locals, globals, tables of its own and `ref.null extern`), never in the signature of
+  an import or an export. Inside use is harmless: no import returns an `externref` and no export
+  receives one, so the only such value a module can hold is null, and the imports refuse tables
+  and globals, so none is shared with the host. A host refuses a module only for an `externref` in
+  a signature, through its signature check, and needs no other check for it. Threads, SIMD,
+  exception handling, tail calls, GC, memory64, multiple memories and extended constants are never
+  used.
 
 A host that loads a module breaking any of these fails the load with an error that names the
 rule and the offending import, export or feature.
