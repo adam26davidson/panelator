@@ -197,8 +197,3 @@ scheduler or a standing agent failing on every tick); a condition that fails one
 not one.
 Leave it `[]` when there is nothing to record. The result must contain only the fields shown above; any other
 property makes it invalid and fails the stage.
-
-When the branch already has an ADR from an earlier run of this issue under a number other than
-`{{adr_number}}`, move it to `{{adr_number}}` and update every reference to the old path: the
-scheduler replaces a reserved number that another ADR has taken. A number held elsewhere is never
-a question for the maintainer.
