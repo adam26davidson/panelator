@@ -41,56 +41,262 @@ describe("the image file and the one build script (AC-1)", () => {
   });
 });
 
-describe("ci.yml (AC-7)", () => {
+describe("ci.yml (AC-7; spec 244 AC-1 to AC-12)", () => {
   const ci = yaml(".github/workflows/ci.yml");
-  const steps: any[] = ci.jobs.test.steps;
-  it("keeps the job, its name and its existing steps in order, on ubuntu-24.04, with no permissions block", () => {
-    expect(Object.keys(ci.jobs)).toEqual(["test"]);
-    expect(ci.jobs.test["runs-on"]).toBe("ubuntu-24.04");
-    expect(ci.jobs.test.permissions).toBeUndefined();
+  const ids = ["node-e2e", "node-rest", "sdk-rust", "backend", "firmware-host", "firmware-build", "test"];
+  const jobSteps = (id: string): any[] => ci.jobs[id].steps;
+  const steps: any[] = jobSteps("node-e2e");
+  const label = (s: any) => s.run ?? s.uses;
+  const needs = ids.slice(0, -1);
+
+  it("has the seven jobs in order, on ubuntu-24.04, unnamed, with no permissions block (spec 244 AC-1)", () => {
+    expect(Object.keys(ci.jobs)).toEqual(ids);
+    expect(Object.keys(ci).sort()).toEqual(["jobs", "name", "on"]);
+    expect(ci.name).toBe("ci");
+    expect(ci.on).toEqual({ pull_request: null, push: { branches: ["main"] } });
     expect(ci.permissions).toBeUndefined();
-    const runs = steps.map((s) => s.run ?? s.uses);
-    expect(runs.slice(0, 6)).toEqual([
+    for (const id of ids) {
+      expect(ci.jobs[id]["runs-on"], id).toBe("ubuntu-24.04");
+      expect(ci.jobs[id].name, id).toBeUndefined();
+      expect(ci.jobs[id].permissions, id).toBeUndefined();
+      expect(ci.jobs[id]["continue-on-error"], id).toBeUndefined();
+      if (id !== "test") {
+        expect(ci.jobs[id].if, id).toBeUndefined();
+        expect(ci.jobs[id].needs, id).toBeUndefined();
+      }
+      for (const st of jobSteps(id)) expect(st["continue-on-error"], id).toBeUndefined();
+    }
+    expect(read("agents/scheduler.yaml")).toMatch(/required_checks:\s*\n?\s*-?\s*\[?\s*"?test"?\s*\]?/);
+  });
+
+  it("uses only the actions it used on main, pinned as before (spec 244 AC-1)", () => {
+    const uses = new Set(ids.flatMap((id) => jobSteps(id)).filter((s) => s.uses).map((s) => s.uses));
+    expect([...uses].sort()).toEqual([
+      "actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809",
       "actions/checkout@v4",
-      "pnpm/action-setup@v4",
       "actions/setup-node@v4",
-      "pnpm install --frozen-lockfile",
-      "pnpm -F @panelator/design-stage exec playwright-core install --with-deps chromium",
-      "rustup toolchain install",
+      "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "pnpm/action-setup@v4",
     ]);
-    // spec 115 AC-18: the Cargo cache that restores target/ comes before pnpm test, which builds the modules
-    expect(String(runs[6])).toMatch(/^actions\/cache@/);
-    expect(JSON.stringify(steps[6].with.path)).toContain("target");
-    expect(runs.slice(7, 10)).toEqual([
+    expect(ci.jobs["node-rest"].strategy).toEqual({ "fail-fast": false, matrix: { shard: [1, 2] } });
+  });
+
+  it("starts each Node job with the seven setup steps and runs the ten of spec 115 AC-18 in node-e2e (spec 244 AC-2)", () => {
+    for (const id of ["node-e2e", "node-rest"]) {
+      const st = jobSteps(id);
+      expect(st.slice(0, 6).map(label), id).toEqual([
+        "actions/checkout@v4",
+        "pnpm/action-setup@v4",
+        "actions/setup-node@v4",
+        "pnpm install --frozen-lockfile",
+        "pnpm -F @panelator/design-stage exec playwright-core install --with-deps chromium",
+        "rustup toolchain install",
+      ]);
+      expect(st[1].with, id).toBeUndefined();
+      expect(st[2].with, id).toEqual({ "node-version": 26, cache: "pnpm" });
+      // spec 115 AC-18: the Cargo cache that restores target/ comes before pnpm test, which builds the modules
+      expect(String(label(st[6])), id).toMatch(/^actions\/cache@/);
+      expect(JSON.stringify(st[6].with.path), id).toContain("target");
+      expect(JSON.stringify(st.filter((x) => x.uses?.startsWith("actions/cache")).map((x) => x.with.path)), id).not.toContain("ms-playwright");
+    }
+    const runs = steps.map(label);
+    expect(runs.slice(7)).toEqual([
       "pnpm test",
       "pnpm -F @panelator/scheduler typecheck",
       "pnpm -F @panelator/design-stage lint",
+      "pnpm -F @panelator/design-stage typecheck",
     ]);
-    expect(read("agents/scheduler.yaml")).toMatch(/required_checks:\s*\n?\s*-?\s*\[?\s*"?test"?\s*\]?/);
+    expect(steps[7].env).toEqual({ PANELATOR_TEST_PART: "e2e-chains" });
+    for (const st of steps.slice(8)) expect(Object.keys(st)).toEqual(["run"]);
+    const rest = jobSteps("node-rest");
+    expect(rest).toHaveLength(8);
+    expect(rest[7].run).toBe('pnpm test --shard="$SHARD/2"');
+    expect(rest[7].env).toEqual({ PANELATOR_TEST_PART: "rest", SHARD: "${{ matrix.shard }}" });
+    const matrix: number[] = ci.jobs["node-rest"].strategy.matrix.shard;
+    expect(matrix).toEqual(matrix.map((_, i) => i + 1));
+    expect(rest[7].run).toContain(`/${matrix.length}"`);
+    for (const id of ids) for (const st of jobSteps(id)) expect(st.run ?? "", id).not.toContain("${{");
+    const all = ids.flatMap(jobSteps);
+    for (const run of ["pnpm -F @panelator/scheduler typecheck", "pnpm -F @panelator/design-stage lint", "pnpm -F @panelator/design-stage typecheck"]) {
+      expect(all.filter((s) => s.run === run), run).toHaveLength(1);
+    }
   });
-  it("installs the clang tools, runs the host checks always, and builds only when firmware or workflows changed", () => {
-    const text = JSON.stringify(steps);
+
+  const cargoCache = (id: string) => jobSteps(id).find((s) => s.uses?.startsWith("actions/cache") && String(s.with?.path).includes("target"));
+  const toolsCache = (id: string) => jobSteps(id).find((s) => s.id === "cargo-tools");
+
+  it("has the Rust SDK job's steps (spec 244 AC-5)", () => {
+    const st = jobSteps("sdk-rust");
+    expect(st.map((s) => s.run ?? s.id ?? s.uses.split("@")[0] + (s.with?.name ? `:${s.with.name}` : ""))).toEqual([
+      "actions/checkout", "rustup toolchain install", "actions/cache", "cargo-tools", st[4].run, "sdk/rust/check.sh", "actions/upload-artifact:spike-widgets",
+    ]);
+    expect(st[4].if).toBe("steps.cargo-tools.outputs.cache-hit != 'true'");
+    expect(st[4].run).toContain("cargo install --locked --version 0.9.152 cargo-nextest");
+    expect(st[6].with).toEqual({
+      name: "spike-widgets",
+      path: "target/widgets/spike-clock.wasm\ntarget/widgets/spike-scroll.wasm\ntarget/widgets/spike-image.wasm\n",
+      "if-no-files-found": "error",
+    });
+  });
+
+  it("has the backend job's steps (spec 244 AC-6)", () => {
+    const st = jobSteps("backend");
+    expect(st.map((s) => s.run ?? s.id ?? s.uses.split("@")[0] + (s.with?.name ? `:${s.with.name}` : ""))).toEqual([
+      "actions/checkout", "rustup toolchain install", "actions/cache", "cargo-tools", st[4].run, "backend/check.sh", "actions/upload-artifact:relay-stub", "backend/compose-smoke.sh",
+    ]);
+    expect(st[4].if).toBe("steps.cargo-tools.outputs.cache-hit != 'true'");
+    expect(st[6].with).toEqual({ name: "relay-stub", path: "backend/target/release/panelator-relay-stub", "if-no-files-found": "error" });
+    expect(read(".github/workflows/ci.yml")).toContain("# sqlx-cli for backend/check.sh's migrations");
+    expect(toolsCache("backend").with).toEqual(toolsCache("sdk-rust").with);
+  });
+
+  it("installs the clang tools and runs the host checks always, in firmware-host (spec 244 AC-7)", () => {
+    const st = jobSteps("firmware-host");
+    expect(st.map((s) => s.name ?? label(s))).toEqual([
+      "actions/checkout@v4", "rustup toolchain install", st[2].uses, "Install the clang tools when missing", "Firmware host checks",
+    ]);
+    const text = JSON.stringify(st);
     expect(text).toContain("clang-format-18");
     expect(text).toContain("clang-tidy-18");
-    const host = steps.find((s) => s.run === "firmware/scripts/check-host.sh");
-    expect(host).toBeDefined();
+    const host = st.find((s) => s.run === "firmware/scripts/check-host.sh");
+    expect(host.name).toBe("Firmware host checks");
     expect(host.if).toBeUndefined();
+  });
+
+  it("builds only when firmware or workflows changed, in firmware-build (spec 244 AC-8)", () => {
+    const st = jobSteps("firmware-build");
+    expect(st.map((s) => s.name ?? label(s).replace(/@.*/, ""))).toEqual([
+      "actions/checkout", "Does the change touch the firmware or the workflows?", "rustup toolchain install", "actions/cache", "actions/cache", "Firmware build in the pinned container",
+    ]);
+    const cond = "steps.firmware_changes.outputs.build == 'true'";
+    expect(st[0].if).toBeUndefined();
+    expect(st[1].if).toBeUndefined();
+    for (const x of st.slice(2)) expect(x.if).toBe(cond);
     // Both modes, two runs of build.sh in one step (spec 128 AC-13).
-    const build = steps.find((s) => s.run?.includes("firmware/scripts/build.sh"));
+    const build = st[5];
     expect(build.run.trim().split("\n").map((l: string) => l.trim())).toEqual([
       "PANELATOR_WASM_MODE=interp firmware/scripts/build.sh",
       "PANELATOR_WASM_MODE=aot firmware/scripts/build.sh",
     ]);
-    const cache = steps[steps.indexOf(build) - 1];
+    const cache = st[4];
     expect(cache.uses).toMatch(/^actions\/cache@[0-9a-f]{40}$/);
     expect(cache.with.path).toBe("~/.cache/panelator-wamrc");
     expect(cache.with.key).toContain("hashFiles('firmware/wamr-commit.txt', 'firmware/scripts/build-wamrc.sh')");
     expect(build.if).toContain("steps.firmware_changes.outputs.build == 'true'");
     expect(build.env.PANELATOR_COMMIT).toContain("github.event.pull_request.head.sha");
-    const detect = steps.find((s) => s.id === "firmware_changes");
+    const detect = st.find((s) => s.id === "firmware_changes");
+    expect(detect.env).toEqual({ BASE_SHA: "${{ github.event.pull_request.base.sha }}" });
     expect(detect.run).toContain("push");
     expect(detect.run).toContain("firmware/");
     expect(detect.run).toContain(".github/workflows/");
+  });
+
+  it("has one Cargo cache per job, keyed by its group (spec 244 AC-9)", () => {
+    const hash = "${{ runner.os }}-${{ hashFiles('Cargo.lock', 'backend/Cargo.lock', 'rust-toolchain.toml') }}";
+    for (const id of needs) {
+      const group = id.startsWith("node-") ? "node" : id;
+      const c = cargoCache(id);
+      expect(c.with.path, id).toBe("~/.cargo/registry/index\n~/.cargo/registry/cache\n~/.cargo/git/db\ntarget\nbackend/target\n");
+      expect(c.with.key, id).toBe(`cargo-${group}-${hash}`);
+      expect(c.with["restore-keys"], id).toBe(`cargo-${group}-\${{ runner.os }}-`);
+      expect(jobSteps(id).filter((s) => String(s.with?.path).includes("target") && s.uses?.startsWith("actions/cache")), id).toHaveLength(1);
+    }
+  });
+
+  // The 23 steps of the one job `test` on main, each with the jobs it now belongs to (spec 244 AC-10).
+  const ALL = needs;
+  const NODE = ["node-e2e", "node-rest"];
+  const FORMER: { what: string; match: (s: any) => boolean; jobs: string[] }[] = [
+    { what: "checkout", match: (s) => s.uses === "actions/checkout@v4", jobs: ALL },
+    { what: "pnpm/action-setup", match: (s) => s.uses === "pnpm/action-setup@v4", jobs: NODE },
+    { what: "setup-node", match: (s) => s.uses === "actions/setup-node@v4", jobs: NODE },
+    { what: "frozen install", match: (s) => s.run === "pnpm install --frozen-lockfile", jobs: NODE },
+    { what: "chromium", match: (s) => s.run === "pnpm -F @panelator/design-stage exec playwright-core install --with-deps chromium", jobs: NODE },
+    { what: "rustup", match: (s) => s.run === "rustup toolchain install", jobs: ALL },
+    { what: "cargo cache", match: (s) => s.uses?.startsWith("actions/cache@0400d5f") && String(s.with.path).includes("target"), jobs: ALL },
+    { what: "pnpm test", match: (s) => s.run?.startsWith("pnpm test"), jobs: NODE },
+    { what: "scheduler typecheck", match: (s) => s.run === "pnpm -F @panelator/scheduler typecheck", jobs: ["node-e2e"] },
+    { what: "design-stage lint", match: (s) => s.run === "pnpm -F @panelator/design-stage lint", jobs: ["node-e2e"] },
+    { what: "design-stage typecheck", match: (s) => s.run === "pnpm -F @panelator/design-stage typecheck", jobs: ["node-e2e"] },
+    { what: "cargo-tools cache", match: (s) => s.id === "cargo-tools", jobs: ["sdk-rust", "backend"] },
+    { what: "cargo install", match: (s) => s.run?.includes("cargo install --locked --version 0.9.1 sqlx-cli"), jobs: ["sdk-rust", "backend"] },
+    { what: "sdk/rust/check.sh", match: (s) => s.run === "sdk/rust/check.sh", jobs: ["sdk-rust"] },
+    { what: "spike-widgets upload", match: (s) => s.uses?.startsWith("actions/upload-artifact@") && s.with.name === "spike-widgets", jobs: ["sdk-rust"] },
+    { what: "backend/check.sh", match: (s) => s.run === "backend/check.sh", jobs: ["backend"] },
+    { what: "relay-stub upload", match: (s) => s.uses?.startsWith("actions/upload-artifact@") && s.with.name === "relay-stub", jobs: ["backend"] },
+    { what: "compose-smoke", match: (s) => s.run === "backend/compose-smoke.sh", jobs: ["backend"] },
+    { what: "clang tools", match: (s) => s.name === "Install the clang tools when missing", jobs: ["firmware-host"] },
+    { what: "firmware host checks", match: (s) => s.name === "Firmware host checks", jobs: ["firmware-host"] },
+    { what: "firmware change detection", match: (s) => s.id === "firmware_changes", jobs: ["firmware-build"] },
+    { what: "wamrc cache", match: (s) => s.uses?.startsWith("actions/cache@") && s.with.path === "~/.cache/panelator-wamrc", jobs: ["firmware-build"] },
+    { what: "firmware build", match: (s) => s.name === "Firmware build in the pinned container", jobs: ["firmware-build"] },
+  ];
+
+  it("keeps all 23 former steps in the job or jobs each belongs to (spec 244 AC-10)", () => {
+    expect(FORMER).toHaveLength(23);
+    for (const f of FORMER) {
+      for (const id of needs) {
+        const n = jobSteps(id).filter(f.match).length;
+        expect(n, `${f.what} in ${id}`).toBe(f.jobs.includes(id) ? 1 : 0);
+      }
+    }
+  });
+
+  it("gates on every other job, failing unless all succeeded (spec 244 AC-11)", () => {
+    const t = ci.jobs.test;
+    expect(t.needs).toEqual(needs);
+    expect(t.if).toBe("always()");
+    expect(t.steps).toHaveLength(1);
+    expect(t.steps[0].name).toBe("Every job succeeded");
+    expect(Object.keys(t.steps[0].env)).toEqual(["RESULTS"]);
+    expect(t.steps[0].env.RESULTS).toBe(needs.map((id) => `${id}=\${{ needs.${id}.result }}`).join(" "));
+  });
+
+  describe("the gate's script (spec 244 AC-12)", () => {
+    const run: string = ci.jobs.test.steps[0].run;
+    const gate = (results: string) => spawnSync("bash", ["-c", run], { env: { ...process.env, RESULTS: results }, encoding: "utf8" });
+    const results = (over: Record<string, string> = {}) => needs.map((id) => `${id}=${over[id] ?? "success"}`).join(" ");
+    it("passes when every job succeeded", () => {
+      const r = gate(results());
+      expect(r.status).toBe(0);
+      for (const id of needs) expect(r.stdout).toContain(`${id}=success`);
+    });
+    for (const value of ["failure", "cancelled", "skipped"]) {
+      for (const id of needs) {
+        it(`fails when ${id} is ${value}`, () => {
+          const r = gate(results({ [id]: value }));
+          expect(r.status).not.toBe(0);
+          expect(r.stdout).toContain(`${id}=${value}`);
+        });
+      }
+    }
+    it("fails when there are no results", () => {
+      expect(gate("").status).not.toBe(0);
+    });
+  });
+
+  describe("the suite's parts (spec 244 AC-3, AC-4)", () => {
+    const list = (part?: string) => {
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      delete env.PANELATOR_TEST_PART;
+      if (part !== undefined) env.PANELATOR_TEST_PART = part;
+      const r = spawnSync("pnpm exec vitest list --filesOnly", { shell: true, cwd: root, env, encoding: "utf8", timeout: 120_000 });
+      const files = new Set(r.stdout.split("\n").map((l) => /(\S+\.test\.ts)\s*$/.exec(l)?.[1]).filter((f): f is string => Boolean(f)));
+      return { status: r.status, files };
+    };
+    it("e2e-chains and rest are disjoint, together the whole suite; a bogus part fails", () => {
+      const all = list();
+      const e2e = list("e2e-chains");
+      const rest = list("rest");
+      expect([all.status, e2e.status, rest.status]).toEqual([0, 0, 0]);
+      expect(all.files.size).toBeGreaterThan(20);
+      expect([...e2e.files].filter((f) => rest.files.has(f))).toEqual([]);
+      expect([...new Set([...e2e.files, ...rest.files])].sort()).toEqual([...all.files].sort());
+      const names = readFileSync(join(root, "tools/scheduler/test/helpers/e2e-files.ts"), "utf8").match(/"e2e-[^"]+"/g)!.map((n) => n.slice(1, -1));
+      expect([...e2e.files].sort()).toEqual([...names.map((n) => `tools/scheduler/test/${n}.test.ts`), "tools/scheduler/test/e2e-event-kinds.test.ts"].sort());
+      const bogus = spawnSync("pnpm exec vitest list --filesOnly", { shell: true, cwd: root, env: { ...process.env, PANELATOR_TEST_PART: "bogus" }, encoding: "utf8", timeout: 120_000 });
+      expect(bogus.status).not.toBe(0);
+    }, 420_000);
   });
 });
 
