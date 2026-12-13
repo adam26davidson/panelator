@@ -165,6 +165,28 @@ describe('eventsWake (spec 025 AC-12 to AC-14)',()=>{
  });
  it('only finding_queued is debounced',()=>{expect(DEBOUNCED_EVENTS).toEqual(['finding_queued']);});
 });
+describe('trigger.min_interval through tick (spec 239 AC-2)',()=>{
+ const decided={summary:'ok',decisions:[{ref:'1',outcome:'discard',reason:'no'}]};
+ const setup=async(nextRun:string|null)=>{
+  const w=await standingWorld({[FILER]:[decided]});
+  w.registry[FILER]={...w.registry[FILER]!,trigger:{schedule:'7d',events:['merge'],min_events:1,min_interval:'24h'}};
+  for(const n of Object.keys(w.registry).filter(n=>n!==FILER))await writeAgentState(w.paths,n,{...(await readAgentState(w.paths,n))!,paused:true});
+  const pending=[{event:'merge',payload:{},at:'2026-10-01T00:00:00.000Z'}];
+  await writeAgentState(w.paths,FILER,{...(await readAgentState(w.paths,FILER))!,last_run:{at:'2026-10-01T00:00:00.000Z',run_id:'r',outcome:'ok'},next_run:nextRun,pending_events:pending,failures:0});
+  w.setNow(new Date('2026-10-01T01:00:00Z'));
+  return w;
+ };
+ it('an agent held by its interval with next_run in the future starts no run and keeps its events',async()=>{
+  const w=await setup('2026-10-08T00:00:00.000Z');await tick(w);
+  expect(filerRuns(w)).toHaveLength(0);expect((await readAgentState(w.paths,FILER))?.pending_events).toHaveLength(1);
+  w.setNow(new Date('2026-10-02T00:01:00Z'));await tick(w);
+  expect(filerRuns(w)).toHaveLength(1);
+ },30000);
+ it('an agent held by its interval whose next_run has passed is due',async()=>{
+  const w=await setup('2026-10-01T00:30:00.000Z');await tick(w);
+  expect(filerRuns(w)).toHaveLength(1);
+ },30000);
+});
 describe('the event debounce through tick (spec 025 AC-12 to AC-15)',()=>{
  // The fixture's hourly operator agent, and the 6-hourly infra health agent, would take the one slot at these times.
  const afterRun=async(w:World)=>{await writeAgentState(w.paths,'operator',{...(await readAgentState(w.paths,'operator'))!,paused:true});await writeAgentState(w.paths,'action-audit',{...(await readAgentState(w.paths,'action-audit'))!,paused:true});await writeAgentState(w.paths,'infra-health',{...(await readAgentState(w.paths,'infra-health'))!,paused:true});await queue(w,'first');await tick(w);expect(filerRuns(w)).toHaveLength(1);await queue(w,'second');};

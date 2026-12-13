@@ -219,7 +219,11 @@ describe('trigger.min_interval (spec 239 AC-1)', () => {
     const r = loadRegistry(join(agentsDir, 'standing'), EVENT_NAMES, Object.keys(KINDS));
     expect(Object.values(r).filter(d => d.trigger.min_interval !== undefined).map(d => d.name)).toEqual(['delivery-reflection']);
     const body = r['delivery-reflection']!.prompt;
-    for (const w of ['pointed_by', '7 days', 'deferred']) expect(body).toContain(w);
+    const start = body.indexOf('Before pointing an item at an existing issue');
+    expect(start).toBeGreaterThan(-1);
+    const rule = body.slice(start, body.indexOf('Prefer few, specific items', start));
+    expect(rule.length).toBeGreaterThan(0);
+    for (const w of ['pointed_by', '7 days', 'deferred']) expect(rule).toContain(w);
   });
 });
 
