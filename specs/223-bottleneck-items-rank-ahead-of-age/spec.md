@@ -36,6 +36,8 @@ payload, amended).
 
 ## 1. Goal
 
+> Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) section 1: the charter and meta reflections' items are ranked too, each agent with its own label and cap, and a stale place passes to a newer item.
+
 An issue that a delivery-reflection plan names as a bottleneck is claimed
 before the older issues of the same kind of work, so a fix for the queue does
 not wait in the queue. The reflection's apply step puts a label on the first
@@ -120,6 +122,8 @@ adding one is a reviewed change to `agents/scheduler.yaml`, not to code.
 
 ## 2. Out of scope
 
+> Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-3: the App removes an agent's label when a newer item of that agent's plan needs the place, and the charter and meta reflections' items are ranked.
+
 - The order of `priority` and `stops-pipeline`, the work share and its
   parameter, the eligibility rules and the slot grant: unchanged.
 - Preemption. A chain that is running keeps its slot.
@@ -135,7 +139,7 @@ adding one is a reviewed change to `agents/scheduler.yaml`, not to code.
 
 ## 3. Acceptance criteria
 
-- AC-1. **The shortlist ranks the label inside the kind of work.** Given
+- AC-1. Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-1: the label is any label of `reflection_ranking`, not only `bottleneck`, and `rankIssues` reads the labels from `rankLabels(cfg)`. **The shortlist ranks the label inside the kind of work.** Given
   `rankIssues` with eligible issues, then the order is: issues with the
   `priority` label, then issues with the `stops-pipeline` label, then the
   rest; inside each of these three groups, issues of the preferred kind of
@@ -149,7 +153,7 @@ adding one is a reviewed change to `agents/scheduler.yaml`, not to code.
   `stops-pipeline` and another with only the bottleneck label, then the
   first is ahead. A shortlist test asserts these orders and fails on `main`
   before the change.
-- AC-2. **The label and the cap are configuration.** `Config.labels` gains
+- AC-2. Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-2: `labels.bottleneck` and `reflection_bottleneck` are replaced by `reflection_ranking`, which gives each agent its own label, kinds and cap. **The label and the cap are configuration.** `Config.labels` gains
   `bottleneck: string`, read from `agents/scheduler.yaml`
   `labels.bottleneck`, default `bottleneck` when absent. `Config` gains
   `reflection_bottleneck: { agents: string[]; max_open: number }`, read from
@@ -160,7 +164,7 @@ adding one is a reviewed change to `agents/scheduler.yaml`, not to code.
   does for `reflection_max_issues`. `agents/scheduler.yaml` names the label
   and the block with their defaults and a comment citing this spec. A config
   test asserts the defaults, the read values and the two refusals.
-- AC-3. **The apply step labels the plan's bottleneck items, in order, up to
+- AC-3. Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-3: the step runs for each agent of `reflection_ranking` with its own label, kinds and cap, and when the cap is reached it passes a stale place (an App label at least `hold_days` old on an issue the plan does not name and no chain holds) to the plan's item; AC-4 there ranks an earlier plan's item named with `existing_issue`. **The apply step labels the plan's bottleneck items, in order, up to
   the cap.** Given `applyReflectionResult` for an agent named in
   `reflection_bottleneck.agents`, when the plan's items have been linked
   (the item issues found or created and the existing issues commented on,
@@ -196,7 +200,7 @@ adding one is a reviewed change to `agents/scheduler.yaml`, not to code.
   GitHub call of this step fails, then the apply fails as it does when a
   comment fails, and the retry completes it. Reflection tests assert each
   of these.
-- AC-4. **A label the maintainer removed stays removed.** Given an item's
+- AC-4. Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-5: this holds for each agent's label, and a label added by another account is never removed by the App. **A label the maintainer removed stays removed.** Given an item's
   issue that is open, does not carry the label, and whose label events
   (`labelEvents`) hold an `unlabeled` event for the bottleneck label by an
   account other than the App, then the apply step does not add the label.
@@ -204,7 +208,7 @@ adding one is a reviewed change to `agents/scheduler.yaml`, not to code.
   label, and never for an issue this attempt created. A reflection test
   asserts the label is not re-added, and that it is added to an issue whose
   only `unlabeled` event for it is the App's.
-- AC-5. **The plan issue and the log say what was ranked ahead.** Given an
+- AC-5. Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-6: the lines of the agent's configured kinds are marked, a line lists the places passed on, and the log entry is `reflection-ranking` with `label` and `released`. **The plan issue and the log say what was ranked ahead.** Given an
   agent named in `reflection_bottleneck.agents` with `max_open` above 0,
   then in the plan issue's `## Items` list the line of an item of kind
   `bottleneck` gains `, ranked ahead` inside its parentheses when its issue
@@ -217,7 +221,7 @@ adding one is a reviewed change to `agents/scheduler.yaml`, not to code.
   `kept` those that already carried it; no entry when the plan has no item
   of kind `bottleneck`. A reflection test asserts the rendered lines and the
   entry.
-- AC-6. **The wait is measurable.** Given the `issue.eligible` event of spec
+- AC-6. Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-7: the payload also carries `ranked_by`, and `bottleneck` is true when the issue carries any reflection's ranking label. **The wait is measurable.** Given the `issue.eligible` event of spec
   026 AC-2, then its payload gains `bottleneck: boolean`, true when the
   issue carries the configured label at the time the event is recorded.
   `schemas/scheduler/event.json` lists the property in that payload without
@@ -225,7 +229,7 @@ adding one is a reviewed change to `agents/scheduler.yaml`, not to code.
   The loop test that asserts the payload (`loop-1.test.ts`, "records
   issue.eligible") asserts the field for an issue with and without the
   label.
-- AC-7. **The apply's GitHub operations grow by two reads and one write.**
+- AC-7. Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-8: the apply may also call `removeLabel`, and both label calls carry only the applying agent's own label. **The apply's GitHub operations grow by two reads and one write.**
   Given spec 028 AC-8's list of the GitHub operations `reflection/apply.ts`
   may call, then it also holds `listOpenIssuesByLabel`, `labelEvents` and
   `addLabels`, and `addLabels` is called only with the configured bottleneck
@@ -235,7 +239,7 @@ adding one is a reviewed change to `agents/scheduler.yaml`, not to code.
   every `addLabels` call carries only that label. The step still acts at
   level 1 (design section 6.2): a label is removed by hand in one step and
   changes no repository content.
-- AC-8. **The delivery reflection is told what the kind now does.**
+- AC-8. Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-9: the delivery prompt also says how an earlier item keeps its place, and the charter and meta prompts gain the same statements. **The delivery reflection is told what the kind now does.**
   `agents/standing/delivery-reflection.md` gains, beside its description of
   `kind`, the statement that the first items of kind `bottleneck` in the
   plan's order, new or pointing at an existing issue, are ranked ahead of
