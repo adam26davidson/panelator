@@ -74,7 +74,7 @@ describe("what the suite expects of the relay (AC-13)", () => {
 
 describe("the five tests (AC-14, AC-15)", () => {
   it("run after runtime-steady, in order", () => {
-    expect(suite.map((t) => t.name).slice(-18, -11)).toEqual(["runtime-steady", ...NAMES, "spike-load"]);
+    expect(suite.map((t) => t.name).slice(-21, -14)).toEqual(["runtime-steady", ...NAMES, "spike-load"]);
   });
 
   it("all pass on a healthy board, with the stubs asked for the configured traffic", async () => {
@@ -281,8 +281,8 @@ describe("a flashing run with the network (AC-16, AC-17)", () => {
     const r = rig([bootLines(SHA), [banner(SHA)]], { lastGood: "c".repeat(40) });
     const result = await runHil(input(), r.deps);
     expect(result.outcome).toBe("pass");
-    // The image for the flash, and the two the provisioning tests write in the middle of the run (spec 235 AC-19).
-    expect(r.nvs.calls).toHaveLength(3);
+    // The image for the flash, the two the provisioning tests write in the middle of the run (spec 235 AC-19) and the one of time-set (spec 247 AC-12).
+    expect(r.nvs.calls).toHaveLength(4);
     const call = r.nvs.calls[0]!;
     expect(call).toMatchObject({ csv: "net.csv", bin: "net.bin", size: 0x6000 });
     expect(call.text).toContain(`pass,data,string,"${NET.psk}"`);

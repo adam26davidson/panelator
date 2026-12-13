@@ -25,6 +25,11 @@ export interface StubOptions {
   claimCode?: string;
   claimedName?: string;
   factoryReset?: boolean;
+  /** One `time` message after the frames that follow a hello (spec 247 AC-11); the other three need `time`. */
+  time?: boolean;
+  timeStartMs?: number;
+  timeZone?: string;
+  timeRule?: string;
 }
 
 export interface Stub {
@@ -63,6 +68,10 @@ export const serveArgs = (o: StubOptions): string[] => [
   ...(o.claimCode === undefined ? [] : ["--claim-code", o.claimCode]),
   ...(o.claimedName === undefined ? [] : ["--claimed-name", o.claimedName]),
   ...(o.factoryReset ? ["--factory-reset"] : []),
+  ...(o.time ? ["--time"] : []),
+  ...(o.timeStartMs === undefined ? [] : ["--time-start-ms", String(o.timeStartMs)]),
+  ...(o.timeZone === undefined ? [] : ["--time-zone", o.timeZone]),
+  ...(o.timeRule === undefined ? [] : ["--time-rule", o.timeRule]),
 ];
 
 class Process implements Stub {

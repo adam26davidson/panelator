@@ -11,13 +11,26 @@ import { schemaErrors, type HilResult } from "../src/result.ts";
 import type { RunDeps } from "../src/run.ts";
 import type { Serial, SerialOptions, SerialSession } from "../src/serial.ts";
 import { goldenHashes } from "../src/suite/golden-frames.ts";
+import { timeEnv } from "../src/suite/time.ts";
 
 export const SHA = "a".repeat(40);
 export const MAIN_SHA = "b".repeat(40);
 export const config = loadConfig();
 
+/** The host's time in the time tests: frozen, and moved only by a test's own sleep; and the stub certificate's notAfter. */
+export const HOST0 = 1_800_000_000_000;
+export const FAKE_NOT_AFTER = 1_900_000_000_000;
+
 export class FakeClock implements Clock {
   t = 1_000_000;
+  constructor() {
+    let advanced = 0;
+    timeEnv.now = () => HOST0 + advanced;
+    timeEnv.sleep = async (ms: number) => {
+      advanced += ms;
+    };
+    timeEnv.notAfterMs = () => FAKE_NOT_AFTER;
+  }
   now = () => this.t;
   sleep = async (ms: number) => {
     this.t += ms;
@@ -164,6 +177,28 @@ export const provisioning = (sha: string) => ({
   ],
 });
 
+const tzLine = (source: string, state: string, zone: string, off: number) => `panelator tz source=${source} state=${state} zone=${zone} utc_offset_s=${off}`;
+/** A status line of the time tests: the screen's, with the board's clock at its end (spec 247 AC-10). */
+const timeStatus = (sha: string, up: number, clock: "set" | "unset", unixS: number, off: number) =>
+  `${netStatus(sha, up, { screen: "config", pushes: 1, setup: "none" })} clock=${clock} unix_s=${unixS} utc_offset_s=${off}`;
+export const FAR = FAKE_NOT_AFTER + 86_400_000;
+const hostS = HOST0 / 1000;
+
+/** What a healthy board prints during the three time tests (spec 247 AC-12); each "reboot" starts what a reset or a write reads. */
+export const timing = (sha: string) => ({
+  setBoot: ["reboot", banner(sha), tzLine("boot", "none", "-", 0)],
+  setApply: [screenPlacement, appliedLine(), `panelator time unix_ms=${HOST0} zone=Asia/Kolkata first=1`, tzLine("relay", "stored", "Asia/Kolkata", 19800)],
+  setWindows: [5, 10, 15, 20].flatMap((calls, k) => [timeStatus(sha, 400 + 5 * k, "set", hostS, 19800), callsLine(0, { module: "clock", hz: 1, calls })]),
+  rule: [
+    `panelator time unix_ms=${HOST0} zone=Etc/Panelator-Test first=0`, tzLine("relay", "stored", "Etc/Panelator-Test", 0),
+    timeStatus(sha, 430, "set", hostS, 0), timeStatus(sha, 435, "set", hostS + 63, 3600), timeStatus(sha, 440, "set", hostS + 68, 3600),
+  ],
+  ruleReset: ["reboot", banner(sha), tzLine("boot", "loaded", "Etc/Panelator-Test", 0), timeStatus(sha, 5, "unset", 5, 0), timeStatus(sha, 10, "unset", 10, 0)],
+  certFar: [`panelator time unix_ms=${FAR} zone=UTC first=1`],
+  certRefused: ["panelator relay state=retry attempt=1 error=cert in_ms=1000", "panelator relay state=retry attempt=2 error=cert in_ms=2000"],
+  certReset: ["reboot", banner(sha), connected, `panelator time unix_ms=${HOST0 + 63_000} zone=UTC first=1`, timeStatus(sha, 28, "set", hostS + 90, 0), connected],
+});
+
 /** What a healthy board prints while the five network tests run, and then the window of spike-load. */
 export const network = (sha: string) => ({
   join: [netLine(), wifiUp, tasksLine()],
@@ -176,6 +211,7 @@ export const network = (sha: string) => ({
   spike: spikeWindow(sha),
   ...screens(sha),
   ...provisioning(sha),
+  ...timing(sha),
 });
 export const networkLines = (sha: string, over: Partial<ReturnType<typeof network>> = {}) => Object.values({ ...network(sha), ...over }).flat();
 
@@ -314,6 +350,9 @@ export class FakeRelay implements RelayRig {
               ]
             : []),
           ...(options.pushScreen === undefined ? [] : [{ event: "push", conn: 1, bytes: SCREEN_BYTES, sha256: SCREEN_SHA }]),
+          ...(options.time
+            ? [{ event: "time", conn: 1, unix_ms: options.timeStartMs ?? timeEnv.now(), timezone: options.timeZone ?? "UTC", rule: options.timeRule ?? "UTC0", bytes: 60 }]
+            : []),
           { event: "stats", conn: 1, ...this.stats },
         ];
     const stub = new FakeStub(options, events.filter((e) => !this.silent.includes(e.event)));

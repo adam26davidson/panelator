@@ -72,20 +72,20 @@ const STATUS_SETUP = /^panelator status .* setup=code/;
 
 describe("the six provisioning tests (spec 235 AC-20)", () => {
   it("run after the screen tests, in order, and all pass on a healthy board", async () => {
-    expect(suite.map((t) => t.name).slice(-7)).toEqual(["screen-offline", ...NAMES]);
+    expect(suite.map((t) => t.name).slice(-10, -3)).toEqual(["screen-offline", ...NAMES]);
     const { outcomes, relay, serial, writes } = await run(boot());
     expect(statuses(outcomes)).toEqual(Array(6).fill("pass"));
     // The stubs: challenge always, then the code, the reset, the name, the name with the pushed screen.
     const args = relay.stubs.map((s) => serveArgs(s.options).join(" "));
-    const prov = args.slice(-5);
+    const prov = args.slice(-10, -5); // the five time stubs follow
     expect(prov.every((a) => a.includes("--challenge"))).toBe(true);
     expect(prov[1]).toContain(`--claim-code ${config.expected.provisioning.claim_code}`);
     expect(prov[2]).toContain("--factory-reset");
     expect(prov[3]).toContain('--claimed-name HIL board');
     expect(prov[4]).toContain("--push-screen");
-    // BOOT is held for 3 s then 11 s; the board's network is written once in the middle and once at the end.
+    // BOOT is held for 3 s then 11 s; the board's network is written once in the middle, once at the end of reset-button and once by time-set.
     expect(serial.holds).toEqual([3000, 11000]);
-    expect(writes).toEqual(["write", "write"]);
+    expect(writes).toEqual(["write", "write", "write"]); // time-set writes it a third time
   });
 
   it("identity-created fails with no created line, a wrong auth line, no auth event, an invalid or a mismatching one", async () => {
