@@ -1,1 +1,1 @@
-export { FactoryResetSection, type ResetOutcome } from "./ui/FactoryResetSection";
+export { FactoryResetSection } from "./ui/FactoryResetSection";

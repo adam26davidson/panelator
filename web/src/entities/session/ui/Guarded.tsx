@@ -18,9 +18,14 @@ export function Guarded({
 }) {
   const { session, reload } = useSession();
   const navigate = useNavigate();
+  const out = session.state === "out";
+  const ended = session.state === "out" && session.ended;
   useEffect(() => {
-    if (session.state === "out") void navigate({ to: "/login", replace: true });
-  }, [session.state, navigate]);
+    if (!out) return;
+    // A session that ended goes through the router with its notice, so the editor's blocker asks first (AC-6).
+    if (ended) void navigate({ to: "/login", search: { notice: "expired" } as never, replace: true });
+    else void navigate({ to: "/login", replace: true });
+  }, [out, ended, navigate]);
   if (session.state === "in") return <>{children}</>;
   if (session.state === "failed")
     return (

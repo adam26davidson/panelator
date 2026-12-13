@@ -19,4 +19,17 @@ export default defineConfig([
     ],
     rules: { "fsd/insignificant-slice": "off" },
   },
+  {
+    // Spec 241's features each have one consumer, the page that shows them (flow.md "Component mapping"): the forms
+    // and dialogs are features by the design's layering, and later children (`web-board-timezone`, the account's
+    // integrations) reuse their slices' neighbours.
+    files: [
+      "./src/features/claim-board/**",
+      "./src/features/delete-account/**",
+      "./src/features/email-login/**",
+      "./src/features/factory-reset/**",
+      "./src/features/sign-out/**",
+    ],
+    rules: { "fsd/insignificant-slice": "off" },
+  },
 ]);

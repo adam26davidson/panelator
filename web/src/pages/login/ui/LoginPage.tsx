@@ -8,14 +8,14 @@ import { bannersFor, type LoginBanner, LoginView } from "./LoginView";
 export function LoginPage() {
   const search = useSearch({ strict: false }) as { error?: string; notice?: string };
   const methods = useLoginMethods();
-  const { session } = useSession();
+  const { session, settled } = useSession({ fresh: true });
   const navigate = useNavigate();
   useEffect(() => {
     document.title = "Sign in · panelator";
   }, []);
   useEffect(() => {
-    if (session.state === "in") void navigate({ to: "/boards", replace: true });
-  }, [session.state, navigate]);
+    if (session.state === "in" && settled) void navigate({ to: "/boards", replace: true });
+  }, [session.state, settled, navigate]);
 
   const banners: LoginBanner[] = bannersFor(search);
   if (methods.isError)

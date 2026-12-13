@@ -3,11 +3,13 @@ import type { Account, LoginMethods } from "@/shared/api";
 import { ApiFailure, apiRequest } from "@/shared/lib";
 
 /** `GET /api/v0/account`: the one source of whether a session exists (spec 241 AC-1). */
-export function useAccount() {
+function useAccount(fresh: boolean) {
   return useQuery({
     queryKey: ["account"],
     retry: false,
     staleTime: 30_000,
+    // The login page asks again whatever the cache holds, so it never takes an old answer for a session.
+    refetchOnMount: fresh ? "always" : true,
     queryFn: () => apiRequest<Account>("GET", "/api/v0/account"),
   });
 }
@@ -24,20 +26,28 @@ export function useLoginMethods() {
 export type Session =
   | { state: "pending" }
   | { state: "in"; account: Account }
-  | { state: "out" }
+  | { state: "out"; ended: boolean }
   | { state: "failed"; message: string };
 
-/** The session as the guard and the band read it. */
-export function useSession(): { session: Session; reload: () => void } {
-  const query = useAccount();
+/**
+ * The session as the guard and the band read it. `ended`: it answered `unauthenticated` after a session existed in
+ * this page load (AC-6). `settled`: the answer is from a read made since this component mounted.
+ */
+export function useSession(options: { fresh?: boolean } = {}): {
+  session: Session;
+  reload: () => void;
+  settled: boolean;
+} {
+  const query = useAccount(options.fresh ?? false);
   let session: Session;
-  if (query.data) session = { state: "in", account: query.data };
-  else if (query.error instanceof ApiFailure && query.error.code === "unauthenticated") session = { state: "out" };
+  if (query.error instanceof ApiFailure && query.error.code === "unauthenticated")
+    session = { state: "out", ended: query.data !== undefined };
+  else if (query.data) session = { state: "in", account: query.data };
   else if (query.error)
     session = {
       state: "failed",
       message: `${query.error instanceof ApiFailure ? query.error.code : "error"}: ${query.error.message}`,
     };
   else session = { state: "pending" };
-  return { session, reload: () => void query.refetch() };
+  return { session, reload: () => void query.refetch(), settled: query.isFetchedAfterMount };
 }

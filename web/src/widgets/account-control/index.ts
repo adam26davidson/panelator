@@ -1,1 +1,1 @@
-export { AccountControl, AccountControlView } from "./ui/AccountControl";
+export { AccountControl } from "./ui/AccountControl";

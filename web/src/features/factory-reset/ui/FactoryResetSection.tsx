@@ -4,7 +4,7 @@ import type { Board } from "@/shared/api";
 import { ApiFailure } from "@/shared/lib";
 import { Button, ConfirmDialog, SectionHeading, SignedOutMessage } from "@/shared/ui";
 
-export type ResetOutcome = "sent" | "offline" | "gone";
+type ResetOutcome = "sent" | "offline" | "gone";
 
 /**
  * The `Factory reset` section of a board's settings and its confirmation dialog (spec 241 AC-12): the confirming
