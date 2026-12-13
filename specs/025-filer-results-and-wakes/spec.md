@@ -143,7 +143,7 @@ scripted harness of `tools/scheduler/test/helpers/e2e-routes.ts`.
   that long ago, when the scheduler ticks, then the agent starts no run and its
   pending events are kept. Given the interval has passed, or `next_run` has
   passed, or the agent has no `last_run`, then it is due as before.
-- AC-13. **Urgent events do not wait.** Given any other event pending
+- AC-13. Amended by [239-delivery-reflection-runs-at-most-daily](../239-delivery-reflection-runs-at-most-daily/spec.md) AC-2: an urgent event still waits out the agent's own `min_interval` when its trigger sets one. **Urgent events do not wait.** Given any other event pending
   (`issue_abandoned`, `capability_answered`, `merge`, `maintainer_reply`,
   `ci_failure_main`, `infra_alarm`, `credential_expiry`), alone or beside
   `finding_queued`, then the agent is due at once and the run clears all it
