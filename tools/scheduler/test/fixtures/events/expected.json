@@ -15,7 +15,7 @@
    },
    {
     "bucket": "2026-09-28",
-    "value": 3.0,
+    "value": 3,
     "n": 1
    },
    {
@@ -25,7 +25,7 @@
    },
    {
     "bucket": "2026-10-12",
-    "value": 2.0,
+    "value": 2,
     "n": 1
    },
    {
@@ -300,6 +300,358 @@
     "bucket": "2026-09-21",
     "value": 1,
     "n": 1
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
+  ],
+  "eligible_to_claimed_days": [
+   {
+    "bucket": "2026-09-14",
+    "value": 0.00208333,
+    "n": 2
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
+  ],
+  "chain_hours": [
+   {
+    "bucket": "2026-09-14",
+    "value": 48.95,
+    "n": 2
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
+  ],
+  "stage_minutes_spec": [
+   {
+    "bucket": "2026-09-14",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
+  ],
+  "stage_minutes_plan": [
+   {
+    "bucket": "2026-09-14",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
+  ],
+  "stage_minutes_implement": [
+   {
+    "bucket": "2026-09-14",
+    "value": 2880,
+    "n": 1
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
+  ],
+  "stage_minutes_verify": [
+   {
+    "bucket": "2026-09-14",
+    "value": 60,
+    "n": 1
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
+  ],
+  "stage_minutes_review": [
+   {
+    "bucket": "2026-09-14",
+    "value": 1260,
+    "n": 1
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
+  ],
+  "stage_minutes_fix": [
+   {
+    "bucket": "2026-09-14",
+    "value": 1440,
+    "n": 1
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": 1440,
+    "n": 1
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
+  ],
+  "maintainer_wait_hours": [
+   {
+    "bucket": "2026-09-14",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": 48,
+    "n": 1
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
+  ],
+  "postponed_hours": [
+   {
+    "bucket": "2026-09-14",
+    "value": 0,
+    "n": 2
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": 0,
+    "n": 1
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": 0,
+    "n": 1
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": 0,
+    "n": 1
+   }
+  ],
+  "scheduler_idle_hours": [
+   {
+    "bucket": "2026-09-14",
+    "value": 0,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
    },
    {
     "bucket": "2026-09-28",

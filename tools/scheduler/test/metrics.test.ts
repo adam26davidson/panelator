@@ -26,8 +26,8 @@ async function fixtureState() {
 const range = { from: new Date(expected.from), to: new Date(expected.to) };
 
 describe("the seed set (AC-5, AC-6)", () => {
-  it("loads the ten definitions of the repository", () => {
-    expect(Object.keys(seeds).sort()).toEqual(["cost_per_merged_issue_usd", "issue_to_merge_days", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "questions_decide_yourself", "questions_per_week", "rework_per_merge"]);
+  it("loads the twenty-one definitions of the repository", () => {
+    expect(Object.keys(seeds).sort()).toEqual(["chain_hours", "cost_per_merged_issue_usd", "eligible_to_claimed_days", "issue_to_merge_days", "maintainer_wait_hours", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "postponed_hours", "questions_decide_yourself", "questions_per_week", "rework_per_merge", "scheduler_idle_hours", "stage_minutes_fix", "stage_minutes_implement", "stage_minutes_plan", "stage_minutes_review", "stage_minutes_spec", "stage_minutes_verify"]);
     expect(new Set(Object.values(seeds).map((d) => d.goal))).toEqual(new Set(["speed", "delivery", "quality", "spend", "autonomy"]));
   });
 
@@ -44,7 +44,7 @@ describe("the seed set (AC-5, AC-6)", () => {
         else expect(b.value, `${m.name} ${b.bucket}`).toBeCloseTo(want[i]!.value!, 6);
       });
     }
-    expect(report.metrics).toHaveLength(10);
+    expect(report.metrics).toHaveLength(21);
     db.close();
   });
 
@@ -219,6 +219,88 @@ describe("plan_items_built_share (spec 238)", () => {
   });
 });
 
+describe("where the waiting is (spec 252)", () => {
+  type Ev = [kind: string, at: string, payload: Record<string, unknown>, issue?: number];
+  const NAMES = ["eligible_to_claimed_days", "chain_hours", "stage_minutes_spec", "stage_minutes_plan", "stage_minutes_implement", "stage_minutes_verify", "stage_minutes_review", "stage_minutes_fix", "maintainer_wait_hours", "postponed_hours", "scheduler_idle_hours"];
+  const ELIGIBLE = { rank: 0, stops_pipeline: false, work: "system", cls: "debt", validated_at: "2026-11-01T00:00:00Z", created_at: "2026-11-01T00:00:00Z" };
+  const d = (t: string) => `2026-11-${t}Z`;
+  const tr = (issue: number, at: string, to: string): Ev => ["chain.transition", d(at), { from: "implement", to, event: "stage_ok", attempt: 1, fixes: 0, track: "issue", rescue: false }, issue];
+  async function run(events: Ev[], from = "2026-11-09", to = "2026-11-30") {
+    const p = statePaths(mkdtempSync(join(tmpdir(), "metrics-wait-")));
+    await ensureStateDirs(p);
+    for (const [kind, at, payload, issue] of events) await record(p, kind as never, at, payload as never, issue === undefined ? {} : { issue });
+    const db = openIndex(p, { readOnly: true });
+    const report = computeMetrics(db, seeds, { from: new Date(from), to: new Date(to), names: NAMES });
+    db.close();
+    const out: Record<string, { bucket: string; value: number | null; n: number }[]> = {};
+    for (const m of report.metrics) out[m.name] = m.buckets.filter((b) => b.n > 0 || b.value !== null);
+    return out;
+  }
+  const merge = (issue: number, at: string): Ev => ["merge", d(at), { issue, pr: issue + 100, cls: "feature", work: "product", at: d(at) }, issue];
+  const sample = (at: string): Ev => ["slots.sample", d(at), { active: 0, slots: 1, chains: 0, standing: 0 }];
+  const q = (event: string, at: string, id: number): Ev => ["question", d(at), { issue: 7, at: d(at), event, asking_stage: "implement", question_comment_id: id }, 7];
+  const example: Ev[] = [
+    ["issue.eligible", d("09T08:00:00"), ELIGIBLE, 7], ["issue.eligible", d("10T08:00:00"), ELIGIBLE, 7],
+    ["issue.claimed", d("11T08:00:00"), {}, 7], ["issue.claimed", d("12T08:00:00"), {}, 7],
+    tr(7, "11T08:00:00", "spec"), tr(7, "11T09:00:00", "plan"), tr(7, "11T09:30:00", "implement"), tr(7, "11T10:30:00", "waiting"),
+    tr(7, "11T14:30:00", "implement"), tr(7, "11T15:00:00", "paused"), tr(7, "12T08:00:00", "implement"), tr(7, "12T09:00:00", "verify"),
+    tr(7, "12T09:45:00", "review"), tr(7, "12T10:00:00", "fix"), tr(7, "12T10:20:00", "review"), tr(7, "12T10:30:00", "merge"),
+    ["pause.started", d("11T15:00:00"), { stage: "plan", reason: "product" }, 7], q("sent", "11T15:01:00", 900), q("answered", "12T07:00:00", 900), ["pause.ended", d("12T07:00:00"), { stage: "plan", question_comment_id: 900, reason: "answered" }, 7],
+    merge(7, "12T10:40:00"),
+    tr(8, "12T20:00:00", "implement"), merge(8, "13T00:00:00"),
+    sample("22T22:44:15"), sample("22T22:45:00"), sample("23T04:39:00"), sample("23T04:39:45"), sample("23T04:49:45"), sample("23T05:00:45"),
+  ];
+  const near = (b: { value: number | null; n: number } | undefined, value: number, n: number) => { expect(b?.n).toBe(n); expect(b?.value).toBeCloseTo(value, 4); };
+
+  it("computes the worked example (AC-8)", async () => {
+    for (const from of ["2026-11-09", "2026-11-23"]) {
+      const r = await run(example, from);
+      const at = (n: string, bucket: string) => r[n]!.find((b) => b.bucket === bucket);
+      if (from === "2026-11-09") {
+        near(at("eligible_to_claimed_days", "2026-11-09"), 2, 1);
+        near(at("chain_hours", "2026-11-09"), 10.6667, 1);
+        near(at("stage_minutes_spec", "2026-11-09"), 60, 1);
+        near(at("stage_minutes_plan", "2026-11-09"), 30, 1);
+        near(at("stage_minutes_implement", "2026-11-09"), 195, 2);
+        near(at("stage_minutes_verify", "2026-11-09"), 45, 1);
+        near(at("stage_minutes_review", "2026-11-09"), 25, 1);
+        near(at("stage_minutes_fix", "2026-11-09"), 20, 1);
+        near(at("maintainer_wait_hours", "2026-11-09"), 15.9833, 1);
+        near(at("postponed_hours", "2026-11-09"), 2, 2);
+        near(at("scheduler_idle_hours", "2026-11-16"), 0, 0);
+        expect(Object.values(r).flat().filter((b) => b.n > 0).map((b) => b.bucket).every((b) => ["2026-11-09", "2026-11-16", "2026-11-23"].includes(b))).toBe(true);
+      }
+      near(at("scheduler_idle_hours", "2026-11-23"), 6.0833, 2);
+    }
+  });
+
+  it("ignores a later claim and leaves out an issue with no eligible event (AC-2)", async () => {
+    const r = await run([["issue.eligible", d("10T00:00:00"), ELIGIBLE, 1], ["issue.claimed", d("11T00:00:00"), {}, 1], ["issue.claimed", d("14T00:00:00"), {}, 1], ["issue.claimed", d("11T00:00:00"), {}, 2]]);
+    near(r.eligible_to_claimed_days![0], 1, 1);
+  });
+  it("runs an unended pause to the merge and counts only the latest merge (AC-3)", async () => {
+    const r = await run([["issue.claimed", d("10T00:00:00"), {}, 1], ["pause.started", d("10T12:00:00"), { stage: "plan", reason: "product" }, 1], merge(1, "10T18:00:00"), merge(1, "11T00:00:00")]);
+    near(r.chain_hours![0], 12, 1);
+    const early = await run([["issue.claimed", d("10T00:00:00"), {}, 1], merge(1, "10T18:00:00"), merge(1, "11T00:00:00")], "2026-11-09", "2026-11-10T20:00:00");
+    near(early.chain_hours![0], 18, 1);
+  });
+  it("leaves out an issue that never entered the stage (AC-4)", async () => {
+    const r = await run([tr(1, "10T00:00:00", "implement"), merge(1, "10T01:00:00")]);
+    expect(r.stage_minutes_fix).toEqual([]);
+    near(r.stage_minutes_implement![0], 60, 1);
+  });
+  it("gives no value for a question sent and not answered (AC-5)", async () => {
+    const r = await run([q("sent", "10T00:00:00", 1), q("sent", "10T00:00:00", 2), q("answered", "10T02:00:00", 2)]);
+    near(r.maintainer_wait_hours![0], 2, 1);
+  });
+  it("counts an interval over ten minutes as a gap, and exactly ten as none (AC-7)", async () => {
+    const r = await run([sample("10T00:00:00"), sample("10T00:10:00"), sample("10T00:20:00.001")]);
+    const b = r.scheduler_idle_hours![0]!;
+    expect(b.n).toBe(1);
+    expect(b.value).toBeCloseTo(600.001 / 3600, 5);
+  });
+});
+
 describe("the commands (AC-6)", () => {
   async function cli(args: string[]) {
     const p = await fixtureState();
@@ -230,7 +312,7 @@ describe("the commands (AC-6)", () => {
   it("prints the report as JSON, records one snapshot with --snapshot, and queries read-only", async () => {
     const { p, runOther } = await cli([]);
     const report = JSON.parse(runOther(["metrics", "--json", "--snapshot", "--weeks", "52"]));
-    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(10);
+    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(21);
     expect(validate("metrics-report", report)).toEqual({ ok: true });
     const rows = runOther(["events", "query", "SELECT count(*) AS c FROM events WHERE kind = 'metrics.snapshot'"]).trim().split("\n").map((l) => JSON.parse(l));
     expect(rows).toEqual([{ c: 2 }]); // the fixture's own snapshot and this one
