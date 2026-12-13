@@ -34,7 +34,10 @@ function Account() {
 /** `/account`: the address, the ways it signs in, sign out and delete-account (spec 241 AC-4, AC-13). */
 export function AccountPage() {
   return (
-    <Guarded heading={HEADING}>
+    <Guarded
+      heading={HEADING}
+      failed={(message, reload) => <AccountView view={{ state: "failed", message }} onReload={reload} />}
+    >
       <Account />
     </Guarded>
   );

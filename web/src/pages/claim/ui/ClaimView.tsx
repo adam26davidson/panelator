@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { BackLink, PageHeading } from "@/shared/ui";
+import { BackLink, FailedState, PageHeading } from "@/shared/ui";
 
 export const CLAIM_HEADING = {
   eyebrow: "Boards",
@@ -64,10 +64,29 @@ function HowTo() {
   );
 }
 
+const COLUMN =
+  "mx-auto flex w-full max-w-[calc(1040px+2*var(--pad-x))] flex-col px-(--pad-x) pt-6 pb-12 [--pad-x:var(--space-4)] tablet:pt-8 tablet:[--pad-x:var(--space-6)] desktop:[--pad-x:var(--space-8)]";
+
+/** The claim page's `failed` state: the account read failed (AC-2); the heading and the failed box in its column. */
+export function ClaimFailed({ message, onReload }: { message: string; onReload: () => void }) {
+  return (
+    <div className={`${COLUMN} gap-6`}>
+      <div className="max-w-reading">
+        <PageHeading
+          eyebrow={CLAIM_HEADING.eyebrow}
+          title={CLAIM_HEADING.title}
+          lead="Claiming puts a board in this account."
+        />
+      </div>
+      <FailedState what="This page could not be loaded" message={message} onReload={onReload} />
+    </div>
+  );
+}
+
 /** The claim page: the how-to and the form (below 1200px the box first; from 1200px two columns). */
 export function ClaimView({ form }: { form: ReactNode }) {
   return (
-    <div className="mx-auto flex w-full max-w-[calc(1040px+2*var(--pad-x))] flex-col gap-8 px-(--pad-x) pt-6 pb-12 [--pad-x:var(--space-4)] tablet:pt-8 tablet:[--pad-x:var(--space-6)] desktop:[--pad-x:var(--space-8)]">
+    <div className={`${COLUMN} gap-8`}>
       <BackLink to="/boards">All boards</BackLink>
       <div className="max-w-reading">
         <PageHeading {...CLAIM_HEADING} />

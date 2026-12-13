@@ -345,15 +345,26 @@ describe("guarded pages (spec 241 AC-2)", () => {
       expect(await screen.findByRole("heading", { level: 1, name: "Sign in" })).toBeTruthy();
     },
   );
-  it.each(PAGES)("%s: a failed account read shows the failed state, and Load again reads it again", async (path) => {
-    serve({ "GET /api/v0/account": DOWN, ...BOARDS });
-    await renderApp(createAppRouter, path);
-    expect(await screen.findByText("This page could not be loaded")).toBeTruthy();
-    expect(requests).toEqual([]);
-    const before = accountReads;
-    await userEvent.click(screen.getByRole("button", { name: "Load again" }));
-    await waitFor(() => expect(accountReads).toBeGreaterThan(before));
-  });
+  const FAILED: [string, string, string][] = [
+    ["/boards", "This page could not be loaded", "Boards"],
+    ["/boards/claim", "This page could not be loaded", "Claim a board"],
+    ["/boards/b1/settings", "This board could not be loaded", "Board settings"],
+    ["/account", "The account could not be loaded", "Your account"],
+    ["/boards/b1", "This page could not be loaded", "Editor"],
+  ];
+  it.each(FAILED)(
+    "%s: a failed account read shows the page's failed state, and Load again reads it again",
+    async (path, what, heading) => {
+      serve({ "GET /api/v0/account": DOWN, ...BOARDS, ...editorRoutes() });
+      await renderApp(createAppRouter, path);
+      expect(await screen.findByText(what)).toBeTruthy();
+      expect(screen.getByRole("heading", { level: 1, name: heading })).toBeTruthy();
+      expect(requests).toEqual([]);
+      const before = accountReads;
+      await userEvent.click(screen.getByRole("button", { name: "Load again" }));
+      await waitFor(() => expect(accountReads).toBeGreaterThan(before));
+    },
+  );
   it.each(PAGES)("%s: a session loads the page", async (path, heading) => {
     serve({ ...BOARDS, ...editorRoutes() });
     await renderApp(createAppRouter, path);

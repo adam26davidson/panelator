@@ -53,7 +53,10 @@ function Settings() {
 /** `/boards/<id>/settings`: a board's facts and settings (spec 241 AC-10). */
 export function BoardSettingsPage() {
   return (
-    <Guarded heading={HEADING}>
+    <Guarded
+      heading={HEADING}
+      failed={(message, reload) => <BoardSettingsView view={{ state: "failed", message }} onReload={reload} />}
+    >
       <Settings />
     </Guarded>
   );
