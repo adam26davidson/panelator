@@ -19,6 +19,9 @@
 static const char* const TAG = "panelator";
 static pc_storage_state_t s_storage = PC_STORAGE_FAILED;
 static atomic_bool s_running;
+/* The reset line, off the caller's stack: the button task's stack (4096) cannot hold it beside the storage walk and
+ * NVS, and a larger stack costs the portal internal RAM. s_running admits one wipe, so one buffer serves. */
+static char s_line[PC_LINE_MAX];
 
 void wipe_set_storage(pc_storage_state_t state) {
   s_storage = state;
@@ -73,9 +76,8 @@ bool wipe_all(pc_reset_source_t source) {
   if (s_storage != PC_STORAGE_FAILED) {
     storage = remove_under(STORAGE_BASE, 0U) ? PC_RESET_STORAGE_OK : PC_RESET_STORAGE_FAILED;
   }
-  char line[PC_LINE_MAX];
-  if (pc_format_reset(line, sizeof line, source, identity_ok && net_ok && time_ok, storage) > 0) {
-    console_line(line);
+  if (pc_format_reset(s_line, sizeof s_line, source, identity_ok && net_ok && time_ok, storage) > 0) {
+    console_line(s_line);
   }
   return true;
 }

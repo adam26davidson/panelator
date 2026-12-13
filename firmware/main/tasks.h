@@ -32,8 +32,8 @@ static const task_spec_t k_tasks[TASK_COUNT] = {
     [TASK_RELAY] = {.name = "relay", .core = NET_CORE, .priority = 3, .stack_bytes = 12288},
     /* The portal's DNS server and the reset button's reader (spec 235 AC-16, AC-13): both on the networking core. */
     [TASK_DNS] = {.name = "dns", .core = NET_CORE, .priority = 2, .stack_bytes = 4096},
-    /* The wipe runs on this stack: two console lines (PC_LINE_MAX each), the storage walk and NVS (4096 overflowed). */
-    [TASK_BUTTON] = {.name = "button", .core = NET_CORE, .priority = 2, .stack_bytes = 6144},
+    /* The wipe runs on this stack; its reset line is static (wipe.c). Internal RAM: 6144 starved the portal's boot. */
+    [TASK_BUTTON] = {.name = "button", .core = NET_CORE, .priority = 2, .stack_bytes = 4096},
 };
 
 /* Creates a task of the table, pinned to its core. The only way the firmware creates a task. A posix task takes no
