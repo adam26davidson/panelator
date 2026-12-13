@@ -18,10 +18,10 @@ export interface ReflectionResult { summary: string; actions?: { kind: string; a
 export interface PlanInput { open_questions: { issue: number | null; stage: string; sent_at: string; question: string }[] }
 
 /**
- * The only GitHub operations a reflection's apply may call (spec 028 AC-8, amended by spec 223 AC-7):
- * `addLabels` only with the configured bottleneck label, only by the bottleneck step.
+ * The only GitHub operations a reflection's apply may call (spec 028 AC-8, amended by spec 223 AC-7 and spec 240 AC-8):
+ * `addLabels` and `removeLabel` only with the applying agent's own ranking label, only by the ranking step.
  */
-export type ApplyGitHub = Pick<GitHubClient, "createIssue" | "comment" | "listComments" | "closeIssue" | "setIssueBody" | "searchOpenIssuesByMarker" | "issue" | "listOpenIssuesByLabel" | "labelEvents" | "addLabels">;
+export type ApplyGitHub = Pick<GitHubClient, "createIssue" | "comment" | "listComments" | "closeIssue" | "setIssueBody" | "searchOpenIssuesByMarker" | "issue" | "listOpenIssuesByLabel" | "labelEvents" | "addLabels" | "removeLabel">;
 export interface ApplyDeps {
   paths: StatePaths;
   gh: ApplyGitHub;
@@ -30,8 +30,8 @@ export interface ApplyDeps {
   classes: string[];
   /** `reflection_max_issues`. */
   maxIssues: number;
-  /** Spec 223 AC-3: the bottleneck label and `reflection_bottleneck.max_open`; null when the agent is not listed or the cap is 0. */
-  bottleneck: { label: string; maxOpen: number } | null;
+  /** Spec 240 AC-3: the agent's ranking label, kinds, cap and hold; null when the agent has no entry or the cap is 0. */
+  ranking: { label: string; kinds: string[]; maxOpen: number; holdDays: number } | null;
   now: () => Date;
   log: (entry: Record<string, unknown>) => void;
   /**
@@ -51,8 +51,8 @@ const MIN_BODY = 200;
 const n = neutraliseMarkers;
 
 interface Linked { index: number; title: string; kind: string; issue: number; existing: boolean; charter: boolean; earlier?: boolean }
-type Ranking = Map<number, { ahead: true } | { ahead: false; reason: string }>;
-const BOTTLENECK = "bottleneck";
+interface Ranking { items: Map<number, { ahead: true } | { ahead: false; reason: string }>; released: { issue: number; for: number }[] }
+const IN_PROGRESS = "in-progress";
 const ABANDONED = "abandoned";
 
 /** Spec 028 AC-6 to AC-9: the plan file, the plan issue and its rewrite, the item issues, the predecessor's close, `reflection.plan`. */
@@ -76,16 +76,17 @@ export async function applyReflectionResult(d: ApplyDeps, a: { def: StandingDefi
   const title = `${short(def.name).replace(/^./, (c) => c.toUpperCase())} plan ${at.toISOString().slice(0, 10)}`;
   const direct = prior?.applied ?? null;
   const render = (linked: Linked[] | null, deferred: { title: string; why: string }[], actions: string[], ranking: Ranking | null = null) => {
+    const passed = ranking?.released.length ? `\n\nPlaces passed on: ${ranking.released.map((r) => `#${r.issue} to #${r.for}`).join(", ")}` : "";
     const list = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : "None.");
     const items = linked === null
       ? plan.items.map((i) => `${n(i.title)} (${i.kind})`)
-      : linked.map((l) => `#${l.issue} ${n(l.title)} (${l.kind}${l.existing ? ", existing issue" : ""}${l.earlier ? ", from an earlier attempt" : ""}${rankText(l, ranking)})${l.charter ? " — charter change: needs the maintainer" : ""}`);
+      : linked.map((l) => `#${l.issue} ${n(l.title)} (${l.kind}${l.existing ? ", existing issue" : ""}${l.earlier ? ", from an earlier attempt" : ""}${rankText(l, ranking, d.ranking)})${l.charter ? " — charter change: needs the maintainer" : ""}`);
     return [
       n(plan.summary), "",
       "## Observations", list(plan.observations.map((o) => `${n(o.what)} (${n(o.evidence)})`)), "",
       "## Metrics", n(plan.metrics_note) || "None.", "",
       "## Open questions", input.open_questions.length ? input.open_questions.map((q) => `- #${q.issue} (${q.stage}, sent ${q.sent_at}): ${n(q.question)}`).join("\n") : "None.", "", n(plan.open_questions_note), "",
-      "## Items", plan.items.length || linked?.length ? list(items) : "This plan has no items.", "",
+      "## Items", plan.items.length || linked?.length ? list(items) + passed : "This plan has no items.", "",
       "## Direct actions applied", list(actions.map(n)), "",
       "## Deferred", list(deferred.map((x) => `${n(x.title)}: ${n(x.why)}`)), "",
       planMarker(planKey),
@@ -140,8 +141,8 @@ export async function applyReflectionResult(d: ApplyDeps, a: { def: StandingDefi
   const actions = direct ?? await d.applyDirect();
   if (!direct) await save({ applied: actions });
 
-  // Spec 223 AC-3 to AC-5: the plan's first bottleneck items are labelled, up to the cap.
-  const ranking = await rankBottlenecks(d, linked, created, open, def.name, planKey);
+  // Spec 240 AC-3 to AC-5: the plan's first items of the agent's kinds are labelled, up to the cap.
+  const ranking = await rankItems(d, linked, created, open, def.name, planKey, at);
 
   // 4. The body from this attempt's result, linking every item found or created.
   await d.gh.setIssueBody(planIssue, render(linked, deferred, actions, ranking));
@@ -165,44 +166,84 @@ export async function applyReflectionResult(d: ApplyDeps, a: { def: StandingDefi
   return { planIssue, filed, deferred };
 }
 
-/** Spec 223 AC-3: the bottleneck step's deps for an agent, null when the agent is not listed or `max_open` is 0. */
-export const bottleneckOf = (cfg: Pick<Config, "labels" | "reflection_bottleneck">, agent: string): ApplyDeps["bottleneck"] =>
-  cfg.reflection_bottleneck.agents.includes(agent) && cfg.reflection_bottleneck.max_open > 0 ? { label: cfg.labels.bottleneck, maxOpen: cfg.reflection_bottleneck.max_open } : null;
+/** Spec 240 AC-3: the ranking step's deps for an agent, null when the agent has no entry or `max_open` is 0. */
+export const rankingOf = (cfg: Pick<Config, "reflection_ranking">, agent: string): ApplyDeps["ranking"] => {
+  const e = cfg.reflection_ranking.agents[agent];
+  return e && e.max_open > 0 ? { label: e.label, kinds: e.kinds, maxOpen: e.max_open, holdDays: cfg.reflection_ranking.hold_days } : null;
+};
 
-const rankText = (l: Linked, ranking: Ranking | null) => {
-  const r = l.kind === BOTTLENECK ? ranking?.get(l.issue) : undefined;
+const rankText = (l: Linked, ranking: Ranking | null, deps: ApplyDeps["ranking"]) => {
+  const r = deps && deps.kinds.includes(l.kind) ? ranking?.items.get(l.issue) : undefined;
   return !r ? "" : r.ahead ? ", ranked ahead" : `, not ranked ahead: ${r.reason}`;
 };
 
+/** The latest `reflection.plan` of the agent that has an item pointing at each issue (ms), read from the events index. */
+function lastNamed(d: ApplyDeps, agent: string): Map<number, number> {
+  const named = new Map<number, number>();
+  const db = openIndex(d.paths, { readOnly: true });
+  try {
+    for (const row of db.prepare("SELECT at, payload FROM events WHERE kind = 'reflection.plan' AND agent = ?").all(agent) as { at: string; payload: string }[]) {
+      const at = Date.parse(row.at);
+      const items = (JSON.parse(row.payload) as { plan?: { items?: { existing_issue?: number }[] } }).plan?.items ?? [];
+      for (const it of items) if (typeof it.existing_issue === "number" && at > (named.get(it.existing_issue) ?? -Infinity)) named.set(it.existing_issue, at);
+    }
+  } finally { db.close(); }
+  return named;
+}
+
 /**
- * Spec 223 AC-3, AC-4: goes through the linked items of kind bottleneck in index order and adds the bottleneck label
- * while fewer than `maxOpen` open issues not labelled abandoned carry it. Idempotent: a labelled issue is counted and kept.
- * Null when the agent does not label (the rendering is then unchanged).
+ * Spec 240 AC-3 to AC-5: goes through the linked items of the agent's kinds in index order and adds the agent's label
+ * while fewer than `maxOpen` open issues not labelled abandoned carry it; when the cap is reached, a stale place
+ * (App-labelled, not named by this plan, not claimed, held for `holdDays`) passes to the item. Idempotent: a labelled
+ * issue is counted and kept. Null when the agent does not rank (the rendering is then unchanged).
  */
-async function rankBottlenecks(d: ApplyDeps, linked: Linked[], created: Set<number>, open: IssueData[], agent: string, planKey: string): Promise<Ranking | null> {
-  if (!d.bottleneck) return null;
-  const ranking: Ranking = new Map();
-  const items = linked.filter((l) => l.kind === BOTTLENECK);
+async function rankItems(d: ApplyDeps, linked: Linked[], created: Set<number>, open: IssueData[], agent: string, planKey: string, now: Date): Promise<Ranking | null> {
+  if (!d.ranking) return null;
+  const { label, kinds, maxOpen, holdDays } = d.ranking;
+  const ranking: Ranking = { items: new Map(), released: [] };
+  const items = linked.filter((l) => kinds.includes(l.kind));
   if (!items.length) return ranking;
-  const { label, maxOpen } = d.bottleneck;
   const carrying = await d.gh.listOpenIssuesByLabel(label);
   const has = new Set(carrying.map((i) => i.number));
   let count = carrying.filter((i) => !i.labels.includes(ABANDONED)).length;
+  const named = new Set(linked.map((l) => l.issue));
   const labelled: number[] = [], kept: number[] = [], skipped: { issue: number; reason: string }[] = [];
+  // Candidates for giving up a place, found the first time a place is needed: oldest hold first.
+  let candidates: { issue: number; since: number }[] | null = null;
+  const findCandidates = async (): Promise<{ issue: number; since: number }[]> => {
+    if (candidates === null) {
+      const last = lastNamed(d, agent);
+      candidates = [];
+      for (const c of carrying) {
+        if (named.has(c.number) || c.labels.includes(ABANDONED) || c.labels.includes(IN_PROGRESS)) continue;
+        const labeled = (await d.gh.labelEvents(c.number)).filter((e) => e.label === label && e.action === "labeled").at(-1);
+        if (!labeled || labeled.actor !== d.botLogin) continue;
+        const since = Math.max(Date.parse(labeled.at), last.get(c.number) ?? -Infinity);
+        if (now.getTime() - since >= holdDays * 86_400_000) candidates.push({ issue: c.number, since });
+      }
+      candidates.sort((x, y) => x.since - y.since || x.issue - y.issue);
+    }
+    return candidates;
+  };
   for (const l of items) {
-    if (ranking.has(l.issue)) continue;
-    const skip = (reason: string) => { ranking.set(l.issue, { ahead: false, reason }); skipped.push({ issue: l.issue, reason }); };
-    if (has.has(l.issue)) { ranking.set(l.issue, { ahead: true }); kept.push(l.issue); continue; }
+    if (ranking.items.has(l.issue)) continue;
+    const skip = (reason: string) => { ranking.items.set(l.issue, { ahead: false, reason }); skipped.push({ issue: l.issue, reason }); };
+    if (has.has(l.issue)) { ranking.items.set(l.issue, { ahead: true }); kept.push(l.issue); continue; }
     const held = created.has(l.issue) ? { state: "open", labels: [] as string[] } : open.find((i) => i.number === l.issue) ?? await d.gh.issue(l.issue);
     if (!held || held.state !== "open") { skip("not open"); continue; }
     if (held.labels.includes(ABANDONED)) { skip(ABANDONED); continue; }
-    if (count >= maxOpen) { skip(`cap of ${maxOpen} reached`); continue; }
+    // Label events are read only for an issue the step would otherwise label: with the cap reached and no stale place, none is.
+    if (count >= maxOpen && !(await findCandidates()).length) { skip(`cap of ${maxOpen} reached`); continue; }
     if (!created.has(l.issue) && (await d.gh.labelEvents(l.issue)).some((e) => e.label === label && e.action === "unlabeled" && e.actor !== d.botLogin)) { skip("label removed by hand"); continue; }
+    if (count >= maxOpen) {
+      const c = (await findCandidates()).shift()!;
+      await d.gh.removeLabel(c.issue, label);
+      ranking.released.push({ issue: c.issue, for: l.issue });
+    } else count++;
     await d.gh.addLabels(l.issue, [label]);
-    count++;
-    ranking.set(l.issue, { ahead: true });
+    ranking.items.set(l.issue, { ahead: true });
     labelled.push(l.issue);
   }
-  d.log({ kind: "reflection-bottleneck", agent, plan_key: planKey, labelled, kept, skipped });
+  d.log({ kind: "reflection-ranking", agent, plan_key: planKey, label, labelled, kept, released: ranking.released, skipped });
   return ranking;
 }
