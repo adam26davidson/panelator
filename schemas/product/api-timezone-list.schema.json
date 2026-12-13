@@ -28,7 +28,6 @@
         "utc_offset_s": {
           "description": "The offset from UTC in seconds, east positive.",
           "type": "integer",
-          "format": "int32",
           "maximum": 86400,
           "minimum": -86400
         }

@@ -269,6 +269,16 @@ pub struct TimezoneList {
     pub zones: Vec<TimezoneZone>,
 }
 
+/// An integer from -86400 to 86400 without the `int32` format, which JSON Schema validators refuse.
+fn utc_offset_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "description": "The offset from UTC in seconds, east positive.",
+        "type": "integer",
+        "minimum": -86400,
+        "maximum": 86400
+    })
+}
+
 /// A zone and its offset from UTC at the time of the request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -276,7 +286,7 @@ pub struct TimezoneZone {
     /// The zone name.
     pub name: String,
     /// The offset from UTC in seconds, east positive.
-    #[schemars(range(min = -86400, max = 86400))]
+    #[schemars(schema_with = "utc_offset_schema")]
     pub utc_offset_s: i32,
 }
 
