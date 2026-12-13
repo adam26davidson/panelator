@@ -16,6 +16,7 @@
         "kind": {
           "enum": [
             "run.ended",
+            "run.cost_corrected",
             "chain.transition",
             "issue.eligible",
             "issue.claimed",

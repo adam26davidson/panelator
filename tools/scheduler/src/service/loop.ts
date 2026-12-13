@@ -25,6 +25,7 @@ import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {record} from '../events/store.ts';
 import {backfillEvents} from '../events/backfill.ts';
+import {correctResumedCosts} from '../events/cost-corrections.ts';
 import { rankIssues, rankLabels, classifyWork, classOf } from "../shortlist/rank.ts";
 import type { IssueData } from "../types.ts";
 import type { BlockCondition } from "../chain/types.ts";
@@ -771,6 +772,7 @@ export class Scheduler {
       }
       const slots = d.parameters ? Number((await d.parameters.read('slots')).value) : d.cfg.slots;
       if(!existsSync(d.paths.eventsBackfilled))await backfillEvents(d.paths,rec=>d.serviceLog.write(rec));
+      if(!existsSync(d.paths.costCorrections))await correctResumedCosts(d.paths,rec=>d.serviceLog.write(rec)).catch(e=>d.serviceLog.write({kind:'cost-corrections-failed',error:(e as Error).message}));
       await this.#sample();
       if(d.registry && d.parameters)await this.#initializeAgents();
       // Spec 100 AC-3, AC-4: a paused host waits; the tick that finds the probe passing goes on with its ordinary work.
