@@ -156,7 +156,7 @@ fake harness and a mocked GitHub API unless marked (real).
   `result: invalid` and the validation errors.
 - AC-23. Given a run that hits `timeout`, when the process is killed, then no
   child process of it survives 30 seconds later (checked by process group).
-- AC-24. Given any completed run, then a usage record exists with outcome,
+- AC-24. Amended by [245-timed-out-run-recorded-and-not-held](../245-timed-out-run-recorded-and-not-held/spec.md) AC-2: a Claude run without a result event, or with assistant messages after its last one, records a cost estimated from its messages' token usage with `cost_estimated: true` (AC-4), and a timed-out run's record carries `timeout`. Given any completed run, then a usage record exists with outcome,
   harness, model, cost (null where the harness reports none), input, output,
   cache-read and cache-write tokens, turns, tool calls, wall seconds, start
   and end timestamps, issue, stage, attempt, and the path of the raw event
@@ -440,6 +440,8 @@ tokens. Everything the pipeline files appears as the App's bot user, which
 is what the Authority gate keys on.
 
 ## 13. Adapters
+
+> Amended by [245-timed-out-run-recorded-and-not-held](../245-timed-out-run-recorded-and-not-held/spec.md) AC-6: the Claude adapter sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` to five minutes, or to the stage timeout when that is shorter.
 
 Common interface: `run(spec: StageRun): Promise<RunResult>` where `StageRun`
 is prompt, model, bounds, worktree, session id, result path, profile; and
