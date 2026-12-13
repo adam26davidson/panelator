@@ -402,6 +402,7 @@ fn time_message(stem: &'static str, timezone: &str, rule: &str) -> (&'static str
     )
 }
 
+#[allow(clippy::too_many_lines)] // one value per fixture, written out
 fn identity_fixtures() -> Vec<Fixture> {
     let auth = Auth {
         public_key: FIXTURE_PUBLIC_KEY.into(),
