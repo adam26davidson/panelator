@@ -22,7 +22,7 @@ counts as unset.
 | `--listen <addr:port>` | `PANELATOR_LISTEN` | default `127.0.0.1:8080`; port 0 takes a free port |
 | `--tls-cert <file>`, `--tls-key <file>` | `PANELATOR_TLS_CERT`, `PANELATOR_TLS_KEY` | PEM; both or neither |
 | `--manifests <dir>` | `PANELATOR_MANIFESTS` | the catalogue's directory; none by default |
-| `--allowed-origin <origin>` | `PANELATOR_ALLOWED_ORIGINS` (comma-separated) | zero or more web origins |
+| `--allowed-origin <origin>` | `PANELATOR_ALLOWED_ORIGINS` (comma-separated) | zero or more web origins, each on the same site as the public URL (same scheme and registrable domain), because the session cookie is `SameSite=Lax` |
 | `--max-boards <n>` | `PANELATOR_MAX_BOARDS` | open board connections, 1 to 4096, default 64 |
 | `--log-level <l>` | `PANELATOR_LOG_LEVEL` | trace, debug, info, warn, error; default info |
 | `--public-url <url>` | `PANELATOR_PUBLIC_URL` | the backend's origin as browsers reach it, `http` or `https`, no path; default `http://localhost:<port of --listen>` (with port 0, give it) |
@@ -111,8 +111,12 @@ endpoint need no session.
 The session cookie is `panelator_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age` 30 days,
 `Secure` when the public URL is `https`); a session expires 30 days after it was last used, and a
 request more than an hour after the last use sends the cookie again. Responses to an allowed origin
-carry `Access-Control-Allow-Credentials: true`. The flows are described in
-`backend/crates/auth/README.md`.
+carry `Access-Control-Allow-Credentials: true`, which lets the cookie be sent only from an allowed
+origin on the same site as the public URL (the same scheme and registrable domain, as the Vite dev
+server on `http://localhost:5173` is to the API on `http://localhost:8080`). A browser withholds a
+`SameSite=Lax` cookie from a cross-site `fetch` whatever the CORS headers say, so the web app and
+the API must be served from one site, and a deployment never puts them on different registrable
+domains. The flows are described in `backend/crates/auth/README.md`.
 
 A write (POST, PUT) is checked before anything is stored and every problem is returned: the name
 (1 to 64 characters, no control character; `/name`), the config's own rules (under `/config`), its
