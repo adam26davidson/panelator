@@ -429,3 +429,49 @@ fn a_trap_and_a_fuel_overrun_are_errors() {
     let e = i.update(0, 0, 0).unwrap_err();
     assert!(e.to_lowercase().contains("fuel"), "{e}");
 }
+
+#[test]
+fn inside_use_of_externref_loads_and_runs() {
+    let w = Wat {
+        init: "(local $r externref) (local.set $r (ref.null extern)) \
+               (global.set $g (ref.null extern)) \
+               (drop (ref.is_null (local.get $r))) \
+               (drop (ref.is_null (global.get $g)))"
+            .into(),
+        extra: "(global $g (mut externref) (ref.null extern)) (table $t 1 externref)".into(),
+        ..Wat::default()
+    };
+    let mut i = w.load().expect("inside use of externref loads");
+    i.init(0, 0).expect("init runs");
+    i.update(0, 0, 0).expect("update runs");
+}
+
+#[test]
+fn an_externref_in_an_import_or_export_signature_is_refused_naming_it() {
+    for sig in ["(param externref)", "(result externref)"] {
+        let e = err(&Wat {
+            imports: format!(r#"(import "panelator" "draw_fill" (func {sig}))"#),
+            ..Wat::default()
+        });
+        assert!(e.contains("panelator.draw_fill"), "{e}");
+    }
+    let text = Wat::default().text().replace(
+        r#"(func (export "pn_init") )"#,
+        r#"(func (export "pn_init") (param externref))"#,
+    );
+    assert!(text.contains("(param externref)"));
+    let e = Instance::new(&wat::parse_str(text).unwrap(), Setup::minimal())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(e.contains("pn_init"), "{e}");
+    let text = Wat::default().text().replace(
+        r#"(export "pn_update") (param i64)"#,
+        r#"(export "pn_update") (param externref)"#,
+    );
+    let e = Instance::new(&wat::parse_str(text).unwrap(), Setup::minimal())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(e.contains("pn_update"), "{e}");
+}
