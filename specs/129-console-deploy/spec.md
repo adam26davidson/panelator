@@ -345,10 +345,8 @@ the certificate, deployed first and printing the zone's name servers, the
 maintainer delegating the name, and the console stack taking the validated
 certificate's ARN as a parameter; the reservation then grows by the zone's
 cost, and the OAuth app's two URLs change. Choosing a domain stays the
-maintainer's alone. With the path gone, #503 no longer applies: `console deploy` refuses
-`--domain` and `--hosted-zone` before reserving, so no deploy adds a zone
-after the first, and the issue is closed as resolved by this spec's
-implementation.
+maintainer's alone. With the path gone, #503 no longer applies; the
+implementation PR says so.
 
 **`handlers.ts` stays one file.** Spec 051 section 5 names `auth.ts`,
 `state.ts` and `changes.ts`; the build wrote one 234-line `handlers.ts` whose
