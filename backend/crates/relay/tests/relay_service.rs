@@ -5,17 +5,17 @@
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use panelator_relay::service::{
     BoardKey, BoardStore, BoxFuture, CLOSE_BAD_SIGNATURE, CLOSE_REPLACED, Relay, RelayConfig,
-    StoreError, Welcome, signed_bytes, verify_auth,
+    StoreError, Welcome, Zone, signed_bytes, verify_auth,
 };
 use panelator_wire::{
-    Auth, BackendMessage, BoardMessage, Hello, Panel, ScreenConfig, base64url,
+    Auth, BackendMessage, BoardMessage, Hello, Panel, ScreenConfig, Time, base64url,
     decode_backend_message, encode,
 };
 use ring::rand::SystemRandom;
@@ -24,7 +24,7 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
@@ -153,6 +153,28 @@ struct TestStore {
     fail_applied_once: AtomicBool,
     /// When set, each read of the applied screen waits for a permit.
     gate: Option<Arc<Semaphore>>,
+    /// The timezone of every board of this store; Berlin when `None`.
+    zone: Mutex<Option<Zone>>,
+    /// When set, the next read of the zone fails, once.
+    fail_zone_once: AtomicBool,
+    /// When set, each read of the zone waits for a permit.
+    zone_gate: Option<Arc<Semaphore>>,
+    /// When set, a hello waits for a permit after it has read the board and its zone.
+    hello_gate: Option<Arc<Semaphore>>,
+}
+
+fn berlin() -> Zone {
+    Zone {
+        timezone: "Europe/Berlin".into(),
+        rule: "CET-1CEST,M3.5.0,M10.5.0/3".into(),
+    }
+}
+
+fn kolkata() -> Zone {
+    Zone {
+        timezone: "Asia/Kolkata".into(),
+        rule: "IST-5:30".into(),
+    }
 }
 
 impl TestStore {
@@ -161,6 +183,12 @@ impl TestStore {
     }
     fn claim(&self, name: &str) {
         *self.name.lock().unwrap() = Some(name.to_owned());
+    }
+    fn set_zone(&self, zone: Zone) {
+        *self.zone.lock().unwrap() = Some(zone);
+    }
+    fn current_zone(&self) -> Zone {
+        self.zone.lock().unwrap().clone().unwrap_or_else(berlin)
     }
     fn hello_count(&self) -> usize {
         self.hellos.lock().unwrap().len()
@@ -181,11 +209,28 @@ impl BoardStore for TestStore {
                 return Ok(Welcome::Released);
             }
             self.hellos.lock().unwrap().push((*key, hello.clone()));
-            Ok(Welcome::Board {
+            let welcome = Welcome::Board {
                 id: "board-1".into(),
                 name: self.name.lock().unwrap().clone(),
                 applied: self.applied.lock().unwrap().clone(),
-            })
+                zone: self.current_zone(),
+            };
+            if let Some(gate) = &self.hello_gate {
+                gate.acquire().await.unwrap().forget();
+            }
+            Ok(welcome)
+        })
+    }
+
+    fn zone<'a>(&'a self, _key: &'a BoardKey) -> BoxFuture<'a, Result<Zone, StoreError>> {
+        Box::pin(async move {
+            if let Some(gate) = &self.zone_gate {
+                gate.acquire().await.unwrap().forget();
+            }
+            if self.fail_zone_once.swap(false, Ordering::SeqCst) {
+                return Err(StoreError("the pool timed out".into()));
+            }
+            Ok(self.current_zone())
         })
     }
 
@@ -220,6 +265,7 @@ fn fast() -> RelayConfig {
         ping_interval: Duration::from_secs(60),
         idle_timeout: Duration::from_secs(60),
         close_grace: Duration::from_millis(500),
+        time_interval: Duration::from_secs(3600),
     }
 }
 
@@ -290,11 +336,22 @@ async fn handshake(addr: SocketAddr, client: &Client) -> Ws {
     ws
 }
 
-async fn code_of(ws: &mut Ws) -> String {
+/// The next frame, which must be a `time`.
+async fn time_of(ws: &mut Ws) -> Time {
     match decode_backend_message(&binary(ws).await).unwrap() {
+        BackendMessage::Time(t) => t,
+        other => panic!("expected time, got {other:?}"),
+    }
+}
+
+/// The claim code of an unclaimed board's first frame, and the `time` after it.
+async fn code_of(ws: &mut Ws) -> String {
+    let code = match decode_backend_message(&binary(ws).await).unwrap() {
         BackendMessage::ClaimCode(c) => c.code,
         other => panic!("expected a claim code, got {other:?}"),
-    }
+    };
+    let _ = time_of(ws).await;
+    code
 }
 
 async fn raw_status(addr: SocketAddr, request: &str) -> u16 {
@@ -606,6 +663,7 @@ async fn an_unclaimed_board_is_sent_a_code_and_a_claimed_one_its_name_then_the_p
         binary(&mut ws).await,
         fixture("config-push-one-placement.cbor")
     );
+    let _ = time_of(&mut ws).await;
     assert_eq!(next(&mut ws, Duration::from_millis(200)).await, None);
 }
 
@@ -665,6 +723,7 @@ async fn a_failed_read_for_a_push_closes_with_1011_and_the_board_gets_it_on_reco
     let mut ws = handshake(addr, &client).await;
     let _ = binary(&mut ws).await;
     assert_eq!(binary(&mut ws).await, fixture("config-push-empty.cbor"));
+    let _ = time_of(&mut ws).await;
     // Screen B is applied, and the writer's read of it fails once.
     store.set(Some(config_fixture("screen-config-one-placement.json")));
     store.fail_applied_once.store(true, Ordering::SeqCst);
@@ -689,6 +748,7 @@ async fn nothing_is_pushed_for_another_panel_or_no_screen() {
     let client = Client::generate();
     let mut ws = handshake(addr, &client).await;
     let _ = binary(&mut ws).await;
+    let _ = time_of(&mut ws).await;
     assert_eq!(next(&mut ws, Duration::from_millis(300)).await, None);
     store.set(Some(config_fixture("screen-config-three-placements.json")));
     assert!(relay.notify_applied(&client.public));
@@ -799,6 +859,7 @@ async fn pushes_go_one_at_a_time_and_the_last_is_the_store_s() {
     let client = Client::generate();
     let mut ws = handshake(addr, &client).await;
     let _ = binary(&mut ws).await;
+    let _ = time_of(&mut ws).await;
     assert_eq!(next(&mut ws, Duration::from_millis(200)).await, None);
 
     // The first push is decided and its read of the store is held at the gate.
@@ -827,6 +888,216 @@ async fn pushes_go_one_at_a_time_and_the_last_is_the_store_s() {
     );
     assert_eq!(frames.last(), Some(&expected));
     assert!(!relay.notify_applied(&Client::generate().public));
+}
+
+/// A relay whose `time` frames read `clock` (milliseconds the test sets).
+async fn start_clocked(
+    store: Arc<TestStore>,
+    cfg: RelayConfig,
+    clock: Arc<AtomicU64>,
+) -> (Relay, SocketAddr) {
+    let relay = Relay::with_clock(store, cfg, Arc::new(move || clock.load(Ordering::SeqCst)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = relay.router();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (relay, addr)
+}
+
+fn time_message(unix_ms: u64, zone: &Zone) -> Time {
+    Time {
+        unix_ms,
+        timezone: zone.timezone.clone(),
+        rule: zone.rule.clone(),
+    }
+}
+
+#[tokio::test]
+async fn time_follows_the_frames_sent_on_connecting() {
+    // An unclaimed board: its code, then time.
+    let store = Arc::new(TestStore::default());
+    let clock = Arc::new(AtomicU64::new(1_798_761_600_000));
+    let (_relay, addr) = start_clocked(store.clone(), fast(), clock.clone()).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    assert!(matches!(
+        decode_backend_message(&binary(&mut ws).await),
+        Ok(BackendMessage::ClaimCode(_))
+    ));
+    assert_eq!(
+        time_of(&mut ws).await,
+        time_message(1_798_761_600_000, &berlin())
+    );
+    drop(ws);
+    // A claimed board with a screen: its name, the push, then time with the store's zone.
+    store.claim("Kitchen");
+    store.set(Some(config_fixture("screen-config-one-placement.json")));
+    store.set_zone(kolkata());
+    let mut ws = handshake(addr, &client).await;
+    assert!(matches!(
+        decode_backend_message(&binary(&mut ws).await),
+        Ok(BackendMessage::Claimed(_))
+    ));
+    assert_eq!(
+        binary(&mut ws).await,
+        fixture("config-push-one-placement.cbor")
+    );
+    assert_eq!(
+        time_of(&mut ws).await,
+        time_message(1_798_761_600_000, &kolkata())
+    );
+    assert_eq!(next(&mut ws, Duration::from_millis(200)).await, None);
+}
+
+#[tokio::test]
+async fn a_timezone_set_sends_time_at_once_read_at_the_write() {
+    let gate = Arc::new(Semaphore::new(0));
+    let store = Arc::new(TestStore {
+        zone_gate: Some(gate.clone()),
+        ..TestStore::default()
+    });
+    store.claim("Kitchen");
+    let clock = Arc::new(AtomicU64::new(1000));
+    let (relay, addr) = start_clocked(store.clone(), fast(), clock.clone()).await;
+    let client = Client::generate();
+    assert!(!relay.notify_timezone(&client.public));
+    let mut ws = handshake(addr, &client).await;
+    let _ = binary(&mut ws).await;
+    assert_eq!(time_of(&mut ws).await.unix_ms, 1000);
+    store.set_zone(kolkata());
+    assert!(relay.notify_timezone(&client.public));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The message waits at the store's read; the clock moves meanwhile and is read at the write.
+    assert_eq!(next(&mut ws, Duration::from_millis(100)).await, None);
+    clock.store(2000, Ordering::SeqCst);
+    gate.add_permits(1);
+    assert_eq!(time_of(&mut ws).await, time_message(2000, &kolkata()));
+}
+
+#[tokio::test]
+async fn one_time_waits_and_a_newer_replaces_it() {
+    let gate = Arc::new(Semaphore::new(0));
+    let store = Arc::new(TestStore {
+        zone_gate: Some(gate.clone()),
+        ..TestStore::default()
+    });
+    store.claim("Kitchen");
+    let clock = Arc::new(AtomicU64::new(1));
+    let (relay, addr) = start_clocked(store.clone(), fast(), clock).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let _ = binary(&mut ws).await;
+    let _ = time_of(&mut ws).await;
+    assert!(relay.notify_timezone(&client.public));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    store.set_zone(kolkata());
+    assert!(relay.notify_timezone(&client.public));
+    assert!(relay.notify_timezone(&client.public));
+    gate.add_permits(10);
+    let mut frames = Vec::new();
+    while let Some(Message::Binary(b)) = next(&mut ws, Duration::from_millis(300)).await {
+        frames.push(decode_backend_message(&b).unwrap());
+    }
+    assert_eq!(frames.len(), 2, "one in progress, one waiting: {frames:?}");
+    assert_eq!(
+        frames.last(),
+        Some(&BackendMessage::Time(time_message(1, &kolkata())))
+    );
+}
+
+#[tokio::test]
+async fn a_timezone_write_racing_a_connection_is_not_lost() {
+    let gate = Arc::new(Semaphore::new(0));
+    let store = Arc::new(TestStore {
+        hello_gate: Some(gate.clone()),
+        ..TestStore::default()
+    });
+    store.claim("Kitchen");
+    let clock = Arc::new(AtomicU64::new(7));
+    let (relay, addr) = start_clocked(store.clone(), fast(), clock).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    // The hello has read Berlin and waits; the zone is set before the board is registered.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(store.hello_count(), 1);
+    store.set_zone(kolkata());
+    assert!(!relay.notify_timezone(&client.public), "not connected yet");
+    gate.add_permits(1);
+    let _ = binary(&mut ws).await;
+    let mut last = time_of(&mut ws).await;
+    while let Some(Message::Binary(b)) = next(&mut ws, Duration::from_millis(300)).await {
+        if let Ok(BackendMessage::Time(t)) = decode_backend_message(&b) {
+            last = t;
+        }
+    }
+    assert_eq!(last, time_message(7, &kolkata()));
+}
+
+#[tokio::test]
+async fn time_is_sent_every_interval_and_stops_with_the_connection() {
+    let store = Arc::new(TestStore::default());
+    store.claim("Kitchen");
+    let reads = Arc::new(AtomicU64::new(0));
+    let r = reads.clone();
+    let relay = Relay::with_clock(
+        store.clone(),
+        RelayConfig {
+            time_interval: Duration::from_millis(1000),
+            ..fast()
+        },
+        Arc::new(move || {
+            r.fetch_add(1, Ordering::SeqCst);
+            5
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = relay.router();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let _ = binary(&mut ws).await;
+    let first = Instant::now();
+    let _ = time_of(&mut ws).await;
+    // A timezone write in between sends at once and does not move the schedule.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    store.set_zone(kolkata());
+    assert!(relay.notify_timezone(&client.public));
+    assert_eq!(time_of(&mut ws).await.timezone, "Asia/Kolkata");
+    // The second hourly one carries the zone the connection last carried, at the interval from the
+    // first, not from the write.
+    let second = time_of(&mut ws).await;
+    let waited = first.elapsed();
+    assert_eq!(second.timezone, "Asia/Kolkata");
+    assert!(
+        waited >= Duration::from_millis(900) && waited < Duration::from_millis(1350),
+        "{waited:?}"
+    );
+    let third = time_of(&mut ws).await;
+    assert_eq!(third.timezone, "Asia/Kolkata");
+    drop(ws);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let after_close = reads.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        after_close,
+        "nothing after the close"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_read_of_the_zone_closes_with_1011() {
+    let store = Arc::new(TestStore::default());
+    store.claim("Kitchen");
+    let (relay, addr) = start(store.clone(), fast()).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let _ = binary(&mut ws).await;
+    let _ = time_of(&mut ws).await;
+    store.fail_zone_once.store(true, Ordering::SeqCst);
+    assert!(relay.notify_timezone(&client.public));
+    assert_eq!(close_code(&mut ws).await, 1011);
 }
 
 #[tokio::test]

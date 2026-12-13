@@ -35,6 +35,14 @@ of the API takes an account id: a board the account does not own is `NotFound`.
 connected ones) and whose last hello is over 30 days old, and `released_keys` rows whose
 `reset_sent_at` is over 30 days old. A released key never sent its reset stays.
 
+## The board's timezone (spec 233)
+
+The migration `20261214000000_board_timezone.sql` gave `boards` the column `timezone` (`TEXT NOT NULL
+DEFAULT 'UTC'`, 1 to 64 bytes), so every board present and every board created later is `UTC`
+until set. `board_timezone` reads it and `set_board_timezone` writes it, both scoped to the owning
+account; `hello` also returns it. The store does not know which names are zones: the server checks
+the name against its tz database first.
+
 ## The applied screen
 
 A screen is a draft. Saving it never changes what a board runs. Applying it copies its config, the
