@@ -20,7 +20,7 @@ import type { Question } from "../src/types.ts";
 import { mockGitHub, type Route } from "./helpers/mock-github.ts";
 import { validate } from "../src/schema/validate.ts";
 import { git, repoPair, withTopDesign } from "./helpers/repo-pair.ts";
-import { script, events, spec, type Scripted, scriptedAdapter, type RouteOver, type PrOver, ghRoutes, setup, plan, impl, settled, outside, approve, fakeSystemdRun, conflicting, steps, Q, at, writes, inputOf, commitIn, head, ledgerFile, onSpec7, prBehindMain, rateLimited, dnsFailure, patchFiles, mergeMainResolved, judgedAs, UNREACHABLE, strayBranch, deletingRoutes, strayComment } from "./helpers/driver-harness.ts";
+import { script, events, spec, type Scripted, scriptedAdapter, type RouteOver, type PrOver, ghRoutes, setup, plan, impl, settled, outside, approve, fakeSystemdRun, conflicting, steps, Q, at, writes, inputOf, commitIn, head, ledgerFile, onSpec7, prBehindMain, rateLimited, dnsFailure, patchFiles, mergeMainResolved, judgedAs, UNREACHABLE, strayBranch, deletingRoutes, strayComment, watchMerges } from "./helpers/driver-harness.ts";
 
 // Spec 169 AC-8: `step` does not return its event, so the transition is passed through a spy that keeps it.
 vi.mock("../src/chain/machine.ts", async (importOriginal) => {
@@ -155,7 +155,13 @@ describe("driveChain", () => {
     const { deps, claim, gh, paths, sha } = await setup(() => ({}), (sha) => ghRoutes(sha, { merged: true }));
     const atMerge: Claim = { ...claim, state: { ...claim.state, stage: "merge", pr: { number: 9, head_sha: sha } } };
     await writeClaim(paths, atMerge);
+    const w0 = watchMerges(deps, paths);
     const r = await step(deps, atMerge);
+    // Spec 253 AC-4: an implementation merge is one store event without `pr_type`, one merges.jsonl line, one standing event.
+    expect(w0.emitted).toEqual([{ issue: 7, pr: 9, sha }]);
+    expect(w0.stored()).toEqual([expect.objectContaining({ issue: 7, pr: 9 })]);
+    expect(w0.stored()[0]).not.toHaveProperty("pr_type");
+    expect(w0.jsonl()).toBe(1);
     expect(r.claim.state.stage).toBe("done");
     expect(r.status).toBe("ended");
     expect(gh.calls.find((c) => c.method === "PUT")).toBeUndefined();

@@ -176,7 +176,23 @@
         "type": "object",
         "properties": {
           "issue": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pr_type": {
+            "enum": [
+              "spec",
+              "design",
+              "outside"
+            ]
+          },
+          "merged_by": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "pr": {
             "type": "integer"
