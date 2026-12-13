@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakeAdapter } from "../src/adapters/fake.ts";
 import { piAdapter } from "../src/adapters/pi.ts";
+import { claudeTimeoutDiagnosis } from "../src/adapters/claude.ts";
+import { validate } from "../src/schema/validate.ts";
 import { lastJsonObject, runStage, type RunnerContext, type StageRequest } from "../src/runner/run.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import type { StageDefinition } from "../src/types.ts";
@@ -233,6 +235,47 @@ describe("runStage", () => {
     expect(out.result).toBeNull();
     expect(out.usage.outcome).toBe("timeout");
   }, 20_000);
+  it("records what a timed-out run was doing, not what the kill wrote (spec 245 AC-1, AC-2)", async () => {
+    const { paths, ctx, req, root } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    const eventsFile = join(root, "tool-events.jsonl");
+    writeFileSync(eventsFile, JSON.stringify({ type: "assistant", timestamp: "2026-10-12T00:00:00Z", message: { id: "m", content: [{ type: "tool_use", id: "tu1", name: "Bash", input: {} }] } }) + "\n");
+    let t = new Date("2026-10-12T00:00:00Z").getTime();
+    const adapter = { ...fakeAdapter({ events: [], scriptPath: join(import.meta.dirname, "fixtures", "timeout-script.ts"), eventsFile }), timeoutDiagnosis: claudeTimeoutDiagnosis };
+    const dump = join(root, "deadline.txt");
+    process.env.DEADLINE_DUMP_FILE = dump;
+    const out = await runStage({ ...ctx, adapter, now: () => new Date((t += 1000)) }, { ...req, def: { ...req.def, bounds: { ...req.def.bounds, timeout_min: 1 / 60 } } });
+    delete process.env.DEADLINE_DUMP_FILE;
+    expect(out.outcome).toBe("timeout");
+    const to = out.usage.timeout!;
+    expect(Object.keys(to).sort()).toEqual(["background_running", "final_answer_at", "killed_at", "last_event_at", "last_tool", "last_tool_answered", "last_tool_at", "minutes_from_last_event"]);
+    expect(to.last_tool).toBe("Bash");
+    expect(to.last_tool_answered).toBe(false);
+    expect(Date.parse(to.last_event_at!)).toBeLessThan(Date.parse(to.killed_at));
+    expect(validate("usage-record", out.usage).ok).toBe(true);
+    expect(readFileSync(dump, "utf8")).toMatch(/^2026-10-12T00:00:\d\dZ$/);
+  }, 20_000);
+  it("sets PANELATOR_STAGE_DEADLINE to the clock plus timeout_min, and an ok run has no timeout (spec 245 AC-2, AC-7)", async () => {
+    const { paths, ctx, req, root } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    const eventsFile = join(root, "e.jsonl");
+    writeFileSync(eventsFile, "");
+    const dump = join(root, "deadline.txt");
+    process.env.DEADLINE_DUMP_FILE = dump;
+    const adapter = fakeAdapter({ events: [], result: goodPlan, scriptPath: join(import.meta.dirname, "fixtures", "deadline-script.ts"), eventsFile });
+    const out = await runStage({ ...ctx, adapter }, req);
+    delete process.env.DEADLINE_DUMP_FILE;
+    expect(out.usage).not.toHaveProperty("timeout");
+    expect(readFileSync(dump, "utf8")).toBe("2026-10-12T00:01:00Z");
+    expect(readFileSync(join(paths.runs, out.runId, "command.txt"), "utf8")).toContain("PANELATOR_STAGE_DEADLINE");
+  });
+  it("validates cost_estimated and timeout against the usage-record schema (spec 245 AC-10)", () => {
+    const base = { run_id: "r", issue: 1, stage: "s", attempt: 1, outcome: "timeout", harness: "claude", model: "m", cost_usd: 1, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 0, tool_calls: 0, wall_seconds: 1, started_at: "2026-10-12T00:00:00Z", ended_at: "2026-10-12T00:00:00Z", events_path: "p" };
+    const timeout = { killed_at: "2026-10-12T00:00:00Z", last_event_at: null, minutes_from_last_event: null, last_tool: null, last_tool_at: null, last_tool_answered: null, background_running: null, final_answer_at: null };
+    expect(validate("usage-record", { ...base, cost_estimated: true, timeout }).ok).toBe(true);
+    const { final_answer_at: _, ...lacking } = timeout;
+    expect(validate("usage-record", { ...base, timeout: lacking }).ok).toBe(false);
+  });
   it("queues findings from a result that parses but fails the output schema (AC-28)", async () => {
     const { paths, ctx, req } = setup({ result: { verdict: "ready", findings: [validFinding] } });
     await ensureStateDirs(paths);

@@ -26,6 +26,17 @@ export interface Usage {
   cache_write_tokens: number;
   turns: number;
   tool_calls: number;
+  /** Spec 245 AC-4: the cost is estimated (wholly or in part) from assistant token usage at the model's prices. */
+  cost_estimated?: true;
+}
+
+/** Spec 245 AC-3: what the stream shows of the run's state when it was killed. */
+export interface TimeoutDiagnosis {
+  last_tool: string | null;
+  last_tool_at: string | null;
+  last_tool_answered: boolean | null;
+  background_running: boolean | null;
+  final_answer_at: string | null;
 }
 
 /** Spec 061 AC-2: the stream's `api_retry` records, summarised; the full records stay in events.jsonl. */
@@ -65,6 +76,8 @@ export interface Adapter {
   buildCommand(run: StageRun): Command;
   judge(events: unknown[], exitCode: number | null, timedOut: boolean): Judgement;
   usage(events: unknown[]): Usage;
+  /** Spec 245 AC-3: the run's state at the kill, read from the events received before it. */
+  timeoutDiagnosis?(events: unknown[]): TimeoutDiagnosis;
   /** True for a record that ends one agent turn; the runner counts these against bounds.max_turns. */
   isTurnEnd?(event: unknown): boolean;
   /**

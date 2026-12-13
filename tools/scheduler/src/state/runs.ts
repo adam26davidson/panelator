@@ -7,7 +7,21 @@ import type { StatePaths } from "./paths.ts";
 
 export type RunOutcome = "ok" | "failed" | "timeout" | "bounds";
 
+/** Spec 245 AC-2: what a timed-out run was doing when it was killed. */
+export interface TimeoutRecord {
+  killed_at: string;
+  last_event_at: string | null;
+  minutes_from_last_event: number | null;
+  last_tool: string | null;
+  last_tool_at: string | null;
+  last_tool_answered: boolean | null;
+  background_running: boolean | null;
+  final_answer_at: string | null;
+}
+
 export interface UsageRecord {
+  cost_estimated?: true;
+  timeout?: TimeoutRecord;
   resumed_session_id?:string;
   resume_fallback?:string;
   run_id: string;

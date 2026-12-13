@@ -9,7 +9,7 @@ import type { Adapter, Judgement, RunOutcome, StageRun } from "../adapters/types
 import { FRESH_WITH_ANSWER_NOTE, renderReplyPrompt, renderPrompt, type StageInput } from "../stages/prompt.ts";
 import { appendFindings } from "../state/findings.ts";
 import type { StatePaths } from "../state/paths.ts";
-import { newRunId, runDir, writeUsageRecord, type UsageRecord } from "../state/runs.ts";
+import { newRunId, runDir, writeUsageRecord, type TimeoutRecord, type UsageRecord } from "../state/runs.ts";
 import type { Harness, Profile, AgentDefinition, AgentStageName } from "../types.ts";
 import { renderStandingPrompt } from '../standing/registry.ts';
 import { stageEnv } from "./credentials.ts";
@@ -143,11 +143,16 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
     if(i>=0)cmd.argv[i+1]='read,grep,find';
     else cmd.argv.splice(1,0,'--tools','read,grep,find');
   }
+  const deadline = new Date(now().getTime() + req.def.bounds.timeout_min * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  cmd.env = { ...cmd.env, PANELATOR_STAGE_DEADLINE: deadline };
   await writeFile(join(dir, "command.txt"), JSON.stringify({ argv: cmd.argv, ...(cmd.stdin === undefined ? {} : { stdin_bytes: Buffer.byteLength(cmd.stdin) }), env: Object.keys(cmd.env), cwd: req.worktree }, null, 2));
 
   const splitter = new JsonlSplitter();
   const events: unknown[] = [];
   let turnEnds = 0;
+  const arrivals: Date[] = [];
+  let killedAt: Date | null = null;
+  let eventsAtKill = 0;
   let endsWithLf = true; // nothing written yet
   // Write errors are captured, never thrown from the handler (an unhandled stream error would crash the service).
   const ioErrors: Error[] = [];
@@ -171,11 +176,13 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
           if (c.length) endsWithLf = c[c.length - 1] === 0x0a;
           for (const e of splitter.push(c)) {
             events.push(e);
+            arrivals.push(now());
             if (ctx.adapter.isTurnEnd?.(e) === true) turnEnds++;
           }
         },
         onStderrChunk: (c) => stderrOut.write(c),
         killOnEvent: () => turnEnds > req.def.bounds.max_turns,
+        onKill: () => { killedAt = now(); eventsAtKill = events.length; },
       });
     } catch (e) {
       spawnError = (e as Error).message;
@@ -242,12 +249,27 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   const endedAt = now();
   const u = ctx.adapter.usage(events);
   const wallMs = spawned?.wallMs ?? Date.now() - spawnStart;
+  let timeout: TimeoutRecord | undefined;
+  if (judgement.outcome === "timeout") {
+    const kill: Date = killedAt ?? endedAt;
+    const last: Date | null = arrivals[(killedAt ? eventsAtKill : events.length) - 1] ?? null;
+    let diag: Partial<TimeoutRecord> = {};
+    try { diag = ctx.adapter.timeoutDiagnosis?.(events.slice(0, killedAt ? eventsAtKill : events.length)) ?? {}; } catch { /* null fields */ }
+    timeout = {
+      killed_at: kill.toISOString(),
+      last_event_at: last ? last.toISOString() : null,
+      minutes_from_last_event: last ? Math.round(((kill.getTime() - last.getTime()) / 60_000) * 10) / 10 : null,
+      last_tool: diag.last_tool ?? null, last_tool_at: diag.last_tool_at ?? null, last_tool_answered: diag.last_tool_answered ?? null,
+      background_running: diag.background_running ?? null, final_answer_at: diag.final_answer_at ?? null,
+    };
+  }
   const usage: UsageRecord = {
     run_id: runId, issue: req.issue, stage: req.def.name, attempt: req.attempt, outcome: judgement.outcome, harness, model,
     ...u, wall_seconds: Math.max(0.001, wallMs / 1000), started_at: startedAt.toISOString(), ended_at: endedAt.toISOString(),
     events_path: relative(ctx.paths.root, eventsPath),
     ...((req.resume?.sessionId??req.resumedSessionId)?{resumed_session_id:req.resume?.sessionId??req.resumedSessionId}:{}),
     ...(req.resumeFallback?{resume_fallback:req.resumeFallback}:{}),
+    ...(timeout ? { timeout } : {}),
   };
   await writeUsageRecord(ctx.paths, usage);
   // Spec 013 AC-4, AC-8: the quota book sees every run; a book error never fails the run.

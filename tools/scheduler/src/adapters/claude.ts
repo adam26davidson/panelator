@@ -1,6 +1,7 @@
 import { dirname } from "node:path";
 import { DISK_FULL } from "../chain/transient.ts";
-import type { Adapter, ApiRetries, Command, Judgement, StageRun, Usage } from "./types.ts";
+import { CLAUDE_PRICES } from "./prices.ts";
+import type { Adapter, ApiRetries, Command, Judgement, StageRun, TimeoutDiagnosis, Usage } from "./types.ts";
 
 type Rec = Record<string, unknown>;
 const rec = (e: unknown): Rec => (typeof e === "object" && e !== null ? (e as Rec) : {});
@@ -17,6 +18,9 @@ export function claudeResult(events: unknown[]): Rec | null {
   const results = events.map(rec).filter((e) => e.type === "result");
   return results.length ? results[results.length - 1] : null;
 }
+
+/** Spec 245 AC-6: how long `claude -p` waits for a background task after its last turn. */
+export const BG_WAIT_CEILING_MS = 5 * 60_000;
 
 function buildCommand(run: ClaudeStageRun): Command {
   const argv = [
@@ -46,7 +50,7 @@ function buildCommand(run: ClaudeStageRun): Command {
   argv.push("--allowedTools", [...tools, writeResult].join(","));
   if(run.conversation)argv.push('--tools','Read,Glob,Grep,Write,Edit');
   // The prompt goes on stdin: a standing agent's input can pass the 128 KiB a single argument may hold (spawn E2BIG).
-  return { argv, stdin: run.prompt, env: { CI: "true", CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(run.bounds.timeout_min * 60_000) } };
+  return { argv, stdin: run.prompt, env: { CI: "true", CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(Math.min(BG_WAIT_CEILING_MS, run.bounds.timeout_min * 60_000)) } };
 }
 
 const isRetry = (e: Rec): boolean => e.type === "system" && e.subtype === "api_retry";
@@ -134,6 +138,40 @@ function runCost(events: unknown[], result: Rec, tokens: number): number | null 
   return typeof result.total_cost_usd === "number" ? result.total_cost_usd : null;
 }
 
+interface MessageUsage { model: string; input: number; output: number; cache_read: number; cache_write: number }
+
+/** Spec 245 AC-4: the usage of the last `assistant` event of each `message.id`, in order, from event index `from`. */
+function messageUsages(events: unknown[], from = 0): Map<string, MessageUsage> {
+  const out = new Map<string, MessageUsage>();
+  events.slice(from).map(rec).forEach((e, i) => {
+    if (e.type !== "assistant") return;
+    const m = rec(e.message);
+    const id = typeof m.id === "string" ? m.id : `#${from + i}`;
+    const u = rec(m.usage);
+    out.delete(id);
+    out.set(id, {
+      model: typeof m.model === "string" ? m.model : "",
+      input: Number(u.input_tokens ?? 0), output: Number(u.output_tokens ?? 0),
+      cache_read: Number(u.cache_read_input_tokens ?? 0), cache_write: Number(u.cache_creation_input_tokens ?? 0),
+    });
+  });
+  return out;
+}
+
+function estimate(msgs: Iterable<MessageUsage>): { cost: number | null; tokens: Omit<Usage, "cost_usd" | "turns" | "tool_calls">; turns: number } {
+  const tokens = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 };
+  let cost: number | null = null;
+  let turns = 0;
+  for (const m of msgs) {
+    turns++;
+    tokens.input_tokens += m.input; tokens.output_tokens += m.output;
+    tokens.cache_read_tokens += m.cache_read; tokens.cache_write_tokens += m.cache_write;
+    const p = Object.hasOwn(CLAUDE_PRICES, m.model) ? CLAUDE_PRICES[m.model] : null;
+    if (p) cost = (cost ?? 0) + (m.input * p.input + m.output * p.output + m.cache_read * p.cache_read + m.cache_write * p.cache_write) / 1e6;
+  }
+  return { cost, tokens, turns };
+}
+
 function usage(events: unknown[]): Usage {
   const assistants = events.map(rec).filter((e) => e.type === "assistant");
   const tool_calls = assistants.reduce((n, e) => {
@@ -149,22 +187,71 @@ function usage(events: unknown[]): Usage {
       cache_read_tokens: Number(u.cache_read_input_tokens ?? 0),
       cache_write_tokens: Number(u.cache_creation_input_tokens ?? 0),
     };
+    const base = runCost(events, result, Object.values(tokens).reduce((a, b) => a + b, 0));
+    const lastResult = events.map(rec).map((e) => e.type).lastIndexOf("result");
+    const after = messageUsages(events, lastResult + 1);
+    if (after.size === 0) return { cost_usd: base, ...tokens, turns: Number(result.num_turns ?? 0), tool_calls };
+    const est = estimate(after.values());
     return {
-      cost_usd: runCost(events, result, Object.values(tokens).reduce((a, b) => a + b, 0)),
-      ...tokens,
-      turns: Number(result.num_turns ?? 0),
-      tool_calls,
+      cost_usd: est.cost === null ? base : (base ?? 0) + est.cost,
+      input_tokens: tokens.input_tokens + est.tokens.input_tokens,
+      output_tokens: tokens.output_tokens + est.tokens.output_tokens,
+      cache_read_tokens: tokens.cache_read_tokens + est.tokens.cache_read_tokens,
+      cache_write_tokens: tokens.cache_write_tokens + est.tokens.cache_write_tokens,
+      turns: Number(result.num_turns ?? 0) + est.turns, tool_calls,
+      ...(est.cost === null ? {} : { cost_estimated: true as const }),
     };
   }
-  const sum = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 };
-  for (const e of assistants) {
-    const u = rec(rec(e.message).usage);
-    sum.input_tokens += Number(u.input_tokens ?? 0);
-    sum.output_tokens += Number(u.output_tokens ?? 0);
-    sum.cache_read_tokens += Number(u.cache_read_input_tokens ?? 0);
-    sum.cache_write_tokens += Number(u.cache_creation_input_tokens ?? 0);
+  const est = estimate(messageUsages(events).values());
+  return { cost_usd: est.cost, ...est.tokens, turns: est.turns, tool_calls, ...(est.cost === null ? {} : { cost_estimated: true as const }) };
+}
+
+/** Spec 245 AC-3: the run's state at the kill, from the events received before it. */
+export function claudeTimeoutDiagnosis(events: unknown[]): TimeoutDiagnosis {
+  const evs = events.map(rec);
+  let lastTool: { id: string; name: string; at: string | null } | null = null;
+  const answered = new Set<string>();
+  const bgBash = new Set<string>();
+  const started = new Map<string, { toolUseId: string | null; backgrounded: boolean }>();
+  const ended = new Set<string>();
+  const messages = new Map<string, { text: boolean; tool: boolean; at: string | null }>();
+  let anon = 0;
+  for (const e of evs) {
+    const ts = typeof e.timestamp === "string" ? e.timestamp : null;
+    if (e.type === "system" && e.subtype === "task_started" && typeof e.task_id === "string") {
+      started.set(e.task_id, { toolUseId: typeof e.tool_use_id === "string" ? e.tool_use_id : null, backgrounded: e.is_backgrounded === true });
+    } else if (e.type === "system" && e.subtype === "task_notification" && typeof e.task_id === "string") ended.add(e.task_id);
+    const m = rec(e.message);
+    const content = Array.isArray(m.content) ? m.content.map(rec) : [];
+    if (e.type === "assistant") {
+      const id = typeof m.id === "string" ? m.id : `anon${anon++}`;
+      const g = messages.get(id) ?? { text: false, tool: false, at: null };
+      for (const b of content) {
+        if (b.type === "text") g.text = true;
+        if (b.type === "tool_use") {
+          g.tool = true;
+          if (typeof b.id === "string") {
+            lastTool = { id: b.id, name: String(b.name ?? ""), at: ts };
+            if (b.name === "Bash" && rec(b.input).run_in_background === true) bgBash.add(b.id);
+          }
+        }
+      }
+      g.at = ts;
+      messages.delete(id);
+      messages.set(id, g);
+    } else if (e.type === "user") {
+      for (const b of content) if (b.type === "tool_result" && typeof b.tool_use_id === "string") answered.add(b.tool_use_id);
+    }
   }
-  return { cost_usd: null, ...sum, turns: assistants.length, tool_calls };
+  const background = [...started].some(([id, t]) => !ended.has(id) && (t.backgrounded || (t.toolUseId !== null && bgBash.has(t.toolUseId))));
+  const finals = [...messages.values()].filter((g) => g.text && !g.tool);
+  return {
+    last_tool: lastTool?.name ?? null,
+    last_tool_at: lastTool?.at ?? null,
+    last_tool_answered: lastTool ? answered.has(lastTool.id) : false,
+    background_running: background,
+    final_answer_at: finals.length ? finals[finals.length - 1].at : null,
+  };
 }
 
 const REFUSAL_PREFIX = "The command was not started:";
@@ -198,4 +285,4 @@ export function claudeHostRefusal(events: unknown[]): string | null {
   return DISK_FULL;
 }
 
-export const claudeAdapter: Adapter = { harness: "claude", buildCommand, judge, usage, hostRefusal: claudeHostRefusal, probeCommand };
+export const claudeAdapter: Adapter = { harness: "claude", buildCommand, judge, usage, timeoutDiagnosis: claudeTimeoutDiagnosis, hostRefusal: claudeHostRefusal, probeCommand };

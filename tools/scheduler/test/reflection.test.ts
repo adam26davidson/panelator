@@ -109,6 +109,21 @@ describe("reflection input (spec 028 AC-5)", () => {
     db.close();
   });
 
+  it("carries cost_estimated and timeout on a run entry that has them (spec 245 AC-9)", async () => {
+    const paths = await world();
+    const timeout = { killed_at: "2026-11-04T03:00:00.000Z", last_event_at: null, minutes_from_last_event: null, last_tool: "Bash", last_tool_at: null, last_tool_answered: false, background_running: false, final_answer_at: null };
+    await record(paths, "run.ended", "2026-11-04T03:00:00.000Z", { run_id: "a", issue: 9, attempt: 1, harness: "claude", input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 0, tool_calls: 0, wall_seconds: 1, started_at: "2026-11-04T02:00:00.000Z", ended_at: "2026-11-04T03:00:00.000Z", events_path: "p", stage: "implement", model: "m", outcome: "timeout", cost_usd: 1.5, cost_estimated: true, timeout }, { issue: 9, run_id: "a" });
+    await record(paths, "run.ended", "2026-11-04T04:00:00.000Z", { run_id: "b", issue: 9, attempt: 1, harness: "claude", input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 0, tool_calls: 0, wall_seconds: 1, started_at: "2026-11-04T02:00:00.000Z", ended_at: "2026-11-04T03:00:00.000Z", events_path: "p", stage: "fix", model: "m", outcome: "ok", cost_usd: 1 }, { issue: 9, run_id: "b" });
+    const { openIndex } = await import("../src/events/index.ts");
+    const db = openIndex(paths, { readOnly: true });
+    const t = timeline(db, 9);
+    db.close();
+    expect(t.runs[0]).toMatchObject({ cost_usd: 1.5, cost_estimated: true, timeout });
+    expect(t.runs[1]).not.toHaveProperty("cost_estimated");
+    expect(t.runs[1]).not.toHaveProperty("timeout");
+    expect(t.total_cost_usd).toBe(2.5);
+  });
+
   it("carries the review counts on a timeline's review entries, null without them (spec 234 AC-7)", async () => {
     const paths = await world();
     const base = { pr: 1, head_sha: "h", verdict: "changes_requested", findings: 2, criteria_failed: [], independent: true, reviewer_model: "m", security: false };
