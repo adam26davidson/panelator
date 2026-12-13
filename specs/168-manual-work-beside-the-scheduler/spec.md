@@ -64,6 +64,8 @@ person waits for its chain to end. This spec adds no takeover path.
 
 ### 1.2 What a manual PR skips (the open point)
 
+> Amended by [253-every-merge-recorded-run-cost-and-rework-corrected](../253-every-merge-recorded-run-cost-and-rework-corrected/spec.md) AC-5: a manual merge is now recorded as a `merge` event with `pr_type: "outside"`, while the metrics read only merges that complete an issue and the shortlist still reads only `merges.jsonl`.
+
 Checked on 2026-12-07 against the code and the repository's settings:
 
 | Control | Runs for a chain's PR | Runs for a manual PR |
@@ -196,7 +198,7 @@ maintainer.
      are fixed.
   6. A manual merge that changes `tools/scheduler/` or `agents/` makes the
      scheduler restart itself once its running stages end. This is expected.
-- AC-7. **What a manual PR skips.** The same section states that:
+- AC-7. Amended by [253-every-merge-recorded-run-cost-and-rework-corrected](../253-every-merge-recorded-run-cost-and-rework-corrected/spec.md) AC-5: a manual merge still writes no `merges.jsonl` line but is recorded as a `merge` event with `pr_type: "outside"`, and `AGENTS.md` says so. **What a manual PR skips.** The same section states that:
   - a manual PR gets neither the review stage nor the security review of a
     sensitive diff, because both run only inside a chain;
   - GitHub's branch protection on `main` requires only the `test` check, and
@@ -207,7 +209,7 @@ maintainer.
     maintainer, who is the PR's only review, and it follows the same rules on
     `docs/charter.md` and the protected decisions as any agent (delivery-system
     design section 5).
-- AC-8. **A manual merge is not recorded.** Given a PR merged on GitHub other
+- AC-8. Amended by [253-every-merge-recorded-run-cost-and-rework-corrected](../253-every-merge-recorded-run-cost-and-rework-corrected/spec.md) AC-5: a PR merged other than by a chain's merge step is recorded as a `merge` event with `pr_type: "outside"`, and still gets no `merges.jsonl` line. **A manual merge is not recorded.** Given a PR merged on GitHub other
   than by a chain's merge step, then the scheduler appends no line to
   `merges.jsonl` and records no `merge` event. This is today's behaviour, kept
   by decision (section 1.2). No code changes for it.

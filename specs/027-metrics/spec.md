@@ -63,7 +63,7 @@ window, on demand. The design's seed set ships as the first definitions, and
   may read the table of spec 026 AC-3 only: a query naming another table, or any
   statement other than one `SELECT` (or `WITH ... SELECT`), is rejected by
   the loader, and the index is opened read-only for metrics.
-- AC-2. **The seed set ships.** The repository carries these five
+- AC-2. Amended by [253-every-merge-recorded-run-cost-and-rework-corrected](../253-every-merge-recorded-run-cost-and-rework-corrected/spec.md) AC-8: `rework_per_merge` counts a rescue once per rescue run and leaves out `chain_error` transitions, transitions into `waiting` or `released`, and restarts of `fix` from `waiting`. **The seed set ships.** The repository carries these five
   definitions, each with its rationale, computed per ISO week:
   - `issue_to_merge_days` (speed, lower): median days from the issue's
     `validated` labelling (`validated_at` of its first `issue.eligible` payload,
