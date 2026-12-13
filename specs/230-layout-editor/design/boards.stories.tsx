@@ -129,8 +129,8 @@ function BoardsView({ view }: { view: ViewState }) {
         <div role="status" className="flex max-w-reading flex-col gap-3 rounded-md border-(length:--line) border-border bg-surface p-4 tablet:p-6">
           <p className="text-lg font-bold leading-tight">No boards yet</p>
           <p>
-            A board appears here once it connects to this backend. Point the board at this backend's relay address and
-            switch it on; this list checks again every 15 seconds.
+            A board appears here once it is claimed into this account, not once it connects. Switch the board on, claim
+            it with its code, and this list checks again every 15 seconds.
           </p>
         </div>
       ) : (
@@ -172,7 +172,7 @@ export const Default = () => render({ state: "list", boards: BOARDS });
 /** `loading`: the list's place, two placeholder rows; the heading says what is loading. */
 export const Loading = () => render({ state: "loading" });
 
-/** `empty`: no board has connected to this backend. */
+/** `empty`: no board has been claimed into this account. */
 export const Empty = () => render({ state: "empty" });
 
 /** `failed`: the backend unreachable, the error's message, the control that loads again. */

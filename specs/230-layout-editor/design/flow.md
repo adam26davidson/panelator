@@ -52,7 +52,7 @@ Home ──"Edit a board's screen"──▶ boards ──board name──▶ edi
 | Home | the link `Edit a board's screen` | `boards` (`/boards`) |
 | `boards` `list` | a board's name | `editor` (`/boards/<id>`), screen chosen by AC-6 |
 | `boards` `failed` | `Load again` | `boards` `loading`, then `list`, `empty` or `failed` |
-| `boards` `empty` | a board connects (the 15 s refresh) | `boards` `list` |
+| `boards` `empty` | a board is claimed into this account (the 15 s refresh) | `boards` `list` |
 | `editor` (every state but `not-found` and `failed`) | the board's name, `‹ <board>` | `boards` (asks first when there are unsaved changes) |
 | `editor` `not-found` | `All boards` | `boards` |
 | `editor` `failed` | `Load again` | `editor` `loading` |
@@ -113,8 +113,8 @@ States:
 - `loading`: the group heading reads `Loading boards…`, two placeholder rows (`--color-raised`
   bars), `aria-busy` on the section.
 - `empty`: in place of the list, a surface box: **`No boards yet`** / `A board appears here once it
-  connects to this backend. Point the board at this backend's relay address and switch it on; this
-  list checks again every 15 seconds.` (`role="status"`).
+  is claimed into this account, not once it connects. Switch the board on, claim it with its code,
+  and this list checks again every 15 seconds.` (`role="status"`).
 - `failed` (`role="alert"`): eyebrow `Backend unreachable` (danger), title `The boards could not be
   loaded`, `The app could not reach the backend. Check that it is running, then load the list
   again.`, `What the app was told` over the error's code and message in a mono box
