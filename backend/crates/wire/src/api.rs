@@ -6,7 +6,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Panel, Problem, ScreenConfig, WidgetManifest};
+use crate::{Panel, Problem, ScreenConfig, WidgetManifest, timezone_problems};
 
 /// `GET /api/v0/boards`: every board, ordered by name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -224,6 +224,70 @@ pub struct FactoryResetResult {
     /// True when the reset was handed to an open connection; false when the board gets it on its
     /// next connection.
     pub sent: bool,
+}
+
+/// A board's timezone, as `GET` answers and `PUT` takes it (spec 233 AC-6, AC-7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoardTimezone {
+    /// An IANA zone name of the backend's tz database: 1 to 64 bytes of `[A-Za-z0-9/_+-]`.
+    #[schemars(length(min = 1, max = 64), regex(pattern = r"^[A-Za-z0-9/_+-]+$"))]
+    pub timezone: String,
+}
+
+impl BoardTimezone {
+    /// Checks the zone name's limits (not that the tz database has it).
+    ///
+    /// # Errors
+    /// Every problem found.
+    pub fn validate(&self) -> Result<(), Vec<Problem>> {
+        let problems = timezone_problems("/timezone", &self.timezone);
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems)
+        }
+    }
+}
+
+/// The answer to `PUT /api/v0/boards/{board}/timezone` (spec 233 AC-7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimezoneResult {
+    /// The timezone now set.
+    pub timezone: String,
+    /// True when `time` was handed to an open connection; false when the board gets it when it
+    /// next connects.
+    pub sent: bool,
+}
+
+/// `GET /api/v0/timezones`: every zone name the backend accepts, in byte order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimezoneList {
+    /// The zones.
+    pub zones: Vec<TimezoneZone>,
+}
+
+/// An integer from -86400 to 86400 without the `int32` format, which JSON Schema validators refuse.
+fn utc_offset_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "description": "The offset from UTC in seconds, east positive.",
+        "type": "integer",
+        "minimum": -86400,
+        "maximum": 86400
+    })
+}
+
+/// A zone and its offset from UTC at the time of the request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimezoneZone {
+    /// The zone name.
+    pub name: String,
+    /// The offset from UTC in seconds, east positive.
+    #[schemars(schema_with = "utc_offset_schema")]
+    pub utc_offset_s: i32,
 }
 
 /// The body of every failure.

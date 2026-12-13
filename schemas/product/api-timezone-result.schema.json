@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TimezoneResult",
+  "description": "The answer to `PUT /api/v0/boards/{board}/timezone` (spec 233 AC-7).",
+  "type": "object",
+  "properties": {
+    "sent": {
+      "description": "True when `time` was handed to an open connection; false when the board gets it when it\nnext connects.",
+      "type": "boolean"
+    },
+    "timezone": {
+      "description": "The timezone now set.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "timezone",
+    "sent"
+  ]
+}

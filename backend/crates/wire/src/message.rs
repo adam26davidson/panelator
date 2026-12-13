@@ -188,6 +188,92 @@ pub enum BackendMessage {
     Claimed(Claimed),
     /// The board is to wipe itself.
     FactoryReset,
+    /// The backend's time and the board's timezone (spec 233 AC-1).
+    Time(Time),
+}
+
+/// The longest zone name a `time` carries, in bytes.
+pub const MAX_TIMEZONE_BYTES: usize = 64;
+/// The longest rule a `time` carries, in bytes.
+pub const MAX_TZ_RULE_BYTES: usize = 64;
+/// The largest `unix_ms`: 2^53 - 1, so the JSON form is exact in a browser.
+pub const MAX_UNIX_MS: u64 = 9_007_199_254_740_991;
+
+/// Whether `text` is a zone name by the limits of `time`: `^[A-Za-z0-9/_+-]+$`, at most 64 bytes.
+#[must_use]
+pub fn is_zone_name(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_TIMEZONE_BYTES
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'+' | b'-'))
+}
+
+/// The problems of `text` as a zone name, at `pointer`.
+#[must_use]
+pub fn timezone_problems(pointer: &str, text: &str) -> Vec<Problem> {
+    let mut problems = Problems::default();
+    problems.bytes(pointer, text, 1, MAX_TIMEZONE_BYTES);
+    if !text
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'+' | b'-'))
+    {
+        problems.push(pointer, "must match ^[A-Za-z0-9/_+-]+$");
+    }
+    problems.0
+}
+
+/// The time at the backend and the board's timezone with its POSIX TZ rule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Time {
+    /// Milliseconds since 1970-01-01T00:00:00Z, leap seconds not counted: 0 to 2^53 - 1.
+    #[schemars(schema_with = "unix_ms_schema")]
+    pub unix_ms: u64,
+    /// The board's timezone as an IANA zone name: 1 to 64 bytes of `[A-Za-z0-9/_+-]`.
+    #[schemars(length(min = 1, max = 64), regex(pattern = r"^[A-Za-z0-9/_+-]+$"))]
+    pub timezone: String,
+    /// The zone's POSIX TZ rule: 1 to 64 bytes, each 0x21 to 0x7e.
+    #[schemars(length(min = 1, max = 64), regex(pattern = r"^[!-~]+$"))]
+    pub rule: String,
+}
+
+/// An integer from 0 to 2^53 - 1 without the `uint64` format, which JSON Schema validators refuse.
+fn unix_ms_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "description": "Milliseconds since 1970-01-01T00:00:00Z, leap seconds not counted: 0 to 2^53 - 1.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9_007_199_254_740_991_u64
+    })
+}
+
+impl Time {
+    /// Checks every limit of a `time`.
+    ///
+    /// # Errors
+    /// Every problem found.
+    pub fn validate(&self) -> Result<(), Vec<Problem>> {
+        let mut problems = Problems::default();
+        if self.unix_ms > MAX_UNIX_MS {
+            problems.push(
+                "/unix_ms",
+                format!(
+                    "must be an integer from 0 to {MAX_UNIX_MS}, is {}",
+                    self.unix_ms
+                ),
+            );
+        }
+        problems
+            .0
+            .extend(timezone_problems("/timezone", &self.timezone));
+        problems.bytes("/rule", &self.rule, 1, MAX_TZ_RULE_BYTES);
+        if !self.rule.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+            problems.push("/rule", "must hold only the bytes 0x21 to 0x7e");
+        }
+        problems.finish()
+    }
 }
 
 /// A challenge: 32 random bytes.
@@ -742,6 +828,16 @@ pub fn decode_backend_message(bytes: &[u8]) -> Result<BackendMessage, DecodeErro
         "factory_reset" => {
             f.finish()?;
             Ok(BackendMessage::FactoryReset)
+        }
+        "time" => {
+            let time = Time {
+                unix_ms: f.int("unix_ms", "an integer from 0 to 9007199254740991")?,
+                timezone: f.text("timezone")?,
+                rule: f.text("rule")?,
+            };
+            f.finish()?;
+            time.validate().map_err(DecodeError::Limit)?;
+            Ok(BackendMessage::Time(time))
         }
         _ => Err(DecodeError::UnknownType(name)),
     }
