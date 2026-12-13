@@ -218,7 +218,7 @@ panelator button state=released held_ms=<n>
 panelator reset source=<relay|button> nvs=<ok|failed> storage=<ok|failed|none>
 ```
 
-The status line gains at its end `setup=<none|portal|code|claimed|reset>` and `msg_refused=<n>`. `claim state=code` is printed for each `claim_code` and `claim state=claimed` for each `claimed`; `setup screen=` when the choice changes between a setup screen and anything else. No line holds a private key, a nonce, a signature, a claim code, a board name, the portal's password or a network name, password or address entered in the portal.
+The status line gains at its end `setup=<none|portal|code|claimed|reset>` and `msg_refused=<n>`. `claim state=code` is printed for each `claim_code` and `claim state=claimed` for each `claimed`; `setup screen=` on every change of the choice, from one setup screen to another included. No line holds a private key, a nonce, a signature, a claim code, a board name, the portal's password or a network name, password or address entered in the portal.
 
 The status line carries `net=<off|down|wifi|up> connects=<n> rx=<n> rx_bytes=<n> rx_malformed=<n> tx=<n> tx_bytes=<n> tx_skipped=<n>`, all counted since boot (followed by the fields of spec 224 and spec 235). No line holds the network's name, the passphrase, the CA or a frame's content; the WiFi driver's own log lines, which name the network, are off.
 

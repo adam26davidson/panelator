@@ -231,12 +231,16 @@ static void test_form_reader(void) {
   TEST_ASSERT_EQUAL_INT(PC_FORM_READ_UNKNOWN_FIELD, read_form("ssid=a&", &f));
   TEST_ASSERT_EQUAL_INT(PC_FORM_READ_UNKNOWN_FIELD, read_form("ssid=a&&pass=b", &f));
   TEST_ASSERT_EQUAL_INT(PC_FORM_READ_UNKNOWN_FIELD, read_form("ss%69d=a", &f));
-  /* a value longer than its field holds at all */
+  /* a value longer than its field is read, cut and marked (test_form_over checks it); a body over its limit is not */
   char body[PC_FORM_BODY_MAX + 8U];
   (void)snprintf(body, sizeof body, "ssid=%s", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-  TEST_ASSERT_EQUAL_INT(PC_FORM_READ_TOO_LONG, read_form(body, &f));
+  TEST_ASSERT_EQUAL_INT(PC_FORM_READ_OK, read_form(body, &f));
+  TEST_ASSERT_TRUE(f.ssid_over);
   (void)snprintf(body, sizeof body, "ssid=%s", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
   TEST_ASSERT_EQUAL_INT(PC_FORM_READ_OK, read_form(body, &f));
+  TEST_ASSERT_FALSE(f.ssid_over);
+  (void)snprintf(body, sizeof body, "ssid=%s%%", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  TEST_ASSERT_EQUAL_INT(PC_FORM_READ_BAD_ENCODING, read_form(body, &f));
   memset(body, 'a', sizeof body);
   TEST_ASSERT_EQUAL_INT(PC_FORM_READ_TOO_LONG, pc_form_read(body, PC_FORM_BODY_MAX + 1U, &f));
   /* an exact-size buffer is read without going past it */
@@ -246,6 +250,68 @@ static void test_form_reader(void) {
   memcpy(exact, "ssid=a%2", 8);
   TEST_ASSERT_EQUAL_INT(PC_FORM_READ_BAD_ENCODING, pc_form_read((const char*)exact, 8, &f));
   free(exact);
+}
+
+/* A body of prefix and n copies of unit. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void over_body(char* body, size_t cap, const char* prefix, char unit, size_t n) {
+  size_t at = (size_t)snprintf(body, cap, "%s", prefix);
+  for (size_t i = 0; i < n && at + 1U < cap; i++) {
+    body[at++] = unit;
+  }
+  body[at] = '\0';
+}
+
+/* Each field one byte over its limit: the read keeps the values, the check names the field (spec 235 AC-8). */
+static void test_form_over(void) {
+  char body[PC_FORM_BODY_MAX + 1U];
+  pc_form_t f;
+  pc_form_relay_t r;
+  /* ssid: 33 bytes; then 31 characters, two of them two bytes in UTF-8, cut at a whole character */
+  over_body(body, sizeof body, "backend=b.example&ssid=", 'a', 33);
+  TEST_ASSERT_EQUAL_INT(PC_FORM_READ_OK, read_form(body, &f));
+  TEST_ASSERT_TRUE(f.ssid_over);
+  TEST_ASSERT_EQUAL_size_t(32, strlen(f.ssid));
+  TEST_ASSERT_EQUAL_STRING("b.example", f.backend);
+  TEST_ASSERT_EQUAL_INT(PC_FORM_BAD_SSID, pc_form_check(&f, "d.example", &r));
+  over_body(body, sizeof body, "ssid=%C3%A9%C3%A9", 'a', 29);
+  TEST_ASSERT_EQUAL_INT(PC_FORM_READ_OK, read_form(body, &f));
+  TEST_ASSERT_TRUE(f.ssid_over);
+  TEST_ASSERT_EQUAL_size_t(32, strlen(f.ssid));
+  TEST_ASSERT_EQUAL_INT(PC_FORM_BAD_SSID, pc_form_check(&f, "d.example", &r));
+  over_body(body, sizeof body, "ssid=", 'a', 31);
+  (void)snprintf(body + strlen(body), sizeof body - strlen(body), "%s", "%C3%A9");
+  TEST_ASSERT_EQUAL_INT(PC_FORM_READ_OK, read_form(body, &f));
+  TEST_ASSERT_TRUE(f.ssid_over);
+  TEST_ASSERT_EQUAL_size_t(31, strlen(f.ssid));
+  over_body(body, sizeof body, "ssid=", 'a', 30);
+  (void)snprintf(body + strlen(body), sizeof body - strlen(body), "%s", "%E2%82%AC");
+  TEST_ASSERT_EQUAL_INT(PC_FORM_READ_OK, read_form(body, &f));
+  TEST_ASSERT_EQUAL_size_t(30, strlen(f.ssid));
+  over_body(body, sizeof body, "ssid=", 'a', 29);
+  (void)snprintf(body + strlen(body), sizeof body - strlen(body), "%s", "%E2%82%AC");
+  TEST_ASSERT_EQUAL_INT(PC_FORM_READ_OK, read_form(body, &f));
+  TEST_ASSERT_FALSE(f.ssid_over);
+  TEST_ASSERT_EQUAL_size_t(32, strlen(f.ssid));
+  /* pass: 64 bytes (a 64-hex PSK) */
+  over_body(body, sizeof body, "ssid=Net&backend=b.example&pass=", '0', 64);
+  TEST_ASSERT_EQUAL_INT(PC_FORM_READ_OK, read_form(body, &f));
+  TEST_ASSERT_TRUE(f.pass_over);
+  TEST_ASSERT_EQUAL_STRING("Net", f.ssid);
+  TEST_ASSERT_EQUAL_STRING("b.example", f.backend);
+  TEST_ASSERT_EQUAL_INT(PC_FORM_BAD_PASS, pc_form_check(&f, "d.example", &r));
+  over_body(body, sizeof body, "ssid=Net&pass=", '0', 63);
+  TEST_ASSERT_EQUAL_INT(PC_FORM_READ_OK, read_form(body, &f));
+  TEST_ASSERT_FALSE(f.pass_over);
+  TEST_ASSERT_EQUAL_INT(PC_FORM_OK, pc_form_check(&f, "d.example", &r));
+  /* backend: 256 bytes */
+  over_body(body, sizeof body, "ssid=Net&backend=", 'b', 256);
+  TEST_ASSERT_EQUAL_INT(PC_FORM_READ_OK, read_form(body, &f));
+  TEST_ASSERT_TRUE(f.backend_over);
+  TEST_ASSERT_EQUAL_STRING("Net", f.ssid);
+  TEST_ASSERT_EQUAL_size_t(PC_FORM_BACKEND_MAX, strlen(f.backend));
+  TEST_ASSERT_EQUAL_INT(PC_FORM_BAD_BACKEND, pc_form_check(&f, "d.example", &r));
+  TEST_ASSERT_EQUAL_STRING("backend", pc_form_check_field(PC_FORM_BAD_BACKEND));
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
@@ -663,6 +729,7 @@ int main(void) {
   RUN_TEST(test_dns_random_packets);
   RUN_TEST(test_form_reader);
   RUN_TEST(test_form_checks);
+  RUN_TEST(test_form_over);
   RUN_TEST(test_relay_url_forms);
   RUN_TEST(test_relay_url_limits);
   RUN_TEST(test_form_random_bodies);

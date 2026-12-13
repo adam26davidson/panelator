@@ -12,9 +12,33 @@ static int hex_value(char c) {
   return c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
 }
 
-/* Percent-decodes text[0..n) into out (capacity cap, terminating NUL included). */
-static pc_form_read_t decode(const char* text, size_t n, char* out, size_t cap) {
+/* Cuts a value that overflowed its field back to a whole UTF-8 character: a lead byte whose sequence the cut broke
+ * goes, with the continuation bytes after it. */
+static size_t utf8_cut(const char* out, size_t at) {
+  size_t start = at;
+  while (start > 0U && ((unsigned char)out[start - 1U] & 0xC0U) == 0x80U && at - start < 3U) {
+    start--;
+  }
+  if (start == 0U) {
+    return at;
+  }
+  const unsigned char lead = (unsigned char)out[start - 1U];
+  size_t need = 1U;
+  if ((lead & 0xE0U) == 0xC0U) {
+    need = 2U;
+  } else if ((lead & 0xF0U) == 0xE0U) {
+    need = 3U;
+  } else if ((lead & 0xF8U) == 0xF0U) {
+    need = 4U;
+  }
+  return need > 1U && at - (start - 1U) < need ? start - 1U : at;
+}
+
+/* Percent-decodes text[0..n) into out (capacity cap, terminating NUL included). A value too long for out is cut and
+ * *over set; the rest is still read for its encoding. */
+static pc_form_read_t decode(const char* text, size_t n, char* out, size_t cap, bool* over) {
   size_t at = 0;
+  *over = false;
   for (size_t i = 0; i < n; i++) {
     char c = text[i];
     if (c == '+') {
@@ -35,9 +59,13 @@ static pc_form_read_t decode(const char* text, size_t n, char* out, size_t cap) 
       return PC_FORM_READ_BAD_ENCODING;
     }
     if (at + 1U >= cap) {
-      return PC_FORM_READ_TOO_LONG;
+      *over = true;
+    } else if (!*over) {
+      out[at++] = c;
     }
-    out[at++] = c;
+  }
+  if (*over) {
+    at = utf8_cut(out, at);
   }
   out[at] = '\0';
   return PC_FORM_READ_OK;
@@ -61,20 +89,24 @@ pc_form_read_t pc_form_read(const char* body, size_t length, pc_form_t* form) {
     }
     char* target = NULL;
     size_t cap = 0;
+    bool* over = NULL;
     size_t which = 3;
     const size_t name_len = eq - at;
     if (name_len == 4U && memcmp(body + at, "ssid", 4) == 0) {
       which = 0;
       target = form->ssid;
       cap = sizeof form->ssid;
+      over = &form->ssid_over;
     } else if (name_len == 4U && memcmp(body + at, "pass", 4) == 0) {
       which = 1;
       target = form->pass;
       cap = sizeof form->pass;
+      over = &form->pass_over;
     } else if (name_len == 7U && memcmp(body + at, "backend", 7) == 0) {
       which = 2;
       target = form->backend;
       cap = sizeof form->backend;
+      over = &form->backend_over;
     }
     if (which == 3U) {
       /* A name that is itself percent-encoded is no known field either. */
@@ -85,7 +117,7 @@ pc_form_read_t pc_form_read(const char* body, size_t length, pc_form_t* form) {
     }
     seen[which] = true;
     const size_t value_at = eq < end ? eq + 1U : end;
-    const pc_form_read_t r = decode(body + value_at, end - value_at, target, cap);
+    const pc_form_read_t r = decode(body + value_at, end - value_at, target, cap, over);
     if (r != PC_FORM_READ_OK) {
       return r;
     }
@@ -149,12 +181,15 @@ bool pc_form_relay_url(const char* backend, pc_form_relay_t* relay) {
 
 pc_form_check_t pc_form_check(const pc_form_t* form, const char* default_backend, pc_form_relay_t* relay) {
   const size_t ssid_len = strlen(form->ssid);
-  if (ssid_len < 1U || ssid_len > PC_NET_SSID_MAX) {
+  if (form->ssid_over || ssid_len < 1U || ssid_len > PC_NET_SSID_MAX) {
     return PC_FORM_BAD_SSID;
   }
   const size_t pass_len = strlen(form->pass);
-  if (pass_len != 0U && (pass_len < PC_NET_PASS_MIN || pass_len > PC_NET_PASS_MAX)) {
+  if (form->pass_over || (pass_len != 0U && (pass_len < PC_NET_PASS_MIN || pass_len > PC_NET_PASS_MAX))) {
     return PC_FORM_BAD_PASS;
+  }
+  if (form->backend_over) {
+    return PC_FORM_BAD_BACKEND;
   }
   const char* backend = form->backend;
   if (backend[0] == '\0') {

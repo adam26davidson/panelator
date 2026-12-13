@@ -192,9 +192,8 @@ static void render_task(void* arg) {
     setup_read(&state);
     const pc_setup_screen_t screen = choose(&state, widgets);
     if (screen != shown) {
-      if (screen == PC_SETUP_NONE || shown == PC_SETUP_NONE) {
-        print_choice(screen);
-      }
+      /* Every change of the choice, setup to setup included (code to claimed, portal to reset). */
+      print_choice(screen);
       shown = screen;
       drawn.valid = false;
       atomic_store(&s_choice, (int)screen);

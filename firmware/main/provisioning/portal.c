@@ -50,6 +50,9 @@ static httpd_handle_t s_http;
 static atomic_bool s_dns_stop;
 static StaticSemaphore_t s_dns_exited_memory;
 static SemaphoreHandle_t s_dns_exited;
+static StaticSemaphore_t s_dns_ready_memory;
+static SemaphoreHandle_t s_dns_ready; /* given once the socket is bound, or has failed */
+static atomic_bool s_dns_bound;
 static char s_line[PC_LINE_MAX];
 
 static void print(int length) {
@@ -66,6 +69,8 @@ static void dns_task(void* arg) {
   const struct timeval timeout = {.tv_sec = 0, .tv_usec = 500000};
   if (sock >= 0 && bind(sock, (const struct sockaddr*)&local, sizeof local) == 0 &&
       setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) == 0) {
+    atomic_store(&s_dns_bound, true);
+    (void)xSemaphoreGive(s_dns_ready);
     uint8_t query[DNS_BUFFER];
     uint8_t reply[PC_DNS_MAX_REPLY];
     while (!atomic_load(&s_dns_stop)) {
@@ -82,6 +87,7 @@ static void dns_task(void* arg) {
     }
   } else {
     ESP_LOGW(TAG, "dns socket: errno %d", errno);
+    (void)xSemaphoreGive(s_dns_ready);
   }
   if (sock >= 0) {
     (void)close(sock);
@@ -90,10 +96,21 @@ static void dns_task(void* arg) {
   vTaskDelete(NULL);
 }
 
+/* True once the DNS task's socket is bound (spec 235 AC-6): a task that could not bind has exited by then. */
 static bool dns_start(void) {
   s_dns_exited = xSemaphoreCreateBinaryStatic(&s_dns_exited_memory);
+  s_dns_ready = xSemaphoreCreateBinaryStatic(&s_dns_ready_memory);
   atomic_store(&s_dns_stop, false);
-  return task_create(&k_tasks[TASK_DNS], dns_task, NULL, NULL);
+  atomic_store(&s_dns_bound, false);
+  if (!task_create(&k_tasks[TASK_DNS], dns_task, NULL, NULL)) {
+    return false;
+  }
+  (void)xSemaphoreTake(s_dns_ready, portMAX_DELAY);
+  if (!atomic_load(&s_dns_bound)) {
+    (void)xSemaphoreTake(s_dns_exited, portMAX_DELAY);
+    return false;
+  }
+  return true;
 }
 
 static void dns_stop(void) {
