@@ -273,24 +273,17 @@ changed through the backend's API.
 - `specs/231-backend-accounts-and-login/spec.md` (issue #442)
 - `specs/232-board-identity-and-claiming/spec.md` (issue #443)
 - `specs/235-firmware-provisioning/spec.md` (issue #444)
-- planned: web-login-and-boards
-  title: Web app: login, claiming a board by its code, and the account's boards
-  brief: Milestone 3 (product spec 5.1, 4, 12.3). Login screens for the three methods, a claim flow that
-    takes the code shown on the panel, a list of the account's boards with name, firmware version and
-    connection state, the editor of `layout-editor` opened per board, a factory-reset action and
-    delete-account. Its UI design covers these screens at the three viewports.
-  after: specs/232-board-identity-and-claiming/spec.md, specs/230-layout-editor/spec.md
-  class: class:product
+- `specs/241-web-login-and-boards/spec.md` (issue #445)
 - planned: web-board-timezone
   title: Web app: a board's timezone setting, with the browser's own zone offered first
   brief: Milestone 3 (product spec 7, 11; design-tree R3.Q8; design section 7). In the account's board
-    view of `web-login-and-boards`, a board's timezone shown and changed through the API of
+    settings page of `specs/241-web-login-and-boards/spec.md` (its AC-10), a board's timezone shown and changed through the API of
     `backend-board-time`: a searchable list of the tz database's zone names with each zone's current
     offset, the browser's own zone offered first, and the board's local time shown beside the choice so
     the owner sees what the clock will show. A board still on `UTC` shows a hint offering the browser's
     zone. Saving sends the time and rule to a connected board at once (the backend's part). Its UI design
     covers the setting at the three viewports.
-  after: specs/233-backend-board-time/spec.md, web-login-and-boards
+  after: specs/233-backend-board-time/spec.md, specs/241-web-login-and-boards/spec.md
   class: class:product
 - planned: hil-provision-claim-push
   title: End-to-end on the rig: provision, claim, push a screen, see the frame
@@ -299,7 +292,7 @@ changed through the backend's API.
     screen with the clock, and checks the board's frame against the golden frame. It adds what the
     harness needs to drive the portal and read a frame, and writes the first full run up in `dev-logs/`.
     It changes no product behaviour; a defect it finds is a finding for the child that owns it.
-  after: specs/235-firmware-provisioning/spec.md, web-login-and-boards
+  after: specs/235-firmware-provisioning/spec.md, specs/241-web-login-and-boards/spec.md
   class: class:product
 - planned: abi-fonts-and-host-animations
   title: Widget ABI 0.2: Unifont, truffle-shuffle and the host's scroll and fade
