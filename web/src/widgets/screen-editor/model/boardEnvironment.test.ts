@@ -1,10 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boardEnvironment, type ZoneState } from "./boardEnvironment";
 
 const JAN = Date.parse("2026-01-15T12:00:00Z");
 const JUL = Date.parse("2026-07-15T12:00:00Z");
 const SWITCH_BEFORE = Date.parse("2026-03-29T00:59:59.999Z");
 const SWITCH_AT = Date.parse("2026-03-29T01:00:00Z");
+
+// The browser's zone is America/New_York (spec 249 AC-6): west 300 minutes in winter, 240 in summer.
+beforeEach(() => {
+  vi.spyOn(Date.prototype, "getTimezoneOffset").mockImplementation(function (this: Date) {
+    const m = this.getUTCMonth();
+    return m >= 3 && m <= 9 ? 240 : 300;
+  });
+});
+afterEach(() => vi.restoreAllMocks());
 
 function read(state: ZoneState, ms: number) {
   const ref = { current: state };
@@ -32,7 +41,7 @@ describe("the editor's environment (spec 249 AC-1 to AC-4)", () => {
     expect(read({ kind: "unknown", zone: "Nowhere/Atlantis" }, JAN).offsetS).toBe(0);
   });
   it("uses the browser's offset after a failed read", () => {
-    const expected = 0 - new Date(JUL).getTimezoneOffset() * 60;
-    expect(read({ kind: "unread", browser: "x" }, JUL)).toEqual({ unixMs: JUL, offsetS: expected });
+    expect(read({ kind: "unread", browser: "America/New_York" }, JUL)).toEqual({ unixMs: JUL, offsetS: -14400 });
+    expect(read({ kind: "unread", browser: "America/New_York" }, JAN).offsetS).toBe(-18000);
   });
 });
