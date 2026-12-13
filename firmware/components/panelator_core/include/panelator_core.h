@@ -13,7 +13,7 @@ extern "C" {
 #endif
 
 /* A line is never longer than this, terminator included (the longest commit is 40 hex + "-dirty"). */
-#define PC_LINE_MAX 832U
+#define PC_LINE_MAX 960U
 
 /* The reset reasons, in the component's own numbering (the glue maps esp_reset_reason_t). */
 typedef enum {
@@ -85,6 +85,10 @@ typedef struct {
   /* The setup screens (spec 235 AC-10), at the end of the line. */
   const char* setup;    /* none, portal, code, claimed or reset; NULL is none */
   uint64_t msg_refused; /* binary messages refused since boot */
+  /* The board's clock (spec 247 AC-10), at the end of the line. */
+  bool clock_set;
+  int64_t unix_s;
+  int32_t utc_offset_s;
 } pc_status_t;
 
 /* Both write one line without a newline into buf (size bytes, terminator included) and return its

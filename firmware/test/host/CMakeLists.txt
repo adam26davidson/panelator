@@ -62,7 +62,7 @@ add_custom_command(OUTPUT ${FONTS_C}
   DEPENDS ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf VERBATIM)
 add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${CORE}/pc_fb.c ${CORE}/pc_pacing.c
   ${CORE}/pc_pattern.c ${CORE}/pc_compose.c ${CORE}/pc_sha256.c ${CORE}/pc_lines.c ${CORE}/pc_net.c
-  ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_net_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
+  ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_net_lines.c ${CORE}/pc_hub75.c ${CORE}/pc_clock.c ${CORE}/pc_tz.c ${CORE}/pc_time_lines.c ${CORE}/wasm/pc_layer.c
   ${CORE}/wasm/pc_text.c ${FONTS_C})
 target_include_directories(panelator_core PUBLIC ${CORE}/include ${CORE}/wasm)
 # The portal's portable parts (spec 235 AC-7, AC-8).
@@ -131,16 +131,23 @@ add_test(NAME network COMMAND test_network)
 set(FIXTURE_DIR ${ROOT}/schemas/product/fixtures)
 file(GLOB FIXTURE_FILES ${FIXTURE_DIR}/*)
 set(SCENE_VECTORS ${ROOT}/sdk/conformance/screen-scene/vectors.json)
+set(TZ_VECTORS ${CMAKE_CURRENT_LIST_DIR}/fixtures/tz-offsets.json)
 set(FIXTURE_TABLES_C ${CMAKE_BINARY_DIR}/fixture_tables_generated.c)
 add_custom_command(OUTPUT ${FIXTURE_TABLES_C}
-  COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_fixture_tables.py --fixtures ${FIXTURE_DIR} --vectors ${SCENE_VECTORS}
+  COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_fixture_tables.py --fixtures ${FIXTURE_DIR} --vectors ${SCENE_VECTORS} --tz-vectors ${TZ_VECTORS}
           --out ${FIXTURE_TABLES_C}
-  DEPENDS ${FIRMWARE}/scripts/gen_fixture_tables.py ${FIXTURE_FILES} ${SCENE_VECTORS} VERBATIM)
+  DEPENDS ${FIRMWARE}/scripts/gen_fixture_tables.py ${FIXTURE_FILES} ${SCENE_VECTORS} ${TZ_VECTORS} VERBATIM)
 add_executable(test_messages test_messages.c ${FIXTURE_TABLES_C})
 target_include_directories(test_messages PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(test_messages PRIVATE panelator_core unity)
 target_compile_options(test_messages PRIVATE ${OURS})
 add_test(NAME messages COMMAND test_messages)
+
+add_executable(test_time test_time.c ${FIXTURE_TABLES_C})
+target_include_directories(test_time PRIVATE ${CMAKE_CURRENT_LIST_DIR})
+target_link_libraries(test_time PRIVATE panelator_core unity)
+target_compile_options(test_time PRIVATE ${OURS})
+add_test(NAME time COMMAND test_time)
 
 add_executable(test_codec test_codec.c ${FIXTURE_TABLES_C})
 target_include_directories(test_codec PRIVATE ${CMAKE_CURRENT_LIST_DIR})

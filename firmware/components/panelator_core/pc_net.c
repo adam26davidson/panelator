@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "pc_tz.h"
+
 static bool is_digit(char c) {
   return c >= '0' && c <= '9';
 }
@@ -185,4 +187,20 @@ pc_relay_error_t pc_relay_classify(const pc_failed_attempt_t* failed) {
     default:
       return PC_RELAY_ERR_TLS;
   }
+}
+
+static bool date_to_unix(const int32_t d[6], int64_t* out) {
+  static const int days[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (d[0] < 0 || d[0] > 9999 || d[1] < 1 || d[1] > 12 || d[2] < 1 || d[2] > days[d[1] - 1] || d[3] < 0 || d[3] > 23 || d[4] < 0 ||
+      d[4] > 59 || d[5] < 0 || d[5] > 59) {
+    return false;
+  }
+  *out = pc_days_from_civil(d[0], d[1], d[2]) * 86400 + (int64_t)d[3] * 3600 + (int64_t)d[4] * 60 + d[5];
+  return true;
+}
+
+bool pc_cert_dates_hold(const int32_t not_before[6], const int32_t not_after[6], int64_t unix_s) {
+  int64_t from = 0;
+  int64_t to = 0;
+  return date_to_unix(not_before, &from) && date_to_unix(not_after, &to) && unix_s >= from && unix_s <= to;
 }
