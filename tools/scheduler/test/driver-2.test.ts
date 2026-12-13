@@ -1967,19 +1967,20 @@ describe("driver: a PR a mismatched implement result names on another branch (sp
 
   const boom = { status: 403, body: { message: "boom" } };
   const failing = (method: string, path: RegExp): Route[] => [{ method, path, reply: () => boom }];
-  const corrupt = (dir: "claims" | "paused" | "blocked") => async (paths: Paths) => { writeFileSync(join(paths[dir], "8.json"), "{"); };
+  const dirs = { paused: "", blocked: "" };
 
   it.each<[string, Parameters<typeof strayRun>[0], number]>([
     ["reading the PR", { routes: failing("GET", /^\/repos\/o\/r\/pulls\/20$/) }, 0],
-    ["listing the paused records", { arrange: corrupt("paused") }, 0],
-    ["listing the blocked records", { arrange: corrupt("blocked") }, 0],
+    // Corrupted while the stage runs: a record corrupt before it makes the reservation read fail first (spec 251 AC-1).
+    ["listing the paused records", { arrange: async (paths: Paths) => { dirs.paused = paths.paused; }, result: () => () => { writeFileSync(join(dirs.paused, "8.json"), "{"); return stray(OTHER); } }, 0],
+    ["listing the blocked records", { arrange: async (paths: Paths) => { dirs.blocked = paths.blocked; }, result: () => () => { writeFileSync(join(dirs.blocked, "8.json"), "{"); return stray(OTHER); } }, 0],
     ["fetching its head", { push: false }, 0],
     ["commenting", { routes: failing("POST", /^\/repos\/o\/r\/issues\/20\/comments$/) }, 1],
     ["closing", { routes: failing("PATCH", /^\/repos\/o\/r\/pulls\/20$/) }, 2],
     ["deleting the branch", { routes: failing("DELETE", /^\/repos\/o\/r\/git\/refs\/heads\/.+$/) }, 3],
   ])("keeps the failure as it is when %s throws, and takes no later step (AC-4)", async (_name, opts, taken) => {
     // A head that is not the worktree's: prBound does not read the PR, so only the cleanup meets the failing read.
-    const { r, gh, logs, paths } = await strayRun({ ...opts, result: () => stray(OTHER) });
+    const { r, gh, logs, paths } = await strayRun({ result: () => stray(OTHER), ...opts });
     failedAsToday(r.claim);
     expect(writes(gh)).toEqual(CLOSE.slice(0, taken));
     expect(strayLogs(logs)).toEqual([{ kind: "stray-pr-cleanup-failed", issue: 7, pr: 20, msg: expect.any(String) }]);
