@@ -36,6 +36,8 @@ def c_text(text):
 
 # Fixtures of the messages spec 232 added (auth, challenge, claim_code, claimed, factory_reset).
 RELAY_AUTH_PREFIXES = ("auth", "challenge", "claim-code", "claimed", "factory-reset")
+# The time message of spec 233 is read by firmware-board-time, not by this table yet.
+RELAY_AUTH_PREFIXES += ("time-",)
 
 
 def rows(fixtures):
@@ -60,7 +62,7 @@ def generate(directory):
         ident = entry["file"][: -len(".cbor")].replace("-", "_")
         accept = entry["expect"] == "accept"
         if entry["file"].startswith(RELAY_AUTH_PREFIXES):
-            continue  # the identity messages of spec 232 are not read by this board yet
+            continue  # the identity and time messages of specs 232 and 233 are not read by this board yet
         if entry["schema"] == BOARD and not accept:
             continue  # a rejected board message is not for the hello encoder
         lines.append("static const uint8_t bytes_%s[] = %s;" % (ident, c_bytes(data)))
