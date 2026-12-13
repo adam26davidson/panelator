@@ -1,16 +1,22 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { holdBoot, HOLD_LINES, RELEASE_LINES } from "../src/boot-hold.ts";
 import { LiveBoard, Log, type BoardRelay } from "../src/board.ts";
 import { parseAuth, parseButton, parseClaim, parseIdentity, parseMessage, parsePortal, parseReset, parseSetup, parseStatus } from "../src/lines.ts";
 import { serveArgs } from "../src/relay-stub.ts";
 import type { SerialSession } from "../src/serial.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
-import { bootLines, config, FakeClock, FakeRelay, FakeSerial, KEY, NET, netStatus, network, networkLines, SHA } from "./fakes.ts";
+import { hostClock } from "../src/suite/time.ts";
+import { bootLines, config, FakeClock, FakeRelay, FakeSerial, HOST_MS, KEY, NET, netStatus, network, networkLines, SERVER_PEM, SHA } from "./fakes.ts";
+
+beforeEach(() => {
+  hostClock.now = () => HOST_MS;
+});
 
 const NAMES = ["identity-created", "identity-kept", "claim-code", "reset-relay", "claim-claimed", "reset-button"];
+const WITH_TIME = [...NAMES, "time-set", "time-rule", "time-cert-dates"];
 
 const boot = (over: Partial<ReturnType<typeof network>> = {}) => [
   ...bootLines(SHA).slice(0, -networkLines(SHA).length),
@@ -44,6 +50,8 @@ async function run(lines: string[], o: Options = {}) {
     ...(o.noHold ? {} : { holdBoot: (ms: number) => current.holdBoot!(ms) }),
     writeNetwork,
   });
+  const certDir = mkdtempSync(join(tmpdir(), "hil-prov-"));
+  writeFileSync(join(certDir, "server.pem"), SERVER_PEM);
   board.relay = {
     genCert: (d) => relay.genCert(d),
     start: (opts) => relay.start(opts),
@@ -51,7 +59,7 @@ async function run(lines: string[], o: Options = {}) {
     problem: null,
     host: NET.host,
     port: NET.port,
-    certDir: mkdtempSync(join(tmpdir(), "hil-prov-")),
+    certDir,
     impostorDir: "/run/impostor",
   } satisfies BoardRelay;
   const outcomes: Record<string, TestOutcome> = {};
@@ -72,20 +80,21 @@ const STATUS_SETUP = /^panelator status .* setup=code/;
 
 describe("the six provisioning tests (spec 235 AC-20)", () => {
   it("run after the screen tests, in order, and all pass on a healthy board", async () => {
-    expect(suite.map((t) => t.name).slice(-7)).toEqual(["screen-offline", ...NAMES]);
+    expect(suite.map((t) => t.name).slice(-10)).toEqual(["screen-offline", ...WITH_TIME]);
     const { outcomes, relay, serial, writes } = await run(boot());
     expect(statuses(outcomes)).toEqual(Array(6).fill("pass"));
     // The stubs: challenge always, then the code, the reset, the name, the name with the pushed screen.
     const args = relay.stubs.map((s) => serveArgs(s.options).join(" "));
-    const prov = args.slice(-5);
+
+    const prov = args.slice(-10, -5);
     expect(prov.every((a) => a.includes("--challenge"))).toBe(true);
     expect(prov[1]).toContain(`--claim-code ${config.expected.provisioning.claim_code}`);
     expect(prov[2]).toContain("--factory-reset");
     expect(prov[3]).toContain('--claimed-name HIL board');
     expect(prov[4]).toContain("--push-screen");
-    // BOOT is held for 3 s then 11 s; the board's network is written once in the middle and once at the end.
+    // BOOT is held for 3 s then 11 s; the board's network is written after the claim, for time-set and at the end.
     expect(serial.holds).toEqual([3000, 11000]);
-    expect(writes).toEqual(["write", "write"]);
+    expect(writes).toEqual(["write", "write", "write"]);
   });
 
   it("identity-created fails with no created line, a wrong auth line, no auth event, an invalid or a mismatching one", async () => {
@@ -188,18 +197,19 @@ describe("the six provisioning tests (spec 235 AC-20)", () => {
   it("writes the network configuration back after the last test whatever its outcome, and says so when it cannot", async () => {
     const failed = await run(edit(/reset source=button/, null));
     expect(failed.outcomes["reset-button"]!.status).toBe("fail");
+    expect(failed.outcomes["time-set"]!.status).toBe("skip");
     expect(failed.writes).toHaveLength(2);
     const skipped = await run(edit(/identity state=created/, null));
     expect(skipped.outcomes["reset-button"]!.status).toBe("skip");
     expect(skipped.writes).toHaveLength(1);
     const broken = await run(boot(), { failWrite: true });
-    expect(broken.outcomes["reset-button"]).toMatchObject(failing("was not written back"));
+    expect(broken.outcomes["time-cert-dates"]).toMatchObject(failing("was not written back"));
   });
 
   it("skips all six with no relay rig", async () => {
     const { board } = await run(boot());
     delete (board as { relay?: BoardRelay }).relay;
-    for (const test of suite.filter((t) => NAMES.includes(t.name))) expect(await test.run(board)).toMatchObject({ status: "skip" });
+    for (const test of suite.filter((t) => WITH_TIME.includes(t.name))) expect(await test.run(board)).toMatchObject({ status: "skip" });
   });
 });
 

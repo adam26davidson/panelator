@@ -45,6 +45,10 @@ export interface Status {
   /** The setup screen and the refused messages (spec 235 AC-10), read by name; absent in an older image's line. */
   setup?: SetupScreen;
   msg_refused?: number;
+  /** The board's clock (spec 247 AC-10), read by name; absent in an older image's line. */
+  clock?: "unset" | "set";
+  unix_s?: number;
+  utc_offset_s?: number;
 }
 
 export type SetupScreen = "none" | "portal" | "code" | "claimed" | "reset";
@@ -106,6 +110,14 @@ export function parseStatus(line: string): Status | null {
     const found = new RegExp(`\\s${field}=(\\d+)(?=\\s|$)`).exec(text);
     if (found) runtime[field] = Number(found[1]);
   }
+  const clock = / clock=(unset|set)(?=\s|$)/.exec(text);
+  if (clock) runtime.clock = clock[1] as NonNullable<Status["clock"]>;
+  for (const field of ["unix_s"] as const) {
+    const found = new RegExp(`\\s${field}=(\\d+)(?=\\s|$)`).exec(text);
+    if (found) runtime[field] = Number(found[1]);
+  }
+  const offset = / utc_offset_s=(-?\d+)(?=\s|$)/.exec(text);
+  if (offset) runtime.utc_offset_s = Number(offset[1]);
   const n = NET_FIELDS.exec(text);
   if (!n) return runtime;
   return {
@@ -484,4 +496,33 @@ export function parseButton(line: string): ButtonLine | null {
 export function parseReset(line: string): ResetLine | null {
   const m = match(RESET, line);
   return m ? { source: m[1] as ResetLine["source"], nvs: m[2] as ResetLine["nvs"], storage: m[3] as ResetLine["storage"] } : null;
+}
+
+// The board's time and the timezone rule it keeps (spec 247 AC-7, AC-8).
+export interface TimeLine {
+  unix_ms: number;
+  zone: string;
+  first: boolean;
+}
+export interface TzLine {
+  source: "relay" | "boot";
+  state: "stored" | "unchanged" | "store-failed" | "refused" | "loaded" | "none" | "failed";
+  /** "-" with no stored rule. */
+  zone: string;
+  utc_offset_s: number;
+}
+
+export const TIME_PATTERN = /panelator time /;
+export const TZ_PATTERN = /panelator tz /;
+const TIME = /^panelator time unix_ms=(\d+) zone=(\S+) first=([01])(?:\s.*)?$/;
+const TZ = /^panelator tz source=(relay|boot) state=(stored|unchanged|store-failed|refused|loaded|none|failed) zone=(\S+) utc_offset_s=(-?\d+)(?:\s.*)?$/;
+
+export function parseTime(line: string): TimeLine | null {
+  const m = TIME.exec(line.replace(/\r$/, ""));
+  return m ? { unix_ms: Number(m[1]), zone: m[2]!, first: m[3] === "1" } : null;
+}
+
+export function parseTz(line: string): TzLine | null {
+  const m = TZ.exec(line.replace(/\r$/, ""));
+  return m ? { source: m[1] as TzLine["source"], state: m[2] as TzLine["state"], zone: m[3]!, utc_offset_s: Number(m[4]) } : null;
 }

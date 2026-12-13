@@ -11,7 +11,11 @@ import { schemaErrors, type HilResult } from "../src/result.ts";
 import type { RunDeps } from "../src/run.ts";
 import type { Serial, SerialOptions, SerialSession } from "../src/serial.ts";
 import { goldenHashes } from "../src/suite/golden-frames.ts";
+import { hostClock, notAfterMs } from "../src/suite/time.ts";
 
+// The time tests compare the board's clock with the host's: the tests fix the host's time at HOST_MS.
+export const HOST_MS = 1_900_000_000_000;
+hostClock.now = () => HOST_MS;
 export const SHA = "a".repeat(40);
 export const MAIN_SHA = "b".repeat(40);
 export const config = loadConfig();
@@ -160,7 +164,7 @@ export const provisioning = (sha: string) => ({
   button: [
     "panelator button state=held", "panelator button state=released held_ms=3010", setupStatus(sha, 28, "none"),
     "panelator button state=held", "panelator reset source=button nvs=ok storage=ok", banner(sha), `panelator identity state=created key=${KEY}`, screenNone,
-    "panelator portal state=up ssid=panelator-a1b2", "reboot",
+    "panelator tz source=boot state=none zone=- utc_offset_s=0", "panelator portal state=up ssid=panelator-a1b2", "reboot",
   ],
 });
 
@@ -176,6 +180,7 @@ export const network = (sha: string) => ({
   spike: spikeWindow(sha),
   ...screens(sha),
   ...provisioning(sha),
+  ...timeTests(sha),
 });
 export const networkLines = (sha: string, over: Partial<ReturnType<typeof network>> = {}) => Object.values({ ...network(sha), ...over }).flat();
 
@@ -290,20 +295,26 @@ export class FakeRelay implements RelayRig {
   version = `0.0.0-dev+g${SHA}`;
   /** Events a stub does not emit. */
   silent: string[] = [];
+  /** The previous stub's options: a board whose clock the previous stub set past the certificate's dates refuses the next stub's. */
+  private previous?: StubOptions;
   /** What genCert writes as ca.pem. */
   ca = "-----BEGIN X-----\nfake\n-----END X-----\n";
   async genCert(dir: string) {
     this.certs.push(dir);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "ca.pem"), this.ca);
+    writeFileSync(join(dir, "server.pem"), SERVER_PEM);
+
   }
   async start(options: StubOptions) {
     if (this.failStart) throw new Error(`the relay stub did not start listening: cannot bind ${options.host}:${options.port}`);
+    const expired = options.time === true && options.timeStartMs === undefined && this.previous?.timeStartMs !== undefined;
+    this.previous = options;
     const events: StubEvent[] = options.certDir.endsWith("impostor")
       ? [{ event: "handshake_failed", peer: "192.168.7.31:5000" }]
       : [
           { event: "listening", addr: `${options.host}:${options.port}` }, { event: "connected", conn: 1 },
-          { event: "hello", conn: 1, firmware_version: this.version, panel: { width: 128, height: 64 }, bytes: HELLO_BYTES },
+          ...(expired ? [] : [{ event: "hello", conn: 1, firmware_version: this.version, panel: { width: 128, height: 64 }, bytes: HELLO_BYTES }]),
           ...(options.challenge
             ? [
                 { event: "auth", conn: 1, key_sha256: `${this.key}${"0".repeat(48)}`, valid: this.authValid },
@@ -314,6 +325,9 @@ export class FakeRelay implements RelayRig {
               ]
             : []),
           ...(options.pushScreen === undefined ? [] : [{ event: "push", conn: 1, bytes: SCREEN_BYTES, sha256: SCREEN_SHA }]),
+          ...(options.time
+            ? [{ event: "time", conn: 1, unix_ms: options.timeStartMs ?? hostClock.now(), timezone: options.timeZone ?? "UTC", rule: options.timeRule ?? "UTC0", bytes: 60 }]
+            : []),
           { event: "stats", conn: 1, ...this.stats },
         ];
     const stub = new FakeStub(options, events.filter((e) => !this.silent.includes(e.event)));
@@ -400,3 +414,58 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
   };
   return { clock, flasher, serial, cache, deps, written, relay, nvs };
 }
+
+/** A self-signed certificate, valid until 2036-12-10: the stub's server.pem as the time tests read it. */
+export const SERVER_PEM = `-----BEGIN CERTIFICATE-----
+MIIBfTCCASOgAwIBAgIUDasiTbnwmOtlQyCyWkb9eF19pMowCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxMzEzNTc1NVoXDTM2MTIxMDEz
+NTc1NVowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D
+AQcDQgAE4HG2ZrGGhqGQI+b4O5+AEFka+psz8hNWotUKQQyBo2+kGSQkIGl0GOnc
+6YHMBA83ocgIVPnVVyLoVK37EkcwMKNTMFEwHQYDVR0OBBYEFN+9845RFLeCIJcl
+mtbYwk9MUnJUMB8GA1UdIwQYMBaAFN+9845RFLeCIJclmtbYwk9MUnJUMA8GA1Ud
+EwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIhAI2leeDSxHZaYoqQ2bDN0J14
+RIXxTFPk6qJl1EKzxyrkAiAC/F5Dre7L3AW1XCk787E6nMYStJpPViwPaMn9EF/D
+lg==
+-----END CERTIFICATE-----
+`;
+export const NOT_AFTER_MS = notAfterMs(SERVER_PEM);
+
+/** The host's time in the time tests, whole seconds so that the rule's transition is a round number. */
+export const HOST_S = HOST_MS / 1000;
+/** The second the rule of time-rule starts daylight time: the host's time plus 60 s. */
+export const TRANSITION_S = HOST_S + 60;
+
+const clockStatus = (sha: string, up: number, unixS: number, offset: number, o: { clock?: string; screen?: string } = {}) =>
+  `${netStatus(sha, up, { screen: o.screen ?? "config", pushes: 1 })} clock=${o.clock ?? "set"} unix_s=${unixS} utc_offset_s=${offset}`;
+const timeLine = (unixMs: number, zone: string, first: boolean) => `panelator time unix_ms=${unixMs} zone=${zone} first=${first ? 1 : 0}`;
+const tzRelay = (state: string, zone: string, offset: number) => `panelator tz source=relay state=${state} zone=${zone} utc_offset_s=${offset}`;
+
+/** What a healthy board prints during the three time tests (spec 247 AC-12); "reboot" ends what a reset or a write reads. */
+export const timeTests = (sha: string) => ({
+  timeSet: [
+    banner(sha), "panelator tz source=boot state=none zone=- utc_offset_s=0", screenPlacement, appliedLine("push"),
+    timeLine(HOST_MS, "Asia/Kolkata", true), tzRelay("stored", "Asia/Kolkata", 19800),
+    clockStatus(sha, 400, HOST_S, 19800), callsLine(0, { module: "clock", hz: 1, calls: 50 }),
+    clockStatus(sha, 405, HOST_S, 19800), callsLine(0, { module: "clock", hz: 1, calls: 55 }),
+    clockStatus(sha, 410, HOST_S, 19800), callsLine(0, { module: "clock", hz: 1, calls: 60 }),
+    clockStatus(sha, 415, HOST_S, 19800), callsLine(0, { module: "clock", hz: 1, calls: 65 }),
+  ],
+  timeRule: [
+    timeLine(HOST_MS + 20_000, "Etc/Panelator-Test", false), tzRelay("stored", "Etc/Panelator-Test", 0),
+    clockStatus(sha, 420, HOST_S + 25, 0), clockStatus(sha, 425, TRANSITION_S - 5, 0), clockStatus(sha, 430, TRANSITION_S + 1, 0),
+    clockStatus(sha, 435, TRANSITION_S + 5, 3600),
+    "reboot",
+    banner(sha), "panelator tz source=boot state=loaded zone=Etc/Panelator-Test utc_offset_s=0",
+    clockStatus(sha, 23, 5, 0, { clock: "unset" }), clockStatus(sha, 28, 10, 0, { clock: "unset" }),
+  ],
+  timeCerts: [
+    "panelator relay state=connected attempt=1 ms=800", timeLine(NOT_AFTER_MS + 86_400_000, "UTC", true),
+    "panelator relay state=closed reason=peer_closed code=1001 after_s=3",
+    certRetry, certRetry, certRetry,
+    "reboot",
+    banner(sha), "panelator relay state=connected attempt=1 ms=800", timeLine(HOST_MS, "UTC", true),
+    "panelator relay state=closed reason=peer_closed code=1001 after_s=3", "panelator relay state=connected attempt=1 ms=900",
+    "reboot",
+    banner(sha),
+  ],
+});

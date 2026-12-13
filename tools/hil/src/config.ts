@@ -68,14 +68,21 @@ export interface ProvisioningExpected {
   held_tolerance_ms: number;
 }
 
+/** What the time tests expect (spec 247 AC-12): the zone and rule of time-set, and how far the board's clock may be from the host's. */
+export interface TimeExpected {
+  zone: string;
+  rule: string;
+  tolerance_s: number;
+}
+
 export type Mode = "interp" | "aot";
 
 export interface BoardConfig {
-  expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected; screens: ScreensExpected; provisioning: ProvisioningExpected };
+  expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected; screens: ScreensExpected; provisioning: ProvisioningExpected; time: TimeExpected };
   port_prefixes: string[];
   /** The spike measurement (spec 191 AC-7, AC-8). */
   spike: { window_s: number };
-  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number; auth: number; reset: number };
+  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number; auth: number; reset: number; time: number };
 }
 
 export function loadConfig(path = new URL("../board.json", import.meta.url)): BoardConfig {

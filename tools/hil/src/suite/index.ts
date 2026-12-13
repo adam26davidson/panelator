@@ -10,6 +10,7 @@ import { runtimeSteady } from "./runtime-steady.ts";
 import { provisioningTests } from "./provisioning.ts";
 import { screenTests } from "./screens.ts";
 import { spikeLoad } from "./spike-load.ts";
+import { timeTests } from "./time.ts";
 
 export type TestOutcome =
   | { status: "pass"; message?: string }
@@ -22,4 +23,4 @@ export interface HilTest {
 }
 
 /** The suite: one module per test. Every later firmware child adds its tests here. */
-export const suite: HilTest[] = [bootBanner, panelBoot, runtimeBoot, goldenFrames, callBudget, frameRate, runtimeSteady, wifiJoin, netCores, relayConnect, relayTraffic, relayReconnect, spikeLoad, ...screenTests, ...provisioningTests];
+export const suite: HilTest[] = [bootBanner, panelBoot, runtimeBoot, goldenFrames, callBudget, frameRate, runtimeSteady, wifiJoin, netCores, relayConnect, relayTraffic, relayReconnect, spikeLoad, ...screenTests, ...provisioningTests, ...timeTests];

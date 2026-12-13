@@ -69,6 +69,33 @@ class Tables(unittest.TestCase):
         self.assertIn('"Europe/Berlin"', out)
 
 
+class TzTables(unittest.TestCase):
+    def test_vectors_become_tables(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "tz.json")
+            with open(path, "w") as f:
+                json.dump(
+                    {
+                        "zones": [{"zone": "Z/A", "rule": "AAA1", "offsets": [[0, 3600]]}],
+                        "rules": [{"name": "r", "rule": "BBB2", "offsets": [[5, -7200], [6, 0]]}],
+                        "refused": ["", "x"],
+                    },
+                    f,
+                )
+            out = generate(REAL, None, path)
+            self.assertIn("fx_tz_zones_count = 1", out)
+            self.assertIn("fx_tz_rules_count = 1", out)
+            self.assertIn("fx_tz_refused_count = 2", out)
+            self.assertIn('{"Z/A","AAA1",offsets_zones_0,1}', out)
+            self.assertIn("{5LL,-7200},{6LL,0}", out)
+
+    def test_the_real_vectors_generate(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "test", "host", "fixtures", "tz-offsets.json")
+        out = generate(REAL, None, path)
+        self.assertNotIn("fx_tz_zones_count = 0", out)
+        self.assertNotIn("fx_tz_refused_count = 0", out)
+
+
 VECTORS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "sdk", "conformance", "screen-scene", "vectors.json")
 
 

@@ -1,7 +1,7 @@
 // The six tests of provisioning (spec 235 AC-20): the board makes and keeps a key, answers the backend's challenge,
 // shows the claim code, wipes itself on the relay's word, is claimed, and wipes itself on the BOOT button. Each starts
-// from the one before it and is skipped when that did not succeed. The last writes the network configuration back,
-// whatever its outcome, so the board ends the run provisioned (AC-19 b).
+// from the one before it and is skipped when that did not succeed. The last test of the suite (time-cert-dates, spec 247
+// AC-12) writes the network configuration back, whatever its outcome, so the board ends the run provisioned (AC-19 b).
 import type { Board, BoardRelay } from "../board.ts";
 import {
   CLAIM_PATTERN, IDENTITY_PATTERN, parseAuth, parseButton, parseClaim, parseIdentity, parseNet, parsePortal, parseReset, parseScreen, parseSetup,
@@ -15,7 +15,7 @@ import { screenFile } from "./screens.ts";
 
 const QUOTED_LINES = 14;
 const QUOTED_EVENTS = 8;
-const EXIT_WITHIN_MS = 5000;
+export const EXIT_WITHIN_MS = 5000;
 const KEY = /^[0-9a-f]{16}$/;
 
 interface State {
@@ -29,19 +29,19 @@ interface State {
   lastKey?: string;
 }
 const states = new WeakMap<Board, State>();
-const stateOf = (board: Board): State => {
+export const stateOf = (board: Board): State => {
   const state = states.get(board) ?? {};
   states.set(board, state);
   return state;
 };
-const stubs = new WeakMap<Board, Stub[]>();
+export const stubs = new WeakMap<Board, Stub[]>();
 
-class Failed extends Error {}
-const check = (ok: boolean, message: string): void => {
+export class Failed extends Error {}
+export const check = (ok: boolean, message: string): void => {
   if (!ok) throw new Failed(message);
 };
 
-const PROVISIONING_LINE = /panelator (identity|auth|message|claim|portal|setup|button|reset|screen|net|relay|status) /;
+const PROVISIONING_LINE = /panelator (identity|auth|message|claim|portal|setup|button|reset|screen|net|relay|status|time|tz|placement|calls) /;
 
 function failure(board: Board, message: string): TestOutcome {
   const lines = board.lines().filter((l) => PROVISIONING_LINE.test(l) && !STATUS_PATTERN.test(l)).slice(-QUOTED_LINES);
@@ -50,14 +50,14 @@ function failure(board: Board, message: string): TestOutcome {
   return { status: "fail", message: `${message}\nlines: ${[...lines, ...status].join(" | ") || "none"}\nstub events: ${events.join(" ") || "none"}` };
 }
 
-async function expectLine(board: Board, pattern: RegExp, from: number, seconds: number, what: string): Promise<number> {
+export async function expectLine(board: Board, pattern: RegExp, from: number, seconds: number, what: string): Promise<number> {
   const at = await lineIndex(board, pattern, from, board.now() + seconds * 1000);
   check(at >= 0, `no ${what} within ${seconds} s`);
   return at;
 }
 
 /** The first line from `from` on that `read` accepts, waiting `seconds` for it. */
-async function expectRead<T>(board: Board, pattern: RegExp, read: (line: string) => T | null, ok: (value: T) => boolean, from: number, seconds: number, what: string): Promise<{ at: number; value: T }> {
+export async function expectRead<T>(board: Board, pattern: RegExp, read: (line: string) => T | null, ok: (value: T) => boolean, from: number, seconds: number, what: string): Promise<{ at: number; value: T }> {
   const deadline = board.now() + seconds * 1000;
   for (let start = from; ; ) {
     const at = await lineIndex(board, pattern, start, deadline);
@@ -69,7 +69,7 @@ async function expectRead<T>(board: Board, pattern: RegExp, read: (line: string)
 }
 
 /** Ends the running stub, if any, and starts one with these options; the harness's own start, no filler. */
-async function restart(board: Board, relay: BoardRelay, options: Partial<StubOptions> = {}): Promise<Stub> {
+export async function restart(board: Board, relay: BoardRelay, options: Partial<StubOptions> = {}): Promise<Stub> {
   const state = stateOf(board);
   if (state.stub) {
     state.stub.signal("SIGTERM");
@@ -85,7 +85,7 @@ async function restart(board: Board, relay: BoardRelay, options: Partial<StubOpt
 }
 
 /** The stub's event of that name, which must have `conn` and be of the sort the test says. */
-async function expectEvent(stub: Stub, name: string, seconds: number, after?: StubEvent): Promise<StubEvent> {
+export async function expectEvent(stub: Stub, name: string, seconds: number, after?: StubEvent): Promise<StubEvent> {
   const event = await stub.waitForEvent(name, seconds * 1000, after);
   check(event !== null, `the stub printed no ${name} event within ${seconds} s`);
   return event!;
@@ -99,7 +99,7 @@ function checkAuth(event: StubEvent, key: string, same?: string): void {
 }
 
 /** The status lines from `from` on, as many as `count`. */
-async function statuses(board: Board, from: number, count: number): Promise<{ at: number; status: Status }[]> {
+export async function statuses(board: Board, from: number, count: number): Promise<{ at: number; status: Status }[]> {
   const found: { at: number; status: Status }[] = [];
   let next = from;
   while (found.length < count) {
@@ -114,7 +114,7 @@ async function statuses(board: Board, from: number, count: number): Promise<{ at
 }
 
 /** The first of the next three status lines from `from` on for which `ok` holds. */
-async function statusWhere(board: Board, from: number, ok: (s: Status) => boolean, what: string): Promise<number> {
+export async function statusWhere(board: Board, from: number, ok: (s: Status) => boolean, what: string): Promise<number> {
   const seen: string[] = [];
   for (let next = from; seen.length < 3; ) {
     const at = await lineIndex(board, STATUS_PATTERN, next, board.now() + board.config.timeouts_s.status * 1000);
@@ -129,10 +129,10 @@ async function statusWhere(board: Board, from: number, ok: (s: Status) => boolea
 }
 
 /** The boot that starts at the first banner from `from` on; its first line. */
-const bootAfter = (board: Board, from: number, seconds: number): Promise<number> => expectLine(board, /panelator boot /, from, seconds, "boot banner");
+export const bootAfter = (board: Board, from: number, seconds: number): Promise<number> => expectLine(board, /panelator boot /, from, seconds, "boot banner");
 
 const results = new WeakMap<Board, Map<string, TestOutcome["status"]>>();
-const test = (name: string, starts: string, last: boolean, body: (board: Board, relay: BoardRelay) => Promise<TestOutcome>): HilTest => ({
+export const test = (name: string, starts: string, last: boolean, body: (board: Board, relay: BoardRelay) => Promise<TestOutcome>): HilTest => ({
   name,
   async run(board) {
     const done = results.get(board) ?? new Map<string, TestOutcome["status"]>();
@@ -261,7 +261,7 @@ export const claimClaimed: HilTest = test("claim-claimed", "reset-relay", false,
   return pass(board.lines()[claimAt]);
 });
 
-export const resetButton: HilTest = test("reset-button", "claim-claimed", true, async (board) => {
+export const resetButton: HilTest = test("reset-button", "claim-claimed", false, async (board) => {
   const { timeouts_s, expected } = board.config;
   const { provisioning: p } = expected;
   const state = stateOf(board);
