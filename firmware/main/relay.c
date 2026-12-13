@@ -682,10 +682,12 @@ static void run_for_ever(void) {
     print(pc_format_relay_connected(s_line, sizeof s_line, attempt, (uint32_t)((connected - start) / 1000U)));
     const ended_t ended = session(&link);
     set_connected(false);
-    setup_set_code(NULL); /* a code lives as long as its connection */
     link_close(&link);
     const uint64_t up_us = now_us() - connected;
     print(pc_format_relay_closed(s_line, sizeof s_line, ended.reason, ended.code, up_us / 1000000U));
+    /* A code lives as long as its connection; cleared after the closed line so that the render task's
+       `setup screen=none` follows it on the console (spec 235 AC-20, claim-code). */
+    setup_set_code(NULL);
     pc_backoff_lasted(&backoff, up_us / 1000U);
     wait = ended.reason == PC_RELAY_WIFI ? 0U : next_wait(&backoff);
   }
