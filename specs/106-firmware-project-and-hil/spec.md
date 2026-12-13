@@ -196,7 +196,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   is not obtained in that time, then the run ends `fail` with the test
   `board-lock` failed and nothing flashed. So a soak read and a flash never
   interleave, and no queued run is cancelled to achieve it.
-- AC-10. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-4: the result may carry `before`, the board's status as read before a flashing run flashed anything. **The check run and `hil-result.json`.** Given a `board` job starts,
+- AC-10. Amended by [258-hil-check-completed-when-patch-fails](../258-hil-check-completed-when-patch-fails/spec.md) AC-1 and AC-2: the completing request is retried on a network error, a 429 or a 5xx, and the result's log is cut further so that `output.text` and the file, still the same JSON, fit GitHub's 65,535 characters. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-4: the result may carry `before`, the board's status as read before a flashing run flashed anything. **The check run and `hil-result.json`.** Given a `board` job starts,
   then its first harness step creates a check run named `hil` (the
   `--check-name` argument, default `hil`) with status `in_progress` on the
   commit under test (for a soak run, the workflow's `github.sha`, `main`'s
@@ -224,7 +224,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   five fields if it does not already. The harness's
   exit code is 0 for `pass` and 1 otherwise, after the check run is
   completed.
-- AC-11. **The check is always completed.** Given the `build` job failed or
+- AC-11. Amended by [258-hil-check-completed-when-patch-fails](../258-hil-check-completed-when-patch-fails/spec.md) AC-3 to AC-7 and AC-9: the last step acts unless the state file records the check as completed, completing it from a written result or with a harness failure, and a commit's check is also left uncompleted when GitHub fails every completing request of both steps. **The check is always completed.** Given the `build` job failed or
   was cancelled, then `board` still runs, flashes nothing, reads the board as
   a soak run does (AC-15) and posts `outcome: fail` with one test `build`
   failed, its message naming the run's URL. Given the harness throws at any
