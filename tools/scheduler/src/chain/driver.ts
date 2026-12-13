@@ -331,7 +331,7 @@ async function addedDecisionFiles(worktree: string): Promise<string[]> {
   return (await addedFiles(worktree)).filter((f) => f.startsWith(DECISIONS));
 }
 
-const numberDeps = (deps: DriverDeps): NumberDeps => ({ repoDir: deps.repoDir, paths: deps.paths, gh: deps.gh, listClaims });
+const numberDeps = (deps: DriverDeps): NumberDeps => ({ repoDir: deps.repoDir, paths: deps.paths, gh: deps.gh, listClaims, listPaused, listBlocked });
 /** The pull requests that are this chain's own, whose added numbers the chain does not collide with. */
 const ownPrs = (claim: Claim, ...more: (number | undefined)[]): number[] => [claim.state.pr?.number, claim.state.parkedPr?.number, ...more].filter((n): n is number => n !== undefined);
 
@@ -944,17 +944,34 @@ async function reserveNumbers(deps: DriverDeps, claim: Claim, stage: AgentStageN
   // Spec 071 AC-1: a spec or spec-track fix run whose spec is not on main reserves a number when another holder has the line path's.
   const checkLine = linePath !== null && state.reserved.spec === null && (stage === "spec" || (stage === "fix" && state.track === "spec")) && !specDirOnMain(deps.repoDir, linePath);
   const wantAdr = state.reserved.adr === null && ["spec", "implement", "fix"].includes(stage);
-  if (!wantSpec && !wantAdr && !checkLine) return;
+  // Spec 251 AC-2: a reservation already set is checked again; a stage that is given its reservation may have it replaced.
+  const recheck = ["spec", "implement", "fix"].includes(stage) && (state.reserved.spec !== null || state.reserved.adr !== null);
+  if (!wantSpec && !wantAdr && !checkLine && !recheck) return;
   await reserveSerially(async () => {
     if (checkLine && collisions([linePath], await holders(numberDeps(deps), claim.issue, ownPrs(claim))).length > 0) wantSpec = true;
+    let replacedSpec: { old: number; by: string } | null = null;
+    let replacedAdr: { old: number; by: string } | null = null;
+    if (recheck) {
+      const others = await holders(numberDeps(deps), claim.issue, ownPrs(claim));
+      const hit = (kind: "spec" | "adr", n: number | null) => (n === null ? undefined : others.find((h) => h.kind === kind && h.number === n));
+      const s = hit("spec", state.reserved.spec);
+      const a = hit("adr", state.reserved.adr);
+      if (s) replacedSpec = { old: state.reserved.spec!, by: s.holder };
+      if (a) replacedAdr = { old: state.reserved.adr!, by: a.holder };
+    }
     // The chain's own PRs count: their added numbers are taken (spec 065 section 3 excludes only other claims' own).
     const held = await holders(numberDeps(deps), claim.issue);
-    const spec = wantSpec ? nextFree(held, "spec") : null;
-    const adr = wantAdr ? nextFree(held, "adr") : null;
+    const spec = wantSpec || replacedSpec ? nextFree(held, "spec") : null;
+    const adr = wantAdr || replacedAdr ? nextFree(held, "adr") : null;
     if (spec === null && adr === null) return;
     state.reserved = { spec: spec ?? state.reserved.spec, adr: adr ?? state.reserved.adr };
     await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
-    deps.log({ kind: "number-reserved", issue: claim.issue, ...(spec !== null ? { spec: fmtSpec(spec) } : {}), ...(adr !== null ? { adr: fmtAdr(adr) } : {}) });
+    deps.log({
+      kind: "number-reserved", issue: claim.issue,
+      ...(spec !== null ? { spec: fmtSpec(spec) } : {}), ...(adr !== null ? { adr: fmtAdr(adr) } : {}),
+      ...(replacedSpec ? { replaced_spec: fmtSpec(replacedSpec.old), spec_held_by: replacedSpec.by } : {}),
+      ...(replacedAdr ? { replaced_adr: fmtAdr(replacedAdr.old), adr_held_by: replacedAdr.by } : {}),
+    });
   });
 }
 

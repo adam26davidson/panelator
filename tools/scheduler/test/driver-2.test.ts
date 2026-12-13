@@ -1632,6 +1632,64 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
     expect(issuePatched(t.gh)).toBe(false);
   }, 60_000);
 
+  describe("a reservation another holder has taken is replaced (spec 251 AC-2, AC-3)", () => {
+    const withReserved = (t: { specClaim: Claim }, reserved: { spec: number | null; adr: number | null }): Claim => ({ ...t.specClaim, state: { ...t.specClaim.state, reserved } });
+
+    it("replaces a held spec reservation, logs it, gives the new number, and checks the result against it", async () => {
+      const t = await env({ spec: [specAt("011"), specAt("012")] }, { openPrs: [{ number: 30, added: ["specs/011-hand/spec.md"] }] });
+      const c = withReserved(t, { spec: 11, adr: null });
+      await writeClaim(t.paths, c);
+      const r = await step(t.deps, c);
+      expect(inputOf(t.paths, "7-spec-1-").spec_number).toBe("012");
+      expect(t.reserved({ issue: 7, spec: "012", replaced_spec: "011", spec_held_by: "PR #30" })).toHaveLength(1);
+      expect(r.claim.state.history).toContain("spec attempt 1 failed: result: spec number 011 is not the reserved 012");
+      expect((await readClaim(t.paths, 7))!.state.reserved.spec).toBe(12);
+      await step(t.deps, r.claim);
+      expect(inputOf(t.paths, "7-spec-2-").spec_number).toBe("012");
+      expect(t.reserved({ replaced_spec: "011" })).toHaveLength(1);
+      expect(t.gh.calls.find((x) => x.method === "PATCH" && x.url === "/repos/o/r/issues/7")?.body).toEqual({ body: "Do the thing.\n\nSpec: specs/012-thing/spec.md" });
+    }, 60_000);
+
+    it("replaces a spec reservation that another claim holds", async () => {
+      const t = await env({ spec: [undefined] });
+      await writeClaim(t.paths, otherClaim(8, { spec: 11, adr: null }, "/w8"));
+      const c = withReserved(t, { spec: 11, adr: null });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-spec-1-").spec_number).toBe("012");
+      expect(t.reserved({ replaced_spec: "011", spec_held_by: "issue #8's reservation" })).toHaveLength(1);
+    }, 60_000);
+
+    it("replaces a held ADR reservation with the next free ADR number", async () => {
+      const t = await env({ spec: [undefined] }, { issueBody: "Spec: specs/010-thing/spec.md" });
+      const c = withReserved(t, { spec: null, adr: 5 });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-spec-1-").adr_number).toBe("0006");
+      expect(t.reserved({ issue: 7, adr: "0006", replaced_adr: "0005", adr_held_by: "docs/decisions/0005-x.md" })).toHaveLength(1);
+    }, 60_000);
+
+    it("gives a reservation again and logs nothing while no other holder holds it", async () => {
+      const t = await env({ spec: [undefined] });
+      const c = withReserved(t, { spec: 11, adr: 6 });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-spec-1-")).toMatchObject({ spec_number: "011", adr_number: "0006" });
+      expect(t.reserved({})).toEqual([]);
+    }, 60_000);
+
+    it("postpones the run and replaces nothing when a read fails", async () => {
+      const t = await env({ spec: [specAt("012")] }, { openPrs: [{ number: 30, added: ["specs/011-hand/spec.md"] }] });
+      const c = withReserved(t, { spec: 11, adr: null });
+      await writeClaim(t.paths, c);
+      t.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ status: 500, body: { message: "down" } }) });
+      const r = await step(t.deps, c);
+      expect(t.adapter.ran).toEqual([]);
+      expect(t.reserved({})).toEqual([]);
+      expect(r.claim.state.reserved.spec).toBe(11);
+    }, 60_000);
+  });
+
   const implPlan = { ...plan, tasks: [{ id: "T1", description: "d", files: ["a.txt"] }] };
   it("passes an implement result adding its reserved ADR and frees the number; fails one adding a held ADR (AC-2, AC-4)", async () => {
     const adr = (name: string) => (run: StageRun) => { commitIn(run.worktree, { [`docs/decisions/${name}`]: "adr\n" }); return impl(head(run.worktree)); };

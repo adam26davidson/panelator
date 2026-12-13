@@ -139,6 +139,11 @@ requires. Text marked `(maintainer answer, question #<id>)` is left as it is. Th
 has a line `Track: correction`. The PR is verified, reviewed and merged as any
 implementation PR, and the scope gate is unchanged.
 
+**An ADR under another number.** When the branch already has an ADR from an earlier run of this issue under a number
+other than `{{adr_number}}`, move it to `docs/decisions/{{adr_number}}-<slug>.md` with `git mv` and update every
+reference to the old path: the scheduler replaces a reserved number that another ADR has taken. A number held
+elsewhere is never a question for the maintainer.
+
 **Moving the spec.** On a spec pull request whose spec must move (a review asks for another
 slug, or the spec's number is held elsewhere and the scheduler reserved `{{spec_number}}`), move
 the directory with `git mv` to `specs/<number>-<slug>/`: the spec's own number, or

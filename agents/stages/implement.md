@@ -42,6 +42,11 @@ the maintainer, for the reasons given: decide it yourself, and do not ask it aga
 the decision is a large one, write it as an ADR in `docs/decisions/` (a new file, with its
 reasoning; the file is `docs/decisions/{{adr_number}}-<slug>.md`, the number the scheduler reserved for this run); an ADR you add is always in the PR's scope.
 
+**An ADR under another number.** When the branch already has an ADR from an earlier run of this issue under a number
+other than `{{adr_number}}`, move it to `docs/decisions/{{adr_number}}-<slug>.md` with `git mv` and update every
+reference to the old path: the scheduler replaces a reserved number that another ADR has taken. A number held
+elsewhere is never a question for the maintainer.
+
 Implement every task in the plan, test-first. Commit after each task: when a run is stopped by
 its bounds (cost, turns, time or a session limit), only committed work is carried to the next
 attempt; uncommitted changes are discarded. Run `pnpm test` from
