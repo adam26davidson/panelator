@@ -1,6 +1,6 @@
-# 226. The design tree records the maintainer's milestones 4 to 8
+# 243. The design tree records the maintainer's milestones 4 to 8
 
-Status: written 2026-12-11 and completed 2026-12-12 for issue #970; a spec
+Status: written 2026-12-11 and completed 2026-12-13 for issue #970; a spec
 derived from its parent design needs no maintainer approval (delivery-system
 design section 11). The maintainer approved the entry of section 4, in a new
 last section of the design tree, with "Option A" (maintainer answer, question
@@ -29,7 +29,7 @@ result, after which the question was asked);
 [delivery-system design](../../docs/delivery-system-design.md) section 5 (a
 PR changes a protected statement only by citing a maintainer answer the
 scheduler can verify) and section 10 ("Small work skips layers");
-[spec 145](../145-rewrite-keeps-answered-questions/spec.md) AC-6 (a
+[spec 145](../145-rewrite-keeps-answered-questions/spec.md) AC-3 and AC-4 (a
 cited answer is verified only for the issue it was answered on, or one
 that replaced that issue by rewrite);
 `agents/profiles/security/review-criteria.md` criterion 7 (adding a
@@ -40,7 +40,7 @@ decision entry to `docs/design-tree.md` needs a verified answer).
 An agent that follows the product spec's status line to the design tree
 should find milestones 4 to 8 there: the question the maintainer was
 asked, the three orders offered, the order chosen and why the others
-lost. On `main` at df361564, `grep -n 7582302710 docs/design-tree.md` finds nothing, and
+lost. On `main` at 85aa8c6d, `grep -n 7582302710 docs/design-tree.md` finds nothing, and
 R2.Q8 is the last entry about milestones. The product spec's status line
 says every decision below it has such an entry, so for section 12's last
 paragraph that line is untrue.
@@ -59,7 +59,7 @@ Adding a decision entry to `docs/design-tree.md` is a finding under
 security criterion 7 unless the PR cites a maintainer answer that the
 review input marks verified. The scheduler verifies a cited id only for
 the issue it was answered on, or for an issue that replaced that issue by
-rewrite (spec 145 AC-6). Question #7582302710 was answered on issue #447,
+rewrite (spec 145 AC-3 and AC-4). Question #7582302710 was answered on issue #447,
 and issue #970 is a filed finding, not a rewrite of #447, so in #970's
 chain that id reads "NOT verified". The entry therefore also cites the
 answer to the question this spec asked on issue #970, which is verified
@@ -114,7 +114,7 @@ as text. The "then" clauses are checked by reading them, and by
 - AC-3. **Nothing else changes.** Given the implementation PR's diff, then
   it touches only `docs/design-tree.md`, it adds lines only, with no line
   removed or changed, and every added line comes after the line
-  `**Decision:** nothing more for v0.` (line 373 of `main` at df361564).
+  `**Decision:** nothing more for v0.` (line 373 of `main` at 85aa8c6d).
 - AC-4. **The links resolve and the checks pass.** Given the entry, then
   its link `decisions/0019-wasm-execution-mode.md` resolves from `docs/`,
   and `pnpm test:docs` passes from the repository root.
@@ -125,7 +125,7 @@ No code, test, schema, workflow or prompt changes. The implementation PR
 edits exactly one file, `docs/design-tree.md`, a sensitive path
 (`agents/sensitive-paths.txt`) listed here as `gates/scope.ts` requires, so
 it gets the security review as well as the ordinary review (spec 006
-AC-9). After the last line of `main` at df361564 (`**Decision:** nothing
+AC-9). After the last line of `main` at 85aa8c6d (`**Decision:** nothing
 more for v0.`, line 373) it appends one blank line and the text below:
 
 ```
