@@ -28,7 +28,8 @@ typedef struct {
 /* wss://<host>[:<port>]/<path>, nothing else. False (out untouched in part) for anything refused. */
 bool pc_net_url_parse(const char* url, pc_net_url_t* out);
 
-/* The four values as read; NULL for an absent one. */
+/* The four values as read; NULL for an absent one. ca may be absent (spec 235 AC-15): the chain is then verified
+ * against the bundle of common CAs. */
 typedef struct {
   const char* ssid;
   const char* pass;
@@ -42,6 +43,11 @@ typedef struct {
   pc_net_config_status_t status;
   const char* key; /* the first key missing or invalid; NULL when ok */
 } pc_net_config_result_t;
+
+/* What the server's chain is verified against: the written CA only, or the bundle of common CAs when there is none. */
+typedef enum { PC_NET_TRUST_CA = 0, PC_NET_TRUST_BUNDLE } pc_net_trust_t;
+
+pc_net_trust_t pc_net_trust(const pc_net_values_t* values);
 
 /* url is filled when the status is ok. */
 pc_net_config_result_t pc_net_config_check(const pc_net_values_t* values, pc_net_url_t* url);

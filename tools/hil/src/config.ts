@@ -54,14 +54,28 @@ export interface ScreensExpected {
   narrower_by: number;
 }
 
+/** What the provisioning tests expect (spec 235 AC-19, AC-20). */
+export interface ProvisioningExpected {
+  /** The claim code the stub sends (spec 232 AC-1's pattern) and the board name it sends. */
+  claim_code: string;
+  claimed_name: string;
+  /** How long BOOT is held for the short press and for the reset. */
+  hold_short_s: number;
+  hold_long_s: number;
+  /** The range of held_ms of the short press, and the tolerance beyond it. */
+  held_min_ms: number;
+  held_max_ms: number;
+  held_tolerance_ms: number;
+}
+
 export type Mode = "interp" | "aot";
 
 export interface BoardConfig {
-  expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected; screens: ScreensExpected };
+  expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected; screens: ScreensExpected; provisioning: ProvisioningExpected };
   port_prefixes: string[];
   /** The spike measurement (spec 191 AC-7, AC-8). */
   spike: { window_s: number };
-  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number };
+  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number; auth: number; reset: number };
 }
 
 export function loadConfig(path = new URL("../board.json", import.meta.url)): BoardConfig {

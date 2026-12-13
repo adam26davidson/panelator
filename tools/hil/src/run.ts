@@ -91,6 +91,8 @@ interface Network {
   relay: BoardRelay;
   /** The NVS image to flash with the image under test; absent when nothing is to be written. */
   image?: ExtraImage;
+  /** Makes the image again, for a write in the middle of the run (spec 235 AC-19); absent when nothing is to be written. */
+  makeImage?: () => Promise<ExtraImage>;
   cleanup(): void;
 }
 
@@ -126,8 +128,12 @@ async function prepareNetwork(deps: RunDeps, buildDir: string): Promise<Network 
     const nvs = nvsPartition(readFileSync(join(buildDir, table)));
     const url = `wss://${file.host}:${file.port}${deps.config.expected.relay.path}`;
     const ca = readFileSync(join(relay.certDir, "ca.pem"), "utf8");
-    const image = await writeNvsImage(network.nvs, dir, { ssid: file.ssid, pass: file.psk, url, ca }, nvs.size);
-    return { relay, image: { offset: nvs.offset, file: image }, cleanup };
+    const work = dir;
+    const makeImage = async (): Promise<ExtraImage> => ({
+      offset: nvs.offset,
+      file: await writeNvsImage(network.nvs, work, { ssid: file.ssid, pass: file.psk, url, ca }, nvs.size),
+    });
+    return { relay, image: await makeImage(), makeImage, cleanup };
   } catch (e) {
     relay.problem = `no network configuration was written: ${e instanceof Error ? e.message : String(e)}`;
     return { relay, cleanup };
@@ -266,7 +272,24 @@ async function flashing(
       current = await deps.serial.open(port, { reset: true, again: true });
     };
     try {
-      const board = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode, reopen);
+      const writeNetwork = async (): Promise<void> => {
+        if (!network?.makeImage) throw new Error(network?.relay.problem ?? "the run has no network configuration to write");
+        const image = await network.makeImage();
+        await current.close();
+        try {
+          const written = await deps.flasher.writeImage(port, image);
+          log.add(written.output);
+          if (!written.ok) throw new Error("writing the network configuration failed");
+        } finally {
+          rmSync(image.file, { force: true });
+          current = await deps.serial.open(port, { reset: true, again: true });
+        }
+      };
+      const holdBoot = async (ms: number): Promise<void> => {
+        if (!current.holdBoot) throw new Error("the serial reader cannot hold the BOOT button");
+        await current.holdBoot(ms);
+      };
+      const board = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode, reopen, { holdBoot, writeNetwork });
       board.relay = network?.relay;
       for (const test of deps.tests ?? suite) {
         const [outcome, ms] = await timed(deps.clock, async () => {

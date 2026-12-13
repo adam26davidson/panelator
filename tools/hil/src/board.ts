@@ -33,6 +33,10 @@ export interface Board {
   waitForLine(pattern: RegExp, timeoutMs: number): Promise<string | null>;
   /** Resets the board and goes on reading its console; absent where the run cannot (spec 224 AC-19). */
   reset?(): Promise<void>;
+  /** Holds the BOOT button for `ms` without resetting the board (spec 235 AC-19). */
+  holdBoot?(ms: number): Promise<void>;
+  /** Writes the network configuration image alone and resets the board, going on reading its console (spec 235 AC-19). */
+  writeNetwork?(): Promise<void>;
 }
 
 export class Log {
@@ -57,9 +61,13 @@ export class LiveBoard implements Board {
   readonly mode: Mode;
   relay?: BoardRelay;
   readonly reset: (() => Promise<void>) | undefined;
+  readonly holdBoot: ((ms: number) => Promise<void>) | undefined;
+  readonly writeNetwork: (() => Promise<void>) | undefined;
 
-  constructor(session: SerialSession, clock: Clock, log: Log, commit: string, config: BoardConfig, mode: Mode = "interp", reopen?: () => Promise<void>) {
+  constructor(session: SerialSession, clock: Clock, log: Log, commit: string, config: BoardConfig, mode: Mode = "interp", reopen?: () => Promise<void>, extra: { holdBoot?: (ms: number) => Promise<void>; writeNetwork?: () => Promise<void> } = {}) {
     this.reset = reopen;
+    this.holdBoot = extra.holdBoot;
+    this.writeNetwork = extra.writeNetwork;
     this.mode = mode;
     this.session = session;
     this.clock = clock;

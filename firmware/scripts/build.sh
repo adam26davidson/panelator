@@ -31,6 +31,32 @@ if [ -n "$up_rate" ] && { ! [[ "$up_rate" =~ ^(0|[1-9][0-9]{0,2})$ ]] || [ "$up_
   echo "build.sh: PANELATOR_RELAY_UP_RATE must be a decimal integer from 0 to 100, got '$up_rate'" >&2
   exit 1
 fi
+# The image's default backend (spec 235 AC-9): refused before the build when the portal's rule for the backend field
+# (spec 235 AC-8, pc_form_relay_url) would refuse it. Empty means none.
+default_backend="${PANELATOR_DEFAULT_BACKEND_URL:-}"
+backend_ok() {
+  local rest="$1" authority path host port
+  rest="${rest#https://}"
+  authority="${rest%%/*}"
+  path="${rest#"$authority"}"
+  host="${authority%%:*}"
+  port=""
+  if [ "$host" != "$authority" ]; then port="${authority#*:}"; fi
+  [[ "$host" =~ ^[0-9A-Za-z.-]+$ ]] || return 1
+  if [ "$host" != "$authority" ]; then
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$((10#$port))" -ge 1 ] && [ "$((10#$port))" -le 65535 ] || return 1
+  fi
+  if [ -n "$path" ]; then
+    [[ "$path" =~ ^[[:graph:]]+$ ]] || return 1
+    case "$path" in *\?* | *\#* | *//* | */) return 1 ;; esac
+  fi
+  # wss://<authority><path>/relay is at most 256 bytes (spec 182 AC-2).
+  [ "$((6 + ${#authority} + ${#path} + 6))" -le 256 ]
+}
+if [ -n "$default_backend" ] && ! (export LC_ALL=C; backend_ok "$default_backend"); then
+  echo "build.sh: PANELATOR_DEFAULT_BACKEND_URL must be https://<host>[:<port>][<path>] (or without https://), got '$default_backend'" >&2
+  exit 1
+fi
 # The values reach the build as one more sdkconfig defaults file (firmware/CMakeLists.txt); a cached sdkconfig would
 # win over it, so it is dropped whenever the run's overrides change.
 extra="$here/build/sdkconfig.run"
@@ -39,6 +65,7 @@ wanted=""
 if [ -n "$scene" ]; then wanted+="CONFIG_PANELATOR_LIVE_SCENE=\"$scene\""$'\n'; fi
 if [ -n "$budget" ]; then wanted+="CONFIG_PANELATOR_WIDGET_BUDGET_US=$budget"$'\n'; fi
 if [ -n "$up_rate" ]; then wanted+="CONFIG_PANELATOR_RELAY_UP_RATE=$up_rate"$'\n'; fi
+if [ -n "$default_backend" ]; then wanted+="CONFIG_PANELATOR_DEFAULT_BACKEND_URL=\"$default_backend\""$'\n'; fi
 if [ "$wanted" != "$(cat "$extra" 2>/dev/null || true)" ] && { [ -n "$wanted" ] || [ -e "$extra" ]; }; then
   rm -f "$here/build/sdkconfig" "$here/build/sdkconfig.aot"
 fi

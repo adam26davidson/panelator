@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { holdBoot } from "./boot-hold.ts";
 import { readFlasherArgs, type FlasherArgs } from "./flasher-args.ts";
 import { storagePartition } from "./partition-table.ts";
 import type { ExtraImage, Flasher, ToolResult } from "./flasher.ts";
@@ -173,6 +174,9 @@ export function dockerSerial(image: string, resolveDevice: (p: string) => string
             });
           }
           return queue.shift() ?? null;
+        },
+        async holdBoot(ms) {
+          await holdBoot((command) => child.stdin.write(command), (t) => new Promise<void>((r) => setTimeout(r, t)), ms);
         },
         async close() {
           child.kill("SIGKILL");

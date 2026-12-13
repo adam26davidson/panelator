@@ -90,6 +90,28 @@ pub struct ServeArgs {
         hide_env_values = true
     )]
     pub push_screen: Option<PathBuf>,
+    /// After each board's hello, send a challenge and check its `auth` (spec 235 AC-18).
+    #[arg(long, env = "PANELATOR_STUB_CHALLENGE", hide_env_values = true)]
+    pub challenge: bool,
+    /// With --challenge, after a valid auth send this claim code (XXXX-XXXX, Crockford alphabet).
+    #[arg(
+        long,
+        value_name = "CODE",
+        env = "PANELATOR_STUB_CLAIM_CODE",
+        hide_env_values = true
+    )]
+    pub claim_code: Option<String>,
+    /// With --challenge, after a valid auth tell the board it is claimed, with this name (1 to 32 printable ASCII bytes).
+    #[arg(
+        long,
+        value_name = "NAME",
+        env = "PANELATOR_STUB_CLAIMED_NAME",
+        hide_env_values = true
+    )]
+    pub claimed_name: Option<String>,
+    /// With --challenge, after a valid auth send a factory reset and close the connection.
+    #[arg(long, env = "PANELATOR_STUB_FACTORY_RESET", hide_env_values = true)]
+    pub factory_reset: bool,
     /// Level of the logs on stderr: trace, debug, info, warn or error. Default info.
     #[arg(
         long,
@@ -209,6 +231,14 @@ mod tests {
             "--log-level",
             "--push-screen",
             "PANELATOR_STUB_PUSH_SCREEN",
+            "--challenge",
+            "--claim-code",
+            "--claimed-name",
+            "--factory-reset",
+            "PANELATOR_STUB_CHALLENGE",
+            "PANELATOR_STUB_CLAIM_CODE",
+            "PANELATOR_STUB_CLAIMED_NAME",
+            "PANELATOR_STUB_FACTORY_RESET",
             "0 to 1000",
             "0 to 1048576",
             "1 to 1048576",

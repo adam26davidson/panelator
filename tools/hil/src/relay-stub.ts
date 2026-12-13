@@ -20,13 +20,18 @@ export interface StubOptions {
   downSize: number;
   /** A screen config file the stub pushes to a board that greets it (spec 224 AC-17). */
   pushScreen?: string;
+  /** The challenge, and at most one message after a valid auth (spec 235 AC-18); the three need `challenge`. */
+  challenge?: boolean;
+  claimCode?: string;
+  claimedName?: string;
+  factoryReset?: boolean;
 }
 
 export interface Stub {
   /** Every event read so far. */
   events(): readonly StubEvent[];
-  /** The first event of that name, waiting up to `timeoutMs` for it; else null. */
-  waitForEvent(name: string, timeoutMs: number): Promise<StubEvent | null>;
+  /** The first event of that name (after the event `after`, when given), waiting up to `timeoutMs` for it; else null. */
+  waitForEvent(name: string, timeoutMs: number, after?: StubEvent): Promise<StubEvent | null>;
   signal(signal: StubSignal): void;
   /** Whether the process has ended, waiting up to `timeoutMs`. */
   exited(timeoutMs: number): Promise<boolean>;
@@ -54,6 +59,10 @@ export const serveArgs = (o: StubOptions): string[] => [
   "--down-rate", String(o.downRate),
   "--down-size", String(o.downSize),
   ...(o.pushScreen === undefined ? [] : ["--push-screen", o.pushScreen]),
+  ...(o.challenge ? ["--challenge"] : []),
+  ...(o.claimCode === undefined ? [] : ["--claim-code", o.claimCode]),
+  ...(o.claimedName === undefined ? [] : ["--claimed-name", o.claimedName]),
+  ...(o.factoryReset ? ["--factory-reset"] : []),
 ];
 
 class Process implements Stub {
@@ -112,8 +121,9 @@ class Process implements Stub {
     return this.read;
   }
 
-  async waitForEvent(name: string, timeoutMs: number): Promise<StubEvent | null> {
-    const found = await this.until<StubEvent | "ended">(() => this.read.find((e) => e.event === name) ?? (this.ended ? "ended" : null), timeoutMs);
+  async waitForEvent(name: string, timeoutMs: number, after?: StubEvent): Promise<StubEvent | null> {
+    const look = (): StubEvent | undefined => this.read.slice(after === undefined ? 0 : this.read.indexOf(after) + 1).find((e) => e.event === name);
+    const found = await this.until<StubEvent | "ended">(() => look() ?? (this.ended ? "ended" : null), timeoutMs);
     return found === "ended" ? null : found;
   }
 

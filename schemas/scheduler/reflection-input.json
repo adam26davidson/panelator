@@ -114,13 +114,29 @@
           },
           "age_days": {
             "type": "integer"
+          },
+          "pointed_by": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "agent": {"type": "string"},
+                "at": {"type": "string"},
+                "plan_issue": {"type": "integer"},
+                "plan_key": {"type": "string"},
+                "item_title": {"type": "string"},
+                "item_body": {"type": "string"}
+              },
+              "required": ["agent", "at", "plan_issue", "plan_key", "item_title", "item_body"]
+            }
           }
         },
         "required": [
           "number",
           "title",
           "labels",
-          "age_days"
+          "age_days",
+          "pointed_by"
         ]
       }
     },

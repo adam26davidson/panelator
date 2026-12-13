@@ -32,7 +32,7 @@ async function reflectionWorld(only: string, results: unknown[]) {
 }
 
 describe("end to end: delivery reflection (spec 028 AC-1, AC-4, AC-6)", () => {
-  it("is woken by ten merges and not nine; files items, comments on an existing issue, applies a parameter and closes the previous plan", async () => {
+  it("is woken by thirty merges and not twenty-nine; files items, comments on an existing issue, applies a parameter and closes the previous plan", async () => {
     const w = await reflectionWorld("delivery-reflection", [result(
       [item(0), item(1), item(2), item(3, { existing_issue: 5 })],
       { actions: [{ kind: "set_parameter", args: { name: "system_work_share", value: 0.5 }, why }, { kind: "rerun_workflow", args: { run_id: 9 }, why }] },
@@ -41,10 +41,10 @@ describe("end to end: delivery reflection (spec 028 AC-1, AC-4, AC-6)", () => {
     w.issues.push({ number: 7, title: "Delivery plan", body: `old\n${planMarker("delivery-reflection-0")}`, user: { login: BOT }, labels: [{ name: "reflection" }, { name: "reflection:delivery" }], created_at: T0.toISOString() });
     await record(w.paths, "reflection.plan", day(-6), { plan: plan([]), plan_key: "delivery-reflection-0", plan_issue: 7, filed: [] }, { agent: "delivery-reflection" });
     const merge = (n: number) => emit(w.paths, w.registry, "merge", { issue: n, pr: n }, T0);
-    for (let n = 1; n <= 9; n++) await merge(n);
+    for (let n = 1; n <= 29; n++) await merge(n);
     await w.tick();
     expect(w.adapter.ran).toEqual([]);
-    await merge(10);
+    await merge(30);
     await w.tick();
     expect(w.adapter.ran).toEqual(["delivery-reflection"]);
     expect((await w.state()).last_run?.outcome).toBe("ok");
@@ -67,7 +67,7 @@ describe("end to end: delivery reflection (spec 028 AC-1, AC-4, AC-6)", () => {
     expect(filed).not.toContain(5);
     expect([...filed].sort((a, b) => a - b)).toEqual(w.validated().map((i) => i.number).sort((a, b) => a - b));
     expect(w.events("metrics.snapshot")).toEqual([expect.objectContaining({ metrics: expect.arrayContaining([expect.objectContaining({ goal: expect.any(String), rationale: expect.any(String) })]) })]);
-    expect(w.events("agent.run")).toEqual([expect.objectContaining({ outcome: "ok", events_received: 10 })]);
+    expect(w.events("agent.run")).toEqual([expect.objectContaining({ outcome: "ok", events_received: 30 })]);
   }, 150_000);
 });
 

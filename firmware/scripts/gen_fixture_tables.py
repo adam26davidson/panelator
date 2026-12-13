@@ -6,6 +6,7 @@ kind the index names); the value of an accepted one is read from the .json twin 
 hand: the tables are written when the host tests are built.
 """
 import argparse
+import base64
 import json
 import os
 import sys
@@ -34,6 +35,13 @@ def c_text(text):
             out.append("\\%03o" % b)
     return '"' + "".join(out) + '"'
 
+def b64url_bytes(text, length):
+    """The bytes of canonical base64url text of an expected length (spec 232), decoded here and not by the board's code."""
+    data = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    assert len(data) == length, (text, length)
+    return data
+
+
 # Fixtures of the messages spec 232 added (auth, challenge, claim_code, claimed, factory_reset).
 RELAY_AUTH_PREFIXES = ("auth", "challenge", "claim-code", "claimed", "factory-reset")
 # Fixtures of the backend's `time` message (spec 233); the board's decoder of it is firmware-board-time's.
@@ -56,19 +64,48 @@ def generate(directory):
     lines = ['#include "fixture_tables.h"', ""]
     pushes = []
     hellos = []
+    backends = []  # the messages spec 232 added, read by the one decoder (spec 235 AC-4)
+    auths = []
     for entry in rows({"entries": index["fixtures"]}):
         with open(os.path.join(directory, entry["file"]), "rb") as f:
             data = f.read()
         ident = entry["file"][: -len(".cbor")].replace("-", "_")
         accept = entry["expect"] == "accept"
-        if entry["file"].startswith(RELAY_AUTH_PREFIXES):
-            continue  # the identity messages of spec 232 are not read by this board yet
         if entry["file"].startswith(TIME_PREFIX):
             continue  # the `time` message of spec 233 is not read by this board yet
         if entry["schema"] == BOARD and not accept:
-            continue  # a rejected board message is not for the hello encoder
+            continue  # a rejected board message is not for the encoders
         lines.append("static const uint8_t bytes_%s[] = %s;" % (ident, c_bytes(data)))
         error = entry.get("error", "")
+        if entry["file"].startswith(RELAY_AUTH_PREFIXES):
+            if entry["schema"] == BOARD:
+                with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
+                    value = json.load(f)
+                auths.append(
+                    '{"%s",bytes_%s,sizeof(bytes_%s),%s,%s}'
+                    % (
+                        entry["file"],
+                        ident,
+                        ident,
+                        c_bytes(b64url_bytes(value["public_key"], 65)),
+                        c_bytes(b64url_bytes(value["signature"], 64)),
+                    )
+                )
+                continue
+            kind, nonce, code, name = "", [0] * 32, "", ""
+            if accept:
+                with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
+                    value = json.load(f)
+                kind = value["type"]
+                if kind == "challenge":
+                    nonce = list(b64url_bytes(value["nonce"], 32))
+                code = value.get("code", "")
+                name = value.get("name", "")
+            backends.append(
+                '{"%s",bytes_%s,sizeof(bytes_%s),%d,"%s","%s",%s,%s,%s}'
+                % (entry["file"], ident, ident, 1 if accept else 0, error, kind, c_bytes(nonce), c_text(code), c_text(name))
+            )
+            continue
         if entry["schema"] == BACKEND:
             placements = ""
             panel = (0, 0)
@@ -131,6 +168,10 @@ def generate(directory):
     lines.append("const size_t fx_push_count = %d;" % len(pushes))
     lines.append("const fx_hello_t fx_hellos[] = {%s};" % ",".join(hellos or ["{0}"]))
     lines.append("const size_t fx_hello_count = %d;" % len(hellos))
+    lines.append("const fx_backend_t fx_backends[] = {%s};" % ",".join(backends or ["{0}"]))
+    lines.append("const size_t fx_backend_count = %d;" % len(backends))
+    lines.append("const fx_auth_t fx_auths[] = {%s};" % ",".join(auths or ["{0}"]))
+    lines.append("const size_t fx_auth_count = %d;" % len(auths))
     return "\n".join(lines) + "\n"
 
 

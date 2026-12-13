@@ -343,3 +343,87 @@ fn invalid_options_name_the_option_and_exit_2() {
         );
     }
 }
+
+#[test]
+fn challenge_options_with_a_problem_exit_2_without_listening_and_name_it() {
+    let dir = tempfile::tempdir().unwrap();
+    gen_certs(dir.path());
+    let (c, k) = (dir.path().join("server.pem"), dir.path().join("server.key"));
+    let (c, k) = (c.to_str().unwrap(), k.to_str().unwrap());
+    let base = vec!["serve", "--tls-cert", c, "--tls-key", k];
+    let with = |extra: &[&'static str]| {
+        let mut a = base.clone();
+        a.extend_from_slice(extra);
+        a
+    };
+    let cases: Vec<Case> = vec![
+        (
+            with(&["--claim-code", "0123-ABCD"]),
+            vec![],
+            "--claim-code needs --challenge",
+        ),
+        (
+            with(&["--claimed-name", "x"]),
+            vec![],
+            "--claimed-name needs --challenge",
+        ),
+        (
+            with(&["--factory-reset"]),
+            vec![],
+            "--factory-reset needs --challenge",
+        ),
+        (
+            with(&[]),
+            vec![("PANELATOR_STUB_FACTORY_RESET", "true")],
+            "--factory-reset needs --challenge",
+        ),
+        (
+            with(&[
+                "--challenge",
+                "--claim-code",
+                "0123-ABCD",
+                "--claimed-name",
+                "x",
+            ]),
+            vec![],
+            "together",
+        ),
+        (
+            with(&["--challenge", "--factory-reset", "--claimed-name", "x"]),
+            vec![],
+            "together",
+        ),
+        (
+            with(&["--challenge", "--claim-code", "nope"]),
+            vec![],
+            "--claim-code",
+        ),
+        (
+            with(&["--challenge"]),
+            vec![("PANELATOR_STUB_CLAIMED_NAME", " x")],
+            "--claimed-name",
+        ),
+    ];
+    for (args, envs, named) in cases {
+        let out = run(&args, &envs);
+        assert_eq!(out.status.code(), Some(2), "{args:?} {envs:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(named), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
+fn challenge_options_come_from_the_environment_and_the_stub_listens() {
+    let dir = tempfile::tempdir().unwrap();
+    gen_certs(dir.path());
+    let mut stub = Stub::start(
+        dir.path(),
+        &[],
+        &[
+            ("PANELATOR_STUB_CHALLENGE", "true"),
+            ("PANELATOR_STUB_CLAIM_CODE", "0123-ABCD"),
+        ],
+    );
+    assert_eq!(stub.line()["event"], "listening");
+}

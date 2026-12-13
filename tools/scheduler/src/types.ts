@@ -41,7 +41,7 @@ export interface StageDefinition {
 export interface StandingDefinition extends Omit<StageDefinition, "name" | "kind" | "worktree"> {
   name: string;
   kind: "standing";
-  trigger: { schedule?: string; events?: string[]; min_events?: number };
+  trigger: { schedule?: string; events?: string[]; min_events?: number; min_interval?: string };
   worktree: "fresh" | "none";
   actions: string[];
   credentials?: string[];

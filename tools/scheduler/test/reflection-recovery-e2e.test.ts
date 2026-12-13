@@ -29,7 +29,7 @@ const filed = (w: World) => w.issues.filter((i) => i.labels.some((l) => l.name =
 const planIssue = (w: World) => w.issues.find((i) => i.labels.some((l) => l.name === "reflection"))!;
 
 describe("recorded reflection agents (spec 028)", () => {
-  it("delivery waits for ten merges, files three items and an existing-issue comment, applies an action and closes only its recorded predecessor", async () => {
+  it("delivery waits for thirty merges, files three items and an existing-issue comment, applies an action and closes only its recorded predecessor", async () => {
     const r = result([item(0), item(1), item(2), item(3, { existing_issue: 41 })], [{ kind: "set_parameter", args: { name: "system_work_share", value: 0.5 }, why: "Remove the measured delivery bottleneck" }]);
     const w = await standingWorld({ "delivery-reflection": [r] });
     await only(w, "delivery-reflection");
@@ -38,11 +38,11 @@ describe("recorded reflection agents (spec 028)", () => {
     // Triage labels do not grant ownership of the predecessor.
     w.issues.push({ number: 42, title: "Collaborator", body: "not a plan", user: { login: "collaborator" }, labels: [{ name: "reflection:delivery" }], created_at: "2026-09-30T00:00:00Z" });
     await appendQuestionLog(w.paths, { issue: 9, at: "2026-09-30T00:00:00.000Z", event: "sent", asking_stage: "spec", question_comment_id: 55 }, "Which direction?");
-    for (let n = 0; n < 9; n++) await emit(w.paths, w.registry, "merge", { issue: n + 1 }, new Date("2026-10-01T00:00:00Z"));
+    for (let n = 0; n < 29; n++) await emit(w.paths, w.registry, "merge", { issue: n + 1 }, new Date("2026-10-01T00:00:00Z"));
     w.setNow(new Date("2026-10-01T00:10:00Z"));
     await tick(w);
     expect(w.adapter.ran).toEqual([]);
-    await emit(w.paths, w.registry, "merge", { issue: 10 }, new Date("2026-10-01T00:10:00Z"));
+    await emit(w.paths, w.registry, "merge", { issue: 30 }, new Date("2026-10-01T00:10:00Z"));
     w.setNow(new Date("2026-10-01T00:20:00Z"));
     await tick(w);
     expect(w.adapter.ran).toEqual(["delivery-reflection"]);

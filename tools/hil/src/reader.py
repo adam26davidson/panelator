@@ -5,6 +5,7 @@
 # board, asserting them resets the board. reset: after opening, RTS (the board's EN) is pulsed so that the
 # first boot is read from its start.
 import sys
+import threading
 import time
 
 import serial
@@ -24,6 +25,21 @@ if mode == "reset":
     ser.rts = True
     time.sleep(0.1)
     ser.rts = False
+
+
+
+def control():
+    # spec 235 AC-19: "lines dtr=<0|1> rts=<0|1>" on stdin sets the two control lines, for the BOOT hold.
+    for raw in sys.stdin:
+        parts = raw.split()
+        if parts[:1] != ["lines"]:
+            continue
+        values = dict(p.split("=", 1) for p in parts[1:] if "=" in p)
+        ser.dtr = values.get("dtr") == "1"
+        ser.rts = values.get("rts") == "1"
+
+
+threading.Thread(target=control, daemon=True).start()
 
 deadline = time.monotonic() + max_seconds
 buf = b""

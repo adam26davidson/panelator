@@ -121,12 +121,18 @@ prints the option on stderr and exits with status 2 without listening.
 | `--max-connections <n>` | 1 to 64 | 4 | `PANELATOR_STUB_MAX_CONNECTIONS` |
 | `--stats-interval <s>` | seconds, 1 to 3600 | 1 | `PANELATOR_STUB_STATS_INTERVAL` |
 | `--push-screen <file>` | a screen config as JSON, pushed to each board that greets the stub | none | `PANELATOR_STUB_PUSH_SCREEN` |
+| `--challenge` | flag: challenge each board after its hello (below) | off | `PANELATOR_STUB_CHALLENGE` |
+| `--claim-code <code>` | with `--challenge`: send this claim code (`XXXX-XXXX`, Crockford alphabet) after a valid `auth` | none | `PANELATOR_STUB_CLAIM_CODE` |
+| `--claimed-name <name>` | with `--challenge`: send `claimed` with this name (1 to 32 printable ASCII bytes) after a valid `auth` | none | `PANELATOR_STUB_CLAIMED_NAME` |
+| `--factory-reset` | with `--challenge`: send `factory_reset` after a valid `auth` and close the connection | off | `PANELATOR_STUB_FACTORY_RESET` |
 | `--log-level <l>` | trace, debug, info, warn, error | info | `PANELATOR_STUB_LOG_LEVEL` |
 
 `--push-screen` is read once at start, validated, converted with `BoardScreen::from_screen_config` and encoded by
 `panelator_wire::encode` as a config push; an unreadable or invalid file names its problems on stderr and exits 2
 without listening. With it the downlink filler of a connection starts only after the connection's first binary
 frame, so that the push is the first frame the board gets after its hello. The stub stores nothing.
+
+With `--challenge` the stub sends a `challenge` (32 random bytes) after each board's hello and checks the board's `auth` with the relay's own `verify_auth`; the board has 10 seconds to answer. After a valid `auth` it sends the one message that `--claim-code`, `--claimed-name` or `--factory-reset` asks for (at most one of the three; each needs `--challenge`, else the stub exits 2 without listening). A board whose `auth` is invalid or late is closed. The stub stores no key and claims nothing.
 
 TLS 1.2 and 1.3 only, ALPN `http/1.1`; there is no plaintext mode. The endpoint is `GET /relay-stub`;
 another path is 404, a request without an upgrade is 4xx, and a connection beyond `--max-connections` is
@@ -171,10 +177,12 @@ stdout carries only events, one JSON object per line, flushed when written, each
   decoded with `decode_board_message` as a hello (with or without `--push-screen`; any other first frame prints
   nothing).
 - `push`: `conn`, `bytes`, `sha256`: the screen of `--push-screen` was sent after a hello.
+- `auth` (only with `--challenge`): `conn`, `key_sha256` (SHA-256 of the board's 65-byte public key, 64 hex digits), `valid` (whether the signature verified over the nonce).
+- `sent` (only with `--challenge`): `conn`, `type` (`claim_code`, `claimed` or `factory_reset`), after the message was sent.
 - `stats` (one per open connection every `--stats-interval`): `conn`, `sent`, `sent_bytes`, `skipped`,
   `received`, `received_bytes`, `malformed` (data frames only; `sent_bytes` counts filler content
   bytes, `received_bytes` counts complete binary payload bytes, including their CBOR heads).
 - `disconnected`: `conn`, `reason`, and the same counters. `reason` is one of `peer_closed`, `peer_lost`,
-  `timeout`, `too_big`, `text_frame`, `shutdown`, `error`.
+  `timeout`, `too_big`, `text_frame`, `shutdown`, `factory_reset` (the stub sent one and closed), `auth_failed` (no valid `auth`), `error`.
 
 No event or log line contains a frame's content or the private key.

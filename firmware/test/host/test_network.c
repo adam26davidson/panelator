@@ -51,7 +51,8 @@ static void test_config_missing_and_invalid(void) {
   expect(check(NULL, NULL, NULL, NULL), PC_NET_CONFIG_MISSING, "ssid");
   expect(check("net", NULL, URL, ca), PC_NET_CONFIG_MISSING, "pass");
   expect(check("net", "", NULL, ca), PC_NET_CONFIG_MISSING, "url");
-  expect(check("", "x", "bad", NULL), PC_NET_CONFIG_MISSING, "ca"); /* absent before invalid */
+  expect(check("", "x", "bad", NULL), PC_NET_CONFIG_INVALID, "ssid"); /* a ca may be absent (spec 235 AC-15) */
+  expect(check("net", "", URL, NULL), PC_NET_CONFIG_OK, NULL);
   expect(check("", "x", "bad", "bad"), PC_NET_CONFIG_INVALID, "ssid");
   expect(check("net", "x", "bad", "bad"), PC_NET_CONFIG_INVALID, "pass");
   expect(check("net", "", "bad", "bad"), PC_NET_CONFIG_INVALID, "url");
@@ -339,7 +340,7 @@ static void test_cbor_random_input(void) {
 static void test_lines(void) {
   static pc_net_url_t url = {.host = "192.168.1.2", .port = 8443, .path = "/relay-stub"};
   pc_net_line_t net = {.config = {PC_NET_CONFIG_OK, NULL}, .url = &url, .up_rate = 5, .up_size = 64, .max_down = 16384};
-  EXPECT_LINE("panelator net config=ok host=192.168.1.2 port=8443 path=/relay-stub up_rate=5 up_size=64 max_down=16384",
+  EXPECT_LINE("panelator net config=ok host=192.168.1.2 port=8443 path=/relay-stub up_rate=5 up_size=64 max_down=16384 trust=ca",
               pc_format_net(buf, size, &net));
   net.config = (pc_net_config_result_t){PC_NET_CONFIG_MISSING, "ssid"};
   EXPECT_LINE("panelator net config=missing", pc_format_net(buf, size, &net));

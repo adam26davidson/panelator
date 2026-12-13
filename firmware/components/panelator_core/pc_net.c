@@ -91,9 +91,6 @@ pc_net_config_result_t pc_net_config_check(const pc_net_values_t* values, pc_net
   if (values->url == NULL) {
     return (pc_net_config_result_t){PC_NET_CONFIG_MISSING, "url"};
   }
-  if (values->ca == NULL) {
-    return (pc_net_config_result_t){PC_NET_CONFIG_MISSING, "ca"};
-  }
   const size_t ssid_len = strlen(values->ssid);
   if (ssid_len < 1U || ssid_len > PC_NET_SSID_MAX) {
     return (pc_net_config_result_t){PC_NET_CONFIG_INVALID, "ssid"};
@@ -105,10 +102,14 @@ pc_net_config_result_t pc_net_config_check(const pc_net_values_t* values, pc_net
   if (strlen(values->url) > PC_NET_URL_MAX || !pc_net_url_parse(values->url, url)) {
     return (pc_net_config_result_t){PC_NET_CONFIG_INVALID, "url"};
   }
-  if (strlen(values->ca) > PC_NET_CA_MAX || !looks_like_pem(values->ca)) {
+  if (values->ca != NULL && (strlen(values->ca) > PC_NET_CA_MAX || !looks_like_pem(values->ca))) {
     return (pc_net_config_result_t){PC_NET_CONFIG_INVALID, "ca"};
   }
   return (pc_net_config_result_t){PC_NET_CONFIG_OK, NULL};
+}
+
+pc_net_trust_t pc_net_trust(const pc_net_values_t* values) {
+  return values->ca == NULL ? PC_NET_TRUST_BUNDLE : PC_NET_TRUST_CA;
 }
 
 uint32_t pc_backoff_ceiling_ms(uint32_t n) {
