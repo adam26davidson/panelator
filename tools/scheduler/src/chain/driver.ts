@@ -87,7 +87,7 @@ export async function applyRequestAnswer(deps: Pick<DriverDeps, "cfg" | "paths" 
   if (act.action === "run_check") {
     const name = String(request.name);
     const entry = deps.catalogue?.[name];
-    const kept = (r: { answer: string; outcome: RequestOutcomeName }) => ({ ...r, answer: withReply(r.answer, answer) });
+    const kept = (r: { answer: string; outcome: RequestOutcome }) => ({ ...r, answer: withReply(r.answer, answer) });
     if (!entry) return kept(doneAnswer({ status: "unknown", name }));
     if (!deps.checkContext) return kept(doneAnswer({ status: "skipped", reason: "no check context" }));
     return kept(doneAnswer(await runCheck(entry, deps.checkContext)));
