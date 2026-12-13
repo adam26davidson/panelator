@@ -2,6 +2,7 @@ import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useApplied, useBoard } from "@/entities/board";
 import { useDraftStore, useScreen, useScreens } from "@/entities/screen";
+import { Guarded } from "@/entities/session";
 import { useCatalogue } from "@/entities/widget";
 import { ApiFailure } from "@/shared/lib";
 import { EditorScreen } from "./EditorScreen";
@@ -9,8 +10,7 @@ import { FailedRegion, LoadingEditor, NotFoundRegion } from "./EditorStates";
 
 const isNotFound = (e: unknown) => e instanceof ApiFailure && (e.code === "not_found" || e.code === "bad_request");
 
-/** `/boards/<id>?screen=<screen id>`: the layout editor for one screen of a board (spec 230 AC-6). */
-export function EditorPage({ preview = true }: { preview?: boolean }) {
+function Editor({ preview }: { preview: boolean }) {
   const { board: boardId } = useParams({ strict: false }) as { board: string };
   const { screen: asked } = useSearch({ strict: false }) as { screen?: string };
   const navigate = useNavigate();
@@ -80,5 +80,20 @@ export function EditorPage({ preview = true }: { preview?: boolean }) {
       onSelectScreen={(id) => void navigate({ to: ".", search: { screen: id } as never })}
       onCreated={(id) => void navigate({ to: ".", search: { screen: id } as never, replace: true })}
     />
+  );
+}
+
+const HEADING = {
+  eyebrow: "Boards",
+  title: "Editor",
+  lead: "The layout editor for one screen of a board.",
+};
+
+/** `/boards/<id>?screen=<screen id>`: the layout editor for one screen of a board (spec 230 AC-6), behind a session. */
+export function EditorPage({ preview = true }: { preview?: boolean }) {
+  return (
+    <Guarded heading={HEADING}>
+      <Editor preview={preview} />
+    </Guarded>
   );
 }

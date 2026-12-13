@@ -1,0 +1,88 @@
+import { useState } from "react";
+import { useFactoryReset } from "@/entities/board";
+import type { Board } from "@/shared/api";
+import { ApiFailure } from "@/shared/lib";
+import { Button, ConfirmDialog, SectionHeading, SignedOutMessage } from "@/shared/ui";
+
+export type ResetOutcome = "sent" | "offline" | "gone";
+
+/**
+ * The `Factory reset` section of a board's settings and its confirmation dialog (spec 241 AC-12): the confirming
+ * button is on only once the board's name is typed exactly, and one call goes out per confirmation.
+ */
+export function FactoryResetSection({
+  board,
+  onDone,
+  initialOpen = false,
+  initialTyped,
+}: {
+  board: Pick<Board, "id" | "name" | "connected">;
+  onDone: (outcome: ResetOutcome) => void;
+  /** Stories: the dialog already open with this much typed. */
+  initialOpen?: boolean;
+  initialTyped?: string;
+}) {
+  const [open, setOpen] = useState(initialOpen);
+  const [failure, setFailure] = useState<ApiFailure | Error>();
+  const reset = useFactoryReset();
+  const confirm = async () => {
+    setFailure(undefined);
+    try {
+      const result = await reset.run(board.id);
+      if (result) onDone(result.sent ? "sent" : "offline");
+    } catch (error) {
+      if (error instanceof ApiFailure && error.code === "not_found") onDone("gone");
+      else setFailure(error instanceof Error ? error : new Error(String(error)));
+    }
+  };
+  const signedOut = failure instanceof ApiFailure && failure.code === "unauthenticated";
+  return (
+    <section
+      aria-labelledby="reset-heading"
+      className="flex flex-col gap-4 rounded-md border-(length:--line) border-danger p-4 tablet:p-6"
+    >
+      <SectionHeading id="reset-heading" tone="danger">
+        Factory reset
+      </SectionHeading>
+      <p>
+        Deletes this board's screens and removes it from this account. The board wipes its key, its WiFi and its stored
+        screen and starts again as new: at once while it is connected, otherwise when it next connects. To use it again,
+        set it up and claim it again.
+      </p>
+      {!board.connected && (
+        <p className="text-muted">This board is offline now, so it will wipe itself when it next connects.</p>
+      )}
+      <div className="flex flex-col tablet:flex-row">
+        <Button variant="danger" onClick={() => setOpen(true)}>
+          Factory reset…
+        </Button>
+      </div>
+      <ConfirmDialog
+        open={open}
+        onClose={() => {
+          setOpen(false);
+          setFailure(undefined);
+        }}
+        title={`Factory reset ${board.name}?`}
+        label={
+          <>
+            Type <span className="font-mono">{board.name}</span> to confirm
+          </>
+        }
+        expected={board.name}
+        matches={(typed) => typed === board.name}
+        confirmLabel="Factory reset"
+        busyLabel="Resetting…"
+        busy={reset.pending}
+        onConfirm={() => void confirm()}
+        error={failure && (signedOut ? <SignedOutMessage /> : <p className="wrap-anywhere">{failure.message}</p>)}
+        {...(initialTyped === undefined ? {} : { initialTyped })}
+      >
+        <p>
+          <span className="font-mono font-semibold">{board.name}</span> leaves this account and its screens are deleted.
+          The board wipes itself and starts again as new. This cannot be undone.
+        </p>
+      </ConfirmDialog>
+    </section>
+  );
+}

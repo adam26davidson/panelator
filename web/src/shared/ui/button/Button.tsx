@@ -32,11 +32,17 @@ export function Button({
 export function ButtonLink(props: {
   variant: ButtonVariant;
   to: LinkProps["to"];
+  params?: Record<string, string>;
   onClick?: () => void;
   children: ReactNode;
 }) {
   return (
-    <Link to={props.to} onClick={props.onClick} className={look(props.variant)}>
+    <Link
+      to={props.to}
+      {...({ params: props.params } as object)}
+      onClick={props.onClick}
+      className={look(props.variant)}
+    >
       {props.children}
     </Link>
   );

@@ -1,1 +1,1 @@
-export { useApplied, useBoard, useBoards } from "./api/boards";
+export { useApplied, useBoard, useBoards, useClaimBoard, useFactoryReset } from "./api/boards";

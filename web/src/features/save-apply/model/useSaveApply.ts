@@ -9,6 +9,7 @@ export type Message =
   | { kind: "offline" }
   | { kind: "invalid"; verb: "saved" | "applied"; problems: Problem[] }
   | { kind: "stale" }
+  | { kind: "signed_out" }
   | { kind: "name_taken"; name: string }
   | { kind: "too_many" }
   | { kind: "payload_too_large" }
@@ -24,6 +25,8 @@ function describe(error: unknown, verb: Verb, name: string): Message {
       return { kind: "invalid", verb, problems: error.error.problems ?? [] };
     case "stale":
       return { kind: "stale" };
+    case "unauthenticated":
+      return { kind: "signed_out" };
     case "name_taken":
       return { kind: "name_taken", name };
     case "too_many":

@@ -164,15 +164,27 @@ const json =
   () =>
     new Response(JSON.stringify(body), { status });
 let requests: { method: string; path: string; body?: unknown }[];
+let accountReads = 0;
+const ACCOUNT = {
+  id: "a1",
+  email: "ada@example.com",
+  created_at: "2026-12-02T10:00:00Z",
+  logins: ["email"],
+};
+const SIGNED_IN: Record<string, Handler> = { "GET /api/v0/account": json(200, ACCOUNT) };
 
+/** Serves `routes` with the account signed in (spec 241 AC-2) unless a route says otherwise; account reads are counted, not listed. */
 function serve(routes: Record<string, Handler>) {
   requests = [];
+  accountReads = 0;
+  routes = { ...SIGNED_IN, ...routes };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       const body = init?.body ? JSON.parse(init.body as string) : undefined;
-      requests.push({ method, path, ...(body === undefined ? {} : { body }) });
+      if (method === "GET" && path === "/api/v0/account") accountReads += 1;
+      else requests.push({ method, path, ...(body === undefined ? {} : { body }) });
       const handler = routes[`${method} ${path}`];
       return handler
         ? handler(body)
@@ -208,7 +220,7 @@ describe("the boards page (AC-5)", () => {
   it("shows empty, and failed with a control that loads again", async () => {
     serve({ "GET /api/v0/boards": json(200, { boards: [] }) });
     const { unmount } = await renderApp(createAppRouter, "/boards");
-    expect(await screen.findByText("No boards yet")).toBeTruthy();
+    expect(await screen.findByText("No boards in this account yet")).toBeTruthy();
     unmount();
     serve({ "GET /api/v0/boards": () => new Response("<html>", { status: 502, statusText: "Bad Gateway" }) });
     await renderApp(createAppRouter, "/boards");

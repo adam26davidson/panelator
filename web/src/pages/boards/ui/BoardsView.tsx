@@ -1,6 +1,16 @@
 import { Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import type { Board } from "@/shared/api";
-import { Button, Connection, GroupHeading, PageHeading, WideColumn } from "@/shared/ui";
+import {
+  ButtonLink,
+  Connection,
+  FailedState,
+  GroupHeading,
+  Message,
+  PageHeading,
+  SettingsLink,
+  WideColumn,
+} from "@/shared/ui";
 
 export type BoardsState =
   | { state: "loading" }
@@ -8,41 +18,76 @@ export type BoardsState =
   | { state: "empty" }
   | { state: "failed"; message: string };
 
-const LEAD = "The boards that have connected to this backend. Open one to lay out its screen and send it to the board.";
-const COLUMNS = "tablet:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)] tablet:gap-6";
+/** A notice above the list: a board just claimed, or the outcome of a factory reset (AC-9, AC-12). */
+export type BoardsNotice =
+  | { kind: "claimed"; board: Board }
+  | { kind: "reset"; result: "sent" | "offline" | "gone"; name: string };
 
-const appliedTime = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const LEAD =
+  "The boards in this account. Open one to lay out its screen, or its settings to see its details or reset it.";
+const COLUMNS =
+  "desktop:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,1.2fr)_auto] desktop:gap-6";
+
+const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/** A fact of a card: its term above its value below 1200px; the term is the header row's from 1200px. */
+function Cell({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1 desktop:block">
+      <span className="text-sm text-muted desktop:sr-only">{term}</span>
+      <span className="min-w-0">{children}</span>
+    </div>
+  );
+}
 
 function Row({ board }: { board: Board }) {
   return (
-    <li className={`grid gap-2 border-b-(length:--line) border-border py-4 tablet:items-center ${COLUMNS}`}>
-      <Link
-        to="/boards/$board"
-        params={{ board: board.id }}
-        className="-my-2 inline-flex min-h-tap w-fit items-center font-mono text-lg font-semibold text-accent underline decoration-1 underline-offset-4 hover:text-accent-hover"
-      >
-        {board.name}
-      </Link>
-      <p className="flex flex-wrap items-baseline gap-x-2">
-        <span className="text-sm text-muted tablet:sr-only">Panel</span>
-        <span className="tabular-nums">
-          {board.panel.width} × {board.panel.height} LEDs
-        </span>
-      </p>
-      <p>
-        <Connection connected={board.connected} />
-      </p>
-      <p className="flex flex-wrap items-baseline gap-x-2">
-        {board.applied ? (
-          <>
-            <span className="text-sm text-muted">Applied</span>
-            <span className="tabular-nums">{appliedTime(board.applied.applied_at)}</span>
-          </>
-        ) : (
-          <span className="text-muted">Nothing applied</span>
-        )}
-      </p>
+    <li className={`grid gap-3 border-b-(length:--line) border-border py-4 desktop:items-center ${COLUMNS}`}>
+      <div className="flex items-center justify-between gap-4 desktop:contents">
+        <Link
+          to="/boards/$board"
+          params={{ board: board.id }}
+          className="-my-2 inline-flex min-h-tap w-fit min-w-0 items-center font-mono text-lg font-semibold text-accent underline decoration-1 underline-offset-4 hover:text-accent-hover desktop:order-1"
+        >
+          {board.name}
+        </Link>
+        <SettingsLink id={board.id} name={board.name} className="desktop:order-6 desktop:justify-self-end" />
+      </div>
+      <div className="grid grid-cols-2 gap-x-6 gap-y-3 tablet:grid-cols-4 desktop:contents">
+        <div className="desktop:order-2">
+          <Cell term="Panel">
+            <span className="tabular-nums">
+              {board.panel.width} × {board.panel.height} LEDs
+            </span>
+          </Cell>
+        </div>
+        <div className="desktop:order-3">
+          <Cell term="Connection">
+            <span className="flex flex-col">
+              <Connection connected={board.connected} />
+              {!board.connected && (
+                <span className="text-sm text-muted tabular-nums">
+                  {board.last_hello_at ? `Last connected ${time(board.last_hello_at)}` : "Never connected"}
+                </span>
+              )}
+            </span>
+          </Cell>
+        </div>
+        <div className="desktop:order-4">
+          <Cell term="Firmware">
+            <span className="font-mono tabular-nums">{board.firmware_version}</span>
+          </Cell>
+        </div>
+        <div className="desktop:order-5">
+          <Cell term="Last applied">
+            {board.applied ? (
+              <span className="tabular-nums">{time(board.applied.applied_at)}</span>
+            ) : (
+              <span className="text-muted">Nothing applied</span>
+            )}
+          </Cell>
+        </div>
+      </div>
     </li>
   );
 }
@@ -51,55 +96,101 @@ const Placeholder = () => (
   <li aria-hidden="true" className={`grid gap-3 border-b-(length:--line) border-border py-4 ${COLUMNS}`}>
     <span className="h-6 w-[128px] rounded-sm bg-raised" />
     <span className="h-6 w-[96px] rounded-sm bg-raised" />
-    <span className="h-6 w-[96px] rounded-sm bg-raised" />
-    <span className="h-6 w-[160px] rounded-sm bg-raised" />
+    <span className="h-6 w-[112px] rounded-sm bg-raised" />
+    <span className="h-6 w-[64px] rounded-sm bg-raised" />
+    <span className="h-6 w-[144px] rounded-sm bg-raised" />
+    <span className="hidden h-6 w-[88px] rounded-sm bg-raised desktop:block" />
   </li>
 );
 
-/** The boards page in its four states (spec 230 AC-5, section 7). */
-export function BoardsView({ view, onReload }: { view: BoardsState; onReload: () => void }) {
+const Claim = () => (
+  <ButtonLink variant="primary" to="/boards/claim">
+    Claim a board
+  </ButtonLink>
+);
+
+function NoticeBox({ notice, onDismiss }: { notice: BoardsNotice; onDismiss: () => void }) {
+  if (notice.kind === "claimed")
+    return (
+      <Message tone="ok" title={`${notice.board.name} is now in this account`} onDismiss={onDismiss}>
+        <p>
+          Its panel shows the name and a tick.{" "}
+          <Link
+            to="/boards/$board"
+            params={{ board: notice.board.id }}
+            className="text-accent underline decoration-1 underline-offset-4 hover:text-accent-hover"
+          >
+            Open its editor
+          </Link>
+        </p>
+      </Message>
+    );
+  if (notice.result === "gone")
+    return (
+      <Message tone="warn" title={`${notice.name} is no longer in this account`} onDismiss={onDismiss}>
+        <p>It was already reset or released elsewhere.</p>
+      </Message>
+    );
+  return notice.result === "sent" ? (
+    <Message tone="ok" title={`${notice.name} was reset`} onDismiss={onDismiss}>
+      <p>It is wiping itself and starting again as new. Set it up and claim it to use it again.</p>
+    </Message>
+  ) : (
+    <Message tone="warn" title={`${notice.name} was reset`} onDismiss={onDismiss}>
+      <p>It is offline, so it will wipe itself when it next connects.</p>
+    </Message>
+  );
+}
+
+/** The boards page in its states (spec 230 AC-5 as amended by spec 241 AC-9, section 7). */
+export function BoardsView({
+  view,
+  notice,
+  onDismiss = () => undefined,
+  onReload,
+}: {
+  view: BoardsState;
+  notice?: BoardsNotice | undefined;
+  onDismiss?: () => void;
+  onReload: () => void;
+}) {
   return (
     <WideColumn>
-      <div className="max-w-reading">
-        <PageHeading eyebrow="Your panels" title="Boards" lead={LEAD} />
-      </div>
-      {view.state === "failed" ? (
-        <div
-          role="alert"
-          className="flex max-w-reading flex-col gap-4 rounded-md border-(length:--line) border-border bg-surface p-4 tablet:p-6"
-        >
-          <div className="flex flex-col gap-2">
-            <h2 className="text-sm font-semibold tracking-wide text-danger uppercase">Backend unreachable</h2>
-            <p className="text-lg font-bold leading-tight">The boards could not be loaded</p>
-          </div>
-          <p>The app could not reach the backend. Check that it is running, then load the list again.</p>
-          <div className="flex flex-col gap-1">
-            <p className="text-sm text-muted">What the app was told</p>
-            <p className="rounded-sm border-(length:--line) border-border bg-bg p-3 font-mono text-sm wrap-anywhere">
-              {view.message}
-            </p>
-          </div>
-          <div className="flex flex-col tablet:flex-row">
-            <Button variant="primary" onClick={onReload}>
-              Load again
-            </Button>
-          </div>
+      <div className="flex flex-col gap-4 desktop:flex-row desktop:items-end desktop:justify-between desktop:gap-8">
+        <div className="max-w-reading">
+          <PageHeading eyebrow="Your panels" title="Boards" lead={LEAD} />
         </div>
+        {view.state !== "empty" && (
+          <div className="flex flex-col tablet:flex-row desktop:flex-none">
+            <Claim />
+          </div>
+        )}
+      </div>
+      {notice && (
+        <div className="max-w-reading">
+          <NoticeBox notice={notice} onDismiss={onDismiss} />
+        </div>
+      )}
+      {view.state === "failed" ? (
+        <FailedState what="The boards could not be loaded" message={view.message} onReload={onReload} />
       ) : view.state === "empty" ? (
         <div
           role="status"
           className="flex max-w-reading flex-col gap-3 rounded-md border-(length:--line) border-border bg-surface p-4 tablet:p-6"
         >
-          <p className="text-lg font-bold leading-tight">No boards yet</p>
+          <p className="text-lg font-bold leading-tight">No boards in this account yet</p>
           <p>
-            A board appears here once it is claimed into this account, not once it connects. Switch the board on, claim
-            it with its code, and this list checks again every 15 seconds.
+            A board shows its code on its panel once it is set up and online. Claim it with that code and it appears
+            here.
           </p>
+          <div className="flex flex-col pt-1 tablet:flex-row">
+            <Claim />
+          </div>
         </div>
       ) : (
         <section aria-labelledby="boards-heading" aria-busy={view.state === "loading"} className="flex flex-col gap-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <GroupHeading id="boards-heading">
+            <GroupHeading id="boards-heading" focusable>
               {view.state === "loading"
                 ? "Loading boards…"
                 : `${view.boards.length} ${view.boards.length === 1 ? "board" : "boards"}`}
@@ -109,24 +200,28 @@ export function BoardsView({ view, onReload }: { view: BoardsState; onReload: ()
           {view.state === "list" && view.refreshError && (
             <p className="text-sm text-danger">Could not check for changes: {view.refreshError}</p>
           )}
-          <div
-            className={`hidden border-b-(length:--line) border-border pb-2 text-sm font-semibold text-muted tablet:grid ${COLUMNS}`}
-          >
-            <span>Board</span>
-            <span>Panel</span>
-            <span>Connection</span>
-            <span>Last applied</span>
+          <div>
+            <div
+              className={`hidden border-b-(length:--line) border-border pb-2 text-sm font-semibold text-muted desktop:grid ${COLUMNS}`}
+            >
+              <span>Board</span>
+              <span>Panel</span>
+              <span>Connection</span>
+              <span>Firmware</span>
+              <span>Last applied</span>
+              <span className="sr-only">Settings</span>
+            </div>
+            <ul className="m-[0px] flex list-none flex-col p-[0px]">
+              {view.state === "loading" ? (
+                <>
+                  <Placeholder />
+                  <Placeholder />
+                </>
+              ) : (
+                view.boards.map((b) => <Row key={b.id} board={b} />)
+              )}
+            </ul>
           </div>
-          <ul className="flex flex-col">
-            {view.state === "loading" ? (
-              <>
-                <Placeholder />
-                <Placeholder />
-              </>
-            ) : (
-              view.boards.map((b) => <Row key={b.id} board={b} />)
-            )}
-          </ul>
         </section>
       )}
     </WideColumn>

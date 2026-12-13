@@ -1,4 +1,4 @@
-import { Message as Box, Button } from "@/shared/ui";
+import { Message as Box, Button, SignedOutMessage } from "@/shared/ui";
 import { pointerName, splitProblems } from "../model/problems";
 import type { Message } from "../model/useSaveApply";
 
@@ -72,6 +72,8 @@ export function SaveMessage({
           </div>
         </Box>
       );
+    case "signed_out":
+      return <SignedOutMessage />;
     case "name_taken":
       return (
         <Box tone="danger" role="alert" title="Not saved: the name is taken">

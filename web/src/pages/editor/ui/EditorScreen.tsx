@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { type Status, statusOf, useDraftStore } from "@/entities/screen";
 import { type Message, SaveMessage, StatusBar, useSaveApply } from "@/features/save-apply";
 import type { AppliedScreen, Board, Screen, ScreenSummary, WidgetManifest } from "@/shared/api";
-import { Connection, type Look, Tag, WideColumn } from "@/shared/ui";
+import { Connection, type Look, SettingsLink, Tag, WideColumn } from "@/shared/ui";
 import { ScreenEditor, type View } from "@/widgets/screen-editor";
 
 const LEAVE = "Leave this screen? Your unsaved changes will be lost.";
@@ -42,6 +42,7 @@ function Head({
             <span className="sr-only">, all boards</span>
           </Link>
           <Connection connected={board.connected} unknown={unknown ?? false} />
+          <SettingsLink id={board.id} name={board.name} />
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <h1 tabIndex={-1} className="text-xl font-bold leading-tight tablet:text-2xl">

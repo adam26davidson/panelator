@@ -10,9 +10,13 @@ export function WideColumn({ children }: { children: ReactNode }) {
 }
 
 /** A group's heading: the eyebrow look, as an `h2`. */
-export function GroupHeading({ children, id }: { children: ReactNode; id?: string }) {
+export function GroupHeading({ children, id, focusable }: { children: ReactNode; id?: string; focusable?: boolean }) {
   return (
-    <h2 id={id} className="text-sm font-semibold tracking-wide text-muted uppercase">
+    <h2
+      id={id}
+      tabIndex={focusable ? -1 : undefined}
+      className="text-sm font-semibold tracking-wide text-muted uppercase"
+    >
       {children}
     </h2>
   );

@@ -111,12 +111,23 @@ describe("save (AC-17)", () => {
     ["name_taken", 409, "Not saved: the name is taken"],
     ["too_many", 409, "Not saved: too many screens"],
     ["payload_too_large", 413, "Not saved: the screen is too large"],
+    ["unauthenticated", 401, "You have been signed out."],
   ])("names the cause for %s", async (code, status, title) => {
     serve({ [`POST ${base}`]: json(status, { error: code, message: "x" }) });
     view();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(title)).toBeTruthy();
     expect(screen.getByRole("alert")).toBeTruthy();
+  });
+  it("keeps the draft and links to sign in again in a new tab when the session ended (spec 241 AC-6)", async () => {
+    serve({ [`POST ${base}`]: json(401, { error: "unauthenticated", message: "sign in" }) });
+    view();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const link = await screen.findByRole("link", { name: "Sign in in a new tab" });
+    expect(link.getAttribute("href")).toBe("/login");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(screen.getByText("Sign in again in another tab, then try again.", { exact: false })).toBeTruthy();
+    expect(useDraftStore.getState().draft?.screenId).toBeNull();
   });
   it("says the backend is unreachable when the answer is not an ApiError", async () => {
     serve({ [`POST ${base}`]: () => new Response("<html>", { status: 502, statusText: "Bad Gateway" }) });
