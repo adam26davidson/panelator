@@ -136,7 +136,7 @@ array order. *A whole LED* is one integer step of `x`, `y`, `width` or
   version in its place (as spec 224 AC-8 does on the board). Modules are
   fetched once per page load and kept.
 
-- AC-4. **The preview's scene.** Given a `ScreenConfig` and the module table, when
+- AC-4. Amended by [242-screen-scene-shared-vectors](../242-screen-scene-shared-vectors/spec.md) AC-2: `screenScene` also meets every case of the shared screen-to-scene vectors `sdk/conformance/screen-scene/vectors.json`, which the board's mapping of spec 224 AC-8 meets too. **The preview's scene.** Given a `ScreenConfig` and the module table, when
   `screenScene(config, table)` runs, then it returns the panel and, for each
   placement in array order whose widget has a row, a scene placement of the
   conformance profile (`sdk/conformance/README.md`): `module` the row's file
@@ -468,7 +468,7 @@ Used as they are: the generated types of `web/src/shared/api/index.ts`
   (spec 217 section 2), and the board likewise runs the built-in modules of
   its image. The exact-version rule (AC-3) is the board's (spec 224 AC-8),
   so the preview and the board refuse the same placements.
-- **One mapping, tested by parity.** The preview, the applied view and the
+- **One mapping, tested by parity.** Amended by [242-screen-scene-shared-vectors](../242-screen-scene-shared-vectors/spec.md) AC-5: parity checks only that the two engines agree on the scene `screenScene` builds; that the editor's mapping and the board's build the same scene is checked by the shared screen-to-scene vectors. The preview, the applied view and the
   parity test all go through `screenScene`, and the board's mapping (spec
   224 AC-8) has the same fields, so a frame difference between hosts cannot
   hide behind two mappings. The parity test drives the engine with fixed
@@ -490,6 +490,8 @@ Used as they are: the generated types of `web/src/shared/api/index.ts`
   the account's boards.
 
 ## 6. Verification
+
+> Amended by [242-screen-scene-shared-vectors](../242-screen-scene-shared-vectors/spec.md) AC-5: the deliberate break the parity test names is one that reaches one engine only (the test host given a different `utc_offset_s`); a break of `screenScene`, such as dropping `z`, reaches both engines alike and is named by the vectors' web test instead.
 
 - `pnpm test` passes at the repository root, with the web app's checks of
   `web/checks.test.ts` (Biome, `tsc`, steiger, knip, Vitest, the story test
