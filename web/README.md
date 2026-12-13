@@ -1,7 +1,7 @@
 # @panelator/web
 
 The product's web app: React, Vite, TypeScript (strict), Feature-Sliced Design, Tailwind, TanStack Router and Query.
-Spec 112 built the shell; nothing in it talks to a backend yet.
+Spec 112 built the shell; spec 230 added the boards page and the layout editor, which talk to the backend's API.
 
 ## Scripts
 
@@ -50,3 +50,20 @@ that needs one.
 - Tokens come from the design (`specs/112-web-app-skeleton/design/tokens.html`), carried by `src/app/styles.css`. No
   component uses a literal colour, font size, spacing, radius or breakpoint; extend the set only through a design.
 - No file in `web/` hard-codes a panel's width, height or chain length: geometry is configuration (v0 build design).
+
+## Running with the backend (spec 230)
+
+The app calls the API at the relative path `/api/v0/…`. `vite` (dev) and `vite preview` proxy `/api/` to the URL in the
+environment variable `PANELATOR_API` (default `http://127.0.0.1:8080`, the backend's default listen address), with the
+request's `Host` header unchanged, so the browser sees one origin and the backend needs no `--allowed-origin` for local use.
+
+```
+panelator-backend … --manifests widgets          # terminal 1: the backend (spec 217), with Postgres
+PANELATOR_API=http://127.0.0.1:8080 pnpm -F @panelator/web dev    # terminal 2: the dev server
+```
+
+A deployment that serves the app from another origin passes that origin to the backend's `--allowed-origin`.
+
+Routes: `/boards` lists the boards the backend knows; `/boards/<id>?screen=<screen id>` is the layout editor for one
+screen of a board (without `screen`: the applied screen, else the first by name). The editor ships the modules of the
+built-in widgets it knows (`/sim/modules/clock.wasm`); a catalogue widget with no module of the same version has no preview.

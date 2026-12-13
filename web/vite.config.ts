@@ -9,6 +9,7 @@ import { defineConfig, type Plugin } from "vite";
 // the modules `sdk/rust/build-widgets.sh` wrote, and the suite's fonts and asset (the scene is in the bundle). Nothing is copied under web/.
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const SIMULATOR_FILES: Record<string, string> = {
+  "sim/modules/clock.wasm": "target/widgets/clock.wasm",
   "sim/modules/spike-clock.wasm": "target/widgets/spike-clock.wasm",
   "sim/modules/spike-scroll.wasm": "target/widgets/spike-scroll.wasm",
   "sim/modules/spike-image.wasm": "target/widgets/spike-image.wasm",
@@ -49,8 +50,14 @@ function simulatorInputs(): Plugin {
   };
 }
 
+// The backend's API, forwarded with the request's Host header unchanged (no changeOrigin), so the browser's Origin
+// is the request's own origin to the backend (spec 230 AC-1).
+const proxy = { "/api/": { target: process.env.PANELATOR_API ?? "http://127.0.0.1:8080" } };
+
 export default defineConfig({
   plugins: [react(), tailwindcss(), simulatorInputs()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+  server: { proxy },
+  preview: { proxy },
   build: { outDir: "dist" },
 });
