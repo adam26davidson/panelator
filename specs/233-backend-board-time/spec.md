@@ -119,7 +119,7 @@ connection is open. *A signed-in request* is spec 231's.
   `validate` checks every limit of the table, so a value that passes it also
   validates against the schema. The other variants are unchanged.
 
-- AC-2. **The fixtures.** Given the emitter, when it runs, then
+- AC-2. Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-2: the firmware's generator no longer leaves out the `time-` entries, and the firmware's host tests read them. **The fixtures.** Given the emitter, when it runs, then
   `backend-message.schema.json` is emitted again with `time`, and
   `schemas/product/fixtures/` gains, listed in the index with
   `backend-message.schema.json`, an accepted `.cbor` and `.json` pair for

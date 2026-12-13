@@ -324,7 +324,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
 
 **Factory reset**
 
-- AC-12. **The wipe.** Given a `factory_reset` from the relay, or the
+- AC-12. Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-8: the wipe also erases and commits NVS namespace `time`, its failure counting in `nvs=`. **The wipe.** Given a `factory_reset` from the relay, or the
   button's hold (AC-13), then the board erases NVS namespaces `identity`
   and `net` and commits them, removes every file under `/storage` (the
   stored screen of spec 224 included; with `storage state=failed`
