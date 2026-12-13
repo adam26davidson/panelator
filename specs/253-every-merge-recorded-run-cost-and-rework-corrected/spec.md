@@ -324,6 +324,13 @@ transition whose event is `chain_error` or whose target is `waiting` or
   branch (`GET /repos/{owner}/{repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`)
   returning number, head ref, body and `merged_at`. The single-PR read
   (`pullRequest`) gains `merged_by` (the login, or null).
+- `tools/scheduler/src/github/types.ts`: `PullRequestInfo` gains
+  `merged_by: string | null`, which `pullRequest` returns.
+- `tools/scheduler/test/e2e-event-kinds.test.ts`: `run.cost_corrected` is added
+  to `RESERVED`, as the AWS kinds are, because the e2e chains run the fake
+  adapter and `correctResumedCosts` acts only on `harness: "claude"` runs, so
+  no e2e world produces it. No other change to that test; its exempt lists
+  gain no other kind. The AC-2 test asserts the kind is produced (below).
 - `tools/scheduler/src/state/merges.ts`: `MergeRecord` gains the optional
   `pr_type` and `merged_by`. A `recordMergeEvent(paths, m)` records a `merge`
   event without a `merges.jsonl` line, for AC-4 and AC-5. `appendMerge` is
@@ -401,7 +408,10 @@ same rescue. In the store this changes three transitions.
     AC-1;
   - a test of `correctResumedCosts` against a temporary state directory, for
     the AC-2 example, a rerun, a missing events file with zero tokens
-    (corrected to 0) and with tokens (`unreadable`);
+    (corrected to 0) and with tokens (`unreadable`); it asserts that
+  `correctResumedCosts` records a `run.cost_corrected` event that validates
+  against the event schema, which is the check that stands for the e2e kind
+  check the `RESERVED` entry exempts (as `aws.test.ts` does for the AWS kinds);
   - the AC-3 metric and timeline example;
   - driver tests for AC-4 (spec, design, implementation and split merges,
     one store event and one standing event each, `merges.jsonl` written only
