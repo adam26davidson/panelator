@@ -351,7 +351,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
 
 **Lines, trust and cores**
 
-- AC-14. **Lines are portable texts,** written by portable formatters with
+- AC-14. Amended by [246-hil-provision-claim-push](../246-hil-provision-claim-push/spec.md) AC-3: an image built with `PANELATOR_FRAME_DUMP` prints, when asked, the panel's frame, which may show the portal's password, the claim code and the board's name. **Lines are portable texts,** written by portable formatters with
   host tests, like spec 182 AC-11's:
 
   ```
