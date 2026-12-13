@@ -42,7 +42,9 @@ describe("loadModule (AC-3)", () => {
   it("loads a module that uses externref only inside itself (AC-1)", async () => {
     // local 0 and global 0 are externref: set both to null and test them with ref.is_null.
     const init = [0xd0, 0x6f, 0x21, 0, 0xd0, 0x6f, 0x24, 0, 0x20, 0, 0xd1, 0x1a, 0x23, 0, 0xd1, 0x1a];
-    const m = await loadModule(assemble({ init, initLocals: ["externref"], nullGlobals: ["externref"], tables: ["externref"] }));
+    const m = await loadModule(
+      assemble({ init, initLocals: ["externref"], nullGlobals: ["externref"], tables: ["externref"] }),
+    );
     expect(m.abi).toBe(1);
   });
 
@@ -53,11 +55,7 @@ describe("loadModule (AC-3)", () => {
       "draw_fill",
       "signature",
     );
-    await rejects(
-      { imports: [{ name: "layer_width", params: [], results: ["externref"] }] },
-      "imports",
-      "layer_width",
-    );
+    await rejects({ imports: [{ name: "layer_width", params: [], results: ["externref"] }] }, "imports", "layer_width");
     await rejects({ sigOverride: { pn_init: { params: ["externref"], results: [] } } }, "pn_init", "signature");
     await rejects({ sigOverride: { pn_update: { params: ["externref"], results: [] } } }, "pn_update", "signature");
   });

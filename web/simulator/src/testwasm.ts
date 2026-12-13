@@ -96,7 +96,7 @@ export function assemble(spec: ModuleSpec = {}): Uint8Array {
       const s = IMPORT_TABLE[name] as Signature;
       return { name, params: [...s.params] as Ty[], results: [...s.results] as Ty[] };
     });
-  const fns: { name: string; params: Ty[]; results: Ty[]; body: number[] }[] = [
+  const fns: { name: string; params: Ty[]; results: Ty[]; body: number[]; locals?: Ty[] }[] = [
     { name: "pn_abi_version", params: [], results: ["i32"], body: i32c(spec.version ?? 1) },
     { name: "pn_update_hz", params: [], results: ["i32"], body: i32c(spec.hz ?? 60) },
     { name: "pn_width", params: [], results: ["i32"], body: i32c(spec.width ?? 8) },
@@ -130,8 +130,7 @@ export function assemble(spec: ModuleSpec = {}): Uint8Array {
         vec(memories.map((m) => (m.max === undefined ? [0, ...uleb(m.min)] : [1, ...uleb(m.min), ...uleb(m.max)]))),
       ),
     );
-  if (spec.nullGlobals)
-    out.push(...section(6, vec(spec.nullGlobals.map((t) => [CODE[t], 1, 0xd0, CODE[t], 0x0b]))));
+  if (spec.nullGlobals) out.push(...section(6, vec(spec.nullGlobals.map((t) => [CODE[t], 1, 0xd0, CODE[t], 0x0b]))));
   const exports: number[][] = [];
   if (spec.exportMemory !== false && memories.length > 0) exports.push([...str("memory"), 2, 0]);
   fns.forEach((f, i) => {
