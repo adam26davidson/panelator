@@ -47,6 +47,7 @@ describe("review.result event payload (spec 234 AC-6)", () => {
     expect(validate("event", env({ re_review: true, findings_repeated: 1, findings_introduced: 0, findings_late: 2, findings_unclassified: 0, earlier_settled: 1, earlier_unsettled: 1 })).ok).toBe(true);
     expect(validate("event", env({ re_review: false, findings_repeated: null, findings_introduced: null, findings_late: null, findings_unclassified: null, earlier_settled: null, earlier_unsettled: null })).ok).toBe(true);
     expect(validate("event", env({ findings_late: -1 })).ok).toBe(false);
+    expect(validate("event", env({ re_review: null })).ok).toBe(false);
   });
 });
 
@@ -66,6 +67,7 @@ describe("checkEarlierFindings (spec 234 AC-4)", () => {
     expect(checkEarlierFindings(res({ verdict: "escalate", earlier_findings: undefined }), record())).toBeNull();
     expect(checkEarlierFindings(res({ earlier_findings: undefined }), record([]))).toBeNull();
     expect(checkEarlierFindings(res({ earlier_findings: [] }), record([]))).toBeNull();
+    expect(checkEarlierFindings(res({ earlier_findings: [{ finding: 1, settled: false }] }), record([]))).toBe("review: re-review names earlier finding 1, which the record does not hold");
   });
 });
 

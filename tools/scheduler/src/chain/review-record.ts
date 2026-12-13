@@ -99,10 +99,9 @@ export function checkReReview(result: ReviewResult, record: ReviewRecord, paths:
 export function checkEarlierFindings(result: ReviewResult, record: ReviewRecord): string | null {
   if (result.verdict === "escalate") return null;
   const earlier = record.findings_on_pr;
-  if (earlier.length === 0) return null;
   const fail = (what: string): string => `review: re-review ${what}`;
   const entries = result.earlier_findings;
-  if (!entries) return fail("result has no earlier_findings");
+  if (!entries) return earlier.length === 0 ? null : fail("result has no earlier_findings");
   for (const e of entries) if (e.finding > earlier.length) return fail(`names earlier finding ${e.finding}, which the record does not hold`);
   const seen = new Set<number>();
   for (const e of entries) {
