@@ -225,7 +225,7 @@ pub fn timezone_problems(pointer: &str, name: &str) -> Vec<Problem> {
 #[schemars(inline)]
 pub struct Time {
     /// Milliseconds since 1970-01-01T00:00:00Z, leap seconds not counted: 0 to 2^53 - 1.
-    #[schemars(range(max = 9_007_199_254_740_991_u64))]
+    #[schemars(schema_with = "unix_ms_schema")]
     pub unix_ms: u64,
     /// The board's timezone: an IANA zone name of 1 to 64 bytes.
     #[schemars(length(min = 1, max = 64), regex(pattern = r"^[A-Za-z0-9/_+-]+$"))]
@@ -233,6 +233,16 @@ pub struct Time {
     /// The zone's POSIX TZ rule: 1 to 64 bytes, each 0x21 to 0x7e.
     #[schemars(length(min = 1, max = 64), regex(pattern = r"^[!-~]+$"))]
     pub rule: String,
+}
+
+/// An integer from 0 to 2^53 - 1, with no `format`: the schema's readers know no `uint64`.
+fn unix_ms_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "integer",
+        "minimum": 0,
+        "maximum": MAX_UNIX_MS,
+        "description": "Milliseconds since 1970-01-01T00:00:00Z, leap seconds not counted: 0 to 2^53 - 1."
+    })
 }
 
 impl Time {

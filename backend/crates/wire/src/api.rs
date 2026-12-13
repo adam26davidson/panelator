@@ -261,8 +261,18 @@ pub struct TimezoneZone {
     /// The zone's name.
     pub name: String,
     /// Its offset from UTC in seconds at the time of the request, east positive.
-    #[schemars(range(min = -86400, max = 86400))]
+    #[schemars(schema_with = "utc_offset_schema")]
     pub utc_offset_s: i32,
+}
+
+/// An integer from -86400 to 86400, with no `format`: the schema's readers know no `int32`.
+fn utc_offset_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "integer",
+        "minimum": -86400,
+        "maximum": 86400,
+        "description": "Its offset from UTC in seconds at the time of the request, east positive."
+    })
 }
 
 /// The body of every failure.
