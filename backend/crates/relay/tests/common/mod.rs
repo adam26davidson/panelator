@@ -148,6 +148,7 @@ pub fn base_config() -> Config {
         stats_interval: Duration::from_millis(200),
         timings: Timings::default(),
         push: None,
+        challenge: None,
     }
 }
 

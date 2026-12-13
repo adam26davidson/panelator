@@ -9,11 +9,14 @@ use bytes::Bytes;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use panelator_wire::{BoardMessage, decode_board_message};
+
+use crate::service::{CLOSE_BAD_SIGNATURE, verify_auth};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, interval_at, sleep_until, timeout};
 
 use crate::cbor::is_well_formed;
+use crate::challenge::{ChallengeConfig, key_sha256, new_challenge};
 use crate::events::{Event, EventSink, Reason};
 use crate::push::Push;
 use crate::server::Timings;
@@ -43,6 +46,8 @@ pub struct Context {
     pub shutdown: watch::Receiver<bool>,
     /// The config push sent after a board's hello.
     pub push: Option<Push>,
+    /// The challenge mode, when asked for (spec 235 AC-18).
+    pub challenge: Option<ChallengeConfig>,
 }
 
 enum Ctl {
@@ -113,16 +118,10 @@ fn count_received(counters: &Counters, frame: &[u8]) {
     }
 }
 
-/// A connection's first binary frame: when it decodes as a hello, reports it and sends the configured push.
-fn greet(
-    conn: u64,
-    frame: &[u8],
-    push: Option<&Push>,
-    events: &EventSink,
-    ctl_tx: &mpsc::Sender<Ctl>,
-) {
+/// A connection's first binary frame: when it decodes as a hello, reports it and returns true.
+fn greet(conn: u64, frame: &[u8], events: &EventSink) -> bool {
     let Ok(BoardMessage::Hello(hello)) = decode_board_message(frame) else {
-        return;
+        return false;
     };
     events.emit(&Event::Hello {
         conn,
@@ -130,6 +129,11 @@ fn greet(
         panel: hello.panel,
         bytes: frame.len(),
     });
+    true
+}
+
+/// Sends the configured push, when there is one, and reports it.
+fn send_push(conn: u64, push: Option<&Push>, events: &EventSink, ctl_tx: &mpsc::Sender<Ctl>) {
     if let Some(push) = push
         && ctl_tx.try_send(Ctl::Send(push.bytes.clone())).is_ok()
     {
@@ -141,6 +145,55 @@ fn greet(
     }
 }
 
+/// How a board's answer to the challenge ended.
+enum Answer {
+    /// Valid; the connection goes on.
+    Continue,
+    /// Valid, and the board was told to reset; the connection closes with 1000.
+    Reset,
+    /// Not valid: close with this code.
+    Fail(u16),
+}
+
+/// Checks the frame that follows a challenge, reports it, and sends what the options ask for.
+fn check_auth(
+    conn: u64,
+    frame: &[u8],
+    nonce: &[u8],
+    cfg: &ChallengeConfig,
+    events: &EventSink,
+    ctl_tx: &mpsc::Sender<Ctl>,
+) -> Answer {
+    let Ok(BoardMessage::Auth(auth)) = decode_board_message(frame) else {
+        return Answer::Fail(1008);
+    };
+    let key = verify_auth(&auth, nonce);
+    let point = key
+        .map(|k| k.to_vec())
+        .or_else(|| panelator_wire::decode_base64url(&auth.public_key, 65));
+    events.emit(&Event::Auth {
+        conn,
+        key_sha256: key_sha256(&point.unwrap_or_default()),
+        valid: key.is_some(),
+    });
+    if key.is_none() {
+        return Answer::Fail(CLOSE_BAD_SIGNATURE);
+    }
+    if let Some(followup) = &cfg.followup {
+        if ctl_tx.try_send(Ctl::Send(followup.frame())).is_err() {
+            return Answer::Fail(1011);
+        }
+        events.emit(&Event::Sent {
+            conn,
+            message_type: followup.type_name(),
+        });
+        if *followup == crate::challenge::Followup::FactoryReset {
+            return Answer::Reset;
+        }
+    }
+    Answer::Continue
+}
+
 /// Reads on until the board echoes the close. Dropping a socket with unread data resets the connection, and the
 /// reset can discard the close frame before the board has read it. A short wait: a client that does not echo
 /// must not hold the stub.
@@ -149,7 +202,7 @@ async fn drain_after_shutdown(
     stream: &mut SplitStream<WebSocket>,
     grace: Duration,
 ) {
-    if *reason != Reason::Shutdown {
+    if !matches!(reason, Reason::Shutdown | Reason::FactoryReset) {
         return;
     }
     let _ = timeout(grace.min(Duration::from_millis(250)), async {
@@ -163,6 +216,10 @@ async fn drain_after_shutdown(
 }
 
 /// Runs the connection until one reason ends it, then emits `disconnected`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one select loop holds the connection's whole state machine"
+)]
 pub async fn run(socket: WebSocket, ctx: Context) {
     let Context {
         conn,
@@ -176,6 +233,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
         timings,
         mut shutdown,
         push,
+        challenge,
     } = ctx;
     events.emit(&Event::Connected { conn, peer });
     let counters = Arc::new(Counters::default());
@@ -193,12 +251,14 @@ pub async fn run(socket: WebSocket, ctx: Context) {
             counters.clone(),
         ))
     };
-    let mut generator = if push.is_some() {
+    let mut generator = if push.is_some() || challenge.is_some() {
         None
     } else {
         Some(start_filler())
     };
     let mut first_frame = true;
+    // After a challenge: the nonce and the moment the answer is due.
+    let mut awaiting: Option<(Vec<u8>, Instant)> = None;
 
     let mut ping = interval_at(
         Instant::now() + timings.ping_interval,
@@ -224,10 +284,44 @@ pub async fn run(socket: WebSocket, ctx: Context) {
                             break Reason::TooBig;
                         }
                         count_received(&counters, &b);
-                        if std::mem::take(&mut first_frame) {
-                            greet(conn, &b, push.as_ref(), &events, &ctl_tx);
-                            if generator.is_none() {
-                                generator = Some(start_filler());
+                        if let Some((nonce, _)) = awaiting.take() {
+                            let cfg = challenge.as_ref().expect("a challenge was sent");
+                            match check_auth(conn, &b, &nonce, cfg, &events, &ctl_tx) {
+                                Answer::Continue => {
+                                    send_push(conn, push.as_ref(), &events, &ctl_tx);
+                                    generator = Some(start_filler());
+                                }
+                                Answer::Reset => {
+                                    close_code = Some(1000);
+                                    break Reason::FactoryReset;
+                                }
+                                Answer::Fail(code) => {
+                                    close_code = Some(code);
+                                    break Reason::AuthFailed;
+                                }
+                            }
+                        } else if std::mem::take(&mut first_frame) {
+                            let hello = greet(conn, &b, &events);
+                            let challenged = match (&challenge, hello) {
+                                (Some(cfg), true) => match new_challenge() {
+                                    Ok((nonce, frame)) if ctl_tx.try_send(Ctl::Send(frame.clone())).is_ok() => {
+                                        awaiting = Some((nonce, Instant::now() + cfg.auth_timeout));
+                                        true
+                                    }
+                                    _ => {
+                                        close_code = Some(1011);
+                                        break Reason::Error;
+                                    }
+                                },
+                                _ => false,
+                            };
+                            if !challenged {
+                                if hello {
+                                    send_push(conn, push.as_ref(), &events, &ctl_tx);
+                                }
+                                if generator.is_none() {
+                                    generator = Some(start_filler());
+                                }
                             }
                         }
                     }
@@ -242,6 +336,15 @@ pub async fn run(socket: WebSocket, ctx: Context) {
             _ = ping.tick() => { let _ = ctl_tx.try_send(Ctl::Ping); }
             _ = stats.tick() => events.emit(&Event::Stats { conn, counts: counters.snapshot() }),
             () = sleep_until(idle_deadline) => break Reason::Timeout,
+            () = async {
+                match &awaiting {
+                    Some((_, due)) => sleep_until(*due).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                close_code = Some(1008);
+                break Reason::AuthFailed;
+            }
             _ = shutdown.wait_for(|stopping| *stopping) => {
                 close_code = Some(1001);
                 break Reason::Shutdown;

@@ -57,7 +57,7 @@ export const runtimeLines = (mode = "interp") => [
 ];
 /** A healthy boot: the banner, the first status line, the panel line, the runtime's lines and three status lines. */
 export const bootLines = (sha: string, mode = "interp") => [
-  "ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), storageLine, ...runtimeLines(mode),
+  "ESP-ROM:esp32s3-20210327", banner(sha), `panelator identity state=created key=${KEY}`, status(sha), panelLine(), storageLine, ...runtimeLines(mode),
   widgetStatus(sha, 5), widgetStatus(sha, 10), widgetStatus(sha, 15),
   ...networkLines(sha),
 ];
@@ -82,10 +82,11 @@ export interface NetStatus {
   screen?: string;
   pushes?: number;
   push_refused?: number;
+  setup?: string;
 }
 export const netStatus = (sha: string, up: number, o: NetStatus = {}) => {
   const rx = o.rx ?? up * 20;
-  return `${widgetStatus(sha, up, { ...(o.frames === undefined ? {} : { frames: o.frames }), late: o.late ?? 0, fps: o.fps ?? "60.00" }).replace("resets=0", `resets=${o.resets ?? 0}`)} net=${o.net ?? "up"} connects=${o.connects ?? 1} rx=${rx} rx_bytes=${o.rx_bytes ?? rx * 1027} rx_malformed=${o.rx_malformed ?? 0} tx=${o.tx ?? up * 5} tx_bytes=${(o.tx ?? up * 5) * 66} tx_skipped=0 screen=${o.screen ?? "live"} pushes=${o.pushes ?? 0} push_refused=${o.push_refused ?? 0} rx_unknown=0`;
+  return `${widgetStatus(sha, up, { ...(o.frames === undefined ? {} : { frames: o.frames }), late: o.late ?? 0, fps: o.fps ?? "60.00" }).replace("resets=0", `resets=${o.resets ?? 0}`)} net=${o.net ?? "up"} connects=${o.connects ?? 1} rx=${rx} rx_bytes=${o.rx_bytes ?? rx * 1027} rx_malformed=${o.rx_malformed ?? 0} tx=${o.tx ?? up * 5} tx_bytes=${(o.tx ?? up * 5) * 66} tx_skipped=0 screen=${o.screen ?? "live"} pushes=${o.pushes ?? 0} push_refused=${o.push_refused ?? 0} rx_unknown=0${o.setup === undefined ? "" : ` setup=${o.setup} msg_refused=0`}`;
 };
 export const netLine = (host = NET.host) => `panelator net config=ok host=${host} port=${NET.port} path=/relay-stub up_rate=5 up_size=64 max_down=16384`;
 export const wifiUp = "panelator wifi state=up ip=192.168.7.31 rssi=-51";
@@ -130,6 +131,39 @@ export const screens = (sha: string) => ({
   ],
 });
 
+export const KEY = "0123456789abcdef";
+export const KEY2 = "fedcba9876543210";
+export const KEY3 = "00ff00ff00ff00ff";
+export const CLAIM_CODE = "ABCD-2345";
+const authLine = (key = KEY) => `panelator auth key=${key} bytes=65`;
+const setupStatus = (sha: string, up: number, setup: string, screen = "config") => netStatus(sha, up, { screen, pushes: screen === "config" ? 1 : 0, setup });
+
+/** What a healthy board prints during the six provisioning tests (spec 235 AC-20); "reboot" ends what a reset or a write reads. */
+export const provisioning = (sha: string) => ({
+  created: [authLine()],
+  kept: ["reboot", banner(sha), `panelator identity state=loaded key=${KEY}`, authLine()],
+  code: [
+    "panelator claim state=code", "panelator setup screen=code",
+    setupStatus(sha, 300, "code"), setupStatus(sha, 305, "code"), setupStatus(sha, 310, "code"), setupStatus(sha, 315, "code"),
+    closed(), "panelator setup screen=none",
+  ],
+  relayReset: [
+    "panelator reset source=relay nvs=ok storage=ok", banner(sha), `panelator identity state=created key=${KEY2}`, screenNone,
+    "panelator net config=missing", "panelator portal state=up ssid=panelator-a1b2", setupStatus(sha, 5, "portal", "live"),
+  ],
+  claimed: [
+    "reboot", banner(sha), `panelator identity state=created key=${KEY3}`, "panelator claim state=claimed", "panelator setup screen=claimed",
+    setupStatus(sha, 8, "claimed", "live"), setupStatus(sha, 13, "claimed", "live"),
+    "panelator claim state=claimed", "panelator screen source=push state=applied placements=1 bytes=190 stored=1", "panelator setup screen=none",
+    setupStatus(sha, 18, "none"), setupStatus(sha, 23, "none"),
+  ],
+  button: [
+    "panelator button state=held", "panelator button state=released held_ms=3010", setupStatus(sha, 28, "none"),
+    "panelator button state=held", "panelator reset source=button nvs=ok storage=ok", banner(sha), `panelator identity state=created key=${KEY}`, screenNone,
+    "panelator portal state=up ssid=panelator-a1b2", "reboot",
+  ],
+});
+
 /** What a healthy board prints while the five network tests run, and then the window of spike-load. */
 export const network = (sha: string) => ({
   join: [netLine(), wifiUp, tasksLine()],
@@ -141,6 +175,7 @@ export const network = (sha: string) => ({
   silent: [closed("timeout", 0), connected],
   spike: spikeWindow(sha),
   ...screens(sha),
+  ...provisioning(sha),
 });
 export const networkLines = (sha: string, over: Partial<ReturnType<typeof network>> = {}) => Object.values({ ...network(sha), ...over }).flat();
 
@@ -154,19 +189,16 @@ export class FakeSerial implements Serial {
   }
   async open(port: string, options: SerialOptions): Promise<SerialSession> {
     this.opens.push({ port, options });
-    if (options.again) {
-      const after = this.rebooted;
-      this.rebooted = [];
-      return this.session(after);
-    }
+    if (options.again) return this.session(this.rebooted.shift() ?? []);
     const whole = [...(this.scripts.shift() ?? [])];
-    // A "reboot" line ends this read: what follows is what the board prints after a reset a test asks for.
-    const marker = whole.indexOf("reboot");
-    const lines = marker < 0 ? whole : whole.slice(0, marker);
-    if (marker >= 0) this.rebooted = whole.slice(marker + 1);
-    return this.session(lines);
+    // A "reboot" line ends this read: what follows is what the board prints after a reset a test asks for, up to the next.
+    const [first = [], ...rest] = splitAtReboot(whole);
+    this.rebooted = rest;
+    return this.session(first);
   }
-  private rebooted: string[] = [];
+  /** The lengths of the BOOT holds asked of the reader, in milliseconds. */
+  holds: number[] = [];
+  private rebooted: string[][] = [];
   private session(lines: string[]): SerialSession {
     return {
       nextLine: async (ms) => {
@@ -189,10 +221,23 @@ export class FakeSerial implements Serial {
         this.clock.t += ms;
         return null;
       },
+      holdBoot: async (ms) => {
+        this.holds.push(ms);
+        this.clock.t += ms;
+      },
       close: async () => {},
     };
   }
 }
+
+const splitAtReboot = (lines: string[]): string[][] => {
+  const parts: string[][] = [[]];
+  for (const l of lines) {
+    if (l === "reboot") parts.push([]);
+    else parts[parts.length - 1]!.push(l);
+  }
+  return parts;
+};
 
 export class FakeFlasher implements Flasher {
   calls: string[] = [];
@@ -226,7 +271,8 @@ export class FakeStub implements Stub {
     this.list = list;
   }
   events = () => this.list;
-  waitForEvent = async (name: string) => this.list.find((e) => e.event === name) ?? null;
+  waitForEvent = async (name: string, _ms: number, after?: StubEvent) =>
+    this.list.slice(after === undefined ? 0 : this.list.indexOf(after) + 1).find((e) => e.event === name) ?? null;
   signal = (s: StubSignal) => {
     this.signals.push(s);
   };
@@ -238,6 +284,8 @@ export class FakeRelay implements RelayRig {
   stubs: FakeStub[] = [];
   stoppedAll = 0;
   failStart = false;
+  key = KEY;
+  authValid = true;
   stats: Record<string, unknown> = { received: 100, received_bytes: 99 * 66 + HELLO_BYTES, malformed: 0 };
   version = `0.0.0-dev+g${SHA}`;
   /** Events a stub does not emit. */
@@ -256,6 +304,15 @@ export class FakeRelay implements RelayRig {
       : [
           { event: "listening", addr: `${options.host}:${options.port}` }, { event: "connected", conn: 1 },
           { event: "hello", conn: 1, firmware_version: this.version, panel: { width: 128, height: 64 }, bytes: HELLO_BYTES },
+          ...(options.challenge
+            ? [
+                { event: "auth", conn: 1, key_sha256: `${this.key}${"0".repeat(48)}`, valid: this.authValid },
+                { event: "auth", conn: 2, key_sha256: `${this.key}${"0".repeat(48)}`, valid: this.authValid },
+                ...(options.claimCode !== undefined ? [{ event: "sent", conn: 1, type: "claim_code" }] : []),
+                ...(options.claimedName !== undefined ? [{ event: "sent", conn: 1, type: "claimed" }] : []),
+                ...(options.factoryReset ? [{ event: "sent", conn: 1, type: "factory_reset" }] : []),
+              ]
+            : []),
           ...(options.pushScreen === undefined ? [] : [{ event: "push", conn: 1, bytes: SCREEN_BYTES, sha256: SCREEN_SHA }]),
           { event: "stats", conn: 1, ...this.stats },
         ];

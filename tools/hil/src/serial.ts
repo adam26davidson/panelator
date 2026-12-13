@@ -12,6 +12,11 @@ export interface SerialOptions {
 export interface SerialSession {
   /** The next line, or null when none arrived within timeoutMs (or the stream ended). */
   nextLine(timeoutMs: number): Promise<string | null>;
+  /**
+   * Holds the BOOT button for `ms` without resetting the board (spec 235 AC-19), and returns after the release;
+   * absent where the session cannot.
+   */
+  holdBoot?(ms: number): Promise<void>;
   close(): Promise<void>;
 }
 

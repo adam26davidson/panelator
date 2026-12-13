@@ -22,7 +22,7 @@ cmake --build "$build" --parallel
 
 echo "check-host: clang-tidy"
 # The portable components and their tests only: the ESP-IDF glue is not in the host compile database.
-find components/panelator_core components/wasm test/host -path test/host/third_party -prune -o -name '*.c' -print0 |
+find components/panelator_core components/wasm test/host -path '*/third_party' -prune -o -name '*.c' -print0 |
   xargs -0 clang-tidy-18 -p "$build" --quiet
 
 echo "check-host: ctest"

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "board.h"
+#include "button.h"
 #include "console.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
@@ -22,6 +23,7 @@
 #include "pc_lines.h"
 #include "pc_screen_lines.h"
 #include "pn_runtime.h"
+#include "provisioning/wipe.h"
 #include "relay.h"
 #include "render.h"
 #include "storage.h"
@@ -163,6 +165,7 @@ static void status_task(void* arg) {
     }
     window_start_us = now_us;
     relay_status(&status);
+    status.setup = pc_setup_name(render_setup_screen());
     if (pc_format_status(line, sizeof line, &status) > 0) {
       console_line(line);
     }
@@ -291,6 +294,7 @@ void app_main(void) {
   if (pc_format_storage(line, sizeof line, volume.state, volume.total, volume.used) > 0) {
     console_line(line);
   }
+  wipe_set_storage(volume.state);
   /* The panel first: the first status line then covers start-up, and every later window a running loop. */
   const bool rendering = start_panel();
   if (!task_create(&k_tasks[TASK_STATUS], status_task, (void*)(intptr_t)resets, NULL)) {
@@ -299,6 +303,9 @@ void app_main(void) {
   /* Networking after the boot measurements (spec 182 AC-9); with no render task there is nothing to wait for. */
   if (rendering) {
     render_wait_loop();
+  }
+  if (!button_start()) {
+    ESP_LOGE(TAG, "button task not created");
   }
   if (!relay_start()) {
     ESP_LOGE(TAG, "relay task not created");

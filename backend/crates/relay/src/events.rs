@@ -42,6 +42,10 @@ pub enum Reason {
     TextFrame,
     /// The stub is stopping.
     Shutdown,
+    /// The stub sent a factory reset and closed the connection.
+    FactoryReset,
+    /// The challenge was not answered with a valid `auth`.
+    AuthFailed,
     /// A protocol violation or other failure.
     Error,
 }
@@ -98,6 +102,23 @@ pub enum Event {
         bytes: usize,
         /// Its SHA-256.
         sha256: String,
+    },
+    /// A board's answer to the challenge (spec 235 AC-18).
+    Auth {
+        /// The connection number.
+        conn: u64,
+        /// The SHA-256 of the board's 65-byte public key, 64 hex digits.
+        key_sha256: String,
+        /// Whether the signature verified over the nonce.
+        valid: bool,
+    },
+    /// A message of the challenge mode was sent to a board.
+    Sent {
+        /// The connection number.
+        conn: u64,
+        /// The message's `type`.
+        #[serde(rename = "type")]
+        message_type: &'static str,
     },
     /// The counters of an open connection.
     Stats {

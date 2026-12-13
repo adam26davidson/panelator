@@ -130,16 +130,16 @@ On core 0 the board joins one WiFi network and holds one WebSocket over TLS to o
 
 ### The network configuration
 
-It is read from NVS, namespace `net` of the default `nvs` partition, and is written at flash time. Nothing of it is in the image.
+It is read from NVS, namespace `net` of the default `nvs` partition. Nothing of it is in the image. It is written at flash time (below) or by the portal (spec 235).
 
 | Key | Value |
 | --- | --- |
 | `ssid` | the network's name, 1 to 32 bytes |
 | `pass` | empty for an open network, else 8 to 63 bytes (WPA2-Personal or stronger) |
 | `url` | `wss://<host>[:<port>]/<path>`, at most 256 bytes |
-| `ca` | one or more PEM certificates, at most 3999 bytes (the most an NVS string holds beside its terminating NUL) |
+| `ca` | optional: one or more PEM certificates, at most 3999 bytes (the most an NVS string holds beside its terminating NUL) |
 
-`<host>` is an IPv4 literal or a DNS name, the port is 443 when left out, and the path is at least `/`. Any other scheme (`ws://` included), user information, a query, a fragment or an IPv6 literal is refused. With a key missing or invalid the board says so on its net line, starts no networking and renders as before.
+`<host>` is an IPv4 literal or a DNS name, the port is 443 when left out, and the path is at least `/`. Any other scheme (`ws://` included), user information, a query, a fragment or an IPv6 literal is refused. With `ssid`, `pass` or `url` missing or invalid the board says so on its net line (`config=missing` or `config=invalid key=<...>`) and starts the portal (below); it renders as before.
 
 The HIL harness writes it before it flashes. For a developer's board:
 
@@ -151,7 +151,36 @@ It takes the network's name and passphrase from the rig's network file (`tools/R
 
 ### The certificate
 
-The server's chain is verified against `ca` only (no certificate bundle, no global store), and the URL's host must be among the certificate's subject alternative names, as a DNS name or an IP address. A certificate without alternative names is refused. There is no plaintext mode and no option that skips the check. Validity dates are not checked: the board has no clock yet, and against 1970 every certificate would be refused. The child that brings a clock decides about dates.
+With `ca` the server's chain is verified against `ca` only. Without it, against ESP-IDF's certificate bundle of common CAs (`esp_crt_bundle_attach`; `sdkconfig.defaults` selects the common list), which is what a hosted backend with a public certificate needs. Either way the URL's host must be among the certificate's subject alternative names, as a DNS name or an IP address; a certificate without alternative names is refused. There is no plaintext mode and no option that skips the check. Validity dates are not checked: the board has no clock yet, and against 1970 every certificate would be refused. The child that brings a clock decides about dates. The net line says which applies: `config=ok ... trust=<ca|bundle>`. The portal writes no `ca` and erases an old one.
+
+### Identity and the challenge (spec 235)
+
+When networking starts, after the WiFi driver has started (the random number generator then has the radio's entropy), the board reads the blob `p256` of NVS namespace `identity`: the private scalar of a P-256 key, 32 bytes. With none, or a blob that is no valid scalar, it makes a key with mbedTLS and keeps it (`identity state=created|replaced key=<fingerprint>`); with a valid one, `state=loaded`. The fingerprint is 16 hex characters of the public key's hash. With NVS unusable the line is `identity state=failed`, no challenge is answered and the board renders as before. The private key is in no line, message or file.
+
+After its hello, the board answers each `challenge` of the backend with one `auth` frame: the 65-byte public point and an ECDSA P-256 signature over SHA-256 of the challenge's signed bytes (deterministic, RFC 6979; `r` then `s`), signed on the relay task on core 0. Line: `panelator auth key=<fp> bytes=<n>`, or `auth state=no-key`. The portable codec (`components/panelator_core/`) decodes `challenge`, `claim_code`, `claimed` and `factory_reset` and encodes `auth`, tested against the fixtures of `schemas/`; a frame of those types that fails to decode is counted in `msg_refused`, printed as `message type=<t> state=refused reason=<kind>` and dropped, and never closes the connection.
+
+### The portal
+
+When the net line is `config=missing` or `config=invalid`, the board runs WiFi as access point and station: an access point `panelator-<4 hex>` (the last two bytes of its MAC), WPA2-Personal with a password of 8 symbols of the Crockford alphabet drawn at each start, at most 4 stations, at `192.168.4.1/24` with DHCP, one scan whose names (at most 20) feed the page. The line is `panelator portal state=up ssid=<name>`, or `state=failed step=<wifi|ap|dns|http>` after which the board renders as before. The password is only on the panel.
+
+- DNS (UDP 53) answers every standard query with one question: `A 192.168.4.1` with TTL 0, an empty answer for other types; malformed or oversized queries are dropped.
+- HTTP (TCP 80): `GET /` is the page (no script, at most 8192 bytes, everything repeated is HTML-escaped, the password never repeated); `POST /` with a form of at most 1024 bytes (larger is 413) is the submission; any other path or method is a 302 to `http://192.168.4.1/`, which opens the page on a phone's captive-portal check.
+- The page asks for `ssid` (the scan's names offered), `pass` and `backend`. `backend` is `https://<host>[:<port>][<path>]` (the scheme may be left out); the board's relay URL is `wss://<host>[:<port>]<path>/relay`. It sits under `Advanced` and holds the image's default backend; with no default in the image it stands open, empty and required.
+- A valid submission is joined for at most 20 s while the access point stays up. On success `ssid`, `pass` and `url` are written to `net`, `ca` is erased, the page says so, and 3 s later the servers and the access point stop (`portal state=done`) and networking goes on with `config=ok` without a restart. Otherwise nothing is written: `portal state=join-failed reason=<wrong-password|not-found|timeout|other>` (the page says the same with the form again), or `state=save-failed`. A submission while one is joined answers 503. No line holds the entered network, password or address.
+- The image's default backend is the Kconfig string `PANELATOR_DEFAULT_BACKEND_URL` (empty by default; a public address, never a secret). `firmware/scripts/build.sh` takes it from the environment variable of the same name and refuses, before building, a value the page's rule refuses.
+
+### The setup screens (spec 235)
+
+A portable function chooses, before each frame, the first of: `reset` (the button is held), `code` (a claim code received on the open connection is valid, until the connection ends or `claimed` arrives), the running screen of spec 224, `portal` (the portal runs), `claimed` (`claimed` has arrived in this boot; the name is kept in memory only), the live scene or pattern. With `PANELATOR_CONTENT=pattern` the pattern is drawn and the portal still runs. A setup screen is drawn into the framebuffer when it or its text changes, on black, in Spleen 8x16 when a text fits on one line, else 5x8; while one is drawn the live scene's widgets are not stepped. The relay task, the portal and the button hand their state to the render task through one mailbox (`main/provisioning/setup_state.c`) the render task never waits on.
+
+- `portal`: a QR code of `WIFI:T:WPA;S:<name>;P:<password>;;` (vendored qrcodegen v1.8.0, MIT, with its licence beside it in `components/panelator_core/third_party/qrcodegen/`), at the largest whole scale that fits with a 4-module quiet zone, at the left, and the name and password in 5x8 beside it; where no scale fits only the two texts.
+- `code`: the code as received, centred. `claimed`: the name and a green tick below it. `reset`: `Reset in <n>` while the hold counts down, then `Release`.
+
+### Factory reset (spec 235)
+
+A `factory_reset` from the relay, or the button's hold, erases NVS namespaces `identity` and `net` and every file under `/storage` (the stored screen too), prints `panelator reset source=<relay|button> nvs=<ok|failed> storage=<ok|failed|none>` and restarts: at once from the relay, once the button is released from the button. A wipe that fails in part still restarts. `diag` and the rest of NVS are kept. The next boot makes a new key, has no stored screen and runs the portal.
+
+The button is `BOARD_RESET_BUTTON_GPIO` of the board definition (GPIO 0, the devkit's BOOT button, pressed low, internal pull-up for `devkit_carrier_a1`). It is read every 50 ms from when the content loop has started (not at boot, where BOOT held enters the ROM's download mode). Held 2 s: `button state=held` and the `reset` screen. Released before 10 s: `button state=released held_ms=<n>`, nothing wiped. Held 10 s: the wipe at once, `Release` on the panel, the restart on release.
 
 ### Reconnecting and liveness
 
@@ -164,7 +193,7 @@ Up: the first frame of every connection is the hello (below). After it, filler: 
 ### Lines and status fields
 
 ```
-panelator net config=ok host=<host> port=<n> path=<path> up_rate=<n> up_size=<n> max_down=<n>
+panelator net config=ok host=<host> port=<n> path=<path> up_rate=<n> up_size=<n> max_down=<n> trust=<ca|bundle>
 panelator net config=missing
 panelator net config=invalid key=<ssid|pass|url|ca>
 panelator wifi state=up ip=<a.b.c.d> rssi=<dBm>
@@ -173,9 +202,25 @@ panelator tasks core1=<name>,... any=<name>,...
 panelator relay state=connected attempt=<n> ms=<n>
 panelator relay state=retry attempt=<n> error=<dns|tcp|cert|tls|upgrade|timeout|wifi> in_ms=<n>
 panelator relay state=closed reason=<peer_closed|peer_lost|timeout|too_big|text_frame|protocol|wifi> code=<n> after_s=<n>
+panelator identity state=<created|loaded|replaced> key=<16 hex>
+panelator identity state=failed
+panelator auth key=<16 hex> bytes=<n>
+panelator auth state=no-key
+panelator message type=<challenge|claim_code|claimed|factory_reset> state=refused reason=<kind>
+panelator claim state=<code|claimed>
+panelator portal state=up ssid=<name>
+panelator portal state=failed step=<wifi|ap|dns|http>
+panelator portal state=<done|save-failed>
+panelator portal state=join-failed reason=<wrong-password|not-found|timeout|other>
+panelator setup screen=<none|portal|code|claimed|reset>
+panelator button state=held
+panelator button state=released held_ms=<n>
+panelator reset source=<relay|button> nvs=<ok|failed> storage=<ok|failed|none>
 ```
 
-The status line ends with `net=<off|down|wifi|up> connects=<n> rx=<n> rx_bytes=<n> rx_malformed=<n> tx=<n> tx_bytes=<n> tx_skipped=<n>`, all counted since boot. No line holds the network's name, the passphrase, the CA or a frame's content; the WiFi driver's own log lines, which name the network, are off.
+The status line gains at its end `setup=<none|portal|code|claimed|reset>` and `msg_refused=<n>`. `claim state=code` is printed for each `claim_code` and `claim state=claimed` for each `claimed`; `setup screen=` on every change of the choice, from one setup screen to another included. No line holds a private key, a nonce, a signature, a claim code, a board name, the portal's password or a network name, password or address entered in the portal.
+
+The status line carries `net=<off|down|wifi|up> connects=<n> rx=<n> rx_bytes=<n> rx_malformed=<n> tx=<n> tx_bytes=<n> tx_skipped=<n>`, all counted since boot (followed by the fields of spec 224 and spec 235). No line holds the network's name, the passphrase, the CA or a frame's content; the WiFi driver's own log lines, which name the network, are off.
 
 `reason=protocol` covers the violations of RFC 6455 by the server that ESP-IDF's WebSocket transport reports or its opcode, length and FIN readers show: a reserved opcode or bit, a control frame that is fragmented or over 125 bytes, a continuation out of place, and a close frame of 1 byte or with a status code that may not be sent. One known deviation: the transport unmasks a masked frame from the server, which section 5.1 forbids, and gives no mask bit, so the board accepts it like any other. Such a frame is only counted and checked, as all are.
 
@@ -193,7 +238,7 @@ Core 0 and core 1 share the ESP32-S3's instruction cache, data cache and the bus
 | `ESP32S3_DATA_CACHE_LINE_64B` | fewer misses for the layers' sequential reads, at no internal RAM |
 | `ESP_WIFI_TASK_PINNED_TO_CORE_0`, `LWIP_TCPIP_TASK_AFFINITY_CPU0`, `FREERTOS_TIMER_TASK_AFFINITY_CPU0` | nothing of networking, and no unpinned task, on core 1 |
 | `FREERTOS_USE_TRACE_FACILITY` | the task list of the tasks line |
-| `MBEDTLS_CERTIFICATE_BUNDLE` | `esp-tls` calls the trust hook that sets the one configured CA only with this on; no bundle is attached |
+| `MBEDTLS_CERTIFICATE_BUNDLE` | `esp-tls` calls the trust hook that sets the one configured CA only with this on; with no `ca` configured the bundle of common CAs is attached (spec 235) |
 | `ESP_WIFI_NVS_ENABLED=n`, `ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n` | joining writes no flash while the picture runs; the radio is calibrated at each boot |
 | `ESP_SYSTEM_EVENT_TASK_STACK_SIZE`, `ESP_MAIN_TASK_STACK_SIZE` | the long network lines |
 | `ESP_WIFI_IRAM_OPT=n`, `ESP_WIFI_RX_IRAM_OPT=n`, `HEAP_PLACE_FUNCTION_INTO_FLASH`, `FREERTOS_PLACE_FUNCTIONS_INTO_FLASH` | internal RAM is needed by the panel's DMA buffers and the render task's stack |
@@ -304,3 +349,4 @@ The board runs the screen the backend sends it, and keeps running it with no bac
 - **The lines:** `panelator hello bytes=<n> version=<v> w=<n> h=<n>` (once per connection, after the frame is sent), the storage, screen and widget lines above, and the status line's new last fields, in this order: `screen=<live|config|pattern>`, `pushes=<n>`, `push_refused=<n>`, `rx_unknown=<n>`.
 - **The time of day** is still the live scene's start time plus the time since the content loop started: no SNTP and no timezone setting yet, so the clock does not show the real time on a board.
 - **The tests:** host tests `messages`, `screen_store` and `screen_scene` (decoder and encoder against the fixtures, the store with injected failures, the screen as a scene, the compositor and the clock's golden frames); on the rig `screen-hello`, `screen-apply`, `screen-repush`, `screen-refused` and `screen-offline` after `spike-load` (`tools/README.md`). The harness erases `storage` wherever it flashes, so every run starts with no stored screen.
+- **The provisioning tests (spec 235):** host tests `provisioning` (DNS reply, form reader, relay URL, page, the lines), `setup` (the choice, the screens, the button's state machine) and the codec's new variants in `messages`/`codec` against the fixtures; on the rig `identity-created`, `identity-kept`, `claim-code`, `reset-relay`, `claim-claimed` and `reset-button` after the screen tests (`tools/README.md`). The stub's `--challenge` options (`backend/crates/relay/README.md`) drive them.

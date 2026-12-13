@@ -11,7 +11,7 @@ import {
 import type { Stub } from "../relay-stub.ts";
 import { bannerAt, lineIndex } from "./find.ts";
 import type { HilTest, TestOutcome } from "./index.ts";
-import { judgeRendering, networkOutcome, windows } from "./network.ts";
+import { judgeRendering, networkOutcome, recordOutcome, windows } from "./network.ts";
 
 const SCREENS = new URL("../../screens/", import.meta.url);
 const QUOTED_LINES = 12;
@@ -81,6 +81,7 @@ const test = (name: string, starts: string, body: (board: Board, relay: BoardRel
       outcome = failure(board, e instanceof Error ? e.message : String(e));
     }
     done.set(name, outcome.status);
+    recordOutcome(board, name, outcome.status);
     return outcome;
   },
 });

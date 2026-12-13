@@ -42,7 +42,12 @@ export interface Status {
   pushes?: number;
   push_refused?: number;
   rx_unknown?: number;
+  /** The setup screen and the refused messages (spec 235 AC-10), read by name; absent in an older image's line. */
+  setup?: SetupScreen;
+  msg_refused?: number;
 }
+
+export type SetupScreen = "none" | "portal" | "code" | "claimed" | "reset";
 
 const PRESENT_FIELDS = ["present_us_max", "flip_us_max"] as const;
 
@@ -95,7 +100,9 @@ export function parseStatus(line: string): Status | null {
   }
   const screen = / screen=(live|config|pattern)(?=\s|$)/.exec(text);
   if (screen) runtime.screen = screen[1] as NonNullable<Status["screen"]>;
-  for (const field of ["pushes", "push_refused", "rx_unknown"] as const) {
+  const setup = / setup=(none|portal|code|claimed|reset)(?=\s|$)/.exec(text);
+  if (setup) runtime.setup = setup[1] as SetupScreen;
+  for (const field of ["pushes", "push_refused", "rx_unknown", "msg_refused"] as const) {
     const found = new RegExp(`\\s${field}=(\\d+)(?=\\s|$)`).exec(text);
     if (found) runtime[field] = Number(found[1]);
   }
@@ -384,4 +391,97 @@ export function parseScreen(line: string): ScreenLine | null {
 export function parseStorage(line: string): "mounted" | "formatted" | "failed" | null {
   const m = match(STORAGE, line);
   return m ? (m[1] as "mounted" | "formatted" | "failed") : null;
+}
+
+// The provisioning lines (spec 235 AC-14). No line holds a secret, so a parser reads nothing but what is printed.
+export const IDENTITY_PATTERN = /panelator identity /;
+export const AUTH_PATTERN = /panelator auth /;
+export const MESSAGE_PATTERN = /panelator message /;
+export const CLAIM_PATTERN = /panelator claim /;
+export const PORTAL_PATTERN = /panelator portal /;
+export const SETUP_PATTERN = /panelator setup /;
+export const BUTTON_PATTERN = /panelator button /;
+export const RESET_PATTERN = /panelator reset /;
+
+export type IdentityLine = { state: "created" | "loaded" | "replaced"; key: string } | { state: "failed" };
+export type AuthLine = { key: string; bytes: number } | { state: "no-key" };
+export interface MessageLine {
+  type: "challenge" | "claim_code" | "claimed" | "factory_reset";
+  reason: string;
+}
+export type PortalLine =
+  | { state: "up"; ssid: string }
+  | { state: "failed"; step: "wifi" | "ap" | "dns" | "http" }
+  | { state: "done" | "save-failed" }
+  | { state: "join-failed"; reason: "wrong-password" | "not-found" | "timeout" | "other" };
+export type ButtonLine = { state: "held" } | { state: "released"; held_ms: number };
+export interface ResetLine {
+  source: "relay" | "button";
+  nvs: "ok" | "failed";
+  storage: "ok" | "failed" | "none";
+}
+
+const IDENTITY = /^panelator identity state=(created|loaded|replaced) key=([0-9a-f]{16})(?:\s.*)?$/;
+const IDENTITY_FAILED = /^panelator identity state=failed(?:\s.*)?$/;
+const AUTH = /^panelator auth key=([0-9a-f]{16}) bytes=(\d+)(?:\s.*)?$/;
+const AUTH_NO_KEY = /^panelator auth state=no-key(?:\s.*)?$/;
+const MESSAGE = /^panelator message type=(challenge|claim_code|claimed|factory_reset) state=refused reason=(\S+)(?:\s.*)?$/;
+const CLAIM = /^panelator claim state=(code|claimed)(?:\s.*)?$/;
+const PORTAL_UP = /^panelator portal state=up ssid=(\S+)(?:\s.*)?$/;
+const PORTAL_FAILED = /^panelator portal state=failed step=(wifi|ap|dns|http)(?:\s.*)?$/;
+const PORTAL_END = /^panelator portal state=(done|save-failed)(?:\s.*)?$/;
+const PORTAL_JOIN = /^panelator portal state=join-failed reason=(wrong-password|not-found|timeout|other)(?:\s.*)?$/;
+const SETUP = /^panelator setup screen=(none|portal|code|claimed|reset)(?:\s.*)?$/;
+const BUTTON_HELD = /^panelator button state=held(?:\s.*)?$/;
+const BUTTON_RELEASED = /^panelator button state=released held_ms=(\d+)(?:\s.*)?$/;
+const RESET = /^panelator reset source=(relay|button) nvs=(ok|failed) storage=(ok|failed|none)(?:\s.*)?$/;
+
+export function parseIdentity(line: string): IdentityLine | null {
+  const m = match(IDENTITY, line);
+  if (m) return { state: m[1] as "created" | "loaded" | "replaced", key: m[2]! };
+  return match(IDENTITY_FAILED, line) ? { state: "failed" } : null;
+}
+
+export function parseAuth(line: string): AuthLine | null {
+  const m = match(AUTH, line);
+  if (m) return { key: m[1]!, bytes: Number(m[2]) };
+  return match(AUTH_NO_KEY, line) ? { state: "no-key" } : null;
+}
+
+export function parseMessage(line: string): MessageLine | null {
+  const m = match(MESSAGE, line);
+  return m ? { type: m[1] as MessageLine["type"], reason: m[2]! } : null;
+}
+
+export function parseClaim(line: string): "code" | "claimed" | null {
+  const m = match(CLAIM, line);
+  return m ? (m[1] as "code" | "claimed") : null;
+}
+
+export function parsePortal(line: string): PortalLine | null {
+  const up = match(PORTAL_UP, line);
+  if (up) return { state: "up", ssid: up[1]! };
+  const failed = match(PORTAL_FAILED, line);
+  if (failed) return { state: "failed", step: failed[1] as "wifi" | "ap" | "dns" | "http" };
+  const end = match(PORTAL_END, line);
+  if (end) return { state: end[1] as "done" | "save-failed" };
+  const join = match(PORTAL_JOIN, line);
+  return join ? { state: "join-failed", reason: join[1] as "wrong-password" | "not-found" | "timeout" | "other" } : null;
+}
+
+/** The screen of a setup line, or null for another line. */
+export function parseSetup(line: string): SetupScreen | null {
+  const m = match(SETUP, line);
+  return m ? (m[1] as SetupScreen) : null;
+}
+
+export function parseButton(line: string): ButtonLine | null {
+  if (match(BUTTON_HELD, line)) return { state: "held" };
+  const m = match(BUTTON_RELEASED, line);
+  return m ? { state: "released", held_ms: Number(m[1]) } : null;
+}
+
+export function parseReset(line: string): ResetLine | null {
+  const m = match(RESET, line);
+  return m ? { source: m[1] as ResetLine["source"], nvs: m[2] as ResetLine["nvs"], storage: m[3] as ResetLine["storage"] } : null;
 }

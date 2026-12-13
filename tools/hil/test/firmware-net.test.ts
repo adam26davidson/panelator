@@ -16,6 +16,11 @@ const files = () =>
     .map((e) => relative(ROOT, join(e.parentPath, e.name)))
     .filter((f) => !SKIPPED.test(f));
 
+/** The one Kconfig symbol of this firmware's the rule below would otherwise refuse (spec 235 AC-15): its value is a public address. */
+const ALLOWED_SYMBOL = "PANELATOR_DEFAULT_BACKEND_URL";
+const ALLOWED = new RegExp(`(?<![A-Za-z0-9_])(CONFIG_)?${ALLOWED_SYMBOL}(?![A-Za-z0-9_])`, "g");
+const withoutAllowed = (text: string) => text.replace(ALLOWED, "");
+
 const SECRETS = [
   /BEGIN CERTIFICATE/,
   /CONFIG_ESP_WIFI_SSID/,
@@ -28,7 +33,16 @@ describe("the network configuration is never in the image (AC-1)", () => {
     const all = files();
     expect(all).toContain("firmware/main/relay.c");
     expect(all).toContain("firmware/sdkconfig.defaults");
-    expect(all.filter((f) => SECRETS.some((pattern) => pattern.test(read(f))))).toEqual([]);
+    expect(all.filter((f) => SECRETS.some((pattern) => pattern.test(withoutAllowed(read(f)))))).toEqual([]);
+  });
+
+  it("allows exactly one such symbol: any other whose name ends in URL is refused", () => {
+    const refused = (text: string) => SECRETS.some((pattern) => pattern.test(withoutAllowed(text)));
+    expect(refused(`config ${ALLOWED_SYMBOL}\n`)).toBe(false);
+    expect(refused(`CONFIG_${ALLOWED_SYMBOL}=""\n`)).toBe(false);
+    expect(refused("config PANELATOR_BACKEND_URL\n")).toBe(true);
+    expect(refused(`config ${ALLOWED_SYMBOL}_EXTRA_URL\n`)).toBe(true);
+    expect(refused("config PANELATOR_DEFAULT_BACKEND_URL2_PASS\n")).toBe(true);
   });
 
   it("holds no backend URL", () => {
@@ -52,9 +66,11 @@ describe("networking is on core 0 and trusts the configured CA only (AC-4, AC-5,
     expect(read("firmware/sdkconfig.defaults").split("\n")).toContain(setting);
   });
 
-  it("opens the connection in relay.c only, with no bundle, global store or skipped check", () => {
+  it("opens the connection in relay.c only, with the bundle only for an absent CA, no global store or skipped check", () => {
     const code = files().filter((f) => /\.(c|cpp|h)$/.test(f));
     expect(code.filter((f) => /esp_transport_(connect|ssl_init|ws_init)\b/.test(read(f)))).toEqual(["firmware/main/relay.c"]);
-    expect(code.filter((f) => /esp_crt_bundle_attach\(|global_ca_store|skip_common_name|VERIFY_(NONE|OPTIONAL)/.test(read(f)))).toEqual([]);
+    // Spec 235 AC-15: with no `ca` the chain is verified against ESP-IDF's bundle, attached in relay.c only.
+    expect(code.filter((f) => /esp_crt_bundle_attach\(/.test(read(f)))).toEqual(["firmware/main/relay.c"]);
+    expect(code.filter((f) => /global_ca_store|skip_common_name|VERIFY_(NONE|OPTIONAL)/.test(read(f)))).toEqual([]);
   });
 });

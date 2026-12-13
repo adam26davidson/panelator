@@ -546,3 +546,165 @@ size_t pc_msg_encode_hello(const char* version, uint32_t width, uint32_t height,
   memcpy(out, scratch, w.at);
   return w.at;
 }
+
+size_t pc_msg_encode_auth(const uint8_t point[PC_MSG_POINT_BYTES], const uint8_t signature[PC_MSG_SIGNATURE_BYTES], uint8_t* out,
+                          size_t capacity) {
+  if (point == NULL || signature == NULL || out == NULL || point[0] != 0x04U) {
+    return 0;
+  }
+  char key[PC_BASE64URL_LEN(PC_MSG_POINT_BYTES) + 1U];
+  char sig[PC_BASE64URL_LEN(PC_MSG_SIGNATURE_BYTES) + 1U];
+  if (pc_base64url_encode(point, PC_MSG_POINT_BYTES, key, sizeof key) == 0U ||
+      pc_base64url_encode(signature, PC_MSG_SIGNATURE_BYTES, sig, sizeof sig) == 0U) {
+    return 0;
+  }
+  uint8_t scratch[256];
+  writer_t w = {.out = scratch, .capacity = sizeof scratch, .at = 0, .ok = true};
+  put_head(&w, MAJOR_MAP, 3U);
+  put_text(&w, "type");
+  put_text(&w, "auth");
+  put_text(&w, "public_key");
+  put_text(&w, key);
+  put_text(&w, "signature");
+  put_text(&w, sig);
+  if (!w.ok || w.at > capacity) {
+    return 0;
+  }
+  memcpy(out, scratch, w.at);
+  return w.at;
+}
+
+static const char* const backend_names[] = {"config_push", "challenge", "claim_code", "claimed", "factory_reset"};
+
+const char* pc_backend_type_name(pc_backend_type_t type) {
+  return (int)type < 0 || (size_t)type >= sizeof backend_names / sizeof backend_names[0] ? "unknown" : backend_names[type];
+}
+
+static bool crockford(char c) {
+  return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z' && c != 'I' && c != 'L' && c != 'O' && c != 'U');
+}
+
+static bool code_ok(const pc_text_t* t) {
+  if (t->length != PC_MSG_CODE_CHARS) {
+    return false;
+  }
+  for (size_t i = 0; i < t->length; i++) {
+    if (i == 4U ? t->text[i] != '-' : !crockford(t->text[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool board_name_ok(const pc_text_t* t) {
+  if (t->length < 1U || t->length > PC_MSG_NAME_MAX || t->text[0] == ' ' || t->text[t->length - 1U] == ' ') {
+    return false;
+  }
+  for (size_t i = 0; i < t->length; i++) {
+    if ((uint8_t)t->text[i] < 0x20U || (uint8_t)t->text[i] > 0x7eU) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* The one member of a message of type and one more text member: where the type's name and the member's text are. */
+static pc_msg_kind_t read_variant(const cursor_t* c, const char* member, pc_text_t* type, pc_text_t* text) {
+  const char* const names[2] = {"type", member};
+  cursor_t map = *c;
+  size_t where[2] = {0, 0};
+  if (!read_members(&map, names, member == NULL ? 1U : 2U, where)) {
+    return PC_MSG_SHAPE;
+  }
+  cursor_t t = at_position(c, where[0]);
+  if (!read_text(&t, type)) {
+    return PC_MSG_SHAPE;
+  }
+  if (member != NULL) {
+    cursor_t m = at_position(c, where[1]);
+    if (!read_text(&m, text)) {
+      return PC_MSG_SHAPE;
+    }
+  }
+  return PC_MSG_OK;
+}
+
+static pc_msg_kind_t decode_variant(const cursor_t* c, pc_backend_type_t type, pc_backend_msg_t* msg) {
+  static const char* const members[] = {NULL, "nonce", "code", "name", NULL};
+  msg->type = type; /* so that a refusal can be told by the type that was named */
+  pc_text_t name = {NULL, 0};
+  pc_text_t text = {NULL, 0};
+  const pc_msg_kind_t read = read_variant(c, members[type], &name, &text);
+  if (read != PC_MSG_OK) {
+    return read;
+  }
+  msg->type = type;
+  switch (type) {
+    case PC_BACKEND_CHALLENGE:
+      return pc_base64url_decode(text.text, text.length, msg->nonce, PC_MSG_NONCE_BYTES) ? PC_MSG_OK : PC_MSG_LIMIT;
+    case PC_BACKEND_CLAIM_CODE:
+      if (!code_ok(&text)) {
+        return PC_MSG_LIMIT;
+      }
+      memcpy(msg->code, text.text, text.length);
+      msg->code[text.length] = '\0';
+      return PC_MSG_OK;
+    case PC_BACKEND_CLAIMED:
+      if (!board_name_ok(&text)) {
+        return PC_MSG_LIMIT;
+      }
+      memcpy(msg->name, text.text, text.length);
+      msg->name[text.length] = '\0';
+      return PC_MSG_OK;
+    default:
+      return PC_MSG_OK;
+  }
+}
+
+pc_msg_kind_t pc_msg_decode_backend(const uint8_t* data, size_t size, pc_backend_msg_t* msg) {
+  msg->type = PC_BACKEND_CONFIG_PUSH; /* what a message that names no type is counted as */
+  const pc_msg_kind_t item = check_item(data, size);
+  if (item != PC_MSG_OK) {
+    return item;
+  }
+  cursor_t c = {.data = data, .size = size, .at = 0};
+  uint64_t pairs = 0;
+  if (!read_map_head(&c, &pairs)) {
+    return PC_MSG_SHAPE;
+  }
+  size_t type_at = 0;
+  bool have_type = false;
+  for (uint64_t p = 0; p < pairs; p++) {
+    pc_text_t key = {NULL, 0};
+    if (!read_text(&c, &key)) {
+      return PC_MSG_SHAPE;
+    }
+    if (text_is(&key, "type")) {
+      if (have_type) {
+        return PC_MSG_SHAPE;
+      }
+      have_type = true;
+      type_at = c.at;
+    }
+    if (!skip_item(&c)) {
+      return PC_MSG_SHAPE;
+    }
+  }
+  pc_text_t name = {NULL, 0};
+  cursor_t tc = at_position(&c, type_at);
+  if (!have_type || !read_text(&tc, &name)) {
+    return PC_MSG_SHAPE;
+  }
+  for (size_t i = 0; i < sizeof backend_names / sizeof backend_names[0]; i++) {
+    if (!text_is(&name, backend_names[i])) {
+      continue;
+    }
+    if (i == (size_t)PC_BACKEND_CONFIG_PUSH) {
+      msg->type = PC_BACKEND_CONFIG_PUSH;
+      return pc_msg_decode_config_push(data, size, &msg->screen, NULL);
+    }
+    return decode_variant(&(cursor_t){.data = data, .size = size, .at = 0}, (pc_backend_type_t)i, msg);
+  }
+  msg->unknown_type = name;
+  return PC_MSG_UNKNOWN_TYPE;
+}

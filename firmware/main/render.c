@@ -1,5 +1,8 @@
 #include "render.h"
 
+#include <stdatomic.h>
+#include <string.h>
+
 #include "console.h"
 #include "esp_err.h"
 #include "esp_timer.h"
@@ -7,9 +10,13 @@
 #include "freertos/semphr.h"
 #include "panel.h"
 #include "panelator_core.h"
+#include "pc_net_lines.h"
 #include "pc_pacing.h"
 #include "pc_pattern.h"
+#include "pc_setup.h"
 #include "pn_runtime.h"
+#include "pn_screen.h"
+#include "provisioning/setup_state.h"
 #include "tasks.h"
 
 /* The shortest block between frames: also after an overrun the idle task of this core gets to run. */
@@ -20,6 +27,7 @@ static render_counters_t s_counters;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t s_task = NULL;
 static esp_timer_handle_t s_alarm = NULL;
+static atomic_int s_choice = PC_SETUP_NONE;
 static StaticSemaphore_t s_loop_memory;
 static SemaphoreHandle_t s_loop_started = NULL;
 
@@ -89,6 +97,68 @@ static void count_frame(const frame_times_t* times, const pn_frame_t* widgets) {
   portEXIT_CRITICAL(&s_lock);
 }
 
+/* What a setup screen was drawn from: it is drawn again only when this changes (spec 235 AC-10). */
+typedef struct {
+  pc_setup_screen_t screen;
+  char name[PC_NET_SSID_MAX + 1U];
+  char password[SETUP_PORTAL_PASSWORD_CHARS + 1U];
+  char code[PC_MSG_CODE_CHARS + 1U];
+  uint32_t seconds_left;
+  bool release;
+  bool valid;
+} drawn_t;
+
+static pc_setup_screen_t choose(const setup_state_t* state, bool widgets) {
+  const pc_setup_inputs_t inputs = {
+      .pattern = !widgets,
+      .button_held = state->button_held,
+      .code_valid = state->code_valid,
+      .screen_running = strcmp(pn_screen_kind(), "config") == 0,
+      .portal_running = state->portal_running,
+      .claimed = state->claimed,
+  };
+  return pc_setup_choose(&inputs);
+}
+
+/* Draws the setup screen into the framebuffer when it or its text changed. */
+static void draw_setup(pc_fb_t* fb, pc_setup_screen_t screen, const setup_state_t* state, drawn_t* drawn) {
+  drawn_t now = {.screen = screen, .valid = true};
+  pc_setup_content_t content = {.screen = screen};
+  switch (screen) {
+    case PC_SETUP_PORTAL:
+      memcpy(now.name, state->ssid, sizeof now.name);
+      memcpy(now.password, state->password, sizeof now.password);
+      content.name = now.name;
+      content.password = now.password;
+      break;
+    case PC_SETUP_CODE:
+      memcpy(now.code, state->code, sizeof now.code);
+      content.code = now.code;
+      break;
+    case PC_SETUP_CLAIMED:
+      memcpy(now.name, state->name, sizeof now.name);
+      content.name = now.name;
+      break;
+    default:
+      now.seconds_left = state->reset_seconds_left;
+      now.release = state->reset_release;
+      content.reset_seconds_left = now.seconds_left;
+      content.reset_release = now.release;
+      break;
+  }
+  if (!drawn->valid || memcmp(drawn, &now, sizeof now) != 0) {
+    /* A failed draw leaves the frame as it was and is tried again on the next. */
+    *drawn = pc_setup_draw(fb, &content) ? now : (drawn_t){0};
+  }
+}
+
+static void print_choice(pc_setup_screen_t screen) {
+  char line[PC_LINE_MAX];
+  if (pc_format_setup_screen(line, sizeof line, pc_setup_name(screen)) > 0) {
+    console_line(line);
+  }
+}
+
 static void render_task(void* arg) {
   (void)arg;
   s_task = xTaskGetCurrentTaskHandle();
@@ -107,12 +177,33 @@ static void render_task(void* arg) {
 
   const pc_pace_grid_t grid = {.t0_us = now_us(), .hz = s_setup.line.config->content_hz};
   uint64_t frame = 0;
+  pn_frame_t stepped = {0};
+  drawn_t drawn = {0};
+  pc_setup_screen_t shown = PC_SETUP_NONE;
   /* The boot measurements are done: networking may start. Giving a semaphore blocks nothing. */
   (void)xSemaphoreGive(s_loop_started);
   for (;;) {
     const uint64_t start = now_us();
-    pn_frame_t stepped = {0};
+    /* A pushed screen is applied between frames, under a setup screen too (spec 224 AC-9). */
     if (widgets) {
+      pn_screen_poll();
+    }
+    setup_state_t state;
+    setup_read(&state);
+    const pc_setup_screen_t screen = choose(&state, widgets);
+    if (screen != shown) {
+      /* Every change of the choice, setup to setup included (code to claimed, portal to reset). */
+      print_choice(screen);
+      shown = screen;
+      drawn.valid = false;
+      atomic_store(&s_choice, (int)screen);
+    }
+    if (screen != PC_SETUP_NONE) {
+      /* The live scene's widgets are not stepped while a setup screen is drawn. */
+      stepped.widgets_us = 0;
+      stepped.compose_us = 0;
+      draw_setup(s_setup.fb, screen, &state, &drawn);
+    } else if (widgets) {
       stepped = pn_runtime_frame(frame, s_setup.fb);
     } else {
       pc_pattern_draw(s_setup.fb, frame);
@@ -134,6 +225,10 @@ static void render_task(void* arg) {
     /* A frame is drawn from the deadline before its own, so it is presented by its own. */
     block_until(pc_pace_deadline(grid, frame - 1U));
   }
+}
+
+pc_setup_screen_t render_setup_screen(void) {
+  return (pc_setup_screen_t)atomic_load(&s_choice);
 }
 
 bool render_start(const render_setup_t* setup) {

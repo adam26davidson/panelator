@@ -8,6 +8,7 @@ use clap::Parser;
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::certs::{ConfigError, write_set};
+use crate::challenge::ChallengeConfig;
 use crate::cli::{Cli, Command, GenCertArgs, LogLevel, ServeArgs};
 use crate::events::EventSink;
 use crate::server::{Config, Server, Timings};
@@ -77,6 +78,10 @@ fn serve(args: &ServeArgs) -> ExitCode {
         },
         None => None,
     };
+    let challenge = match ChallengeConfig::from_args(args) {
+        Ok(c) => c,
+        Err(e) => return config_error(&ConfigError(e)),
+    };
     let cfg = Config {
         listen: args.listen,
         down_rate: args.down_rate,
@@ -86,6 +91,7 @@ fn serve(args: &ServeArgs) -> ExitCode {
         stats_interval: Duration::from_secs(u64::from(args.stats_interval)),
         timings: Timings::default(),
         push,
+        challenge,
     };
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

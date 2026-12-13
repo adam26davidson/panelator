@@ -39,9 +39,13 @@ CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 CONFIG_FREERTOS_TIMER_TASK_AFFINITY_CPU0=y
 # The task list of the tasks line.
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
-# esp-tls honours its trust hook, which sets the one configured CA (main/relay.c), only with this on; no bundle is
-# attached and none is linked.
+# esp-tls honours its trust hook (main/relay.c) only with this on. The bundle is ESP-IDF's list of common CAs (spec 235
+# AC-15): a connection is verified against it when NVS holds no CA, and against the written CA alone when it does.
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
+# The portal's access point (spec 235 AC-6) and the signature of its challenge, deterministic as RFC 6979 gives it (AC-2).
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y
+CONFIG_MBEDTLS_ECDSA_DETERMINISTIC=y
 # Nothing of joining writes flash while the picture runs: no WiFi settings and no radio calibration in NVS (the radio
 # is calibrated in full at each boot instead).
 CONFIG_ESP_WIFI_NVS_ENABLED=n

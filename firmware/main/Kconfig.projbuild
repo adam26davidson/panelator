@@ -83,3 +83,14 @@ menu "panelator relay"
         range 256 65536
 
 endmenu
+
+menu "panelator provisioning"
+
+    config PANELATOR_DEFAULT_BACKEND_URL
+        string "The image's default backend: https://<host>[:<port>][<path>], or empty for none (spec 235 AC-9)"
+        default ""
+        help
+          A public address, never a secret. The portal's page offers it under "Advanced"; with none, the page asks for
+          the backend's address. firmware/scripts/build.sh sets it from the environment variable of the same name.
+
+endmenu
