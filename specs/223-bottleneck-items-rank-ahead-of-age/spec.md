@@ -239,7 +239,7 @@ adding one is a reviewed change to `agents/scheduler.yaml`, not to code.
   every `addLabels` call carries only that label. The step still acts at
   level 1 (design section 6.2): a label is removed by hand in one step and
   changes no repository content.
-- AC-8. Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-9: the delivery prompt also says how an earlier item keeps its place, and the charter and meta prompts gain the same statements. **The delivery reflection is told what the kind now does.**
+- AC-8. Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-9: the delivery prompt also says that pointing an item at an earlier issue keeps its place and restarts its hold, and the charter and meta prompts gain the same statements. **The delivery reflection is told what the kind now does.**
   `agents/standing/delivery-reflection.md` gains, beside its description of
   `kind`, the statement that the first items of kind `bottleneck` in the
   plan's order, new or pointing at an existing issue, are ranked ahead of

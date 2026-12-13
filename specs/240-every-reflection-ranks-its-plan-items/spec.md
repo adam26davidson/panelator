@@ -86,12 +86,13 @@ question) keeps its place until it closes.
    step removes the agent's label from an issue that meets all of these
    conditions:
    - this plan does not name it;
-   - the App labelled it at least `hold_days` (default 7) days ago;
+   - the later of the App's labelling and the agent's latest plan that named it
+     is at least `hold_days` (default 7) days ago;
    - it is not claimed.
    That place then goes to the plan's item.
 4. `issue.eligible` records which reflections' labels an issue carries.
 5. The charter and meta reflections' prompts say what the ranking does, and
-   the delivery reflection's prompt gains how an earlier item is ranked and when a place passes on.
+   the delivery reflection's prompt gains how an earlier item is ranked and kept, and when a place passes on.
 
 *(agent's call)* **One label per agent, not one shared label.** A cap for
 each agent needs to know which agent ranked which issue. A label per agent
@@ -127,29 +128,29 @@ which is an agent's detail. Product work cannot be starved, however many
 agents rank items.
 
 *(agent's call)* **A place passes on only when needed, and only after a
-week.** Spec 223 never removes the label. With a cap per agent, an item that
-cannot be built would then hold one of its agent's three places for ever.
-An alternative is to make each plan authoritative and remove the label from
-every item the plan does not name. That would make the delivery reflection,
-which runs up to once a day and by spec 239 does not point at the same issue
-again within 7 days, take its own labels off before the items are built.
-The rule chosen here avoids both failures:
+week of not being named.** Spec 223 never removes the label. With a cap per
+agent, an item that cannot be built would then hold one of its agent's three
+places for ever. An alternative is to make each plan authoritative and remove
+the label from every item the plan does not name. That would make a
+reflection that skips an item for a run take its label off before the item is
+built. The rule chosen here avoids both failures:
 - the step removes a label only when the plan has an eligible item waiting
   for a place;
 - it removes it only from an issue the plan does not name;
-- it removes it only when the App added the label at least `hold_days` ago;
+- it removes it only when the hold has run out: the later of the App's last
+  `labeled` event and the agent's latest plan that named the issue is at
+  least `hold_days` old;
 - it never removes it from a claimed issue (`in-progress`), whose chain is
   building it;
 - it never removes a label the maintainer added.
 
-*(agent's call)* **Naming an issue protects it in that plan only.** The hold
-is measured from the App's last `labeled` event, not from the last plan that
-named the issue. Pointing at an issue with `existing_issue` protects it in
-that plan and does not restart the hold. A record of which plan last named
-an issue would be a new store, and the delivery reflection could not use it
-anyway: spec 239 AC-5 bars it from pointing at the same issue twice within
-7 days. So a place is passed on, when a newer item needs it, a week after
-the App labelled it, whatever pointed at it since.
+*(agent's call)* **Naming an issue keeps its place.** Pointing at an issue
+with `existing_issue` protects it in that plan and restarts its hold. The
+record is the agent's `reflection.plan` events (spec 239 AC-4 reads the same
+events for `pointed_by`), so no new store is needed. The delivery reflection
+may point at the same issue again every 7 days (spec 239 AC-5), which is the
+default `hold_days`, so an item it keeps pointing at keeps its place, and one
+it stops pointing at passes it on a week after the last plan that named it.
 
 Removing a label is a level 1 action (design section 6.2), and the
 maintainer can undo it in one step.
@@ -268,8 +269,9 @@ backlog's age. This spec covers all three reflections.
       (`labelled`).
     - Given `count` has reached `max_open` and a releasable issue exists,
       then the step takes the place:
-      - it removes `L` from the releasable issue whose last `labeled` event
-        for `L` is oldest (lowest number on a tie) with `removeLabel`;
+      - it removes `L` from the releasable issue whose hold started
+        earliest (the later of its two dates above; lowest number on a tie)
+        with `removeLabel`;
       - it adds `L` to the item's issue;
       - `count` is unchanged;
       - the item is reported as ranked ahead, and the released issue is
@@ -280,8 +282,11 @@ backlog's age. This spec covers all three reflections.
       - it is not labelled `abandoned` or `in-progress`;
       - this plan names no item for it, whatever the item's kind;
       - its label events (`labelEvents`) show that the last `labeled` event
-        for `L` is by the App and at least `hold_days` days before the
-        apply's `now`.
+        for `L` is by the App;
+      - the later of that event and the latest `reflection.plan` event of
+        the same agent that has an item whose `existing_issue` is the issue
+        (read from the events index) is at least `hold_days` days before
+        the apply's `now`.
     - Otherwise it is not labelled, with the reason `cap of <max_open>
       reached`.
   - Reading label events. Label events are read only for an issue the step
@@ -307,6 +312,9 @@ backlog's age. This spec covers all three reflections.
       - the plan names none of the three, and the App labelled them 8, 9 and
         10 days before `now`: then the 10- and 9-day ones are released and
         both new items are labelled;
+      - the same three, but an earlier plan of the agent named the 10-day
+        one 2 days before `now`: then it is not released, and the 9- and
+        8-day ones are, so both new items are labelled;
       - one of them is labelled `in-progress`, another's last `labeled`
         event is by the maintainer, and the third was labelled 3 days
         before: then none is released and both items are skipped with `cap
@@ -388,11 +396,11 @@ backlog's age. This spec covers all three reflections.
       of work;
     - only a few of the agent's open items hold that place at a time, so it
       puts first the items that matter most;
-    - an item of an earlier plan that is still open is ranked, or protected
-      from losing its place in that plan, when the plan points at it with
+    - an item of an earlier plan that is still open is ranked, or kept in
+      its place with its hold restarted, when the plan points at it with
       `existing_issue`;
-    - one that later plans do not name gives its place to newer items after
-      a week, so the agent checks `previous_plans` for its own unbuilt
+    - one that later plans do not name gives its place to newer items a
+      week after the last plan that named it, so the agent checks `previous_plans` for its own unbuilt
       items.
   - Delivery reflection. `agents/standing/delivery-reflection.md` keeps
     spec 223 AC-8's statement and gains the last two points.
