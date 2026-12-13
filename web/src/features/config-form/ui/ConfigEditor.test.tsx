@@ -44,11 +44,11 @@ const ALL: Schema = {
 };
 
 describe("the generated form (AC-11)", () => {
-  it("renders the clock's schema: two selects, two checkboxes and the timezone help", () => {
+  it("renders the clock's schema: two selects and two checkboxes, without the preview's timezone sentence", () => {
     render(<Harness schema={clock.config_schema as Schema} />);
     expect(screen.getAllByRole("combobox")).toHaveLength(3);
     expect(screen.getAllByRole("checkbox")).toHaveLength(2);
-    expect(screen.getByText(/board time is your browser's timezone/)).toBeTruthy();
+    expect(screen.queryByText(/board time is your browser's timezone/)).toBeNull();
     expect(screen.getAllByText("default")).toHaveLength(5);
   });
   it("writes a key on change and removes it with Use default", async () => {

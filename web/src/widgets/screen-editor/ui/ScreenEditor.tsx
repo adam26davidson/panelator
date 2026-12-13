@@ -3,7 +3,8 @@ import { screenScene, useDraftStore } from "@/entities/screen";
 import { MODULE_TABLE } from "@/entities/widget";
 import { configKey, splitProblems } from "@/features/save-apply";
 import type { AppliedScreen, Panel, WidgetManifest } from "@/shared/api";
-import { Button, type LedPanelHandle, type Look, Message, Segmented, useLook } from "@/shared/ui";
+import { Button, Dot, type LedPanelHandle, type Look, Message, Segmented, useLook } from "@/shared/ui";
+import type { ZoneState } from "../model/boardEnvironment";
 import { usePreview } from "../model/usePreview";
 import { AddControl } from "./AddControl";
 import { Inspector } from "./Inspector";
@@ -13,6 +14,38 @@ import { PanelEditor } from "./PanelEditor";
 export type View = "draft" | "applied";
 const VIEW_LABEL = { draft: "Draft", applied: "Applied" } as const;
 const LOOK_LABEL = { led: "LED look", raw: "Raw pixels" } as const;
+
+const Name = ({ children }: { children: string }) => (
+  <span className="font-mono font-semibold text-text wrap-anywhere">{children}</span>
+);
+
+/** Spec 249 AC-5's line: static text about the preview's timezone, never a live region or a control. */
+function ZoneLine({ zone }: { zone: ZoneState }) {
+  if (zone.kind === "pending") return null;
+  if (zone.kind === "board")
+    return (
+      <p data-zone-line="" className="min-w-0 text-sm text-muted">
+        Board timezone: <Name>{zone.zone}</Name>
+      </p>
+    );
+  return (
+    <p data-zone-line="" className="flex min-w-0 gap-2 text-sm text-text">
+      <span className="flex h-[1lh] flex-none items-center">
+        <Dot look="warn" />
+      </span>
+      {zone.kind === "unknown" ? (
+        <span>
+          <Name>{zone.zone}</Name> is not known to this browser or the backend, so the preview shows it as UTC.
+        </span>
+      ) : (
+        <span>
+          The board's timezone could not be read, so the preview shows your browser's timezone,{" "}
+          <Name>{zone.browser}</Name>. Open the editor again to retry.
+        </span>
+      )}
+    </p>
+  );
+}
 
 const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -32,6 +65,7 @@ export function ScreenEditor({
   preview = true,
   startAddOpen = false,
   initialLook,
+  zone,
 }: {
   catalogue: WidgetManifest[];
   applied: AppliedScreen | null;
@@ -44,6 +78,8 @@ export function ScreenEditor({
   startAddOpen?: boolean;
   /** The look when none is remembered (stories). */
   initialLook?: Look;
+  /** What the editor knows of the board's timezone (spec 249). */
+  zone: ZoneState;
 }) {
   const draft = useDraftStore((s) => s.draft);
   const selectedId = useDraftStore((s) => s.selected);
@@ -61,6 +97,7 @@ export function ScreenEditor({
     showing ?? { panel: boardPanel, placements: [] },
     handle,
     preview && showing !== undefined,
+    zone,
   );
   const missing = useMemo(() => new Set(showing ? screenScene(showing, MODULE_TABLE).missing : []), [showing]);
   if (!draft || !showing) return null;
@@ -88,7 +125,7 @@ export function ScreenEditor({
   return (
     <div className="grid gap-8 desktop:grid-cols-[1fr_var(--size-inspector)]">
       <div className="flex min-w-0 flex-col gap-3">
-        <div className="flex flex-col gap-3 tablet:flex-row tablet:items-center tablet:justify-between">
+        <div className="flex flex-col gap-3 tablet:grid tablet:grid-cols-[auto_minmax(0,1fr)_auto] tablet:items-center tablet:gap-x-6 tablet:gap-y-2">
           <Segmented
             label="Show on the panel"
             options={["Draft", "Applied"]}
@@ -96,13 +133,24 @@ export function ScreenEditor({
             disabled={applied ? undefined : "Applied"}
             onChange={(v) => onView(v === "Draft" ? "draft" : "applied")}
           />
-          <Segmented
-            label="Look"
-            options={["LED look", "Raw pixels"]}
-            value={LOOK_LABEL[ledDisabled ? "raw" : look]}
-            disabled={ledDisabled ? "LED look" : undefined}
-            onChange={(v) => setLook(v === "LED look" ? "led" : "raw")}
-          />
+          {zone.kind !== "pending" && (
+            <div
+              className={
+                zone.kind === "unknown" || zone.kind === "unread" ? "tablet:col-span-3 tablet:row-start-2" : ""
+              }
+            >
+              <ZoneLine zone={zone} />
+            </div>
+          )}
+          <div className="tablet:col-start-3 tablet:row-start-1">
+            <Segmented
+              label="Look"
+              options={["LED look", "Raw pixels"]}
+              value={LOOK_LABEL[ledDisabled ? "raw" : look]}
+              disabled={ledDisabled ? "LED look" : undefined}
+              onChange={(v) => setLook(v === "LED look" ? "led" : "raw")}
+            />
+          </div>
         </div>
         {!applied && (
           <p className="text-sm text-muted">Applied is unavailable: nothing has been applied to this board yet.</p>

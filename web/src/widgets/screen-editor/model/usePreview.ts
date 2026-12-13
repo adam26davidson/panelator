@@ -1,9 +1,10 @@
-import { createScene, type LiveRun, liveEnvironment, runLive, type Scene } from "@panelator/simulator";
-import { type RefObject, useEffect, useState } from "react";
+import { createScene, type Environment, type LiveRun, runLive, type Scene } from "@panelator/simulator";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { screenScene } from "@/entities/screen";
 import { loadFonts, loadRow, MODULE_TABLE } from "@/entities/widget";
 import type { ScreenConfig } from "@/shared/api";
 import type { LedPanelHandle } from "@/shared/ui";
+import { boardEnvironment, type ZoneState } from "./boardEnvironment";
 
 const REBUILD_MS = 100;
 
@@ -17,7 +18,7 @@ function useDebounced<T>(value: T, ms: number): T {
   return shown;
 }
 
-async function build(config: ScreenConfig): Promise<Scene | null> {
+async function build(config: ScreenConfig, environment: Environment): Promise<Scene | null> {
   const scene = screenScene(config, MODULE_TABLE);
   if (scene.placements.length === 0) return null;
   const [fonts, ...modules] = await Promise.all([
@@ -32,22 +33,32 @@ async function build(config: ScreenConfig): Promise<Scene | null> {
     fonts: fonts as Awaited<ReturnType<typeof loadFonts>>,
     assets: [],
     placements: scene.placements.map((p, i) => ({ ...p, name: p.module, module: modules[i] as never })),
-    environment: liveEnvironment(),
+    environment,
   });
 }
 
 /**
- * Runs `screenScene(config)` in the engine with the browser's time and timezone and draws its frames on `panel`
+ * Runs `screenScene(config)` in the engine with the browser's time and the board's timezone (spec 249) and draws its frames on `panel`
  * (spec 230 AC-13). A change of `config` rebuilds the scene at most every 100 ms; the time continues because the scene
  * reads the wall clock. A failure is returned as its message; the next change, or `again()`, rebuilds.
  */
-export function usePreview(config: ScreenConfig, panel: RefObject<LedPanelHandle | null>, enabled: boolean) {
+export function usePreview(
+  config: ScreenConfig,
+  panel: RefObject<LedPanelHandle | null>,
+  enabled: boolean,
+  zone: ZoneState,
+) {
+  // The environment reads the zone from this ref on every tick: a change takes effect without rebuilding the scene.
+  const zoneRef = useRef(zone);
+  zoneRef.current = zone;
+  const [environment] = useState(() => boardEnvironment(zoneRef));
+  const ready = zone.kind !== "pending";
   const key = JSON.stringify(config);
   const settled = useDebounced(key, REBUILD_MS);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !ready) return;
     let cancelled = false;
     let run: LiveRun | undefined;
     setError(null);
@@ -55,7 +66,7 @@ export function usePreview(config: ScreenConfig, panel: RefObject<LedPanelHandle
       run?.stop();
       if (!cancelled) setError(e instanceof Error ? e.message : String(e));
     };
-    build(JSON.parse(settled) as ScreenConfig)
+    build(JSON.parse(settled) as ScreenConfig, environment)
       .then((scene) => {
         if (cancelled) return;
         if (!scene) {
@@ -79,7 +90,7 @@ export function usePreview(config: ScreenConfig, panel: RefObject<LedPanelHandle
       cancelled = true;
       run?.stop();
     };
-  }, [settled, attempt, enabled, panel]);
+  }, [settled, attempt, enabled, ready, panel, environment]);
 
   return { error, again: () => setAttempt((n) => n + 1) };
 }

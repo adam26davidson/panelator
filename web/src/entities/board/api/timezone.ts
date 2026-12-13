@@ -11,11 +11,12 @@ export function useBoardTimezone(id: string) {
   });
 }
 
-/** `GET /api/v0/timezones`: the zones the backend accepts, with their offsets now (AC-1). */
-export function useTimezones() {
+/** `GET /api/v0/timezones`: the zones the backend accepts, with their offsets now (AC-1); `enabled` false does not read it (spec 249 AC-3). */
+export function useTimezones(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ["timezones"],
     retry: false,
+    enabled: options.enabled ?? true,
     queryFn: () => apiRequest<TimezoneList>("GET", "/api/v0/timezones"),
   });
 }

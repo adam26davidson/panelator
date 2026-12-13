@@ -102,14 +102,7 @@ function Field({
   const written = name in config && config[name] !== undefined;
   const value = written ? config[name] : prop.default;
   const label = typeof prop.title === "string" ? prop.title : name;
-  const help = [
-    typeof prop.description === "string" ? prop.description : "",
-    Array.isArray(prop.enum) && prop.enum.includes("board")
-      ? "In this preview, board time is your browser's timezone."
-      : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const help = typeof prop.description === "string" ? prop.description : "";
   const message = error ?? problem ?? null;
   const marks = written ? (
     <LinkButton

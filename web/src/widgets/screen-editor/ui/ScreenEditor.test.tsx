@@ -41,6 +41,7 @@ const show = (catalogue = [CLOCK], extra: Partial<Parameters<typeof ScreenEditor
       view="draft"
       onView={() => undefined}
       preview={false}
+      zone={{ kind: "pending" }}
       {...extra}
     />,
   );
@@ -206,5 +207,34 @@ describe("the add control, the view switch and the notices", () => {
       await new Promise((r) => setTimeout(r, 600));
     });
     expect(screen.getByText("clock-1 moved to x 11, y 10.")).toBeTruthy();
+  });
+});
+
+describe("the zone line (spec 249 AC-5)", () => {
+  const line = async () => {
+    await panel();
+    return document.querySelector("[data-zone-line]");
+  };
+  it("names the board's zone", async () => {
+    show([CLOCK], { zone: { kind: "board", zone: "Europe/Berlin" } });
+    const el = await line();
+    expect(el?.textContent).toBe("Board timezone: Europe/Berlin");
+    expect(el?.closest("[aria-live], [role=status]")).toBeNull();
+  });
+  it("says a zone nobody knows shows as UTC", async () => {
+    show([CLOCK], { zone: { kind: "unknown", zone: "America/Ciudad_Juarez" } });
+    expect((await line())?.textContent).toBe(
+      "America/Ciudad_Juarez is not known to this browser or the backend, so the preview shows it as UTC.",
+    );
+  });
+  it("says a failed read shows the browser's zone", async () => {
+    show([CLOCK], { zone: { kind: "unread", browser: "America/New_York" } });
+    expect((await line())?.textContent).toBe(
+      "The board's timezone could not be read, so the preview shows your browser's timezone, America/New_York. Open the editor again to retry.",
+    );
+  });
+  it("shows nothing while pending, and is never a live region", async () => {
+    show();
+    expect(await line()).toBeNull();
   });
 });
