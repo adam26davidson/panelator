@@ -427,7 +427,7 @@ AC-17 on the runner.
 
 **The record**
 
-- AC-19. **Documents.** `firmware/README.md` gains: the network
+- AC-19. Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-13: the README gives the rule of spec 247 AC-9, dates checked once the clock is set, in place of why they are not checked. **Documents.** `firmware/README.md` gains: the network
   configuration in NVS and how to write it (`net-config`), the URL rules,
   certificate checking and why validity dates are not checked, the backoff,
   the liveness rule, the traffic and its Kconfig values, the new lines and
@@ -487,7 +487,7 @@ said in AC-16 to AC-18 here; spec 106's other criteria hold as written.
   readers show (AC-6). `firmware-screen-config`, or the PR that puts the
   backend's real relay in the stub's place, may revisit this when the
   frames come to carry meaning. *(agent's call)*
-- **No validity dates without a clock.** The board has no time source until
+- **No validity dates without a clock.** Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-9: once the board has taken a time from the relay in this boot, every later connection also checks the certificates' validity dates in the board's own verification callbacks, `MBEDTLS_HAVE_TIME_DATE` staying off. The board has no time source until
   a later child adds one; checking dates against 1970 would refuse every
   certificate. The trust anchor is the one configured CA (on the rig, made
   per run with its key thrown away, spec 111), the chain and the host name
