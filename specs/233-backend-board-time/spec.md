@@ -10,8 +10,13 @@ gains `time`; AC-1 here);
 `timezone`; AC-5 here), AC-10 (the board is also sent `time` when it
 connects; AC-9 here) and AC-13 (three more API types; AC-13 here); and
 [spec 232](../232-board-identity-and-claiming/spec.md) AC-6 (`time` follows
-the frames a board is sent after its key; AC-9 here). Specs 210, 217 and 232
-are built.
+the frames a board is sent after its key; AC-9 here); and
+[spec 224](../224-firmware-screen-config/spec.md) AC-4 (the firmware's host
+tests leave out the `time` fixtures until `firmware-board-time`; AC-2 here).
+Specs 210, 217, 224 and 232 are built. Revised 2026-12-13: the
+implementation may change the firmware's fixture-table generator so the
+`time` fixtures do not break the firmware host tests (AC-2, sections 2
+and 4).
 Class: product. Domain: backend (sensitive paths: everything under
 `backend/crates/relay/`, matched by `backend/**/relay/**`; section 4).
 Parent: docs/designs/product-v0-build.md
@@ -34,7 +39,8 @@ schemas and fixtures), [spec 217](../217-backend-screen-store-and-relay/spec.md)
 (the store, the API, the relay service),
 [spec 231](../231-backend-accounts-and-login/spec.md) (a signed-in request) and
 [spec 232](../232-board-identity-and-claiming/spec.md) (what a board is sent
-after its key, once built).
+after its key) and [spec 224](../224-firmware-screen-config/spec.md) AC-4
+(the firmware's host tests read the fixtures of `schemas/`).
 
 ## 1. Goal
 
@@ -63,7 +69,9 @@ The board's side, and the relay stub's part on the rig, are
   certificate dates) and **the relay stub** sending `time` on the rig:
   `firmware-board-time`. `panelator-relay-stub`, its options and its tests
   stay as spec 217 AC-12 leaves them; nothing under `firmware/`,
-  `tools/hil/` or `.github/` changes.
+  `tools/hil/` or `.github/` changes, except the one exception of AC-2:
+  `firmware/scripts/gen_fixture_tables.py` leaves out the `time` fixtures
+  and `firmware/scripts/test_gen_fixture_tables.py` tests that it does.
 - **The web app's setting**: `web-board-timezone`. Nothing under `web/`
   changes except the generated `web/src/shared/api/wire.gen.ts` and the type
   re-exports of `web/src/shared/api/index.ts` (AC-13).
@@ -127,6 +135,20 @@ connection is open. *A signed-in request* is spec 231's.
   (`limit`), one whose `rule` holds a space (`limit`), and one whose
   `unix_ms` is text (`shape`). Spec 210's `committed` and `round_trip` tests
   cover them as they cover the rest.
+
+  The firmware's host tests (spec 224 AC-4) do not read them yet: the
+  board's decoder of `time` is `firmware-board-time`'s, and today's
+  generator, `firmware/scripts/gen_fixture_tables.py`, turns every
+  `backend-message.schema.json` fixture into a config-push row and reads
+  `screen` from each accepted twin, which a `time` fixture lacks. So the
+  generator leaves out every index entry whose file name starts with
+  `time-`, as it leaves out spec 232's identity messages through
+  `RELAY_AUTH_PREFIXES`, and it changes in nothing else;
+  `firmware/scripts/test_gen_fixture_tables.py` gains a case showing that an
+  index holding a `time-` entry, accepted or rejected, gives no row for it,
+  and that the real index (with this AC's fixtures) still generates. The
+  firmware host build (`firmware/scripts/check-host.sh`, run by `pnpm test`)
+  passes with the new fixtures in the index.
 
 - AC-3. **The rules come from the tz database.** Given the backend's tz
   module, then for each zone of AC-2's table and for `UTC` (whose rule is
@@ -313,6 +335,10 @@ Changed, not sensitive:
   that passes `cargo deny check`, used by the server crate only.
   `deny.toml` changes only by spec 111 AC-4's rule.
 - `backend/README.md` (AC-14).
+- `firmware/scripts/gen_fixture_tables.py` — leaves out the index entries
+  whose file name starts with `time-` (AC-2), nothing else;
+  `firmware/scripts/test_gen_fixture_tables.py` — the case of AC-2. No other
+  file under `firmware/` changes.
 
 The relay's interface (names fixed, signatures as the implementation needs):
 
@@ -378,6 +404,18 @@ The message, in its JSON form (the `.json` fixture of `time-europe-berlin`):
 - **Sent before the firmware reads it.** A board built before
   `firmware-board-time` skips `time` as an unknown type (ADR 0027 decision
   4), so this child can merge first, as the design's order has it.
+- **The firmware's fixture tables skip `time` until the board reads it.**
+  The shared fixture index is read by the firmware's host tests too, and
+  their generator assumes every backend message is a config push, so the
+  `time` fixtures this spec adds break the firmware host build unless the
+  generator leaves them out. Every earlier implementation of this spec
+  failed CI's `test` check there (`KeyError: 'screen'`). Leaving them out
+  by file-name prefix is the way spec 232's messages are already left out;
+  the rejected `time` fixtures must go too, since today's decoder answers
+  an unknown type rather than `limit` or `shape`. The change keeps the
+  shared fixtures readable and adds no firmware behaviour, so the domain
+  stays `backend`; `firmware-board-time` removes the prefix when it builds
+  the decoder and tests the `time` fixtures there.
 - **The time is read at the write**, not when the message is queued, so a
   `time` waiting behind a large config push on a slow link still carries
   the backend's time within the link's one-way delay (ADR 0028 decision 1).
@@ -390,7 +428,9 @@ The message, in its JSON form (the `.json` fixture of `time-europe-berlin`):
 - `backend/check.sh` passes, with the tests of AC-15.
 - `SQLX_OFFLINE=true cargo build --locked -p panelator-backend` in
   `backend/` succeeds with no database reachable.
-- `pnpm test` passes, including `tools/schema-types/test/schema-types.test.ts`
+- `pnpm test` passes, including the firmware host build and tests
+  (`firmware/scripts/check-host.sh`) with the `time` fixtures in the index,
+  `tools/schema-types/test/schema-types.test.ts`
   with the new schemas and `web/checks.test.ts` with the regenerated types;
   running the regenerate command on the finished tree leaves `git status`
   clean.
