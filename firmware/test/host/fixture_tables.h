@@ -67,6 +67,19 @@ typedef struct {
   const char* rule;
 } fx_time_t;
 
+/* The tz offset vectors (spec 247 AC-5): a rule and the offset east of UTC in effect at each listed second. */
+typedef struct {
+  long long unix_s;
+  int offset_s;
+} fx_tz_offset_t;
+
+typedef struct {
+  const char* name; /* the zone, or the case's name */
+  const char* rule;
+  const fx_tz_offset_t* offsets;
+  size_t count;
+} fx_tz_case_t;
+
 /* A case of sdk/conformance/screen-scene/vectors.json (spec 242): one screen's push, a module table and the scene
  * that the board's mapping must give. */
 typedef struct {
@@ -105,6 +118,12 @@ extern const fx_backend_t fx_backends[];
 extern const size_t fx_backend_count;
 extern const fx_time_t fx_times[];
 extern const size_t fx_time_count;
+extern const fx_tz_case_t fx_tz_zones[];
+extern const size_t fx_tz_zones_count;
+extern const fx_tz_case_t fx_tz_rules[];
+extern const size_t fx_tz_rules_count;
+extern const char* const fx_tz_refused[];
+extern const size_t fx_tz_refused_count;
 extern const fx_auth_t fx_auths[];
 extern const size_t fx_auth_count;
 

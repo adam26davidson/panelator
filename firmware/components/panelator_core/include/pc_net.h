@@ -132,6 +132,20 @@ typedef struct {
 /* WiFi first, then a certificate refused, then a timeout, then the step. */
 pc_relay_error_t pc_relay_classify(const pc_failed_attempt_t* failed);
 
+/* A certificate's date as the X.509 time gives it, in UTC (spec 247 AC-9). */
+typedef struct {
+  int year;
+  int month;
+  int day;
+  int hour;
+  int minute;
+  int second;
+} pc_cert_date_t;
+
+/* Whether unix_s, in whole seconds, is within notBefore and notAfter, both included (RFC 5280). False for a date that
+ * is not a calendar date. */
+bool pc_cert_dates_hold(const pc_cert_date_t* not_before, const pc_cert_date_t* not_after, int64_t unix_s);
+
 #ifdef __cplusplus
 }
 #endif

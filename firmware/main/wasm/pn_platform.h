@@ -7,10 +7,8 @@
 
 #include "wh_host.h"
 
-/* The table, or NULL when the budget alarm cannot be made. The live clock reads start_unix_ms until
- * pn_platform_clock_starts. */
-const wh_platform_t* pn_platform(int64_t start_unix_ms, int32_t utc_offset_s);
-/* The content loop starts now: time_unix_ms counts from here. */
-void pn_platform_clock_starts(void);
+/* The table, or NULL when the budget alarm cannot be made. time_unix_ms and time_utc_offset_s are the board's clock and
+ * stored rule (board_time.h), outside the conformance run. */
+const wh_platform_t* pn_platform(void);
 
 #endif

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "board.h"
+#include "board_time.h"
 #include "button.h"
 #include "console.h"
 #include "esp_flash.h"
@@ -165,6 +166,7 @@ static void status_task(void* arg) {
     }
     window_start_us = now_us;
     relay_status(&status);
+    board_time_status(&status);
     status.setup = pc_setup_name(render_setup_screen());
     if (pc_format_status(line, sizeof line, &status) > 0) {
       console_line(line);
@@ -295,6 +297,8 @@ void app_main(void) {
     console_line(line);
   }
   wipe_set_storage(volume.state);
+  /* The stored timezone rule, before the content loop draws its first frame (spec 247 AC-8). */
+  board_time_boot();
   /* The panel first: the first status line then covers start-up, and every later window a running loop. */
   const bool rendering = start_panel();
   if (!task_create(&k_tasks[TASK_STATUS], status_task, (void*)(intptr_t)resets, NULL)) {

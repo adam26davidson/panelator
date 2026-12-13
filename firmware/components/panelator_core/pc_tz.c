@@ -171,6 +171,7 @@ bool pc_tz_parse(const char* text, size_t length, pc_tz_t* out) {
   return read_date(&r, &out->end) && r.at == r.length;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): month and day, in the order of a date
 int64_t pc_days_from_civil(int64_t year, unsigned month, unsigned day) {
   const int64_t y = month <= 2U ? year - 1 : year;
   const int64_t era = (y >= 0 ? y : y - 399) / 400;
@@ -181,6 +182,7 @@ int64_t pc_days_from_civil(int64_t year, unsigned month, unsigned day) {
   return era * 146097 + doe - 719468;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): month and day, in the order of a date
 void pc_civil_from_days(int64_t days, int64_t* year, unsigned* month, unsigned* day) {
   const int64_t z = days + 719468;
   const int64_t era = (z >= 0 ? z : z - 146096) / 146097;

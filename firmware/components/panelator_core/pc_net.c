@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "pc_tz.h"
+
 static bool is_digit(char c) {
   return c >= '0' && c <= '9';
 }
@@ -185,4 +187,29 @@ pc_relay_error_t pc_relay_classify(const pc_failed_attempt_t* failed) {
     default:
       return PC_RELAY_ERR_TLS;
   }
+}
+
+static bool date_to_unix(const pc_cert_date_t* d, int64_t* out) {
+  static const int lengths[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (d->year < 1 || d->year > 9999 || d->month < 1 || d->month > 12 || d->hour < 0 || d->hour > 23 || d->minute < 0 || d->minute > 59 ||
+      d->second < 0 || d->second > 60) {
+    return false;
+  }
+  const bool leap = (d->year % 4 == 0 && d->year % 100 != 0) || d->year % 400 == 0;
+  const int length = lengths[d->month - 1] + (d->month == 2 && leap ? 1 : 0);
+  if (d->day < 1 || d->day > length) {
+    return false;
+  }
+  const int64_t seconds_of_day = (int64_t)d->hour * 3600 + (int64_t)d->minute * 60 + (int64_t)d->second;
+  *out = pc_days_from_civil(d->year, (unsigned)d->month, (unsigned)d->day) * 86400 + seconds_of_day;
+  return true;
+}
+
+bool pc_cert_dates_hold(const pc_cert_date_t* not_before, const pc_cert_date_t* not_after, int64_t unix_s) {
+  int64_t from = 0;
+  int64_t to = 0;
+  if (not_before == NULL || not_after == NULL || !date_to_unix(not_before, &from) || !date_to_unix(not_after, &to)) {
+    return false;
+  }
+  return unix_s >= from && unix_s <= to;
 }
