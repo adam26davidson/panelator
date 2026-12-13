@@ -24,7 +24,7 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
-use tokio::time::{Instant, timeout};
+use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
@@ -163,6 +163,8 @@ struct TestStore {
     fail_zone_once: AtomicBool,
     /// When set, each read of the zone waits for a permit.
     zone_gate: Option<Arc<Semaphore>>,
+    /// Notified when a read of the zone has reached its gate.
+    zone_entered: tokio::sync::Notify,
 }
 
 fn berlin() -> Zone {
@@ -228,6 +230,7 @@ impl BoardStore for TestStore {
     fn zone<'a>(&'a self, _key: &'a BoardKey) -> BoxFuture<'a, Result<Zone, StoreError>> {
         Box::pin(async move {
             if let Some(gate) = &self.zone_gate {
+                self.zone_entered.notify_one();
                 gate.acquire().await.unwrap().forget();
             }
             if self.fail_zone_once.swap(false, Ordering::SeqCst) {
@@ -1046,7 +1049,10 @@ async fn one_time_waits_and_a_newer_replaces_it() {
     let _ = binary(&mut ws).await;
     let _ = time_of(&mut ws).await;
     assert!(relay.notify_timezone(&client.public));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The writer has taken the first request and waits at the store's gate.
+    timeout(Duration::from_secs(5), store.zone_entered.notified())
+        .await
+        .unwrap();
     store.set_zone(kolkata());
     assert!(relay.notify_timezone(&client.public));
     assert!(relay.notify_timezone(&client.public));
@@ -1075,8 +1081,9 @@ async fn a_timezone_write_racing_a_connection_is_not_lost() {
     let client = Client::generate();
     let mut ws = handshake(addr, &client).await;
     // The hello has read Berlin and waits; the zone is set before the board is registered.
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(store.hello_count(), 1);
+    timeout(Duration::from_secs(5), store.hello_entered.notified())
+        .await
+        .unwrap();
     store.set_zone(kolkata());
     assert!(!relay.notify_timezone(&client.public), "not connected yet");
     gate.add_permits(1);
@@ -1114,20 +1121,25 @@ async fn time_is_sent_every_interval_and_stops_with_the_connection() {
     let client = Client::generate();
     let mut ws = handshake(addr, &client).await;
     let _ = binary(&mut ws).await;
-    let first = Instant::now();
     let _ = time_of(&mut ws).await;
+    // From here the clock is paused: it moves only when everything is waiting on a timer, so the
+    // schedule is checked in virtual time with no wall-clock window.
+    tokio::time::pause();
+    let first = tokio::time::Instant::now();
     // A timezone write in between sends at once and does not move the schedule.
     tokio::time::sleep(Duration::from_millis(400)).await;
     store.set_zone(kolkata());
     assert!(relay.notify_timezone(&client.public));
     assert_eq!(time_of(&mut ws).await.timezone, "Asia/Kolkata");
+    // (The schedule began a little before the clock was paused, so it is measured loosely: after the
+    // write at 400 ms, and before 400 + 1000 ms, which a schedule moved by the write would give.)
     // The second hourly one carries the zone the connection last carried, at the interval from the
     // first, not from the write.
     let second = time_of(&mut ws).await;
     let waited = first.elapsed();
     assert_eq!(second.timezone, "Asia/Kolkata");
     assert!(
-        waited >= Duration::from_millis(900) && waited < Duration::from_millis(1350),
+        waited >= Duration::from_millis(400) && waited < Duration::from_millis(1100),
         "{waited:?}"
     );
     let third = time_of(&mut ws).await;
