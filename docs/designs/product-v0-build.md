@@ -235,6 +235,7 @@ changed through the backend's API.
 - `specs/115-simulator-engine/spec.md` (issue #435)
 - `specs/116-widget-abi-host-rules/spec.md` (issue #522; a correction to the ABI document of spec 107 and to its two hosts, no new part of this design)
 - `specs/130-widget-abi-declared-memory-maximum/spec.md` (issue #536; a correction to the ABI document of spec 107 and to its three hosts, no new part of this design)
+- `specs/256-widget-abi-externref-only-at-the-boundary/spec.md` (issue #510; a correction to spec 107 AC-3 and the ABI document, no new part of this design)
 - `specs/158-spec-128-check-host-mark-and-fps-wording/spec.md` (issue #682; a text correction to specs 106 and 128: spec 128's missing mark on spec 106 AC-6 and the wording of spec 128 AC-17, no new part of this design)
 - `specs/183-flip-wait-outside-the-frame/spec.md` (issue #659; a correction to the present path of spec 123: the DMA buffer flip waits beside the content loop, no new part of this design)
 - `specs/225-rig-relay-peer-in-milestone-2/spec.md` (issue #968; section 4 says that in milestone 2 the HIL rig's relay peer is the stub, so `firmware-screen-config` does not wait for the backend child; a text addition to this design, no new part of it)
