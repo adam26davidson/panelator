@@ -168,6 +168,20 @@ describe("applyRequestAnswer (spec 099 AC-5)", () => {
     expect(await applyRequestAnswer(t.deps as never, { issue: 3, question: q(funds), question_comment_id: 1 }, "Approved")).toEqual({ answer: "Approved", outcome: "approved" });
     expect(await applyRequestAnswer(t.deps as never, { issue: 3, question: q(undefined), question_comment_id: 1 }, "hi")).toEqual({ answer: "hi" });
   });
+  it("a credential done keeps the maintainer's words beside the verdict, outcome unchanged (spec 254 AC-6)", async () => {
+    const t = await setup("fakecmd --check");
+    const r = (name: string) => ({ issue: 3, question: q({ ...cred, name }), question_comment_id: 1 });
+    const reply = "done. I renewed the login; run aws sts get-caller-identity first.";
+    const tail = `\n\nThe maintainer's reply: ${reply}`;
+    expect(await applyRequestAnswer(t.deps as never, r("fake-token"), reply)).toEqual({ answer: `done (verified)${tail}`, outcome: "verified" });
+    process.env.FAKECMD_CHECK_FAIL = "1";
+    const bad = await applyRequestAnswer(t.deps as never, r("fake-token"), reply);
+    delete process.env.FAKECMD_CHECK_FAIL;
+    expect(bad).toEqual({ answer: `done (check failed: check command failed (exit 1): check failed)${tail}`, outcome: "check_failed" });
+    const bare = { ...t.deps, checkContext: { ...t.deps.checkContext, shim: undefined } };
+    expect(await applyRequestAnswer(bare as never, r("fake-token"), reply)).toEqual({ answer: `done (not checked: no shim options: command checks run only where the scheduler wires them)${tail}`, outcome: "text" });
+    expect(await applyRequestAnswer(t.deps as never, r("nope"), reply)).toEqual({ answer: `done (unverified: nope is not in the catalogue)${tail}`, outcome: "text" });
+  });
 });
 
 }
