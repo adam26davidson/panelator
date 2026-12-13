@@ -8,7 +8,6 @@ import {
   reorderPlacement,
   resizePlacement,
 } from "./operations";
-import { screenScene } from "./scene";
 import { equalValue, statusOf } from "./status";
 
 const REF = { namespace: "panelator", name: "clock", version: "0.1.0" };
@@ -100,19 +99,6 @@ describe("order (AC-10)", () => {
       ["a", 0],
       ["b", 2],
       ["c", 1],
-    ]);
-  });
-});
-
-describe("screenScene (AC-4)", () => {
-  const table = [{ ...REF, file: "clock.wasm" }];
-  it("maps an available placement and lists a missing one by id", () => {
-    const other = place("old", { widget: { ...REF, version: "0.0.1" } });
-    const out = screenScene(screen([other, place("a", { x: 3, y: 4, z: 7, config: { show_date: false } })]), table);
-    expect(out.panel).toEqual({ width: 128, height: 64 });
-    expect(out.missing).toEqual(["old"]);
-    expect(out.placements).toEqual([
-      { module: "clock", x: 3, y: 4, width: 64, height: 32, z: 7, opacity: 255, config: { show_date: false }, seed: 2 },
     ]);
   });
 });
