@@ -23,5 +23,5 @@ A manual PR skips some of the pipeline's controls:
 
 - It gets neither the review stage nor the security review of a sensitive diff, because both run only inside a chain.
 - GitHub's branch protection on `main` requires only the `test` check, and only of non-admins, so the maintainer can merge past it.
-- A manual merge writes no `merges.jsonl` line and no `merge` event. This is intended.
+- A manual merge writes no `merges.jsonl` line. The scheduler records it in the event store as a `merge` event with `pr_type: "outside"` (spec 253).
 - An interactive session therefore opens its PR and leaves the merge to the maintainer, whose reading is the PR's only review. It follows the same rules on `docs/charter.md` and the protected decisions as any agent (`docs/delivery-system-design.md` section 5).
