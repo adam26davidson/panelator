@@ -106,6 +106,9 @@ add_custom_command(OUTPUT ${TABLES_C} ${GOLDEN_H}
   COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_tables.py --conformance ${ROOT}/sdk/conformance --live spike
           --widget clock=${ROOT}/widgets/clock/manifest.json --out ${TABLES_C} --golden ${GOLDEN_H} ${MODULE_ARGS}
   DEPENDS ${FIRMWARE}/scripts/gen_tables.py ${ROOT}/widgets/clock/manifest.json ${MODULE_FILES} VERBATIM)
+# One target owns each generated file, so a parallel build runs its generator once rather than once per
+# executable that lists it (two runs writing the same file at once can leave a test linking a half-written one).
+add_custom_target(pn_tables DEPENDS ${TABLES_C} ${GOLDEN_H})
 
 add_executable(test_panelator_core test_panelator_core.c)
 target_link_libraries(test_panelator_core PRIVATE panelator_core unity)
@@ -137,6 +140,7 @@ add_custom_command(OUTPUT ${FIXTURE_TABLES_C}
   COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_fixture_tables.py --fixtures ${FIXTURE_DIR} --vectors ${SCENE_VECTORS}
           --tz ${TZ_VECTORS} --out ${FIXTURE_TABLES_C}
   DEPENDS ${FIRMWARE}/scripts/gen_fixture_tables.py ${FIXTURE_FILES} ${SCENE_VECTORS} ${TZ_VECTORS} VERBATIM)
+add_custom_target(fixture_tables DEPENDS ${FIXTURE_TABLES_C})
 add_executable(test_messages test_messages.c ${FIXTURE_TABLES_C})
 target_include_directories(test_messages PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(test_messages PRIVATE panelator_core unity)
@@ -201,3 +205,10 @@ target_link_libraries(test_screen_fallback PRIVATE widget_host panelator_core un
 target_compile_definitions(test_screen_fallback PRIVATE _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
 target_compile_options(test_screen_fallback PRIVATE ${OURS})
 add_test(NAME screen_fallback COMMAND test_screen_fallback)
+
+foreach(t test_messages test_time test_codec test_screen_scene)
+  add_dependencies(${t} fixture_tables)
+endforeach()
+foreach(t test_widget_host test_screen_scene)
+  add_dependencies(${t} pn_tables)
+endforeach()
