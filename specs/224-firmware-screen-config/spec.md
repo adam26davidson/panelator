@@ -244,7 +244,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   running screen keeps running, its widgets keep their state, and the store
   is not written.
 
-- AC-8. **The built-in widgets, and a placement's widget.** The build
+- AC-8. Amended by [242-screen-scene-shared-vectors](../242-screen-scene-shared-vectors/spec.md) AC-3: the portable function (`wh_screen_build`) also meets every case of the shared screen-to-scene vectors `sdk/conformance/screen-scene/vectors.json`, which the editor's `screenScene` meets too. **The built-in widgets, and a placement's widget.** The build
   writes a table of the image's built-in widgets, one row each: namespace,
   name, version and the module, the first three read from the widget's
   `manifest.json` at build time (for this spec one row, from
