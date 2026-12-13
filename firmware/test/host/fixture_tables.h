@@ -55,6 +55,36 @@ typedef struct {
   uint8_t signature[64];
 } fx_auth_t;
 
+/* A case of sdk/conformance/screen-scene/vectors.json (spec 242): one screen's push, a module table and the scene
+ * that the board's mapping must give. */
+typedef struct {
+  const char* ns;
+  const char* name;
+  const char* version;
+  const char* module;
+} fx_scene_row_t;
+
+typedef struct {
+  const char* module;
+  int x, y, width, height, z, opacity;
+  const char* config; /* the config's bytes */
+  size_t config_len;
+} fx_scene_placement_t;
+
+typedef struct {
+  const char* name;
+  const char* file; /* config-push-<stem>.cbor */
+  const fx_scene_row_t* rows;
+  size_t row_count;
+  int panel_width, panel_height;
+  const fx_scene_placement_t* placements; /* those with a row, in the screen's order */
+  size_t placement_count;
+  const char* const* missing; /* the ids of those without */
+  size_t missing_count;
+} fx_scene_case_t;
+
+extern const fx_scene_case_t fx_scene_cases[];
+extern const size_t fx_scene_case_count;
 extern const fx_push_t fx_pushes[];
 extern const size_t fx_push_count;
 extern const fx_hello_t fx_hellos[];

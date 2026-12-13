@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gen_fixture_tables import c_text, generate  # noqa: E402
+from gen_fixture_tables import CaseError, c_text, generate  # noqa: E402
 
 REAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "schemas", "product", "fixtures")
 
@@ -39,6 +39,39 @@ class Tables(unittest.TestCase):
             out = generate(d)
             self.assertIn("fx_push_count = 1", out)
             self.assertIn("fx_hello_count = 0", out)
+
+
+VECTORS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "sdk", "conformance", "screen-scene", "vectors.json")
+
+
+class SceneCases(unittest.TestCase):
+    def write(self, d, cases):
+        path = os.path.join(d, "vectors.json")
+        with open(path, "w") as f:
+            json.dump({"cases": cases}, f)
+        return path
+
+    def case(self, **over):
+        c = {"name": "c", "screen": "three-placements", "table": [], "panel": {"width": 1, "height": 1}, "placements": [], "missing": []}
+        c.update(over)
+        return c
+
+    def test_real_vectors_are_written(self):
+        out = generate(REAL, VECTORS)
+        self.assertIn("fx_scene_case_count = 3", out)
+        self.assertIn('"every-widget-has-a-row"', out)
+
+    def test_a_case_lacking_a_member_is_refused_by_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = self.case(name="lacking")
+            del c["missing"]
+            with self.assertRaisesRegex(CaseError, "lacking.*missing"):
+                generate(REAL, self.write(d, [c]))
+
+    def test_a_case_naming_no_push_is_refused_by_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(CaseError, "no-push.*no-such-stem"):
+                generate(REAL, self.write(d, [self.case(name="no-push", screen="no-such-stem")]))
 
 
 if __name__ == "__main__":

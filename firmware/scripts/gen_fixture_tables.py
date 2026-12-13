@@ -56,7 +56,92 @@ def rows(fixtures):
     return result
 
 
-def generate(directory):
+CASE_MEMBERS = ("name", "screen", "table", "panel", "placements", "missing")
+ROW_MEMBERS = ("namespace", "name", "version", "module")
+PLACEMENT_MEMBERS = ("module", "x", "y", "width", "height", "z", "opacity", "config")
+
+
+class CaseError(ValueError):
+    """A case of the screen-scene vectors that the tables cannot hold (spec 242 AC-3); the message names the case."""
+
+
+def scene_cases(directory, vectors):
+    """The C text of the screen-scene cases of sdk/conformance/screen-scene/vectors.json (spec 242 AC-3)."""
+    with open(vectors, encoding="utf-8") as f:
+        cases = json.load(f)["cases"]
+    lines = []
+    entries = []
+    for n, case in enumerate(cases):
+        label = case.get("name", "#%d" % n) if isinstance(case, dict) else "#%d" % n
+        for member in CASE_MEMBERS:
+            if member not in case:
+                raise CaseError("case %s: lacks the member %s" % (label, member))
+        for member in ("width", "height"):
+            if member not in case["panel"]:
+                raise CaseError("case %s: panel lacks %s" % (label, member))
+        for row in case["table"]:
+            for member in ROW_MEMBERS:
+                if member not in row:
+                    raise CaseError("case %s: a table row lacks %s" % (label, member))
+        for p in case["placements"]:
+            for member in PLACEMENT_MEMBERS:
+                if member not in p:
+                    raise CaseError("case %s: a placement lacks %s" % (label, member))
+        push = case["screen"]
+        if not os.path.isfile(os.path.join(directory, "config-push-%s.cbor" % push)):
+            raise CaseError("case %s: the screen %s names no config-push-%s.cbor" % (label, push, push))
+        ident = "case_%d" % n
+        lines.append(
+            "static const fx_scene_row_t rows_%s[] = {%s};"
+            % (
+                ident,
+                ",".join(
+                    "{%s,%s,%s,%s}" % tuple(c_text(r[m]) for m in ROW_MEMBERS) for r in case["table"]
+                )
+                or "{0}",
+            )
+        )
+        items = []
+        for p in case["placements"]:
+            items.append(
+                "{%s,%d,%d,%d,%d,%d,%d,%s,%d}"
+                % (
+                    c_text(p["module"]),
+                    p["x"],
+                    p["y"],
+                    p["width"],
+                    p["height"],
+                    p["z"],
+                    p["opacity"],
+                    c_text(p["config"]),
+                    len(p["config"].encode("utf-8")),
+                )
+            )
+        lines.append("static const fx_scene_placement_t placements_%s[] = {%s};" % (ident, ",".join(items) or "{0}"))
+        lines.append(
+            "static const char* const missing_%s[] = {%s};" % (ident, ",".join(c_text(m) for m in case["missing"]) or "NULL")
+        )
+        entries.append(
+            "{%s,%s,rows_%s,%d,%d,%d,placements_%s,%d,missing_%s,%d}"
+            % (
+                c_text(case["name"]),
+                c_text("config-push-%s.cbor" % push),
+                ident,
+                len(case["table"]),
+                case["panel"]["width"],
+                case["panel"]["height"],
+                ident,
+                len(case["placements"]),
+                ident,
+                len(case["missing"]),
+            )
+        )
+    lines.append("const fx_scene_case_t fx_scene_cases[] = {%s};" % ",".join(entries or ["{0}"]))
+    lines.append("const size_t fx_scene_case_count = %d;" % len(entries))
+    return lines
+
+
+def generate(directory, vectors=None):
     with open(os.path.join(directory, "index.json"), encoding="utf-8") as f:
         index = json.load(f)
     lines = ['#include "fixture_tables.h"', ""]
@@ -168,15 +253,25 @@ def generate(directory):
     lines.append("const size_t fx_backend_count = %d;" % len(backends))
     lines.append("const fx_auth_t fx_auths[] = {%s};" % ",".join(auths or ["{0}"]))
     lines.append("const size_t fx_auth_count = %d;" % len(auths))
+    if vectors is not None:
+        lines.extend(scene_cases(directory, vectors))
+    else:
+        lines.append("const fx_scene_case_t fx_scene_cases[] = {{0}};")
+        lines.append("const size_t fx_scene_case_count = 0;")
     return "\n".join(lines) + "\n"
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixtures", required=True)
+    parser.add_argument("--vectors", help="sdk/conformance/screen-scene/vectors.json (spec 242)")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
-    text = generate(args.fixtures)
+    try:
+        text = generate(args.fixtures, args.vectors)
+    except CaseError as e:
+        print("gen_fixture_tables: %s" % e, file=sys.stderr)
+        return 1
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(text)
     return 0

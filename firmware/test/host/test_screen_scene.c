@@ -233,6 +233,78 @@ static void the_decisions(void) {
   wh_scene_destroy(scene);
 }
 
+/* Spec 242 AC-3, AC-4: the board's mapping meets the shared screen-to-scene vectors. Each case's push is decoded as the
+ * board decodes it and mapped by wh_screen_build; a failure names the case, the placement and the field. */
+static void check_int(const char* name, const char* where, const char* field, int expected, int actual) {
+  char message[200];
+  (void)snprintf(message, sizeof message, "case %s: %s %s", name, where, field);
+  TEST_ASSERT_EQUAL_INT_MESSAGE(expected, actual, message);
+}
+
+static void the_board_maps_every_shared_case(void) {
+  TEST_ASSERT_GREATER_THAN_size_t_MESSAGE(0, fx_scene_case_count, "the screen-scene vectors hold no case");
+  for (size_t c = 0; c < fx_scene_case_count; c++) {
+    const fx_scene_case_t* want = &fx_scene_cases[c];
+    const fx_push_t* push = push_named(want->file);
+    static pc_screen_t screen;
+    TEST_ASSERT_EQUAL_INT_MESSAGE(PC_MSG_OK, pc_msg_decode_config_push(push->bytes, push->length, &screen, NULL), want->name);
+    wh_builtin_t table[8];
+    TEST_ASSERT_LESS_OR_EQUAL_size_t(sizeof table / sizeof table[0], want->row_count);
+    for (size_t r = 0; r < want->row_count; r++) {
+      table[r] = (wh_builtin_t){.widget_namespace = want->rows[r].ns,
+                                .name = want->rows[r].name,
+                                .version = want->rows[r].version,
+                                .module_name = want->rows[r].module};
+    }
+    static wh_screen_scene_t built;
+    wh_screen_build(&screen, table, want->row_count, &built);
+
+    check_int(want->name, "panel", "width", want->panel_width, screen.panel_width);
+    check_int(want->name, "panel", "height", want->panel_height, screen.panel_height);
+    check_int(want->name, "scene", "count", (int)screen.count, (int)built.def.count);
+
+    size_t found = 0;
+    size_t missing = 0;
+    for (size_t i = 0; i < built.def.count; i++) {
+      const wh_placement_def_t* def = &built.placements[i];
+      if (def->missing) {
+        char where[64];
+        (void)snprintf(where, sizeof where, "case %s: missing %zu (placement %zu)", want->name, missing, i);
+        TEST_ASSERT_LESS_THAN_size_t_MESSAGE(want->missing_count, missing, where);
+        const pc_text_t id = screen.placements[i].id;
+        char message[200];
+        (void)snprintf(message, sizeof message, "case %s: missing id %zu", want->name, missing);
+        TEST_ASSERT_EQUAL_size_t_MESSAGE(strlen(want->missing[missing]), id.length, message);
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(want->missing[missing], id.text, id.length, message);
+        missing++;
+        continue;
+      }
+      char where[64];
+      (void)snprintf(where, sizeof where, "placement %zu", found);
+      char guard[96];
+      (void)snprintf(guard, sizeof guard, "case %s: placement %zu (index %zu) is not in the vector", want->name, found, i);
+      TEST_ASSERT_LESS_THAN_size_t_MESSAGE(want->placement_count, found, guard);
+      const fx_scene_placement_t* p = &want->placements[found];
+      char message[200];
+      (void)snprintf(message, sizeof message, "case %s: %s module", want->name, where);
+      TEST_ASSERT_EQUAL_STRING_MESSAGE(p->module, def->module_name, message);
+      check_int(want->name, where, "x", p->x, def->x);
+      check_int(want->name, where, "y", p->y, def->y);
+      check_int(want->name, where, "width", p->width, (int)def->width);
+      check_int(want->name, where, "height", p->height, (int)def->height);
+      check_int(want->name, where, "z", p->z, def->z);
+      check_int(want->name, where, "opacity", p->opacity, def->opacity);
+      (void)snprintf(message, sizeof message, "case %s: %s config length", want->name, where);
+      TEST_ASSERT_EQUAL_size_t_MESSAGE(p->config_len, def->config_len, message);
+      (void)snprintf(message, sizeof message, "case %s: %s config", want->name, where);
+      TEST_ASSERT_EQUAL_MEMORY_MESSAGE(p->config, def->config, p->config_len, message);
+      found++;
+    }
+    check_int(want->name, "scene", "placements", (int)want->placement_count, (int)found);
+    check_int(want->name, "scene", "missing", (int)want->missing_count, (int)missing);
+  }
+}
+
 int main(void) {
   if (!wh_start(host_platform())) {
     return 1;
@@ -244,6 +316,7 @@ int main(void) {
   RUN_TEST(a_missing_widget_draws_nothing);
   RUN_TEST(only_the_exact_version_matches);
   RUN_TEST(the_decisions);
+  RUN_TEST(the_board_maps_every_shared_case);
   const int failed = UNITY_END();
   wh_stop();
   return failed;
