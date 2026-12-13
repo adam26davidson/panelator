@@ -166,6 +166,22 @@ describe("reflection input (spec 028 AC-5)", () => {
     expect(validate("reflection-input", input)).toEqual({ ok: true });
   });
 
+  it("reports an issue's current state, with the last abandonment apart (spec 238 AC-8)", async () => {
+    const paths = await world();
+    await record(paths, "issue.released", "2026-11-05T00:00:00.000Z", { reason: "abandoned" }, { issue: 41 });
+    await record(paths, "issue.released", "2026-11-03T00:00:00.000Z", { reason: "abandoned" }, { issue: 42 });
+    await record(paths, "issue.released", "2026-11-06T00:00:00.000Z", { reason: "abandoned" }, { issue: 42 });
+    const plan = { title: "T", summary: "s", observations: [], items: [item(0, { existing_issue: 42 })], metrics_note: "", open_questions_note: "", deferred: [] };
+    await record(paths, "reflection.plan", "2026-11-01T00:00:00.000Z", { plan, plan_key: "delivery-reflection-1", plan_issue: 40, filed: [41] }, { agent: "delivery-reflection" });
+    const issues = [issueData(41, { labels: ["validated", "class:tooling"] }), issueData(42, { labels: ["in-progress"] })];
+    for (const agent of ["delivery-reflection", "meta-reflection"]) {
+      const input = await buildReflectionInput(deps(paths, {}, issues), registry()[agent]!, "r", FROM, mkdtempSync(join(tmpdir(), "root-")));
+      const [p] = (agent === "meta-reflection" ? input.all_plans : input.previous_plans) as { filed: unknown[]; pointed_at: unknown[] }[];
+      expect(p!.filed).toEqual([{ issue: 41, state: "open", last_abandoned_at: "2026-11-05T00:00:00.000Z" }]);
+      expect(p!.pointed_at).toEqual([{ issue: 42, state: "in progress", last_abandoned_at: "2026-11-06T00:00:00.000Z" }]);
+    }
+  });
+
   it("shows a plan's abandoned issue as abandoned in previous_plans, and lists open bot issues", async () => {
     const paths = await world();
     await record(paths, "issue.released", "2026-11-05T00:00:00.000Z", { reason: "abandoned" }, { issue: 41 });
@@ -173,7 +189,7 @@ describe("reflection input (spec 028 AC-5)", () => {
     await record(paths, "reflection.plan", "2026-11-01T00:00:00.000Z", { plan, plan_key: "delivery-reflection-1", plan_issue: 40, filed: [41, 42] }, { agent: "delivery-reflection" });
     const input = await buildReflectionInput(deps(paths, {}, [issueData(41, { state: "closed", labels: ["abandoned"] }), issueData(42, { labels: ["in-progress"] }), issueData(43, { author: "someone" })]), registry()["delivery-reflection"]!, "r", FROM, mkdtempSync(join(tmpdir(), "root-")));
     const [p] = input.previous_plans as { plan_issue: number; filed: { issue: number; state: string }[] }[];
-    expect(p!.filed).toEqual([{ issue: 41, state: "abandoned" }, { issue: 42, state: "in progress" }]);
+    expect(p!.filed).toEqual([{ issue: 41, state: "abandoned", last_abandoned_at: "2026-11-05T00:00:00.000Z" }, { issue: 42, state: "in progress" }]);
     expect(p).toHaveProperty("plan", plan);
     expect((input.open_bot_issues as { number: number }[]).map((i) => i.number)).toEqual([42]);
   });

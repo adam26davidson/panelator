@@ -49,12 +49,13 @@ const planEvents = (db: DatabaseSync, since?: string): PlanEvent[] =>
 /** Where an issue a plan filed stands: from GitHub (state, labels) and the merge events. */
 export async function fate(d: Pick<ReflectionDeps, "gh">, db: DatabaseSync, issue: number): Promise<Record<string, unknown>> {
   const merge = rows(db, "SELECT * FROM events WHERE kind = 'merge' AND issue = ? ORDER BY at LIMIT 1", issue)[0];
-  const abandoned = rows(db, "SELECT 1 AS x, * FROM events WHERE kind = 'issue.released' AND issue = ? AND json_extract(payload, '$.reason') = 'abandoned' LIMIT 1", issue).length > 0;
+  const last = rows(db, "SELECT * FROM events WHERE kind = 'issue.released' AND issue = ? AND json_extract(payload, '$.reason') = 'abandoned' ORDER BY at DESC LIMIT 1", issue)[0];
+  const since = last ? { last_abandoned_at: last.at } : {};
   const s = await d.gh.issue(issue);
-  if (merge) return { issue, state: "merged", pr: merge.payload.pr };
-  if (abandoned || s?.labels.includes("abandoned")) return { issue, state: "abandoned" };
-  if (s?.state === "closed") return { issue, state: s.pullRequests.length ? "merged" : "closed", ...(s.pullRequests.length ? { pr: s.pullRequests[0] } : {}) };
-  return { issue, state: s?.labels.includes(CLAIM_LABEL) ? "in progress" : "open" };
+  if (merge) return { issue, state: "merged", pr: merge.payload.pr, ...since };
+  if (s?.labels.includes("abandoned")) return { issue, state: "abandoned", ...since };
+  if (s?.state === "closed") return { issue, state: s.pullRequests.length ? "merged" : "closed", ...(s.pullRequests.length ? { pr: s.pullRequests[0] } : {}), ...since };
+  return { issue, state: s?.labels.includes(CLAIM_LABEL) ? "in progress" : "open", ...since };
 }
 async function planWithFates(d: Pick<ReflectionDeps, "gh">, db: DatabaseSync, p: PlanEvent) {
   const pointed = [...new Set((p.plan.items ?? []).flatMap((i) => (i.existing_issue === undefined ? [] : [i.existing_issue])))];
