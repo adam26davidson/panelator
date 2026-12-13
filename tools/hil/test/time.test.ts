@@ -47,7 +47,17 @@ const edit = (find: RegExp, to: string | null, nth = 0) => {
   else lines[at] = to;
   return lines;
 };
-const PEM = ;
+const PEM = `-----BEGIN CERTIFICATE-----
+MIIBazCCARKgAwIBAgIBATAKBggqhkjOPQQDAjAUMRIwEAYDVQQDDAlsb2NhbGhv
+c3QwIBcNMjYxMjEzMTk0NTM2WhgPMjEyNjExMTkxOTQ1MzZaMBQxEjAQBgNVBAMM
+CWxvY2FsaG9zdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABO6+h4HZ/+ctgMdh
+QPpvLxKFblAevWAiUAg5Gm3xVbAKt1qzjks7X4FywSvOhRC/tgDQfQeuqI73+aSe
+6XALDr2jUzBRMB0GA1UdDgQWBBRnl/ODJM8+0viXSN8Xca4spUe/gTAfBgNVHSME
+GDAWgBRnl/ODJM8+0viXSN8Xca4spUe/gTAPBgNVHRMBAf8EBTADAQH/MAoGCCqG
+SM49BAMCA0cAMEQCIGiGV5+pJpfiHG/dj4fbUnneApLANA8mhDT0RI2g7HiWAiAH
+1vih1zQzvT+1hk2z26RTDtZicRBwUxLznZ7x33GLHg==
+-----END CERTIFICATE-----
+`;
 const iso = (s: string): number => Date.parse(s);
 
 describe("the rule of time-rule (spec 247 AC-12)", () => {
