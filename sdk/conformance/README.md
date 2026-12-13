@@ -10,6 +10,7 @@ Same module, same scene, same frames, in every host (product spec 13).
 | `fonts/` | `spleen-5x8.bdf` (font 1) and `spleen-8x16.bdf` (font 2), unmodified from Spleen release **2.3.0** (<https://github.com/fcambus/spleen>), with its licence, `LICENSE-spleen` (BSD 2-Clause). |
 | `assets/spike-image.rgb` | 24,576 bytes: 128 by 64 raw RGB, one frame. Pixel `(x, y)`: `R = x * 255 / 127`, `G = y * 255 / 63`, `B = 255` when `x / 8 + y / 8` is even, else 0. |
 | `config/vectors.json` | The config vectors: `cases` (a config's text as a scene file could hold it, and its canonical form's bytes as text) and `rejected` (texts that are not a config). A host parses `config` with the parser it reads scenes with. |
+| `screen-scene/vectors.json` | The screen-to-scene vectors (spec 242): `cases`, each a screen (a stem of `schemas/product/fixtures/`), a module table, the panel, the scene placements expected (module, position, size, z, opacity, config text) and the ids of placements with no row. Read by the web unit test `web/src/entities/screen/model/scene.test.ts` (the editor's `screenScene`) and the firmware host test `test_screen_scene` (the board's `wh_screen_build`). |
 | `golden/<scene>/tick-<n>.png` | The composed frame of scene `<scene>` at tick `n`: an 8-bit RGB PNG. |
 | `golden/<scene>/frames.json` | The scene's name, the panel size and, per captured tick, the SHA-256 in hex of the frame's raw bytes (RGB, rows top to bottom). |
 
