@@ -26,8 +26,8 @@ async function fixtureState() {
 const range = { from: new Date(expected.from), to: new Date(expected.to) };
 
 describe("the seed set (AC-5, AC-6)", () => {
-  it("loads the nine definitions of the repository", () => {
-    expect(Object.keys(seeds).sort()).toEqual(["cost_per_merged_issue_usd", "issue_to_merge_days", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "post_merge_defects", "questions_decide_yourself", "questions_per_week", "rework_per_merge"]);
+  it("loads the ten definitions of the repository", () => {
+    expect(Object.keys(seeds).sort()).toEqual(["cost_per_merged_issue_usd", "issue_to_merge_days", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "questions_decide_yourself", "questions_per_week", "rework_per_merge"]);
     expect(new Set(Object.values(seeds).map((d) => d.goal))).toEqual(new Set(["speed", "delivery", "quality", "spend", "autonomy"]));
   });
 
@@ -44,7 +44,7 @@ describe("the seed set (AC-5, AC-6)", () => {
         else expect(b.value, `${m.name} ${b.bucket}`).toBeCloseTo(want[i]!.value!, 6);
       });
     }
-    expect(report.metrics).toHaveLength(9);
+    expect(report.metrics).toHaveLength(10);
     db.close();
   });
 
@@ -184,6 +184,41 @@ describe("post_merge_defects cites #<pr> not followed by a digit (AC-2)", () => 
   it("does not count a citation of a PR merged more than 30 days before", async () => expect(await count(123, "see #123", 40)).toBe(0));
 });
 
+describe("plan_items_built_share (spec 238)", () => {
+  type Plan = { at: string; filed?: number[]; items?: { existing_issue?: number }[] };
+  async function run(plans: Plan[], merges: [number, string][], from = "2026-11-02", to = "2026-12-14") {
+    const p = statePaths(mkdtempSync(join(tmpdir(), "metrics-built-")));
+    await ensureStateDirs(p);
+    for (const pl of plans) await record(p, "reflection.plan", pl.at, { plan: { title: "t", summary: "s", observations: [], items: (pl.items ?? []).map((it, n) => ({ title: `i${n}`, body: "b".repeat(220), class: "class:tooling", kind: "bottleneck", ...it })), metrics_note: "m", open_questions_note: "n", deferred: [] }, plan_key: "k", plan_issue: 1, filed: pl.filed ?? [] }, {});
+    for (const [issue, at] of merges) await record(p, "merge", at, { issue, pr: issue + 100, cls: "feature", work: "product", at }, { issue });
+    const db = openIndex(p, { readOnly: true });
+    const report = computeMetrics(db, seeds, { from: new Date(from), to: new Date(to), names: ["plan_items_built_share"] });
+    db.close();
+    return report.metrics[0]!.buckets.filter((b) => b.n > 0);
+  }
+  it("places a plan in the bucket 14 days after its week's Monday (AC-2)", async () => {
+    const b = await run([{ at: "2026-11-09T00:00:00.000Z", filed: [1] }, { at: "2026-11-15T23:59:59.000Z", filed: [2] }, { at: "2026-11-16T00:00:00.000Z", filed: [3] }], []);
+    expect(b.map((x) => [x.bucket, x.n])).toEqual([["2026-11-23", 2], ["2026-11-30", 1]]);
+  });
+  it("counts an issue once in a plan and once per plan (AC-3)", async () => {
+    const b = await run([{ at: "2026-11-10T00:00:00.000Z", filed: [5], items: [{ existing_issue: 5 }, {}] }, { at: "2026-11-11T00:00:00.000Z", filed: [5] }], []);
+    expect(b).toMatchObject([{ bucket: "2026-11-23", n: 2, value: 0 }]);
+  });
+  it("counts a merge in [T, T+14d] before :to (AC-4)", async () => {
+    const at = "2026-11-10T00:00:00.000Z";
+    const b = await run([{ at, filed: [1, 2, 3, 4] }], [[1, "2026-11-24T00:00:00.000Z"], [2, "2026-11-24T00:00:00.001Z"], [3, "2026-11-09T23:59:59.000Z"], [4, at]]);
+    expect(b[0]).toMatchObject({ n: 4, value: 0.5 });
+    const c = await run([{ at: "2026-11-15T12:00:00.000Z", filed: [1] }], [[1, "2026-11-28T00:00:00.000Z"]], "2026-11-02", "2026-11-24T00:00:00.000Z");
+    expect(c[0]).toMatchObject({ n: 1, value: 0 });
+  });
+  it("computes the worked example (AC-5)", async () => {
+    const b = await run([{ at: "2026-11-11T10:00:00.000Z", filed: [7, 5], items: [{ existing_issue: 5 }, { existing_issue: 6 }, {}] }], [[5, "2026-11-20T00:00:00.000Z"], [7, "2026-11-26T00:00:00.000Z"], [6, "2026-11-01T00:00:00.000Z"]]);
+    expect(b).toHaveLength(1);
+    expect(b[0]).toMatchObject({ bucket: "2026-11-23", n: 3 });
+    expect(b[0]!.value).toBeCloseTo(1 / 3, 6);
+  });
+});
+
 describe("the commands (AC-6)", () => {
   async function cli(args: string[]) {
     const p = await fixtureState();
@@ -195,7 +230,7 @@ describe("the commands (AC-6)", () => {
   it("prints the report as JSON, records one snapshot with --snapshot, and queries read-only", async () => {
     const { p, runOther } = await cli([]);
     const report = JSON.parse(runOther(["metrics", "--json", "--snapshot", "--weeks", "52"]));
-    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(9);
+    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(10);
     expect(validate("metrics-report", report)).toEqual({ ok: true });
     const rows = runOther(["events", "query", "SELECT count(*) AS c FROM events WHERE kind = 'metrics.snapshot'"]).trim().split("\n").map((l) => JSON.parse(l));
     expect(rows).toEqual([{ c: 2 }]); // the fixture's own snapshot and this one
