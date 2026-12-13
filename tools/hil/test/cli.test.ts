@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { main, type CliDeps } from "../src/cli.ts";
+import { main, published, PUBLISH_BEFORE, type CliDeps } from "../src/cli.ts";
 import { schemaErrors, type HilResult } from "../src/result.ts";
 import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile } from "./fakes.ts";
 import { storeLastGood } from "../src/last-good.ts";
@@ -52,6 +52,15 @@ describe("the check run (AC-10)", () => {
     const result = JSON.parse(file) as HilResult;
     expect(schemaErrors(result)).toBeNull();
     expect(result).toMatchObject({ outcome: "pass", kind: "pr", sha: SHA, run_id: 77 });
+    // Until main's scheduler accepts `before` (spec 255 AC-4), a published result leaves it out.
+    expect("before" in result).toBe(PUBLISH_BEFORE);
+  });
+
+  it("publishes a result without `before` until PUBLISH_BEFORE, and leaves the rest unchanged", () => {
+    const r = { outcome: "pass", kind: "pr", sha: SHA, run_id: 1, board: { status: "ok", firmware_sha: null, uptime_s: null, resets: null, free_heap: null, free_psram: null }, tests: [], log: "", before: { firmware_sha: MAIN_SHA, resets: 1 } } as HilResult;
+    const { before: _b, ...rest } = r;
+    expect(published(r)).toEqual(PUBLISH_BEFORE ? r : rest);
+    expect(published(rest as HilResult)).toEqual(rest);
   });
 
   it.each([

@@ -19,6 +19,23 @@ import { deriveKind, runHil } from "./run.ts";
 import { countPath, readBefore, readCount, reopened, writeCount, type BeforeRead } from "./soak-count.ts";
 import type { BoardConfig } from "./config.ts";
 
+/**
+ * Spec 255 AC-3 and AC-4: whether a published result (hil-result.json and the check run's output.text) carries `before`.
+ * The scheduler validates a HIL result against the hil-result.json of the `main` it runs from, and on the `main` this
+ * code was written against that schema refuses `before` (additionalProperties false). A run that published `before`
+ * before the schema change was deployed would be read as an invalid result, and the PR that makes the change could
+ * never pass its own board gate. So the harness computes `before` (runHil's result has it) and publishes it only once
+ * this is true, which a follow-up PR sets after this one is merged and the scheduler runs the new schema.
+ */
+export const PUBLISH_BEFORE = false;
+
+/** The result as published: without `before` until PUBLISH_BEFORE (the carried count still reaches `board.resets`). */
+export function published(result: HilResult): HilResult {
+  if (PUBLISH_BEFORE || result.before === undefined) return result;
+  const { before: _before, ...rest } = result;
+  return rest;
+}
+
 export interface CliDeps {
   env: Record<string, string | undefined>;
   fetch: typeof fetch;
@@ -202,10 +219,11 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
           writeResult: (r) => {
             const errors = schemaErrors(r);
             if (errors) throw new Error(`the result does not validate against hil-result.json: ${errors}`);
-            writeFileSync(values.result, JSON.stringify(r));
+            writeFileSync(values.result, JSON.stringify(published(r)));
           },
         },
       );
+      result = published(result);
     } catch (e) {
       result = harnessFailure(sha, kind, runId, e instanceof Error ? e.message : String(e));
       writeFileSync(values.result, JSON.stringify(result));
