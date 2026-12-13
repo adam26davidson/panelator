@@ -10,7 +10,7 @@ export interface QuestionLogEntry {
   telegram_message_id?: number;
   issue: number;
   at: string;
-  event: "asked" | "checked" | "sent" | "reminded" | "answered";
+  event: "asked" | "checked" | "sent" | "delivered" | "reminded" | "answered";
   asking_stage: AskingStage;
   question_comment_id?: number;
   question?: Question;
