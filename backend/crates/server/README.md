@@ -87,6 +87,9 @@ ids are lower-case hyphenated UUIDs; times are RFC 3339 in UTC. The body types a
 | `DELETE /api/v0/boards/{board}/screens/{screen}` | | 204 |
 | `POST /api/v0/boards/{board}/screens/{screen}/apply` | `ApplyRequest` `{ revision }` | 200 `ApplyResult` `{ applied_at, pushed }` |
 | `GET /api/v0/boards/{board}/applied` | | 200 `AppliedScreen` `{ screen_id, applied_at, config }` |
+| `GET /api/v0/boards/{board}/timezone` | | 200 `BoardTimezone` `{ "timezone": "<zone name>" }`, `UTC` until set; 404 `not_found` (no such board, or not the account's) |
+| `PUT /api/v0/boards/{board}/timezone` | `BoardTimezone` | 200 `TimezoneResult` `{ timezone, sent }` (`sent` is `true` when `time` was handed to an open connection, `false` when the board gets it on its next connection); 400 `bad_request` (not a `BoardTimezone`), 404, 422 `invalid` (one problem at `/timezone`: not a zone of the tz database, names compared exactly), 503 `unavailable` |
+| `GET /api/v0/timezones` | | 200 `TimezoneList` `{ "zones": [{ name, utc_offset_s }] }`: every zone name the PUT accepts, once, in byte order, with its offset from UTC in seconds (east positive) at the time of the request |
 | `GET /api/v0/widgets` | | 200 `WidgetList` `{ "widgets": [WidgetManifest] }` |
 | `GET /healthz` | | 200 `{ "status": "ok" }` when the store answers, else 503 |
 

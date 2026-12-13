@@ -125,7 +125,8 @@ async fn a_hello_creates_then_updates_one_board(pool: PgPool) {
         HelloOutcome::Board {
             id,
             name: Some("kitchen".into()),
-            applied: None
+            applied: None,
+            timezone: "UTC".into(),
         }
     );
     board(&store, &pool, "hall").await;
@@ -253,7 +254,8 @@ async fn apply_copies_and_survives_edit_and_delete(pool: PgPool) {
         HelloOutcome::Board {
             id: b,
             name: Some("kitchen".into()),
-            applied: Some(config(1))
+            applied: Some(config(1)),
+            timezone: "UTC".into(),
         }
     );
 

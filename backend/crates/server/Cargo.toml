@@ -25,6 +25,8 @@ clap = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
+jiff = { workspace = true }
+jiff-tzdb = { workspace = true }
 jsonschema = { workspace = true }
 panelator-auth = { workspace = true }
 panelator-relay = { path = "../relay", version = "0.1.0" }
