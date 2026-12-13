@@ -132,7 +132,7 @@ leave the package's `knip.json` as a file knip never reads.
   decides). Configuration hints are resolved where knip's hint is right
   (the redundant `src/cli.ts` entry) and may otherwise remain; they do not
   fail the run.
-- AC-4. **CI runs it.** Given `.github/workflows/ci.yml`, when
+- AC-4. Amended by [244-ci-checks-run-in-parallel-jobs](../244-ci-checks-run-in-parallel-jobs/spec.md) AC-2: the lint step is the one of its kind in the file and runs in the `node-e2e` job, after that job's `pnpm test` and scheduler typecheck. **CI runs it.** Given `.github/workflows/ci.yml`, when
   `jobs.test.steps` is read, then exactly one step has the `run`
   `pnpm -F @panelator/design-stage lint`, and it comes after the step whose
   `run` is `pnpm install --frozen-lockfile`. It is placed directly after

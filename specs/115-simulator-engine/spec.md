@@ -424,7 +424,7 @@ are spec 112's.
   The engine's tests run under `web/simulator/vitest.config.ts`, once.
   Two checkouts running `pnpm test` at once do not disturb each other
   (spec 112 AC-15): each builds the modules into its own `target/`.
-- AC-18. **CI.** In the `test` job of `.github/workflows/ci.yml` the step
+- AC-18. Amended by [244-ci-checks-run-in-parallel-jobs](../244-ci-checks-run-in-parallel-jobs/spec.md) AC-2: the ten steps are those of the `node-e2e` job, whose `pnpm test` runs the e2e chains, while `node-rest` runs the rest of the suite in two shards after the same seven setup steps. **CI.** In the `test` job of `.github/workflows/ci.yml` the step
   that installs the pinned Rust toolchain and the step that restores the
   Cargo cache move before `pnpm test`, because `pnpm test` now builds the
   modules. No step is added, removed or otherwise changed (the comment

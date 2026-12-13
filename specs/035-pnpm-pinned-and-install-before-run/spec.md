@@ -83,7 +83,7 @@ major happens to be installed.
 
 ## 3. Acceptance criteria
 
-- AC-1. **One exact version, declared once.** Given `package.json`, when its
+- AC-1. Amended by [244-ci-checks-run-in-parallel-jobs](../244-ci-checks-run-in-parallel-jobs/spec.md) AC-2: every `pnpm/action-setup` step, one in each Node job, has no `with.version`. **One exact version, declared once.** Given `package.json`, when its
   `packageManager` field is read, then it matches `^pnpm@10\.\d+\.\d+$` (an
   exact 10.x version, the newest 10.x release at the time the change lands;
   10.34.9 on 2026-11-06). Given `.github/workflows/ci.yml`, when its steps
