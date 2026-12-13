@@ -1,0 +1,23 @@
+name: eligible_to_claimed_days
+goal: speed
+description: Median days from an issue's first eligibility to its first claim
+unit: days
+direction: lower
+introduced: 2026-12-13
+rationale: >-
+  issue_to_merge_days mixes the time an issue waits in the queue with the time its chain takes, so a
+  rise in it does not say which grew. This measures the queue alone: for each issue first claimed in
+  the week, the days from its first issue.eligible event (the first tick that found it eligible) to
+  that first claim. A median is used so that one issue held back for weeks does not hide a healthy
+  week. It drives the slot count and the shortlist's ranking: a high value with short chains says
+  issues wait for a slot, not for work.
+query: |-
+  WITH c AS (
+      SELECT issue, min(at) AS claimed_at FROM events WHERE kind = 'issue.claimed' AND issue IS NOT NULL GROUP BY issue),
+    d AS (
+      SELECT date(c.claimed_at, 'weekday 0', '-6 days') AS bucket,
+             julianday(c.claimed_at) - julianday((SELECT min(e.at) FROM events e WHERE e.kind = 'issue.eligible' AND e.issue = c.issue AND e.at <= c.claimed_at)) AS v
+      FROM c WHERE c.claimed_at >= :from AND c.claimed_at < :to),
+    x AS (
+      SELECT bucket, v, row_number() OVER (PARTITION BY bucket ORDER BY v) AS rn, count(*) OVER (PARTITION BY bucket) AS c FROM d WHERE v IS NOT NULL)
+    SELECT bucket, avg(v) AS value, c AS n FROM x WHERE rn IN ((c + 1) / 2, (c + 2) / 2) GROUP BY bucket

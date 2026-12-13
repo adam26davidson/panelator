@@ -1,0 +1,26 @@
+name: stage_minutes_implement
+goal: speed
+description: Median minutes a merged issue spent in the implement stage
+unit: minutes
+direction: lower
+introduced: 2026-12-13
+rationale: >-
+  A chain's time is spent in its stages, and a rise in chain_hours does not say which stage grew. For
+  each issue merged in the week that entered the implement stage, this sums the minutes from each
+  chain.transition into implement to the issue's next transition, and takes the median over those
+  issues. An issue that never entered the stage is left out, so n, read beside merged_per_week, says
+  how many merges used it. It drives the choice of which stage to speed up (its model, prompt, bounds
+  or checks) when chain_hours rises.
+query: |-
+  WITH m AS (
+      SELECT e.issue, e.at AS merged_at, date(e.at, 'weekday 0', '-6 days') AS bucket FROM events e
+      WHERE e.kind = 'merge' AND e.issue IS NOT NULL AND e.at >= :from AND e.at < :to
+        AND NOT EXISTS (SELECT 1 FROM events x WHERE x.kind = 'merge' AND x.issue = e.issue AND x.at > e.at AND x.at < :to)),
+    t AS (
+      SELECT m.issue, m.bucket, m.merged_at, json_extract(e.payload, '$.to') AS stage, e.at,
+             coalesce(lead(e.at) OVER (PARTITION BY e.issue ORDER BY e.at, e.id), m.merged_at) AS until
+      FROM m JOIN events e ON e.kind = 'chain.transition' AND e.issue = m.issue AND e.at <= m.merged_at),
+    d AS (SELECT bucket, sum((julianday(until) - julianday(at)) * 1440) AS v FROM t WHERE stage = 'implement' GROUP BY issue, bucket),
+    x AS (
+      SELECT bucket, v, row_number() OVER (PARTITION BY bucket ORDER BY v) AS rn, count(*) OVER (PARTITION BY bucket) AS c FROM d)
+    SELECT bucket, avg(v) AS value, c AS n FROM x WHERE rn IN ((c + 1) / 2, (c + 2) / 2) GROUP BY bucket
