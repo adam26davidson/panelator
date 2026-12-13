@@ -164,7 +164,7 @@ adding one is a reviewed change to `agents/scheduler.yaml`, not to code.
   does for `reflection_max_issues`. `agents/scheduler.yaml` names the label
   and the block with their defaults and a comment citing this spec. A config
   test asserts the defaults, the read values and the two refusals.
-- AC-3. Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-3: the step runs for each agent of `reflection_ranking` with its own label, kinds and cap, and when the cap is reached it passes a stale place (an App label at least `hold_days` old on an issue the plan does not name and no chain holds) to the plan's item; AC-4 there ranks an earlier plan's item named with `existing_issue`. **The apply step labels the plan's bottleneck items, in order, up to
+- AC-3. Amended by [240-every-reflection-ranks-its-plan-items](../240-every-reflection-ranks-its-plan-items/spec.md) AC-3: the step runs for each agent of `reflection_ranking` with its own label, kinds and cap, and when the cap is reached it passes a stale place (an App label on an issue the plan does not name and no chain holds, where the later of the App's labelling and the agent's latest plan that named the issue is at least `hold_days` old) to the plan's item; AC-4 there ranks an earlier plan's item named with `existing_issue`. **The apply step labels the plan's bottleneck items, in order, up to
   the cap.** Given `applyReflectionResult` for an agent named in
   `reflection_bottleneck.agents`, when the plan's items have been linked
   (the item issues found or created and the existing issues commented on,
