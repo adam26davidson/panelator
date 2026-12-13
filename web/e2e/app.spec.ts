@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { mockSignedIn } from "./session";
 
 test("Home loads at / with its banner and heading, fits the width and logs no error", async ({ page }) => {
+  await mockSignedIn(page);
   const problems: string[] = [];
   page.on("pageerror", (e) => problems.push(`uncaught: ${e.message}`));
   page.on("console", (m) => {
@@ -26,6 +28,8 @@ test("an unknown address loaded directly shows the not-found page, whose link le
 });
 
 test("every link and button is at least 44 CSS pixels in both dimensions, mobile included", async ({ page }) => {
+  // With a session the band holds the account control (spec 241 AC-3): its targets are measured too.
+  await mockSignedIn(page);
   for (const address of ["/", "/no/such/place"]) {
     await page.goto(address);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();

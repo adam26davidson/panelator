@@ -64,6 +64,23 @@ PANELATOR_API=http://127.0.0.1:8080 pnpm -F @panelator/web dev    # terminal 2: 
 
 A deployment that serves the app from another origin passes that origin to the backend's `--allowed-origin`.
 
-Routes: `/boards` lists the boards the backend knows; `/boards/<id>?screen=<screen id>` is the layout editor for one
+Routes: `/boards` lists the boards of the signed-in account; `/boards/<id>?screen=<screen id>` is the layout editor for one
 screen of a board (without `screen`: the applied screen, else the first by name). The editor ships the modules of the
 built-in widgets it knows (`/sim/modules/clock.wasm`); a catalogue widget with no module of the same version has no preview.
+
+## Signing in (spec 241)
+
+Every page that reads the account's data (`/boards`, `/boards/claim`, `/boards/<id>`, `/boards/<id>/settings`,
+`/account`) needs a session and sends a signed-out person to `/login`. The session cookie is `HttpOnly`, so the app
+only asks `GET /api/v0/account` who is signed in.
+
+- **Email link, against a local backend.** Start the backend in its local mail mode (spec 231 AC-6): it writes the
+  sign-in link to its log instead of sending mail. Ask for a link on `/login`, copy the link from the backend's log
+  (it ends `/login/email#token=…`) and open it in the same browser. The app takes the token out of the address, spends
+  it with one call and lands on `/boards`.
+- **Google or GitHub through the dev server.** The provider's callback and the cookies must reach the browser on one
+  origin, through the dev server's proxy. Start the backend with `--public-url` and `--web-url` both set to the dev
+  server's origin (for example `http://127.0.0.1:5173`), and register `<that origin>/api/v0/auth/<provider>/callback`
+  with the provider (spec 231 AC-11 and section 5). A provider that is not configured is not offered on `/login`.
+- **Claiming a board.** `/boards/claim` takes the code the board's panel shows once it is set up and online, and a name
+  for the board.
