@@ -48,6 +48,8 @@ pub struct Context {
     pub push: Option<Push>,
     /// The challenge mode, when asked for (spec 235 AC-18).
     pub challenge: Option<ChallengeConfig>,
+    /// The `time` message sent after the push, when asked for (spec 247 AC-11).
+    pub time: Option<crate::time::TimeConfig>,
 }
 
 enum Ctl {
@@ -145,6 +147,28 @@ fn send_push(conn: u64, push: Option<&Push>, events: &EventSink, ctl_tx: &mpsc::
     }
 }
 
+/// Sends the `time` message, when asked for, and reports it. Read at the moment the frame is written.
+fn send_time(
+    conn: u64,
+    time: Option<&crate::time::TimeConfig>,
+    events: &EventSink,
+    ctl_tx: &mpsc::Sender<Ctl>,
+) {
+    if let Some(time) = time {
+        let frame = time.frame();
+        let bytes = frame.bytes.len();
+        if ctl_tx.try_send(Ctl::Send(frame.bytes)).is_ok() {
+            events.emit(&Event::Time {
+                conn,
+                unix_ms: frame.unix_ms,
+                timezone: frame.timezone,
+                rule: frame.rule,
+                bytes,
+            });
+        }
+    }
+}
+
 /// How a board's answer to the challenge ended.
 enum Answer {
     /// Valid; the connection goes on.
@@ -234,6 +258,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
         mut shutdown,
         push,
         challenge,
+        time,
     } = ctx;
     events.emit(&Event::Connected { conn, peer });
     let counters = Arc::new(Counters::default());
@@ -251,7 +276,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
             counters.clone(),
         ))
     };
-    let mut generator = if push.is_some() || challenge.is_some() {
+    let mut generator = if push.is_some() || challenge.is_some() || time.is_some() {
         None
     } else {
         Some(start_filler())
@@ -289,6 +314,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
                             match check_auth(conn, &b, &nonce, cfg, &events, &ctl_tx) {
                                 Answer::Continue => {
                                     send_push(conn, push.as_ref(), &events, &ctl_tx);
+                                    send_time(conn, time.as_ref(), &events, &ctl_tx);
                                     generator = Some(start_filler());
                                 }
                                 Answer::Reset => {
@@ -318,6 +344,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
                             if !challenged {
                                 if hello {
                                     send_push(conn, push.as_ref(), &events, &ctl_tx);
+                                    send_time(conn, time.as_ref(), &events, &ctl_tx);
                                 }
                                 if generator.is_none() {
                                     generator = Some(start_filler());

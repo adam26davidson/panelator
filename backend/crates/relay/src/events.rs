@@ -103,6 +103,19 @@ pub enum Event {
         /// Its SHA-256.
         sha256: String,
     },
+    /// A `time` message was sent to a board (spec 247 AC-11).
+    Time {
+        /// The connection number.
+        conn: u64,
+        /// The message's `unix_ms`.
+        unix_ms: u64,
+        /// Its `timezone`.
+        timezone: String,
+        /// Its `rule`.
+        rule: String,
+        /// The message's length in bytes.
+        bytes: usize,
+    },
     /// A board's answer to the challenge (spec 235 AC-18).
     Auth {
         /// The connection number.
