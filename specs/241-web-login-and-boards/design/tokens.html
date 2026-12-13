@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spec 241 design tokens: login, claiming and the account's boards</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    /* colour: spec 112's set, spec 115's and spec 230's additions, unchanged */
+    --color-bg: #0e1116; --color-surface: #161b22; --color-text: #e9edf2; --color-muted: #a7b1be;
+    --color-accent: #6cb6ff; --color-danger: #ff9189; --color-ok: #5fd39a; --color-raised: #1f2630;
+    --color-border: #2b3340; --color-border-strong: #7d8896; --color-accent-hover: #92c9ff;
+    --color-accent-soft: #152a41; --color-on-accent: #0b1320; --color-focus: #ffffff; --color-panel-off: #000000;
+    --color-select: #ffd166; --color-placement: #e9edf2; --color-hatch: #606a7a; --color-warn: #f5c26b;
+    /* colour: added by spec 241 */
+    --color-backdrop: #000000b8;
+    /* type, spacing, sizes, radii, lines, breakpoints: the app's set, unchanged */
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --text-sm: 14px; --text-base: 16px; --text-lg: 20px; --text-xl: 28px; --text-2xl: 36px;
+    --leading-tight: 1.2; --leading-normal: 1.55;
+    --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px;
+    --space-12: 48px; --space-16: 64px;
+    --size-tap: 44px; --size-band: 56px; --size-band-wide: 64px; --size-reading: 680px; --size-term: 144px;
+    --size-wide: 1376px; --size-side: 280px; --size-control: 120px; --size-inspector: 384px;
+    /* sizes: added by spec 241 */
+    --size-form: 440px; --size-dialog: 520px;
+    --radius-sm: 6px; --radius-md: 12px; --radius-lg: 20px;
+    --line: 1px; --line-focus: 2px;
+    --bp-tablet: 720px; --bp-desktop: 1200px;
+  }
+  body { margin: 0; padding: var(--space-8); background: var(--color-bg); color: var(--color-text);
+    font-family: var(--font-sans); font-size: var(--text-base); line-height: var(--leading-normal); color-scheme: dark; }
+  h1 { font-size: var(--text-xl); line-height: var(--leading-tight); margin: 0 0 var(--space-4); }
+  h2 { font-size: var(--text-lg); line-height: var(--leading-tight); margin: var(--space-12) 0 var(--space-3); }
+  p { margin: 0 0 var(--space-3); max-width: var(--size-reading); }
+  table { border-collapse: collapse; margin: 0 0 var(--space-4); }
+  th, td { text-align: left; padding: var(--space-2) var(--space-6) var(--space-2) 0;
+    border-bottom: var(--line) solid var(--color-border); vertical-align: top; }
+  th { font-size: var(--text-sm); color: var(--color-muted); font-weight: 600; }
+  code { font-family: var(--font-mono); font-size: var(--text-sm); }
+  .new { color: var(--color-ok); font-weight: 600; }
+  .sw { display: inline-block; width: var(--space-8); height: var(--space-6); border-radius: var(--radius-sm);
+    border: var(--line) solid var(--color-border-strong); vertical-align: middle; }
+  .demo-backdrop { position: relative; width: 320px; height: 120px; background: var(--color-surface);
+    border: var(--line) solid var(--color-border); }
+  .demo-backdrop::after { content: ""; position: absolute; inset: 0; background: var(--color-backdrop); }
+</style>
+</head>
+<body>
+<h1>Spec 241 design tokens</h1>
+<p>The login, claim, boards, board settings and account screens use the product's one token set: spec 112's
+(<code>specs/112-web-app-skeleton/design/tokens.html</code>) with spec 115's and spec 230's additions, in the app as
+<code>web/src/app/styles.css</code>, every name and value unchanged. This design adds three tokens, marked
+<span class="new">new</span>; the implementation adds them to <code>web/src/app/styles.css</code> with the same names
+and values (<code>--size-form</code> and <code>--size-dialog</code> as the utilities <code>max-w-form</code> and
+<code>max-w-dialog</code>). The stories load them from <code>design.css</code>.</p>
+
+<h2>Colour</h2>
+<table>
+  <tr><th>Token</th><th>Value</th><th></th><th>Used for here</th></tr>
+  <tr><td><code>--color-bg</code></td><td><code>#0e1116</code></td><td><span class="sw" style="background:#0e1116"></span></td><td>the page, a field's fill</td></tr>
+  <tr><td><code>--color-surface</code></td><td><code>#161b22</code></td><td><span class="sw" style="background:#161b22"></span></td><td>the band, the boxes (how-to, sent, notices, failed), the dialog</td></tr>
+  <tr><td><code>--color-raised</code></td><td><code>#1f2630</code></td><td><span class="sw" style="background:#1f2630"></span></td><td>the avatar's fill, the loading placeholders, a secondary button's hover</td></tr>
+  <tr><td><code>--color-text</code></td><td><code>#e9edf2</code></td><td><span class="sw" style="background:#e9edf2"></span></td><td>text</td></tr>
+  <tr><td><code>--color-muted</code></td><td><code>#a7b1be</code></td><td><span class="sw" style="background:#a7b1be"></span></td><td>hints, terms, eyebrows, `Nothing applied`, `Last connected …`, a disabled button's text</td></tr>
+  <tr><td><code>--color-accent</code></td><td><code>#6cb6ff</code></td><td><span class="sw" style="background:#6cb6ff"></span></td><td>links, the primary button, the current band link's underline, the info notice's bar</td></tr>
+  <tr><td><code>--color-on-accent</code></td><td><code>#0b1320</code></td><td><span class="sw" style="background:#0b1320"></span></td><td>the primary button's text</td></tr>
+  <tr><td><code>--color-danger</code></td><td><code>#ff9189</code></td><td><span class="sw" style="background:#ff9189"></span></td><td>a field's error and edge, the error messages' bar, the danger sections' edge and heading, the danger buttons</td></tr>
+  <tr><td><code>--color-ok</code></td><td><code>#5fd39a</code></td><td><span class="sw" style="background:#5fd39a"></span></td><td>`Connected`'s dot, the notices' bar (claimed, signed out, reset)</td></tr>
+  <tr><td><code>--color-warn</code></td><td><code>#f5c26b</code></td><td><span class="sw" style="background:#f5c26b"></span></td><td>the bar of the reset notice of an offline board and of the signed-out-in-a-write message (AC-6)</td></tr>
+  <tr><td><code>--color-border</code></td><td><code>#2b3340</code></td><td><span class="sw" style="background:#2b3340"></span></td><td>rules between rows and facts, boxes' edges</td></tr>
+  <tr><td><code>--color-border-strong</code></td><td><code>#7d8896</code></td><td><span class="sw" style="background:#7d8896"></span></td><td>a field's edge, a secondary button's edge, the menu control's edge, the code panel's edge</td></tr>
+  <tr><td><code>--color-focus</code></td><td><code>#ffffff</code></td><td><span class="sw" style="background:#ffffff"></span></td><td>the focus ring; the dialog's field, focused on opening, shows it as its 2px edge</td></tr>
+  <tr><td><code>--color-panel-off</code></td><td><code>#000000</code></td><td><span class="sw" style="background:#000000"></span></td><td>the drawing of a panel showing its code (white text on it, as spec 235 AC-11 draws it)</td></tr>
+  <tr><td><code>--color-backdrop</code> <span class="new">new</span></td><td><code>#000000b8</code> (black at 72%)</td><td><div class="demo-backdrop" style="width:var(--space-8);height:var(--space-6);display:inline-block;vertical-align:middle"></div></td><td>the type-to-confirm dialog's <code>::backdrop</code>: the page behind is inert and dimmed so the dialog is the only thing to read</td></tr>
+</table>
+<div class="demo-backdrop" aria-hidden="true"></div>
+
+<h2>Contrast (WCAG AA: 4.5:1 for text, 3:1 for large text and edges)</h2>
+<table>
+  <tr><th>Foreground on background</th><th>Ratio</th></tr>
+  <tr><td>text on surface</td><td>14.7:1</td></tr>
+  <tr><td>text on raised</td><td>13.0:1</td></tr>
+  <tr><td>muted on bg / on surface</td><td>8.7:1 / 8.0:1</td></tr>
+  <tr><td>accent on bg / on surface (links)</td><td>8.8:1 / 8.1:1</td></tr>
+  <tr><td>on-accent on accent (primary button)</td><td>8.7:1</td></tr>
+  <tr><td>danger on bg / on surface (errors, danger buttons)</td><td>8.7:1 / 8.0:1</td></tr>
+  <tr><td>ok on surface (Connected's dot, notice bar)</td><td>9.3:1</td></tr>
+  <tr><td>white on panel-off (the code's drawing)</td><td>21.0:1</td></tr>
+  <tr><td>border-strong on bg (a field's edge, non-text)</td><td>5.3:1</td></tr>
+</table>
+<p>The dialog is drawn on the surface colour above the backdrop, so its text keeps the surface ratios; what the
+backdrop dims is inert and not meant to be read.</p>
+
+<h2>Type</h2>
+<table>
+  <tr><th>Token</th><th>Value</th><th>Used for here</th></tr>
+  <tr><td><code>--text-sm</code></td><td>14px</td><td>hints, field errors, terms, eyebrows, the avatar letter, the sent note, the figure caption: the smallest text anywhere</td></tr>
+  <tr><td><code>--text-base</code></td><td>16px</td><td>body, fields, buttons, the band's links</td></tr>
+  <tr><td><code>--text-lg</code></td><td>20px</td><td>section headings, the dialog's title, board names in the list, the lead from 720px</td></tr>
+  <tr><td><code>--text-xl</code> / <code>--text-2xl</code></td><td>28px / 36px</td><td>the page's <code>h1</code> (below / from 720px); the code in the panel drawing (28px)</td></tr>
+  <tr><td><code>--font-mono</code></td><td>system mono stack</td><td>board names, the code field, the dialog's field, firmware versions</td></tr>
+</table>
+
+<h2>Spacing, sizes and radii</h2>
+<table>
+  <tr><th>Token</th><th>Value</th><th>Used for here</th></tr>
+  <tr><td><code>--size-tap</code></td><td>44px</td><td>the least height of every control: buttons, fields, links standing alone, band links, the menu control, the notice's dismiss (44 × 44)</td></tr>
+  <tr><td><code>--size-band</code> / <code>--size-band-wide</code></td><td>56px / 64px</td><td>the band (below / from 720px); the mobile menu drops from its bottom edge</td></tr>
+  <tr><td><code>--size-reading</code></td><td>680px</td><td>board settings, account, login-email's failed message, the boards lead and notices</td></tr>
+  <tr><td><code>--size-wide</code></td><td>1376px</td><td>the boards page</td></tr>
+  <tr><td><code>--size-form</code> <span class="new">new</span></td><td>440px</td><td>login and login-email's column; claim's form column from 1200px (the how-to takes the rest of a 1040px column)</td></tr>
+  <tr><td><code>--size-dialog</code> <span class="new">new</span></td><td>520px</td><td>the dialog from 720px, centred; below 720px the dialog fills the width at the top</td></tr>
+  <tr><td><code>--space-3</code> … <code>--space-16</code></td><td>12px … 64px</td><td>the app's gaps and paddings, unchanged</td></tr>
+  <tr><td><code>--radius-sm</code> / <code>--radius-md</code></td><td>6px / 12px</td><td>controls and fields / boxes and the dialog</td></tr>
+  <tr><td><code>--line</code> / <code>--line-focus</code></td><td>1px / 2px</td><td>edges / a refused field's edge, the focus ring, the current band link's underline</td></tr>
+</table>
+
+<h2>Breakpoints</h2>
+<table>
+  <tr><th>Token</th><th>Value</th><th>What changes</th></tr>
+  <tr><td>(below)</td><td>&lt; 720px</td><td>mobile: the account control folds into one <code>Menu</code> control; buttons fill the width; the dialog fills the width at the top; each board is a card with its facts in two columns; terms sit above their values</td></tr>
+  <tr><td><code>--bp-tablet</code></td><td>720px</td><td>both account links in the band; buttons fit their text; the dialog is centred at 520px; board cards show four facts in a row; terms sit beside their values</td></tr>
+  <tr><td><code>--bp-desktop</code></td><td>1200px</td><td>the boards list becomes a table-like grid with a header row; <code>Claim a board</code> moves beside the heading; claim's how-to and form sit side by side</td></tr>
+</table>
+<p>The renders are at 390 × 844 (mobile), 820 × 1180 (tablet, above 720px) and 1440 × 900 (desktop, above 1200px).</p>
+</body>
+</html>
