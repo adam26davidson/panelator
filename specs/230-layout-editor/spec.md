@@ -149,7 +149,7 @@ array order. *A whole LED* is one integer step of `x`, `y`, `width` or
 
 **Boards and screens**
 
-- AC-5. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-9: the list holds only the account's claimed boards, so the `empty` state says a board appears once it is claimed into this account, not once it connects. **The boards page.** `/boards` lists `GET /api/v0/boards` in its
+- AC-5. Amended by [241-web-login-and-boards](../241-web-login-and-boards/spec.md) AC-9: each board also shows its firmware version, when it last connected while offline, and a link to its settings, the page offers `Claim a board`, and its `empty` state leads to claiming. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-9: the list holds only the account's claimed boards, so the `empty` state says a board appears once it is claimed into this account, not once it connects. **The boards page.** `/boards` lists `GET /api/v0/boards` in its
   order: each board's name, its panel as `<width> × <height> LEDs`, whether
   it is connected, and whether it has an applied screen (with its time).
   Each board's name links to `/boards/<id>`. No board yields the state
