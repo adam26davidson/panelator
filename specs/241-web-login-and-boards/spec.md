@@ -241,7 +241,7 @@ is public. *A board name* is spec 232 AC-2's: 1 to 32 bytes, each 0x20 to
   the editor's other links are. Nothing else in the editor changes but
   AC-6's handling.
 
-- AC-12. **Factory reset.** On the settings page, a section `Factory reset`
+- AC-12. Amended by [248-web-board-timezone](../248-web-board-timezone/spec.md) AC-8: the board's cached timezone is dropped with its board, screens and applied screen. **Factory reset.** On the settings page, a section `Factory reset`
   says what it does: the board's screens are deleted, it leaves this
   account, and the board wipes its key, its WiFi and its stored screen and
   starts again as new, at once when connected or when it next connects; to

@@ -275,17 +275,7 @@ changed through the backend's API.
 - `specs/232-board-identity-and-claiming/spec.md` (issue #443)
 - `specs/235-firmware-provisioning/spec.md` (issue #444)
 - `specs/241-web-login-and-boards/spec.md` (issue #445)
-- planned: web-board-timezone
-  title: Web app: a board's timezone setting, with the browser's own zone offered first
-  brief: Milestone 3 (product spec 7, 11; design-tree R3.Q8; design section 7). In the account's board
-    settings page of `specs/241-web-login-and-boards/spec.md` (its AC-10), a board's timezone shown and changed through the API of
-    `backend-board-time`: a searchable list of the tz database's zone names with each zone's current
-    offset, the browser's own zone offered first, and the board's local time shown beside the choice so
-    the owner sees what the clock will show. A board still on `UTC` shows a hint offering the browser's
-    zone. Saving sends the time and rule to a connected board at once (the backend's part). Its UI design
-    covers the setting at the three viewports.
-  after: specs/233-backend-board-time/spec.md, specs/241-web-login-and-boards/spec.md
-  class: class:product
+- `specs/248-web-board-timezone/spec.md` (issue #996)
 - planned: hil-provision-claim-push
   title: End-to-end on the rig: provision, claim, push a screen, see the frame
   brief: Milestone 3's proof (product spec 13). A HIL test that starts from a factory-reset board, drives
