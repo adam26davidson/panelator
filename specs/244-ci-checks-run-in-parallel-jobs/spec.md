@@ -104,7 +104,7 @@ run instead, so the fix stage still sees the failing command's output.
 
 ## 3. Acceptance criteria
 
-- AC-1. **The jobs.** Given `.github/workflows/ci.yml`, when it is read,
+- AC-1. Amended by [250-docs-only-pr-runs-docs-checks-in-ci](../250-docs-only-pr-runs-docs-checks-in-ci/spec.md) AC-2: `jobs` begins with `changes` and `docs`, and each of the six other jobs before `test` has `needs: changes` and an `if` on its `docs_only` output. **The jobs.** Given `.github/workflows/ci.yml`, when it is read,
   then its keys `name` and `on` are as on `main` (no `paths`, no
   `paths-ignore`, no new trigger) and `jobs` has exactly these keys, in this
   order: `node-e2e`, `node-rest`, `sdk-rust`, `backend`, `firmware-host`,
@@ -195,7 +195,7 @@ run instead, so the fix stage still sees the failing command's output.
   `main`; and the step named `Firmware host checks` with
   `run: firmware/scripts/check-host.sh` and no `if`.
 
-- AC-8. **The firmware build job.** Given the steps of `firmware-build`,
+- AC-8. Amended by [250-docs-only-pr-runs-docs-checks-in-ci](../250-docs-only-pr-runs-docs-checks-in-ci/spec.md) AC-2: the job runs whenever the diff is not documentation only and is skipped when it is. **The firmware build job.** Given the steps of `firmware-build`,
   then they are, in order: checkout; the step named
   `Does the change touch the firmware or the workflows?` with its `id`,
   `env` and `run` as on `main`; `rustup toolchain install`; the Cargo cache
@@ -229,7 +229,7 @@ run instead, so the fix stage still sees the failing command's output.
   steps (each `run`, or `uses` with its `name` or `id`) with the job or jobs
   each now belongs to, and fails when one is missing from its job.
 
-- AC-11. **The `test` job.** Given the job `test`, then it has
+- AC-11. Amended by [250-docs-only-pr-runs-docs-checks-in-ci](../250-docs-only-pr-runs-docs-checks-in-ci/spec.md) AC-5: the gate needs `changes` and `docs` too, reads `DOCS_ONLY`, and accepts either `docs` alone succeeding with the six skipped or the six succeeding with `docs` skipped. **The `test` job.** Given the job `test`, then it has
   `needs` equal to the other six job ids, `if: always()`, and one step,
   named `Every job succeeded`, whose `env` has one key `RESULTS` whose value
   is, for each job in `needs` and in that order, `<id>=${{ needs.<id>.result }}`,
@@ -242,7 +242,7 @@ run instead, so the fix stage still sees the failing command's output.
   exactly when every former step succeeded or was skipped by the firmware
   condition of AC-8, as the old job did.
 
-- AC-12. **The gate is tested.** Given `tools/hil/test/workflows.test.ts`,
+- AC-12. Amended by [250-docs-only-pr-runs-docs-checks-in-ci](../250-docs-only-pr-runs-docs-checks-in-ci/spec.md) AC-6: the gate's cases are those of the two patterns of that spec's AC-5. **The gate is tested.** Given `tools/hil/test/workflows.test.ts`,
   when it runs the `test` job's `run` with `bash -c` and `RESULTS` built
   from its `needs` (as the HIL naming test runs its script), then it exits 0
   when every value is `success`, and exits non-zero when any one job's
@@ -267,7 +267,7 @@ run instead, so the fix stage still sees the failing command's output.
   in the `checks()` summary. A test under `tools/scheduler/test/` covers
   both cases.
 
-- AC-14. **The other tests that read `ci.yml`.** Given
+- AC-14. Amended by [250-docs-only-pr-runs-docs-checks-in-ci](../250-docs-only-pr-runs-docs-checks-in-ci/spec.md) AC-8: a job runs the suite when a step's `run` is `pnpm test` or starts with `pnpm test `, so the `docs` job needs no Chromium install, and the `ci.yml` block checks the jobs and gate of that spec. **The other tests that read `ci.yml`.** Given
   `tools/scheduler/test/workspace-config.test.ts`, then its checks read the
   steps of every job instead of `jobs.test.steps`, and still fail on the
   variants they fail on today: spec 035, every `pnpm/action-setup` step has

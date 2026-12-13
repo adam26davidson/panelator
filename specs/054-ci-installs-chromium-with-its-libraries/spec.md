@@ -84,7 +84,7 @@ by the next reader.
 
 ## 3. Acceptance criteria
 
-- AC-1. Amended by [244-ci-checks-run-in-parallel-jobs](../244-ci-checks-run-in-parallel-jobs/spec.md) AC-2: the steps read are those of each job that runs `pnpm test` (`node-e2e` and `node-rest`), each with its own Chromium install. **Chromium and its libraries are installed before the suite.**
+- AC-1. Amended by [250-docs-only-pr-runs-docs-checks-in-ci](../250-docs-only-pr-runs-docs-checks-in-ci/spec.md) AC-8: a job whose only test step is `pnpm test:docs` (the `docs` job) does not run `pnpm test` and installs no Chromium. Amended by [244-ci-checks-run-in-parallel-jobs](../244-ci-checks-run-in-parallel-jobs/spec.md) AC-2: the steps read are those of each job that runs `pnpm test` (`node-e2e` and `node-rest`), each with its own Chromium install. **Chromium and its libraries are installed before the suite.**
   Given `.github/workflows/ci.yml`, when `jobs.test.steps` is read, then
   exactly one step has a `run` that installs Chromium with its system
   libraries: its `run`, split on whitespace, contains `playwright-core`,

@@ -17,6 +17,8 @@ checks in `workspace-config.test.ts`). No earlier spec is amended or marked.
 
 ## 1. Goal
 
+> Amended by [250-docs-only-pr-runs-docs-checks-in-ci](../250-docs-only-pr-runs-docs-checks-in-ci/spec.md) AC-1: a pull request whose diff is documentation only gets `pnpm test:docs` from CI's required `test` check, and the whole suite runs on every other pull request and on the push to `main` that merges it.
+
 A pipeline session whose diff touches only the documents a spec PR may touch
 (specs, designs, ADRs and the top designs) finishes its verification in
 seconds, by running the tests that read those files, instead of spending most
@@ -156,7 +158,7 @@ reading the files where they say so.
   (for example `docs/widget-abi.md`, `AGENTS.md`, a file under `agents/`, or
   a `.png`, `.html` or `.stories.tsx` file under `specs/`) makes the diff not
   documentation only.
-- AC-3. **The rule in `AGENTS.md`.** Given `AGENTS.md`, then the sentence
+- AC-3. Amended by [250-docs-only-pr-runs-docs-checks-in-ci](../250-docs-only-pr-runs-docs-checks-in-ci/spec.md) AC-9: the paragraph's last sentence but one says that CI's required `test` check runs the same `pnpm test:docs` on such a pull request and the whole suite on every other pull request and on every push to `main`. **The rule in `AGENTS.md`.** Given `AGENTS.md`, then the sentence
   asking sessions with a shell to run `pnpm test` and the paragraph holding
   it are unchanged, and a new paragraph directly after that paragraph reads,
   word for word:
