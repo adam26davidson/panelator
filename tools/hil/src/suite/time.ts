@@ -205,14 +205,15 @@ export const timeRule: HilTest = test("time-rule", "time-set", async (board, rel
   const stored = await expectTz(board, taken.at, timeouts_s.reconnect, (t) => t.source === "relay" && t.state === "stored" && t.zone === ZONE && t.utc_offset_s === 0, `tz source=relay state=stored zone=${ZONE} utc_offset_s=0 line`);
   // A status line read before T says 0; one read 3 s or more after T says 3600.
   const [before] = await statuses(board, stored.at + 1, 1);
-  check(hostTimeOf(board, before!.at) < at.getTime(), `the board was slower than 60 s to take the rule: the status line came after ${at.toISOString()}`);
+  check((before!.status.unix_s ?? 0) * 1000 < at.getTime(), `the board was slower than 60 s to take the rule: the status line came after ${at.toISOString()}`);
   check(before!.status.utc_offset_s === 0, `the status line before the transition says utc_offset_s=${String(before!.status.utc_offset_s)}, not 0: ${board.lines()[before!.at]}`);
   const after = at.getTime() + AFTER_TRANSITION_MS;
   const waitMs = after - timeEnv.now();
   if (waitMs > 0) await timeEnv.sleep(waitMs);
   for (let from = before!.at + 1; ; ) {
     const [next] = await statuses(board, from, 1);
-    if (hostTimeOf(board, next!.at) >= after) {
+    // The status line's own clock decides, not when the harness read it: a line may be read long after it was written.
+    if ((next!.status.unix_s ?? 0) * 1000 >= after) {
       check(next!.status.utc_offset_s === 3600, `the status line after the transition says utc_offset_s=${String(next!.status.utc_offset_s)}, not 3600: ${board.lines()[next!.at]}`);
       break;
     }
