@@ -12,6 +12,7 @@ pub mod catalogue;
 pub mod health;
 pub mod listener;
 pub mod login;
+pub mod tz;
 
 use std::ffi::OsString;
 use std::net::SocketAddr;

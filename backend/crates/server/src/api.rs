@@ -18,7 +18,8 @@ use panelator_relay::service::{Relay, normalize_code};
 use panelator_screens::{BoardRow, ScreenRow, Store, StoreError};
 use panelator_wire::api::{
     ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardApplied, BoardList,
-    ClaimRequest, FactoryResetResult, Screen, ScreenList, ScreenSummary, ScreenWrite, WidgetList,
+    BoardTimezone, ClaimRequest, FactoryResetResult, Screen, ScreenList, ScreenSummary,
+    ScreenWrite, TimezoneResult, WidgetList,
 };
 use panelator_wire::{Problem, board_name_problems};
 use serde::Serialize;
@@ -28,6 +29,7 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use crate::catalogue::Catalogue;
+use crate::tz;
 
 /// The largest request body, in bytes.
 pub const MAX_BODY: usize = 1024 * 1024;
@@ -445,6 +447,52 @@ async fn factory_reset(
     Ok(json(StatusCode::OK, &FactoryResetResult { sent }))
 }
 
+/// `GET /api/v0/boards/{board}/timezone` (spec 233 AC-6).
+async fn get_timezone(
+    State(st): State<AppState>,
+    SignedIn(account): SignedIn,
+    Path(board): Path<String>,
+) -> ApiResult<Response> {
+    let timezone = st.store.board_timezone(account, id(&board)?).await?;
+    Ok(json(StatusCode::OK, &BoardTimezone { timezone }))
+}
+
+/// `PUT /api/v0/boards/{board}/timezone` (spec 233 AC-7).
+async fn put_timezone(
+    State(st): State<AppState>,
+    SignedIn(account): SignedIn,
+    Path(board): Path<String>,
+    bytes: Bytes,
+) -> ApiResult<Response> {
+    let board = id(&board)?;
+    st.store.board_timezone(account, board).await?;
+    let request: BoardTimezone = body(&bytes)?;
+    if !tz::is_zone(&request.timezone) {
+        return Err(Failure::invalid(vec![Problem::new(
+            "/timezone",
+            "must be a zone of the backend's tz database, compared exactly",
+        )]));
+    }
+    let key = st
+        .store
+        .set_board_timezone(account, board, &request.timezone)
+        .await?;
+    let sent = st.relay.notify_timezone(&key);
+    tracing::info!(%board, timezone = %request.timezone, sent, "board timezone set");
+    Ok(json(
+        StatusCode::OK,
+        &TimezoneResult {
+            timezone: request.timezone,
+            sent,
+        },
+    ))
+}
+
+/// `GET /api/v0/timezones` (spec 233 AC-8).
+async fn timezones(State(st): State<AppState>) -> Response {
+    json(StatusCode::OK, &tz::zones((st.clock)().unix_timestamp()))
+}
+
 async fn widgets(State(st): State<AppState>) -> Response {
     json(
         StatusCode::OK,
@@ -663,6 +711,11 @@ where
             axum::routing::post(apply),
         )
         .route("/api/v0/boards/{board}/applied", get(applied))
+        .route(
+            "/api/v0/boards/{board}/timezone",
+            get(get_timezone).put(put_timezone),
+        )
+        .route("/api/v0/timezones", get(timezones))
         .route("/api/v0/widgets", get(widgets))
         .with_state(state.clone())
         .merge(auth.router())

@@ -459,8 +459,21 @@ pub async fn reconnect(
     }
 }
 
-/// The next binary frame, or `None` when none arrives in `wait`.
+/// The next binary frame that is not a `time` (spec 233: every connection is sent one after its
+/// first frames, and these tests are about the other frames), or `None` when none arrives in `wait`.
 pub async fn next_binary(ws: &mut Ws, wait: Duration) -> Option<Vec<u8>> {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let frame = next_raw(ws, left).await?;
+        if !matches!(decode_backend_message(&frame), Ok(BackendMessage::Time(_))) {
+            return Some(frame);
+        }
+    }
+}
+
+/// The next binary frame of any kind, or `None` when none arrives in `wait`.
+pub async fn next_raw(ws: &mut Ws, wait: Duration) -> Option<Vec<u8>> {
     tokio::time::timeout(wait, async {
         loop {
             match ws.next().await {
@@ -473,6 +486,15 @@ pub async fn next_binary(ws: &mut Ws, wait: Duration) -> Option<Vec<u8>> {
     .await
     .ok()
     .flatten()
+}
+
+/// The next frame, which must be a `time`, or `None` when none arrives in `wait`.
+pub async fn next_time(ws: &mut Ws, wait: Duration) -> Option<panelator_wire::Time> {
+    let frame = next_raw(ws, wait).await?;
+    match decode_backend_message(&frame).expect("a backend message") {
+        BackendMessage::Time(t) => Some(t),
+        other => panic!("expected time, got {other:?}"),
+    }
 }
 
 pub async fn board_id(addr: SocketAddr, name: &str) -> String {
