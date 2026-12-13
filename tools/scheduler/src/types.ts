@@ -199,6 +199,7 @@ export interface ReviewResult {
   findings_on_pr: ReviewFinding[];
   declined_to_judge: string[];
   criteria?: CriterionEntry[];
+  earlier_findings?: { finding: number; settled: boolean }[];
   escalation?: Question;
   findings?: Finding[];
 }

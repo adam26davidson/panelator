@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { agentsDir } from "../src/config.ts";
 import { record, recordBackfillEvent } from "../src/events/store.ts";
-import { buildReflectionInput, type ReflectionDeps } from "../src/reflection/input.ts";
+import { buildReflectionInput, timeline, type ReflectionDeps } from "../src/reflection/input.ts";
 import { loadMetricDefinitions } from "../src/metrics/definitions.ts";
 import { validate } from "../src/schema/validate.ts";
 import { appendQuestionLog } from "../src/state/questions.ts";
@@ -107,6 +107,19 @@ describe("reflection input (spec 028 AC-5)", () => {
     const db = openIndex(paths, { readOnly: true });
     expect((db.prepare("SELECT count(*) AS c FROM events WHERE kind = 'metrics.snapshot' AND run_id = 'run-1'").get() as { c: number }).c).toBe(1);
     db.close();
+  });
+
+  it("carries the review counts on a timeline's review entries, null without them (spec 234 AC-7)", async () => {
+    const paths = await world();
+    const base = { pr: 1, head_sha: "h", verdict: "changes_requested", findings: 2, criteria_failed: [], independent: true, reviewer_model: "m", security: false };
+    await record(paths, "review.result", "2026-11-04T01:00:00.000Z", base, { issue: 7 });
+    await record(paths, "review.result", "2026-11-04T02:00:00.000Z", { ...base, re_review: true, findings_repeated: 1, findings_introduced: 0, findings_late: 1, findings_unclassified: 0, earlier_settled: 2, earlier_unsettled: 1 }, { issue: 7 });
+    const { openIndex } = await import("../src/events/index.ts");
+    const db = openIndex(paths, { readOnly: true });
+    const t = timeline(db, 7) as { reviews: Record<string, unknown>[] };
+    db.close();
+    expect(t.reviews[0]).toMatchObject({ re_review: null, repeated: null, introduced: null, late: null, unclassified: null, earlier_unsettled: null });
+    expect(t.reviews[1]).toMatchObject({ verdict: "changes_requested", findings: 2, re_review: true, repeated: 1, introduced: 0, late: 1, unclassified: 0, earlier_unsettled: 1 });
   });
 
   it("lists an open question although nothing else is pending, and drops an answered one", async () => {

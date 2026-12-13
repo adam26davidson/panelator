@@ -63,7 +63,7 @@ import { HARNESS_AUTH, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker } from "./question.ts";
 import type { Action, ChainEvent, ChainState } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
-import { buildRecord, checkReReview, prepareReReview } from "./review-record.ts";
+import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, type FindingCounts } from "./review-record.ts";
 
 const execFileP = promisify(execFile);
 
@@ -1295,13 +1295,29 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   claim.stageRun = stageRun;
   if (stage === "review") {
     const r = out.result as ReviewResult;
+    // Spec 234 AC-5, AC-6: against the claim's record, before keepReviewRecord replaces it.
+    const rr = await reReviewHanded(deps, claim, r, security);
+    const counts: FindingCounts = rr && claim.review_record ? await countFindings((...a) => gitOut(claim.worktree, ...a), r, claim.review_record, rr) : NO_COUNTS;
     await record(deps.paths, "review.result", deps.now(), {
       pr: claim.state.pr?.number ?? null, head_sha: claim.state.pr?.head_sha ?? null, verdict: r.verdict, findings: r.findings_on_pr?.length ?? 0,
       criteria_failed: [...new Set((r.findings_on_pr ?? []).map((f) => f.criterion))], independent: def.independent ?? false,
-      reviewer_model: out.usage.model, security,
+      reviewer_model: out.usage.model, security, re_review: rr !== null, ...counts,
     }, { issue: claim.issue, run_id: out.runId });
   }
   return stageEvent(deps, claim, stage, out.result, { runId: out.runId, issueBody: issue.body, specText, sensitiveGlobs, start, security, sensitive, mainSha });
+}
+
+/** Spec 234 AC-5: the hand of the record to this normal review's run, or null when it was handed none. */
+async function reReviewHanded(deps: DriverDeps, claim: Claim, result: ReviewResult, security: boolean): Promise<Extract<Awaited<ReturnType<typeof prepareReReview>>, { handed: true }> | null> {
+  const state = claim.state;
+  if (security || !state.pr || !("verdict" in result) || !claim.review_record) return null;
+  try {
+    const profile = pickProfile(deps, deps.stages.review, state, false)?.name ?? "";
+    const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile, rescue: state.rescueRun });
+    return rr.handed ? rr : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1313,7 +1329,7 @@ async function keepReviewRecord(deps: DriverDeps, claim: Claim, result: ReviewRe
   if (security || !state.pr || !("verdict" in result)) return null;
   const profile = pickProfile(deps, deps.stages.review, state, false)?.name ?? "";
   const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile, rescue: state.rescueRun });
-  const refused = rr.handed && claim.review_record ? checkReReview(result, claim.review_record, rr.paths) : null;
+  const refused = rr.handed && claim.review_record ? (checkReReview(result, claim.review_record, rr.paths) ?? checkEarlierFindings(result, claim.review_record)) : null;
   const next = refused === null ? buildRecord(result, { pr: state.pr.number, head_sha: state.pr.head_sha, profile, run_id: runId }) : null;
   if (next) claim.review_record = next;
   else delete claim.review_record;

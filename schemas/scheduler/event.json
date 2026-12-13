@@ -257,6 +257,33 @@
           "security": {
             "type": "boolean"
           },
+          "re_review": {
+            "type": "boolean"
+          },
+          "findings_repeated": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "findings_introduced": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "findings_late": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "findings_unclassified": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "earlier_settled": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "earlier_unsettled": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
           "criteria_failed": true
         },
         "required": [
