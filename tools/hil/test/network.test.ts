@@ -1,5 +1,6 @@
 // The relay client's part of the harness (spec 182 AC-13 to AC-17), on the fake serial source, rig and network file.
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LiveBoard, Log, type BoardRelay } from "../src/board.ts";
@@ -11,10 +12,11 @@ import { netCsv, netFilePath, readNetFile, redactor, secretsOf } from "../src/ne
 import { nvsPartition, parsePartitionTable } from "../src/partition-table.ts";
 import { genCertArgs, serveArgs } from "../src/relay-stub.ts";
 import { runHil } from "../src/run.ts";
+import { readCount, writeCount, type Count } from "../src/soak-count.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
 import {
   banner, bootLines, certRetry, closed, config, connected, FakeClock, FakeFlasher, FakeNvs, FakeRelay, FakeSerial, gap, LARGE_TABLE,
-  makeBuild, NET, netFile, netLine, netStatus, network, networkLines, rig, SHA, tasksLine, widgetStatus, wifiUp,
+  makeBuild, NET, netFile, netLine, netStatus, network, networkLines, rig, SHA, status, tasksLine, widgetStatus, wifiUp,
 } from "./fakes.ts";
 
 const NAMES = ["wifi-join", "net-cores", "relay-connect", "relay-traffic", "relay-reconnect"];
@@ -351,7 +353,7 @@ describe("a flashing run with the network (AC-16, AC-17)", () => {
   it.each([
     ["the flash fails", (r: ReturnType<typeof rig>) => { r.flasher.flashes = [false]; }],
     ["the flasher throws", (r: ReturnType<typeof rig>) => { r.flasher.throwOnFlash = true; }],
-    ["the serial port fails", (r: ReturnType<typeof rig>) => { r.deps.serial = { open: async () => { throw new Error("busy"); } }; }],
+    ["the serial port fails", (r: ReturnType<typeof rig>) => { const before = r.deps.serial; r.deps.serial = { open: async (p, o) => { if (o.beforeFlash) return before.open(p, o); throw new Error("busy"); } }; }],
   ])("removes the run's directory and stops the stubs when %s", async (_name, break_) => {
     const r = rig([bootLines(SHA)]);
     break_(r);
@@ -411,5 +413,40 @@ describe("the commands (AC-16, AC-17)", () => {
     expect(existsSync(nvs.calls[0]!.dir)).toBe(false);
     noValues(out.join("\n"));
     expect(await main(["net-config", "--url", "wss://dev/x"], deps)).toBe(2);
+  });
+
+  describe("net-config with a carried count (spec 255 AC-3)", () => {
+    const st = (sha: string, resets: number) => status(sha).replace("resets=0", `resets=${resets}`);
+    async function run(before: string[][], count: Count | null) {
+      const cache = mkdtempSync(join(tmpdir(), "hil-cache-"));
+      if (count) writeCount(cache, count);
+      const flasher = new FakeFlasher();
+      const serial = new FakeSerial(new FakeClock(), []);
+      serial.beforeReads = before;
+      const out: string[] = [];
+      const deps = {
+        env: { PANELATOR_HIL_NET: netFile(), PANELATOR_HIL_CACHE: cache }, fetch, hardware: { flasher, serial }, clock: new FakeClock(), nvs: new FakeNvs(),
+        out: (l: string) => out.push(l), listPorts: () => ["usb-1a86_USB_Serial-if00-port0"], portExists: () => true, isAlive: () => true,
+      };
+      const ca = netFile("-----BEGIN X-----\nca\n-----END X-----\n");
+      const code = await main(["net-config", "--url", "wss://dev:1/x", "--ca", ca, "--build-dir", makeBuild()], deps);
+      return { code, cache, flasher, serial, out };
+    }
+    it("takes no lock and reads nothing without a carried count", async () => {
+      const r = await run([], null);
+      expect(r.code).toBe(0);
+      expect(r.serial.opens).toEqual([]);
+    });
+    it("reads first and keeps the count open with seen 0 for a matching line", async () => {
+      const r = await run([[st(SHA, 2)]], { sha: SHA, carried: 1, seen: 0, open: true });
+      expect(r.code).toBe(0);
+      expect(r.serial.opens).toEqual([{ port: expect.any(String), options: { reset: false, beforeFlash: true } }]);
+      expect(readCount(r.cache).count).toEqual({ sha: SHA, carried: 3, seen: 0, open: true });
+      expect(existsSync(join(r.cache, "board.lock"))).toBe(false);
+    });
+    it("closes the count at -1 for no line", async () => {
+      const r = await run([[]], { sha: SHA, carried: 1, seen: 0, open: true });
+      expect(readCount(r.cache).count).toEqual({ sha: SHA, carried: -1, seen: 0, open: false });
+    });
   });
 });

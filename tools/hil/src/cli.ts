@@ -8,7 +8,7 @@ import { Log } from "./board.ts";
 import { forRun, loadConfig } from "./config.ts";
 import { dockerHardware } from "./docker.ts";
 import { cacheDir, readLastGood } from "./last-good.ts";
-import { realClock, type Clock } from "./lock.ts";
+import { acquireLock, LockTimeout, realClock, type Clock } from "./lock.ts";
 import { findPort } from "./port.ts";
 import { netFilePath, readNetFile, writeNvsImage, type NvsGenerator } from "./net-config.ts";
 import { nvsPartition } from "./partition-table.ts";
@@ -16,6 +16,8 @@ import { processRelayRig, type RelayRig } from "./relay-stub.ts";
 import { restoreLastGood, type Hardware } from "./restore.ts";
 import { emptyBoard, schemaErrors, type HilResult } from "./result.ts";
 import { deriveKind, runHil } from "./run.ts";
+import { countPath, readBefore, readCount, reopened, writeCount, type BeforeRead } from "./soak-count.ts";
+import type { BoardConfig } from "./config.ts";
 
 export interface CliDeps {
   env: Record<string, string | undefined>;
@@ -90,6 +92,7 @@ async function netConfig(
   deps: CliDeps,
   values: { url?: string; ca?: string; "build-dir"?: string },
   ports: Parameters<typeof findPort>[0],
+  config: BoardConfig,
 ): Promise<number> {
   const from = deps.env.INIT_CWD || process.cwd();
   if (!values.url || !values.ca || !deps.nvs) {
@@ -101,13 +104,28 @@ async function netConfig(
     deps.out(`net-config failed: no port: ${port.reason}`);
     return 1;
   }
+  const cache = cacheDir(deps.env);
+  let release: (() => void) | undefined;
+  let before: BeforeRead | undefined;
+  // Spec 255 AC-3: the write erases the board's count, so with a carried count the lock is taken and the board read first.
+  if (existsSync(countPath(cache))) {
+    try {
+      release = await acquireLock(`${cache}/board.lock`, { clock: deps.clock, timeoutMs: config.timeouts_s.lock * 1000, isAlive: deps.isAlive });
+    } catch (e) {
+      if (!(e instanceof LockTimeout)) throw e;
+      deps.out(`net-config failed: ${e.message}`);
+      return 1;
+    }
+  }
   const dir = mkdtempSync(join(tmpdir(), "hil-net-"));
   try {
+    if (release) before = await readBefore({ ...deps.hardware, clock: deps.clock, config }, cache, port.path, "net-config", new Log(), true);
     const file = readNetFile(netFilePath(deps.env));
     const build = values["build-dir"] ? resolve(from, values["build-dir"]) : resolve(import.meta.dirname, "../../../firmware/build");
     const nvs = nvsPartition(readFileSync(join(build, "partition_table", "partition-table.bin")));
     const ca = readFileSync(resolve(from, values.ca), "utf8");
     const image = await writeNvsImage(deps.nvs, dir, { ssid: file.ssid, pass: file.psk, url: values.url, ca }, nvs.size);
+    before?.commit();
     const written = await deps.hardware.flasher.writeImage(port.path, { offset: nvs.offset, file: image });
     deps.out(written.ok ? "net-config: written" : "net-config failed: the flash failed");
     return written.ok ? 0 : 1;
@@ -116,6 +134,7 @@ async function netConfig(
     return 1;
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    release?.();
   }
 }
 
@@ -206,7 +225,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     return 1;
   }
 
-  if (command === "net-config") return netConfig(deps, values, ports);
+  if (command === "net-config") return netConfig(deps, values, ports, config);
 
   if (command === "restore") {
     const lastGood = readLastGood(cacheDir(env));
@@ -219,13 +238,32 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
       deps.out(`restore failed: no port: ${port.reason}`);
       return 1;
     }
-    const r = await restoreLastGood({ ...deps.hardware, clock: deps.clock, config }, port.path, lastGood, new Log(), false);
-    if (!r.ok) {
-      deps.out(`restore failed: ${r.why === "flash-failed" ? "the flash failed" : "no boot banner"}: ${r.message}`);
+    const cache = cacheDir(env);
+    let release: () => void;
+    try {
+      release = await acquireLock(`${cache}/board.lock`, { clock: deps.clock, timeoutMs: config.timeouts_s.lock * 1000, isAlive: deps.isAlive });
+    } catch (e) {
+      if (!(e instanceof LockTimeout)) throw e;
+      deps.out(`restore failed: ${e.message}`);
       return 1;
     }
-    deps.out(`restored: ${r.banner.sha}`);
-    return 0;
+    try {
+      // Spec 255 AC-3: the board's count is read before the flash erases it, and the count opens again after the banner.
+      const hw = { ...deps.hardware, clock: deps.clock, config };
+      const log = new Log();
+      const before = await readBefore(hw, cache, port.path, lastGood.commit, log);
+      before.commit();
+      const r = await restoreLastGood(hw, port.path, lastGood, log, false);
+      if (!r.ok) {
+        deps.out(`restore failed: ${r.why === "flash-failed" ? "the flash failed" : "no boot banner"}: ${r.message}`);
+        return 1;
+      }
+      writeCount(cache, reopened(readCount(cache), lastGood.commit));
+      deps.out(`restored: ${r.banner.sha}`);
+      return 0;
+    } finally {
+      release();
+    }
   }
 
   deps.out("usage: cli.ts start|run|complete-failed|restore|net-config [--relay-stub B] [--url U] [--ca F] [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot] [--scene S] [--budget-us N]");

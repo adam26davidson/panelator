@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { parseBanner, parseStatus } from "../src/lines.ts";
 import { acquireLock, LockTimeout, type Clock } from "../src/lock.ts";
 import { readLastGood, storeLastGood, cacheDir } from "../src/last-good.ts";
+import { closed, fresh, readCount, reopened, report, writeCount, type Count } from "../src/soak-count.ts";
 import { findPort } from "../src/port.ts";
 import { cutLog, emptyBoard, schemaErrors, type HilResult } from "../src/result.ts";
 
@@ -150,5 +151,59 @@ describe("the last-good image", () => {
   it("reads the cache from PANELATOR_HIL_CACHE", () => {
     expect(cacheDir({ PANELATOR_HIL_CACHE: "/x" })).toBe("/x");
     expect(cacheDir({})).toMatch(/\.cache\/panelator-hil$/);
+  });
+});
+
+describe("the carried count (spec 255 AC-1 to AC-3)", () => {
+  const A = SHA;
+  const B = "f".repeat(40);
+  const open = (over: Partial<Count> = {}): Count => ({ sha: A, carried: 2, seen: 0, open: true, ...over });
+  const line = (resets: number, sha = A) => ({ sha, uptime_s: 1, resets, free_heap: 1, free_psram: 1 });
+
+  it("reports carried plus the board's count, and the board's count otherwise", () => {
+    expect(report(open(), line(3))).toEqual({ resets: 5, next: open({ seen: 3 }) });
+    expect(report(null, line(3)).resets).toBe(3);
+    expect(report(open({ open: false }), line(3)).resets).toBe(3);
+    expect(report(open(), line(3, B)).resets).toBe(3);
+  });
+  it("propagates -1 and takes a count below seen as an unaccounted flash", () => {
+    expect(report(open({ carried: -1 }), line(3)).resets).toBe(-1);
+    expect(report(open(), line(-1)).resets).toBe(-1);
+    expect(report(open({ seen: 4 }), line(1))).toEqual({ resets: -1, next: open({ seen: 4, carried: -1 }) });
+  });
+  it("opens fresh on a new last-good image and again on a flash back of the same image", () => {
+    expect(fresh(B)).toEqual({ sha: B, carried: 0, seen: 0, open: true });
+    expect(reopened({ count: open({ open: false, carried: 7, seen: 5 }), invalid: false }, A)).toEqual({ sha: A, carried: 7, seen: 0, open: true });
+    expect(reopened({ count: open(), invalid: false }, B)).toEqual({ sha: B, carried: 0, seen: 0, open: true });
+    expect(reopened({ count: null, invalid: false }, B)).toEqual({ sha: B, carried: 0, seen: 0, open: true });
+    expect(reopened({ count: { sha: null, carried: -1, seen: 0, open: false }, invalid: true }, B)).toEqual({ sha: B, carried: -1, seen: 0, open: true });
+  });
+  it("closes with a matching line, with no line, and with another commit's line", () => {
+    const s = { count: open(), invalid: false };
+    expect(closed(s, line(3))).toEqual(open({ carried: 5, open: false }));
+    expect(closed(s, null)).toEqual(open({ carried: -1, open: false }));
+    expect(closed(s, line(1, B))).toEqual(open({ carried: -1, open: false }));
+    expect(closed({ count: open({ carried: -1 }), invalid: false }, line(1))?.carried).toBe(-1);
+  });
+  it("changes nothing when the count is not open, missing or invalid", () => {
+    expect(closed({ count: open({ open: false }), invalid: false }, line(3))).toBeNull();
+    expect(closed({ count: null, invalid: false }, line(3))).toBeNull();
+    expect(closed({ count: { sha: null, carried: -1, seen: 0, open: false }, invalid: true }, line(3))).toBeNull();
+  });
+  it("keeps a matching count open with seen 0 for net-config, and closes it otherwise", () => {
+    const s = { count: open(), invalid: false };
+    expect(closed(s, line(3), true)).toEqual(open({ carried: 5, seen: 0 }));
+    expect(closed(s, null, true)).toEqual(open({ carried: -1, open: false }));
+    expect(closed(s, line(0, B), true)).toEqual(open({ carried: -1, open: false }));
+  });
+  it("reads and writes the file, treating anything else as invalid", () => {
+    const cache = tmp();
+    expect(readCount(cache)).toEqual({ count: null, invalid: false });
+    writeCount(cache, open());
+    expect(readCount(cache)).toEqual({ count: open(), invalid: false });
+    for (const bad of ["nonsense", "[]", "null", JSON.stringify({ sha: A, carried: -2, seen: 0, open: true }), JSON.stringify({ sha: A, carried: 0, seen: 0 })]) {
+      writeFileSync(join(cache, "soak-count.json"), bad);
+      expect(readCount(cache)).toEqual({ count: { sha: null, carried: -1, seen: 0, open: false }, invalid: true });
+    }
   });
 });

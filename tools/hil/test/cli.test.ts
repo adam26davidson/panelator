@@ -6,6 +6,7 @@ import { main, type CliDeps } from "../src/cli.ts";
 import { schemaErrors, type HilResult } from "../src/result.ts";
 import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile } from "./fakes.ts";
 import { storeLastGood } from "../src/last-good.ts";
+import { readCount, writeCount } from "../src/soak-count.ts";
 
 interface Req { method: string; url: string; body: any; auth: string | null }
 
@@ -136,6 +137,34 @@ describe("restore (AC-13)", () => {
     expect(t.out).toEqual([`restored: ${MAIN_SHA}`]);
     expect(t.flasher.calls).toHaveLength(1);
     expect(t.flasher.calls[0]).toMatch(/last-good$/);
+  });
+  const st = (sha: string, resets: number) => status(sha).replace("resets=0", `resets=${resets}`);
+  it("takes the board lock, reads the board, then flashes, and opens the count again", async () => {
+    const t = setup([[banner(MAIN_SHA)]]);
+    const cache = join(t.dir, "cache");
+    storeLastGood(cache, makeBuild(), MAIN_SHA);
+    writeCount(cache, { sha: MAIN_SHA, carried: 1, seen: 0, open: true });
+    t.serial.beforeReads = [[st(MAIN_SHA, 2)]];
+    const real = t.serial.open.bind(t.serial);
+    const order: string[] = [];
+    t.serial.open = async (port, options) => {
+      order.push(options.beforeFlash ? `read:${existsSync(join(cache, "board.lock"))}:${t.flasher.calls.length}` : "boot");
+      return real(port, options);
+    };
+    expect(await main(["restore"], t.deps)).toBe(0);
+    expect(order).toEqual(["read:true:0", "boot"]);
+    expect(readCount(cache).count).toEqual({ sha: MAIN_SHA, carried: 3, seen: 0, open: true });
+    expect(existsSync(join(cache, "board.lock"))).toBe(false);
+  });
+  it("exits 1 with one line and flashes nothing when the board lock is held", async () => {
+    const t = setup([[banner(MAIN_SHA)]]);
+    const cache = join(t.dir, "cache");
+    storeLastGood(cache, makeBuild(), MAIN_SHA);
+    writeFileSync(join(cache, "board.lock"), JSON.stringify({ pid: process.pid, at: t.deps.clock.now() }));
+    expect(await main(["restore"], t.deps)).toBe(1);
+    expect(t.out).toHaveLength(1);
+    expect(t.out[0]).toMatch(/restore failed: the board lock .* was not free/);
+    expect(t.flasher.calls).toEqual([]);
   });
   it("exits 1 with one line for no last-good image, no port, a failed flash and no banner", async () => {
     const none = setup([]);

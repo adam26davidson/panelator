@@ -15,6 +15,7 @@ import { nvsPartition } from "./partition-table.ts";
 import { findPort, type PortDeps } from "./port.ts";
 import type { RelayRig } from "./relay-stub.ts";
 import { restoreLastGood, type Hardware } from "./restore.ts";
+import { fresh, readBefore, readCount, reopened, reportStatus, writeCount } from "./soak-count.ts";
 import { cutLog, emptyBoard, type BoardFields, type HilResult, type Kind, type Outcome, type TestResult } from "./result.ts";
 import type { SerialSession } from "./serial.ts";
 import { suite, type HilTest } from "./suite/index.ts";
@@ -213,7 +214,7 @@ async function soak(input: RunInput, deps: RunDeps, log: Log, partial: { board: 
   } finally {
     await session.close();
   }
-  partial.board = boardFrom(status, null);
+  partial.board = boardFrom(reportStatus(deps.cache, status), null);
   if (input.buildFailed) {
     const message = `the build job did not succeed: ${input.buildFailed.runUrl}`;
     return finish(input, log, "fail", partial.board, [{ name: "build", status: "fail", duration_ms: 0, message }], message);
@@ -245,13 +246,17 @@ async function flashing(
     partial.board = emptyBoard("bricked");
     return finish(input, log, "bricked", partial.board, tests, reason);
   };
-  if (!(await downloadMode(deps, port, log, 2))) return bricked("download mode could not be entered");
+  // Spec 255 AC-3: the board's count is read before anything writes its flash; the carried count closes when a write begins.
+  const beforeRead = await readBefore(deps, deps.cache, port, input.sha, log);
+  const withBefore = (r: HilResult): HilResult => ({ ...r, before: beforeRead.before });
+  if (!(await downloadMode(deps, port, log, 2))) return withBefore(bricked("download mode could not be entered"));
 
   const lastGood = readLastGood(deps.cache);
   const tests: TestResult[] = [];
   const network = await prepareNetwork(deps, buildDir);
   let flashed;
   try {
+    beforeRead.commit();
     flashed = await deps.flasher.flash(port, buildDir, network?.image);
   } catch (e) {
     network?.cleanup();
@@ -305,7 +310,7 @@ async function flashing(
         if (outcome.status === "fail" && outcome.noBanner) noBoot = outcome.message;
       }
       for (const l of board.lines()) banner = banner ?? parseBanner(l);
-      partial.board = boardFrom(lastStatus(board.lines()), banner?.sha ?? null);
+      partial.board = boardFrom(reportStatus(deps.cache, lastStatus(board.lines())), banner?.sha ?? null);
     } finally {
       await session.close();
     }
@@ -321,7 +326,7 @@ async function flashing(
     }
   }
 
-  if (noBoot !== null) return didNotBoot(input, deps, log, partial, port, tests, lastGood, noBoot);
+  if (noBoot !== null) return withBefore(await didNotBoot(input, deps, log, partial, port, tests, lastGood, noBoot));
 
   const passed = tests.every((t) => t.status !== "fail");
   const outcome: Outcome = passed ? "pass" : "fail";
@@ -329,12 +334,19 @@ async function flashing(
   // is not the firmware as it ships, and the stored image is what later runs restore and soak.
   if (input.kind === "main" && passed && (input.checkName ?? "hil") === "hil") {
     storeLastGood(deps.cache, buildDir, input.sha);
+    writeCount(deps.cache, fresh(input.sha));
   } else if (lastGood) {
     const back = await restoreLastGood(deps, port, lastGood, log, true);
-    if (!back.ok) return bricked(`the last-good image ${lastGood.commit} was not running after the flash back: ${back.message}`, tests);
-    partial.board = boardFrom(back.status, lastGood.commit);
+    if (!back.ok) return withBefore(bricked(`the last-good image ${lastGood.commit} was not running after the flash back: ${back.message}`, tests));
+    partial.board = boardFrom(reopenAndReport(deps.cache, lastGood.commit, back.status), lastGood.commit);
   }
-  return finish(input, log, outcome, partial.board, tests);
+  return withBefore(finish(input, log, outcome, partial.board, tests));
+}
+
+/** Spec 255 AC-2: the last-good image is on the board again; its count opens, and its first line is reported. */
+function reopenAndReport(cache: string, commit: string, status: Status | null): Status | null {
+  writeCount(cache, reopened(readCount(cache), commit));
+  return reportStatus(cache, status);
 }
 
 async function didNotBoot(
@@ -355,7 +367,7 @@ async function didNotBoot(
     const back = await restoreLastGood(deps, port, lastGood, log, true);
     if (back.ok) {
       annotate(`the image under test did not boot; the last-good image ${lastGood.commit} was restored`);
-      partial.board = boardFrom(back.status, lastGood.commit);
+      partial.board = boardFrom(reopenAndReport(deps.cache, lastGood.commit, back.status), lastGood.commit);
       return finish(input, log, "fail", partial.board, tests);
     }
     partial.board = emptyBoard("bricked");

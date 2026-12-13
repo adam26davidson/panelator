@@ -1,9 +1,11 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readLastGood } from "../src/last-good.ts";
 import { deriveKind, runHil, type RunInput } from "../src/run.ts";
+import { readCount, writeCount } from "../src/soak-count.ts";
+import { schemaErrors } from "../src/result.ts";
 import { banner, bootLines, makeBuild, MAIN_SHA, rig, SHA, status } from "./fakes.ts";
 
 const input = (over: Partial<RunInput> = {}): RunInput => ({ kind: "pr", sha: SHA, runId: 9, buildDir: makeBuild(), ...over });
@@ -67,7 +69,8 @@ describe("a flashing run (AC-12)", () => {
       ],
     });
     expect(r.flasher.calls.filter((c) => c.startsWith("flash"))).toHaveLength(1);
-    expect(r.serial.opens[0]).toEqual({ port: BOARD, options: { reset: true } });
+    expect(r.serial.opens[0]).toEqual({ port: BOARD, options: { reset: false, beforeFlash: true } });
+    expect(r.serial.opens[1]).toEqual({ port: BOARD, options: { reset: true } });
     expect(res.log).toContain("ESP-ROM:esp32s3-20210327");
     expect(readLastGood(r.cache)).toBeNull();
     expect(r.written).toHaveLength(1);
@@ -267,3 +270,127 @@ function require_exists(p: string): boolean {
 }
 void mkdtempSync;
 void tmpdir;
+
+describe("the carried count (spec 255)", () => {
+  const L = MAIN_SHA;
+  const N = "c".repeat(40);
+  const st = (sha: string, resets: number, up = 700) => status(sha, up).replace("resets=0", `resets=${resets}`);
+  const soakRun = (sha = SHA) => input({ kind: "soak", sha, buildDir: null });
+
+  it("reads the board after the port is found and before the first chip query, under the lock, without resetting it", async () => {
+    const r = rig([bootLines(SHA)]);
+    const seen: { lock: boolean; calls: string[]; options: unknown }[] = [];
+    const real = r.deps.serial;
+    r.deps.serial = {
+      open: async (port, options) => {
+        if (options.beforeFlash) seen.push({ lock: existsSync(`${r.cache}/board.lock`), calls: [...r.flasher.calls], options });
+        return real.open(port, options);
+      },
+    };
+    r.serial.beforeReads = [[st(L, 4)]];
+    const res = await runHil(input(), r.deps);
+    expect(seen).toEqual([{ lock: true, calls: [], options: { reset: false, beforeFlash: true } }]);
+    expect(res.before).toEqual({ firmware_sha: L, resets: 4 });
+    expect(schemaErrors(res)).toBeNull();
+  });
+
+  it("reports both null when no status line arrives before the flash, and a soak or build-failed run carries no before", async () => {
+    const r = rig([bootLines(SHA), [st(L, 0)], ["noise"]]);
+    expect((await runHil(input(), r.deps)).before).toEqual({ firmware_sha: null, resets: null });
+    expect(await runHil(soakRun(L), r.deps)).not.toHaveProperty("before");
+    const failed = await runHil(input({ buildDir: null, buildFailed: { runUrl: "u" } }), r.deps);
+    expect(failed).not.toHaveProperty("before");
+  });
+
+  it("leaves the count open when the run flashes nothing, keeping only the seen update", async () => {
+    const r = rig([]);
+    writeCount(r.cache, { sha: L, carried: 2, seen: 0, open: true });
+    r.flasher.chip = [false, false];
+    r.serial.beforeReads = [[st(L, 1)]];
+    const res = await runHil(input(), r.deps);
+    expect(res).toMatchObject({ outcome: "bricked", before: { firmware_sha: L, resets: 3 } });
+    expect(readCount(r.cache).count).toEqual({ sha: L, carried: 2, seen: 1, open: true });
+    expect(r.flasher.calls).toEqual(["chip", "chip"]);
+  });
+
+  it("leaves the count open when the harness throws before the write", async () => {
+    const r = rig([]);
+    writeCount(r.cache, { sha: L, carried: 2, seen: 0, open: true });
+    r.serial.beforeReads = [[st(L, 1)]];
+    await runHil(input({ buildDir: null }), r.deps);
+    expect(readCount(r.cache).count).toMatchObject({ carried: 2, open: true });
+  });
+
+  it("reports the carried count plus the board's, and -1 when the board's count fell below the last one seen", async () => {
+    const r = rig([[st(L, 1)], [st(L, 2)], [st(L, 3)]]);
+    writeCount(r.cache, { sha: L, carried: 4, seen: 0, open: true });
+    expect((await runHil(soakRun(), r.deps)).board.resets).toBe(5);
+    expect((await runHil(soakRun(), r.deps)).board.resets).toBe(6);
+    // a flash that was not accounted for: the board counts from 0 again
+    const r2 = rig([[st(L, 1)]]);
+    writeCount(r2.cache, { sha: L, carried: 4, seen: 3, open: true });
+    expect((await runHil(soakRun(), r2.deps)).board.resets).toBe(-1);
+    expect(readCount(r2.cache).count).toMatchObject({ carried: -1 });
+    // another image's line, and a file that does not exist, are the board's count unchanged
+    const r3 = rig([[st(N, 7)]]);
+    writeCount(r3.cache, { sha: L, carried: 4, seen: 0, open: true });
+    expect((await runHil(soakRun(), r3.deps)).board.resets).toBe(7);
+    const r4 = rig([[st(L, 7)]]);
+    expect((await runHil(soakRun(), r4.deps)).board.resets).toBe(7);
+    expect(existsSync(`${r4.cache}/soak-count.json`)).toBe(false);
+  });
+
+  it("survives the reflash of other runs, end to end with the fake board", async () => {
+    const r = rig([
+      bootLines(L), // main, L becomes last-good
+      [st(L, 1)], // soak
+      bootLines(SHA), [banner(L), st(L, 0)], // pr, then the flash back
+      [st(L, 0)], // soak
+      bootLines(SHA), [banner(L), st(L, 0)], // second pr
+      [st(L, 0)], // soak
+      bootLines(N), // main of a new commit
+      [st(N, 0)], // soak
+    ]);
+    const run = (i: RunInput, before: string[] = []) => {
+      r.serial.beforeReads = [before];
+      r.relay.version = `0.0.0-dev+g${i.sha}`;
+      return runHil(i, r.deps);
+    };
+    const main = await run(input({ kind: "main", sha: L }));
+    expect(main).toMatchObject({ outcome: "pass", board: { resets: 0 } });
+    expect(readCount(r.cache).count).toEqual({ sha: L, carried: 0, seen: 0, open: true });
+    expect((await run(soakRun(L))).board.resets).toBe(1);
+    const pr = await run(input(), [st(L, 1)]);
+    expect(pr.before).toEqual({ firmware_sha: L, resets: 1 });
+    expect(pr.board.resets).toBe(1);
+    expect((await run(soakRun(L))).board.resets).toBe(1);
+    const pr2 = await run(input(), [st(L, 2)]);
+    expect(pr2.before).toEqual({ firmware_sha: L, resets: 3 });
+    expect((await run(soakRun(L))).board.resets).toBe(3);
+    expect(await run(input({ kind: "main", sha: N }), [st(L, 0)])).toMatchObject({ outcome: "pass", before: { firmware_sha: L, resets: 3 } });
+    expect(readCount(r.cache).count).toEqual({ sha: N, carried: 0, seen: 0, open: true });
+    expect((await run(soakRun(N))).board.resets).toBe(0);
+  });
+
+  it("closes the count to the before read's value, or -1 for no line or another commit's line", async () => {
+    for (const [before, carried] of [[[st(L, 2)], 2], [[], -1], [[st(N, 0)], -1]] as const) {
+      const r = rig([bootLines(SHA), [banner(L), st(L, 0)]], { lastGood: L });
+      writeCount(r.cache, { sha: L, carried: 0, seen: 0, open: true });
+      r.serial.beforeReads = [[...before]];
+      await runHil(input(), r.deps);
+      // closed at the flash, opened again by the flash back with the closed carried count kept
+      expect(readCount(r.cache).count).toEqual({ sha: L, carried, seen: 0, open: true });
+    }
+  });
+
+  it("opens a missing, invalid or other-commit count when the last-good image is flashed back", async () => {
+    const back = (setup: (cache: string) => void) => {
+      const r = rig([bootLines(SHA), [banner(L), st(L, 0)]], { lastGood: L });
+      setup(r.cache);
+      return runHil(input(), r.deps).then(() => ({ count: readCount(r.cache).count, board: r }));
+    };
+    expect((await back(() => {})).count).toEqual({ sha: L, carried: 0, seen: 0, open: true });
+    expect((await back((c) => writeFileSync(`${c}/soak-count.json`, "nonsense"))).count).toEqual({ sha: L, carried: -1, seen: 0, open: true });
+    expect((await back((c) => writeCount(c, { sha: N, carried: 5, seen: 0, open: true }))).count).toEqual({ sha: L, carried: 0, seen: 0, open: true });
+  });
+});

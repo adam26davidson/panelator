@@ -189,6 +189,8 @@ export class FakeSerial implements Serial {
   }
   async open(port: string, options: SerialOptions): Promise<SerialSession> {
     this.opens.push({ port, options });
+    // The read before a flash (spec 255 AC-3) has a queue of its own, empty unless a test scripts it: no line arrives.
+    if (options.beforeFlash) return this.session([...(this.beforeReads.shift() ?? [])]);
     if (options.again) return this.session(this.rebooted.shift() ?? []);
     const whole = [...(this.scripts.shift() ?? [])];
     // A "reboot" line ends this read: what follows is what the board prints after a reset a test asks for, up to the next.
@@ -196,6 +198,8 @@ export class FakeSerial implements Serial {
     this.rebooted = rest;
     return this.session(first);
   }
+  /** What the board prints during each read before a flash, in order. */
+  beforeReads: string[][] = [];
   /** The lengths of the BOOT holds asked of the reader, in milliseconds. */
   holds: number[] = [];
   private rebooted: string[][] = [];
