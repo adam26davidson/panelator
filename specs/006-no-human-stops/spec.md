@@ -248,7 +248,7 @@ AC-10 second sentence, AC-13)
     editorial and tracking parts: the delivery design's section 11 table, its
     section 12, and the `## Children` section of either top design. These
     change with the reviewed PR alone.
-  - **A citation counts only if the scheduler verifies it.** A citation has
+  - **A citation counts only if the scheduler verifies it.** Amended by [254-cited-answer-shows-reply-as-it-stands](../254-cited-answer-shows-reply-as-it-stands/spec.md) AC-1: a verified id's line also shows its reply comment as it stands when only the maintainer has edited it, and which ids are verified is unchanged. A citation has
     the form `(maintainer answer, question #<question comment id>)`. Before
     any review, the scheduler checks every id the diff cites: it is verified
     when `questions/log.jsonl` has an `answered` entry with that question

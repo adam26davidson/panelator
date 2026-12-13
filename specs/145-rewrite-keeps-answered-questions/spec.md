@@ -161,7 +161,7 @@ already does. It does not mark AC-10 or change `specs/006-no-human-stops/spec.md
   successors, then it is in neither successor's lineage. Given a walk back
   from *I* that reaches *I* again (a cycle), then *I*'s lineage is empty and
   only *I*'s own answers verify.
-- AC-3. **The cited-answers list verifies an answer across the lineage and
+- AC-3. Amended by [254-cited-answer-shows-reply-as-it-stands](../254-cited-answer-shows-reply-as-it-stands/spec.md) AC-1: a verified line may end with the reply comment as it stands or a note on it. **The cited-answers list verifies an answer across the lineage and
   says how.** Given a review of the chain for issue #300 whose diff cites
   `(maintainer answer, question #101)`, and the questions log has
   `{event: "answered", issue: 103, question_comment_id: 101, at: T0}` with
