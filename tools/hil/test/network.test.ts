@@ -396,7 +396,8 @@ describe("the commands (AC-16, AC-17)", () => {
     const build = makeBuild();
     const out: string[] = [];
     const deps = {
-      env: { PANELATOR_HIL_NET: netFile() },
+      // A cache of its own: the default is the rig's ~/.cache/panelator-hil, whose carried count the command reads and writes.
+      env: { PANELATOR_HIL_NET: netFile(), PANELATOR_HIL_CACHE: mkdtempSync(join(tmpdir(), "hil-cache-")) },
       fetch,
       hardware: { flasher, serial: new FakeSerial(new FakeClock(), []) },
       clock: new FakeClock(),
