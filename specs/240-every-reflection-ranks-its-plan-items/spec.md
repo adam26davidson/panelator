@@ -2,7 +2,10 @@
 
 Status: written 2026-12-13 for issue #1041. A spec derived from its parent
 design needs no maintainer approval (delivery-system design section 11).
-It marks units of one landed spec,
+It marks units of four landed specs. Of
+[028-reflection-agents](../028-reflection-agents/spec.md): AC-8 (by AC-8).
+Of [026-event-store](../026-event-store/spec.md): AC-2 (by AC-7). Of
+[008-agent-registry](../008-agent-registry/spec.md): AC-14 (by AC-1). Of
 [223-bottleneck-items-rank-ahead-of-age](../223-bottleneck-items-rank-ahead-of-age/spec.md):
 section 1 (by section 1), section 2 (by AC-3), AC-1 (by AC-1), AC-2 (by
 AC-2), AC-3 (by AC-3 and AC-4), AC-4 (by AC-5), AC-5 (by AC-6), AC-6 (by
@@ -88,7 +91,7 @@ question) keeps its place until it closes.
    That place then goes to the plan's item.
 4. `issue.eligible` records which reflections' labels an issue carries.
 5. The charter and meta reflections' prompts say what the ranking does, and
-   the delivery reflection's prompt gains how an item keeps its place.
+   the delivery reflection's prompt gains how an earlier item is ranked and when a place passes on.
 
 *(agent's call)* **One label per agent, not one shared label.** A cap for
 each agent needs to know which agent ranked which issue. A label per agent
@@ -138,6 +141,15 @@ The rule chosen here avoids both failures:
 - it never removes it from a claimed issue (`in-progress`), whose chain is
   building it;
 - it never removes a label the maintainer added.
+
+*(agent's call)* **Naming an issue protects it in that plan only.** The hold
+is measured from the App's last `labeled` event, not from the last plan that
+named the issue. Pointing at an issue with `existing_issue` protects it in
+that plan and does not restart the hold. A record of which plan last named
+an issue would be a new store, and the delivery reflection could not use it
+anyway: spec 239 AC-5 bars it from pointing at the same issue twice within
+7 days. So a place is passed on, when a newer item needs it, a week after
+the App labelled it, whatever pointed at it since.
 
 Removing a label is a level 1 action (design section 6.2), and the
 maintainer can undo it in one step.
@@ -376,8 +388,9 @@ backlog's age. This spec covers all three reflections.
       of work;
     - only a few of the agent's open items hold that place at a time, so it
       puts first the items that matter most;
-    - an item of an earlier plan that is still open is ranked, or keeps its
-      place, when the plan points at it with `existing_issue`;
+    - an item of an earlier plan that is still open is ranked, or protected
+      from losing its place in that plan, when the plan points at it with
+      `existing_issue`;
     - one that later plans do not name gives its place to newer items after
       a week, so the agent checks `previous_plans` for its own unbuilt
       items.
@@ -428,6 +441,9 @@ backlog's age. This spec covers all three reflections.
   that read `labels.bottleneck`, `reflection_bottleneck`, `bottleneckOf` or
   the `reflection-bottleneck` log entry are rewritten to the new names.
 - Marks, written by this spec's PR, on
+  [028-reflection-agents](../028-reflection-agents/spec.md) AC-8,
+  [026-event-store](../026-event-store/spec.md) AC-2,
+  [008-agent-registry](../008-agent-registry/spec.md) AC-14 and
   [223-bottleneck-items-rank-ahead-of-age](../223-bottleneck-items-rank-ahead-of-age/spec.md):
   section 1, section 2 and AC-1 to AC-8.
 
