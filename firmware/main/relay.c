@@ -32,7 +32,7 @@
 #include "provisioning/portal.h"
 #include "provisioning/wipe.h"
 #include "sdkconfig.h"
-#include "setup_state.h"
+#include "provisioning/setup_state.h"
 #include "storage.h"
 #include "tasks.h"
 #include "wh_screen.h"

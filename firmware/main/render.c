@@ -16,7 +16,7 @@
 #include "pc_setup.h"
 #include "pn_runtime.h"
 #include "pn_screen.h"
-#include "setup_state.h"
+#include "provisioning/setup_state.h"
 #include "tasks.h"
 
 /* The shortest block between frames: also after an overrun the idle task of this core gets to run. */

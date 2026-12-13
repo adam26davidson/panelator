@@ -12,7 +12,7 @@
 #include "pc_button.h"
 #include "pc_net_lines.h"
 #include "provisioning/wipe.h"
-#include "setup_state.h"
+#include "provisioning/setup_state.h"
 #include "tasks.h"
 
 #define PERIOD_MS 50U
