@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "console.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -240,7 +241,13 @@ static bool http_start(void) {
   config.lru_purge_enable = true;
   config.open_fn = on_open;
   config.uri_match_fn = httpd_uri_match_wildcard;
-  if (httpd_start(&s_http, &config) != ESP_OK) {
+  /* The stack goes to PSRAM: with the panel's DMA buffers and WiFi in access point and station mode, internal RAM
+   * has too little left for it (the image allows external stacks). The task never writes flash itself: the save runs
+   * on the portal's worker. */
+  config.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  const esp_err_t err = httpd_start(&s_http, &config);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "httpd_start: %s", esp_err_to_name(err));
     s_http = NULL;
     return false;
   }
@@ -252,7 +259,9 @@ static bool http_start(void) {
       {.uri = "/*", .method = HTTP_PATCH, .handler = on_redirect},
   };
   for (size_t i = 0; i < sizeof handlers / sizeof handlers[0]; i++) {
-    if (httpd_register_uri_handler(s_http, &handlers[i]) != ESP_OK) {
+    const esp_err_t registered = httpd_register_uri_handler(s_http, &handlers[i]);
+    if (registered != ESP_OK) {
+      ESP_LOGE(TAG, "httpd_register_uri_handler: %s", esp_err_to_name(registered));
       return false;
     }
   }
