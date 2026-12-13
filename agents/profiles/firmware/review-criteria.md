@@ -24,8 +24,8 @@ evidence. Judge from what you can read, and name what you could not judge in
 5. The console lines other work parses (spec 106's boot banner and status
    line) keep their fields and order; a change only adds fields at the end.
 6. The HIL harness, its suite, its outcomes and `.github/workflows/hil.yml`
-   change only as the spec says, and no step of the required `test` job is
-   removed or weakened.
+   change only as the spec says, and no step of the required `test` job or of
+   a job it needs is removed or weakened.
 7. The PR edits nothing outside the plan's file scope (lockfiles and
    `schemas/` excepted). A change on a sensitive path
    (`agents/sensitive-paths.txt`: under `firmware/`, the provisioning, WASM
