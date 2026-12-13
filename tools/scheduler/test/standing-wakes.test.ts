@@ -140,6 +140,15 @@ describe('eventsWake min_events (spec 028 AC-4)',()=>{
  it('is not due at nine merges and is due at ten',()=>{expect(eventsWake(st(9),now,0,10)).toBe(false);expect(eventsWake(st(10),now,0,10)).toBe(true);});
  it('defaults to one event, and the retry after a failure runs with what is pending',()=>{expect(eventsWake(st(1),now,0)).toBe(true);expect(eventsWake(st(9,1),now,0,10)).toBe(true);});
 });
+describe('eventsWake min_interval (spec 239 AC-2)',()=>{
+ const H=3600000;
+ const st=(over:Partial<AgentState>={}):AgentState=>({last_run:{at:'2026-10-01T00:00:00.000Z',run_id:'r',outcome:'ok'},next_run:null,paused:false,paused_by:null,pending_events:Array.from({length:30},()=>({event:'merge',payload:{},at:'x'})),failures:0,...over});
+ const at=(h:number)=>Date.parse('2026-10-01T00:00:00Z')+h*H;
+ it('holds events until the interval has passed',()=>{expect(eventsWake(st(),at(23),0,30,24*H)).toBe(false);expect(eventsWake(st(),at(24),0,30,24*H)).toBe(true);});
+ it('does not hold without a last run, or the retry',()=>{expect(eventsWake(st({last_run:null}),at(1),0,30,24*H)).toBe(true);expect(eventsWake(st({failures:1}),at(1),0,30,24*H)).toBe(true);});
+ it('an urgent event does not bypass it',()=>{expect(eventsWake(st({pending_events:[{event:'maintainer_reply',payload:{},at:'x'}]}),at(1),0,1,24*H)).toBe(false);});
+ it('without an interval nothing changes',()=>{expect(eventsWake(st(),at(1),0,30)).toBe(true);});
+});
 describe('eventsWake (spec 025 AC-12 to AC-14)',()=>{
  const H=3600000;
  const state=(over:Partial<AgentState>):AgentState=>({last_run:{at:'2026-10-01T00:00:00.000Z',run_id:'r',outcome:'ok'},next_run:null,paused:false,paused_by:null,pending_events:[{event:'finding_queued',payload:{},at:'x'}],failures:0,...over});

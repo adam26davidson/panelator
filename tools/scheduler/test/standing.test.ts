@@ -200,6 +200,29 @@ describe('agent state is checked before it is written (spec 086 AC-5)',()=>{
  });
 });
 
+describe('trigger.min_interval (spec 239 AC-1)', () => {
+  const withTrigger = (t: string) => {
+    const d = mkdtempSync(join(tmpdir(), 'mi-'));
+    writeFileSync(join(d, 'test.md'), readFileSync(join(agentsDir, 'standing', 'delivery-reflection.md'), 'utf8').replace(/^trigger:.*$/m, `trigger: ${t}`).replace('name: delivery-reflection', 'name: test'));
+    return loadRegistry(d, EVENT_NAMES, Object.keys(KINDS));
+  };
+  it('accepts 24h with events', () => {
+    expect(withTrigger('{schedule: 7d, events: [merge], min_events: 30, min_interval: 24h}').test!.trigger.min_interval).toBe('24h');
+  });
+  it.each(['30m', '31d', 'daily'])('rejects %s', v => {
+    expect(() => withTrigger(`{schedule: 7d, events: [merge], min_interval: ${v}}`)).toThrow(/min_interval/);
+  });
+  it('rejects min_interval without events', () => {
+    expect(() => withTrigger('{schedule: 7d, min_interval: 24h}')).toThrow(/min_interval/);
+  });
+  it('only delivery-reflection sets it, and its prompt carries the 7-day rule', () => {
+    const r = loadRegistry(join(agentsDir, 'standing'), EVENT_NAMES, Object.keys(KINDS));
+    expect(Object.values(r).filter(d => d.trigger.min_interval !== undefined).map(d => d.name)).toEqual(['delivery-reflection']);
+    const body = r['delivery-reflection']!.prompt;
+    for (const w of ['pointed_by', '7 days', 'deferred']) expect(body).toContain(w);
+  });
+});
+
 describe('the reflection agents (spec 028 AC-1 to AC-3)', () => {
   const r = loadRegistry(join(agentsDir, 'standing'), EVENT_NAMES, Object.keys(KINDS));
   const bounds = { timeout_min: 45, max_turns: 80, max_cost_usd: 8 };
@@ -207,7 +230,7 @@ describe('the reflection agents (spec 028 AC-1 to AC-3)', () => {
     expect(Object.keys(r).sort()).toEqual(['action-audit', 'charter-reflection', 'credential-check', 'delivery-reflection', 'findings-filer', 'infra-health', 'meta-reflection']);
   });
   it('delivery waits for ten merges, charter weekly, meta monthly', () => {
-    expect(r['delivery-reflection']).toMatchObject({ tier: 'strong', harness: 'claude', worktree: 'fresh', trigger: { schedule: '7d', events: ['merge'], min_events: 10 }, bounds, actions: ['set_parameter', 'pause_agent', 'resume_agent', 'run_agent'], input: 'reflection-input', output: 'reflection-result' });
+    expect(r['delivery-reflection']).toMatchObject({ tier: 'strong', harness: 'claude', worktree: 'fresh', trigger: { schedule: '7d', events: ['merge'], min_events: 30, min_interval: '24h' }, bounds, actions: ['set_parameter', 'pause_agent', 'resume_agent', 'run_agent'], input: 'reflection-input', output: 'reflection-result' });
     expect(r['charter-reflection']).toMatchObject({ trigger: { schedule: '7d' }, bounds, actions: ['set_parameter', 'pause_agent', 'resume_agent', 'run_agent'] });
     expect(r['meta-reflection']).toMatchObject({ trigger: { schedule: '30d' }, bounds, actions: [] });
   });
