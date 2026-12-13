@@ -25,6 +25,7 @@ export function ScreenEditor({
   catalogue,
   applied,
   boardPanel,
+  boardName,
   screenName,
   view,
   onView,
@@ -35,6 +36,7 @@ export function ScreenEditor({
   catalogue: WidgetManifest[];
   applied: AppliedScreen | null;
   boardPanel: Panel;
+  boardName: string;
   screenName: string;
   view: View;
   onView: (view: View) => void;
@@ -115,7 +117,7 @@ export function ScreenEditor({
         {differs && (
           <Message tone="warn" role="alert" title="This screen is for another panel size">
             <p className="text-sm text-muted">
-              It is laid out for a {draft.config.panel.width} × {draft.config.panel.height} panel; this board is{" "}
+              It is laid out for a {draft.config.panel.width} × {draft.config.panel.height} panel; {boardName} is{" "}
               {boardPanel.width} × {boardPanel.height}. Apply will be refused until they match. You are editing it at
               its own size.
             </p>

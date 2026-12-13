@@ -92,8 +92,8 @@ export function BoardsView({ view, onReload }: { view: BoardsState; onReload: ()
         >
           <p className="text-lg font-bold leading-tight">No boards yet</p>
           <p>
-            A board appears here once it connects to this backend. Point the board at this backend's relay address and
-            switch it on; this list checks again every 15 seconds.
+            A board appears here once it is claimed into this account, not once it connects. Switch the board on, claim
+            it with its code, and this list checks again every 15 seconds.
           </p>
         </div>
       ) : (

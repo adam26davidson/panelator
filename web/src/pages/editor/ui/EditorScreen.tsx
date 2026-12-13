@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type Status, statusOf, useDraftStore } from "@/entities/screen";
 import { type Message, SaveMessage, StatusBar, useSaveApply } from "@/features/save-apply";
 import type { AppliedScreen, Board, Screen, ScreenSummary, WidgetManifest } from "@/shared/api";
@@ -127,9 +127,17 @@ export function EditorScreen({
     const known = d.screenId ? client.getQueryData<Screen>(["screen", board.id, d.screenId]) : null;
     return statusOf(d, known, null) === "Unsaved changes";
   };
+  const selectConfirmed = useRef(false);
   useBlocker({
     shouldBlockFn: ({ current, next }) => {
-      if (current.pathname === next.pathname || !isUnsaved()) return false;
+      if (!isUnsaved()) return false;
+      const screenChanged =
+        (current.search as { screen?: string }).screen !== (next.search as { screen?: string }).screen;
+      if (current.pathname === next.pathname && !screenChanged) return false;
+      if (selectConfirmed.current) {
+        selectConfirmed.current = false;
+        return false;
+      }
       return !window.confirm(LEAVE);
     },
     enableBeforeUnload: () => isUnsaved(),
@@ -143,6 +151,7 @@ export function EditorScreen({
     if (id === screenId) return;
     if (isUnsaved() && !window.confirm(LEAVE)) return;
     setView("draft");
+    selectConfirmed.current = true;
     onSelectScreen(id);
   };
   return (
@@ -162,6 +171,7 @@ export function EditorScreen({
         catalogue={catalogue}
         applied={applied}
         boardPanel={board.panel}
+        boardName={board.name}
         screenName={draft.name}
         view={view}
         onView={setView}

@@ -36,6 +36,7 @@ const show = (catalogue = [CLOCK], extra: Partial<Parameters<typeof ScreenEditor
       catalogue={catalogue}
       applied={null}
       boardPanel={{ width: 128, height: 64 }}
+      boardName="kitchen"
       screenName="Screen 1"
       view="draft"
       onView={() => undefined}
