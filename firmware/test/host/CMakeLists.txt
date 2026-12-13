@@ -130,10 +130,12 @@ add_test(NAME network COMMAND test_network)
 # The fixtures of schemas/product/, as C tables (spec 224 AC-4).
 set(FIXTURE_DIR ${ROOT}/schemas/product/fixtures)
 file(GLOB FIXTURE_FILES ${FIXTURE_DIR}/*)
+set(SCENE_VECTORS ${ROOT}/sdk/conformance/screen-scene/vectors.json)
 set(FIXTURE_TABLES_C ${CMAKE_BINARY_DIR}/fixture_tables_generated.c)
 add_custom_command(OUTPUT ${FIXTURE_TABLES_C}
-  COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_fixture_tables.py --fixtures ${FIXTURE_DIR} --out ${FIXTURE_TABLES_C}
-  DEPENDS ${FIRMWARE}/scripts/gen_fixture_tables.py ${FIXTURE_FILES} VERBATIM)
+  COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_fixture_tables.py --fixtures ${FIXTURE_DIR} --vectors ${SCENE_VECTORS}
+          --out ${FIXTURE_TABLES_C}
+  DEPENDS ${FIRMWARE}/scripts/gen_fixture_tables.py ${FIXTURE_FILES} ${SCENE_VECTORS} VERBATIM)
 add_executable(test_messages test_messages.c ${FIXTURE_TABLES_C})
 target_include_directories(test_messages PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(test_messages PRIVATE panelator_core unity)
