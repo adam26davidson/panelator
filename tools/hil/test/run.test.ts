@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readLastGood } from "../src/last-good.ts";
 import { deriveKind, runHil, type RunInput } from "../src/run.ts";
-import { readCount, writeCount } from "../src/soak-count.ts";
+import { isBeforeRead, readCount, writeCount } from "../src/soak-count.ts";
 import { schemaErrors } from "../src/result.ts";
 import { banner, bootLines, makeBuild, MAIN_SHA, rig, SHA, status } from "./fakes.ts";
 
@@ -264,7 +264,6 @@ describe("the other results", () => {
   });
 });
 
-import { existsSync } from "node:fs";
 function require_exists(p: string): boolean {
   return existsSync(p);
 }
@@ -283,7 +282,7 @@ describe("the carried count (spec 255)", () => {
     const real = r.deps.serial;
     r.deps.serial = {
       open: async (port, options) => {
-        if (options.beforeFlash) seen.push({ lock: existsSync(`${r.cache}/board.lock`), calls: [...r.flasher.calls], options });
+        if (isBeforeRead(options)) seen.push({ lock: existsSync(`${r.cache}/board.lock`), calls: [...r.flasher.calls], options });
         return real.open(port, options);
       },
     };

@@ -12,7 +12,7 @@ import { netCsv, netFilePath, readNetFile, redactor, secretsOf } from "../src/ne
 import { nvsPartition, parsePartitionTable } from "../src/partition-table.ts";
 import { genCertArgs, serveArgs } from "../src/relay-stub.ts";
 import { runHil } from "../src/run.ts";
-import { readCount, writeCount, type Count } from "../src/soak-count.ts";
+import { isBeforeRead, readCount, writeCount, type Count } from "../src/soak-count.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
 import {
   banner, bootLines, certRetry, closed, config, connected, FakeClock, FakeFlasher, FakeNvs, FakeRelay, FakeSerial, gap, LARGE_TABLE,
@@ -353,7 +353,7 @@ describe("a flashing run with the network (AC-16, AC-17)", () => {
   it.each([
     ["the flash fails", (r: ReturnType<typeof rig>) => { r.flasher.flashes = [false]; }],
     ["the flasher throws", (r: ReturnType<typeof rig>) => { r.flasher.throwOnFlash = true; }],
-    ["the serial port fails", (r: ReturnType<typeof rig>) => { const before = r.deps.serial; r.deps.serial = { open: async (p, o) => { if (o.beforeFlash) return before.open(p, o); throw new Error("busy"); } }; }],
+    ["the serial port fails", (r: ReturnType<typeof rig>) => { const before = r.deps.serial; r.deps.serial = { open: async (p, o) => { if (isBeforeRead(o)) return before.open(p, o); throw new Error("busy"); } }; }],
   ])("removes the run's directory and stops the stubs when %s", async (_name, break_) => {
     const r = rig([bootLines(SHA)]);
     break_(r);

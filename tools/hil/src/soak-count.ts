@@ -6,6 +6,16 @@ import { join } from "node:path";
 import { LiveBoard, type Log } from "./board.ts";
 import { parseStatus, STATUS_PATTERN, type Status } from "./lines.ts";
 import type { Hardware } from "./restore.ts";
+import type { SerialOptions } from "./serial.ts";
+
+/** The options of the read before a flash (spec 255 AC-3): a `reset: false` open, as a soak run's, marked so a fake can script it. */
+export type BeforeReadOptions = SerialOptions & { beforeFlash: true };
+export const BEFORE_READ: BeforeReadOptions = { reset: false, beforeFlash: true };
+
+/** True when a serial open is the read before a flash. */
+export function isBeforeRead(options: SerialOptions): boolean {
+  return (options as Partial<BeforeReadOptions>).beforeFlash === true;
+}
 
 export interface Count {
   /** The commit of the image this counts for. */
@@ -112,7 +122,7 @@ export async function readBefore(
   log: Log,
   keepOpen = false,
 ): Promise<BeforeRead> {
-  const session = await hw.serial.open(port, { reset: false, beforeFlash: true });
+  const session = await hw.serial.open(port, BEFORE_READ);
   let line: Status | null;
   try {
     const board = new LiveBoard(session, hw.clock, log, sha, hw.config);

@@ -6,7 +6,7 @@ import { main, type CliDeps } from "../src/cli.ts";
 import { schemaErrors, type HilResult } from "../src/result.ts";
 import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile } from "./fakes.ts";
 import { storeLastGood } from "../src/last-good.ts";
-import { readCount, writeCount } from "../src/soak-count.ts";
+import { isBeforeRead, readCount, writeCount } from "../src/soak-count.ts";
 
 interface Req { method: string; url: string; body: any; auth: string | null }
 
@@ -148,7 +148,7 @@ describe("restore (AC-13)", () => {
     const real = t.serial.open.bind(t.serial);
     const order: string[] = [];
     t.serial.open = async (port, options) => {
-      order.push(options.beforeFlash ? `read:${existsSync(join(cache, "board.lock"))}:${t.flasher.calls.length}` : "boot");
+      order.push(isBeforeRead(options) ? `read:${existsSync(join(cache, "board.lock"))}:${t.flasher.calls.length}` : "boot");
       return real(port, options);
     };
     expect(await main(["restore"], t.deps)).toBe(0);

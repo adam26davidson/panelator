@@ -7,8 +7,6 @@ export interface SerialOptions {
   reset: boolean;
   /** Set when a test resets the board it is reading (spec 224 AC-19): the same boot's console goes on. */
   again?: boolean;
-  /** Set on the read before a flash (spec 255 AC-3); the reader treats it as any `reset: false` open. */
-  beforeFlash?: boolean;
 }
 
 export interface SerialSession {

@@ -10,6 +10,7 @@ import type { Clock } from "../src/lock.ts";
 import { schemaErrors, type HilResult } from "../src/result.ts";
 import type { RunDeps } from "../src/run.ts";
 import type { Serial, SerialOptions, SerialSession } from "../src/serial.ts";
+import { isBeforeRead } from "../src/soak-count.ts";
 import { goldenHashes } from "../src/suite/golden-frames.ts";
 
 export const SHA = "a".repeat(40);
@@ -190,7 +191,7 @@ export class FakeSerial implements Serial {
   async open(port: string, options: SerialOptions): Promise<SerialSession> {
     this.opens.push({ port, options });
     // The read before a flash (spec 255 AC-3) has a queue of its own, empty unless a test scripts it: no line arrives.
-    if (options.beforeFlash) return this.session([...(this.beforeReads.shift() ?? [])]);
+    if (isBeforeRead(options)) return this.session([...(this.beforeReads.shift() ?? [])]);
     if (options.again) return this.session(this.rebooted.shift() ?? []);
     const whole = [...(this.scripts.shift() ?? [])];
     // A "reboot" line ends this read: what follows is what the board prints after a reset a test asks for, up to the next.
