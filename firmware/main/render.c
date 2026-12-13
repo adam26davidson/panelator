@@ -171,9 +171,6 @@ static void render_task(void* arg) {
 
   /* WAMR is initialised and called on this task only (spec 128 AC-11). */
   const bool widgets = pn_runtime_start();
-  if (widgets) {
-    pn_runtime_loop_begins();
-  }
 
   const pc_pace_grid_t grid = {.t0_us = now_us(), .hz = s_setup.line.config->content_hz};
   uint64_t frame = 0;

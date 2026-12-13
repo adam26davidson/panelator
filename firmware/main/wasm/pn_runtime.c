@@ -174,7 +174,7 @@ static void run_conformance(void) {
 #endif
 
 bool pn_runtime_start(void) {
-  const wh_platform_t* platform = pn_platform(pn_live_scene.start_unix_ms, pn_live_scene.utc_offset_s);
+  const wh_platform_t* platform = pn_platform();
   if (platform == NULL) {
     report_error("platform");
     return false;
@@ -220,10 +220,6 @@ bool pn_runtime_start(void) {
     widgets = true;
   }
   return widgets;
-}
-
-void pn_runtime_loop_begins(void) {
-  pn_platform_clock_starts();
 }
 
 pn_frame_t pn_runtime_frame(uint64_t frame, pc_fb_t* fb) {
