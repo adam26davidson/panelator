@@ -47,6 +47,7 @@ describe("the stories", () => {
         "Claim.stories.tsx",
         "BoardSettings.stories.tsx",
         "Account.stories.tsx",
+        "TimezoneSection.stories.tsx",
       ]),
     );
   });

@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { TimezoneSectionView } from "@/features/board-timezone";
 import { FactoryResetSection } from "@/features/factory-reset";
 import type { Board } from "@/shared/api";
 import { Frame } from "@/shared/ui";
@@ -27,6 +28,28 @@ const HALLWAY: Board = {
 const ready = (board: Board, extra: { open?: boolean; typed?: string } = {}) => ({
   state: "ready" as const,
   board,
+  timezone: (
+    <TimezoneSectionView
+      board={board}
+      reads={{
+        state: "ready",
+        timezone: "Europe/Berlin",
+        zones: [
+          { name: "America/New_York", utc_offset_s: -18000 },
+          { name: "Europe/Berlin", utc_offset_s: 3600 },
+        ],
+      }}
+      now={Date.UTC(2026, 11, 13, 13, 5)}
+      browser={undefined}
+      chosen={undefined}
+      saving={false}
+      onChoose={() => undefined}
+      onSave={() => undefined}
+      onUse={() => undefined}
+      onCancel={() => undefined}
+      onReloadZones={() => undefined}
+    />
+  ),
   reset: (
     <FactoryResetSection
       board={board}
