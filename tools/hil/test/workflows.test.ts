@@ -1,8 +1,8 @@
 // Static facts about the workflows and the image file (spec 106 AC-1, AC-7, AC-8).
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -41,15 +41,16 @@ describe("the image file and the one build script (AC-1)", () => {
   });
 });
 
-describe("ci.yml (AC-7; spec 244 AC-1 to AC-12)", () => {
+describe("ci.yml (AC-7; spec 244 AC-2 to AC-10; spec 250)", () => {
   const ci = yaml(".github/workflows/ci.yml");
-  const ids = ["node-e2e", "node-rest", "sdk-rust", "backend", "firmware-host", "firmware-build", "test"];
+  const ids = ["changes", "docs", "node-e2e", "node-rest", "sdk-rust", "backend", "firmware-host", "firmware-build", "test"];
   const jobSteps = (id: string): any[] => ci.jobs[id].steps;
   const steps: any[] = jobSteps("node-e2e");
   const label = (s: any) => s.run ?? s.uses;
   const needs = ids.slice(0, -1);
+  const six = ids.slice(2, -1);
 
-  it("has the seven jobs in order, on ubuntu-24.04, unnamed, with no permissions block (spec 244 AC-1)", () => {
+  it("has the nine jobs in order, on ubuntu-24.04, unnamed, with no permissions block, and the conditions of spec 250 AC-2", () => {
     expect(Object.keys(ci.jobs)).toEqual(ids);
     expect(Object.keys(ci).sort()).toEqual(["jobs", "name", "on"]);
     expect(ci.name).toBe("ci");
@@ -60,13 +61,38 @@ describe("ci.yml (AC-7; spec 244 AC-1 to AC-12)", () => {
       expect(ci.jobs[id].name, id).toBeUndefined();
       expect(ci.jobs[id].permissions, id).toBeUndefined();
       expect(ci.jobs[id]["continue-on-error"], id).toBeUndefined();
-      if (id !== "test") {
-        expect(ci.jobs[id].if, id).toBeUndefined();
-        expect(ci.jobs[id].needs, id).toBeUndefined();
-      }
       for (const st of jobSteps(id)) expect(st["continue-on-error"], id).toBeUndefined();
     }
+    expect(ci.jobs.changes.needs).toBeUndefined();
+    expect(ci.jobs.changes.if).toBeUndefined();
+    expect(ci.jobs.docs.needs).toBe("changes");
+    expect(ci.jobs.docs.if).toBe("needs.changes.outputs.docs_only == 'true'");
+    for (const id of six) {
+      expect(ci.jobs[id].needs, id).toBe("changes");
+      expect(ci.jobs[id].if, id).toBe("needs.changes.outputs.docs_only == 'false'");
+    }
     expect(read("agents/scheduler.yaml")).toMatch(/required_checks:\s*\n?\s*-?\s*\[?\s*"?test"?\s*\]?/);
+  });
+
+  it("has the changes job's two steps and output (spec 250 AC-3)", () => {
+    const j = ci.jobs.changes;
+    expect(j.outputs).toEqual({ docs_only: "${{ steps.docs_only.outputs.docs_only }}" });
+    expect(j.steps).toHaveLength(2);
+    expect(j.steps[0]).toEqual({ uses: "actions/checkout@v4" });
+    expect(j.steps[1].name).toBe("Is the change documentation only?");
+    expect(j.steps[1].id).toBe("docs_only");
+    expect(j.steps[1].env).toEqual({ BASE_SHA: "${{ github.event.pull_request.base.sha }}" });
+    expect(j.steps[1].run).not.toContain("${{");
+  });
+
+  it("has the docs job's five steps (spec 250 AC-4)", () => {
+    expect(jobSteps("docs")).toEqual([
+      { uses: "actions/checkout@v4" },
+      { uses: "pnpm/action-setup@v4" },
+      { uses: "actions/setup-node@v4", with: { "node-version": 26, cache: "pnpm" } },
+      { run: "pnpm install --frozen-lockfile" },
+      { run: "pnpm test:docs" },
+    ]);
   });
 
   it("uses only the actions it used on main, pinned as before (spec 244 AC-1)", () => {
@@ -193,7 +219,7 @@ describe("ci.yml (AC-7; spec 244 AC-1 to AC-12)", () => {
 
   it("has one Cargo cache per job, keyed by its group (spec 244 AC-9)", () => {
     const hash = "${{ runner.os }}-${{ hashFiles('Cargo.lock', 'backend/Cargo.lock', 'rust-toolchain.toml') }}";
-    for (const id of needs) {
+    for (const id of six) {
       const group = id.startsWith("node-") ? "node" : id;
       const c = cargoCache(id);
       expect(c.with.path, id).toBe("~/.cargo/registry/index\n~/.cargo/registry/cache\n~/.cargo/git/db\ntarget\nbackend/target\n");
@@ -204,7 +230,7 @@ describe("ci.yml (AC-7; spec 244 AC-1 to AC-12)", () => {
   });
 
   // The 23 steps of the one job `test` on main, each with the jobs it now belongs to (spec 244 AC-10).
-  const ALL = needs;
+  const ALL = six;
   const NODE = ["node-e2e", "node-rest"];
   const FORMER: { what: string; match: (s: any) => boolean; jobs: string[] }[] = [
     { what: "checkout", match: (s) => s.uses === "actions/checkout@v4", jobs: ALL },
@@ -235,43 +261,148 @@ describe("ci.yml (AC-7; spec 244 AC-1 to AC-12)", () => {
   it("keeps all 23 former steps in the job or jobs each belongs to (spec 244 AC-10)", () => {
     expect(FORMER).toHaveLength(23);
     for (const f of FORMER) {
-      for (const id of needs) {
+      for (const id of six) {
         const n = jobSteps(id).filter(f.match).length;
         expect(n, `${f.what} in ${id}`).toBe(f.jobs.includes(id) ? 1 : 0);
       }
     }
   });
 
-  it("gates on every other job, failing unless all succeeded (spec 244 AC-11)", () => {
+  it("gates on every other job, with the two good patterns only (spec 250 AC-5)", () => {
     const t = ci.jobs.test;
     expect(t.needs).toEqual(needs);
     expect(t.if).toBe("always()");
     expect(t.steps).toHaveLength(1);
     expect(t.steps[0].name).toBe("Every job succeeded");
-    expect(Object.keys(t.steps[0].env)).toEqual(["RESULTS"]);
+    expect(Object.keys(t.steps[0].env)).toEqual(["DOCS_ONLY", "RESULTS"]);
+    expect(t.steps[0].env.DOCS_ONLY).toBe("${{ needs.changes.outputs.docs_only }}");
     expect(t.steps[0].env.RESULTS).toBe(needs.map((id) => `${id}=\${{ needs.${id}.result }}`).join(" "));
   });
 
-  describe("the gate's script (spec 244 AC-12)", () => {
+  describe("the gate's script (spec 250 AC-6)", () => {
     const run: string = ci.jobs.test.steps[0].run;
-    const gate = (results: string) => spawnSync("bash", ["-c", run], { env: { ...process.env, RESULTS: results }, encoding: "utf8" });
-    const results = (over: Record<string, string> = {}) => needs.map((id) => `${id}=${over[id] ?? "success"}`).join(" ");
-    it("passes when every job succeeded", () => {
-      const r = gate(results());
-      expect(r.status).toBe(0);
-      for (const id of needs) expect(r.stdout).toContain(`${id}=success`);
-    });
-    for (const value of ["failure", "cancelled", "skipped"]) {
+    const gate = (docsOnly: string, results: string) =>
+      spawnSync("bash", ["-c", run], { env: { ...process.env, DOCS_ONLY: docsOnly, RESULTS: results }, encoding: "utf8" });
+    const good = (docsOnly: boolean): Record<string, string> =>
+      Object.fromEntries(needs.map((id) => [id, id === "changes" ? "success" : id === "docs" ? (docsOnly ? "success" : "skipped") : docsOnly ? "skipped" : "success"]));
+    const results = (r: Record<string, string>, leave?: string) =>
+      needs.filter((id) => id !== leave).map((id) => `${id}=${r[id]}`).join(" ");
+    for (const docsOnly of [true, false]) {
+      const flag = String(docsOnly);
+      it(`passes the good pattern for DOCS_ONLY=${flag}`, () => {
+        const r = gate(flag, results(good(docsOnly)));
+        expect(r.status).toBe(0);
+        expect(r.stdout).toContain(`DOCS_ONLY=${flag}`);
+        for (const id of needs) expect(r.stdout).toContain(`${id}=${good(docsOnly)[id]}`);
+      });
       for (const id of needs) {
-        it(`fails when ${id} is ${value}`, () => {
-          const r = gate(results({ [id]: value }));
-          expect(r.status).not.toBe(0);
-          expect(r.stdout).toContain(`${id}=${value}`);
+        for (const value of ["failure", "cancelled", good(docsOnly)[id] === "success" ? "skipped" : "success"]) {
+          it(`fails when ${id} is ${value} and DOCS_ONLY=${flag}`, () => {
+            const r = gate(flag, results({ ...good(docsOnly), [id]: value }));
+            expect(r.status).not.toBe(0);
+            expect(r.stdout).toContain(`${id}=${value}`);
+          });
+        }
+        it(`fails when the pair of ${id} is left out and DOCS_ONLY=${flag}`, () => {
+          expect(gate(flag, results(good(docsOnly), id)).status).not.toBe(0);
         });
       }
     }
+    for (const bad of ["", "yes"]) {
+      it(`fails when DOCS_ONLY is '${bad}'`, () => {
+        expect(gate(bad, results(good(true))).status).not.toBe(0);
+        expect(gate(bad, results(good(false))).status).not.toBe(0);
+      });
+    }
     it("fails when there are no results", () => {
-      expect(gate("").status).not.toBe(0);
+      expect(gate("true", "").status).not.toBe(0);
+      expect(gate("false", "").status).not.toBe(0);
+    });
+  });
+
+  describe("the decision step's script (spec 250 AC-10)", () => {
+    const run: string = ci.jobs.changes.steps[1].run;
+    const git = (cwd: string, ...args: string[]) => {
+      const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+      if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    const put = (dir: string, file: string, text: string) => {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), text);
+    };
+    /** Runs the step with the base holding `base` and the head applying `change`; returns the output file and status. */
+    function decide(base: string[], change: (dir: string) => void, event = "pull_request", baseSha?: string) {
+      const origin = mkdtempSync(join(tmpdir(), "ci-origin-"));
+      const work = mkdtempSync(join(tmpdir(), "ci-work-"));
+      git(origin, "init", "-q");
+      for (const f of base) put(origin, f, "base\n");
+      put(origin, "keep.txt", "keep\n");
+      git(origin, "add", "-A");
+      git(origin, "commit", "-q", "-m", "base");
+      const sha = git(origin, "rev-parse", "HEAD");
+      git(work, "init", "-q");
+      git(work, "remote", "add", "origin", `file://${origin}`);
+      git(work, "fetch", "-q", "--no-tags", "origin", sha);
+      git(work, "checkout", "-q", "--detach", sha);
+      change(work);
+      git(work, "add", "-A");
+      git(work, "commit", "-q", "--allow-empty", "-m", "head");
+      const out = join(work, "..", `out-${Date.now()}-${Math.random()}`);
+      writeFileSync(out, "");
+      const r = spawnSync("bash", ["-e", "-c", run], {
+        cwd: work,
+        env: { ...process.env, GITHUB_EVENT_NAME: event, BASE_SHA: baseSha ?? sha, GITHUB_OUTPUT: out },
+        encoding: "utf8",
+      });
+      return { status: r.status, output: readFileSync(out, "utf8").trim() };
+    }
+    const edit = (...files: string[]) => (dir: string) => {
+      for (const f of files) put(dir, f, "changed\n");
+    };
+    const docsBase = [
+      "specs/001-x/spec.md", "specs/README.md", "specs/001-x/design/flow.md", "docs/designs/a.md", "docs/decisions/0001-a.md",
+      "docs/product-spec.md", "docs/delivery-system-design.md", "docs/design-tree.md",
+    ];
+    const docsFiles = [...docsBase, "specs/002-y/spec.md"];
+
+    it("is true for documentation added, edited and deleted, alone or together", () => {
+      for (const f of docsFiles) {
+        expect(decide([], edit(f)).output, `add ${f}`).toBe("docs_only=true");
+        expect(decide(docsBase, edit(f)).output, `edit ${f}`).toBe("docs_only=true");
+      }
+      for (const f of docsBase) {
+        expect(decide(docsBase, (d) => rmSync(join(d, f))).output, `delete ${f}`).toBe("docs_only=true");
+      }
+      expect(decide(docsBase, edit(...docsFiles)).output).toBe("docs_only=true");
+    }, 120_000);
+
+    const other = [
+      "AGENTS.md", "README.md", "package.json", ".github/workflows/ci.yml", "docs/charter.md", "docs/widget-abi.md",
+      "docs/designs/x.mdx", "specs/001-x/design/a.png", "specs/001-x/design/a.stories.mdx", "specs/001-x/design/a.stories.tsx",
+      "tools/scheduler/test/design-tree.test.ts", "specs/001-x/é.md",
+    ];
+    it("is false when a file outside the set changes, alone or beside documentation", () => {
+      for (const f of other) {
+        expect(decide([], edit(f)).output, f).toBe("docs_only=false");
+        expect(decide(docsBase, edit(f, "specs/001-x/spec.md")).output, `beside ${f}`).toBe("docs_only=false");
+      }
+    }, 120_000);
+
+    it("is false for a rename into the set, an empty change and a push", () => {
+      const rename = (d: string) => {
+        mkdirSync(join(d, "specs"), { recursive: true });
+        renameSync(join(d, "tools/x.ts"), join(d, "specs/x.md"));
+      };
+      expect(decide(["tools/x.ts"], rename).output).toBe("docs_only=false");
+      expect(decide(docsBase, () => {}).output).toBe("docs_only=false");
+      expect(decide(docsBase, edit("specs/001-x/spec.md"), "push").output).toBe("docs_only=false");
+    });
+
+    it("fails, writing no output, when the base commit is not in origin", () => {
+      const r = decide(docsBase, edit("specs/001-x/spec.md"), "pull_request", "0123456789012345678901234567890123456789");
+      expect(r.status).not.toBe(0);
+      expect(r.output).toBe("");
     });
   });
 

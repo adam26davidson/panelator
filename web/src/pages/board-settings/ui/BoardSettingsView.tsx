@@ -14,7 +14,7 @@ import {
 
 export type SettingsState =
   | { state: "loading" }
-  | { state: "ready"; board: Board; refreshError?: string; reset: ReactNode }
+  | { state: "ready"; board: Board; refreshError?: string; timezone: ReactNode; reset: ReactNode }
   | { state: "not-found" }
   | { state: "failed"; message: string };
 
@@ -104,6 +104,7 @@ export function BoardSettingsView({ view, onReload }: { view: SettingsState; onR
         </div>
       </div>
       <Details board={board} refreshError={view.refreshError} />
+      {view.timezone}
       {view.reset}
     </ReadingColumn>
   );

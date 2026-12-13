@@ -56,6 +56,10 @@ async function mockBackend(page: Page, options: { signedIn: boolean }) {
     }
     if (path === `/api/v0/boards/${KITCHEN.id}` && method === "GET")
       return route.fulfill(boards.length ? reply(200, KITCHEN) : reply(404, { error: "not_found", message: "no" }));
+    // Spec 248 AC-1: the settings page's `Timezone` section reads these two.
+    if (path === `/api/v0/boards/${KITCHEN.id}/timezone` && method === "GET")
+      return route.fulfill(reply(200, { timezone: "UTC" }));
+    if (path === "/api/v0/timezones") return route.fulfill(reply(200, { zones: [{ name: "UTC", utc_offset_s: 0 }] }));
     if (path === `/api/v0/boards/${KITCHEN.id}/factory-reset`) {
       boards = [];
       return route.fulfill(reply(200, { sent: true }));

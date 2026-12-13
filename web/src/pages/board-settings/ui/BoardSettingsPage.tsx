@@ -2,6 +2,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useBoard } from "@/entities/board";
 import { Guarded } from "@/entities/session";
+import { TimezoneSection } from "@/features/board-timezone";
 import { FactoryResetSection } from "@/features/factory-reset";
 import { ApiFailure } from "@/shared/lib";
 import { BoardSettingsView, type SettingsState } from "./BoardSettingsView";
@@ -33,6 +34,7 @@ function Settings() {
       state: "ready",
       board,
       ...(query.isRefetchError ? { refreshError: query.error?.message ?? "" } : {}),
+      timezone: <TimezoneSection board={board} />,
       reset: (
         <FactoryResetSection
           board={board}
