@@ -32,9 +32,13 @@ export function workOf(issue:IssueData,specText:string|null,readSpec:(path:strin
 export function classifyWork(issue:IssueData,readSpec:(path:string)=>string|null):Work {
   const path=specPathFromIssueBody(issue.body);return workOf(issue,path?readSpec(path):null,readSpec);
 }
-/** Priority, then the stops-pipeline label, then the kind behind its configured share, then the bottleneck label (spec 223 AC-1), then oldest. */
-export function rankIssues(issues:IssueData[],labels:Config['labels'],recent:RecentMerges,share=0.75,work:(issue:IssueData)=>Work=i=>i.labels.includes('class:product')?'product':'system'):IssueData[] {
+/** Spec 240 AC-1: the labels the ranking reads; `ranked` holds every reflection's label. */
+export interface RankLabels { priority: string; stops_pipeline: string; ranked: string[] }
+export const rankLabels=(cfg:Pick<Config,'labels'|'reflection_ranking'>):RankLabels=>({priority:cfg.labels.priority,stops_pipeline:cfg.labels.stops_pipeline,ranked:Object.values(cfg.reflection_ranking.agents).map(a=>a.label)});
+/** Priority, then the stops-pipeline label, then the kind behind its configured share, then any reflection's ranking label (spec 240 AC-1), then oldest. */
+export function rankIssues(issues:IssueData[],labels:RankLabels,recent:RecentMerges,share=0.75,work:(issue:IssueData)=>Work=i=>i.labels.includes('class:product')?'product':'system'):IssueData[] {
   const preferred:Work=(recent.system??0)<share*((recent.system??0)+(recent.product??0)+1)?'system':'product';
+  const ranked=(i:IssueData)=>Number(i.labels.some(l=>labels.ranked.includes(l)));
   const tier=(i:IssueData)=>i.labels.includes(labels.priority)?2:i.labels.includes(labels.stops_pipeline)?1:0;
-  return [...issues].sort((a,b)=>tier(b)-tier(a) || Number(work(b)===preferred)-Number(work(a)===preferred) || Number(b.labels.includes(labels.bottleneck))-Number(a.labels.includes(labels.bottleneck)) || a.createdAt.localeCompare(b.createdAt) || a.number-b.number);
+  return [...issues].sort((a,b)=>tier(b)-tier(a) || Number(work(b)===preferred)-Number(work(a)===preferred) || ranked(b)-ranked(a) || a.createdAt.localeCompare(b.createdAt) || a.number-b.number);
 }

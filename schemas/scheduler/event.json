@@ -122,6 +122,12 @@
           "bottleneck": {
             "type": "boolean"
           },
+          "ranked_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "validated_at": {
             "type": [
               "string",

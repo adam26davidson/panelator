@@ -25,7 +25,7 @@ import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {record} from '../events/store.ts';
 import {backfillEvents} from '../events/backfill.ts';
-import { rankIssues, classifyWork, classOf } from "../shortlist/rank.ts";
+import { rankIssues, rankLabels, classifyWork, classOf } from "../shortlist/rank.ts";
 import type { IssueData } from "../types.ts";
 import type { BlockCondition } from "../chain/types.ts";
 import { selectEligible } from "../shortlist/select.ts";
@@ -246,8 +246,9 @@ export class Scheduler {
     for (const [rank, issue] of ranked.entries()) {
       if (next.includes(issue.number) || claimed.has(issue.number)) continue;
       const validated = issue.labelEvents.find((e) => e.label === "validated" && e.action === "labeled");
+      const rankedBy = Object.entries(d.cfg.reflection_ranking.agents).filter(([, a]) => issue.labels.includes(a.label)).map(([n]) => n);
       await record(d.paths, "issue.eligible", d.now(), {
-        rank, work: classify(issue), cls: classOf(issue, d.cfg.labels), stops_pipeline: issue.labels.includes(d.cfg.labels.stops_pipeline), bottleneck: issue.labels.includes(d.cfg.labels.bottleneck), validated_at: validated?.at ?? null, created_at: issue.createdAt,
+        rank, work: classify(issue), cls: classOf(issue, d.cfg.labels), stops_pipeline: issue.labels.includes(d.cfg.labels.stops_pipeline), bottleneck: rankedBy.length > 0, ranked_by: rankedBy, validated_at: validated?.at ?? null, created_at: issue.createdAt,
       }, { issue: issue.number });
       next.push(issue.number);
     }
@@ -1009,7 +1010,7 @@ export class Scheduler {
         designProblems = sel.designProblems;
         info.eligible = sel.eligible.length;
         const share = d.parameters ? Number((await d.parameters.read('system_work_share')).value) : 0.75;
-        ranked = rankIssues(sel.eligible, d.cfg.labels, await recentMerges(d.paths, d.now(), 14, this.#skipReports), share, (i) => classifyWork(i, ctx.readSpec));
+        ranked = rankIssues(sel.eligible, rankLabels(d.cfg), await recentMerges(d.paths, d.now(), 14, this.#skipReports), share, (i) => classifyWork(i, ctx.readSpec));
         if (d.console) d.console.view.next = ranked.slice(0, 3).map((i) => i.number);
         await this.#recordEligible(ranked, sel.eligible, claimed, (i) => classifyWork(i, ctx.readSpec));
         return ranked;

@@ -107,15 +107,15 @@ describe("Scheduler.tick", () => {
     ]);
   }, 30_000);
 
-  it("records issue.eligible with bottleneck for an issue with and without the label (spec 223 AC-6)", async () => {
-    const { s, paths } = await setup(routes([issue(2), issue(1, ["validated", "class:product", "bottleneck"])]));
+  it("records issue.eligible with bottleneck and ranked_by for an issue with and without a ranking label (spec 240 AC-7)", async () => {
+    const { s, paths } = await setup(routes([issue(2), issue(1, ["validated", "class:product", "ranked:meta"])]));
     await s.tick();
     const db = openIndex(paths);
     const rows = db.prepare("SELECT issue, payload FROM events WHERE kind = 'issue.eligible' ORDER BY issue").all() as { issue: number; payload: string }[];
     db.close();
     expect(rows.map((r) => [r.issue, JSON.parse(r.payload)])).toEqual([
-      [1, expect.objectContaining({ bottleneck: true, stops_pipeline: false })],
-      [2, expect.objectContaining({ bottleneck: false, stops_pipeline: false })],
+      [1, expect.objectContaining({ bottleneck: true, ranked_by: ["meta-reflection"], stops_pipeline: false })],
+      [2, expect.objectContaining({ bottleneck: false, ranked_by: [], stops_pipeline: false })],
     ]);
   }, 30_000);
 
