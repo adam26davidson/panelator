@@ -73,6 +73,9 @@ describe("CI installs Chromium with its libraries (spec 054)", () => {
     return at.every((i, n) => i >= 0 && (n === 0 || i > (at[n - 1] ?? 0)));
   };
 
+  // `pnpm test` or `pnpm test <args>`, not `pnpm test:docs` (spec 250 AC-8)
+  const isSuiteRun = (s: Step): boolean => s.run === "pnpm test" || (s.run?.startsWith("pnpm test ") ?? false);
+
   function checkChromiumSteps(jobs: Record<string, Step[]>): string[] {
     const problems: string[] = [];
     for (const [id, steps] of Object.entries(jobs)) problems.push(...checkJob(id, steps));
@@ -81,7 +84,7 @@ describe("CI installs Chromium with its libraries (spec 054)", () => {
 
   function checkJob(id: string, steps: Step[]): string[] {
     const problems: string[] = [];
-    const runsSuite = steps.some((s) => s.run?.startsWith("pnpm test"));
+    const runsSuite = steps.some(isSuiteRun);
     for (const s of steps) {
       if (!s.uses?.startsWith("actions/cache")) continue;
       if (String(s.with?.path ?? "").split("\n").some((l) => l.includes("ms-playwright"))) {
@@ -93,7 +96,7 @@ describe("CI installs Chromium with its libraries (spec 054)", () => {
     if (installs.length !== 1) problems.push(`${id}: expected one Chromium install step, found ${installs.length}`);
     const at = installs[0] ? steps.indexOf(installs[0]) : -1;
     const frozen = steps.findIndex((s) => s.run === "pnpm install --frozen-lockfile");
-    const test = steps.findIndex((s) => s.run?.startsWith("pnpm test"));
+    const test = steps.findIndex(isSuiteRun);
     if (frozen < 0) problems.push(`${id}: no frozen install step`);
     if (installs.length === 1 && (at < frozen || at > test)) {
       problems.push(`${id}: Chromium install must come after the frozen install and before pnpm test`);
@@ -108,14 +111,14 @@ describe("CI installs Chromium with its libraries (spec 054)", () => {
   const withSteps = (v: Step[]): Record<string, Step[]> => ({ ...jobs, "node-e2e": v });
 
   it("installs Chromium with its libraries before the suite and does not cache it", () => {
-    expect(Object.values(jobs).some((j) => j.some((s) => s.run?.startsWith("pnpm test")))).toBe(true);
+    expect(Object.values(jobs).some((j) => j.some(isSuiteRun))).toBe(true);
     expect(checkChromiumSteps(jobs)).toEqual([]);
   });
 
   it("fails when the step is removed, loses --with-deps, moves after the suite, or a cache is added", () => {
     const install = steps.find(isChromiumInstall) as Step;
     const without = steps.filter((s) => s !== install);
-    const testAt = without.findIndex((s) => s.run?.startsWith("pnpm test"));
+    const testAt = without.findIndex(isSuiteRun);
     const variants: Step[][] = [
       without,
       steps.map((s) => (s === install ? { ...s, run: s.run?.replace(" --with-deps", "") } : s)),
@@ -316,13 +319,14 @@ describe("a documentation-only diff runs the documentation checks (spec 167)", (
     expect(scripts.test).toBe("vitest run");
   });
 
-  it("runs exactly the design-tree and spec checks as test:docs", () => {
+  it("runs exactly the design-tree, spec and stages checks as test:docs", () => {
     const script = scripts["test:docs"] ?? "";
     expect(script.startsWith(PREFIX), script).toBe(true);
     const files = script.slice(PREFIX.length).split(" ");
     expect(files).toEqual([
       "tools/scheduler/test/design-tree.test.ts",
       "tools/scheduler/test/spec.test.ts",
+      "tools/scheduler/test/stages.test.ts",
     ]);
     for (const file of files) expect(existsSync(join(root, file)), file).toBe(true);
     expect(files).not.toContain("tools/scheduler/test/e2e-event-kinds.test.ts");
@@ -332,6 +336,7 @@ describe("a documentation-only diff runs the documentation checks (spec 167)", (
     const agents = read("AGENTS.md");
     expect(agents).toContain("pnpm test:docs");
     expect(agents).toContain("git diff --name-only origin/main...HEAD");
+    expect(agents).toContain("the whole suite runs on every other pull request and on every push to `main`");
     expect(agents).toContain("run `pnpm test` from the repo root before claiming any task done");
   });
 
