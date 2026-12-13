@@ -9,15 +9,13 @@ use crate::tz;
 /// The zone the relay sends for the timezone the store holds: the name and its rule. A name the
 /// tz database no longer has (a release dropped it) is sent as `UTC` and logged.
 fn zone_of(timezone: String) -> Zone {
-    match tz::rule(&timezone) {
-        Some(rule) => Zone { timezone, rule },
-        None => {
-            tracing::warn!(%timezone, "the tz database has no such zone; sending UTC");
-            Zone {
-                timezone: "UTC".into(),
-                rule: "UTC0".into(),
-            }
-        }
+    if let Some(rule) = tz::rule(&timezone) {
+        return Zone { timezone, rule };
+    }
+    tracing::warn!(%timezone, "the tz database has no such zone; sending UTC");
+    Zone {
+        timezone: "UTC".into(),
+        rule: "UTC0".into(),
     }
 }
 

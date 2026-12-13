@@ -6,7 +6,7 @@
 use panelator_wire::api::{TimezoneList, TimezoneZone};
 use panelator_wire::{MAX_TIMEZONE_BYTES, MAX_TZ_RULE_BYTES, is_zone_name};
 
-/// The TZif bytes of the zone `name`, or `None` when the database lacks it.
+/// The `TZif` bytes of the zone `name`, or `None` when the database lacks it.
 fn tzif(name: &str) -> Option<&'static [u8]> {
     // `jiff_tzdb::get` ignores case; a zone name here is exact.
     let (canonical, bytes) = jiff_tzdb::get(name)?;
@@ -19,7 +19,7 @@ pub fn is_zone(name: &str) -> bool {
     is_zone_name(name) && tzif(name).is_some()
 }
 
-/// The rule of the zone `name`: the footer of its TZif data, the text between the last two newline
+/// The rule of the zone `name`: the footer of its `TZif` data, the text between the last two newline
 /// bytes of a file of version 2 or later (RFC 9636). `None` when the zone is unknown, its data is
 /// of version 1 or the footer is missing.
 #[must_use]
@@ -95,7 +95,9 @@ mod tests {
         for entry in index["fixtures"].as_array().unwrap() {
             let file = entry["file"].as_str().unwrap();
             if !(file.starts_with("time-")
-                && file.ends_with(".json")
+                && std::path::Path::new(file)
+                    .extension()
+                    .is_some_and(|e| e == "json")
                 && entry["expect"] == "accept")
             {
                 continue;
