@@ -321,12 +321,16 @@ are items with an unknown class, a body under 200 characters, or a `metric_chang
 previous plan issue of the same agent (the `plan_issue` of its latest `reflection.plan` event) is closed with a link
 to the new one, only when it is open and authored by the App.
 
-A plan of an agent listed in `reflection_bottleneck.agents` (`agents/scheduler.yaml`, default `delivery-reflection`)
-also puts the `bottleneck` label (`labels.bottleneck`) on the issues of its items of kind `bottleneck`, new or
-existing, in the plan's order, while fewer than `reflection_bottleneck.max_open` (default 3) open issues not labelled
-`abandoned` carry it; it skips an issue that is not open, is `abandoned`, or whose label someone other than the App
-removed, and the plan's item lines say `ranked ahead` or why not (spec 223). The shortlist ranks a labelled issue
-inside its kind of work, after the work share and before oldest first. The scheduler never removes the label.
+A plan of an agent with an entry in `reflection_ranking.agents` (`agents/scheduler.yaml`; by default
+`delivery-reflection` with label `bottleneck` and kind `bottleneck`, `meta-reflection` with `ranked:meta` and
+`charter-reflection` with `ranked:charter`, both for every kind, each with `max_open` 3) puts the agent's own label on
+the issues of its items of those kinds, new or existing, in the plan's order, while fewer than `max_open` open issues
+not labelled `abandoned` carry it; it skips an issue that is not open, is `abandoned`, or whose label someone other than
+the App removed, and the plan's item lines say `ranked ahead` or why not (specs 223 and 240). When the cap is reached and
+an item still waits, the label passes from an issue that this plan does not name, that is not `in-progress`, that the App
+labelled (not the maintainer) and for which the later of that labelling and the agent's latest plan that named it is at
+least `hold_days` (default 7) old; the plan then says `Places passed on`. The shortlist ranks an issue carrying any of
+these labels inside its kind of work, after the work share and before oldest first (`issue.eligible` records `ranked_by`).
 
 ## HIL spike measurement (spec 191)
 

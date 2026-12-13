@@ -809,6 +809,21 @@ describe("the reflection's items rank ahead (spec 223 AC-3 to AC-5, spec 240 AC-
     expect(text.split("ranked ahead")[1]!.split("most first.")[0]).not.toMatch(/\d/);
   });
 
+  it("tells each reflection how its items are ranked, naming no number (spec 240 AC-9)", () => {
+    for (const name of ["meta", "charter", "delivery"]) {
+      const text = readFileSync(join(agentsDir, "standing", `${name}-reflection.md`), "utf8");
+      expect(text, name).toContain("ranked ahead");
+      expect(text, name).toContain("existing_issue");
+      const para = text.split("\n\n").find((x) => x.startsWith("Ranking of plan items"))!;
+      expect(para, name).toBeTruthy();
+      expect(para, name).toContain("previous_plans");
+      expect(para, name).toMatch(/week after the last plan that named it/);
+      expect(para, name).not.toMatch(/\d/);
+      if (name !== "delivery") expect(para, name).toContain("ranked ahead of older issues of the same kind of work");
+    }
+    expect(readFileSync(join(agentsDir, "standing", "meta-reflection.md"), "utf8")).toContain("Take no direct actions");
+  });
+
   it("does not re-add a label another account removed, and re-adds one only the App removed (AC-4)", async () => {
     const removed = (actor: string) => [{ label: "bottleneck", actor: "bot", action: "labeled" as const, at: "1" }, { label: "bottleneck", actor, action: "unlabeled" as const, at: "2" }];
     const w = await applyWorld(B, [open(5, { labelEvents: removed("adam26davidson") }), open(6, { labelEvents: removed("bot") })]);
