@@ -51,6 +51,7 @@ async function mockApi(page: Page): Promise<Seen[]> {
       return route.fulfill(
         reply(200, { ...KITCHEN, applied: applied ? { applied_at: applied.applied_at, screen_id: "s1" } : null }),
       );
+    if (path === "/api/v0/boards/b1/timezone") return route.fulfill(reply(200, { timezone: "UTC" }));
     if (path === "/api/v0/widgets") return route.fulfill(reply(200, { widgets: [manifest] }));
     if (path === "/api/v0/boards/b1/screens" && method === "GET")
       return route.fulfill(

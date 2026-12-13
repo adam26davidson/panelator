@@ -5,7 +5,7 @@ import { type Status, statusOf, useDraftStore } from "@/entities/screen";
 import { type Message, SaveMessage, StatusBar, useSaveApply } from "@/features/save-apply";
 import type { AppliedScreen, Board, Screen, ScreenSummary, WidgetManifest } from "@/shared/api";
 import { Connection, type Look, SettingsLink, Tag, WideColumn } from "@/shared/ui";
-import { ScreenEditor, type View } from "@/widgets/screen-editor";
+import { ScreenEditor, type View, type ZoneState } from "@/widgets/screen-editor";
 
 const LEAVE = "Leave this screen? Your unsaved changes will be lost.";
 
@@ -89,6 +89,7 @@ export function EditorScreen({
   initialView = "draft",
   initialLook,
   startAddOpen,
+  zone = { kind: "pending" },
   connectionUnknown = false,
 }: {
   board: Board;
@@ -104,6 +105,8 @@ export function EditorScreen({
   initialView?: View;
   initialLook?: Look;
   startAddOpen?: boolean;
+  /** What the editor knows of the board's timezone (spec 249); pending leaves the preview unlit. */
+  zone?: ZoneState;
   /** The board's last refresh failed: the connection reads unknown until one succeeds. */
   connectionUnknown?: boolean;
 }) {
@@ -176,6 +179,7 @@ export function EditorScreen({
         boardPanel={board.panel}
         boardName={board.name}
         screenName={draft.name}
+        zone={zone}
         view={view}
         onView={setView}
         preview={preview}

@@ -1,14 +1,32 @@
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { useApplied, useBoard } from "@/entities/board";
+import { useApplied, useBoard, useBoardTimezone, useTimezones } from "@/entities/board";
 import { useDraftStore, useScreen, useScreens } from "@/entities/screen";
 import { Guarded } from "@/entities/session";
 import { useCatalogue } from "@/entities/widget";
-import { ApiFailure } from "@/shared/lib";
+import { ApiFailure, zoneOffsetSeconds } from "@/shared/lib";
+import type { ZoneState } from "@/widgets/screen-editor";
 import { EditorScreen } from "./EditorScreen";
 import { FailedRegion, LoadingEditor, NotFoundRegion } from "./EditorStates";
 
 const isNotFound = (e: unknown) => e instanceof ApiFailure && (e.code === "not_found" || e.code === "bad_request");
+
+/**
+ * What the editor knows of the board's zone (spec 249 AC-2 to AC-4): the read, and the zone list only when the
+ * browser does not know the zone.
+ */
+function useZoneState(boardId: string): ZoneState {
+  const read = useBoardTimezone(boardId);
+  const zone = read.data?.timezone;
+  const browserKnows = zone !== undefined && zoneOffsetSeconds(zone, Date.now()) !== null;
+  const list = useTimezones({ enabled: zone !== undefined && !browserKnows });
+  if (read.isError && !read.data) return { kind: "unread", browser: Intl.DateTimeFormat().resolvedOptions().timeZone };
+  if (zone === undefined) return { kind: "pending" };
+  if (browserKnows) return { kind: "board", zone };
+  if (list.isPending) return { kind: "pending" };
+  const entry = list.data?.zones.find((z) => z.name === zone);
+  return entry ? { kind: "board", zone, offsetS: entry.utc_offset_s } : { kind: "unknown", zone };
+}
 
 function Editor({ preview }: { preview: boolean }) {
   const { board: boardId } = useParams({ strict: false }) as { board: string };
@@ -18,6 +36,7 @@ function Editor({ preview }: { preview: boolean }) {
   const screens = useScreens(boardId);
   const applied = useApplied(boardId, Boolean(board.data?.applied));
   const catalogue = useCatalogue();
+  const zone = useZoneState(boardId);
 
   // Which screen: the one asked for, else the applied one, else the first by name; none starts a new draft.
   const list = screens.data ? [...screens.data.screens].sort((a, b) => a.name.localeCompare(b.name)) : undefined;
@@ -76,6 +95,7 @@ function Editor({ preview }: { preview: boolean }) {
       applied={applied.data ?? null}
       catalogue={catalogue.data.widgets}
       preview={preview}
+      zone={zone}
       connectionUnknown={board.isError}
       onSelectScreen={(id) => void navigate({ to: ".", search: { screen: id } as never })}
       onCreated={(id) => void navigate({ to: ".", search: { screen: id } as never, replace: true })}

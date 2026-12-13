@@ -200,6 +200,7 @@ const editorRoutes = (board = BOARD, screens = [screenOf("s1", "Alpha"), screenO
     screens: screens.map(({ config: _c, board_id: _b, created_at: _ca, ...s }) => ({ ...s, applied: false })),
   }),
   "GET /api/v0/widgets": json(200, { widgets: [MANIFEST] }),
+  "GET /api/v0/boards/b1/timezone": json(200, { timezone: "UTC" }),
   ...Object.fromEntries(screens.map((s) => [`GET /api/v0/boards/b1/screens/${s.id}`, json(200, s)])),
 });
 
@@ -262,6 +263,54 @@ describe("which screen the editor edits (AC-6)", () => {
     await renderApp(createAppRouter, "/boards/zzz");
     expect(await screen.findByText("There is no such board or screen")).toBeTruthy();
     expect(screen.getByRole("link", { name: "All boards" }).getAttribute("href")).toBe("/boards");
+  });
+});
+
+describe("the board's timezone read (spec 249 AC-2)", () => {
+  const never: Handler = () => new Promise<Response>(() => undefined) as unknown as Response;
+  it("does not hold the editor while the read is pending, and edits and saves", async () => {
+    serve({
+      ...editorRoutes(),
+      "GET /api/v0/boards/b1/timezone": never,
+      "PUT /api/v0/boards/b1/screens/s1": json(200, screenOf("s1", "Alpha")),
+    });
+    await renderApp(createAppRouter, "/boards/b1");
+    expect(await screen.findByRole("heading", { level: 1, name: "Alpha" })).toBeTruthy();
+    await userEvent.click(await screen.findByRole("button", { name: "+ Add widget" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Add clock 0.1.0" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(requests.some((r) => r.method === "PUT")).toBe(true));
+    expect(document.querySelector("[data-zone-line]")).toBeNull();
+  });
+  it("shows no failed region when the read fails, and says the browser's zone is used", async () => {
+    serve({
+      ...editorRoutes(),
+      "GET /api/v0/boards/b1/timezone": json(503, { error: "unavailable", message: "later" }),
+    });
+    await renderApp(createAppRouter, "/boards/b1");
+    expect(await screen.findByRole("heading", { level: 1, name: "Alpha" })).toBeTruthy();
+    await waitFor(() => expect(document.querySelector("[data-zone-line]")?.textContent).toContain("could not be read"));
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
+    expect(screen.queryByText("There is no such board or screen")).toBeNull();
+  });
+  it("names the board's zone and does not read the zone list while the browser knows it", async () => {
+    serve({ ...editorRoutes(), "GET /api/v0/boards/b1/timezone": json(200, { timezone: "Europe/Berlin" }) });
+    await renderApp(createAppRouter, "/boards/b1");
+    await waitFor(() =>
+      expect(document.querySelector("[data-zone-line]")?.textContent).toBe("Board timezone: Europe/Berlin"),
+    );
+    expect(requests.some((r) => r.path === "/api/v0/timezones")).toBe(false);
+  });
+  it("reads the zone list for a name the browser lacks and says so when the list lacks it too", async () => {
+    serve({
+      ...editorRoutes(),
+      "GET /api/v0/boards/b1/timezone": json(200, { timezone: "Nowhere/Atlantis" }),
+      "GET /api/v0/timezones": json(200, { zones: [{ name: "UTC", utc_offset_s: 0 }] }),
+    });
+    await renderApp(createAppRouter, "/boards/b1");
+    await waitFor(() =>
+      expect(document.querySelector("[data-zone-line]")?.textContent).toContain("Nowhere/Atlantis is not known"),
+    );
   });
 });
 

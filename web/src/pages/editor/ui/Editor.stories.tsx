@@ -4,6 +4,7 @@ import { useDraftStore } from "@/entities/screen";
 import type { Message } from "@/features/save-apply";
 import type { AppliedScreen, Board, Placement, Screen, ScreenConfig, WidgetManifest } from "@/shared/api";
 import { Frame } from "@/shared/ui";
+import type { ZoneState } from "@/widgets/screen-editor";
 import clock from "../../../../../widgets/clock/manifest.json";
 import { EditorScreen } from "./EditorScreen";
 import { FailedRegion, LoadingEditor, NotFoundRegion } from "./EditorStates";
@@ -82,6 +83,7 @@ interface Props {
   view?: "draft" | "applied";
   look?: "led" | "raw";
   board?: Board;
+  zone?: ZoneState;
 }
 
 function Editor({
@@ -95,6 +97,7 @@ function Editor({
   view,
   look,
   board = BOARD,
+  zone = { kind: "board", zone: "Europe/Berlin" },
 }: Props) {
   useState(() => {
     if (problems) setTimeout(() => useDraftStore.getState().setProblems(problems));
@@ -111,6 +114,7 @@ function Editor({
         onSelectScreen={() => undefined}
         onCreated={() => undefined}
         preview={false}
+        zone={zone}
         {...(message ? { initialMessage: message } : {})}
         {...(view ? { initialView: view } : {})}
         {...(look ? { initialLook: look } : {})}
@@ -200,3 +204,16 @@ export const Failed: StoryObj = {
     </Frame>
   ),
 };
+
+/* Spec 249 (design editor-board-zone): the preview's timezone line. */
+export const ZoneDefault: Story = { args: { selected: "clock-2" } };
+export const ZoneApplied: Story = {
+  args: { saved: SCREEN, applied: APPLIED, view: "applied", message: { kind: "sent", at: "2026-12-12T09:14:00Z" } },
+};
+export const ZoneUnknown: Story = {
+  args: { selected: "clock-2", zone: { kind: "unknown", zone: "America/Ciudad_Juarez" } },
+};
+export const ZoneUnread: Story = {
+  args: { selected: "clock-2", zone: { kind: "unread", browser: "America/New_York" } },
+};
+export const ZonePending: Story = { args: { selected: "clock-2", zone: { kind: "pending" } } };
