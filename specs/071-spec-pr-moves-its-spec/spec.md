@@ -123,7 +123,7 @@ is a spec result with verdict `revised`, or a fix result with a `head_sha`,
 whose `spec_path` is present and differs from the line path. The *holders*
 and the *next free number* are spec 065's.
 
-- AC-1. **A held number is reserved before a spec or spec-track fix run.**
+- AC-1. Amended by [251-held-reservation-is-replaced](../251-held-reservation-is-replaced/spec.md) AC-2: a set reservation that another holder now holds is replaced by the next free number. **A held number is reserved before a spec or spec-track fix run.**
   Given a claim entering the spec stage (any mode), or the fix stage on the
   spec track, for an issue whose line path is not on main and whose
   `reserved.spec` is null, when the driver prepares the run (spec 065
