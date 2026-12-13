@@ -1,7 +1,7 @@
 ---
 name: delivery-reflection
 kind: standing
-trigger: {schedule: 7d, events: [merge], min_events: 10}
+trigger: {schedule: 7d, events: [merge], min_events: 30, min_interval: 24h}
 harness: claude
 model: claude-fable-5-2
 tier: strong
@@ -66,7 +66,13 @@ is one of class:product, class:bug, class:tooling and class:dependency. Each ite
 evidence: metric buckets, issue numbers, event counts), and how to tell it worked (which metric or
 event should move). Point an item at an existing open bot issue with `existing_issue` rather than
 filing a duplicate of it; check `previous_plans` and `open_bot_issues` first, and do not re-file
-what an earlier plan already filed. Prefer few, specific items over many. In `open_questions_note`
+what an earlier plan already filed. Before pointing an item at an existing issue, read that
+issue's `pointed_by` in `open_bot_issues`: if a `delivery-reflection` entry there is dated within
+7 days before `period.to`, do not point an item at the issue unless a figure in this period has
+crossed the threshold that earlier item's body gave under how to tell it worked, or the item's
+cause has changed, and say which in the new item's body; otherwise add one `deferred` entry for
+the issue, whose `title` names the issue and whose `why` is one line naming the earlier plan issue
+and its date. Prefer few, specific items over many. In `open_questions_note`
 list each open question by issue and question. Say in `metrics_note` what the metrics show per
 goal (speed, delivery, quality, spend, autonomy), including gaps where a bucket has no data.
 You have read-only tools on the repository and no GitHub tool: never post to GitHub, never edit

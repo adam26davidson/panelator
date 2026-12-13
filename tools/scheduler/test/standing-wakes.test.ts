@@ -140,6 +140,15 @@ describe('eventsWake min_events (spec 028 AC-4)',()=>{
  it('is not due at nine merges and is due at ten',()=>{expect(eventsWake(st(9),now,0,10)).toBe(false);expect(eventsWake(st(10),now,0,10)).toBe(true);});
  it('defaults to one event, and the retry after a failure runs with what is pending',()=>{expect(eventsWake(st(1),now,0)).toBe(true);expect(eventsWake(st(9,1),now,0,10)).toBe(true);});
 });
+describe('eventsWake min_interval (spec 239 AC-2)',()=>{
+ const H=3600000;
+ const st=(over:Partial<AgentState>={}):AgentState=>({last_run:{at:'2026-10-01T00:00:00.000Z',run_id:'r',outcome:'ok'},next_run:null,paused:false,paused_by:null,pending_events:Array.from({length:30},()=>({event:'merge',payload:{},at:'x'})),failures:0,...over});
+ const at=(h:number)=>Date.parse('2026-10-01T00:00:00Z')+h*H;
+ it('holds events until the interval has passed',()=>{expect(eventsWake(st(),at(23),0,30,24*H)).toBe(false);expect(eventsWake(st(),at(24),0,30,24*H)).toBe(true);});
+ it('does not hold without a last run, or the retry',()=>{expect(eventsWake(st({last_run:null}),at(1),0,30,24*H)).toBe(true);expect(eventsWake(st({failures:1}),at(1),0,30,24*H)).toBe(true);});
+ it('an urgent event does not bypass it',()=>{expect(eventsWake(st({pending_events:[{event:'maintainer_reply',payload:{},at:'x'}]}),at(1),0,1,24*H)).toBe(false);});
+ it('without an interval nothing changes',()=>{expect(eventsWake(st(),at(1),0,30)).toBe(true);});
+});
 describe('eventsWake (spec 025 AC-12 to AC-14)',()=>{
  const H=3600000;
  const state=(over:Partial<AgentState>):AgentState=>({last_run:{at:'2026-10-01T00:00:00.000Z',run_id:'r',outcome:'ok'},next_run:null,paused:false,paused_by:null,pending_events:[{event:'finding_queued',payload:{},at:'x'}],failures:0,...over});
@@ -155,6 +164,28 @@ describe('eventsWake (spec 025 AC-12 to AC-14)',()=>{
   expect(wakes({pending_events:[{event:'finding_queued',payload:{},at:'x'},{event,payload:{},at:'x'}]})).toBe(true);
  });
  it('only finding_queued is debounced',()=>{expect(DEBOUNCED_EVENTS).toEqual(['finding_queued']);});
+});
+describe('trigger.min_interval through tick (spec 239 AC-2)',()=>{
+ const decided={summary:'ok',decisions:[{ref:'1',outcome:'discard',reason:'no'}]};
+ const setup=async(nextRun:string|null)=>{
+  const w=await standingWorld({[FILER]:[decided]});
+  w.registry[FILER]={...w.registry[FILER]!,trigger:{schedule:'7d',events:['merge'],min_events:1,min_interval:'24h'}};
+  for(const n of Object.keys(w.registry).filter(n=>n!==FILER))await writeAgentState(w.paths,n,{...(await readAgentState(w.paths,n))!,paused:true});
+  const pending=[{event:'merge',payload:{},at:'2026-10-01T00:00:00.000Z'}];
+  await writeAgentState(w.paths,FILER,{...(await readAgentState(w.paths,FILER))!,last_run:{at:'2026-10-01T00:00:00.000Z',run_id:'r',outcome:'ok'},next_run:nextRun,pending_events:pending,failures:0});
+  w.setNow(new Date('2026-10-01T01:00:00Z'));
+  return w;
+ };
+ it('an agent held by its interval with next_run in the future starts no run and keeps its events',async()=>{
+  const w=await setup('2026-10-08T00:00:00.000Z');await tick(w);
+  expect(filerRuns(w)).toHaveLength(0);expect((await readAgentState(w.paths,FILER))?.pending_events).toHaveLength(1);
+  w.setNow(new Date('2026-10-02T00:01:00Z'));await tick(w);
+  expect(filerRuns(w)).toHaveLength(1);
+ },30000);
+ it('an agent held by its interval whose next_run has passed is due',async()=>{
+  const w=await setup('2026-10-01T00:30:00.000Z');await tick(w);
+  expect(filerRuns(w)).toHaveLength(1);
+ },30000);
 });
 describe('the event debounce through tick (spec 025 AC-12 to AC-15)',()=>{
  // The fixture's hourly operator agent, and the 6-hourly infra health agent, would take the one slot at these times.
