@@ -9,3 +9,14 @@ const meta = {
 export default meta;
 
 export const Default: StoryObj<typeof meta> = {};
+export const WithAccountControl: StoryObj<typeof meta> = {
+  args: {
+    accountControl: (
+      <nav aria-label="Account" className="ml-auto">
+        <a href="/login" className="inline-flex min-h-tap items-center px-2 font-semibold text-text no-underline">
+          Sign in
+        </a>
+      </nav>
+    ),
+  },
+};

@@ -1,4 +1,10 @@
+export { BackLink } from "./back-link";
 export { Button, ButtonLink } from "./button";
+export { ConfirmDialog } from "./confirm-dialog";
+export { Fact, FactList } from "./fact-list";
+export { FailedState } from "./failed-state";
+export { Field } from "./field";
+export { FormColumn } from "./form-column";
 export { Frame } from "./frame";
 export { LedPanel, type LedPanelHandle, type Look, useLook } from "./led-panel";
 export { Connection, Dot, Tag } from "./marks";
@@ -6,5 +12,6 @@ export { Message } from "./message";
 export { PageHeading } from "./page-heading";
 export { type PanelSize, PanelView } from "./panel-view";
 export { ReadingColumn } from "./reading-column";
+export { SectionHeading } from "./section-heading";
 export { Segmented } from "./segmented";
 export { GroupHeading, WideColumn } from "./wide-column";

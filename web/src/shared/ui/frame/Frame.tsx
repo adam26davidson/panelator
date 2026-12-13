@@ -25,12 +25,12 @@ function Mark() {
 
 /**
  * The frame every screen is shown inside: a banner with the product's name as the link home, and the main region.
- * Primary navigation and the account control go in the band when something exists for them to lead to.
+ * The slot at the band's end holds the account control (spec 241 AC-3); the band keeps its height when it is empty.
  */
-export function Frame({ children }: { children: ReactNode }) {
+export function Frame({ children, accountControl }: { children: ReactNode; accountControl?: ReactNode }) {
   return (
-    <div className="flex min-h-screen flex-col bg-bg font-sans text-base font-normal leading-normal text-text">
-      <header className="flex h-band flex-none items-center gap-6 border-b-(length:--line) border-border bg-surface px-4 tablet:h-band-wide tablet:px-6 desktop:px-8">
+    <div className="relative flex min-h-screen flex-col bg-bg font-sans text-base font-normal leading-normal text-text">
+      <header className="relative flex h-band flex-none items-center gap-6 border-b-(length:--line) border-border bg-surface px-4 tablet:h-band-wide tablet:px-6 desktop:px-8">
         <Link
           to="/"
           className="group -ml-1 inline-flex min-h-tap items-center gap-2 rounded-sm px-1 text-lg font-bold leading-tight text-text no-underline"
@@ -38,6 +38,7 @@ export function Frame({ children }: { children: ReactNode }) {
           <Mark />
           <span>panelator</span>
         </Link>
+        {accountControl}
       </header>
       <main className="block min-w-0 flex-1">{children}</main>
     </div>

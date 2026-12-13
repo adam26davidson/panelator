@@ -31,6 +31,8 @@
   --color-placement: #e9edf2;
   --color-hatch: #606a7a;
   --color-warn: #f5c26b;
+  /* spec 241: the type-to-confirm dialog's backdrop, black at 72% */
+  --color-backdrop: #000000b8;
 
   /* type */
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -80,6 +82,9 @@
   --size-control: 120px;
   /* spec 230: the layers-and-inspector column beside the panel */
   --size-inspector: 384px;
+  /* spec 241: the column of a form screen, and the type-to-confirm dialog from 720px */
+  --size-form: 440px;
+  --size-dialog: 520px;
 
   --line: 1px;
   --line-focus: 2px;
@@ -107,6 +112,8 @@
   --spacing-side: var(--size-side);
   --spacing-control: var(--size-control);
   --spacing-inspector: var(--size-inspector);
+  --container-form: var(--size-form);
+  --container-dialog: var(--size-dialog);
 }
 
 @layer base {
