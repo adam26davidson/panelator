@@ -106,6 +106,8 @@ add_custom_command(OUTPUT ${TABLES_C} ${GOLDEN_H}
   COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_tables.py --conformance ${ROOT}/sdk/conformance --live spike
           --widget clock=${ROOT}/widgets/clock/manifest.json --out ${TABLES_C} --golden ${GOLDEN_H} ${MODULE_ARGS}
   DEPENDS ${FIRMWARE}/scripts/gen_tables.py ${ROOT}/widgets/clock/manifest.json ${MODULE_FILES} VERBATIM)
+# One target runs the generator, so parallel builds of the tests that use its output do not each run it.
+add_custom_target(pn_tables_gen DEPENDS ${TABLES_C} ${GOLDEN_H})
 
 add_executable(test_panelator_core test_panelator_core.c)
 target_link_libraries(test_panelator_core PRIVATE panelator_core unity)
@@ -137,22 +139,26 @@ add_custom_command(OUTPUT ${FIXTURE_TABLES_C}
   COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_fixture_tables.py --fixtures ${FIXTURE_DIR} --vectors ${SCENE_VECTORS} --tz-vectors ${TZ_VECTORS}
           --out ${FIXTURE_TABLES_C}
   DEPENDS ${FIRMWARE}/scripts/gen_fixture_tables.py ${FIXTURE_FILES} ${SCENE_VECTORS} ${TZ_VECTORS} VERBATIM)
+add_custom_target(fixture_tables_gen DEPENDS ${FIXTURE_TABLES_C})
 add_executable(test_messages test_messages.c ${FIXTURE_TABLES_C})
 target_include_directories(test_messages PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(test_messages PRIVATE panelator_core unity)
 target_compile_options(test_messages PRIVATE ${OURS})
+add_dependencies(test_messages fixture_tables_gen)
 add_test(NAME messages COMMAND test_messages)
 
 add_executable(test_time test_time.c ${FIXTURE_TABLES_C})
 target_include_directories(test_time PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(test_time PRIVATE panelator_core unity)
 target_compile_options(test_time PRIVATE ${OURS})
+add_dependencies(test_time fixture_tables_gen)
 add_test(NAME time COMMAND test_time)
 
 add_executable(test_codec test_codec.c ${FIXTURE_TABLES_C})
 target_include_directories(test_codec PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(test_codec PRIVATE panelator_core unity)
 target_compile_options(test_codec PRIVATE ${OURS})
+add_dependencies(test_codec fixture_tables_gen)
 add_test(NAME codec COMMAND test_codec)
 
 add_executable(test_provisioning test_provisioning.c)
@@ -182,6 +188,7 @@ target_compile_definitions(test_widget_host PRIVATE _POSIX_C_SOURCE=200809L)
 target_include_directories(test_widget_host PRIVATE ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(test_widget_host PRIVATE widget_host unity)
 target_compile_options(test_widget_host PRIVATE ${OURS})
+add_dependencies(test_widget_host pn_tables_gen)
 add_test(NAME widget_host COMMAND test_widget_host)
 
 add_executable(test_screen_scene test_screen_scene.c host_platform.c ${TABLES_C} ${FIXTURE_TABLES_C})
@@ -189,6 +196,7 @@ target_compile_definitions(test_screen_scene PRIVATE _POSIX_C_SOURCE=200809L)
 target_include_directories(test_screen_scene PRIVATE ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(test_screen_scene PRIVATE widget_host unity)
 target_compile_options(test_screen_scene PRIVATE ${OURS})
+add_dependencies(test_screen_scene pn_tables_gen fixture_tables_gen)
 add_test(NAME screen_scene COMMAND test_screen_scene)
 
 add_test(NAME gen_tables COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_gen_tables.py)
