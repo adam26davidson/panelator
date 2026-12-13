@@ -68,7 +68,8 @@ chosen ── Save timezone ──▶ (Saving…) ─┬─▶ saved           (
                                        ├─▶ invalid at the picker, with Load again for the list
                                        ├─▶ signed out at the picker (spec 241 AC-6's message)
                                        └─▶ not_found: the page's board read again ─▶ spec 241's not-found state
-utc-hint ── Use Europe/Berlin ──▶ (Using…) ─▶ saved / saved-offline / the same failures, shown in the hint
+utc-hint ── Use Europe/Berlin ──▶ (Saving…) ─▶ saved / saved-offline / the same failures as Save timezone,
+                                               shown at the picker with the choice set to Europe/Berlin (chosen)
 save-failed ── Save timezone ──▶ (Saving…) ─▶ as above
 saved / saved-offline ── the choice changes ──▶ the notice goes, chosen
 any state ── unauthenticated on a read ──▶ /login?notice=expired (spec 241 AC-6)
@@ -100,9 +101,13 @@ not a choice of the list, so `Save timezone` stays off until a zone is chosen.
 **`utc-hint`.** An info message (the app's `Message`, tone `info`, `role=status`) between the
 facts and the picker. Title `This board shows UTC`; body `Your browser is in Europe/Berlin
 (UTC+01:00), where it is 14:05, Sun 13 Dec now. Set the board's clock to it?`, the zone name
-semibold; a primary button `Use Europe/Berlin`. While it saves the button reads `Using…` and is
-disabled, and the picker's `Save timezone` is disabled too. A failure of `Use <zone>` is shown in
-the hint, under its body, in the form of the picker's failure below.
+semibold; a primary button `Use Europe/Berlin`. While it saves the button reads `Saving…` and is
+disabled, and the picker's `Save timezone` is disabled too. A failure of `Use <zone>` is not shown
+in the hint: the choice becomes the hint's zone (the input holds `Europe/Berlin` and `Europe/Berlin`
+is shown beside the picker as in `chosen`), and the failure is shown at the picker in the form of
+the picker's failure below, the same for each answer as a press of `Save timezone` (with
+`Load again` for `invalid`). `Save timezone` and `Cancel` are then shown, so pressing
+`Save timezone` retries it; the hint stays while the board is on `UTC`.
 
 **The picker.** Label `Timezone` (semibold, the field label of spec 241), hint under it in the
 muted colour: `To change it, search by city or region, like new york or berlin.` The input,
