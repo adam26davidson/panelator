@@ -171,3 +171,14 @@ describe("applyRequestAnswer (spec 099 AC-5)", () => {
 });
 
 }
+
+import { withReply as withReply254 } from "../src/chain/question.ts";
+describe("withReply (spec 254 AC-6)", () => {
+  it("keeps the whole reply beside the verdict, and nothing for a bare word", () => {
+    expect(withReply254("done (verified)", "Done")).toBe("done (verified)");
+    expect(withReply254("done (verified)", " Done. ")).toBe("done (verified)");
+    expect(withReply254("done (verified)", "done. I renewed the login; run aws sts get-caller-identity first.\n")).toBe(
+      "done (verified)\n\nThe maintainer's reply: done. I renewed the login; run aws sts get-caller-identity first.",
+    );
+  });
+});

@@ -64,3 +64,14 @@ export interface IssueComment {
   at: string;
   body: string;
 }
+
+/** Spec 254: a comment as it stands now, with who edited it (`editors` holds null for an editor GitHub no longer reports). */
+export interface CommentAsItStands {
+  id: number;
+  author: string;
+  body: string;
+  lastEditedAt: string | null;
+  editors: (string | null)[];
+  deletedBy: string[];
+  editCount: number;
+}

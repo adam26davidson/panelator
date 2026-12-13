@@ -274,6 +274,17 @@ describe("spec 006 calls", () => {
     expect(await c.issueComment(7)).toEqual({ id: 7, author: "a", at: "2026-10-20T00:00:00Z", body: "x" });
     expect(await c.issueComment(8)).toBeNull();
   });
+  it("commentAsItStands maps the REST node and GraphQL history, null on 404, throws on 500", async () => {
+    const { c } = client([
+      { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/7$/, reply: () => ({ body: { id: 7, node_id: "N7" } }) },
+      { method: "POST", path: /^\/graphql$/, reply: () => ({ body: { data: { node: { author: { login: "a" }, body: "b", lastEditedAt: "2026-11-22T10:31:00Z", userContentEdits: { totalCount: 2, nodes: [{ editor: { login: "a" }, deletedBy: null }, { editor: null, deletedBy: { login: "z" } }] } } } } }) },
+      { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/8$/, reply: () => ({ status: 404, body: { message: "Not Found" } }) },
+      { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/9$/, reply: () => ({ status: 500, body: { message: "x" } }) },
+    ]);
+    expect(await c.commentAsItStands(7)).toEqual({ id: 7, author: "a", body: "b", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["a", null], deletedBy: ["z"], editCount: 2 });
+    expect(await c.commentAsItStands(8)).toBeNull();
+    await expect(c.commentAsItStands(9)).rejects.toThrow();
+  }, 30_000);
   it("closes a PR, sets an issue body, and deletes a branch tolerating 404 and 422", async () => {
     const { c, gh } = client([
       { method: "PATCH", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: {} }) },
