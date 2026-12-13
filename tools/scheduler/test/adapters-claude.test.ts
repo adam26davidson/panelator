@@ -177,6 +177,11 @@ describe("claudeAdapter.usage (AC-24)", () => {
       };
       expect(claudeAdapter.usage([init, worked])).toMatchObject({ cost_usd: 0.9464855, output_tokens: 5983 });
     });
+    it("a resumed run's results of 0.2 and 0.1 cost 0.3 whatever total_cost_usd says (spec 253 AC-1)", () => {
+      const a = { type: "result", subtype: "success", total_cost_usd: 9, usage: { output_tokens: 10 }, model_usage_since_last_result: { m: { costUSD: 0.2 } } };
+      const b = { type: "result", subtype: "success", total_cost_usd: 9.1, usage: { output_tokens: 10 }, model_usage_since_last_result: { m: { costUSD: 0.1 } } };
+      expect(claudeAdapter.usage([init, a, b]).cost_usd).toBeCloseTo(0.3, 10);
+    });
     it("sums every result of the run, across models", () => {
       const a = { type: "result", subtype: "success", total_cost_usd: 2.5, usage: { output_tokens: 10 }, model_usage_since_last_result: { "claude-fable-5-2": { costUSD: 0.25 } } };
       const b = { type: "result", subtype: "success", total_cost_usd: 3, usage: { output_tokens: 10 }, model_usage_since_last_result: { "claude-fable-5-2": { costUSD: 0.2 }, "claude-haiku-5-5": { costUSD: 0.05 } } };
