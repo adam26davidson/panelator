@@ -1,0 +1,33 @@
+name: chain_hours
+goal: speed
+description: Median hours from an issue's first claim to its final merge, less maintainer pauses
+unit: hours
+direction: lower
+introduced: 2026-12-13
+rationale: >-
+  The time from an issue's first claim to its final merge is what the pipeline itself takes once the
+  queue is behind it. The maintainer's pauses, from pause.started to pause.ended, are left out,
+  because they are the maintainer's time and maintainer_wait_hours measures them. Quota postponements
+  and scheduler downtime stay in, and postponed_hours and scheduler_idle_hours say how much of the
+  value they are. A median over the issues merged in the week is used. It drives the delivery
+  reflection's bottleneck question: with eligible_to_claimed_days beside it, it splits
+  issue_to_merge_days into queue and chain.
+query: |-
+  WITH m AS (
+      SELECT e.issue, e.at AS merged_at, date(e.at, 'weekday 0', '-6 days') AS bucket FROM events e
+      WHERE e.kind = 'merge' AND e.issue IS NOT NULL AND e.at >= :from AND e.at < :to
+        AND NOT EXISTS (SELECT 1 FROM events x WHERE x.kind = 'merge' AND x.issue = e.issue AND x.at > e.at AND x.at < :to)),
+    c AS (SELECT issue, min(at) AS claimed_at FROM events WHERE kind = 'issue.claimed' AND issue IS NOT NULL GROUP BY issue),
+    p AS (
+      SELECT s.issue, s.at AS started,
+             (SELECT min(e.at) FROM events e WHERE e.kind = 'pause.ended' AND e.issue = s.issue AND e.at >= s.at) AS ended
+      FROM events s WHERE s.kind = 'pause.started' AND s.issue IS NOT NULL),
+    d AS (
+      SELECT m.bucket AS bucket,
+             (julianday(m.merged_at) - julianday(c.claimed_at)
+              - coalesce((SELECT sum(max(0, julianday(min(coalesce(p.ended, m.merged_at), m.merged_at)) - julianday(max(p.started, c.claimed_at))))
+                          FROM p WHERE p.issue = m.issue), 0)) * 24 AS v
+      FROM m JOIN c ON c.issue = m.issue AND c.claimed_at <= m.merged_at),
+    x AS (
+      SELECT bucket, v, row_number() OVER (PARTITION BY bucket ORDER BY v) AS rn, count(*) OVER (PARTITION BY bucket) AS c FROM d)
+    SELECT bucket, avg(v) AS value, c AS n FROM x WHERE rn IN ((c + 1) / 2, (c + 2) / 2) GROUP BY bucket

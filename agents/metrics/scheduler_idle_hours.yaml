@@ -1,0 +1,21 @@
+name: scheduler_idle_hours
+goal: speed
+description: Hours per week with no slots.sample for more than ten minutes
+unit: hours
+direction: lower
+introduced: 2026-12-13
+rationale: >-
+  While the scheduler is not running, no issue moves, and until now that time showed only as a hole in
+  slots.sample. The scheduler records slots.sample on every tick, every 45 seconds by default, so a
+  gap of more than ten minutes between two samples is time the scheduler was stopped, asleep or stuck.
+  This sums, per week, the hours of every such gap, in the week of the sample that ends it, and n
+  counts the gaps. It drives the host's upkeep: a rise says the host or the service needs attention
+  before any stage does.
+query: |-
+  WITH s AS (
+      SELECT at, lag(at) OVER (ORDER BY at) AS prev FROM events WHERE kind = 'slots.sample' AND at < :to),
+    g AS (
+      SELECT date(at, 'weekday 0', '-6 days') AS bucket,
+             CASE WHEN round((julianday(at) - julianday(prev)) * 86400000) > 600000 THEN (julianday(at) - julianday(prev)) * 24 END AS v
+      FROM s WHERE at >= :from)
+    SELECT bucket, coalesce(sum(v), 0) AS value, count(v) AS n FROM g GROUP BY bucket

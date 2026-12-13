@@ -1,0 +1,26 @@
+name: maintainer_wait_hours
+goal: speed
+description: Median hours from a question's sending to its answer
+unit: hours
+direction: lower
+introduced: 2026-12-13
+rationale: >-
+  A question sent to the maintainer stops its issue until the answer arrives, and the charter asks
+  that the maintainer be needed only for decisions that are really theirs. This measures how long that
+  stop lasts: for each question answered in the week, the hours from its sent entry to its answered
+  entry, matched by the question comment. A median is used. It drives how questions are delivered and
+  reminded (the Telegram channel and the reminder interval), and, beside questions_per_week, whether
+  the number of pauses or their length is what costs delivery time.
+query: |-
+  WITH s AS (
+      SELECT json_extract(payload, '$.question_comment_id') AS q, min(at) AS sent_at FROM events
+      WHERE kind = 'question' AND json_extract(payload, '$.event') = 'sent' AND json_extract(payload, '$.question_comment_id') IS NOT NULL GROUP BY q),
+    a AS (
+      SELECT json_extract(payload, '$.question_comment_id') AS q, min(at) AS answered_at FROM events
+      WHERE kind = 'question' AND json_extract(payload, '$.event') = 'answered' AND at < :to AND json_extract(payload, '$.question_comment_id') IS NOT NULL GROUP BY q),
+    d AS (
+      SELECT date(a.answered_at, 'weekday 0', '-6 days') AS bucket, (julianday(a.answered_at) - julianday(s.sent_at)) * 24 AS v
+      FROM a JOIN s ON s.q = a.q AND s.sent_at <= a.answered_at WHERE a.answered_at >= :from),
+    x AS (
+      SELECT bucket, v, row_number() OVER (PARTITION BY bucket ORDER BY v) AS rn, count(*) OVER (PARTITION BY bucket) AS c FROM d)
+    SELECT bucket, avg(v) AS value, c AS n FROM x WHERE rn IN ((c + 1) / 2, (c + 2) / 2) GROUP BY bucket

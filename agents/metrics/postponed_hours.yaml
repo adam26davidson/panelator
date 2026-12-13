@@ -1,0 +1,24 @@
+name: postponed_hours
+goal: speed
+description: Mean hours a merged issue spent postponed in the waiting stage
+unit: hours
+direction: lower
+introduced: 2026-12-13
+rationale: >-
+  A chain postponed for a usage limit or a network failure sits in the waiting stage until it may run
+  again, and that time is spent neither by an agent nor by the maintainer. For each issue merged in
+  the week, this sums the hours from each chain.transition into waiting to the issue's next
+  transition, and averages over all the week's merged issues, counting those that never waited as
+  zero, so the value is the postponement each merge carried. It drives the slot count, the model tiers
+  and the quota fallbacks: a rise says the runs outgrow the quota.
+query: |-
+  WITH m AS (
+      SELECT e.issue, e.at AS merged_at, date(e.at, 'weekday 0', '-6 days') AS bucket FROM events e
+      WHERE e.kind = 'merge' AND e.issue IS NOT NULL AND e.at >= :from AND e.at < :to
+        AND NOT EXISTS (SELECT 1 FROM events x WHERE x.kind = 'merge' AND x.issue = e.issue AND x.at > e.at AND x.at < :to)),
+    t AS (
+      SELECT m.issue, m.bucket, m.merged_at, json_extract(e.payload, '$.to') AS stage, e.at,
+             coalesce(lead(e.at) OVER (PARTITION BY e.issue ORDER BY e.at, e.id), m.merged_at) AS until
+      FROM m JOIN events e ON e.kind = 'chain.transition' AND e.issue = m.issue AND e.at <= m.merged_at),
+    w AS (SELECT issue, sum((julianday(until) - julianday(at)) * 24) AS v FROM t WHERE stage = 'waiting' GROUP BY issue)
+    SELECT m.bucket AS bucket, avg(coalesce(w.v, 0)) AS value, count(*) AS n FROM m LEFT JOIN w ON w.issue = m.issue GROUP BY m.bucket
