@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spec 249 design tokens: the editor's preview in the board's timezone</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --color-bg: #0e1116; --color-surface: #161b22; --color-text: #e9edf2; --color-muted: #a7b1be;
+    --color-accent: #6cb6ff; --color-warn: #f5c26b; --color-border: #2b3340; --color-border-strong: #7d8896;
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --text-sm: 14px; --text-base: 16px; --leading-normal: 1.55;
+    --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px;
+    --line: 1px; --line-focus: 2px;
+  }
+  body { margin: 0; padding: var(--space-8); background: var(--color-bg); color: var(--color-text);
+    font-family: var(--font-sans); font-size: var(--text-base); line-height: var(--leading-normal); color-scheme: dark; }
+  p { max-width: 680px; }
+  table { border-collapse: collapse; margin: 0 0 var(--space-4); }
+  th, td { text-align: left; padding: var(--space-2) var(--space-6) var(--space-2) 0;
+    border-bottom: var(--line) solid var(--color-border); vertical-align: top; }
+  th { font-size: var(--text-sm); color: var(--color-muted); font-weight: 600; }
+  code { font-family: var(--font-mono); font-size: var(--text-sm); }
+  .line { font-size: var(--text-sm); color: var(--color-muted); }
+  .line b { font-family: var(--font-mono); color: var(--color-text); }
+  .warn { font-size: var(--text-sm); color: var(--color-text); display: flex; gap: var(--space-2); }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--color-warn); flex: none; margin-top: 5px;
+    box-sizing: border-box; border: var(--line-focus) solid var(--color-warn); }
+</style>
+</head>
+<body>
+<h1>Spec 249 design tokens</h1>
+<p>This design adds no token. The line about the preview's timezone uses the app's one token set
+(<code>web/src/app/styles.css</code>: spec 112's tokens with the additions of specs 115, 230, 241 and 248), every
+name and value unchanged; spec 230's <code>tokens.html</code> lists the editor's tokens in full. The stories load the
+app's stylesheet through <code>design.css</code>. The theme is dark only.</p>
+
+<h2>The line, as drawn</h2>
+<p class="line">Board timezone: <b>Europe/Berlin</b></p>
+<p class="warn"><span class="dot"></span><span>The board's timezone could not be read, so the preview shows your
+browser's timezone, <b>America/New_York</b>. Open the editor again to retry.</span></p>
+
+<h2>Tokens the line uses</h2>
+<table>
+<tr><th>Token</th><th>Value</th><th>Used for</th></tr>
+<tr><td><code>--color-muted</code></td><td><code>#a7b1be</code></td><td>the label <code>Board timezone:</code></td></tr>
+<tr><td><code>--color-text</code></td><td><code>#e9edf2</code></td><td>the zone's name; the whole of a fallback sentence</td></tr>
+<tr><td><code>--color-warn</code></td><td><code>#f5c26b</code></td><td>the 12px dot before a fallback sentence (spec 230's <code>Dot</code>, look <code>warn</code>, decorative)</td></tr>
+<tr><td><code>--font-sans</code>, <code>--font-mono</code></td><td>system stacks</td><td>the sentence; the zone's name (semibold, as IANA names are code)</td></tr>
+<tr><td><code>--text-sm</code>, <code>--leading-normal</code></td><td>14px, 1.55</td><td>the line, as the editor's other notes under the switches</td></tr>
+<tr><td><code>--space-2</code></td><td>8px</td><td>the dot's gap to the sentence; the gap from the switches' row to a fallback sentence (tablet up)</td></tr>
+<tr><td><code>--space-3</code></td><td>12px</td><td>the gap between the switch, the line and the look switch on mobile</td></tr>
+<tr><td><code>--space-6</code></td><td>24px</td><td>the gap between the three cells of the switches' row from 720px</td></tr>
+</table>
+
+<h2>Contrast</h2>
+<table>
+<tr><th>Pair</th><th>Ratio</th><th>Where</th></tr>
+<tr><td><code>--color-muted</code> on <code>--color-bg</code></td><td>8.7:1</td><td><code>Board timezone:</code></td></tr>
+<tr><td><code>--color-text</code> on <code>--color-bg</code></td><td>16.1:1</td><td>the zone's name; the fallback sentences</td></tr>
+<tr><td><code>--color-warn</code> on <code>--color-bg</code></td><td>11.5:1</td><td>the dot (non-text, 3:1 needed; the words carry the meaning)</td></tr>
+</table>
+
+<h2>Breakpoints</h2>
+<table>
+<tr><th>Width</th><th>Rendered at</th><th>The line</th></tr>
+<tr><td>under 720px</td><td>390 × 844</td><td>its own row under the full-width <code>Draft</code>/<code>Applied</code> switch, at the column's width, above the look switch</td></tr>
+<tr><td>720px (<code>--bp-tablet</code>) up</td><td>820 × 1180, 1440 × 900</td><td>the switches' row is a grid <code>auto 1fr auto</code>: the board's zone in the middle cell (wrapping inside it if a name is long); a fallback sentence on the row under the switches, across all three cells</td></tr>
+</table>
+</body>
+</html>
