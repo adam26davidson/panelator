@@ -1,6 +1,8 @@
-import { createRoute } from "@tanstack/react-router";
-import { screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRoute, RouterProvider } from "@tanstack/react-router";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderApp } from "@/shared/lib";
 import { createAppRouter, createAppRouterWith } from "./router";
@@ -164,15 +166,27 @@ const json =
   () =>
     new Response(JSON.stringify(body), { status });
 let requests: { method: string; path: string; body?: unknown }[];
+let accountReads = 0;
+const ACCOUNT = {
+  id: "a1",
+  email: "ada@example.com",
+  created_at: "2026-12-02T10:00:00Z",
+  logins: ["email"],
+};
+const SIGNED_IN: Record<string, Handler> = { "GET /api/v0/account": json(200, ACCOUNT) };
 
+/** Serves `routes` with the account signed in (spec 241 AC-2) unless a route says otherwise; account reads are counted, not listed. */
 function serve(routes: Record<string, Handler>) {
   requests = [];
+  accountReads = 0;
+  routes = { ...SIGNED_IN, ...routes };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       const body = init?.body ? JSON.parse(init.body as string) : undefined;
-      requests.push({ method, path, ...(body === undefined ? {} : { body }) });
+      if (method === "GET" && path === "/api/v0/account") accountReads += 1;
+      else requests.push({ method, path, ...(body === undefined ? {} : { body }) });
       const handler = routes[`${method} ${path}`];
       return handler
         ? handler(body)
@@ -208,7 +222,7 @@ describe("the boards page (AC-5)", () => {
   it("shows empty, and failed with a control that loads again", async () => {
     serve({ "GET /api/v0/boards": json(200, { boards: [] }) });
     const { unmount } = await renderApp(createAppRouter, "/boards");
-    expect(await screen.findByText("No boards yet")).toBeTruthy();
+    expect(await screen.findByText("No boards in this account yet")).toBeTruthy();
     unmount();
     serve({ "GET /api/v0/boards": () => new Response("<html>", { status: 502, statusText: "Bad Gateway" }) });
     await renderApp(createAppRouter, "/boards");
@@ -299,5 +313,545 @@ describe("nothing else changes the board (AC-19)", () => {
     expect(requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`)).toEqual([
       "PUT /api/v0/boards/b1/screens/s2",
     ]);
+  });
+});
+
+// Spec 241: the session, login, claiming, board settings and the account, against the same mocked `fetch`.
+const UNAUTH = json(401, { error: "unauthenticated", message: "Sign in first." });
+const DOWN = () => new Response("<html>", { status: 502, statusText: "Bad Gateway" });
+const BOARDS = { "GET /api/v0/boards": json(200, { boards: [BOARD] }) };
+const PROBLEM = (pointer: string, message: string) =>
+  json(422, { error: "invalid", message: "bad", problems: [{ pointer, message }] });
+
+describe("guarded pages (spec 241 AC-2)", () => {
+  const PAGES: [string, string][] = [
+    ["/boards", "Boards"],
+    ["/boards/claim", "Claim a board"],
+    ["/boards/b1/settings", "kitchen"],
+    ["/account", "Your account"],
+  ];
+  it.each([...PAGES, ["/boards/b1", "Screen 1"] as [string, string]])(
+    "%s: signed out goes to /login and sends no other call",
+    async (path) => {
+      serve({
+        "GET /api/v0/account": UNAUTH,
+        ...BOARDS,
+        ...editorRoutes(),
+        "GET /api/v0/auth/methods": json(200, { email: true, google: false, github: false }),
+      });
+      const { router } = await renderApp(createAppRouter, path);
+      await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+      expect(requests.filter((r) => r.path !== "/api/v0/auth/methods")).toEqual([]);
+      expect(await screen.findByRole("heading", { level: 1, name: "Sign in" })).toBeTruthy();
+    },
+  );
+  const FAILED: [string, string, string][] = [
+    ["/boards", "This page could not be loaded", "Boards"],
+    ["/boards/claim", "This page could not be loaded", "Claim a board"],
+    ["/boards/b1/settings", "This board could not be loaded", "Board settings"],
+    ["/account", "The account could not be loaded", "Your account"],
+    ["/boards/b1", "This page could not be loaded", "Editor"],
+  ];
+  it.each(FAILED)(
+    "%s: a failed account read shows the page's failed state, and Load again reads it again",
+    async (path, what, heading) => {
+      serve({ "GET /api/v0/account": DOWN, ...BOARDS, ...editorRoutes() });
+      await renderApp(createAppRouter, path);
+      expect(await screen.findByText(what)).toBeTruthy();
+      expect(screen.getByRole("heading", { level: 1, name: heading })).toBeTruthy();
+      expect(requests).toEqual([]);
+      const before = accountReads;
+      await userEvent.click(screen.getByRole("button", { name: "Load again" }));
+      await waitFor(() => expect(accountReads).toBeGreaterThan(before));
+    },
+  );
+  it.each(PAGES)("%s: a session loads the page", async (path, heading) => {
+    serve({ ...BOARDS, ...editorRoutes() });
+    await renderApp(createAppRouter, path);
+    expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeTruthy();
+  });
+  it("sends /login with a session to /boards", async () => {
+    serve({ ...BOARDS, "GET /api/v0/auth/methods": json(200, { email: true, google: false, github: false }) });
+    const { router } = await renderApp(createAppRouter, "/login");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/boards"));
+  });
+});
+
+describe("the band's account control (AC-3)", () => {
+  it("shows Boards, the address and the menu with a session", async () => {
+    serve({ ...BOARDS });
+    await renderApp(createAppRouter, "/");
+    const nav = await screen.findByRole("navigation", { name: "Account" });
+    expect(within(nav).getByRole("link", { name: "Boards" }).getAttribute("href")).toBe("/boards");
+    const address = within(nav).getByRole("link", { name: "ada@example.com" });
+    expect(address.getAttribute("href")).toBe("/account");
+    expect(address.getAttribute("title")).toBe("ada@example.com");
+    const menu = within(nav).getByRole("button", { name: "Menu, signed in as ada@example.com" });
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(menu);
+    expect(menu.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement?.getAttribute("href")).toBe("/account");
+    await userEvent.keyboard("{Escape}");
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(menu);
+  });
+  it("shows Sign in when signed out, and nothing while pending or failed", async () => {
+    serve({ "GET /api/v0/account": UNAUTH });
+    const out = await renderApp(createAppRouter, "/");
+    expect((await screen.findByRole("link", { name: "Sign in" })).getAttribute("href")).toBe("/login");
+    out.unmount();
+    serve({ "GET /api/v0/account": DOWN });
+    await renderApp(createAppRouter, "/");
+    await waitFor(() => expect(accountReads).toBeGreaterThan(0));
+    await screen.findByRole("banner");
+    expect(screen.queryByRole("navigation", { name: "Account" })).toBeNull();
+  });
+});
+
+describe("login (AC-5)", () => {
+  const METHODS = (google: boolean, github: boolean) => ({
+    "GET /api/v0/account": UNAUTH,
+    "GET /api/v0/auth/methods": json(200, { email: true, google, github }),
+  });
+  it("shows GitHub but not Google or the divider when only GitHub is on", async () => {
+    serve(METHODS(false, true));
+    const first = await renderApp(createAppRouter, "/login");
+    const link = await screen.findByRole("link", { name: "Continue with GitHub" });
+    expect(link.getAttribute("href")).toBe("/api/v0/auth/github/start");
+    expect(screen.queryByRole("link", { name: "Continue with Google" })).toBeNull();
+    first.unmount();
+    serve(METHODS(false, false));
+    await renderApp(createAppRouter, "/login");
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Email me a sign-in link" }).length).toBeGreaterThan(0),
+    );
+    expect(screen.queryByText("or")).toBeNull();
+  });
+  it("shows the email form and the failure when the methods read fails", async () => {
+    serve({ "GET /api/v0/account": UNAUTH, "GET /api/v0/auth/methods": DOWN });
+    await renderApp(createAppRouter, "/login");
+    expect(await screen.findByText("Only the email link is available")).toBeTruthy();
+    expect(screen.getByLabelText("Email address")).toBeTruthy();
+  });
+  it.each([
+    ["state", "The sign-in took too long"],
+    ["denied", "The sign-in was cancelled"],
+    ["provider", "The provider could not be reached"],
+    ["no_verified_email", "The provider gave no verified email address"],
+    ["whatever", "The sign-in failed"],
+  ])("explains the error %s", async (error, title) => {
+    serve(METHODS(true, true));
+    await renderApp(createAppRouter, `/login?error=${error}`);
+    expect((await screen.findByText(title)).closest("[role=alert]")).toBeTruthy();
+  });
+  it.each([
+    ["signed-out", "You are signed out."],
+    ["deleted", "Your account was deleted."],
+    ["expired", "Your session ended. Sign in again."],
+  ])("says the notice %s", async (notice, title) => {
+    serve(METHODS(true, true));
+    await renderApp(createAppRouter, `/login?notice=${notice}`);
+    expect((await screen.findByText(title)).closest("[role=status]")).toBeTruthy();
+  });
+  it("checks the address, sends it trimmed, and shows sent with Send again and Use another address", async () => {
+    serve({ ...METHODS(false, false), "POST /api/v0/auth/email": json(202, {}) });
+    await renderApp(createAppRouter, "/login");
+    const field = await screen.findByLabelText("Email address");
+    const send = screen.getByRole("button", { name: "Email me a sign-in link" });
+    await userEvent.type(field, "ada.example.com");
+    await userEvent.click(send);
+    expect(await screen.findByText(/with an @ and a part on each side/)).toBeTruthy();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(requests.some((r) => r.path === "/api/v0/auth/email")).toBe(false);
+    await userEvent.clear(field);
+    await userEvent.type(field, "  ada@example.com ");
+    await userEvent.click(send);
+    expect(await screen.findByText("Check your email")).toBeTruthy();
+    expect(requests.filter((r) => r.path === "/api/v0/auth/email")).toEqual([
+      { method: "POST", path: "/api/v0/auth/email", body: { email: "ada@example.com" } },
+    ]);
+    expect(screen.getByText(/The link is in the backend's log/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }));
+    await waitFor(() => expect(requests.filter((r) => r.path === "/api/v0/auth/email")).toHaveLength(2));
+    await userEvent.click(screen.getByRole("button", { name: "Use another address" }));
+    expect((screen.getByLabelText("Email address") as HTMLInputElement).value).toBe("ada@example.com");
+    expect(document.activeElement).toBe(screen.getByLabelText("Email address"));
+  });
+  it.each([
+    ["invalid", PROBLEM("/email", "Not an address."), "Not an address.", "field"],
+    [
+      "too_many_requests",
+      json(429, { error: "too_many_requests", message: "x" }),
+      "Too many sign-in links for this address",
+      "banner",
+    ],
+    ["unavailable", json(503, { error: "unavailable", message: "x" }), "The email could not be sent", "banner"],
+    ["unreachable", DOWN, "Backend unreachable", "banner"],
+  ])("shows %s and keeps the address", async (_name, handler, text) => {
+    serve({ ...METHODS(false, false), "POST /api/v0/auth/email": handler });
+    await renderApp(createAppRouter, "/login");
+    await userEvent.type(await screen.findByLabelText("Email address"), "ada@example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Email me a sign-in link" }));
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect((screen.getByLabelText("Email address") as HTMLInputElement).value).toBe("ada@example.com");
+  });
+});
+
+describe("the mailed link (AC-7)", () => {
+  async function open(verify: Handler, hash = "#token=t0k3n") {
+    // The account answers 401 until the link is verified, then 200, as the backend does with its cookie.
+    let verified = false;
+    serve({
+      "GET /api/v0/account": (b) => (verified ? json(200, ACCOUNT)(b) : UNAUTH(b)),
+      "POST /api/v0/auth/email/verify": (b) => {
+        const answer = verify(b);
+        verified = answer.status === 200;
+        return answer;
+      },
+      ...BOARDS,
+    });
+    window.history.replaceState(null, "", `/login/email${hash}`);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/login/email"] }));
+    await router.load();
+    const hashAtCall: string[] = [];
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+      if (path === "/api/v0/auth/email/verify") hashAtCall.push(window.location.hash);
+      return inner(path, init);
+    });
+    render(
+      <StrictMode>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+    return { router, queryClient, hashAtCall };
+  }
+  const verifyCalls = () => requests.filter((r) => r.path === "/api/v0/auth/email/verify");
+
+  it("sends one verify call under StrictMode with the fragment already gone, and lands on /boards", async () => {
+    const { router, queryClient, hashAtCall } = await open(json(200, ACCOUNT));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/boards"));
+    expect(verifyCalls()).toEqual([{ method: "POST", path: "/api/v0/auth/email/verify", body: { token: "t0k3n" } }]);
+    expect(hashAtCall).toEqual([""]);
+    expect(window.location.hash).toBe("");
+    expect(queryClient.getQueryData(["account"])).toEqual(ACCOUNT);
+  });
+  it.each(["invalid_token", "expired"])("says the link expired for %s", async (code) => {
+    await open(json(401, { error: code, message: "x" }));
+    expect(await screen.findByText("This link has expired or was already used")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Ask for a new link" }).getAttribute("href")).toBe("/login");
+  });
+  it("says expired without a call when there is no token", async () => {
+    await open(json(200, ACCOUNT), "");
+    expect(await screen.findByText("This link has expired or was already used")).toBeTruthy();
+    expect(verifyCalls()).toEqual([]);
+  });
+  it("fails with Try again, which sends the same token", async () => {
+    await open(DOWN);
+    expect(await screen.findByText("The sign-in could not be finished")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(verifyCalls()).toHaveLength(2));
+    expect(verifyCalls().map((r) => r.body)).toEqual([{ token: "t0k3n" }, { token: "t0k3n" }]);
+  });
+  it("shows verifying while the call runs", async () => {
+    await open(() => new Promise<Response>(() => undefined) as never);
+    expect(await screen.findByText("Signing you in")).toBeTruthy();
+  });
+});
+
+describe("claiming (AC-8)", () => {
+  const claims = () => requests.filter((r) => r.path === "/api/v0/boards/claim");
+  async function fill(code: string, name: string) {
+    await userEvent.type(await screen.findByLabelText("Code"), code);
+    if (name) await userEvent.type(screen.getByLabelText("Name"), name);
+    await userEvent.click(screen.getByRole("button", { name: "Claim board" }));
+  }
+  it("reads the code, sends the claim once and lands on the list with the notice", async () => {
+    let release: (r: Response) => void = () => undefined;
+    serve({
+      ...BOARDS,
+      "POST /api/v0/boards/claim": () => new Promise<Response>((r) => (release = r)) as never,
+    });
+    const { router } = await renderApp(createAppRouter, "/boards/claim");
+    const code = await screen.findByLabelText("Code");
+    expect(code.getAttribute("autocomplete")).toBe("off");
+    expect(code.getAttribute("autocapitalize")).toBe("characters");
+    expect(code.getAttribute("spellcheck")).toBe("false");
+    await userEvent.type(code, "7kq2 m9xd");
+    await userEvent.type(screen.getByLabelText("Name"), "kitchen");
+    const button = screen.getByRole("button", { name: "Claim board" });
+    await userEvent.dblClick(button);
+    expect(claims()).toEqual([
+      { method: "POST", path: "/api/v0/boards/claim", body: { code: "7KQ2-M9XD", name: "kitchen" } },
+    ]);
+    expect(screen.getByRole("button", { name: "Claiming…" })).toBeTruthy();
+    release(new Response(JSON.stringify(BOARD), { status: 201 }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/boards"));
+    expect(router.state.location.search).toEqual({ claimed: "b1" });
+    expect(await screen.findByText("kitchen is now in this account")).toBeTruthy();
+    expect(claims()).toHaveLength(1);
+  });
+  it("shows every client check failure and sends nothing", async () => {
+    serve({ ...BOARDS });
+    await renderApp(createAppRouter, "/boards/claim");
+    await fill("7KQ2 M9X", "x".repeat(33));
+    expect(await screen.findByText(/This one has 7\./)).toBeTruthy();
+    expect(screen.getByText("The name is longer than 32 characters (33).")).toBeTruthy();
+    expect(claims()).toEqual([]);
+  });
+  it.each([
+    ["not_found", json(404, { error: "not_found", message: "x" }), "No board is showing that code"],
+    [
+      "name_taken",
+      json(409, { error: "name_taken", message: "x" }),
+      "Another of your boards is called kitchen. Choose another name.",
+    ],
+    ["invalid", PROBLEM("/code", "Code is wrong."), "Code is wrong."],
+    ["too_many_requests", json(429, { error: "too_many_requests", message: "x" }), "Too many codes matched no board"],
+    ["unreachable", DOWN, "Backend unreachable"],
+    ["unauthenticated", UNAUTH, "You have been signed out."],
+  ])("shows %s and keeps the fields", async (_n, handler, text) => {
+    serve({ ...BOARDS, "POST /api/v0/boards/claim": handler });
+    await renderApp(createAppRouter, "/boards/claim");
+    await fill("7KQ2-M9XD", "kitchen");
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect((screen.getByLabelText("Code") as HTMLInputElement).value).toBe("7KQ2-M9XD");
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("kitchen");
+  });
+});
+
+describe("the boards page, amended (AC-9)", () => {
+  const HALL = { ...BOARD, id: "b2", name: "hall", connected: false, last_hello_at: null, firmware_version: "0.4.0" };
+  it("shows firmware, last connected, Settings and Claim a board", async () => {
+    serve({ "GET /api/v0/boards": json(200, { boards: [BOARD, HALL] }) });
+    await renderApp(createAppRouter, "/boards");
+    expect((await screen.findByRole("link", { name: "Settings for hall" })).getAttribute("href")).toBe(
+      "/boards/b2/settings",
+    );
+    expect(screen.getByText("0.4.0")).toBeTruthy();
+    expect(screen.getByText("Never connected")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Claim a board" }).getAttribute("href")).toBe("/boards/claim");
+    expect(screen.getByText(/The boards in this account\./)).toBeTruthy();
+  });
+  it("shows the claimed notice for a listed id only, and dismisses it", async () => {
+    serve({ ...BOARDS });
+    const { router } = await renderApp(createAppRouter, "/boards?claimed=b1");
+    expect(await screen.findByText("kitchen is now in this account")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open its editor" }).getAttribute("href")).toBe("/boards/b1");
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByText("kitchen is now in this account")).toBeNull());
+    expect(router.state.location.search).toEqual({});
+    serve({ ...BOARDS });
+    await renderApp(createAppRouter, "/boards?claimed=zzz");
+    await screen.findByRole("link", { name: "Settings for kitchen" });
+    expect(screen.queryByText(/is now in this account/)).toBeNull();
+  });
+  it.each([
+    ["sent", "kitchen was reset", "It is wiping itself and starting again as new."],
+    ["offline", "kitchen was reset", "It is offline, so it will wipe itself when it next connects."],
+    ["gone", "kitchen is no longer in this account", "It was already reset or released elsewhere."],
+  ])("shows the reset notice %s", async (reset, title, body) => {
+    serve({ ...BOARDS });
+    await renderApp(createAppRouter, `/boards?reset=${reset}&name=kitchen`);
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.getByText(body, { exact: false })).toBeTruthy();
+  });
+  it("offers Claim a board in the empty state", async () => {
+    serve({ "GET /api/v0/boards": json(200, { boards: [] }) });
+    await renderApp(createAppRouter, "/boards");
+    expect(await screen.findByText("No boards in this account yet")).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: "Claim a board" })).toHaveLength(1);
+  });
+});
+
+describe("board settings and the factory reset (AC-10 to AC-12)", () => {
+  const resets = () => requests.filter((r) => r.path === "/api/v0/boards/b1/factory-reset");
+  async function openDialog() {
+    await userEvent.click(await screen.findByRole("button", { name: "Factory reset…" }));
+    return screen.findByLabelText(/Type kitchen to confirm/);
+  }
+  it("shows the board's facts and a link to its editor", async () => {
+    serve({ "GET /api/v0/boards/b1": json(200, BOARD) });
+    await renderApp(createAppRouter, "/boards/b1/settings");
+    expect(await screen.findByRole("heading", { level: 1, name: "kitchen" })).toBeTruthy();
+    expect(screen.getByText("128 × 64 LEDs")).toBeTruthy();
+    expect(screen.getByText("0.1.0")).toBeTruthy();
+    expect(screen.getByText("Nothing applied")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open editor" }).getAttribute("href")).toBe("/boards/b1");
+    expect(screen.getByRole("link", { name: "All boards" }).getAttribute("href")).toBe("/boards");
+  });
+  it("says not found for an unknown board and failed for another failure", async () => {
+    serve({});
+    await renderApp(createAppRouter, "/boards/b1/settings");
+    expect(await screen.findByText("This board is not in your account")).toBeTruthy();
+    serve({ "GET /api/v0/boards/b1": DOWN });
+    await renderApp(createAppRouter, "/boards/b1/settings");
+    expect(await screen.findByText("This board could not be loaded")).toBeTruthy();
+  });
+  it("links the editor to the settings", async () => {
+    serve({ ...editorRoutes() });
+    await renderApp(createAppRouter, "/boards/b1");
+    expect((await screen.findByRole("link", { name: "Settings for kitchen" })).getAttribute("href")).toBe(
+      "/boards/b1/settings",
+    );
+  });
+  it("keeps the button off until the exact name, sends one call and lands on the list with the notice", async () => {
+    serve({
+      "GET /api/v0/boards/b1": json(200, BOARD),
+      ...BOARDS,
+      "POST /api/v0/boards/b1/factory-reset": json(200, { sent: true }),
+    });
+    const { router } = await renderApp(createAppRouter, "/boards/b1/settings");
+    const field = await openDialog();
+    const confirm = screen.getByRole("button", { name: "Factory reset" }) as HTMLButtonElement;
+    await userEvent.type(field, "Kitchen");
+    expect(confirm.disabled).toBe(true);
+    await userEvent.clear(field);
+    await userEvent.type(field, "kitchen");
+    expect(confirm.disabled).toBe(false);
+    await userEvent.dblClick(confirm);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/boards"));
+    expect(resets()).toHaveLength(1);
+    expect(await screen.findByText("kitchen was reset")).toBeTruthy();
+  });
+  it("says offline for sent false, and gone for not_found", async () => {
+    serve({
+      "GET /api/v0/boards/b1": json(200, BOARD),
+      ...BOARDS,
+      "POST /api/v0/boards/b1/factory-reset": json(200, { sent: false }),
+    });
+    const first = await renderApp(createAppRouter, "/boards/b1/settings");
+    await userEvent.type(await openDialog(), "kitchen");
+    await userEvent.click(screen.getByRole("button", { name: "Factory reset" }));
+    expect(await screen.findByText(/it will wipe itself when it next connects/)).toBeTruthy();
+    first.unmount();
+    serve({
+      "GET /api/v0/boards/b1": json(200, BOARD),
+      ...BOARDS,
+      "POST /api/v0/boards/b1/factory-reset": json(404, { error: "not_found", message: "x" }),
+    });
+    await renderApp(createAppRouter, "/boards/b1/settings");
+    await userEvent.type(await openDialog(), "kitchen");
+    await userEvent.click(screen.getByRole("button", { name: "Factory reset" }));
+    expect(await screen.findByText("kitchen is no longer in this account")).toBeTruthy();
+  });
+  it("keeps the dialog open with the message on another failure, and sends nothing on cancel", async () => {
+    serve({ "GET /api/v0/boards/b1": json(200, BOARD), "POST /api/v0/boards/b1/factory-reset": DOWN });
+    await renderApp(createAppRouter, "/boards/b1/settings");
+    await userEvent.click(await screen.findByRole("button", { name: "Factory reset…" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(resets()).toEqual([]);
+    await userEvent.type(await openDialog(), "kitchen");
+    await userEvent.click(screen.getByRole("button", { name: "Factory reset" }));
+    expect(await screen.findByText("It did not go through")).toBeTruthy();
+    expect(screen.getByText(/502 Bad Gateway/)).toBeTruthy();
+  });
+  it("shows the signed-out message in the dialog when the session ended", async () => {
+    serve({ "GET /api/v0/boards/b1": json(200, BOARD), "POST /api/v0/boards/b1/factory-reset": UNAUTH });
+    await renderApp(createAppRouter, "/boards/b1/settings");
+    await userEvent.type(await openDialog(), "kitchen");
+    await userEvent.click(screen.getByRole("button", { name: "Factory reset" }));
+    expect(await screen.findByText("You have been signed out.")).toBeTruthy();
+  });
+});
+
+describe("the account page (AC-4, AC-13)", () => {
+  const ACCOUNT_BOARDS = { "GET /api/v0/boards": json(200, { boards: [BOARD, { ...BOARD, id: "b2", name: "hall" }] }) };
+  it("shows the address, creation, ways to sign in and the board count", async () => {
+    serve({ ...ACCOUNT_BOARDS, "GET /api/v0/account": json(200, { ...ACCOUNT, logins: ["github", "email"] }) });
+    await renderApp(createAppRouter, "/account");
+    expect(await screen.findByRole("heading", { level: 1, name: "Your account" })).toBeTruthy();
+    const main = screen.getByRole("main");
+    expect(within(main).getByText("ada@example.com")).toBeTruthy();
+    expect(
+      within(main)
+        .getAllByText(/Email link|GitHub/)
+        .map((t) => t.textContent),
+    ).toEqual(["Email link", "GitHub"]);
+    expect(await within(main).findByText("2 boards")).toBeTruthy();
+  });
+  it("signs out: one POST, the cache cleared, /login with its notice", async () => {
+    let out = false;
+    serve({
+      ...ACCOUNT_BOARDS,
+      "GET /api/v0/account": (b) => (out ? UNAUTH(b) : json(200, ACCOUNT)(b)),
+      "POST /api/v0/auth/logout": () => {
+        out = true;
+        return new Response(null, { status: 204 });
+      },
+      "GET /api/v0/auth/methods": json(200, { email: true, google: false, github: false }),
+    });
+    const { router, queryClient } = await renderApp(createAppRouter, "/account");
+    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(router.state.location.search).toEqual({ notice: "signed-out" });
+    expect(await screen.findByText("You are signed out.")).toBeTruthy();
+    expect(requests.filter((r) => r.method === "POST")).toHaveLength(1);
+    expect(queryClient.getQueryData(["boards"])).toBeUndefined();
+  });
+  it("shows a sign-out failure and stays", async () => {
+    serve({ ...ACCOUNT_BOARDS, "POST /api/v0/auth/logout": DOWN });
+    const { router } = await renderApp(createAppRouter, "/account");
+    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/account");
+  });
+  it("deletes the account once the address is typed (trimmed, lower-cased), with one DELETE", async () => {
+    let gone = false;
+    serve({
+      ...ACCOUNT_BOARDS,
+      "GET /api/v0/account": (b) => (gone ? UNAUTH(b) : json(200, ACCOUNT)(b)),
+      "DELETE /api/v0/account": () => {
+        gone = true;
+        return new Response(null, { status: 204 });
+      },
+      "GET /api/v0/auth/methods": json(200, { email: true, google: false, github: false }),
+    });
+    const { router } = await renderApp(createAppRouter, "/account");
+    await userEvent.click(await screen.findByRole("button", { name: "Delete account…" }));
+    const field = await screen.findByLabelText("Type your email address to confirm");
+    const confirm = screen.getByRole("button", { name: "Delete account" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await userEvent.type(field, "ada@example.co");
+    expect(confirm.disabled).toBe(true);
+    await userEvent.type(field, "m ");
+    await userEvent.clear(field);
+    await userEvent.type(field, " ADA@Example.com ");
+    expect(confirm.disabled).toBe(false);
+    await userEvent.dblClick(confirm);
+    await waitFor(() => expect(router.state.location.search).toEqual({ notice: "deleted" }));
+    expect(requests.filter((r) => r.method === "DELETE")).toHaveLength(1);
+    expect(await screen.findByText("Your account was deleted.")).toBeTruthy();
+  });
+  it("keeps the dialog open on a failure and sends nothing on cancel", async () => {
+    serve({ ...ACCOUNT_BOARDS, "DELETE /api/v0/account": DOWN });
+    await renderApp(createAppRouter, "/account");
+    await userEvent.click(await screen.findByRole("button", { name: "Delete account…" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(requests.filter((r) => r.method === "DELETE")).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Delete account…" }));
+    await userEvent.type(await screen.findByLabelText("Type your email address to confirm"), "ada@example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Delete account" }));
+    expect(await screen.findByText("It did not go through")).toBeTruthy();
+  });
+});
+
+describe("a session that ends (AC-6)", () => {
+  it("goes to /login?notice=expired when a read of a guarded page answers unauthenticated", async () => {
+    serve({ ...BOARDS, "GET /api/v0/auth/methods": json(200, { email: true, google: false, github: false }) });
+    const { router, queryClient } = await renderApp(createAppRouter, "/boards");
+    await screen.findByRole("link", { name: "Settings for kitchen" });
+    serve({
+      "GET /api/v0/boards": UNAUTH,
+      "GET /api/v0/auth/methods": json(200, { email: true, google: false, github: false }),
+      "GET /api/v0/account": UNAUTH,
+    });
+    await queryClient.invalidateQueries({ queryKey: ["boards"] });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(router.state.location.search).toEqual({ notice: "expired" });
+    expect(await screen.findByText("Your session ended. Sign in again.")).toBeTruthy();
   });
 });

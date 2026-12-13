@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { mockSignedIn } from "./session";
 
 const repo = join(import.meta.dirname, "..", "..");
 const widgets = join(repo, "target", "widgets");
@@ -16,6 +17,8 @@ const readTick = async (page: Page) => Number(await tick(page).textContent());
 test("/simulator reaches running: the panel's canvas, ticks, pixels, no errors, no sideways scroll", async ({
   page,
 }) => {
+  // The band reads the account (spec 241 AC-3); with no backend behind the preview server that read would log an error.
+  await mockSignedIn(page);
   const problems: string[] = [];
   const wasm: { url: string; sha: string }[] = [];
   page.on("pageerror", (e) => problems.push(`uncaught: ${e.message}`));

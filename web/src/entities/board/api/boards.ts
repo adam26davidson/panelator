@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
-import type { AppliedScreen, Board, BoardList } from "@/shared/api";
-import { apiRequest } from "@/shared/lib";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { AppliedScreen, Board, BoardList, ClaimRequest, FactoryResetResult } from "@/shared/api";
+import { apiRequest, useSingleFlight } from "@/shared/lib";
 
 const REFRESH_MS = 15_000;
 
@@ -30,5 +30,51 @@ export function useApplied(id: string, has: boolean) {
     queryKey: ["applied", id],
     queryFn: () => apiRequest<AppliedScreen>("GET", `/api/v0/boards/${encodeURIComponent(id)}/applied`),
     enabled: has,
+  });
+}
+
+/** `POST /api/v0/boards/claim` (spec 241 AC-8); on 201 the board joins the list's cache. One call per press. */
+export function useClaimBoard() {
+  const client = useQueryClient();
+  return useSingleFlight(async (request: ClaimRequest) => {
+    const board = await apiRequest<Board>("POST", "/api/v0/boards/claim", request);
+    client.setQueryData<BoardList>(["boards"], (old) =>
+      old ? { boards: [...old.boards.filter((b) => b.id !== board.id), board] } : old,
+    );
+    client.setQueryData(["board", board.id], board);
+    return board;
+  });
+}
+
+/** Takes a board out of every cache: the list, the board, its screens and its applied screen. */
+function forget(client: QueryClient, id: string) {
+  client.setQueryData<BoardList>(["boards"], (old) => (old ? { boards: old.boards.filter((b) => b.id !== id) } : old));
+  for (const key of [
+    ["board", id],
+    ["screens", id],
+    ["screen", id],
+    ["applied", id],
+  ])
+    client.removeQueries({ queryKey: key });
+}
+
+/**
+ * `POST /api/v0/boards/<id>/factory-reset` (AC-12). On 200 the board is forgotten and its result returned; a
+ * `not_found` is forgotten too, then rethrown for the caller to say the board is no longer in the account.
+ */
+export function useFactoryReset() {
+  const client = useQueryClient();
+  return useSingleFlight(async (id: string) => {
+    try {
+      const result = await apiRequest<FactoryResetResult>(
+        "POST",
+        `/api/v0/boards/${encodeURIComponent(id)}/factory-reset`,
+      );
+      forget(client, id);
+      return result;
+    } catch (error) {
+      if ((error as { code?: string }).code === "not_found") forget(client, id);
+      throw error;
+    }
   });
 }

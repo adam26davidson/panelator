@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import react from "@vitejs/plugin-react";
 import { build } from "vite";
+import { ACCOUNT } from "./session";
 
 // Spec 230 AC-23: the boards page and the editor against the built app, with the API mocked by `page.route`, in the
 // three viewports; and the LED look read pixel by pixel.
@@ -44,6 +45,7 @@ async function mockApi(page: Page): Promise<Seen[]> {
     const method = request.method();
     const body = request.postDataJSON() as unknown;
     if (method !== "GET") seen.push({ method, path, body });
+    if (path === "/api/v0/account") return route.fulfill(reply(200, ACCOUNT));
     if (path === "/api/v0/boards") return route.fulfill(reply(200, { boards: [KITCHEN, HALL] }));
     if (path === "/api/v0/boards/b1")
       return route.fulfill(
@@ -88,7 +90,7 @@ test("the boards page lists two boards and leads to the editor", async ({ page }
   await expect(page.getByText("2 boards")).toBeVisible();
   await expect(page.getByText("128 × 64 LEDs")).toBeVisible();
   await expect(page.getByText("Offline")).toBeVisible();
-  await page.getByRole("link", { name: "kitchen" }).click();
+  await page.getByRole("link", { name: "kitchen", exact: true }).click();
   await expect(page).toHaveURL(/\/boards\/b1$/);
   await expect(page.getByRole("heading", { level: 1, name: "Screen 1" })).toBeVisible();
 });

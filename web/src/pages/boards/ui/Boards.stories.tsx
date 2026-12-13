@@ -9,8 +9,8 @@ const BOARDS: Board[] = [
     name: "hallway",
     panel: { width: 64, height: 32 },
     connected: false,
-    firmware_version: "0.1.0",
-    last_hello_at: "2026-12-11T08:00:00Z",
+    firmware_version: "0.4.0",
+    last_hello_at: "2026-12-11T22:40:00Z",
     applied: null,
   },
   {
@@ -18,8 +18,8 @@ const BOARDS: Board[] = [
     name: "kitchen",
     panel: { width: 128, height: 64 },
     connected: true,
-    firmware_version: "0.1.0",
-    last_hello_at: "2026-12-12T08:00:00Z",
+    firmware_version: "0.4.1",
+    last_hello_at: "2026-12-13T06:02:00Z",
     applied: { applied_at: "2026-12-12T09:14:00Z", screen_id: "s1" },
   },
 ];
@@ -39,6 +39,16 @@ const meta = {
 export default meta;
 
 export const Default: StoryObj<typeof meta> = {};
+export const Claimed: StoryObj<typeof meta> = {
+  args: { notice: { kind: "claimed", board: BOARDS[1] as Board }, onDismiss: () => undefined },
+};
+export const Reset: StoryObj<typeof meta> = {
+  args: { notice: { kind: "reset", result: "sent", name: "kitchen" } },
+};
+export const ResetOffline: StoryObj<typeof meta> = {
+  args: { notice: { kind: "reset", result: "offline", name: "kitchen" } },
+};
+export const Gone: StoryObj<typeof meta> = { args: { notice: { kind: "reset", result: "gone", name: "kitchen" } } };
 export const Loading: StoryObj<typeof meta> = { args: { view: { state: "loading" } } };
 export const Empty: StoryObj<typeof meta> = { args: { view: { state: "empty" } } };
 export const Failed: StoryObj<typeof meta> = {

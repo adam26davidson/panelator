@@ -44,6 +44,8 @@ export async function apiRequest<T>(method: string, path: string, body?: unknown
     parsed = undefined;
   }
   if (response.ok) {
+    // 204 No Content: a success with nothing to read (logout, delete-account).
+    if (response.status === 204) return undefined as T;
     if (parsed === undefined)
       throw new ApiFailure(response.status, {
         error: "unreachable",

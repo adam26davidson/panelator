@@ -19,3 +19,6 @@ export const Danger: StoryObj<typeof meta> = {
 export const Warn: StoryObj<typeof meta> = {
   args: { tone: "warn", role: "alert", title: "This screen was changed elsewhere" },
 };
+export const Dismissible: StoryObj<typeof meta> = {
+  args: { onDismiss: () => undefined, title: "kitchen is now in this account" },
+};

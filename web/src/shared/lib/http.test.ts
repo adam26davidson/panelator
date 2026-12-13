@@ -16,6 +16,13 @@ describe("apiRequest", () => {
     expect(init.headers).toEqual({ "Content-Type": "application/json" });
     expect(init.body).toBe('{"b":2}');
   });
+  it("resolves a 204 with no body as undefined", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 204 })),
+    );
+    expect(await apiRequest("DELETE", "/api/v0/account")).toBeUndefined();
+  });
   it("sends no content type without a body", async () => {
     const fetchMock = reply(200, "{}");
     vi.stubGlobal("fetch", fetchMock);
