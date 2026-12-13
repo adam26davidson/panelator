@@ -778,6 +778,30 @@ describe("driver: questions (spec 006 AC-12, AC-13, AC-17)", () => {
     ].join("\n"));
   }, 60_000);
 
+  describe("the reply as it stands (spec 254 AC-1, AC-3)", () => {
+    const run = async (over: NonNullable<Parameters<typeof ghRoutes>[1]>["replyComments"]) => {
+      const { deps, claim, paths, sha } = await setup(() => ({ review: [approve] }), (sha) => ghRoutes(sha, { replyComments: over }), (_pair, wt) => {
+        commitIn(wt, { "notes.md": "per (maintainer answer, question #101)\n" });
+      });
+      await appendQuestionLog(paths, { issue: 7, at: "2026-10-20T00:00:00Z", event: "answered", asking_stage: "plan", question_comment_id: 101, reply_comment_id: 111, answer: "done", question: Q, channel: "issue" });
+      const c = at(claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: sha } });
+      await writeClaim(paths, c);
+      await step(deps, c);
+      return inputOf(paths, "7-review-").answered_questions;
+    };
+    it("appends an edited maintainer reply", async () => {
+      expect(await run({ 111: { body: "done\nI renewed the login.", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["adam26davidson"] } })).toBe(
+        "#101: verified. Question: Which store?. Answer: done | Reply #111 as it stands, edited by the maintainer (last edit 2026-11-22T10:31:00Z): done I renewed the login.",
+      );
+    }, 60_000);
+    it("notes an edit by someone else without its text", async () => {
+      expect(await run({ 111: { body: "x", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["bot"] } })).toContain("was edited by someone other than the maintainer");
+    }, 60_000);
+    it("writes a note when the read fails and the review still runs", async () => {
+      expect(await run({ 111: { body: "x", fail: true } })).toMatch(/Answer: done \| Reply #111 could not be read \(/);
+    }, 60_000);
+  });
+
   describe("across the rewrite lineage (spec 145 AC-3, AC-4)", () => {
     const run = async (rows: Record<string, unknown>[], answerAt = "2026-10-20T00:00:00Z") => {
       const { deps, claim, paths, sha } = await setup(() => ({ review: [approve] }), undefined, (_pair, wt) => {

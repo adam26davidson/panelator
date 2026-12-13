@@ -61,7 +61,9 @@ import type {
 } from "../types.ts";
 import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, branchOf, heldOn, initialChainState, ledgerOf, transition } from "./machine.ts";
 import { HARNESS_AUTH, transientRun } from "./transient.ts";
-import { formatQuestion, questionBody, questionMarker } from "./question.ts";
+import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
+import { replySuffix, replyToRead } from "./reply-as-it-stands.ts";
+import type { CommentAsItStands } from "../github/types.ts";
 import type { Action, ChainEvent, ChainState } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
 import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, type FindingCounts } from "./review-record.ts";
@@ -85,9 +87,10 @@ export async function applyRequestAnswer(deps: Pick<DriverDeps, "cfg" | "paths" 
   if (act.action === "run_check") {
     const name = String(request.name);
     const entry = deps.catalogue?.[name];
-    if (!entry) return { ...doneAnswer({ status: "unknown", name }) };
-    if (!deps.checkContext) return { ...doneAnswer({ status: "skipped", reason: "no check context" }) };
-    return { ...doneAnswer(await runCheck(entry, deps.checkContext)) };
+    const kept = (r: { answer: string; outcome: RequestOutcome }) => ({ ...r, answer: withReply(r.answer, answer) });
+    if (!entry) return kept(doneAnswer({ status: "unknown", name }));
+    if (!deps.checkContext) return kept(doneAnswer({ status: "skipped", reason: "no check context" }));
+    return kept(doneAnswer(await runCheck(entry, deps.checkContext)));
   }
   return { answer, outcome: act.outcome };
 }
@@ -291,7 +294,18 @@ async function answeredQuestions(deps: DriverDeps, issue: number, worktree: stri
       continue;
     }
     const how = c.via ? ` (asked on #${c.via.from}; rewritten as ${c.via.issues.map((n) => `#${n}`).join(", then as ")})` : "";
-    lines.push(`#${id}: verified${how ? how : "."}${how ? "." : ""} Question: ${(c.entry.question?.question ?? "(not logged)").split("\n")[0]}. Answer: ${oneLine(c.entry.answer ?? "")}`);
+    let suffix = "";
+    const reply = replyToRead(c.entry);
+    if (reply !== null) {
+      let read: { ok: CommentAsItStands | null } | { error: string };
+      try {
+        read = { ok: await deps.gh.commentAsItStands(reply) };
+      } catch (e) {
+        read = { error: e instanceof Error ? e.message : String(e) };
+      }
+      suffix = replySuffix(c.entry, deps.cfg.maintainer, read);
+    }
+    lines.push(`#${id}: verified${how ? how : "."}${how ? "." : ""} Question: ${(c.entry.question?.question ?? "(not logged)").split("\n")[0]}. Answer: ${oneLine(c.entry.answer ?? "")}${suffix}`);
   }
   return lines.join("\n");
 }

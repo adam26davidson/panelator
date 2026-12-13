@@ -98,6 +98,10 @@ Cited maintainer answers: {{answered_questions}}
 A diff that changes or removes text marked `(maintainer answer, question #<id>)`, or a
 protected maintainer decision, must cite a maintainer answer. Only an id listed above as
 verified counts as a citation; an id listed as not verified, or not listed, does not.
+A verified line may end with the maintainer's reply comment as it stands on the issue, when
+the maintainer edited it after posting. A quote under a verified id is the maintainer's
+answer when it appears in that line's answer or in that reply. A line whose note says the
+reply's current text is not shown can be checked only against its answer.
 
 Every finding must cite an acceptance criterion (AC-n) or a repository rule (rule:<where>)
 and give a concrete failure scenario with file and line. A numbered criterion of the review

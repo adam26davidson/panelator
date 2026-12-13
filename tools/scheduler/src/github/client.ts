@@ -1,6 +1,6 @@
 import type { Octokit } from "octokit";
 import type { IssueData, LabelEvent } from "../types.ts";
-import type { CheckRun, CheckSummary, HilCheckRun, Release, IssueComment, IssueState, PullRequestInfo, ClosedPullRequest } from "./types.ts";
+import type { CheckRun, CheckSummary, HilCheckRun, Release, IssueComment, CommentAsItStands, IssueState, PullRequestInfo, ClosedPullRequest } from "./types.ts";
 import { cleanJobLog } from "./job-log.ts";
 
 type Rec = Record<string, unknown>;
@@ -105,6 +105,35 @@ export class GitHubClient {
       if ((e as { status?: number }).status === 404) return null;
       throw e;
     }
+  }
+
+  /** Spec 254: the comment's current text and who edited it (REST for the node, one GraphQL query for the history); null when it no longer exists. */
+  async commentAsItStands(id: number): Promise<CommentAsItStands | null> {
+    let node: string;
+    try {
+      const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/issues/comments/{comment_id}", { ...this.base, comment_id: id });
+      node = String(rec(data).node_id);
+    } catch (e) {
+      if ((e as { status?: number }).status === 404) return null;
+      throw e;
+    }
+    const g = (await this.octokit.graphql(
+      "query($id:ID!){node(id:$id){... on IssueComment{author{login} body lastEditedAt userContentEdits(first:100){totalCount nodes{editor{login} deletedBy{login}}}}}}",
+      { id: node },
+    )) as { node: Rec | null };
+    if (!g.node) return null;
+    const n = g.node;
+    const edits = rec(n.userContentEdits);
+    const nodes = ((edits.nodes as unknown[]) ?? []).map(rec);
+    return {
+      id,
+      author: String(rec(n.author).login ?? ""),
+      body: String(n.body ?? ""),
+      lastEditedAt: typeof n.lastEditedAt === "string" ? n.lastEditedAt : null,
+      editors: nodes.map((e) => (e.editor === null || e.editor === undefined ? null : String(rec(e.editor).login))),
+      deletedBy: nodes.flatMap((e) => (e.deletedBy === null || e.deletedBy === undefined ? [] : [String(rec(e.deletedBy).login)])),
+      editCount: Number(edits.totalCount ?? nodes.length),
+    };
   }
 
   async closePullRequest(n: number): Promise<void> {

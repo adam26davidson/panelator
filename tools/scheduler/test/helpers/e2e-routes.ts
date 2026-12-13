@@ -132,7 +132,8 @@ export async function standingWorld(results:Record<string,Scripted[]>,freeSpace:
   let nextNumber=100;
   const routes:Route[]=[
     {method:'GET',path:/^\/repos\/o\/r\/issues$/,reply:()=>({body:issues})},
-    {method:'POST',path:/^\/graphql$/,reply:()=>({body:{data:{repository:{issues:{totalCount:issues.length}}}}})},
+    {method:'GET',path:/^\/repos\/o\/r\/issues\/comments\/(\d+)$/,reply:m=>({body:{id:Number(m[1]),node_id:'C_'+m[1],user:{login:'adam26davidson'},body:'',created_at:'2026-10-20T00:00:00Z'}})},
+    {method:'POST',path:/^\/graphql$/,reply:(_m,b)=>/node\(id/.test(String((b as {query?:string}).query))?{body:{data:{node:{author:{login:'adam26davidson'},body:'',lastEditedAt:null,userContentEdits:{totalCount:0,nodes:[]}}}}}:({body:{data:{repository:{issues:{totalCount:issues.length}}}}})},
     {method:'GET',path:/^\/repos\/o\/r\/issues\/(\d+)\/timeline$/,reply:()=>({body:[]})},
     {method:'GET',path:/^\/repos\/o\/r\/issues\/(\d+)\/comments$/,reply:m=>({body:comments.get(Number(m[1]))??[]})},
     {method:'POST',path:/^\/repos\/o\/r\/issues\/(\d+)\/comments$/,reply:(m,b)=>{const cs=comments.get(Number(m[1]))??[];const c={id:cs.length+1,body:(b as {body:string}).body,user:{login:BOT},created_at:now.toISOString()};cs.push(c);comments.set(Number(m[1]),cs);return {body:c};}},
@@ -245,7 +246,8 @@ export async function chainWorld(opts: {
 
   const routes: Route[] = [
     { method: "GET", path: /^\/repos\/o\/r\/issues$/, reply: (_m, _b, url) => ({ body: listing(url.searchParams.get("state") ?? "open"), headers: pageLink(url, 1, 1) }) },
-    { method: "POST", path: /^\/graphql$/, reply: (_m, b) => ({ body: { data: { repository: { issues: { totalCount: listing(/CLOSED/.test(String((b as { query?: string }).query)) ? "all" : "open").length } } } } }) },
+    { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/(\d+)$/, reply: (m) => ({ body: { id: Number(m[1]), node_id: "C_" + m[1], user: { login: "adam26davidson" }, body: "", created_at: "2026-10-20T00:00:00Z" } }) },
+    { method: "POST", path: /^\/graphql$/, reply: (_m, b) => /node\(id/.test(String((b as { query?: string }).query)) ? { body: { data: { node: { author: { login: "adam26davidson" }, body: "", lastEditedAt: null, userContentEdits: { totalCount: 0, nodes: [] } } } } } : ({ body: { data: { repository: { issues: { totalCount: listing(/CLOSED/.test(String((b as { query?: string }).query)) ? "all" : "open").length } } } } }) },
     {
       method: "POST", path: /^\/repos\/o\/r\/issues$/, reply: (_m, b) => {
         const i = b as { title: string; body: string; labels: string[] };
