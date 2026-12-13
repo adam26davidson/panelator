@@ -7,7 +7,7 @@ import { TimezoneHint } from "./TimezoneHint";
 import { type PickerFailure, ZonePicker } from "./ZonePicker";
 
 /** What the two reads of the section (spec 248 AC-1) came to. */
-export type TimezoneReads =
+type TimezoneReads =
   | { state: "loading" }
   | { state: "failed"; what: "zones" | "timezone"; message: string; onReload: () => void }
   | { state: "ready"; timezone: string; zones: readonly TimezoneZone[] };
@@ -38,7 +38,7 @@ export interface TimezoneViewProps {
 const trimEnd = (text: string) => text.replace(/[.\s]+$/, "");
 
 /** The failure of a save as the picker shows it (AC-6). */
-export function pickerFailure(error: Error, onReloadZones: () => void): PickerFailure {
+function pickerFailure(error: Error, onReloadZones: () => void): PickerFailure {
   const code = error instanceof ApiFailure ? error.code : "";
   if (code === "unauthenticated") return { content: null, signedOut: true };
   if (code === "invalid") {
