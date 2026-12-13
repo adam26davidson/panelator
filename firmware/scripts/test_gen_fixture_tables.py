@@ -34,6 +34,29 @@ class Tables(unittest.TestCase):
             self.assertIn("fx_push_count = 1", out)
             self.assertIn("fx_hello_count = 0", out)
 
+    def test_time_fixtures_give_no_row(self):
+        entries = []
+        with tempfile.TemporaryDirectory() as d:
+            for name, expect in (("time-a.cbor", "accept"), ("time-b.cbor", "reject")):
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(b"\xa0")
+                entry = {"file": name, "schema": "backend-message.schema.json", "expect": expect}
+                if expect == "reject":
+                    entry["error"] = "limit"
+                else:
+                    entry["value"] = "time-a.json"
+                    entry["encoding"] = name
+                entries.append(entry)
+            with open(os.path.join(d, "index.json"), "w") as f:
+                json.dump({"fixtures": entries}, f)
+            out = generate(d)
+            self.assertIn("fx_push_count = 0", out)
+            self.assertNotIn("time_a", out)
+            self.assertNotIn("time_b", out)
+
+    def test_real_index_with_time_fixtures_generates(self):
+        self.assertNotIn("time_europe_berlin", generate(REAL))
+
 
 if __name__ == "__main__":
     unittest.main()

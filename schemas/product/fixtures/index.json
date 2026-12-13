@@ -27,6 +27,11 @@
     },
     {
       "expect": "accept",
+      "file": "api-board-timezone.json",
+      "schema": "api-board-timezone.schema.json"
+    },
+    {
+      "expect": "accept",
       "file": "api-board.json",
       "schema": "api-board.schema.json"
     },
@@ -89,6 +94,16 @@
       "expect": "accept",
       "file": "api-screen.json",
       "schema": "api-screen.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-timezone-list.json",
+      "schema": "api-timezone-list.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-timezone-result.json",
+      "schema": "api-timezone-result.schema.json"
     },
     {
       "expect": "accept",
@@ -290,6 +305,60 @@
       "expect": "reject",
       "file": "telemetry.cbor",
       "schema": "board-message.schema.json"
+    },
+    {
+      "encoding": "time-america-sao-paulo.cbor",
+      "expect": "accept",
+      "file": "time-america-sao-paulo.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "time-america-sao-paulo.json"
+    },
+    {
+      "expect": "accept",
+      "file": "time-america-sao-paulo.json",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "time-asia-kolkata.cbor",
+      "expect": "accept",
+      "file": "time-asia-kolkata.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "time-asia-kolkata.json"
+    },
+    {
+      "expect": "accept",
+      "file": "time-asia-kolkata.json",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "time-europe-berlin.cbor",
+      "expect": "accept",
+      "file": "time-europe-berlin.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "time-europe-berlin.json"
+    },
+    {
+      "expect": "accept",
+      "file": "time-europe-berlin.json",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "time-rule-space.cbor",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "time-rule-too-long.cbor",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "error": "shape",
+      "expect": "reject",
+      "file": "time-unix-ms-text.cbor",
+      "schema": "backend-message.schema.json"
     },
     {
       "error": "validate",

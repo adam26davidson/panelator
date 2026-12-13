@@ -5,9 +5,9 @@ use schemars::{JsonSchema, schema_for};
 use serde::Serialize;
 
 use crate::api::{
-    Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList, ClaimRequest,
-    EmailLoginRequest, EmailVerifyRequest, FactoryResetResult, LoginMethods, ScreenList,
-    ScreenWrite, WidgetList,
+    Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList, BoardTimezone,
+    ClaimRequest, EmailLoginRequest, EmailVerifyRequest, FactoryResetResult, LoginMethods,
+    ScreenList, ScreenWrite, TimezoneList, TimezoneResult, WidgetList,
 };
 use crate::fixtures::{self, Expect};
 use crate::{BackendMessage, BoardMessage, ScreenConfig, WidgetManifest};
@@ -51,6 +51,12 @@ pub const API_ACCOUNT_SCHEMA: &str = "api-account.schema.json";
 pub const API_CLAIM_REQUEST_SCHEMA: &str = "api-claim-request.schema.json";
 /// The schema of a factory reset's result.
 pub const API_FACTORY_RESET_RESULT_SCHEMA: &str = "api-factory-reset-result.schema.json";
+/// The schema of a board's timezone.
+pub const API_BOARD_TIMEZONE_SCHEMA: &str = "api-board-timezone.schema.json";
+/// The schema of a timezone write's result.
+pub const API_TIMEZONE_RESULT_SCHEMA: &str = "api-timezone-result.schema.json";
+/// The schema of the list of zones.
+pub const API_TIMEZONE_LIST_SCHEMA: &str = "api-timezone-list.schema.json";
 /// The schema of a failure.
 pub const API_ERROR_SCHEMA: &str = "api-error.schema.json";
 
@@ -102,6 +108,9 @@ pub fn files() -> Vec<File> {
         schema::<Account>(API_ACCOUNT_SCHEMA),
         schema::<ClaimRequest>(API_CLAIM_REQUEST_SCHEMA),
         schema::<FactoryResetResult>(API_FACTORY_RESET_RESULT_SCHEMA),
+        schema::<BoardTimezone>(API_BOARD_TIMEZONE_SCHEMA),
+        schema::<TimezoneResult>(API_TIMEZONE_RESULT_SCHEMA),
+        schema::<TimezoneList>(API_TIMEZONE_LIST_SCHEMA),
     ];
     let all = fixtures::all();
     let index: Vec<serde_json::Value> = all
