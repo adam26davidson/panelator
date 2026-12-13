@@ -130,14 +130,14 @@ export function EditorScreen({
   const selectConfirmed = useRef(false);
   useBlocker({
     shouldBlockFn: ({ current, next }) => {
+      // The flag covers one navigation: take it whatever the outcome, so it never lingers.
+      const confirmedBySelect = selectConfirmed.current;
+      selectConfirmed.current = false;
       if (!isUnsaved()) return false;
       const screenChanged =
         (current.search as { screen?: string }).screen !== (next.search as { screen?: string }).screen;
       if (current.pathname === next.pathname && !screenChanged) return false;
-      if (selectConfirmed.current) {
-        selectConfirmed.current = false;
-        return false;
-      }
+      if (confirmedBySelect && current.pathname === next.pathname) return false;
       return !window.confirm(LEAVE);
     },
     enableBeforeUnload: () => isUnsaved(),
@@ -149,9 +149,11 @@ export function EditorScreen({
   if (!draft) return null;
   const select = (id: string) => {
     if (id === screenId) return;
-    if (isUnsaved() && !window.confirm(LEAVE)) return;
+    const asked = isUnsaved();
+    if (asked && !window.confirm(LEAVE)) return;
     setView("draft");
-    selectConfirmed.current = true;
+    // Only a select that itself asked lets the blocker through, and only for this one navigation.
+    selectConfirmed.current = asked;
     onSelectScreen(id);
   };
   return (
