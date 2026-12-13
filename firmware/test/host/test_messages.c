@@ -160,6 +160,85 @@ static void test_mutations_and_truncations(void) {
   }
 }
 
+static void test_time_against_the_index(void) {
+  size_t accepted = 0;
+  size_t rejected = 0;
+  for (size_t i = 0; i < fx_time_count; i++) {
+    const fx_time_t* f = &fx_times[i];
+    pc_backend_msg_t* msg = malloc(sizeof *msg);
+    TEST_ASSERT_NOT_NULL(msg);
+    const pc_msg_kind_t kind = pc_msg_decode_backend(f->bytes, f->length, msg);
+    char message[160];
+    (void)snprintf(message, sizeof message, "%s: got %s", f->file, pc_msg_kind_name(kind));
+    if (f->accept == 0) {
+      rejected++;
+      TEST_ASSERT_EQUAL_STRING_MESSAGE(f->error, pc_msg_kind_name(kind), message);
+    } else {
+      accepted++;
+      TEST_ASSERT_EQUAL_INT_MESSAGE(PC_MSG_OK, kind, message);
+      TEST_ASSERT_EQUAL_INT_MESSAGE(PC_BACKEND_TIME, msg->type, message);
+      TEST_ASSERT_EQUAL_UINT64_MESSAGE((uint64_t)f->unix_ms, msg->unix_ms, message);
+      TEST_ASSERT_EQUAL_STRING_MESSAGE(f->timezone, msg->timezone, message);
+      TEST_ASSERT_EQUAL_STRING_MESSAGE(f->rule, msg->rule, message);
+    }
+    free(msg);
+  }
+  TEST_ASSERT_GREATER_THAN_size_t(0, accepted);
+  TEST_ASSERT_GREATER_THAN_size_t(0, rejected);
+  TEST_ASSERT_EQUAL_STRING("time", pc_backend_type_name(PC_BACKEND_TIME));
+}
+
+/* Every truncation of an accepted time message is malformed; every byte change is a value or a kind. */
+static void test_time_mutations_and_truncations(void) {
+  pc_backend_msg_t* msg = malloc(sizeof *msg);
+  TEST_ASSERT_NOT_NULL(msg);
+  for (size_t i = 0; i < fx_time_count; i++) {
+    const fx_time_t* f = &fx_times[i];
+    if (f->accept == 0) {
+      continue;
+    }
+    uint8_t* copy = malloc(f->length);
+    TEST_ASSERT_NOT_NULL(copy);
+    for (size_t cut = 0; cut < f->length; cut++) {
+      uint8_t* exact = malloc(cut == 0U ? 1U : cut);
+      TEST_ASSERT_NOT_NULL(exact);
+      memcpy(exact, f->bytes, cut);
+      TEST_ASSERT_EQUAL_INT_MESSAGE(PC_MSG_MALFORMED, pc_msg_decode_backend(exact, cut, msg), f->file);
+      free(exact);
+    }
+    for (size_t at = 0; at < f->length; at++) {
+      for (unsigned v = 0; v < 256U; v++) {
+        memcpy(copy, f->bytes, f->length);
+        copy[at] = (uint8_t)v;
+        (void)pc_msg_decode_backend(copy, f->length, msg);
+      }
+    }
+    free(copy);
+  }
+  free(msg);
+}
+
+/* unix_ms at its limits, a negative one, members in another order. */
+static void test_time_values(void) {
+  pc_backend_msg_t* msg = malloc(sizeof *msg);
+  TEST_ASSERT_NOT_NULL(msg);
+  /* {"rule":"UTC0","timezone":"UTC","unix_ms":N,"type":"time"} with N a 64-bit head */
+  uint8_t m[] = {0xa4, 0x64, 'r',  'u',  'l',  'e',  0x64, 'U',  'T', 'C', '0', 0x68, 't',  'i', 'm', 'e',  'z',
+                 'o',  'n',  'e',  0x63, 'U',  'T',  'C',  0x67, 'u', 'n', 'i', 'x',  '_',  'm', 's', 0x1b, 0,
+                 0x1f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x64, 't', 'y', 'p', 'e',  0x64, 't', 'i', 'm',  'e'};
+  TEST_ASSERT_EQUAL_INT(PC_MSG_OK, pc_msg_decode_backend(m, sizeof m, msg));
+  TEST_ASSERT_EQUAL_UINT64(PC_MSG_MAX_UNIX_MS, msg->unix_ms);
+  TEST_ASSERT_EQUAL_STRING("UTC0", msg->rule);
+  m[34] = 0x20; /* 2^53 */
+  memset(&m[35], 0, 6);
+  TEST_ASSERT_EQUAL_INT(PC_MSG_LIMIT, pc_msg_decode_backend(m, sizeof m, msg));
+  /* a negative integer where unix_ms is */
+  uint8_t neg[] = {0xa4, 0x64, 'r',  'u', 'l', 'e', 0x64, 'U', 'T', 'C', '0',  0x68, 't', 'i', 'm', 'e', 'z',  'o', 'n', 'e', 0x63, 'U',
+                   'T',  'C',  0x67, 'u', 'n', 'i', 'x',  '_', 'm', 's', 0x20, 0x64, 't', 'y', 'p', 'e', 0x64, 't', 'i', 'm', 'e'};
+  TEST_ASSERT_EQUAL_INT(PC_MSG_SHAPE, pc_msg_decode_backend(neg, sizeof neg, msg));
+  free(msg);
+}
+
 static uint32_t rng_state = 0x2545f491U;
 
 static uint32_t next_random(void) {
@@ -197,6 +276,9 @@ int main(void) {
   RUN_TEST(test_unknown_type_returns_the_name);
   RUN_TEST(test_other_shapes);
   RUN_TEST(test_mutations_and_truncations);
+  RUN_TEST(test_time_against_the_index);
+  RUN_TEST(test_time_mutations_and_truncations);
+  RUN_TEST(test_time_values);
   RUN_TEST(test_random_inputs);
   return UNITY_END();
 }

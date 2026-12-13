@@ -44,7 +44,7 @@ def b64url_bytes(text, length):
 
 # Fixtures of the messages spec 232 added (auth, challenge, claim_code, claimed, factory_reset).
 RELAY_AUTH_PREFIXES = ("auth", "challenge", "claim-code", "claimed", "factory-reset")
-# Fixtures of the backend's `time` message (spec 233); the board's decoder of it is firmware-board-time's.
+# Fixtures of the backend's `time` message (spec 233), read by the one decoder (spec 247 AC-2).
 TIME_PREFIX = "time-"
 
 
@@ -151,13 +151,24 @@ def generate(directory, vectors=None):
     hellos = []
     backends = []  # the messages spec 232 added, read by the one decoder (spec 235 AC-4)
     auths = []
+    times = []  # the `time` message (spec 247 AC-2)
     for entry in rows({"entries": index["fixtures"]}):
         with open(os.path.join(directory, entry["file"]), "rb") as f:
             data = f.read()
         ident = entry["file"][: -len(".cbor")].replace("-", "_")
         accept = entry["expect"] == "accept"
         if entry["file"].startswith(TIME_PREFIX):
-            continue  # the `time` message of spec 233 is not read by this board yet
+            lines.append("static const uint8_t bytes_%s[] = %s;" % (ident, c_bytes(data)))
+            unix_ms, zone, rule = 0, "", ""
+            if accept:
+                with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
+                    value = json.load(f)
+                unix_ms, zone, rule = value["unix_ms"], value["timezone"], value["rule"]
+            times.append(
+                '{"%s",bytes_%s,sizeof(bytes_%s),%d,"%s",%dLL,%s,%s}'
+                % (entry["file"], ident, ident, 1 if accept else 0, entry.get("error", ""), unix_ms, c_text(zone), c_text(rule))
+            )
+            continue
         if entry["schema"] == BOARD and not accept:
             continue  # a rejected board message is not for the encoders
         lines.append("static const uint8_t bytes_%s[] = %s;" % (ident, c_bytes(data)))
@@ -257,6 +268,8 @@ def generate(directory, vectors=None):
     lines.append("const size_t fx_backend_count = %d;" % len(backends))
     lines.append("const fx_auth_t fx_auths[] = {%s};" % ",".join(auths or ["{0}"]))
     lines.append("const size_t fx_auth_count = %d;" % len(auths))
+    lines.append("const fx_time_t fx_times[] = {%s};" % ",".join(times or ["{0}"]))
+    lines.append("const size_t fx_time_count = %d;" % len(times))
     if vectors is not None:
         lines.extend(scene_cases(directory, vectors))
     else:

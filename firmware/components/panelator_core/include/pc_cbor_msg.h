@@ -76,6 +76,8 @@ size_t pc_msg_encode_hello(const char* version, uint32_t width, uint32_t height,
 #define PC_MSG_NONCE_BYTES 32U
 #define PC_MSG_CODE_CHARS 9U
 #define PC_MSG_NAME_MAX 32U
+#define PC_MSG_TEXT_MAX 64U                    /* spec 247 AC-1: a time message's timezone and rule, 1 to 64 bytes */
+#define PC_MSG_MAX_UNIX_MS 9007199254740991ULL /* 2^53 - 1 */
 size_t pc_msg_encode_auth(const uint8_t point[PC_MSG_POINT_BYTES], const uint8_t signature[PC_MSG_SIGNATURE_BYTES], uint8_t* out,
                           size_t capacity);
 
@@ -86,15 +88,19 @@ typedef enum {
   PC_BACKEND_CLAIM_CODE,
   PC_BACKEND_CLAIMED,
   PC_BACKEND_FACTORY_RESET,
+  PC_BACKEND_TIME,
 } pc_backend_type_t;
 
 typedef struct {
   pc_backend_type_t type;
-  pc_screen_t screen;                /* config_push */
-  uint8_t nonce[PC_MSG_NONCE_BYTES]; /* challenge */
-  char code[PC_MSG_CODE_CHARS + 1U]; /* claim_code: XXXX-XXXX, terminated */
-  char name[PC_MSG_NAME_MAX + 1U];   /* claimed, terminated */
-  pc_text_t unknown_type;            /* PC_MSG_UNKNOWN_TYPE: the type's name, in data */
+  pc_screen_t screen;                  /* config_push */
+  uint8_t nonce[PC_MSG_NONCE_BYTES];   /* challenge */
+  char code[PC_MSG_CODE_CHARS + 1U];   /* claim_code: XXXX-XXXX, terminated */
+  char name[PC_MSG_NAME_MAX + 1U];     /* claimed, terminated */
+  uint64_t unix_ms;                    /* time (spec 247 AC-1) */
+  char timezone[PC_MSG_TEXT_MAX + 1U]; /* time: terminated */
+  char rule[PC_MSG_TEXT_MAX + 1U];     /* time: a POSIX TZ rule, terminated */
+  pc_text_t unknown_type;              /* PC_MSG_UNKNOWN_TYPE: the type's name, in data */
 } pc_backend_msg_t;
 
 /* The one decoder of a backend message: reads type, then the variant it names. Members come in any order. A missing,
