@@ -35,6 +35,14 @@ describe("pnpm-workspace.yaml build-script approval", () => {
 
 const root = join(import.meta.dirname, "..", "..", "..");
 
+/** The steps of every job of ci.yml, by job id (spec 244: the checks run as several jobs). */
+function ciJobSteps<T>(): Record<string, T[]> {
+  const ci = parse(readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8")) as {
+    jobs: Record<string, { steps: T[] }>;
+  };
+  return Object.fromEntries(Object.entries(ci.jobs).map(([id, job]) => [id, job.steps]));
+}
+
 describe("pinned pnpm and install-before-run (spec 035)", () => {
   it("pins packageManager to one exact pnpm 10.x version", () => {
     const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { packageManager: string };
@@ -42,12 +50,13 @@ describe("pinned pnpm and install-before-run (spec 035)", () => {
   });
 
   it("lets pnpm/action-setup read the version from packageManager", () => {
-    const ci = parse(readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8")) as {
-      jobs: { test: { steps: { uses?: string; with?: Record<string, unknown> }[] } };
-    };
-    const steps = ci.jobs.test.steps.filter((s) => s.uses?.startsWith("pnpm/action-setup"));
-    expect(steps).toHaveLength(1);
-    expect(steps[0]?.with?.version).toBeUndefined();
+    const jobs = ciJobSteps<{ uses?: string; with?: Record<string, unknown> }>();
+    const all = Object.values(jobs).flatMap((steps) => steps.filter((s) => s.uses?.startsWith("pnpm/action-setup")));
+    expect(all.length).toBeGreaterThan(0);
+    for (const steps of Object.values(jobs)) {
+      expect(steps.filter((s) => s.uses?.startsWith("pnpm/action-setup")).length).toBeLessThanOrEqual(1);
+    }
+    for (const step of all) expect(step.with?.version).toBeUndefined();
   });
 
   it("installs a missing or stale node_modules before a script runs", () => {
@@ -64,41 +73,49 @@ describe("CI installs Chromium with its libraries (spec 054)", () => {
     return at.every((i, n) => i >= 0 && (n === 0 || i > (at[n - 1] ?? 0)));
   };
 
-  function checkChromiumSteps(steps: Step[]): string[] {
+  function checkChromiumSteps(jobs: Record<string, Step[]>): string[] {
     const problems: string[] = [];
-    const installs = steps.filter(isChromiumInstall);
-    if (installs.length !== 1) problems.push(`expected one Chromium install step, found ${installs.length}`);
-    const at = installs[0] ? steps.indexOf(installs[0]) : -1;
-    const frozen = steps.findIndex((s) => s.run === "pnpm install --frozen-lockfile");
-    const test = steps.findIndex((s) => s.run === "pnpm test");
-    if (frozen < 0) problems.push("no frozen install step");
-    if (test < 0) problems.push("no pnpm test step");
-    if (installs.length === 1 && (at < frozen || at > test)) {
-      problems.push("Chromium install must come after the frozen install and before pnpm test");
-    }
-    for (const s of steps) {
-      if (!s.uses?.startsWith("actions/cache")) continue;
-      if (String(s.with?.path ?? "").split("\n").some((l) => l.includes("ms-playwright"))) {
-        problems.push("the Playwright browser must not be cached");
-      }
-    }
-    const setupNode = steps.find((s) => s.uses?.startsWith("actions/setup-node"));
-    if (setupNode?.with?.cache !== "pnpm") problems.push("setup-node must keep cache: pnpm");
+    for (const [id, steps] of Object.entries(jobs)) problems.push(...checkJob(id, steps));
     return problems;
   }
 
-  const steps = (parse(readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8")) as {
-    jobs: { test: { steps: Step[] } };
-  }).jobs.test.steps;
+  function checkJob(id: string, steps: Step[]): string[] {
+    const problems: string[] = [];
+    const runsSuite = steps.some((s) => s.run?.startsWith("pnpm test"));
+    for (const s of steps) {
+      if (!s.uses?.startsWith("actions/cache")) continue;
+      if (String(s.with?.path ?? "").split("\n").some((l) => l.includes("ms-playwright"))) {
+        problems.push(`${id}: the Playwright browser must not be cached`);
+      }
+    }
+    if (!runsSuite) return problems;
+    const installs = steps.filter(isChromiumInstall);
+    if (installs.length !== 1) problems.push(`${id}: expected one Chromium install step, found ${installs.length}`);
+    const at = installs[0] ? steps.indexOf(installs[0]) : -1;
+    const frozen = steps.findIndex((s) => s.run === "pnpm install --frozen-lockfile");
+    const test = steps.findIndex((s) => s.run?.startsWith("pnpm test"));
+    if (frozen < 0) problems.push(`${id}: no frozen install step`);
+    if (installs.length === 1 && (at < frozen || at > test)) {
+      problems.push(`${id}: Chromium install must come after the frozen install and before pnpm test`);
+    }
+    const setupNode = steps.find((s) => s.uses?.startsWith("actions/setup-node"));
+    if (setupNode?.with?.cache !== "pnpm") problems.push(`${id}: setup-node must keep cache: pnpm`);
+    return problems;
+  }
+
+  const jobs = ciJobSteps<Step>();
+  const steps = jobs["node-e2e"] as Step[];
+  const withSteps = (v: Step[]): Record<string, Step[]> => ({ ...jobs, "node-e2e": v });
 
   it("installs Chromium with its libraries before the suite and does not cache it", () => {
-    expect(checkChromiumSteps(steps)).toEqual([]);
+    expect(Object.values(jobs).some((j) => j.some((s) => s.run?.startsWith("pnpm test")))).toBe(true);
+    expect(checkChromiumSteps(jobs)).toEqual([]);
   });
 
   it("fails when the step is removed, loses --with-deps, moves after the suite, or a cache is added", () => {
     const install = steps.find(isChromiumInstall) as Step;
     const without = steps.filter((s) => s !== install);
-    const testAt = without.findIndex((s) => s.run === "pnpm test");
+    const testAt = without.findIndex((s) => s.run?.startsWith("pnpm test"));
     const variants: Step[][] = [
       without,
       steps.map((s) => (s === install ? { ...s, run: s.run?.replace(" --with-deps", "") } : s)),
@@ -109,7 +126,12 @@ describe("CI installs Chromium with its libraries (spec 054)", () => {
           : [s],
       ),
     ];
-    for (const v of variants) expect(checkChromiumSteps(v).length).toBeGreaterThan(0);
+    for (const v of variants) expect(checkChromiumSteps(withSteps(v)).length).toBeGreaterThan(0);
+    // every job that runs the suite is held to it, and a cache in any job is refused
+    const rest = jobs["node-rest"] as Step[];
+    expect(checkChromiumSteps({ ...jobs, "node-rest": rest.filter((s) => !isChromiumInstall(s)) }).length).toBeGreaterThan(0);
+    const cached: Step = { uses: "actions/cache@v4", with: { path: "~/.cache/ms-playwright", key: "x" } };
+    expect(checkChromiumSteps({ ...jobs, backend: [...(jobs.backend as Step[]), cached] }).length).toBeGreaterThan(0);
   });
 });
 
@@ -117,13 +139,14 @@ describe("CI runs the design package's lint (spec 055)", () => {
   type LintStep = { run?: string };
   const LINT_RUN = "pnpm -F @panelator/design-stage lint";
 
-  function checkLint(steps: LintStep[], scripts: Record<string, string>): string[] {
+  function checkLint(jobs: Record<string, LintStep[]>, scripts: Record<string, string>): string[] {
     const problems: string[] = [];
-    const lintSteps = steps.filter((s) => s.run === LINT_RUN);
+    const lintSteps = Object.values(jobs).flatMap((steps) => steps.filter((s) => s.run === LINT_RUN));
     if (lintSteps.length !== 1) problems.push(`expected exactly one lint step, found ${lintSteps.length}`);
-    const frozen = steps.findIndex((s) => s.run === "pnpm install --frozen-lockfile");
-    if (lintSteps.length === 1 && steps.indexOf(lintSteps[0]) < frozen) {
-      problems.push("the lint step must come after the frozen install");
+    for (const steps of Object.values(jobs)) {
+      const frozen = steps.findIndex((s) => s.run === "pnpm install --frozen-lockfile");
+      const at = steps.findIndex((s) => s.run === LINT_RUN);
+      if (at >= 0 && (frozen < 0 || at < frozen)) problems.push("the lint step must come after the frozen install");
     }
     const lint = scripts.lint;
     if (lint === undefined) {
@@ -142,9 +165,10 @@ describe("CI runs the design package's lint (spec 055)", () => {
     return problems;
   }
 
-  const steps = (parse(readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8")) as {
-    jobs: { test: { steps: LintStep[] } };
-  }).jobs.test.steps;
+  const jobs = ciJobSteps<LintStep>();
+  const withoutLint = Object.fromEntries(
+    Object.entries(jobs).map(([id, steps]) => [id, steps.filter((s) => s.run !== LINT_RUN)]),
+  );
   const scripts = (
     JSON.parse(readFileSync(join(root, "tools", "design-stage", "package.json"), "utf8")) as {
       scripts: Record<string, string>;
@@ -152,34 +176,46 @@ describe("CI runs the design package's lint (spec 055)", () => {
   ).scripts;
 
   it("has the lint step after the install and the lint script in the package", () => {
-    expect(checkLint(steps, scripts)).toEqual([]);
+    expect(checkLint(jobs, scripts)).toEqual([]);
   });
 
   it("fails when the step or the script is removed", () => {
     const { lint: _lint, ...withoutScript } = scripts;
-    expect(checkLint(steps.filter((s) => s.run !== LINT_RUN), scripts).length).toBeGreaterThan(0);
-    expect(checkLint(steps, withoutScript).length).toBeGreaterThan(0);
+    expect(checkLint(withoutLint, scripts).length).toBeGreaterThan(0);
+    expect(checkLint(jobs, withoutScript).length).toBeGreaterThan(0);
+    // a second lint step in another job, or one before its job's install, is refused
+    const lint = jobs["node-e2e"]?.find((s) => s.run === LINT_RUN) as LintStep;
+    expect(checkLint({ ...jobs, "node-rest": [...(jobs["node-rest"] ?? []), lint] }, scripts).length).toBeGreaterThan(0);
+    expect(checkLint({ ...withoutLint, "node-e2e": [lint, ...(withoutLint["node-e2e"] ?? [])] }, scripts).length).toBeGreaterThan(0);
   });
 });
 
 describe("CI runs the design package's typecheck (spec 122)", () => {
-  type TypecheckStep = { run?: string; if?: unknown; "continue-on-error"?: unknown };
+  type TypecheckStep = { run?: string; if?: unknown; "continue-on-error"?: unknown; [key: string]: unknown };
   type Tsconfig = { compilerOptions?: { strict?: unknown }; include?: unknown };
   const TYPECHECK_RUN = "pnpm -F @panelator/design-stage typecheck";
   const GLOBS = ["src/**/*.ts", "test/**/*.ts", "test/**/*.tsx", ".storybook/**/*.ts"];
 
-  function checkTypecheck(steps: TypecheckStep[], scripts: Record<string, string>, tsconfig: Tsconfig): string[] {
+  function checkTypecheck(
+    jobs: Record<string, TypecheckStep[]>,
+    scripts: Record<string, string>,
+    tsconfig: Tsconfig,
+  ): string[] {
     const problems: string[] = [];
-    const found = steps.filter((s) => s.run === TYPECHECK_RUN);
+    const found = Object.values(jobs).flatMap((steps) => steps.filter((s) => s.run === TYPECHECK_RUN));
     if (found.length !== 1) problems.push(`expected exactly one typecheck step, found ${found.length}`);
-    const [step] = found;
-    if (step !== undefined) {
+    for (const steps of Object.values(jobs)) {
+      const at = steps.findIndex((s) => s.run === TYPECHECK_RUN);
+      const step = steps[at];
+      if (step === undefined) continue;
       const frozen = steps.findIndex((s) => s.run === "pnpm install --frozen-lockfile");
-      if (frozen < 0 || steps.indexOf(step) < frozen) {
+      if (frozen < 0 || at < frozen) {
         problems.push("the typecheck step must come after the frozen install");
       }
+      if (steps[at - 1]?.run !== LINT_RUN) problems.push("the typecheck step must come directly after the lint step");
       if (step.if !== undefined) problems.push("the typecheck step must not be conditional");
       if (step["continue-on-error"] !== undefined) problems.push("the typecheck step must fail the job");
+      if (Object.keys(step).some((k) => k !== "run")) problems.push("the typecheck step must have no key but run");
     }
     const script = scripts.typecheck;
     if (script === undefined) {
@@ -199,9 +235,10 @@ describe("CI runs the design package's typecheck (spec 122)", () => {
     return problems;
   }
 
-  const steps = (parse(readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8")) as {
-    jobs: { test: { steps: TypecheckStep[] } };
-  }).jobs.test.steps;
+  const LINT_RUN = "pnpm -F @panelator/design-stage lint";
+  const jobs = ciJobSteps<TypecheckStep>();
+  const mapJobs = (f: (steps: TypecheckStep[]) => TypecheckStep[]): Record<string, TypecheckStep[]> =>
+    Object.fromEntries(Object.entries(jobs).map(([id, steps]) => [id, f(steps)]));
   const scripts = (
     JSON.parse(readFileSync(join(root, "tools", "design-stage", "package.json"), "utf8")) as {
       scripts: Record<string, string>;
@@ -213,36 +250,52 @@ describe("CI runs the design package's typecheck (spec 122)", () => {
   };
 
   it("has the typecheck step after the install, the script and its coverage", () => {
-    expect(checkTypecheck(steps, scripts, tsconfig)).toEqual([]);
+    expect(checkTypecheck(jobs, scripts, tsconfig)).toEqual([]);
   });
 
   it("fails when the step, the script or the coverage goes away", () => {
     const { typecheck: _typecheck, ...withoutScript } = scripts;
     const variants: [string, string[]][] = [
-      ["step removed", checkTypecheck(steps.filter((s) => s.run !== TYPECHECK_RUN), scripts, tsconfig)],
+      ["step removed", checkTypecheck(mapJobs((steps) => steps.filter((s) => s.run !== TYPECHECK_RUN)), scripts, tsconfig)],
       [
-        "step with continue-on-error",
+        "step with another key",
         checkTypecheck(
-          steps.map((s) => (s.run === TYPECHECK_RUN ? { ...s, "continue-on-error": true } : s)),
+          mapJobs((steps) => steps.map((s) => (s.run === TYPECHECK_RUN ? { ...s, name: "x" } : s))),
           scripts,
           tsconfig,
         ),
       ],
-      ["script removed", checkTypecheck(steps, withoutScript, tsconfig)],
+      [
+        "step not directly after the lint",
+        checkTypecheck(
+          mapJobs((steps) => steps.flatMap((s) => (s.run === TYPECHECK_RUN ? [{ run: "true" }, s] : [s]))),
+          scripts,
+          tsconfig,
+        ),
+      ],
+      [
+        "step with continue-on-error",
+        checkTypecheck(
+          mapJobs((steps) => steps.map((s) => (s.run === TYPECHECK_RUN ? { ...s, "continue-on-error": true } : s))),
+          scripts,
+          tsconfig,
+        ),
+      ],
+      ["script removed", checkTypecheck(jobs, withoutScript, tsconfig)],
       [
         "script without --noEmit",
-        checkTypecheck(steps, { ...scripts, typecheck: "tsc -p tsconfig.json" }, tsconfig),
+        checkTypecheck(jobs, { ...scripts, typecheck: "tsc -p tsconfig.json" }, tsconfig),
       ],
       [
         "strict false",
-        checkTypecheck(steps, scripts, {
+        checkTypecheck(jobs, scripts, {
           ...tsconfig,
           compilerOptions: { ...tsconfig.compilerOptions, strict: false },
         }),
       ],
       [
         "test/**/*.tsx dropped",
-        checkTypecheck(steps, scripts, {
+        checkTypecheck(jobs, scripts, {
           ...tsconfig,
           include: tsconfig.include.filter((g) => g !== "test/**/*.tsx"),
         }),

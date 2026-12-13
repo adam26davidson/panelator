@@ -43,6 +43,7 @@ import { classifyWork } from '../shortlist/rank.ts';
 import { appendMerge } from "../state/merges.ts";
 import { record } from "../events/store.ts";
 import { recordChecks } from "../events/ci.ts";
+import { workflowRunId } from "../standing/events.ts";
 import { boardGate, hilRunToRepeat } from "../firmware/gate.ts";
 import { listBlocked, writeBlocked } from "../state/blocked.ts";
 import { blockEndsWhen } from "../service/loop.ts";
@@ -1560,10 +1561,19 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   }
   if (summary.status === "failed") {
     const first = summary.failed[0];
-    const log = await deps.gh.jobLogExcerpt(first.id).catch(() => `(no log for ${first.name})`);
+    // Spec 244 AC-13: a gate job's own log only names the jobs that failed, so the log and the failed step are read from
+    // the first failed job of the same workflow run (no new request: the runs are in the summary). `failed` and `failedId`
+    // stay the required check's, so the one re-run re-runs the failed jobs of that workflow run.
+    const runId = workflowRunId(summary.runs.find((r) => r.id === first.id)?.details_url ?? null);
+    const required = deps.cfg.required_checks;
+    const culprit = runId === null ? undefined : summary.runs.find((r) =>
+      r.id !== first.id && !required.includes(r.name) && r.name !== fw?.hil_check &&
+      workflowRunId(r.details_url) === runId && ["failure", "cancelled", "timed_out"].includes(r.conclusion ?? ""));
+    const readId = culprit?.id ?? first.id;
+    const log = await deps.gh.jobLogExcerpt(readId).catch(() => `(no log for ${culprit?.name ?? first.name})`);
     // Spec 229 AC-1: a failed read of the job never fails verify.
-    const step = await deps.gh.failedStep(first.id).catch((e: Error) => { deps.log({ kind: "failed-step-unknown", issue: claim.issue, id: first.id, error: e.message }); return null; });
-    const failed = { type: "checks" as const, status: "failed" as const, log: `${first.name}\n${log}`, sensitive, at: deps.now().toISOString(), failedId: first.id, failed: summary.failed.map((f) => f.name), step };
+    const step = await deps.gh.failedStep(readId).catch((e: Error) => { deps.log({ kind: "failed-step-unknown", issue: claim.issue, id: readId, error: e.message }); return null; });
+    const failed = { type: "checks" as const, status: "failed" as const, log: culprit ? `${first.name}\njob ${culprit.name} failed\n${log}` : `${first.name}\n${log}`, sensitive, at: deps.now().toISOString(), failedId: first.id, failed: summary.failed.map((f) => f.name), step };
     if (claim.state.track === "issue") return failed;
     return { ...failed, main: await mainChecks(deps, claim.issue) };
   }

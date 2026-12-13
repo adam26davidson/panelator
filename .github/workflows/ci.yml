@@ -3,8 +3,10 @@ on:
   pull_request:
   push:
     branches: [main]
+# The checks run as parallel jobs (spec 244); the job `test` is the one required check and succeeds only when every
+# other job did.
 jobs:
-  test:
+  node-e2e:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -14,8 +16,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Chromium and its system libraries, every run; the browser is not cached (spec 054).
       - run: pnpm -F @panelator/design-stage exec playwright-core install --with-deps chromium
-      # pnpm test builds the spike modules (spec 115), so the toolchain and the Cargo cache come first. The Rust checks of
-      # product spec 13 (spec 107) follow below.
+      # pnpm test builds the spike modules (spec 115), so the toolchain and the Cargo cache come first.
       - run: rustup toolchain install
       - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
@@ -25,12 +26,63 @@ jobs:
             ~/.cargo/git/db
             target
             backend/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'backend/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: cargo-${{ runner.os }}-
+          key: cargo-node-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'backend/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-node-${{ runner.os }}-
+      # The e2e chains and the after group that reads what they left behind (the slowest part of the suite).
       - run: pnpm test
+        env:
+          PANELATOR_TEST_PART: e2e-chains
       - run: pnpm -F @panelator/scheduler typecheck
       - run: pnpm -F @panelator/design-stage lint
       - run: pnpm -F @panelator/design-stage typecheck
+
+  node-rest:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 26, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      # Chromium and its system libraries, every run; the browser is not cached (spec 054).
+      - run: pnpm -F @panelator/design-stage exec playwright-core install --with-deps chromium
+      # pnpm test builds the spike modules (spec 115), so the toolchain and the Cargo cache come first.
+      - run: rustup toolchain install
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            backend/target
+          key: cargo-node-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'backend/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-node-${{ runner.os }}-
+      # Every other file of the suite, in two shards; the divisor is the length of the matrix.
+      - run: pnpm test --shard="$SHARD/2"
+        env:
+          PANELATOR_TEST_PART: rest
+          SHARD: ${{ matrix.shard }}
+
+  sdk-rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            backend/target
+          key: cargo-sdk-rust-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'backend/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-sdk-rust-${{ runner.os }}-
       - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         id: cargo-tools
         with:
@@ -54,6 +106,36 @@ jobs:
             target/widgets/spike-scroll.wasm
             target/widgets/spike-image.wasm
           if-no-files-found: error
+
+  backend:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            backend/target
+          key: cargo-backend-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'backend/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-backend-${{ runner.os }}-
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        id: cargo-tools
+        with:
+          path: |
+            ~/.cargo/bin/cargo-nextest
+            ~/.cargo/bin/cargo-deny
+            ~/.cargo/bin/sqlx
+            ~/.cargo/bin/cargo-sqlx
+          key: cargo-tools-${{ runner.os }}-nextest-0.9.152-deny-0.22.0-sqlx-0.9.1
+      # sqlx-cli for backend/check.sh's migrations and offline-data check (spec 217 AC-19), Postgres and rustls only.
+      - if: steps.cargo-tools.outputs.cache-hit != 'true'
+        run: >-
+          cargo install --locked --version 0.9.152 cargo-nextest && cargo install --locked --version 0.22.0 cargo-deny
+          && cargo install --locked --version 0.9.1 sqlx-cli --no-default-features --features postgres,rustls
       # The backend checks and the relay stub the HIL rig runs (spec 111).
       - run: backend/check.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -63,7 +145,24 @@ jobs:
           if-no-files-found: error
       # The Compose file shipped to self-hosters, started once and asked for its health (spec 217 AC-22).
       - run: backend/compose-smoke.sh
-      # The firmware (spec 106): host checks on every run, the container build when firmware or workflows changed.
+
+  firmware-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # The host checks run cargo run -p panelator-assemble-fixtures.
+      - run: rustup toolchain install
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            backend/target
+          key: cargo-firmware-host-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'backend/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-firmware-host-${{ runner.os }}-
+      # The firmware (spec 106): host checks on every run.
       - name: Install the clang tools when missing
         run: |
           if ! command -v clang-format-18 >/dev/null || ! command -v clang-tidy-18 >/dev/null; then
@@ -72,6 +171,12 @@ jobs:
           fi
       - name: Firmware host checks
         run: firmware/scripts/check-host.sh
+
+  firmware-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # The container build when firmware or workflows changed (spec 106); the job succeeds when nothing needs building.
       - name: Does the change touch the firmware or the workflows?
         id: firmware_changes
         env:
@@ -87,6 +192,19 @@ jobs:
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
           fi
+      - if: steps.firmware_changes.outputs.build == 'true'
+        run: rustup toolchain install
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        if: steps.firmware_changes.outputs.build == 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            backend/target
+          key: cargo-firmware-build-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'backend/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-firmware-build-${{ runner.os }}-
       # wamrc is built from LLVM when it is not cached (spec 128 AC-2, AC-13): only a new pin or script builds it again.
       - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         if: steps.firmware_changes.outputs.build == 'true'
@@ -101,3 +219,29 @@ jobs:
         run: |
           PANELATOR_WASM_MODE=interp firmware/scripts/build.sh
           PANELATOR_WASM_MODE=aot firmware/scripts/build.sh
+
+  # The one required check: it runs even when a job failed (always) and fails unless every job succeeded.
+  test:
+    needs: [node-e2e, node-rest, sdk-rust, backend, firmware-host, firmware-build]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: node-e2e=${{ needs.node-e2e.result }} node-rest=${{ needs.node-rest.result }} sdk-rust=${{ needs.sdk-rust.result }} backend=${{ needs.backend.result }} firmware-host=${{ needs.firmware-host.result }} firmware-build=${{ needs.firmware-build.result }}
+        run: |
+          bad=0
+          count=0
+          for pair in $RESULTS; do
+            count=$((count + 1))
+            echo "$pair"
+            case "$pair" in
+              *=success) ;;
+              *) bad=1; echo "not a success: $pair" ;;
+            esac
+          done
+          if [ "$count" -eq 0 ]; then
+            echo "no job results"
+            exit 1
+          fi
+          exit "$bad"
