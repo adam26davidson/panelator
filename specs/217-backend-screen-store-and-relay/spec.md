@@ -424,7 +424,7 @@ sent.
   version CI pins, and fails naming it when absent. `pnpm test` runs none
   of this, as before.
 
-- AC-20. **CI.** The `test` job of `.github/workflows/ci.yml` installs
+- AC-20. Amended by [244-ci-checks-run-in-parallel-jobs](../244-ci-checks-run-in-parallel-jobs/spec.md) AC-6: the `sqlx-cli` install, `backend/check.sh` and `backend/compose-smoke.sh` run in the `backend` job, which the `test` job needs. **CI.** The `test` job of `.github/workflows/ci.yml` installs
   `sqlx-cli` at one pinned version (with only the Postgres and rustls
   features, cached with the other cargo tools) before `backend/check.sh`,
   and after it runs `backend/compose-smoke.sh` (AC-22). The job's other

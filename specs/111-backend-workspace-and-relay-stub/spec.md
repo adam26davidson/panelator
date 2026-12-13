@@ -288,7 +288,7 @@ it.
   The binary needs no file beside it and no library other than the system's
   C library and what it links by default; TLS is rustls with one of the
   crypto providers rustls ships, so no OpenSSL is linked.
-- AC-19. **CI.** The `test` job of `.github/workflows/ci.yml` runs
+- AC-19. Amended by [244-ci-checks-run-in-parallel-jobs](../244-ci-checks-run-in-parallel-jobs/spec.md) AC-6: `backend/check.sh` and the `relay-stub` upload run in the `backend` job, with its own Cargo cache, which the `test` job needs. **CI.** The `test` job of `.github/workflows/ci.yml` runs
   `backend/check.sh` after `sdk/rust/check.sh`, with `backend/target` added
   to the Cargo cache and `backend/Cargo.lock` added to its key, and uploads
   the binary of AC-18 as the artifact `relay-stub`, failing when the file is

@@ -117,7 +117,7 @@ depend on each other.
   type error in any included file (for example a new `src/*.ts` holding
   `export const probe: number = "not a number";`), then it prints the error
   and exits non-zero.
-- AC-2. **CI runs it.** Given `.github/workflows/ci.yml`, when
+- AC-2. Amended by [244-ci-checks-run-in-parallel-jobs](../244-ci-checks-run-in-parallel-jobs/spec.md) AC-2: the step runs in the `node-e2e` job, whose failure fails the `test` job through its `needs`, and the first ten steps of spec 115 AC-18 are that job's. **CI runs it.** Given `.github/workflows/ci.yml`, when
   `jobs.test.steps` is read, then exactly one step has the `run`
   `pnpm -F @panelator/design-stage typecheck`. It is the step directly after
   the one whose `run` is `pnpm -F @panelator/design-stage lint`, and so after

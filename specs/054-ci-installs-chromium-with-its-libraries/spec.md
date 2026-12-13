@@ -84,7 +84,7 @@ by the next reader.
 
 ## 3. Acceptance criteria
 
-- AC-1. **Chromium and its libraries are installed before the suite.**
+- AC-1. Amended by [244-ci-checks-run-in-parallel-jobs](../244-ci-checks-run-in-parallel-jobs/spec.md) AC-2: the steps read are those of each job that runs `pnpm test` (`node-e2e` and `node-rest`), each with its own Chromium install. **Chromium and its libraries are installed before the suite.**
   Given `.github/workflows/ci.yml`, when `jobs.test.steps` is read, then
   exactly one step has a `run` that installs Chromium with its system
   libraries: its `run`, split on whitespace, contains `playwright-core`,
@@ -93,7 +93,7 @@ by the next reader.
   satisfies it). That step comes after the step whose `run` is
   `pnpm install --frozen-lockfile` and before the step whose `run` is
   `pnpm test`.
-- AC-2. **The browser is not cached.** Given the same steps, then no step
+- AC-2. Amended by [244-ci-checks-run-in-parallel-jobs](../244-ci-checks-run-in-parallel-jobs/spec.md) AC-2: no `actions/cache` step of any job names `ms-playwright`, and each `actions/setup-node` step keeps `cache: pnpm`. **The browser is not cached.** Given the same steps, then no step
   whose `uses` starts with `actions/cache` names a path containing
   `ms-playwright` (`with.path`, as a string or any line of a multi-line
   string). The `actions/setup-node` step keeps `cache: pnpm`.

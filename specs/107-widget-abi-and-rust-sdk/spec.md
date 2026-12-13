@@ -385,7 +385,7 @@ text for the other hosts and this section is what the document must say.
   `cargo nextest run` over the workspace, which includes AC-15. Any
   `allow` of a pedantic lint is on the smallest item it applies to, with
   its reason.
-- AC-19. **CI.** The `test` job of `.github/workflows/ci.yml` installs the
+- AC-19. Amended by [244-ci-checks-run-in-parallel-jobs](../244-ci-checks-run-in-parallel-jobs/spec.md) AC-5: the toolchain, the cargo tools, `sdk/rust/check.sh` and the `spike-widgets` upload are in the `sdk-rust` job, which the `test` job needs. **CI.** The `test` job of `.github/workflows/ci.yml` installs the
   toolchain `rust-toolchain.toml` names and `cargo-nextest` and `cargo-deny`
   at pinned versions, caches Cargo's registry and `target/`, runs
   `sdk/rust/check.sh`, and uploads the three spike modules as the artifact
