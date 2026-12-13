@@ -254,6 +254,7 @@ changed through the backend's API.
 - `specs/235-firmware-provisioning/spec.md` (issue #444)
 - `specs/241-web-login-and-boards/spec.md` (issue #445)
 - `specs/248-web-board-timezone/spec.md` (issue #996)
+- `specs/249-editor-preview-in-board-timezone/spec.md` (issue #1091)
 - planned: hil-provision-claim-push
   title: End-to-end on the rig: provision, claim, push a screen, see the frame
   brief: Milestone 3's proof (product spec 13). A HIL test that starts from a factory-reset board, drives

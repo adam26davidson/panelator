@@ -48,7 +48,7 @@ settings page of spec 241 has a `Timezone` section where the owner:
   `TimezoneResult`, `TimezoneList` and `TimezoneZone` as they are. Sending
   the time and rule to a connected board on saving is the backend's (spec 233
   AC-7, AC-10).
-- **The editor's preview.** Spec 230 AC-13's preview keeps running with the
+- **The editor's preview.** Amended by [249-editor-preview-in-board-timezone](../249-editor-preview-in-board-timezone/spec.md) AC-1, applying once 249 is built: the preview runs with the offset of the board's timezone, which spec 249 asks and builds, not this spec. Spec 230 AC-13's preview keeps running with the
   browser's time and offset; showing a clock in the board's zone there is not
   asked by this child's issue.
 - **Any other board setting** of R3.Q8 (brightness, schedules, dwell, update

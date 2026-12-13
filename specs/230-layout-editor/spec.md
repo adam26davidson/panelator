@@ -73,7 +73,7 @@ browser. This spec adds the web app's part:
   chosen from those the board has (AC-6).
 - **Accounts, login, claiming, the account's board list** with firmware
   version and the factory-reset action: `web-login-and-boards`, which takes
-  over the board list of AC-5. **A board's timezone setting**:
+  over the board list of AC-5. **A board's timezone setting**: Amended by [249-editor-preview-in-board-timezone](../249-editor-preview-in-board-timezone/spec.md) AC-1: the preview shows a clock set to the board's timezone in the board's own zone, read from the board's setting.
   `web-board-timezone`. Until then the preview shows a clock set to the
   board's timezone in the browser's own (AC-13).
 - **Any backend change.** Nothing under `backend/` or `schemas/` changes;
@@ -248,7 +248,7 @@ array order. *A whole LED* is one integer step of `x`, `y`, `width` or
 
 **The simulator**
 
-- AC-13. **The draft runs.** The panel view runs `screenScene` of the draft
+- AC-13. Amended by [249-editor-preview-in-board-timezone](../249-editor-preview-in-board-timezone/spec.md) AC-1: the preview's environment gives the browser's time and the offset of the board's timezone at that time, so a clock whose `timezone` is `board` shows the board's zone (with spec 249's fallbacks of AC-3 and AC-4). **The draft runs.** The panel view runs `screenScene` of the draft
   in the engine with spec 115's live environment: the browser's time and
   its timezone offset. A clock whose `timezone` is `board` therefore shows
   the browser's zone in the preview. When the draft changes, the preview is
