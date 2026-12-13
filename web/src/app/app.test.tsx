@@ -173,7 +173,18 @@ const ACCOUNT = {
   created_at: "2026-12-02T10:00:00Z",
   logins: ["email"],
 };
-const SIGNED_IN: Record<string, Handler> = { "GET /api/v0/account": json(200, ACCOUNT) };
+const SIGNED_IN: Record<string, Handler> = {
+  "GET /api/v0/account": json(200, ACCOUNT),
+  // Spec 248 AC-1: the two reads of the settings page's `Timezone` section.
+  "GET /api/v0/boards/b1/timezone": json(200, { timezone: "Europe/Berlin" }),
+  "GET /api/v0/timezones": json(200, {
+    zones: [
+      { name: "America/New_York", utc_offset_s: -18000 },
+      { name: "Europe/Berlin", utc_offset_s: 3600 },
+      { name: "UTC", utc_offset_s: 0 },
+    ],
+  }),
+};
 
 /** Serves `routes` with the account signed in (spec 241 AC-2) unless a route says otherwise; account reads are counted, not listed. */
 function serve(routes: Record<string, Handler>) {
@@ -682,6 +693,15 @@ describe("board settings and the factory reset (AC-10 to AC-12)", () => {
     expect(screen.getByText("Nothing applied")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open editor" }).getAttribute("href")).toBe("/boards/b1");
     expect(screen.getByRole("link", { name: "All boards" }).getAttribute("href")).toBe("/boards");
+  });
+  it("shows the Timezone section between the details and the factory reset (spec 248 AC-2)", async () => {
+    serve({ "GET /api/v0/boards/b1": json(200, BOARD) });
+    await renderApp(createAppRouter, "/boards/b1/settings");
+    const timezone = await screen.findByRole("heading", { level: 2, name: "Timezone" });
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings.slice(headings.indexOf("Details"))).toEqual(["Details", "Timezone", "Factory reset"]);
+    expect(await screen.findByRole("combobox", { name: "Timezone" })).toHaveProperty("value", "Europe/Berlin");
+    expect(timezone.closest("section")?.textContent).toContain("UTC+01:00");
   });
   it("says not found for an unknown board and failed for another failure", async () => {
     serve({});

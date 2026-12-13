@@ -24,6 +24,7 @@ export default defineConfig([
     // and dialogs are features by the design's layering, and later children (`web-board-timezone`, the account's
     // integrations) reuse their slices' neighbours.
     files: [
+      "./src/features/board-timezone/**",
       "./src/features/claim-board/**",
       "./src/features/delete-account/**",
       "./src/features/email-login/**",
