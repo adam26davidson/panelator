@@ -60,7 +60,7 @@ documentation path keeps are short: checkout 5 to 9 s, `pnpm/action-setup`
 2 s from the pnpm cache, and the firmware build's path check, which fetches
 the base commit and diffs it, about 1 s on a pull request (run
 49127286798). `pnpm test:docs` itself takes
-about 1.3 s for 49 tests (spec 167 section 1). So a documentation-only run
+about 1.3 s for 49 tests (spec 167 section 1; `stages.test.ts` adds a few seconds at most). So a documentation-only run
 is two short jobs and the gate, about 1 to 2 minutes with queueing, under
 the issue's 5 minutes, and uses about 1 runner-minute instead of 24, which
 also frees GitHub's shared concurrent-job limit for the other chains'
@@ -82,6 +82,16 @@ from the repository itself. Reading every test file and check script on
   `docs/decisions/`). In `test:docs`.
 - `tools/scheduler/test/spec.test.ts` parses the real
   `specs/001-scheduler-core/spec.md`. In `test:docs`.
+- `tools/scheduler/test/stages.test.ts` reads the real `specs/README.md`
+  (`${agentsDir}/../specs/README.md`, with `agentsDir` the repository's
+  `agents/`, `tools/scheduler/src/config.ts`) and asserts that it contains
+  the phrase "applying once NNN is built" (spec 141 AC-5), the phrase of
+  spec 196 AC-5 and the `after:` rewrite text of spec 212 AC-3 and AC-4.
+  `specs/README.md` is in the documentation-only set, so a pull request
+  that rewords one of those phrases is documentation only and can fail this
+  test. It is **not** in `test:docs` today, so AC-7 adds it. Its other
+  assertions read `agents/` files and fixtures, which a documentation-only
+  diff does not change; the whole file runs, as it runs on `main`.
 - Every other test that resolves the repository root reads files outside
   the set: `docs/widget-abi.md` (`tools/hil/test/firmware-wasm.test.ts`,
   `web/simulator/src/abi.test.ts` through `web/checks.test.ts`, and the Rust
@@ -105,8 +115,8 @@ from the repository itself. Reading every test file and check script on
   documentation under `docs/`; story files under `specs/*/design/` end in
   `.tsx` or `.mdx` and so are not documentation.
 
-So `pnpm test:docs` already covers every test a documentation-only diff can
-fail, and no file is added to it (AC-7). The design tree's check stays
+So once `stages.test.ts` is added to it (AC-7), `pnpm test:docs` covers every
+test a documentation-only diff can fail. The design tree's check stays
 "run in CI" on every pull request, as delivery-system design section 10
 says.
 
@@ -117,7 +127,7 @@ every pull request so that its session rule "loses nothing": a
 documentation PR that somehow broke another test would still be stopped
 before the merge. The audit above shows no other test reads those files, so
 the whole suite on such a PR checks the same tree as `main`'s last push with
-only text no test reads changed. What is given up is a guard against an
+only text no test outside `test:docs` reads changed. What is given up is a guard against an
 audit gone stale: a future test that reads the documentation and is not
 added to `test:docs`. Such a test would still run on the push to `main`
 after the merge, where a failure is a `main_red` block whose cause spec 229
@@ -149,9 +159,9 @@ the six jobs start.
 
 ## 2. Out of scope
 
-- What `pnpm test` and `pnpm test:docs` run, `vitest.config.ts`, the root
-  `package.json` and `pnpm-workspace.yaml`: unchanged (security criterion
-  10). No file is added to `test:docs` (AC-7).
+- What `pnpm test` runs, `vitest.config.ts` and `pnpm-workspace.yaml`:
+  unchanged (security criterion 10). `test:docs` gains one file and loses
+  none (AC-7).
 - `agents/scheduler.yaml`'s `required_checks`, GitHub's branch protection,
   `hil.yml`, `yanked.yml` and the `on` triggers of `ci.yml`.
 - The steps of the six jobs of spec 244 (AC-2 adds only a job-level `needs`
@@ -262,10 +272,16 @@ reading the files where they say so.
   or `yes`; `RESULTS` empty; and `RESULTS` with one pair left out.
 
 - AC-7. **The documentation checks are the ones that read the
-  documentation.** Given the root `package.json`, then its `test` and
-  `test:docs` scripts are as on `main`, and the spec 167 block of
-  `tools/scheduler/test/workspace-config.test.ts` still passes unchanged in
-  its script assertions. Section 1's audit is the reason no file is added.
+  documentation.** Given the root `package.json`, then its `test` script is
+  as on `main` and its `test:docs` script is `vitest run --project tests
+  tools/scheduler/test/design-tree.test.ts
+  tools/scheduler/test/spec.test.ts tools/scheduler/test/stages.test.ts`
+  (one line, the same prefix as today). Given the spec 167 block of
+  `tools/scheduler/test/workspace-config.test.ts`, then it expects those
+  three files, in that order, and still checks that each exists and that
+  `e2e-event-kinds.test.ts` is not among them. Given `pnpm test:docs`, then
+  it passes and prints `Test Files  3 passed (3)`. Section 1's audit is the
+  reason for the third file.
 
 - AC-8. **The other tests that read `ci.yml`.** Given
   `tools/scheduler/test/workspace-config.test.ts`, then its Chromium check
@@ -333,14 +349,16 @@ The implementation PR edits:
   check; no new shell input from GitHub other than the base SHA, passed
   through `env` as today.
 - `tools/hil/test/workflows.test.ts` (sensitive path): AC-6, AC-8, AC-10.
-- `tools/scheduler/test/workspace-config.test.ts` (sensitive path): AC-8,
-  and the assertion of AC-9.
+- `tools/scheduler/test/workspace-config.test.ts` (sensitive path): AC-7's
+  file list in the spec 167 block, AC-8, and the assertion of AC-9.
 - `AGENTS.md` (sensitive path): the one sentence of AC-9.
+- `package.json` (sensitive path): the `test:docs` script gains
+  `tools/scheduler/test/stages.test.ts` (AC-7).
 
-`.github/`, `tools/hil/`, `tools/scheduler/` and `AGENTS.md` are sensitive
+`.github/`, `tools/hil/`, `tools/scheduler/`, `AGENTS.md` and `package.json` are sensitive
 paths, so the implementation PR gets the security review (spec 006 AC-9).
-Criterion 10 is not touched: `pnpm test`, `test:docs`, `vitest.config.ts`
-and `package.json` are unchanged, and the session rule is unchanged but for
+Criterion 10 is not weakened: `pnpm test` and `vitest.config.ts` are
+unchanged, `test:docs` only gains a test file, and the session rule is unchanged but for
 its statement of what CI runs. Criterion 5: the merge gate of specs 001 and
 006 still waits for the required check `test`, which this spec, once
 merged, defines for a documentation-only pull request as `pnpm test:docs`;
@@ -358,8 +376,8 @@ on `specs/054-ci-installs-chromium-with-its-libraries/spec.md`,
 ## 5. Verification
 
 - `pnpm test` from the repository root passes, with AC-6's, AC-8's and
-  AC-10's tests; `pnpm test:docs` prints `Test Files  2 passed (2)`.
-- `git diff main --stat` lists exactly the four files of section 4.
+  AC-10's tests; `pnpm test:docs` prints `Test Files  3 passed (3)`.
+- `git diff main --stat` lists exactly the five files of section 4.
 - The implementation PR changes `.github/workflows/`, so its own CI run is
   not documentation only: its run page shows `changes`, the six jobs and
   `test`, with `docs` skipped, and `test` green. The PR description gives
