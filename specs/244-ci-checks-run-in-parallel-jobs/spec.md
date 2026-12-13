@@ -2,7 +2,7 @@
 
 Status: written 2026-12-13 for issue #619. A spec derived from its parent
 design needs no maintainer approval (delivery-system design section 11).
-It marks ten units of nine landed specs, all built (every step they describe is
+It marks eleven units of ten landed specs, all built (every step they describe is
 in `.github/workflows/ci.yml` on `main`), so the marks are plain and this
 spec's build carries out the amendments. Of
 [035-pnpm-pinned-and-install-before-run](../035-pnpm-pinned-and-install-before-run/spec.md):
@@ -21,7 +21,9 @@ AC-19 (by AC-5). Of
 [111-backend-workspace-and-relay-stub](../111-backend-workspace-and-relay-stub/spec.md):
 AC-19 (by AC-6). Of
 [217-backend-screen-store-and-relay](../217-backend-screen-store-and-relay/spec.md):
-AC-20 (by AC-6).
+AC-20 (by AC-6). Of
+[109-firmware-and-widget-profiles](../109-firmware-and-widget-profiles/spec.md):
+AC-3 (by AC-16).
 Not a correction of a landed spec (spec 200): every one of those criteria
 asks for one job named `test`, and this spec changes that.
 Class: tooling. Domain: ci.
@@ -32,7 +34,7 @@ decisions": the chain's own time is the delivery system's throughput);
 [delivery-system design](../../docs/delivery-system-design.md) section 4
 (the chain waits for the required checks in verify) and section 10 ("Small
 work skips layers": a tooling spec hangs directly off a top design);
-[design-tree](../../docs/design-tree.md) R8.Q6 (one required check, `test`,
+`agents/scheduler.yaml`'s `required_checks: [test]` (the one required check,
 which this spec keeps by name and meaning);
 [106-firmware-project-and-hil](../106-firmware-project-and-hil/spec.md) AC-7
 (the required check covers the firmware) and
@@ -217,13 +219,13 @@ run instead, so the fix stage still sees the failing command's output.
   the jobs, which finish at different times, do not save one key with each
   other's partial `target`.
 
-- AC-10. **Every former step is kept.** Given the 24 steps that
+- AC-10. **Every former step is kept.** Given the 23 steps that
   `jobs.test.steps` has on `main`, then each one's `run` (or `uses` with its
   `with`, `name`, `id`, `if` and `env`) appears in the job AC-2 and AC-5 to
   AC-8 give it, with only the changes they name: the `pnpm test` step's
   `env` and, in `node-rest`, its `--shard` argument; the Cargo cache's key
   and `restore-keys`; and the `if` added to the firmware build job's setup
-  steps. `tools/hil/test/workflows.test.ts` holds the list of the 24 former
+  steps. `tools/hil/test/workflows.test.ts` holds the list of the 23 former
   steps (each `run`, or `uses` with its `name` or `id`) with the job or jobs
   each now belongs to, and fails when one is missing from its job.
 
@@ -289,6 +291,14 @@ run instead, so the fix stage still sees the failing command's output.
   unchanged, and `tools/scheduler/test/yanked.test.ts` passes unchanged
   (its cargo-deny version and pinned actions still appear in `ci.yml`).
 
+- AC-16. **The firmware review guard follows the steps.** Given
+  `agents/profiles/firmware/review-criteria.md`, then its criterion 6 ends
+  "and no step of the required `test` job or of a job it needs is removed or
+  weakened" in place of "and no step of the required `test` job is removed or
+  weakened", so the guard on the firmware host checks and the firmware build
+  (now in `firmware-host` and `firmware-build`, AC-7 and AC-8) is as wide as
+  it was when they were steps of `test`. Nothing else in that file changes.
+
 ## 4. Interfaces and files
 
 - `.github/workflows/ci.yml` (sensitive path): the seven jobs of AC-1 to
@@ -306,7 +316,9 @@ run instead, so the fix stage still sees the failing command's output.
 - `tools/scheduler/test/` (sensitive path): the test of AC-13, in a new
   file or an existing one that covers `verifyEvent`, with any fixture or
   helper it needs.
-- The marks on the nine specs of the status line, written in this spec's PR.
+- `agents/profiles/firmware/review-criteria.md` (sensitive path): criterion
+  6 (AC-16).
+- The marks on the ten specs of the status line, written in this spec's PR.
 
 ## 5. Verification
 
