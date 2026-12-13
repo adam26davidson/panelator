@@ -124,7 +124,6 @@
         "unix_ms": {
           "description": "Milliseconds since 1970-01-01T00:00:00Z, leap seconds not counted: 0 to 2^53 - 1.",
           "type": "integer",
-          "format": "uint64",
           "maximum": 9007199254740991,
           "minimum": 0
         }
