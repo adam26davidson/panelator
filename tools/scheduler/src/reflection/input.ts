@@ -42,7 +42,7 @@ export function periodStart(lastSuccess: string | null, now: Date): Date {
   return lastSuccess ? new Date(lastSuccess) : new Date(now.getTime() - FIRST_RUN_DAYS * DAY);
 }
 
-interface PlanEvent { at: string; agent: string; plan: { title: string; items?: { existing_issue?: number }[] }; plan_key: string; plan_issue: number; filed: number[]; deferred?: { title: string; why: string }[] }
+interface PlanEvent { at: string; agent: string; plan: { title: string; items?: { existing_issue?: number; title?: string; body?: string }[] }; plan_key: string; plan_issue: number; filed: number[]; deferred?: { title: string; why: string }[] }
 const planEvents = (db: DatabaseSync, since?: string): PlanEvent[] =>
   rows(db, "SELECT * FROM events WHERE kind = 'reflection.plan' AND at >= ? ORDER BY at", since ?? "").map((e) => ({ ...e.payload, at: e.at, agent: e.agent ?? "" }));
 
@@ -258,6 +258,9 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
     const plans = planEvents(db);
     const previous: unknown[] = [];
     for (const a of d.reflectionAgents) { const last = plans.filter((p) => p.agent === a).at(-1); if (last) previous.push(await planWithFates(d, db, last)); }
+    // Spec 239 AC-4: per issue, the items of the plans of the last 30 days that pointed at it, oldest first.
+    const pointedSince = new Date(now.getTime() - 30 * DAY).toISOString();
+    const pointedBy = (n: number) => planEvents(db, pointedSince).filter((p) => p.at < t).flatMap((p) => (p.plan.items ?? []).filter((i) => i.existing_issue === n).map((i) => ({ agent: p.agent, at: p.at, plan_issue: p.plan_issue, plan_key: p.plan_key, item_title: i.title ?? "", item_body: i.body ?? "" })));
     const triage = await readJsonLines<TriageEntry>(d.paths.findingsTriage);
     const queue = await readJsonLines<unknown>(d.paths.findingsQueue, { positional: true });
     let cursor = 0;
@@ -271,7 +274,7 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
       issues: numbers.map((n) => timeline(db, n)),
       open_questions: openQuestions(db),
       previous_plans: previous,
-      open_bot_issues: issues.filter((i) => i.state === "open" && i.author === d.botLogin).map((i) => ({ number: i.number, title: i.title, labels: i.labels, age_days: Math.floor((now.getTime() - Date.parse(i.createdAt)) / DAY) })),
+      open_bot_issues: issues.filter((i) => i.state === "open" && i.author === d.botLogin).map((i) => ({ number: i.number, title: i.title, labels: i.labels, age_days: Math.floor((now.getTime() - Date.parse(i.createdAt)) / DAY), pointed_by: pointedBy(i.number) })),
       findings_pending: { queued: pendingCount(queue, cursor, triage), triage_by_outcome: outcomes },
     };
     if (def.name === "delivery-reflection") input.design_tree = await designTree(root, db, issues, d.botLogin, d.gh);

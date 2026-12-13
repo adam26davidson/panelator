@@ -194,6 +194,25 @@ describe("reflection input (spec 028 AC-5)", () => {
     expect((input.open_bot_issues as { number: number }[]).map((i) => i.number)).toEqual([42]);
   });
 
+  it("lists per open bot issue the plan items of the last 30 days that pointed at it (spec 239 AC-4)", async () => {
+    const paths = await world();
+    const at = (d: number) => new Date(NOW.getTime() + d * 86400000).toISOString();
+    const it_ = (n: number, existing_issue: number) => ({ title: `Title ${n}`, body: `Body ${n}`, class: "class:tooling", kind: "bottleneck", existing_issue });
+    const plan = (items: object[]) => ({ title: "T", summary: "s", observations: [], items, metrics_note: "", open_questions_note: "", deferred: [] });
+    await record(paths, "reflection.plan", at(-40), { plan: plan([it_(1, 41)]), plan_key: "k1", plan_issue: 10, filed: [] }, { agent: "delivery-reflection" });
+    await record(paths, "reflection.plan", at(-5), { plan: plan([it_(2, 41)]), plan_key: "k2", plan_issue: 11, filed: [] }, { agent: "meta-reflection" });
+    await record(paths, "reflection.plan", at(-1), { plan: plan([it_(3, 41), it_(4, 41)]), plan_key: "k3", plan_issue: 12, filed: [] }, { agent: "delivery-reflection" });
+    const input = await buildReflectionInput(deps(paths, {}, [issueData(41), issueData(42)]), registry()["delivery-reflection"]!, "r", FROM, mkdtempSync(join(tmpdir(), "root-")));
+    const open = input.open_bot_issues as { number: number; pointed_by: unknown[] }[];
+    expect(open.find((i) => i.number === 41)!.pointed_by).toEqual([
+      { agent: "meta-reflection", at: at(-5), plan_issue: 11, plan_key: "k2", item_title: "Title 2", item_body: "Body 2" },
+      { agent: "delivery-reflection", at: at(-1), plan_issue: 12, plan_key: "k3", item_title: "Title 3", item_body: "Body 3" },
+      { agent: "delivery-reflection", at: at(-1), plan_issue: 12, plan_key: "k3", item_title: "Title 4", item_body: "Body 4" },
+    ]);
+    expect(open.find((i) => i.number === 42)!.pointed_by).toEqual([]);
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
+  });
+
   const fatesPlan = (items: object[] | undefined) => ({ title: "T", summary: "s", observations: [], ...(items ? { items } : {}), metrics_note: "", open_questions_note: "", deferred: [] });
   type Fates = { filed: unknown[]; pointed_at: unknown[] };
   // 41 and 5 are closed without a pull request; 42 is abandoned.
@@ -593,6 +612,13 @@ describe("reflection apply (spec 028 AC-6 to AC-9)", () => {
     const comments = w.issues.get(5)!.comments;
     expect(comments).toHaveLength(1);
     expect(comments[0]!.body.trimEnd().endsWith(commentMarker(KEY, 0))).toBe(true);
+  });
+
+  it("still comments on an issue an earlier plan pointed at the day before (spec 239 AC-6)", async () => {
+    const w = await applyWorld({}, [{ number: 5, title: "old", body: "b", labels: [], author: "bot", state: "open", comments: [] }]);
+    await record(w.paths, "reflection.plan", new Date(Date.now() - 86400000).toISOString(), { plan: resultOf([item(0, { existing_issue: 5 })]).plan, plan_key: "delivery-reflection-0", plan_issue: 7, filed: [] }, { agent: "delivery-reflection" });
+    await w.run(resultOf([item(0, { existing_issue: 5 })]));
+    expect(w.issues.get(5)!.comments).toHaveLength(1);
   });
 
   const seed5 = (): FakeIssue[] => [{ number: 5, title: "old", body: "b", labels: [], author: "bot", state: "open", comments: [] }];
