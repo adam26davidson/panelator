@@ -12,4 +12,4 @@ rationale: >-
   cost rises is not an improvement. It drives the question whether the shortlist and the slot count
   are keeping the pipeline busy.
 query: |-
-  SELECT date(at, 'weekday 0', '-6 days') AS bucket, count(*) AS value, count(*) AS n FROM events WHERE kind = 'merge' AND at >= :from AND at < :to GROUP BY bucket
+  SELECT date(at, 'weekday 0', '-6 days') AS bucket, count(*) AS value, count(*) AS n FROM events WHERE kind = 'merge' AND json_extract(payload, '$.pr_type') IS NULL AND at >= :from AND at < :to GROUP BY bucket

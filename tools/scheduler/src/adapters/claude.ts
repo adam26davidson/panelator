@@ -127,7 +127,7 @@ function judgeOutcome(events: unknown[], exitCode: number | null, timedOut: bool
  * run's cost is their sum over the run's results. Without that field the total is taken as before, except that a run
  * whose result reports no token used spent nothing, whatever the session had spent before.
  */
-function runCost(events: unknown[], result: Rec, tokens: number): number | null {
+export function runCost(events: unknown[], result: Rec, tokens: number): number | null {
   const results = events.map(rec).filter((e) => e.type === "result");
   if (results.every((r) => isObject(r.model_usage_since_last_result))) {
     let sum = 0;

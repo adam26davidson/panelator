@@ -14,8 +14,8 @@ rationale: >-
 query: |-
   WITH m AS (
       SELECT e.issue, e.at AS merged_at, date(e.at, 'weekday 0', '-6 days') AS bucket FROM events e
-      WHERE e.kind = 'merge' AND e.issue IS NOT NULL AND e.at >= :from AND e.at < :to
-        AND NOT EXISTS (SELECT 1 FROM events x WHERE x.kind = 'merge' AND x.issue = e.issue AND x.at > e.at AND x.at < :to)),
+      WHERE e.kind = 'merge' AND json_extract(e.payload, '$.pr_type') IS NULL AND e.issue IS NOT NULL AND e.at >= :from AND e.at < :to
+        AND NOT EXISTS (SELECT 1 FROM events x WHERE x.kind = 'merge' AND json_extract(x.payload, '$.pr_type') IS NULL AND x.issue = e.issue AND x.at > e.at AND x.at < :to)),
     t AS (
       SELECT m.issue, m.bucket, m.merged_at, json_extract(e.payload, '$.to') AS stage, e.at,
              coalesce(lead(e.at) OVER (PARTITION BY e.issue ORDER BY e.at, e.id), m.merged_at) AS until

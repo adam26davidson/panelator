@@ -11,4 +11,4 @@ rationale: >-
   It uses the work class the scheduler recorded on the merge, so a later change to the classification
   rule does not rewrite history. It drives the tuning of the system work share parameter.
 query: |-
-  SELECT date(at, 'weekday 0', '-6 days') AS bucket, count(*) AS value, count(*) AS n FROM events WHERE kind = 'merge' AND json_extract(payload, '$.work') = 'system' AND at >= :from AND at < :to GROUP BY bucket
+  SELECT date(at, 'weekday 0', '-6 days') AS bucket, count(*) AS value, count(*) AS n FROM events WHERE kind = 'merge' AND json_extract(payload, '$.pr_type') IS NULL AND json_extract(payload, '$.work') = 'system' AND at >= :from AND at < :to GROUP BY bucket

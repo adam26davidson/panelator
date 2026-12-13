@@ -20,6 +20,6 @@ query: |-
     UNION
     SELECT p.id, p.at, p.bucket, CAST(json_extract(j.value, '$.existing_issue') AS INTEGER) FROM p, json_each(p.payload, '$.plan.items') j
     WHERE json_extract(j.value, '$.existing_issue') IS NOT NULL)
-  SELECT bucket, avg(EXISTS (SELECT 1 FROM events m WHERE m.kind = 'merge' AND m.issue = i.issue AND m.at >= i.at
+  SELECT bucket, avg(EXISTS (SELECT 1 FROM events m WHERE m.kind = 'merge' AND json_extract(m.payload, '$.pr_type') IS NULL AND m.issue = i.issue AND m.at >= i.at
       AND m.at <= strftime('%Y-%m-%dT%H:%M:%fZ', i.at, '+14 days') AND m.at < :to)) AS value, count(*) AS n
   FROM i GROUP BY bucket

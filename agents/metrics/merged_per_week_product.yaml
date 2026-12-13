@@ -12,4 +12,4 @@ rationale: >-
   the system work share parameter and the reflection's judgement of whether the balance serves the
   charter.
 query: |-
-  SELECT date(at, 'weekday 0', '-6 days') AS bucket, count(*) AS value, count(*) AS n FROM events WHERE kind = 'merge' AND json_extract(payload, '$.work') = 'product' AND at >= :from AND at < :to GROUP BY bucket
+  SELECT date(at, 'weekday 0', '-6 days') AS bucket, count(*) AS value, count(*) AS n FROM events WHERE kind = 'merge' AND json_extract(payload, '$.pr_type') IS NULL AND json_extract(payload, '$.work') = 'product' AND at >= :from AND at < :to GROUP BY bucket

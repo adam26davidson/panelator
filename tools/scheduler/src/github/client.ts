@@ -1,6 +1,6 @@
 import type { Octokit } from "octokit";
 import type { IssueData, LabelEvent } from "../types.ts";
-import type { CheckRun, CheckSummary, HilCheckRun, Release, IssueComment, IssueState, PullRequestInfo } from "./types.ts";
+import type { CheckRun, CheckSummary, HilCheckRun, Release, IssueComment, IssueState, PullRequestInfo, ClosedPullRequest } from "./types.ts";
 import { cleanJobLog } from "./job-log.ts";
 
 type Rec = Record<string, unknown>;
@@ -198,7 +198,13 @@ export class GitHubClient {
 
   async pullRequest(n: number): Promise<PullRequestInfo> {
     const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", { ...this.base, pull_number: n });
-    return { number: data.number, head_sha: data.head.sha, base_ref: data.base.ref, head_ref: data.head.ref, url: data.html_url, body: String(data.body ?? ""), mergeable: data.mergeable ?? null, mergeable_state: String(data.mergeable_state ?? ""), merged: Boolean(data.merged), state: data.state as "open" | "closed", author: String(data.user?.login ?? "") };
+    return { number: data.number, head_sha: data.head.sha, base_ref: data.base.ref, head_ref: data.head.ref, url: data.html_url, body: String(data.body ?? ""), mergeable: data.mergeable ?? null, mergeable_state: String(data.mergeable_state ?? ""), merged: Boolean(data.merged), state: data.state as "open" | "closed", author: String(data.user?.login ?? ""), merged_by: data.merged_by?.login ? String(data.merged_by.login) : null };
+  }
+
+  /** Spec 253 AC-5: one page of the PRs closed into `base`, most recently updated first. */
+  async closedPullRequests(base: string): Promise<ClosedPullRequest[]> {
+    const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "closed", base, sort: "updated", direction: "desc", per_page: 100 });
+    return data.map((p) => ({ number: p.number, head_ref: p.head.ref, body: String(p.body ?? ""), merged_at: p.merged_at ? String(p.merged_at) : null }));
   }
 
   /** `required` empty means every check run on the sha must succeed; a required name not yet reported is pending. */

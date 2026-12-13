@@ -6,13 +6,21 @@ direction: lower
 introduced: 2026-10-28
 rationale: >-
   Quality shows up in the chain as work done twice: a review that sends the change back for a fix, or
-  a stage that fails until the strongest model is called as a rescue. Counting the transitions into
-  the fix stage and the transitions made while a rescue run was in force, per issue merged in the
-  week, measures how much of the effort was rework. It drives the question whether the implement
-  prompts, the specs or the review criteria need to change; a falling value with steady merges means
-  the first attempt is better.
+  a stage that fails until the strongest model is called as a rescue. Per issue merged in the week,
+  the metric counts each transition into the fix stage that is not a restart of a postponed fix, plus
+  each rescue run once, a rescue run being a run of consecutive transitions made under a rescue. It
+  leaves out the transitions of a chain error and of a postponement or release (to waiting or
+  released): an outage or a usage limit makes dozens of those without any work being redone, and
+  counting them raised the value from about 1 to 2.46 for one issue's four real fix cycles. It drives
+  the question whether the implement prompts, the specs or the review criteria need to change; a
+  falling value with steady merges means the first attempt is better.
 query: |-
-  WITH m AS (SELECT issue, at AS merged_at, date(at, 'weekday 0', '-6 days') AS bucket FROM events WHERE kind = 'merge' AND at >= :from AND at < :to),
-  r AS (SELECT issue, sum((json_extract(payload, '$.to') = 'fix') + (json_extract(payload, '$.rescue') IN (1, 'true'))) AS k
-        FROM events WHERE kind = 'chain.transition' AND issue IS NOT NULL GROUP BY issue)
-  SELECT m.bucket AS bucket, avg(coalesce(r.k, 0)) AS value, count(*) AS n FROM m LEFT JOIN r ON r.issue = m.issue GROUP BY m.bucket
+  WITH m AS (SELECT issue, at AS merged_at, date(at, 'weekday 0', '-6 days') AS bucket FROM events WHERE kind = 'merge' AND json_extract(payload, '$.pr_type') IS NULL AND at >= :from AND at < :to),
+  t AS (SELECT issue, at, rowid AS rid, json_extract(payload, '$.from') AS f, json_extract(payload, '$.to') AS d, json_extract(payload, '$.event') AS ev,
+               coalesce(json_extract(payload, '$.rescue') IN (1, 'true'), 0) AS resc
+        FROM events WHERE kind = 'chain.transition' AND issue IS NOT NULL),
+  fx AS (SELECT issue, count(*) AS k FROM t WHERE d = 'fix' AND coalesce(f, '') <> 'waiting' GROUP BY issue),
+  kept AS (SELECT issue, resc, lag(resc) OVER (PARTITION BY issue ORDER BY at, rid) AS prev FROM t
+           WHERE coalesce(ev, '') <> 'chain_error' AND coalesce(d, '') NOT IN ('waiting', 'released')),
+  rs AS (SELECT issue, count(*) AS k FROM kept WHERE resc = 1 AND coalesce(prev, 0) = 0 GROUP BY issue)
+  SELECT m.bucket AS bucket, avg(coalesce(fx.k, 0) + coalesce(rs.k, 0)) AS value, count(*) AS n FROM m LEFT JOIN fx ON fx.issue = m.issue LEFT JOIN rs ON rs.issue = m.issue GROUP BY m.bucket

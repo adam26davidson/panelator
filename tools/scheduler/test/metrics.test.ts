@@ -48,6 +48,31 @@ describe("the seed set (AC-5, AC-6)", () => {
     db.close();
   });
 
+  it("every definition reading merge events counts only the completing ones (spec 253 AC-7)", () => {
+    const reading = Object.values(seeds).filter((d) => d.query.includes("kind = 'merge'"));
+    expect(reading).toHaveLength(16);
+    for (const d of reading) expect(d.query, d.name).toContain("'$.pr_type') IS NULL");
+  });
+
+  it("counts a rescue once per rescue run and leaves out outage transitions (spec 253 AC-8)", async () => {
+    const p = statePaths(mkdtempSync(join(tmpdir(), "rework-")));
+    await ensureStateDirs(p);
+    const t = (n: number, hour: number, from: string, to: string, event: string, rescue: boolean) =>
+      record(p, "chain.transition", `2026-11-10T${String(hour).padStart(2, "0")}:00:00.000Z`, { from, to, event, attempt: 1, fixes: 0, track: "issue", rescue }, { issue: n });
+    const steps: [string, string, string, boolean][] = [
+      ["review", "fix", "stage_ok", false], ["fix", "waiting", "stage_failed", false], ["waiting", "fix", "start", false],
+      ["plan", "waiting", "stage_failed", true], ["waiting", "plan", "start", true], ["plan", "released", "chain_error", true],
+      ["waiting", "plan", "start", true], ["plan", "waiting", "stage_failed", true], ["waiting", "plan", "start", true], ["plan", "implement", "stage_ok", false],
+    ];
+    for (const [i, s] of steps.entries()) await t(301, i, ...s);
+    await record(p, "merge", "2026-11-11T00:00:00.000Z", { issue: 301, pr: 1, cls: "debt", work: "system", at: "2026-11-11T00:00:00.000Z" }, { issue: 301 });
+    await record(p, "merge", "2026-11-11T01:00:00.000Z", { issue: 302, pr: 2, cls: "debt", work: "system", at: "2026-11-11T01:00:00.000Z" }, { issue: 302 });
+    const db = openIndex(p, { readOnly: true });
+    const report = computeMetrics(db, seeds, { from: new Date("2026-11-09T00:00:00.000Z"), to: new Date("2026-11-16T00:00:00.000Z"), names: ["rework_per_merge"] });
+    expect(report.metrics[0]!.buckets).toEqual([{ bucket: "2026-11-09", value: 1, n: 2 }]);
+    db.close();
+  });
+
   it("shows a week with no events as null with n 0, and renders a table", async () => {
     const p = await fixtureState();
     const db = openIndex(p, { readOnly: true });
