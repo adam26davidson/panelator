@@ -153,7 +153,7 @@ directory keeps its number, README). A reservation is `{ spec: number | null,
 adr: number | null }` on the claim state (`ChainState.reserved`), kept in the
 claim file like every other field.
 
-- AC-1. Amended by [071-spec-pr-moves-its-spec](../071-spec-pr-moves-its-spec/spec.md) AC-1: a spec or spec-track fix run also reserves a spec number when the issue's Spec: line names a spec not on main whose number another holder holds. **The spec number is reserved before the spec stage runs.** Given a
+- AC-1. Amended by [251-held-reservation-is-replaced](../251-held-reservation-is-replaced/spec.md) AC-2: a set reservation is given again only while no other holder holds it, and a paused or blocked chain's reservation is a holder (AC-1). Amended by [071-spec-pr-moves-its-spec](../071-spec-pr-moves-its-spec/spec.md) AC-1: a spec or spec-track fix run also reserves a spec number when the issue's Spec: line names a spec not on main whose number another holder holds. **The spec number is reserved before the spec stage runs.** Given a
   claim entering the spec stage (any mode) for an issue whose body has no
   `Spec:` line and whose `reserved.spec` is null, when the driver prepares the
   run, then it computes the next free spec number, writes it to
@@ -169,7 +169,7 @@ claim file like every other field.
   then the run is postponed as a transient failure (spec 045's rule for a
   GitHub read, `postpone: true`) and nothing is reserved: a number guessed
   without the open PRs is the fault this spec removes.
-- AC-2. Amended by [133-freed-adr-number-is-reused](../133-freed-adr-number-is-reused/spec.md) AC-1: the next free ADR number is the smallest number no ADR holder holds, not one more than the largest. **An ADR number is reserved before every run that may add one.**
+- AC-2. Amended by [251-held-reservation-is-replaced](../251-held-reservation-is-replaced/spec.md) AC-2: a set ADR reservation that another holder now holds is replaced by the next free number. Amended by [133-freed-adr-number-is-reused](../133-freed-adr-number-is-reused/spec.md) AC-1: the next free ADR number is the smallest number no ADR holder holds, not one more than the largest. **An ADR number is reserved before every run that may add one.**
   Given a claim entering the spec, implement or fix stage, when the driver
   prepares the run, then it computes the next free ADR number, writes it to
   `reserved.adr`, logs `{ kind: "number-reserved", issue, adr: NNNN }` and
