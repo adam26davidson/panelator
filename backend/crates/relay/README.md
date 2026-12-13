@@ -46,7 +46,9 @@ is 8 symbols drawn uniformly from the operating system's random source out of
 unclaimed board, differs from every other valid code, and is valid only while that connection is
 open and the board unclaimed. Codes live in the relay's memory only. `Relay::board_with_code`
 finds the board, `Relay::claimed` spends the code and sends `claimed`, `Relay::release` sends
-`factory_reset` and closes with 1000. No log line holds a code, a nonce or a signature; a log line
+`factory_reset` and closes with 1000; a release that commits during a board's handshake, after the
+store's hello and before the connection is registered, is caught, and the board is sent
+`factory_reset` and closed with 1000 instead of `claimed` or a code. No log line holds a code, a nonce or a signature; a log line
 names a board by its id.
 
 - After `auth`, when the board has an applied screen laid out for the hello's panel, it is sent
