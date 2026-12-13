@@ -74,6 +74,10 @@ export interface StatePaths {
   awsNotices: string;
   /** Spec 051 AC-4: every console change received and its outcome; the last id is the poll cursor. */
   consoleChanges: string;
+  /** Spec 253 AC-2: written once when the resumed runs' costs were corrected. */
+  costCorrections: string;
+  /** Spec 253 AC-5: the `main` head and start time of the outside-merge watch. */
+  mergeWatch: string;
 }
 
 export function statePaths(root: string): StatePaths {
@@ -129,6 +133,8 @@ export function statePaths(root: string): StatePaths {
     awsLedger: join(root, "aws", "ledger.json"),
     awsNotices: join(root, "aws", "notices.json"),
     consoleChanges: join(root, "console", "changes.jsonl"),
+    costCorrections: join(root, "cost-corrections.json"),
+    mergeWatch: join(root, "merge-watch.json"),
   };
 }
 

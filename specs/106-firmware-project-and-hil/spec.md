@@ -196,7 +196,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   is not obtained in that time, then the run ends `fail` with the test
   `board-lock` failed and nothing flashed. So a soak read and a flash never
   interleave, and no queued run is cancelled to achieve it.
-- AC-10. **The check run and `hil-result.json`.** Given a `board` job starts,
+- AC-10. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-4: the result may carry `before`, the board's status as read before a flashing run flashed anything. **The check run and `hil-result.json`.** Given a `board` job starts,
   then its first harness step creates a check run named `hil` (the
   `--check-name` argument, default `hil`) with status `in_progress` on the
   commit under test (for a soak run, the workflow's `github.sha`, `main`'s
@@ -235,7 +235,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   command when no `hil-result.json` was written. Only a runner that is
   offline or a cancelled job leaves a commit without a completed `hil` check,
   which is spec 070 AC-2's "never reported" case.
-- AC-12. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-18: the flash of step 3 and the flash-back of step 6 also erase the `storage` partition when the image's partition table has one. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-6: in step 6 only a run whose check is `hil` stores a last-good image, and every other flashing run flashes the stored one back as a `pr` run does. Amended by [182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-17: in step 3 the same flash also writes the network configuration, built from the rig's network file, into the `nvs` partition. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: in step 6 a run with mode `aot` never stores a last-good image, and flashes the stored one back as a `pr` run does. **A flashing run, and what each outcome means.** Given a run of kind
+- AC-12. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-2 and AC-3: before step 2 the harness reads the board without resetting it and closes the carried count, and every flash-back or restore of the last-good image opens it again. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-18: the flash of step 3 and the flash-back of step 6 also erase the `storage` partition when the image's partition table has one. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-6: in step 6 only a run whose check is `hil` stores a last-good image, and every other flashing run flashes the stored one back as a `pr` run does. Amended by [182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-17: in step 3 the same flash also writes the network configuration, built from the rig's network file, into the `nvs` partition. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: in step 6 a run with mode `aot` never stores a last-good image, and flashes the stored one back as a `pr` run does. **A flashing run, and what each outcome means.** Given a run of kind
   `pr` or `main`, the harness, in order:
   1. finds the board's port (AC-14). Given none, then `outcome: absent`,
      `board.status: absent`, nothing flashed, `reason` saying what was looked
@@ -268,7 +268,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
      last passing image and soak runs measure that; `board.firmware_sha`,
      `uptime_s` and the rest are read after it. Given that flash-back gives
      no banner, then the outcome is `bricked`.
-- AC-13. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-18: the restore flash also erases the `storage` partition when the last-good image's partition table has one. **The restore command.** `pnpm -F @panelator/hil run restore` (the
+- AC-13. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-3: the restore command takes the board lock and reads the board before it flashes. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-18: the restore flash also erases the `storage` partition when the last-good image's partition table has one. **The restore command.** `pnpm -F @panelator/hil run restore` (the
   command the recovery steps of spec 070 section 8 call "the restore command
   the firmware work provides") finds the port, flashes `<cache>/last-good/`,
   waits for the banner, prints the banner's commit and exits 0; given no
@@ -282,7 +282,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   given no entry, then absent; given more than one, then absent with a
   `reason` listing them and naming `PANELATOR_HIL_PORT`. The laptop's other
   serial devices (its LTE modem is `usb-FIBOCOM_…`) are never touched.
-- AC-15. **A soak run flashes nothing and resets nothing.** Given a run of
+- AC-15. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-1: the reported `resets` is the harness's carried count plus the line's when the line is of the image the harness last flashed back. **A soak run flashes nothing and resets nothing.** Given a run of
   kind `soak`, then the harness finds the port (absent as in AC-12), opens it
   without asserting the lines that reset the board, and reads until a status
   line arrives or 20 seconds pass. Given a status line, then `outcome: pass`,

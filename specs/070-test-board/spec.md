@@ -259,7 +259,7 @@ the one test board, with its state in `board.json` (AC-4).
   `hil: null`, is never promoted, and is named once in the service log as
   `{ kind: "firmware-release-off-main", tag }`. A release recorded as stable
   when first seen (published as stable by hand) is recorded, never edited.
-- AC-9. **HIL results on the board are followed per build.** In the same
+- AC-9. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-5: a soak's `resets` is the largest count read for the release's image over the soak, a result's `before` read included, and null when any of them is unknown. **HIL results on the board are followed per build.** In the same
   step, for `origin/main`'s head and each beta release's `sha`, the tick
   lists the HIL check runs on that commit (all of them, not only the
   latest), reads each completed one not yet read, applies it to the board
@@ -493,6 +493,8 @@ None.
 
 ## 8. The HIL job contract (what the firmware's workflows implement)
 
+> Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-7: `resets` counts the unexpected resets since the image became the board's last-good image, across the harness's flash-backs, -1 when not known, and a result may carry `before`, the board as read before the run flashed anything.
+>
 > Amended by [106-firmware-project-and-hil](../106-firmware-project-and-hil/spec.md) section 4: one run at a time on the board is kept by the single labelled runner and the harness's lock with a concurrency group per pull request or commit, and an image that gives no banner while no last-good image is cached is `fail` when download mode still answers.
 
 The scheduler reads one check run per HIL run, named `firmware.hil_check`

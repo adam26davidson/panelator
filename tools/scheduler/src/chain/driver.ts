@@ -40,7 +40,7 @@ import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveS
 import { appendFindings } from "../state/findings.ts";
 import { archiveLedger, writeLedger } from "../state/ledger.ts";
 import { classifyWork } from '../shortlist/rank.ts';
-import { appendMerge } from "../state/merges.ts";
+import { appendMerge, recordMergeEvent } from "../state/merges.ts";
 import { record } from "../events/store.ts";
 import { recordChecks } from "../events/ci.ts";
 import { workflowRunId } from "../standing/events.ts";
@@ -1649,6 +1649,17 @@ async function specGateOnMain(deps: DriverDeps, claim: Claim, diffFiles: string[
   return { ok: true };
 }
 
+/** The issue's class and work class for its merge record, from its labels and body (spec 006 AC-9; spec 253 AC-4 for spec and design merges). */
+export async function issueMergeClass(deps: Pick<DriverDeps, "gh" | "cfg" | "repoDir">, issue: number) {
+  const labels = await deps.gh.issueLabels(issue);
+  const cls = classOf({ number: issue, title: "", author: "", body: "", labels, labelEvents: [], createdAt: "" }, deps.cfg.labels);
+  const body = (await fetchIssue(deps as DriverDeps, issue)).body;
+  const ctx = buildSelectContext(deps.repoDir,deps.cfg,new Set(),deps.cfg.app.bot_login);
+  const work = classifyWork({number:issue,title:'',author:'',body,labels,labelEvents:[],createdAt:''},ctx.readSpec);
+  return { cls, work, body };
+}
+const mergeClass = (deps: DriverDeps, claim: Claim) => issueMergeClass(deps, claim.issue);
+
 async function mergeEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`merge without a PR (issue ${claim.issue})`);
@@ -1669,15 +1680,15 @@ async function mergeEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
     const specGate = await specGateOnMain(deps, claim, diffFiles);
     if (!specGate.ok && specGate.gate === "spec-present" && specGate.specDirReadme && specGate.designTouched) {
       await appendMerge(deps.paths, { issue: claim.issue, pr: pr.number, cls: "debt", work: "system", at: deps.now().toISOString() });
+    } else {
+      // Spec 253 AC-4: every other spec or design merge is one `merge` event in the store, marked by its track, and no merges.jsonl line.
+      const { cls, work } = await mergeClass(deps, claim);
+      await recordMergeEvent(deps.paths, { issue: claim.issue, pr: pr.number, cls, work, pr_type: claim.state.track, at: deps.now().toISOString() });
     }
     return { type: "merge_result", status: "merged", specGate };
   }
   // The issue's labels give the merge record its class; no label refuses the merge (spec 006 AC-9).
-  const labels = await deps.gh.issueLabels(claim.issue);
-  const cls = classOf({ number: claim.issue, title: "", author: "", body: "", labels, labelEvents: [], createdAt: "" }, deps.cfg.labels);
-  const body = (await fetchIssue(deps,claim.issue)).body;
-  const ctx = buildSelectContext(deps.repoDir,deps.cfg,new Set(),deps.cfg.app.bot_login);
-  const work = classifyWork({number:claim.issue,title:'',author:'',body,labels,labelEvents:[],createdAt:''},ctx.readSpec);
+  const { cls, work, body } = await mergeClass(deps, claim);
   const mergeRecord = { issue: claim.issue, pr: pr.number, cls, work, ...(trackFromIssueBody(body) === "correction" ? { track: "correction" as const } : {}), at: deps.now().toISOString() };
   await appendMerge(deps.paths, mergeRecord);
   return { type: "merge_result", status: "merged" };

@@ -124,6 +124,42 @@ describe("reflection input (spec 028 AC-5)", () => {
     expect(t.total_cost_usd).toBe(2.5);
   });
 
+  it("uses the corrected cost of a resumed run, in the timeline and in cost_per_merged_issue_usd (spec 253 AC-3)", async () => {
+    const paths = await world();
+    const ended = (run_id: string, at: string) => record(paths, "run.ended", at, { run_id, issue: 9, attempt: 1, harness: "claude", input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 0, tool_calls: 0, wall_seconds: 1, started_at: at, ended_at: at, events_path: "p", stage: "implement", model: "m", outcome: "failed", cost_usd: 0.69 }, { issue: 9, run_id });
+    await ended("r1", "2026-11-04T03:00:00.000Z");
+    await ended("r2", "2026-11-04T04:00:00.000Z");
+    await record(paths, "run.cost_corrected", "2026-11-09T00:00:00.000Z", { run_id: "r2", recorded_cost_usd: 0.69, cost_usd: 0 }, { issue: 9, run_id: "r2" });
+    await merge(paths, 9, 50);
+    const { openIndex } = await import("../src/events/index.ts");
+    const db = openIndex(paths, { readOnly: true });
+    const t = timeline(db, 9);
+    expect(t.runs.map((r) => r.cost_usd)).toEqual([0.69, 0]);
+    expect(t.total_cost_usd).toBe(0.69);
+    const { computeMetrics } = await import("../src/metrics/compute.ts");
+    const defs = loadMetricDefinitions(join(agentsDir, "metrics"));
+    const r = computeMetrics(db, defs, { from: new Date("2026-11-02T00:00:00.000Z"), to: new Date("2026-11-09T00:00:00.000Z"), names: ["cost_per_merged_issue_usd"] });
+    expect(r.metrics[0]!.buckets).toEqual([{ bucket: "2026-11-02", value: 0.69, n: 1 }]);
+    db.close();
+  });
+
+  it("carries a timeline for an issue with only spec and design merges, and fate ignores them (spec 253 AC-6, AC-7)", async () => {
+    const paths = await world();
+    const m = (pr: number, pr_type: string, at: string) => record(paths, "merge", at, { issue: 430, pr, cls: "feature", work: "product", pr_type, at }, { issue: 430 });
+    await m(473, "spec", "2026-11-05T10:00:00.000Z");
+    await m(477, "design", "2026-11-05T11:00:00.000Z");
+    await m(482, "spec", "2026-11-05T12:00:00.000Z");
+    const input = await buildReflectionInput(deps(paths), registry()["delivery-reflection"]!, "run-1", FROM, mkdtempSync(join(tmpdir(), "root-")));
+    const t = (input.issues as { issue: number; merges: { pr: number; pr_type: string }[] }[]).find((i) => i.issue === 430)!;
+    expect(t.merges.map((x) => [x.pr, x.pr_type])).toEqual([[473, "spec"], [477, "design"], [482, "spec"]]);
+    expect((input.events_summary as { by_kind: Record<string, number> }).by_kind.merge).toBe(3);
+    const { fate } = await import("../src/reflection/input.ts");
+    const { openIndex } = await import("../src/events/index.ts");
+    const db = openIndex(paths, { readOnly: true });
+    expect(await fate(deps(paths), db, 430)).toMatchObject({ state: "open" });
+    db.close();
+  });
+
   it("carries the review counts on a timeline's review entries, null without them (spec 234 AC-7)", async () => {
     const paths = await world();
     const base = { pr: 1, head_sha: "h", verdict: "changes_requested", findings: 2, criteria_failed: [], independent: true, reviewer_model: "m", security: false };

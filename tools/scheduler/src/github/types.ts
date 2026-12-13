@@ -12,6 +12,16 @@ export interface PullRequestInfo {
   state: "open" | "closed";
   /** Spec 171: the PR's `user.login`, empty when GitHub names none. */
   author: string;
+  /** Spec 253 AC-5: the login of the account that merged the PR, null when it is not merged. */
+  merged_by: string | null;
+}
+
+/** Spec 253 AC-5: a closed PR into a base branch, as the list returns it. */
+export interface ClosedPullRequest {
+  number: number;
+  head_ref: string;
+  body: string;
+  merged_at: string | null;
 }
 
 export interface CheckRun {

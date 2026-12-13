@@ -7,6 +7,7 @@ import { initialChainState } from "../../src/chain/machine.ts";
 import type { ChainState } from "../../src/chain/types.ts";
 import { step, type DriverDeps } from "../../src/chain/driver.ts";
 import { agentsDir, defaultConfigPath, loadConfig } from "../../src/config.ts";
+import { openIndex } from "../../src/events/index.ts";
 import { GitHubClient } from "../../src/github/client.ts";
 import { ensureWorktree } from "../../src/runner/worktree.ts";
 import { loadStageDefinitions } from "../../src/stages/definition.ts";
@@ -234,3 +235,17 @@ export const deletingRoutes = (pair: () => ReturnType<typeof repoPair>, sha: str
 ];
 export const strayComment = (branch: string, own: string) =>
   `Closed by the scheduler: this PR is from branch ${branch}, not branch ${own} that the stage result for issue #7 had to use, so the result failed (result: pr mismatch). Its commits are saved as a patch.`;
+
+/** Spec 253 AC-4: injects a recorder of the standing `merge` events, and reads the store's `merge` events (payloads, newest last). */
+export function watchMerges(deps: DriverDeps, paths: ReturnType<typeof statePaths>) {
+  const emitted: Record<string, unknown>[] = [];
+  deps.emitEvent = async (event: string, payload: unknown) => { if (event === "merge") emitted.push(payload as Record<string, unknown>); };
+  return {
+    emitted,
+    stored: () => {
+      const db = openIndex(paths, { readOnly: true });
+      try { return (db.prepare("SELECT payload FROM events WHERE kind = 'merge' ORDER BY at, rowid").all() as { payload: string }[]).map((r) => JSON.parse(r.payload) as Record<string, unknown>); } finally { db.close(); }
+    },
+    jsonl: () => { try { return readFileSync(join(paths.root, "merges.jsonl"), "utf8").trim().split("\n").length; } catch { return 0; } },
+  };
+}

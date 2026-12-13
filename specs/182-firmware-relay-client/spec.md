@@ -369,7 +369,7 @@ AC-17 on the runner.
   the binary given by `--relay-stub <path>`; the tests use a fake. The
   suite's tests reach it as `board.relay` (amending spec 106 AC-16). The
   harness's tests and the fake need no network and no binary.
-- AC-17. **The rig's network file and the network configuration at flash
+- AC-17. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-3: the `net-config` command takes the board lock and, when a carried count exists, reads the board's status line before it writes. **The rig's network file and the network configuration at flash
   time.** The rig's network file is `$PANELATOR_HIL_NET`, default
   `~/.config/panelator-hil/rig-net.json`, the file the maintainer put on the
   runner (section 6): `{ "ssid": "...", "psk": "...", "host": "<IPv4>", "port": <n> }`.

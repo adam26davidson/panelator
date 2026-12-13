@@ -1,6 +1,6 @@
 import {TelegramAnswers} from '../telegram/answers.ts';
 import {questionMessage,reminderText} from '../telegram/questions.ts';
-import { applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
+import { applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
 import { CLAIM_LABEL, ENDED, HISTORY_ENTRY_MAX, NEEDS_DECISION_LABEL, initialChainState, ledgerOf, stuckOf as stuckStage, transition } from "../chain/machine.ts";
 import {emit} from '../standing/events.ts';
 import { quotaSummary } from "../quota/book.ts";
@@ -25,6 +25,8 @@ import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {record} from '../events/store.ts';
 import {backfillEvents} from '../events/backfill.ts';
+import {watchMerges} from '../events/merge-watch.ts';
+import {correctResumedCosts} from '../events/cost-corrections.ts';
 import { rankIssues, rankLabels, classifyWork, classOf } from "../shortlist/rank.ts";
 import type { IssueData } from "../types.ts";
 import type { BlockCondition } from "../chain/types.ts";
@@ -771,6 +773,7 @@ export class Scheduler {
       }
       const slots = d.parameters ? Number((await d.parameters.read('slots')).value) : d.cfg.slots;
       if(!existsSync(d.paths.eventsBackfilled))await backfillEvents(d.paths,rec=>d.serviceLog.write(rec));
+      if(!existsSync(d.paths.costCorrections))await correctResumedCosts(d.paths,rec=>d.serviceLog.write(rec)).catch(e=>d.serviceLog.write({kind:'cost-corrections-failed',error:(e as Error).message}));
       await this.#sample();
       if(d.registry && d.parameters)await this.#initializeAgents();
       // Spec 100 AC-3, AC-4: a paused host waits; the tick that finds the probe passing goes on with its ordinary work.
@@ -817,6 +820,13 @@ export class Scheduler {
           d.serviceLog.write({ kind: "children-scan-failed", error });
         }
       }
+      // Spec 253 AC-5: merges made outside a chain, on a new head of origin/main; never stops the tick.
+      if (fresh) await watchMerges({
+        paths: d.paths, gh: d.gh, now: d.now, botLogin: d.botLogin, log: (rec) => d.serviceLog.write(rec),
+        head: () => execFileSync("git", ["rev-parse", "origin/main"], { cwd: d.repoDir, encoding: "utf8" }).trim(),
+        classify: async (issue) => { const { cls, work } = await issueMergeClass(d, issue); return { cls, work }; },
+        emitEvent: (event, payload) => d.emitEvent?.(event, payload),
+      });
       if(d.registry && hasSubscriber(d.registry,'ci_failure_main'))try {
         const sha=execFileSync('git',['rev-parse','origin/main'],{cwd:d.repoDir,encoding:'utf8'}).trim();
         await watchMainChecks(d.gh,d.paths,d.registry,sha,mainWatchedChecks(d.cfg),d.now());

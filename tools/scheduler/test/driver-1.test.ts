@@ -22,7 +22,7 @@ import { loadParameterDefinitions } from "../src/parameters/definitions.ts";
 import { observeRun } from "../src/quota/book.ts";
 import { validate } from "../src/schema/validate.ts";
 import { git, repoPair, withTopDesign } from "./helpers/repo-pair.ts";
-import { script, events, spec, type Scripted, type RouteOver, ghRoutes, setup, plan, settled, outside, approve, conflicting, steps, Q, at, writes, inputOf, commitIn, head, branchIn, ledgerFile, logEvents, onSpec7, prBehindMain, mergeMainResolved, strayBranch, deletingRoutes, strayComment } from "./helpers/driver-harness.ts";
+import { script, events, spec, type Scripted, type RouteOver, ghRoutes, setup, plan, settled, outside, approve, conflicting, steps, Q, at, writes, inputOf, commitIn, head, branchIn, ledgerFile, logEvents, onSpec7, prBehindMain, mergeMainResolved, strayBranch, deletingRoutes, strayComment, watchMerges } from "./helpers/driver-harness.ts";
 
 describe('Telegram pause and conversation protection',()=>{
  const q:Question={kind:'product',question:'Which layout?',options:[{label:'second',cost:'none'}],recommendation:'second'};
@@ -870,7 +870,12 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
     });
     const c = at(claim, { stage: "merge", track: "spec", pr: { number: 12, head_sha: sha } });
     await writeClaim(paths, c);
+    const w0 = watchMerges(deps, paths);
     const r = await step(deps, c);
+    // Spec 253 AC-4: one standing event, one store event with its PR and `pr_type`, no merges.jsonl line.
+    expect(w0.emitted).toEqual([{ issue: 7, pr: 12, sha }]);
+    expect(w0.stored()).toEqual([expect.objectContaining({ issue: 7, pr: 12, pr_type: "spec", cls: expect.any(String), work: expect.any(String) })]);
+    expect(w0.jsonl()).toBe(0);
     expect(writes(gh)).toContain("PUT /repos/o/r/pulls/12/merge");
     expect(writes(gh)).toContain("DELETE /repos/o/r/git/refs/heads/spec-7");
     expect(r.claim.state).toMatchObject({ stage: "plan", track: "issue", pr: null });
@@ -913,7 +918,13 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
       const { deps, claim, gh, paths, sha } = await setup(() => ({}), route, onSplit7);
       const c = at(claim, { stage: "merge", track: "spec", pr: { number: 12, head_sha: sha } });
       await writeClaim(paths, c);
+      const w0 = watchMerges(deps, paths);
       const r = await step(deps, c);
+      // Spec 253 AC-4: the split's one store event has no `pr_type`, and one merges.jsonl line.
+      expect(w0.emitted).toHaveLength(1);
+      expect(w0.stored()).toEqual([expect.objectContaining({ issue: 7, pr: 12, cls: "debt", work: "system" })]);
+      expect(w0.stored()[0]).not.toHaveProperty("pr_type");
+      expect(w0.jsonl()).toBe(1);
       expect(r.status).toBe("ended");
       expect(await readClaim(paths, 7)).toBeNull();
       const w = writes(gh);
@@ -1037,7 +1048,10 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
       const env = await setup(() => ({}), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "design-7", head: sha } } }), onDesign7, uiFiles);
       const c = at(env.claim, { stage: "merge", track: "design", pr: { number: 12, head_sha: env.sha } });
       await writeClaim(env.paths, c);
+      const w0 = watchMerges(env.deps, env.paths);
       const r = await step(env.deps, c);
+      expect(w0.emitted).toEqual([{ issue: 7, pr: 12, sha: env.sha }]);
+      expect(w0.stored()).toEqual([expect.objectContaining({ issue: 7, pr: 12, pr_type: "design" })]);
       expect(writes(env.gh)).toContain("PUT /repos/o/r/pulls/12/merge");
       expect(writes(env.gh)).toContain("DELETE /repos/o/r/git/refs/heads/design-7");
       expect(existsSync(join(env.paths.root, "merges.jsonl"))).toBe(false);
