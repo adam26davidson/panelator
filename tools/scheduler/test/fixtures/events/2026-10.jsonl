@@ -24,3 +24,5 @@
 {"id": "fx-055", "at": "2026-10-22T09:30:00.000Z", "kind": "issue.filed", "issue": 114, "payload": {"number": 114, "by": "panelator-pipeline[bot]", "class": "class:bug", "labels": ["class:bug", "validated"], "marker": "<!-- panelator-finding:r:5 -->", "body": "Unrelated, see #1234 here."}}
 {"id": "fx-056", "at": "2026-10-22T10:00:00.000Z", "kind": "block.started", "issue": 104, "payload": {"kind": "ci_red"}}
 {"id": "fx-057", "at": "2026-10-22T11:00:00.000Z", "kind": "block.ended", "issue": 104, "payload": {"kind": "ci_red", "main_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+{"id": "fx-060", "at": "2026-10-06T09:00:00.000Z", "kind": "merge", "issue": 102, "payload": {"issue": 102, "pr": 9, "cls": "feature", "work": "product", "pr_type": "spec", "at": "2026-10-06T09:00:00.000Z"}}
+{"id": "fx-061", "at": "2026-10-07T09:00:00.000Z", "kind": "merge", "payload": {"issue": null, "pr": 10, "cls": "none", "work": "system", "pr_type": "outside", "merged_by": "adam26davidson", "at": "2026-10-07T09:00:00.000Z"}}

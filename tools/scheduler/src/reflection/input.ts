@@ -48,7 +48,7 @@ const planEvents = (db: DatabaseSync, since?: string): PlanEvent[] =>
 
 /** Where an issue a plan filed stands: from GitHub (state, labels) and the merge events. */
 export async function fate(d: Pick<ReflectionDeps, "gh">, db: DatabaseSync, issue: number): Promise<Record<string, unknown>> {
-  const merge = rows(db, "SELECT * FROM events WHERE kind = 'merge' AND issue = ? ORDER BY at LIMIT 1", issue)[0];
+  const merge = rows(db, "SELECT * FROM events WHERE kind = 'merge' AND json_extract(payload, '$.pr_type') IS NULL AND issue = ? ORDER BY at LIMIT 1", issue)[0];
   const last = rows(db, "SELECT * FROM events WHERE kind = 'issue.released' AND issue = ? AND json_extract(payload, '$.reason') = 'abandoned' ORDER BY at DESC LIMIT 1", issue)[0];
   const since = last ? { last_abandoned_at: last.at } : {};
   const s = await d.gh.issue(issue);
@@ -89,7 +89,10 @@ function blocksOf(ev: Row[]) {
 export function timeline(db: DatabaseSync, issue: number) {
   const ev = rows(db, "SELECT * FROM events WHERE issue = ? ORDER BY at, rowid", issue);
   const of = (k: string) => ev.filter((e) => e.kind === k);
-  const runs = of("run.ended").map((e) => ({ at: e.at, run_id: e.run_id, stage: e.payload.stage, model: e.payload.model, outcome: e.payload.outcome, cost_usd: e.payload.cost_usd ?? 0,
+  // Spec 253 AC-3: the cost of a run is its latest correction's, when it has one.
+  const corrected = new Map<string, number>();
+  for (const e of of("run.cost_corrected")) if (typeof e.payload.cost_usd === "number") corrected.set(String(e.payload.run_id ?? e.run_id), e.payload.cost_usd);
+  const runs = of("run.ended").map((e) => ({ at: e.at, run_id: e.run_id, stage: e.payload.stage, model: e.payload.model, outcome: e.payload.outcome, cost_usd: (e.run_id !== null && e.run_id !== undefined ? corrected.get(e.run_id) : undefined) ?? e.payload.cost_usd ?? 0,
     ...(e.payload.cost_estimated === true ? { cost_estimated: true as const } : {}), ...(e.payload.timeout ? { timeout: e.payload.timeout } : {}) }));
   return {
     issue,
@@ -98,6 +101,7 @@ export function timeline(db: DatabaseSync, issue: number) {
     released: of("issue.released").map((e) => ({ at: e.at, reason: e.payload.reason })),
     transitions: of("chain.transition").map((e) => ({ at: e.at, from: e.payload.from, to: e.payload.to, event: e.payload.event, ...(e.payload.failed_checks ? { failed_checks: e.payload.failed_checks, failed_step: e.payload.failed_step ?? null } : {}) })),
     blocks: blocksOf(ev),
+    merges: of("merge").map((e) => ({ at: e.at, pr: e.payload.pr ?? null, pr_type: e.payload.pr_type ?? null })),
     runs,
     reviews: of("review.result").map((e) => ({ at: e.at, verdict: e.payload.verdict, findings: e.payload.findings, security: e.payload.security,
       re_review: e.payload.re_review ?? null, repeated: e.payload.findings_repeated ?? null, introduced: e.payload.findings_introduced ?? null,
@@ -204,6 +208,7 @@ async function designTree(root: string, db: DatabaseSync, issues: Awaited<Return
       : { kind: "planned" as const, slug: e.slug!, title: e.title ?? e.slug!, issue: e.recordedIssue ?? null, done: e.done ?? false, dead: e.dead ?? false }),
   }));
   const merges = rows(db, "SELECT * FROM events WHERE kind = 'merge'");
+  const completing = merges.filter((m) => m.payload.pr_type === undefined || m.payload.pr_type === null);
   const open = new Set(issues.filter((i) => i.state === "open").map((i) => i.number));
   // One GitHub question per issue in a build (spec 202 AC-2); a throw reads as no state.
   const asked = new Map<number, Promise<Awaited<ReturnType<ReflectionDeps["gh"]["issue"]>>>>();
@@ -224,7 +229,7 @@ async function designTree(root: string, db: DatabaseSync, issues: Awaited<Return
     let implemented: boolean | null = null;
     if (issue !== null) {
       // A merge for the issue other than the adding PR, the build carried by the adding commit, then GitHub (AC-2).
-      implemented = merges.some((m) => m.issue === issue && m.payload.pr !== add.pr) || add.code;
+      implemented = completing.some((m) => m.issue === issue && m.payload.pr !== add.pr) || add.code;
       if (!implemented && !open.has(issue)) {
         const s = await ask(issue);
         implemented = s !== null && s.state === "closed" && s.stateReason === "completed" && s.pullRequests.some((p) => p !== add.pr);

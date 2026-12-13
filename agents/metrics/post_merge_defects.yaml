@@ -14,7 +14,7 @@ query: |-
   SELECT date(f.at, 'weekday 0', '-6 days') AS bucket, count(*) AS value, count(*) AS n
   FROM events f
   WHERE f.kind = 'issue.filed' AND json_extract(f.payload, '$.class') = 'class:bug' AND f.at >= :from AND f.at < :to
-    AND EXISTS (SELECT 1 FROM events m WHERE m.kind = 'merge' AND m.at <= f.at AND m.at >= strftime('%Y-%m-%dT%H:%M:%fZ', f.at, '-30 days')
+    AND EXISTS (SELECT 1 FROM events m WHERE m.kind = 'merge' AND json_extract(m.payload, '$.pr_type') IS NULL AND m.at <= f.at AND m.at >= strftime('%Y-%m-%dT%H:%M:%fZ', f.at, '-30 days')
       AND (json_extract(f.payload, '$.body') GLOB '*#' || json_extract(m.payload, '$.pr') || '[^0-9]*'
         OR json_extract(f.payload, '$.body') GLOB '*#' || json_extract(m.payload, '$.pr')))
   GROUP BY bucket

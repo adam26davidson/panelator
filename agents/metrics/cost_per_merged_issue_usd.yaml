@@ -12,6 +12,7 @@ rationale: >-
   cost only. It drives the model-tier and bound choices: a rise with steady merges says effort is
   being wasted.
 query: |-
-  WITH m AS (SELECT issue, at AS merged_at, date(at, 'weekday 0', '-6 days') AS bucket FROM events WHERE kind = 'merge' AND at >= :from AND at < :to),
-  c AS (SELECT issue, sum(coalesce(json_extract(payload, '$.cost_usd'), 0)) AS cost FROM events WHERE kind = 'run.ended' AND issue IS NOT NULL GROUP BY issue)
+  WITH m AS (SELECT issue, at AS merged_at, date(at, 'weekday 0', '-6 days') AS bucket FROM events WHERE kind = 'merge' AND json_extract(payload, '$.pr_type') IS NULL AND at >= :from AND at < :to),
+  k AS (SELECT json_extract(payload, '$.run_id') AS run_id, json_extract(payload, '$.cost_usd') AS cost, row_number() OVER (PARTITION BY json_extract(payload, '$.run_id') ORDER BY at DESC, rowid DESC) AS rn FROM events WHERE kind = 'run.cost_corrected'),
+  c AS (SELECT e.issue AS issue, sum(coalesce(k.cost, json_extract(e.payload, '$.cost_usd'), 0)) AS cost FROM events e LEFT JOIN k ON k.run_id = e.run_id AND k.rn = 1 WHERE e.kind = 'run.ended' AND e.issue IS NOT NULL GROUP BY e.issue)
   SELECT m.bucket AS bucket, sum(coalesce(c.cost, 0)) * 1.0 / count(*) AS value, count(*) AS n FROM m LEFT JOIN c ON c.issue = m.issue GROUP BY m.bucket
