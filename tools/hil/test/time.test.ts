@@ -108,6 +108,12 @@ describe("the three time tests (spec 247 AC-12)", () => {
     expect(r.outcomes["time-set"]).toMatchObject(failing("stub events:"));
   });
 
+  it("time-set passes when the board already held the screen and the rule, and says unchanged", async () => {
+    const lines = edit(/screen source=push state=applied/, "panelator screen source=push state=unchanged sha256=00", -1)
+      .map((l) => l.replace(/tz source=relay state=stored zone=Asia/, "tz source=relay state=unchanged zone=Asia"));
+    expect((await run(lines)).outcomes["time-set"]!.status).toBe("pass");
+  });
+
   it("time-set fails when the boot after the wipe did not say state=none, or the clock screen does not run", async () => {
     const none = /tz source=boot state=none/;
     expect((await run(edit(none, "panelator tz source=boot state=loaded zone=X utc_offset_s=0", 0))).outcomes["time-set"]).toMatchObject(failing("not state=none"));

@@ -70,7 +70,9 @@ export const timeSet: HilTest = test("time-set", "reset-button", false, async (b
   const mark = board.lines().length;
   await board.writeNetwork!();
   const stub = await restart(board, relay, { pushScreen: screenFile(board, relay), time: true, timeZone: want.zone, timeRule: want.rule });
-  await expectRead(board, /panelator screen /, parseScreen, (s) => s.source === "push" && s.state === "applied", mark, timeouts_s.reset + timeouts_s.reconnect + timeouts_s.auth + timeouts_s.screen_apply, "screen source=push state=applied line");
+  // A board that connected once before the harness's reads began (the boot the network write leaves behind) already holds
+  // the screen and the rule: its line then says unchanged, and the clock runs on all the same.
+  await expectRead(board, /panelator screen /, parseScreen, (s) => s.source === "push" && (s.state === "applied" || s.state === "unchanged"), mark, timeouts_s.reset + timeouts_s.reconnect + timeouts_s.auth + timeouts_s.screen_apply, "screen source=push state=applied line");
   const placed = await lineIndex(board, /panelator placement scene=screen i=0 .* state=running /, mark, board.now() + timeouts_s.screen_apply * 1000);
   check(placed >= 0, `no placement line scene=screen i=0 state=running within ${timeouts_s.screen_apply} s`);
   const event = await expectEvent(stub, "time", timeouts_s.reconnect);
@@ -78,7 +80,7 @@ export const timeSet: HilTest = test("time-set", "reset-button", false, async (b
   check(taken.value.unix_ms === event.unix_ms && taken.value.first, `the time line says unix_ms=${taken.value.unix_ms} first=${taken.value.first ? 1 : 0}, not the stub's unix_ms=${String(event.unix_ms)} first=1`);
   const stored = await tzLine(board, taken.at + 1, (t) => t.source === "relay", timeouts_s.time, "tz source=relay line");
   const east = 19_800;
-  check(stored.value.state === "stored" && stored.value.zone === want.zone && stored.value.utc_offset_s === east, `the tz line says ${board.lines()[stored.at]}, not state=stored zone=${want.zone} utc_offset_s=${east}`);
+  check((stored.value.state === "stored" || stored.value.state === "unchanged") && stored.value.zone === want.zone && stored.value.utc_offset_s === east, `the tz line says ${board.lines()[stored.at]}, not state=stored zone=${want.zone} utc_offset_s=${east}`);
   // The first status line after it closes a window that began before the time; the two after it begin after.
   const [, ...two_] = await statuses(board, stored.at + 1, 3);
   const calls: number[] = [];
