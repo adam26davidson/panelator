@@ -143,7 +143,32 @@ def scene_cases(directory, vectors):
     return lines
 
 
-def generate(directory, vectors=None):
+def tz_cases(path):
+    """The C text of the tz vectors of firmware/test/host/fixtures/tz-offsets.json (spec 247 AC-5)."""
+    lines = []
+    entries = []
+    if path is not None:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        for n, case in enumerate([dict(c, zone=c["zone"]) for c in data["zones"]] + [dict(c, zone="") for c in data["rules"]]):
+            lines.append(
+                "static const fx_tz_point_t tz_points_%d[] = {%s};"
+                % (n, ",".join("{%dLL,%d}" % (t, off) for t, off in case["offsets"]))
+            )
+            entries.append(
+                "{%s,%s,tz_points_%d,%d}" % (c_text(case["zone"]), c_text(case["rule"]), n, len(case["offsets"]))
+            )
+        refused = data["refused"]
+    else:
+        refused = []
+    lines.append("const fx_tz_case_t fx_tz_cases[] = {%s};" % ",".join(entries or ["{0}"]))
+    lines.append("const size_t fx_tz_case_count = %d;" % len(entries))
+    lines.append("const char* const fx_tz_refused[] = {%s};" % ",".join(c_text(r) for r in refused) if refused else "const char* const fx_tz_refused[] = {NULL};")
+    lines.append("const size_t fx_tz_refused_count = %d;" % len(refused))
+    return lines
+
+
+def generate(directory, vectors=None, tz_vectors=None):
     with open(os.path.join(directory, "index.json"), encoding="utf-8") as f:
         index = json.load(f)
     lines = ['#include "fixture_tables.h"', ""]
@@ -269,6 +294,7 @@ def generate(directory, vectors=None):
     lines.append("const size_t fx_auth_count = %d;" % len(auths))
     lines.append("const fx_time_t fx_times[] = {%s};" % ",".join(times or ["{0}"]))
     lines.append("const size_t fx_time_count = %d;" % len(times))
+    lines.extend(tz_cases(tz_vectors))
     if vectors is not None:
         lines.extend(scene_cases(directory, vectors))
     else:
@@ -281,10 +307,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixtures", required=True)
     parser.add_argument("--vectors", help="sdk/conformance/screen-scene/vectors.json (spec 242)")
+    parser.add_argument("--tz-vectors", help="firmware/test/host/fixtures/tz-offsets.json (spec 247)")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     try:
-        text = generate(args.fixtures, args.vectors)
+        text = generate(args.fixtures, args.vectors, args.tz_vectors)
     except CaseError as e:
         print("gen_fixture_tables: %s" % e, file=sys.stderr)
         return 1
