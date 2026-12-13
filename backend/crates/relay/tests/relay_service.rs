@@ -159,8 +159,10 @@ struct TestStore {
     fail_zone_once: AtomicBool,
     /// When set, each read of the zone waits for a permit.
     zone_gate: Option<Arc<Semaphore>>,
-    /// When set, a hello waits for a permit after it has read the board and its zone.
+    /// When set, a hello reads the board and its zone, then waits for a permit before it returns.
     hello_gate: Option<Arc<Semaphore>>,
+    /// Notified when a hello has read the board and reached its gate.
+    hello_entered: tokio::sync::Notify,
 }
 
 fn berlin() -> Zone {
@@ -216,6 +218,7 @@ impl BoardStore for TestStore {
                 zone: self.current_zone(),
             };
             if let Some(gate) = &self.hello_gate {
+                self.hello_entered.notify_one();
                 gate.acquire().await.unwrap().forget();
             }
             Ok(welcome)
@@ -598,6 +601,60 @@ async fn a_released_key_is_sent_factory_reset_and_closed_with_1000() {
     assert_eq!(*store.resets.lock().unwrap(), vec![client.public]);
     assert_eq!(store.hello_count(), 0);
     assert!(!relay.is_connected(&client.public));
+}
+
+async fn released_during_the_handshake(name: Option<&str>) {
+    let gate = Arc::new(Semaphore::new(0));
+    let store = Arc::new(TestStore {
+        hello_gate: Some(gate.clone()),
+        ..TestStore::default()
+    });
+    if let Some(name) = name {
+        store.claim(name);
+    }
+    let (relay, addr) = start(store.clone(), fast()).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    timeout(Duration::from_secs(5), store.hello_entered.notified())
+        .await
+        .unwrap();
+    // The store has returned the board's row, but the connection is not registered yet.
+    assert!(!relay.is_connected(&client.public));
+    assert!(!relay.release(&client.public));
+    gate.add_permits(1);
+    assert_eq!(
+        decode_backend_message(&binary(&mut ws).await),
+        Ok(BackendMessage::FactoryReset)
+    );
+    assert_eq!(close_code(&mut ws).await, 1000);
+    assert_eq!(*store.resets.lock().unwrap(), vec![client.public]);
+    assert!(!relay.is_connected(&client.public));
+    assert_eq!(relay.board_with_code("0000-0000"), None);
+    assert!(relay.connected_keys().is_empty());
+
+    // Another key connecting afterwards is unaffected.
+    gate.add_permits(1);
+    let other = Client::generate();
+    let mut ws2 = handshake(addr, &other).await;
+    let first = decode_backend_message(&binary(&mut ws2).await).unwrap();
+    match name {
+        Some(n) => assert_eq!(
+            first,
+            BackendMessage::Claimed(panelator_wire::Claimed { name: n.into() })
+        ),
+        None => assert!(matches!(first, BackendMessage::ClaimCode(_))),
+    }
+    assert!(relay.is_connected(&other.public));
+}
+
+#[tokio::test]
+async fn a_release_between_hello_and_registration_resets_a_claimed_board() {
+    released_during_the_handshake(Some("Kitchen")).await;
+}
+
+#[tokio::test]
+async fn a_release_between_hello_and_registration_gives_an_unclaimed_board_no_code() {
+    released_during_the_handshake(None).await;
 }
 
 #[tokio::test]

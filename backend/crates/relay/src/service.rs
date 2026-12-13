@@ -244,6 +244,9 @@ struct Boards {
     applies: HashMap<BoardKey, u64>,
     /// The same for timezone changes (spec 233 AC-10 d).
     timezones: HashMap<BoardKey, u64>,
+    /// How many releases were made per key, even for a key with no connection, to catch one that
+    /// lands between a hello's read of the store and the connection's registration.
+    releases: HashMap<BoardKey, u64>,
 }
 
 struct Inner {
@@ -370,11 +373,13 @@ impl Relay {
     }
 
     /// Sends `factory_reset` to the connection of `key` and closes it with 1000; says whether a
-    /// connection took it.
+    /// connection took it. A release for a key not yet registered is counted, so a handshake in
+    /// flight sends `factory_reset` instead of `claimed`.
     #[must_use]
     pub fn release(&self, key: &BoardKey) -> bool {
         let frame = Bytes::from(encode(&BackendMessage::FactoryReset));
         let mut boards = self.boards();
+        *boards.releases.entry(*key).or_default() += 1;
         let Some(entry) = boards.connected.get_mut(key) else {
             return false;
         };
@@ -721,11 +726,12 @@ async fn run(relay: Relay, mut socket: WebSocket) {
     let Some(key) = verify_auth(&auth, &nonce) else {
         return close_now(socket, CLOSE_BAD_SIGNATURE, cfg.close_grace).await;
     };
-    let (seen, seen_tz) = {
+    let (seen, seen_tz, seen_releases) = {
         let boards = relay.boards();
         (
             boards.applies.get(&key).copied().unwrap_or(0),
             boards.timezones.get(&key).copied().unwrap_or(0),
+            boards.releases.get(&key).copied().unwrap_or(0),
         )
     };
     let welcome = match relay.inner.store.hello(&key, &hello).await {
@@ -736,14 +742,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
         }
     };
     let (board, name, initial, zone) = match welcome {
-        Welcome::Released => {
-            let frame = Bytes::from(encode(&BackendMessage::FactoryReset));
-            let _ = timeout(cfg.close_grace, socket.send(Message::Binary(frame))).await;
-            if let Err(e) = relay.inner.store.reset_sent(&key).await {
-                tracing::warn!("recording a reset failed: {e}");
-            }
-            return close_now(socket, 1000, cfg.close_grace).await;
-        }
+        Welcome::Released => return send_reset(&relay, &key, socket, cfg.close_grace).await,
         Welcome::Board {
             id,
             name,
@@ -758,44 +757,51 @@ async fn run(relay: Relay, mut socket: WebSocket) {
     let released = Arc::new(Notify::new());
     let store_failed = Arc::new(Notify::new());
     let (ctl_tx, ctl_rx) = mpsc::channel(16);
-    let first_frame = {
+    let registered = {
         let mut boards = relay.boards();
-        let code = name.is_none().then(|| relay.fresh_code(&boards));
-        let frame = match (&name, &code) {
-            (Some(name), _) => encode(&BackendMessage::Claimed(Claimed { name: name.clone() })),
-            (None, Some(code)) => {
-                encode(&BackendMessage::ClaimCode(ClaimCode { code: code.clone() }))
+        if boards.releases.get(&key).copied().unwrap_or(0) == seen_releases {
+            let code = name.is_none().then(|| relay.fresh_code(&boards));
+            let frame = match (&name, &code) {
+                (Some(name), _) => encode(&BackendMessage::Claimed(Claimed { name: name.clone() })),
+                (None, Some(code)) => {
+                    encode(&BackendMessage::ClaimCode(ClaimCode { code: code.clone() }))
+                }
+                (None, None) => unreachable!("an unclaimed board gets a code"),
+            };
+            if let Some(code) = &code {
+                boards.codes.insert(code.clone(), key);
             }
-            (None, None) => unreachable!("an unclaimed board gets a code"),
-        };
-        if let Some(code) = &code {
-            boards.codes.insert(code.clone(), key);
-        }
-        let earlier = boards.connected.insert(
-            key,
-            Entry {
-                id,
-                push: push.clone(),
-                time: time.clone(),
-                replaced: replaced.clone(),
-                released: released.clone(),
-                ctl: ctl_tx.clone(),
-                code,
-            },
-        );
-        if let Some(earlier) = earlier {
-            if let Some(code) = earlier.code {
-                boards.codes.remove(&code);
+            let earlier = boards.connected.insert(
+                key,
+                Entry {
+                    id,
+                    push: push.clone(),
+                    time: time.clone(),
+                    replaced: replaced.clone(),
+                    released: released.clone(),
+                    ctl: ctl_tx.clone(),
+                    code,
+                },
+            );
+            if let Some(earlier) = earlier {
+                if let Some(code) = earlier.code {
+                    boards.codes.remove(&code);
+                }
+                earlier.replaced.notify_one();
             }
-            earlier.replaced.notify_one();
+            if boards.applies.get(&key).copied().unwrap_or(0) != seen {
+                push.request();
+            }
+            if boards.timezones.get(&key).copied().unwrap_or(0) != seen_tz {
+                time.request();
+            }
+            Some(Bytes::from(frame))
+        } else {
+            None
         }
-        if boards.applies.get(&key).copied().unwrap_or(0) != seen {
-            push.request();
-        }
-        if boards.timezones.get(&key).copied().unwrap_or(0) != seen_tz {
-            time.request();
-        }
-        Bytes::from(frame)
+    };
+    let Some(first_frame) = registered else {
+        return send_reset(&relay, &key, socket, cfg.close_grace).await;
     };
     tracing::info!(
         board = %board,
@@ -843,6 +849,16 @@ async fn run(relay: Relay, mut socket: WebSocket) {
     }
     finish(writer, ctl_tx, code, cfg.close_grace).await;
     tracing::info!(board = %board, "board disconnected");
+}
+
+/// Sends `factory_reset`, records it as sent and closes with 1000.
+async fn send_reset(relay: &Relay, key: &BoardKey, mut socket: WebSocket, grace: Duration) {
+    let frame = Bytes::from(encode(&BackendMessage::FactoryReset));
+    let _ = timeout(grace, socket.send(Message::Binary(frame))).await;
+    if let Err(e) = relay.inner.store.reset_sent(key).await {
+        tracing::warn!("recording a reset failed: {e}");
+    }
+    close_now(socket, 1000, grace).await;
 }
 
 async fn finish(
