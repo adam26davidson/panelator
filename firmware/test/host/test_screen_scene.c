@@ -269,7 +269,7 @@ static void the_board_maps_every_shared_case(void) {
       const wh_placement_def_t* def = &built.placements[i];
       if (def->missing) {
         char where[64];
-        (void)snprintf(where, sizeof where, "missing %zu", missing);
+        (void)snprintf(where, sizeof where, "case %s: missing %zu (placement %zu)", want->name, missing, i);
         TEST_ASSERT_LESS_THAN_size_t_MESSAGE(want->missing_count, missing, where);
         const pc_text_t id = screen.placements[i].id;
         char message[200];
@@ -281,7 +281,9 @@ static void the_board_maps_every_shared_case(void) {
       }
       char where[64];
       (void)snprintf(where, sizeof where, "placement %zu", found);
-      TEST_ASSERT_LESS_THAN_size_t_MESSAGE(want->placement_count, found, where);
+      char guard[96];
+      (void)snprintf(guard, sizeof guard, "case %s: placement %zu (index %zu) is not in the vector", want->name, found, i);
+      TEST_ASSERT_LESS_THAN_size_t_MESSAGE(want->placement_count, found, guard);
       const fx_scene_placement_t* p = &want->placements[found];
       char message[200];
       (void)snprintf(message, sizeof message, "case %s: %s module", want->name, where);
