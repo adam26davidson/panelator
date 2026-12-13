@@ -371,3 +371,29 @@ major kept one release cycle.
 **R9.Q4 Anything missed?** Considered and deferred: physical input devices,
 other connected integrations, sound, shared households, localisation.
 **Decision:** nothing more for v0.
+
+## Later decisions
+
+Decisions the maintainer made after the session, each in answer to a
+question the pipeline asked, in the order they were made.
+
+**L1 Milestones after provisioning (2026-12-10).** Asked once the runtime
+spike had passed with the interpreter
+([ADR 0019](decisions/0019-wasm-execution-mode.md)): which milestones
+follow provisioning, the last milestone R2.Q8 orders, and in what order.
+Options: "A. Launch in the middle: 4 text/images → 5 hosted launch → 6
+feeds → 7 screens/control → 8 marketplace"; "B. Complete dashboard first:
+4 text/images → 5 feeds → 6 screens/control → 7 hosted launch → 8
+marketplace"; "C. Hosted launch first: 4 hosted launch → 5 text/images →
+6 feeds → 7 screens/control → 8 marketplace". **Decision:** A (maintainer
+answer, question #7582302710). The answer gave no reasons beyond the
+choice; the costs the question set beside the options were these. A: the
+hosted service first offers clock, text and images on one screen, needs
+hosting spend and signing by milestone 5, and delivers the later
+milestones over OTA. B: defers hosting spend, but the hosted launch and
+OTA wait until milestone 7, so earlier boards are flashed over USB and
+hosted feedback comes late. C: needs hosting spend and signing first, and
+the first hosted product has only a clock on one screen. In every order
+the marketplace follows the hosted launch, because publishing exists only
+on the hosted instance (product spec 9.3). Recorded here for issue #970
+(maintainer answer, question #7635194379).
