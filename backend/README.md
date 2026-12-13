@@ -20,6 +20,10 @@ relay is `crates/relay/`.
 | `crates/server/` | The backend itself, the binary `panelator-backend` (spec 217): the process, the HTTP API, the widget catalogue and the wiring of the store to the relay. See its [README](crates/server/README.md). |
 | `crates/wire/` | The wire types of spec 210: screen config, widget manifest and relay messages, their rules and CBOR form, and the emitter of the generated `schemas/product/`. See its [README](crates/wire/README.md). |
 
+## The tz database
+
+The server crate (`crates/server/`, module `tz`) holds the tz database, compiled into the binary by the `jiff-tzdb` crate; the backend never reads the host's zoneinfo. A board's timezone is a zone name of it and its rule (the footer of the zone's TZif data) is sent with `time` (spec 233). A new tz release reaches boards when that dependency is bumped and the backend is rebuilt; its tests fail when a release changes a fixture zone's rule or produces a name or rule a board cannot hold.
+
 ## Checks
 
 ```

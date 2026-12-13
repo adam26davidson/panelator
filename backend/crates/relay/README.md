@@ -57,6 +57,17 @@ names a board by its id.
 - `Relay::notify_applied(key)` asks for a push after an apply. Pushes to a board go one at a time;
   at most one waits, a newer request replacing it, and each reads the applied screen from the store
   when it is sent, so the last push carries what the store holds.
+- `time` (spec 233): a connected board is sent one `time` (the backend's UTC milliseconds, the
+  board's timezone and that zone's POSIX TZ rule) at three moments: right after the frames it is
+  sent on connecting (its zone is the one `BoardStore::hello` returned in `Welcome::Board`); every
+  `RelayConfig::time_interval` (3600 s) counted from that first one, with the zone the connection
+  last carried; and at once after `Relay::notify_timezone(key)`, which reads the zone again through
+  `BoardStore::zone` when the frame is sent, so the last `time` carries what the store holds even
+  after a race with a reconnection. At most one `time` waits, a newer request replacing it; the
+  clock (`Relay::with_clock`, the system clock otherwise) is read as the frame is written, after
+  the frames queued before it. A timezone sent at once does not move the hourly schedule. The relay
+  holds no tz database: the zone and rule come from the server's store. A failed read of the zone
+  closes the connection with 1011. No log line holds a `unix_ms`.
 - Frames: no frame or message over 65536 bytes is accepted, from the upgrade on (close 1009); a text
   frame closes with 1003; after `auth` a second hello or `auth`, or an undecodable frame, closes with 1007,
   and a frame of an unknown type is counted, logged at debug and ignored.
