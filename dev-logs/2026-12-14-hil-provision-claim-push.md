@@ -66,3 +66,13 @@ plan of the run: each step with what the test checks, to be filled from `hil-res
   The dump task's stack is now in PSRAM (`psram_stack` in `firmware/main/tasks.h`), which leaves its control block as
   its only internal RAM. Not yet seen on the board: the next `hil` run shows it. `main`'s own margin (about 14 KB of
   internal RAM left with WiFi up) is thin for any later task on core 0.
+- The `hil` runs 49379467470 and 49383224364 (head `406807a2`) passed the six provisioning tests, `reset-relay` among
+  them (the portal's access point starts with the dump task's stack in PSRAM), and failed `provision-claim-push` at
+  its factory reset: `no reset source=button nvs=ok storage=ok line within 60 s`. The cause is the harness's, not the
+  firmware's: `reset-button` ends by writing the network configuration back, which resets the board, and the test held
+  BOOT while that boot was still going. In the first run the hold met the reader's reset pulse and the board printed
+  `rst:0x1 (POWERON),boot:0x20 (DOWNLOAD(USB/UART0))`, `waiting for download`, and nothing more; in the second the
+  board booted provisioned (`net config=ok ... trust=ca`) and its button reader, which starts after the boot
+  measurements, saw the end of the hold only: `button state=released held_ms=4322`, and no wipe. The test now waits
+  for that boot's `net config=` line, which the relay task prints after the button's reader has started, before it
+  holds BOOT (step `boot`). Not yet seen on the board: the next `hil` run shows it.

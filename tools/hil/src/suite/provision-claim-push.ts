@@ -55,12 +55,18 @@ export const provisionClaimPush = test(
     const portal = kit.portal();
     try {
       try {
+        // reset-button wrote the network configuration back and reset the board (spec 235 AC-19 b), and nothing has read
+        // that boot yet. The BOOT hold must wait for it: held while the board boots it enters the ROM's download mode or
+        // is seen for part of its time only. The relay task prints its net line after the button's reader has started.
+        const booting = board.lines().length;
         at("rig CA");
         await kit.checkRigCa();
         at("backend");
         await relay.stopAll();
         backend = await kit.startBackend();
 
+        at("boot");
+        await expectLine(board, /^panelator net config=/, booting, t.reset, "net line of the boot after reset-button wrote the network configuration back");
         at("factory reset");
         const mark = board.lines().length;
         await board.holdBoot!(p.hold_long_s * 1000);

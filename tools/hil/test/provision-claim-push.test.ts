@@ -47,6 +47,7 @@ interface Knobs {
   noRelay?: boolean;
   noCaKey?: boolean;
   noLoginLink?: boolean;
+  noBoot?: boolean;
 }
 
 async function scenario(k: Knobs = {}) {
@@ -59,6 +60,8 @@ async function scenario(k: Knobs = {}) {
   const scenes: Scene[] = [];
   let phase: "start" | "portal" | "code" | "claimed" | "none" = "start";
   const golden = clockFrame();
+  let booted = false;
+  const BOOT_NET = `panelator net config=ok host=${NET.host} port=${NET.port} path=/relay-stub up_rate=5 up_size=64 max_down=65536 trust=ca`;
 
   const portal: Portal = {
     async join() {
@@ -147,11 +150,17 @@ async function scenario(k: Knobs = {}) {
     now: () => clock.now(),
     arrivedAt: (i) => times[i]!,
     waitForLine: async (_p, ms) => {
+      // The boot after reset-button's write-back arrives on the first read, as on the rig.
+      if (!booted && !k.noBoot) {
+        booted = true;
+        push(`panelator boot sha=${SHA} idf=v5.5.6 flash_mb=16 psram_mb=8 reset=poweron`, "panelator identity state=created key=0000000000000000", BOOT_NET);
+        return BOOT_NET;
+      }
       clock.t += ms;
       return null;
     },
     async holdBoot(ms) {
-      calls.push(`hold ${ms}`);
+      calls.push(`hold ${ms}${booted ? "" : " before the boot"}`);
       push("panelator button state=held", "panelator reset source=button nvs=ok storage=ok", `panelator boot sha=${SHA} idf=v5.5.6 flash_mb=16 psram_mb=8 reset=sw`, `panelator identity state=created key=${KEY}`, "panelator screen source=boot state=none", "panelator net config=missing", `panelator portal state=up ssid=${SSID}`);
       phase = "portal";
     },
@@ -217,6 +226,7 @@ describe("provision-claim-push (spec 246 AC-5 to AC-9)", () => {
 
   const cases: [string, Knobs, string][] = [
     ["the rig CA key is not the committed certificate's", { noCaKey: true }, "step rig CA: the rig CA key is missing: run `pnpm -F @panelator/hil run rig-ca`"],
+    ["the board does not boot after reset-button's write-back", { noBoot: true }, "step boot: no net line of the boot after reset-button wrote the network configuration back within 60 s"],
     ["the first dump is not the portal", { setupFirst: "none" }, "step portal screen: the frame dump says setup=none, not portal"],
     ["the portal frame holds no QR code", { blackPortal: true }, "no QR code decodes"],
     ["the board's access point cannot be joined", { joinFails: true }, "step join: nmcli failed to join"],
