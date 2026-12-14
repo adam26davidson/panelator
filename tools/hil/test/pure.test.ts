@@ -7,7 +7,7 @@ import { acquireLock, LockTimeout, type Clock } from "../src/lock.ts";
 import { readLastGood, storeLastGood, cacheDir } from "../src/last-good.ts";
 import { findPort } from "../src/port.ts";
 import { fitSummary, completeCheck, CheckError, type CheckApi } from "../src/check.ts";
-import { cutLog, emptyBoard, fitResult, OUTPUT_LIMIT, schemaErrors, type HilResult } from "../src/result.ts";
+import { consoleMarker, CUT_LINE, cutLog, emptyBoard, fitResult, OUTPUT_LIMIT, schemaErrors, type HilResult } from "../src/result.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const tmp = () => mkdtempSync(join(tmpdir(), "hil-"));
@@ -243,5 +243,43 @@ describe("completeCheck retries (spec 258 AC-1)", () => {
     expect((e as CheckError).status).toBe(422);
     expect(t.count()).toBe(1);
     expect(t.sleeps).toEqual([]);
+  });
+});
+
+describe("cutLog with the console marker (spec 262 AC-3)", () => {
+  const marker = consoleMarker(SHA);
+  const consoleLines = Array.from({ length: 1000 }, (_, i) => `console line ${i} é ${"x".repeat(60)}`);
+  const text = ["chip query", "flasher output", marker, ...consoleLines, "the last line"].join("\n") + "\n";
+  const res = (log: string): HilResult => ({ outcome: "pass", kind: "pr", sha: SHA, run_id: 1, board: emptyBoard("ok"), tests: [], log });
+  it("returns a text within the limit unchanged", () => {
+    const t = `setup\n${marker}\nline\n`;
+    expect(cutLog(t)).toBe(t);
+  });
+  it("keeps the head, a cut line and the tail", () => {
+    const out = cutLog(text);
+    const lines = text.split("\n");
+    expect(out.startsWith(`${marker}\nconsole line 0 `)).toBe(true);
+    expect(out).not.toContain("flasher output");
+    expect(out.split(CUT_LINE).length).toBe(2);
+    expect(out.endsWith("the last line\n")).toBe(true);
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(32768);
+    const head = out.slice(0, out.indexOf(CUT_LINE));
+    expect(Buffer.byteLength(head)).toBeLessThanOrEqual(Math.floor((32768 * 3) / 8));
+    for (const l of out.split("\n")) if (l !== "" && l !== CUT_LINE) expect(lines).toContain(l);
+    expect(schemaErrors(res(out))).toBeNull();
+  });
+  it("keeps the marker first when cut again at smaller limits", () => {
+    const out = cutLog(text);
+    for (const limit of [32768, 8192]) {
+      const again = cutLog(out, limit);
+      expect(again.startsWith(`${marker}\n`)).toBe(true);
+      expect(Buffer.byteLength(again)).toBeLessThanOrEqual(limit);
+    }
+  });
+  it("fitResult keeps the marker first", () => {
+    const r = { ...res(cutLog(text)), tests: [{ name: "a", status: "fail" as const, duration_ms: 1, message: "m".repeat(40000) }] };
+    const out = fitResult(r);
+    expect(JSON.stringify(out).length).toBeLessThanOrEqual(OUTPUT_LIMIT);
+    expect(out.log.startsWith(`${marker}\n`)).toBe(true);
   });
 });
