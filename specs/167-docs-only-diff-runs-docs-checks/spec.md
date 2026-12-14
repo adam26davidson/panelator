@@ -158,7 +158,7 @@ reading the files where they say so.
   (for example `docs/widget-abi.md`, `AGENTS.md`, a file under `agents/`, or
   a `.png`, `.html` or `.stories.tsx` file under `specs/`) makes the diff not
   documentation only.
-- AC-3. Amended by [250-docs-only-pr-runs-docs-checks-in-ci](../250-docs-only-pr-runs-docs-checks-in-ci/spec.md) AC-9: the paragraph's last sentence but one says that CI's required `test` check runs the same `pnpm test:docs` on such a pull request and the whole suite on every other pull request and on every push to `main`. **The rule in `AGENTS.md`.** Given `AGENTS.md`, then the sentence
+- AC-3. Amended by [263-stages-run-affected-tests](../263-stages-run-affected-tests/spec.md) AC-12: the paragraph's last sentence sends any other diff to `pnpm test:affected`, and a new paragraph after it describes that script. Amended by [250-docs-only-pr-runs-docs-checks-in-ci](../250-docs-only-pr-runs-docs-checks-in-ci/spec.md) AC-9: the paragraph's last sentence but one says that CI's required `test` check runs the same `pnpm test:docs` on such a pull request and the whole suite on every other pull request and on every push to `main`. **The rule in `AGENTS.md`.** Given `AGENTS.md`, then the sentence
   asking sessions with a shell to run `pnpm test` and the paragraph holding
   it are unchanged, and a new paragraph directly after that paragraph reads,
   word for word:
@@ -176,7 +176,7 @@ reading the files where they say so.
   > Any other diff, or any doubt, runs `pnpm test`.
 
   The rest of `AGENTS.md` is unchanged.
-- AC-4. **The fix and implement prompts point to the rule.** Given
+- AC-4. Amended by [263-stages-run-affected-tests](../263-stages-run-affected-tests/spec.md) AC-13: the two sentences name `pnpm test:affected` in place of `pnpm test` and ask for it once, in the foreground. **The fix and implement prompts point to the rule.** Given
   `agents/stages/fix.md`, then the sentence "Address each item, run
   `pnpm test` from the repo root, commit and push." reads "Address each item,
   run `pnpm test` from the repo root (`pnpm test:docs` for a diff that is
