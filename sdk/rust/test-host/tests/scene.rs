@@ -562,12 +562,32 @@ fn with_assets(assets: &[String]) -> Result<Scene, String> {
     Scene::from_json("t", &text, &dir)
 }
 
+// Separate tests keep a failure on one row from hiding a panic or a broken bound on another.
+macro_rules! outside_asset_tests {
+    ($($name:ident: $index:expr),+ $(,)?) => {
+        $(#[test]
+        fn $name() {
+            let row = OUTSIDE[$index];
+            let e = with_assets(&[asset("a", "spike-image.rgb", row)]).unwrap_err();
+            assert!(e.contains("assets[0]"), "{row:?}: {e}");
+        })+
+    };
+}
+
+outside_asset_tests! {
+    asset_row_1_zero_width: 0,
+    asset_row_2_zero_height: 1,
+    asset_row_3_zero_frames: 2,
+    asset_row_4_width_over_4096: 3,
+    asset_row_5_height_over_4096: 4,
+    asset_row_6_length_over_limit_at_maximum_sides: 5,
+    asset_row_7_length_over_limit_at_minimum_sides: 6,
+    asset_row_8_product_overflows: 7,
+    asset_row_9_product_wraps_to_two: 8,
+}
+
 #[test]
-fn an_asset_outside_the_bounds_is_refused_naming_it_without_a_panic() {
-    for row in OUTSIDE {
-        let e = with_assets(&[asset("a", "spike-image.rgb", row)]).unwrap_err();
-        assert!(e.contains("assets[0]"), "{row:?}: {e}");
-    }
+fn an_asset_outside_the_bounds_names_its_index() {
     let e = with_assets(&[
         asset("a", "spike-image.rgb", ["128", "64", "1"]),
         asset("b", "spike-image.rgb", ["1", "0", "1"]),
@@ -597,15 +617,23 @@ fn an_asset_inside_the_bounds_is_held_to_its_files_length() {
         let a = &scene.assets["a"];
         assert_eq!((a.width, a.height, a.frames), size);
     }
-    for (row, length) in [
-        (["4096", "4096", "42"], "2113929216"),
-        (["1", "1", "715827882"], "2147483646"),
-    ] {
-        let e = with_assets(&[asset("a", "spike-image.rgb", row)]).unwrap_err();
-        assert!(
-            e.contains("spike-image.rgb") && e.contains("24576") && e.contains(length),
-            "{e}"
-        );
-        assert!(!e.contains("assets[0]"), "{e}");
-    }
+}
+
+fn assert_asset_length_error(row: [&str; 3], length: &str) {
+    let e = with_assets(&[asset("a", "spike-image.rgb", row)]).unwrap_err();
+    assert!(
+        e.contains("spike-image.rgb") && e.contains("24576") && e.contains(length),
+        "{e}"
+    );
+    assert!(!e.contains("assets[0]"), "{e}");
+}
+
+#[test]
+fn asset_row_14_length_inside_limit_at_maximum_sides() {
+    assert_asset_length_error(["4096", "4096", "42"], "2113929216");
+}
+
+#[test]
+fn asset_row_15_length_inside_limit_at_minimum_sides() {
+    assert_asset_length_error(["1", "1", "715827882"], "2147483646");
 }
