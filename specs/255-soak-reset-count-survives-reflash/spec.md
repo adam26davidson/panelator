@@ -13,7 +13,12 @@ and AC-15 (a soak run reports the carried count). Both specs are built
 spec is built. Also amends
 [182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-17 (the
 `net-config` command takes the board lock and reads first, AC-3), a plain
-mark that applies when this spec is built. *(agent's call)*
+mark that applies when this spec is built. *(agent's call)* Amended
+2026-12-14 in answer to the plan stage: the spec is built in two builds, in
+order (section 4, "Two builds"): the schema and scheduler under issue #508,
+then the harness as a correction issue of this spec (spec 200) that
+build 1 records as a finding; and the harness's tests never touch the rig's real
+cache (section 6). *(agent's call)*
 Class: tooling. Domain: automation (sensitive paths `tools/hil/` and
 `tools/scheduler/`, process-spec section 5).
 Parent: docs/delivery-system-design.md
@@ -74,6 +79,11 @@ This spec makes the count survive the reflash, in two places:
 
 The criteria of spec 070 AC-10 and what `soak_clean` asks are unchanged;
 only the count they read is made right.
+
+The two parts land in two builds, the scheduler's first (section 4, "Two
+builds"), because the scheduler that reads a HIL result is `main`'s and
+checks it against `main`'s schema, while the harness that writes it is the
+PR's.
 
 ## 2. Out of scope
 
@@ -183,9 +193,12 @@ criteria with the fakes of spec 070 section 3.
 - AC-4. **The result's `before`, and runs of an older harness.** `schemas/scheduler/hil-result.json`
   gains the optional property `before`: an object with exactly
   `firmware_sha` (string or null) and `resets` (integer or null), both
-  required, `additionalProperties: false`. A result without it stays valid,
-  so a result posted by an older harness (a PR branched before this spec
-  merged) is read as today. The board job runs the harness of the commit
+  required, `additionalProperties: false` (build 1, section 4). A result
+  without it stays valid, so a result posted by an older harness (a PR
+  branched before build 2 merged) is read as today. Given build 2's harness
+  runs in a flashing run, then it publishes `before` in every result AC-3
+  gives one, with no switch, flag or constant that withholds it. The board
+  job runs the harness of the commit
   under test (`hil.yml` checks out the PR's head), so such a run flashes and
   flashes the last-good image back without reading or closing the carried
   count, which stays `open`. The next run of the new harness detects it when
@@ -193,7 +206,7 @@ criteria with the fakes of spec 070 section 3.
   then -1, which holds the build at beta. It cannot when that count is not
   below `seen` (for example `seen` is 0), and the resets between the
   previous read and the old run's flash are then lost. This is a bounded
-  transitional gap, limited to PRs branched before this spec's build merged,
+  transitional gap, limited to PRs branched before build 2 merged,
   which no change in the new harness can close; the scheduler's largest
   count (AC-5) still keeps every count that reached a result. `output.text` of the check run carries it as
   part of the JSON (spec 106 AC-10); `output.summary` is unchanged.
@@ -258,8 +271,84 @@ criteria with the fakes of spec 070 section 3.
   same of the restore command. Deleting `soak-count.json` by hand is safe:
   the count restarts at the next flash-back, and the scheduler keeps the
   largest count it has already read (AC-5).
+- AC-8. **Two builds, the scheduler's first.** *(agent's call)* Given the
+  build of issue #508 (build 1), then its PR carries exactly the
+  criteria and files that section 4 lists under build 1, and changes
+  nothing under `tools/hil/`, `firmware/` or another path that triggers
+  `.github/workflows/hil.yml`, so the board job does not run on it and its
+  merge restarts the scheduler on the new schema (the scheduler restarts
+  after a merge that changes `tools/scheduler/`). Given build 1's run, then it records one
+  finding (process-spec 4.2) that the filer files with `corrects:
+  specs/255-soak-reset-count-survives-reflash/spec.md` (spec 200 AC-4),
+  naming build 2's criteria and files as section 4 lists them and asking
+  the filer to file build 2 with `blocked_by: [508]` (spec 066), so that
+  its chain does not start before build 1 has merged and #508 is closed.
+  The correction rule's condition that the corrected spec be built (its
+  building issue closed) is then met when the block lifts: the filer sets
+  `corrects` together with the block, and the spec stage returns the
+  `correction` verdict (spec 200 AC-3) once the block has lifted. Build 2's PR
+  carries the criteria and files that section 4 lists under build 2; its
+  own `hil` check then posts results with `before`, and `main`'s scheduler
+  validates them against a schema that has it. Neither build adds a
+  switch that stages the other's behaviour.
+- AC-9. **The harness's tests never use the rig's cache** (build 2).
+  *(agent's call)* Given the suite runs on the rig's host, where the default
+  cache `~/.cache/panelator-hil` holds the real board lock, last-good image
+  and carried count and the default network file
+  `~/.config/panelator-hil/rig-net.json` the rig's real one, then every
+  harness test that runs `runHil`, the restore command or the `net-config`
+  command, or reads or writes the carried count or the board lock, passes a
+  cache directory made for it under the system temporary directory
+  (`PANELATOR_HIL_CACHE` in the env it passes, or the cache option it
+  passes) and, for `net-config`, a network file there
+  (`PANELATOR_HIL_NET`). Given the process's own environment
+  (`process.env.VITEST`, which vitest sets in every test worker) has
+  `VITEST` set and the env passed to the cache's resolver
+  (`tools/hil/src/last-good.ts`) or the network file's resolver
+  (`tools/hil/src/net-config.ts`) has its variable unset, then the resolver
+  throws, naming the variable to set, instead of returning the home default;
+  given the variable is set, it returns it, and outside vitest the defaults
+  are unchanged. The guard reads `process.env`, not the passed env, because
+  tests pass hand-made env objects. The expectation in
+  `tools/hil/test/pure.test.ts` that `cacheDir({})` returns the home default
+  changes to the throw (and the home default is checked with `VITEST` unset
+  for the test), and so does the expectation in
+  `tools/hil/test/network.test.ts` that `netFilePath({ HOME: "/home/u" })`
+  returns the home default (line 201). The guard lives in the harness, not in a test setup file,
+  because the root `vitest.config.ts` runs every package's tests and a
+  per-package config is not loaded.
 
 ## 4. Interfaces and files
+
+### Two builds *(agent's call)*
+
+`main`'s scheduler reads every `hil` check run, a PR's own included, with
+`parseHil` (`tools/scheduler/src/firmware/hil.ts`), which validates it
+against `schemas/scheduler/hil-result.json` as `main` has it; the board job
+runs the PR's harness. A single PR whose harness publishes `before` would
+therefore fail its own required `hil` check (the top level of the schema on
+`main` is `additionalProperties: false`), as the first attempt, PR #1112,
+did. So the work lands in two builds, in this order:
+
+- **Build 1, issue #508: the schema and the scheduler.** The schema half of
+  AC-4 (the optional `before` in `schemas/scheduler/hil-result.json`), AC-5
+  (with `before_sha` and `before_resets` in
+  `schemas/scheduler/firmware-release.json` `$defs/hil-read`), the four
+  scheduler cases of AC-6, and AC-8. Files: the two schema files, and those
+  listed below under "Scheduler". Until build 2 lands, results carry no
+  `before`, so every entry has `null` for both new fields, and
+  `soak.resets` is the largest `board.resets` read for the image, which
+  already closes the issue's first case (AC-6 case 1).
+- **Build 2, a correction issue of this spec: the harness.** AC-1,
+  AC-2, AC-3, the harness half of AC-4 (the harness publishes `before`, and
+  runs of an older harness), the harness half of AC-6, AC-7 and AC-9. Files: those listed below under "Harness"
+  and "Documents". It takes the correction track (spec 200) on this spec: once issue #508 is closed this spec is built, every change
+  build 2 needs is code, tests or documents that make `main` do what this
+  spec's criteria already ask, and this section names every sensitive
+  path it changes.
+
+A plan of either build is scoped to that build's criteria and files; a
+file of the other build is outside its scope.
 
 Harness (`tools/hil/`, sensitive path):
 
@@ -276,14 +365,23 @@ Harness (`tools/hil/`, sensitive path):
   and does the before read before it flashes, and opens the count after
   the banner; the `net-config` command takes the lock and does its before
   read when a carried count exists (AC-3).
+- `tools/hil/src/net-config.ts`: the `net-config` command's lock and
+  before read, where `cli.ts` does not hold them.
+- `tools/hil/src/serial.ts`: only if the before read needs a way to open
+  the port without asserting the reset lines that the soak run's reader
+  does not already give.
 - `tools/hil/src/result.ts`: the result type gains `before?: {
   firmware_sha: string | null; resets: number | null }`.
 - Tests in `tools/hil/test/` (sensitive path): `tools/hil/test/run.test.ts`
   (AC-1 to AC-3 and the harness half of AC-6),
-  `tools/hil/test/cli.test.ts` (the restore command's lock and before
-  read), `tools/hil/test/pure.test.ts` (the pure functions of
-  `soak-count.ts`), and `tools/hil/test/fakes.ts` if the fakes need a
+  `tools/hil/test/cli.test.ts` (the restore and `net-config` commands' lock
+  and before read), `tools/hil/test/pure.test.ts` (the pure functions of
+  `soak-count.ts`), `tools/hil/test/network.test.ts` (the home-default
+  expectation of AC-9), and `tools/hil/test/fakes.ts` if the fakes need a
   scripted status line before the flash.
+- `tools/hil/src/last-good.ts` (the cache's resolver) and
+  `tools/hil/src/net-config.ts` (the network file's resolver): the guard
+  of AC-9, refusing the home defaults under the test runner.
 
 Scheduler (`tools/scheduler/`, sensitive path):
 
@@ -342,14 +440,31 @@ other than its README, `agents/`, `tools/scheduler/src/firmware/promote.ts`
   070 AC-9: any result other than `pass` makes the soak unclean); the
   maintainer can still promote it with `firmware promote <tag>` (spec 070
   AC-12), and the next build soaks afresh.
+- **Why two builds, and not a switch or a split.** A switch in the harness
+  that withholds `before` until a later PR flips it (PR #1112's
+  `PUBLISH_BEFORE`) leaves AC-3's `before` unpublished and AC-5's `before`
+  reads dead, and nothing tracks the flip. A split of this spec into a
+  sub-design with two child specs would tear one text, which specs 070, 106
+  and 182 already point to by criterion, into two. Two builds of one spec,
+  the second a correction issue of it (spec 200) filed from a finding of
+  build 1, keep the text whole, let the filer file the second build once
+  this spec is built, and need nothing staged: build 1 alone is valid on
+  `main` (results without `before` are read as today), and build 2 lands on
+  a scheduler that already accepts what it publishes.
 - **The cost.** A flashing run waits for one status line before it flashes,
   at most 20 seconds and about 5 on a healthy board (spec 106 AC-4 prints
   one every 5 seconds).
 
 ## 6. Verification
 
-`pnpm test` from the repository root passes, with:
+`pnpm test` from the repository root passes, in each build, with that
+build's items below (build 1: the scheduler and schema items; build 2: the
+`tools/hil/test/` items and AC-9).
 
+- **The harness's tests never use the rig's cache** (AC-9): every harness
+  test passes its own temporary cache, and `tools/hil/test/pure.test.ts`
+  checks that both resolvers throw under vitest with the variable unset
+  (the passed env having no `VITEST`), and return the variable when set.
 - `tools/hil/test/`: the carried count's pure rules (AC-1 to AC-3: open on
   a new last-good image, open again on a flash-back of the same image,
   close with a matching line, with no line, with another commit's line, an
@@ -365,10 +480,11 @@ other than its README, `agents/`, `tools/scheduler/src/firmware/promote.ts`
 - The schema files validate the new fields (the existing schema tests read
   them).
 
-On the rig, after the implementation merges, the next `pr` run's
-`hil-result.json` carries `before` with the last-good image's commit; the
-implementation's PR description says the rig run is left to the first
-firmware PR after it, since no board run is needed to verify the logic.
+On the rig, build 2's own `hil` check is the first run whose result
+carries `before` with the last-good image's commit, and it passes `main`'s
+scheduler because build 1 merged first. Build 1's PR description says the
+board job does not run on it (AC-8); build 2's says its own `hil` check is the rig run that shows `before`
+with the last-good image's commit.
 
 ## 7. Open decisions
 
