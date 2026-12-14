@@ -96,7 +96,7 @@ if [ -n "$extra_ca" ]; then
   wanted+="CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH=\"/work/firmware/build/extra-ca.pem\""$'\n'
 fi
 if [ "$wanted" != "$(cat "$extra" 2>/dev/null || true)" ] && { [ -n "$wanted" ] || [ -e "$extra" ]; }; then
-  rm -f "$here/build/sdkconfig" "$here/build/sdkconfig.aot"
+  rm -f "$here/sdkconfig" "$here/build/sdkconfig" "$here/build/sdkconfig.aot"
 fi
 if [ -n "$wanted" ]; then printf '%s' "$wanted" >"$extra"; else rm -f "$extra"; fi
 

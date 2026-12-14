@@ -32,13 +32,23 @@ plan of the run: each step with what the test checks, to be filled from `hil-res
   pass, with the host test of the dump line formatter.
 - `firmware/scripts/build.sh` with `PANELATOR_EXTRA_CA_FILE=tools/hil/rig-ca.pem PANELATOR_FRAME_DUMP=1`
   builds (`-Werror`) and the generated `sdkconfig` holds `CONFIG_PANELATOR_FRAME_DUMP=y` and the custom bundle
-  option; `PANELATOR_FRAME_DUMP=2` and a file that is not a CA certificate are refused before the build.
+  option; its `x509_crt_bundle.S` is 832 bytes larger than the default build's (the rig CA's entry);
+  `PANELATOR_FRAME_DUMP=2` and a file that is not a CA certificate are refused before the build.
+- The default build (neither variable) against a build of `origin/main` at the same `PANELATOR_COMMIT`: `diff` of
+  the two `firmware/sdkconfig` files shows one added line, `# CONFIG_PANELATOR_FRAME_DUMP is not set`, and the two
+  `build/config/sdkconfig.h` are byte for byte equal (`cmp`). The symbol sits in the existing "panelator
+  provisioning" menu, since a menu of its own would add its comment lines to the `sdkconfig`.
 - The portal frame fixture (`tools/hil/test/fixtures/portal-frame.rgb`) was drawn by the firmware's own
   `pc_setup_draw` linked into a throwaway host program; jsQR decodes it to `WIFI:T:WPA;S:panelator-a1b2;P:K7M2QX4P;;`
   (a made-up name and password).
 
 ## Findings
 
+- `firmware/scripts/build.sh` dropped `build/sdkconfig` when the run's overrides changed, but the interp build's
+  `sdkconfig` is `firmware/sdkconfig` (`CMakeLists.txt`), so a cached one survived (found while comparing the default
+  build with a build that had the options on). It now drops `firmware/sdkconfig` too.
+- Running a docker kill on all containers while looking for my own build stopped other stages' containers on this
+  host for a moment; their builds, if any were running, will have failed and be retried.
 - The frame dump needed the time the platform gave the widgets, which only `pn_platform.c` holds: it gained
   `pn_platform_last_time` (a file outside the plan's list, three lines).
 - The rig CA key was created on the implementing host by `pnpm -F @panelator/hil run rig-ca`; the runner's host

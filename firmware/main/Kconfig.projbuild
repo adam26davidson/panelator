@@ -93,10 +93,6 @@ menu "panelator provisioning"
           A public address, never a secret. The portal's page offers it under "Advanced"; with none, the page asks for
           the backend's address. firmware/scripts/build.sh sets it from the environment variable of the same name.
 
-endmenu
-
-menu "panelator test equipment"
-
     config PANELATOR_FRAME_DUMP
         bool "Print the panel's frame on request (spec 246 AC-3)"
         default n
