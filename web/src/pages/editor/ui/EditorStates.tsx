@@ -84,7 +84,7 @@ export function LoadingEditor({ board }: { board?: Board }): ReactNode {
         </h1>
       </div>
       <div className="grid gap-8 desktop:grid-cols-[1fr_var(--size-inspector)]">
-        <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex min-w-[0px] flex-col gap-3">
           <LedPanel panel={panel} look="raw" label={`Unlit panel, ${panel.width} by ${panel.height} LEDs`} />
           <p className="text-sm text-muted">Loading the screen and its widgets…</p>
         </div>

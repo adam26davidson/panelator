@@ -83,7 +83,7 @@ function Option({
         active ? "bg-accent-soft shadow-[inset_4px_0_0_var(--color-accent)] hover:bg-accent-soft" : ""
       } ${option.browser ? "border-b-(length:--line) border-border" : ""}`}
     >
-      <span className="flex min-w-0 flex-1 flex-col">
+      <span className="flex min-w-[0px] flex-1 flex-col">
         <span className="leading-tight">
           <ZoneName name={option.zone.name} />
         </span>
@@ -237,7 +237,7 @@ export function ZonePicker({
         To change it, search by city or region, like new york or berlin.
       </p>
       <div className="flex flex-col gap-3 tablet:flex-row tablet:items-start tablet:gap-4">
-        <div className="relative min-w-0 flex-1">
+        <div className="relative min-w-[0px] flex-1">
           <input
             id={inputId}
             ref={inputRef}

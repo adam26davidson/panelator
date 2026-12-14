@@ -25,7 +25,7 @@ export function StatusBar({
   const dot = status === "Unsaved changes" ? "warn" : status === "Applied" ? "ok" : "ring";
   return (
     <div className="flex flex-col gap-3 rounded-md border-(length:--line) border-border bg-surface p-3 tablet:flex-row tablet:items-center tablet:gap-6 tablet:p-4">
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="flex min-w-[0px] flex-1 flex-col gap-1">
         <p role="status" className="flex items-center gap-2 font-semibold">
           <Dot look={dot} />
           {status}

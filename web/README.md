@@ -49,6 +49,8 @@ that needs one.
 
 - Tokens come from the design (`specs/112-web-app-skeleton/design/tokens.html`), carried by `src/app/styles.css`. No
   component uses a literal colour, font size, spacing, radius or breakpoint; extend the set only through a design.
+- The theme is cleared to the token steps, so a bare number outside them, and zero, produce no rule (`min-w-0`, `p-0`,
+  `p-5`). Zero is written `[0px]` (`min-w-[0px]`). `src/app/styles.test.ts` fails on a class the theme cannot serve.
 - No file in `web/` hard-codes a panel's width, height or chain length: geometry is configuration (v0 build design).
 
 ## Running with the backend (spec 230)

@@ -29,7 +29,7 @@ function Head({
 }) {
   return (
     <div className="flex flex-col gap-3 tablet:flex-row tablet:items-end tablet:justify-between tablet:gap-6">
-      <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-[0px] flex-col gap-2">
         <p className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <Link
             to="/boards"

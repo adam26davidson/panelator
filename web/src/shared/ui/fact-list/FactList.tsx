@@ -10,7 +10,7 @@ export function Fact({ term, children }: { term: string; children: ReactNode }) 
   return (
     <div className="flex flex-col gap-1 border-b-(length:--line) border-border py-3 tablet:flex-row tablet:items-baseline tablet:gap-6">
       <dt className="text-sm font-semibold text-muted tablet:w-[176px] tablet:flex-none">{term}</dt>
-      <dd className="m-[0px] min-w-0 wrap-anywhere">{children}</dd>
+      <dd className="m-[0px] min-w-[0px] wrap-anywhere">{children}</dd>
     </div>
   );
 }
