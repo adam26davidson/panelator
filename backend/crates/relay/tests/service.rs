@@ -710,7 +710,7 @@ async fn a_peer_that_never_echoes_the_close_is_dropped_within_the_bounds() {
 }
 
 async fn a_ping_is_answered_with_a_pong(down_rate: u32) {
-    let mut rig = start(common::Config {
+    let rig = start(common::Config {
         down_rate,
         down_size: 65536,
         timings: open_timings(),
