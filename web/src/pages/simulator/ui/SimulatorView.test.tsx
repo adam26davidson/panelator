@@ -58,6 +58,21 @@ describe("SimulatorView (spec 115 AC-14)", () => {
     expect(screen.getAllByText("not loaded yet")).toHaveLength(3);
   });
 
+  it("the rate cells carry the same width reservation in loading and in running", async () => {
+    const sizers = async (p: SimulatorViewProps) => {
+      const { container, unmount } = await show(p);
+      const found = [...container.querySelectorAll("tbody td:nth-child(2) > [data-rate-sizer]")].map(
+        (e) => e.className,
+      );
+      unmount();
+      return found;
+    };
+    const loading = await sizers(props({ view: { state: "loading" } }));
+    const running = await sizers(props());
+    expect(loading).toHaveLength(3);
+    expect(running).toEqual(loading);
+  });
+
   it("paused: the control reads Resume and the tick stands; reduced motion adds its line", async () => {
     await show(props({ view: { state: "paused", tick: 248 } }));
     expect(screen.getByRole("status").textContent).toBe("Paused");
