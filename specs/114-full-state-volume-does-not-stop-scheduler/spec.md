@@ -448,9 +448,10 @@ is an error for which `transientCause` returns `ENOSPC` (spec 059 AC-1).
   `tools/scheduler/test/loop-3.test.ts`,
   `tools/scheduler/test/loop-4.test.ts`,
   `tools/scheduler/test/loop-5.test.ts` and
-  `tools/scheduler/test/loop-6.test.ts` (AC-1, AC-2, AC-4, AC-9; spec 100's
-  pause and notice tests are in `loop-4`, and any of the six may take a
-  test), and `tools/scheduler/test/helpers/e2e-routes.ts` and
+  `tools/scheduler/test/loop-6.test.ts` (spec 100's pause and notice tests
+  are in `loop-4`; any of the six may take a test), and
+  `tools/scheduler/test/loop-7.test.ts`, which on `main` holds this spec's
+  loop tests (AC-1's `run()` test, AC-2, AC-4, AC-9), and `tools/scheduler/test/helpers/e2e-routes.ts` and
   `tools/scheduler/test/helpers/loop-harness.ts` (the AC-9 world whose every
   write under the state root throws `ENOSPC`).
 - New outbound call: the start gate (AC-6) sends one `sendMessage` to the
