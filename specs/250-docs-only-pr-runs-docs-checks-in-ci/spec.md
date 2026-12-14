@@ -191,7 +191,7 @@ reading the files where they say so.
   check run named `test` succeeds exactly when the jobs that ran succeeded
   and the others were skipped as said (AC-5).
 
-- AC-2. **The jobs.** Given `.github/workflows/ci.yml`, then its `name` and
+- AC-2. Amended by [265-hung-test-fails-in-minutes](../265-hung-test-fails-in-minutes/spec.md) AC-3: every job also has the `timeout-minutes` that spec 265 AC-3 gives it. **The jobs.** Given `.github/workflows/ci.yml`, then its `name` and
   `on` are as on `main` (no `paths`, no `paths-ignore`, no new trigger), and
   `jobs` has exactly these keys in this order: `changes`, `docs`,
   `node-e2e`, `node-rest`, `sdk-rust`, `backend`, `firmware-host`,
