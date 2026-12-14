@@ -233,7 +233,14 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
 }
 
 if (import.meta.main) {
-  const hardware = dockerHardware(process.env);
+  let config;
+  try {
+    config = loadConfig();
+  } catch (e) {
+    console.log(e instanceof Error ? e.message : String(e));
+    process.exit(2);
+  }
+  const hardware = dockerHardware(process.env, config.timeouts_s);
   main(process.argv.slice(2), {
     env: process.env,
     fetch,

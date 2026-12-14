@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { holdBoot } from "./boot-hold.ts";
 import { readFlasherArgs, type FlasherArgs } from "./flasher-args.ts";
 import { storagePartition } from "./partition-table.ts";
+import type { BoardConfig } from "./config.ts";
 import type { ExtraImage, Flasher, ToolResult } from "./flasher.ts";
 import type { NvsGenerator } from "./net-config.ts";
 import type { Serial, SerialOptions, SerialSession } from "./serial.ts";
@@ -113,14 +114,17 @@ export const dockerExec: Exec = (args, timeoutMs) =>
 /** The device node behind a /dev/serial/by-id symlink, which is what `--device` needs. */
 const deviceOf = (port: string): string => realpathSync(port);
 
-export function dockerFlasher(image: string, exec: Exec = dockerExec, resolveDevice: (p: string) => string = deviceOf, timeoutS = { query: 60, flash: 300 }): Flasher {
+/** The two bounds of `board.json` the flasher uses, in seconds. */
+export type FlasherTimeouts = Pick<BoardConfig["timeouts_s"], "download_mode" | "flash">;
+
+export function dockerFlasher(image: string, timeouts: FlasherTimeouts, exec: Exec = dockerExec, resolveDevice: (p: string) => string = deviceOf): Flasher {
   return {
     async chipQuery(port) {
-      const r = await exec(chipQueryArgs(image, resolveDevice(port)), timeoutS.query * 1000);
+      const r = await exec(chipQueryArgs(image, resolveDevice(port)), timeouts.download_mode * 1000);
       return { ok: r.code === 0, output: r.output } satisfies ToolResult;
     },
     async writeImage(port, extra) {
-      const r = await exec(writeImageArgs(image, resolveDevice(port), extra), timeoutS.flash * 1000);
+      const r = await exec(writeImageArgs(image, resolveDevice(port), extra), timeouts.flash * 1000);
       return { ok: r.code === 0, output: r.output } satisfies ToolResult;
     },
     async flash(port, dir, extra) {
@@ -128,10 +132,10 @@ export function dockerFlasher(image: string, exec: Exec = dockerExec, resolveDev
       const flasherArgs = readFlasherArgs(dir);
       const erase = eraseStorageArgs(image, device, dir, flasherArgs);
       if (erase.length > 0) {
-        const e = await exec(erase, timeoutS.flash * 1000);
+        const e = await exec(erase, timeouts.flash * 1000);
         if (e.code !== 0) return { ok: false, output: e.output } satisfies ToolResult;
       }
-      const r = await exec(flashArgs(image, device, dir, flasherArgs, extra), timeoutS.flash * 1000);
+      const r = await exec(flashArgs(image, device, dir, flasherArgs, extra), timeouts.flash * 1000);
       return { ok: r.code === 0, output: r.output } satisfies ToolResult;
     },
   };
@@ -187,7 +191,7 @@ export function dockerSerial(image: string, resolveDevice: (p: string) => string
   };
 }
 
-export function dockerHardware(_env: Record<string, string | undefined>): { flasher: Flasher; serial: Serial; nvs: NvsGenerator } {
+export function dockerHardware(_env: Record<string, string | undefined>, timeouts: FlasherTimeouts, exec: Exec = dockerExec): { flasher: Flasher; serial: Serial; nvs: NvsGenerator } {
   const image = imageName();
-  return { flasher: dockerFlasher(image), serial: dockerSerial(image), nvs: dockerNvs(image) };
+  return { flasher: dockerFlasher(image, timeouts, exec), serial: dockerSerial(image), nvs: dockerNvs(image) };
 }
