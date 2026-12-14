@@ -89,7 +89,7 @@ pub struct Config {
     /// The challenge mode of spec 235 AC-18, when asked for.
     pub challenge: Option<crate::challenge::ChallengeConfig>,
     /// The `time` message of spec 247 AC-11, when asked for.
-    pub time: Option<crate::time::TimeConfig>,
+    pub time: Option<crate::push::TimeConfig>,
 }
 
 #[derive(Clone)]

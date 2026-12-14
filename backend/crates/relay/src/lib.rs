@@ -17,6 +17,5 @@ pub mod push;
 pub mod server;
 pub mod service;
 mod sha256;
-pub mod time;
 pub mod tls;
 mod traffic;
