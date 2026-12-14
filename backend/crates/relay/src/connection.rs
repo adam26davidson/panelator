@@ -84,7 +84,7 @@ fn spawn_writer(
     slot: Arc<Slot>,
     counters: Arc<Counters>,
     down_size: u64,
-) -> JoinHandle<()> {
+) -> JoinHandle<bool> {
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -93,13 +93,12 @@ fn spawn_writer(
                     Some(Ctl::Ping) => if sink.send(Message::Ping(Bytes::new())).await.is_err() { break },
                     Some(Ctl::Send(frame)) => if sink.send(Message::Binary(frame)).await.is_err() { break },
                     Some(Ctl::Close(code)) => {
-                        let _ = sink.send(close_message(code)).await;
-                        break;
+                        return sink.send(close_message(code)).await.is_ok();
                     }
                     // The peer closed or the connection ended: flush what the library queued, which is the
                     // reply to a peer's close.
                     None => {
-                        let _ = sink.close().await;
+                        let _ = sink.flush().await;
                         break;
                     }
                 },
@@ -109,6 +108,7 @@ fn spawn_writer(
                 }
             }
         }
+        false
     })
 }
 
@@ -353,15 +353,25 @@ pub async fn run(socket: WebSocket, ctx: Context) {
     if let Some(generator) = generator {
         generator.abort();
     }
-    let sent_close = close_code.is_some();
-    if let Some(code) = close_code {
-        let _ = ctl_tx.try_send(Ctl::Close(code));
-    }
-    drop(ctl_tx);
     let mut writer = writer;
-    if timeout(timings.close_grace, &mut writer).await.is_err() {
-        writer.abort();
-    }
+    // Include a full control queue in the write grace, rather than losing the close
+    // to try_send. The writer reports whether our close actually reached the wire.
+    let sent_close = timeout(timings.close_grace, async {
+        if let Some(code) = close_code {
+            let _ = ctl_tx.send(Ctl::Close(code)).await;
+        }
+        drop(ctl_tx);
+        (&mut writer).await.unwrap_or(false)
+    })
+    .await;
+    let sent_close = match sent_close {
+        Ok(sent) => sent,
+        Err(_) => {
+            writer.abort();
+            let _ = writer.await;
+            false
+        }
+    };
     if sent_close {
         drain_after_close(&mut stream, timings.close_wait).await;
     }
