@@ -246,6 +246,7 @@ changed through the backend's API.
 - `specs/242-screen-scene-shared-vectors/spec.md` (issue #1030; the editor's `screenScene` of spec 230 and the board's mapping of spec 224 AC-8 meet one set of shared screen-to-scene vectors, so simulator parity covers the mapping as well as the engines; a test inside the parts specs 224 and 230 cover, no new part of this design)
 - `specs/269-relay-stub-completes-the-closing-handshake/spec.md` (issue #531; the relay stub of spec 111 completes the closing handshake, a test holds its pong, and its README tells a harness to keep reading stdout; a fix inside the part spec 111 covers, no new part of this design)
 - `specs/270-simulator-title-check-and-panel-constant/spec.md` (issue #539; the simulator view's unit test of spec 115 checks the document title instead of an assertion that cannot fail, and the page's hook holds the bundled scene's panel without state; a cleanup inside the part spec 115 covers, no new part of this design)
+- `specs/272-shared-button-takes-a-ref/spec.md` (issue #541; the shared `Button` of spec 112 takes a ref, and the retry control of spec 115's simulator page is that `Button` instead of a hand-written copy of its primary look; a fix inside the parts specs 112 and 115 cover, no new part of this design)
 - `specs/191-runtime-spike-measurement/spec.md` (issue #436)
 - `specs/210-screen-config-and-type-sharing/spec.md` (issue #437)
 - `specs/216-first-builtin-widget/spec.md` (issue #438)
