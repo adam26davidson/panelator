@@ -1,0 +1,24 @@
+name: quota_hours
+goal: speed
+description: Mean hours a merged issue spent waiting for a usage limit
+unit: hours
+direction: lower
+introduced: 2026-12-14
+rationale: >-
+  postponed_hours counts every wait in the waiting stage, a usage limit's and a network failure's alike,
+  so a rise in it does not say whether the quota is the cause. This counts only the waits the scheduler
+  marked as quota waits: for each issue merged in the week, the hours from each transition into waiting
+  that carries quota true to the issue's next transition, averaged over the week's merged issues, those
+  that never waited on quota counting zero. It drives the slot count, the model tiers, the window plan
+  and the quota fallbacks: a rise says the runs outgrow the subscription's windows.
+query: |-
+  WITH m AS (
+      SELECT e.issue, e.at AS merged_at, date(e.at, 'weekday 0', '-6 days') AS bucket FROM events e
+      WHERE e.kind = 'merge' AND json_extract(e.payload, '$.pr_type') IS NULL AND e.issue IS NOT NULL AND e.at >= :from AND e.at < :to
+        AND NOT EXISTS (SELECT 1 FROM events x WHERE x.kind = 'merge' AND json_extract(x.payload, '$.pr_type') IS NULL AND x.issue = e.issue AND x.at > e.at AND x.at < :to)),
+    t AS (
+      SELECT m.issue, json_extract(e.payload, '$.to') AS stage, json_extract(e.payload, '$.quota') AS quota, e.at,
+             coalesce(lead(e.at) OVER (PARTITION BY e.issue ORDER BY e.at, e.id), m.merged_at) AS until
+      FROM m JOIN events e ON e.kind = 'chain.transition' AND e.issue = m.issue AND e.at <= m.merged_at),
+    w AS (SELECT issue, sum((julianday(until) - julianday(at)) * 24) AS v FROM t WHERE stage = 'waiting' AND quota = 1 GROUP BY issue)
+    SELECT m.bucket AS bucket, avg(coalesce(w.v, 0)) AS value, count(*) AS n FROM m LEFT JOIN w ON w.issue = m.issue GROUP BY m.bucket

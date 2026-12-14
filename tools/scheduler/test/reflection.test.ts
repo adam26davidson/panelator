@@ -143,6 +143,16 @@ describe("reflection input (spec 028 AC-5)", () => {
     db.close();
   });
 
+  it("counts quota.limit and quota.deferred events in events_summary.by_kind and reports quota_hours (spec 260 AC-12)", async () => {
+    const paths = await world();
+    await record(paths, "quota.limit", "2026-11-05T10:00:00.000Z", { key: "claude", scope: "session", resets_at: "2026-11-05T13:00:00.000Z", source: "stated", stage: "review", model: "claude-fable-5-2" }, { issue: 430, run_id: "r1" });
+    await record(paths, "quota.deferred", "2026-11-05T10:05:00.000Z", { key: "claude", scope: "session", resets_at: "2026-11-05T13:00:00.000Z", stage: "spec", model: "claude-fable-5-2", cause: "limit" }, { issue: 429 });
+    const input = await buildReflectionInput(deps(paths), registry()["delivery-reflection"]!, "run-1", FROM, mkdtempSync(join(tmpdir(), "root-")));
+    const by = (input.events_summary as { by_kind: Record<string, number> }).by_kind;
+    expect([by["quota.limit"], by["quota.deferred"]]).toEqual([1, 1]);
+    expect(JSON.stringify(input.metrics ?? input)).toContain("quota_hours");
+  });
+
   it("carries a timeline for an issue with only spec and design merges, and fate ignores them (spec 253 AC-6, AC-7)", async () => {
     const paths = await world();
     const m = (pr: number, pr_type: string, at: string) => record(paths, "merge", at, { issue: 430, pr, cls: "feature", work: "product", pr_type, at }, { issue: 430 });

@@ -642,6 +642,38 @@
     "n": 1
    }
   ],
+  "quota_hours": [
+   {
+    "bucket": "2026-09-14",
+    "value": 0,
+    "n": 2
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": 0,
+    "n": 1
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": 0,
+    "n": 1
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": 0,
+    "n": 1
+   }
+  ],
   "scheduler_idle_hours": [
    {
     "bucket": "2026-09-14",

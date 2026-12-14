@@ -26,8 +26,8 @@ async function fixtureState() {
 const range = { from: new Date(expected.from), to: new Date(expected.to) };
 
 describe("the seed set (AC-5, AC-6)", () => {
-  it("loads the twenty-one definitions of the repository", () => {
-    expect(Object.keys(seeds).sort()).toEqual(["chain_hours", "cost_per_merged_issue_usd", "eligible_to_claimed_days", "issue_to_merge_days", "maintainer_wait_hours", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "postponed_hours", "questions_decide_yourself", "questions_per_week", "rework_per_merge", "scheduler_idle_hours", "stage_minutes_fix", "stage_minutes_implement", "stage_minutes_plan", "stage_minutes_review", "stage_minutes_spec", "stage_minutes_verify"]);
+  it("loads the twenty-two definitions of the repository", () => {
+    expect(Object.keys(seeds).sort()).toEqual(["chain_hours", "cost_per_merged_issue_usd", "eligible_to_claimed_days", "issue_to_merge_days", "maintainer_wait_hours", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "postponed_hours", "questions_decide_yourself", "questions_per_week", "quota_hours", "rework_per_merge", "scheduler_idle_hours", "stage_minutes_fix", "stage_minutes_implement", "stage_minutes_plan", "stage_minutes_review", "stage_minutes_spec", "stage_minutes_verify"]);
     expect(new Set(Object.values(seeds).map((d) => d.goal))).toEqual(new Set(["speed", "delivery", "quality", "spend", "autonomy"]));
   });
 
@@ -44,13 +44,13 @@ describe("the seed set (AC-5, AC-6)", () => {
         else expect(b.value, `${m.name} ${b.bucket}`).toBeCloseTo(want[i]!.value!, 6);
       });
     }
-    expect(report.metrics).toHaveLength(21);
+    expect(report.metrics).toHaveLength(22);
     db.close();
   });
 
   it("every definition reading merge events counts only the completing ones (spec 253 AC-7)", () => {
     const reading = Object.values(seeds).filter((d) => d.query.includes("kind = 'merge'"));
-    expect(reading).toHaveLength(16);
+    expect(reading).toHaveLength(17);
     for (const d of reading) expect(d.query, d.name).toContain("'$.pr_type') IS NULL");
   });
 
@@ -299,6 +299,22 @@ describe("where the waiting is (spec 252)", () => {
     }
   });
 
+  it("sums only the waits marked quota in quota_hours, beside postponed_hours (spec 260 AC-11)", async () => {
+    const trq = (issue: number, at: string, to: string, quota?: true): Ev => ["chain.transition", d(at), { from: "implement", to, event: "stage_failed", attempt: 1, fixes: 0, track: "issue", rescue: false, ...(quota ? { quota } : {}) }, issue];
+    const events: Ev[] = [
+      trq(7, "11T10:30:00", "waiting", true), trq(7, "11T14:30:00", "implement"), trq(7, "11T15:00:00", "waiting"), trq(7, "11T16:00:00", "implement"), merge(7, "12T10:40:00"),
+      trq(8, "12T20:00:00", "implement"), merge(8, "13T00:00:00"),
+    ];
+    const p = statePaths(mkdtempSync(join(tmpdir(), "metrics-quota-")));
+    await ensureStateDirs(p);
+    for (const [kind, at, payload, issue] of events) await record(p, kind as never, at, payload as never, { issue: issue! });
+    const db = openIndex(p, { readOnly: true });
+    const report = computeMetrics(db, seeds, { from: new Date("2026-11-09"), to: new Date("2026-11-30"), names: ["quota_hours", "postponed_hours"] });
+    db.close();
+    const at = (n: string) => report.metrics.find((m) => m.name === n)!.buckets.find((b) => b.bucket === "2026-11-09");
+    near(at("quota_hours"), 2, 2);
+    near(at("postponed_hours"), 2.5, 2);
+  });
   it("ignores a later claim and leaves out an issue with no eligible event (AC-2)", async () => {
     const r = await run([["issue.eligible", d("10T00:00:00"), ELIGIBLE, 1], ["issue.claimed", d("11T00:00:00"), {}, 1], ["issue.claimed", d("14T00:00:00"), {}, 1], ["issue.claimed", d("11T00:00:00"), {}, 2]]);
     near(r.eligible_to_claimed_days![0], 1, 1);
@@ -337,7 +353,7 @@ describe("the commands (AC-6)", () => {
   it("prints the report as JSON, records one snapshot with --snapshot, and queries read-only", async () => {
     const { p, runOther } = await cli([]);
     const report = JSON.parse(runOther(["metrics", "--json", "--snapshot", "--weeks", "52"]));
-    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(21);
+    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(22);
     expect(validate("metrics-report", report)).toEqual({ ok: true });
     const rows = runOther(["events", "query", "SELECT count(*) AS c FROM events WHERE kind = 'metrics.snapshot'"]).trim().split("\n").map((l) => JSON.parse(l));
     expect(rows).toEqual([{ c: 2 }]); // the fixture's own snapshot and this one
