@@ -166,7 +166,7 @@ stripped. *The report* is the service-log record of AC-2.
   is unchanged. `readJsonLines` keeps its name and its `T[]` return type for
   the callers and tests that import it today; `src/filer/input.ts` re-exports
   it from the new module, or the imports move, at the implementer's choice.
-- AC-2. Amended by [198-spec-103-action-log-settle-drops-torn-lines](../198-spec-103-action-log-settle-drops-torn-lines/spec.md) AC-3: in the action log the offsets and lines point at a line only until its next settle. **Skips are reported once per read.** Given a read through AC-1's
+- AC-2. Amended by [267-torn-line-is-no-finding](../267-torn-line-is-no-finding/spec.md) AC-2: the record locates the line for a reader of the log, and no repair by hand is asked for. Amended by [198-spec-103-action-log-settle-drops-torn-lines](../198-spec-103-action-log-settle-drops-torn-lines/spec.md) AC-3: in the action log the offsets and lines point at a line only until its next settle. **Skips are reported once per read.** Given a read through AC-1's
   reader with `opts.log` set, when it skipped or recovered at least one line,
   then it writes exactly one record through `opts.log`: `{ kind:
   "jsonl-skipped-lines", file, skipped, recovered, offsets, lines? }`, where
@@ -204,7 +204,7 @@ stripped. *The report* is the service-log record of AC-2.
   `runStandingAgent` over such a service log with a scripted adapter and
   asserts the adapter ran and no `standing-error` was logged, which fails on
   `main` before the change with the `Unexpected token '\u0000'` error.
-- AC-4. Amended by [204-action-log-torn-finding-needs-current-read](../204-action-log-torn-finding-needs-current-read/spec.md) AC-1: for the action log the reports count only while this build's skipped_lines names the same offsets. Amended by [198-spec-103-action-log-settle-drops-torn-lines](../198-spec-103-action-log-settle-drops-torn-lines/spec.md) AC-3: the action log's reports normally recur once before its settle drops the lines they name, so the rule fires once, on lines already removed. **Infra health knows when a torn line is a finding.**
+- AC-4. Superseded by [267-torn-line-is-no-finding](../267-torn-line-is-no-finding/spec.md) AC-1: Amended by [204-action-log-torn-finding-needs-current-read](../204-action-log-torn-finding-needs-current-read/spec.md) AC-1: for the action log the reports count only while this build's skipped_lines names the same offsets. Amended by [198-spec-103-action-log-settle-drops-torn-lines](../198-spec-103-action-log-settle-drops-torn-lines/spec.md) AC-3: the action log's reports normally recur once before its settle drops the lines they name, so the rule fires once, on lines already removed. **Infra health knows when a torn line is a finding.**
   `agents/standing/infra-health.md` describes `skipped_lines` beside the
   other input fields and adds one limit: a file in `skipped_lines`, or in a
   `jsonl-skipped-lines` service-log record of the last day, whose same
