@@ -2,7 +2,14 @@ import { canonicalConfig } from "./config.ts";
 import { SimulatorError } from "./errors.ts";
 import { parseFont } from "./font.ts";
 import { type LoadedModule, loadModule } from "./module.ts";
-import { createScene, type Environment, MAX_ASSET_BYTES, MAX_ASSET_SIDE, MAX_LAYER_SIDE, MAX_PANEL_SIDE } from "./scene.ts";
+import {
+  createScene,
+  type Environment,
+  MAX_ASSET_BYTES,
+  MAX_ASSET_SIDE,
+  MAX_LAYER_SIDE,
+  MAX_PANEL_SIDE,
+} from "./scene.ts";
 
 export interface ConformanceScene {
   abi: string;
