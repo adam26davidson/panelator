@@ -174,7 +174,7 @@ applies to it.
   claimed again is seeded the same way. Given a PR from a branch merges on
   this chain, then the entries on that branch are removed from `closedWork`:
   what merged supersedes them.
-- AC-3. **The preparation restores the branch.** Given a closed-PR hold on
+- AC-3. Amended by [268-held-work-drops-diverged-remote-branch](../268-held-work-drops-diverged-remote-branch/spec.md) AC-1: when the kept hold's head does not build on the chain's branch on origin (a failed attempt rebased and pushed it), the preparation drops that branch and closes its PRs before the stage runs. **The preparation restores the branch.** Given a closed-PR hold on
   the chain's branch and no PR bound, when the stage is prepared
   (`syncWorktree`, through `keepHeldWork`), then:
   - given the held head exists in the worktree's repository, the branch is

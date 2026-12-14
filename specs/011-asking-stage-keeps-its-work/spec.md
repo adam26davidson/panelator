@@ -110,7 +110,7 @@ the *question path* are as spec 006 AC-12 to AC-15 define them.
   `paused` for a follow-up). A `stage_ok` on that path without `head` throws,
   as one without `scope` does today. A follow-up or a second question from
   the resumed stage replaces the held work with the new head.
-- AC-2. Amended by [040-held-work-per-branch](../040-held-work-per-branch/spec.md) AC-5: `held-work-lost` removes the hold on that branch only. **The question check runs on the work as it was left.** Given held
+- AC-2. Amended by [268-held-work-drops-diverged-remote-branch](../268-held-work-drops-diverged-remote-branch/spec.md) AC-1: the branch on origin is untouched only while the kept head builds on it; otherwise it is dropped as a failed attempt's branch. Amended by [040-held-work-per-branch](../040-held-work-per-branch/spec.md) AC-5: `held-work-lost` removes the hold on that branch only. **The question check runs on the work as it was left.** Given held
   work on the chain's branch, the worktree on that branch at the held head,
   and no PR bound, when the question check is prepared (first attempt,
   retry, or after a quota postponement), then the preparation fetches, saves
