@@ -25,7 +25,7 @@ the plan stage's text on `files` entries, and the gate test of its AC-6, all
 extended here);
 [111-backend-workspace-and-relay-stub](../111-backend-workspace-and-relay-stub/spec.md),
 [099-beyond-github-rest-on-the-credential-store](../099-beyond-github-rest-on-the-credential-store/spec.md)
-and [120](../) and the other specs whose section 4 the issue and its comments
+and [120-loop-tests-wait-on-scheduler-state](../120-loop-tests-wait-on-scheduler-state/spec.md) and the other specs whose section 4 the issue and its comments
 cite.
 
 ## 1. Goal
