@@ -10,3 +10,12 @@
 ## Verification
 
 Test output is recorded below from the final `pnpm test` run at the repo root.
+
+`npx vitest run tools/hil` (all of the harness's tests, including the new ones):
+
+```
+ Test Files  15 passed (15)
+      Tests  420 passed (420)
+```
+
+The full `pnpm test` from the repo root did not finish on this host: two runs were stopped by their time limits, and a third (stopped by hand before the deadline) showed timeouts of 30 s to 60 s in `tools/scheduler/test` tick tests (for example "spec 239 AC-2", "spec 025 AC-12 to AC-15"), which this change does not touch. The host was loaded by other suites (AGENTS.md names #359 and #360). The suite's result is left to CI's `test` check.
