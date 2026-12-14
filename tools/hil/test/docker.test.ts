@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { chipQueryArgs, dockerFlasher, eraseStorageArgs, flashArgs, imageName, readerArgs, type Exec } from "../src/docker.ts";
+import { chipQueryArgs, dockerFlasher, dockerHardware, eraseStorageArgs, flashArgs, imageName, readerArgs, type Exec } from "../src/docker.ts";
 import { makeBuild } from "./fakes.ts";
 import { storagePartition } from "../src/partition-table.ts";
 import { readFlasherArgs } from "../src/flasher-args.ts";
@@ -53,12 +53,14 @@ describe("the storage partition is erased wherever an image is flashed (spec 224
       seen.push(args);
       return { code: 0, output: "" };
     };
-    return dockerFlasher(IMAGE, exec, (p) => p).flash("/dev/ttyUSB0", dir).then(() => {
+    return dockerFlasher(IMAGE, T, exec, (p) => p).flash("/dev/ttyUSB0", dir).then(() => {
       expect(seen[0]).toContain("erase_region");
       expect(seen[1]).toContain("write_flash");
     });
   });
 });
+
+const T = { download_mode: 60, flash: 300 };
 
 describe("the docker commands (AC-17)", () => {
   it("queries the chip with esptool in the image, on the resolved device", () => {
@@ -89,11 +91,11 @@ describe("the docker commands (AC-17)", () => {
       seen.push(args);
       return args.includes("chip_id") ? { code: 2, output: "no answer" } : { code: 0, output: "Hash of data verified." };
     };
-    const f = dockerFlasher(IMAGE, exec, () => "/dev/ttyUSB0");
+    const f = dockerFlasher(IMAGE, T, exec, () => "/dev/ttyUSB0");
     expect(await f.chipQuery("/dev/serial/by-id/x")).toEqual({ ok: false, output: "no answer" });
     expect(await f.flash("/dev/serial/by-id/x", makeBuild())).toEqual({ ok: true, output: "Hash of data verified." });
     expect(seen.every((a) => a[3] === "/dev/ttyUSB0")).toBe(true);
-    const killed = dockerFlasher(IMAGE, async () => ({ code: null, output: "killed" }), () => "/dev/ttyUSB0");
+    const killed = dockerFlasher(IMAGE, T, async () => ({ code: null, output: "killed" }), () => "/dev/ttyUSB0");
     expect((await killed.chipQuery("p")).ok).toBe(false);
   });
   it("names the image only from firmware/idf-image.txt", () => {
@@ -101,5 +103,44 @@ describe("the docker commands (AC-17)", () => {
     writeFileSync(file, `${IMAGE}\n`);
     expect(imageName(file)).toBe(IMAGE);
     expect(imageName()).toMatch(/^[^\s@]+@sha256:[0-9a-f]{64}$/);
+  });
+});
+
+describe("the flasher's timeouts come from board.json (spec 259)", () => {
+  const timeouts = { download_mode: 7, flash: 11 };
+  const recorder = () => {
+    const ms: Array<number | undefined> = [];
+    const exec: Exec = async (_a, t) => {
+      ms.push(t);
+      return { code: 0, output: "" };
+    };
+    return { ms, exec };
+  };
+  it("bounds the chip query by download_mode", async () => {
+    const { ms, exec } = recorder();
+    await dockerFlasher(IMAGE, timeouts, exec, (p) => p).chipQuery("/dev/x");
+    expect(ms).toEqual([7000]);
+  });
+  it("bounds the erase and the flash by flash", async () => {
+    const { ms, exec } = recorder();
+    const dir = makeBuild();
+    writeFileSync(join(dir, "partition_table/partition-table.bin"), tableWithStorage());
+    await dockerFlasher(IMAGE, timeouts, exec, (p) => p).flash("/dev/x", dir);
+    expect(ms).toEqual([11000, 11000]);
+  });
+  it("bounds a flash without storage by flash, once", async () => {
+    const { ms, exec } = recorder();
+    await dockerFlasher(IMAGE, timeouts, exec, (p) => p).flash("/dev/x", makeBuild());
+    expect(ms).toEqual([11000]);
+  });
+  it("bounds writeImage by flash", async () => {
+    const { ms, exec } = recorder();
+    await dockerFlasher(IMAGE, timeouts, exec, (p) => p).writeImage("/dev/x", { offset: 0x10000, file: "/tmp/x.bin" });
+    expect(ms).toEqual([11000]);
+  });
+  it("dockerHardware passes the timeouts to its flasher", async () => {
+    const { ms, exec } = recorder();
+    await dockerHardware({}, timeouts, exec).flasher.chipQuery("/dev/null");
+    expect(ms).toEqual([7000]);
   });
 });
