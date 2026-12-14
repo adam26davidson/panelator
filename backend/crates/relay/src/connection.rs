@@ -95,8 +95,7 @@ fn spawn_writer(
                     Some(Ctl::Close(code)) => {
                         return sink.send(close_message(code)).await.is_ok();
                     }
-                    // The peer closed or the connection ended: flush what the library queued, which is the
-                    // reply to a peer's close.
+                    // The peer closed or the connection ended.
                     None => break,
                 },
                 f = slot.next_frame() => {
@@ -204,16 +203,24 @@ fn check_auth(
 /// read it. A short wait: a peer that does not echo must not hold the stub.
 ///
 /// `errored`: the library's stream ended on a read error (a frame over its limits), after which it reads
-/// nothing more; the socket is then held for the whole wait, so that the peer can read the close frame before
-/// the unread data it sent makes the dropped socket reset.
+/// nothing more; the same holds when such a frame arrives during the wait. The socket is then held for the
+/// rest of the wait, so that the peer can read the close frame before the unread data it sent makes the
+/// dropped socket reset.
 async fn drain_after_close(stream: &mut SplitStream<WebSocket>, wait: Duration, errored: bool) {
     let _ = timeout(wait, async {
-        while let Some(Ok(message)) = stream.next().await {
-            if matches!(message, Message::Close(_)) {
-                return;
+        let mut hold = errored;
+        loop {
+            match stream.next().await {
+                Some(Ok(Message::Close(_))) => return,
+                Some(Ok(_)) => {}
+                Some(Err(e)) => {
+                    hold |= classify(&e) == Reason::TooBig;
+                    break;
+                }
+                None => break,
             }
         }
-        if errored {
+        if hold {
             std::future::pending::<()>().await;
         }
     })

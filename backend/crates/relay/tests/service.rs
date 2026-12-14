@@ -682,9 +682,13 @@ async fn a_peers_close_is_answered_with_a_close_frame() {
 
 /// Sends `first`, then at once 32 binary frames the stub has not read, then reads.
 async fn closes_with_unread_uplink(first: Message, code: u16) {
+    closes_with_unread_uplink_at(first, code, 100_000).await;
+}
+
+async fn closes_with_unread_uplink_at(first: Message, code: u16, max_up_size: usize) {
     let mut rig = start(common::Config {
         down_rate: 0,
-        max_up_size: 100_000,
+        max_up_size,
         timings: common::Timings {
             close_wait: Duration::from_secs(20),
             ..open_timings()
@@ -729,6 +733,114 @@ async fn a_text_frame_close_ends_without_a_reset_when_uplink_is_unread() {
 #[tokio::test]
 async fn a_too_big_close_ends_without_a_reset_when_uplink_is_unread() {
     closes_with_unread_uplink(Message::Binary(vec![0x41; 200_000].into()), 1009).await;
+}
+
+/// At the largest `--max-up-size` the library's limits still sit above the stub's, so the stub reads past
+/// the frame it refuses.
+#[tokio::test]
+async fn a_too_big_close_at_the_largest_maximum_ends_without_a_reset() {
+    closes_with_unread_uplink_at(
+        Message::Binary(vec![0x41; 1_500_000].into()),
+        1009,
+        1_048_576,
+    )
+    .await;
+}
+
+/// A frame over the library's own limits ends its stream, so nothing more can be read: the stub then holds
+/// the socket for the close wait instead of dropping it at once.
+#[tokio::test]
+async fn a_frame_over_the_librarys_limit_holds_the_connection_for_the_close_wait() {
+    let close_wait = Duration::from_secs(3);
+    let mut rig = start(common::Config {
+        down_rate: 0,
+        timings: common::Timings {
+            close_wait,
+            ..open_timings()
+        },
+        ..base_config()
+    })
+    .await;
+    let (mut sink, mut stream) = rig.connect().await.split();
+    let start_at = Instant::now();
+    // The stub reads nothing past the frame's header, so the write stalls once the buffers are full: it
+    // runs beside the read, and ends when the stub drops the socket.
+    let writer = tokio::spawn(async move {
+        let _ = sink.send(Message::Binary(vec![0x41; 3 << 20].into())).await;
+    });
+    let code = timeout(Duration::from_secs(20), async {
+        loop {
+            match stream.next().await {
+                Some(Ok(Message::Close(Some(f)))) => return u16::from(f.code),
+                Some(Ok(_)) => {}
+                other => panic!("no close frame: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("no close");
+    assert_eq!(code, 1009);
+    assert!(
+        start_at.elapsed() < close_wait,
+        "the close frame came only when the socket was dropped"
+    );
+    assert_eq!(rig.event("disconnected").await["reason"], "too_big");
+    assert!(
+        start_at.elapsed() >= close_wait,
+        "the socket was dropped before the close wait had passed"
+    );
+    writer.abort();
+}
+
+/// One peer's close, sent while the downlink keeps the writer busy, must get a close frame in reply.
+async fn closes_under_downlink(rig: &mut common::Rig, stall: Duration) {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    let mut ws = rig.connect().await;
+    assert!(next_binary(&mut ws).await.len() >= 65536);
+    // Not reading lets the stub's send buffer fill, so its writer waits inside a send.
+    tokio::time::sleep(stall).await;
+    ws.close(Some(CloseFrame {
+        code: 1000.into(),
+        reason: "".into(),
+    }))
+    .await
+    .unwrap();
+    let mut closes = Vec::new();
+    read_to_end(&mut ws, |m| {
+        if let Message::Close(f) = m {
+            closes.push(f.as_ref().map(|f| u16::from(f.code)));
+        }
+    })
+    .await;
+    assert_eq!(closes, vec![Some(1000)], "the reply after the downlink");
+    assert_eq!(rig.event("disconnected").await["reason"], "peer_closed");
+}
+
+fn busy_downlink_cfg() -> common::Config {
+    common::Config {
+        down_rate: 100,
+        down_size: 65536,
+        timings: common::Timings {
+            close_grace: Duration::from_secs(20),
+            ..open_timings()
+        },
+        ..base_config()
+    }
+}
+
+#[tokio::test]
+async fn a_peers_close_is_answered_while_the_downlink_runs() {
+    let mut rig = start(busy_downlink_cfg()).await;
+    // The writer may be between frames, inside a send or refused by the library: repeat to meet each.
+    for _ in 0..20 {
+        closes_under_downlink(&mut rig, Duration::ZERO).await;
+    }
+}
+
+#[tokio::test]
+async fn a_peers_close_is_answered_when_the_peer_reads_slowly() {
+    let mut rig = start(busy_downlink_cfg()).await;
+    closes_under_downlink(&mut rig, Duration::from_secs(1)).await;
 }
 
 #[tokio::test]
