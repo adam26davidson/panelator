@@ -122,7 +122,17 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   records it, then the entry of its key is removed. Given any update of the
   book, then entries whose `started_at` is before the current window's
   `start` are removed (their cost belongs to an earlier window, and an entry
-  left by a run that never ended does not outlive its window).
+  left by a run that never ended does not outlive its window). Given a `run`
+  decision whose caller then returns without starting the run (the driver's
+  wrong-kind fallback wait, `rebase_conflict`, `conflict_gone`, a number
+  reservation or PR-description postponement, a throw from the host-space
+  check or the worktree sync, and the corresponding returns in
+  `standing/run.ts`), when it returns, then the caller removes the entry its
+  decision wrote, under the book lock, unless the runner has since written the
+  key for a started run. An entry no runner write has confirmed within ten
+  minutes of its `started_at` is also removed at any update of the book, so a
+  crash between the decision and the start does not hold the estimate for the
+  window.
 - AC-2. **The comparison counts them.** Given the conditions of spec 013
   AC-8 for a deferral check (a strong-tier Claude stage, planning on, an
   estimate, at least two remaining samples, not yet deferred in this
@@ -175,7 +185,8 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   `resumeSession` has `cut_run_id`, when the stage next starts:
   - if the book blocks the session's model with a limit of key `claude`
     (session or weekly), then no run starts and the stage waits to that
-    limit's reset as in spec 013 AC-6, with the session kept;
+    limit's reset as in spec 013 AC-6, with the session kept, and the wait
+    records a `quota.deferred` event as AC-9 says;
   - if the book blocks it with any other key (a model-scope limit, an
     unknown one), then the session is dropped, a `resume-fresh` line is
     logged with reason `model limited`, and the stage launches through the
@@ -219,7 +230,10 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   and `capacity`) and `limit` for a limit the book holds (scope that limit's
   scope), and `issue` or `agent` as in AC-8. A wait the driver decides after
   a run (spec 013 AC-5) is covered by that run's `quota.limit` and is not a
-  `quota.deferred`.
+  `quota.deferred`. Given the AC-6 wait of a cut session that the book blocks
+  under key `claude` (a wait no `planLaunch` decides), when the driver
+  returns it, then it records the same event with `cause: limit`, the
+  limit's key, scope and reset, and `issue` and `stage`.
 - AC-10. **A wait for quota is marked on the transition.** Given a chain
   stage postponed for a quota (every `stage_failed` with `postpone: true`
   the driver returns: a launch wait, a wait after a 429, the over-cost
