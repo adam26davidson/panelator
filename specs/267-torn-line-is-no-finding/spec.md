@@ -178,9 +178,10 @@ needs no action, and no recorded maintainer decision is touched.
   `specs/198-spec-103-action-log-settle-drops-torn-lines/spec.md`,
   `specs/204-action-log-torn-finding-needs-current-read/spec.md`: the marks,
   written in this spec's PR.
-- `docs/delivery-system-design.md`: this spec under `## Children`.
+- docs/delivery-system-design.md: this spec under `## Children`, written in
+  this spec's PR; the implementation does not change it.
 
-No code under `tools/scheduler/src/` and no schema changes.
+No code under tools/scheduler/src/ changes, and no schema changes.
 `agents/standing/infra-health.md` and `tools/scheduler/test/` are sensitive
 paths; the security review applies to the implementation PR (spec 006
 AC-9). The change removes one limit from an agent prompt, which takes away
@@ -191,8 +192,9 @@ approve, or that a sensitive path must be listed in the spec.
 
 ## 5. Verification
 
-- `pnpm test:affected` from the repository root passes (it runs the whole
-  suite, since the diff touches `agents/`), including the design-tree check
+- `pnpm test:affected` from the repository root passes (for the `agents/` path it selects every test file under
+  `tools/scheduler/test/`, the `test:docs` test files and the `tools/` tests
+  that name a path under `agents/`, per spec 263's rule table), including the design-tree check
   for this spec's `Parent:` line and its Children entry.
 - AC-1 and AC-3: the new case in `infra-health-input.test.ts` passes; on
   `main` before the change it fails, since the prompt holds "torn line(s)
