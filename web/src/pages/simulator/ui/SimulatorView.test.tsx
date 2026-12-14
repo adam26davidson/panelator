@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { WithProviders } from "@/shared/lib";
+import { Button } from "@/shared/ui";
 import { SimulatorView, type SimulatorViewProps } from "./SimulatorView";
 
 const PLACEMENTS = [
@@ -101,6 +102,21 @@ describe("SimulatorView (spec 115 AC-14)", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     await userEvent.click(screen.getByRole("button", { name: "Load the simulator again" }));
     expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it("failed: the retry control is the shared primary Button, class for class", async () => {
+    const p = props({ view: { state: "failed", message: "boom" } });
+    await show(
+      p,
+      <>
+        <SimulatorView {...p} />
+        <Button variant="primary">Reference</Button>
+      </>,
+    );
+    const retry = screen.getByRole("button", { name: "Load the simulator again" });
+    const reference = screen.getByRole("button", { name: "Reference" });
+    expect(retry.getAttribute("class")).toBe(reference.getAttribute("class"));
+    expect(retry.getAttribute("type")).toBe("button");
   });
 
   it("another panel size gives a canvas of that size; no size is in the source", async () => {
