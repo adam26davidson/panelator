@@ -154,14 +154,9 @@ function Failure({
         </p>
       </div>
       <div className="flex flex-col tablet:flex-row">
-        <button
-          ref={retryRef}
-          type="button"
-          onClick={onRetry}
-          className="inline-flex min-h-tap cursor-pointer items-center justify-center rounded-sm border-(length:--line) border-transparent bg-accent px-6 font-semibold leading-tight text-on-accent hover:bg-accent-hover"
-        >
+        <Button variant="primary" ref={retryRef} onClick={onRetry}>
           Load the simulator again
-        </button>
+        </Button>
       </div>
     </div>
   );
