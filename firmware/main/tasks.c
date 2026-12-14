@@ -3,7 +3,9 @@
 #include <pthread.h>
 
 #include "esp_err.h"
+#include "esp_heap_caps.h"
 #include "esp_pthread.h"
+#include "freertos/idf_additions.h"
 
 typedef struct {
   TaskFunction_t function;
@@ -44,6 +46,11 @@ static bool create_posix(const task_spec_t* spec, TaskFunction_t function, void*
 bool task_create(const task_spec_t* spec, TaskFunction_t function, void* arg, TaskHandle_t* handle) {
   if (spec->posix) {
     return handle == NULL && create_posix(spec, function, arg);
+  }
+  if (spec->psram_stack) {
+    /* The task's control block stays in internal RAM (ESP-IDF allocates it there); only the stack is in PSRAM. */
+    return xTaskCreatePinnedToCoreWithCaps(function, spec->name, spec->stack_bytes, arg, spec->priority, handle, spec->core,
+                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
   }
   return xTaskCreatePinnedToCore(function, spec->name, spec->stack_bytes, arg, spec->priority, handle, spec->core) == pdPASS;
 }
