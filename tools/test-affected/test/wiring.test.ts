@@ -1,0 +1,46 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+const read = (p: string): string => readFileSync(`${root}${p}`, "utf8");
+const norm = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+const PARAGRAPH = `A diff that is not documentation only runs \`pnpm test:affected\` instead
+of \`pnpm test\`, wherever this file, a stage prompt or a profile asks for
+\`pnpm test\`. It runs the whole \`pnpm test\` when the diff touches a shared
+path (a file at the repository root, \`.github/\`, any \`package.json\`,
+\`tsconfig*.json\` or \`vitest.config.*\`) or any path outside \`tools/\`,
+\`agents/\`, \`web/\` and the documentation set above. Otherwise it runs the
+test files the diff's paths reach (for \`.ts\` files under \`tools/\`, the
+test files that import them), with the typecheck and lint of each package
+under \`tools/\` that it touches. It leaves the e2e chain files to CI unless
+the diff changes one. It prints what it chose and why. Run it once, in the
+foreground, when the work is done, and again only after a change made
+because it failed; while you work, run the single test files you change.
+Include its output, and say in your final message which mode it ran and
+that CI's required \`test\` check runs the whole suite on every pull request
+that is not documentation only and on every push to \`main\`.`;
+
+describe("test:affected wiring (spec 263 AC-16)", () => {
+  it("keeps the root scripts", () => {
+    const { scripts } = JSON.parse(read("package.json")) as { scripts: Record<string, string> };
+    expect(scripts.test).toBe("vitest run");
+    expect(scripts["test:affected"]).toBe("node tools/test-affected/src/cli.ts");
+  });
+  it("states the rule in AGENTS.md and keeps the pnpm test rule", () => {
+    const agents = norm(read("AGENTS.md"));
+    expect(agents).toContain(norm(PARAGRAPH));
+    expect(agents).toContain("Any other diff, or any doubt, runs `pnpm test:affected`, as the next paragraph says.");
+    expect(agents).toContain("run `pnpm test` from the repo root before claiming any task done");
+  });
+  it("points the implement and fix prompts to it", () => {
+    for (const path of ["agents/stages/implement.md", "agents/stages/fix.md"]) {
+      const text = norm(read(path)).toLowerCase();
+      expect(text, path).toContain("run `pnpm test:affected` from the repo root");
+      expect(text, path).toContain(
+        "(`pnpm test:docs` for a diff that is documentation only, as `agents.md` defines it)",
+      );
+    }
+  });
+});
