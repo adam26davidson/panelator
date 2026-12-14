@@ -16,8 +16,8 @@ spec is built. Also amends
 mark that applies when this spec is built. *(agent's call)* Amended
 2026-12-14 in answer to the plan stage: the spec is built in two builds, in
 order (section 4, "Two builds"): the schema and scheduler under issue #508,
-then the harness under the planned child `soak-count-harness` of the
-delivery-system design; and the harness's tests never touch the rig's real
+then the harness as a correction issue of this spec (spec 200) that
+build 1 records as a finding; and the harness's tests never touch the rig's real
 cache (section 6). *(agent's call)*
 Class: tooling. Domain: automation (sensitive paths `tools/hil/` and
 `tools/scheduler/`, process-spec section 5).
@@ -277,9 +277,11 @@ criteria with the fakes of spec 070 section 3.
   nothing under `tools/hil/`, `firmware/` or another path that triggers
   `.github/workflows/hil.yml`, so the board job does not run on it and its
   merge restarts the scheduler on the new schema (the scheduler restarts
-  after a merge that changes `tools/scheduler/`). Given the issue of the
-  planned child `soak-count-harness` (build 2), then it is unblocked only
-  once issue #508 is closed (its `after:` names this spec), and its PR
+  after a merge that changes `tools/scheduler/`). Given build 1's run, then it records one
+  finding (process-spec 4.2) that the filer files with `corrects:
+  specs/255-soak-reset-count-survives-reflash/spec.md` (spec 200 AC-4),
+  naming build 2's criteria and files as section 4 lists them; the issue
+  so filed (build 2) is built once issue #508 is closed, and its PR
   carries the criteria and files that section 4 lists under build 2; its
   own `hil` check then posts results with `before`, and `main`'s scheduler
   validates them against a schema that has it. Neither build adds a
@@ -306,12 +308,11 @@ did. So the work lands in two builds, in this order:
   `before`, so every entry has `null` for both new fields, and
   `soak.resets` is the largest `board.resets` read for the image, which
   already closes the issue's first case (AC-6 case 1).
-- **Build 2, the planned child `soak-count-harness`: the harness.** AC-1,
+- **Build 2, a correction issue of this spec: the harness.** AC-1,
   AC-2, AC-3, the harness half of AC-4 (the harness publishes `before`, and
   runs of an older harness), the harness half of AC-6, AC-7, and section
   6's rule on the tests' cache. Files: those listed below under "Harness"
-  and "Documents". Its spec stage may take the correction track (spec 200)
-  on this spec: once issue #508 is closed this spec is built, every change
+  and "Documents". It takes the correction track (spec 200) on this spec: once issue #508 is closed this spec is built, every change
   build 2 needs is code, tests or documents that make `main` do what this
   spec's criteria already ask, and this section names every sensitive
   path it changes.
@@ -414,9 +415,9 @@ other than its README, `agents/`, `tools/scheduler/src/firmware/promote.ts`
   reads dead, and nothing tracks the flip. A split of this spec into a
   sub-design with two child specs would tear one text, which specs 070, 106
   and 182 already point to by criterion, into two. Two builds of one spec,
-  the second a planned child of the delivery-system design whose `after:`
-  names this spec, keep the text whole, let the scheduler file and order
-  the second build, and need nothing staged: build 1 alone is valid on
+  the second a correction issue of it (spec 200) filed from a finding of
+  build 1, keep the text whole, let the filer file the second build once
+  this spec is built, and need nothing staged: build 1 alone is valid on
   `main` (results without `before` are read as today), and build 2 lands on
   a scheduler that already accepts what it publishes.
 - **The cost.** A flashing run waits for one status line before it flashes,
@@ -470,8 +471,8 @@ build's items below (build 1: the scheduler and schema items; build 2: the
 On the rig, build 2's own `hil` check is the first run whose result
 carries `before` with the last-good image's commit, and it passes `main`'s
 scheduler because build 1 merged first. Build 1's PR description says the
-board job does not run on it (AC-8); build 2's says the rig run is left to the first
-firmware PR after it, since no board run is needed to verify the logic.
+board job does not run on it (AC-8); build 2's says its own `hil` check is the rig run that shows `before`
+with the last-good image's commit.
 
 ## 7. Open decisions
 
