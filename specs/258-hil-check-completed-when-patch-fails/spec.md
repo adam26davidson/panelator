@@ -82,7 +82,7 @@ vitest with spec 106's fakes (fake `fetch`, fake clock), no network.
   `fetch` error) and the response's first 300 characters, as `call` does
   today, without a further request. A 4xx other than 429 is not retried: it
   would be refused the same way.
-- AC-2. **The output fits GitHub's limits.** Given a result whose
+- AC-2. Amended by [262-hil-log-keeps-image-under-test-console](../262-hil-log-keeps-image-under-test-console/spec.md) AC-3, applying once 262 is built: `cutLog` keeps the head of the image under test's console as well as the tail. **The output fits GitHub's limits.** Given a result whose
   `JSON.stringify` is longer than GitHub's limit, when the harness writes
   the result file, then it first cuts the result's `log` with `cutLog`
   (`tools/hil/src/result.ts`, the tail at a line boundary) to a limit

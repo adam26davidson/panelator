@@ -506,7 +506,7 @@ The scheduler reads one check run per HIL run, named `firmware.hil_check`
   flash nothing and only read the board; and `workflow_dispatch`.
 - **Concurrency.** One run at a time on the board (one workflow concurrency
   group), so a soak read and a flash never interleave.
-- **The check run.** The job (named anything but the check's name) creates
+- **The check run.** Amended by [262-hil-log-keeps-image-under-test-console](../262-hil-log-keeps-image-under-test-console/spec.md) AC-1 and AC-3: `log` keeps the head of the image under test's console beside the tail, and a successful flash back of the last-good image leaves its console out. The job (named anything but the check's name) creates
   the check run on the commit under test with status `in_progress` when it
   starts, and completes it with conclusion `success` only for `outcome:
   pass`, `failure` otherwise, using the job's token with `checks: write`.
