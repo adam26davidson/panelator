@@ -574,7 +574,7 @@ size_t pc_msg_encode_auth(const uint8_t point[PC_MSG_POINT_BYTES], const uint8_t
   return w.at;
 }
 
-static const char* const backend_names[] = {"config_push", "challenge", "claim_code", "claimed", "factory_reset"};
+static const char* const backend_names[] = {"config_push", "challenge", "claim_code", "claimed", "factory_reset", "time"};
 
 const char* pc_backend_type_name(pc_backend_type_t type) {
   return (int)type < 0 || (size_t)type >= sizeof backend_names / sizeof backend_names[0] ? "unknown" : backend_names[type];
@@ -629,9 +629,73 @@ static pc_msg_kind_t read_variant(const cursor_t* c, const char* member, pc_text
   return PC_MSG_OK;
 }
 
+static bool zone_ok(const pc_text_t* t) {
+  if (t->length < 1U || t->length > PC_MSG_TEXT_MAX) {
+    return false;
+  }
+  for (size_t i = 0; i < t->length; i++) {
+    const char ch = t->text[i];
+    const bool word = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
+    if (!word && ch != '/' && ch != '_' && ch != '+' && ch != '-') {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool rule_text_ok(const pc_text_t* t) {
+  if (t->length < 1U || t->length > PC_MSG_TEXT_MAX) {
+    return false;
+  }
+  for (size_t i = 0; i < t->length; i++) {
+    if ((uint8_t)t->text[i] < 0x21U || (uint8_t)t->text[i] > 0x7eU) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* The time message of spec 233 AC-1: type, unix_ms, timezone, rule. */
+static pc_msg_kind_t decode_time(const cursor_t* c, pc_backend_msg_t* msg) {
+  static const char* const names[] = {"type", "unix_ms", "timezone", "rule"};
+  cursor_t map = *c;
+  size_t where[4] = {0, 0, 0, 0};
+  if (!read_members(&map, names, 4, where)) {
+    return PC_MSG_SHAPE;
+  }
+  pc_text_t type = {NULL, 0};
+  pc_text_t zone = {NULL, 0};
+  pc_text_t rule = {NULL, 0};
+  cursor_t ct = at_position(c, where[0]);
+  cursor_t cz = at_position(c, where[2]);
+  cursor_t cr = at_position(c, where[3]);
+  cursor_t cu = at_position(c, where[1]);
+  uint8_t major = 0;
+  uint64_t arg = 0;
+  if (!read_text(&ct, &type) || !read_text(&cz, &zone) || !read_text(&cr, &rule) || !read_head(&cu, &major, &arg) ||
+      (major != MAJOR_UINT && major != MAJOR_NEGINT)) {
+    return PC_MSG_SHAPE;
+  }
+  if (major == MAJOR_NEGINT) {
+    return PC_MSG_SHAPE;
+  }
+  if (arg > PC_MSG_UNIX_MS_MAX || !zone_ok(&zone) || !rule_text_ok(&rule)) {
+    return PC_MSG_LIMIT;
+  }
+  msg->unix_ms = arg;
+  memcpy(msg->timezone, zone.text, zone.length);
+  msg->timezone[zone.length] = '\0';
+  memcpy(msg->rule, rule.text, rule.length);
+  msg->rule[rule.length] = '\0';
+  return PC_MSG_OK;
+}
+
 static pc_msg_kind_t decode_variant(const cursor_t* c, pc_backend_type_t type, pc_backend_msg_t* msg) {
-  static const char* const members[] = {NULL, "nonce", "code", "name", NULL};
+  static const char* const members[] = {NULL, "nonce", "code", "name", NULL, NULL};
   msg->type = type; /* so that a refusal can be told by the type that was named */
+  if (type == PC_BACKEND_TIME) {
+    return decode_time(c, msg);
+  }
   pc_text_t name = {NULL, 0};
   pc_text_t text = {NULL, 0};
   const pc_msg_kind_t read = read_variant(c, members[type], &name, &text);

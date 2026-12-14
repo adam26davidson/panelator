@@ -44,7 +44,7 @@ def b64url_bytes(text, length):
 
 # Fixtures of the messages spec 232 added (auth, challenge, claim_code, claimed, factory_reset).
 RELAY_AUTH_PREFIXES = ("auth", "challenge", "claim-code", "claimed", "factory-reset")
-# Fixtures of the backend's `time` message (spec 233); the board's decoder of it is firmware-board-time's.
+# Fixtures of the backend's `time` message (spec 233); read by the board's decoder (spec 247 AC-2).
 TIME_PREFIX = "time-"
 
 
@@ -143,7 +143,37 @@ def scene_cases(directory, vectors):
     return lines
 
 
-def generate(directory, vectors=None):
+def tz_points(points):
+    return ",".join("{%dLL,%d}" % (p["unix_s"], p["offset_s"]) for p in points)
+
+
+def tz_cases(path):
+    """The C text of firmware/test/host/fixtures/tz-offsets.json (spec 247 AC-5): zones, rules and refused rules."""
+    if path is None:
+        return [
+            "const fx_tz_case_t fx_tz_cases[] = {{0}};",
+            "const size_t fx_tz_case_count = 0;",
+            "const char* const fx_tz_refused[] = {NULL};",
+            "const size_t fx_tz_refused_count = 0;",
+        ]
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    lines = []
+    entries = []
+    n = 0
+    for kind, items in (("zone", sorted(data["zones"].items())), ("rule", [(r["name"], r) for r in data["rules"]])):
+        for name, item in items:
+            lines.append("static const fx_tz_point_t tz_points_%d[] = {%s};" % (n, tz_points(item["offsets"])))
+            entries.append('{"%s",%s,%s,tz_points_%d,%d}' % (kind, c_text(name), c_text(item["rule"]), n, len(item["offsets"])))
+            n += 1
+    lines.append("const fx_tz_case_t fx_tz_cases[] = {%s};" % ",".join(entries or ["{0}"]))
+    lines.append("const size_t fx_tz_case_count = %d;" % len(entries))
+    lines.append("const char* const fx_tz_refused[] = {%s};" % ",".join(c_text(r) for r in data["refused"]))
+    lines.append("const size_t fx_tz_refused_count = %d;" % len(data["refused"]))
+    return lines
+
+
+def generate(directory, vectors=None, tz_vectors=None):
     with open(os.path.join(directory, "index.json"), encoding="utf-8") as f:
         index = json.load(f)
     lines = ['#include "fixture_tables.h"', ""]
@@ -151,17 +181,27 @@ def generate(directory, vectors=None):
     hellos = []
     backends = []  # the messages spec 232 added, read by the one decoder (spec 235 AC-4)
     auths = []
+    times = []  # the `time` message (spec 247 AC-2)
     for entry in rows({"entries": index["fixtures"]}):
         with open(os.path.join(directory, entry["file"]), "rb") as f:
             data = f.read()
         ident = entry["file"][: -len(".cbor")].replace("-", "_")
         accept = entry["expect"] == "accept"
-        if entry["file"].startswith(TIME_PREFIX):
-            continue  # the `time` message of spec 233 is not read by this board yet
         if entry["schema"] == BOARD and not accept:
             continue  # a rejected board message is not for the encoders
         lines.append("static const uint8_t bytes_%s[] = %s;" % (ident, c_bytes(data)))
         error = entry.get("error", "")
+        if entry["file"].startswith(TIME_PREFIX):
+            unix_ms, zone, rule = 0, "", ""
+            if accept:
+                with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
+                    value = json.load(f)
+                unix_ms, zone, rule = value["unix_ms"], value["timezone"], value["rule"]
+            times.append(
+                '{"%s",bytes_%s,sizeof(bytes_%s),%d,"%s",%dULL,%s,%s}'
+                % (entry["file"], ident, ident, 1 if accept else 0, error, unix_ms, c_text(zone), c_text(rule))
+            )
+            continue
         if entry["file"].startswith(RELAY_AUTH_PREFIXES):
             if entry["schema"] == BOARD:
                 with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
@@ -257,6 +297,9 @@ def generate(directory, vectors=None):
     lines.append("const size_t fx_backend_count = %d;" % len(backends))
     lines.append("const fx_auth_t fx_auths[] = {%s};" % ",".join(auths or ["{0}"]))
     lines.append("const size_t fx_auth_count = %d;" % len(auths))
+    lines.append("const fx_time_t fx_times[] = {%s};" % ",".join(times or ["{0}"]))
+    lines.append("const size_t fx_time_count = %d;" % len(times))
+    lines.extend(tz_cases(tz_vectors))
     if vectors is not None:
         lines.extend(scene_cases(directory, vectors))
     else:
@@ -269,10 +312,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixtures", required=True)
     parser.add_argument("--vectors", help="sdk/conformance/screen-scene/vectors.json (spec 242)")
+    parser.add_argument("--tz-vectors", help="firmware/test/host/fixtures/tz-offsets.json (spec 247)")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     try:
-        text = generate(args.fixtures, args.vectors)
+        text = generate(args.fixtures, args.vectors, args.tz_vectors)
     except CaseError as e:
         print("gen_fixture_tables: %s" % e, file=sys.stderr)
         return 1
