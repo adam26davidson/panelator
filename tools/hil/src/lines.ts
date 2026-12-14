@@ -45,6 +45,10 @@ export interface Status {
   /** The setup screen and the refused messages (spec 235 AC-10), read by name; absent in an older image's line. */
   setup?: SetupScreen;
   msg_refused?: number;
+  /** The board's clock (spec 247 AC-10), read by name; absent in an older image's line. */
+  clock?: "unset" | "set";
+  unix_s?: number;
+  utc_offset_s?: number;
 }
 
 export type SetupScreen = "none" | "portal" | "code" | "claimed" | "reset";
@@ -105,6 +109,12 @@ export function parseStatus(line: string): Status | null {
   for (const field of ["pushes", "push_refused", "rx_unknown", "msg_refused"] as const) {
     const found = new RegExp(`\\s${field}=(\\d+)(?=\\s|$)`).exec(text);
     if (found) runtime[field] = Number(found[1]);
+  }
+  const clock = / clock=(unset|set) unix_s=(\d+) utc_offset_s=(-?\d+)(?=\s|$)/.exec(text);
+  if (clock) {
+    runtime.clock = clock[1] as NonNullable<Status["clock"]>;
+    runtime.unix_s = Number(clock[2]);
+    runtime.utc_offset_s = Number(clock[3]);
   }
   const n = NET_FIELDS.exec(text);
   if (!n) return runtime;
@@ -406,7 +416,7 @@ export const RESET_PATTERN = /panelator reset /;
 export type IdentityLine = { state: "created" | "loaded" | "replaced"; key: string } | { state: "failed" };
 export type AuthLine = { key: string; bytes: number } | { state: "no-key" };
 export interface MessageLine {
-  type: "challenge" | "claim_code" | "claimed" | "factory_reset";
+  type: "challenge" | "claim_code" | "claimed" | "factory_reset" | "time";
   reason: string;
 }
 export type PortalLine =
@@ -425,7 +435,7 @@ const IDENTITY = /^panelator identity state=(created|loaded|replaced) key=([0-9a
 const IDENTITY_FAILED = /^panelator identity state=failed(?:\s.*)?$/;
 const AUTH = /^panelator auth key=([0-9a-f]{16}) bytes=(\d+)(?:\s.*)?$/;
 const AUTH_NO_KEY = /^panelator auth state=no-key(?:\s.*)?$/;
-const MESSAGE = /^panelator message type=(challenge|claim_code|claimed|factory_reset) state=refused reason=(\S+)(?:\s.*)?$/;
+const MESSAGE = /^panelator message type=(challenge|claim_code|claimed|factory_reset|time) state=refused reason=(\S+)(?:\s.*)?$/;
 const CLAIM = /^panelator claim state=(code|claimed)(?:\s.*)?$/;
 const PORTAL_UP = /^panelator portal state=up ssid=(\S+)(?:\s.*)?$/;
 const PORTAL_FAILED = /^panelator portal state=failed step=(wifi|ap|dns|http)(?:\s.*)?$/;
@@ -484,4 +494,33 @@ export function parseButton(line: string): ButtonLine | null {
 export function parseReset(line: string): ResetLine | null {
   const m = match(RESET, line);
   return m ? { source: m[1] as ResetLine["source"], nvs: m[2] as ResetLine["nvs"], storage: m[3] as ResetLine["storage"] } : null;
+}
+
+// The board's time (spec 247 AC-7, AC-8).
+export const TIME_PATTERN = /panelator time /;
+export const TZ_PATTERN = /panelator tz /;
+
+export interface TimeLine {
+  unix_ms: number;
+  zone: string;
+  first: boolean;
+}
+export interface TzLine {
+  source: "relay" | "boot";
+  state: "stored" | "unchanged" | "store-failed" | "refused" | "loaded" | "none" | "failed";
+  zone: string;
+  utc_offset_s: number;
+}
+
+const TIME = /^panelator time unix_ms=(\d+) zone=(\S+) first=([01])(?:\s.*)?$/;
+const TZ = /^panelator tz source=(relay|boot) state=(stored|unchanged|store-failed|refused|loaded|none|failed) zone=(\S+) utc_offset_s=(-?\d+)(?:\s.*)?$/;
+
+export function parseTime(line: string): TimeLine | null {
+  const m = match(TIME, line);
+  return m ? { unix_ms: Number(m[1]), zone: m[2]!, first: m[3] === "1" } : null;
+}
+
+export function parseTz(line: string): TzLine | null {
+  const m = match(TZ, line);
+  return m ? { source: m[1] as TzLine["source"], state: m[2] as TzLine["state"], zone: m[3]!, utc_offset_s: Number(m[4]) } : null;
 }
