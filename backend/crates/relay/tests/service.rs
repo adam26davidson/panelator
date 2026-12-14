@@ -607,3 +607,142 @@ fn an_unreadable_or_invalid_push_screen_exits_with_status_2_without_listening() 
         assert!(!output.stderr.is_empty());
     }
 }
+
+/// Reads until the stream ends; every message is handed to `seen`. An error fails the test.
+async fn read_to_end(ws: &mut Ws, mut seen: impl FnMut(&Message)) {
+    timeout(Duration::from_secs(20), async {
+        loop {
+            match ws.next().await {
+                None => return,
+                Some(Ok(m)) => seen(&m),
+                // The stub drops the TLS stream without a close_notify: an end of file, not a reset.
+                Some(Err(tokio_tungstenite::tungstenite::Error::Io(e)))
+                    if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    return;
+                }
+                Some(Err(e)) => panic!("the stream ended with an error: {e:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the stream did not end");
+}
+
+#[tokio::test]
+async fn a_peers_close_is_answered_with_a_close_frame() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    let mut rig = start(live_cfg()).await;
+    for status in [Some(1000u16), None] {
+        let mut ws = rig.connect().await;
+        let frame = status.map(|code| CloseFrame {
+            code: code.into(),
+            reason: "".into(),
+        });
+        ws.close(frame).await.unwrap();
+        let mut closes = Vec::new();
+        read_to_end(&mut ws, |m| {
+            if let Message::Close(f) = m {
+                closes.push(f.as_ref().map(|f| u16::from(f.code)));
+            }
+        })
+        .await;
+        assert_eq!(closes, vec![status], "the reply echoes the status");
+        assert_eq!(rig.event("disconnected").await["reason"], "peer_closed");
+    }
+}
+
+/// Sends `first`, then at once 32 binary frames the stub has not read, then reads.
+async fn closes_with_unread_uplink(first: Message, code: u16) {
+    let mut rig = start(common::Config {
+        down_rate: 0,
+        max_up_size: 100_000,
+        timings: open_timings(),
+        ..base_config()
+    })
+    .await;
+    let mut ws = rig.connect().await;
+    ws.feed(first).await.unwrap();
+    for _ in 0..32 {
+        ws.feed(Message::Binary(vec![0x41; 1024].into()))
+            .await
+            .unwrap();
+    }
+    ws.flush().await.unwrap();
+    let mut seen = None;
+    read_to_end(&mut ws, |m| {
+        if let Message::Close(Some(f)) = m {
+            seen = Some(u16::from(f.code));
+        }
+    })
+    .await;
+    assert_eq!(seen, Some(code));
+    rig.event("disconnected").await;
+}
+
+#[tokio::test]
+async fn a_text_frame_close_ends_without_a_reset_when_uplink_is_unread() {
+    closes_with_unread_uplink(Message::Text("x".into()), 1003).await;
+}
+
+#[tokio::test]
+async fn a_too_big_close_ends_without_a_reset_when_uplink_is_unread() {
+    closes_with_unread_uplink(Message::Binary(vec![0x41; 200_000].into()), 1009).await;
+}
+
+#[tokio::test]
+async fn a_peer_that_never_echoes_the_close_is_dropped_within_the_bounds() {
+    let mut rig = start(common::Config {
+        down_rate: 0,
+        timings: open_timings(),
+        ..base_config()
+    })
+    .await;
+    let mut ws = rig.connect().await;
+    ws.send(Message::Text("x".into())).await.unwrap();
+    // The client is never polled again, so it never echoes the close.
+    let start_at = Instant::now();
+    let d = rig.event("disconnected").await;
+    assert_eq!(d["reason"], "text_frame");
+    // close_grace 200 ms + close_wait 300 ms, plus a margin no stalled machine breaks.
+    assert!(start_at.elapsed() < Duration::from_secs(10));
+    drop(ws);
+}
+
+async fn a_ping_is_answered_with_a_pong(down_rate: u32) {
+    let mut rig = start(common::Config {
+        down_rate,
+        down_size: 65536,
+        timings: open_timings(),
+        ..base_config()
+    })
+    .await;
+    let mut ws = rig.connect().await;
+    ws.send(Message::Ping(b"hello-pong".to_vec().into()))
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(20), async {
+        loop {
+            match ws.next().await.expect("closed").expect("error") {
+                Message::Pong(p) => {
+                    assert_eq!(p.as_ref(), b"hello-pong");
+                    return;
+                }
+                Message::Close(_) => panic!("closed"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("no pong");
+}
+
+#[tokio::test]
+async fn a_ping_gets_a_pong_with_no_downlink() {
+    a_ping_is_answered_with_a_pong(0).await;
+}
+
+#[tokio::test]
+async fn a_ping_gets_a_pong_while_the_downlink_keeps_the_writer_busy() {
+    a_ping_is_answered_with_a_pong(100).await;
+}

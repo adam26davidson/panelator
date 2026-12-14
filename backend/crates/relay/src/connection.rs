@@ -96,7 +96,12 @@ fn spawn_writer(
                         let _ = sink.send(close_message(code)).await;
                         break;
                     }
-                    None => break,
+                    // The peer closed or the connection ended: flush what the library queued, which is the
+                    // reply to a peer's close.
+                    None => {
+                        let _ = sink.close().await;
+                        break;
+                    }
                 },
                 f = slot.next_frame() => {
                     if sink.send(Message::Binary(f)).await.is_err() { break }
@@ -194,18 +199,11 @@ fn check_auth(
     Answer::Continue
 }
 
-/// Reads on until the board echoes the close. Dropping a socket with unread data resets the connection, and the
-/// reset can discard the close frame before the board has read it. A short wait: a client that does not echo
-/// must not hold the stub.
-async fn drain_after_shutdown(
-    reason: &Reason,
-    stream: &mut SplitStream<WebSocket>,
-    grace: Duration,
-) {
-    if !matches!(reason, Reason::Shutdown | Reason::FactoryReset) {
-        return;
-    }
-    let _ = timeout(grace.min(Duration::from_millis(250)), async {
+/// Reads on, discarding every frame, until the peer's close, the end of the stream or the close wait. Dropping a
+/// socket with unread data resets the connection, and the reset can discard the close frame before the peer has
+/// read it. A short wait: a peer that does not echo must not hold the stub.
+async fn drain_after_close(stream: &mut SplitStream<WebSocket>, wait: Duration) {
+    let _ = timeout(wait, async {
         while let Some(Ok(message)) = stream.next().await {
             if matches!(message, Message::Close(_)) {
                 break;
@@ -355,6 +353,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
     if let Some(generator) = generator {
         generator.abort();
     }
+    let sent_close = close_code.is_some();
     if let Some(code) = close_code {
         let _ = ctl_tx.try_send(Ctl::Close(code));
     }
@@ -363,7 +362,9 @@ pub async fn run(socket: WebSocket, ctx: Context) {
     if timeout(timings.close_grace, &mut writer).await.is_err() {
         writer.abort();
     }
-    drain_after_shutdown(&reason, &mut stream, timings.close_grace).await;
+    if sent_close {
+        drain_after_close(&mut stream, timings.close_wait).await;
+    }
     events.emit(&Event::Disconnected {
         conn,
         reason,

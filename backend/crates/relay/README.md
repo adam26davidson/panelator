@@ -172,6 +172,13 @@ listening; 1 for a failure while running.
 stdout carries only events, one JSON object per line, flushed when written, each with `event` and `ts`
 (milliseconds since the Unix epoch). The first line is `listening`. Logs go to stderr.
 
+A harness must read the stub's stdout, or redirect it to a file, for the whole run: the stub writes and
+flushes each event before it goes on, so a pipe nobody reads fills (about 150 bytes a second per open
+connection at the default `--stats-interval 1`), after which every connection and the accept loop wait on the
+write and SIGTERM no longer stops the stub within 5 seconds. The stub completes the closing handshake
+whichever side closes: it answers a peer's close with a close frame, and after its own close frame it reads
+until the peer's close, the end of the TCP connection or one second (`close_wait`) has passed.
+
 - `listening`: `addr`, `path`, `down_rate`, `down_size`, `max_up_size`, `max_connections`.
 - `connected`: `conn` (from 1, never reused), `peer`.
 - `handshake_failed`: `peer`, `error`.

@@ -45,6 +45,8 @@ pub struct Timings {
     pub handshake_timeout: Duration,
     /// For a close frame to be written before the writer is aborted.
     pub close_grace: Duration,
+    /// For the peer's echo after the stub's own close frame, before the socket is dropped.
+    pub close_wait: Duration,
     /// In total for connections to end once the stub is told to stop.
     pub shutdown_deadline: Duration,
 }
@@ -56,6 +58,7 @@ impl Default for Timings {
             idle_timeout: Duration::from_secs(30),
             handshake_timeout: Duration::from_secs(10),
             close_grace: Duration::from_secs(1),
+            close_wait: Duration::from_secs(1),
             shutdown_deadline: Duration::from_secs(3),
         }
     }
@@ -106,8 +109,11 @@ async fn upgrade(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let conn = st.next_conn.fetch_add(1, Ordering::Relaxed) + 1;
-    // The library's limits keep an oversized frame from being buffered; 125 is a control frame's.
-    let limit = st.cfg.max_up_size.max(125);
+    // The library's limits keep an oversized frame from being buffered. A frame over them ends the library's
+    // stream, so the close wait could not read past it and the close could end in a reset; they therefore sit
+    // above the maximum the stub itself checks, which closes with 1009 and then reads on. 125 is a control
+    // frame's.
+    let limit = st.cfg.max_up_size.max(125).max(1 << 20);
     let ctx = Context {
         conn,
         events: st.events.clone(),
