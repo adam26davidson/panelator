@@ -157,6 +157,14 @@ gives `party`, `channel`, `why`, `message`. When such a question carries no `req
 which is not a decision and not a `decide_yourself`. When the question carries a request of
 the matching type, the scheduler has already checked its fields; judge the kind as before.
 Never return `decide_yourself` because a request is missing or incomplete.
+A capability question that asks for files from, or read access to, a repository under the
+maintainer's own account `adam26davidson` asks neither for a credential nor for a first contact: it
+carries no `request`, and lacking one is not `incomplete`. Judge it as any other capability
+question; the question you word for it keeps the options the asking stages' paragraph **Reach of the
+App's token.** gives (the files pushed to the branch `ref/<repository>` of the public
+`adam26davidson/panelator`, the repository made public, the work going ahead without them), each
+label saying what the maintainer has done, and offers no grant of the App's access to that
+repository.
 
 **How to judge.** Investigate before you judge: read the spec, the designs and the code the
 question touches. Return `send` only when the question is one of the three kinds above and

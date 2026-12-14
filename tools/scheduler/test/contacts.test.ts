@@ -113,10 +113,42 @@ describe("stage prompts (spec 099 AC-14)", () => {
   it("each of the five says the token reaches one repository and what a 404 means", () => {
     for (const f of ["plan", "implement", "fix", "review", "spec"]) {
       const text = readFileSync(join(agentsDir, "stages", `${f}.md`), "utf8");
-      expect(text, f).toContain("`adam26davidson/panelator`\nonly");
-      expect(text, f).toContain("`404` or `403`");
-      expect(text, f).toContain("`first_contact` request");
+      const norm = text.replace(/\s+/g, " ");
+      expect(norm, f).toContain("`adam26davidson/panelator` only");
+      expect(norm, f).toContain("`404` or `403`");
+      expect(norm, f).toContain("`first_contact` request");
     }
     expect(readFileSync(join(agentsDir, "standing", "credential-check.md"), "utf8")).toContain("renew_credential");
+  });
+
+  it("spec 261: the five tell an own repository from an outside party's", () => {
+    const paragraphs: string[] = [];
+    for (const f of ["plan", "implement", "fix", "review", "spec"]) {
+      const raw = readFileSync(join(agentsDir, "stages", `${f}.md`), "utf8");
+      const norm = raw.replace(/\s+/g, " ");
+      for (const s of [
+        "`adam26davidson/panelator` only",
+        "`404` or `403`",
+        "`first_contact` request",
+        "under the maintainer's own account `adam26davidson`",
+        "raise no `first_contact` request for it",
+        "a capability question with no `request`",
+        "the branch `ref/<repository>` of `adam26davidson/panelator`, which is public",
+        "Do not offer granting the App access to the repository",
+        "Any other repository belongs to an outside party",
+      ]) {
+        expect(norm, `${f}: ${s}`).toContain(s);
+      }
+      const start = raw.indexOf("**Reach of the App's token.**");
+      expect(start, f).toBeGreaterThanOrEqual(0);
+      const end = raw.indexOf("\n\n", start);
+      paragraphs.push(raw.slice(start, end).replace(/\s+/g, " "));
+    }
+    for (const p of paragraphs) expect(p).toBe(paragraphs[0]);
+    const qc = readFileSync(join(agentsDir, "stages", "question-check.md"), "utf8").replace(/\s+/g, " ");
+    expect(qc).toContain(
+      "the maintainer's own account `adam26davidson` asks neither for a credential nor for a first contact",
+    );
+    expect(qc).toContain("lacking one is not `incomplete`");
   });
 });
