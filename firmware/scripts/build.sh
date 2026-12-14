@@ -47,7 +47,7 @@ if [ -n "$extra_ca" ]; then
     echo "build.sh: PANELATOR_EXTRA_CA_FILE must be at most 2048 bytes, got '$extra_ca'" >&2
     exit 1
   fi
-  if [ "$(grep -c -e '-----BEGIN CERTIFICATE-----' "$extra_ca" || true)" != 1 ] ||
+  if [ "$(grep -c -e '^-----BEGIN [C]ERTIFICATE-----$' "$extra_ca" || true)" != 1 ] ||
     ! openssl x509 -in "$extra_ca" -noout -text 2>/dev/null | grep -q 'CA:TRUE'; then
     echo "build.sh: PANELATOR_EXTRA_CA_FILE must be one PEM certificate with basicConstraints CA:TRUE, got '$extra_ca'" >&2
     exit 1

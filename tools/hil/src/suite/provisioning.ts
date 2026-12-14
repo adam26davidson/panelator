@@ -140,12 +140,14 @@ export const test = (name: string, starts: string, last: boolean, body: (board: 
     results.set(board, done);
     const before = starts === "screen-offline" ? networkOutcome(board, "screen-offline")?.status : done.get(starts);
     let outcome: TestOutcome;
+    let writeBack = last;
     if (before !== "pass") outcome = { status: "skip", message: `${starts} did not pass` };
     else if (!board.relay) outcome = { status: "skip", message: "the run has no relay rig" };
     else {
       const why = skipIf ? await skipIf(board) : null;
-      if (why !== null) outcome = { status: "skip", message: why };
-      else {
+      if (why !== null) {
+        outcome = { status: "skip", message: why };
+      } else {
         try {
           outcome = await body(board, board.relay);
         } catch (e) {
@@ -153,7 +155,9 @@ export const test = (name: string, starts: string, last: boolean, body: (board: 
         }
       }
     }
-    if (last && board.relay && board.writeNetwork) {
+    // A test of its own skip rule did nothing to the board: nothing to write back.
+    if (outcome.status === "skip" && skipIf) writeBack = false;
+    if (writeBack && board.relay && board.writeNetwork) {
       try {
         await board.writeNetwork();
       } catch (e) {
