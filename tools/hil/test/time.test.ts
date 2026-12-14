@@ -1,21 +1,21 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LiveBoard, Log, type BoardRelay } from "../src/board.ts";
 import { parseStatus, parseTime, parseTz } from "../src/lines.ts";
 import { serveArgs } from "../src/relay-stub.ts";
 import type { SerialSession } from "../src/serial.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
 import { notAfterMs, startOf, timeRule } from "../src/suite/time.ts";
-import { bootLines, config, FakeClock, FakeRelay, FakeSerial, NET, network, networkLines, SERVER_CERT, SHA, TIME_RULE_ZONE, tzLine } from "./fakes.ts";
+import { bootLines, config, FakeClock, FakeRelay, FakeSerial, NET, network, networkLines, SERVER_CERT, SHA, TIME_RULE_ZONE, timeLine, tzLine } from "./fakes.ts";
 
 const NAMES = ["time-set", "time-rule", "time-cert-dates"];
 
 /** The healthy script of the whole suite, with the time tests' parts replaced as asked. */
 const boot = (over: Partial<ReturnType<typeof network>> = {}) => [...bootLines(SHA).slice(0, -networkLines(SHA).length), ...networkLines(SHA, over)];
 
-async function run(lines: string[], relay = new FakeRelay()) {
+async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", skew?: { test: string; ms: number }) {
   const clock = new FakeClock();
   const serial = new FakeSerial(clock, [lines]);
   let current = await serial.open("p", { reset: true });
@@ -40,7 +40,20 @@ async function run(lines: string[], relay = new FakeRelay()) {
     impostorDir: "/run/impostor",
   } satisfies BoardRelay;
   const outcomes: Record<string, TestOutcome> = {};
-  for (const test of suite) outcomes[test.name] = await test.run(board);
+  for (const test of suite) {
+    const all = board.lines.bind(board);
+    if (test.name === hideBanner) board.lines = () => all().filter((l) => !/panelator boot /.test(l));
+    // The harness reads the host's time twice in time-rule: the second reading, which sets T, is moved by `skew.ms`.
+    let reads = 0;
+    const real = Date.now.bind(Date);
+    if (test.name === skew?.test) vi.spyOn(Date, "now").mockImplementation(() => real() + (++reads === 2 ? skew.ms : 0));
+    try {
+      outcomes[test.name] = await test.run(board);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    board.lines = all;
+  }
   return { outcomes, relay, board };
 }
 const statuses = (o: Record<string, TestOutcome>) => NAMES.map((n) => o[n]!.status);
@@ -53,7 +66,12 @@ const edit = (key: "timeSet" | "timeRule" | "timeCert", find: RegExp, to: string
   else lines[at] = to;
   return boot({ [key]: lines });
 };
-const outcome = async (name: string, lines: string[], relay?: FakeRelay) => (await run(lines, relay)).outcomes[name]!;
+const outcome = async (name: string, lines: string[], relay?: FakeRelay, hideBanner = "", skew?: { test: string; ms: number }) => (await run(lines, relay, hideBanner, skew)).outcomes[name]!;
+/** The tail of time-rule's healthy script from its status line at `uptime` seconds on. */
+const ruleFrom = (uptime: number) => {
+  const all = network(SHA).timeRule;
+  return all.slice(all.findIndex((l) => new RegExp(`^panelator status.*uptime_s=${uptime} `).test(l)));
+};
 
 describe("the three time tests (spec 247 AC-12)", () => {
   it("run after reset-button, in order, and all pass on a healthy board", async () => {
@@ -94,6 +112,10 @@ describe("the three time tests (spec 247 AC-12)", () => {
     expect(await outcome("time-set", boot(), silent)).toMatchObject(failing("printed no time event"));
   });
 
+  it("time-set fails when the boot printed no banner", async () => {
+    expect(await outcome("time-set", boot(), undefined, "time-set")).toMatchObject(failing("no boot banner"));
+  });
+
   it("time-set fails when the wipe left a stored rule, quotes the lines and the stub's events", async () => {
     const lines = boot().map((l) => l.replace("tz source=boot state=none zone=- utc_offset_s=0", "tz source=boot state=loaded zone=Asia/Kolkata utc_offset_s=19800"));
     const failed = await outcome("time-set", lines);
@@ -112,6 +134,37 @@ describe("the three time tests (spec 247 AC-12)", () => {
     expect(await outcome("time-rule", edit("timeRule", /tz source=boot/, tzLine("boot", "none", "-", 0)))).toMatchObject(failing("not state=loaded zone=Etc/Panelator-Test"));
     const set = network(SHA).timeRule.find((l) => /clock=unset/.test(l))!.replace("clock=unset", "clock=set");
     expect(await outcome("time-rule", edit("timeRule", /clock=unset/, set))).toMatchObject(failing("clock=set, not unset"));
+  });
+
+  it("time-rule fails when no status line is read before T, or none after it in time", async () => {
+    const head = network(SHA).timeRule.slice(0, 2);
+    const lines = boot({ timeRule: [...head, ...ruleFrom(90)] });
+    expect(await outcome("time-rule", lines, undefined, "", { test: "time-rule", ms: -70_000 })).toMatchObject(failing("no status line was read before T"));
+    expect(await outcome("time-rule", lines, undefined, "", { test: "time-rule", ms: -200_000 })).toMatchObject(failing("no status line read after T arrived in time"));
+  });
+
+  it("time-rule fails when the boot after the stub ended printed no banner", async () => {
+    const lines = network(SHA).timeRule.filter((l, i, all) => !(i > all.indexOf("reboot") && /panelator boot /.test(l)));
+    expect(await outcome("time-rule", boot({ timeRule: lines }))).toMatchObject(failing("boot banner after the reset"));
+  });
+
+  it("time-cert-dates fails with each thing it checks after the retries", async () => {
+    const cert = network(SHA).timeCert;
+    const at = cert.indexOf("reboot");
+    const without = (find: RegExp, from = at) => cert.filter((l, i) => !(i > from && find.test(l)));
+    const connectedAfter = "panelator relay state=connected attempt=1 ms=700";
+    // The board connects while the clock says the certificate expired.
+    expect(await outcome("time-cert-dates", boot({ timeCert: [...cert.slice(0, at - 1), connectedAfter, ...cert.slice(at - 1)] }))).toMatchObject(failing("the board connected to a stub whose certificate is out of date"));
+    // The first time is not from past notAfter.
+    expect(await outcome("time-cert-dates", edit("timeCert", /^panelator time /, timeLine(1000, "UTC", 1)))).toMatchObject(failing("not from"));
+    expect(await outcome("time-cert-dates", edit("timeCert", /^panelator tz source=relay/, tzLine("relay", "stored", "UTC", 3600)))).toMatchObject(failing("not zone=UTC utc_offset_s=0"));
+    expect(await outcome("time-cert-dates", boot({ timeCert: without(/panelator boot /) }))).toMatchObject(failing("boot banner after the reset"));
+    const noConnect = cert.filter((l, i) => !(i > at && /state=connected/.test(l)));
+    expect(await outcome("time-cert-dates", boot({ timeCert: noConnect }))).toMatchObject(failing("relay state=connected line after the reset"));
+    expect(await outcome("time-cert-dates", boot({ timeCert: without(/^panelator time /) }))).toMatchObject(failing("time line with first=1 after the reset"));
+    expect(await outcome("time-cert-dates", boot({ timeCert: cert.map((l, i) => (i > at && /^panelator time /.test(l) ? timeLine(1000, "UTC", 1) : l)) }))).toMatchObject(failing("is not the host's"));
+    const last = cert.length - 1;
+    expect(await outcome("time-cert-dates", boot({ timeCert: cert.slice(0, last) }))).toMatchObject(failing("relay state=connected line with a valid certificate"));
   });
 
   it("time-cert-dates fails with each thing it checks", async () => {
