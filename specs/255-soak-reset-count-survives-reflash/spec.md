@@ -312,7 +312,9 @@ criteria with the fakes of spec 070 section 3.
   tests pass hand-made env objects. The expectation in
   `tools/hil/test/pure.test.ts` that `cacheDir({})` returns the home default
   changes to the throw (and the home default is checked with `VITEST` unset
-  for the test). The guard lives in the harness, not in a test setup file,
+  for the test), and so does the expectation in
+  `tools/hil/test/network.test.ts` that `netFilePath({ HOME: "/home/u" })`
+  returns the home default (line 201). The guard lives in the harness, not in a test setup file,
   because the root `vitest.config.ts` runs every package's tests and a
   per-package config is not loaded.
 
@@ -374,7 +376,8 @@ Harness (`tools/hil/`, sensitive path):
   (AC-1 to AC-3 and the harness half of AC-6),
   `tools/hil/test/cli.test.ts` (the restore and `net-config` commands' lock
   and before read), `tools/hil/test/pure.test.ts` (the pure functions of
-  `soak-count.ts`), and `tools/hil/test/fakes.ts` if the fakes need a
+  `soak-count.ts`), `tools/hil/test/network.test.ts` (the home-default
+  expectation of AC-9), and `tools/hil/test/fakes.ts` if the fakes need a
   scripted status line before the flash.
 - `tools/hil/src/last-good.ts` (the cache's resolver) and
   `tools/hil/src/net-config.ts` (the network file's resolver): the guard
