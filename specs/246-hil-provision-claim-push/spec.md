@@ -3,9 +3,9 @@
 Status: written 2026-12-13 for issue #446, the planned child
 `hil-provision-claim-push` of the v0 build design; a spec derived from its
 parent design needs no maintainer approval (delivery-system design section
-11). It marks as amended one unit of
-[235-firmware-provisioning](../235-firmware-provisioning/spec.md): AC-14 (by
-AC-3 here). Spec 235 is built (issue #444 closed), so the mark is plain and
+11). It marks as amended two units of
+[235-firmware-provisioning](../235-firmware-provisioning/spec.md): AC-6 and
+AC-14 (both by AC-3 here). Spec 235 is built (issue #444 closed), so the mark is plain and
 this spec's build carries it out. The rig's portal interface is the
 maintainer's answer to question #7672166739 (AC-6).
 Class: product. Domain: firmware (sensitive paths: section 4).
@@ -92,7 +92,9 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
     unset or `0` leaves it off; any other value is refused.
 
   The default build (both unset) gives an image whose bytes do not depend on
-  this spec: the sdkconfig it builds with is the one before this spec.
+  this spec: the sdkconfig it builds with differs from the one before this
+  spec only by the line `# CONFIG_PANELATOR_FRAME_DUMP is not set`, and the
+  generated `sdkconfig.h` is unchanged, since a bool that is off defines nothing.
 
 - AC-2. **The rig's CA.** `tools/hil/rig-ca.pem` is the public certificate of
   a CA kept on the runner's host: `pnpm -F @panelator/hil run rig-ca` creates,
@@ -345,8 +347,9 @@ firmware/main/net.c or firmware/main/relay.c.
 - `pnpm test` passes, with the unit tests of AC-10.
 - `firmware/scripts/check-host.sh` passes, with the dump line's formatter
   tested.
-- `firmware/scripts/build.sh` with neither variable builds the same sdkconfig
-  as before this spec; with both it builds an image whose bundle holds the
+- `firmware/scripts/build.sh` with neither variable builds an sdkconfig that
+  differs from the one before this spec only by the line `#
+  CONFIG_PANELATOR_FRAME_DUMP is not set`; with both it builds an image whose bundle holds the
   rig CA; `PANELATOR_FRAME_DUMP=2` and an `PANELATOR_EXTRA_CA_FILE` that is
   not a CA certificate are refused.
 - The `hil` check passes on the implementation PR with
