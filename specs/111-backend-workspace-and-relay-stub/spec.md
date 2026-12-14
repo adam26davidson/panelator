@@ -165,7 +165,7 @@ it.
   then it is answered 503 and no WebSocket is opened. Each connection is
   independent: its own traffic, its own counters, its own number `conn`,
   counted from 1 in the order of acceptance and never reused in a run.
-- AC-8. **Liveness.** The stub sends a WebSocket ping on each connection
+- AC-8. Amended by [269-relay-stub-completes-the-closing-handshake](../269-relay-stub-completes-the-closing-handshake/spec.md) AC-1 and AC-2: the stub completes the closing handshake whichever side closes, answering a peer's close and waiting a bounded time for the peer's answer to its own. **Liveness.** The stub sends a WebSocket ping on each connection
   every 10 seconds and answers a ping with a pong. Given no frame of any
   kind (data, ping or pong) has arrived on a connection for 30 seconds, then
   the stub closes it and emits `disconnected` with reason `timeout`. Given
@@ -296,7 +296,7 @@ it.
   before, and the required check stays `test`, so a failing backend check
   blocks a merge. It adds no secret, no permission and no trigger, and any
   third-party action it adds is pinned by commit SHA.
-- AC-20. **Documents.** `backend/README.md` says how to run the checks and
+- AC-20. Amended by [269-relay-stub-completes-the-closing-handshake](../269-relay-stub-completes-the-closing-handshake/spec.md) AC-4: the README also tells a harness to read or redirect stdout for the whole run, and says the stub completes the closing handshake. **Documents.** `backend/README.md` says how to run the checks and
   what a developer needs installed (the pinned toolchain, `cargo-nextest`
   and `cargo-deny` at the versions CI pins). `backend/crates/relay/README.md`
   gives the commands of section 6, every option with its range and default,
