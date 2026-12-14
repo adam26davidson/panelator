@@ -33,6 +33,8 @@ export interface HilResult {
 }
 
 export const LOG_LIMIT = 32 * 1024;
+/** GitHub's limit on a check run's output.text and output.summary, in characters. */
+export const OUTPUT_LIMIT = 65535;
 
 export function emptyBoard(status: BoardStatus): BoardFields {
   return { status, firmware_sha: null, uptime_s: null, resets: null, free_heap: null, free_psram: null };
@@ -67,4 +69,27 @@ export function schemaErrors(result: unknown): string | null {
     };
   }
   return validator(result) ? null : lastErrors;
+}
+
+/** The harness failure of spec 106 AC-11. */
+export function harnessFailure(
+  sha: string, kind: Kind, runId: number, message: string, board: BoardFields = emptyBoard("ok"),
+): HilResult {
+  return {
+    outcome: "fail", kind, sha, run_id: runId, board,
+    tests: [{ name: "harness", status: "fail", duration_ms: 0, message }], reason: message, log: "",
+  };
+}
+
+/** The result with its JSON at most OUTPUT_LIMIT characters (spec 258 AC-2): the log is cut further, else it becomes a harness failure. */
+export function fitResult(result: HilResult): HilResult {
+  if (JSON.stringify(result).length <= OUTPUT_LIMIT) return result;
+  for (let limit = LOG_LIMIT; limit > 0; limit -= 1024) {
+    const cut = { ...result, log: cutLog(result.log, limit) };
+    if (JSON.stringify(cut).length <= OUTPUT_LIMIT) return cut;
+  }
+  const bare = { ...result, log: "" };
+  const n = JSON.stringify(bare).length;
+  if (n <= OUTPUT_LIMIT) return bare;
+  return harnessFailure(result.sha, result.kind, result.run_id, `the result is ${n} characters, over the check run's ${OUTPUT_LIMIT.toLocaleString("en-US")}`, result.board);
 }

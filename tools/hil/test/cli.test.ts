@@ -16,7 +16,18 @@ function setup(scripts: string[][], env: Record<string, string> = {}) {
   const serial = new FakeSerial(clock, scripts);
   const reqs: Req[] = [];
   const out: string[] = [];
+  const sleeps: number[] = [];
+  const realSleep = clock.sleep;
+  clock.sleep = async (ms: number) => { sleeps.push(ms); await realSleep(ms); };
+  /** Scripted answers to PATCH requests, consumed in order: a status, or "throw"; none left means 200. */
+  const patches: Array<number | "throw"> = [];
   const fakeFetch = (async (url: string, init: RequestInit) => {
+    if (init.method === "PATCH" && patches.length > 0) {
+      reqs.push({ method: "PATCH", url, body: JSON.parse(init.body as string), auth: null });
+      const next = patches.shift()!;
+      if (next === "throw") throw new Error("socket hang up");
+      return new Response("nope", { status: next });
+    }
     reqs.push({ method: init.method!, url, body: JSON.parse(init.body as string), auth: (init.headers as Record<string, string>).authorization ?? null });
     return new Response(JSON.stringify({ id: 4242 }), { status: 200 });
   }) as unknown as typeof fetch;
@@ -29,7 +40,7 @@ function setup(scripts: string[][], env: Record<string, string> = {}) {
     listPorts: () => ["usb-1a86_USB_Serial-if00-port0"], portExists: () => true, isAlive: () => true,
   };
   const flags = ["--sha", SHA, "--result", join(dir, "hil-result.json"), "--state", join(dir, "check-run.json")];
-  return { dir, deps, flasher, serial, reqs, out, flags };
+  return { dir, deps, flasher, serial, reqs, out, flags, sleeps, patches, clock };
 }
 
 describe("the check run (AC-10)", () => {
@@ -109,24 +120,102 @@ describe("the check run (AC-10)", () => {
   });
 });
 
-describe("complete-failed (AC-11)", () => {
-  it("does nothing when a result was written", async () => {
-    const t = setup([]);
-    writeFileSync(join(t.dir, "hil-result.json"), "{}");
+describe("complete-failed (AC-11, spec 258)", () => {
+  const resultPath = (t: { dir: string }) => join(t.dir, "hil-result.json");
+  const statePath = (t: { dir: string }) => join(t.dir, "check-run.json");
+  const tellsHarness = (t: ReturnType<typeof setup>, i: number) => JSON.parse(t.reqs[i]!.body.output.text) as HilResult;
+
+  it("after a completed run the state is marked and complete-failed sends nothing", async () => {
+    const t = setup([bootLines(SHA)]);
+    await main(["start", ...t.flags], t.deps);
+    expect(await main(["run", ...t.flags, "--build-dir", makeBuild(), "--relay-stub", "stub"], t.deps)).toBe(0);
+    expect(JSON.parse(readFileSync(statePath(t), "utf8"))).toEqual({ id: 4242, name: "hil", sha: SHA, completed: true });
+    const before = t.reqs.length;
+    const file = readFileSync(resultPath(t), "utf8");
     expect(await main(["complete-failed", ...t.flags], t.deps)).toBe(0);
-    expect(t.reqs).toEqual([]);
+    expect(t.reqs).toHaveLength(before);
+    expect(readFileSync(resultPath(t), "utf8")).toBe(file);
   });
-  it("completes the started check as a failed 'harness' when no result exists", async () => {
+  it("a run whose PATCH fails four times exits 1 and leaves the state unmarked; complete-failed then completes from the file", async () => {
+    const t = setup([bootLines(SHA)]);
+    await main(["start", ...t.flags], t.deps);
+    t.patches.push(503, 503, 503, 503);
+    expect(await main(["run", ...t.flags, "--build-dir", makeBuild(), "--relay-stub", "stub"], t.deps)).toBe(1);
+    expect(t.sleeps).toEqual([5000, 15000, 45000]);
+    expect(t.out.at(-1)).toMatch(/^hil: the check run was not completed: PATCH \/check-runs\/4242: 503 nope/);
+    expect(JSON.parse(readFileSync(statePath(t), "utf8")).completed).toBeUndefined();
+    const file = readFileSync(resultPath(t), "utf8");
+    const before = t.reqs.length;
+    expect(await main(["complete-failed", ...t.flags], t.deps)).toBe(0);
+    expect(t.reqs).toHaveLength(before + 1);
+    const patch = t.reqs.at(-1)!;
+    expect(patch.method).toBe("PATCH");
+    expect(patch.body.output.text).toBe(file);
+    expect(patch.body.conclusion).toBe(JSON.parse(file).outcome === "pass" ? "success" : "failure");
+    expect(JSON.parse(readFileSync(statePath(t), "utf8")).completed).toBe(true);
+    expect(t.out.at(-1)).toBe(`hil: ${JSON.parse(file).outcome} (completed by the last step)`);
+  });
+  it.each([
+    ["missing", undefined, "the harness wrote no hil-result.json"],
+    ["not JSON", "not json", "hil-result.json is not a valid result: "],
+    ["invalid", "{}", "hil-result.json is not a valid result: "],
+  ])("a %s result file gives the harness failure and exit 1", async (_n, content, message) => {
     const t = setup([]);
     await main(["start", ...t.flags], t.deps);
+    if (content !== undefined) writeFileSync(resultPath(t), content);
     expect(await main(["complete-failed", ...t.flags], t.deps)).toBe(1);
     expect(t.reqs[1]!.body).toMatchObject({ conclusion: "failure", output: { title: "hil: fail" } });
-    const r = JSON.parse(t.reqs[1]!.body.output.text) as HilResult;
+    const r = tellsHarness(t, 1);
     expect(schemaErrors(r)).toBeNull();
     expect(r.tests[0]!.name).toBe("harness");
-    expect(existsSync(join(t.dir, "hil-result.json"))).toBe(true);
+    expect(r.tests[0]!.message!.startsWith(message)).toBe(true);
+    expect(readFileSync(resultPath(t), "utf8")).toBe(t.reqs[1]!.body.output.text);
+    expect(JSON.parse(readFileSync(statePath(t), "utf8")).completed).toBe(true);
+  });
+  it("completes the check it creates when there is no state file", async () => {
+    const t = setup([]);
+    expect(await main(["complete-failed", ...t.flags], t.deps)).toBe(1);
+    expect(t.reqs.map((r) => r.method)).toEqual(["POST", "PATCH"]);
+  });
+  it("a 422 on the file's result is followed by a PATCH of the harness failure naming it", async () => {
+    const t = setup([bootLines(SHA)]);
+    await main(["start", ...t.flags], t.deps);
+    t.patches.push(503, 503, 503, 503);
+    await main(["run", ...t.flags, "--build-dir", makeBuild(), "--relay-stub", "stub"], t.deps);
+    t.patches.push(422);
+    expect(await main(["complete-failed", ...t.flags], t.deps)).toBe(1);
+    const r = tellsHarness(t, t.reqs.length - 1);
+    expect(r.tests[0]!.message).toBe("GitHub refused the result: 422 nope");
+    expect(JSON.parse(readFileSync(statePath(t), "utf8")).completed).toBe(true);
+  });
+  it("a refusal of the harness failure too exits 1 with the state unmarked", async () => {
+    const t = setup([]);
+    await main(["start", ...t.flags], t.deps);
+    writeFileSync(resultPath(t), JSON.stringify({ ...JSON.parse(JSON.stringify(tellsHarnessSample(t))) }));
+    t.patches.push(422, 422);
+    expect(await main(["complete-failed", ...t.flags], t.deps)).toBe(1);
+    expect(t.out.at(-1)).toMatch(/^hil: the check run was not completed: /);
+    expect(JSON.parse(readFileSync(statePath(t), "utf8")).completed).toBeUndefined();
+  });
+  it("a result over GitHub's limit is posted cut, equal to the file", async () => {
+    const t = setup([bootLines(SHA)]);
+    t.deps.hardware.serial = new FakeSerial(t.clock, [[...bootLines(SHA), ...Array.from({ length: 800 }, () => "\u001b[0;32m".repeat(10) + "x".repeat(10))]]);
+    await main(["start", ...t.flags], t.deps);
+    await main(["run", ...t.flags, "--build-dir", makeBuild(), "--relay-stub", "stub"], t.deps);
+    const text: string = t.reqs[1]!.body.output.text;
+    expect(text.length).toBeLessThanOrEqual(65535);
+    expect(text).toBe(readFileSync(resultPath(t), "utf8"));
+    expect(schemaErrors(JSON.parse(text))).toBeNull();
   });
 });
+
+function tellsHarnessSample(t: { dir: string }): HilResult {
+  return {
+    outcome: "fail", kind: "pr", sha: SHA, run_id: 77,
+    board: { status: "ok", firmware_sha: null, uptime_s: null, resets: null, free_heap: null, free_psram: null },
+    tests: [{ name: "x", status: "fail", duration_ms: 0, message: "m" }], reason: "m", log: t.dir ? "" : "",
+  };
+}
 
 describe("restore (AC-13)", () => {
   it("flashes the last-good image, prints the banner's commit and exits 0", async () => {

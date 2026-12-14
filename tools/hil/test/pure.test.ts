@@ -6,7 +6,8 @@ import { parseBanner, parseStatus } from "../src/lines.ts";
 import { acquireLock, LockTimeout, type Clock } from "../src/lock.ts";
 import { readLastGood, storeLastGood, cacheDir } from "../src/last-good.ts";
 import { findPort } from "../src/port.ts";
-import { cutLog, emptyBoard, schemaErrors, type HilResult } from "../src/result.ts";
+import { fitSummary, completeCheck, CheckError, type CheckApi } from "../src/check.ts";
+import { cutLog, emptyBoard, fitResult, OUTPUT_LIMIT, schemaErrors, type HilResult } from "../src/result.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const tmp = () => mkdtempSync(join(tmpdir(), "hil-"));
@@ -150,5 +151,97 @@ describe("the last-good image", () => {
   it("reads the cache from PANELATOR_HIL_CACHE", () => {
     expect(cacheDir({ PANELATOR_HIL_CACHE: "/x" })).toBe("/x");
     expect(cacheDir({})).toMatch(/\.cache\/panelator-hil$/);
+  });
+});
+
+const sample = (over: Partial<HilResult> = {}): HilResult => ({
+  outcome: "pass", kind: "pr", sha: SHA, run_id: 1, board: emptyBoard("ok"),
+  tests: [{ name: "boot-banner", status: "pass", duration_ms: 1 }], log: "", ...over,
+});
+
+describe("fitResult (spec 258 AC-2)", () => {
+  it("returns a small result unchanged", () => {
+    const r = sample({ log: "a\nb\n" });
+    expect(fitResult(r)).toBe(r);
+  });
+  it("cuts an escaped log to a line-boundary tail so the JSON fits", () => {
+    const line = "\u001b".repeat(10) + "\n";
+    const log = line.repeat(Math.floor(30000 / line.length));
+    expect(Buffer.byteLength(log)).toBeLessThan(32768);
+    const r = sample({ log });
+    expect(JSON.stringify(r).length).toBeGreaterThan(OUTPUT_LIMIT);
+    const fitted = fitResult(r);
+    expect(JSON.stringify(fitted).length).toBeLessThanOrEqual(OUTPUT_LIMIT);
+    expect(schemaErrors(fitted)).toBeNull();
+    expect(fitted.log.length).toBeGreaterThan(0);
+    expect(fitted.log.startsWith(line)).toBe(true);
+    expect(log.endsWith(fitted.log)).toBe(true);
+  });
+  it("becomes the harness failure when an empty log is still too long", () => {
+    const r = sample({ tests: [{ name: "t", status: "fail", duration_ms: 1, message: "m".repeat(70000) }], outcome: "fail" });
+    const fitted = fitResult(r);
+    const n = JSON.stringify({ ...r, log: "" }).length;
+    expect(fitted.tests).toHaveLength(1);
+    expect(fitted.tests[0]).toMatchObject({ name: "harness", status: "fail", message: `the result is ${n} characters, over the check run's 65,535` });
+    expect(fitted).toMatchObject({ outcome: "fail", log: "", sha: SHA, run_id: 1 });
+    expect(schemaErrors(fitted)).toBeNull();
+  });
+});
+
+describe("fitSummary (spec 258 AC-2)", () => {
+  it("cuts at a line and names the cut lines", () => {
+    const lines = Array.from({ length: 3000 }, (_, i) => `test-${i}: pass (${"y".repeat(40)})`);
+    const out = fitSummary(lines.join("\n"));
+    expect(out.length).toBeLessThanOrEqual(OUTPUT_LIMIT);
+    const parts = out.split("\n");
+    const last = parts.pop()!;
+    const k = lines.length - parts.length;
+    expect(last).toBe(`… ${k} more tests`);
+    expect(parts).toEqual(lines.slice(0, parts.length));
+    expect(out.length + lines[parts.length]!.length + 1).toBeGreaterThan(OUTPUT_LIMIT - 5);
+  });
+  it("leaves a short summary alone", () => expect(fitSummary("a\nb")).toBe("a\nb"));
+});
+
+describe("completeCheck retries (spec 258 AC-1)", () => {
+  function api(answers: Array<number | "throw">) {
+    const sleeps: number[] = [];
+    let n = 0;
+    const a: CheckApi = {
+      apiUrl: "https://x", repo: "o/r", token: "t",
+      sleep: async (ms) => { sleeps.push(ms); },
+      fetch: (async () => {
+        n++;
+        const next = answers.shift()!;
+        if (next === "throw") throw new Error("reset");
+        return new Response("body", { status: next });
+      }) as unknown as typeof fetch,
+    };
+    return { a, sleeps, count: () => n };
+  }
+  it("a 502 then a 200 completes after one wait", async () => {
+    const t = api([502, 200]);
+    await completeCheck(t.a, 1, sample());
+    expect(t.sleeps).toEqual([5000]);
+    expect(t.count()).toBe(2);
+  });
+  it("four 503s throw after waits of 5, 15 and 45 s", async () => {
+    const t = api([503, 503, 503, 503]);
+    await expect(completeCheck(t.a, 1, sample())).rejects.toMatchObject({ status: 503, message: expect.stringContaining("503 body") });
+    expect(t.sleeps).toEqual([5000, 15000, 45000]);
+    expect(t.count()).toBe(4);
+  });
+  it("retries a thrown fetch and a 429", async () => {
+    const t = api(["throw", 429, 200]);
+    await completeCheck(t.a, 1, sample());
+    expect(t.sleeps).toEqual([5000, 15000]);
+  });
+  it("a 422 throws after one request carrying the status", async () => {
+    const t = api([422]);
+    const e = await completeCheck(t.a, 1, sample()).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(CheckError);
+    expect((e as CheckError).status).toBe(422);
+    expect(t.count()).toBe(1);
+    expect(t.sleeps).toEqual([]);
   });
 });

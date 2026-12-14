@@ -574,6 +574,7 @@ describe("hil.yml (AC-8)", () => {
     expect(start).toBeLessThan(run);
     expect(failed).toBeGreaterThan(run);
     expect(steps[failed].if).toBe("always()");
+    expect(steps[failed].name).toBe("Complete the check unless the harness did");
     const install = runs.find((r) => r.includes("pnpm install"));
     expect(install).toContain("--filter @panelator/hil");
     const upload = steps.find((s) => s.uses?.startsWith("actions/upload-artifact"));

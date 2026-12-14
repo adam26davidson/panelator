@@ -1,15 +1,26 @@
 // The check run over the REST API (spec 106 AC-10), with the job's token.
-import type { HilResult } from "./result.ts";
+import { OUTPUT_LIMIT, type HilResult } from "./result.ts";
 
 export interface CheckApi {
   fetch: typeof fetch;
   apiUrl: string;
   repo: string;
   token: string;
+  sleep: (ms: number) => Promise<void>;
 }
 
-async function call(api: CheckApi, method: string, path: string, body: unknown): Promise<{ id: number }> {
-  const res = await api.fetch(`${api.apiUrl}/repos/${api.repo}${path}`, {
+/** A failed request; `status` is null when fetch threw. */
+export class CheckError extends Error {
+  constructor(message: string, readonly status: number | null, readonly body: string) {
+    super(message);
+    this.name = "CheckError";
+  }
+}
+
+const WAITS_MS = [5000, 15000, 45000];
+
+async function send(api: CheckApi, method: string, path: string, body: unknown): Promise<Response> {
+  return api.fetch(`${api.apiUrl}/repos/${api.repo}${path}`, {
     method,
     headers: {
       authorization: `Bearer ${api.token}`,
@@ -19,7 +30,14 @@ async function call(api: CheckApi, method: string, path: string, body: unknown):
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${(await res.text()).slice(0, 300)}`);
+}
+
+async function call(api: CheckApi, method: string, path: string, body: unknown): Promise<{ id: number }> {
+  const res = await send(api, method, path, body);
+  if (!res.ok) {
+    const text = (await res.text()).slice(0, 300);
+    throw new CheckError(`${method} ${path}: ${res.status} ${text}`, res.status, text);
+  }
   return (await res.json()) as { id: number };
 }
 
@@ -33,10 +51,41 @@ export function summaryOf(result: HilResult): string {
   return result.tests.map((t) => `${t.name}: ${t.status}${t.message ? ` (${t.message.replace(/\s+/g, " ")})` : ""}`).join("\n");
 }
 
+/** The summary at most OUTPUT_LIMIT characters: whole lines, then `… <k> more tests` (spec 258 AC-2). */
+export function fitSummary(summary: string): string {
+  if (summary.length <= OUTPUT_LIMIT) return summary;
+  const lines = summary.split("\n");
+  let used = 0;
+  let keep = 0;
+  for (let m = 0; m < lines.length; m++) {
+    used += lines[m]!.length + 1;
+    const tail = `… ${lines.length - m - 1} more tests`;
+    if (used + tail.length > OUTPUT_LIMIT) break;
+    keep = m + 1;
+  }
+  return [...lines.slice(0, keep), `… ${lines.length - keep} more tests`].join("\n");
+}
+
 export async function completeCheck(api: CheckApi, id: number, result: HilResult): Promise<void> {
-  await call(api, "PATCH", `/check-runs/${id}`, {
+  const path = `/check-runs/${id}`;
+  const body = {
     status: "completed",
     conclusion: result.outcome === "pass" ? "success" : "failure",
-    output: { title: `hil: ${result.outcome}`, summary: summaryOf(result), text: JSON.stringify(result) },
-  });
+    output: { title: `hil: ${result.outcome}`, summary: fitSummary(summaryOf(result)), text: JSON.stringify(result) },
+  };
+  for (let attempt = 0; ; attempt++) {
+    let failure: CheckError;
+    try {
+      const res = await send(api, "PATCH", path, body);
+      if (res.ok) return;
+      const text = (await res.text()).slice(0, 300);
+      failure = new CheckError(`PATCH ${path}: ${res.status} ${text}`, res.status, text);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      failure = new CheckError(`PATCH ${path}: ${msg}`, null, msg.slice(0, 300));
+    }
+    const passing = failure.status === null || failure.status === 429 || failure.status >= 500;
+    if (!passing || attempt >= WAITS_MS.length) throw failure;
+    await api.sleep(WAITS_MS[attempt]!);
+  }
 }

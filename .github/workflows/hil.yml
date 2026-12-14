@@ -151,7 +151,7 @@ jobs:
             args+=(--build-failed)
           fi
           node tools/hil/src/cli.ts run "${args[@]}"
-      - name: Complete the check when the harness wrote no result
+      - name: Complete the check unless the harness did
         if: always()
         run: node tools/hil/src/cli.ts complete-failed --sha "$SHA" --check-name "$CHECK_NAME"
       - uses: actions/upload-artifact@v4
