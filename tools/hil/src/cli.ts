@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { completeCheck, createCheck, type CheckApi } from "./check.ts";
+import { CheckError, completeCheck, createCheck, type CheckApi } from "./check.ts";
 import { Log } from "./board.ts";
 import { forRun, loadConfig } from "./config.ts";
 import { dockerHardware } from "./docker.ts";
@@ -14,7 +14,7 @@ import { netFilePath, readNetFile, writeNvsImage, type NvsGenerator } from "./ne
 import { nvsPartition } from "./partition-table.ts";
 import { processRelayRig, type RelayRig } from "./relay-stub.ts";
 import { restoreLastGood, type Hardware } from "./restore.ts";
-import { emptyBoard, schemaErrors, type HilResult } from "./result.ts";
+import { fitResult, harnessFailure, schemaErrors, type HilResult } from "./result.ts";
 import { deriveKind, runHil } from "./run.ts";
 
 export interface CliDeps {
@@ -59,18 +59,26 @@ function api(deps: CliDeps): CheckApi {
     apiUrl: deps.env.GITHUB_API_URL || "https://api.github.com",
     repo: need(deps.env, "GITHUB_REPOSITORY"),
     token: need(deps.env, "GITHUB_TOKEN"),
+    sleep: (ms) => deps.clock.sleep(ms),
   };
 }
 
-function harnessFailure(sha: string, kind: HilResult["kind"], runId: number, message: string): HilResult {
-  return {
-    outcome: "fail", kind, sha, run_id: runId, board: emptyBoard("ok"),
-    tests: [{ name: "harness", status: "fail", duration_ms: 0, message }], reason: message, log: "",
-  };
+interface State { id: number; name?: string; sha?: string; completed?: boolean }
+
+function readState(path: string): State {
+  return JSON.parse(readFileSync(path, "utf8")) as State;
 }
+
+/** Records in the state file that the check run was completed (spec 258 AC-3). */
+function markCompleted(path: string, id: number, name: string, sha: string): void {
+  const old = existsSync(path) ? readState(path) : { id };
+  writeFileSync(path, JSON.stringify({ ...old, id, name: old.name ?? name, sha: old.sha ?? sha, completed: true }));
+}
+
+const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 async function checkId(deps: CliDeps, statePath: string, name: string, sha: string): Promise<number> {
-  if (existsSync(statePath)) return (JSON.parse(readFileSync(statePath, "utf8")) as { id: number }).id;
+  if (existsSync(statePath)) return readState(statePath).id;
   const id = await createCheck(api(deps), name, sha);
   writeFileSync(statePath, JSON.stringify({ id, name, sha }));
   return id;
@@ -183,27 +191,73 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
           writeResult: (r) => {
             const errors = schemaErrors(r);
             if (errors) throw new Error(`the result does not validate against hil-result.json: ${errors}`);
-            writeFileSync(values.result, JSON.stringify(r));
+            const fitted = fitResult(r);
+            const fitErrors = schemaErrors(fitted);
+            if (fitErrors) throw new Error(`the result does not validate against hil-result.json: ${fitErrors}`);
+            writeFileSync(values.result, JSON.stringify(fitted));
           },
         },
       );
     } catch (e) {
-      result = harnessFailure(sha, kind, runId, e instanceof Error ? e.message : String(e));
-      writeFileSync(values.result, JSON.stringify(result));
+      result = harnessFailure(sha, kind, runId, errText(e));
     }
-    await completeCheck(api(deps), id, result);
+    result = fitResult(result);
+    writeFileSync(values.result, JSON.stringify(result));
+    try {
+      await completeCheck(api(deps), id, result);
+    } catch (e) {
+      deps.out(`hil: the check run was not completed: ${errText(e)}`);
+      return 1;
+    }
+    markCompleted(values.state, id, values["check-name"], sha);
     deps.out(`hil: ${result.outcome}`);
     return result.outcome === "pass" ? 0 : 1;
   }
 
   if (command === "complete-failed") {
-    if (existsSync(values.result)) return 0;
-    const id = await checkId(deps, values.state, values["check-name"], sha);
-    const result = harnessFailure(sha, kind, runId, "the harness wrote no hil-result.json");
-    writeFileSync(values.result, JSON.stringify(result));
-    await completeCheck(api(deps), id, result);
-    deps.out("hil: fail (the harness wrote no result)");
-    return 1;
+    if (existsSync(values.state) && readState(values.state).completed === true) return 0;
+    const name = values["check-name"];
+    const id = await checkId(deps, values.state, name, sha);
+    const failWith = async (message: string): Promise<number> => {
+      const failure = fitResult(harnessFailure(sha, kind, runId, message));
+      writeFileSync(values.result, JSON.stringify(failure));
+      try {
+        await completeCheck(api(deps), id, failure);
+      } catch (e) {
+        deps.out(`hil: the check run was not completed: ${errText(e)}`);
+        return 1;
+      }
+      markCompleted(values.state, id, name, sha);
+      deps.out(`hil: fail (${message})`);
+      return 1;
+    };
+    let written: HilResult | undefined;
+    let invalid = "the harness wrote no hil-result.json";
+    if (existsSync(values.result)) {
+      try {
+        const parsed: unknown = JSON.parse(readFileSync(values.result, "utf8"));
+        const errors = schemaErrors(parsed);
+        if (errors) invalid = `hil-result.json is not a valid result: ${errors}`;
+        else written = parsed as HilResult;
+      } catch (e) {
+        invalid = `hil-result.json is not a valid result: ${errText(e)}`;
+      }
+    }
+    if (!written) return failWith(invalid);
+    const fitted = fitResult(written);
+    if (fitted !== written) writeFileSync(values.result, JSON.stringify(fitted));
+    try {
+      await completeCheck(api(deps), id, fitted);
+    } catch (e) {
+      if (e instanceof CheckError && e.status !== null && e.status >= 400 && e.status < 500 && e.status !== 429) {
+        return failWith(`GitHub refused the result: ${e.status} ${e.body}`);
+      }
+      deps.out(`hil: the check run was not completed: ${errText(e)}`);
+      return 1;
+    }
+    markCompleted(values.state, id, name, sha);
+    deps.out(`hil: ${fitted.outcome} (completed by the last step)`);
+    return 0;
   }
 
   if (command === "net-config") return netConfig(deps, values, ports);
