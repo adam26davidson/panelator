@@ -184,7 +184,7 @@ iPhone-class, an iPad-class and a laptop width)*.
 
 **The gate and the parked issues**
 
-- AC-7. **Three sizes in the gate.** `uiDesignGate` requires, for each named
+- AC-7. Amended by [273-ui-domain-spec-declares-no-screens](../273-ui-domain-spec-declares-no-screens/spec.md) AC-3: the gate passes a UI-domain spec whose UI design section says `Screens: none`, asking for no story, token prototype or PNG. **Three sizes in the gate.** `uiDesignGate` requires, for each named
   screen, `<screen>.png`, `<screen>.mobile.png` and `<screen>.tablet.png`,
   and a story or token prototype as today; its label constant and the "spec
   E will provide" text are removed, and its failure is a reason for AC-1,
