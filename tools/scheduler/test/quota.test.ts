@@ -221,7 +221,7 @@ describe("the quota book", () => {
     for (let i = 0; i < 12; i++) await observeRun(paths, usage({ cost_usd: 4, started_at: "2026-10-29T01:00:00Z" }), ok, at("2026-10-29T01:00:00Z"));
     await observeRun(paths, usage({ cost_usd: 1, started_at: "2026-10-29T05:01:00Z" }), ok, at("2026-10-29T05:01:00Z"));
     // Spec 260 AC-3: the window replaces only the lowest sample.
-    expect((await readBook(paths)).capacity).toEqual([3, 52]);
+    expect((await readBook(paths)).capacity).toEqual([52, 3]);
   });
 
   it("defers a stage at most once per window (AC-8)", async () => {
@@ -315,7 +315,17 @@ describe("the quota book", () => {
     const { writeFileSync: w } = await import("node:fs");
     w(p2.quota, JSON.stringify({ capacity: [45, 40, 42, 44, 41], capacity_rule: 2, window: { start, end: "2026-10-29T05:00:00Z", spent_usd: 91.86, sampled: false } }));
     await observeRun(p2, usage({ started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
-    expect((await readBook(p2)).capacity).toEqual([41, 42, 44, 45, 91.86]);
+    expect((await readBook(p2)).capacity).toEqual([45, 91.86, 42, 44, 41]);
+  });
+
+  it("keeps the samples chronological so the next sample drops the oldest (spec 260 AC-3)", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const start = "2026-10-29T00:00:00Z";
+    writeFileSync(paths.quota, JSON.stringify({ capacity: [45, 40, 41, 42, 44], capacity_rule: 2, window: { start, end: "2026-10-29T05:00:00Z", spent_usd: 46, sampled: false } }));
+    await observeRun(paths, usage({ started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
+    expect((await readBook(paths)).capacity).toEqual([45, 46, 41, 42, 44]);
+    await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: "2026-10-29T06:01:00Z" }), SESS("11am"), at("2026-10-29T06:01:00Z"));
+    expect((await readBook(paths)).capacity.slice(0, 4)).toEqual([46, 41, 42, 44]);
   });
 
   it("drops capacity samples of the old rule once (spec 260 AC-4)", async () => {

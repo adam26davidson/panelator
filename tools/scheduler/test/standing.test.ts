@@ -324,6 +324,17 @@ describe('a standing agent leaves no run in flight in the quota book (spec 260 A
   expect(seen[0]).toHaveProperty(['agent:'+AGENT+'|'+AGENT]);
   expect(t.inFlight()).toEqual({});
  },30000);
+ it('releases the decision\'s entry when the input build throws',async()=>{
+  const t=await world([{summary:'never'}]);
+  const seen:Record<string,unknown>[]=[];
+  // The filer's input build reads GitHub; its read fails after the launch decision.
+  t.w.registry[AGENT]={...t.w.registry[AGENT]!,output:'filer-result'} as never;
+  t.w.deps.gh={...t.w.deps.gh,listOpenIssuesByAuthor:async()=>{seen.push(t.inFlight());throw new Error('GitHub 502');}} as never;
+  await t.wake().catch(()=>{});
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen[0]).toHaveProperty(['agent:'+AGENT+'|'+AGENT]);
+  expect(t.inFlight()).toEqual({});
+ },30000);
  it('leaves none after a run that started and ended',async()=>{
   const t=await world([{summary:'all well'}]);
   await t.wake();

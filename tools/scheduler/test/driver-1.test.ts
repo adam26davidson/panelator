@@ -336,6 +336,45 @@ describe("driver: quota (spec 013)", () => {
       expect(inFlight(w.paths)).toEqual({});
     }, 60_000);
 
+    it("leaves no in-flight entry after a rebase_conflict return (AC-1)", async () => {
+      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      const wt = w.claim.worktree;
+      const base = git(wt, "rev-parse", "HEAD").trim();
+      writeFileSync(join(wt, "a.txt"), "pr\n");
+      git(wt, "add", "-A");
+      git(wt, "commit", "-q", "-m", "pr change");
+      git(wt, "push", "-q", "origin", "HEAD:refs/heads/spec-7");
+      const prHead = git(wt, "rev-parse", "HEAD").trim();
+      git(w.pair.repo, "checkout", "-q", base);
+      writeFileSync(join(w.pair.repo, "a.txt"), "main\n");
+      git(w.pair.repo, "add", "-A");
+      git(w.pair.repo, "commit", "-q", "-m", "main change");
+      git(w.pair.repo, "push", "-q", "origin", "HEAD:refs/heads/main");
+      const c = at(w.claim, { stage: "review", pr: { number: 9, head_sha: prHead } });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.logs).toContainEqual(expect.objectContaining({ kind: "transition", event: "rebase_conflict", stage: "fix" }));
+      expect(r.claim.state).toMatchObject({ stage: "fix", conflictPending: true });
+      expect(w.adapter.ran).toEqual([]);
+      expect(inFlight(w.paths)).toEqual({});
+    }, 60_000);
+
+    it("leaves no in-flight entry when a GitHub read throws after the rebase (AC-1)", async () => {
+      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      const request = w.deps.gh.octokit.request.bind(w.deps.gh.octokit);
+      let seen: Record<string, unknown> | null = null;
+      (w.deps.gh.octokit as unknown as { request: unknown }).request = async (route: string, ...rest: unknown[]) => {
+        if (route.startsWith("GET /repos/{owner}/{repo}/issues/{issue_number}") && !route.endsWith("comments")) { seen = inFlight(w.paths); throw new Error("GitHub 502"); }
+        return (request as (r: string, ...a: unknown[]) => unknown)(route, ...rest);
+      };
+      const c = at(w.claim, { stage: "plan" });
+      await writeClaim(w.paths, c);
+      await expect(step(w.deps, c)).rejects.toThrow(/502/);
+      expect(seen).toHaveProperty(["issue:7|plan"]);
+      expect(w.adapter.ran).toEqual([]);
+      expect(inFlight(w.paths)).toEqual({});
+    }, 60_000);
+
     it("marks a launch wait with quota: true on the stage_failed and its transition (AC-10)", async () => {
       const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
       writeFileSync(w.paths.quota, JSON.stringify({ limits: { claude: { key: "claude", scope: "session", resets_at: "2026-10-29T07:10:00.000Z", source: "stated", reason: SESSION, hit_at: "2026-10-29T02:59:00.000Z", run_id: "x" } } }));

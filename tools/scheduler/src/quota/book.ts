@@ -132,7 +132,8 @@ function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Prom
     const book = await readBook(paths);
     if (book.capacity_rule !== CAPACITY_RULE) {
       // Spec 260 AC-4: samples taken under the old rule are dropped once.
-      log?.({ kind: "quota-capacity-reset", dropped: book.capacity });
+      // A caller with no log (the runner, a release) still leaves the line: the service log is its stderr.
+      (log ?? ((r) => process.stderr.write(`${JSON.stringify({ at: new Date().toISOString(), ...r })}\n`)))({ kind: "quota-capacity-reset", dropped: book.capacity });
       book.capacity = [];
       book.capacity_rule = CAPACITY_RULE;
     }
@@ -174,7 +175,8 @@ function closeWindow(book: Book): void {
   const lowest = Math.min(...book.capacity);
   if (w.spent_usd > lowest) {
     const i = book.capacity.indexOf(lowest);
-    book.capacity = [...book.capacity.slice(0, i), ...book.capacity.slice(i + 1), w.spent_usd].sort((a, b) => a - b);
+    // In place: the list stays chronological, so `push` still drops the oldest sample.
+    book.capacity = book.capacity.map((c, j) => (j === i ? w.spent_usd : c));
   }
 }
 
