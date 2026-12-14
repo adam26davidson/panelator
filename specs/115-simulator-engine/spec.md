@@ -212,7 +212,7 @@ are spec 112's.
   replaces the buffer. A string or buffer argument outside the memory is a
   trap: the import throws, the export call does not return, and the run
   ends (AC-7).
-- AC-7. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: no run ends on a memory limit, because the browser bounds the growth of every module that loads. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-4: a panel is 1 to 16384 a side and a placement 1 to 4096, and `createScene` and `readScene` refuse a scene outside them. **A scene: stepping and composition.** `createScene` takes a panel
+- AC-7. Amended by [271-engine-declarations-on-each-placement-instance](../271-engine-declarations-on-each-placement-instance/spec.md) AC-1: `createScene` also calls the four declarations on each placement's instance before any `pn_init`, and fails as spec 271 AC-2 and AC-3 say, with no tick, when one of them fails. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: no run ends on a memory limit, because the browser bounds the growth of every module that loads. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-4: a panel is 1 to 16384 a side and a placement 1 to 4096, and `createScene` and `readScene` refuse a scene outside them. **A scene: stepping and composition.** `createScene` takes a panel
   (`width`, `height`, each any positive integer), the two fonts, the
   assets (name, width, height, frame count, bytes; the length must be
   their product times 3), the placements (a loaded module, `x`, `y`,

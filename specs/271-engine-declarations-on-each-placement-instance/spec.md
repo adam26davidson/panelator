@@ -2,7 +2,7 @@
 
 Status: written 2026-12-14 for issue #540; a spec derived from its parent
 design needs no maintainer approval (delivery-system design section 11).
-Marks [spec 115](../115-simulator-engine/spec.md) AC-3 and section 4
+Marks [spec 115](../115-simulator-engine/spec.md) AC-3, AC-7 and section 4
 (amended; spec 115 is built, issue #435 closed).
 Class: bug. Domain: backend *(agent's call, as in
 [spec 116](../116-widget-abi-host-rules/spec.md),
@@ -249,7 +249,7 @@ Changed:
   text if the scene builder shares them; what loading does is unchanged
   (AC-4).
 - `web/simulator/README.md`: the sentence of AC-6.
-- `specs/115-simulator-engine/spec.md`: the marks on AC-3 and section 4,
+- `specs/115-simulator-engine/spec.md`: the marks on AC-3, AC-7 and section 4,
   written by this spec's PR.
 
 The engine's public surface is unchanged: no export is added, removed or
