@@ -280,12 +280,41 @@ criteria with the fakes of spec 070 section 3.
   after a merge that changes `tools/scheduler/`). Given build 1's run, then it records one
   finding (process-spec 4.2) that the filer files with `corrects:
   specs/255-soak-reset-count-survives-reflash/spec.md` (spec 200 AC-4),
-  naming build 2's criteria and files as section 4 lists them; the issue
-  so filed (build 2) is built once issue #508 is closed, and its PR
+  naming build 2's criteria and files as section 4 lists them and asking
+  the filer to file build 2 with `blocked_by: [508]` (spec 066), so that
+  its chain does not start before build 1 has merged and #508 is closed.
+  The correction rule's condition that the corrected spec be built (its
+  building issue closed) is then met when the block lifts: the filer sets
+  `corrects` together with the block, and the spec stage returns the
+  `correction` verdict (spec 200 AC-3) once the block has lifted. Build 2's PR
   carries the criteria and files that section 4 lists under build 2; its
   own `hil` check then posts results with `before`, and `main`'s scheduler
   validates them against a schema that has it. Neither build adds a
   switch that stages the other's behaviour.
+- AC-9. **The harness's tests never use the rig's cache** (build 2).
+  *(agent's call)* Given the suite runs on the rig's host, where the default
+  cache `~/.cache/panelator-hil` holds the real board lock, last-good image
+  and carried count and the default network file
+  `~/.config/panelator-hil/rig-net.json` the rig's real one, then every
+  harness test that runs `runHil`, the restore command or the `net-config`
+  command, or reads or writes the carried count or the board lock, passes a
+  cache directory made for it under the system temporary directory
+  (`PANELATOR_HIL_CACHE` in the env it passes, or the cache option it
+  passes) and, for `net-config`, a network file there
+  (`PANELATOR_HIL_NET`). Given the process's own environment
+  (`process.env.VITEST`, which vitest sets in every test worker) has
+  `VITEST` set and the env passed to the cache's resolver
+  (`tools/hil/src/last-good.ts`) or the network file's resolver
+  (`tools/hil/src/net-config.ts`) has its variable unset, then the resolver
+  throws, naming the variable to set, instead of returning the home default;
+  given the variable is set, it returns it, and outside vitest the defaults
+  are unchanged. The guard reads `process.env`, not the passed env, because
+  tests pass hand-made env objects. The expectation in
+  `tools/hil/test/pure.test.ts` that `cacheDir({})` returns the home default
+  changes to the throw (and the home default is checked with `VITEST` unset
+  for the test). The guard lives in the harness, not in a test setup file,
+  because the root `vitest.config.ts` runs every package's tests and a
+  per-package config is not loaded.
 
 ## 4. Interfaces and files
 
@@ -310,8 +339,7 @@ did. So the work lands in two builds, in this order:
   already closes the issue's first case (AC-6 case 1).
 - **Build 2, a correction issue of this spec: the harness.** AC-1,
   AC-2, AC-3, the harness half of AC-4 (the harness publishes `before`, and
-  runs of an older harness), the harness half of AC-6, AC-7, and section
-  6's rule on the tests' cache. Files: those listed below under "Harness"
+  runs of an older harness), the harness half of AC-6, AC-7 and AC-9. Files: those listed below under "Harness"
   and "Documents". It takes the correction track (spec 200) on this spec: once issue #508 is closed this spec is built, every change
   build 2 needs is code, tests or documents that make `main` do what this
   spec's criteria already ask, and this section names every sensitive
@@ -350,7 +378,7 @@ Harness (`tools/hil/`, sensitive path):
   scripted status line before the flash.
 - `tools/hil/src/last-good.ts` (the cache's resolver) and
   `tools/hil/src/net-config.ts` (the network file's resolver): the guard
-  of section 6, refusing the home defaults under the test runner.
+  of AC-9, refusing the home defaults under the test runner.
 
 Scheduler (`tools/scheduler/`, sensitive path):
 
@@ -428,31 +456,12 @@ other than its README, `agents/`, `tools/scheduler/src/firmware/promote.ts`
 
 `pnpm test` from the repository root passes, in each build, with that
 build's items below (build 1: the scheduler and schema items; build 2: the
-`tools/hil/test/` items and the cache rule).
+`tools/hil/test/` items and AC-9).
 
-- **The harness's tests never use the rig's cache.** *(agent's call)* The
-  suite runs on the rig's host, where the default cache
-  `~/.cache/panelator-hil` holds the real board lock, last-good image and
-  carried count, and the default network file
-  `~/.config/panelator-hil/rig-net.json` the rig's real one. A test that
-  reached them would take the board job's lock (and fail, or stall the
-  job, while the job holds it) and overwrite the carried count the soak
-  depends on, so this is a correctness rule of build 2, not a style point.
-  Every test that runs `runHil`, the restore command or the `net-config`
-  command, or reads or writes the carried count or the board lock, passes
-  a cache directory made for it under the system temporary directory
-  (`PANELATOR_HIL_CACHE` in the env it passes, or the cache option it
-  passes) and, for `net-config`, a network file there (`PANELATOR_HIL_NET`).
-  As a guard for a test that forgets, the harness's two resolvers (the
-  cache's in `tools/hil/src/last-good.ts`, the network file's in
-  `tools/hil/src/net-config.ts`) throw, naming the variable to set, instead
-  of falling back to the home default when the env they read has `VITEST`
-  set (vitest sets it in every test worker) and the variable unset; a test
-  in `tools/hil/test/pure.test.ts` checks both throws, and that with the
-  variable set the resolver returns it. Outside vitest (the board job, the
-  maintainer's commands) the defaults are unchanged. The guard lives in the
-  harness, not in a test setup file, because the root `vitest.config.ts`
-  runs every package's tests and a per-package config is not loaded.
+- **The harness's tests never use the rig's cache** (AC-9): every harness
+  test passes its own temporary cache, and `tools/hil/test/pure.test.ts`
+  checks that both resolvers throw under vitest with the variable unset
+  (the passed env having no `VITEST`), and return the variable when set.
 - `tools/hil/test/`: the carried count's pure rules (AC-1 to AC-3: open on
   a new last-good image, open again on a flash-back of the same image,
   close with a matching line, with no line, with another commit's line, an
