@@ -47,7 +47,7 @@ bool pn_runtime_set_scene(const wh_scene_table_t* table);
 /* The build's live scene again (spec 128 AC-9). Render task only. */
 bool pn_runtime_set_live(void);
 
-/* The content loop starts: the live clock runs from here. */
+/* The content loop starts (the board's clock does not depend on it, spec 247 AC-6). */
 void pn_runtime_loop_begins(void);
 /* Steps the live scene at the frame's number and composes it into fb. */
 pn_frame_t pn_runtime_frame(uint64_t frame, pc_fb_t* fb);

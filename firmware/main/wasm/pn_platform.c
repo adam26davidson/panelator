@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "board_time.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
@@ -20,10 +21,6 @@
 /* Kept at the end of the calling task's stack, below what a module's frames may use: the imports, WAMR's functions
  * (setting a trap formats a message) and interrupt frames run there unchecked. */
 #define STACK_RESERVE_BYTES (8U * 1024U)
-
-static int64_t s_start_unix_ms;
-static int32_t s_utc_offset_s;
-static uint64_t s_loop_started_us; /* 0 before the loop */
 
 static esp_timer_handle_t s_alarm;
 static SemaphoreHandle_t s_alarm_lock;
@@ -51,14 +48,16 @@ static uint64_t monotonic_us(void* ctx) {
   return (uint64_t)esp_timer_get_time();
 }
 
+/* The board's clock (spec 247 AC-6): outside the conformance run every scene reads it. */
 static int64_t unix_ms(void* ctx) {
-  const uint64_t since = s_loop_started_us == 0U ? 0U : monotonic_us(ctx) - s_loop_started_us;
-  return s_start_unix_ms + (int64_t)(since / 1000U);
+  (void)ctx;
+  return (int64_t)board_time_now_ms();
 }
 
+/* The stored rule's offset at the second unix_ms gives now. */
 static int32_t utc_offset_s(void* ctx) {
   (void)ctx;
-  return s_utc_offset_s;
+  return board_time_utc_offset_s((int64_t)(board_time_now_ms() / 1000U));
 }
 
 static uint32_t random_u32(void* ctx) {
@@ -111,7 +110,7 @@ static void alarm_cancel(void* ctx) {
   (void)xSemaphoreGive(s_alarm_lock);
 }
 
-const wh_platform_t* pn_platform(int64_t start_unix_ms, int32_t offset_s) {
+const wh_platform_t* pn_platform(void) {
   static const wh_platform_t k_platform = {.alloc = memory_alloc,
                                            .realloc = memory_realloc,
                                            .free = memory_free,
@@ -122,16 +121,10 @@ const wh_platform_t* pn_platform(int64_t start_unix_ms, int32_t offset_s) {
                                            .alarm_arm = alarm_arm,
                                            .alarm_cancel = alarm_cancel,
                                            .stack_floor = stack_floor};
-  s_start_unix_ms = start_unix_ms;
-  s_utc_offset_s = offset_s;
   const esp_timer_create_args_t args = {.callback = on_timer, .name = "budget"};
   s_alarm_lock = xSemaphoreCreateMutex();
   if (s_alarm_lock == NULL || esp_timer_create(&args, &s_alarm) != ESP_OK) {
     return NULL;
   }
   return &k_platform;
-}
-
-void pn_platform_clock_starts(void) {
-  s_loop_started_us = (uint64_t)esp_timer_get_time();
 }
