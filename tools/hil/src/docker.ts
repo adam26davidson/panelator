@@ -182,6 +182,10 @@ export function dockerSerial(image: string, resolveDevice: (p: string) => string
         async holdBoot(ms) {
           await holdBoot((command) => child.stdin.write(command), (t) => new Promise<void>((r) => setTimeout(r, t)), ms);
         },
+        async write(line) {
+          if (/[\r\n]/.test(line)) throw new Error("a line written to the board holds no line break");
+          child.stdin.write(`write ${line}\n`);
+        },
         async close() {
           child.kill("SIGKILL");
           spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" });

@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LiveBoard, Log, type BoardRelay } from "./board.ts";
+import type { ProvisionKit } from "./provision-kit.ts";
 import type { BoardConfig, Mode } from "./config.ts";
 import { readFlasherArgs } from "./flasher-args.ts";
 import type { ExtraImage } from "./flasher.ts";
@@ -41,6 +42,8 @@ export interface RunDeps extends Hardware {
   tests?: HilTest[];
   /** What the network tests need (spec 182): the network file's place, the stub and the NVS generator. */
   network?: { env: Record<string, string | undefined>; relay: RelayRig; nvs: NvsGenerator };
+  /** The equipment of the end-to-end test (spec 246 AC-4 g), made for the rig's address and WiFi; absent without --backend, --test-host and --modules. */
+  provision?: (rig: { host: string; port: number; ssid: string; psk: string }) => ProvisionKit;
   /** Called with the finished result while the lock is still held. */
   writeResult: (result: HilResult) => void;
 }
@@ -118,6 +121,7 @@ async function prepareNetwork(deps: RunDeps, buildDir: string): Promise<Network 
     const file = readNetFile(netFilePath(network.env));
     dir = mkdtempSync(join(tmpdir(), "hil-net-")); // mode 0700
     relay.host = file.host;
+    relay.wifi = { ssid: file.ssid, psk: file.psk };
     relay.port = file.port;
     relay.certDir = join(dir, "certs");
     relay.impostorDir = join(dir, "impostor");
@@ -290,8 +294,13 @@ async function flashing(
         if (!current.holdBoot) throw new Error("the serial reader cannot hold the BOOT button");
         await current.holdBoot(ms);
       };
-      const board = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode, reopen, { holdBoot, writeNetwork });
+      const writeLine = async (line: string): Promise<void> => {
+        if (!current.write) throw new Error("the serial reader cannot write to the board");
+        await current.write(line);
+      };
+      const board = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode, reopen, { holdBoot, writeNetwork, writeLine });
       board.relay = network?.relay;
+      if (deps.provision && network?.relay.wifi) board.provision = deps.provision({ host: network.relay.host, port: network.relay.port, ...network.relay.wifi });
       for (const test of deps.tests ?? suite) {
         const [outcome, ms] = await timed(deps.clock, async () => {
           try {

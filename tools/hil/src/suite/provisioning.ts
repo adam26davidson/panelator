@@ -36,8 +36,8 @@ const stateOf = (board: Board): State => {
 };
 const stubs = new WeakMap<Board, Stub[]>();
 
-class Failed extends Error {}
-const check = (ok: boolean, message: string): void => {
+export class Failed extends Error {}
+export const check = (ok: boolean, message: string): void => {
   if (!ok) throw new Failed(message);
 };
 
@@ -50,14 +50,14 @@ function failure(board: Board, message: string): TestOutcome {
   return { status: "fail", message: `${message}\nlines: ${[...lines, ...status].join(" | ") || "none"}\nstub events: ${events.join(" ") || "none"}` };
 }
 
-async function expectLine(board: Board, pattern: RegExp, from: number, seconds: number, what: string): Promise<number> {
+export async function expectLine(board: Board, pattern: RegExp, from: number, seconds: number, what: string): Promise<number> {
   const at = await lineIndex(board, pattern, from, board.now() + seconds * 1000);
   check(at >= 0, `no ${what} within ${seconds} s`);
   return at;
 }
 
 /** The first line from `from` on that `read` accepts, waiting `seconds` for it. */
-async function expectRead<T>(board: Board, pattern: RegExp, read: (line: string) => T | null, ok: (value: T) => boolean, from: number, seconds: number, what: string): Promise<{ at: number; value: T }> {
+export async function expectRead<T>(board: Board, pattern: RegExp, read: (line: string) => T | null, ok: (value: T) => boolean, from: number, seconds: number, what: string): Promise<{ at: number; value: T }> {
   const deadline = board.now() + seconds * 1000;
   for (let start = from; ; ) {
     const at = await lineIndex(board, pattern, start, deadline);
@@ -114,7 +114,7 @@ async function statuses(board: Board, from: number, count: number): Promise<{ at
 }
 
 /** The first of the next three status lines from `from` on for which `ok` holds. */
-async function statusWhere(board: Board, from: number, ok: (s: Status) => boolean, what: string): Promise<number> {
+export async function statusWhere(board: Board, from: number, ok: (s: Status) => boolean, what: string): Promise<number> {
   const seen: string[] = [];
   for (let next = from; seen.length < 3; ) {
     const at = await lineIndex(board, STATUS_PATTERN, next, board.now() + board.config.timeouts_s.status * 1000);
@@ -129,10 +129,11 @@ async function statusWhere(board: Board, from: number, ok: (s: Status) => boolea
 }
 
 /** The boot that starts at the first banner from `from` on; its first line. */
-const bootAfter = (board: Board, from: number, seconds: number): Promise<number> => expectLine(board, /panelator boot /, from, seconds, "boot banner");
+export const bootAfter = (board: Board, from: number, seconds: number): Promise<number> => expectLine(board, /panelator boot /, from, seconds, "boot banner");
 
-const results = new WeakMap<Board, Map<string, TestOutcome["status"]>>();
-const test = (name: string, starts: string, last: boolean, body: (board: Board, relay: BoardRelay) => Promise<TestOutcome>): HilTest => ({
+export const results = new WeakMap<Board, Map<string, TestOutcome["status"]>>();
+/** `skipIf` gives the reason to skip the test beyond the ones every test has (spec 246 AC-5). */
+export const test = (name: string, starts: string, last: boolean, body: (board: Board, relay: BoardRelay) => Promise<TestOutcome>, skipIf?: (board: Board) => Promise<string | null>): HilTest => ({
   name,
   async run(board) {
     const done = results.get(board) ?? new Map<string, TestOutcome["status"]>();
@@ -142,10 +143,14 @@ const test = (name: string, starts: string, last: boolean, body: (board: Board, 
     if (before !== "pass") outcome = { status: "skip", message: `${starts} did not pass` };
     else if (!board.relay) outcome = { status: "skip", message: "the run has no relay rig" };
     else {
-      try {
-        outcome = await body(board, board.relay);
-      } catch (e) {
-        outcome = failure(board, e instanceof Error ? e.message : String(e));
+      const why = skipIf ? await skipIf(board) : null;
+      if (why !== null) outcome = { status: "skip", message: why };
+      else {
+        try {
+          outcome = await body(board, board.relay);
+        } catch (e) {
+          outcome = failure(board, e instanceof Error ? e.message : String(e));
+        }
       }
     }
     if (last && board.relay && board.writeNetwork) {
@@ -162,7 +167,7 @@ const test = (name: string, starts: string, last: boolean, body: (board: Board, 
   },
 });
 
-const pass = (message?: string): TestOutcome => (message ? { status: "pass", message } : { status: "pass" });
+export const pass = (message?: string): TestOutcome => (message ? { status: "pass", message } : { status: "pass" });
 
 export const identityCreated: HilTest = test("identity-created", "screen-offline", false, async (board, relay) => {
   const { timeouts_s } = board.config;
