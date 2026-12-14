@@ -586,13 +586,21 @@ function botIdentity(deps: DriverDeps): { name: string; email: string } {
  * pushed but failed before reporting its PR, a retry, a re-plan, a re-claim after a release) may have left it there,
  * with an open PR, and the next push or `gh pr create` would collide with it. Its commits are saved as a patch, any
  * open PR from it is closed with a comment, and the branch is deleted on GitHub.
+ *
+ * Spec 268: with `held` (the kept head of a hold the preparation keeps on this branch) a branch on origin at `held` or at
+ * an ancestor of it is left alone, because the stage's push fast-forwards it; any other head is dropped as above, with
+ * its own comment and a `held` field on the record. The hold, worktree and local branch are not touched.
  */
-async function dropStaleRemoteBranch(deps: DriverDeps, claim: Claim, branch: string): Promise<void> {
+async function dropStaleRemoteBranch(deps: DriverDeps, claim: Claim, branch: string, held?: string): Promise<void> {
   const ref = `refs/heads/${branch}`;
   const listed = (await gitOut(claim.worktree, "ls-remote", "--heads", "origin", ref)).trim();
   if (!listed) return;
   const tracking = `refs/remotes/origin/${branch}`;
   await gitOut(claim.worktree, "fetch", "-q", "origin", `+${ref}:${tracking}`);
+  if (held !== undefined) {
+    const remote = (await gitOut(claim.worktree, "rev-parse", tracking)).trim();
+    if (remote === held || (await isAncestor(claim.worktree, remote, held))) return;
+  }
   const commits = await commitsPatch(claim.worktree, "origin/main", tracking).catch(() => "");
   const saved = await savePatch(deps.paths, claim.issue, commits, deps.now(), "stale-branch");
   const prs = await deps.gh.openPullRequestsFrom(branch).catch((e) => {
@@ -601,12 +609,14 @@ async function dropStaleRemoteBranch(deps: DriverDeps, claim: Claim, branch: str
     return [] as number[];
   });
   for (const pr of prs) {
-    await deps.gh.comment(pr, `Closed by the scheduler: this PR is from a failed attempt at issue #${claim.issue}, which starts again from origin/main. Its commits are saved as a patch.`);
+    await deps.gh.comment(pr, held === undefined
+      ? `Closed by the scheduler: this PR is from a failed attempt at issue #${claim.issue}, which starts again from origin/main. Its commits are saved as a patch.`
+      : `Closed by the scheduler: this PR is from a failed attempt at issue #${claim.issue}, which continues from its held work at ${held}, not from this branch. Its commits are saved as a patch.`);
     await deps.gh.closePullRequest(pr);
   }
   await deps.gh.deleteBranch(branch);
   await gitOut(claim.worktree, "update-ref", "-d", tracking).catch(() => "");
-  deps.log({ kind: "stale-branch-dropped", issue: claim.issue, branch, prs, patch: saved });
+  deps.log({ kind: "stale-branch-dropped", issue: claim.issue, branch, prs, patch: saved, ...(held === undefined ? {} : { held }) });
 }
 
 /** Spec 171: the branches and PR numbers a chain with work to come back to names. */
@@ -716,6 +726,7 @@ async function holdWork(deps: DriverDeps, claim: Claim, stage: Exclude<AgentStag
  * Spec 011 AC-2, AC-5: with no PR bound and held work on the chain's branch, the work is kept where it is: the branch
  * is put at the held head when the worktree lost it, and nothing is patched, dropped or reset. Returns false when
  * there is nothing to keep (the held head is on main, or the work is lost), and the failed-attempt path applies.
+ * Spec 268: `syncWorktree` then drops a branch on origin that the kept head does not build on.
  */
 async function keepHeldWork(deps: DriverDeps, claim: Claim, branch: string): Promise<boolean> {
   const held = heldOn(claim.state, branch)!;
@@ -799,7 +810,11 @@ async function syncWorktree(deps: DriverDeps, claim: Claim): Promise<void> {
   if (claim.state.pr === null) {
     const held = heldOn(claim.state, branch);
     // Spec 011: work a stage left when it asked a question is the resumed stage's input, not a failed attempt's leftovers.
-    if (held && (await keepHeldWork(deps, claim, branch))) return;
+    if (held && (await keepHeldWork(deps, claim, branch))) {
+      // Spec 268: a branch on origin that the kept head does not build on would reject the stage's push.
+      await dropStaleRemoteBranch(deps, claim, branch, heldOn(claim.state, branch)!.head);
+      return;
+    }
     const commits = await commitsPatch(claim.worktree, "origin/main");
     // AC-6: the held work of another branch (the issue's, while the spec track records an answer) is already saved and kept.
     const wtHead = claim.state.heldWork.some((h) => h.branch !== branch) ? await worktreeHead(claim.worktree) : null;

@@ -4,6 +4,7 @@ import { fakeTelegram } from './helpers/fake-telegram.ts';
 import { emptyTelegram, listPaused, type PausedRecord } from '../src/state/paused.ts';
 import { completePause } from "../src/chain/driver.ts";
 import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -1705,6 +1706,159 @@ describe("driver: a stage that asks a question keeps its work (spec 011)", () =>
     expect(text).not.toContain("main.txt");
   }, 60_000);
 
+  describe("spec 268: a kept hold drops the branch on origin that its head cannot push to", () => {
+    const DROP = (k: string) => `Closed by the scheduler: this PR is from a failed attempt at issue #7, which continues from its held work at ${k}, not from this branch. Its commits are saved as a patch.`;
+    const routesFor = (state: { pair?: ReturnType<typeof repoPair> }, branch: string) => (sha: string): Route[] => [
+      { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => ({ body: url.searchParams.get("head") === `o:${branch}` && url.searchParams.get("state") === "open" && git(state.pair!.origin, "branch", "--list", branch).trim() !== "" ? [{ number: 12 }] : [] }) },
+      { method: "DELETE", path: /^\/repos\/o\/r\/git\/refs\/heads\/(.+)$/, reply: (m) => { git(state.pair!.origin, "update-ref", "-d", `refs/heads/${decodeURIComponent(m[1])}`); return { status: 204, body: null }; } },
+      ...ghRoutes(sha),
+    ];
+    const originHas = (pair: ReturnType<typeof repoPair>, branch: string) => git(pair.origin, "branch", "--list", branch).trim() !== "";
+    const originHead = (pair: ReturnType<typeof repoPair>, branch: string) => git(pair.origin, "rev-parse", `refs/heads/${branch}`).trim();
+    const logsOf = (deps: DriverDeps) => {
+      const logs: Record<string, unknown>[] = [];
+      deps.log = (r) => { logs.push(r); };
+      return logs;
+    };
+    /** Local `branch` holds K (the held head); main on origin then gains a commit. */
+    const holdAt = (branch: string, store: { k: string }) => (p: ReturnType<typeof repoPair>, wt: string) => {
+      git(wt, "checkout", "-q", "-B", branch, "origin/main");
+      store.k = commitIn(wt, { "specs/010-thing/spec.md": "# spec\n" });
+      writeFileSync(join(p.repo, "main.txt"), "main moved\n");
+      git(p.repo, "add", "main.txt");
+      git(p.repo, "commit", "-q", "-m", "main moved");
+      git(p.repo, "push", "-q", "origin", "main");
+      git(wt, "fetch", "-q", "origin");
+    };
+    const rebasedAndPushed = (wt: string, branch: string) => {
+      git(wt, "rebase", "-q", "origin/main");
+      git(wt, "push", "-q", "-u", "origin", branch);
+    };
+    const specState = (t: { claim: Claim }, over: Record<string, unknown>) => at(t.claim, { stage: "spec", track: "spec", specMode: "write", ...over } as never);
+    const closed = (k: string) => ({ pr: 9, branch: "spec-7", head: k, patch: null, at: "2026-11-20T10:00:00.000Z" });
+
+    it("drops a rebased branch a failed attempt pushed, keeping the closed-PR hold at its head (AC-1, AC-3, AC-4)", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const store = { k: "" };
+      const t = await setup(() => ({ spec: [] }), routesFor(state, "spec-7"), (p, wt) => { state.pair = p; holdAt("spec-7", store)(p, wt); rebasedAndPushed(wt, "spec-7"); });
+      const logs = logsOf(t.deps);
+      const c = specState(t, { heldWork: [{ branch: "spec-7", head: store.k, pr: 9 }], closedWork: [closed(store.k)] });
+      await writeClaim(t.paths, c);
+      const r = await step(t.deps, c);
+      expect(head(t.claim.worktree)).toBe(store.k);
+      expect(branchIn(t.claim.worktree)).toBe("spec-7");
+      expect(originHas(state.pair!, "spec-7")).toBe(false);
+      expect(t.gh.calls).toContainEqual(expect.objectContaining({ method: "POST", url: "/repos/o/r/issues/12/comments", body: { body: DROP(store.k) } }));
+      expect(t.gh.calls).toContainEqual(expect.objectContaining({ method: "PATCH", url: "/repos/o/r/pulls/12" }));
+      const patches = readdirSync(t.paths.patches);
+      expect(patches.filter((f) => f.includes("held-diverged"))).toHaveLength(1);
+      expect(patches.filter((f) => f.includes("stale-branch"))).toHaveLength(1);
+      expect(logs.map((l) => l.kind)).toEqual(expect.arrayContaining(["held-work-restored", "held-work-kept", "stale-branch-dropped"]));
+      expect(logs).toContainEqual(expect.objectContaining({ kind: "stale-branch-dropped", branch: "spec-7", prs: [12], held: store.k }));
+      expect(logs.find((l) => l.kind === "recovered-commits")).toBeUndefined();
+      expect(r.claim.state.heldWork[0]).toMatchObject({ branch: "spec-7", head: store.k, pr: 9 });
+      const text = inputOf(t.paths, "7-spec-").held_work!;
+      expect(text).toContain(`Branch spec-7 is at ${store.k}`);
+      expect(text).toContain("it is not on origin");
+      expect(text).toContain("Open pull requests from it: (none)");
+      expect(text).toContain("builds on an older `origin/main`");
+      // The stage's ordinary push from K is accepted.
+      git(t.claim.worktree, "push", "-q", "-u", "origin", "HEAD");
+      expect(originHead(state.pair!, "spec-7")).toBe(store.k);
+    }, 60_000);
+
+    it("drops a branch on origin the kept head does not build on, with no held-diverged patch (AC-1, AC-4)", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const store = { k: "" };
+      const t = await setup(() => ({ spec: [] }), routesFor(state, "spec-7"), (p, wt) => {
+        state.pair = p;
+        holdAt("spec-7", store)(p, wt);
+        git(wt, "checkout", "-q", "-b", "other", "origin/main");
+        commitIn(wt, { "other.txt": "o\n" });
+        git(wt, "push", "-q", "origin", "other:spec-7");
+        git(wt, "checkout", "-q", "spec-7");
+        git(wt, "branch", "-q", "-D", "other");
+      });
+      const logs = logsOf(t.deps);
+      const c = specState(t, { heldWork: [{ branch: "spec-7", head: store.k, pr: 9 }], closedWork: [closed(store.k)] });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(originHas(state.pair!, "spec-7")).toBe(false);
+      expect(head(t.claim.worktree)).toBe(store.k);
+      expect(readdirSync(t.paths.patches).filter((f) => f.includes("held-diverged"))).toEqual([]);
+      expect(readdirSync(t.paths.patches).filter((f) => f.includes("stale-branch"))).toHaveLength(1);
+      expect(logs).toContainEqual(expect.objectContaining({ kind: "stale-branch-dropped", held: store.k }));
+    }, 60_000);
+
+    it("leaves a branch on origin that the advanced held head builds on (AC-2, AC-4)", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const store = { k: "" };
+      const t = await setup(() => ({ spec: [] }), routesFor(state, "spec-7"), (p, wt) => {
+        state.pair = p;
+        holdAt("spec-7", store)(p, wt);
+        git(wt, "push", "-q", "-u", "origin", "spec-7");
+        commitIn(wt, { "more.txt": "m\n" });
+        git(wt, "push", "-q", "origin", "spec-7");
+      });
+      const before = () => originHead(state.pair!, "spec-7");
+      const pushed = before();
+      const logs = logsOf(t.deps);
+      const c = specState(t, { heldWork: [{ branch: "spec-7", head: store.k, pr: 9 }], closedWork: [closed(store.k)] });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(logs.map((l) => l.kind)).toContain("held-work-advanced");
+      expect(logs.find((l) => l.kind === "stale-branch-dropped")).toBeUndefined();
+      expect(before()).toBe(pushed);
+      expect(t.gh.calls.filter((x) => x.method !== "GET")).not.toContainEqual(expect.objectContaining({ url: "/repos/o/r/pulls/12" }));
+    }, 60_000);
+
+    it("leaves a branch on origin that is at the held head (AC-2, AC-4)", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const store = { k: "" };
+      const t = await setup(() => ({ spec: [] }), routesFor(state, "spec-7"), (p, wt) => {
+        state.pair = p;
+        holdAt("spec-7", store)(p, wt);
+        git(wt, "push", "-q", "-u", "origin", "spec-7");
+      });
+      const logs = logsOf(t.deps);
+      const c = specState(t, { heldWork: [{ branch: "spec-7", head: store.k, pr: 9 }], closedWork: [closed(store.k)] });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(logs.find((l) => l.kind === "stale-branch-dropped")).toBeUndefined();
+      expect(originHead(state.pair!, "spec-7")).toBe(store.k);
+    }, 60_000);
+
+    it("drops a rewritten issue branch under a hold without pr (AC-1, AC-4)", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const store = { k: "" };
+      const t = await setup(() => ({ implement: [] }), routesFor(state, "issue-7"), (p, wt) => { state.pair = p; holdAt("issue-7", store)(p, wt); rebasedAndPushed(wt, "issue-7"); });
+      const logs = logsOf(t.deps);
+      const c = at(t.claim, { stage: "implement", plan: plan as never, heldWork: [{ branch: "issue-7", head: store.k }] });
+      await writeClaim(t.paths, c);
+      const r = await step(t.deps, c);
+      expect(originHas(state.pair!, "issue-7")).toBe(false);
+      expect(head(t.claim.worktree)).toBe(store.k);
+      expect(logs).toContainEqual(expect.objectContaining({ kind: "stale-branch-dropped", branch: "issue-7", prs: [12], held: store.k }));
+      expect(r.claim.state.heldWork[0]).toMatchObject({ branch: "issue-7", head: store.k });
+    }, 60_000);
+
+    it("fails the step when ls-remote fails, changing nothing and keeping the hold (AC-1, AC-4)", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const store = { k: "" };
+      const t = await setup(() => ({ spec: [] }), routesFor(state, "spec-7"), (p, wt) => { state.pair = p; holdAt("spec-7", store)(p, wt); rebasedAndPushed(wt, "spec-7"); });
+      const remoteHead = originHead(state.pair!, "spec-7");
+      t.deps.fetchOrigin = async () => {};
+      git(t.claim.worktree, "remote", "set-url", "origin", join(state.pair!.root, "missing.git"));
+      const c = specState(t, { heldWork: [{ branch: "spec-7", head: store.k, pr: 9 }], closedWork: [closed(store.k)] });
+      await writeClaim(t.paths, c);
+      await expect(step(t.deps, c)).rejects.toThrow();
+      expect(originHead(state.pair!, "spec-7")).toBe(remoteHead);
+      expect(t.gh.calls.filter((x) => x.method !== "GET")).toEqual([]);
+      expect(head(t.claim.worktree)).toBe(store.k);
+      expect((await readClaim(t.paths, 7))!.state.heldWork[0]).toMatchObject({ head: store.k, pr: 9 });
+    }, 60_000);
+  });
+
   it("saves a held-diverged patch of the local branch's own commits before putting it back at the held head (AC-5)", async () => {
     let held = "";
     const t = await setup(() => ({ implement: [] }), (sha) => ghRoutes(sha), (_p, wt) => {
@@ -1778,11 +1932,17 @@ describe("driver: a stage that asks a question keeps its work (spec 011)", () =>
     const c = at(t.claim, { stage: "implement", plan: plan as never, heldWork: [{ branch: "issue-7", head: held }] });
     await writeClaim(t.paths, c);
     t.deps.fetchOrigin = async () => {};
-    git(t.claim.worktree, "remote", "set-url", "origin", join(t.pair.root, "nonexistent.git"));
+    // Spec 268: the preparation's own ls-remote (the kept hold's check) must succeed, so only the second ls-remote, the stage input's, fails.
+    const shim = join(t.pair.root, "shim");
+    mkdirSync(shim);
+    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    writeFileSync(join(shim, "git"), `#!/bin/sh\nfor a in "$@"; do if [ "$a" = ls-remote ]; then n=$(cat ${shim}/n 2>/dev/null || echo 0); echo $((n+1)) > ${shim}/n; if [ "$n" -ge 1 ]; then echo "fatal: unreachable" >&2; exit 128; fi; fi; done\nexec ${realGit} "$@"\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${shim}:${path}`;
     try {
       await step(t.deps, c);
     } finally {
-      git(t.claim.worktree, "remote", "set-url", "origin", t.pair.origin);
+      process.env.PATH = path;
     }
     const text = inputOf(t.paths, "7-implement-").held_work!;
     expect(text).toContain(held);
