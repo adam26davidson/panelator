@@ -6,6 +6,7 @@
 #include "console.h"
 #include "esp_err.h"
 #include "esp_timer.h"
+#include "frame_dump.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "panel.h"
@@ -18,6 +19,7 @@
 #include "pn_screen.h"
 #include "provisioning/setup_state.h"
 #include "tasks.h"
+#include "wasm/pn_platform.h"
 
 /* The shortest block between frames: also after an overrun the idle task of this core gets to run. */
 #define MIN_BLOCK_US 200
@@ -30,6 +32,48 @@ static esp_timer_handle_t s_alarm = NULL;
 static atomic_int s_choice = PC_SETUP_NONE;
 static StaticSemaphore_t s_loop_memory;
 static SemaphoreHandle_t s_loop_started = NULL;
+
+#if CONFIG_PANELATOR_FRAME_DUMP
+static portMUX_TYPE s_dump_lock = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t* s_dump_buffer;
+static size_t s_dump_len;
+static render_dump_t s_dump_info;
+static bool s_dump_done;
+
+void render_dump_arm(uint8_t* buffer, size_t len) {
+  portENTER_CRITICAL(&s_dump_lock);
+  s_dump_done = false;
+  s_dump_len = len;
+  s_dump_buffer = buffer;
+  portEXIT_CRITICAL(&s_dump_lock);
+}
+
+bool render_dump_done(render_dump_t* info) {
+  portENTER_CRITICAL(&s_dump_lock);
+  const bool done = s_dump_done;
+  if (done) {
+    *info = s_dump_info;
+  }
+  portEXIT_CRITICAL(&s_dump_lock);
+  return done;
+}
+
+/* A copy of the frame about to be presented, when one is asked for: no other call, no wait. */
+static void dump_copy(const pc_fb_t* fb, pc_setup_screen_t screen) {
+  portENTER_CRITICAL(&s_dump_lock);
+  const size_t bytes = (size_t)fb->width * fb->height * PC_FB_BYTES_PER_LED;
+  if (s_dump_buffer != NULL && s_dump_len >= bytes) {
+    memcpy(s_dump_buffer, fb->pixels, bytes);
+    s_dump_info = (render_dump_t){.width = fb->width, .height = fb->height, .setup = screen};
+    if (screen == PC_SETUP_NONE) {
+      pn_platform_last_time(&s_dump_info.unix_ms, &s_dump_info.offset_s);
+    }
+    s_dump_buffer = NULL;
+    s_dump_done = true;
+  }
+  portEXIT_CRITICAL(&s_dump_lock);
+}
+#endif
 
 static void on_alarm(void* arg) {
   (void)arg;
@@ -208,6 +252,9 @@ static void render_task(void* arg) {
     } else {
       pc_pattern_draw(s_setup.fb, frame);
     }
+#if CONFIG_PANELATOR_FRAME_DUMP
+    dump_copy(s_setup.fb, screen);
+#endif
     const uint64_t drawn = now_us();
     const panel_present_t presented = panel_present(s_setup.fb);
     const uint64_t end = now_us();
@@ -239,7 +286,13 @@ bool render_start(const render_setup_t* setup) {
     return false;
   }
   /* The present task first: the render task's second present waits for its flip (spec 183 AC-2). */
-  return task_create(&k_tasks[TASK_PRESENT], panel_present_task, NULL, NULL) && task_create(&k_tasks[TASK_RENDER], render_task, NULL, NULL);
+  const bool started =
+      task_create(&k_tasks[TASK_PRESENT], panel_present_task, NULL, NULL) && task_create(&k_tasks[TASK_RENDER], render_task, NULL, NULL);
+#if CONFIG_PANELATOR_FRAME_DUMP
+  return started && frame_dump_start(setup->fb->width, setup->fb->height);
+#else
+  return started;
+#endif
 }
 
 void render_wait_loop(void) {

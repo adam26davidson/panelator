@@ -4,11 +4,13 @@
 #define PANELATOR_RENDER_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "pc_fb.h"
 #include "pc_panel.h"
 #include "pc_setup.h"
+#include "sdkconfig.h"
 
 typedef struct {
   pc_fb_t* fb;
@@ -52,5 +54,22 @@ pc_setup_screen_t render_setup_screen(void);
 
 /* A consistent snapshot of the counters; starts a new window. All 0 while no render task runs. */
 render_counters_t render_take_counters(void);
+
+#if CONFIG_PANELATOR_FRAME_DUMP
+/* The frame dump of a test image (spec 246 AC-3). The dump task gives a buffer of the frame's size; the render task copies
+ * the next frame it presents into it, with what the platform gave the widgets, and makes no other call. */
+typedef struct {
+  uint32_t width;
+  uint32_t height;
+  int64_t unix_ms;
+  int32_t offset_s;
+  pc_setup_screen_t setup;
+} render_dump_t;
+
+/* Asks for the next presented frame to be copied into buffer (len bytes, at least width * height * 3). */
+void render_dump_arm(uint8_t* buffer, size_t len);
+/* True once the copy is made; then fills info. Any task. */
+bool render_dump_done(render_dump_t* info);
+#endif
 
 #endif

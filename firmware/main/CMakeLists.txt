@@ -1,5 +1,5 @@
 set(tables "${CMAKE_CURRENT_BINARY_DIR}/pn_tables_generated.c")
-idf_component_register(SRCS "main.c" "render.c" "tasks.c" "net.c" "relay.c" "button.c" "provisioning/setup_state.c" "provisioning/identity.c" "provisioning/portal.c" "provisioning/wipe.c" "wasm/pn_platform.c" "wasm/pn_runtime.c" "wasm/pn_screen.c" "wasm/pn_aot_memory.c"
+idf_component_register(SRCS "main.c" "render.c" "tasks.c" "net.c" "relay.c" "button.c" "frame_dump.c" "provisioning/setup_state.c" "provisioning/identity.c" "provisioning/portal.c" "provisioning/wipe.c" "wasm/pn_platform.c" "wasm/pn_runtime.c" "wasm/pn_screen.c" "wasm/pn_aot_memory.c"
                             "${tables}"
                        INCLUDE_DIRS "." "wasm"
                        REQUIRES board panel panelator_core wasm storage nvs_flash esp_psram esp_timer spi_flash esp_system heap pthread

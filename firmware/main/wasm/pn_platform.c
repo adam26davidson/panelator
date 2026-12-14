@@ -51,14 +51,24 @@ static uint64_t monotonic_us(void* ctx) {
   return (uint64_t)esp_timer_get_time();
 }
 
+static int64_t s_last_unix_ms;
+static int32_t s_last_offset_s;
+
 static int64_t unix_ms(void* ctx) {
   const uint64_t since = s_loop_started_us == 0U ? 0U : monotonic_us(ctx) - s_loop_started_us;
-  return s_start_unix_ms + (int64_t)(since / 1000U);
+  s_last_unix_ms = s_start_unix_ms + (int64_t)(since / 1000U);
+  return s_last_unix_ms;
 }
 
 static int32_t utc_offset_s(void* ctx) {
   (void)ctx;
+  s_last_offset_s = s_utc_offset_s;
   return s_utc_offset_s;
+}
+
+void pn_platform_last_time(int64_t* unix_ms_out, int32_t* offset_s_out) {
+  *unix_ms_out = s_last_unix_ms;
+  *offset_s_out = s_last_offset_s;
 }
 
 static uint32_t random_u32(void* ctx) {
