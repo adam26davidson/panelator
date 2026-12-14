@@ -124,15 +124,22 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   book, then entries whose `started_at` is before the current window's
   `start` are removed (their cost belongs to an earlier window, and an entry
   left by a run that never ended does not outlive its window). Given a `run`
-  decision whose caller then returns without starting the run (the driver's
-  wrong-kind fallback wait, `rebase_conflict`, `conflict_gone`, a number
-  reservation or PR-description postponement, a throw from the host-space
-  check or the worktree sync, and the corresponding returns in
-  `standing/run.ts`), when it returns, then the caller removes the entry its
-  decision wrote by calling `releaseInFlight`, under the book lock; the
-  function removes the key only when its entry has no `confirmed` (a runner
-  write sets it, so a started run's entry is never removed by a caller's
-  return). An entry without `confirmed` whose `started_at` is more than ten
+  decision in `runAgentStageOnce` (`chain/driver.ts`) or `runStandingAgent`
+  (`standing/run.ts`), when the function exits by any path after that
+  decision, a return or a thrown error alike, then the caller calls
+  `releaseInFlight` for the decision's key, once, from a `finally` that
+  wraps everything after the decision (so a path that starts no run, such as
+  the wrong-kind fallback wait, `rebase_conflict`, `conflict_gone`, a number
+  reservation or PR-description postponement, or a throw from the host-space
+  check, the worktree sync or add, `pushRebased`, `fetchIssue`, `ciSummary`,
+  the answers read, the input build, `prepareReReview` or
+  `updateAgentState`, releases the entry without being listed). The function
+  runs under the book lock and removes the key only when its entry has no
+  `confirmed` (a runner write sets it, so a started run's entry is never
+  removed by the caller's exit, and calling it after a run that started and
+  ended is harmless: `observeRun` has already removed the entry). A failure
+  of `releaseInFlight` itself is logged and does not replace the exit's own
+  result or error. An entry without `confirmed` whose `started_at` is more than ten
   minutes old is also removed at any update of the book, so a
   crash between the decision and the start does not hold the estimate for the
   window; an entry with `confirmed` is never pruned this way, whatever its age.
@@ -275,7 +282,7 @@ All of `tools/scheduler/` is sensitive; the implementation changes files in
   removal in `observeRun` and the pruning (AC-1); exported
   `noteRunStarted(paths, { what, stage, model, started_at })` for the
   runner, which sets `confirmed: true`, and exported
-  `releaseInFlight(paths, { what, stage })` for the callers' returns, which
+  `releaseInFlight(paths, { what, stage })` for the callers' exits, which
   removes an unconfirmed entry only (AC-1); the comparison and the `defer.in_flight` field (AC-2);
   sampling and `closeWindow` (AC-3); the one-time reset (AC-4); the
   `wait` decision gains `scope` and `planLaunch` records `quota.deferred`
@@ -295,16 +302,15 @@ All of `tools/scheduler/` is sensitive; the implementation changes files in
   session-scope postponement (AC-5); the launch path for a cut session
   (AC-6); `quota: true` on its postponing `stage_failed` events and in
   `recordTransition`'s payload (AC-10); `in_flight` on the `quota-defer`
-  line (AC-2); `releaseInFlight` on each return after a `run` decision that
-  starts no run (the wrong-kind fallback wait, `rebase_conflict`,
-  `conflict_gone`, the number-reservation and PR-description postponements,
-  a throw from the host-space check or the worktree sync, AC-1).
+  line (AC-2); `releaseInFlight` in a `finally` around everything in
+  `runAgentStageOnce` after a `run` decision, so every exit, returns and
+  thrown errors alike, calls it (AC-1).
 - `tools/scheduler/src/chain/types.ts`: the `stage_failed` event gains
   `quota?: true` (AC-10).
 - `tools/scheduler/src/standing/run.ts`: the `quota-defer`/`quota-wait`
-  lines carry `in_flight` where present; `releaseInFlight` when it returns
-  after a `run` decision without starting the run (the host-space check or
-  the standing input check throwing, AC-1); no other change (its
+  lines carry `in_flight` where present; `releaseInFlight` in a `finally`
+  around everything in `runStandingAgent` after a `run` decision, so every
+  exit, returns and thrown errors alike, calls it (AC-1); no other change (its
   `quota.deferred` comes from `planLaunch`, its `quota.limit` from the
   runner).
 - `tools/scheduler/src/events/kinds.ts`: `quota.limit` and `quota.deferred`
@@ -349,8 +355,11 @@ All of `tools/scheduler/` is sensitive; the implementation changes files in
     new ones), AC-9 (one `quota.deferred` per `wait` decision, both causes).
   - `tools/scheduler/test/driver-1.test.ts`, `driver-2.test.ts` or
     `driver-3.test.ts`: AC-1 (a `rebase_conflict` return after a `run`
-    decision leaves no `in_flight` entry in `quota.json`; the standing
-    run's host-space throw likewise, in `tools/scheduler/test/standing.test.ts`), AC-5 (a strong-tier stage cut by a session 429 is
+    decision leaves no `in_flight` entry in `quota.json`; so does a throw
+    after the rebase, from a `fetchIssue` that fails; a stage that started
+    and ended leaves none either; in `tools/scheduler/test/standing.test.ts`,
+    the standing run's host-space throw and a throw from its input build
+    likewise), AC-5 (a strong-tier stage cut by a session 429 is
     postponed with `resumeSession.cut_run_id` set; a standard-tier stage
     moved to its fallback keeps nothing), AC-6 (after the reset the stage
     resumes the session with the cut prompt and no worktree sync; a `claude`
