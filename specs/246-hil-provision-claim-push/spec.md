@@ -6,7 +6,8 @@ parent design needs no maintainer approval (delivery-system design section
 11). It marks as amended one unit of
 [235-firmware-provisioning](../235-firmware-provisioning/spec.md): AC-14 (by
 AC-3 here). Spec 235 is built (issue #444 closed), so the mark is plain and
-this spec's build carries it out.
+this spec's build carries it out. The rig's portal interface is the
+maintainer's answer to question #7672166739 (AC-6).
 Class: product. Domain: firmware (sensitive paths: section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
@@ -140,8 +141,8 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
     length (`width × height × 3`) and the `sha256`, and returns the frame
     and its header; a missing part, a bad hash or no dump within
     `frame_dump` seconds is an error naming which. Dump lines are kept out
-    of every published output (the check run's text, `hil-result.json`, the
-    log the workflow uploads) and out of every failure message: they are
+    of every published output (the check run's text, `hil-result.json` and
+    the console log it carries) and out of every failure message: they are
     replaced by `panelator frame-dump id=<n> (withheld)`.
   - (c) A text reader for the setup screens: given a frame and a text length,
     it reads the text spec 235 AC-11 draws centred in Spleen 8x16 by
@@ -170,15 +171,16 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
     as one artifact, which the board job downloads and passes. Given none
     of them, the test of AC-5 is skipped with a message.
   - (h) `tools/hil/board.json` gains the timeouts `frame_dump`, `portal`,
-    `backend` and `claim`, the test account's address (`hil@example.com`)
-    and the board's name for the claim (`HIL board`).
+    `backend` and `claim`, the test account's address (`hil@example.com`),
+    the board's name for the claim (`HIL board`) and the rig's portal
+    interface, `portal_if`, `wlan1` (AC-6).
 
 **The test**
 
 - AC-5. **`provision-claim-push`, after spec 235's six tests.** It starts
   from `reset-button` and is skipped with a message when that test did not
-  pass, when the run has no relay rig, or when the rig file names no portal
-  interface (AC-6). It fails with the step that failed, the board's lines of
+  pass, when the run has no relay rig, or when NetworkManager lists no WiFi
+  device named `portal_if` (AC-6). It fails with the step that failed, the board's lines of
   the test (dump lines withheld) and the backend's log lines that hold
   neither a token nor an address, and otherwise passes once AC-6 to AC-9
   hold, in that order. At its end, whatever the outcome, the harness writes
@@ -193,15 +195,21 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
   `WIFI:T:WPA;S:<name>;P:<p>;;` with `<name>` the printed one and `<p>` 8
   symbols of the Crockford alphabet.
 
-  *The rig's portal interface* is pending the maintainer's answer (section
-  7). Until it is recorded this criterion assumes a second WiFi interface on
-  the runner's host, named by the rig file's optional `portal_if`, which
-  NetworkManager manages and which carries nothing else: the harness joins
-  `<name>` with `<p>` there through `nmcli`, with a connection of its own
-  that sets no default route and no DNS, gives the password through a
-  password file of mode 0600 and never on a command line, and deletes the
-  connection and the file when it leaves. The harness refuses a rig whose
-  `host` lies in `192.168.4.0/24`.
+  *The rig's portal interface.* The runner's laptop has a second WiFi
+  interface for this test, a USB adapter named `wlan1`, beside `wlan0`, which
+  carries the rig network, the scheduler and the runners: "A done: wlan1"
+  (maintainer answer, question #7672166739), option A being a USB WiFi
+  adapter kept only for the test. `board.json`'s `portal_if` names it. The
+  harness never touches another interface. Given `portal_if` holds an active
+  connection when the test starts, the test fails naming it, and the harness
+  disconnects nothing it did not create. It joins `<name>` with `<p>` on
+  `portal_if` only, through `nmcli`, with a connection of its own bound to
+  that interface (`connection.interface-name`), not autoconnecting, setting
+  no default route (`ipv4.never-default`), no DNS (`ipv4.ignore-auto-dns`)
+  and no IPv6; it gives the password through a password file of mode 0600,
+  never on a command line; and it deletes the connection and the file when
+  it leaves, whatever the outcome. The harness refuses a rig whose `host`
+  lies in `192.168.4.0/24`.
 
 - AC-7. **The portal.** Through the portal interface:
   - `GET http://192.168.4.1/` answers 200 with a page holding a form with
@@ -262,7 +270,8 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
   as a finding with its lines; the PR does not change that child's code.
 
 - AC-12. **Documents.** `tools/README.md` gains the rig's portal interface
-  and the `portal_if` field of the rig file, the rig CA and its command, the
+  (the adapter, `portal_if` in `board.json`, what the harness does with it),
+  the rig CA and its command, the
   new options of `cli.ts run`, and the test; `firmware/README.md` the two
   build variables and the frame dump.
 
@@ -281,20 +290,22 @@ by a glob of `agents/sensitive-paths.txt`):
 
 Other files:
 
-- `firmware/main/Kconfig.projbuild` (`PANELATOR_FRAME_DUMP`), a frame-dump
-  glue file under `firmware/main/` (the console reader and the printing
-  task), `firmware/main/render.c` (the copy), `firmware/main/CMakeLists.txt`,
+- `firmware/main/Kconfig.projbuild` (`PANELATOR_FRAME_DUMP`),
+  `firmware/main/frame_dump.c` and `firmware/main/frame_dump.h` (new: the
+  console reader and the printing task), `firmware/main/render.c` and
+  `firmware/main/render.h` (the copy), `firmware/main/CMakeLists.txt`,
   `firmware/main/tasks.c` and `firmware/main/tasks.h` (the task's entry);
-  the line formatter in `firmware/components/panelator_core/` with its host
-  test under `firmware/test/host/`.
+  the dump lines' formatter in `firmware/components/panelator_core/pc_lines.c`
+  and `firmware/components/panelator_core/include/pc_lines.h`, with its host
+  test in `firmware/test/host/test_panelator_core.c`.
 - `firmware/scripts/build.sh`; `firmware/README.md`.
 - `pnpm-lock.yaml` (the QR decoder).
 - `dev-logs/<date>-hil-provision-claim-push.md` (new), `tools/README.md`.
 - `specs/235-firmware-provisioning/spec.md`: the mark only, in this spec's
   PR.
 
-No file under `backend/`, `web/`, `firmware/main/provisioning/`,
-`firmware/main/net.c` or `firmware/main/relay.c` changes.
+No file under backend/, web/ or firmware/main/provisioning/ changes, nor
+firmware/main/net.c or firmware/main/relay.c.
 
 ## 5. Design notes *(agent's calls)*
 
@@ -320,6 +331,11 @@ No file under `backend/`, `web/`, `firmware/main/provisioning/`,
   scene's fixed start, so no committed golden frame matches it. The clock
   redraws its whole layer from the time it is given (spec 216), so the test
   host's tick 0 at the dumped `unix_ms` is the frame the board must show.
+- **The portal interface is named in `board.json`.** The adapter is rig
+  equipment, like the serial ports `board.json` already names, and holds no
+  secret, so the rig file (the WiFi passphrase) stays as spec 182 made it.
+  Refusing to use an interface that is already connected keeps the harness
+  from taking the laptop's own network down by mistake.
 - **The API, not the web pages.** The claim and the push go through the
   endpoints the web app calls; the laptop's workflow keeps to the harness's
   own dependencies.
@@ -338,10 +354,4 @@ No file under `backend/`, `web/`, `firmware/main/provisioning/`,
 
 ## 7. Open decisions
 
-- **The rig's portal interface** (asked of the maintainer, capability). The
-  runner's laptop has one WiFi interface (`wlan0`, an Intel 8265), which
-  carries the rig network, the scheduler and both self-hosted runners; its
-  Ethernet has no carrier. Joining the board's access point needs a second
-  WiFi interface (AC-6 as written), or taking `wlan0` off the rig network for
-  up to a minute per run, or not driving the portal over the air. The
-  answer is recorded here and AC-6 brought in line with it.
+None.
