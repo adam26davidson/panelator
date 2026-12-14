@@ -2,7 +2,7 @@ import { TelegramClient } from '../src/telegram/client.ts';
 import { telegramChannel } from '../src/telegram/channel.ts';
 import { fakeTelegram } from './helpers/fake-telegram.ts';
 import { emptyTelegram } from '../src/state/paused.ts';
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAX_CHAIN_FAILURES } from "../src/service/loop.ts";
@@ -11,6 +11,9 @@ import { initialChainState } from "../src/chain/machine.ts";
 import { questionMarker } from "../src/chain/question.ts";
 import { listPaused, writePaused, type PausedRecord } from "../src/state/paused.ts";
 import { appendQuestionLog } from "../src/state/questions.ts";
+import { openIndex } from "../src/events/index.ts";
+import { openQuestions, questionOutcomes } from "../src/reflection/input.ts";
+import { validate } from "../src/schema/validate.ts";
 import type { Claim } from "../src/state/claims.ts";
 import type { Question } from "../src/types.ts";
 import { ALL, matches } from "./helpers/markers.ts";
@@ -58,7 +61,7 @@ describe('Telegram answers and watchdog fallback',()=>{
   try{await writePaused(paths,{...tgRecord(),asked_at:'2026-10-10T00:00:00Z'});await s.tick();expect(server.sent).toHaveLength(1);expect(server.sent[0].reply_to_message_id).toBe(70);expect(gh.calls.filter(c=>c.method==='POST'&&c.url.endsWith('/comments'))).toHaveLength(0);comments.push(comment(501,ME,'2026-10-12T11:00:00Z','Use file'));await s.tick();await settled(s);await s.handleTelegramUpdate({update_id:5,callback_query:{id:'late',data:'q:nonce-7:1',message:{message_id:70,date:1,chat:{id:42}}}});expect(server.sent.at(-1)?.text).toContain('already answered on issue');expect(logLines(paths).filter(e=>e.event==='answered')[0].channel).toBe('issue');}finally{await server.close();}
  },30000);
  it('retries a failed send just once, then waits on the issue',async()=>{
-  const {s,deps,paths}=await setup(routes([waiting()]));const server=await fakeTelegram();deps.telegram=telegramChannel(new TelegramClient('secret',42,server.url));try{await writePaused(paths,{...record(),telegram:{...emptyTelegram(),send_failures:1}});server.fail('sendMessage',500);await s.tick();await s.tick();expect(server.requests.filter(r=>r.method==='sendMessage')).toHaveLength(1);expect((await listPaused(paths))[0].telegram?.send_failures).toBe(2);}finally{await server.close();}
+  const {s,deps,paths}=await setup(routes([waiting()]));const server=await fakeTelegram();deps.telegram=telegramChannel(new TelegramClient('secret',42,server.url));try{await writePaused(paths,{...record(),telegram:{...emptyTelegram(),send_failures:1}});server.fail('sendMessage',500);await s.tick();await s.tick();expect(server.requests.filter(r=>r.method==='sendMessage')).toHaveLength(1);expect((await listPaused(paths))[0].telegram?.send_failures).toBe(2);expect(logLines(paths).filter(e=>e.event==='delivered')).toEqual([]);}finally{await server.close();}
  },30000);
 });
 describe("Scheduler.tick: paused issues (spec 006)", () => {
@@ -367,4 +370,41 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     expect(readFileSync(paths.serviceLog, "utf8")).toContain('"kind":"paused-dropped"');
     expect(logLines(paths)).toEqual([]);
   }, 30_000);
+});
+
+describe('a retried Telegram send is one contact (spec 257)',()=>{
+ const cred={type:'credential',name:'tok',provider:'example.com',access:['read'],setup:['Create it.']} as const;
+ const run=async(over:Partial<PausedRecord>)=>{
+  const {s,deps,paths}=await setup(routes([waiting()]));const server=await fakeTelegram();deps.telegram=telegramChannel(new TelegramClient('secret',42,server.url));
+  try{
+   const rec=record({...over,telegram:{...emptyTelegram(),send_failures:1}});await writePaused(paths,rec);
+   writeFileSync(paths.eventsBackfilled,'{}');
+   // The first send's entry, as completePause logs it when Telegram failed.
+   await appendQuestionLog(paths,{issue:7,at:'2026-10-12T08:00:00.000Z',event:'sent',asking_stage:'plan',question_comment_id:500,channel:'issue',...(rec.question.request?{request:rec.question.request}:{})},rec.question.question);
+   await s.tick();
+   const db=openIndex(paths,{readOnly:true});
+   try{
+    const ev=(kind:string)=>(db.prepare('SELECT payload FROM events WHERE kind = ? ORDER BY at, rowid').all(kind) as {payload:string}[]).map(r=>JSON.parse(r.payload));
+    return {log:logLines(paths),contacts:ev('maintainer.contact'),questions:ev('question'),open:openQuestions(db),outcomes:questionOutcomes(db,'2000-01-01'),id:server.sent.length};
+   }finally{db.close();}
+  }finally{await server.close();}
+ };
+ it('logs one sent on the issue and one delivered on Telegram, and one contact (AC-1, AC-2, AC-3, AC-5)',async()=>{
+  const r=await run({});
+  expect(r.id).toBe(1);
+  expect(r.log.filter(e=>e.event==='sent')).toHaveLength(1);expect(r.log.filter(e=>e.event==='sent')[0].channel).toBe('issue');
+  const d=r.log.filter(e=>e.event==='delivered');expect(d).toHaveLength(1);
+  expect(d[0]).toMatchObject({issue:7,channel:'telegram',question_comment_id:500,asking_stage:'plan'});expect(typeof d[0].telegram_message_id).toBe('number');
+  expect(d[0].question).toBeUndefined();expect(d[0].request).toBeUndefined();
+  expect(validate('question-log-entry',d[0]).ok).toBe(true);
+  expect(r.contacts).toHaveLength(1);expect(r.contacts[0]).toMatchObject({kind:'question',channel:'issue'});
+  expect(r.questions.map(e=>e.event)).toEqual(['sent','delivered']);
+  expect(r.open).toHaveLength(1);expect(r.open[0].sent_at).toBe('2026-10-12T08:00:00.000Z');
+  expect(r.outcomes.map(o=>o.sent)).toEqual([1]);
+ },30000);
+ it('a credential request is one contact too (AC-2)',async()=>{
+  const r=await run({question:{...Q,kind:'capability',request:cred} as unknown as Question});
+  expect(r.contacts).toHaveLength(1);expect(r.contacts[0]).toMatchObject({kind:'credential',label:'request'});
+  expect(r.log.filter(e=>e.event==='delivered')[0].request).toBeUndefined();
+ },30000);
 });

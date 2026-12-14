@@ -23,6 +23,7 @@
         "asked",
         "checked",
         "sent",
+        "delivered",
         "reminded",
         "answered"
       ]

@@ -1753,7 +1753,7 @@ export async function sendPausedQuestion(deps:DriverDeps,rec:PausedRecord):Promi
   rec={...rec,telegram:{...tg,message_id:id,sent:true,sent_at:deps.now().toISOString(),thread_last_message_id:tg.thread_last_message_id??id,thread_message_ids:[...tg.thread_message_ids,id]}};
  }catch{deps.log({kind:'telegram-send-failed',issue:rec.issue});rec={...rec,telegram:{...tg,send_failures:tg.send_failures+1}};}
  await writePaused(deps.paths,rec);
- if(rec.phase==='paused'&&rec.telegram?.sent&&rec.telegram.message_id&&rec.question_comment_id)await appendQuestionLog(deps.paths,{issue:rec.issue,at:deps.now().toISOString(),event:'sent',asking_stage:rec.asking_stage,question_comment_id:rec.question_comment_id,channel:'telegram',telegram_message_id:rec.telegram.message_id,...(rec.question.request?{request:rec.question.request}:{})},rec.question.question);
+ if(rec.phase==='paused'&&rec.telegram?.sent&&rec.telegram.message_id&&rec.question_comment_id)await appendQuestionLog(deps.paths,{issue:rec.issue,at:deps.now().toISOString(),event:'delivered',asking_stage:rec.asking_stage,question_comment_id:rec.question_comment_id,channel:'telegram',telegram_message_id:rec.telegram.message_id},rec.question.question);
  return rec;
 }
 
