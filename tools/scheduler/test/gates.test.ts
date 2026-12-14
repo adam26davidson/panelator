@@ -165,6 +165,22 @@ describe("scopeGate (AC-10) and isSensitive (AC-11)", () => {
     expect(scopeGate(diff, p, withSection("- `tools/scheduler/test/host.test.ts`"), globs)).toEqual({ ok: true });
     expect(scopeGate(diff, p, withSection("- `tools/scheduler/test/`"), globs)).toEqual({ ok: true });
   });
+  it("reads every backticked path of section 4 as listed, from the root, and a glob as nothing (spec 264 AC-6)", () => {
+    const g = ["tools/scheduler/", "**/vitest.config.*", "package.json"];
+    const withSection = (lines: string) =>
+      parseSpec(fx("good-backend.md").replace("- `backend/crates/thing/src/lib.rs`\n- `schemas/thing.json`", lines));
+    const planFor = (f: string): PlanResult => ({ ...plan, tasks: [{ id: "T1", description: "d", files: [f] }] });
+    const run = (lines: string, f: string) => scopeGate([f], planFor(f), withSection(lines), g);
+    expect(run("- Not changed: `package.json`.", "package.json")).toEqual({ ok: true });
+    expect(run("- `tools/scheduler/` is a sensitive path; nothing under it changes.", "tools/scheduler/src/x.ts")).toEqual({ ok: true });
+    const rel = "- `backend/crates/relay/`: `src/lib.rs` and `tests/`.";
+    expect(withSection(rel).listedPaths).toEqual(["backend/crates/relay/", "src/lib.rs", "tests/"]);
+    expect(run(rel, "tests/vitest.config.ts")).toEqual({ ok: true });
+    expect(run("- `tools/scheduler/test/*.test.ts`", "tools/scheduler/test/host.test.ts")).toEqual({
+      ok: false,
+      violations: ["tools/scheduler/test/host.test.ts: sensitive path not listed in the spec"],
+    });
+  });
   it("isSensitive returns the matching paths", () => {
     expect(isSensitive(["web/a.ts", "tools/scheduler/src/x.ts"], globs)).toEqual(["tools/scheduler/src/x.ts"]);
   });

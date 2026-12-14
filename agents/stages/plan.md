@@ -55,7 +55,9 @@ in `/`, or the scope gate rejects it after the implement run. For a sensitive di
 changes only those; otherwise the spec must list that directory or one above it. When a task
 must change or add a sensitive file the section does not cover so, the verdict is `spec_gap`
 with a question that names the full path and asks the spec stage to list it (or its directory)
-in section 4.
+in section 4. A glob in the spec's interfaces and files section (for example
+`tools/scheduler/test/e2e-*.test.ts`) lists nothing, so a sensitive file that only a glob there
+covers is not covered and is a `spec_gap` as this describes.
 
 Set `domain` to the profile the implement, fix and review stages run
 under, by where the work lies: `web-ui` for `web/`, `widget` for

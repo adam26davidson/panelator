@@ -378,6 +378,18 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(read("spec")).toContain("**Sensitive paths in section 4.**");
     expect(criteria).toMatch(/^9\. /m);
   });
+  it("spec.md, the spec review criteria and specs/README.md state how section 4 is read; plan.md says a glob lists nothing (spec 264 AC-5)", () => {
+    const flat = (t: string) => t.replace(/\s+/g, " ");
+    const spec = flat(read("spec"));
+    const para = spec.slice(spec.indexOf("**Sensitive paths in section 4.**"), spec.indexOf("**Pull request.**"));
+    const criteriaRaw = readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8");
+    const phrases = ["whatever its sentence says", "in full from the repository root", "lists nothing"];
+    for (const text of [para, flat(criteriaRaw), flat(readFileSync(`${agentsDir}/../specs/README.md`, "utf8"))]) {
+      for (const p of phrases) expect(text).toContain(p);
+    }
+    expect(flat(read("plan"))).toContain("lists nothing");
+    expect(criteriaRaw).toMatch(/^10\. /m);
+  });
   it("spec.md, the spec profile and specs/README.md say a spec PR rewrites the siblings' after: and keeps the issue (spec 212 AC-3, AC-4)", () => {
     const flat = (t: string) => t.replace(/\s+/g, " ");
     const spec = flat(read("spec"));
