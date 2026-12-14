@@ -33,9 +33,9 @@ const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyl
 /** A fact of a card: its term above its value below 1200px; the term is the header row's from 1200px. */
 function Cell({ term, children }: { term: string; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1 desktop:block">
+    <div className="flex min-w-[0px] flex-col gap-1 desktop:block">
       <span className="text-sm text-muted desktop:sr-only">{term}</span>
-      <span className="min-w-0">{children}</span>
+      <span className="min-w-[0px]">{children}</span>
     </div>
   );
 }
@@ -47,7 +47,7 @@ function Row({ board }: { board: Board }) {
         <Link
           to="/boards/$board"
           params={{ board: board.id }}
-          className="-my-2 inline-flex min-h-tap w-fit min-w-0 items-center font-mono text-lg font-semibold text-accent underline decoration-1 underline-offset-4 hover:text-accent-hover desktop:order-1"
+          className="-my-2 inline-flex min-h-tap w-fit min-w-[0px] items-center font-mono text-lg font-semibold text-accent underline decoration-1 underline-offset-4 hover:text-accent-hover desktop:order-1"
         >
           {board.name}
         </Link>

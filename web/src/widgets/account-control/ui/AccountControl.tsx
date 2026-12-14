@@ -96,7 +96,7 @@ export function AccountControlView({ view }: { view: AccountView }) {
         className="flex min-h-tap items-center gap-3 border-b-(length:--line) border-border font-semibold text-text no-underline"
       >
         <Avatar address={address} />
-        <span className="min-w-0 truncate">{address}</span>
+        <span className="min-w-[0px] truncate">{address}</span>
       </Link>
       <Link to="/boards" className="flex min-h-tap items-center font-semibold text-text no-underline">
         Boards
@@ -104,8 +104,8 @@ export function AccountControlView({ view }: { view: AccountView }) {
     </div>
   );
   return (
-    <nav aria-label="Account" className="ml-auto flex min-w-0 items-center">
-      <div className="hidden min-w-0 items-center gap-4 tablet:flex">
+    <nav aria-label="Account" className="ml-auto flex min-w-[0px] items-center">
+      <div className="hidden min-w-[0px] items-center gap-4 tablet:flex">
         <Link to="/boards" className={BAND_LINK}>
           Boards
         </Link>
@@ -113,7 +113,7 @@ export function AccountControlView({ view }: { view: AccountView }) {
           to="/account"
           aria-label={address}
           title={address}
-          className={`${BAND_LINK} min-w-0 max-w-[280px] gap-2 font-normal`}
+          className={`${BAND_LINK} min-w-[0px] max-w-[280px] gap-2 font-normal`}
         >
           <Avatar address={address} />
           <span className="truncate">{address}</span>

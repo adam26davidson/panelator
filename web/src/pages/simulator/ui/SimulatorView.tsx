@@ -200,7 +200,7 @@ export function SimulatorView({ view, panel, placements, onToggle, onRetry, canv
         <Failure message={view.message} onRetry={onRetry} retryRef={retry} />
       ) : (
         <div className="grid gap-8 desktop:grid-cols-[minmax(0,1fr)_var(--size-side)]">
-          <div className="flex min-w-0 flex-col gap-3">
+          <div className="flex min-w-[0px] flex-col gap-3">
             <PanelView panel={panel} label={label} canvasRef={canvasRef} />
             <RunBar view={view} onToggle={onToggle} />
             {view.state === "paused" && view.reducedMotion && (

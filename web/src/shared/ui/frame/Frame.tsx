@@ -40,7 +40,7 @@ export function Frame({ children, accountControl }: { children: ReactNode; accou
         </Link>
         {accountControl}
       </header>
-      <main className="block min-w-0 flex-1">{children}</main>
+      <main className="block min-w-[0px] flex-1">{children}</main>
     </div>
   );
 }

@@ -117,7 +117,7 @@ export function LoginView({
               <span>or</span>
               <span className="h-[1px] flex-1 bg-border" />
             </div>
-            <fieldset className="m-[0px] flex min-w-0 flex-col gap-3 border-0 p-[0px]">
+            <fieldset className="m-[0px] flex min-w-[0px] flex-col gap-3 border-0 p-[0px]">
               <legend className="sr-only">Sign in with a provider</legend>
               {google && (
                 <Provider href="/api/v0/auth/google/start" mark={<GoogleMark />}>

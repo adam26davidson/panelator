@@ -24,12 +24,12 @@ function ZoneLine({ zone }: { zone: ZoneState }) {
   if (zone.kind === "pending") return null;
   if (zone.kind === "board")
     return (
-      <p data-zone-line="" className="min-w-0 text-sm text-muted">
+      <p data-zone-line="" className="min-w-[0px] text-sm text-muted">
         Board timezone: <Name>{zone.zone}</Name>
       </p>
     );
   return (
-    <p data-zone-line="" className="flex min-w-0 gap-2 text-sm text-text">
+    <p data-zone-line="" className="flex min-w-[0px] gap-2 text-sm text-text">
       <span className="flex h-[1lh] flex-none items-center">
         <Dot look="warn" />
       </span>
@@ -124,7 +124,7 @@ export function ScreenEditor({
   const ledDisabled = support.reason !== null;
   return (
     <div className="grid gap-8 desktop:grid-cols-[1fr_var(--size-inspector)]">
-      <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-[0px] flex-col gap-3">
         <div className="flex flex-col gap-3 tablet:grid tablet:grid-cols-[auto_minmax(0,1fr)_auto] tablet:items-center tablet:gap-x-6 tablet:gap-y-2">
           <Segmented
             label="Show on the panel"
@@ -217,7 +217,7 @@ export function ScreenEditor({
           }}
         />
       </div>
-      <div className="grid min-w-0 gap-8 tablet:grid-cols-[var(--size-side)_1fr] desktop:grid-cols-1 desktop:content-start">
+      <div className="grid min-w-[0px] gap-8 tablet:grid-cols-[var(--size-side)_1fr] desktop:grid-cols-1 desktop:content-start">
         <Layers
           placements={placements}
           catalogue={catalogue}
