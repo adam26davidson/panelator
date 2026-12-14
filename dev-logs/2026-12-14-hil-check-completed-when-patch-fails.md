@@ -9,7 +9,7 @@
 
 ## Verification
 
-Test output is recorded below from the final `pnpm test` run at the repo root.
+The quoted output is the harness's own vitest run (`npx vitest run tools/hil`). The repo-root `pnpm test` is not recorded here: it did not finish on this host (see below), so it is stated as not run to completion and left to CI's `test` check.
 
 `npx vitest run tools/hil` (all of the harness's tests, including the new ones):
 
