@@ -208,6 +208,12 @@ An asset is frames of raw RGB, 3 bytes a pixel, rows top to bottom, frames one a
 Its name, width, height and frame count are the host's metadata (in a scene, below). The module
 never holds the image bytes: the board only blits (product spec 5.3).
 
+An asset's width and height are each 1 to 4096, the range of a layer's. Its frame count is at least
+1. Its length in bytes, `width * height * frames * 3`, is at most 2147483647 (2^31 - 1), so its
+frame count is at most `2147483647 / (width * height * 3)` with integer division, and never more
+than 715827882. A host that checks the three in that order, the last in the divided form, computes
+nothing above 2^31.
+
 ## Config
 
 A placement's config is one JSON document in UTF-8 whose top level is an object; a placement with
@@ -307,7 +313,8 @@ is their product times 3); and `placements`, each with `module` (a module's name
 A host rejects a scene with an unknown or missing field, naming it. It refuses a scene whose
 `panel`'s or whose placement's `width` or `height` is outside the ranges above (1 to 16384 for the
 panel, 1 to 4096 for a placement), naming the field, and a scene with a `config` that is not a
-config, naming the placement. A placement is given its `config` in the canonical form of "Config".
+config, naming the placement. It refuses a scene with an asset whose `width`, `height` or
+`frames` is outside the bounds of "Assets", naming the asset. A placement is given its `config` in the canonical form of "Config".
 
 Running a scene: every placement is loaded, given a layer of its `width` by `height`, and `pn_init`
 is called in scene order; then for each tick from 0 to the last captured one, the due updates run
