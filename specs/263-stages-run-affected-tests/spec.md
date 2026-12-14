@@ -139,7 +139,8 @@ it.
   | `shared` | has no `/` (a file at the repository root); or is under `.github/`; or its last segment is `package.json`, matches `tsconfig*.json` or matches `vitest.config.*`; or is `tools/scheduler/test/e2e-event-kinds.test.ts` or `tools/scheduler/test/helpers/e2e-files.ts` | the whole suite |
   | `related` | is under `tools/<p>/`, where `tools/<p>/package.json` exists, ends in `.ts` or `.tsx`, and exists in the worktree | the test files vitest's `--changed <base>` selects (AC-4), and the package checks of `tools/<p>` |
   | `package` | any other path under `tools/<p>/`, where `tools/<p>/package.json` exists (a fixture, a deleted file) | every test file under `tools/<p>/`, and the package checks of `tools/<p>` |
-  | `agents` | is under `agents/` | every test file under `tools/scheduler/test/`, and the test files of the root `test:docs` script |
+  | `agents` | is under `agents/` | every test file under `tools/scheduler/test/`, the test files of the root `test:docs` script, and every other `tools/` test file whose source names a path under `agents/` (found by a text search of the test files at run time; today `tools/hil/test/workflows.test.ts`, which reads `agents/scheduler.yaml`) |
+  | `wire` | is `web/src/shared/api/wire.gen.ts` | every test file under `tools/schema-types/test/` (which checks the file against what `schemas/product/` generates), and `web/checks.test.ts` |
   | `web` | is under `web/` | `web/checks.test.ts` |
   | `other` | anything else (for example under `backend/`, `firmware/`, `sdk/`, `widgets/`, `schemas/`, `console/`, `hardware/`, `docs/` outside the `docs` rule, or a non-`.md` file under `specs/`) | the whole suite |
 
@@ -259,7 +260,11 @@ it.
   function (`tools/test-affected/src/select.ts`), given the changed paths, the
   files of `test:docs`, the related list, the e2e names and the packages. It
   checks at least:
-  1. one path per rule of AC-3, with the rule and what it adds;
+  1. one path per rule of AC-3, with the rule and what it adds, including
+     `agents/scheduler.yaml` adding the `tools/` test file that names it
+     (given as an input list of test files that name `agents/`) and
+     `web/src/shared/api/wire.gen.ts` adding the `tools/schema-types/` test
+     files;
   2. `package.json` under `tools/scheduler/` and a root `README.md`, each in
      the mode `full`;
   3. a docs-only list in the mode `docs`;
