@@ -85,6 +85,9 @@ typedef struct {
   /* The setup screens (spec 235 AC-10), at the end of the line. */
   const char* setup;    /* none, portal, code, claimed or reset; NULL is none */
   uint64_t msg_refused; /* binary messages refused since boot */
+  bool clock_set;       /* spec 247 AC-10: the board's clock has been set by a time message */
+  uint64_t unix_s;      /* the clock's time in whole seconds */
+  int32_t utc_offset_s; /* time_utc_offset_s at that time */
 } pc_status_t;
 
 /* Both write one line without a newline into buf (size bytes, terminator included) and return its

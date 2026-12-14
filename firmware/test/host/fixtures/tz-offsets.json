@@ -1,0 +1,342 @@
+{
+  "tz_release": "2026f",
+  "_comment": "Offsets of the zones are the tz database release named here (jiff-tzdb in backend/Cargo.lock) at each time listed; offsets of the rules are computed by hand from spec 247 AC-4. The backend test crates/server/tests/tz_vectors.rs checks the zones against its tz module.",
+  "zones": {
+    "America/New_York": {
+      "rule": "EST5EDT,M3.2.0,M11.1.0",
+      "offsets": [
+        {"unix_s": 1767225600, "offset_s": -18000},
+        {"unix_s": 1772953199, "offset_s": -18000},
+        {"unix_s": 1772953200, "offset_s": -14400},
+        {"unix_s": 1782864000, "offset_s": -14400},
+        {"unix_s": 1793512799, "offset_s": -14400},
+        {"unix_s": 1793512800, "offset_s": -18000},
+        {"unix_s": 1798761600, "offset_s": -18000},
+        {"unix_s": 1805007599, "offset_s": -18000},
+        {"unix_s": 1805007600, "offset_s": -14400},
+        {"unix_s": 1814400000, "offset_s": -14400},
+        {"unix_s": 1825567199, "offset_s": -14400},
+        {"unix_s": 1825567200, "offset_s": -18000},
+        {"unix_s": 1830297600, "offset_s": -18000},
+        {"unix_s": 1836457199, "offset_s": -18000},
+        {"unix_s": 1836457200, "offset_s": -14400},
+        {"unix_s": 1846022400, "offset_s": -14400},
+        {"unix_s": 1857016799, "offset_s": -14400},
+        {"unix_s": 1857016800, "offset_s": -18000}
+      ]
+    },
+    "America/Nuuk": {
+      "rule": "<-02>2<-01>,M3.5.0/-1,M10.5.0/0",
+      "offsets": [
+        {"unix_s": 1767225600, "offset_s": -7200},
+        {"unix_s": 1774745999, "offset_s": -7200},
+        {"unix_s": 1774746000, "offset_s": -3600},
+        {"unix_s": 1782864000, "offset_s": -3600},
+        {"unix_s": 1792889999, "offset_s": -3600},
+        {"unix_s": 1792890000, "offset_s": -7200},
+        {"unix_s": 1798761600, "offset_s": -7200},
+        {"unix_s": 1806195599, "offset_s": -7200},
+        {"unix_s": 1806195600, "offset_s": -3600},
+        {"unix_s": 1814400000, "offset_s": -3600},
+        {"unix_s": 1824944399, "offset_s": -3600},
+        {"unix_s": 1824944400, "offset_s": -7200},
+        {"unix_s": 1830297600, "offset_s": -7200},
+        {"unix_s": 1837645199, "offset_s": -7200},
+        {"unix_s": 1837645200, "offset_s": -3600},
+        {"unix_s": 1846022400, "offset_s": -3600},
+        {"unix_s": 1856393999, "offset_s": -3600},
+        {"unix_s": 1856394000, "offset_s": -7200}
+      ]
+    },
+    "America/Sao_Paulo": {
+      "rule": "<-03>3",
+      "offsets": [
+        {"unix_s": 1767225600, "offset_s": -10800},
+        {"unix_s": 1782864000, "offset_s": -10800},
+        {"unix_s": 1798761600, "offset_s": -10800},
+        {"unix_s": 1814400000, "offset_s": -10800},
+        {"unix_s": 1830297600, "offset_s": -10800},
+        {"unix_s": 1846022400, "offset_s": -10800}
+      ]
+    },
+    "Asia/Jerusalem": {
+      "rule": "IST-2IDT,M3.4.4/26,M10.5.0",
+      "offsets": [
+        {"unix_s": 1767225600, "offset_s": 7200},
+        {"unix_s": 1774569599, "offset_s": 7200},
+        {"unix_s": 1774569600, "offset_s": 10800},
+        {"unix_s": 1782864000, "offset_s": 10800},
+        {"unix_s": 1792882799, "offset_s": 10800},
+        {"unix_s": 1792882800, "offset_s": 7200},
+        {"unix_s": 1798761600, "offset_s": 7200},
+        {"unix_s": 1806019199, "offset_s": 7200},
+        {"unix_s": 1806019200, "offset_s": 10800},
+        {"unix_s": 1814400000, "offset_s": 10800},
+        {"unix_s": 1824937199, "offset_s": 10800},
+        {"unix_s": 1824937200, "offset_s": 7200},
+        {"unix_s": 1830297600, "offset_s": 7200},
+        {"unix_s": 1837468799, "offset_s": 7200},
+        {"unix_s": 1837468800, "offset_s": 10800},
+        {"unix_s": 1846022400, "offset_s": 10800},
+        {"unix_s": 1856386799, "offset_s": 10800},
+        {"unix_s": 1856386800, "offset_s": 7200}
+      ]
+    },
+    "Asia/Kolkata": {
+      "rule": "IST-5:30",
+      "offsets": [
+        {"unix_s": 1767225600, "offset_s": 19800},
+        {"unix_s": 1782864000, "offset_s": 19800},
+        {"unix_s": 1798761600, "offset_s": 19800},
+        {"unix_s": 1814400000, "offset_s": 19800},
+        {"unix_s": 1830297600, "offset_s": 19800},
+        {"unix_s": 1846022400, "offset_s": 19800}
+      ]
+    },
+    "Australia/Lord_Howe": {
+      "rule": "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0",
+      "offsets": [
+        {"unix_s": 1767225600, "offset_s": 39600},
+        {"unix_s": 1775314799, "offset_s": 39600},
+        {"unix_s": 1775314800, "offset_s": 37800},
+        {"unix_s": 1782864000, "offset_s": 37800},
+        {"unix_s": 1791041399, "offset_s": 37800},
+        {"unix_s": 1791041400, "offset_s": 39600},
+        {"unix_s": 1798761600, "offset_s": 39600},
+        {"unix_s": 1806764399, "offset_s": 39600},
+        {"unix_s": 1806764400, "offset_s": 37800},
+        {"unix_s": 1814400000, "offset_s": 37800},
+        {"unix_s": 1822490999, "offset_s": 37800},
+        {"unix_s": 1822491000, "offset_s": 39600},
+        {"unix_s": 1830297600, "offset_s": 39600},
+        {"unix_s": 1838213999, "offset_s": 39600},
+        {"unix_s": 1838214000, "offset_s": 37800},
+        {"unix_s": 1846022400, "offset_s": 37800},
+        {"unix_s": 1853940599, "offset_s": 37800},
+        {"unix_s": 1853940600, "offset_s": 39600}
+      ]
+    },
+    "Australia/Sydney": {
+      "rule": "AEST-10AEDT,M10.1.0,M4.1.0/3",
+      "offsets": [
+        {"unix_s": 1767225600, "offset_s": 39600},
+        {"unix_s": 1775318399, "offset_s": 39600},
+        {"unix_s": 1775318400, "offset_s": 36000},
+        {"unix_s": 1782864000, "offset_s": 36000},
+        {"unix_s": 1791043199, "offset_s": 36000},
+        {"unix_s": 1791043200, "offset_s": 39600},
+        {"unix_s": 1798761600, "offset_s": 39600},
+        {"unix_s": 1806767999, "offset_s": 39600},
+        {"unix_s": 1806768000, "offset_s": 36000},
+        {"unix_s": 1814400000, "offset_s": 36000},
+        {"unix_s": 1822492799, "offset_s": 36000},
+        {"unix_s": 1822492800, "offset_s": 39600},
+        {"unix_s": 1830297600, "offset_s": 39600},
+        {"unix_s": 1838217599, "offset_s": 39600},
+        {"unix_s": 1838217600, "offset_s": 36000},
+        {"unix_s": 1846022400, "offset_s": 36000},
+        {"unix_s": 1853942399, "offset_s": 36000},
+        {"unix_s": 1853942400, "offset_s": 39600}
+      ]
+    },
+    "Europe/Berlin": {
+      "rule": "CET-1CEST,M3.5.0,M10.5.0/3",
+      "offsets": [
+        {"unix_s": 1767225600, "offset_s": 3600},
+        {"unix_s": 1774745999, "offset_s": 3600},
+        {"unix_s": 1774746000, "offset_s": 7200},
+        {"unix_s": 1782864000, "offset_s": 7200},
+        {"unix_s": 1792889999, "offset_s": 7200},
+        {"unix_s": 1792890000, "offset_s": 3600},
+        {"unix_s": 1798761600, "offset_s": 3600},
+        {"unix_s": 1806195599, "offset_s": 3600},
+        {"unix_s": 1806195600, "offset_s": 7200},
+        {"unix_s": 1814400000, "offset_s": 7200},
+        {"unix_s": 1824944399, "offset_s": 7200},
+        {"unix_s": 1824944400, "offset_s": 3600},
+        {"unix_s": 1830297600, "offset_s": 3600},
+        {"unix_s": 1837645199, "offset_s": 3600},
+        {"unix_s": 1837645200, "offset_s": 7200},
+        {"unix_s": 1846022400, "offset_s": 7200},
+        {"unix_s": 1856393999, "offset_s": 7200},
+        {"unix_s": 1856394000, "offset_s": 3600}
+      ]
+    },
+    "Pacific/Chatham": {
+      "rule": "<+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45",
+      "offsets": [
+        {"unix_s": 1767225600, "offset_s": 49500},
+        {"unix_s": 1775311199, "offset_s": 49500},
+        {"unix_s": 1775311200, "offset_s": 45900},
+        {"unix_s": 1782864000, "offset_s": 45900},
+        {"unix_s": 1790431199, "offset_s": 45900},
+        {"unix_s": 1790431200, "offset_s": 49500},
+        {"unix_s": 1798761600, "offset_s": 49500},
+        {"unix_s": 1806760799, "offset_s": 49500},
+        {"unix_s": 1806760800, "offset_s": 45900},
+        {"unix_s": 1814400000, "offset_s": 45900},
+        {"unix_s": 1821880799, "offset_s": 45900},
+        {"unix_s": 1821880800, "offset_s": 49500},
+        {"unix_s": 1830297600, "offset_s": 49500},
+        {"unix_s": 1838210399, "offset_s": 49500},
+        {"unix_s": 1838210400, "offset_s": 45900},
+        {"unix_s": 1846022400, "offset_s": 45900},
+        {"unix_s": 1853330399, "offset_s": 45900},
+        {"unix_s": 1853330400, "offset_s": 49500}
+      ]
+    },
+    "UTC": {
+      "rule": "UTC0",
+      "offsets": [
+        {"unix_s": 1767225600, "offset_s": 0},
+        {"unix_s": 1782864000, "offset_s": 0},
+        {"unix_s": 1798761600, "offset_s": 0},
+        {"unix_s": 1814400000, "offset_s": 0},
+        {"unix_s": 1830297600, "offset_s": 0},
+        {"unix_s": 1846022400, "offset_s": 0}
+      ]
+    }
+  },
+  "rules": [
+    {
+      "name": "J rule across Feb 29",
+      "rule": "AAA5BBB,J60/0,J300/0",
+      "offsets": [
+        {"unix_s": 1803877199, "offset_s": -18000},
+        {"unix_s": 1803877200, "offset_s": -14400},
+        {"unix_s": 1835499599, "offset_s": -18000},
+        {"unix_s": 1835499600, "offset_s": -14400},
+        {"unix_s": 1835438400, "offset_s": -18000},
+        {"unix_s": 1824609599, "offset_s": -14400},
+        {"unix_s": 1824609600, "offset_s": -18000},
+        {"unix_s": 1856231999, "offset_s": -14400},
+        {"unix_s": 1856232000, "offset_s": -18000}
+      ]
+    },
+    {
+      "name": "n rule across Feb 29",
+      "rule": "AAA5BBB,59/0,J300/0",
+      "offsets": [
+        {"unix_s": 1803790800, "offset_s": -18000},
+        {"unix_s": 1803877199, "offset_s": -18000},
+        {"unix_s": 1803877200, "offset_s": -14400},
+        {"unix_s": 1835413199, "offset_s": -18000},
+        {"unix_s": 1835413200, "offset_s": -14400},
+        {"unix_s": 1835499600, "offset_s": -14400},
+        {"unix_s": 1856231999, "offset_s": -14400},
+        {"unix_s": 1856232000, "offset_s": -18000}
+      ]
+    },
+    {
+      "name": "all-year daylight time",
+      "rule": "EST5EDT,0/0,J365/25",
+      "offsets": [
+        {"unix_s": 0, "offset_s": -14400},
+        {"unix_s": 1767225600, "offset_s": -14400},
+        {"unix_s": 1782864000, "offset_s": -14400},
+        {"unix_s": 1830297599, "offset_s": -14400},
+        {"unix_s": 1830297600, "offset_s": -14400},
+        {"unix_s": 1861876800, "offset_s": -14400}
+      ]
+    },
+    {
+      "name": "dst with no offset",
+      "rule": "CET-1CEST,M3.5.0,M10.5.0/3",
+      "offsets": [
+        {"unix_s": 1806195599, "offset_s": 3600},
+        {"unix_s": 1806195600, "offset_s": 7200},
+        {"unix_s": 1824944399, "offset_s": 7200},
+        {"unix_s": 1824944400, "offset_s": 3600}
+      ]
+    },
+    {
+      "name": "start with no time",
+      "rule": "AAA5BBB,M3.2.0,M11.1.0",
+      "offsets": [
+        {"unix_s": 1805007599, "offset_s": -18000},
+        {"unix_s": 1805007600, "offset_s": -14400},
+        {"unix_s": 1825567199, "offset_s": -14400},
+        {"unix_s": 1825567200, "offset_s": -18000}
+      ]
+    },
+    {
+      "name": "quoted names and negative times",
+      "rule": "<-03>3<-02>,M3.5.0/-2,M10.5.0/-1",
+      "offsets": [
+        {"unix_s": 1806195599, "offset_s": -10800},
+        {"unix_s": 1806195600, "offset_s": -7200},
+        {"unix_s": 1824944399, "offset_s": -7200},
+        {"unix_s": 1824944400, "offset_s": -10800}
+      ]
+    },
+    {
+      "name": "quoted name with no daylight time",
+      "rule": "<+0530>-5:30",
+      "offsets": [
+        {"unix_s": 0, "offset_s": 19800},
+        {"unix_s": 1814400000, "offset_s": 19800}
+      ]
+    },
+    {
+      "name": "offsets with seconds",
+      "rule": "AAA5:30:15BBB4,M3.2.0,M11.1.0",
+      "offsets": [
+        {"unix_s": 1805009414, "offset_s": -19815},
+        {"unix_s": 1805009415, "offset_s": -14400},
+        {"unix_s": 1825567199, "offset_s": -14400},
+        {"unix_s": 1825567200, "offset_s": -19815}
+      ]
+    },
+    {
+      "name": "seconds in a no-daylight offset",
+      "rule": "AAA-1:02:03",
+      "offsets": [
+        {"unix_s": 0, "offset_s": 3723},
+        {"unix_s": 1814400000, "offset_s": 3723}
+      ]
+    },
+    {
+      "name": "time zero",
+      "rule": "AAA5BBB,M3.2.0,M11.1.0",
+      "offsets": [
+        {"unix_s": 0, "offset_s": -18000}
+      ]
+    },
+    {
+      "name": "time ten to the 13th",
+      "rule": "AAA5BBB,M3.2.0,M11.1.0",
+      "offsets": [
+        {"unix_s": 10000000000000, "offset_s": -14400}
+      ]
+    },
+    {
+      "name": "time ten to the 13th, all-year daylight time",
+      "rule": "EST5EDT,0/0,J365/25",
+      "offsets": [
+        {"unix_s": 10000000000000, "offset_s": -14400}
+      ]
+    }
+  ],
+  "refused": [
+    "EST5EDT",
+    "AB5",
+    "<AB>5",
+    "<ABC5",
+    "ABC25",
+    "ABC5:60",
+    "ABC5:30:60",
+    "EST5EDT,J0/2,J300",
+    "EST5EDT,J366,J300",
+    "EST5EDT,366,J300",
+    "EST5EDT,M0.1.0,M10.5.0",
+    "EST5EDT,M13.1.0,M10.5.0",
+    "EST5EDT,M3.0.0,M10.5.0",
+    "EST5EDT,M3.6.0,M10.5.0",
+    "EST5EDT,M3.1.7,M10.5.0",
+    "EST5EDT,M3.2.0/168,M11.1.0",
+    "EST5EDT,M3.2.0,M11.1.0x",
+    "EST5EDT,M3.2.0,M11.1.0,",
+    "",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  ]
+}
