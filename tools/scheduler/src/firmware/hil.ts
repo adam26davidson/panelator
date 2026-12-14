@@ -13,6 +13,7 @@ export interface HilResult {
   run_id: number;
   board: { status: "ok" | "bricked" | "absent"; firmware_sha: string | null; uptime_s: number | null; resets: number | null; free_heap: number | null; free_psram: number | null };
   tests: { name: string; status: "pass" | "fail" | "skip"; duration_ms: number; message?: string }[];
+  before?: { firmware_sha: string | null; resets: number | null };
   reason?: string;
   log: string;
 }
@@ -21,6 +22,7 @@ export interface HilResult {
 export interface HilRead {
   check_run_id: number; sha: string; kind: HilResult["kind"] | null; conclusion: string | null; completed_at: string;
   outcome: HilResult["outcome"] | null; firmware_sha: string | null; resets: number | null;
+  before_sha?: string | null; before_resets?: number | null;
 }
 
 export type ParsedHil = { ok: true; result: HilResult } | { ok: false; error: string };
@@ -67,6 +69,7 @@ export function takeResult(p: StatePaths, at: Date, run: HilCheckRun, ref: { sha
     const entry: HilRead = {
       check_run_id: run.id, sha: ref.sha, kind: r?.kind ?? null, conclusion: run.conclusion, completed_at: run.completed_at ?? at.toISOString(),
       outcome: r?.outcome ?? null, firmware_sha: r?.board.firmware_sha ?? null, resets: r?.board.resets ?? null,
+      before_sha: r?.before?.firmware_sha ?? null, before_resets: r?.before?.resets ?? null,
     };
     const v = validate("firmware-release", entry, "hil-read");
     if (!v.ok) throw new Error(`invalid hil-read entry: ${v.errors.join("; ")}`);

@@ -63,7 +63,14 @@ export function derive(release: FirmwareRelease, reads: HilRead[]): Pick<Firmwar
   if (main.conclusion !== "success") return { hil, soak: null };
   const after = reads.filter((e) => Date.parse(e.completed_at) > Date.parse(main.completed_at) && e.firmware_sha === release.sha).sort(byTime);
   const last = after.at(-1);
-  return { hil, soak: { started_at: main.completed_at, results: after.length, last_at: last?.completed_at ?? null, resets: last?.resets ?? null, clean: after.every((e) => e.outcome === "pass") } };
+  // Spec 255 AC-5: the largest count read for the image, `before` reads included; unknown (null) when any is unknown.
+  const counts: (number | null)[] = [];
+  for (const e of reads.filter((r) => Date.parse(r.completed_at) > Date.parse(main.completed_at))) {
+    if (e.firmware_sha === release.sha) counts.push(e.resets);
+    if (e.before_sha === release.sha) counts.push(e.before_resets ?? null);
+  }
+  const resets = counts.some((c) => c === null || c < 0) ? null : counts.length === 0 ? 0 : Math.max(...(counts as number[]));
+  return { hil, soak: { started_at: main.completed_at, results: after.length, last_at: last?.completed_at ?? null, resets, clean: after.every((e) => e.outcome === "pass") } };
 }
 
 /** AC-8, AC-9: at most once every 600 seconds, records new releases, reads the HIL results and derives each beta release. */

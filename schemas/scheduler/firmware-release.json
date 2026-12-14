@@ -181,6 +181,18 @@
             "integer",
             "null"
           ]
+        },
+        "before_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before_resets": {
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       }
     }

@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
 import { applyResult, confirmBoardBack, markBricked, readBoard, sendBoardAlert } from "../src/firmware/board.ts";
-import { failureLines, parseHil, readHilReads, takeResult, type HilResult } from "../src/firmware/hil.ts";
+import { failureLines, parseHil, readHilReads, takeResult, type HilRead, type HilResult } from "../src/firmware/hil.ts";
+import { criteria } from "../src/firmware/promote.ts";
+import { derive, type FirmwareRelease } from "../src/firmware/releases.ts";
+import { validate } from "../src/schema/validate.ts";
 import { isFirmwarePr, specNamesFirmware } from "../src/firmware/paths.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
@@ -103,4 +106,51 @@ describe("GitHub calls for firmware", () => {
     expect(gh.calls.at(-1)).toMatchObject({ method: "PATCH", body: { prerelease: false } });
     expect(gh.unmatched).toEqual([]);
   }, 20000);
+});
+
+describe("a soak's count is the largest one read for its image (spec 255 AC-5, AC-6)", () => {
+  const R = "r".repeat(40);
+  const hour = (h: number) => new Date(Date.parse("2026-12-01T00:00:00Z") + h * 3600_000).toISOString();
+  const read = (id: number, kind: HilRead["kind"], h: number, resets: number | null, extra: Partial<HilRead> = {}): HilRead => ({
+    check_run_id: id, sha: kind === "main" ? R : "p".repeat(40), kind, conclusion: "success", completed_at: hour(h), outcome: "pass", firmware_sha: R, resets, ...extra,
+  });
+  const release = (): FirmwareRelease => ({ tag: "v1", sha: R, published_at: hour(0), channel: "beta", hil: null, soak: null, promoted_at: null, promoted_by: null, demoted_at: null, criteria: null });
+  const run = (reads: HilRead[], now = 18) => {
+    const d = derive(release(), reads);
+    const c = criteria({ release: { ...release(), ...d }, releases: [], soakMs: 12 * 3600_000, board: "ok", boardLeftOk: false, descends: () => false });
+    void now;
+    return { resets: d.soak?.resets, promoted: Object.values(c).every(Boolean) };
+  };
+  const main = read(1, "main", 0, 0);
+
+  it("case 1: a PR run's zero does not replace an earlier two", () => {
+    expect(run([main, read(2, "soak", 6, 2), read(3, "pr", 7, 0), read(4, "soak", 12, 0), read(5, "soak", 18, 0)])).toEqual({ resets: 2, promoted: false });
+  });
+  it("case 2: a before read of one holds the build", () => {
+    const reads = [main, read(2, "soak", 6, 0), read(3, "pr", 7, 0, { before_sha: R, before_resets: 1 }), read(4, "soak", 12, 0), read(5, "soak", 18, 0)];
+    expect(run(reads)).toEqual({ resets: 1, promoted: false });
+  });
+  it("case 3: a before read of zero promotes", () => {
+    const reads = [main, read(2, "soak", 6, 0), read(3, "pr", 7, 0, { before_sha: R, before_resets: 0 }), read(4, "soak", 12, 0), read(5, "soak", 18, 0)];
+    expect(run(reads)).toEqual({ resets: 0, promoted: true });
+  });
+  it("case 4: an unknown or negative count is unknown", () => {
+    expect(run([main, read(2, "soak", 6, -1), read(4, "soak", 12, 0)]).resets).toBeNull();
+    expect(run([main, read(2, "soak", 6, 0), read(3, "pr", 7, 0, { before_sha: R, before_resets: null }), read(4, "soak", 12, 0)])).toEqual({ resets: null, promoted: false });
+  });
+  it("reads an entry without the new fields as null for both", () => {
+    expect(run([main, read(2, "soak", 6, 0), read(4, "soak", 12, 0)]).resets).toBe(0);
+  });
+  it("validates a result with and without before, and writes before_sha and before_resets", async () => {
+    const base = hilResult("pass");
+    expect(validate("hil-result", base).ok).toBe(true);
+    expect(validate("hil-result", { ...base, before: { firmware_sha: "a".repeat(40), resets: 3 } }).ok).toBe(true);
+    expect(validate("hil-result", { ...base, before: { firmware_sha: null } }).ok).toBe(false);
+    const p = await world();
+    await takeResult(p, at, hilRun(21, "pass", { before: { firmware_sha: "b".repeat(40), resets: 3 } }), { sha: "a".repeat(40), pr: null });
+    await takeResult(p, at, hilRun(22, "pass"), { sha: "a".repeat(40), pr: null });
+    const e = await readHilReads(p);
+    expect(e[0]).toMatchObject({ before_sha: "b".repeat(40), before_resets: 3 });
+    expect(e[1]).toMatchObject({ before_sha: null, before_resets: null });
+  });
 });
