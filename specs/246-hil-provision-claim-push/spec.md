@@ -7,7 +7,10 @@ parent design needs no maintainer approval (delivery-system design section
 [235-firmware-provisioning](../235-firmware-provisioning/spec.md): AC-6 and
 AC-14 (both by AC-3 here). Spec 235 is built (issue #444 closed), so the mark is plain and
 this spec's build carries it out. The rig's portal interface is the
-maintainer's answer to question #7672166739 (AC-6).
+maintainer's answer to question #7672166739 (AC-6). Revised 2026-12-15 on
+the plan stage's two questions (which time a dump's header carries, AC-3;
+the platform's files in section 4) and on what the first runs on the rig
+showed (section 5).
 Class: product. Domain: firmware (sensitive paths: section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
@@ -112,8 +115,9 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
 - AC-3. **The frame dump** (amending spec 235 AC-14). With the Kconfig option
   `PANELATOR_FRAME_DUMP` (default off), a task on core 0 reads lines from the
   console. Given the line `panelator dump-frame`, then the render task copies
-  the next frame it presents into a buffer in PSRAM (a copy only; it makes no
-  other call and waits for nothing), and the core-0 task prints:
+  the next frame it presents into a buffer in PSRAM (a copy and the read of
+  the header's time, below; it makes no other call and waits for nothing),
+  and the core-0 task prints:
 
   ```
   panelator frame-dump id=<n> width=<w> height=<h> unix_ms=<ms> offset_s=<s> setup=<none|portal|code|claimed|reset> sha256=<64 hex> parts=<k>
@@ -123,8 +127,7 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
   `width` and `height` are the board's panel; the data is the frame's raw
   bytes (RGB, rows top to bottom, as the conformance suite hashes them) in
   standard base64, at most 192 characters to a part, parts numbered from 1;
-  `unix_ms` and `offset_s` are what the platform gave the widgets for that
-  frame (spec 128's clock; 0 and 0 under a setup screen); `id` counts dumps
+  `unix_ms` and `offset_s` are the header's time, below; `id` counts dumps
   from 1 each boot. A request while a dump is printing is answered with
   `panelator frame-dump state=busy`, a buffer that cannot be had with
   `state=no-memory`; any other console line is ignored. Without the option
@@ -133,6 +136,42 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
   does: the exception to spec 235 AC-14's rule for an image built with the
   option. The content rate holds by spec 182 AC-14's rule in every status
   window that holds no dump.
+
+  *The header's time* *(agent's call)*. The header names the time the copied
+  frame was drawn from, not the time of the copy. The platform table gives
+  the widget host two functions for the wall clock and its offset (`unix_ms`
+  and `utc_offset_s` of `wh_platform_t`), which only the widgets' imports
+  `time_unix_ms` and `time_utc_offset_s` call, on the render task. With the
+  option, each of the two records the value it returns, and the platform
+  gains a reader of the record. The render task calls the reader when it
+  copies a frame, in that frame, after the frame's widget calls and before
+  the next frame's. Given the copied frame is a scene's (`setup=none`), then:
+  - `unix_ms` is the last value the platform returned to a `time_unix_ms`
+    call, of any placement, since boot;
+  - `offset_s` is the last value it returned to a `time_utc_offset_s` call,
+    of any placement, since boot;
+  - a value no call has been given since boot is the platform's current
+    one, read by the reader at the copy and not recorded.
+
+  Given the copied frame is a setup screen's, both are 0. So a widget that
+  asks for both on every call and draws from them, as the clock does at its
+  creation and on each update (1 Hz), has in the header exactly the time
+  its layer shows, though no widget is called in 59 frames of 60 and the
+  copy comes up to a second after the call. The header is not the time of
+  every layer when several placements ask, and it may be an earlier scene's
+  when the running scene's widgets do not ask: the screen of AC-9 has one
+  placement, the clock. The conformance run's scenes take their time from
+  the scene, not the platform, and are not recorded. The record is on the
+  two functions of the table, whichever clock they read: spec 128's (the
+  live scene's start time plus the time since the content loop started)
+  now, the board's clock once spec 247 is built (not yet built). Whichever
+  of the two specs is built second keeps the other's work in those
+  functions; `provision-claim-push` fails on the rig if the record is lost.
+
+  *The task's memory* *(agent's call)*. The console task's stack and the
+  dump's buffer are in PSRAM, so the option takes no internal RAM beyond
+  the task's control block: with the stack in internal RAM the portal's
+  access point did not start (section 5).
 
 **The harness**
 
@@ -189,7 +228,10 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
   the network configuration image as spec 235 AC-19 (b) does, so the board
   ends the run provisioned for the next.
 
-- AC-6. **From a factory reset to the portal.** The harness holds BOOT for
+- AC-6. **From a factory reset to the portal.** The harness first waits for
+  the `net config=` line of the boot that follows `reset-button`'s write-back
+  (spec 235 AC-19 (b)), so the hold meets a board that has booted and reads
+  its button *(agent's call)*. It then holds BOOT for
   `hold_long_s` (spec 235 AC-13); the board prints `reset source=button
   nvs=ok storage=ok`, then a boot with `identity state=created`, `screen
   source=boot state=none`, `net config=missing` and `portal state=up
@@ -210,7 +252,13 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
   no default route (`ipv4.never-default`), no DNS (`ipv4.ignore-auto-dns`)
   and no IPv6; it gives the password through a password file of mode 0600,
   never on a command line; and it deletes the connection and the file when
-  it leaves, whatever the outcome. The harness refuses a rig whose `host`
+  it leaves, whatever the outcome. Before it joins, it asks `portal_if` for
+  a new scan and waits until the scan lists `<name>`, asking again until
+  `portal` seconds have passed: the access point is seconds old, and a join
+  to a network NetworkManager has not yet seen fails. A failure of the scan
+  or of the join names its step (`scan` or `join`), the `nmcli` subcommand,
+  its exit code and its error text; neither can hold the password, which is
+  on no command line *(agent's call)*. The harness refuses a rig whose `host`
   lies in `192.168.4.0/24`.
 
 - AC-7. **The portal.** Through the portal interface:
@@ -257,7 +305,9 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
   dump's reassembly and each of its errors; the text reader on frames drawn
   from the font (every Crockford symbol, a wrong glyph, a lit pixel outside);
   the QR reader on a committed `portal` frame; the portal driver's commands
-  and its clean-up after each failing step; the backend runner's arguments,
+  (the scan before the join, a network first listed by the second scan, one
+  never listed), its clean-up after each failing step and the `nmcli` error
+  text in the failure; the backend runner's arguments,
   its wait and its clean-up; the scene written for the clock screen; and
   `provision-claim-push`'s pass, each failure message and each skip. A test
   fails if any published text of a failing run holds a dump's data, the
@@ -289,13 +339,19 @@ by a glob of `agents/sensitive-paths.txt`):
   (the QR decoder), and every unit test and fixture under `tools/hil/test/`.
 - `.github/workflows/hil.yml`: the build job's two variables, the backend,
   test host and module artifact, and the board job's new arguments.
+- `firmware/main/wasm/pn_platform.c` and `firmware/main/wasm/pn_platform.h`:
+  compiled only with `CONFIG_PANELATOR_FRAME_DUMP`, the record of the last
+  value each of the platform's two clock functions returned, and the reader
+  the render task calls at the copy (AC-3, the header's time). Without the
+  option the two files compile to what they do now.
 
 Other files:
 
 - `firmware/main/Kconfig.projbuild` (`PANELATOR_FRAME_DUMP`),
   `firmware/main/frame_dump.c` and `firmware/main/frame_dump.h` (new: the
   console reader and the printing task), `firmware/main/render.c` and
-  `firmware/main/render.h` (the copy), `firmware/main/CMakeLists.txt`,
+  `firmware/main/render.h` (the copy and the call of the platform's reader),
+  `firmware/main/CMakeLists.txt`,
   `firmware/main/tasks.c` and `firmware/main/tasks.h` (the task's entry);
   the dump lines' formatter in `firmware/components/panelator_core/pc_lines.c`
   and `firmware/components/panelator_core/include/pc_lines.h`, with its host
@@ -307,7 +363,9 @@ Other files:
   PR.
 
 No file under backend/, web/ or firmware/main/provisioning/ changes, nor
-firmware/main/net.c or firmware/main/relay.c.
+firmware/main/net.c or firmware/main/relay.c, nor any file under
+firmware/main/wasm/ but the two named above, nor the widget host under
+firmware/components/wasm/.
 
 ## 5. Design notes *(agent's calls)*
 
@@ -333,6 +391,31 @@ firmware/main/net.c or firmware/main/relay.c.
   scene's fixed start, so no committed golden frame matches it. The clock
   redraws its whole layer from the time it is given (spec 216), so the test
   host's tick 0 at the dumped `unix_ms` is the frame the board must show.
+- **The header's time is the last one a widget was given, kept by the
+  platform.** The clock is called once a second and the panel shows what
+  that call drew until the next; the platform's clock read at the copy is
+  up to a second later and names the next second in about half of all
+  dumps, which would fail AC-9 with nothing wrong. Only the platform sees
+  what a widget was given: its two functions are static in
+  firmware/main/wasm/pn_platform.c, and the widget host reaches them
+  through a table its own private header declares, so the render task
+  cannot read the value without a reader there. Recording in those two
+  functions is exact for any update rate, where a second copy of the
+  clock's arithmetic in the render task would be near, not exact, and
+  would break when spec 247 changes the clock. The record is kept since
+  boot, not since the scene's creation, so nothing else under
+  firmware/main/wasm/ changes: the clock asks at its creation, so the
+  header of AC-9 is never an earlier scene's.
+- **What the first runs on the rig showed** (the `hil` runs of the first
+  implementation, pull request #1161, closed unmerged). The dump task's
+  6144-byte stack in internal RAM left WiFi too little to start the
+  portal's access point (`wifi start: ESP_ERR_NO_MEM`, `portal state=failed
+  step=wifi`); in PSRAM it started (AC-3). The hold of BOOT met the boot
+  that follows `reset-button`'s write-back and the board did not see it
+  whole (AC-6's wait). With both corrected the run read the QR code from a
+  `portal` dump and then failed at `step join: nmcli failed to join the
+  portal's access point`, with no error text to tell why; AC-6 now has the
+  scan before the join and the error text in the failure.
 - **The portal interface is named in `board.json`.** The adapter is rig
   equipment, like the serial ports `board.json` already names, and holds no
   secret, so the rig file (the WiFi passphrase) stays as spec 182 made it.
@@ -351,7 +434,8 @@ firmware/main/net.c or firmware/main/relay.c.
   differs from the one before this spec only by the line `#
   CONFIG_PANELATOR_FRAME_DUMP is not set`; with both it builds an image whose bundle holds the
   rig CA; `PANELATOR_FRAME_DUMP=2` and an `PANELATOR_EXTRA_CA_FILE` that is
-  not a CA certificate are refused.
+  not a CA certificate are refused. With neither, the platform's object file
+  has no symbol of the record or its reader.
 - The `hil` check passes on the implementation PR with
   `provision-claim-push` passing, and the dev-log of AC-11 records that run.
 
