@@ -1,0 +1,6 @@
+# A backend test that hangs would hold CI's required `test` check until
+# GitHub's job limit (issue #527). nextest reports a test SLOW every 60 s and
+# ends it after 300 s (SIGTERM to its process group, SIGKILL 10 s later); the
+# slowest backend test takes about 30 s.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5, grace-period = "10s" }

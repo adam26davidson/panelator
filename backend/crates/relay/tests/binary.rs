@@ -203,41 +203,89 @@ async fn sigint_closes_connections_and_exits_zero() {
     stops_on("INT").await;
 }
 
+/// Holds a child so that a failed assertion or a panic leaves no process running.
+struct Held(Child);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
 fn every_stdout_line_is_an_event_and_secrets_stay_out_of_the_streams() {
     let dir = tempfile::tempdir().unwrap();
     gen_certs(dir.path());
     let key = std::fs::read_to_string(dir.path().join("server.key")).unwrap();
     let body: String = key.lines().filter(|l| !l.starts_with("-----")).collect();
-    let mut child = Command::new(BIN)
-        .args([
-            "serve",
-            "--listen",
-            "0.0.0.0:0",
-            "--log-level",
-            "debug",
-            "--tls-cert",
-        ])
-        .arg(dir.path().join("server.pem"))
-        .arg("--tls-key")
-        .arg(dir.path().join("server.key"))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut out = BufReader::new(child.stdout.take().unwrap());
-    let mut first = String::new();
-    out.read_line(&mut first).unwrap();
+    let mut held = Held(
+        Command::new(BIN)
+            .args([
+                "serve",
+                "--listen",
+                "0.0.0.0:0",
+                "--log-level",
+                "debug",
+                "--tls-cert",
+            ])
+            .arg(dir.path().join("server.pem"))
+            .arg("--tls-key")
+            .arg(dir.path().join("server.key"))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut out = BufReader::new(held.0.stdout.take().unwrap());
+    let mut err = held.0.stderr.take().unwrap();
+    let (tx, rx) = mpsc::channel::<String>();
+    let out_thread = std::thread::spawn(move || {
+        let mut first = true;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match out.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if first {
+                        first = false;
+                        let _ = tx.send(line.clone());
+                    }
+                }
+            }
+        }
+    });
+    let err_thread = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = err.read_to_end(&mut bytes);
+        bytes
+    });
+    let first = rx
+        .recv_timeout(Duration::from_secs(20))
+        .unwrap_or_else(|_| panic!("no line came on stdout within 20 seconds"));
     let v: Value = serde_json::from_str(&first).unwrap();
     assert_eq!(v["event"], "listening");
     assert!(v["ts"].is_u64());
     let _ = Command::new("kill")
         .arg("-TERM")
-        .arg(child.id().to_string())
+        .arg(held.0.id().to_string())
         .status();
-    let output = child.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(0));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = held.0.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() >= Duration::from_secs(20) {
+            let _ = held.0.kill();
+            let _ = held.0.wait();
+            panic!("the stub did not exit within 20 seconds of SIGTERM");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(status.code(), Some(0));
+    out_thread.join().unwrap();
+    let stderr = String::from_utf8_lossy(&err_thread.join().unwrap()).into_owned();
     assert_eq!(
         stderr.matches("authenticates nobody").count(),
         1,

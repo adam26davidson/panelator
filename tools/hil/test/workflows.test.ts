@@ -279,6 +279,26 @@ describe("ci.yml (AC-7; spec 244 AC-2 to AC-10; spec 250)", () => {
     expect(t.steps[0].env.RESULTS).toBe(needs.map((id) => `${id}=\${{ needs.${id}.result }}`).join(" "));
   });
 
+  it("gives every job its time limit and no step one (spec 265 AC-3, AC-4)", () => {
+    const limits = Object.fromEntries(ids.map((id) => [id, ci.jobs[id]["timeout-minutes"]]));
+    expect(limits).toEqual({
+      changes: 10, docs: 10, "node-e2e": 45, "node-rest": 45, "sdk-rust": 45, backend: 45,
+      "firmware-host": 45, "firmware-build": 120, test: 10,
+    });
+    expect(ci["timeout-minutes"]).toBeUndefined();
+    expect(ci.defaults).toBeUndefined();
+    for (const id of ids) for (const s of jobSteps(id)) expect(s["timeout-minutes"], id).toBeUndefined();
+  });
+
+  it("bounds a backend test in nextest's default profile (spec 265 AC-1, AC-4)", () => {
+    const lines = read("backend/.config/nextest.toml")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l !== "" && !l.startsWith("#"))
+      .map((l) => l.replace(/\s+/g, ""));
+    expect(lines).toEqual(["[profile.default]", 'slow-timeout={period="60s",terminate-after=5,grace-period="10s"}']);
+  });
+
   describe("the gate's script (spec 250 AC-6)", () => {
     const run: string = ci.jobs.test.steps[0].run;
     const gate = (docsOnly: string, results: string) =>
