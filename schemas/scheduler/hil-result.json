@@ -38,6 +38,15 @@
         }
       }
     },
+    "before": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["firmware_sha", "resets"],
+      "properties": {
+        "firmware_sha": { "type": ["string", "null"] },
+        "resets": { "type": ["integer", "null"] }
+      }
+    },
     "reason": { "type": "string" },
     "log": { "type": "string", "maxLength": 32768 }
   }
