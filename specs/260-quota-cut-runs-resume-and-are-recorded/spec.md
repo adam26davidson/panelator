@@ -108,15 +108,16 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
 **The window plan (part 1)**
 
 - AC-1. **Runs in flight are in the book.** The book (`quota.json`) gains
-  `in_flight: Record<string, { model: string; started_at: string }>`, keyed
+  `in_flight: Record<string, { model: string; started_at: string;
+  confirmed?: true }>`, keyed
   `<what>|<stage>`, where `<what>` is `issue:<n>` or `agent:<name>` as in
   `LaunchRequest` and `<stage>` is the stage or agent name. Given a launch
   decision of kind `run` whose harness is Claude, when `planLaunch` returns
   it, then under the same book lock it writes the entry for the request with
-  the decided model and `started_at` now. Given any run whose quota harness
+  the decided model and `started_at` now and no `confirmed`. Given any run whose quota harness
   (`adapter.quotaHarness ?? harness`) is Claude, when the runner
   (`runStage`) starts it, then it writes the same key with the run's model
-  and start, replacing an entry already there (so a resumed run, a 429
+  and start and `confirmed: true`, replacing an entry already there (so a resumed run, a 429
   fallback retry, a rescue and a conversation turn are counted although no
   launch decision preceded them). Given a run that ends, when `observeRun`
   records it, then the entry of its key is removed. Given any update of the
@@ -128,11 +129,13 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   reservation or PR-description postponement, a throw from the host-space
   check or the worktree sync, and the corresponding returns in
   `standing/run.ts`), when it returns, then the caller removes the entry its
-  decision wrote, under the book lock, unless the runner has since written the
-  key for a started run. An entry no runner write has confirmed within ten
-  minutes of its `started_at` is also removed at any update of the book, so a
+  decision wrote by calling `releaseInFlight`, under the book lock; the
+  function removes the key only when its entry has no `confirmed` (a runner
+  write sets it, so a started run's entry is never removed by a caller's
+  return). An entry without `confirmed` whose `started_at` is more than ten
+  minutes old is also removed at any update of the book, so a
   crash between the decision and the start does not hold the estimate for the
-  window.
+  window; an entry with `confirmed` is never pruned this way, whatever its age.
 - AC-2. **The comparison counts them.** Given the conditions of spec 013
   AC-8 for a deferral check (a strong-tier Claude stage, planning on, an
   estimate, at least two remaining samples, not yet deferred in this
@@ -271,7 +274,9 @@ All of `tools/scheduler/` is sensitive; the implementation changes files in
   `Book.capacity_rule`; the in-flight entry on a `run` decision, its
   removal in `observeRun` and the pruning (AC-1); exported
   `noteRunStarted(paths, { what, stage, model, started_at })` for the
-  runner (AC-1); the comparison and the `defer.in_flight` field (AC-2);
+  runner, which sets `confirmed: true`, and exported
+  `releaseInFlight(paths, { what, stage })` for the callers' returns, which
+  removes an unconfirmed entry only (AC-1); the comparison and the `defer.in_flight` field (AC-2);
   sampling and `closeWindow` (AC-3); the one-time reset (AC-4); the
   `wait` decision gains `scope` and `planLaunch` records `quota.deferred`
   (AC-9). `LaunchDecision`'s `defer` becomes `{ estimate, in_flight,
@@ -290,11 +295,16 @@ All of `tools/scheduler/` is sensitive; the implementation changes files in
   session-scope postponement (AC-5); the launch path for a cut session
   (AC-6); `quota: true` on its postponing `stage_failed` events and in
   `recordTransition`'s payload (AC-10); `in_flight` on the `quota-defer`
-  line (AC-2).
+  line (AC-2); `releaseInFlight` on each return after a `run` decision that
+  starts no run (the wrong-kind fallback wait, `rebase_conflict`,
+  `conflict_gone`, the number-reservation and PR-description postponements,
+  a throw from the host-space check or the worktree sync, AC-1).
 - `tools/scheduler/src/chain/types.ts`: the `stage_failed` event gains
   `quota?: true` (AC-10).
 - `tools/scheduler/src/standing/run.ts`: the `quota-defer`/`quota-wait`
-  lines carry `in_flight` where present; no other change (its
+  lines carry `in_flight` where present; `releaseInFlight` when it returns
+  after a `run` decision without starting the run (the host-space check or
+  the standing input check throwing, AC-1); no other change (its
   `quota.deferred` comes from `planLaunch`, its `quota.limit` from the
   runner).
 - `tools/scheduler/src/events/kinds.ts`: `quota.limit` and `quota.deferred`
@@ -329,13 +339,18 @@ All of `tools/scheduler/` is sensitive; the implementation changes files in
 - Tests (all under `tools/scheduler/test/`):
   - `tools/scheduler/test/quota.test.ts`: AC-1 (entry on a `run` decision,
     the runner's replacement, removal by `observeRun`, pruning at a new
-    window), AC-2 (the worked example, both ways, and a standard-tier entry
+    window; `releaseInFlight` removes an unconfirmed entry and keeps a
+    confirmed one; an unconfirmed entry ten minutes old is pruned at the
+    next update and a confirmed one of the same age is kept, so the #430
+    review stays counted when the #429 spec launches at 06:30), AC-2 (the worked example, both ways, and a standard-tier entry
     counted), AC-3 (a second session 429 in the window raises its sample;
     the worked example of a window closed without a limit), AC-4 (a book
     without `capacity_rule` loses its samples once, and a second read keeps
     new ones), AC-9 (one `quota.deferred` per `wait` decision, both causes).
   - `tools/scheduler/test/driver-1.test.ts`, `driver-2.test.ts` or
-    `driver-3.test.ts`: AC-5 (a strong-tier stage cut by a session 429 is
+    `driver-3.test.ts`: AC-1 (a `rebase_conflict` return after a `run`
+    decision leaves no `in_flight` entry in `quota.json`; the standing
+    run's host-space throw likewise, in `tools/scheduler/test/standing.test.ts`), AC-5 (a strong-tier stage cut by a session 429 is
     postponed with `resumeSession.cut_run_id` set; a standard-tier stage
     moved to its fallback keeps nothing), AC-6 (after the reset the stage
     resumes the session with the cut prompt and no worktree sync; a `claude`
