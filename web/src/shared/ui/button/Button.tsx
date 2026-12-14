@@ -1,5 +1,5 @@
 import { Link, type LinkProps } from "@tanstack/react-router";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 
 type ButtonVariant = "primary" | "secondary" | "danger";
 
@@ -19,10 +19,14 @@ function look(variant: ButtonVariant): string {
 export function Button({
   variant,
   children,
+  ref,
   ...rest
-}: { variant: ButtonVariant; children: ReactNode } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className">) {
+}: { variant: ButtonVariant; children: ReactNode; ref?: Ref<HTMLButtonElement> } & Omit<
+  ButtonHTMLAttributes<HTMLButtonElement>,
+  "className"
+>) {
   return (
-    <button type="button" className={look(variant)} {...rest}>
+    <button ref={ref} type="button" className={look(variant)} {...rest}>
       {children}
     </button>
   );

@@ -1,4 +1,5 @@
 import { screen, within } from "@testing-library/react";
+import { createRef } from "react";
 import { describe, expect, it } from "vitest";
 import { renderUi } from "@/shared/lib";
 import { Button, ButtonLink, Frame, PageHeading, ReadingColumn } from "./index";
@@ -60,6 +61,17 @@ describe("Button and ButtonLink", () => {
     expect(stop.className).not.toContain("border-transparent");
     expect(stop.className).toContain("min-h-tap");
     expect(stop.getAttribute("type")).toBe("button");
+  });
+
+  it("gives its ref to the button element", async () => {
+    const ref = createRef<HTMLButtonElement>();
+    renderUi(
+      <Button variant="primary" ref={ref}>
+        Go
+      </Button>,
+    );
+    const button = await screen.findByRole("button", { name: "Go" });
+    expect(ref.current).toBe(button);
   });
 
   it("renders a link to a route in the same look", async () => {
