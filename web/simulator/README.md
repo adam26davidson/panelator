@@ -15,7 +15,8 @@ and the clock as arguments.
   must declare a memory maximum of at most 4 pages.
 - `canonicalConfig(config)`: the bytes a module reads as its placement's config, which are the document's canonical
   form (RFC 8785) whatever order the object's members are in. `createScene` and `readScene` refuse a config that is not
-  JSON data, and a panel or a placement outside the document's size bounds.
+  JSON data, a panel or a placement outside the document's size bounds, and an asset whose width, height or frame
+  count is outside the document's bounds.
 - `parseFont(bdfText)`: the engine holds no font data; it parses the two BDF files it is given.
 - `createScene({ panel, fonts, assets, placements, environment })`, then `scene.step(tick?)`,
   `scene.tick`, `scene.frame`, `scene.panel`, `scene.placements`. Each placement's instance has the four declarations

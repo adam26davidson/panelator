@@ -22,6 +22,75 @@ const due = (hz: number) =>
     (t) => t === 0 || (hz > 0 && Math.trunc((t * hz) / 60) !== Math.trunc(((t - 1) * hz) / 60)),
   );
 
+// Spec 274 AC-3: keep the digits in the JSON text, including values JSON.parse rounds.
+const assetRows = [
+  ["0", "1", "1", "outside"],
+  ["1", "0", "1", "outside"],
+  ["1", "1", "0", "outside"],
+  ["4097", "1", "1", "outside"],
+  ["1", "4097", "1", "outside"],
+  ["4096", "4096", "43", "outside"],
+  ["1", "1", "715827883", "outside"],
+  ["4294967296", "4294967296", "4294967296", "outside"],
+  ["1", "1", "6148914691236517206", "outside"],
+  ["128", "64", "1", "matches"],
+  ["4096", "2", "1", "matches"],
+  ["2", "4096", "1", "matches"],
+  ["1", "1", "8192", "matches"],
+  ["4096", "4096", "42", "2113929216"],
+  ["1", "1", "715827882", "2147483646"],
+] as const;
+
+const assetJson = (width: string, height: string, frames: string, name = "a") =>
+  `{"name":"${name}","file":"spike-image.rgb","width":${width},"height":${height},"frames":${frames}}`;
+const assetSceneJson = (assets: string[]) =>
+  `{"abi":"0.1","panel":{"width":8,"height":8},"start_unix_ms":0,"utc_offset_s":0,"ticks":[0],"assets":[${assets.join(",")}],"placements":[]}`;
+
+describe("asset bounds (spec 274 AC-7)", () => {
+  for (const [i, [w, h, f, result]] of assetRows.entries()) {
+    it(`readScene row ${i + 1}: ${w} x ${h} x ${f} is ${result}`, () => {
+      const read = () => readScene(assetSceneJson([assetJson(w, h, f)]));
+      if (result === "outside") {
+        expect(read).toThrow(SimulatorError);
+        expect(read).toThrow("assets[0]");
+      } else {
+        expect(read().assets[0]).toMatchObject({ width: Number(w), height: Number(h), frames: Number(f) });
+      }
+    });
+
+    it(`createScene row ${i + 1}: ${w} x ${h} x ${f} is ${result}`, async () => {
+      const asset = {
+        name: "a",
+        width: i === 7 ? 2 ** 32 : Number(w),
+        height: i === 7 ? 2 ** 32 : Number(h),
+        frames: i === 7 ? 2 ** 32 : i === 8 ? 2 ** 62 : Number(f),
+        bytes: new Uint8Array(i < 3 ? 0 : 24576),
+      };
+      const scene = sceneOf({ width: 8, height: 8 }, [], { assets: [asset] });
+      if (result === "matches") {
+        await expect(scene).resolves.toMatchObject({ panel: { width: 8, height: 8 }, placements: [] });
+      } else {
+        const error: unknown = await scene.catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(SimulatorError);
+        expect(error).toMatchObject({ rule: "scene asset" });
+        const message = (error as SimulatorError).message;
+        expect(message).toContain("asset a");
+        if (result === "outside") {
+          expect(message).not.toMatch(/has \d+ bytes, expected/);
+        } else {
+          expect(message).toContain(`has 24576 bytes, expected ${w} * ${h} * 3 * ${f}`);
+        }
+      }
+    });
+  }
+
+  it("readScene names the second asset's index", () => {
+    const read = () => readScene(assetSceneJson([assetJson("128", "64", "1"), assetJson("0", "1", "1", "b")]));
+    expect(read).toThrow(SimulatorError);
+    expect(read).toThrow("assets[1]");
+  });
+});
+
 describe("the due rule (AC-7, AC-13)", () => {
   for (const [hz, count] of [
     [1, 2],

@@ -2,7 +2,7 @@ import { canonicalConfig } from "./config.ts";
 import { SimulatorError } from "./errors.ts";
 import { parseFont } from "./font.ts";
 import { type LoadedModule, loadModule } from "./module.ts";
-import { createScene, type Environment, MAX_LAYER_SIDE, MAX_PANEL_SIDE } from "./scene.ts";
+import { createScene, type Environment, MAX_ASSET_BYTES, MAX_ASSET_SIDE, MAX_LAYER_SIDE, MAX_PANEL_SIDE } from "./scene.ts";
 
 export interface ConformanceScene {
   abi: string;
@@ -88,12 +88,19 @@ export function readScene(json: unknown): ConformanceScene {
     assets: list(o.assets, "assets").map((a, i) => {
       const p = `assets[${i}]`;
       const e = object(a, p, ["name", "file", "width", "height", "frames"]);
+      const width = int(e.width, `${p}.width`, 1, MAX_ASSET_SIDE);
+      const height = int(e.height, `${p}.height`, 1, MAX_ASSET_SIDE);
+      const frames = int(e.frames, `${p}.frames`, 1);
+      if (frames > Math.floor(MAX_ASSET_BYTES / (width * height * 3)))
+        throw new SimulatorError(`scene: ${p}: width * height * frames * 3 is over ${MAX_ASSET_BYTES} bytes`, {
+          rule: "scene field",
+        });
       return {
         name: text(e.name, `${p}.name`),
         file: text(e.file, `${p}.file`),
-        width: int(e.width, `${p}.width`, 1),
-        height: int(e.height, `${p}.height`, 1),
-        frames: int(e.frames, `${p}.frames`, 1),
+        width,
+        height,
+        frames,
       };
     }),
     placements: list(o.placements, "placements").map((a, i) => {
