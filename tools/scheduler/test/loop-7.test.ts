@@ -107,10 +107,12 @@ describe("the outage of 2026-11-22 (spec 114 AC-4, AC-9)", () => {
     const w = await outage(false);
     const claim = readFileSync(`${w.paths.claims}/7.json`, "utf8");
     let wallBefore = "";
+    let tick2 = "";
+    let tick8 = "";
     try {
       w.space.v = { bytes: 0, inodes: 0 };
       w.sw.on = true;
-      for (let i = 2; i <= 7; i++) { w.advance(15); await expect(w.s.tick()).resolves.toBeDefined(); }
+      for (let i = 2; i <= 7; i++) { w.advance(15); if (i === 2) tick2 = w.deps.now().toISOString(); await expect(w.s.tick()).resolves.toBeDefined(); }
       expect(w.ch.sent).toHaveLength(2);
       expect(label(w.ch, "host")).toHaveLength(1);
       expect(label(w.ch, "disk_full")).toHaveLength(1);
@@ -118,6 +120,7 @@ describe("the outage of 2026-11-22 (spec 114 AC-4, AC-9)", () => {
       w.sw.on = false;
       w.space.v = { bytes: 30 * GIB, inodes: 1_000_000 };
       w.advance(15);
+      tick8 = w.deps.now().toISOString();
       await w.s.tick();
     } finally { w.sw.restore(); }
     expect(w.ch.sent).toHaveLength(2);
@@ -134,7 +137,7 @@ describe("the outage of 2026-11-22 (spec 114 AC-4, AC-9)", () => {
     expect(findings.find((f) => f.what === "host outage pauses the scheduler: ENOSPC")).toMatchObject({ stops_pipeline: true });
     const host = await readHostState(w.paths);
     expect(host.paused).toBeNull();
-    expect(host.downtime.filter((d) => d.reason === "host")).toHaveLength(1);
+    expect(host.downtime.filter((d) => d.reason === "host")).toEqual([{ from: tick2, to: tick8, reason: "host" }]);
     expect(readFileSync(`${w.paths.claims}/7.json`, "utf8")).toBe(claim);
     expect(await w.claim()).toBeTruthy();
   }, 120_000);
@@ -148,9 +151,18 @@ describe("the outage of 2026-11-22 (spec 114 AC-4, AC-9)", () => {
       w.advance(15);
       await w.s.tick();
       expect(w.ch.sent).toHaveLength(0);
-      for (let i = 0; i < 4; i++) { w.advance(15); await w.s.tick(); }
+      w.advance(15);
+      await w.s.tick();
+      expect(w.ch.sent).toHaveLength(2);
       expect(label(w.ch, "host")).toHaveLength(1);
       expect(label(w.ch, "disk_full")).toHaveLength(1);
+      for (let i = 0; i < 3; i++) {
+        w.advance(15);
+        await w.s.tick();
+        expect(w.ch.sent).toHaveLength(2);
+        expect(label(w.ch, "host")).toHaveLength(1);
+        expect(label(w.ch, "disk_full")).toHaveLength(1);
+      }
     } finally { w.sw.restore(); }
   }, 120_000);
 });
