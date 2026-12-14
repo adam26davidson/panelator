@@ -4,6 +4,7 @@ export const EVENT_KINDS = [
   "review.result", "finding.queued", "finding.triaged", "action", "question", "pause.started", "pause.ended", "block.started", "block.ended", "slots.sample",
   "maintainer.contact", "parameter.changed", "agent.run", "issue.filed", "reflection.plan", "metrics.snapshot", "aws.cost", "aws.reserve",
   "hil.result", "board.changed", "firmware.published", "firmware.promoted", "firmware.demoted",
+  "quota.limit", "quota.deferred",
 ] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 

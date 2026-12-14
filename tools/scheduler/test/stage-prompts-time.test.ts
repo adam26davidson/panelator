@@ -13,3 +13,18 @@ describe("implement and fix prompts (spec 245 AC-8)", () => {
     });
   }
 });
+
+describe("the cut-resume prompt (spec 260 AC-6)", async () => {
+  const { renderCutResumePrompt } = await import("../src/stages/prompt.ts");
+  it("says the usage limit reset, continues in the mode, names the result path and carries no answer", () => {
+    const p = renderCutResumePrompt({ stage: "review", mode: "work", result_path: "/r/result.json", resume_tree: "TREE" });
+    expect(p).toBe([
+      "The earlier run of this stage was stopped by a usage limit that has now reset. This session continues from where it stopped.",
+      "TREE",
+      "Continue review in work mode.",
+      "Write the result to /r/result.json. If you have no write tool return the JSON as your final response.",
+    ].join("\n\n"));
+    expect(renderCutResumePrompt({ stage: "review", mode: "work", result_path: "/r" })).not.toContain("TREE");
+    expect(p).not.toMatch(/conversation|answer/i);
+  });
+});

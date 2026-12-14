@@ -305,3 +305,39 @@ describe('a prompt that is too long is not retried, and failed runs are counted 
   expect(await t.state()).toMatchObject({failures:0,failed_runs:2,postponed_until:expect.any(String)});
  },30000);
 });
+
+describe('a standing agent leaves no run in flight in the quota book (spec 260 AC-1)',()=>{
+ const AGENT='operator';
+ async function world(results:Scripted[]){
+  const w=await standingWorld({[AGENT]:results});
+  w.deps.log=()=>{};
+  for(const name of Object.keys(w.registry).filter(n=>n!==AGENT))await writeAgentState(w.paths,name,{...(await readAgentState(w.paths,name))!,paused:true,paused_by:'maintainer'});
+  const wake=async()=>runStandingAgent({...w.deps,parameters:w.parameters},w.registry[AGENT]!,(await readAgentState(w.paths,AGENT))!);
+  const inFlight=()=>(JSON.parse(readFileSync(w.paths.quota,'utf8')).in_flight??{}) as Record<string,unknown>;
+  return {w,wake,inFlight};
+ }
+ it('releases the decision\'s entry when the host-space check throws',async()=>{
+  const t=await world([{summary:'never'}]);
+  const seen:Record<string,unknown>[]=[];
+  t.w.deps.freeSpace=async()=>{seen.push(t.inFlight());return {bytes:1,inodes:null};};
+  await t.wake().catch(()=>{});
+  expect(seen[0]).toHaveProperty(['agent:'+AGENT+'|'+AGENT]);
+  expect(t.inFlight()).toEqual({});
+ },30000);
+ it('releases the decision\'s entry when the input build throws',async()=>{
+  const t=await world([{summary:'never'}]);
+  const seen:Record<string,unknown>[]=[];
+  // The filer's input build reads GitHub; its read fails after the launch decision.
+  t.w.registry[AGENT]={...t.w.registry[AGENT]!,output:'filer-result'} as never;
+  t.w.deps.gh={...t.w.deps.gh,listOpenIssuesByAuthor:async()=>{seen.push(t.inFlight());throw new Error('GitHub 502');}} as never;
+  await t.wake().catch(()=>{});
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen[0]).toHaveProperty(['agent:'+AGENT+'|'+AGENT]);
+  expect(t.inFlight()).toEqual({});
+ },30000);
+ it('leaves none after a run that started and ended',async()=>{
+  const t=await world([{summary:'all well'}]);
+  await t.wake();
+  expect(t.inFlight()).toEqual({});
+ },30000);
+});

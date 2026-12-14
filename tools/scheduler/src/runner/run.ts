@@ -6,7 +6,7 @@ import { finished } from "node:stream/promises";
 import { JsonlSplitter } from "../adapters/jsonl.ts";
 import { normalizeFilerResult } from "../filer/normalize.ts";
 import type { Adapter, Judgement, RunOutcome, StageRun } from "../adapters/types.ts";
-import { FRESH_WITH_ANSWER_NOTE, renderReplyPrompt, renderPrompt, type StageInput } from "../stages/prompt.ts";
+import { FRESH_WITH_ANSWER_NOTE, renderCutResumePrompt, renderReplyPrompt, renderPrompt, type StageInput } from "../stages/prompt.ts";
 import { appendFindings } from "../state/findings.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { newRunId, runDir, writeUsageRecord, type TimeoutRecord, type UsageRecord } from "../state/runs.ts";
@@ -18,7 +18,8 @@ import { validate } from "../schema/validate.ts";
 import { type CredentialEntry } from "../credentials/catalogue.ts";
 import { spawnBounded, type SpawnResult } from "./process.ts";
 import { linkProfileSkills } from "./skills.ts";
-import { observeRun, type Limit } from "../quota/book.ts";
+import { noteRunStarted, observeRun, type Limit } from "../quota/book.ts";
+import { record } from "../events/store.ts";
 
 export const OUTSIDE_CONVERSATION = "conversation turn outside a conversation";
 
@@ -40,7 +41,8 @@ export interface RunnerContext {
 }
 
 export interface StageRequest {
-  resume?:{sessionId:string;harness:Harness;model:string};
+  /** `cut`: the session was stopped by a usage limit (spec 260 AC-6): the prompt says to continue, with no answer. */
+  resume?:{sessionId:string;harness:Harness;model:string;cut?:boolean};
   conversation?:boolean;
   replyPrompt?:string;
   resumeFallback?:string;
@@ -113,7 +115,9 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   const input: StageInput = { ...req.input, result_path: resultPath, profile_instructions: profileInstructions };
   const iv = req.def.kind === 'standing' ? {ok:true as const} : validate("stage-input", input);
   if (!iv.ok) throw new Error(`stage input invalid: ${iv.errors.join("; ")}`);
-  const prompt = req.replyPrompt ?? (req.resume || req.conversation
+  const prompt = req.replyPrompt ?? (req.resume?.cut
+    ? renderCutResumePrompt({ stage: req.def.name, mode: input.mode ?? 'work', result_path: resultPath, resume_tree: input.resume_tree })
+    : req.resume || req.conversation
     ? renderReplyPrompt({
       answer: req.resume ? input.answer ?? '' : `${input.question ?? ''}\n\n${input.answer ?? ''}`,
       mode: input.mode ?? 'work', result_path: resultPath, conversation: req.conversation, stage: req.def.name, resume_tree: input.resume_tree,
@@ -146,6 +150,11 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   const deadline = new Date(now().getTime() + req.def.bounds.timeout_min * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
   cmd.env = { ...cmd.env, PANELATOR_STAGE_DEADLINE: deadline };
   await writeFile(join(dir, "command.txt"), JSON.stringify({ argv: cmd.argv, ...(cmd.stdin === undefined ? {} : { stdin_bytes: Buffer.byteLength(cmd.stdin) }), env: Object.keys(cmd.env), cwd: req.worktree }, null, 2));
+
+  // Spec 260 AC-1: a Claude run in flight is in the quota book from its start; a book error never fails the run.
+  const what = req.def.kind === 'standing' ? `agent:${req.def.name}` : `issue:${req.issue}`;
+  const quotaHarness = ctx.adapter.quotaHarness ?? harness;
+  if (quotaHarness === 'claude') await noteRunStarted(ctx.paths, { what, stage: req.def.name, model, started_at: startedAt.toISOString() }).catch(() => {});
 
   const splitter = new JsonlSplitter();
   const events: unknown[] = [];
@@ -273,7 +282,12 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   };
   await writeUsageRecord(ctx.paths, usage);
   // Spec 013 AC-4, AC-8: the quota book sees every run; a book error never fails the run.
-  const limit = await observeRun(ctx.paths, { ...usage, harness: ctx.adapter.quotaHarness ?? harness }, judgement, endedAt, ctx.sessionWindowMs).catch(() => null);
+  const limit = await observeRun(ctx.paths, { ...usage, harness: quotaHarness }, judgement, endedAt, ctx.sessionWindowMs, { what }).catch(() => null);
+  // Spec 260 AC-8: every limit a run hits is an event.
+  if (limit) {
+    await record(ctx.paths, "quota.limit", endedAt, { key: limit.key, scope: limit.scope, resets_at: limit.resets_at, source: limit.source, stage: req.def.name, model },
+      { run_id: runId, ...(req.def.kind === 'standing' ? { agent: req.def.name } : { issue: req.issue }) }).catch(() => {});
+  }
 
   const ioMessages = ioErrors.map((e) => e.message);
   let reason = judgement.reason;

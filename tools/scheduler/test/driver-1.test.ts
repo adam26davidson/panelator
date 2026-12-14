@@ -237,6 +237,156 @@ describe("driver: quota (spec 013)", () => {
     expect(r.claim.state.stage).toBe("implement");
   }, 60_000);
 
+  describe("a run cut by the session limit (spec 260)", () => {
+    const quotaEvents = (paths: ReturnType<typeof statePaths>) =>
+      readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown>; issue?: number }));
+    const inFlight = (paths: ReturnType<typeof statePaths>) => JSON.parse(readFileSync(paths.quota, "utf8")).in_flight as Record<string, unknown>;
+    const cutSession = (worktree: string) => ({ harness: "fake" as const, model: "claude-fable-5-2", session_id: "cut-session", worktree, cut_run_id: "7-plan-1-20261029T025853" });
+
+    it("keeps the cut run's session, marks the quota transition, and resumes the session with the cut prompt after the reset (AC-1, AC-5, AC-6, AC-10)", async () => {
+      const w = await world({ "claude-fable-5-2": [SESSION, plan] }, "2026-10-29T02:58:53Z");
+      const c = at(w.claim, { stage: "plan" });
+      await writeClaim(w.paths, c);
+      let r = await step(w.deps, c);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", resumeSession: { harness: "fake", model: "claude-fable-5-2", worktree: w.claim.worktree, cut_run_id: "7-plan-1-20261029T025853" } });
+      const sessionId = r.claim.state.resumeSession!.session_id;
+      expect(w.logs.find((l) => l.kind === "quota-cut-kept")).toMatchObject({ issue: 7, stage: "plan", run_id: "7-plan-1-20261029T025853", session_id: sessionId });
+      // The run ended, so nothing stays in flight; the limit and the wait are events, and the transition carries quota.
+      expect(inFlight(w.paths)).toEqual({});
+      const ev = quotaEvents(w.paths);
+      expect(ev.find((e) => e.kind === "quota.limit")).toMatchObject({ issue: 7, payload: { key: "claude", scope: "session", stage: "plan", model: "claude-fable-5-2" } });
+      expect(ev.find((e) => e.kind === "chain.transition" && e.payload.to === "waiting")?.payload).toMatchObject({ quota: true });
+      expect(ev.filter((e) => e.kind === "chain.transition" && e.payload.to !== "waiting").every((e) => !("quota" in e.payload))).toBe(true);
+      w.setNow("2026-10-29T07:11:00Z");
+      for (let i = 0; i < 3 && w.adapter.ran.length < 2; i++) r = await step(w.deps, r.claim);
+      expect(w.adapter.resumes).toEqual([undefined, sessionId]);
+      const last = readdirSync(w.paths.runs).filter((d) => d.startsWith("7-plan-")).sort().at(-1)!;
+      expect(readFileSync(join(w.paths.runs, last, "prompt.md"), "utf8")).toMatch(/^The earlier run of this stage was stopped by a usage limit that has now reset[^]*\n\nContinue plan in work mode\./);
+      expect(r.claim.state.resumeSession ?? null).toBeNull();
+      expect(inFlight(w.paths)).toEqual({});
+    }, 60_000);
+
+    it("keeps nothing when a standard-tier stage moves to its fallback (AC-5)", async () => {
+      const w = await world({ "claude-sonnet-5-5": [SESSION], "openai/gpt-6.1-sol": [{ conversation: "settled" }] }, "2026-10-29T02:58:53Z");
+      const c = at(w.claim, { stage: "implement" });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.adapter.ran[0]).toBe("implement:claude-sonnet-5-5");
+      expect(r.claim.state.resumeSession ?? null).toBeNull();
+      expect(w.logs.filter((l) => l.kind === "quota-cut-kept")).toEqual([]);
+    }, 60_000);
+
+    it("waits with the cut session kept when the book blocks under key claude, and records the wait (AC-6, AC-9)", async () => {
+      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      await observeRun(w.paths, { run_id: "x", issue: 9, stage: "plan", attempt: 1, outcome: "failed", harness: "claude", model: "claude-opus-5-5", cost_usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: "2026-10-29T02:59:00Z", ended_at: "2026-10-29T02:59:30Z", events_path: "" },
+        { outcome: "failed", reason: SESSION, apiErrorStatus: 429, finalText: null }, new Date("2026-10-29T03:00:00Z"));
+      const c = at(w.claim, { stage: "plan", resumeSession: cutSession(w.claim.worktree) });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.adapter.ran).toEqual([]);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T07:10:00.000Z", resumeSession: cutSession(w.claim.worktree) });
+      const ev = quotaEvents(w.paths);
+      expect(ev.find((e) => e.kind === "quota.deferred")).toMatchObject({ issue: 7, payload: { key: "claude", scope: "session", resets_at: "2026-10-29T07:10:00.000Z", stage: "plan", cause: "limit" } });
+      expect(ev.find((e) => e.kind === "chain.transition" && e.payload.to === "waiting")?.payload).toMatchObject({ quota: true });
+    }, 60_000);
+
+    it("drops the cut session under a model-scope limit and launches fresh on the fallback model (AC-6)", async () => {
+      const w = await world({ "claude-opus-5-5": [plan] }, "2026-10-29T03:00:00Z");
+      writeFileSync(w.paths.quota, JSON.stringify({ limits: { "claude:fable": { key: "claude:fable", scope: "model", resets_at: "2026-10-29T12:00:00.000Z", source: "stated", reason: FABLE, hit_at: "2026-10-29T02:59:00.000Z", run_id: "x" } } }));
+      const c = at(w.claim, { stage: "plan", resumeSession: cutSession(w.claim.worktree) });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.logs.filter((l) => l.kind === "resume-fresh")).toContainEqual({ kind: "resume-fresh", issue: 7, reason: "model limited" });
+      expect(w.adapter.ran).toEqual(["plan:claude-opus-5-5"]);
+      expect(w.adapter.resumes).toEqual([undefined]);
+      expect(r.claim.state.resumeSession ?? null).toBeNull();
+    }, 60_000);
+
+    it("runs the stage fresh when the cut session cannot be resumed, and clears the session (AC-7)", async () => {
+      const w = await world({ "claude-fable-5-2": [plan, plan] }, "2026-10-29T07:11:00Z");
+      const empty = join(w.paths.root, "empty.jsonl");
+      writeFileSync(empty, "");
+      const build = w.adapter.buildCommand.bind(w.adapter);
+      w.adapter.buildCommand = (run) => {
+        const cmd = build(run);
+        if (run.resume) { cmd.argv[2] = empty; cmd.argv[4] = "1"; }
+        return cmd;
+      };
+      const c = at(w.claim, { stage: "plan", resumeSession: cutSession(w.claim.worktree) });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.adapter.resumes).toEqual(["cut-session", undefined]);
+      const dirs = readdirSync(w.paths.runs).filter((d) => d.startsWith("7-plan-")).sort();
+      expect(dirs.some((d) => d.endsWith("-fresh"))).toBe(true);
+      const fresh = dirs.find((d) => d.endsWith("-fresh"))!;
+      const prompt = readFileSync(join(w.paths.runs, fresh, "prompt.md"), "utf8");
+      expect(prompt).not.toContain("stopped by a usage limit");
+      expect(prompt).toContain("Issue #7 Thing");
+      expect(r.claim.state.resumeSession ?? null).toBeNull();
+      expect(r.claim.state.stage).toBe("implement");
+    }, 60_000);
+
+    it("leaves no in-flight entry when the step throws after the launch decision (AC-1)", async () => {
+      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      w.deps.freeSpace = async () => ({ bytes: 1, inodes: null });
+      const c = at(w.claim, { stage: "plan" });
+      await writeClaim(w.paths, c);
+      await expect(step(w.deps, c)).rejects.toThrow(/host space low/);
+      expect(w.adapter.ran).toEqual([]);
+      expect(inFlight(w.paths)).toEqual({});
+    }, 60_000);
+
+    it("leaves no in-flight entry after a rebase_conflict return (AC-1)", async () => {
+      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      const wt = w.claim.worktree;
+      const base = git(wt, "rev-parse", "HEAD").trim();
+      writeFileSync(join(wt, "a.txt"), "pr\n");
+      git(wt, "add", "-A");
+      git(wt, "commit", "-q", "-m", "pr change");
+      git(wt, "push", "-q", "origin", "HEAD:refs/heads/spec-7");
+      const prHead = git(wt, "rev-parse", "HEAD").trim();
+      git(w.pair.repo, "checkout", "-q", base);
+      writeFileSync(join(w.pair.repo, "a.txt"), "main\n");
+      git(w.pair.repo, "add", "-A");
+      git(w.pair.repo, "commit", "-q", "-m", "main change");
+      git(w.pair.repo, "push", "-q", "origin", "HEAD:refs/heads/main");
+      const c = at(w.claim, { stage: "review", pr: { number: 9, head_sha: prHead } });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.logs).toContainEqual(expect.objectContaining({ kind: "transition", event: "rebase_conflict", stage: "fix" }));
+      expect(r.claim.state).toMatchObject({ stage: "fix", conflictPending: true });
+      expect(w.adapter.ran).toEqual([]);
+      expect(inFlight(w.paths)).toEqual({});
+    }, 60_000);
+
+    it("leaves no in-flight entry when a GitHub read throws after the rebase (AC-1)", async () => {
+      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      const request = w.deps.gh.octokit.request.bind(w.deps.gh.octokit);
+      let seen: Record<string, unknown> | null = null;
+      (w.deps.gh.octokit as unknown as { request: unknown }).request = async (route: string, ...rest: unknown[]) => {
+        if (route.startsWith("GET /repos/{owner}/{repo}/issues/{issue_number}") && !route.endsWith("comments")) { seen = inFlight(w.paths); throw new Error("GitHub 502"); }
+        return (request as (r: string, ...a: unknown[]) => unknown)(route, ...rest);
+      };
+      const c = at(w.claim, { stage: "plan" });
+      await writeClaim(w.paths, c);
+      await expect(step(w.deps, c)).rejects.toThrow(/502/);
+      expect(seen).toHaveProperty(["issue:7|plan"]);
+      expect(w.adapter.ran).toEqual([]);
+      expect(inFlight(w.paths)).toEqual({});
+    }, 60_000);
+
+    it("marks a launch wait with quota: true on the stage_failed and its transition (AC-10)", async () => {
+      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      writeFileSync(w.paths.quota, JSON.stringify({ limits: { claude: { key: "claude", scope: "session", resets_at: "2026-10-29T07:10:00.000Z", source: "stated", reason: SESSION, hit_at: "2026-10-29T02:59:00.000Z", run_id: "x" } } }));
+      const c = at(w.claim, { stage: "plan" });
+      await writeClaim(w.paths, c);
+      await step(w.deps, c);
+      const ev = quotaEvents(w.paths);
+      expect(ev.find((e) => e.kind === "quota.deferred")).toMatchObject({ payload: { cause: "limit", stage: "plan" } });
+      expect(ev.find((e) => e.kind === "chain.transition" && e.payload.to === "waiting")?.payload).toMatchObject({ quota: true });
+    }, 60_000);
+  });
+
   describe("an answered resume that meets a limit (issue #467)", () => {
     const SETTLED = { conversation: "settled", decision: "The maintainer replied done.", findings: [] };
     const CAP: Question = { kind: "capability", question: "Can you renew the SSO login?", options: [{ label: "done", cost: "a login" }], recommendation: "done" };
@@ -344,8 +494,8 @@ describe("driver: quota (spec 013)", () => {
     const lastPrompt = (paths: ReturnType<typeof statePaths>) =>
       readFileSync(join(paths.runs, readdirSync(paths.runs).filter((d) => d.startsWith("7-plan-")).sort().at(-1)!, "prompt.md"), "utf8");
 
-    const cases: { name: string; answers: Record<string, unknown[]>; before: (string | undefined)[] }[] = [
-      { name: "a strong-tier resume that meets the session limit", answers: { "claude-fable-5-2": [SESSION, plan] }, before: ["asking-session"] },
+    const cases: { name: string; answers: Record<string, unknown[]>; before: (string | undefined)[]; cut?: true }[] = [
+      { name: "a strong-tier resume that meets the session limit", answers: { "claude-fable-5-2": [SESSION, plan] }, before: ["asking-session"], cut: true },
       // The model-only limit takes the next-best model, and that run meets a limit too: afterFallback postpones.
       { name: "a quota fallback run that is postponed", answers: { "claude-fable-5-2": [FABLE, plan], "claude-opus-5-5": [SESSION] }, before: ["asking-session", undefined] },
     ];
@@ -356,9 +506,11 @@ describe("driver: quota (spec 013)", () => {
         await writeClaim(w.paths, claim);
         let r = await step(w.deps, claim);
         expect(w.adapter.resumes).toEqual(c.before);
-        expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", resumeSession: asking(w.claim.worktree), attempt: 1, rescues: 0 });
+        // Spec 260 AC-5: a session cut by the session limit is marked with the run that was cut.
+        const kept = c.cut ? { ...asking(w.claim.worktree), cut_run_id: expect.any(String) } : asking(w.claim.worktree);
+        expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", resumeSession: kept, attempt: 1, rescues: 0 });
         expect(r.claim.state.history).toEqual(claim.state.history);
-        expect((await readClaim(w.paths, 7))?.state.resumeSession).toEqual(asking(w.claim.worktree));
+        expect((await readClaim(w.paths, 7))?.state.resumeSession).toEqual(kept);
         // A commit on origin's main that a fresh preparation would sync the worktree to.
         git(w.pair.repo, "commit", "--allow-empty", "-q", "-m", "marker");
         git(w.pair.repo, "push", "-q", "origin", "HEAD:main");
@@ -368,7 +520,7 @@ describe("driver: quota (spec 013)", () => {
         expect(w.adapter.resumes).toEqual([...c.before, "asking-session"]);
         // Spec 205 AC-1, AC-3: the resumed preparation fast-forwards the plan's clean branch, and the reply prompt says so.
         const main = git(w.pair.repo, "rev-parse", "origin/main").trim();
-        expect(lastPrompt(w.paths)).toMatch(new RegExp(`^Question #1: done\\n\\n\`origin/main\` moved since this stage asked, and the scheduler fast-forwarded the worktree's branch \`issue-7\` from ${before.slice(0, 7)} to ${main.slice(0, 7)}[^]*\\n\\nContinue plan in work mode\\.`));
+        expect(lastPrompt(w.paths)).toMatch(new RegExp(`^${c.cut ? "The earlier run of this stage was stopped by a usage limit" : "Question #1: done"}[^]*?\\n\\n\`origin/main\` moved since this stage asked, and the scheduler fast-forwarded the worktree's branch \`issue-7\` from ${before.slice(0, 7)} to ${main.slice(0, 7)}[^]*\\n\\nContinue plan in work mode\\.`));
         expect(head(w.claim.worktree)).toBe(main);
         expect(r.claim.state.resumeSession).toBeNull();
       }, 60_000);

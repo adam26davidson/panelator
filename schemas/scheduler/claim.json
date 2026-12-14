@@ -546,6 +546,9 @@
             "model": {
               "type": "string"
             },
+            "cut_run_id": {
+              "type": "string"
+            },
             "session_id": {
               "type": "string"
             },
