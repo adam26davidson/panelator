@@ -97,10 +97,10 @@ function Readouts({ panel, placements }: { panel: PanelSize; placements: Placeme
                   {p.name}
                 </th>
                 <td className="py-3 pr-4 whitespace-nowrap tabular-nums">
-                  {/* The sizer holds the widest rate (00 Hz) in every state, so the columns stay put. */}
+                  {/* The sizer holds the widest rate (00 Hz) in every state, so the columns stay put. It comes before the value so the span's baseline stays on the visible text. */}
                   <span
                     data-rate-sizer
-                    className="inline-block after:invisible after:block after:h-[0px] after:overflow-hidden after:content-['00_Hz']"
+                    className="inline-block before:invisible before:block before:h-[0px] before:overflow-hidden before:content-['00_Hz']"
                   >
                     {p.updateHz === undefined ? (
                       <span className="text-muted">

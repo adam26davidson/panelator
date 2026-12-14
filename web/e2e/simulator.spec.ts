@@ -204,6 +204,22 @@ test("nothing moves between loading, running and paused", async ({ page }) => {
   release?.();
   await expect(page.getByRole("status")).toHaveText("Running");
   same("running", loading, await measure());
+  // The rate and the layer size of a row stand on one line (the sizer must not move the baseline).
+  const tops = await page.evaluate(() =>
+    [...document.querySelectorAll("tbody tr")].map((tr) => {
+      const top = (el: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getBoundingClientRect().bottom;
+      };
+      const cells = tr.querySelectorAll("td");
+      const rate = cells[0]?.querySelector("[data-rate-sizer]");
+      return { rate: rate ? top(rate) : 0, layer: cells[1] ? top(cells[1]) : -1 };
+    }),
+  );
+  for (const [i, t] of tops.entries()) {
+    expect(t.rate, `row ${i}: rate text bottom differs from layer text bottom`).toBeCloseTo(t.layer, 0);
+  }
   await page.getByRole("button", { name: "Pause" }).click();
   await expect(page.getByRole("status")).toHaveText("Paused");
   same("paused", loading, await measure());
