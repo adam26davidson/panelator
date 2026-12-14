@@ -12,6 +12,17 @@ PANELATOR_COMMIT=$(git rev-parse HEAD) firmware/scripts/build.sh
 
 `PANELATOR_COMMIT` (40 hex digits) is the commit the image carries. Unset, CMake asks `git rev-parse HEAD` and appends `-dirty` when the work tree differs; inside a git worktree whose `.git` lies outside the mounted tree, set it yourself. The result is in `firmware/build/`: `panelator.bin`, `bootloader/bootloader.bin`, `partition_table/partition-table.bin` and `flasher_args.json`. To change the ESP-IDF version, change the one line of `idf-image.txt` in its own PR.
 
+### The test options of `build.sh` (spec 246)
+
+Two more variables, read as `PANELATOR_RELAY_UP_RATE` is, and refused before the build when bad, naming the value. `hil.yml`'s build job sets both; the default build sets neither and its `sdkconfig` differs from before only by the line `# CONFIG_PANELATOR_FRAME_DUMP is not set`.
+
+- `PANELATOR_EXTRA_CA_FILE`: a path to one PEM certificate (a CA: `basicConstraints` CA true) of at most 2048 bytes. The image's certificate bundle then holds ESP-IDF's common list and that certificate (ESP-IDF's custom bundle option; the file is copied to `firmware/build/extra-ca.pem`, which the container sees). The rig's CA is `tools/hil/rig-ca.pem`. Unset, the bundle is the common list alone.
+- `PANELATOR_FRAME_DUMP`: `1` turns on the Kconfig option `PANELATOR_FRAME_DUMP`; unset or `0` leaves it off; anything else is refused.
+
+### The frame dump (spec 246)
+
+With `PANELATOR_FRAME_DUMP` a task on core 0 (`main/frame_dump.c`) reads console lines. Given `panelator dump-frame`, the render task copies the next frame it presents into a PSRAM buffer (a copy only: no other call, no wait) and the task prints `panelator frame-dump id=<n> width=<w> height=<h> unix_ms=<ms> offset_s=<s> setup=<none|portal|code|claimed|reset> sha256=<64 hex> parts=<k>`, then `parts` lines `panelator frame-dump id=<n> part=<i> data=<base64>` of at most 192 characters (144 bytes of RGB, rows top to bottom). `unix_ms` and `offset_s` are the last time the platform gave a widget (0 and 0 under a setup screen; `pn_platform_last_time`). A request while a dump prints is answered `panelator frame-dump state=busy`, a buffer that cannot be had `state=no-memory`; any other console line is ignored. The lines are formatted by `pc_format_frame_dump*` in `pc_lines.c` (host-tested). A dump may show the portal's password, the claim code and the board's name, as the panel does, which is why only the test image has it; without the option the image reads no console input and prints no such line.
+
 ## Board and panel configuration
 
 `components/board/include/board.h` selects the one board definition through the Kconfig choice `PANELATOR_BOARD`. `boards/devkit_carrier_a1.h` holds all fourteen HUB75 pins and the console UART pins of the ESP32-S3-N16R8 in carrier A1 (also the predecessor's pin-for-pin devkit wiring). Its HUB75 pins are checked against `hardware/README.md`. GPIO48 (B) also drives the devkit RGB LED: do not use that LED. GPIO45 (A) is a strapping pin: configure no pull and drive it only after boot.

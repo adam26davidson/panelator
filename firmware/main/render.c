@@ -58,19 +58,26 @@ bool render_dump_done(render_dump_t* info) {
   return done;
 }
 
-/* A copy of the frame about to be presented, when one is asked for: no other call, no wait. */
+/* A copy of the frame about to be presented, when one is asked for: no other call, no wait. The lock is held only to take
+ * the buffer and to say the copy is done, never during the copy. */
 static void dump_copy(const pc_fb_t* fb, pc_setup_screen_t screen) {
   portENTER_CRITICAL(&s_dump_lock);
+  uint8_t* const buffer = s_dump_buffer;
+  const size_t room = s_dump_len;
+  s_dump_buffer = NULL;
+  portEXIT_CRITICAL(&s_dump_lock);
   const size_t bytes = (size_t)fb->width * fb->height * PC_FB_BYTES_PER_LED;
-  if (s_dump_buffer != NULL && s_dump_len >= bytes) {
-    memcpy(s_dump_buffer, fb->pixels, bytes);
-    s_dump_info = (render_dump_t){.width = fb->width, .height = fb->height, .setup = screen};
-    if (screen == PC_SETUP_NONE) {
-      pn_platform_last_time(&s_dump_info.unix_ms, &s_dump_info.offset_s);
-    }
-    s_dump_buffer = NULL;
-    s_dump_done = true;
+  if (buffer == NULL || room < bytes) {
+    return;
   }
+  memcpy(buffer, fb->pixels, bytes);
+  render_dump_t info = {.width = fb->width, .height = fb->height, .setup = screen};
+  if (screen == PC_SETUP_NONE) {
+    pn_platform_last_time(&info.unix_ms, &info.offset_s);
+  }
+  portENTER_CRITICAL(&s_dump_lock);
+  s_dump_info = info;
+  s_dump_done = true;
   portEXIT_CRITICAL(&s_dump_lock);
 }
 #endif

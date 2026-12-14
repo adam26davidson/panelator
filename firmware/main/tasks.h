@@ -34,7 +34,7 @@ static const task_spec_t k_tasks[TASK_COUNT] = {
     [TASK_DNS] = {.name = "dns", .core = NET_CORE, .priority = 2, .stack_bytes = 4096},
     [TASK_BUTTON] = {.name = "button", .core = NET_CORE, .priority = 2, .stack_bytes = 4096},
     /* The frame dump's console reader, in a test image only (spec 246 AC-3). */
-    [TASK_DUMP] = {.name = "dump", .core = NET_CORE, .priority = 1, .stack_bytes = 4096},
+    [TASK_DUMP] = {.name = "dump", .core = NET_CORE, .priority = 1, .stack_bytes = 6144},
 };
 
 /* Creates a task of the table, pinned to its core. The only way the firmware creates a task. A posix task takes no
