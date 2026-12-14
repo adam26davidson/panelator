@@ -58,3 +58,11 @@ plan of the run: each step with what the test checks, to be filled from `hil-res
   must be the one whose `~/.config/panelator-hil/rig-ca/ca.key` matches the committed certificate, or the test
   fails at its first step naming the command.
 - Defects found in other children's work by the first run: none known yet (the run had not reported).
+- The `hil` run 49359455665 (head `70ebc7aa`) failed at `reset-relay`: after the factory reset the board printed
+  `wifi start: ESP_ERR_NO_MEM` and `panelator portal state=failed step=wifi`, so no identity line followed. The status
+  lines give the cause: before WiFi starts the test image had about 66.7 KB of internal RAM free (`free_heap` less
+  `free_psram`) where `main`'s image (run 49284658912) has about 73.2 KB, the difference being the frame dump task's
+  6144-byte stack; joining as a station still fitted (7 to 11 KB left), starting the portal's access point did not.
+  The dump task's stack is now in PSRAM (`psram_stack` in `firmware/main/tasks.h`), which leaves its control block as
+  its only internal RAM. Not yet seen on the board: the next `hil` run shows it. `main`'s own margin (about 14 KB of
+  internal RAM left with WiFi up) is thin for any later task on core 0.
