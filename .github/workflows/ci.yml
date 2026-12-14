@@ -10,6 +10,7 @@ jobs:
   # wait for it, the six of spec 244 run when it is not, `docs` when it is.
   changes:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       docs_only: ${{ steps.docs_only.outputs.docs_only }}
     steps:
@@ -40,6 +41,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -52,6 +54,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -84,6 +87,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -118,6 +122,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
@@ -159,6 +164,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
@@ -200,6 +206,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       # The host checks run cargo run -p panelator-assemble-fixtures.
@@ -228,6 +235,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       # The container build when firmware or workflows changed (spec 106); the job succeeds when nothing needs building.
@@ -280,6 +288,7 @@ jobs:
     needs: [changes, docs, node-e2e, node-rest, sdk-rust, backend, firmware-host, firmware-build]
     if: always()
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Every job succeeded
         env:
