@@ -11,9 +11,14 @@ export interface CheckApi {
 
 /** A failed request; `status` is null when fetch threw. */
 export class CheckError extends Error {
-  constructor(message: string, readonly status: number | null, readonly body: string) {
+  readonly status: number | null;
+  readonly body: string;
+
+  constructor(message: string, status: number | null, body: string) {
     super(message);
     this.name = "CheckError";
+    this.status = status;
+    this.body = body;
   }
 }
 
