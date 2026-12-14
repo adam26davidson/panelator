@@ -1,4 +1,4 @@
-import { IMPORT_MODULE } from "./abi.ts";
+import { DECLARATIONS, IMPORT_MODULE } from "./abi.ts";
 import { canonicalConfig } from "./config.ts";
 import { Layer } from "./draw.ts";
 import { SimulatorError } from "./errors.ts";
@@ -212,7 +212,73 @@ export class Scene {
 
 const bucket = (t: number, hz: number): bigint => (BigInt(t) * BigInt(hz)) / 60n;
 
-/** Builds a scene: instantiates every placement, gives it a layer of its size and calls `pn_init` in the given order. */
+// Six parameters, the most an import of the table takes.
+type Import = (a: number, b: number, c: number, d: number, e: number, f: number) => unknown;
+
+/** While `declaration` names a running declaration, the imports refuse and record the first one called. */
+interface Gate {
+  declaration: string | undefined;
+  refused: string | undefined;
+}
+
+function gated(imports: Record<string, Import>, gate: Gate): Record<string, Import> {
+  const out: Record<string, Import> = {};
+  for (const [name, f] of Object.entries(imports)) {
+    out[name] = (a, b, c, d, e, g) => {
+      if (gate.declaration === undefined) return f(a, b, c, d, e, g);
+      gate.refused ??= name;
+      throw new SimulatorError(`declarations: ${name} was called while ${gate.declaration} ran`, {
+        rule: "declarations",
+      });
+    };
+  }
+  return out;
+}
+
+/**
+ * Calls the four declarations on a placement's instance, in the table's order, and holds each answer to the loaded
+ * module's before the next is called.
+ */
+function declareOn(
+  instance: WebAssembly.Instance,
+  module: LoadedModule,
+  gate: Gate,
+  index: number,
+  name: string,
+): void {
+  const loaded = [module.abi, module.updateHz, module.width, module.height];
+  for (const [i, declaration] of DECLARATIONS.entries()) {
+    const context = { rule: "declarations", placement: index, module: name, export: declaration };
+    const failed = (cause: unknown): SimulatorError => {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      // The refused import is named even if the module caught the exception or threw something else after it.
+      const why = gate.refused === undefined ? detail : `${gate.refused} was called while ${declaration} ran`;
+      return new SimulatorError(`placement ${index} (${name}) failed in ${declaration}: declarations: ${why}`, {
+        ...context,
+        cause,
+      });
+    };
+    gate.declaration = declaration;
+    let answer: number;
+    try {
+      answer = (instance.exports[declaration] as () => number)();
+    } catch (cause) {
+      throw failed(cause);
+    }
+    if (gate.refused !== undefined) throw failed(undefined);
+    if (answer !== loaded[i])
+      throw new SimulatorError(
+        `placement ${index} (${name}): ${declaration} returned ${answer} on the placement's instance, the loaded module holds ${loaded[i]}`,
+        context,
+      );
+  }
+  gate.declaration = undefined;
+}
+
+/**
+ * Builds a scene: instantiates every placement, gives it a layer of its size and calls the four declarations on its
+ * instance, then calls `pn_init` of every placement in the given order.
+ */
 export async function createScene(init: SceneInit): Promise<Scene> {
   const { panel, assets, placements, environment } = init;
   checkSize(panel, MAX_PANEL_SIDE, "panel");
@@ -288,9 +354,10 @@ export async function createScene(init: SceneInit): Promise<Scene> {
       time_utc_offset_s: () => (scene as Scene).time.offsetS,
       random_u32: () => random(),
     };
+    const gate: Gate = { declaration: undefined, refused: undefined };
     let instance: WebAssembly.Instance;
     try {
-      instance = await WebAssembly.instantiate(spec.module.module, { [IMPORT_MODULE]: imports });
+      instance = await WebAssembly.instantiate(spec.module.module, { [IMPORT_MODULE]: gated(imports, gate) });
     } catch (cause) {
       throw new SimulatorError(`placement ${index} (${name}) could not be instantiated: ${String(cause)}`, {
         rule: "instantiate",
@@ -300,6 +367,7 @@ export async function createScene(init: SceneInit): Promise<Scene> {
       });
     }
     holder.memory = instance.exports.memory as WebAssembly.Memory;
+    declareOn(instance, spec.module, gate, index, name);
     runs.push({
       index,
       name,

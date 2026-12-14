@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { DECLARATIONS } from "./abi.ts";
 import { readScene } from "./conformance.ts";
 import { SimulatorError } from "./errors.ts";
 import { loadScene } from "./files.ts";
+import { type LoadedModule, loadModule } from "./module.ts";
 import type { Environment } from "./scene.ts";
-import { fixedEnv, sceneOf, WHITE } from "./scenehelp.ts";
-import { call, callv, emit, i32c, NAMES } from "./testwasm.ts";
+import { fixedEnv, sceneOf, sceneOfLoaded, WHITE } from "./scenehelp.ts";
+import { assemble, call, callv, emit, i32c, ld32, type ModuleSpec, NAMES, st32 } from "./testwasm.ts";
 
 // pn_update(tick) sets pixel (tick, 0) white: the pixels of row 0 are the ticks that were called.
 const DRAW_PIXEL = NAMES.indexOf("draw_pixel");
@@ -378,5 +380,79 @@ describe("readScene (AC-8)", () => {
     const t = good();
     t.ticks = [2, 1];
     expect(() => readScene(t)).toThrow(/ascending/);
+  });
+});
+
+describe("declarations on each placement's instance (spec 271)", () => {
+  // Declaration k (1 to 4, in the table's order) replaces the number n at address 0 with n * 5 + k, so the calls are
+  // the digits of a base 5 number: one call each, in order, leaves 194.
+  const fold = (k: number): number[] => st32(0, [...ld32(0), ...i32c(5), 0x6c, ...i32c(k), 0x6a]);
+  const witness: ModuleSpec = {
+    declare: Object.fromEntries(DECLARATIONS.map((name, i) => [name, fold(i + 1)])),
+    init: emit(0, ld32(0)),
+  };
+  const UNREACHABLE = [0x00];
+
+  /** A loaded module built by hand: `loadModule` would refuse it. */
+  const handBuilt = async (spec: ModuleSpec, updateHz = 60): Promise<LoadedModule> => ({
+    module: await WebAssembly.compile(assemble(spec) as BufferSource),
+    abi: 1,
+    updateHz,
+    width: 8,
+    height: 8,
+  });
+
+  /** `createScene` of a fine placement followed by `spec` as placement 1, named `bad`; returns what it throws. */
+  const failureOf = async (spec: ModuleSpec, updateHz?: number, env: Environment = fixedEnv()) => {
+    const fine = await loadModule(assemble());
+    const bad = await handBuilt(spec, updateHz);
+    return sceneOfLoaded([{ module: fine }, { module: bad, name: "bad" }], env).then(
+      () => expect.unreachable("createScene returned a scene"),
+      (e: unknown) => e as SimulatorError,
+    );
+  };
+
+  it("calls the four, each once and in order, on the placement's instance before pn_init (AC-1)", async () => {
+    const s = await sceneOfLoaded([{ module: await loadModule(assemble(witness)) }]);
+    expect([...s.frame]).toEqual([0, 0, 194]);
+  });
+
+  it("does so on each instance when two placements share one loaded module (AC-1)", async () => {
+    const module = await loadModule(assemble(witness));
+    const s = await sceneOfLoaded([{ module }, { module }]);
+    expect([...s.frame]).toEqual([0, 0, 194, 0, 0, 194]);
+  });
+
+  it("refuses an import called by a declaration, with no effect and no pn_init (AC-2)", async () => {
+    let randoms = 0;
+    const env: Environment = { time: fixedEnv().time, random: () => () => ++randoms };
+    const e = await failureOf({ declare: { pn_width: call("random_u32") }, init: UNREACHABLE }, undefined, env);
+    expect(e).toBeInstanceOf(SimulatorError);
+    expect(e).toMatchObject({ rule: "declarations", placement: 1, module: "bad", export: "pn_width" });
+    expect(e.tick).toBeUndefined();
+    expect(e.message).toContain("placement 1");
+    expect(e.message).toContain("pn_width");
+    expect(e.message).toContain("random_u32");
+    expect(randoms).toBe(0);
+  });
+
+  it("fails on a declaration that traps (AC-2)", async () => {
+    const e = await failureOf({ declare: { pn_height: UNREACHABLE }, init: UNREACHABLE });
+    expect(e).toBeInstanceOf(SimulatorError);
+    expect(e).toMatchObject({ rule: "declarations", placement: 1, module: "bad", export: "pn_height" });
+    expect(e.tick).toBeUndefined();
+    expect(e.message).toContain("placement 1");
+    expect(e.message).toContain("pn_height");
+  });
+
+  it("fails on an answer that differs from the loaded module's, calling no later export (AC-3)", async () => {
+    // pn_width would trap, so reaching it would name pn_width instead
+    const e = await failureOf({ declare: { pn_width: UNREACHABLE }, init: UNREACHABLE }, 30);
+    expect(e).toBeInstanceOf(SimulatorError);
+    expect(e).toMatchObject({ rule: "declarations", placement: 1, module: "bad", export: "pn_update_hz" });
+    expect(e.tick).toBeUndefined();
+    expect(e.message).toContain("placement 1");
+    expect(e.message).toContain("30");
+    expect(e.message).toContain("60");
   });
 });

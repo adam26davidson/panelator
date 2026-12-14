@@ -18,7 +18,9 @@ and the clock as arguments.
   JSON data, and a panel or a placement outside the document's size bounds.
 - `parseFont(bdfText)`: the engine holds no font data; it parses the two BDF files it is given.
 - `createScene({ panel, fonts, assets, placements, environment })`, then `scene.step(tick?)`,
-  `scene.tick`, `scene.frame`, `scene.panel`, `scene.placements`.
+  `scene.tick`, `scene.frame`, `scene.panel`, `scene.placements`. Each placement's instance has the four declarations
+  called, once and in the table's order, before any `pn_init`; `createScene` fails with a `SimulatorError` of rule
+  `declarations` when one of them calls an import, traps or answers otherwise than the loaded module.
 - `readScene(json)`, `runConformance(scene, files)`, `frameSha256(frame)`: the conformance profile.
 - `presentFrame(context, frame, width, height)`: one canvas pixel per LED.
 - `runLive(scene, { context, clock, requestFrame, onTick, onError })` and `liveEnvironment()`.

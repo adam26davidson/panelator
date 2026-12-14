@@ -108,7 +108,8 @@ export async function loadModule(bytes: Uint8Array): Promise<LoadedModule> {
     );
   if (sec.start !== undefined) fail("start function", `the module has a start function (function ${sec.start})`);
 
-  // The declarations are called once, after instantiation and before pn_init; none of them calls an import.
+  // This instance only reads and checks the declarations; `createScene` calls them again on each placement's instance,
+  // before its pn_init. None of them calls an import.
   const refuse = (name: string) => () => {
     throw new SimulatorError(`declarations: ${name} was called while the declarations ran`, { rule: "declarations" });
   };

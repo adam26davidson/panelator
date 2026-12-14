@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { suite } from "./files.ts";
 import { parseFont } from "./font.ts";
-import { loadModule } from "./module.ts";
+import { type LoadedModule, loadModule } from "./module.ts";
 import { type Asset, createScene, type Environment, type PlacementSpec, type Scene } from "./scene.ts";
 import { assemble, type ModuleSpec } from "./testwasm.ts";
 
@@ -41,6 +41,20 @@ export async function sceneOf(
     assets: extra.assets ?? [],
     placements,
     environment: extra.environment ?? fixedEnv(),
+  });
+}
+
+/** A scene of modules that are already loaded (or built by hand), 1 by 1 each, side by side in a row. */
+export function sceneOfLoaded(
+  modules: readonly { module: LoadedModule; name?: string }[],
+  environment: Environment = fixedEnv(),
+): Promise<Scene> {
+  return createScene({
+    panel: { width: modules.length, height: 1 },
+    fonts,
+    assets: [],
+    placements: modules.map((m, x) => ({ ...m, x, y: 0, width: 1, height: 1, z: 0, opacity: 255 })),
+    environment,
   });
 }
 
