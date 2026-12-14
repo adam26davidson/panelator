@@ -1,6 +1,8 @@
 # 247. Firmware: the board's clock set from the relay, its timezone rule kept in NVS, and certificate dates checked once set
 
-Status: written 2026-12-13 for issue #995, the planned child
+Status: written 2026-12-13 for issue #995, revised 2026-12-14 after
+failed builds (AC-2's generator target, AC-14's memory rule, section 6),
+the planned child
 `firmware-board-time` of the v0 build design; a spec derived from its parent
 design needs no maintainer approval (delivery-system design section 11). It
 marks as amended
@@ -143,7 +145,11 @@ tests and for the device, calling no ESP-IDF function.
   than pass on nothing, when the tables hold no accepted or no rejected
   `time` case; every truncation of every accepted `time` fixture returns
   `malformed`; and every single-byte change of each returns a value or a
-  kind without reading outside its buffer.
+  kind without reading outside its buffer. The host build
+  (`firmware/test/host/CMakeLists.txt`) makes each generated table file, the
+  fixture tables and `gen_tables.py`'s output, through one custom target that
+  every test executable using it depends on, so a parallel build runs each
+  generator once *(agent's call; section 5)*.
 
 **The clock**
 
@@ -426,6 +432,15 @@ tests and for the device, calling no ESP-IDF function.
   conformance run's frames, the rendering rule of spec 182 AC-14 and every
   existing HIL test's expectations hold.
 
+  **Memory** *(agent's call; section 5)*. The build raises no task's stack
+  size and adds no static buffer of `PC_LINE_MAX` bytes. `PC_LINE_MAX`
+  rises only as far as the longest status line with AC-10's fields needs.
+  The relay task formats the lines of AC-7 on its own stack or in a line
+  buffer it already has, and the boot read formats its line on the stack of
+  the task that runs it. So `reset-relay`, `claim-claimed` and
+  `reset-button`, which boot the board after a wipe and start the portal,
+  pass as they do on `main`.
+
 ## 4. Interfaces and files
 
 Sensitive paths this spec has the implementation change or add
@@ -570,6 +585,23 @@ event: time conn=<n> unix_ms=<n> timezone=<name> rule=<rule> bytes=<n>
 - **The tests come last.** `reset-button` leaves the board wiped, so the
   first time test starts from a board with no stored rule, and the time
   tests disturb no earlier test's state.
+- **No stack grows and no line buffer is added (AC-14).** Internal RAM on
+  the board is tight. An earlier build of this spec raised the button
+  task's stack to 6144 bytes, and that starved the portal's boot after a
+  wipe. Its next build moved line buffers of `PC_LINE_MAX` bytes into static
+  memory and still failed `reset-relay`: the board kept restarting after the
+  relay's reset and printed no identity line. A later build changed no task's
+  stack, added no static line buffer and formatted its lines on the tasks'
+  existing stacks. It passed the whole suite on the rig, the three tests of
+  AC-12 included. The longer status line of AC-10 makes `PC_LINE_MAX` grow,
+  and every line buffer grows with it. So the rule keeps that growth to what
+  the line needs and adds no new buffer.
+- **One target per generator (AC-2).** `test_time` is a third executable
+  built from the fixture tables. When several executables list one
+  generated file as a source, a parallel build can run its generator twice
+  into that file at the same time. That race failed the `test` check of an
+  earlier build. A custom target that the executables depend on makes the
+  generator run once.
 
 ## 6. Verification
 
@@ -582,6 +614,14 @@ event: time conn=<n> unix_ms=<n> timezone=<name> rule=<rule> bytes=<n>
 - The HIL workflow on the implementation PR runs the suite on the rig, the
   three tests of AC-12 included, and passes; the PR's description gives
   their lines and the stub's events.
+- No generated file is committed: no `__pycache__` directory, no build
+  output. The generator's tests run under `python3 -B`, as `check-host.sh`
+  already runs them.
+- A HIL test that comes before `time-set` and that fails on a run when the
+  same firmware source passed it on another run is rig variance, not a
+  failure of this spec's criteria. An example is `spike-load`'s traffic
+  counts, which depend on the rig's Wi-Fi. The PR's description says so, and
+  the check is run again. The firmware is not changed for it.
 
 ## 7. Open decisions
 
