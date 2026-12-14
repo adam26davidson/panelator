@@ -341,6 +341,15 @@ describe("the quota book", () => {
     expect(lines).toHaveLength(1);
   });
 
+  it("writes the capacity reset to the service log when the caller has no log (spec 260 AC-4)", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify({ capacity: [91.86, 91.86], limits: {}, costs: {} }));
+    await noteRunStarted(paths, { what: "issue:1", stage: "review", model: "claude-fable-5-2", started_at: "2026-10-29T06:00:00Z" });
+    const lines = readFileSync(paths.serviceLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ kind: "quota-capacity-reset", dropped: [91.86, 91.86] });
+  });
+
   it("records one quota.deferred event per wait decision, for a window deferral and for a limit (spec 260 AC-9)", async () => {
     const paths = await plannedBook();
     const t = at("2026-10-29T06:14:39Z");

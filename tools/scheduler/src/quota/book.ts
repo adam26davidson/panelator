@@ -1,3 +1,4 @@
+import { ServiceLog } from "../service/log.ts";
 import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Judgement } from "../adapters/types.ts";
@@ -132,8 +133,8 @@ function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Prom
     const book = await readBook(paths);
     if (book.capacity_rule !== CAPACITY_RULE) {
       // Spec 260 AC-4: samples taken under the old rule are dropped once.
-      // A caller with no log (the runner, a release) still leaves the line: the service log is its stderr.
-      (log ?? ((r) => process.stderr.write(`${JSON.stringify({ at: new Date().toISOString(), ...r })}\n`)))({ kind: "quota-capacity-reset", dropped: book.capacity });
+      // A caller with no log (the runner, a release) still leaves the line, in the service log file.
+      (log ?? ((r) => new ServiceLog(paths.serviceLog).write(r)))({ kind: "quota-capacity-reset", dropped: book.capacity });
       book.capacity = [];
       book.capacity_rule = CAPACITY_RULE;
     }
