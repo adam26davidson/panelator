@@ -23,7 +23,7 @@ import type { RequestOutcome } from "../state/questions.ts";
 import { implementationProfiles, readSensitiveGlobs, resolveProfile } from "../profiles/resolve.ts";
 import { afterFallback, harnessForModel, rateLimited, retryDecision } from "../runner/retry.ts";
 import type { ParameterStore } from "../parameters/store.ts";
-import { modelLimitFallback, planLaunch, quotaParams, readBook, waitAfterLimit } from "../quota/book.ts";
+import { blocking, modelLimitFallback, planLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit } from "../quota/book.ts";
 import { OUTSIDE_CONVERSATION, runStage, type StageOutcome } from "../runner/run.ts";
 import { checkHostSpace, type FreeSpace } from "../runner/host-space.ts";
 import { DISK_FULL } from "./transient.ts";
@@ -989,7 +989,22 @@ async function reserveNumbers(deps: DriverDeps, claim: Claim, stage: AgentStageN
   });
 }
 
+/**
+ * Spec 260 AC-1: every exit after a `run` decision, a return or a throw, releases the decision's in-flight entry. The book
+ * keeps it when a started run confirmed it (the run's own end removes it).
+ */
 async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentStageName): Promise<ChainEvent | null> {
+  const decided: { what: string | null } = { what: null };
+  try {
+    return await runAgentStageBody(deps, claim, stage, decided);
+  } finally {
+    if (decided.what !== null) {
+      await releaseInFlight(deps.paths, { what: decided.what, stage }).catch((e: Error) => deps.log({ kind: "quota-release-failed", issue: claim.issue, stage, error: e.message }));
+    }
+  }
+}
+
+async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentStageName, decided: { what: string | null }): Promise<ChainEvent | null> {
   const state = claim.state;
   // I2: never start a second run while the last one's scope is still alive.
   if (claim.run_id && deps.systemdScope && (await deps.unitActive(stageUnit(claim.run_id)))) {
@@ -1022,6 +1037,20 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   // and on which model. A resumed session or conversation keeps its model and meets a limit as a 429.
   const quota = await quotaParams(deps.parameters);
   const what = `issue:${claim.issue}`;
+  // Spec 260 AC-6: a session a usage limit cut is resumed after the reset, unless the book still blocks its model.
+  if (state.resumeSession?.cut_run_id && !state.conversation) {
+    const cut = state.resumeSession;
+    const blk = blocking(await readBook(deps.paths), deps.adapterFor(cut.harness).quotaHarness ?? cut.harness, cut.model, deps.now());
+    if (blk && blk.key === "claude") {
+      deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: cut.model, key: blk.key, until: blk.resets_at, reason: `cut session waits for ${blk.key} (${blk.scope}) until ${blk.resets_at}` });
+      await record(deps.paths, "quota.deferred", deps.now(), { key: blk.key, scope: blk.scope, resets_at: blk.resets_at, stage, model: cut.model, cause: "limit" }, { issue: claim.issue });
+      return { type: "stage_failed", stage, reason: `quota: cut session waits for ${blk.key} until ${blk.resets_at}`, postpone: true, until: blk.resets_at, quota: true };
+    }
+    if (blk) {
+      state.resumeSession = null;
+      deps.log({ kind: "resume-fresh", issue: claim.issue, reason: "model limited" });
+    }
+  }
   // Spec 013 section 4, issue #1033: the session's model is the one the asking session ran on (a quota fallback's, when
   // the question was asked there), not the stage's. Resumed on the stage's model, a session asked on the fallback met
   // the stage model's limit on every tick, and no launch decision ever moved it.
@@ -1037,27 +1066,28 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
     const launch = await planLaunch(deps.paths, {
       what, stage, tier, harness: primaryHarness, model: primaryModel,
       fallback: state.rescueRun ? undefined : def.fallback, independent: state.rescueRun ? false : def.independent,
-    }, quota, deps.now());
+    }, quota, deps.now(), deps.log);
+    if (launch.kind === "run") decided.what = what;
     if (launch.kind === "wait") {
       deps.log({ kind: launch.defer ? "quota-defer" : "quota-wait", issue: claim.issue, stage, model: primaryModel, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer });
-      return { type: "stage_failed", stage, reason: `quota: ${launch.reason}`, postpone: true, until: launch.until };
+      return { type: "stage_failed", stage, reason: `quota: ${launch.reason}`, postpone: true, until: launch.until, quota: true };
     }
     if (launch.model !== primaryModel && state.fallbackWrongKind) {
       // Issue #467: a fallback already returned a conversation turn for this stage; it waits for the primary's reset instead.
       const until = await waitAfterLimit(deps.paths, primaryHarness, primaryModel, deps.now());
       deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: launch.note?.key, until, reason: "fallback returned a conversation turn before; waiting for the primary" });
-      return { type: "stage_failed", stage, reason: "quota: fallback returned a conversation turn before", postpone: true, until };
+      return { type: "stage_failed", stage, reason: "quota: fallback returned a conversation turn before", postpone: true, until, quota: true };
     }
     if (launch.model !== primaryModel) {
       deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: launch.model, key: launch.note?.key });
       firstRun = { model: launch.model, harness: launch.harness };
     }
   }
-  const postponed = async (reason: string, at?: string): Promise<ChainEvent> => {
+  const postponed = async (reason: string, at?: string, quota = true): Promise<ChainEvent> => {
     // Spec 015 AC-1: a postponed run leaves no unpushed rebase behind.
     await undoRebase();
     const until = at ?? await waitAfterLimit(deps.paths, primaryHarness, primaryModel, deps.now());
-    return { type: "stage_failed", stage, reason, postpone: true, until };
+    return { type: "stage_failed", stage, reason, postpone: true, until, ...(quota ? { quota: true as const } : {}) };
   };
 
   // Spec 059 AC-3: no run is launched into a full volume; the error is transient, so the loop postpones the claim.
@@ -1126,7 +1156,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
     try {
       await reserveNumbers(deps, claim, stage, issue.body);
     } catch (e) {
-      return postponed(`number reservation: ${(e as Error).message}`);
+      return postponed(`number reservation: ${(e as Error).message}`, undefined, false);
     }
   }
   const diffBefore = await diffFilesAgainstBase(claim.worktree);
@@ -1141,7 +1171,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
     try {
       prBody = (await deps.gh.pullRequest(state.pr.number)).body;
     } catch (e) {
-      return postponed(`pr description: ${(e as Error).message}`);
+      return postponed(`pr description: ${(e as Error).message}`, undefined, false);
     }
   }
   // AC-10: review gets the diff's cited answers; C8: the question check gets the issue's answered questions.
@@ -1183,7 +1213,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
         },
         { def, input, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,
-          resume:!fresh&&state.resumeSession&&sameHarness(h)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model}:undefined }, 
+          resume:!fresh&&state.resumeSession&&sameHarness(h)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model,...(state.resumeSession.cut_run_id?{cut:true}:{})}:undefined }, 
       );
       // I2: a killed run can leave processes behind in its scope; stop the unit (best-effort).
       if ((out.outcome === "timeout" || out.outcome === "bounds") && deps.systemdScope) await deps.stopUnit(stageUnit(runId)).catch(() => {});
@@ -1231,6 +1261,17 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
     const status = r.judgement.apiErrorStatus;
     throw Object.assign(new Error(`run ${r.runId} could not reach the model API: ${reason}`), status !== null && status >= 500 && status <= 599 ? { status } : {});
   };
+  /**
+   * Spec 260 AC-5: a chain run on Claude cut by a session limit keeps its session for the run after the reset; a run that
+   * itself resumed a session keeps that one (its id is the run's session id).
+   */
+  const keepCut = (r: StageOutcome): void => {
+    if (state.conversation || r.limit?.scope !== "session" || r.limit.key !== "claude") return;
+    // A fresh run (a fallback, a harness change) beside an asking session leaves that session as it is (spec 124 AC-3).
+    if (resumeBefore && !r.usage.resumed_session_id) return;
+    state.resumeSession = { harness: r.usage.harness, model: r.usage.model, session_id: r.sessionId, worktree: claim.worktree, cut_run_id: r.runId };
+    deps.log({ kind: "quota-cut-kept", issue: claim.issue, stage, run_id: r.runId, session_id: r.sessionId });
+  };
   let out = firstRun ? await exec(firstRun.model, firstRun.harness, state.rescueRun ? "rescue-fallback" : "fallback")
     : state.rescueRun ? await exec(deps.cfg.rescue_model, harnessForModel(deps.cfg.rescue_model), "rescue") : await exec(resumedModel ?? undefined);
   deps.log({ kind: "stage", issue: claim.issue, stage, attempt, outcome: out.outcome, reason: out.reason, run_id: out.runId, rescue: state.rescueRun || undefined, ...(firstRun ? { fallback: firstRun.model } : {}) });
@@ -1260,11 +1301,11 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
     const retryDef: StageDefinition = state.rescueRun ? { ...def, tier: "strong", independent: false, fallback: undefined } : def;
     if (firstRun) {
       // Already on the fallback: only afterFallback judges it (AC-26).
-      if (afterFallback(retryDef, out.judgement).kind === "postpone") return postponed(out.reason ?? out.outcome);
+      if (afterFallback(retryDef, out.judgement).kind === "postpone") { keepCut(out); return postponed(out.reason ?? out.outcome); }
     } else {
       const toModel = modelLimitFallback(await readBook(deps.paths), { tier: retryDef.tier, harness: primaryHarness, model: primaryModel }, quota, deps.now());
       const retry = retryDecision(retryDef, out.judgement, out.usage.cost_usd ?? 0, deps.cfg.retry_cost_limit_usd, toModel);
-      if (retry.kind === "postpone") return postponed(out.reason ?? out.outcome);
+      if (retry.kind === "postpone") { keepCut(out); return postponed(out.reason ?? out.outcome); }
       if (retry.kind === "relaunch") {
         if (state.fallbackWrongKind) {
           deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, reason: "fallback returned a conversation turn before; waiting for the primary" });
@@ -1289,7 +1330,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
         await rejectTransient(out);
         if (out.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: out.runId, key: out.limit.key, scope: out.limit.scope, resets_at: out.limit.resets_at, source: out.limit.source });
         // Only afterFallback judges the fallback run (AC-26).
-        if (out.outcome !== "ok" && afterFallback(retryDef, out.judgement).kind === "postpone") return postponed(out.reason ?? out.outcome);
+        if (out.outcome !== "ok" && afterFallback(retryDef, out.judgement).kind === "postpone") { keepCut(out); return postponed(out.reason ?? out.outcome); }
       }
     }
   }
@@ -2070,7 +2111,7 @@ export async function recordTransition(deps: DriverDeps, issue: number, before: 
   if (before.stage !== after.stage) {
     // Spec 229 AC-1: a failed checks event names the failed checks and the failed step.
     const failed = cause?.type === "checks" && cause.status === "failed" ? { failed_checks: cause.failed ?? [], failed_step: cause.step ?? null } : {};
-    await record(deps.paths, "chain.transition", deps.now(), { from: before.stage, to: after.stage, event, attempt: after.attempt, fixes: after.fixes, track: after.track, rescue: after.rescueRun, ...failed }, { issue });
+    await record(deps.paths, "chain.transition", deps.now(), { from: before.stage, to: after.stage, event, attempt: after.attempt, fixes: after.fixes, track: after.track, rescue: after.rescueRun, ...failed, ...(after.stage === "waiting" && cause?.type === "stage_failed" && cause.quota ? { quota: true } : {}) }, { issue });
   }
   if (after.pr && after.pr.number !== before.pr?.number) await record(deps.paths, "pr.opened", deps.now(), { pr: after.pr.number, track: after.track }, { issue });
 }

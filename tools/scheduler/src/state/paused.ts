@@ -9,7 +9,7 @@ import type { StatePaths } from "./paths.ts";
 
 export type { IssueComment } from "../github/types.ts";
 
-export interface AskingSession { harness: import('../types.ts').Harness; model:string; session_id:string; worktree:string }
+export interface AskingSession { harness: import('../types.ts').Harness; model:string; session_id:string; worktree:string; /** Spec 260 AC-5: the run a usage limit cut; the session is resumed with the cut prompt after the reset. */ cut_run_id?:string }
 export interface TelegramThread {
  message_id:number|null; sent:boolean; sent_at:string|null; send_failures:number; reminder_message_id:number|null;
  thread_message_ids:number[]; thread_last_message_id:number|null; answer_update_id:number|null; ack_sent:boolean; channel:'telegram'|'issue'|null;
