@@ -303,7 +303,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   with the same `sha`; any difference fails the test with the line seen. The
   expected sizes are the suite's configuration (`tools/hil/board.json`), not
   constants in the test (product spec 2).
-- AC-17. **The tools come from the pinned image.** The real flasher and the
+- AC-17. Amended by [259-hil-flasher-reads-board-timeouts](../259-hil-flasher-reads-board-timeouts/spec.md) AC-1 and AC-3: the real flasher bounds its chip query by `timeouts_s.download_mode` and its flashes by `timeouts_s.flash` of `tools/hil/board.json`, and has no timeouts of its own. **The tools come from the pinned image.** The real flasher and the
   real serial source run `esptool` and a serial reader of pyserial from the
   image of the image file, with `docker run --rm --device <port>`; the
   harness opens no device node itself and has no native dependency. So the
