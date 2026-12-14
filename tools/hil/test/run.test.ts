@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { consoleMarker, CUT_LINE, restoredLine, restoreFailedLine, RESTORE_LOG_LIMIT, schemaErrors } from "../src/result.ts";
 import { readLastGood } from "../src/last-good.ts";
 import { deriveKind, runHil, type RunInput } from "../src/run.ts";
 import { banner, bootLines, makeBuild, MAIN_SHA, rig, SHA, status } from "./fakes.ts";
@@ -176,6 +177,62 @@ describe("a flashing run (AC-12)", () => {
     const r = rig([bootLines(SHA)]);
     r.deps.tests = [{ name: "a", run: async () => ({ status: "pass" }) }, { name: "b", run: async () => ({ status: "skip" }) }];
     expect((await runHil(input(), r.deps)).outcome).toBe("pass");
+  });
+});
+
+describe("the log of a flash back (spec 262)", () => {
+  const long = (): string[] => [...bootLines(SHA), ...Array.from({ length: 600 }, (_, i) => `console line ${i} ${"y".repeat(80)}`), status(SHA, 40)];
+  const lines = (log: string): string[] => log.split("\n").filter((l) => l !== "");
+  it("marks the console, leaves the restore out and ends with the flashed-back line (AC-1, AC-2)", async () => {
+    const r = rig([bootLines(SHA), [banner(MAIN_SHA), status(MAIN_SHA, 11)]], { lastGood: MAIN_SHA });
+    const res = await runHil(input(), r.deps);
+    const l = lines(res.log);
+    expect(l.filter((x) => x === consoleMarker(SHA))).toHaveLength(1);
+    expect(l.indexOf(consoleMarker(SHA))).toBeLessThan(l.findIndex((x) => x.includes("ESP-ROM")));
+    expect(l.at(-1)).toBe(restoredLine(MAIN_SHA));
+    expect(res.log).not.toContain(banner(MAIN_SHA));
+    expect(res.log).not.toContain(status(MAIN_SHA, 11));
+  });
+  it("keeps the head of a long console (AC-4)", async () => {
+    const r = rig([long(), [banner(MAIN_SHA), status(MAIN_SHA, 11)]], { lastGood: MAIN_SHA });
+    const res = await runHil(input(), r.deps);
+    expect(res.log.startsWith(`${consoleMarker(SHA)}\n`)).toBe(true);
+    expect(res.log).toContain(banner(SHA));
+    expect(res.log.split(CUT_LINE)).toHaveLength(2);
+    expect(lines(res.log).at(-1)).toBe(restoredLine(MAIN_SHA));
+    expect(res.log).not.toContain(banner(MAIN_SHA));
+    expect(Buffer.byteLength(res.log)).toBeLessThanOrEqual(32768);
+    expect(schemaErrors(res)).toBeNull();
+  });
+  it("keeps the failed restore's tail (AC-5)", async () => {
+    const r = rig([bootLines(SHA), []], { lastGood: MAIN_SHA });
+    const res = await runHil(input(), r.deps);
+    expect(res.outcome).toBe("bricked");
+    const i = res.log.indexOf(restoreFailedLine(MAIN_SHA));
+    expect(res.log.startsWith(`${consoleMarker(SHA)}\n`)).toBe(true);
+    expect(i).toBeGreaterThan(0);
+    expect(Buffer.byteLength(res.log.slice(i))).toBeLessThanOrEqual(RESTORE_LOG_LIMIT + 200);
+  });
+  it("marks an image that gives no banner, then the restore line", async () => {
+    const r = rig([[], [banner(MAIN_SHA), status(MAIN_SHA)]], { lastGood: MAIN_SHA });
+    const l = lines((await runHil(input(), r.deps)).log);
+    expect(l).toContain(consoleMarker(SHA));
+    expect(l.at(-1)).toBe(restoredLine(MAIN_SHA));
+  });
+  it("writes no marker when the flash fails", async () => {
+    const r = rig([[]], { lastGood: MAIN_SHA });
+    r.flasher.flashes = [false];
+    expect((await runHil(input(), r.deps)).log).not.toContain("--- hil: console of");
+  });
+  it("marks a passed main hil run, which stores and has no flash back line", async () => {
+    const r = rig([bootLines(SHA)]);
+    const res = await runHil(input({ kind: "main" }), r.deps);
+    expect(res.log).toContain(consoleMarker(SHA));
+    expect(res.log).not.toContain("was flashed back");
+  });
+  it("leaves a soak run's log without a marker", async () => {
+    const r = rig([[status(MAIN_SHA, 700)]]);
+    expect((await runHil(input({ kind: "soak", buildDir: null }), r.deps)).log).not.toContain("--- hil:");
   });
 });
 

@@ -40,17 +40,61 @@ export function emptyBoard(status: BoardStatus): BoardFields {
   return { status, firmware_sha: null, uptime_s: null, resets: null, free_heap: null, free_psram: null };
 }
 
+/** The most of a flash back's log a result keeps when the flash back failed (spec 262 AC-1). */
+export const RESTORE_LOG_LIMIT = 8192;
+const CONSOLE_PREFIX = "--- hil: console of ";
+export const CUT_LINE = "--- hil: log cut ---";
+
+/** The line that marks where the image under test's console starts in the log. */
+export function consoleMarker(sha: string): string {
+  return `${CONSOLE_PREFIX}${sha} ---`;
+}
+
+/** The line a successful flash back leaves in the log. */
+export function restoredLine(commit: string): string {
+  return `--- hil: the last-good image ${commit} was flashed back; its console is left out ---`;
+}
+
+/** The line that heads a failed flash back's kept tail. */
+export function restoreFailedLine(commit: string): string {
+  return `--- hil: flash back of the last-good image ${commit} ---`;
+}
+
+function isMarker(line: string): boolean {
+  return line.startsWith(CONSOLE_PREFIX) && line.endsWith(" ---");
+}
+
+function bytes(s: string): number {
+  return Buffer.byteLength(s, "utf8");
+}
+
 /** The tail of `text`, at most `limit` bytes of UTF-8, starting at a line boundary. */
-export function cutLog(text: string, limit = LOG_LIMIT): string {
+export function tailCut(text: string, limit = LOG_LIMIT): string {
   const buf = Buffer.from(text, "utf8");
   if (buf.length <= limit) return text;
-  let start = buf.length - limit;
+  let start = buf.length - Math.max(limit, 0);
   // The cut is on a line boundary when the byte before it ends a line; otherwise drop the partial line.
   if (buf[start - 1] !== 0x0a) {
     const nl = buf.indexOf(0x0a, start);
     start = nl === -1 ? buf.length : nl + 1;
   }
   return buf.subarray(start).toString("utf8");
+}
+
+/** The log cut to `limit` bytes: the head of the image under test's console and the tail, or the tail alone (spec 262 AC-3). */
+export function cutLog(text: string, limit = LOG_LIMIT): string {
+  if (bytes(text) <= limit) return text;
+  const lines = text.split(/(?<=\n)/);
+  const m = lines.findIndex((l) => isMarker(l.replace(/\n$/, "")));
+  if (m === -1) return tailCut(text, limit);
+  const headLimit = Math.floor((limit * 3) / 8);
+  let head = lines[m]!;
+  let i = m + 1;
+  if (!head.endsWith("\n")) head += "\n";
+  while (i < lines.length && bytes(head) + bytes(lines[i]!) <= headLimit) head += lines[i++]!;
+  const cut = `${CUT_LINE}\n`;
+  const rest = lines.slice(i).join("");
+  return head + cut + tailCut(rest, limit - bytes(head) - bytes(cut));
 }
 
 const schemaUrl = new URL("../../../schemas/scheduler/hil-result.json", import.meta.url);

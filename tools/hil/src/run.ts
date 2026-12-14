@@ -15,7 +15,7 @@ import { nvsPartition } from "./partition-table.ts";
 import { findPort, type PortDeps } from "./port.ts";
 import type { RelayRig } from "./relay-stub.ts";
 import { restoreLastGood, type Hardware } from "./restore.ts";
-import { cutLog, emptyBoard, type BoardFields, type HilResult, type Kind, type Outcome, type TestResult } from "./result.ts";
+import { consoleMarker, cutLog, emptyBoard, restoredLine, restoreFailedLine, RESTORE_LOG_LIMIT, tailCut, type BoardFields, type HilResult, type Kind, type Outcome, type TestResult } from "./result.ts";
 import type { SerialSession } from "./serial.ts";
 import { suite, type HilTest } from "./suite/index.ts";
 
@@ -265,6 +265,7 @@ async function flashing(
   try {
   if (flashed.ok) {
     // The session a test reads through; the board's reset (spec 224 AC-19) swaps what is behind it.
+    log.add(consoleMarker(input.sha));
     let current = await deps.serial.open(port, { reset: true });
     const session: SerialSession = { nextLine: (ms) => current.nextLine(ms), close: () => current.close() };
     const reopen = async (): Promise<void> => {
@@ -330,11 +331,24 @@ async function flashing(
   if (input.kind === "main" && passed && (input.checkName ?? "hil") === "hil") {
     storeLastGood(deps.cache, buildDir, input.sha);
   } else if (lastGood) {
-    const back = await restoreLastGood(deps, port, lastGood, log, true);
+    const back = await flashBack(deps, port, lastGood, log);
     if (!back.ok) return bricked(`the last-good image ${lastGood.commit} was not running after the flash back: ${back.message}`, tests);
     partial.board = boardFrom(back.status, lastGood.commit);
   }
   return finish(input, log, outcome, partial.board, tests);
+}
+
+/** The flash back of the last-good image, its console in a log of its own; the run's log gets one line, or the failed restore's tail (spec 262 AC-1). */
+async function flashBack(deps: RunDeps, port: string, lastGood: NonNullable<ReturnType<typeof readLastGood>>, log: Log): ReturnType<typeof restoreLastGood> {
+  const own = new Log();
+  const back = await restoreLastGood(deps, port, lastGood, own, true);
+  if (back.ok) {
+    log.add(restoredLine(lastGood.commit));
+  } else {
+    log.add(restoreFailedLine(lastGood.commit));
+    log.add(tailCut(own.text(), RESTORE_LOG_LIMIT));
+  }
+  return back;
 }
 
 async function didNotBoot(
@@ -352,7 +366,7 @@ async function didNotBoot(
     if (t) t.message = `${why}; ${extra}`;
   };
   if (lastGood) {
-    const back = await restoreLastGood(deps, port, lastGood, log, true);
+    const back = await flashBack(deps, port, lastGood, log);
     if (back.ok) {
       annotate(`the image under test did not boot; the last-good image ${lastGood.commit} was restored`);
       partial.board = boardFrom(back.status, lastGood.commit);
