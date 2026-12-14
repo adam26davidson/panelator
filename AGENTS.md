@@ -4,7 +4,23 @@ Monorepo for an LED dashboard. `firmware/` is ESP-IDF C, `backend/` is a Rust wo
 
 When your session has a shell (the spec, design, implement and fix stages, and an interactive session), run `pnpm test` from the repo root before claiming any task done, and include its output in your final message. A session without a shell (the plan, review and question-check stages, a conversation turn and a standing agent have only Read, Glob and Grep) judges by reading: do not try to run the suite, say in your result that you could not run it, and a command you could not run is not a missing verification. Commit on the branch you were told to use. A pipeline stage pushes that branch and opens or updates its pull request as its stage prompt says; never push to `main` directly and never force-push a branch you did not create.
 
-A diff that is documentation only runs `pnpm test:docs` instead of `pnpm test`, wherever this file, a stage prompt or a profile asks for `pnpm test`: it runs the design-tree and spec checks, the only tests that read those files. A diff is documentation only when every path that `git diff --name-only origin/main...HEAD` lists, with your work committed, ends in `.md` and is under `specs/`, `docs/designs/` or `docs/decisions/`, or is `docs/product-spec.md`, `docs/delivery-system-design.md` or `docs/design-tree.md`. Include its output, and say in your final message that the diff was documentation only, that CI's required `test` check runs the same `pnpm test:docs` on such a pull request, and that the whole suite runs on every other pull request and on every push to `main`. Any other diff, or any doubt, runs `pnpm test`.
+A diff that is documentation only runs `pnpm test:docs` instead of `pnpm test`, wherever this file, a stage prompt or a profile asks for `pnpm test`: it runs the design-tree and spec checks, the only tests that read those files. A diff is documentation only when every path that `git diff --name-only origin/main...HEAD` lists, with your work committed, ends in `.md` and is under `specs/`, `docs/designs/` or `docs/decisions/`, or is `docs/product-spec.md`, `docs/delivery-system-design.md` or `docs/design-tree.md`. Include its output, and say in your final message that the diff was documentation only, that CI's required `test` check runs the same `pnpm test:docs` on such a pull request, and that the whole suite runs on every other pull request and on every push to `main`. Any other diff, or any doubt, runs `pnpm test:affected`, as the next paragraph says.
+
+A diff that is not documentation only runs `pnpm test:affected` instead
+of `pnpm test`, wherever this file, a stage prompt or a profile asks for
+`pnpm test`. It runs the whole `pnpm test` when the diff touches a shared
+path (a file at the repository root, `.github/`, any `package.json`,
+`tsconfig*.json` or `vitest.config.*`) or any path outside `tools/`,
+`agents/`, `web/` and the documentation set above. Otherwise it runs the
+test files the diff's paths reach (for `.ts` files under `tools/`, the
+test files that import them), with the typecheck and lint of each package
+under `tools/` that it touches. It leaves the e2e chain files to CI unless
+the diff changes one. It prints what it chose and why. Run it once, in the
+foreground, when the work is done, and again only after a change made
+because it failed; while you work, run the single test files you change.
+Include its output, and say in your final message which mode it ran and
+that CI's required `test` check runs the whole suite on every pull request
+that is not documentation only and on every push to `main`.
 
 The repository's rules for who decides what are in `docs/charter.md` and `docs/delivery-system-design.md` section 3. This file is not one of the maintainer's decisions: agents may change it through an ordinary reviewed PR (it is on the sensitive-path list only so the security review checks that `pnpm test` is not weakened).
 

@@ -10,6 +10,10 @@ import { selectTests, type PackageInfo, type Selection } from "./select.ts";
 
 const DOCS_PREFIX = "vitest run --project tests ";
 
+/** pnpm may be a shell wrapper without a shebang, which execvp cannot run; so the commands go through a shell. */
+const quote = (a: string): string => `'${a.replace(/'/g, `'\\''`)}'`;
+const sh = (cmd: string, args: string[]): string => [cmd, ...args].map(quote).join(" ");
+
 function git(root: string | undefined, args: string[]): string {
   const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (r.error) throw r.error;
@@ -73,7 +77,8 @@ function findSelection(): { root: string; base: string; changedPaths: string[]; 
   const input = { changed, docsFiles, related: [] as string[] | Error, e2eNames, packages, schedulerTestFiles, agentsTestFiles };
   if (selectTests(input).reasons.some((r) => r.rule === "related")) {
     try {
-      const r = spawnSync("pnpm", ["exec", "vitest", "list", "--filesOnly", "--json", "--project", "tests", "--changed", base], {
+      const r = spawnSync(sh("pnpm", ["exec", "vitest", "list", "--filesOnly", "--json", "--project", "tests", "--changed", base]), {
+        shell: true,
         cwd: root,
         encoding: "utf8",
         maxBuffer: 64 * 1024 * 1024,
@@ -109,7 +114,7 @@ function describeSelection(base: string | undefined, sel: Selection): string[] {
 
 function runPart(root: string | undefined, cmd: string, args: string[], env: NodeJS.ProcessEnv = process.env): boolean {
   console.log(`\n$ ${cmd} ${args.join(" ")}`);
-  const r = spawnSync(cmd, args, { cwd: root, stdio: "inherit", env });
+  const r = spawnSync(sh(cmd, args), { shell: true, cwd: root, stdio: "inherit", env });
   return r.status === 0;
 }
 

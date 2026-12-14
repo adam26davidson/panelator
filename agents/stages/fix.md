@@ -61,7 +61,7 @@ committed):
 
 - correct or remove every statement in it that the head now contradicts: an item listed as not
   done that your commits did, a file or behaviour described as it was before them;
-- where it reports the output of a command you ran in this run (`pnpm test` and its counts among
+- where it reports the output of a command you ran in this run (`pnpm test:affected` and its counts among
   them), replace that output with what you observed;
 - mark as observed before this fix, or remove, any reported output that your commits could have
   changed and that you did not observe again;
@@ -90,8 +90,11 @@ push`. Never force-push. If your push is still rejected, the branch moved
 while you worked: push nothing, return the head you have, and say so in
 `findings`.
 
-Address each item, run `pnpm test` from the repo root
-(`pnpm test:docs` for a diff that is documentation only, as `AGENTS.md` defines it), commit and push. Write the JSON
+Address each item, run `pnpm test:affected` from the repo root
+(`pnpm test:docs` for a diff that is documentation only, as `AGENTS.md` defines it) once, in the
+foreground, commit and push. When it fails only in a file that passes when run alone with
+`pnpm exec vitest run <file>`, report both outputs, record the failure as a finding, and do not
+run it again for that file. Write the JSON
 result to {{result_path}}: { "head_sha": "<40 hex>", "addressed": [0, 1], "spec_path": "specs/NNN-slug/spec.md", "findings": [] }
 where addressed lists the indices of the items you resolved. `spec_path` is optional: add it
 only when you moved the spec (next paragraph).
