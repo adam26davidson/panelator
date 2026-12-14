@@ -10,7 +10,6 @@ import {
   type Scene,
 } from "@panelator/simulator";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PanelSize } from "@/shared/ui";
 import sceneText from "../../../../../sdk/conformance/scenes/spike.json?raw";
 import type { PlacementRow, ViewState } from "../ui/SimulatorView";
 
@@ -43,7 +42,6 @@ const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(pre
 /** Loads the scene `scenes/spike.json` describes (bundled) and runs it live; leaving the page stops the run. */
 export function useSimulator() {
   const [view, setView] = useState<ViewState>({ state: "loading" });
-  const [panel, setPanel] = useState<PanelSize>(SCENE.panel);
   const [placements, setPlacements] = useState<PlacementRow[]>(PLACEHOLDERS);
   const [attempt, setAttempt] = useState(0);
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -134,5 +132,5 @@ export function useSimulator() {
   const canvasRef = useCallback((el: HTMLCanvasElement | null) => {
     canvas.current = el;
   }, []);
-  return { view, panel, placements, toggle, retry, canvasRef };
+  return { view, panel: SCENE.panel, placements, toggle, retry, canvasRef };
 }
