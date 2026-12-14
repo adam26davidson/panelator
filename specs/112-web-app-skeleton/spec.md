@@ -178,7 +178,7 @@ directory. *A check* is one of the package's scripts named in AC-12.
   link to `/`. The error's message and stack are written to the browser
   console and never shown on the page. The document title is
   `Something went wrong · panelator`.
-- AC-10. **Tailwind from the design's tokens.** Tailwind is loaded through
+- AC-10. Amended by [266-web-class-the-theme-cannot-serve-fails](../266-web-class-the-theme-cannot-serve-fails/spec.md) AC-3: zero is no spacing of the set and is written as the arbitrary value `[0px]`, and a class the cleared theme cannot serve fails the check of spec 266 AC-1. **Tailwind from the design's tokens.** Tailwind is loaded through
   `@tailwindcss/vite`. The stylesheet in `src/app/` carries the token set of
   `design/tokens.html` as the same custom properties and maps them into
   Tailwind's theme, so utilities are the tokens. No component and no
