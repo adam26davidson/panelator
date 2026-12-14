@@ -168,8 +168,8 @@ the pattern backend/**/relay/** of the sensitive-path list):
 - `backend/crates/relay/src/server.rs`: `Timings` gains `close_wait`
   (default 1 second) beside `close_grace`.
 - `backend/crates/relay/tests/`: the tests of AC-5, in the existing
-  `service.rs` beside the other AC-8 tests or in a new file there, and any
-  change to the helpers in `common/` they need (for example a `Timings`
+  `backend/crates/relay/tests/service.rs` beside the other AC-8 tests or in a new file there, and any
+  change to the helpers in `backend/crates/relay/tests/common/` they need (for example a `Timings`
   value with a short close wait).
 - `backend/crates/relay/README.md`: AC-4's sentences.
 
