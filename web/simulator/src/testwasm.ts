@@ -1,4 +1,4 @@
-import { IMPORT_TABLE, type Signature } from "./abi.ts";
+import { DECLARATIONS, IMPORT_TABLE, type Signature } from "./abi.ts";
 
 // A test helper: small widget modules assembled as bytes (no WAT toolchain). Every module imports the sixteen functions
 // of the table in the table's order, so import `n` is function `n`.
@@ -65,7 +65,14 @@ export const growv = (pages: number): number[] => [...i32c(pages), 0x40, 0];
 /** A memory.grow of n pages, dropped. */
 export const grow = (pages: number): number[] => [...growv(pages), 0x1a];
 
+/** The i32 at address `addr` of the memory, left on the stack. */
+export const ld32 = (addr: number): number[] => [...i32c(addr), 0x28, 2, 0];
+/** Stores `expr` (an i32 on the stack) at address `addr` of the memory. */
+export const st32 = (addr: number, expr: number[]): number[] => [...i32c(addr), ...expr, 0x36, 2, 0];
+
 export interface ModuleSpec {
+  /** Instructions a declaration runs before it returns its constant. */
+  declare?: Partial<Record<(typeof DECLARATIONS)[number], number[]>>;
   imports?: { module?: string; name: string; params: Ty[]; results: Ty[] }[];
   version?: number;
   hz?: number;
@@ -104,6 +111,11 @@ export function assemble(spec: ModuleSpec = {}): Uint8Array {
     { name: "pn_init", params: [], results: [], body: spec.init ?? [], locals: spec.initLocals },
     { name: "pn_update", params: ["i64"], results: [], body: spec.update ?? [] },
   ];
+  for (const [i, name] of DECLARATIONS.entries()) {
+    const prefix = spec.declare?.[name];
+    const f = fns[i];
+    if (prefix && f) f.body = [...prefix, ...f.body];
+  }
   for (const f of fns) {
     const o = spec.sigOverride?.[f.name];
     if (o) {
