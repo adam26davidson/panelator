@@ -121,10 +121,10 @@ directory, written under the state lock.
 
 **One wake per limit (issue #24)**
 
-- AC-4. Given any run (chain stage or standing agent) ends with API status
+- AC-4. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-8: the limit is also recorded as one `quota.limit` event. Given any run (chain stage or standing agent) ends with API status
   429, then its limit is recorded in the book and one `quota-limit` line is
   written to the service log with key, scope, reset, source and the run id.
-- AC-5. Amended by [190-model-limit-cutoff-relaunches-on-fallback](../190-model-limit-cutoff-relaunches-on-fallback/spec.md) AC-1: a strong-tier stage cut off over `retry_cost_limit_usd` by a model-scope limit that AC-9's fallback covers waits only until the next tick. Given a chain stage hits 429 and is postponed (spec 001 AC-25, spec
+- AC-5. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-5 to AC-7: a stage postponed on a session-scope 429 keeps the cut run's session, and the run after the reset resumes it, or runs fresh when it cannot be resumed. Amended by [190-model-limit-cutoff-relaunches-on-fallback](../190-model-limit-cutoff-relaunches-on-fallback/spec.md) AC-1: a strong-tier stage cut off over `retry_cost_limit_usd` by a model-scope limit that AC-9's fallback covers waits only until the next tick. Given a chain stage hits 429 and is postponed (spec 001 AC-25, spec
   006 AC-26/27), then the claim's `postponedUntil` is the reset instant of
   the limit that blocks the stage's model, not the fixed `POSTPONE_WAIT_S`,
   and no run of that stage starts before it. Given a postponed claim whose
@@ -132,12 +132,12 @@ directory, written under the state lock.
   it (the wait is scheduled, not stalled). *(Amended by spec 023 section 4:
   this holds for any claim in stage `waiting`, whether `postponedUntil` has
   passed or not.)*
-- AC-6. Given a chain stage is about to start and its model is blocked (and
+- AC-6. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-9: the wait is also recorded as one `quota.deferred` event. Given a chain stage is about to start and its model is blocked (and
   AC-9 offers no other model), then no run is started, no run directory or
   usage record is created, the chain is postponed to the reset as in AC-5,
   and a `quota-wait` line is logged with issue, stage, model, key and
   reset.
-- AC-7. Amended by [190-model-limit-cutoff-relaunches-on-fallback](../190-model-limit-cutoff-relaunches-on-fallback/spec.md) AC-3: a strong-tier standing agent cut off over `retry_cost_limit_usd` by a model-scope limit that AC-9's fallback covers is postponed only until the next tick. Given a standing agent's run (of any tier, after any fallback run)
+- AC-7. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-8 and AC-9: a standing agent's 429 is also a `quota.limit` event and a blocked agent's wait a `quota.deferred` event. Amended by [190-model-limit-cutoff-relaunches-on-fallback](../190-model-limit-cutoff-relaunches-on-fallback/spec.md) AC-3: a strong-tier standing agent cut off over `retry_cost_limit_usd` by a model-scope limit that AC-9's fallback covers is postponed only until the next tick. Given a standing agent's run (of any tier, after any fallback run)
   still ends with a 429, or its model is blocked when
   it is due, then the agent's state gets `postponed_until` set to the reset,
   its `failures` count is unchanged, its pending events are kept, no
@@ -151,7 +151,7 @@ directory, written under the state lock.
 
 **Planning around the window**
 
-- AC-8. Window and estimates. The book keeps, for the Claude provider, the
+- AC-8. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-1 to AC-4: the comparison adds the estimates of every Claude run in flight, a limited window's sample is its spend after every run the limit cut, a window closed without a limit replaces only the lowest sample, and a book written under the old rule drops its samples once. Window and estimates. The book keeps, for the Claude provider, the
   current session window: it starts at the first Claude run started at or
   after the previous window's end and ends `quota.session_window` (default
   5h) later, or at the stated reset of a session limit hit inside it. Each

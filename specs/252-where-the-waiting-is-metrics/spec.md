@@ -81,7 +81,7 @@ days')`), as for every metric. A bucket with no row is `null` with `n` 0
 `:to` has its `at` in that week. Earlier `merge` events of the same issue are
 ignored.
 
-- AC-1. **The definitions ship.** Given the repository, when the metric
+- AC-1. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-11: the registry test lists twenty-two definitions, `quota_hours` among them, and its counts become twenty-two. **The definitions ship.** Given the repository, when the metric
   definitions under `agents/metrics/` load (spec 027 AC-1, spec 147 AC-2),
   then each of the eleven files of section 4 loads with the `name`, `goal`,
   `description`, `unit`, `direction` and `query` that section 4 gives it,
