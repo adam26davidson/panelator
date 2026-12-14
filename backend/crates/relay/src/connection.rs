@@ -84,7 +84,7 @@ fn spawn_writer(
     slot: Arc<Slot>,
     counters: Arc<Counters>,
     down_size: u64,
-) -> JoinHandle<()> {
+) -> JoinHandle<bool> {
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -93,9 +93,9 @@ fn spawn_writer(
                     Some(Ctl::Ping) => if sink.send(Message::Ping(Bytes::new())).await.is_err() { break },
                     Some(Ctl::Send(frame)) => if sink.send(Message::Binary(frame)).await.is_err() { break },
                     Some(Ctl::Close(code)) => {
-                        let _ = sink.send(close_message(code)).await;
-                        break;
+                        return sink.send(close_message(code)).await.is_ok();
                     }
+                    // The peer closed or the connection ended.
                     None => break,
                 },
                 f = slot.next_frame() => {
@@ -104,6 +104,10 @@ fn spawn_writer(
                 }
             }
         }
+        // Every exit but the stub's own close: a send the library refused because the peer had closed leaves
+        // its reply queued, so flush it here too.
+        let _ = sink.flush().await;
+        false
     })
 }
 
@@ -194,22 +198,30 @@ fn check_auth(
     Answer::Continue
 }
 
-/// Reads on until the board echoes the close. Dropping a socket with unread data resets the connection, and the
-/// reset can discard the close frame before the board has read it. A short wait: a client that does not echo
-/// must not hold the stub.
-async fn drain_after_shutdown(
-    reason: &Reason,
-    stream: &mut SplitStream<WebSocket>,
-    grace: Duration,
-) {
-    if !matches!(reason, Reason::Shutdown | Reason::FactoryReset) {
-        return;
-    }
-    let _ = timeout(grace.min(Duration::from_millis(250)), async {
-        while let Some(Ok(message)) = stream.next().await {
-            if matches!(message, Message::Close(_)) {
-                break;
+/// Reads on, discarding every frame, until the peer's close, the end of the stream or the close wait. Dropping a
+/// socket with unread data resets the connection, and the reset can discard the close frame before the peer has
+/// read it. A short wait: a peer that does not echo must not hold the stub.
+///
+/// `errored`: the library's stream ended on a read error (a frame over its limits), after which it reads
+/// nothing more; the same holds when such a frame arrives during the wait. The socket is then held for the
+/// rest of the wait, so that the peer can read the close frame before the unread data it sent makes the
+/// dropped socket reset.
+async fn drain_after_close(stream: &mut SplitStream<WebSocket>, wait: Duration, errored: bool) {
+    let _ = timeout(wait, async {
+        let mut hold = errored;
+        loop {
+            match stream.next().await {
+                Some(Ok(Message::Close(_))) => return,
+                Some(Ok(_)) => {}
+                Some(Err(e)) => {
+                    hold |= classify(&e) == Reason::TooBig;
+                    break;
+                }
+                None => break,
             }
+        }
+        if hold {
+            std::future::pending::<()>().await;
         }
     })
     .await;
@@ -267,6 +279,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
     let mut stats = interval_at(Instant::now() + stats_interval, stats_interval);
     let mut idle_deadline = Instant::now() + timings.idle_timeout;
     let mut close_code = None;
+    let mut errored = false;
     let reason = loop {
         tokio::select! {
             msg = stream.next() => {
@@ -274,6 +287,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
                 match msg {
                     None => break Reason::PeerLost,
                     Some(Err(e)) => {
+                        errored = true;
                         let reason = classify(&e);
                         if reason == Reason::TooBig { close_code = Some(1009); }
                         break reason;
@@ -355,15 +369,27 @@ pub async fn run(socket: WebSocket, ctx: Context) {
     if let Some(generator) = generator {
         generator.abort();
     }
-    if let Some(code) = close_code {
-        let _ = ctl_tx.try_send(Ctl::Close(code));
-    }
-    drop(ctl_tx);
     let mut writer = writer;
-    if timeout(timings.close_grace, &mut writer).await.is_err() {
+    // Include a full control queue in the write grace, rather than losing the close
+    // to try_send. The writer reports whether our close actually reached the wire.
+    let sent_close = timeout(timings.close_grace, async {
+        if let Some(code) = close_code {
+            let _ = ctl_tx.send(Ctl::Close(code)).await;
+        }
+        drop(ctl_tx);
+        (&mut writer).await.unwrap_or(false)
+    })
+    .await;
+    let sent_close = if let Ok(sent) = sent_close {
+        sent
+    } else {
         writer.abort();
+        let _ = writer.await;
+        false
+    };
+    if sent_close {
+        drain_after_close(&mut stream, timings.close_wait, errored).await;
     }
-    drain_after_shutdown(&reason, &mut stream, timings.close_grace).await;
     events.emit(&Event::Disconnected {
         conn,
         reason,

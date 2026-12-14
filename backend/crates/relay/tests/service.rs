@@ -218,6 +218,34 @@ async fn a_silent_client_times_out_and_frees_its_slot() {
 }
 
 #[tokio::test]
+async fn an_idle_timeout_does_not_send_a_close_frame() {
+    let mut rig = start(common::Config {
+        down_rate: 0,
+        timings: common::Timings {
+            // No server ping may provoke a pong and extend the idle deadline.
+            ping_interval: Duration::from_secs(600),
+            ..fast_timings()
+        },
+        ..base_config()
+    })
+    .await;
+    let mut ws = rig.connect().await;
+    let d = rig.event("disconnected").await;
+    assert_eq!(d["reason"], "timeout");
+    // No WebSocket close is sent for idle timeout (spec 269 section 2).
+    timeout(Duration::from_secs(20), async {
+        while let Some(Ok(message)) = ws.next().await {
+            assert!(
+                !matches!(message, Message::Close(_)),
+                "timeout sent a close"
+            );
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn a_client_close_is_peer_closed() {
     let mut rig = start(live_cfg()).await;
     let mut ws = rig.connect().await;
@@ -606,4 +634,285 @@ fn an_unreadable_or_invalid_push_screen_exits_with_status_2_without_listening() 
         assert!(output.stdout.is_empty(), "no event: it did not listen");
         assert!(!output.stderr.is_empty());
     }
+}
+
+/// Reads until the stream ends; every message is handed to `seen`. An error fails the test.
+async fn read_to_end(ws: &mut Ws, mut seen: impl FnMut(&Message)) {
+    timeout(Duration::from_secs(20), async {
+        loop {
+            match ws.next().await {
+                None => return,
+                Some(Ok(m)) => seen(&m),
+                // The stub drops the TLS stream without a close_notify: an end of file, not a reset.
+                Some(Err(tokio_tungstenite::tungstenite::Error::Io(e)))
+                    if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    return;
+                }
+                Some(Err(e)) => panic!("the stream ended with an error: {e:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the stream did not end");
+}
+
+#[tokio::test]
+async fn a_peers_close_is_answered_with_a_close_frame() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    let mut rig = start(live_cfg()).await;
+    for status in [Some(1000u16), None] {
+        let mut ws = rig.connect().await;
+        let frame = status.map(|code| CloseFrame {
+            code: code.into(),
+            reason: "".into(),
+        });
+        ws.close(frame).await.unwrap();
+        let mut closes = Vec::new();
+        read_to_end(&mut ws, |m| {
+            if let Message::Close(f) = m {
+                closes.push(f.as_ref().map(|f| u16::from(f.code)));
+            }
+        })
+        .await;
+        assert_eq!(closes, vec![status], "the reply echoes the status");
+        assert_eq!(rig.event("disconnected").await["reason"], "peer_closed");
+    }
+}
+
+/// Sends `first`, then at once 32 binary frames the stub has not read, then reads.
+async fn closes_with_unread_uplink(first: Message, code: u16) {
+    closes_with_unread_uplink_at(first, code, 100_000).await;
+}
+
+async fn closes_with_unread_uplink_at(first: Message, code: u16, max_up_size: usize) {
+    let mut rig = start(common::Config {
+        down_rate: 0,
+        max_up_size,
+        timings: common::Timings {
+            close_wait: Duration::from_secs(20),
+            ..open_timings()
+        },
+        ..base_config()
+    })
+    .await;
+    let mut ws = rig.connect().await;
+    ws.feed(first).await.unwrap();
+    for _ in 0..32 {
+        ws.feed(Message::Binary(vec![0x41; 1024].into()))
+            .await
+            .unwrap();
+    }
+    ws.flush().await.unwrap();
+    assert_eq!(close_code(&mut ws).await, code);
+    // Reading the close queues the client's echo, but does not flush it. The server must
+    // still be waiting for it, not merely have delivered its close before dropping TCP.
+    // This also makes the regression deterministic when TLS buffered all the unread uplink.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    while let Ok(event) = rig.events.try_recv() {
+        assert_ne!(event["event"], "disconnected", "ended before the echo");
+    }
+    ws.flush().await.unwrap();
+    read_to_end(&mut ws, |_| {}).await;
+    let disconnected = rig.event("disconnected").await;
+    assert_eq!(
+        disconnected["reason"],
+        if code == 1003 {
+            "text_frame"
+        } else {
+            "too_big"
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_text_frame_close_ends_without_a_reset_when_uplink_is_unread() {
+    closes_with_unread_uplink(Message::Text("x".into()), 1003).await;
+}
+
+#[tokio::test]
+async fn a_too_big_close_ends_without_a_reset_when_uplink_is_unread() {
+    closes_with_unread_uplink(Message::Binary(vec![0x41; 200_000].into()), 1009).await;
+}
+
+/// At the largest `--max-up-size` the library's limits still sit above the stub's, so the stub reads past
+/// the frame it refuses.
+#[tokio::test]
+async fn a_too_big_close_at_the_largest_maximum_ends_without_a_reset() {
+    closes_with_unread_uplink_at(
+        Message::Binary(vec![0x41; 1_500_000].into()),
+        1009,
+        1_048_576,
+    )
+    .await;
+}
+
+/// A frame over the library's own limits ends its stream, so nothing more can be read: the stub then holds
+/// the socket for the close wait instead of dropping it at once.
+#[tokio::test]
+async fn a_frame_over_the_librarys_limit_holds_the_connection_for_the_close_wait() {
+    let close_wait = Duration::from_secs(3);
+    let mut rig = start(common::Config {
+        down_rate: 0,
+        timings: common::Timings {
+            close_wait,
+            ..open_timings()
+        },
+        ..base_config()
+    })
+    .await;
+    let (mut sink, mut stream) = rig.connect().await.split();
+    let start_at = Instant::now();
+    // The stub reads nothing past the frame's header, so the write stalls once the buffers are full: it
+    // runs beside the read, and ends when the stub drops the socket.
+    let writer = tokio::spawn(async move {
+        let _ = sink.send(Message::Binary(vec![0x41; 3 << 20].into())).await;
+    });
+    let code = timeout(Duration::from_secs(20), async {
+        loop {
+            match stream.next().await {
+                Some(Ok(Message::Close(Some(f)))) => return u16::from(f.code),
+                Some(Ok(_)) => {}
+                other => panic!("no close frame: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("no close");
+    assert_eq!(code, 1009);
+    assert!(
+        start_at.elapsed() < close_wait,
+        "the close frame came only when the socket was dropped"
+    );
+    assert_eq!(rig.event("disconnected").await["reason"], "too_big");
+    assert!(
+        start_at.elapsed() >= close_wait,
+        "the socket was dropped before the close wait had passed"
+    );
+    writer.abort();
+}
+
+/// One peer's close, sent while the downlink keeps the writer busy, must get a close frame in reply.
+async fn closes_under_downlink(rig: &mut common::Rig, stall: Duration) {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    let mut ws = rig.connect().await;
+    assert!(next_binary(&mut ws).await.len() >= 65536);
+    // Not reading lets the stub's send buffer fill, so its writer waits inside a send.
+    tokio::time::sleep(stall).await;
+    ws.close(Some(CloseFrame {
+        code: 1000.into(),
+        reason: "".into(),
+    }))
+    .await
+    .unwrap();
+    let mut closes = Vec::new();
+    read_to_end(&mut ws, |m| {
+        if let Message::Close(f) = m {
+            closes.push(f.as_ref().map(|f| u16::from(f.code)));
+        }
+    })
+    .await;
+    assert_eq!(closes, vec![Some(1000)], "the reply after the downlink");
+    assert_eq!(rig.event("disconnected").await["reason"], "peer_closed");
+}
+
+fn busy_downlink_cfg() -> common::Config {
+    common::Config {
+        down_rate: 100,
+        down_size: 65536,
+        timings: common::Timings {
+            close_grace: Duration::from_secs(20),
+            ..open_timings()
+        },
+        ..base_config()
+    }
+}
+
+#[tokio::test]
+async fn a_peers_close_is_answered_while_the_downlink_runs() {
+    let mut rig = start(busy_downlink_cfg()).await;
+    // The writer may be between frames, inside a send or refused by the library: repeat to meet each.
+    for _ in 0..20 {
+        closes_under_downlink(&mut rig, Duration::ZERO).await;
+    }
+}
+
+#[tokio::test]
+async fn a_peers_close_is_answered_when_the_peer_reads_slowly() {
+    let mut rig = start(busy_downlink_cfg()).await;
+    closes_under_downlink(&mut rig, Duration::from_secs(1)).await;
+}
+
+#[tokio::test]
+async fn a_peer_that_never_echoes_the_close_is_dropped_within_the_bounds() {
+    let mut rig = start(common::Config {
+        down_rate: 0,
+        timings: open_timings(),
+        ..base_config()
+    })
+    .await;
+    let mut ws = rig.connect().await;
+    ws.send(Message::Text("x".into())).await.unwrap();
+    let start_at = Instant::now();
+    assert_eq!(close_code(&mut ws).await, 1003);
+    // Bypass WebSocket polling/flush so the queued automatic echo is never sent. Read
+    // the underlying TLS stream to observe that the server really ends the connection.
+    timeout(Duration::from_secs(10), async {
+        let mut buf = [0; 1024];
+        loop {
+            match ws.get_mut().read(&mut buf).await {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => panic!("unclean TCP end: {e}"),
+            }
+        }
+        let d = rig.event("disconnected").await;
+        assert_eq!(d["reason"], "text_frame");
+    })
+    .await
+    .expect("close grace + close wait + scheduling margin");
+    assert!(start_at.elapsed() < Duration::from_secs(10));
+}
+
+async fn a_ping_is_answered_with_a_pong(down_rate: u32) {
+    let rig = start(common::Config {
+        down_rate,
+        down_size: 65536,
+        timings: open_timings(),
+        ..base_config()
+    })
+    .await;
+    let mut ws = rig.connect().await;
+    if down_rate > 0 {
+        // Establish that the downlink is actually running before testing its pong.
+        assert!(next_binary(&mut ws).await.len() >= 65536);
+    }
+    ws.send(Message::Ping(b"hello-pong".to_vec().into()))
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(20), async {
+        loop {
+            match ws.next().await.expect("closed").expect("error") {
+                Message::Pong(p) => {
+                    assert_eq!(p.as_ref(), b"hello-pong");
+                    return;
+                }
+                Message::Close(_) => panic!("closed"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("no pong");
+}
+
+#[tokio::test]
+async fn a_ping_gets_a_pong_with_no_downlink() {
+    a_ping_is_answered_with_a_pong(0).await;
+}
+
+#[tokio::test]
+async fn a_ping_gets_a_pong_while_the_downlink_keeps_the_writer_busy() {
+    a_ping_is_answered_with_a_pong(100).await;
 }

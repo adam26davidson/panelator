@@ -134,6 +134,7 @@ pub fn fast_timings() -> Timings {
         idle_timeout: Duration::from_millis(600),
         handshake_timeout: Duration::from_secs(2),
         close_grace: Duration::from_millis(200),
+        close_wait: Duration::from_millis(300),
         shutdown_deadline: Duration::from_secs(2),
     }
 }
