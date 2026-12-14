@@ -48,7 +48,7 @@ pause control holds focus, and `Button`'s properties are
 
 So the page holds a second copy of the primary look. A later change to the
 shared look would not reach this control, and the two copies already differ:
-the page's string lacks `no-underline` and the three `disabled:` classes of
+the page's string lacks `no-underline` and the four `disabled:` classes of
 the shared one.
 
 After this spec `Button` takes an optional `ref` and gives it to its
@@ -141,7 +141,7 @@ All of it was reverted.
   asserts.
 
 - AC-4. **Nothing a user can see changes.** Through `Button` the control's
-  class string gains `no-underline` and the three `disabled:` classes of the
+  class string gains `no-underline` and the four `disabled:` classes of the
   shared look. A `button` carries no underline, and the control is never
   disabled, so it renders as before at every viewport. Given the changes of
   AC-1 and AC-2, then the app's unit tests, its story test
