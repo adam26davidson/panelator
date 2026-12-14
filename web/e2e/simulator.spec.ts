@@ -146,3 +146,81 @@ test("the page requests exactly the six files and no scene", async ({ page }) =>
     ].sort(),
   );
 });
+
+test("nothing moves between loading, running and paused", async ({ page }) => {
+  await mockSignedIn(page);
+  let release: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/sim/modules/spike-clock.wasm", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/simulator");
+  await expect(page.getByRole("status")).toHaveText("Loading the simulator…");
+  await expect(page.locator("tbody tr")).toHaveCount(3);
+
+  type Box = { x: number; y: number; width: number; height: number };
+  const measure = () =>
+    page.evaluate(() => {
+      const box = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      };
+      const out: Record<string, Box> = {};
+      const table = document.querySelector("table");
+      if (table) out.table = box(table);
+      document.querySelectorAll("thead th").forEach((el, i) => {
+        out[`heading ${el.textContent}`] = box(el);
+        void i;
+      });
+      document.querySelectorAll("tbody tr").forEach((tr, row) => {
+        tr.querySelectorAll("th, td").forEach((el, col) => {
+          out[`row ${row} cell ${col}`] = box(el);
+        });
+      });
+      const canvas = document.querySelector("canvas");
+      if (canvas) out.canvas = box(canvas);
+      const status = document.querySelector('[role="status"]');
+      if (status) {
+        const r = status.getBoundingClientRect();
+        out.status = { x: r.x, y: r.y, width: 0, height: 0 };
+      }
+      return out;
+    });
+  const same = (state: string, before: Record<string, Box>, after: Record<string, Box>) => {
+    expect(Object.keys(after)).toEqual(Object.keys(before));
+    for (const key of Object.keys(before)) {
+      const a = before[key] as Box;
+      const b = after[key] as Box;
+      for (const f of ["x", "y", "width", "height"] as const) {
+        expect(b[f], `${key} moved ${b[f] - a[f]} CSS px in ${f} from loading to ${state}`).toBe(a[f]);
+      }
+    }
+  };
+
+  const loading = await measure();
+  release?.();
+  await expect(page.getByRole("status")).toHaveText("Running");
+  same("running", loading, await measure());
+  // The rate and the layer size of a row stand on one line (the sizer must not move the baseline).
+  const tops = await page.evaluate(() =>
+    [...document.querySelectorAll("tbody tr")].map((tr) => {
+      const top = (el: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getBoundingClientRect().bottom;
+      };
+      const cells = tr.querySelectorAll("td");
+      const rate = cells[0]?.querySelector("[data-rate-sizer]");
+      return { rate: rate ? top(rate) : 0, layer: cells[1] ? top(cells[1]) : -1 };
+    }),
+  );
+  for (const [i, t] of tops.entries()) {
+    expect(t.rate, `row ${i}: rate text bottom differs from layer text bottom`).toBeCloseTo(t.layer, 0);
+  }
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByRole("status")).toHaveText("Paused");
+  same("paused", loading, await measure());
+});
