@@ -262,6 +262,17 @@ implementation PR cannot correct the spec, since the gate reads it from `main`. 
 names every sensitive file the implementation will change or add, its tests, fixtures and
 helpers included, or the directory that holds those whose names are not yet known.
 
+The gate reads every backticked token in section 4 that looks like a path as listed, whatever
+its sentence says, and reads it from the repository root. So section 4 backticks only paths the
+implementation may change or add, or a directory that holds them, each written in full from the
+repository root. A sensitive path the section names as unchanged, read only or sensitive (for
+example the sentence saying that tools/scheduler/ is a sensitive path) is written without
+backticks, since in backticks it lists that path or directory. A name relative to a directory
+named earlier, such as src/lib.rs after backend/crates/relay/, is read as the root-level
+src/lib.rs, so write backend/crates/relay/src/lib.rs. A glob such as
+tools/scheduler/test/e2e-*.test.ts lists nothing, since the gate matches an entry only exactly
+or, when it ends in `/`, by prefix; name the files or a directory above them instead.
+
 **Pull request.** Open a pull request from `spec-<issue>` into `main` with `gh pr create`,
 or, if one is already open from that branch, push to it. Its body starts with
 `Refs #<issue>`. Never use `Closes`, `Fixes` or `Resolves` (or any other closing keyword)

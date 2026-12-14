@@ -44,3 +44,10 @@
    fixtures and helpers included, each as a backticked repo-relative path or as a backticked directory
    above it ending in `/`. A bare file name, an unbackticked path, a directory without its trailing `/`,
    or a path only in another section does not count.
+10. In the interfaces and files section, every backticked file or directory name is written in full
+   from the repository root, never relative to a directory named earlier in its sentence or bullet;
+   no backticked token is a glob, which lists nothing; and every backticked path that is, holds or
+   lies under a path matching `agents/sensitive-paths.txt` names what the implementation may change
+   or add, or a directory holding it. A sensitive path the section names as unchanged, read only or
+   sensitive is written without backticks, because the scope gate reads every backticked path in
+   the section as listed, whatever its sentence says.
