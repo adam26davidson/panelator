@@ -46,7 +46,7 @@ describe("SimulatorView (spec 115 AC-14)", () => {
     ]);
     await userEvent.click(screen.getByRole("button", { name: "Pause" }));
     expect(onToggle).toHaveBeenCalledOnce();
-    expect(document.title === "" || document.title).toBeTruthy();
+    expect(document.title).toBe("Simulator · panelator");
   });
 
   it("loading: the panel's place is held, no tick and no control, rates not loaded yet", async () => {
