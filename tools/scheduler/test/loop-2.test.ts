@@ -403,7 +403,7 @@ describe('a retried Telegram send is one contact (spec 257)',()=>{
   expect(r.outcomes.map(o=>o.sent)).toEqual([1]);
  },30000);
  it('a credential request is one contact too (AC-2)',async()=>{
-  const r=await run({question:{...Q,kind:'capability',request:cred} as Question});
+  const r=await run({question:{...Q,kind:'capability',request:cred} as unknown as Question});
   expect(r.contacts).toHaveLength(1);expect(r.contacts[0]).toMatchObject({kind:'credential',label:'request'});
   expect(r.log.filter(e=>e.event==='delivered')[0].request).toBeUndefined();
  },30000);
