@@ -236,6 +236,7 @@ changed through the backend's API.
 - `specs/116-widget-abi-host-rules/spec.md` (issue #522; a correction to the ABI document of spec 107 and to its two hosts, no new part of this design)
 - `specs/130-widget-abi-declared-memory-maximum/spec.md` (issue #536; a correction to the ABI document of spec 107 and to its three hosts, no new part of this design)
 - `specs/256-widget-abi-externref-only-at-the-boundary/spec.md` (issue #510; a correction to spec 107 AC-3 and the ABI document, no new part of this design)
+- `specs/274-scene-asset-size-bounds/spec.md` (issue #543; a correction to the ABI document of spec 107 and to its two hosts that read scenes: an asset's width, height and frame count get bounds, no new part of this design)
 - `specs/271-engine-declarations-on-each-placement-instance/spec.md` (issue #540; a correction to the browser engine of spec 115: the four declarations are called on each placement's instance before its `pn_init`, as the ABI document says, no new part of this design)
 - `specs/266-web-class-the-theme-cannot-serve-fails/spec.md` (issue #528; a check on the web app of spec 112: a class the cleared theme cannot serve fails the web tests, and zero is written `[0px]`, no new part of this design)
 - `specs/158-spec-128-check-host-mark-and-fps-wording/spec.md` (issue #682; a text correction to specs 106 and 128: spec 128's missing mark on spec 106 AC-6 and the wording of spec 128 AC-17, no new part of this design)
