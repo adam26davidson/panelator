@@ -107,7 +107,7 @@ intends: the line is in the file, and the hand repair the finding asks for
 *A NUL-only line*, *a torn line* and *the report* have spec 103 section 3's
 meanings.
 
-- AC-1. **The prompt counts the action log's reports only while the line is
+- AC-1. Superseded by [267-torn-line-is-no-finding](../267-torn-line-is-no-finding/spec.md) AC-1: **The prompt counts the action log's reports only while the line is
   there.** `agents/standing/infra-health.md`'s torn-line limit (spec 103
   AC-4) gains, after its sentence ending "or two earlier ones" and its
   finding's fields, and before "A single report with no earlier one is not
