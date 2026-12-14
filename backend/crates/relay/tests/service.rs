@@ -218,6 +218,34 @@ async fn a_silent_client_times_out_and_frees_its_slot() {
 }
 
 #[tokio::test]
+async fn an_idle_timeout_does_not_send_a_close_frame() {
+    let mut rig = start(common::Config {
+        down_rate: 0,
+        timings: common::Timings {
+            // No server ping may provoke a pong and extend the idle deadline.
+            ping_interval: Duration::from_secs(600),
+            ..fast_timings()
+        },
+        ..base_config()
+    })
+    .await;
+    let mut ws = rig.connect().await;
+    let d = rig.event("disconnected").await;
+    assert_eq!(d["reason"], "timeout");
+    // No WebSocket close is sent for idle timeout (spec 269 section 2).
+    timeout(Duration::from_secs(20), async {
+        while let Some(Ok(message)) = ws.next().await {
+            assert!(
+                !matches!(message, Message::Close(_)),
+                "timeout sent a close"
+            );
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn a_client_close_is_peer_closed() {
     let mut rig = start(live_cfg()).await;
     let mut ws = rig.connect().await;
@@ -657,7 +685,10 @@ async fn closes_with_unread_uplink(first: Message, code: u16) {
     let mut rig = start(common::Config {
         down_rate: 0,
         max_up_size: 100_000,
-        timings: open_timings(),
+        timings: common::Timings {
+            close_wait: Duration::from_secs(20),
+            ..open_timings()
+        },
         ..base_config()
     })
     .await;
@@ -669,15 +700,25 @@ async fn closes_with_unread_uplink(first: Message, code: u16) {
             .unwrap();
     }
     ws.flush().await.unwrap();
-    let mut seen = None;
-    read_to_end(&mut ws, |m| {
-        if let Message::Close(Some(f)) = m {
-            seen = Some(u16::from(f.code));
+    assert_eq!(close_code(&mut ws).await, code);
+    // Reading the close queues the client's echo, but does not flush it. The server must
+    // still be waiting for it, not merely have delivered its close before dropping TCP.
+    // This also makes the regression deterministic when TLS buffered all the unread uplink.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    while let Ok(event) = rig.events.try_recv() {
+        assert_ne!(event["event"], "disconnected", "ended before the echo");
+    }
+    ws.flush().await.unwrap();
+    read_to_end(&mut ws, |_| {}).await;
+    let disconnected = rig.event("disconnected").await;
+    assert_eq!(
+        disconnected["reason"],
+        if code == 1003 {
+            "text_frame"
+        } else {
+            "too_big"
         }
-    })
-    .await;
-    assert_eq!(seen, Some(code));
-    rig.event("disconnected").await;
+    );
 }
 
 #[tokio::test]
@@ -700,13 +741,26 @@ async fn a_peer_that_never_echoes_the_close_is_dropped_within_the_bounds() {
     .await;
     let mut ws = rig.connect().await;
     ws.send(Message::Text("x".into())).await.unwrap();
-    // The client is never polled again, so it never echoes the close.
     let start_at = Instant::now();
-    let d = rig.event("disconnected").await;
-    assert_eq!(d["reason"], "text_frame");
-    // close_grace 200 ms + close_wait 300 ms, plus a margin no stalled machine breaks.
+    assert_eq!(close_code(&mut ws).await, 1003);
+    // Bypass WebSocket polling/flush so the queued automatic echo is never sent. Read
+    // the underlying TLS stream to observe that the server really ends the connection.
+    timeout(Duration::from_secs(10), async {
+        let mut buf = [0; 1024];
+        loop {
+            match ws.get_mut().read(&mut buf).await {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => panic!("unclean TCP end: {e}"),
+            }
+        }
+        let d = rig.event("disconnected").await;
+        assert_eq!(d["reason"], "text_frame");
+    })
+    .await
+    .expect("close grace + close wait + scheduling margin");
     assert!(start_at.elapsed() < Duration::from_secs(10));
-    drop(ws);
 }
 
 async fn a_ping_is_answered_with_a_pong(down_rate: u32) {
@@ -718,6 +772,10 @@ async fn a_ping_is_answered_with_a_pong(down_rate: u32) {
     })
     .await;
     let mut ws = rig.connect().await;
+    if down_rate > 0 {
+        // Establish that the downlink is actually running before testing its pong.
+        assert!(next_binary(&mut ws).await.len() >= 65536);
+    }
     ws.send(Message::Ping(b"hello-pong".to_vec().into()))
         .await
         .unwrap();
