@@ -40,9 +40,9 @@ static void emit(int length, const char* line) {
 
 bool board_time_is_set(void) {
   portENTER_CRITICAL(&s_lock);
-  const bool set = pc_clock_is_set(&s_clock);
+  const pc_clock_t clock = s_clock;
   portEXIT_CRITICAL(&s_lock);
-  return set;
+  return pc_clock_is_set(&clock);
 }
 
 uint64_t board_time_now_ms(void) {
@@ -133,8 +133,12 @@ static bool store(const char* rule, const char* zone) {
 void board_time_take(const pc_backend_msg_t* msg, char* line, size_t size) {
   const uint64_t now = monotonic_us();
   portENTER_CRITICAL(&s_lock);
-  const bool first = !pc_clock_is_set(&s_clock);
-  pc_clock_set(&s_clock, msg->unix_ms, now);
+  pc_clock_t clock = s_clock;
+  portEXIT_CRITICAL(&s_lock);
+  const bool first = !pc_clock_is_set(&clock);
+  pc_clock_set(&clock, msg->unix_ms, now);
+  portENTER_CRITICAL(&s_lock);
+  s_clock = clock;
   portEXIT_CRITICAL(&s_lock);
   emit(pc_format_time_taken(line, size, msg->unix_ms, msg->timezone, first ? 1 : 0), line);
 

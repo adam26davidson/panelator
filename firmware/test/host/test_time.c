@@ -68,7 +68,7 @@ static void test_truncations_and_changes(void) {
       TEST_ASSERT_EQUAL_INT_MESSAGE(PC_MSG_MALFORMED, pc_msg_decode_backend(copy, cut, &msg), f->file);
     }
     for (size_t at = 0; at < f->length; at++) {
-      for (unsigned v = 0; v < 256U; v += 5U) {
+      for (unsigned v = 0; v < 256U; v++) {
         memcpy(copy, f->bytes, f->length);
         copy[at] = (uint8_t)v;
         const pc_msg_kind_t kind = pc_msg_decode_backend(copy, f->length, &msg);
