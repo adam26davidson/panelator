@@ -192,8 +192,8 @@ test("nothing moves between loading, running and paused", async ({ page }) => {
   const same = (state: string, before: Record<string, Box>, after: Record<string, Box>) => {
     expect(Object.keys(after)).toEqual(Object.keys(before));
     for (const key of Object.keys(before)) {
-      const a = before[key];
-      const b = after[key];
+      const a = before[key] as Box;
+      const b = after[key] as Box;
       for (const f of ["x", "y", "width", "height"] as const) {
         expect(b[f], `${key} moved ${b[f] - a[f]} CSS px in ${f} from loading to ${state}`).toBe(a[f]);
       }

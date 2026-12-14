@@ -100,7 +100,7 @@ function Readouts({ panel, placements }: { panel: PanelSize; placements: Placeme
                   {/* The sizer holds the widest rate (00 Hz) in every state, so the columns stay put. */}
                   <span
                     data-rate-sizer
-                    className="inline-block after:invisible after:block after:h-0 after:overflow-hidden after:content-['00_Hz']"
+                    className="inline-block after:invisible after:block after:h-[0px] after:overflow-hidden after:content-['00_Hz']"
                   >
                     {p.updateHz === undefined ? (
                       <span className="text-muted">
