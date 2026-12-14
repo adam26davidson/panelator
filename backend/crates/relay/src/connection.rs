@@ -19,8 +19,8 @@ use crate::cbor::is_well_formed;
 use crate::challenge::{ChallengeConfig, key_sha256, new_challenge};
 use crate::events::{Event, EventSink, Reason};
 use crate::push::Push;
+use crate::push::TimeConfig;
 use crate::server::Timings;
-use crate::time::TimeConfig;
 use crate::traffic::{Counters, Slot, generate};
 
 /// What a connection needs besides its socket.

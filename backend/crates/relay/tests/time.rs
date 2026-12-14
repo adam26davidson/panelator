@@ -8,7 +8,7 @@ use std::time::Duration;
 use common::{Config, Rig, Ws, base_config, start};
 use futures_util::{SinkExt, StreamExt};
 use panelator_relay::push;
-use panelator_relay::time::TimeConfig;
+use panelator_relay::push::TimeConfig;
 use panelator_wire::{BackendMessage, BoardMessage, Hello, Panel, decode_backend_message, encode};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;

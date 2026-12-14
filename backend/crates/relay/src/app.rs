@@ -11,8 +11,8 @@ use crate::certs::{ConfigError, write_set};
 use crate::challenge::ChallengeConfig;
 use crate::cli::{Cli, Command, GenCertArgs, LogLevel, ServeArgs};
 use crate::events::EventSink;
+use crate::push::TimeConfig;
 use crate::server::{Config, Server, Timings};
-use crate::time::TimeConfig;
 use crate::tls::load_config;
 
 const USAGE: u8 = 2;
