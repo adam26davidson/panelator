@@ -120,6 +120,40 @@ describe("runStage", () => {
     const resumed = await run((req) => { req.input.answer = "Question #10: done"; req.input.resume_tree = tree; req.resume = { sessionId: "s", harness: "fake", model: "m" }; });
     expect(resumed.prompt).toContain(`Question #10: done\n\n${tree}\n\nContinue plan in`);
   });
+  it("notes a Claude run in flight from its start and removes it at its end (spec 260 AC-1)", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    const adapter = Object.assign(ctx.adapter, { quotaHarness: "claude" as const });
+    let during: unknown = null;
+    const judge = adapter.judge.bind(adapter);
+    adapter.judge = (e, x, t) => { during = JSON.parse(readFileSync(paths.quota, "utf8")).in_flight; return judge(e, x, t); };
+    await runStage(ctx, req);
+    expect(during).toEqual({ "issue:7|plan": { model: req.def.model, started_at: "2026-10-12T00:00:00.000Z", confirmed: true } });
+    expect(JSON.parse(readFileSync(paths.quota, "utf8")).in_flight).toEqual({});
+  });
+  it("records a quota.limit event for a 429 the book recorded as a limit (spec 260 AC-8)", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    const adapter = Object.assign(ctx.adapter, { quotaHarness: "claude" as const });
+    adapter.judge = () => ({ outcome: "failed", reason: "You've hit your session limit · resets 8:10am (UTC)", apiErrorStatus: 429, finalText: null });
+    const out = await runStage(ctx, req);
+    expect(out.limit?.key).toBe("claude");
+    const e = readFileSync(join(paths.events, "2026-10.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((x) => x.kind === "quota.limit");
+    expect(e).toMatchObject({ kind: "quota.limit", issue: 7, run_id: out.runId, payload: { key: "claude", scope: "session", resets_at: out.limit!.resets_at, source: "stated", stage: "plan", model: req.def.model } });
+  });
+  it("resumes a cut session with the cut prompt, which holds no answer (spec 260 AC-6)", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    req.resume = { sessionId: "cut-session", harness: "fake", model: "m", cut: true };
+    req.input.resume_tree = "`origin/main` moved.";
+    const out = await runStage(ctx, req);
+    const prompt = readFileSync(join(paths.runs, out.runId, "prompt.md"), "utf8");
+    expect(prompt).toContain("stopped by a usage limit that has now reset");
+    expect(prompt).toContain("`origin/main` moved.\n\nContinue plan in work mode.");
+    expect(prompt).toContain(`Write the result to ${join(paths.runs, out.runId, "result.json")}.`);
+    expect(prompt).not.toContain("conversation turn");
+    expect(out.usage.resumed_session_id).toBe("cut-session");
+  });
   it('a failure after an agent turn is not a resume fallback',async()=>{
     const {paths,ctx,req}=setup({result:goodPlan,exitCode:1});await ensureStateDirs(paths);req.resume={sessionId:'old-session',harness:'fake',model:'m'};
     const out=await runStage(ctx,req);expect(out.outcome).toBe('failed');expect(out.usage.resume_fallback).toBeUndefined();expect(out.usage.resumed_session_id).toBe('old-session');expect(out.sessionId).toBe('old-session');

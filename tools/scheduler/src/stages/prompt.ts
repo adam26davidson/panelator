@@ -38,6 +38,10 @@ export function renderReplyPrompt(input:{answer:string;mode:string;result_path:s
  // Spec 205 AC-4: the tree note is its own paragraph after the answer; without it the prompt is unchanged.
  return [input.answer,...(input.resume_tree?[input.resume_tree]:[]),`Continue ${input.stage} in ${input.mode} mode.`,input.conversation?'This is a conversation turn: read only; change nothing in the worktree. Answer using what you learned before asking. Return a follow-up escalation only when the reply asks a question or requests detail (follow_up: true, reply_quote copied exactly, at least 15 characters); otherwise return {"conversation":"settled","decision":"the decision in the maintainer’s terms, with its reasons","findings":[]}.':'Continue your work with the answer, following the stage result schema.',`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
 }
+/** Spec 260 AC-6: the prompt of a session a usage limit stopped, resumed after the reset; it carries no answer and no conversation instruction. */
+export function renderCutResumePrompt(input:{stage:string;mode:string;result_path:string;resume_tree?:string}):string {
+ return ['The earlier run of this stage was stopped by a usage limit that has now reset. This session continues from where it stopped.',...(input.resume_tree?[input.resume_tree]:[]),`Continue ${input.stage} in ${input.mode} mode.`,`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
+}
 const NONE = "(none)";
 
 /**
