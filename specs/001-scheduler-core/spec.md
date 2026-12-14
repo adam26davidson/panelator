@@ -381,6 +381,8 @@ filled by their own specs.
 
 ## 10. Spec field set
 
+> Amended by [273-ui-domain-spec-declares-no-screens](../273-ui-domain-spec-declares-no-screens/spec.md) AC-1: the UI design section of a `web-ui` or `widget` spec that needs no design decision holds the line `Screens: none` and its reason instead of the artifacts of item 7, and such a spec has no `design/`.
+
 Required sections of `specs/NNN-<slug>/spec.md`, checked by the Spec present
 gate:
 
