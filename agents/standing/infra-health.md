@@ -102,19 +102,12 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   uncleanly <n> times in 24 hours", with `noticed_how` "infra health sweep", and as `evidence` the
   `started` lines whose `previous` is `unclean`, with each one's `previous_at` and the last `tick` line
   before it (the `before-start` tick).
-- A torn line (one that did not parse, or parsed after leading NUL bytes were stripped): when the same
-  offsets of a file appear in two or more reports (this build's `skipped_lines` and an earlier
-  `jsonl-skipped-lines` record of the last day, or two earlier ones), file one finding per file, with
-  `what` "torn line(s) in <file>" (the path relative to the state root), the offsets, line numbers and
-  counts as `evidence`, `noticed_how` "infra health input", and the repair rule: a NUL prefix is
-  removed by hand keeping the record it covers; a NUL-only line is left, or removed only in a file that
-  no stored offset indexes; `events/*.jsonl` is never edited, because `index.sqlite` stores byte
-  offsets into it. For `actions/log.jsonl` the reports count only while this build's `skipped_lines`
-  names that file with the same offsets: the action log's next settle rewrites it without the lines its
-  read skipped (service start over a torn log with a pending row reports them twice and then drops
-  them), so earlier reports whose offsets this build no longer reports are no finding. A single report
-  with no earlier one is not yet a finding (a line torn by the crash the scheduler is restarting from is
-  expected once).
+- A torn line (one that did not parse, or parsed after leading NUL bytes were stripped), in `skipped_lines`
+  or in a `jsonl-skipped-lines` record, is no finding and asks for no repair, however many reports name
+  it: every reader of those files already returns what a repair by hand would leave (the record after a
+  NUL prefix, nothing for the rest), and what tore the line is judged by its own limit (a full volume by
+  `disk_full`, a crash by `restarts.unclean`). Name the files and offsets of this build's `skipped_lines`
+  in the summary.
 - Each entry of `unreadable_files` is a finding, one per file per run, with `what`
   "unreadable state file <file>" (the path relative to the state root), the error as `evidence`,
   `noticed_how` "infra health input", and the repair: `disk-sweep.json` and `aws/cost.json` are removed by hand (the next
