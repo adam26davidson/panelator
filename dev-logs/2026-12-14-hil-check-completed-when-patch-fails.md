@@ -9,13 +9,23 @@
 
 ## Verification
 
-The quoted output is the harness's own vitest run (`npx vitest run tools/hil`). The repo-root `pnpm test` is not recorded here: it did not finish on this host (see below), so it is stated as not run to completion and left to CI's `test` check.
+Two runs are recorded. The code of spec 258 was already on main (PR #1125); this branch changes only this dev-log.
 
-`npx vitest run tools/hil` (all of the harness's tests, including the new ones):
+Earlier run, `npx vitest run tools/hil` (all of the harness's tests, including the new ones):
 
 ```
  Test Files  15 passed (15)
       Tests  420 passed (420)
 ```
 
-The full `pnpm test` from the repo root did not finish on this host: two runs were stopped by their time limits, and a third (stopped by hand before the deadline) showed timeouts of 30 s to 60 s in `tools/scheduler/test` tick tests (for example "spec 239 AC-2", "spec 025 AC-12 to AC-15"), which this change does not touch. The host was loaded by other suites (AGENTS.md names #359 and #360). The suite's result is left to CI's `test` check.
+This run, `pnpm test` from the repo root (exit code 1, 1943 s), printed these summary lines:
+
+```
+ Test Files  8 passed (8)
+      Tests  120 passed (120)
+ Test Files  7 failed | 141 passed (148)
+      Tests  12 failed | 3354 passed (3366)
+ ELIFECYCLE  Test failed. See above for more details.
+```
+
+The 12 failures printed were: eleven tests in `tools/scheduler/test` (`loop-3`, `loop-5`, `loop-6`, `loop-spec-162`, `loop-spec-195`, `standing-wakes`), ending with `Error: Test timed out in 30000ms.` or `60000ms.` or `Error: tick hung`; and `web/checks.test.ts > the web package (spec 112) > e2e` (`AssertionError: http proxy error: /api/v0/account`, `[WebServer] Error: connect ECONNREFUSED 127.0.0.1:8080`). None is in `tools/hil`, which this change does not touch. Other suites ran on the host at the same time (AGENTS.md names #359 and #360). The root suite therefore did not pass on this host; its result is left to CI's `test` check, which this run did not read.
