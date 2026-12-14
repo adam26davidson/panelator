@@ -286,6 +286,15 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
+  tools/test-affected:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.5
+        version: 26.6.5
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
   web:
     dependencies:
       '@panelator/simulator':
