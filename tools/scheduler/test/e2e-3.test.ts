@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
@@ -242,6 +242,63 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
       await expectSettled(w);
       expect(heads).toEqual([closedHead, closedHead, closedHead]);
       expect(runsOf(w, "spec")[3].model).toBe(w.cfg.rescue_model);
+      expect(w.mergeRequests).toEqual([14, 13]);
+    }, 180_000);
+  });
+
+  describe("spec 268: a failed attempt that rebased and pushed the restored work", () => {
+    it("leaves no branch on origin for the retried spec stage, which starts from the closed head and pushes (AC-5)", async () => {
+      let w!: ChainWorld;
+      const a = agents(() => w);
+      const keepsCharter = (n: number) => a.fix({ "docs/charter.md": `${CHARTER}\nAmended by fix ${n}.\n`, "specs/010-thing/notes.md": `fix ${n}\n` });
+      const amended = (n: number) => ({ "specs/010-thing/spec.md": specOf(), "docs/charter.md": `${CHARTER}\nAmended by ${n}.\n` });
+      const starts: { head: string; onOrigin: string; staleState: string; stale: number }[] = [];
+      const seen = (run: StageRun) => starts.push({
+        head: rev(run), onOrigin: git(w.pair.origin, "branch", "--list", "spec-7").trim(),
+        staleState: w.writes().filter((c) => c === "PATCH /repos/o/r/pulls/15").join(","), stale: 15,
+      });
+      // The first attempt of the retry: main moves, the restored work is rebased onto it and pushed, a PR is opened, and the run fails.
+      const rebasesAndFails = (run: StageRun) => {
+        seen(run);
+        writeFileSync(join(w.pair.repo, "main-moved.txt"), "main moved\n");
+        git(w.pair.repo, "add", "main-moved.txt");
+        git(w.pair.repo, "commit", "-q", "-m", "main moved");
+        git(w.pair.repo, "push", "-q", "origin", "main");
+        git(run.worktree, "fetch", "-q", "origin");
+        git(run.worktree, "rebase", "-q", "origin/main");
+        git(run.worktree, "push", "-q", "-u", "origin", "spec-7");
+        w.openPr(run, 15, rev(run));
+        return undefined;
+      };
+      const pushesOrdinarily = (run: StageRun) => {
+        seen(run);
+        writeFileSync(join(run.worktree, "specs/010-thing/spec.md"), specOf());
+        writeFileSync(join(run.worktree, "docs/charter.md"), CHARTER);
+        git(run.worktree, "add", "-A");
+        git(run.worktree, "commit", "-q", "-m", "spec");
+        git(run.worktree, "push", "-q", "-u", "origin", "HEAD");
+        const sha = rev(run);
+        w.openPr(run, 14, sha, "Spec revision for the thing");
+        return { verdict: "revised", spec_path: "specs/010-thing/spec.md", pr_number: 14, head_sha: sha };
+      };
+      w = await chainWorld({
+        files: repoFiles({ spec: null }),
+        results: {
+          spec: [a.spec(12, amended(1)), rebasesAndFails, pushesOrdinarily],
+          fix: [keepsCharter(1), keepsCharter(2), keepsCharter(3)],
+          review: [APPROVE, APPROVE], plan: [PLAN], implement: [a.implement(13, { "a.txt": "pr 13\n" })],
+        },
+      });
+      await w.tick();
+      const closedHead = git(w.pair.origin, "rev-parse", "refs/pull/12/head").trim();
+      w.labels.delete("abandoned");
+      await w.tick();
+      await expectSettled(w);
+      expect(starts).toHaveLength(2);
+      expect(starts[1].head).toBe(closedHead);
+      expect(starts[1].onOrigin).toBe("");
+      expect(starts[1].staleState).toBe("PATCH /repos/o/r/pulls/15");
+      expect(kinds(w, "stale-branch-dropped")).toContainEqual(expect.objectContaining({ branch: "spec-7", prs: [15], held: closedHead }));
       expect(w.mergeRequests).toEqual([14, 13]);
     }, 180_000);
   });
