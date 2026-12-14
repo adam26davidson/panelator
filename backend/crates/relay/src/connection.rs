@@ -97,10 +97,7 @@ fn spawn_writer(
                     }
                     // The peer closed or the connection ended: flush what the library queued, which is the
                     // reply to a peer's close.
-                    None => {
-                        let _ = sink.flush().await;
-                        break;
-                    }
+                    None => break,
                 },
                 f = slot.next_frame() => {
                     if sink.send(Message::Binary(f)).await.is_err() { break }
@@ -108,6 +105,9 @@ fn spawn_writer(
                 }
             }
         }
+        // Every exit but the stub's own close: a send the library refused because the peer had closed leaves
+        // its reply queued, so flush it here too.
+        let _ = sink.flush().await;
         false
     })
 }
@@ -202,12 +202,19 @@ fn check_auth(
 /// Reads on, discarding every frame, until the peer's close, the end of the stream or the close wait. Dropping a
 /// socket with unread data resets the connection, and the reset can discard the close frame before the peer has
 /// read it. A short wait: a peer that does not echo must not hold the stub.
-async fn drain_after_close(stream: &mut SplitStream<WebSocket>, wait: Duration) {
+///
+/// `errored`: the library's stream ended on a read error (a frame over its limits), after which it reads
+/// nothing more; the socket is then held for the whole wait, so that the peer can read the close frame before
+/// the unread data it sent makes the dropped socket reset.
+async fn drain_after_close(stream: &mut SplitStream<WebSocket>, wait: Duration, errored: bool) {
     let _ = timeout(wait, async {
         while let Some(Ok(message)) = stream.next().await {
             if matches!(message, Message::Close(_)) {
-                break;
+                return;
             }
+        }
+        if errored {
+            std::future::pending::<()>().await;
         }
     })
     .await;
@@ -265,6 +272,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
     let mut stats = interval_at(Instant::now() + stats_interval, stats_interval);
     let mut idle_deadline = Instant::now() + timings.idle_timeout;
     let mut close_code = None;
+    let mut errored = false;
     let reason = loop {
         tokio::select! {
             msg = stream.next() => {
@@ -272,6 +280,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
                 match msg {
                     None => break Reason::PeerLost,
                     Some(Err(e)) => {
+                        errored = true;
                         let reason = classify(&e);
                         if reason == Reason::TooBig { close_code = Some(1009); }
                         break reason;
@@ -372,7 +381,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
         false
     };
     if sent_close {
-        drain_after_close(&mut stream, timings.close_wait).await;
+        drain_after_close(&mut stream, timings.close_wait, errored).await;
     }
     events.emit(&Event::Disconnected {
         conn,

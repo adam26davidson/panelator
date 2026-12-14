@@ -3,8 +3,10 @@
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 
 use axum::Router;
@@ -19,6 +21,7 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use rustls::ServerConfig;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
@@ -110,10 +113,12 @@ async fn upgrade(
     };
     let conn = st.next_conn.fetch_add(1, Ordering::Relaxed) + 1;
     // The library's limits keep an oversized frame from being buffered. A frame over them ends the library's
-    // stream, so the close wait could not read past it and the close could end in a reset; they therefore sit
-    // above the maximum the stub itself checks, which closes with 1009 and then reads on. 125 is a control
+    // stream, so the close wait could not read past it; they therefore sit above every value `--max-up-size`
+    // accepts (1 MiB) with room for the frame the stub refuses, and the stub closes those with 1009 and then
+    // reads on. What remains: a frame over 2 MiB. The library cannot read past it, so after the 1009 the
+    // connection is held for the close wait without reading, and a reset can still follow. 125 is a control
     // frame's.
-    let limit = st.cfg.max_up_size.max(125).max(1 << 20);
+    let limit = st.cfg.max_up_size.max(125).max(2 << 20);
     let ctx = Context {
         conn,
         events: st.events.clone(),
@@ -134,6 +139,73 @@ async fn upgrade(
             connection::run(socket, ctx).await;
             drop(permit);
         })
+}
+
+/// A stream whose writes return only once they are flushed to the socket. The TLS stream accepts bytes into
+/// rustls's buffer and reports them written even when the socket would block, and the WebSocket library
+/// flushes nothing after a close it read, so a close reply could stay in that buffer when the socket is dropped.
+struct Flushed<S> {
+    inner: S,
+    /// Bytes the inner stream accepted that are not yet flushed.
+    pending: Option<usize>,
+}
+
+impl<S> Flushed<S> {
+    fn new(inner: S) -> Self {
+        Self {
+            inner,
+            pending: None,
+        }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Flushed<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Flushed<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = &mut *self;
+        let n = if let Some(n) = this.pending {
+            n
+        } else {
+            let n = match Pin::new(&mut this.inner).poll_write(cx, buf) {
+                Poll::Ready(Ok(n)) => n,
+                other => return other,
+            };
+            this.pending = Some(n);
+            n
+        };
+        match Pin::new(&mut this.inner).poll_flush(cx) {
+            Poll::Ready(Ok(())) => {
+                this.pending = None;
+                Poll::Ready(Ok(n))
+            }
+            Poll::Ready(Err(e)) => {
+                this.pending = None;
+                Poll::Ready(Err(e))
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
 }
 
 /// A bound listener, ready to run.
@@ -215,7 +287,7 @@ impl Server {
                                 req.extensions_mut().insert(Peer(peer));
                                 app.clone().oneshot(req.map(Body::new))
                             });
-                            let conn = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(stream), svc).with_upgrades();
+                            let conn = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(Flushed::new(stream)), svc).with_upgrades();
                             if let Err(e) = conn.await {
                                 tracing::debug!("connection from {peer}: {e}");
                             }
