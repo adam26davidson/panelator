@@ -364,13 +364,12 @@ pub async fn run(socket: WebSocket, ctx: Context) {
         (&mut writer).await.unwrap_or(false)
     })
     .await;
-    let sent_close = match sent_close {
-        Ok(sent) => sent,
-        Err(_) => {
-            writer.abort();
-            let _ = writer.await;
-            false
-        }
+    let sent_close = if let Ok(sent) = sent_close {
+        sent
+    } else {
+        writer.abort();
+        let _ = writer.await;
+        false
     };
     if sent_close {
         drain_after_close(&mut stream, timings.close_wait).await;
