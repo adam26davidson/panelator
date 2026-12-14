@@ -147,7 +147,7 @@ are spec 112's.
 
 **The host**
 
-- AC-3. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: the load also fails when the memory declares no maximum or one over 4 pages. **Loading a module.** `loadModule(bytes)` returns a loaded module
+- AC-3. Amended by [271-engine-declarations-on-each-placement-instance](../271-engine-declarations-on-each-placement-instance/spec.md) AC-1: the engine also calls the four declarations on each placement's instance, each once, before that instance's `pn_init`. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: the load also fails when the memory declares no maximum or one over 4 pages. **Loading a module.** `loadModule(bytes)` returns a loaded module
   with its four declarations, or fails with an error that names the rule
   and the offending import, export or value. The browser's API reports
   neither signatures nor memory limits, so the engine reads the module's
@@ -212,7 +212,7 @@ are spec 112's.
   replaces the buffer. A string or buffer argument outside the memory is a
   trap: the import throws, the export call does not return, and the run
   ends (AC-7).
-- AC-7. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: no run ends on a memory limit, because the browser bounds the growth of every module that loads. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-4: a panel is 1 to 16384 a side and a placement 1 to 4096, and `createScene` and `readScene` refuse a scene outside them. **A scene: stepping and composition.** `createScene` takes a panel
+- AC-7. Amended by [271-engine-declarations-on-each-placement-instance](../271-engine-declarations-on-each-placement-instance/spec.md) AC-1: `createScene` also calls the four declarations on each placement's instance before any `pn_init`, and fails as spec 271 AC-2 and AC-3 say, with no tick, when one of them fails. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: no run ends on a memory limit, because the browser bounds the growth of every module that loads. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-4: a panel is 1 to 16384 a side and a placement 1 to 4096, and `createScene` and `readScene` refuse a scene outside them. **A scene: stepping and composition.** `createScene` takes a panel
   (`width`, `height`, each any positive integer), the two fonts, the
   assets (name, width, height, frame count, bytes; the length must be
   their product times 3), the placements (a loaded module, `x`, `y`,
@@ -454,6 +454,8 @@ are spec 112's.
   `rust-toolchain.toml`. `sdk/conformance/README.md` is not changed.
 
 ## 4. Design notes *(agent's calls)*
+
+> Amended by [271-engine-declarations-on-each-placement-instance](../271-engine-declarations-on-each-placement-instance/spec.md) AC-1: the paragraph "Declarations asked once per module" holds for the values the engine keeps, and the engine also calls the declarations on each placement's instance before its `pn_init`.
 
 **A package, inside `web/`.** Product spec 7 allows `shared/` or a package;
 the parent design's brief says a package. A package is right for a reason
