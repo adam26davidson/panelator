@@ -534,3 +534,78 @@ fn the_panel_and_a_placement_have_bounds_and_the_error_names_the_field() {
         }
     }
 }
+
+/// Spec 274 AC-3's rows as digits: width, height, frames.
+const OUTSIDE: [[&str; 3]; 9] = [
+    ["0", "1", "1"],
+    ["1", "0", "1"],
+    ["1", "1", "0"],
+    ["4097", "1", "1"],
+    ["1", "4097", "1"],
+    ["4096", "4096", "43"],
+    ["1", "1", "715827883"],
+    ["4294967296", "4294967296", "4294967296"],
+    ["1", "1", "6148914691236517206"],
+];
+
+fn asset(name: &str, file: &str, [w, h, f]: [&str; 3]) -> String {
+    format!(r#"{{"name": "{name}", "file": "{file}", "width": {w}, "height": {h}, "frames": {f}}}"#)
+}
+
+/// A scene with these assets, read with the suite's assets directory.
+fn with_assets(assets: &[String]) -> Result<Scene, String> {
+    let text = scene_json((8, 8), "[0]", &[]).replace(
+        "\"assets\": []",
+        &format!(r#""assets": [{}]"#, assets.join(",")),
+    );
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/assets");
+    Scene::from_json("t", &text, &dir)
+}
+
+#[test]
+fn an_asset_outside_the_bounds_is_refused_naming_it_without_a_panic() {
+    for row in OUTSIDE {
+        let e = with_assets(&[asset("a", "spike-image.rgb", row)]).unwrap_err();
+        assert!(e.contains("assets[0]"), "{row:?}: {e}");
+    }
+    let e = with_assets(&[
+        asset("a", "spike-image.rgb", ["128", "64", "1"]),
+        asset("b", "spike-image.rgb", ["1", "0", "1"]),
+    ])
+    .unwrap_err();
+    assert!(e.contains("assets[1]"), "{e}");
+}
+
+#[test]
+fn the_bounds_of_an_asset_come_before_its_file() {
+    let e = with_assets(&[asset("a", "no-such.rgb", ["0", "1", "1"])]).unwrap_err();
+    assert!(
+        e.contains("assets[0]") && e.contains("1 to 4096") && !e.contains("no-such"),
+        "{e}"
+    );
+}
+
+#[test]
+fn an_asset_inside_the_bounds_is_held_to_its_files_length() {
+    for (row, size) in [
+        (["128", "64", "1"], (128, 64, 1)),
+        (["4096", "2", "1"], (4096, 2, 1)),
+        (["2", "4096", "1"], (2, 4096, 1)),
+        (["1", "1", "8192"], (1, 1, 8192)),
+    ] {
+        let scene = with_assets(&[asset("a", "spike-image.rgb", row)]).unwrap();
+        let a = &scene.assets["a"];
+        assert_eq!((a.width, a.height, a.frames), size);
+    }
+    for (row, length) in [
+        (["4096", "4096", "42"], "2113929216"),
+        (["1", "1", "715827882"], "2147483646"),
+    ] {
+        let e = with_assets(&[asset("a", "spike-image.rgb", row)]).unwrap_err();
+        assert!(
+            e.contains("spike-image.rgb") && e.contains("24576") && e.contains(length),
+            "{e}"
+        );
+        assert!(!e.contains("assets[0]"), "{e}");
+    }
+}
