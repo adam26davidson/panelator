@@ -296,10 +296,7 @@ Other files:
   `firmware/main/frame_dump.c` and `firmware/main/frame_dump.h` (new: the
   console reader and the printing task), `firmware/main/render.c` and
   `firmware/main/render.h` (the copy), `firmware/main/CMakeLists.txt`,
-  `firmware/main/tasks.c` and `firmware/main/tasks.h` (the task's entry),
-  `firmware/main/wasm/pn_platform.c` and `firmware/main/wasm/pn_platform.h`
-  (remembering the last time and offset given to a widget, for the dump's
-  `unix_ms` and `offset_s`);
+  `firmware/main/tasks.c` and `firmware/main/tasks.h` (the task's entry);
   the dump lines' formatter in `firmware/components/panelator_core/pc_lines.c`
   and `firmware/components/panelator_core/include/pc_lines.h`, with its host
   test in `firmware/test/host/test_panelator_core.c`.

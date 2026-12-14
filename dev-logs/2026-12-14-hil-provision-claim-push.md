@@ -49,8 +49,11 @@ plan of the run: each step with what the test checks, to be filled from `hil-res
   build with a build that had the options on). It now drops `firmware/sdkconfig` too.
 - Running a docker kill on all containers while looking for my own build stopped other stages' containers on this
   host for a moment; their builds, if any were running, will have failed and be retried.
-- The frame dump needed the time the platform gave the widgets, which only `pn_platform.c` holds: it gained
-  `pn_platform_last_time` (a file outside the plan's list, three lines).
+- The frame dump needs the time the platform gave the widgets, which only `main/wasm/pn_platform.c` holds, a file
+  outside this spec's list. `render.c` therefore keeps the same clock itself (the live scene's `start_unix_ms` plus
+  the time since the content loop started) and reads it at the start of a widget step where a 1 Hz widget is due:
+  at most a millisecond before the clock's own reading, and not exact for a widget of a higher rate
+  (`firmware/README.md`). An exact value needs a getter in `pn_platform.c`, which a later spec would have to list.
 - The rig CA key was created on the implementing host by `pnpm -F @panelator/hil run rig-ca`; the runner's host
   must be the one whose `~/.config/panelator-hil/rig-ca/ca.key` matches the committed certificate, or the test
   fails at its first step naming the command.

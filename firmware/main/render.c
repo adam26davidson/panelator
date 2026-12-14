@@ -19,7 +19,6 @@
 #include "pn_screen.h"
 #include "provisioning/setup_state.h"
 #include "tasks.h"
-#include "wasm/pn_platform.h"
 
 /* The shortest block between frames: also after an overrun the idle task of this core gets to run. */
 #define MIN_BLOCK_US 200
@@ -34,6 +33,33 @@ static StaticSemaphore_t s_loop_memory;
 static SemaphoreHandle_t s_loop_started = NULL;
 
 #if CONFIG_PANELATOR_FRAME_DUMP
+#include "pc_compose.h"
+#include "pn_tables.h"
+
+/* The time the widgets were given, for the dump's unix_ms (spec 246 AC-3), kept by the render task alone. The platform's
+ * clock is the live scene's start_unix_ms plus the time since the content loop began (pn_platform.c), and this file
+ * may not read it there, so it keeps the same clock: began_us is read right after the platform's own start, and the
+ * time is read at the start of a frame's widget step, just before the widget's own reading. It is kept only at a step
+ * where a widget of 1 Hz is due (pc_due, the scene's own rule) and at the first step after frames without one, so it
+ * is the time the clock's layer was drawn from, not a later frame's. */
+typedef struct {
+  uint64_t began_us;
+  pc_last_run_t second; /* the last step a 1 Hz widget was due at */
+  int64_t unix_ms;
+  bool given;
+} dump_clock_t;
+
+static dump_clock_t s_dump_clock;
+
+static void dump_clock_step(uint64_t frame) {
+  if (pc_due(1U, frame, s_dump_clock.second)) {
+    const uint64_t since = (uint64_t)esp_timer_get_time() - s_dump_clock.began_us;
+    s_dump_clock.second = (pc_last_run_t){.has_run = true, .tick = frame};
+    s_dump_clock.unix_ms = pn_live_scene.start_unix_ms + (int64_t)(since / 1000U);
+    s_dump_clock.given = true;
+  }
+}
+
 static portMUX_TYPE s_dump_lock = portMUX_INITIALIZER_UNLOCKED;
 static uint8_t* s_dump_buffer;
 static size_t s_dump_len;
@@ -72,8 +98,9 @@ static void dump_copy(const pc_fb_t* fb, pc_setup_screen_t screen) {
   }
   memcpy(buffer, fb->pixels, bytes);
   render_dump_t info = {.width = fb->width, .height = fb->height, .setup = screen};
-  if (screen == PC_SETUP_NONE) {
-    pn_platform_last_time(&info.unix_ms, &info.offset_s);
+  if (screen == PC_SETUP_NONE && s_dump_clock.given) {
+    info.unix_ms = s_dump_clock.unix_ms;
+    info.offset_s = pn_live_scene.utc_offset_s;
   }
   portENTER_CRITICAL(&s_dump_lock);
   s_dump_info = info;
@@ -224,6 +251,9 @@ static void render_task(void* arg) {
   const bool widgets = pn_runtime_start();
   if (widgets) {
     pn_runtime_loop_begins();
+#if CONFIG_PANELATOR_FRAME_DUMP
+    s_dump_clock.began_us = (uint64_t)esp_timer_get_time();
+#endif
   }
 
   const pc_pace_grid_t grid = {.t0_us = now_us(), .hz = s_setup.line.config->content_hz};
@@ -254,7 +284,14 @@ static void render_task(void* arg) {
       stepped.widgets_us = 0;
       stepped.compose_us = 0;
       draw_setup(s_setup.fb, screen, &state, &drawn);
+#if CONFIG_PANELATOR_FRAME_DUMP
+      /* A screen applied under a setup screen is first stepped when the setup screen goes. */
+      s_dump_clock.second.has_run = false;
+#endif
     } else if (widgets) {
+#if CONFIG_PANELATOR_FRAME_DUMP
+      dump_clock_step(frame);
+#endif
       stepped = pn_runtime_frame(frame, s_setup.fb);
     } else {
       pc_pattern_draw(s_setup.fb, frame);
