@@ -12,6 +12,7 @@ use crate::challenge::ChallengeConfig;
 use crate::cli::{Cli, Command, GenCertArgs, LogLevel, ServeArgs};
 use crate::events::EventSink;
 use crate::server::{Config, Server, Timings};
+use crate::time::TimeConfig;
 use crate::tls::load_config;
 
 const USAGE: u8 = 2;
@@ -82,6 +83,10 @@ fn serve(args: &ServeArgs) -> ExitCode {
         Ok(c) => c,
         Err(e) => return config_error(&ConfigError(e)),
     };
+    let time = match TimeConfig::from_args(args) {
+        Ok(t) => t,
+        Err(e) => return config_error(&ConfigError(e)),
+    };
     let cfg = Config {
         listen: args.listen,
         down_rate: args.down_rate,
@@ -92,6 +97,7 @@ fn serve(args: &ServeArgs) -> ExitCode {
         timings: Timings::default(),
         push,
         challenge,
+        time,
     };
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

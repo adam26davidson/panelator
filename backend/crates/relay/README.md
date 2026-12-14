@@ -127,6 +127,10 @@ prints the option on stderr and exits with status 2 without listening.
 | `--claim-code <code>` | with `--challenge`: send this claim code (`XXXX-XXXX`, Crockford alphabet) after a valid `auth` | none | `PANELATOR_STUB_CLAIM_CODE` |
 | `--claimed-name <name>` | with `--challenge`: send `claimed` with this name (1 to 32 printable ASCII bytes) after a valid `auth` | none | `PANELATOR_STUB_CLAIMED_NAME` |
 | `--factory-reset` | with `--challenge`: send `factory_reset` after a valid `auth` and close the connection | off | `PANELATOR_STUB_FACTORY_RESET` |
+| `--time` | send each board one `time` message after the frames that follow its hello (spec 247 AC-11) | off | `PANELATOR_STUB_TIME` |
+| `--time-start-ms <n>` | with `--time`: the `unix_ms` at the stub's start, 0 to 9007199254740991; it runs on with the stub's monotonic time | the host's clock | `PANELATOR_STUB_TIME_START_MS` |
+| `--time-zone <name>` | with `--time`: the zone name sent (1 to 64 bytes of `A-Za-z0-9/_+-`) | `UTC` | `PANELATOR_STUB_TIME_ZONE` |
+| `--time-rule <rule>` | with `--time`: the POSIX TZ rule sent (1 to 64 bytes, each 0x21 to 0x7e) | `UTC0` | `PANELATOR_STUB_TIME_RULE` |
 | `--log-level <l>` | trace, debug, info, warn, error | info | `PANELATOR_STUB_LOG_LEVEL` |
 
 `--push-screen` is read once at start, validated, converted with `BoardScreen::from_screen_config` and encoded by
@@ -135,6 +139,8 @@ without listening. With it the downlink filler of a connection starts only after
 frame, so that the push is the first frame the board gets after its hello. The stub stores nothing.
 
 With `--challenge` the stub sends a `challenge` (32 random bytes) after each board's hello and checks the board's `auth` with the relay's own `verify_auth`; the board has 10 seconds to answer. After a valid `auth` it sends the one message that `--claim-code`, `--claimed-name` or `--factory-reset` asks for (at most one of the three; each needs `--challenge`, else the stub exits 2 without listening). A board whose `auth` is invalid or late is closed. The stub stores no key and claims nothing.
+
+With `--time` the stub, once it has sent the frames it sends after a hello (the `--push-screen` push, or with `--challenge` the frames after a valid `auth`; `--factory-reset` sends no `time`) and before any filler, sends one `time` encoded by `panelator_wire::encode`. Its `unix_ms` is the start time plus the stub's monotonic time since it started (or the host's clock), read when the frame is written. The zone and rule are checked by the wire crate's `validate`; a value it refuses, or one of the three options without `--time`, names the problem on stderr and exits 2 without listening. The stub keeps no tz database and sends the zone and rule it was given; it is test equipment for the rig and stores nothing.
 
 TLS 1.2 and 1.3 only, ALPN `http/1.1`; there is no plaintext mode. The endpoint is `GET /relay-stub`;
 another path is 404, a request without an upgrade is 4xx, and a connection beyond `--max-connections` is
@@ -179,6 +185,7 @@ stdout carries only events, one JSON object per line, flushed when written, each
   decoded with `decode_board_message` as a hello (with or without `--push-screen`; any other first frame prints
   nothing).
 - `push`: `conn`, `bytes`, `sha256`: the screen of `--push-screen` was sent after a hello.
+- `time` (only with `--time`): `conn`, `unix_ms`, `timezone`, `rule`, `bytes`: the `time` message was sent after a hello.
 - `auth` (only with `--challenge`): `conn`, `key_sha256` (SHA-256 of the board's 65-byte public key, 64 hex digits), `valid` (whether the signature verified over the nonce).
 - `sent` (only with `--challenge`): `conn`, `type` (`claim_code`, `claimed` or `factory_reset`), after the message was sent.
 - `stats` (one per open connection every `--stats-interval`): `conn`, `sent`, `sent_bytes`, `skipped`,

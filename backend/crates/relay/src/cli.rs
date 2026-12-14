@@ -112,6 +112,28 @@ pub struct ServeArgs {
     /// With --challenge, after a valid auth send a factory reset and close the connection.
     #[arg(long, env = "PANELATOR_STUB_FACTORY_RESET", hide_env_values = true)]
     pub factory_reset: bool,
+    /// Send each board a `time` message after the frames that follow its hello (spec 247 AC-11).
+    #[arg(long, env = "PANELATOR_STUB_TIME", hide_env_values = true)]
+    pub time: bool,
+    /// With --time, the `unix_ms` at the stub's start, 0 to 9007199254740991. Default the host's clock.
+    #[arg(long, value_name = "MS", value_parser = value_parser!(u64).range(0..=9_007_199_254_740_991), env = "PANELATOR_STUB_TIME_START_MS", hide_env_values = true)]
+    pub time_start_ms: Option<u64>,
+    /// With --time, the zone name sent (1 to 64 bytes of A-Z a-z 0-9 / _ + -). Default UTC.
+    #[arg(
+        long,
+        value_name = "NAME",
+        env = "PANELATOR_STUB_TIME_ZONE",
+        hide_env_values = true
+    )]
+    pub time_zone: Option<String>,
+    /// With --time, the POSIX TZ rule sent (1 to 64 bytes, each 0x21 to 0x7e). Default UTC0.
+    #[arg(
+        long,
+        value_name = "RULE",
+        env = "PANELATOR_STUB_TIME_RULE",
+        hide_env_values = true
+    )]
+    pub time_rule: Option<String>,
     /// Level of the logs on stderr: trace, debug, info, warn or error. Default info.
     #[arg(
         long,
@@ -235,6 +257,14 @@ mod tests {
             "--claim-code",
             "--claimed-name",
             "--factory-reset",
+            "--time",
+            "--time-start-ms",
+            "--time-zone",
+            "--time-rule",
+            "PANELATOR_STUB_TIME",
+            "PANELATOR_STUB_TIME_START_MS",
+            "PANELATOR_STUB_TIME_ZONE",
+            "PANELATOR_STUB_TIME_RULE",
             "PANELATOR_STUB_CHALLENGE",
             "PANELATOR_STUB_CLAIM_CODE",
             "PANELATOR_STUB_CLAIMED_NAME",
