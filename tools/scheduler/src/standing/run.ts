@@ -12,7 +12,7 @@ import type {StandingDefinition,StageDefinition} from '../types.ts';
 import type {ParameterStore} from '../parameters/store.ts';
 import {runStage,type StageOutcome} from '../runner/run.ts';
 import {retryDecision,afterFallback,promptTooLong} from '../runner/retry.ts';
-import {modelLimitFallback,planLaunch,quotaParams,readBook,waitAfterLimit} from '../quota/book.ts';
+import {modelLimitFallback,planLaunch,quotaParams,readBook,releaseInFlight,waitAfterLimit} from '../quota/book.ts';
 import {removeWorktree} from '../runner/worktree.ts';
 import {resolveProfile} from '../profiles/resolve.ts';
 import type {StageInput} from '../stages/prompt.ts';
@@ -45,12 +45,19 @@ function lastSuccess(d:StandingDeps,def:StandingDefinition,state:AgentState):str
 /** A repair turn only rewrites JSON it already has; the cap also keeps a session-lost fresh run from a full investigation. */
 const REPAIR_MAX_TURNS=5,REPAIR_MAX_ERRORS=40;
 const repairPrompt=(errors:string[])=>`Your result failed validation:\n${errors.slice(0,REPAIR_MAX_ERRORS).map(e=>`- ${e}`).join('\n')}${errors.length>REPAIR_MAX_ERRORS?`\n- and ${errors.length-REPAIR_MAX_ERRORS} more`:''}\n\nDo not investigate further and call no tools. Return the complete corrected result JSON as your final message, every decision included, changing only what these errors name. Keep your decisions as they are.`;
+/** Spec 260 AC-1: every exit after a `run` decision, a return or a throw, releases the decision's in-flight entry (a started run's stays until it ends). */
 export async function runStandingAgent(d:StandingDeps,def:StandingDefinition,state:AgentState):Promise<void> {
+ const decided:{what:string|null}={what:null};
+ try{await runStandingAgentBody(d,def,state,decided);}
+ finally{if(decided.what!==null)await releaseInFlight(d.paths,{what:decided.what,stage:def.name}).catch((e:Error)=>d.log({kind:'quota-release-failed',agent:def.name,error:e.message}));}
+}
+async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:AgentState,decided:{what:string|null}):Promise<void> {
  const received=state.pending_events;
  const now=d.now(),attempt=state.failures+1,runId=`standing-${def.name}-${attempt}-${now.getTime()}`;
  // Spec 013 AC-7 to AC-9: the quota book decides whether the agent starts now and on which model; a wait starts no run.
  const quota=await quotaParams(d.parameters),what=`agent:${def.name}`;
- const launch=await planLaunch(d.paths,{what,stage:def.name,tier:def.tier,harness:def.harness,model:def.model,fallback:def.fallback,independent:def.independent},quota,now);
+ const launch=await planLaunch(d.paths,{what,stage:def.name,tier:def.tier,harness:def.harness,model:def.model,fallback:def.fallback,independent:def.independent},quota,now,d.log);
+ if(launch.kind==='run')decided.what=what;
  if(launch.kind==='wait') {
   d.log({kind:launch.defer?'quota-defer':'quota-wait',agent:def.name,model:def.model,key:launch.key,until:launch.until,reason:launch.reason,...launch.defer});
   await updateAgentState(d.paths,def.name,s=>({...s,postponed_until:launch.until,summary:`waiting on quota: ${launch.reason}`}));
