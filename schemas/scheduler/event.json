@@ -46,7 +46,9 @@
             "board.changed",
             "firmware.published",
             "firmware.promoted",
-            "firmware.demoted"
+            "firmware.demoted",
+            "quota.limit",
+            "quota.deferred"
           ]
         },
         "issue": {
