@@ -169,9 +169,11 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
   functions; `provision-claim-push` fails on the rig if the record is lost.
 
   *The task's memory* *(agent's call)*. The console task's stack and the
-  dump's buffer are in PSRAM, so the option takes no internal RAM beyond
-  the task's control block: with the stack in internal RAM the portal's
-  access point did not start (section 5).
+  dump's buffer are allocated in PSRAM: with the stack in internal RAM the
+  portal's access point did not start (section 5). This sets no limit on
+  the option's other internal RAM (the task's control block, static data,
+  what reading the console and signalling between the tasks take); that
+  the portal starts in an image with the option is checked by AC-6.
 
 **The harness**
 
