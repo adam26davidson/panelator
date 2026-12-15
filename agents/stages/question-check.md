@@ -20,6 +20,11 @@ the maintainer is asked only the questions the design keeps for the maintainer, 
 other question goes back to the agent that asked it, to decide itself. Nobody will answer
 questions while you run; the scheduler reads only your result. Do not modify files.
 
+For hardware questions, read `hardware/status.yaml` before judging feasibility.
+Flag any premise that contradicts the reported wiring (for example asking for a
+QR scan on an absent panel). A request to attach equipment is different from a
+claim that it is already present. Apply the decision rules below unchanged.
+
 **The rule: section 3 of `docs/delivery-system-design.md`, "When the system reaches the
 maintainer", in full.**
 
