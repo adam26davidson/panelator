@@ -245,6 +245,35 @@ amendment, write the plain mark and say so in the new spec's text. The earlier t
 unchanged after the mark. The new spec may still explain the amendment in its own text; the
 mark points to that explanation. The new spec must link to the spec it marks.
 
+**The tests that pin what the spec changes.** A test that asserts what an earlier criterion
+asks, or the content or behaviour of a file the implementation changes, has to change in the
+implementation PR. The plan takes its file scope from the spec, and the scope gate admits a
+sensitive test file only when the interfaces and files section names it, in the form
+**Sensitive paths in section 4.** below gives. So search for these tests before you write that
+section, and again in any mode in which the run changes what the spec amends or which files
+its implementation changes:
+
+- For every criterion of an earlier spec that the spec amends or supersedes (every mark you
+  write), search the tests for the earlier spec's number, for example
+  `rg -n -i 'spec 106' -g '*.test.*'`, and then search the files that hit for the criterion's
+  number: a test file often names the spec once, in a header comment, and after that only the
+  criterion, as `(AC-7)`.
+- For every existing file the spec has the implementation change, search for the file's name,
+  for example `rg -n 'ci\.yml' tools/ web/`, and, for a source file, find the test files beside
+  it and those that import it.
+- Where a criterion changes a literal that a test could assert (a heading, a line of copy, a
+  step's name, a count, an order), search for that literal.
+
+Search the files named `*.test.*` and `*.spec.*` and the test directories of every part of the
+repository, such as `web/e2e/`, a crate's `tests/` and the `#[cfg(test)]` modules of Rust
+source, not only the package that holds the changed file: a file's test may live in another
+package (the test of `.github/workflows/ci.yml` is `tools/hil/test/workflows.test.ts`). Read
+each hit, and list in the interfaces and files section every test file that holds an assertion
+the spec's change makes false, or that must gain an assertion, as a backticked path written in
+full from the repository root, with the criterion that changes it. A hit that needs no change
+is not listed there. When the spec amends a criterion or changes an existing file and the
+searches find no test to change, the section says so in one sentence.
+
 **The spec's field set.** A status line; `Class:` and `Domain:`; a `Parent:` line naming the
 parent design file; derives-from links to the design-tree or ADR entries it comes from; then
 the sections goal, out of scope, numbered Given/When/Then acceptance criteria, interfaces and
