@@ -7,7 +7,7 @@ menu "Panelator board"
             Which board the image is built for: one header under components/board/boards/.
 
         config PANELATOR_BOARD_DEVKIT_CARRIER_A1
-            bool "devkit_carrier_a1: ESP32-S3-N16R8 devkit in the carrier, revision A1"
+            bool "devkit_carrier_a1: ESP32-S3-N16R8 devkit in the carrier, revisions A1/A2"
     endchoice
 
 endmenu

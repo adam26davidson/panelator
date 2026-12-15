@@ -1,0 +1,18 @@
+Designator,Quantity,Comment,Footprint,Manufacturer,MPN,LCSC Part #,Candidate MPN,Candidate LCSC,Status
+C1,1,10u / 25V,Capacitor_SMD:C_0805_2012Metric,Samsung Electro-Mechanics,CL21A106KAYNNNE,C15850,,,DRAFT selection; not released
+"C2,C3,C5,C6,C7,C8",6,100n / 50V,Capacitor_SMD:C_0603_1608Metric,YAGEO,CC0603KRX7R9BB104,C14663,,,DRAFT selection; not released
+C4,1,1u / 50V,Capacitor_SMD:C_0603_1608Metric,Samsung Electro-Mechanics,CL10A105KB8NNNC,C15849,,,DRAFT selection; not released
+D1,1,1N4148W,Diode_SMD:D_SOD-123,ST(Semtech),1N4148W,C81598,,,DRAFT selection; not released
+F1,1,1A hold PTC,Carrier:LUTE_1206L_3.8x1.8mm_LandPattern,LUTE,1206L100/30NR,C7542958,,,DRAFT selection; not released
+J1,1,DEV LEFT / 21 pins,Carrier:HongCheng_HC-PM254-8.5H-1x21PZ_1x21_P2.54mm_Vertical,Hong Cheng,HC-PM254-8.5H-1x21PZ,C41376160,,,DRAFT selection; not released
+J2,1,DEV RIGHT / 21 pins,Carrier:HongCheng_HC-PM254-8.5H-1x21PZ_1x21_P2.54mm_Vertical,Hong Cheng,HC-PM254-8.5H-1x21PZ,C41376160,,,DRAFT selection; not released
+J3,1,HUB75 PANEL OUT,Carrier:OnShore_302-S161_2x08_P2.54mm_Vertical,BOOMELE(Boom Precision Elec),2.54-2*8P,C3406,,,DRAFT selection; not released
+J4,1,BX-VH3.96-4PLT,Carrier:Bossie_BX-VH3.96-4PLT_1x04_P3.96mm_Vertical_SMD,Bossie,BX-VH3.96-4PLT,C18077853,,,DRAFT selection; not released
+"R1,R2,R3,R4,R5,R6,R7,R8,R9,R10,R11,R12,R13,R14",14,33R,Resistor_SMD:R_0603_1608Metric,UNI-ROYAL,0603WAF330JT5E,C23140,,,DRAFT selection; not released
+"R15,R16,R17,R18,R19,R20,R21,R22,R23,R24,R25,R26,R27,R29,R32,R33",16,10k,Resistor_SMD:R_0603_1608Metric,UNI-ROYAL,0603WAF1002T5E,C25804,,,DRAFT selection; not released
+"R28,R31",2,100k,Resistor_SMD:R_0603_1608Metric,UNI-ROYAL,0603WAF1003T5E,C25803,,,DRAFT selection; not released
+R30,1,27k,Resistor_SMD:R_0603_1608Metric,UNI-ROYAL,0603WAF2702T5E,C22967,,,DRAFT selection; not released
+"U1,U2",2,SN74LVC8T245PWR,Package_SO:TSSOP-24_4.4x7.8mm_P0.65mm,Texas Instruments,SN74LVC8T245PWR,C27643,,,DRAFT selection; not released
+U3,1,LM66100DCKR,Package_TO_SOT_SMD:SOT-363_SC-70-6,Texas Instruments,LM66100DCKR,C2869734,,,DRAFT selection; not released
+U4,1,TPS2553DBVR,Package_TO_SOT_SMD:SOT-23-6,Texas Instruments,TPS2553DBVR,C55266,,,DRAFT selection; not released
+U5,1,TLV810EA29DBZR,Package_TO_SOT_SMD:SOT-23,Texas Instruments,TLV810EA29DBZR,C2864432,,,DRAFT selection; not released

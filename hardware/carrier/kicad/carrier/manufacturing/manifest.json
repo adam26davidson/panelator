@@ -1,0 +1,20 @@
+{
+  "status": "QUOTATION DRAFT: J4 center and all assembler rotations require review",
+  "components": 52,
+  "bom_lines": 16,
+  "sources": {
+    "carrier.kicad_pcb": "5920c326009997f233d33ac768750634b3b3109c41a70bd002da58ef9529a7c5",
+    "carrier.kicad_sch": "4fa38dc01b620a2210cd6391c2baf397d0998a140d2edc88dc502b2c9fe9a4a9",
+    "carrier.kicad_pro": "087a71c01665ac843bca1a5372641d103ff75d11d30dadf8d700f42d1bf7a8df"
+  },
+  "outputs": {
+    "ASSEMBLY-NOTES.md": "49195279e0c91e6136e27c1308fc14bcbe02b8310c076cbde6282c977c00f00c",
+    "assembly-top.pdf": "5c1e038d117b9a5e240d2862c2714c44ddef088156cd33030b29e8e7a325b017",
+    "carrier-A2-bom.csv": "19acad3868e7cffd1b12e0e397c1ff1c3ffa0f395af7b4872a1e4ab8d35e8559",
+    "carrier-A2-cpl-DRAFT.csv": "ca6a499821f846a7e111158949a8dc4f7f859671493030f02533e7289393a8ed",
+    "carrier-A2-gerbers.zip": "6994e29a3b1ecb9c8d2805904b90d547791fe418d063f63815dca0569d337aa6",
+    "drill-report.txt": "a36bb1a1d13c25b421c6ccaec99a56d9d72aed9caa97b7e52a13e83c1af1263a",
+    "native-positions-reference.csv": "10d157a63bbdbf1f864c6dbc2de3daf4bfe79bf6179067fe902aee9da6f9b3bc",
+    "placement-audit.csv": "7e38e2a414a48724843615f492a51441858ba8262c201c45a82bef1e79abcd8b"
+  }
+}

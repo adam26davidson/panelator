@@ -14,7 +14,7 @@ PANELATOR_COMMIT=$(git rev-parse HEAD) firmware/scripts/build.sh
 
 ## Board and panel configuration
 
-`components/board/include/board.h` selects the one board definition through the Kconfig choice `PANELATOR_BOARD`. `boards/devkit_carrier_a1.h` holds all fourteen HUB75 pins and the console UART pins of the ESP32-S3-N16R8 in carrier A1 (also the predecessor's pin-for-pin devkit wiring). Its HUB75 pins are checked against `hardware/README.md`. GPIO48 (B) also drives the devkit RGB LED: do not use that LED. GPIO45 (A) is a strapping pin: configure no pull and drive it only after boot.
+`components/board/include/board.h` selects the one board definition through the Kconfig choice `PANELATOR_BOARD`. `boards/devkit_carrier_a1.h` holds all fourteen HUB75 pins and the console UART pins of the ESP32-S3-N16R8 in carriers A1 and A2 (the board ID remains `devkit_carrier_a1`). Before panel initialization the shared profile waits 500 ms for A2's U5 to release the translators. This does not detect later brownouts. **For A2 USB flashing: switch the panel supply off, unplug J4, use only one USB port, then remove USB before reconnecting J4.** See the [power rules](../hardware/carrier/electrical-review.md). Its HUB75 pins are checked against `hardware/README.md`. GPIO48 (B) also drives the devkit RGB LED: do not use that LED. GPIO45 (A) is a strapping pin: configure no pull and drive it only after boot.
 
 To add a board, add a header under `components/board/boards/`, a Kconfig choice entry, and the selection in `board.h`; keep every pin there. Adapt the board static test and HIL expectations for the selected hardware. Other firmware includes `board.h`, never a GPIO number.
 
@@ -325,7 +325,7 @@ It finds the board, flashes the image, waits for the banner, prints the banner's
 ## What the runner and the board need
 
 - The runner `adam-t480-hil`, registered for `adam26davidson/panelator` with the labels `self-hosted` and `panelator-hil`, running as a user that can run `docker` and open the serial device (group `uucp`), with Node on it. Nothing else: `esptool` and the serial reader run from the pinned image.
-- The test board attached by its UART bridge port (labelled TTL, a CH34x bridge), `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`, and left attached. The harness reaches the board through the bridge only: reset and download mode are its DTR and RTS lines. `PANELATOR_HIL_PORT` overrides the port.
+- The test board attached by its UART bridge port (labelled TTL, a CH34x bridge), `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`, and left attached. **Do not attach an externally powered A2 to this rig.** With A2 on USB leave J4 disconnected and panel power off; firmware telemetry does not establish visible display operation. The harness reaches the board through the bridge only: reset and download mode are its DTR and RTS lines. `PANELATOR_HIL_PORT` overrides the port.
 - The repository's fork pull request approval policy `all_external_contributors`, beside the workflow's own fork rule.
 
 ## Live scenes, calls and module lines, measurement runs (spec 191)

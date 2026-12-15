@@ -5,7 +5,7 @@ blanking, power-state validation, protection sizing and connector fit remain ope
 Earlier entries below preserve superseded decisions chronologically.
 
 Collected hardware observations, user measurements, photographs and remaining
-design steps in [hardware/README.md](../hardware/README.md).
+design steps in [hardware/README.md](../../README.md).
 
 Current agreed architecture: carrier connects to panel HUB75E input through a
 preassembled 16-conductor ribbon cable and sockets the existing ESP32-S3 dev board.

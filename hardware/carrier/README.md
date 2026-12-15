@@ -1,10 +1,15 @@
 # LED panel carrier PCB
 
-Design brief and hardware evidence collected through 2026-09-19.
-An initial [KiCad schematic review draft](kicad/carrier/README.md) now exists,
-with a [PDF](kicad/carrier/review/carrier.pdf) and checked netlist. Power/USB,
-startup and connector decisions remain open. No PCB layout or manufacturing
-release has been produced.
+**Start here: [project status and next-session checklist](manufacturing.md).**
+
+The A2 schematic, routed PCB and
+[draft manufacturing package](manufacturing.md) exist. J3 now selects
+[BOOMELE C3406](j3-replacement.md) on the qualified existing land pattern.
+Latest checks pass with zero ERC/DRC violations, unconnected items or schematic
+mismatches. Electrical measurements are deferred by user decision for the prototype.
+The original placement review missed J4's mounting pads. Only use the
+[corrected package](j4-correction.md); there is no production approval.
+Historical identification notes below retain their original confidence levels.
 
 ## Objective and agreed architecture
 
@@ -31,14 +36,18 @@ The supplied power harness splits into two panel-style plugs. Keep one connected
 to the panel; connect the spare to a matching header on the carrier to supply the
 dev board and buffers. Panel load current stays in the existing harness rather
 than passing through the carrier. Grounds are common through the harness and
-HUB75E. Verify the spare branch's actual wiring and polarity before finalising.
+HUB75E. The spare branch's polarity was checked against photos before ordering
+(2026-09-30, see [connectors](connectors.md#bossie-power-header)).
 
-**USB requirement confirmed:** external 5 V and USB must be supported connected
-simultaneously, including USB programming. No manual unplugging or power-link
-selection as the normal workflow. USB-only must not energize the LED panel.
-The A1 schematic replaces JP1 with a carrier-side reverse-current blocker;
-dev-board USB-host isolation still requires verification. See
-the [power operating cases and design gates](kicad/carrier/README.md).
+**USB requirement updated 2026-09-21:** simultaneous external carrier power and
+USB is out of scope. Disconnect the carrier's J4 power cable before connecting
+one USB port; disconnect USB before reconnecting J4. Switching off the supply
+alone is not the prescribed disconnection. For programming, also switch off the
+panel supply; USB-only powers the controller, not the display. Do not connect
+both dev-board USB ports at once. Onboard USB isolation remains unknown, but
+verification is no longer a prerequisite for this mutually exclusive workflow.
+Keep U3 to block USB power from feeding the carrier buffer rail through DEV_5V.
+See the [power operating cases and design gates](kicad/carrier/README.md).
 
 User preference, updated 2026-09-19: use programmatic/file and CLI operations
 where possible to reduce image/token overhead; use desktop control for tasks
@@ -65,7 +74,7 @@ boards, parts, placement/manual soldering, applicable fixtures, shipping and
 tax are additional. Exact connector choices may require Standard even with
 single-side placement. An underside through-hole connector needs an actual
 process quote; do not assume it incurs a full second SMT pass. Recheck prices
-when quoting. No purchase or assembler commitment has been made.
+when quoting. Historical prices are not a live quote.
 
 See [connector research and schematic preparation](design-preparation.md) for
 candidate parts, remaining fit checks and the draft socket-to-panel net map.
@@ -127,7 +136,6 @@ for this particular board before deciding its power circuit.
 
 ## Dev-board header layout
 
-[Saved seller pinout](reference/dev-board-pinout.png) ([original AVIF](reference/dev-board-pinout.avif)).
 [Source image](https://ae-pic-a1.aliexpress-media.com/kf/Se0bcbcfdc2db4b03b0596ef2ce6e7a1bx.jpg_960x960q75.jpg_.avif),
 supplied and checked on 2026-09-19.
 
@@ -193,7 +201,8 @@ this table records header connectivity only. Socket part selection remains open.
 - User reports generic supply label: **AC input 110/220 V ±15%; DC output
   5 V, 15 A; 75 W**. This is a label transcription, not a measured output or
   verified model specification. Carrier uses only its 5 V DC output.
-  Connector/harness current ratings and spare-plug polarity remain unverified.
+  Connector/harness current ratings remain unverified; spare-plug polarity was
+  derived from photos and the header drawing on 2026-09-30.
 - Plan local overcurrent protection for the lower-current carrier branch;
   select its rating after calculating dev-board and buffer demand. The supply's
   15 A capacity is not the intended carrier current or its protection rating.
@@ -201,12 +210,13 @@ this table records header connectivity only. Socket part selection remains open.
 Preferred SMT power-header candidate: **Bossie BX-VH3.96-4PLT / C18077853**.
 See [candidate verification notes](design-preparation.md). Manufacturer drawing
 is saved and reviewed; user confirms both Economic and Standard PCBA eligibility.
-Exact cable fit/polarity and stock at order time remain to be checked.
+Polarity was checked against photos on 2026-09-30 and the part was ordered;
+physical cable fit is a prototype acceptance item.
 
 ## Existing signal mapping
 
-GPIO values checked against [main.cpp](../firmware/src/main.cpp); HUB75 pin
-numbers are from [firmware README](../firmware/README.md). Verify physical
+GPIO values checked against [the board definition](../../firmware/components/board/boards/devkit_carrier_a1.h); HUB75 pin
+numbers are from [the hardware table](../README.md#pin-mapping). Verify physical
 connector numbering/viewing direction and ribbon-cable continuity before routing.
 The carrier connector is a top-side male output header, not an underside socket.
 
@@ -232,11 +242,10 @@ The carrier connector is a top-side male output header, not an underside socket.
 ## Proposed electrical design — not yet validated
 
 - Preserve existing GPIO mapping unless electrical review requires a change.
-- Two 8-channel 3.3 V-to-5 V buffers, now SN74AHCT541 candidates, for 14 signals.
-  A1 replaces the earlier AHCT245 choice to tolerate powered MCU inputs when
-  buffer power is off during USB-only programming.
-  Verify panel requirements, boot behaviour, direction/enables, unused inputs,
-  power sequencing and ESP32 strapping-pin interactions.
+- Two SN74LVC8T245PWR dual-supply translators for 14 signals. A2 adds
+  specified power-off isolation, a DEV_3V3 supervisor and independent panel-OE
+  bias. The TPS2553 limits carrier current ahead of the LM66100; F1 is selected.
+  See [A2 electrical review](electrical-review.md) for the operating limits.
 - Decoupling, appropriate input protection, test points and panel blanking at boot.
 - Supply the dev board through its verified power input; establish a safe USB
   programming arrangement without backfeeding. Do not infer the clone's circuit
@@ -246,35 +255,24 @@ The carrier connector is a top-side male output header, not an underside socket.
 
 ## Next steps and completion gates
 
-1. **Finish hardware identification:** identify the power header from the supplied
-   photos and dimensional drawings; verify spare-plug polarity; obtain dev-board
-   underside/power-circuit evidence and HUB75 mating geometry/pin orientation.
-   Supply rating, dev-board link and power mating-face photos have been supplied.
-2. **Choose carrier mounting and cable length:** establish available board area,
-   mounting/support points, underside clearance and ribbon/power cable routing.
-   Detailed measurements around the panel input are no longer a prerequisite
-   for a direct mating fit. Measure ribs/inserts if mounting on the panel frame.
-   A scan is optional.
-3. **Choose assembler and available parts:** verify it can source and install
-   both sockets, top-side HUB75 male header and power header, including
-   through-hole assembly as required. All component bodies must be on one side. JLCPCB is a candidate, not yet selected.
-   Establish budget, quantity and delivery destination before comparing quotes.
-4. **Set up KiCad/computer use and create schematic:** review pin mapping, supply
-   paths, logic levels and startup behaviour; run electrical-rule checks.
-5. **Place and route:** enforce top-side-only component placement; keep USB
-   and antenna clear, add mechanical support, review 3D fit and a 1:1 print.
-   Run design-rule checks and independently verify connector footprints.
-6. **Prepare reviewable manufacturing package:** editable KiCad project, schematic
-   PDF, board renders, Gerbers/drills, BOM with exact manufacturer/assembler part
-   IDs, placement files and assembly notes. Resolve all unexplained rule errors
-   and review assembler orientation previews. User approves final order/cost.
-7. **Prototype validation:** fit, polarity/continuity, controlled initial power-up,
-   boot/reset, USB arrangement, Wi-Fi and display operation. Validate before
-   ordering a larger batch.
+1. Physical fit/polarity: user accepted on 2026-09-24 for routing; no additional
+   measurement values were supplied. Retain the documented dimensions and actual
+   assembled-height requirements for the printed back assembly.
+2. PCB routing: completed as a checked design review; see [routing.md](routing.md).
+3. Electrical acceptance: complete the load/headroom, power-state, startup and
+   ribbon checks in [electrical-review.md](electrical-review.md).
+4. Manufacturing preparation: confirm stack-up and assembly eligibility/stock,
+   then export Gerbers/drills, production BOM, placement files and assembly notes.
+5. Prototype order: establish quantity, budget and delivery details; review
+   assembler orientation previews and the complete quote. User approves the order.
+6. Prototype validation: test fit, continuity, controlled power-up, boot/reset,
+   USB operation, Wi-Fi and display before ordering a larger batch.
 
 ## References
 
-- [TI SN74AHCT541](https://www.ti.com/product/SN74AHCT541) — current buffer candidate
+- [TI SN74LVC8T245](https://www.ti.com/product/SN74LVC8T245) — A2 translators
+- [TI TPS2553](https://www.ti.com/product/TPS2553) — carrier current limiter
+- [TI TLV810E](https://www.ti.com/product/TLV810E) — DEV_3V3 supervisor
 - [TI LM66100](https://www.ti.com/product/LM66100) — current reverse-current blocker
 - [JLCPCB assembly FAQ](https://jlcpcb.com/help/article/pcb-assembly-faqs)
 - [Official Espressif DevKitC-1 guide](https://documentation.espressif.com/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html)

@@ -94,6 +94,25 @@ describe("hardware/ (spec 119)", () => {
     }
   });
 
+  it("keeps the A2 sources and quotation files together at their recorded hashes", () => {
+    const project = "hardware/carrier/kicad/carrier";
+    const pkg = `${project}/manufacturing`;
+    const manifest = JSON.parse(read(`${pkg}/manifest.json`)) as {
+      sources: Record<string, string>;
+      outputs: Record<string, string>;
+    };
+    expect(Object.keys(manifest.sources).sort()).toEqual(["carrier.kicad_pcb", "carrier.kicad_pro", "carrier.kicad_sch"]);
+    expect(Object.keys(manifest.outputs)).toEqual(expect.arrayContaining([
+      "carrier-A2-gerbers.zip", "carrier-A2-bom.csv", "carrier-A2-cpl-DRAFT.csv", "placement-audit.csv", "ASSEMBLY-NOTES.md",
+    ]));
+    for (const [dir, hashes] of [[project, manifest.sources], [pkg, manifest.outputs]] as const) {
+      for (const [file, hash] of Object.entries(hashes)) {
+        expect(createHash("sha256").update(readFileSync(path(`${dir}/${file}`))).digest("hex"), file).toBe(hash);
+      }
+    }
+    expect(read(`${pkg}/ASSEMBLY-NOTES.md`)).toBe(read("hardware/carrier/assembly-notes.md"));
+  });
+
   it("leaves out other parties' files and the placeholder", () => {
     for (const file of [
       "hardware/carrier/reference/C18077853.pdf",
