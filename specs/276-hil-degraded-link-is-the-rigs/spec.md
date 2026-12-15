@@ -251,6 +251,24 @@ and `tools/README.md`.
 Not changed: the workflow file of the hil check, the relay stub and
 everything under firmware/.
 
+Commands, outbound calls and listeners:
+
+- **One new command.** The harness runs `ss` on the rig's host, spawned
+  from `tools/hil/src/link.ts` once a second while it samples (AC-2), with a
+  fixed argument array and no shell string: `-H`, `-t`, `-i`, `-n`, `state`,
+  `established`, `sport`, `=`, `:<port>`, each one element. The only value
+  that varies is the port, the `port` of the rig network file, which the
+  harness accepts only as an integer from 1 to 65535 (spec 182 AC-17).
+- **The `host` figure runs no command.** The harness finds the interface
+  that holds the rig network file's `host` address with Node's
+  `os.networkInterfaces()`, and takes it as wireless when the interface's
+  directory under /sys/class/net/ has a wireless entry. The address is not
+  written to the result or the log.
+- **One new outbound call site.** The scheduler's verify calls the existing
+  `gh.rerunWorkflowRun` for a `rig` result (AC-8). Neither the harness nor
+  the scheduler makes any other new outbound call.
+- **No new network listener.**
+
 ## 5. Verification
 
 `pnpm test:affected`, which runs the whole `pnpm test` for this diff (it
