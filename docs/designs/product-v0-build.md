@@ -263,7 +263,7 @@ changed through the backend's API.
 - `specs/241-web-login-and-boards/spec.md` (issue #445)
 - `specs/248-web-board-timezone/spec.md` (issue #996)
 - `specs/249-editor-preview-in-board-timezone/spec.md` (issue #1091)
-- `specs/246-hil-provision-claim-push/spec.md` (issue #446)
+- `docs/designs/hil-provision-claim-push.md` (issue #446)
 - planned: abi-fonts-and-host-animations
   title: Widget ABI 0.2: Unifont, truffle-shuffle and the host's scroll and fade
   brief: Milestone 4 (product spec 3.2, 3.3). Add to the ABI document, the Rust SDK, the Rust test host
@@ -274,7 +274,7 @@ changed through the backend's API.
     version rises. The spec states what a scrolled line and a Unifont line cost against the 5500 µs budget
     on the test host's counts. The device and the browser are `firmware-fonts-and-host-animations` and
     `simulator-fonts-animations-storage-and-logs`.
-  after: specs/246-hil-provision-claim-push/spec.md
+  after: docs/designs/hil-provision-claim-push.md
   class: class:product
 - planned: abi-widget-storage-and-logs
   title: Widget ABI: the per-placement key-value store and the log import
@@ -307,7 +307,7 @@ changed through the backend's API.
     app an API to read them and to follow them live; this is the backend's first live channel to the
     browser, and later children reuse it. A widget error stays until the next apply clears it. The board's
     side is `firmware-widget-storage-logs-and-overruns`, the screens are `web-widget-logs-and-errors`.
-  after: specs/246-hil-provision-claim-push/spec.md
+  after: docs/designs/hil-provision-claim-push.md
   class: class:product
 - planned: firmware-widget-storage-logs-and-overruns
   title: Firmware: the key-value store, widget logs, and a widget disabled after repeated overruns
@@ -352,7 +352,7 @@ changed through the backend's API.
     the assets an applied screen names before its config push and again on reconnect when the board lacks
     them, and tells the board which to drop. Delete-account and a released claim remove the board's assets.
     The budget ladder's transcoding stop is `backend-shared-budget`.
-  after: specs/246-hil-provision-claim-push/spec.md
+  after: docs/designs/hil-provision-claim-push.md
   class: class:product
 - planned: firmware-assets
   title: Firmware: assets received over the relay, kept in LittleFS and blitted by name
