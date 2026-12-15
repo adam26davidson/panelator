@@ -64,6 +64,23 @@ describe("the check run (AC-10)", () => {
     expect(result).toMatchObject({ outcome: "pass", kind: "pr", sha: SHA, run_id: 77 });
   });
 
+  it("hands the probe and the host reader to the run, and the result carries the link (spec 276 AC-2, AC-6)", async () => {
+    const t = setup([bootLines(SHA)]);
+    const ports: number[] = [];
+    t.deps.linkProbe = async (port) => {
+      ports.push(port);
+      return { rtt_ms: 4, bytes_sent: 1000 * ports.length, bytes_retrans: 0 };
+    };
+    t.deps.hostKind = () => "wired";
+    expect(await main(["run", ...t.flags, "--build-dir", makeBuild(), "--relay-stub", "stub"], t.deps)).toBe(0);
+    const result = JSON.parse(readFileSync(join(t.dir, "hil-result.json"), "utf8")) as HilResult;
+    expect(schemaErrors(result)).toBeNull();
+    expect(new Set(ports)).toEqual(new Set([8443]));
+    expect(result.link).toMatchObject({ host: "wired", rssi: -51, rtt_ms_max: 4 });
+    expect(result.link!.samples).toBeGreaterThan(0);
+    expect(JSON.stringify(result.link)).not.toContain("8443");
+  });
+
   it.each([
     ["fail", [[]], MAIN_SHA],
   ])("completes with conclusion failure and exit 1 for %s", async (_name, scripts) => {

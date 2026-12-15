@@ -68,18 +68,39 @@ export interface ProvisioningExpected {
   held_tolerance_ms: number;
 }
 
+/** What counts as a link-degraded span (spec 276 AC-3). */
+export interface LinkExpected {
+  retrans_share: number;
+  rtt_ms: number;
+  settle_s: number;
+}
+
 export type Mode = "interp" | "aot";
 
 export interface BoardConfig {
-  expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected; screens: ScreensExpected; provisioning: ProvisioningExpected };
+  expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected; screens: ScreensExpected; provisioning: ProvisioningExpected; link: LinkExpected };
   port_prefixes: string[];
   /** The spike measurement (spec 191 AC-7, AC-8). */
   spike: { window_s: number };
-  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number; auth: number; reset: number };
+  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number; auth: number; reset: number; link: number };
 }
 
 export function loadConfig(path = new URL("../board.json", import.meta.url)): BoardConfig {
-  return JSON.parse(readFileSync(path, "utf8")) as BoardConfig;
+  const config = JSON.parse(readFileSync(path, "utf8")) as BoardConfig;
+  checkLink(config);
+  return config;
+}
+
+/** The link figures must be numbers in range (spec 276 AC-3); the error names the field. */
+function checkLink(config: BoardConfig): void {
+  const link = config.expected?.link as Partial<Record<keyof LinkExpected, unknown>> | undefined;
+  const need = (name: string, value: unknown, ok: (n: number) => boolean, what: string): void => {
+    if (typeof value !== "number" || !Number.isFinite(value) || !ok(value)) throw new Error(`board.json: ${name} must be a number ${what}`);
+  };
+  need("expected.link.retrans_share", link?.retrans_share, (n) => n > 0 && n < 1, "above 0 and below 1");
+  need("expected.link.rtt_ms", link?.rtt_ms, (n) => n > 0, "above 0");
+  need("expected.link.settle_s", link?.settle_s, (n) => n > 0, "above 0");
+  need("timeouts_s.link", config.timeouts_s?.link, (n) => n > 0, "above 0");
 }
 
 /** The repository the harness runs from. */

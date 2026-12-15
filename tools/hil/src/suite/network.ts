@@ -5,6 +5,7 @@ import {
   CONNECTED_PATTERN, CONFORMANCE_PATTERN, NET_PATTERN, PANEL_PATTERN, parseBanner, parseNet, parseStatus, parseTasks, PLACEMENT_PATTERN,
   RUNTIME_PATTERN, STATUS_PATTERN, TASKS_PATTERN, WIFI_UP_PATTERN, type Status,
 } from "../lines.ts";
+import { figuresText, linkDegraded, spanFigures } from "../link.ts";
 import type { Stub } from "../relay-stub.ts";
 import { bannerAt, lineIndex, seenAt } from "./find.ts";
 import { strictFaults } from "./frame-rate.ts";
@@ -32,16 +33,24 @@ const stateOf = (board: Board): State => {
   return state;
 };
 
-class Failed extends Error {}
+class Failed extends Error {
+  /** Set when the rig's link explains the failure (spec 276). */
+  link: boolean;
+  constructor(message: string, link = false) {
+    super(message);
+    this.link = link;
+  }
+}
 const check = (ok: boolean, message: string): void => {
   if (!ok) throw new Failed(message);
 };
 
 /** A failure carries the lines seen and the stubs' events. */
-function failure(board: Board, message: string): TestOutcome {
+function failure(board: Board, message: string, link = false): TestOutcome {
   const lines = board.lines().filter((l) => /panelator (net|wifi|relay|tasks|status) /.test(l)).slice(-QUOTED_LINES);
   const events = stateOf(board).stubs.flatMap((s) => s.events()).slice(-QUOTED_EVENTS).map((e) => JSON.stringify(e));
-  return { status: "fail", message: `${message}\nlines: ${lines.join(" | ") || "none"}\nstub events: ${events.join(" ") || "none"}` };
+  const text = `${message}\nlines: ${lines.join(" | ") || "none"}\nstub events: ${events.join(" ") || "none"}`;
+  return link ? { status: "fail", message: text, cause: "link" } : { status: "fail", message: text };
 }
 
 const test = (name: string, body: (board: Board, relay: BoardRelay) => Promise<TestOutcome>): HilTest => ({
@@ -52,7 +61,7 @@ const test = (name: string, body: (board: Board, relay: BoardRelay) => Promise<T
     try {
       outcome = await body(board, board.relay);
     } catch (e) {
-      outcome = failure(board, e instanceof Error ? e.message : String(e));
+      outcome = failure(board, e instanceof Error ? e.message : String(e), e instanceof Failed && e.link);
     }
     stateOf(board).ended.set(name, { status: outcome.status, lines: board.lines().length });
     return outcome;
@@ -192,6 +201,7 @@ export const relayConnect = test("relay-connect", async (board, relay) => {
   check(await impostor.exited(EVENT_WITHIN_MS), "the impostor did not stop on SIGTERM");
   mark = board.lines().length;
   const stub = await start(board, relay);
+  board.link.start(relay.port); // the samples of the stub's connection (spec 276 AC-2)
   await expectLine(board, CONNECTED_PATTERN, mark, relay_connect, "relay state=connected line");
   check((await stub.waitForEvent("connected", EVENT_WITHIN_MS)) !== null, "the stub emitted no connected");
   stateOf(board).connected = stub;
@@ -201,34 +211,31 @@ export const relayConnect = test("relay-connect", async (board, relay) => {
 /** A CBOR byte string of `size` bytes with its head. */
 const framed = (size: number): number => size + (size < 24 ? 1 : size < 256 ? 2 : size < 65536 ? 3 : 5);
 
-export const relayTraffic = test("relay-traffic", async (board) => {
-  const stub = stateOf(board).connected;
-  if (!stub) return { status: "skip", message: "the board did not connect to the stub" };
-  const { expected, timeouts_s } = board.config;
-  const { down_rate, down_size, up_rate, up_size, rate_tolerance } = expected.relay;
-  // The last connected line: relay-connect's.
-  const connectedAt = board.lines().findLastIndex((l) => CONNECTED_PATTERN.test(l));
-  let previous = await statusFrom(board, (await statusFrom(board, connectedAt + 1)).at + 1);
-  const deadline = board.now() + timeouts_s.reconnect * 1000;
-  let window: Window;
-  for (;;) {
-    const next = await statusFrom(board, previous.at + 1);
-    if (previous.status.net === "up" && next.status.net === "up" && previous.status.connects === next.status.connects) {
-      window = { first: previous.status, second: next.status, both: `${previous.line} | ${next.line}` };
-      break;
-    }
-    check(board.now() < deadline, `no window with net=up and connects unchanged within ${timeouts_s.reconnect} s`);
-    previous = next;
-  }
-  const { first, second, both } = window;
+/** A fault of a status window; a rate fault is one a slow path produces (spec 276 AC-4). */
+interface Fault {
+  text: string;
+  rate?: true;
+}
+
+/** The faults of a window's two status lines, in the order they are told. */
+function statusFaults(board: Board, w: Window): Fault[] {
+  const { down_rate, down_size, up_rate, rate_tolerance } = board.config.expected.relay;
+  const { first, second } = w;
   const seconds = second.uptime_s - first.uptime_s - 1;
   const rose = (field: "rx" | "rx_bytes" | "rx_malformed" | "tx"): number => second[field]! - first[field]!;
-  const wrong: string[] = [];
+  const faults: Fault[] = [];
   const least = (rate: number): number => (1 - rate_tolerance) * rate * seconds;
-  if (rose("rx") < least(down_rate)) wrong.push(`rx rose by ${rose("rx")}, at least ${Math.ceil(least(down_rate))}`);
-  if (rose("rx_malformed") !== 0) wrong.push(`rx_malformed rose by ${rose("rx_malformed")}`);
-  if (rose("rx_bytes") !== framed(down_size) * rose("rx")) wrong.push(`rx_bytes rose by ${rose("rx_bytes")}, not ${framed(down_size)} a frame`);
-  if (rose("tx") < least(up_rate)) wrong.push(`tx rose by ${rose("tx")}, at least ${Math.ceil(least(up_rate))}`);
+  if (rose("rx") < least(down_rate)) faults.push({ text: `rx rose by ${rose("rx")}, at least ${Math.ceil(least(down_rate))}`, rate: true });
+  if (rose("rx_malformed") !== 0) faults.push({ text: `rx_malformed rose by ${rose("rx_malformed")}` });
+  if (rose("rx_bytes") !== framed(down_size) * rose("rx")) faults.push({ text: `rx_bytes rose by ${rose("rx_bytes")}, not ${framed(down_size)} a frame` });
+  if (rose("tx") < least(up_rate)) faults.push({ text: `tx rose by ${rose("tx")}, at least ${Math.ceil(least(up_rate))}`, rate: true });
+  return faults;
+}
+
+/** The faults of the stub's counts and of what the board's screen did: judged for the window that is judged in the end. */
+function otherFaults(board: Board, stub: Stub, second: Status): string[] {
+  const { up_size } = board.config.expected.relay;
+  const wrong: string[] = [];
   const stats = stub.events().findLast((e) => e.event === "stats");
   if (!stats) {
     wrong.push("the stub emitted no stats");
@@ -248,8 +255,55 @@ export const relayTraffic = test("relay-traffic", async (board) => {
   // Filler is no screen: it adds no screen line and no push_refused (spec 224 AC-6).
   if (second.push_refused !== undefined && second.push_refused !== 0) wrong.push(`push_refused is ${second.push_refused}`);
   if (board.lines().some((l) => /panelator screen source=push state=refused /.test(l))) wrong.push("the board refused a screen: filler is not one");
-  check(wrong.length === 0, `${wrong.join("; ")}: ${both}`);
-  return passed(await judgeRendering(board, [window]));
+  return wrong;
+}
+
+export const relayTraffic = test("relay-traffic", async (board) => {
+  const stub = stateOf(board).connected;
+  if (!stub) return { status: "skip", message: "the board did not connect to the stub" };
+  const { timeouts_s } = board.config;
+  const limits = board.config.expected.link;
+  // The last connected line: relay-connect's.
+  const connectedAt = board.lines().findLastIndex((l) => CONNECTED_PATTERN.test(l));
+  let previous = await statusFrom(board, (await statusFrom(board, connectedAt + 1)).at + 1);
+  let searchDeadline = board.now() + timeouts_s.reconnect * 1000;
+  let firstEnd: number | undefined;
+  for (;;) {
+    // The next window with net=up and connects unchanged.
+    let window: Window;
+    let from: number;
+    let to: number;
+    for (;;) {
+      const next = await statusFrom(board, previous.at + 1);
+      const qualifies = previous.status.net === "up" && next.status.net === "up" && previous.status.connects === next.status.connects;
+      if (qualifies) {
+        window = { first: previous.status, second: next.status, both: `${previous.line} | ${next.line}` };
+        from = board.arrivedAt(previous.at);
+        to = board.arrivedAt(next.at);
+        previous = next;
+        break;
+      }
+      check(board.now() < searchDeadline, `no window with net=up and connects unchanged within ${timeouts_s.reconnect} s`);
+      previous = next;
+    }
+    const faults = statusFaults(board, window);
+    const { both } = window;
+    const rateOnly = faults.length > 0 && faults.every((f) => f.rate);
+    if (rateOnly && linkDegraded(board.link.samples(), from, to, limits)) {
+      // The link carried too little of this span: pass it over, for at most timeouts_s.link seconds from the first window's end.
+      firstEnd ??= to;
+      if (to - firstEnd >= timeouts_s.link * 1000) {
+        throw new Failed(
+          `link degraded: ${faults.map((f) => f.text).join("; ")}: ${both}; ${figuresText(spanFigures(board.link.samples(), from, to))}`, true,
+        );
+      }
+      searchDeadline = board.now() + timeouts_s.reconnect * 1000;
+      continue;
+    }
+    const wrong = [...faults.map((f) => f.text), ...otherFaults(board, stub, window.second)];
+    check(wrong.length === 0, `${wrong.join("; ")}: ${both}`);
+    return passed(await judgeRendering(board, [window]));
+  }
 });
 
 export const relayReconnect = test("relay-reconnect", async (board, relay) => {
@@ -258,13 +312,29 @@ export const relayReconnect = test("relay-reconnect", async (board, relay) => {
   if (!stub) return { status: "skip", message: "the board did not connect to the stub" };
   const { expected, timeouts_s } = board.config;
   const began = board.lines().length;
+  const limits = expected.link;
+  const settleMs = limits.settle_s * 1000;
+
+  // The close is judged on a settled link: wait for one, for at most timeouts_s.link seconds, then close whether it settled or not.
+  const settleBy = board.now() + timeouts_s.link * 1000;
+  while (linkDegraded(board.link.samples(), board.now() - settleMs, board.now(), limits) && board.now() < settleBy) {
+    await board.waitForLine(/(?!)/, 1000);
+  }
 
   // An announced close.
   let mark = board.lines().length;
+  const closeWhat = "relay state=closed reason=peer_closed code=1001 line";
+  const sentAt = board.now();
   stub.signal("SIGTERM");
-  const closedAt = await expectLine(
-    board, /panelator relay state=closed reason=peer_closed code=1001 /, mark, CLOSE_WITHIN_S, "relay state=closed reason=peer_closed code=1001 line",
-  );
+  const closedAt = await lineIndex(board, /panelator relay state=closed reason=peer_closed code=1001 /, mark, sentAt + CLOSE_WITHIN_S * 1000);
+  if (closedAt < 0) {
+    const missing = `no ${closeWhat} within ${CLOSE_WITHIN_S} s`;
+    const [from, to] = [sentAt - settleMs, sentAt + CLOSE_WITHIN_S * 1000];
+    if (linkDegraded(board.link.samples(), from, to, limits)) {
+      throw new Failed(`link degraded: ${missing}; ${figuresText(spanFigures(board.link.samples(), from, to))}`, true);
+    }
+    throw new Failed(missing);
+  }
   check(await stub.exited(EVENT_WITHIN_MS), "the stub did not stop on SIGTERM");
   // Reads on for as long as the stub is down: nothing matches this pattern.
   await board.waitForLine(/(?!)/, expected.relay.down_s * 1000);

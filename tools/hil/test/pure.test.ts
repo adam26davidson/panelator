@@ -1,12 +1,14 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parseBanner, parseStatus } from "../src/lines.ts";
 import { acquireLock, LockTimeout, type Clock } from "../src/lock.ts";
 import { readLastGood, storeLastGood, cacheDir } from "../src/last-good.ts";
 import { findPort } from "../src/port.ts";
 import { fitSummary, completeCheck, summaryOf, CheckError, type CheckApi } from "../src/check.ts";
+import { loadConfig } from "../src/config.ts";
 import { consoleMarker, CUT_LINE, cutLog, emptyBoard, fitResult, OUTPUT_LIMIT, schemaErrors, type HilResult } from "../src/result.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -323,5 +325,33 @@ describe("a rig result (spec 276 AC-6, AC-7)", () => {
     };
     await completeCheck(a, 1, base());
     expect(body).toMatchObject({ conclusion: "failure", output: { title: "hil: rig" } });
+  });
+});
+
+describe("the link configuration (spec 276 AC-3)", () => {
+  const withBoard = (edit: (c: any) => void) => {
+    const dir = tmp();
+    const config = JSON.parse(readFileSync(new URL("../board.json", import.meta.url), "utf8"));
+    edit(config);
+    const path = join(dir, "board.json");
+    writeFileSync(path, JSON.stringify(config));
+    return () => loadConfig(pathToFileURL(path));
+  };
+  it("has the first values", () => {
+    const c = loadConfig();
+    expect(c.expected.link).toEqual({ retrans_share: 0.02, rtt_ms: 500, settle_s: 3 });
+    expect(c.timeouts_s.link).toBe(120);
+  });
+  it.each([
+    ["expected.link.retrans_share", (c: any) => { c.expected.link.retrans_share = 0; }],
+    ["expected.link.retrans_share", (c: any) => { c.expected.link.retrans_share = 1; }],
+    ["expected.link.retrans_share", (c: any) => { c.expected.link.retrans_share = "0.1"; }],
+    ["expected.link.rtt_ms", (c: any) => { c.expected.link.rtt_ms = 0; }],
+    ["expected.link.settle_s", (c: any) => { delete c.expected.link.settle_s; }],
+    ["expected.link.retrans_share", (c: any) => { delete c.expected.link; }],
+    ["timeouts_s.link", (c: any) => { c.timeouts_s.link = -1; }],
+    ["timeouts_s.link", (c: any) => { delete c.timeouts_s.link; }],
+  ])("refuses a bad %s", (field, edit) => {
+    expect(withBoard(edit)).toThrow(field);
   });
 });

@@ -273,8 +273,11 @@ export class FakeStub implements Stub {
   events = () => this.list;
   waitForEvent = async (name: string, _ms: number, after?: StubEvent) =>
     this.list.slice(after === undefined ? 0 : this.list.indexOf(after) + 1).find((e) => e.event === name) ?? null;
+  /** Called with each signal, for a test that wants the time it came. */
+  onSignal?: (s: StubSignal, stub: FakeStub) => void;
   signal = (s: StubSignal) => {
     this.signals.push(s);
+    this.onSignal?.(s, this);
   };
   exited = async () => this.signals.some((s) => s !== "SIGSTOP");
 }
@@ -290,6 +293,8 @@ export class FakeRelay implements RelayRig {
   version = `0.0.0-dev+g${SHA}`;
   /** Events a stub does not emit. */
   silent: string[] = [];
+  /** Given to every stub started. */
+  onSignal?: (s: StubSignal, stub: FakeStub) => void;
   /** What genCert writes as ca.pem. */
   ca = "-----BEGIN X-----\nfake\n-----END X-----\n";
   async genCert(dir: string) {
@@ -317,6 +322,7 @@ export class FakeRelay implements RelayRig {
           { event: "stats", conn: 1, ...this.stats },
         ];
     const stub = new FakeStub(options, events.filter((e) => !this.silent.includes(e.event)));
+    if (this.onSignal) stub.onSignal = this.onSignal;
     this.stubs.push(stub);
     return stub;
   }

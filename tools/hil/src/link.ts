@@ -1,6 +1,8 @@
 // The rig's link as the host kernel sees the stub's TCP connection (spec 276): the probe, the samples it gives and
 // the rule that says whether a stretch of the run was link-degraded.
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 
 /** What the probe reads of one connection. */
 export interface LinkReading {
@@ -79,7 +81,14 @@ export class LinkSampler {
   private port: number | null = null;
   private nextAt = 0;
   private kept: LinkSample[] = [];
-  constructor(private probe: LinkProbe | undefined, private now: () => number, private everyMs = 1000) {}
+  private probe: LinkProbe | undefined;
+  private now: () => number;
+  private everyMs: number;
+  constructor(probe: LinkProbe | undefined, now: () => number, everyMs = 1000) {
+    this.probe = probe;
+    this.now = now;
+    this.everyMs = everyMs;
+  }
 
   /** Starts sampling the connection of this local port; nothing happens without a probe. */
   start(port: number): void {
@@ -175,3 +184,28 @@ export function summarize(all: readonly LinkSample[]): SpanFigures {
   }
   return { samples: all.length, bytes_sent: sent, bytes_retrans: retrans, rtt_ms_max: all.length ? Math.max(...all.map((x) => x.rtt_ms)) : null };
 }
+
+export type HostKind = "wifi" | "wired" | "unknown";
+
+/** What hostKind reads of the machine; the tests give their own. */
+export interface HostProbe {
+  interfaces(): Record<string, readonly { address: string }[] | undefined>;
+  exists(path: string): boolean;
+}
+
+/** Whether the interface that holds `address` is a wireless one. Runs no command; the address is not kept. */
+export function hostKind(address: string, probe: HostProbe): HostKind {
+  try {
+    for (const [name, addrs] of Object.entries(probe.interfaces())) {
+      if (!addrs?.some((a) => a.address === address)) continue;
+      if (!/^[A-Za-z0-9_.:-]+$/.test(name)) return "unknown";
+      return probe.exists(`/sys/class/net/${name}/wireless`) ? "wifi" : "wired";
+    }
+  } catch {
+    // unknown
+  }
+  return "unknown";
+}
+
+/** The real machine's interfaces. */
+export const realHostProbe: HostProbe = { interfaces: () => networkInterfaces(), exists: existsSync };

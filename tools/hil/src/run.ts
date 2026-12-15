@@ -8,16 +8,39 @@ import type { BoardConfig, Mode } from "./config.ts";
 import { readFlasherArgs } from "./flasher-args.ts";
 import type { ExtraImage } from "./flasher.ts";
 import { readLastGood, storeLastGood } from "./last-good.ts";
-import { parseBanner, parseStatus, STATUS_PATTERN, type Banner, type Status } from "./lines.ts";
+import { hostKind, realHostProbe, summarize, type HostKind, type LinkProbe } from "./link.ts";
+import { parseBanner, parseStatus, parseWifi, STATUS_PATTERN, type Banner, type Status } from "./lines.ts";
 import { acquireLock, LockTimeout, type Clock } from "./lock.ts";
 import { netFilePath, readNetFile, redactor, secretsOf, writeNvsImage, type NvsGenerator } from "./net-config.ts";
 import { nvsPartition } from "./partition-table.ts";
 import { findPort, type PortDeps } from "./port.ts";
 import type { RelayRig } from "./relay-stub.ts";
 import { restoreLastGood, type Hardware } from "./restore.ts";
-import { consoleMarker, cutLog, emptyBoard, restoredLine, restoreFailedLine, RESTORE_LOG_LIMIT, tailCut, type BoardFields, type HilResult, type Kind, type Outcome, type TestResult } from "./result.ts";
+import { consoleMarker, cutLog, emptyBoard, restoredLine, restoreFailedLine, RESTORE_LOG_LIMIT, tailCut, type BoardFields, type HilResult, type Kind, type Outcome, type LinkSummary, type TestResult } from "./result.ts";
 import type { SerialSession } from "./serial.ts";
 import { suite, type HilTest } from "./suite/index.ts";
+
+/** What the run knows when it stops before it can say more. */
+interface Partial_ {
+  board: BoardFields;
+  /** The link's summary of a run with a relay rig, set once the suite ended (spec 276 AC-6). */
+  link?: LinkSummary;
+}
+
+/** The result with the run's link summary, when the suite got far enough to have one. */
+function withLink(result: HilResult, partial: Partial_): HilResult {
+  return partial.link && result.link === undefined ? { ...result, link: partial.link } : result;
+}
+
+/** The run's samples as the result carries them, with the rssi of the board's last wifi state=up line and the rig host's kind. */
+function linkOf(board: LiveBoard, host: string, kindOf?: (host: string) => HostKind): LinkSummary {
+  let rssi: number | null = null;
+  for (const l of board.lines()) {
+    const w = parseWifi(l);
+    if (w?.state === "up") rssi = w.rssi;
+  }
+  return { ...summarize(board.link.samples()), host: (kindOf ?? ((h) => hostKind(h, realHostProbe)))(host), rssi };
+}
 
 export interface RunInput {
   kind: Kind;
@@ -40,7 +63,15 @@ export interface RunDeps extends Hardware {
   isAlive?: (pid: number) => boolean;
   tests?: HilTest[];
   /** What the network tests need (spec 182): the network file's place, the stub and the NVS generator. */
-  network?: { env: Record<string, string | undefined>; relay: RelayRig; nvs: NvsGenerator };
+  network?: {
+    env: Record<string, string | undefined>;
+    relay: RelayRig;
+    nvs: NvsGenerator;
+    /** Reads the stub's connection (spec 276 AC-1); a run without one samples nothing. */
+    probe?: LinkProbe;
+    /** Says whether the rig's host is on WiFi (spec 276 AC-6). */
+    hostKind?: (host: string) => HostKind;
+  };
   /** Called with the finished result while the lock is still held. */
   writeResult: (result: HilResult) => void;
 }
@@ -145,7 +176,7 @@ export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult>
   // Read before anything runs: the board can name the rig's network in any run, a soak run included.
   const secrets = deps.network ? secretsOf(netFilePath(deps.network.env)) : { ssid: [], host: [], psk: [] };
   const published = (r: HilResult): HilResult => redactResult(r, redactor(secrets, r.log));
-  const partial: { board: BoardFields } = { board: emptyBoard("ok") };
+  const partial: Partial_ = { board: emptyBoard("ok") };
   let release: (() => void) | undefined;
   let result: HilResult;
   try {
@@ -165,7 +196,7 @@ export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult>
     result = await body(input, deps, log, partial);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    result = finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message);
+    result = withLink(finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message), partial);
   }
   result = published(result);
   try {
@@ -174,7 +205,7 @@ export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult>
     } catch (e) {
       // A result the schema refuses (or a file that cannot be written) becomes a harness failure.
       const message = e instanceof Error ? e.message : String(e);
-      result = published(finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message));
+      result = published(withLink(finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message), partial));
       deps.writeResult(result);
     }
   } finally {
@@ -183,7 +214,7 @@ export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult>
   return result;
 }
 
-async function body(input: RunInput, deps: RunDeps, log: Log, partial: { board: BoardFields }): Promise<HilResult> {
+async function body(input: RunInput, deps: RunDeps, log: Log, partial: Partial_): Promise<HilResult> {
   const port = findPort({ ...deps.ports, prefixes: deps.config.port_prefixes });
   if (!port.found) {
     partial.board = emptyBoard("absent");
@@ -191,7 +222,7 @@ async function body(input: RunInput, deps: RunDeps, log: Log, partial: { board: 
   }
   if (input.kind === "soak" || input.buildFailed) return soak(input, deps, log, partial, port.path);
   if (!input.buildDir) throw new Error("a flashing run needs the build artifact (--build-dir)");
-  return flashing(input, deps, log, partial, port.path, input.buildDir);
+  return withLink(await flashing(input, deps, log, partial, port.path, input.buildDir), partial);
 }
 
 async function timed<T>(clock: Clock, f: () => Promise<T>): Promise<[T, number]> {
@@ -200,7 +231,7 @@ async function timed<T>(clock: Clock, f: () => Promise<T>): Promise<[T, number]>
   return [value, Math.max(0, Math.round(clock.now() - start))];
 }
 
-async function soak(input: RunInput, deps: RunDeps, log: Log, partial: { board: BoardFields }, port: string): Promise<HilResult> {
+async function soak(input: RunInput, deps: RunDeps, log: Log, partial: Partial_, port: string): Promise<HilResult> {
   const session = await deps.serial.open(port, { reset: false });
   let status: Status | null;
   let ms: number;
@@ -237,7 +268,7 @@ async function flashing(
   input: RunInput,
   deps: RunDeps,
   log: Log,
-  partial: { board: BoardFields },
+  partial: Partial_,
   port: string,
   buildDir: string,
 ): Promise<HilResult> {
@@ -262,6 +293,7 @@ async function flashing(
   log.add(flashed.output);
   let noBoot: string | null = flashed.ok ? null : "flashing the image under test failed";
   let banner: Banner | null = null;
+  let board: LiveBoard | undefined;
   try {
   if (flashed.ok) {
     // The session a test reads through; the board's reset (spec 224 AC-19) swaps what is behind it.
@@ -290,24 +322,27 @@ async function flashing(
         if (!current.holdBoot) throw new Error("the serial reader cannot hold the BOOT button");
         await current.holdBoot(ms);
       };
-      const board = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode, reopen, { holdBoot, writeNetwork });
-      board.relay = network?.relay;
+      const live = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode, reopen, { holdBoot, writeNetwork, ...(deps.network?.probe ? { probe: deps.network.probe } : {}) });
+      live.relay = network?.relay;
+      board = live;
       for (const test of deps.tests ?? suite) {
         const [outcome, ms] = await timed(deps.clock, async () => {
           try {
-            return await test.run(board);
+            return await test.run(live);
           } catch (e) {
             return { status: "fail" as const, message: `threw: ${e instanceof Error ? e.message : String(e)}` };
           }
         });
         const t: TestResult = { name: test.name, status: outcome.status, duration_ms: ms };
         if ("message" in outcome && outcome.message !== undefined) t.message = outcome.message;
+        if (outcome.status === "fail" && outcome.cause !== undefined) t.cause = outcome.cause;
         tests.push(t);
         if (outcome.status === "fail" && outcome.noBanner) noBoot = outcome.message;
       }
-      for (const l of board.lines()) banner = banner ?? parseBanner(l);
-      partial.board = boardFrom(lastStatus(board.lines()), banner?.sha ?? null);
+      for (const l of live.lines()) banner = banner ?? parseBanner(l);
+      partial.board = boardFrom(lastStatus(live.lines()), banner?.sha ?? null);
     } finally {
+      if (network && board) partial.link = linkOf(board, network.relay.host, deps.network?.hostKind);
       await session.close();
     }
   } else {
@@ -325,7 +360,8 @@ async function flashing(
   if (noBoot !== null) return didNotBoot(input, deps, log, partial, port, tests, lastGood, noBoot);
 
   const passed = tests.every((t) => t.status !== "fail");
-  const outcome: Outcome = passed ? "pass" : "fail";
+  // A run whose every failure the rig's link explains is the rig's, not the image's (spec 276 AC-7).
+  const outcome: Outcome = passed ? "pass" : tests.filter((t) => t.status === "fail").every((t) => t.cause === "link") ? "rig" : "fail";
   // Only a run of the `hil` check stores the last-good image (spec 191 AC-6): a run of another mode, scene or budget
   // is not the firmware as it ships, and the stored image is what later runs restore and soak.
   if (input.kind === "main" && passed && (input.checkName ?? "hil") === "hil") {
@@ -355,7 +391,7 @@ async function didNotBoot(
   input: RunInput,
   deps: RunDeps,
   log: Log,
-  partial: { board: BoardFields },
+  partial: Partial_,
   port: string,
   tests: TestResult[],
   lastGood: ReturnType<typeof readLastGood>,
