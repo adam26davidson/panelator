@@ -2,14 +2,14 @@
 <export version="E">
   <design>
     <source>carrier.kicad_sch</source>
-    <date>2026-09-19T22:12:36</date>
+    <date>2026-10-04T11:36:52</date>
     <tool>Eeschema 10.0.6</tool>
     <sheet number="1" name="/" tstamps="/">
       <title_block>
         <title>ESP32-S3 HUB75 carrier — review draft</title>
         <company/>
-        <rev>A1-DRAFT</rev>
-        <date>2026-09-19</date>
+        <rev>A2-DRAFT</rev>
+        <date>2026-09-21</date>
         <source>carrier.kicad_sch</source>
         <comment number="1" value=""/>
         <comment number="2" value=""/>
@@ -25,14 +25,28 @@
   </design>
   <components>
     <comp ref="C1">
-      <value>10u / 10V</value>
+      <value>10u / 25V</value>
       <footprint>Capacitor_SMD:C_0805_2012Metric</footprint>
       <fields>
+        <field name="MPN">CL21A106KAYNNNE</field>
+        <field name="LCSC">C15850</field>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/CL21A106KAYNNNE/C15850</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Capacitor_SMD:C_0805_2012Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="C" description="Unpolarized capacitor"/>
+      <property name="MPN" value="CL21A106KAYNNNE"/>
+      <property name="LCSC" value="C15850"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/CL21A106KAYNNNE/C15850"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="cap capacitor"/>
@@ -49,14 +63,28 @@
       </units>
     </comp>
     <comp ref="C2">
-      <value>100n / 16V</value>
+      <value>100n / 50V</value>
       <footprint>Capacitor_SMD:C_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="LCSC">C14663</field>
+        <field name="Manufacturer">YAGEO</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Capacitor_SMD:C_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="C" description="Unpolarized capacitor"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="LCSC" value="C14663"/>
+      <property name="Manufacturer" value="YAGEO"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="cap capacitor"/>
@@ -73,14 +101,28 @@
       </units>
     </comp>
     <comp ref="C3">
-      <value>100n / 16V</value>
+      <value>100n / 50V</value>
       <footprint>Capacitor_SMD:C_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="LCSC">C14663</field>
+        <field name="Manufacturer">YAGEO</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Capacitor_SMD:C_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="C" description="Unpolarized capacitor"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="LCSC" value="C14663"/>
+      <property name="Manufacturer" value="YAGEO"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="cap capacitor"/>
@@ -97,14 +139,28 @@
       </units>
     </comp>
     <comp ref="C4">
-      <value>1u / 10V</value>
+      <value>1u / 50V</value>
       <footprint>Capacitor_SMD:C_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">CL10A105KB8NNNC</field>
+        <field name="LCSC">C15849</field>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/CL10A105KB8NNNC/C15849</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Capacitor_SMD:C_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="C" description="Unpolarized capacitor"/>
+      <property name="MPN" value="CL10A105KB8NNNC"/>
+      <property name="LCSC" value="C15849"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/CL10A105KB8NNNC/C15849"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="cap capacitor"/>
@@ -120,14 +176,219 @@
         </unit>
       </units>
     </comp>
-    <comp ref="F1">
-      <value>TBD carrier fuse</value>
+    <comp ref="C5">
+      <value>100n / 50V</value>
+      <footprint>Capacitor_SMD:C_0603_1608Metric</footprint>
       <fields>
-        <field name="Footprint"/>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="LCSC">C14663</field>
+        <field name="Manufacturer">YAGEO</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663</field>
+        <field name="Checked">2026-09-20</field>
+        <field name="Footprint">Capacitor_SMD:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="C" description="Unpolarized capacitor"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="LCSC" value="C14663"/>
+      <property name="Manufacturer" value="YAGEO"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663"/>
+      <property name="Checked" value="2026-09-20"/>
+      <property name="Sheetname" value="carrier"/>
+      <property name="Sheetfile" value="carrier.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>7475a292-58b2-5813-95b9-e9bd7631d98a</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C6">
+      <value>100n / 50V</value>
+      <footprint>Capacitor_SMD:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="LCSC">C14663</field>
+        <field name="Manufacturer">YAGEO</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663</field>
+        <field name="Checked">2026-09-20</field>
+        <field name="Footprint">Capacitor_SMD:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="C" description="Unpolarized capacitor"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="LCSC" value="C14663"/>
+      <property name="Manufacturer" value="YAGEO"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663"/>
+      <property name="Checked" value="2026-09-20"/>
+      <property name="Sheetname" value="carrier"/>
+      <property name="Sheetfile" value="carrier.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>10bbd873-e86a-52fa-b272-d61ce044ea3b</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C7">
+      <value>100n / 50V</value>
+      <footprint>Capacitor_SMD:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="LCSC">C14663</field>
+        <field name="Manufacturer">YAGEO</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663</field>
+        <field name="Checked">2026-09-20</field>
+        <field name="Footprint">Capacitor_SMD:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="C" description="Unpolarized capacitor"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="LCSC" value="C14663"/>
+      <property name="Manufacturer" value="YAGEO"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663"/>
+      <property name="Checked" value="2026-09-20"/>
+      <property name="Sheetname" value="carrier"/>
+      <property name="Sheetfile" value="carrier.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>453bad4b-db30-5fe9-ade2-fc47792ac025</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C8">
+      <value>100n / 50V</value>
+      <footprint>Capacitor_SMD:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="LCSC">C14663</field>
+        <field name="Manufacturer">YAGEO</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663</field>
+        <field name="Checked">2026-09-20</field>
+        <field name="Footprint">Capacitor_SMD:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="C" description="Unpolarized capacitor"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="LCSC" value="C14663"/>
+      <property name="Manufacturer" value="YAGEO"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663"/>
+      <property name="Checked" value="2026-09-20"/>
+      <property name="Sheetname" value="carrier"/>
+      <property name="Sheetfile" value="carrier.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>34869fd9-8b4a-5aa8-8db2-6d6187d1e80e</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="D1">
+      <value>1N4148W</value>
+      <footprint>Diode_SMD:D_SOD-123</footprint>
+      <fields>
+        <field name="MPN">1N4148W</field>
+        <field name="LCSC">C81598</field>
+        <field name="Manufacturer">ST(Semtech)</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/1N4148W/C81598</field>
+        <field name="Checked">2026-09-21</field>
+        <field name="Footprint">Diode_SMD:D_SOD-123</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="D" description="Diode"/>
+      <property name="MPN" value="1N4148W"/>
+      <property name="LCSC" value="C81598"/>
+      <property name="Manufacturer" value="ST(Semtech)"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/1N4148W/C81598"/>
+      <property name="Checked" value="2026-09-21"/>
+      <property name="Sheetname" value="carrier"/>
+      <property name="Sheetfile" value="carrier.kicad_sch"/>
+      <property name="ki_keywords" value="diode"/>
+      <property name="ki_fp_filters" value="TO-???* *_Diode_* *SingleDiode* D_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>c11a932e-2763-52bf-a96b-636eafb47553</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="F1">
+      <value>1A hold PTC</value>
+      <footprint>Carrier:LUTE_1206L_3.8x1.8mm_LandPattern</footprint>
+      <fields>
+        <field name="MPN">1206L100/30NR</field>
+        <field name="LCSC">C7542958</field>
+        <field name="Manufacturer">LUTE</field>
+        <field name="PartClass">Extended</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/1206L100/30NR/C7542958</field>
+        <field name="Checked">2026-09-21</field>
+        <field name="Footprint">Carrier:LUTE_1206L_3.8x1.8mm_LandPattern</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="Fuse" description="Fuse"/>
+      <property name="MPN" value="1206L100/30NR"/>
+      <property name="LCSC" value="C7542958"/>
+      <property name="Manufacturer" value="LUTE"/>
+      <property name="PartClass" value="Extended"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/1206L100/30NR/C7542958"/>
+      <property name="Checked" value="2026-09-21"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="fuse"/>
@@ -145,12 +406,21 @@
     </comp>
     <comp ref="J1">
       <value>DEV LEFT / 21 pins</value>
+      <footprint>Carrier:HongCheng_HC-PM254-8.5H-1x21PZ_1x21_P2.54mm_Vertical</footprint>
       <fields>
-        <field name="Footprint"/>
+        <field name="MPN">HC-PM254-8.5H-1x21PZ</field>
+        <field name="Manufacturer">Hong Cheng</field>
+        <field name="LCSC">C41376160</field>
+        <field name="Review">Economic/Standard per user listing; physical engagement pending</field>
+        <field name="Footprint">Carrier:HongCheng_HC-PM254-8.5H-1x21PZ_1x21_P2.54mm_Vertical</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Connector_Generic" part="Conn_01x21" description="Generic connector, single row, 01x21, script generated (kicad-library-utils/schlib/autogen/connector/)"/>
+      <property name="MPN" value="HC-PM254-8.5H-1x21PZ"/>
+      <property name="Manufacturer" value="Hong Cheng"/>
+      <property name="LCSC" value="C41376160"/>
+      <property name="Review" value="Economic/Standard per user listing; physical engagement pending"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="connector"/>
@@ -187,12 +457,21 @@
     </comp>
     <comp ref="J2">
       <value>DEV RIGHT / 21 pins</value>
+      <footprint>Carrier:HongCheng_HC-PM254-8.5H-1x21PZ_1x21_P2.54mm_Vertical</footprint>
       <fields>
-        <field name="Footprint"/>
+        <field name="MPN">HC-PM254-8.5H-1x21PZ</field>
+        <field name="Manufacturer">Hong Cheng</field>
+        <field name="LCSC">C41376160</field>
+        <field name="Review">Economic/Standard per user listing; physical engagement pending</field>
+        <field name="Footprint">Carrier:HongCheng_HC-PM254-8.5H-1x21PZ_1x21_P2.54mm_Vertical</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Connector_Generic" part="Conn_01x21" description="Generic connector, single row, 01x21, script generated (kicad-library-utils/schlib/autogen/connector/)"/>
+      <property name="MPN" value="HC-PM254-8.5H-1x21PZ"/>
+      <property name="Manufacturer" value="Hong Cheng"/>
+      <property name="LCSC" value="C41376160"/>
+      <property name="Review" value="Economic/Standard per user listing; physical engagement pending"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="connector"/>
@@ -229,12 +508,19 @@
     </comp>
     <comp ref="J3">
       <value>HUB75 PANEL OUT</value>
+      <footprint>Carrier:OnShore_302-S161_2x08_P2.54mm_Vertical</footprint>
       <fields>
-        <field name="Footprint"/>
+        <field name="MPN">2.54-2*8P</field>
+        <field name="Manufacturer">BOOMELE(Boom Precision Elec)</field>
+        <field name="LCSC">C3406</field>
+        <field name="Footprint">Carrier:OnShore_302-S161_2x08_P2.54mm_Vertical</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Connector_Generic" part="Conn_02x08_Odd_Even" description="Generic connector, double row, 02x08, odd/even pin numbering scheme (row 1 odd numbers, row 2 even numbers), script generated (kicad-library-utils/schlib/autogen/connector/)"/>
+      <property name="MPN" value="2.54-2*8P"/>
+      <property name="Manufacturer" value="BOOMELE(Boom Precision Elec)"/>
+      <property name="LCSC" value="C3406"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="connector"/>
@@ -266,14 +552,19 @@
     </comp>
     <comp ref="J4">
       <value>BX-VH3.96-4PLT</value>
+      <footprint>Carrier:Bossie_BX-VH3.96-4PLT_1x04_P3.96mm_Vertical_SMD</footprint>
       <fields>
+        <field name="MPN">BX-VH3.96-4PLT</field>
+        <field name="Manufacturer">Bossie</field>
         <field name="LCSC">C18077853</field>
         <field name="Review">Pin polarity provisional; verify cable</field>
-        <field name="Footprint"/>
+        <field name="Footprint">Carrier:Bossie_BX-VH3.96-4PLT_1x04_P3.96mm_Vertical_SMD</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Connector_Generic" part="Conn_01x04" description="Generic connector, single row, 01x04, script generated (kicad-library-utils/schlib/autogen/connector/)"/>
+      <property name="MPN" value="BX-VH3.96-4PLT"/>
+      <property name="Manufacturer" value="Bossie"/>
       <property name="LCSC" value="C18077853"/>
       <property name="Review" value="Pin polarity provisional; verify cable"/>
       <property name="Sheetname" value="carrier"/>
@@ -297,11 +588,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -321,11 +626,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -345,11 +664,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -369,11 +702,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -393,11 +740,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -417,11 +778,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -441,11 +816,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -465,11 +854,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -489,11 +892,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -513,11 +930,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -537,11 +968,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -561,11 +1006,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -585,11 +1044,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -609,11 +1082,25 @@
       <value>33R</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="LCSC">C23140</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="LCSC" value="C23140"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -633,11 +1120,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -657,11 +1158,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -681,11 +1196,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -705,11 +1234,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -729,11 +1272,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -753,11 +1310,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -777,11 +1348,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -801,11 +1386,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -825,11 +1424,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -849,11 +1462,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -873,11 +1500,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -897,11 +1538,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -921,11 +1576,25 @@
       <value>10k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -945,11 +1614,25 @@
       <value>100k</value>
       <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
+        <field name="MPN">0603WAF1003T5E</field>
+        <field name="LCSC">C25803</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1003T5E/C25803</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1003T5E"/>
+      <property name="LCSC" value="C25803"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1003T5E/C25803"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="R res resistor"/>
@@ -965,25 +1648,228 @@
         </unit>
       </units>
     </comp>
-    <comp ref="U1">
-      <value>SN74AHCT541PWR</value>
-      <footprint>Package_SO:TSSOP-20_4.4x6.5mm_P0.65mm</footprint>
+    <comp ref="R29">
+      <value>10k</value>
+      <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
       <fields>
-        <field name="Footprint">Package_SO:TSSOP-20_4.4x6.5mm_P0.65mm</field>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
+        <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
-      <libsource lib="Carrier" part="SN74AHCT541" description="8-bit Buffer/Line Driver 3-state outputs"/>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
-      <property name="ki_keywords" value="TTL BUFFER 3State BUS"/>
-      <property name="ki_fp_filters" value="DIP?20*"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>a45c28af-71a8-5cc6-a76c-2530f4046bf6</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R30">
+      <value>27k</value>
+      <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="MPN">0603WAF2702T5E</field>
+        <field name="LCSC">C22967</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF2702T5E/C22967</field>
+        <field name="Checked">2026-09-21</field>
+        <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF2702T5E"/>
+      <property name="LCSC" value="C22967"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF2702T5E/C22967"/>
+      <property name="Checked" value="2026-09-21"/>
+      <property name="Sheetname" value="carrier"/>
+      <property name="Sheetfile" value="carrier.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>d1302e60-6f51-566f-ada3-cd27e186f448</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R31">
+      <value>100k</value>
+      <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="MPN">0603WAF1003T5E</field>
+        <field name="LCSC">C25803</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1003T5E/C25803</field>
+        <field name="Checked">2026-09-20</field>
+        <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1003T5E"/>
+      <property name="LCSC" value="C25803"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1003T5E/C25803"/>
+      <property name="Checked" value="2026-09-20"/>
+      <property name="Sheetname" value="carrier"/>
+      <property name="Sheetfile" value="carrier.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>0b8a7abb-7cc9-58a0-ac36-5b7657de49ee</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R32">
+      <value>10k</value>
+      <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
+        <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
+      <property name="Sheetname" value="carrier"/>
+      <property name="Sheetfile" value="carrier.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>ba0ab7a0-8cf7-5b4b-b829-72b6b9e61fec</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R33">
+      <value>10k</value>
+      <footprint>Resistor_SMD:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="LCSC">C25804</field>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="PartClass">Basic</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804</field>
+        <field name="Checked">2026-09-20</field>
+        <field name="Footprint">Resistor_SMD:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="LCSC" value="C25804"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="PartClass" value="Basic"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804"/>
+      <property name="Checked" value="2026-09-20"/>
+      <property name="Sheetname" value="carrier"/>
+      <property name="Sheetfile" value="carrier.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>4a651e60-e930-5e8b-8850-76af241ce5eb</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U1">
+      <value>SN74LVC8T245PWR</value>
+      <footprint>Package_SO:TSSOP-24_4.4x7.8mm_P0.65mm</footprint>
+      <fields>
+        <field name="MPN">SN74LVC8T245PWR</field>
+        <field name="LCSC">C27643</field>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="PartClass">Extended</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/SN74LVC8T245PWR/C27643</field>
+        <field name="Checked">2026-09-21</field>
+        <field name="Footprint">Package_SO:TSSOP-24_4.4x7.8mm_P0.65mm</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Logic_LevelTranslator" part="SN74LVC8T245" description="8-Bit Dual-Supply Bus Transceiver With Configurable Voltage Translation and 3-State Outputs"/>
+      <property name="MPN" value="SN74LVC8T245PWR"/>
+      <property name="LCSC" value="C27643"/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="PartClass" value="Extended"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/SN74LVC8T245PWR/C27643"/>
+      <property name="Checked" value="2026-09-21"/>
+      <property name="Sheetname" value="carrier"/>
+      <property name="Sheetfile" value="carrier.kicad_sch"/>
+      <property name="ki_keywords" value="Dual Supply Level-Shifter CMOS-TTL-Translation"/>
+      <property name="ki_fp_filters" value="SSOP*5.3x8.2mm* SSOP*3.9x8.7mm* TSSOP*4.4x7.8mm* TVSOP*4.4x5.0mm* Texas*VQFN*RHL*"/>
       <sheetpath names="/" tstamps="/"/>
       <tstamps>f59c757d-6c7e-551c-a1b5-4422be25ea41</tstamps>
       <units>
         <unit name="A">
           <pins>
-            <pin num="2"/>
             <pin num="3"/>
             <pin num="4"/>
             <pin num="5"/>
@@ -991,41 +1877,59 @@
             <pin num="7"/>
             <pin num="8"/>
             <pin num="9"/>
-            <pin num="1"/>
-            <pin num="19"/>
-            <pin num="20"/>
             <pin num="10"/>
+            <pin num="22"/>
+            <pin num="2"/>
+            <pin num="1"/>
+            <pin num="13"/>
+            <pin num="12"/>
+            <pin num="11"/>
+            <pin num="23"/>
+            <pin num="24"/>
+            <pin num="21"/>
+            <pin num="20"/>
+            <pin num="19"/>
             <pin num="18"/>
             <pin num="17"/>
             <pin num="16"/>
             <pin num="15"/>
             <pin num="14"/>
-            <pin num="13"/>
-            <pin num="12"/>
-            <pin num="11"/>
           </pins>
         </unit>
       </units>
     </comp>
     <comp ref="U2">
-      <value>SN74AHCT541PWR</value>
-      <footprint>Package_SO:TSSOP-20_4.4x6.5mm_P0.65mm</footprint>
+      <value>SN74LVC8T245PWR</value>
+      <footprint>Package_SO:TSSOP-24_4.4x7.8mm_P0.65mm</footprint>
       <fields>
-        <field name="Footprint">Package_SO:TSSOP-20_4.4x6.5mm_P0.65mm</field>
+        <field name="MPN">SN74LVC8T245PWR</field>
+        <field name="LCSC">C27643</field>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="PartClass">Extended</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/SN74LVC8T245PWR/C27643</field>
+        <field name="Checked">2026-09-21</field>
+        <field name="Footprint">Package_SO:TSSOP-24_4.4x7.8mm_P0.65mm</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
-      <libsource lib="Carrier" part="SN74AHCT541" description="8-bit Buffer/Line Driver 3-state outputs"/>
+      <libsource lib="Logic_LevelTranslator" part="SN74LVC8T245" description="8-Bit Dual-Supply Bus Transceiver With Configurable Voltage Translation and 3-State Outputs"/>
+      <property name="MPN" value="SN74LVC8T245PWR"/>
+      <property name="LCSC" value="C27643"/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="PartClass" value="Extended"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/SN74LVC8T245PWR/C27643"/>
+      <property name="Checked" value="2026-09-21"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
-      <property name="ki_keywords" value="TTL BUFFER 3State BUS"/>
-      <property name="ki_fp_filters" value="DIP?20*"/>
+      <property name="ki_keywords" value="Dual Supply Level-Shifter CMOS-TTL-Translation"/>
+      <property name="ki_fp_filters" value="SSOP*5.3x8.2mm* SSOP*3.9x8.7mm* TSSOP*4.4x7.8mm* TVSOP*4.4x5.0mm* Texas*VQFN*RHL*"/>
       <sheetpath names="/" tstamps="/"/>
       <tstamps>328e346d-4d48-5925-bf8c-48c9ecc9491c</tstamps>
       <units>
         <unit name="A">
           <pins>
-            <pin num="2"/>
             <pin num="3"/>
             <pin num="4"/>
             <pin num="5"/>
@@ -1033,18 +1937,23 @@
             <pin num="7"/>
             <pin num="8"/>
             <pin num="9"/>
-            <pin num="1"/>
-            <pin num="19"/>
-            <pin num="20"/>
             <pin num="10"/>
+            <pin num="22"/>
+            <pin num="2"/>
+            <pin num="1"/>
+            <pin num="13"/>
+            <pin num="12"/>
+            <pin num="11"/>
+            <pin num="23"/>
+            <pin num="24"/>
+            <pin num="21"/>
+            <pin num="20"/>
+            <pin num="19"/>
             <pin num="18"/>
             <pin num="17"/>
             <pin num="16"/>
             <pin num="15"/>
             <pin num="14"/>
-            <pin num="13"/>
-            <pin num="12"/>
-            <pin num="11"/>
           </pins>
         </unit>
       </units>
@@ -1053,11 +1962,25 @@
       <value>LM66100DCKR</value>
       <footprint>Package_TO_SOT_SMD:SOT-363_SC-70-6</footprint>
       <fields>
+        <field name="MPN">LM66100DCKR</field>
+        <field name="LCSC">C2869734</field>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="PartClass">Extended</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/LM66100DCKR/C2869734</field>
+        <field name="Checked">2026-09-20</field>
         <field name="Footprint">Package_TO_SOT_SMD:SOT-363_SC-70-6</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
       <libsource lib="Power_Management" part="LM66100DCK" description="Ideal Diode With Input Polarity Protection 1.5 - 5.5V  Input Voltage, 1.5A Output Current, Ron 141 mOhm, SC-70-6"/>
+      <property name="MPN" value="LM66100DCKR"/>
+      <property name="LCSC" value="C2869734"/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="PartClass" value="Extended"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/LM66100DCKR/C2869734"/>
+      <property name="Checked" value="2026-09-20"/>
       <property name="Sheetname" value="carrier"/>
       <property name="Sheetfile" value="carrier.kicad_sch"/>
       <property name="ki_keywords" value="Texas Instruments"/>
@@ -1077,42 +2000,123 @@
         </unit>
       </units>
     </comp>
+    <comp ref="U4">
+      <value>TPS2553DBVR</value>
+      <footprint>Package_TO_SOT_SMD:SOT-23-6</footprint>
+      <fields>
+        <field name="MPN">TPS2553DBVR</field>
+        <field name="LCSC">C55266</field>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="PartClass">Extended</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/TPS2553DBVR/C55266</field>
+        <field name="Checked">2026-09-21</field>
+        <field name="Footprint">Package_TO_SOT_SMD:SOT-23-6</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TPS2553DBV" description=""/>
+      <property name="MPN" value="TPS2553DBVR"/>
+      <property name="LCSC" value="C55266"/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="PartClass" value="Extended"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/TPS2553DBVR/C55266"/>
+      <property name="Checked" value="2026-09-21"/>
+      <property name="Sheetname" value="carrier"/>
+      <property name="Sheetfile" value="carrier.kicad_sch"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>02ac3ec8-b24f-5fd7-9f61-d8b30ec44727</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="3"/>
+            <pin num="2"/>
+            <pin num="6"/>
+            <pin num="5"/>
+            <pin num="4"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U5">
+      <value>TLV810EA29DBZR</value>
+      <footprint>Package_TO_SOT_SMD:SOT-23</footprint>
+      <fields>
+        <field name="MPN">TLV810EA29DBZR</field>
+        <field name="LCSC">C2864432</field>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="PartClass">Extended</field>
+        <field name="PCBA">Economic and Standard</field>
+        <field name="Source">https://jlcpcb.com/partdetail/TLV810EA29DBZR/C2864432</field>
+        <field name="Checked">2026-09-21</field>
+        <field name="Footprint">Package_TO_SOT_SMD:SOT-23</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TLV810EA29DBZ" description="Microcontroller reset monitor, active high output"/>
+      <property name="MPN" value="TLV810EA29DBZR"/>
+      <property name="LCSC" value="C2864432"/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="PartClass" value="Extended"/>
+      <property name="PCBA" value="Economic and Standard"/>
+      <property name="Source" value="https://jlcpcb.com/partdetail/TLV810EA29DBZR/C2864432"/>
+      <property name="Checked" value="2026-09-21"/>
+      <property name="Sheetname" value="carrier"/>
+      <property name="Sheetfile" value="carrier.kicad_sch"/>
+      <property name="ki_keywords" value="supervisor reset push-pull"/>
+      <property name="ki_fp_filters" value="SOT?23* *SC?70*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>0801c19d-353e-58de-acdd-aa4499cd5f4c</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="3"/>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
   </components>
   <libparts>
-    <libpart lib="Carrier" part="SN74AHCT541">
-      <description>8-bit Buffer/Line Driver 3-state outputs</description>
-      <docs>https://www.ti.com/lit/ds/symlink/sn74ahct541.pdf</docs>
+    <libpart lib="Carrier" part="TLV810EA29DBZ">
+      <description>Microcontroller reset monitor, active high output</description>
+      <docs>https://www.ti.com/lit/ds/symlink/tlv803e.pdf</docs>
       <footprints>
-        <fp>DIP?20*</fp>
+        <fp>SOT?23*</fp>
+        <fp>*SC?70*</fp>
       </footprints>
       <fields>
         <field name="Reference">U</field>
-        <field name="Value">SN74AHCT541</field>
+        <field name="Value">TLV810EA29DBZ</field>
         <field name="Footprint"/>
-        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/sn74ahct541.pdf</field>
-        <field name="Description">8-bit Buffer/Line Driver 3-state outputs</field>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/tlv803e.pdf</field>
+        <field name="Description">Microcontroller reset monitor, active high output</field>
       </fields>
       <pins>
-        <pin num="1" name="G1" type="input"/>
-        <pin num="2" name="A1" type="input"/>
-        <pin num="3" name="A2" type="input"/>
-        <pin num="4" name="A3" type="input"/>
-        <pin num="5" name="A4" type="input"/>
-        <pin num="6" name="A5" type="input"/>
-        <pin num="7" name="A6" type="input"/>
-        <pin num="8" name="A7" type="input"/>
-        <pin num="9" name="A8" type="input"/>
-        <pin num="10" name="GND" type="power_in"/>
-        <pin num="11" name="Y8" type="tri_state"/>
-        <pin num="12" name="Y7" type="tri_state"/>
-        <pin num="13" name="Y6" type="tri_state"/>
-        <pin num="14" name="Y5" type="tri_state"/>
-        <pin num="15" name="Y4" type="tri_state"/>
-        <pin num="16" name="Y3" type="tri_state"/>
-        <pin num="17" name="Y2" type="tri_state"/>
-        <pin num="18" name="Y1" type="tri_state"/>
-        <pin num="19" name="G2" type="input"/>
-        <pin num="20" name="VCC" type="power_in"/>
+        <pin num="1" name="GND" type="power_in"/>
+        <pin num="2" name="RESET" type="output"/>
+        <pin num="3" name="V_{DD}" type="power_in"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="TPS2553DBV">
+      <docs>https://www.ti.com/lit/ds/symlink/tps2553.pdf</docs>
+      <fields>
+        <field name="Reference">U</field>
+        <field name="Value">TPS2553DBV</field>
+        <field name="Footprint"/>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/tps2553.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <pins>
+        <pin num="1" name="IN" type="power_in"/>
+        <pin num="2" name="GND" type="power_in"/>
+        <pin num="3" name="EN" type="input"/>
+        <pin num="4" name="~{FAULT}" type="open_collector"/>
+        <pin num="5" name="ILIM" type="passive"/>
+        <pin num="6" name="OUT" type="power_out"/>
       </pins>
     </libpart>
     <libpart lib="Connector_Generic" part="Conn_01x04">
@@ -1218,6 +2222,28 @@
         <pin num="2" name="" type="passive"/>
       </pins>
     </libpart>
+    <libpart lib="Device" part="D">
+      <description>Diode</description>
+      <footprints>
+        <fp>TO-???*</fp>
+        <fp>*_Diode_*</fp>
+        <fp>*SingleDiode*</fp>
+        <fp>D_*</fp>
+      </footprints>
+      <fields>
+        <field name="Reference">D</field>
+        <field name="Value">D</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description">Diode</field>
+        <field name="Sim.Device">D</field>
+        <field name="Sim.Pins">1=K 2=A</field>
+      </fields>
+      <pins>
+        <pin num="1" name="K" type="passive"/>
+        <pin num="2" name="A" type="passive"/>
+      </pins>
+    </libpart>
     <libpart lib="Device" part="Fuse">
       <description>Fuse</description>
       <footprints>
@@ -1250,6 +2276,50 @@
       <pins>
         <pin num="1" name="" type="passive"/>
         <pin num="2" name="" type="passive"/>
+      </pins>
+    </libpart>
+    <libpart lib="Logic_LevelTranslator" part="SN74LVC8T245">
+      <description>8-Bit Dual-Supply Bus Transceiver With Configurable Voltage Translation and 3-State Outputs</description>
+      <docs>https://www.ti.com/lit/ds/symlink/sn74lvc8t245.pdf</docs>
+      <footprints>
+        <fp>SSOP*5.3x8.2mm*</fp>
+        <fp>SSOP*3.9x8.7mm*</fp>
+        <fp>TSSOP*4.4x7.8mm*</fp>
+        <fp>TVSOP*4.4x5.0mm*</fp>
+        <fp>Texas*VQFN*RHL*</fp>
+      </footprints>
+      <fields>
+        <field name="Reference">U</field>
+        <field name="Value">SN74LVC8T245</field>
+        <field name="Footprint"/>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/sn74lvc8t245.pdf</field>
+        <field name="Description">8-Bit Dual-Supply Bus Transceiver With Configurable Voltage Translation and 3-State Outputs</field>
+      </fields>
+      <pins>
+        <pin num="1" name="V_{CCA}" type="power_in"/>
+        <pin num="2" name="DIR" type="input"/>
+        <pin num="3" name="A1" type="bidirectional"/>
+        <pin num="4" name="A2" type="bidirectional"/>
+        <pin num="5" name="A3" type="bidirectional"/>
+        <pin num="6" name="A4" type="bidirectional"/>
+        <pin num="7" name="A5" type="bidirectional"/>
+        <pin num="8" name="A6" type="bidirectional"/>
+        <pin num="9" name="A7" type="bidirectional"/>
+        <pin num="10" name="A8" type="bidirectional"/>
+        <pin num="11" name="GND" type="power_in"/>
+        <pin num="12" name="GND" type="passive"/>
+        <pin num="13" name="GND" type="passive"/>
+        <pin num="14" name="B8" type="bidirectional"/>
+        <pin num="15" name="B7" type="bidirectional"/>
+        <pin num="16" name="B6" type="bidirectional"/>
+        <pin num="17" name="B5" type="bidirectional"/>
+        <pin num="18" name="B4" type="bidirectional"/>
+        <pin num="19" name="B3" type="bidirectional"/>
+        <pin num="20" name="B2" type="bidirectional"/>
+        <pin num="21" name="B1" type="bidirectional"/>
+        <pin num="22" name="~{OE}" type="input"/>
+        <pin num="23" name="V_{CCB}" type="power_in"/>
+        <pin num="24" name="V_{CCB}" type="passive"/>
       </pins>
     </libpart>
     <libpart lib="Power_Management" part="LM66100DCK">
@@ -1285,93 +2355,128 @@
     <library logical="Device">
       <uri>${KICAD10_SYMBOL_DIR}/Device.kicad_sym</uri>
     </library>
+    <library logical="Logic_LevelTranslator">
+      <uri>${KICAD10_SYMBOL_DIR}/Logic_LevelTranslator.kicad_sym</uri>
+    </library>
     <library logical="Power_Management">
       <uri>${KICAD10_SYMBOL_DIR}/Power_Management.kicad_sym</uri>
     </library>
   </libraries>
   <nets>
-    <net code="1" name="/+5V_BUF" class="Default">
+    <net code="1" name="/+5V_BUF" class="Power">
       <node ref="C1" pin="1" pintype="passive"/>
       <node ref="C2" pin="1" pintype="passive"/>
       <node ref="C3" pin="1" pintype="passive"/>
-      <node ref="F1" pin="2" pintype="passive"/>
-      <node ref="U1" pin="20" pinfunction="VCC_20" pintype="power_in"/>
-      <node ref="U2" pin="20" pinfunction="VCC_20" pintype="power_in"/>
+      <node ref="D1" pin="2" pinfunction="A_2" pintype="passive"/>
+      <node ref="U1" pin="23" pinfunction="V_{CCB}_23" pintype="power_in"/>
+      <node ref="U1" pin="24" pinfunction="V_{CCB}_24" pintype="passive"/>
+      <node ref="U2" pin="23" pinfunction="V_{CCB}_23" pintype="power_in"/>
+      <node ref="U2" pin="24" pinfunction="V_{CCB}_24" pintype="passive"/>
       <node ref="U3" pin="1" pinfunction="VIN_1" pintype="power_in"/>
+      <node ref="U4" pin="6" pinfunction="OUT_6" pintype="power_out"/>
     </net>
-    <net code="2" name="/BUF_A" class="Default">
+    <net code="2" name="/BUFFERS_DISABLED" class="Default">
+      <node ref="U1" pin="22" pinfunction="~{OE}_22" pintype="input"/>
+      <node ref="U2" pin="22" pinfunction="~{OE}_22" pintype="input"/>
+      <node ref="U5" pin="2" pinfunction="RESET_2" pintype="output"/>
+    </net>
+    <net code="3" name="/BUF_A" class="Default">
       <node ref="R7" pin="1" pintype="passive"/>
-      <node ref="U1" pin="12" pinfunction="Y7_12" pintype="tri_state"/>
+      <node ref="U1" pin="15" pinfunction="B7_15" pintype="bidirectional"/>
     </net>
-    <net code="3" name="/BUF_B" class="Default">
+    <net code="4" name="/BUF_B" class="Default">
       <node ref="R8" pin="1" pintype="passive"/>
-      <node ref="U1" pin="11" pinfunction="Y8_11" pintype="tri_state"/>
+      <node ref="U1" pin="14" pinfunction="B8_14" pintype="bidirectional"/>
     </net>
-    <net code="4" name="/BUF_B1" class="Default">
+    <net code="5" name="/BUF_B1" class="Default">
       <node ref="R3" pin="1" pintype="passive"/>
-      <node ref="U1" pin="16" pinfunction="Y3_16" pintype="tri_state"/>
+      <node ref="U1" pin="19" pinfunction="B3_19" pintype="bidirectional"/>
     </net>
-    <net code="5" name="/BUF_B2" class="Default">
+    <net code="6" name="/BUF_B2" class="Default">
       <node ref="R6" pin="1" pintype="passive"/>
-      <node ref="U1" pin="13" pinfunction="Y6_13" pintype="tri_state"/>
+      <node ref="U1" pin="16" pinfunction="B6_16" pintype="bidirectional"/>
     </net>
-    <net code="6" name="/BUF_C" class="Default">
+    <net code="7" name="/BUF_C" class="Default">
       <node ref="R9" pin="1" pintype="passive"/>
-      <node ref="U2" pin="18" pinfunction="Y1_18" pintype="tri_state"/>
+      <node ref="U2" pin="21" pinfunction="B1_21" pintype="bidirectional"/>
     </net>
-    <net code="7" name="/BUF_CLK" class="Default">
+    <net code="8" name="/BUF_CLK" class="Default">
       <node ref="R12" pin="1" pintype="passive"/>
-      <node ref="U2" pin="15" pinfunction="Y4_15" pintype="tri_state"/>
+      <node ref="U2" pin="18" pinfunction="B4_18" pintype="bidirectional"/>
     </net>
-    <net code="8" name="/BUF_D" class="Default">
+    <net code="9" name="/BUF_D" class="Default">
       <node ref="R10" pin="1" pintype="passive"/>
-      <node ref="U2" pin="17" pinfunction="Y2_17" pintype="tri_state"/>
+      <node ref="U2" pin="20" pinfunction="B2_20" pintype="bidirectional"/>
     </net>
-    <net code="9" name="/BUF_E" class="Default">
+    <net code="10" name="/BUF_E" class="Default">
       <node ref="R11" pin="1" pintype="passive"/>
-      <node ref="U2" pin="16" pinfunction="Y3_16" pintype="tri_state"/>
+      <node ref="U2" pin="19" pinfunction="B3_19" pintype="bidirectional"/>
     </net>
-    <net code="10" name="/BUF_G1" class="Default">
+    <net code="11" name="/BUF_G1" class="Default">
       <node ref="R2" pin="1" pintype="passive"/>
-      <node ref="U1" pin="17" pinfunction="Y2_17" pintype="tri_state"/>
+      <node ref="U1" pin="20" pinfunction="B2_20" pintype="bidirectional"/>
     </net>
-    <net code="11" name="/BUF_G2" class="Default">
+    <net code="12" name="/BUF_G2" class="Default">
       <node ref="R5" pin="1" pintype="passive"/>
-      <node ref="U1" pin="14" pinfunction="Y5_14" pintype="tri_state"/>
+      <node ref="U1" pin="17" pinfunction="B5_17" pintype="bidirectional"/>
     </net>
-    <net code="12" name="/BUF_LAT" class="Default">
+    <net code="13" name="/BUF_LAT" class="Default">
       <node ref="R13" pin="1" pintype="passive"/>
-      <node ref="U2" pin="14" pinfunction="Y5_14" pintype="tri_state"/>
+      <node ref="U2" pin="17" pinfunction="B5_17" pintype="bidirectional"/>
     </net>
-    <net code="13" name="/BUF_OE" class="Default">
+    <net code="14" name="/BUF_OE" class="Default">
       <node ref="R14" pin="1" pintype="passive"/>
-      <node ref="U2" pin="13" pinfunction="Y6_13" pintype="tri_state"/>
+      <node ref="U2" pin="16" pinfunction="B6_16" pintype="bidirectional"/>
     </net>
-    <net code="14" name="/BUF_R1" class="Default">
+    <net code="15" name="/BUF_R1" class="Default">
       <node ref="R1" pin="1" pintype="passive"/>
-      <node ref="U1" pin="18" pinfunction="Y1_18" pintype="tri_state"/>
+      <node ref="U1" pin="21" pinfunction="B1_21" pintype="bidirectional"/>
     </net>
-    <net code="15" name="/BUF_R2" class="Default">
+    <net code="16" name="/BUF_R2" class="Default">
       <node ref="R4" pin="1" pintype="passive"/>
-      <node ref="U1" pin="15" pinfunction="Y4_15" pintype="tri_state"/>
+      <node ref="U1" pin="18" pinfunction="B4_18" pintype="bidirectional"/>
     </net>
-    <net code="16" name="/DEV_3V3" class="Default">
+    <net code="17" name="/CURRENT_FAULT_N" class="Default">
+      <node ref="R31" pin="2" pintype="passive"/>
+      <node ref="U4" pin="4" pinfunction="~{FAULT}_4" pintype="open_collector"/>
+    </net>
+    <net code="18" name="/DEV_3V3" class="LogicSupply">
+      <node ref="C5" pin="1" pintype="passive"/>
+      <node ref="C6" pin="1" pintype="passive"/>
+      <node ref="C7" pin="1" pintype="passive"/>
       <node ref="J1" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
       <node ref="J1" pin="21" pinfunction="Pin_21_21" pintype="passive"/>
       <node ref="R27" pin="2" pintype="passive"/>
+      <node ref="R32" pin="1" pintype="passive"/>
+      <node ref="U1" pin="1" pinfunction="V_{CCA}_1" pintype="power_in"/>
+      <node ref="U1" pin="2" pinfunction="DIR_2" pintype="input"/>
+      <node ref="U2" pin="1" pinfunction="V_{CCA}_1" pintype="power_in"/>
+      <node ref="U2" pin="2" pinfunction="DIR_2" pintype="input"/>
+      <node ref="U5" pin="3" pinfunction="V_{DD}_3" pintype="power_in"/>
     </net>
-    <net code="17" name="/DEV_5V" class="Default">
+    <net code="19" name="/DEV_5V" class="Power">
       <node ref="C4" pin="1" pintype="passive"/>
       <node ref="J2" pin="21" pinfunction="Pin_21_21" pintype="passive"/>
       <node ref="R28" pin="1" pintype="passive"/>
       <node ref="U3" pin="3" pinfunction="~{CE}_3" pintype="input"/>
       <node ref="U3" pin="6" pinfunction="VOUT_6" pintype="power_out"/>
     </net>
-    <net code="18" name="/GND" class="Default">
+    <net code="20" name="/FUSED_5V" class="Power">
+      <node ref="C8" pin="1" pintype="passive"/>
+      <node ref="F1" pin="2" pintype="passive"/>
+      <node ref="R31" pin="1" pintype="passive"/>
+      <node ref="U4" pin="1" pinfunction="IN_1" pintype="power_in"/>
+      <node ref="U4" pin="3" pinfunction="EN_3" pintype="input"/>
+    </net>
+    <net code="21" name="/GND" class="Ground">
       <node ref="C1" pin="2" pintype="passive"/>
       <node ref="C2" pin="2" pintype="passive"/>
       <node ref="C3" pin="2" pintype="passive"/>
       <node ref="C4" pin="2" pintype="passive"/>
+      <node ref="C5" pin="2" pintype="passive"/>
+      <node ref="C6" pin="2" pintype="passive"/>
+      <node ref="C7" pin="2" pintype="passive"/>
+      <node ref="C8" pin="2" pintype="passive"/>
       <node ref="J1" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
       <node ref="J2" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
       <node ref="J3" pin="16" pinfunction="Pin_16_16" pintype="passive"/>
@@ -1390,226 +2495,243 @@
       <node ref="R24" pin="2" pintype="passive"/>
       <node ref="R25" pin="2" pintype="passive"/>
       <node ref="R26" pin="2" pintype="passive"/>
-      <node ref="U1" pin="1" pinfunction="G1_1" pintype="input"/>
-      <node ref="U1" pin="10" pinfunction="GND_10" pintype="power_in"/>
-      <node ref="U1" pin="19" pinfunction="G2_19" pintype="input"/>
-      <node ref="U2" pin="1" pinfunction="G1_1" pintype="input"/>
-      <node ref="U2" pin="10" pinfunction="GND_10" pintype="power_in"/>
-      <node ref="U2" pin="19" pinfunction="G2_19" pintype="input"/>
-      <node ref="U2" pin="8" pinfunction="A7_8" pintype="input"/>
-      <node ref="U2" pin="9" pinfunction="A8_9" pintype="input"/>
+      <node ref="R30" pin="2" pintype="passive"/>
+      <node ref="R32" pin="2" pintype="passive"/>
+      <node ref="R33" pin="2" pintype="passive"/>
+      <node ref="U1" pin="11" pinfunction="GND_11" pintype="power_in"/>
+      <node ref="U1" pin="12" pinfunction="GND_12" pintype="passive"/>
+      <node ref="U1" pin="13" pinfunction="GND_13" pintype="passive"/>
+      <node ref="U2" pin="11" pinfunction="GND_11" pintype="power_in"/>
+      <node ref="U2" pin="12" pinfunction="GND_12" pintype="passive"/>
+      <node ref="U2" pin="13" pinfunction="GND_13" pintype="passive"/>
       <node ref="U3" pin="2" pinfunction="GND_2" pintype="power_in"/>
+      <node ref="U4" pin="2" pinfunction="GND_2" pintype="power_in"/>
+      <node ref="U5" pin="1" pinfunction="GND_1" pintype="power_in"/>
     </net>
-    <net code="19" name="/HARNESS_5V" class="Default">
+    <net code="22" name="/HARNESS_5V" class="Power">
       <node ref="F1" pin="1" pintype="passive"/>
       <node ref="J4" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
       <node ref="J4" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
     </net>
-    <net code="20" name="/MCU_A" class="Default">
-      <node ref="J2" pin="15" pinfunction="Pin_15_15" pintype="passive"/>
-      <node ref="U1" pin="8" pinfunction="A7_8" pintype="input"/>
+    <net code="23" name="/ILIM_SET" class="Default">
+      <node ref="R30" pin="1" pintype="passive"/>
+      <node ref="U4" pin="5" pinfunction="ILIM_5" pintype="passive"/>
     </net>
-    <net code="21" name="/MCU_B" class="Default">
+    <net code="24" name="/MCU_A" class="Default">
+      <node ref="J2" pin="15" pinfunction="Pin_15_15" pintype="passive"/>
+      <node ref="U1" pin="9" pinfunction="A7_9" pintype="bidirectional"/>
+    </net>
+    <net code="25" name="/MCU_B" class="Default">
       <node ref="J2" pin="16" pinfunction="Pin_16_16" pintype="passive"/>
       <node ref="R21" pin="1" pintype="passive"/>
-      <node ref="U1" pin="9" pinfunction="A8_9" pintype="input"/>
+      <node ref="U1" pin="10" pinfunction="A8_10" pintype="bidirectional"/>
     </net>
-    <net code="22" name="/MCU_B1" class="Default">
+    <net code="26" name="/MCU_B1" class="Default">
       <node ref="J2" pin="8" pinfunction="Pin_8_8" pintype="passive"/>
       <node ref="R17" pin="1" pintype="passive"/>
-      <node ref="U1" pin="4" pinfunction="A3_4" pintype="input"/>
+      <node ref="U1" pin="5" pinfunction="A3_5" pintype="bidirectional"/>
     </net>
-    <net code="23" name="/MCU_B2" class="Default">
+    <net code="27" name="/MCU_B2" class="Default">
       <node ref="J2" pin="9" pinfunction="Pin_9_9" pintype="passive"/>
       <node ref="R20" pin="1" pintype="passive"/>
-      <node ref="U1" pin="7" pinfunction="A6_7" pintype="input"/>
+      <node ref="U1" pin="8" pinfunction="A6_8" pintype="bidirectional"/>
     </net>
-    <net code="24" name="/MCU_C" class="Default">
+    <net code="28" name="/MCU_C" class="Default">
       <node ref="J2" pin="17" pinfunction="Pin_17_17" pintype="passive"/>
       <node ref="R22" pin="1" pintype="passive"/>
-      <node ref="U2" pin="2" pinfunction="A1_2" pintype="input"/>
+      <node ref="U2" pin="3" pinfunction="A1_3" pintype="bidirectional"/>
     </net>
-    <net code="25" name="/MCU_CLK" class="Default">
+    <net code="29" name="/MCU_CLK" class="Default">
       <node ref="J1" pin="20" pinfunction="Pin_20_20" pintype="passive"/>
       <node ref="R25" pin="1" pintype="passive"/>
-      <node ref="U2" pin="5" pinfunction="A4_5" pintype="input"/>
+      <node ref="U2" pin="6" pinfunction="A4_6" pintype="bidirectional"/>
     </net>
-    <net code="26" name="/MCU_D" class="Default">
+    <net code="30" name="/MCU_D" class="Default">
       <node ref="J2" pin="18" pinfunction="Pin_18_18" pintype="passive"/>
       <node ref="R23" pin="1" pintype="passive"/>
-      <node ref="U2" pin="3" pinfunction="A2_3" pintype="input"/>
+      <node ref="U2" pin="4" pinfunction="A2_4" pintype="bidirectional"/>
     </net>
-    <net code="27" name="/MCU_E" class="Default">
+    <net code="31" name="/MCU_E" class="Default">
       <node ref="J2" pin="19" pinfunction="Pin_19_19" pintype="passive"/>
       <node ref="R24" pin="1" pintype="passive"/>
-      <node ref="U2" pin="4" pinfunction="A3_4" pintype="input"/>
+      <node ref="U2" pin="5" pinfunction="A3_5" pintype="bidirectional"/>
     </net>
-    <net code="28" name="/MCU_G1" class="Default">
+    <net code="32" name="/MCU_G1" class="Default">
       <node ref="J2" pin="7" pinfunction="Pin_7_7" pintype="passive"/>
       <node ref="R16" pin="1" pintype="passive"/>
-      <node ref="U1" pin="3" pinfunction="A2_3" pintype="input"/>
+      <node ref="U1" pin="4" pinfunction="A2_4" pintype="bidirectional"/>
     </net>
-    <net code="29" name="/MCU_G2" class="Default">
+    <net code="33" name="/MCU_G2" class="Default">
       <node ref="J2" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
       <node ref="R19" pin="1" pintype="passive"/>
-      <node ref="U1" pin="6" pinfunction="A5_6" pintype="input"/>
+      <node ref="U1" pin="7" pinfunction="A5_7" pintype="bidirectional"/>
     </net>
-    <net code="30" name="/MCU_LAT" class="Default">
+    <net code="34" name="/MCU_LAT" class="Default">
       <node ref="J1" pin="19" pinfunction="Pin_19_19" pintype="passive"/>
       <node ref="R26" pin="1" pintype="passive"/>
-      <node ref="U2" pin="6" pinfunction="A5_6" pintype="input"/>
+      <node ref="U2" pin="7" pinfunction="A5_7" pintype="bidirectional"/>
     </net>
-    <net code="31" name="/MCU_OE" class="Default">
+    <net code="35" name="/MCU_OE" class="Default">
       <node ref="J1" pin="18" pinfunction="Pin_18_18" pintype="passive"/>
       <node ref="R27" pin="1" pintype="passive"/>
-      <node ref="U2" pin="7" pinfunction="A6_7" pintype="input"/>
+      <node ref="U2" pin="8" pinfunction="A6_8" pintype="bidirectional"/>
     </net>
-    <net code="32" name="/MCU_R1" class="Default">
+    <net code="36" name="/MCU_R1" class="Default">
       <node ref="J2" pin="6" pinfunction="Pin_6_6" pintype="passive"/>
       <node ref="R15" pin="1" pintype="passive"/>
-      <node ref="U1" pin="2" pinfunction="A1_2" pintype="input"/>
+      <node ref="U1" pin="3" pinfunction="A1_3" pintype="bidirectional"/>
     </net>
-    <net code="33" name="/MCU_R2" class="Default">
+    <net code="37" name="/MCU_R2" class="Default">
       <node ref="J2" pin="3" pinfunction="Pin_3_3" pintype="passive"/>
       <node ref="R18" pin="1" pintype="passive"/>
-      <node ref="U1" pin="5" pinfunction="A4_5" pintype="input"/>
+      <node ref="U1" pin="6" pinfunction="A4_6" pintype="bidirectional"/>
     </net>
-    <net code="34" name="/PANEL_A" class="Default">
+    <net code="38" name="/OE_BIAS" class="Default">
+      <node ref="D1" pin="1" pinfunction="K_1" pintype="passive"/>
+      <node ref="R29" pin="2" pintype="passive"/>
+    </net>
+    <net code="39" name="/PANEL_A" class="Default">
       <node ref="J3" pin="9" pinfunction="Pin_9_9" pintype="passive"/>
       <node ref="R7" pin="2" pintype="passive"/>
     </net>
-    <net code="35" name="/PANEL_B" class="Default">
+    <net code="40" name="/PANEL_B" class="Default">
       <node ref="J3" pin="10" pinfunction="Pin_10_10" pintype="passive"/>
       <node ref="R8" pin="2" pintype="passive"/>
     </net>
-    <net code="36" name="/PANEL_B1" class="Default">
+    <net code="41" name="/PANEL_B1" class="Default">
       <node ref="J3" pin="3" pinfunction="Pin_3_3" pintype="passive"/>
       <node ref="R3" pin="2" pintype="passive"/>
     </net>
-    <net code="37" name="/PANEL_B2" class="Default">
+    <net code="42" name="/PANEL_B2" class="Default">
       <node ref="J3" pin="7" pinfunction="Pin_7_7" pintype="passive"/>
       <node ref="R6" pin="2" pintype="passive"/>
     </net>
-    <net code="38" name="/PANEL_C" class="Default">
+    <net code="43" name="/PANEL_C" class="Default">
       <node ref="J3" pin="11" pinfunction="Pin_11_11" pintype="passive"/>
       <node ref="R9" pin="2" pintype="passive"/>
     </net>
-    <net code="39" name="/PANEL_CLK" class="Default">
+    <net code="44" name="/PANEL_CLK" class="Default">
       <node ref="J3" pin="13" pinfunction="Pin_13_13" pintype="passive"/>
       <node ref="R12" pin="2" pintype="passive"/>
     </net>
-    <net code="40" name="/PANEL_D" class="Default">
+    <net code="45" name="/PANEL_D" class="Default">
       <node ref="J3" pin="12" pinfunction="Pin_12_12" pintype="passive"/>
       <node ref="R10" pin="2" pintype="passive"/>
     </net>
-    <net code="41" name="/PANEL_E" class="Default">
+    <net code="46" name="/PANEL_E" class="Default">
       <node ref="J3" pin="8" pinfunction="Pin_8_8" pintype="passive"/>
       <node ref="R11" pin="2" pintype="passive"/>
     </net>
-    <net code="42" name="/PANEL_G1" class="Default">
+    <net code="47" name="/PANEL_G1" class="Default">
       <node ref="J3" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
       <node ref="R2" pin="2" pintype="passive"/>
     </net>
-    <net code="43" name="/PANEL_G2" class="Default">
+    <net code="48" name="/PANEL_G2" class="Default">
       <node ref="J3" pin="6" pinfunction="Pin_6_6" pintype="passive"/>
       <node ref="R5" pin="2" pintype="passive"/>
     </net>
-    <net code="44" name="/PANEL_LAT" class="Default">
+    <net code="49" name="/PANEL_LAT" class="Default">
       <node ref="J3" pin="14" pinfunction="Pin_14_14" pintype="passive"/>
       <node ref="R13" pin="2" pintype="passive"/>
     </net>
-    <net code="45" name="/PANEL_OE" class="Default">
+    <net code="50" name="/PANEL_OE" class="Default">
       <node ref="J3" pin="15" pinfunction="Pin_15_15" pintype="passive"/>
       <node ref="R14" pin="2" pintype="passive"/>
+      <node ref="R29" pin="1" pintype="passive"/>
     </net>
-    <net code="46" name="/PANEL_R1" class="Default">
+    <net code="51" name="/PANEL_R1" class="Default">
       <node ref="J3" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
       <node ref="R1" pin="2" pintype="passive"/>
     </net>
-    <net code="47" name="/PANEL_R2" class="Default">
+    <net code="52" name="/PANEL_R2" class="Default">
       <node ref="J3" pin="5" pinfunction="Pin_5_5" pintype="passive"/>
       <node ref="R4" pin="2" pintype="passive"/>
     </net>
-    <net code="48" name="/PWR_PATH_OFF_N" class="Default">
+    <net code="53" name="/PWR_PATH_OFF_N" class="Default">
       <node ref="R28" pin="2" pintype="passive"/>
       <node ref="U3" pin="5" pinfunction="ST_5" pintype="open_collector"/>
     </net>
-    <net code="49" name="unconnected-(J1-Pin_3-Pad3)" class="Default">
+    <net code="54" name="/UNUSED_A_LOW" class="Default">
+      <node ref="R33" pin="1" pintype="passive"/>
+      <node ref="U2" pin="10" pinfunction="A8_10" pintype="bidirectional"/>
+      <node ref="U2" pin="9" pinfunction="A7_9" pintype="bidirectional"/>
+    </net>
+    <net code="55" name="unconnected-(J1-Pin_3-Pad3)" class="Default">
       <node ref="J1" pin="3" pinfunction="Pin_3_3" pintype="passive+no_connect"/>
     </net>
-    <net code="50" name="unconnected-(J1-Pin_4-Pad4)" class="Default">
+    <net code="56" name="unconnected-(J1-Pin_4-Pad4)" class="Default">
       <node ref="J1" pin="4" pinfunction="Pin_4_4" pintype="passive+no_connect"/>
     </net>
-    <net code="51" name="unconnected-(J1-Pin_5-Pad5)" class="Default">
+    <net code="57" name="unconnected-(J1-Pin_5-Pad5)" class="Default">
       <node ref="J1" pin="5" pinfunction="Pin_5_5" pintype="passive+no_connect"/>
     </net>
-    <net code="52" name="unconnected-(J1-Pin_6-Pad6)" class="Default">
+    <net code="58" name="unconnected-(J1-Pin_6-Pad6)" class="Default">
       <node ref="J1" pin="6" pinfunction="Pin_6_6" pintype="passive+no_connect"/>
     </net>
-    <net code="53" name="unconnected-(J1-Pin_7-Pad7)" class="Default">
+    <net code="59" name="unconnected-(J1-Pin_7-Pad7)" class="Default">
       <node ref="J1" pin="7" pinfunction="Pin_7_7" pintype="passive+no_connect"/>
     </net>
-    <net code="54" name="unconnected-(J1-Pin_8-Pad8)" class="Default">
+    <net code="60" name="unconnected-(J1-Pin_8-Pad8)" class="Default">
       <node ref="J1" pin="8" pinfunction="Pin_8_8" pintype="passive+no_connect"/>
     </net>
-    <net code="55" name="unconnected-(J1-Pin_9-Pad9)" class="Default">
+    <net code="61" name="unconnected-(J1-Pin_9-Pad9)" class="Default">
       <node ref="J1" pin="9" pinfunction="Pin_9_9" pintype="passive+no_connect"/>
     </net>
-    <net code="56" name="unconnected-(J1-Pin_10-Pad10)" class="Default">
+    <net code="62" name="unconnected-(J1-Pin_10-Pad10)" class="Default">
       <node ref="J1" pin="10" pinfunction="Pin_10_10" pintype="passive+no_connect"/>
     </net>
-    <net code="57" name="unconnected-(J1-Pin_11-Pad11)" class="Default">
+    <net code="63" name="unconnected-(J1-Pin_11-Pad11)" class="Default">
       <node ref="J1" pin="11" pinfunction="Pin_11_11" pintype="passive+no_connect"/>
     </net>
-    <net code="58" name="unconnected-(J1-Pin_12-Pad12)" class="Default">
+    <net code="64" name="unconnected-(J1-Pin_12-Pad12)" class="Default">
       <node ref="J1" pin="12" pinfunction="Pin_12_12" pintype="passive+no_connect"/>
     </net>
-    <net code="59" name="unconnected-(J1-Pin_13-Pad13)" class="Default">
+    <net code="65" name="unconnected-(J1-Pin_13-Pad13)" class="Default">
       <node ref="J1" pin="13" pinfunction="Pin_13_13" pintype="passive+no_connect"/>
     </net>
-    <net code="60" name="unconnected-(J1-Pin_14-Pad14)" class="Default">
+    <net code="66" name="unconnected-(J1-Pin_14-Pad14)" class="Default">
       <node ref="J1" pin="14" pinfunction="Pin_14_14" pintype="passive+no_connect"/>
     </net>
-    <net code="61" name="unconnected-(J1-Pin_15-Pad15)" class="Default">
+    <net code="67" name="unconnected-(J1-Pin_15-Pad15)" class="Default">
       <node ref="J1" pin="15" pinfunction="Pin_15_15" pintype="passive+no_connect"/>
     </net>
-    <net code="62" name="unconnected-(J1-Pin_16-Pad16)" class="Default">
+    <net code="68" name="unconnected-(J1-Pin_16-Pad16)" class="Default">
       <node ref="J1" pin="16" pinfunction="Pin_16_16" pintype="passive+no_connect"/>
     </net>
-    <net code="63" name="unconnected-(J1-Pin_17-Pad17)" class="Default">
+    <net code="69" name="unconnected-(J1-Pin_17-Pad17)" class="Default">
       <node ref="J1" pin="17" pinfunction="Pin_17_17" pintype="passive+no_connect"/>
     </net>
-    <net code="64" name="unconnected-(J2-Pin_4-Pad4)" class="Default">
+    <net code="70" name="unconnected-(J2-Pin_4-Pad4)" class="Default">
       <node ref="J2" pin="4" pinfunction="Pin_4_4" pintype="passive+no_connect"/>
     </net>
-    <net code="65" name="unconnected-(J2-Pin_5-Pad5)" class="Default">
+    <net code="71" name="unconnected-(J2-Pin_5-Pad5)" class="Default">
       <node ref="J2" pin="5" pinfunction="Pin_5_5" pintype="passive+no_connect"/>
     </net>
-    <net code="66" name="unconnected-(J2-Pin_10-Pad10)" class="Default">
+    <net code="72" name="unconnected-(J2-Pin_10-Pad10)" class="Default">
       <node ref="J2" pin="10" pinfunction="Pin_10_10" pintype="passive+no_connect"/>
     </net>
-    <net code="67" name="unconnected-(J2-Pin_11-Pad11)" class="Default">
+    <net code="73" name="unconnected-(J2-Pin_11-Pad11)" class="Default">
       <node ref="J2" pin="11" pinfunction="Pin_11_11" pintype="passive+no_connect"/>
     </net>
-    <net code="68" name="unconnected-(J2-Pin_12-Pad12)" class="Default">
+    <net code="74" name="unconnected-(J2-Pin_12-Pad12)" class="Default">
       <node ref="J2" pin="12" pinfunction="Pin_12_12" pintype="passive+no_connect"/>
     </net>
-    <net code="69" name="unconnected-(J2-Pin_13-Pad13)" class="Default">
+    <net code="75" name="unconnected-(J2-Pin_13-Pad13)" class="Default">
       <node ref="J2" pin="13" pinfunction="Pin_13_13" pintype="passive+no_connect"/>
     </net>
-    <net code="70" name="unconnected-(J2-Pin_14-Pad14)" class="Default">
+    <net code="76" name="unconnected-(J2-Pin_14-Pad14)" class="Default">
       <node ref="J2" pin="14" pinfunction="Pin_14_14" pintype="passive+no_connect"/>
     </net>
-    <net code="71" name="unconnected-(J2-Pin_20-Pad20)" class="Default">
+    <net code="77" name="unconnected-(J2-Pin_20-Pad20)" class="Default">
       <node ref="J2" pin="20" pinfunction="Pin_20_20" pintype="passive+no_connect"/>
     </net>
-    <net code="72" name="unconnected-(U2-Y7-Pad12)" class="Default">
-      <node ref="U2" pin="12" pinfunction="Y7_12" pintype="tri_state+no_connect"/>
+    <net code="78" name="unconnected-(U2-B7-Pad15)" class="Default">
+      <node ref="U2" pin="15" pinfunction="B7_15" pintype="bidirectional+no_connect"/>
     </net>
-    <net code="73" name="unconnected-(U2-Y8-Pad11)" class="Default">
-      <node ref="U2" pin="11" pinfunction="Y8_11" pintype="tri_state+no_connect"/>
+    <net code="79" name="unconnected-(U2-B8-Pad14)" class="Default">
+      <node ref="U2" pin="14" pinfunction="B8_14" pintype="bidirectional+no_connect"/>
     </net>
-    <net code="74" name="unconnected-(U3-NC-Pad4)" class="Default">
+    <net code="80" name="unconnected-(U3-NC-Pad4)" class="Default">
       <node ref="U3" pin="4" pinfunction="NC_4" pintype="no_connect"/>
     </net>
   </nets>

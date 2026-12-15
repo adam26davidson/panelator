@@ -1,5 +1,4 @@
-/* The ESP32-S3-N16R8 devkit in the carrier of revision A1, which is also the devkit wired pin for pin as the
- * predecessor was. The HUB75 numbers are the pin mapping table of hardware/README.md.
+/* A1 and A2 share the ESP32-S3-N16R8 pin map in hardware/README.md. Keep the existing board ID.
  *
  * Two cautions from that README:
  * - GPIO48 (signal B) also drives the devkit's RGB LED, so the firmware uses no onboard LED.
@@ -9,6 +8,9 @@
 #define PANELATOR_BOARD_DEVKIT_CARRIER_A1_H
 
 #define BOARD_NAME "devkit_carrier_a1"
+
+/* A2's U5 can inhibit the translators for 270 ms after 3V3 rises. Keep the predecessor's startup margin. */
+#define BOARD_PANEL_SETTLE_MS 500U
 
 /* The console: UART0, the devkit's USB-to-UART port. */
 #define BOARD_CONSOLE_UART_NUM 0

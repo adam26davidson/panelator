@@ -296,6 +296,8 @@ void app_main(void) {
   }
   wipe_set_storage(volume.state);
   /* The panel first: the first status line then covers start-up, and every later window a running loop. */
+  /* A one-shot driver initialization sent while the carrier translators are disabled would be lost. */
+  vTaskDelay(pdMS_TO_TICKS(BOARD_PANEL_SETTLE_MS));
   const bool rendering = start_panel();
   if (!task_create(&k_tasks[TASK_STATUS], status_task, (void*)(intptr_t)resets, NULL)) {
     ESP_LOGE(TAG, "status task not created");

@@ -1,0 +1,5 @@
+# Keep the original quotation hashes across checkouts, including CSV CRLFs.
+carrier.kicad_* -text
+manufacturing/* -text
+*.csv -text whitespace=cr-at-eol
+review/*.svg linguist-generated=true -diff

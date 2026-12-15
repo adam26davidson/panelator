@@ -1,0 +1,206 @@
+[
+  {
+    "references": [
+      "U1",
+      "U2"
+    ],
+    "MPN": "SN74LVC8T245PWR",
+    "LCSC": "C27643",
+    "Manufacturer": "Texas Instruments",
+    "PartClass": "Extended",
+    "Value": "SN74LVC8T245PWR",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/SN74LVC8T245PWR/C27643",
+    "Checked": "2026-09-21"
+  },
+  {
+    "references": [
+      "U3"
+    ],
+    "MPN": "LM66100DCKR",
+    "LCSC": "C2869734",
+    "Manufacturer": "Texas Instruments",
+    "PartClass": "Extended",
+    "Value": "LM66100DCKR",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/LM66100DCKR/C2869734",
+    "Checked": "2026-09-20"
+  },
+  {
+    "references": [
+      "R1",
+      "R2",
+      "R3",
+      "R4",
+      "R5",
+      "R6",
+      "R7",
+      "R8",
+      "R9",
+      "R10",
+      "R11",
+      "R12",
+      "R13",
+      "R14"
+    ],
+    "MPN": "0603WAF330JT5E",
+    "LCSC": "C23140",
+    "Manufacturer": "UNI-ROYAL",
+    "PartClass": "Basic",
+    "Value": "33R",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/0603WAF330JT5E/C23140",
+    "Checked": "2026-09-20"
+  },
+  {
+    "references": [
+      "R15",
+      "R16",
+      "R17",
+      "R18",
+      "R19",
+      "R20",
+      "R21",
+      "R22",
+      "R23",
+      "R24",
+      "R25",
+      "R26",
+      "R27",
+      "R29",
+      "R33",
+      "R32"
+    ],
+    "MPN": "0603WAF1002T5E",
+    "LCSC": "C25804",
+    "Manufacturer": "UNI-ROYAL",
+    "PartClass": "Basic",
+    "Value": "10k",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/0603WAF1002T5E/C25804",
+    "Checked": "2026-09-20"
+  },
+  {
+    "references": [
+      "R28",
+      "R31"
+    ],
+    "MPN": "0603WAF1003T5E",
+    "LCSC": "C25803",
+    "Manufacturer": "UNI-ROYAL",
+    "PartClass": "Basic",
+    "Value": "100k",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/0603WAF1003T5E/C25803",
+    "Checked": "2026-09-20"
+  },
+  {
+    "references": [
+      "C1"
+    ],
+    "MPN": "CL21A106KAYNNNE",
+    "LCSC": "C15850",
+    "Manufacturer": "Samsung Electro-Mechanics",
+    "PartClass": "Basic",
+    "Value": "10u / 25V",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/CL21A106KAYNNNE/C15850",
+    "Checked": "2026-09-20"
+  },
+  {
+    "references": [
+      "C2",
+      "C3",
+      "C5",
+      "C6",
+      "C7",
+      "C8"
+    ],
+    "MPN": "CC0603KRX7R9BB104",
+    "LCSC": "C14663",
+    "Manufacturer": "YAGEO",
+    "PartClass": "Basic",
+    "Value": "100n / 50V",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/CC0603KRX7R9BB104/C14663",
+    "Checked": "2026-09-20"
+  },
+  {
+    "references": [
+      "C4"
+    ],
+    "MPN": "CL10A105KB8NNNC",
+    "LCSC": "C15849",
+    "Manufacturer": "Samsung Electro-Mechanics",
+    "PartClass": "Basic",
+    "Value": "1u / 50V",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/CL10A105KB8NNNC/C15849",
+    "Checked": "2026-09-20"
+  },
+  {
+    "references": [
+      "F1"
+    ],
+    "MPN": "1206L100/30NR",
+    "LCSC": "C7542958",
+    "Manufacturer": "LUTE",
+    "PartClass": "Extended",
+    "Value": "1A hold PTC",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/1206L100/30NR/C7542958",
+    "Checked": "2026-09-21"
+  },
+  {
+    "references": [
+      "U4"
+    ],
+    "MPN": "TPS2553DBVR",
+    "LCSC": "C55266",
+    "Manufacturer": "Texas Instruments",
+    "PartClass": "Extended",
+    "Value": "TPS2553DBVR",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/TPS2553DBVR/C55266",
+    "Checked": "2026-09-21"
+  },
+  {
+    "references": [
+      "U5"
+    ],
+    "MPN": "TLV810EA29DBZR",
+    "LCSC": "C2864432",
+    "Manufacturer": "Texas Instruments",
+    "PartClass": "Extended",
+    "Value": "TLV810EA29DBZR",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/TLV810EA29DBZR/C2864432",
+    "Checked": "2026-09-21"
+  },
+  {
+    "references": [
+      "R30"
+    ],
+    "MPN": "0603WAF2702T5E",
+    "LCSC": "C22967",
+    "Manufacturer": "UNI-ROYAL",
+    "PartClass": "Basic",
+    "Value": "27k",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/0603WAF2702T5E/C22967",
+    "Checked": "2026-09-21"
+  },
+  {
+    "references": [
+      "D1"
+    ],
+    "MPN": "1N4148W",
+    "LCSC": "C81598",
+    "Manufacturer": "ST(Semtech)",
+    "PartClass": "Basic",
+    "Value": "1N4148W",
+    "PCBA": "Economic and Standard",
+    "Source": "https://jlcpcb.com/partdetail/1N4148W/C81598",
+    "Checked": "2026-09-21"
+  }
+]
