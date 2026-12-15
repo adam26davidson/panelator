@@ -682,6 +682,7 @@
           "run_id": true,
           "board": true,
           "tests": true,
+          "link": true,
           "reason": true,
           "log": false
         },

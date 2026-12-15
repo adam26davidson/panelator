@@ -1641,8 +1641,17 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   await syncWorktree(deps, claim);
   const files = await diffFilesAgainstBase(claim.worktree);
   const sensitive = isSensitive(files, readSensitiveGlobs(deps.agentsDir)).length > 0;
-  const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps) }) : null;
+  const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns }) : null;
   if (gate && "block" in gate) return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmware: gate };
+  // Spec 276 AC-8: a result the rig's link spoiled is re-run by the chain itself; verify then waits for it, and no fix stage starts.
+  if (gate && "hil" in gate && gate.hil === "pending" && gate.rerun !== undefined) {
+    try {
+      await deps.gh.rerunWorkflowRun(gate.rerun);
+      deps.log({ kind: "hil-rerun", issue: claim.issue, run_id: gate.rerun, cause: "rig" });
+    } catch (e) {
+      deps.log({ kind: "hil-rerun-error", issue: claim.issue, sha: pr.head_sha, error: (e as Error).message });
+    }
+  }
   if (summary.status !== "failed" && gate?.hil === "failed") {
     return { type: "checks", status: "failed", log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: null };
   }

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { step } from "../src/chain/driver.ts";
 import { ledgerOf, transition, initialChainState, normalizeChainState } from "../src/chain/machine.ts";
 import { confirmBoardBack, markBricked, readBoard } from "../src/firmware/board.ts";
@@ -138,4 +138,66 @@ describe("the board gate in verify (spec 070 AC-2, AC-3, AC-5, AC-6)", () => {
     const state = { ...initialChainState(7), stage: "blocked" as const, pr: { number: 9, head_sha: "h" }, blocked: { on: { kind: "paths" as const, paths: ["a"], main_sha: "m" }, since: null, check: null, main_sha: "m", blocks: 1 } };
     expect(transition(state, { type: "unblocked", main_sha: "m" }).actions.map((a) => a.type)).toEqual(["rebase_push", "verify"]);
   }, 60_000);
+
+  describe("a result the rig's link spoiled is re-run, not fixed (spec 276 AC-8)", () => {
+    const reruns = (w: Awaited<ReturnType<typeof world>>) => w.gh.calls.filter((c) => /\/actions\/runs\/\d+\/rerun$/.test(c.url));
+    const rigRun = (id: number, run_id = 600 + id) => hilRun(id, "rig", { run_id, link: { samples: 30, bytes_sent: 5000, bytes_retrans: 900, rtt_ms_max: 700, host: "wifi", rssi: -70 } });
+
+    it("re-runs the first and the last allowed, waits, and never starts a fix stage", async () => {
+      const w = await world(firmware);
+      let claim = await once(w);
+      const stages: string[] = [];
+      for (const id of [11, 12, 13]) {
+        w.runs.push(rigRun(id));
+        claim = await once(w, claim);
+        stages.push(claim.state.stage);
+        expect(w.logs).toContainEqual({ kind: "hil-rerun", issue: 7, run_id: 600 + id, cause: "rig" });
+        expect(reruns(w)).toHaveLength(id - 10);
+        expect(reruns(w).at(-1)!.url).toContain(`/actions/runs/${600 + id}/rerun`);
+      }
+      expect(stages).toEqual(["verify", "verify", "verify"]);
+      expect(claim.state.pendingFixInput ?? null).toBeNull();
+      // The board was seen: the result was applied as a fail result is.
+      expect((await readBoard(w.paths)).status).toBe("ok");
+    }, 120_000);
+
+    it("reads a second time the same result as pending, with no second re-run", async () => {
+      const w = await world(firmware);
+      w.runs.push(rigRun(11));
+      let claim = await once(w);
+      claim = await once(w, claim);
+      claim = await once(w, claim);
+      expect(claim.state.stage).toBe("verify");
+      expect(reruns(w)).toHaveLength(1);
+      expect(events(w.paths).filter((e) => e.kind === "hil.result")).toHaveLength(1);
+      expect(events(w.paths).find((e) => e.kind === "hil.result")!.payload).toMatchObject({ outcome: "rig", link: { samples: 30 }, tests: [{ cause: "link" }] });
+      expect(events(w.paths).find((e) => e.kind === "hil.result")!.payload).not.toHaveProperty("log");
+    }, 60_000);
+
+    it("counts the read past the bound as failed, with its first line, and runs the fix stage as for fail", async () => {
+      const w = await world(firmware);
+      let claim = await once(w);
+      for (const id of [11, 12, 13]) {
+        w.runs.push(rigRun(id));
+        claim = await once(w, claim);
+      }
+      w.runs.push(rigRun(14));
+      claim = await once(w, claim);
+      expect(claim.state.stage).toBe("fix");
+      expect(reruns(w)).toHaveLength(3);
+      expect(claim.state.pendingFixInput).toContain(
+        "hil\nthe rig's link was degraded in 4 runs of this head; the failures below are not known to be the diff's\nrelay-traffic: link degraded: rx rose by 66\nserial tail",
+      );
+    }, 120_000);
+
+    it("logs a refused re-run as hil-rerun-error and waits", async () => {
+      const w = await world(firmware);
+      vi.spyOn(w.deps.gh, "rerunWorkflowRun").mockRejectedValue(new Error("403 refused"));
+      w.runs.push(rigRun(11));
+      const claim = await once(w);
+      expect(claim.state.stage).toBe("verify");
+      expect(w.logs).toContainEqual({ kind: "hil-rerun-error", issue: 7, sha: claim.state.pr!.head_sha, error: "403 refused" });
+      expect(w.logs.some((l) => l.kind === "hil-rerun")).toBe(false);
+    }, 60_000);
+  });
 });

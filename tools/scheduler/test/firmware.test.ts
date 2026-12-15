@@ -153,4 +153,19 @@ describe("a soak's count is the largest one read for its image (spec 255 AC-5, A
     expect(e[0]).toMatchObject({ before_sha: "b".repeat(40), before_resets: 3 });
     expect(e[1]).toMatchObject({ before_sha: null, before_resets: null });
   });
+  it("validates a rig result with cause and link, writes its entry and the event payload, and leaves the board ok (spec 276 AC-6, AC-8)", async () => {
+    const link = { samples: 12, bytes_sent: 9000, bytes_retrans: 800, rtt_ms_max: 640, host: "wifi" as const, rssi: -68 };
+    const rig = hilResult("rig", { link });
+    expect(validate("hil-result", rig).ok).toBe(true);
+    expect(validate("hil-result", { ...rig, tests: [{ ...rig.tests[0]!, cause: "rig" }] }).ok).toBe(false);
+    expect(validate("hil-result", { ...rig, link: { ...link, host: "radio" } }).ok).toBe(false);
+    const p = await world();
+    await applyResult(p, at, hilResult("pass"), who);
+    await takeResult(p, at, hilRun(31, "rig", { link }), { sha: "a".repeat(40), pr: 5 });
+    expect((await readHilReads(p))[0]).toMatchObject({ outcome: "rig", conclusion: "failure" });
+    expect((await readBoard(p)).status).toBe("ok");
+    // A rig result is not a pass: it keeps a soak from being clean.
+    expect(run([main, read(2, "soak", 6, 0)]).soak.clean).toBe(true);
+    expect(run([main, { ...read(2, "soak", 6, 0), outcome: "rig" }]).soak.clean).toBe(false);
+  });
 });

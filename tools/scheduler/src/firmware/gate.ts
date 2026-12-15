@@ -4,7 +4,7 @@ import { recordChecks } from "../events/ci.ts";
 import type { GitHubClient } from "../github/client.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { boardHeld, readBoard } from "./board.ts";
-import { failureLines, latestRun, parseHil, takeResult } from "./hil.ts";
+import { failureLines, latestRun, parseHil, readHilReads, takeResult } from "./hil.ts";
 import { isFirmwarePr } from "./paths.ts";
 
 /** What stops a firmware PR's chain from verifying at all (AC-3, AC-5). */
@@ -14,7 +14,8 @@ export type FirmwareBlock =
 
 export type HilVerdict =
   | { hil: "pass" }
-  | { hil: "pending" }
+  /** `rerun`: the workflow run to re-run, set once for a result the rig's link spoiled (spec 276 AC-8). */
+  | { hil: "pending"; rerun?: number }
   | { hil: "failed"; id: number; log: string };
 
 export interface GateInput {
@@ -27,6 +28,8 @@ export interface GateInput {
   pr: { number: number; head_sha: string };
   files: string[];
   mainSha: () => Promise<string>;
+  /** Spec 276 AC-8: `bounds.rig_reruns`; 3 when left out. */
+  rigReruns?: number;
 }
 
 function headHas(worktree: string, sha: string, path: string): boolean {
@@ -58,6 +61,13 @@ export async function boardGate(i: GateInput): Promise<FirmwareBlock | HilVerdic
   // A brick or absence already acted on, with the board back since: the re-run of AC-6 has yet to report.
   if (!done || !read || (read.seen && (outcome === "bricked" || outcome === "absent"))) return { hil: "pending" };
   if (done.conclusion === "success" && outcome === "pass") return { hil: "pass" };
+  if (outcome === "rig" && read.parsed.ok) {
+    // Spec 276 AC-8: the rig's link spoiled the run. It is re-run, once per result, up to the bound; past it the check counts as failed.
+    const bound = i.rigReruns ?? 3;
+    const spoiled = (await readHilReads(i.paths)).filter((e) => e.sha === sha && e.outcome === "rig").length;
+    if (spoiled <= bound) return read.seen ? { hil: "pending" } : { hil: "pending", rerun: read.parsed.result.run_id };
+    return { hil: "failed", id: done.id, log: `the rig's link was degraded in ${spoiled} runs of this head; the failures below are not known to be the diff's\n${failureLines(read.parsed)}` };
+  }
   return { hil: "failed", id: done.id, log: failureLines(read.parsed) };
 }
 
