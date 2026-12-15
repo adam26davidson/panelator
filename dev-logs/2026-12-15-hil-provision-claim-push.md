@@ -43,6 +43,24 @@ finding the access point on 2412 MHz and the board never replying:
 06:00:24 NetworkManager: device (wlan1): state change: config -> failed (reason 'ssid-not-found')
 ```
 
+## The second run
+
+`hil` run 49467869818, head `24a46a50178b1c4b026ceff69a45c035d6bb870c`, failed at the same step:
+
+```
+step join: nmcli connection up exited 4: Error: Connection activation failed: The Wi-Fi network could not be found
+```
+
+The journal shows the same as above: three authentications, each sent three times on 2412 MHz, none answered. The
+portal-up status line has the same free internal RAM, 5647 bytes.
+
+## The adapter is not ruled out
+
+`wlan1` had joined no network before these runs that this work knows of. It is an RTL8822BU (`rtw88_8822bu`) on a
+USB 3 link (5000 Mb/s), and its driver's `switch_usb_mode` parameter is described as there to avoid interference in
+the 2.4 GHz band, where the board's access point is. So the laptop not being heard is a second possible cause. The
+run's output cannot tell the two apart. Joining the portal of `main`'s image with another client (a phone) can.
+
 ## Free internal RAM
 
 `free_heap` less `free_psram` of the status lines:
@@ -81,6 +99,6 @@ point (the six provisioning tests use the relay stub), and the stage that wrote 
 
 ## Findings
 
-- The board's access point does not answer a client's authentication (above). It belongs to the firmware's
-  provisioning and memory budget (spec 235, issue #444), not to this spec; reported as a finding of this stage.
-  `provision-claim-push` cannot pass until it is fixed.
+- The board's access point does not answer the laptop's authentication (above). The likely cause is the firmware's
+  internal RAM with the portal up (spec 235, issue #444), not this spec's code; the adapter is the other possible
+  cause. Reported as a finding of this stage. `provision-claim-push` cannot pass until it is fixed.
