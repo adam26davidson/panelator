@@ -318,7 +318,7 @@ AC-17 on the runner.
   failing window fails the test with the window's two lines
   and the baseline's. Given `frame-rate` had no window (it was skipped), the
   relay tests judge no rendering and say so in their message.
-- AC-15. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-18: what the stub received includes each connection's hello, and the rig's image is built with the filler's rate 5. **Five HIL tests,** after `runtime-steady`, in this order. Each is
+- AC-15. Amended by [276-hil-degraded-link-is-the-rigs](../276-hil-degraded-link-is-the-rigs/spec.md) AC-4 and AC-5: `relay-traffic` passes over a window whose only faults are rate faults while the link is degraded, and `relay-reconnect` sends its first SIGTERM on a settled link and a close that is missing on a degraded link fails with the cause `link`. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-18: what the stub received includes each connection's hello, and the rig's image is built with the filler's rate 5. **Five HIL tests,** after `runtime-steady`, in this order. Each is
   skipped with a message when the line or test it starts from did not
   succeed, and fails with the lines seen and the stub's events otherwise.
   - `wifi-join`: within the `wifi` timeout the net line says `config=ok`

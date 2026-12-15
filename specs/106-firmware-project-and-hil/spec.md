@@ -291,7 +291,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   the other board fields `null`, and `status-line` failed; a soak run never
   declares `bricked` and never enters download mode. A harness test asserts
   that the fake flasher was not called at all in a soak run.
-- AC-16. Amended by [182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-16: `board` also gives `relay`, the harness's one interface to the relay stub. **The suite, and its first test.** The suite is a list of tests in
+- AC-16. Amended by [276-hil-degraded-link-is-the-rigs](../276-hil-degraded-link-is-the-rigs/spec.md) AC-2: `board` also gives `link`, the samples of the rig's link. Amended by [182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-16: `board` also gives `relay`, the harness's one interface to the relay stub. **The suite, and its first test.** The suite is a list of tests in
   `tools/hil/src/suite/`, one module per test, each `{ name, run(board) }`
   where `board` gives the lines read so far, `waitForLine(pattern, timeout)`
   and the commit under test; a test returns pass, fail with a message, or
