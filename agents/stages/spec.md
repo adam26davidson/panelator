@@ -249,7 +249,7 @@ mark points to that explanation. The new spec must link to the spec it marks.
 asks, or the content or behaviour of a file the implementation changes, has to change in the
 implementation PR. The plan takes its file scope from the spec, and the scope gate admits a
 sensitive test file only when the interfaces and files section names it, in the form
-**Sensitive paths in section 4.** below gives. So search for these tests before you write that
+the paragraph on sensitive paths in section 4, below, gives. So search for these tests before you write that
 section, and again in any mode in which the run changes what the spec amends or which files
 its implementation changes:
 
