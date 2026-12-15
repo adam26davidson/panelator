@@ -16,6 +16,8 @@ export interface ParsedSpec {
   sections: Record<RequiredSection, boolean>;
   openDecisionsEmpty: boolean;
   uiScreens: string[];
+  /** The UI design section says `Screens: none` (spec 273 AC-1). */
+  uiNoScreens: boolean;
   listedPaths: string[];
   missing: string[];
 }
@@ -53,6 +55,9 @@ function splitSections(text: string): Section[] {
   return out;
 }
 
+/** A screen name that declares there is no screen (spec 273 AC-1). */
+const isNone = (name: string) => name.replace(/\.$/, "").toLowerCase() === "none";
+
 function firstMatch(text: string, re: RegExp): string | null {
   const m = re.exec(text);
   return m ? m[1].trim() : null;
@@ -72,10 +77,13 @@ export function parseSpec(text: string): ParsedSpec {
   const open = body("open-decisions").replace(/\s+/g, " ").trim().toLowerCase();
   const openDecisionsEmpty = has("open-decisions") && (open === "" || open === "none" || open === "none.");
 
-  const uiScreens = (firstMatch(body("ui-design"), /^Screens:\s*(.+)$/m) ?? "")
+  const screensLine = /^Screens:\s*(.+)$/m.exec(body("ui-design"));
+  const screenNames = (screensLine?.[1] ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  const uiNoScreens = screenNames.length === 1 && isNone(screenNames[0]!);
+  const uiScreens = uiNoScreens ? [] : screenNames;
 
   const listedPaths = [...body("interfaces").matchAll(/`([^`\s]+)`/g)]
     .map((m) => m[1])
@@ -97,7 +105,11 @@ export function parseSpec(text: string): ParsedSpec {
   if (has("acceptance-criteria") && !/AC-\d+\./.test(body("acceptance-criteria"))) missing.push("numbered AC-n criteria");
   if (domain && UI_DOMAINS.has(domain)) {
     if (!has("ui-design")) missing.push("UI design section");
-    else if (uiScreens.length === 0) missing.push("UI design Screens: list");
+    else if (uiNoScreens) {
+      // The reason is whatever the section holds besides the Screens line.
+      if (!body("ui-design").replace(screensLine![0], "").trim()) missing.push("UI design reason for Screens: none");
+    } else if (screenNames.length === 0) missing.push("UI design Screens: list");
+    else if (screenNames.some(isNone)) missing.push("UI design Screens: none beside screen names");
   } else if (has("ui-design")) missing.push("UI design section present for a non-UI domain");
   if (has("open-decisions") && !openDecisionsEmpty) missing.push("Open decisions must be empty");
 
@@ -118,6 +130,7 @@ export function parseSpec(text: string): ParsedSpec {
     },
     openDecisionsEmpty,
     uiScreens,
+    uiNoScreens,
     listedPaths,
     missing,
   };
