@@ -6,7 +6,10 @@ design needs no maintainer approval (delivery-system design section 11).
 Marks [spec 182](../182-firmware-relay-client/spec.md) AC-15 (amended: the
 window `relay-traffic` judges and the announced close of `relay-reconnect`;
 AC-4 and AC-5 here), [spec 106](../106-firmware-project-and-hil/spec.md)
-AC-16 (amended: `board` also gives the link's samples; AC-2 here) and
+AC-10 (amended: the result's `cause` and `link` and the summary line of a
+test with a cause; AC-6 here), AC-12 (amended: the outcome `rig` of a booted
+board; AC-7 here), AC-16 (amended: `board` also gives the link's samples;
+AC-2 here) and AC-17 (amended: the runner also needs `ss`; AC-1 here) and
 [spec 070](../070-test-board/spec.md) AC-2 and section 8 (amended: the
 outcome `rig`, what a result may carry, and how verify reads it; AC-6 to
 AC-8 here). Specs 070, 106 and 182 are built (issues #132, #428 and #433
@@ -91,12 +94,16 @@ harness's clock (`board.now()`) and, for the stub's connection, the kernel's
 smoothed round-trip time in milliseconds, the bytes it sent and the bytes
 it retransmitted. A sample whose `bytes_sent` is lower than the one before
 it starts a new connection. A *span* is a stretch of the harness's clock.
-A span is *link-degraded* when the samples of the connection open at its
-end, taken within the span together with the last one before it, number at
-least two and either (a) `bytes_retrans` rose from the first to the last by
-more than `expected.link.retrans_share` times the rise of `bytes_sent`, or
-(b) one of them has `rtt_ms` at or above `expected.link.rtt_ms`. A span
-with fewer than two such samples is not link-degraded.
+A span's *connection* is that of the last sample taken within the span,
+whether or not it is still open at the span's end: the probe lists
+established connections only (AC-1), so a connection that closes within the
+span gives no later sample. The span's *samples* are those of its connection
+taken within the span, together with the last one of that connection before
+the span. A span is *link-degraded* when its samples number at least two and
+either (a) `bytes_retrans` rose from the first to the last by more than
+`expected.link.retrans_share` times the rise of `bytes_sent`, or (b) one of
+them has `rtt_ms` at or above `expected.link.rtt_ms`. A span with no sample
+taken within it, or with fewer than two samples, is not link-degraded.
 
 - AC-1. **The link probe.** Given a host with iproute2's `ss`, when the
   probe is asked for the connection of a local port, then it runs `ss` for
@@ -197,12 +204,15 @@ with fewer than two such samples is not link-degraded.
   recorded `ss` output (with and without `bytes_retrans`, no connection,
   several connections, unparsable text) and each null of AC-1; the
   link-degraded rule at its edges (one sample, a new connection inside the
-  span, each of the two conditions alone, the share exactly at the bound);
+  span, a connection whose last sample is before the span's end, no sample
+  taken within the span, each of the two conditions alone, the share exactly
+  at the bound);
   for AC-4, a rate fault passed over and a later window passing, a rate
   fault with no samples failing as today, a fault other than a rate fault
   in a degraded span failing without a cause, and the bound reached; for
   AC-5, the wait, the SIGTERM sent at the bound, and the missing close with
-  and without a degraded span; for AC-6 and AC-7, the result and summary
+  and without a degraded span, the fake probe giving null from the SIGTERM
+  on, as the real one does once the stub's connection is closed; for AC-6 and AC-7, the result and summary
   of a `rig` run, of a run with one caused and one uncaused failure
   (`fail`), and a result that validates against the schema. The
   scheduler's tests cover AC-8: the first, the last re-run and the read
