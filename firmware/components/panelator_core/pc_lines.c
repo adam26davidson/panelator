@@ -75,3 +75,51 @@ int pc_format_profile(char* buf, size_t size, const pc_profile_line_t* line) {
 int pc_format_module(char* buf, size_t size, const char* name, const char* sha256) {
   return finish(buf, size, snprintf(buf, size, "panelator module name=%s sha256=%s", name, sha256));
 }
+
+int pc_format_frame_dump(char* buf, size_t size, const pc_frame_dump_line_t* line) {
+  return finish(buf, size,
+                snprintf(buf, size,
+                         "panelator frame-dump id=%" PRIu32 " width=%" PRIu32 " height=%" PRIu32 " unix_ms=%" PRId64 " offset_s=%" PRId32
+                         " setup=%s sha256=%s parts=%" PRIu32,
+                         line->id, line->width, line->height, line->unix_ms, line->offset_s, line->setup, line->sha256, line->parts));
+}
+
+uint32_t pc_frame_dump_parts(size_t len) {
+  return (uint32_t)((len + PC_FRAME_DUMP_PART_BYTES - 1U) / PC_FRAME_DUMP_PART_BYTES);
+}
+
+int pc_format_frame_dump_part(char* buf, size_t size, uint32_t id, uint32_t part, const uint8_t* data, size_t len) {
+  static const char k_alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  if (len > PC_FRAME_DUMP_PART_BYTES || (len > 0U && data == NULL)) {
+    return finish(buf, size, -1);
+  }
+  const int head = snprintf(buf, size, "panelator frame-dump id=%" PRIu32 " part=%" PRIu32 " data=", id, part);
+  if (head < 0 || (size_t)head + (len + 2U) / 3U * 4U >= size) {
+    return finish(buf, size, -1);
+  }
+  char* out = buf + head;
+  for (size_t i = 0; i < len; i += 3U) {
+    const uint32_t b0 = data[i];
+    const uint32_t b1 = i + 1U < len ? data[i + 1U] : 0U;
+    const uint32_t b2 = i + 2U < len ? data[i + 2U] : 0U;
+    const uint32_t triple = (b0 << 16) | (b1 << 8) | b2;
+    *out++ = k_alphabet[(triple >> 18) & 63U];
+    *out++ = k_alphabet[(triple >> 12) & 63U];
+    const char third = k_alphabet[(triple >> 6) & 63U];
+    const char fourth = k_alphabet[triple & 63U];
+    *out++ = third;
+    *out++ = fourth;
+    if (i + 2U >= len) {
+      out[-1] = '=';
+    }
+    if (i + 1U >= len) {
+      out[-2] = '=';
+    }
+  }
+  *out = '\0';
+  return (int)(out - buf);
+}
+
+int pc_format_frame_dump_state(char* buf, size_t size, const char* state) {
+  return finish(buf, size, snprintf(buf, size, "panelator frame-dump state=%s", state));
+}

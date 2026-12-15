@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "panelator_core.h"
+#include "pc_lines.h"
 #include "unity.h"
 
 #define SHA40 "0123456789abcdef0123456789abcdef01234567"
@@ -221,6 +222,56 @@ static void test_every_reason_is_covered_by_the_rule(void) {
   TEST_ASSERT_EQUAL_INT(6, counted);
 }
 
+static void test_frame_dump_lines(void) {
+  char line[PC_LINE_MAX];
+  const pc_frame_dump_line_t header = {
+      .id = 1, .width = 128, .height = 64, .unix_ms = 1700000000123, .offset_s = -3600, .setup = "none", .sha256 = "ab", .parts = 171};
+  TEST_ASSERT_EQUAL_INT(
+      (int)strlen("panelator frame-dump id=1 width=128 height=64 unix_ms=1700000000123 offset_s=-3600 setup=none sha256=ab parts=171"),
+      pc_format_frame_dump(line, sizeof line, &header));
+  TEST_ASSERT_EQUAL_STRING(
+      "panelator frame-dump id=1 width=128 height=64 unix_ms=1700000000123 offset_s=-3600 setup=none sha256=ab parts=171", line);
+  TEST_ASSERT_EQUAL_INT(-1, pc_format_frame_dump(line, 20, &header));
+  TEST_ASSERT_EQUAL_STRING("", line);
+  TEST_ASSERT_EQUAL_UINT32(171, pc_frame_dump_parts(24576));
+  TEST_ASSERT_EQUAL_UINT32(1, pc_frame_dump_parts(1));
+  TEST_ASSERT_EQUAL_UINT32(0, pc_frame_dump_parts(0));
+  const uint8_t one[] = {'M'};
+  const uint8_t two[] = {'M', 'a'};
+  const uint8_t three[] = {'M', 'a', 'n'};
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_frame_dump_part(line, sizeof line, 2, 3, one, 1));
+  TEST_ASSERT_EQUAL_STRING("panelator frame-dump id=2 part=3 data=TQ==", line);
+  pc_format_frame_dump_part(line, sizeof line, 2, 3, two, 2);
+  TEST_ASSERT_EQUAL_STRING("panelator frame-dump id=2 part=3 data=TWE=", line);
+  pc_format_frame_dump_part(line, sizeof line, 2, 3, three, 3);
+  TEST_ASSERT_EQUAL_STRING("panelator frame-dump id=2 part=3 data=TWFu", line);
+  uint8_t full[PC_FRAME_DUMP_PART_BYTES];
+  memset(full, 0xFF, sizeof full);
+  const int n = pc_format_frame_dump_part(line, sizeof line, 1, 1, full, sizeof full);
+  TEST_ASSERT_EQUAL_INT((int)strlen("panelator frame-dump id=1 part=1 data=") + 192, n);
+  TEST_ASSERT_EQUAL_INT(-1, pc_format_frame_dump_part(line, sizeof line, 1, 1, full, sizeof full + 1U));
+  TEST_ASSERT_EQUAL_INT(-1, pc_format_frame_dump_part(line, 50, 1, 1, full, sizeof full));
+  TEST_ASSERT_EQUAL_STRING("", line);
+  /* The first, a middle and the last (short) part of a 128x64 frame: 170 of 144 bytes and one of 96. */
+  TEST_ASSERT_EQUAL_UINT32(2, pc_frame_dump_parts((size_t)2 * PC_FRAME_DUMP_PART_BYTES));
+  const size_t frame = 24576U;
+  const uint32_t parts[] = {1U, 86U, 171U};
+  const size_t chars[] = {192U, 192U, 128U};
+  for (size_t i = 0; i < 3U; i++) {
+    const size_t left = frame - (size_t)(parts[i] - 1U) * PC_FRAME_DUMP_PART_BYTES;
+    const size_t len = left < PC_FRAME_DUMP_PART_BYTES ? left : PC_FRAME_DUMP_PART_BYTES;
+    const int written = pc_format_frame_dump_part(line, sizeof line, 1, parts[i], full, len);
+    const char* data = strstr(line, "data=");
+    TEST_ASSERT_GREATER_THAN_INT(0, written);
+    TEST_ASSERT_NOT_NULL(data);
+    TEST_ASSERT_EQUAL_size_t(chars[i], strlen(data + 5));
+  }
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_frame_dump_state(line, sizeof line, "no-memory"));
+  TEST_ASSERT_EQUAL_STRING("panelator frame-dump state=no-memory", line);
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_frame_dump_state(line, sizeof line, "busy"));
+  TEST_ASSERT_EQUAL_STRING("panelator frame-dump state=busy", line);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_reset_names);
@@ -233,5 +284,6 @@ int main(void) {
   RUN_TEST(test_tight_buffers_never_overflow);
   RUN_TEST(test_reset_rule_table);
   RUN_TEST(test_every_reason_is_covered_by_the_rule);
+  RUN_TEST(test_frame_dump_lines);
   return UNITY_END();
 }
