@@ -37,6 +37,50 @@ describe("parseSpec", () => {
     const noUi = parseSpec(fx("good-webui.md").replace(/## 6\. UI design[\s\S]*?(?=## 7\.)/, ""));
     expect(noUi.missing).toContain("UI design section");
   });
+  describe("a UI-domain spec that declares no screens (spec 273)", () => {
+    const declared = fx("no-screens-webui.md");
+    const reason = "This spec needs no design decision: every screen is as it was.";
+    const screens = (value: string) => declared.replace("Screens: none", `Screens: ${value}`);
+
+    it("reads the declaration and its reason (AC-1)", () => {
+      expect(declared).toContain(reason);
+      const s = parseSpec(declared);
+      expect(s.uiNoScreens).toBe(true);
+      expect(s.uiScreens).toEqual([]);
+      expect(s.missing).toEqual([]);
+    });
+    it.each(["None", "none.", "NONE", "none,"])("reads `Screens: %s` as none (AC-1)", (value) => {
+      const s = parseSpec(screens(value));
+      expect(s).toMatchObject({ uiNoScreens: true, uiScreens: [], missing: [] });
+    });
+    it("leaves a spec that names screens as it was (AC-1)", () => {
+      const s = parseSpec(fx("good-webui.md"));
+      expect(s.uiNoScreens).toBe(false);
+      expect(s.uiScreens).toEqual(["editor-empty", "editor-populated"]);
+      expect(parseSpec(screens("none..")).uiNoScreens).toBe(false);
+    });
+    it("asks for the reason (AC-2)", () => {
+      const s = parseSpec(declared.replace(reason, ""));
+      expect(s.uiNoScreens).toBe(true);
+      expect(s.missing).toEqual(["UI design reason for Screens: none"]);
+    });
+    it.each(["none, editor-empty", "editor-empty, None.", "none, none"])("refuses `Screens: %s` (AC-2)", (value) => {
+      const s = parseSpec(screens(value));
+      expect(s.uiNoScreens).toBe(false);
+      expect(s.uiScreens).toEqual(value.split(", "));
+      expect(s.missing).toEqual(["UI design Screens: none beside screen names"]);
+    });
+    it("still asks for the section and the Screens value (AC-2)", () => {
+      const noSection = parseSpec(declared.replace(/## 6\. UI design[\s\S]*?(?=## 7\.)/, ""));
+      expect(noSection).toMatchObject({ uiNoScreens: false, missing: ["UI design section"] });
+      const noValue = parseSpec(declared.replace("Screens: none\n", ""));
+      expect(noValue).toMatchObject({ uiNoScreens: false, missing: ["UI design Screens: list"] });
+    });
+    it("still refuses a UI design section in a non-UI domain (AC-2)", () => {
+      const s = parseSpec(declared.replace("Domain: web-ui.", "Domain: backend."));
+      expect(s.missing).toEqual(["UI design section present for a non-UI domain"]);
+    });
+  });
   it("lists a missing section", () => {
     expect(parseSpec(fx("missing-verification.md")).missing).toContain("Verification section");
   });

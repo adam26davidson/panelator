@@ -280,6 +280,16 @@ the sections goal, out of scope, numbered Given/When/Then acceptance criteria, i
 files, verification, UI design where the domain is `web-ui` or `widget`, and open decisions,
 which must be empty or `None.` (see `specs/README.md`). The parent's `## Children` section
 lists the spec's path.
+The `Domain:` line says where the work lies, as the plan stage's `domain` does (`web-ui` for
+`web/`, `widget` for `widgets/` and `sdk/`), also when the spec changes no screen; never write a
+non-UI domain because the spec has no screen to name. A `web-ui` or `widget` spec needs no design
+decision when everything a person sees once it is built (every page, state and viewport of the web
+app or the console, every frame a widget or a scene draws) is as it was, or as a `design/` already
+on `main` shows it. Its UI design section holds the line `Screens: none` and, below it, the reason,
+which names that `design/` where the spec changes something a person sees; the section then needs
+no flow, artifact list or component mapping, and the spec gets no `design/` and no design stage. A
+spec with any acceptance criterion that needs a design decision names its screens and gets the
+design stage.
 
 **Sensitive paths in section 4.** The scope gate admits a changed file that matches
 `agents/sensitive-paths.txt` only when the interfaces and files section of the spec on `main`

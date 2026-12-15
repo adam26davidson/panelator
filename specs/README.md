@@ -2,7 +2,7 @@
 
 One directory per feature: `specs/NNN-<slug>/spec.md`, numbered
 sequentially (the scheduler reserves the number when the spec stage runs, spec 065), with design artifacts beside it in `design/` when the domain
-is `web-ui` or `widget`. The required sections are defined in
+is `web-ui` or `widget` and the spec names screens. The required sections are defined in
 [001-scheduler-core/spec.md](001-scheduler-core/spec.md) section 10:
 status line with class, domain, `Parent:` and derives-from links; goal; out of scope;
 numbered Given/When/Then acceptance criteria; interfaces and files;
@@ -20,7 +20,13 @@ must hold a story (`*.stories.tsx`, `*.stories.jsx` or `*.stories.mdx`) or a
 token prototype (`tokens*.html` or `*-prototype.html`) plus, for each named
 screen, `<screen>.png` (desktop), `<screen>.mobile.png` and `<screen>.tablet.png`,
 produced by the design stage's renderer (`pnpm -F @panelator/design-stage render <spec dir>`).
-A missing design starts the design stage rather than parking the issue. The issue that carries a spec links it
+A missing design starts the design stage rather than parking the issue.
+A `web-ui` or `widget` spec that needs no design decision (everything a person
+sees once it is built is as it was, or as a `design/` already on `main` shows
+it) writes `Screens: none` on that line and the reason below it, naming that
+`design/` where one applies; such a spec needs no `design/` and gets no design
+stage. The `Domain:` line says where the work lies, never another domain because
+the spec has no screen to name. The issue that carries a spec links it
 with a body line `Spec: specs/NNN-slug/spec.md`. A spec split into a sub-design
 keeps its directory with a `README.md` pointer and no `spec.md`, so its number
 is not reused.

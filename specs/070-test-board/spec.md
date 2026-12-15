@@ -144,7 +144,7 @@ the one test board, with its state in `board.json` (AC-4).
 
 **The board gate** (process-spec 3 and 5)
 
-- AC-2. **A firmware PR's verify requires the HIL check.** Given firmware on
+- AC-2. Amended by [276-hil-degraded-link-is-the-rigs](../276-hil-degraded-link-is-the-rigs/spec.md) AC-8: a result whose outcome is `rig` counts as neither passed nor failed and its workflow run is re-run, at most `bounds.rig_reruns` times for a head, after which it counts as failed. **A firmware PR's verify requires the HIL check.** Given firmware on
   and a chain at verify whose PR is a firmware PR, then the HIL check is
   read beside `required_checks` on the head SHA: pending or absent, verify
   waits as for any required check (spec 006 AC-17's six-hour rule applies
@@ -493,6 +493,8 @@ None.
 
 ## 8. The HIL job contract (what the firmware's workflows implement)
 
+> Amended by [276-hil-degraded-link-is-the-rigs](../276-hil-degraded-link-is-the-rigs/spec.md) AC-6 and AC-7: the outcomes gain `rig` (a test failed on a board that boots, and every failed test carries the cause `link`), a test may carry `cause` and a result may carry `link`, the figures of the rig's link.
+>
 > Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-7: `resets` counts the unexpected resets since the image became the board's last-good image, across the harness's flash-backs, -1 when not known, and a result may carry `before`, the board as read before the run flashed anything.
 >
 > Amended by [106-firmware-project-and-hil](../106-firmware-project-and-hil/spec.md) section 4: one run at a time on the board is kept by the single labelled runner and the harness's lock with a concurrency group per pull request or commit, and an image that gives no banner while no last-good image is cached is `fail` when download mode still answers.
