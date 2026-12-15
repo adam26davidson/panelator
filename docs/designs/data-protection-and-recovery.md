@@ -1,0 +1,221 @@
+# Data protection and recovery for the delivery laptop
+
+Status: delivery tooling plan. The children build and test an **inactive**
+recovery system. Merging this design starts the work, not a backup or deployment.
+Parent: docs/delivery-system-design.md
+Derives from: [delivery-system design](../delivery-system-design.md) sections
+3, 5, 6.2 and 8–10; [delivery AWS account](../../specs/022-delivery-aws-account/spec.md);
+[event store](../decisions/0002-event-store-jsonl-with-sqlite-query-index.md);
+[disk sweep](../../specs/064-disk-sweep-and-infra-health/spec.md);
+[hardware lifecycle](hardware-lifecycle.md) sections 3–4.
+
+## 1. What must survive
+
+If the laptop disappears, a replacement must be able to recover the project,
+its decisions, operational history and private engineering evidence without
+needing the old disk, a working GitHub session or a running scheduler. A Git
+checkout alone cannot do this. A second directory on the same laptop protects
+against some mistakes, not disk loss. Loss of AWS connectivity must not prevent
+ordinary local work. No new always-on server or private GitHub repository.
+
+Keep the authoritative formats that already work. In particular, preserve the
+scheduler's JSONL events; rebuild its SQLite index. Prefer local SQLite for new
+structured records where transactions or queries justify it, with large evidence
+files alongside, referenced by digest. Do not migrate data just to back it up.
+The [hardware register](hardware-lifecycle.md) (#1197) owns its format and
+sanitized projection. Support the existing private files without requiring that
+child to finish. The hosted product's databases, accounts and backup work (#924)
+are separate. Do not charge one system's storage to the other's budget.
+
+## 2. Scope and approval boundary
+
+All children must be demonstrable with synthetic data, temporary directories,
+fake clocks, simulated APIs and offline infrastructure checks. No stage inspects
+live scheduler state, personal files or credentials. Do not enable services,
+provision resources, change IAM, incur costs, send private data, delete local or
+remote data, contact a new party, reset hardware or restore over live state.
+Do not give PR code access to real secrets, archives or backup identities.
+Apply the existing sensitive-path and independent security review rules; cover
+new backup code and its deployment definitions in the sensitive-path list.
+
+The first real operation is a separately authorized **metadata-only** inventory
+of named roots by a trusted operator on the host. Inventory is not consent to
+copy. Before any real upload, require a reviewed dataset allowlist, measured
+size and change rate, destination account and region, permissions, retention,
+cost estimate within the existing cap, independent key recovery and a successful
+local restore rehearsal. Require explicit maintainer approval for provisioning,
+private uploads and recovery-key arrangements. Never infer approval from a
+merged PR, a configured profile, a budget balance or a successful dry run.
+A real restore, cleanup or change to retention protections is a separate action.
+
+## 3. Inventory and policy
+
+Use a versioned catalog. Each dataset needs a stable identifier, owner,
+source of truth, privacy class, dependencies, expected growth, snapshot method,
+frequency, retention, recovery priority, validation and restore procedure, or an
+explicit exclusion and reason. Distinguish unknown, not present, denied, excluded,
+rebuildable, local copy only, remotely protected and restore verified. Record
+when and where evidence was obtained. Unknown coverage is not healthy.
+
+| Candidate | Treatment to demonstrate |
+|---|---|
+| Scheduler events, questions, decisions, parameter and action history, findings, reflections, firmware and spend ledgers | Preserve authoritative records and ordering; rebuild derived indexes. |
+| Claims, pauses, blocked work, saved patches, notification/outbox state, approval records and cursors | Consistent recovery set, quarantined until reconciled; never replay as instructions. |
+| Hardware orders, original engineering archives, manufacturing files and acceptance evidence | Preserve per-revision manifest, private attachments and hashes; verify references and detect missing files. |
+| Git source and hosting metadata | Independently restorable history and discussion exports. Report uncommitted or unpushed work separately; do not silently include untracked files. |
+| HIL last-good firmware, service definitions, timers, tool versions and local configuration | Identify the non-reproducible parts even under cache directories. Recover configuration without starting services or flashing devices. |
+| Credentials, private keys, HIL CA, Wi-Fi config and account recovery | Separate recovery review; exclude by default. Record how to reissue or independently recover each class, not its contents. |
+| Build products, dependencies, generated worktrees, lock files, transient sessions and raw debug logs | Exclude by default; distinguish saved unique work and authoritative history from disposable copies. |
+
+Discovery has explicit roots and traversal limits. Do not crawl a home directory,
+follow links outside scope, cross mounts implicitly or ingest archive contents
+as commands. Additional repositories, cloud datasets, agent sessions and personal
+files require separate scoping. Inventory should expose unknown owners and gaps,
+not solve them by collecting everything. Detailed reports stay private.
+
+Initial targets for sizing and drills, not current guarantees or authority to
+spend: critical history and operational records hourly; less critical records,
+configuration and Git exports daily; immutable engineering evidence on creation.
+Aim for at most one hour of critical loss, 24 hours for other scheduled data and
+four hours to restore critical delivery capability. Start by modelling the last
+24 hourly, 14 daily, eight weekly and 12 monthly recovery points. Account for
+sleep, offline periods and failed runs: an overdue snapshot remains overdue
+until a complete replacement succeeds. Measure age from the source checkpoint,
+not upload completion. Never expire the last usable recovery point to meet cost.
+
+## 4. Capture, storage and cost
+
+Respect scheduler disk floors and existing infra-health alarms (specs 059, 064
+and 114; coordinate with #720 and #972). Measure free bytes and inodes on both
+source and staging volumes, estimate peak workspace, bound scratch space and
+concurrency, and defer safely if space is insufficient. Report the reason and
+next check. No second disk sweeper or automatic cleanup of user files.
+
+Use supported SQLite online snapshots, not a copy of an open database file.
+Capture related files at a consistent generation, using the owning writer's
+checkpoint or an explicitly quiesced export. Preserve committed JSONL prefixes
+and flag incomplete tails. Record schema versions, counts, digests and a common
+checkpoint in a private manifest. A partial set or failed source must not advance
+last success. Keep copies outside their own source roots and protect temporary
+plaintext. Serialize runs, retry with bounds and handle interruption and resume.
+
+Evaluate Restic against a local test repository first. Require client-side
+encryption including manifest and filenames, deduplication, integrity checking,
+portable restore and a documented compatible tool version. Separate the capture
+and repository interfaces so another backend can be tested locally. Use private
+S3 in the delivery account as the preferred remote target. Do not assume a
+region, create new accounts or rely on GitHub Actions for recovery.
+
+Plan public-access blocking, encrypted transport, version recovery, scoped
+short-lived credentials and separate writer, recovery and maintenance rights.
+Test the exact permissions needed for locks and failed runs. Versioning alone
+is not immutability. Demonstrate that compromised routine credentials cannot
+permanently destroy protected history. Evaluate Object Lock on a separate
+protected copy if locking the active repository conflicts with cleanup. Prove a
+coherent restore across object versions, not just undeleting one file. No blanket
+age-based deletion of shared repository chunks; distinguish snapshot retention,
+repository maintenance and noncurrent S3 versions. Model requests, versions,
+retention, retrieval, transfer, key and monitoring charges as well as storage.
+Report estimate inputs, price date and uncertainty; a planning target is not a
+new spending allowance. Stop expansion and alert rather than bypass the cap.
+
+## 5. Restore and evidence of readiness
+
+Keep account recovery, repository decryption material and instructions available
+independently of the laptop and AWS account. Reissue replaceable tokens. Never
+place recovery material in version control, agent inputs, CI, metrics, console,
+logs or the only archive it unlocks. Prove the recovery path with dummy keys,
+including lost-key failure. Use the existing credential wrappers and escalation
+process for any future live access.
+
+Restore into an empty, isolated destination with network, credentials, hooks,
+workers, timers and device access disabled. Validate before executing anything.
+Reject escaping paths, unsafe links, corrupted or incompatible data. Check file
+hashes, SQLite integrity and relationships, event counts/order and reconstructed
+queries, Git connectivity and hardware attachment digests. Demonstrate an older
+known-good fallback when the latest snapshot fails. A successful upload is not
+a restore test. Record measured loss window, elapsed recovery time, coverage
+and unresolved gaps. Target weekly sample restores and quarterly full exercises.
+
+Recover the scheduler **paused**. Compare claims, approvals, messages, external
+actions and deployment records with current external truth before any resume.
+Unknown outcomes stay held, including during GitHub outages. Never replay a
+purchase, notification, merge, job, credential change or flash from a snapshot.
+Explicit operator release is required; the recovery drill itself cannot resume
+production. Git exports enable offline inspection and clean clones, not a
+replacement authority for issue state, identities or permission to act.
+
+Publish only bounded allowlisted summaries: dataset class, coverage, timestamps,
+last successful snapshot and verified restore, capacity, estimate and reason
+codes. Keep identifiers, contents, raw paths, vendor details and secrets private.
+Distinguish test, disabled, never run, stale, partial, unhealthy and verified
+states. Reuse existing notification and authenticated console paths. A missing
+heartbeat must be distinguishable from healthy silence; document what cannot
+alert while the laptop or network is down. No new cloud service is implied.
+
+## Children
+
+- planned: recovery-data-inventory
+  title: Inventory persistent delivery data and gaps with bounded metadata-only discovery
+  brief: Sections 2–3. Define a catalog and a read-only inventory command for explicitly named roots. Map known producers from repository code; report coverage, size, unique work and gaps without leaking filenames or opening private contents. Test missing and inaccessible roots, links, mounts, traversal limits and synthetic sensitive canaries. Cover the new tooling with sensitive-path review. No live scan.
+  class: class:tooling
+- planned: recovery-disk-headroom
+  title: Estimate backup workspace and report unsafe disk headroom without deleting files
+  brief: Sections 2 and 4. Reuse existing host disk signals and floors; report source and staging bytes and inodes, growth and bounded peak space. Test shared volumes, missing readings, sudden pressure and safe deferral. No new sweeper, threshold relaxation or live cleanup. Coordinate with #720 and #972 without depending on their implementation.
+  after: recovery-data-inventory
+  class: class:tooling
+- planned: recovery-dataset-policy
+  title: Define per-dataset recovery priorities, privacy, retention and snapshot contracts
+  brief: Sections 2–4. Validate the catalog against an explicit policy, default deny unclassified inputs, and produce a private capture plan and redacted summary. Include existing JSONL, SQLite, hardware evidence and file datasets, documented rebuild or exclusion reasons and recovery targets. Test invalid policies, stale evidence, unknown stores, conflicting roots and redaction. No forced database migration.
+  after: recovery-data-inventory
+  class: class:tooling
+- planned: recovery-secret-custody
+  title: Plan independent recovery of backup keys, accounts and non-reissuable secrets
+  brief: Sections 2, 3 and 5. Classify recovery vs reissue, define the operator checklist and a test-only credential interface compatible with existing wrappers. Exercise dummy-key recovery without laptop or AWS access, loss, rotation and log redaction. No live keys, credential requests, account changes or new secret store.
+  after: recovery-dataset-policy
+  class: class:tooling
+- planned: recovery-local-engine
+  title: Build an inactive encrypted incremental backup engine and consistent local snapshots
+  brief: Sections 2–5. Validate Restic locally with synthetic files, SQLite under writes and hardware evidence fixtures. Provide a bounded capture and repository interface, private manifests, dry-run retention and disabled scheduling examples. Test deduplication, encrypted restore, overlap, interruption, storage pressure and missed runs. No live datasets, remote writes, timer activation or pruning.
+  after: recovery-disk-headroom, recovery-secret-custody
+  class: class:tooling
+- planned: recovery-s3-plan
+  title: Design and cost private S3 storage with independently recoverable history
+  brief: Sections 2 and 4. Produce inactive infrastructure definitions, least-privilege policy tests, region and retention options, an offline cost model under spec 022 and a preflight approval checklist. Verify lock handling, version recovery, denied permanent deletion by routine writers and Object Lock tradeoffs against the chosen engine with fixtures. No apply, account calls, credentials, provisioning or cost-cap changes.
+  after: recovery-local-engine
+  class: class:tooling
+- planned: recovery-scheduler-checkpoint
+  title: Export consistent scheduler checkpoints and reconcile restored state while paused
+  brief: Sections 3–5. Use the scheduler's own checkpoint boundary for coherent synthetic state, not a live recursive copy. Test interrupted JSONL writes, rebuilding the index, restoring decisions and patches, divergent claims, uncertain external actions, stale approvals and duplicate outbox entries. Offline recovery remains paused with no side effects; no access to the actual scheduler state directory.
+  after: recovery-local-engine
+  class: class:tooling
+- planned: recovery-git-archive
+  title: Recover repositories and issue history independently of GitHub availability
+  brief: Sections 2–5. Archive allowlisted Git refs with a self-contained offline restore path and export issue, PR, discussion and decision metadata through a read-only adapter. Test a clean clone, missing prerequisites, unpushed work, incomplete pagination, rate limits and outages with temporary repos and fake APIs. Report unsupported objects and gaps explicitly. Do not copy tokens or remotes containing credentials or write to GitHub.
+  after: recovery-local-engine
+  class: class:tooling
+- planned: recovery-restore-drills
+  title: Exercise isolated sample and full restores and measure actual recovery coverage
+  brief: Section 5. Implement an offline drill harness for the engine, scheduler, hardware and repository fixtures. Verify integrity, clean-machine reconstruction and recovery timing. Exercise corruption, unsafe paths, incompatible schemas, missing keys and fallback snapshots. Prove no external calls or live service activation. Keep synthetic results distinct from real verification and leave schedules disabled.
+  after: recovery-scheduler-checkpoint, recovery-git-archive
+  class: class:tooling
+- planned: recovery-health-alerts
+  title: Report stale backups, missing heartbeats, restore failures and capacity risks
+  brief: Sections 3–5. Define bounded sanitized health events and reuse the delivery notification path. Test fake clocks, missed runs, never-enabled state, offline hosts, partial progress, corrupt restores, deduplication, recovery and re-arming. No real messages, raw errors or private data. State the limits of host-only monitoring.
+  after: recovery-restore-drills
+  class: class:tooling
+- planned: recovery-console
+  title: Show protection coverage, restore readiness, capacity and cost in the delivery console
+  brief: Sections 4–5. Use the existing authenticated console, design and visual review stages and bounded snapshot. Show gaps, evidence age, estimated vs measured values, last successful backup vs restore, budget assumptions and required action. Test disabled, synthetic, stale, offline and mixed-coverage fixtures. No keys, paths, payment or restore controls, deployment or new AWS resources.
+  after: recovery-health-alerts, recovery-s3-plan
+  class: class:tooling
+- planned: recovery-store-governance
+  title: Require classification and recovery instructions for new persistent data stores
+  brief: Sections 2–3. Integrate the catalog into repository review and checks. Require owners of new persistent stores to document sensitivity, retention, snapshot consistency, validation, recovery or a justified rebuild/exclusion. Test declared, missing and changed classifications and reviewer guidance for stores static checks cannot detect. Never auto-enrol a new path or weaken existing gates.
+  after: recovery-dataset-policy
+  class: class:tooling
+- planned: recovery-host-runbook
+  title: Rehearse replacement-laptop recovery and prepare a separate activation decision
+  brief: Sections 1–5. Provide an offline-available operator runbook, prerequisite list, restore order, pause and reconciliation gates, rollback and measured synthetic exercise. Show how to recover without GitHub, identify missing independent keys and distinguish unprotected data. Summarize unresolved region, real inventory, storage cost and access approvals. No live restore, credentials, cloud changes or activation.
+  after: recovery-console, recovery-store-governance
+  class: class:tooling
