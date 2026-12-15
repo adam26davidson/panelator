@@ -12,6 +12,9 @@ import { realClock, type Clock } from "./lock.ts";
 import { findPort } from "./port.ts";
 import { netFilePath, readNetFile, writeNvsImage, type NvsGenerator } from "./net-config.ts";
 import { nvsPartition } from "./partition-table.ts";
+import { realKit } from "./provision-kit.ts";
+import { realRun } from "./proc.ts";
+import { ensureRigCa, rigCaDir } from "./rig-ca.ts";
 import { processRelayRig, type RelayRig } from "./relay-stub.ts";
 import { restoreLastGood, type Hardware } from "./restore.ts";
 import { fitResult, harnessFailure, schemaErrors, type HilResult } from "./result.ts";
@@ -22,6 +25,8 @@ export interface CliDeps {
   fetch: typeof fetch;
   hardware: Pick<Hardware, "flasher" | "serial">;
   clock: Clock;
+  /** Runs commands (the rig CA's openssl); the real ones when left out. */
+  run?: import("./proc.ts").Run;
   nvs?: NvsGenerator;
   /** The rig over the binary of --relay-stub. */
   relayRig?: (binary: string) => RelayRig;
@@ -45,6 +50,9 @@ const OPTIONS = {
   "relay-stub": { type: "string" },
   url: { type: "string" },
   ca: { type: "string" },
+  backend: { type: "string" },
+  "test-host": { type: "string" },
+  modules: { type: "string" },
 } as const;
 
 function need(env: CliDeps["env"], name: string): string {
@@ -132,6 +140,16 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
   // pnpm passes the `--` of `run net-config -- --url ...` on.
   const { values } = parseArgs({ args: rest[0] === "--" ? rest.slice(1) : rest, options: OPTIONS, allowPositionals: false });
   const env = deps.env;
+  if (command === "rig-ca") {
+    try {
+      // Creates the CA when absent; prints the public certificate only (spec 246 AC-2).
+      deps.out((await ensureRigCa(deps.run ?? realRun, rigCaDir(env))).trimEnd());
+      return 0;
+    } catch (e) {
+      deps.out(`rig-ca failed: ${errText(e)}`);
+      return 1;
+    }
+  }
   const mode = values.mode;
   if (mode !== "interp" && mode !== "aot") {
     deps.out(`--mode must be interp or aot, got ${mode}`);
@@ -187,6 +205,12 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
           cache: cacheDir(env),
           ports,
           isAlive: deps.isAlive,
+          ...(values.backend !== undefined && values["test-host"] !== undefined && values.modules !== undefined
+            ? {
+                provision: (rig: { host: string; port: number; ssid: string; psk: string }) =>
+                  realKit({ backend: resolve(values.backend!), testHost: resolve(values["test-host"]!), modules: resolve(values.modules!) }, rig, config.expected.provisioning.portal_if, config.timeouts_s.backend, config.timeouts_s.portal, env, deps.run ?? realRun),
+              }
+            : {}),
           ...(deps.nvs ? { network: { env, relay: relayRig(deps, values["relay-stub"]), nvs: deps.nvs } } : {}),
           writeResult: (r) => {
             const errors = schemaErrors(r);

@@ -65,6 +65,7 @@ describe("a flashing run (AC-12)", () => {
         { name: "reset-relay", status: "pass" },
         { name: "claim-claimed", status: "pass" },
         { name: "reset-button", status: "pass" },
+        { name: "provision-claim-push", status: "skip" },
       ],
     });
     expect(r.flasher.calls.filter((c) => c.startsWith("flash"))).toHaveLength(1);
