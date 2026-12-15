@@ -538,6 +538,23 @@ describe("hil.yml (AC-8)", () => {
       "cancel-in-progress": false,
     });
   });
+  it("builds the test image with the rig CA and the frame dump, and hands the backend, test host and clock to the board job (spec 246 AC-2, AC-4 g)", () => {
+    const steps: any[] = wf.jobs.build.steps;
+    const build = steps.find((s) => s.run === "firmware/scripts/build.sh");
+    expect(build.env).toEqual({ PANELATOR_EXTRA_CA_FILE: "tools/hil/rig-ca.pem", PANELATOR_FRAME_DUMP: "1" });
+    const make = steps.find((s) => s.name === "Build the backend and the test host");
+    expect(make.run).toContain("SQLX_OFFLINE=true cargo build --release --locked -p panelator-backend");
+    expect(make.run).toContain("-p panelator-test-host");
+    expect(make.run).toContain("target/widgets/clock.wasm");
+    const up = steps.find((s) => s.with?.name?.startsWith("e2e-"));
+    expect(up.with.path).toBe("e2e/");
+    const boardSteps: any[] = wf.jobs.board.steps;
+    const down = boardSteps.find((s) => s.with?.name?.startsWith("e2e-"));
+    expect(down.with.path).toBe("e2e");
+    const harness = boardSteps.find((s) => s.name === "Run the harness").run as string;
+    expect(harness).toContain("--backend e2e/panelator-backend --test-host e2e/panelator-test-host --modules e2e");
+    expect(harness).toContain("chmod +x relay-stub/panelator-relay-stub e2e/panelator-backend e2e/panelator-test-host");
+  });
   it("has two jobs, neither named hil", () => {
     expect(Object.keys(wf.jobs)).toEqual(["build", "board"]);
   });
