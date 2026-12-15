@@ -390,6 +390,21 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(flat(read("plan"))).toContain("lists nothing");
     expect(criteriaRaw).toMatch(/^10\. /m);
   });
+  it("spec.md tells the spec stage to search for the tests that pin what the spec changes (spec 275 AC-3)", () => {
+    const spec = read("spec").replace(/\s+/g, " ");
+    const at = ["**Marking superseded text.**", "**The tests that pin what the spec changes.**", "**The spec's field set.**"].map((h) => spec.indexOf(h));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    const para = spec.slice(at[1], at[2]);
+    for (const p of [
+      "every criterion of an earlier spec that the spec amends or supersedes",
+      "every existing file the spec has the implementation change",
+      "those that import it",
+      "Read each hit",
+      "in the interfaces and files section",
+    ]) expect(para).toContain(p);
+    expect(para).not.toContain("{{");
+  });
   it("spec.md, the spec profile and specs/README.md say a spec PR rewrites the siblings' after: and keeps the issue (spec 212 AC-3, AC-4)", () => {
     const flat = (t: string) => t.replace(/\s+/g, " ");
     const spec = flat(read("spec"));
