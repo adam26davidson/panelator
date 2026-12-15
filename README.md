@@ -50,7 +50,9 @@ Panelator grows out of char-matrix-dashboard, a desktop dashboard that
 streamed 1-bit frames to the same panel over UDP. Its repository,
 `adam26davidson/char-matrix-dashboard`, is private.
 
-The carrier design that began there now lives in `hardware/`.
+The carrier design that began there now lives in `hardware/`. See the
+[rig wiring and prototype status](hardware/status.yaml) and [tracking guide](hardware/tracking.md)
+before drawing conclusions from a hardware-in-the-loop run.
 
 char-matrix-dashboard is frozen: the repository is archived and read-only,
 and its README points here. Issues and pull requests belong in panelator.

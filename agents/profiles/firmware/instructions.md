@@ -20,6 +20,11 @@ what the firmware prints on its console (the boot banner and status lines
 of spec 106) stable: a later change may add fields at the end of a line,
 never reorder or remove one.
 
+Check `hardware/status.yaml` for the rig's last reported wiring before choosing
+physical diagnostics. The board ID describes a pin map, not an installed carrier.
+With no panel attached, firmware can render frames but nobody can scan a QR code
+on the panel. Keep frame dumps and provisioning secrets out of logs and issues.
+
 The board belongs to the HIL workflow, which runs one job at a time on the
 laptop's runner: do not flash it, reset it or open its serial port from your
 stage, and read the `hil` check on the PR's head when the spec asks for the

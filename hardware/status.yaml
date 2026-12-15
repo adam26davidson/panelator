@@ -1,0 +1,39 @@
+# Public engineering snapshot, not an order ledger or a live hardware probe.
+# Update rig only on physical confirmation, independently of manufacturing progress.
+rig:
+  reported_on: '2026-12-15'
+  source: maintainer
+  devkit: ESP32-S3-N16R8
+  connection: usb-only
+  carrier_attached: false
+  panel_attached: false
+  # No optical test, on-panel QR scan or visible output on this setup.
+  # The devkit_carrier_a1 profile describes GPIO mapping, not installed hardware.
+
+prototype:
+  revision: A2
+  checked_on: '2026-12-15'
+  design_commit: 4f5c3fa13667bfb4c6491a2c15cc6507bc434e40
+  design_pr: 1185
+  gerber_sha256: 6994e29a3b1ecb9c8d2805904b90d547791fe418d063f63815dca0569d337aa6
+  stage: awaiting-manufacturer
+  fabrication: data-preparation
+  assembly: advanced-option-review
+  blocker: Manufacturer investigating the delay; cause not confirmed.
+  next: Review the replacement engineering response and final DFM, not the cancelled job.
+  requirements:
+    user_soldering: false
+    placements_per_board: 52
+    permitted_omissions: 0
+  evidence:
+    local_design_checks: passed
+    selected_bom_match: passed
+    placement_preview: preliminary-only
+    final_assembly_report: pending
+    j4_four_contacts_and_two_anchors: pending
+    j3_max_220C_10s_process: pending
+    manual_placement_approval: pending
+    receipt: unconfirmed
+    fit_and_polarity: untested
+    electrical_validation: untested
+    optical_validation: untested

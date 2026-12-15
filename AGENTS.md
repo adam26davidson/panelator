@@ -24,6 +24,10 @@ that is not documentation only and on every push to `main`.
 
 The repository's rules for who decides what are in `docs/charter.md` and `docs/delivery-system-design.md` section 3. This file is not one of the maintainer's decisions: agents may change it through an ordinary reviewed PR (it is on the sensitive-path list only so the security review checks that `pnpm test` is not weakened).
 
+## Physical rig and carrier
+
+Before planning a hardware test, interpreting HIL or asking for a physical check, read `hardware/status.yaml`. The `rig` section is dated maintainer-reported wiring, **not** the target display configuration or the prototype order. On the runner host a shell session can run `node tools/hil/src/rig-status.ts` to check for a serial candidate without opening it. A USB bridge, board profile, `panel-boot`, frame dump or green HIL run does not establish a connected or lit panel. With no panel, do not request an on-panel QR scan or visual checks. Use protected test-frame evidence for software questions; leave optical checks unverified. If evidence conflicts or wiring may have changed, ask about wiring rather than infer it. The HIL workflow owns flashing, reset and serial access. See `hardware/tracking.md`.
+
 ## Manual work beside the scheduler
 
 This section applies to an interactive agent session and to the maintainer's own work, while the scheduler runs.
