@@ -23,6 +23,8 @@ export interface HttpResponse {
 export type Http = (request: HttpRequest) => Promise<HttpResponse>;
 
 export interface Portal {
+  /** Fails, naming the interface, when it holds an active connection. */
+  checkFree(): Promise<void>;
   /** Fails when the interface has an active connection of someone else's; joins the network. */
   join(ssid: string, password: string): Promise<void>;
   get(path: string): Promise<HttpResponse>;
@@ -87,11 +89,15 @@ export function portalDriver(run: Run, http: Http, iface: string, options: Porta
       await sleep(SCAN_PAUSE_MS);
     }
   };
+  const checkFree = async (): Promise<void> => {
+    const state = await nm(["-t", "-f", "DEVICE,STATE", "device", "status"], "join");
+    const line = state.split("\n").find((l) => l.startsWith(`${iface}:`));
+    if (line !== undefined && /:(connected|connecting)/.test(line)) throw new Error(`the portal interface ${iface} holds an active connection`);
+  };
   return {
+    checkFree,
     async join(ssid, password) {
-      const state = await nm(["-t", "-f", "DEVICE,STATE", "device", "status"], "join");
-      const line = state.split("\n").find((l) => l.startsWith(`${iface}:`));
-      if (line !== undefined && /:(connected|connecting)/.test(line)) throw new Error(`the portal interface ${iface} holds an active connection`);
+      await checkFree();
       await scan(ssid);
       dir = tmp();
       chmodSync(dir, 0o700);

@@ -59,6 +59,8 @@ export const provisionClaimPush = test(
         // that boot yet. The BOOT hold must wait for it: held while the board boots it enters the ROM's download mode or
         // is seen for part of its time only. The relay task prints its net line after the button's reader has started.
         const booting = board.lines().length;
+        at("portal interface");
+        await portal.checkFree();
         at("rig CA");
         await kit.checkRigCa();
         at("boot");

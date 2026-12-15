@@ -48,6 +48,7 @@ interface Knobs {
   noCaKey?: boolean;
   noLoginLink?: boolean;
   noBoot?: boolean;
+  busy?: boolean;
 }
 
 async function scenario(k: Knobs = {}) {
@@ -64,6 +65,9 @@ async function scenario(k: Knobs = {}) {
   const BOOT_NET = `panelator net config=ok host=${NET.host} port=${NET.port} path=/relay-stub up_rate=5 up_size=64 max_down=65536 trust=ca`;
 
   const portal: Portal = {
+    async checkFree() {
+      if (k.busy) throw new Error("the portal interface wlan1 holds an active connection");
+    },
     async join() {
       calls.push("join");
       if (k.joinFails) throw new Error("join: nmcli connection up exited 4: Error: Connection activation failed");
@@ -225,6 +229,7 @@ describe("provision-claim-push (spec 246 AC-5 to AC-9)", () => {
   });
 
   const cases: [string, Knobs, string][] = [
+    ["the portal interface holds a connection", { busy: true }, "step portal interface: the portal interface wlan1 holds an active connection"],
     ["the rig CA key is not the committed certificate's", { noCaKey: true }, "step rig CA: the rig CA key is missing: run `pnpm -F @panelator/hil run rig-ca`"],
     ["the board does not boot after reset-button's write-back", { noBoot: true }, "step boot: no net line of the boot after reset-button wrote the network configuration back within 60 s"],
     ["the first dump is not the portal", { setupFirst: "none" }, "step portal screen: the frame dump says setup=none, not portal"],
