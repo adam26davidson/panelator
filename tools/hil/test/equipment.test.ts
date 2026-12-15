@@ -242,6 +242,26 @@ describe("the portal driver (spec 246 AC-4 e, AC-6)", () => {
     expect(d.commands.length).toBe(before);
   });
 
+  it("adds the radio's view to a failed join: the signal, the channel and the kernel's authentication lines, MACs masked", async () => {
+    const commands: string[][] = [];
+    const run: Run = async (cmd, args) => {
+      commands.push([cmd, ...args]);
+      if (args.includes("up")) return { code: 4, stdout: "", stderr: "Error: Connection activation failed" };
+      if (args.includes("SSID,SIGNAL,CHAN")) return ok("panelator-a1b2:71:1\n");
+      if (cmd === "journalctl") return ok("wlan1: send auth to 3c:0f:02:d7:9c:cd (try 3/3)\nwlan0: authenticate\nwlan1: authentication with 3c:0f:02:d7:9c:cd timed out\n");
+      if (args.includes("SSID")) return ok("panelator-a1b2\n");
+      if (args.includes("DEVICE,STATE")) return ok("wlan1:disconnected\n");
+      return ok();
+    };
+    const portal = portalDriver(run, async () => ({ status: 200, headers: {}, body: "" }), "wlan1", { scanSeconds: 5, now: () => 0, sleep: async () => {} });
+    const error = await portal.join("panelator-a1b2", "K7M2QX4P").catch((e: Error) => e);
+    expect((error as Error).message).toContain("seen signal:chan=71:1");
+    expect((error as Error).message).toContain("wlan1: authentication with <mac> timed out");
+    expect((error as Error).message).not.toContain("3c:0f");
+    expect((error as Error).message).not.toContain("wlan0");
+    await portal.leave();
+  });
+
   it("touches no other interface and refuses one that holds an active connection, deleting nothing it did not create", async () => {
     const d = driver({ busy: true });
     await expect(d.portal.join("n", "p")).rejects.toThrow("wlan1 holds an active connection");
@@ -272,7 +292,8 @@ describe("the portal driver (spec 246 AC-4 e, AC-6)", () => {
     for (const [failAt, subcommand] of [["add", "connection add"], ["up", "connection up"], ["IP4.ADDRESS", "device show"]] as const) {
       const d = driver({ failAt });
       const error = await d.portal.join("panelator-a1b2", "PASSWORD1").catch((e: Error) => e);
-      expect((error as Error).message).toBe(`join: nmcli ${subcommand} exited 4: Error: Not authorized to control networking.`);
+      // A failed `connection up` carries the radio's view after the nmcli text (the next test).
+      expect((error as Error).message).toMatch(new RegExp(`^join: nmcli ${subcommand} exited 4: Error: Not authorized to control networking\\.( \\[seen .*\\])?$`));
       expect((error as Error).message).not.toContain("PASSWORD1");
       await d.portal.leave();
       expect(d.commands.some((c) => c.includes("delete"))).toBe(true);

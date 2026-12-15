@@ -89,6 +89,23 @@ export function portalDriver(run: Run, http: Http, iface: string, options: Porta
       await sleep(SCAN_PAUSE_MS);
     }
   };
+  /** What the radio saw, for a failed join: the access point's signal and channel, and the kernel's own lines about the
+   * interface's authentication. Best effort, no address of a host and no secret: MAC addresses are masked. */
+  const diagnose = async (ssid: string): Promise<string> => {
+    try {
+      const seen = await run("nmcli", ["-t", "-f", "SSID,SIGNAL,CHAN", "device", "wifi", "list", "ifname", iface, "--rescan", "no"], { timeoutMs: 15_000 });
+      const row = seen.stdout.split("\n").find((l) => l.startsWith(`${ssid}:`));
+      const log = await run("journalctl", ["-k", "--no-pager", "-o", "cat", "--since", "-2min"], { timeoutMs: 15_000 });
+      const lines = log.stdout
+        .split("\n")
+        .filter((l) => l.startsWith(`${iface}:`) && /auth|assoc|deauth|timed out/.test(l))
+        .map((l) => l.replace(/([0-9a-f]{2}:){5}[0-9a-f]{2}/gi, "<mac>"))
+        .slice(-4);
+      return ` [seen signal:chan=${row === undefined ? "not listed" : row.slice(ssid.length + 1)}; kernel: ${lines.join(" | ") || "no lines"}]`;
+    } catch {
+      return "";
+    }
+  };
   const checkFree = async (): Promise<void> => {
     const state = await nm(["-t", "-f", "DEVICE,STATE", "device", "status"], "join");
     const line = state.split("\n").find((l) => l.startsWith(`${iface}:`));
@@ -112,7 +129,11 @@ export function portalDriver(run: Run, http: Http, iface: string, options: Porta
         ],
         "join",
       );
-      await nm(["--wait", "45", "connection", "up", "id", CONNECTION, "ifname", iface, "passwd-file", file], "join");
+      try {
+        await nm(["--wait", "45", "connection", "up", "id", CONNECTION, "ifname", iface, "passwd-file", file], "join");
+      } catch (e) {
+        throw new Error(`${(e as Error).message}${await diagnose(ssid)}`);
+      }
       const shown = await nm(["-g", "IP4.ADDRESS", "device", "show", iface], "join");
       const found = /(\d+\.\d+\.\d+\.\d+)\/\d+/.exec(shown);
       if (!found) throw new Error(`join: the portal interface ${iface} has no address`);
