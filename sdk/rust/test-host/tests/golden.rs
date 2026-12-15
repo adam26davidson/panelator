@@ -58,7 +58,7 @@ fn run_scene(name: &str) -> (Scene, Run) {
     (scene, r)
 }
 
-fn golden_test(name: &str) {
+fn per_scene_test(name: &str) {
     let (scene, r) = run_scene(name);
     let dir = conformance().join("golden").join(name);
     if bless() {
@@ -79,42 +79,42 @@ fn golden_test(name: &str) {
 
 #[test]
 fn golden_spike_clock() {
-    golden_test("spike-clock");
+    per_scene_test("spike-clock");
 }
 
 #[test]
 fn golden_spike_scroll() {
-    golden_test("spike-scroll");
+    per_scene_test("spike-scroll");
 }
 
 #[test]
 fn golden_spike_image() {
-    golden_test("spike-image");
+    per_scene_test("spike-image");
 }
 
 #[test]
 fn golden_spike() {
-    golden_test("spike");
+    per_scene_test("spike");
 }
 
 #[test]
 fn golden_clock_default() {
-    golden_test("clock-default");
+    per_scene_test("clock-default");
 }
 
 #[test]
 fn golden_clock_minimum() {
-    golden_test("clock-minimum");
+    per_scene_test("clock-minimum");
 }
 
 #[test]
 fn golden_clock_formats() {
-    golden_test("clock-formats");
+    per_scene_test("clock-formats");
 }
 
 #[test]
 fn golden_clock_zones() {
-    golden_test("clock-zones");
+    per_scene_test("clock-zones");
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn the_spike_image_asset_is_its_formula() {
 }
 
 #[test]
-fn the_golden_directory_is_consistent_with_the_scenes() {
+fn the_committed_frames_are_consistent_with_the_scenes() {
     for name in SCENES {
         let scene = Scene::load(&conformance().join(format!("scenes/{name}.json"))).unwrap();
         let dir = conformance().join("golden").join(name);
