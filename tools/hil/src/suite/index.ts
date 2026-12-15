@@ -13,7 +13,7 @@ import { spikeLoad } from "./spike-load.ts";
 
 export type TestOutcome =
   | { status: "pass"; message?: string }
-  | { status: "fail"; message: string; /** the board printed no banner at all */ noBanner?: boolean }
+  | { status: "fail"; message: string; /** the board printed no banner at all */ noBanner?: boolean; /** the rig's link explains the failure (spec 276) */ cause?: "link" }
   | { status: "skip"; message?: string };
 
 export interface HilTest {

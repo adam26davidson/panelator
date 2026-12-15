@@ -6,7 +6,8 @@ export function hilResult(outcome: HilResult["outcome"], extra: Partial<HilResul
   return {
     outcome, kind: "pr", sha: "a".repeat(40), run_id: 900,
     board: { status, firmware_sha: "a".repeat(40), uptime_s: 10, resets: 0, free_heap: 1, free_psram: 1, ...board },
-    tests: outcome === "fail" ? [{ name: "push-screen", status: "fail", duration_ms: 5, message: "no frame seen" }] : [],
+    tests: outcome === "fail" ? [{ name: "push-screen", status: "fail", duration_ms: 5, message: "no frame seen" }]
+      : outcome === "rig" ? [{ name: "relay-traffic", status: "fail", duration_ms: 5, message: "link degraded: rx rose by 66", cause: "link" }] : [],
     log: "serial tail", ...extra,
   };
 }

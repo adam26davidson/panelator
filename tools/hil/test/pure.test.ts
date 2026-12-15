@@ -1,12 +1,14 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parseBanner, parseStatus } from "../src/lines.ts";
 import { acquireLock, LockTimeout, type Clock } from "../src/lock.ts";
 import { readLastGood, storeLastGood, cacheDir } from "../src/last-good.ts";
 import { findPort } from "../src/port.ts";
-import { fitSummary, completeCheck, CheckError, type CheckApi } from "../src/check.ts";
+import { fitSummary, completeCheck, summaryOf, CheckError, type CheckApi } from "../src/check.ts";
+import { loadConfig } from "../src/config.ts";
 import { consoleMarker, CUT_LINE, cutLog, emptyBoard, fitResult, OUTPUT_LIMIT, schemaErrors, type HilResult } from "../src/result.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -281,5 +283,75 @@ describe("cutLog with the console marker (spec 262 AC-3)", () => {
     const out = fitResult(r);
     expect(JSON.stringify(out).length).toBeLessThanOrEqual(OUTPUT_LIMIT);
     expect(out.log.startsWith(`${marker}\n`)).toBe(true);
+  });
+});
+
+describe("a rig result (spec 276 AC-6, AC-7)", () => {
+  const base = (): HilResult => ({
+    outcome: "rig", kind: "pr", sha: SHA, run_id: 7,
+    board: { status: "ok", firmware_sha: SHA, uptime_s: 3, resets: 0, free_heap: 1, free_psram: 2 },
+    tests: [
+      { name: "relay-traffic", status: "fail", duration_ms: 12, message: "link degraded: rx rose by 66", cause: "link" },
+      { name: "relay-connect", status: "pass", duration_ms: 1 },
+      { name: "wifi-join", status: "fail", duration_ms: 1, message: "no\nnet" },
+    ],
+    link: { samples: 40, bytes_sent: 1000, bytes_retrans: 90, rtt_ms_max: 812, host: "wifi", rssi: -61 },
+    log: "x\n",
+  });
+  it("validates with cause, link and outcome rig", () => {
+    expect(schemaErrors(base())).toBeNull();
+    expect(schemaErrors({ ...base(), link: { ...base().link!, rtt_ms_max: null, rssi: null, host: "unknown" } })).toBeNull();
+  });
+  it("refuses an unknown cause and a link missing a field", () => {
+    const r = base();
+    expect(schemaErrors({ ...r, tests: [{ ...r.tests[0]!, cause: "rig" }] })).not.toBeNull();
+    const { rssi: _rssi, ...rest } = r.link!;
+    expect(schemaErrors({ ...r, link: rest })).not.toBeNull();
+    expect(schemaErrors({ ...r, link: { ...r.link!, host: "wired2" } })).not.toBeNull();
+  });
+  it("marks the cause in the summary line, and only there", () => {
+    expect(summaryOf(base()).split("\n")).toEqual([
+      "relay-traffic: fail [link] (link degraded: rx rose by 66)", "relay-connect: pass", "wifi-join: fail (no net)",
+    ]);
+  });
+  it("completes the check with conclusion failure and title hil: rig", async () => {
+    let body: { conclusion: string; output: { title: string } } | undefined;
+    const a: CheckApi = {
+      apiUrl: "https://x", repo: "o/r", token: "t", sleep: async () => {},
+      fetch: (async (_u: string, init: { body: string }) => {
+        body = JSON.parse(init.body);
+        return new Response("{}", { status: 200 });
+      }) as unknown as typeof fetch,
+    };
+    await completeCheck(a, 1, base());
+    expect(body).toMatchObject({ conclusion: "failure", output: { title: "hil: rig" } });
+  });
+});
+
+describe("the link configuration (spec 276 AC-3)", () => {
+  const withBoard = (edit: (c: any) => void) => {
+    const dir = tmp();
+    const config = JSON.parse(readFileSync(new URL("../board.json", import.meta.url), "utf8"));
+    edit(config);
+    const path = join(dir, "board.json");
+    writeFileSync(path, JSON.stringify(config));
+    return () => loadConfig(pathToFileURL(path));
+  };
+  it("has the first values", () => {
+    const c = loadConfig();
+    expect(c.expected.link).toEqual({ retrans_share: 0.02, rtt_ms: 500, settle_s: 3 });
+    expect(c.timeouts_s.link).toBe(120);
+  });
+  it.each([
+    ["expected.link.retrans_share", (c: any) => { c.expected.link.retrans_share = 0; }],
+    ["expected.link.retrans_share", (c: any) => { c.expected.link.retrans_share = 1; }],
+    ["expected.link.retrans_share", (c: any) => { c.expected.link.retrans_share = "0.1"; }],
+    ["expected.link.rtt_ms", (c: any) => { c.expected.link.rtt_ms = 0; }],
+    ["expected.link.settle_s", (c: any) => { delete c.expected.link.settle_s; }],
+    ["expected.link.retrans_share", (c: any) => { delete c.expected.link; }],
+    ["timeouts_s.link", (c: any) => { c.timeouts_s.link = -1; }],
+    ["timeouts_s.link", (c: any) => { delete c.timeouts_s.link; }],
+  ])("refuses a bad %s", (field, edit) => {
+    expect(withBoard(edit)).toThrow(field);
   });
 });

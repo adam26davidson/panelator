@@ -23,7 +23,7 @@ export interface Config {
   /** Spec 102 AC-5: the collapse window of a lasting-condition gate. */
   notify_repeat_hours: number;
   /** Spec 070 AC-1: `board_bricks` defaults to 2 when absent. */
-  bounds: { design_revisions: number; board_bricks?: number };
+  bounds: { design_revisions: number; board_bricks?: number; /** Spec 276 AC-8: `rig_reruns` defaults to 3 when absent. */ rig_reruns?: number };
   /** Spec 070 AC-1: firmware handling; absent means it is off. */
   firmware?: FirmwareConfig;
   /** check-run names the verify stage waits on; [] means every check run on the head SHA */
@@ -198,6 +198,10 @@ export function loadConfig(path: string): Config {
   if (typeof boardBricks !== "number" || !Number.isInteger(boardBricks) || boardBricks < 1) {
     throw new Error("config bounds.board_bricks must be a positive integer");
   }
+  const rigReruns = (bounds as Record<string, unknown>).rig_reruns ?? 3;
+  if (typeof rigReruns !== "number" || !Number.isInteger(rigReruns) || rigReruns < 1) {
+    throw new Error("config bounds.rig_reruns must be a positive integer");
+  }
   const firmware = loadFirmware(raw.firmware);
   if ("bottleneck" in labels) throw new Error("config labels.bottleneck is removed: reflection_ranking replaces it");
   const rankingLabels = { priority: String(labels.priority ?? "priority"), stops_pipeline: String(labels.stops_pipeline ?? "stops-pipeline") };
@@ -221,7 +225,7 @@ export function loadConfig(path: string): Config {
     rescue_model: typeof raw.rescue_model === "string" && raw.rescue_model ? raw.rescue_model : "claude-fable-5-2",
     notify_rate_limit_hours: num("notify_rate_limit_hours", 4),
     notify_repeat_hours: num("notify_repeat_hours", 24),
-    bounds: { design_revisions: designRevisions, board_bricks: boardBricks },
+    bounds: { design_revisions: designRevisions, board_bricks: boardBricks, rig_reruns: rigReruns },
     ...(firmware ? { firmware } : {}),
     required_checks: requiredChecks,
     watched_checks: watchedChecks as string[],

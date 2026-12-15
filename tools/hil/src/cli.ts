@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CheckError, completeCheck, createCheck, type CheckApi } from "./check.ts";
 import { Log } from "./board.ts";
+import { hostKind, realHostProbe, ssProbe, type HostKind, type LinkProbe } from "./link.ts";
 import { forRun, loadConfig } from "./config.ts";
 import { dockerHardware } from "./docker.ts";
 import { cacheDir, readLastGood } from "./last-good.ts";
@@ -23,6 +24,9 @@ export interface CliDeps {
   hardware: Pick<Hardware, "flasher" | "serial">;
   clock: Clock;
   nvs?: NvsGenerator;
+  /** The probe of the stub's connection and the rig host's kind; the real ones when left out (spec 276). */
+  linkProbe?: LinkProbe;
+  hostKind?: (host: string) => HostKind;
   /** The rig over the binary of --relay-stub. */
   relayRig?: (binary: string) => RelayRig;
   out: (line: string) => void;
@@ -187,7 +191,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
           cache: cacheDir(env),
           ports,
           isAlive: deps.isAlive,
-          ...(deps.nvs ? { network: { env, relay: relayRig(deps, values["relay-stub"]), nvs: deps.nvs } } : {}),
+          ...(deps.nvs ? { network: { env, relay: relayRig(deps, values["relay-stub"]), nvs: deps.nvs, probe: deps.linkProbe ?? ssProbe(), hostKind: deps.hostKind ?? ((h: string) => hostKind(h, realHostProbe)) } } : {}),
           writeResult: (r) => {
             const errors = schemaErrors(r);
             if (errors) throw new Error(`the result does not validate against hil-result.json: ${errors}`);

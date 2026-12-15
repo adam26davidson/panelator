@@ -53,7 +53,7 @@ export async function createCheck(api: CheckApi, name: string, sha: string): Pro
 
 export function summaryOf(result: HilResult): string {
   if (result.tests.length === 0) return result.reason ?? "no tests ran";
-  return result.tests.map((t) => `${t.name}: ${t.status}${t.message ? ` (${t.message.replace(/\s+/g, " ")})` : ""}`).join("\n");
+  return result.tests.map((t) => `${t.name}: ${t.status}${t.cause ? ` [${t.cause}]` : ""}${t.message ? ` (${t.message.replace(/\s+/g, " ")})` : ""}`).join("\n");
 }
 
 /** The summary at most OUTPUT_LIMIT characters: whole lines, then `… <k> more tests` (spec 258 AC-2). */

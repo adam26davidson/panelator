@@ -99,6 +99,14 @@ describe("loadConfig", () => {
     writeFileSync(p, base);
     expect(loadConfig(p).firmware).toBeUndefined();
     expect(loadConfig(p).bounds.board_bricks).toBe(2);
+    expect(loadConfig(p).bounds.rig_reruns).toBe(3);
+    writeFileSync(p, base + "bounds: {rig_reruns: 5}\n");
+    expect(loadConfig(p).bounds.rig_reruns).toBe(5);
+    for (const bad of ["0", "1.5", "'3'"]) {
+      writeFileSync(p, base + `bounds: {rig_reruns: ${bad}}\n`);
+      expect(() => loadConfig(p), bad).toThrow(/rig_reruns/);
+    }
+    writeFileSync(p, base);
     writeFileSync(p, base + "firmware: {}\n");
     expect(loadConfig(p).firmware).toEqual({ paths: ["firmware/**"], hil_check: "hil", hil_workflow: "hil.yml", release_tag_prefix: "firmware-v" });
     for (const block of ["firmware: {extra: 1}", "firmware: {paths: []}", "firmware: {hil_check: ''}", "firmware: {hil_workflow: ''}", "firmware: {release_tag_prefix: ''}", "firmware: []", "bounds: {board_bricks: 0}"]) {
@@ -106,6 +114,7 @@ describe("loadConfig", () => {
       expect(() => loadConfig(p), block).toThrow(/firmware|board_bricks/);
     }
     expect(loadConfig(defaultConfigPath).firmware?.hil_check).toBe("hil");
+    expect(loadConfig(defaultConfigPath).bounds.rig_reruns).toBe(3);
   });
   it("loads the committed agents/scheduler.yaml with defaults", () => {
     const c = loadConfig(defaultConfigPath);

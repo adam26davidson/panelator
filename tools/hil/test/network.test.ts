@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LiveBoard, Log, type BoardRelay } from "../src/board.ts";
 import { main } from "../src/cli.ts";
+import type { BoardConfig } from "../src/config.ts";
+import type { LinkProbe } from "../src/link.ts";
 import { flashArgs, nvsArgs, writeImageArgs } from "../src/docker.ts";
 import { readFlasherArgs } from "../src/flasher-args.ts";
 import { parseNet, parseRelay, parseStatus, parseTasks, parseWifi } from "../src/lines.ts";
@@ -24,10 +26,10 @@ const boot = (over: Partial<ReturnType<typeof network>> = {}) => [
 ];
 
 /** The whole suite on a scripted serial line, with a fake rig; the outcomes by test name. */
-async function run(lines: string[], relay = new FakeRelay(), over: Partial<BoardRelay> = {}, tests = suite) {
-  const clock = new FakeClock();
+async function run(lines: string[], relay = new FakeRelay(), over: Partial<BoardRelay> = {}, tests = suite, opts: { cfg?: BoardConfig; probe?: (clock: FakeClock) => LinkProbe; clock?: FakeClock } = {}) {
+  const clock = opts.clock ?? new FakeClock();
   const session = await new FakeSerial(clock, [lines]).open("p", { reset: true });
-  const board = new LiveBoard(session, clock, new Log(), SHA, config);
+  const board = new LiveBoard(session, clock, new Log(), SHA, opts.cfg ?? config, "interp", undefined, opts.probe ? { probe: opts.probe(clock) } : {});
   board.relay = {
     genCert: (d) => relay.genCert(d),
     start: (o) => relay.start(o),
@@ -411,5 +413,133 @@ describe("the commands (AC-16, AC-17)", () => {
     expect(existsSync(nvs.calls[0]!.dir)).toBe(false);
     noValues(out.join("\n"));
     expect(await main(["net-config", "--url", "wss://dev/x"], deps)).toBe(2);
+  });
+});
+
+describe("a degraded link (spec 276 AC-4, AC-5, AC-9)", () => {
+  const BASE = new FakeClock().t;
+  /** A probe on the fake clock: one byte sent a millisecond; `f` gives what is retransmitted and the rtt, or null for no connection. */
+  const probeOf = (f: (ms: number, clock: FakeClock) => { retrans?: number; rtt?: number } | null) => (clock: FakeClock): LinkProbe => async () => {
+    const ms = clock.t - BASE;
+    const r = f(ms, clock);
+    return r ? { rtt_ms: r.rtt ?? 5, bytes_sent: ms, bytes_retrans: Math.round(r.retrans ?? 0) } : null;
+  };
+  const slow = probeOf((ms) => ({ retrans: ms * 0.1 }));
+  const clean = probeOf(() => ({}));
+  const withLink = (link: number): BoardConfig => ({ ...config, timeouts_s: { ...config.timeouts_s, link } });
+  // A status line by the absolute counts: window i of `rates` rose by that much (rx, tx) from the one before.
+  const stat = (up: number, rx: number, tx: number, extra: { rx_malformed?: number } = {}) => netStatus(SHA, up, { rx, tx, ...extra });
+  const tr = (...lines: string[]) => ({ traffic: lines });
+  // s1 is skipped, s2 starts the first window; every window of five seconds rises by 100 rx and 25 tx when healthy.
+  const s1 = stat(20, 400, 100);
+  const s2 = stat(25, 500, 125);
+  const slowWindow = (up: number, rx: number, tx: number) => [gap(1000), stat(up, rx, tx)];
+  const ok = (o: Record<string, TestOutcome>) => o["relay-traffic"]!;
+
+  it("passes over a rate fault in a degraded span and judges the next window", async () => {
+    // s2 to s3 rose by 66 rx and 13 tx; s3 to s4 by 100 and 25.
+    const lines = boot(tr(s1, s2, ...slowWindow(30, 566, 138), ...slowWindow(35, 666, 163)));
+    expect(ok(await run(lines, new FakeRelay(), {}, suite, { probe: slow }))).toEqual({ status: "pass" });
+  });
+
+  it("fails as today, with no cause, when no sample was taken in the span", async () => {
+    const lines = boot(tr(s1, s2, ...slowWindow(30, 566, 138), ...slowWindow(35, 666, 163)));
+    const out = ok(await run(lines, new FakeRelay(), {}, suite, { probe: probeOf(() => null) }));
+    expect(out).toMatchObject(failing("rx rose by 66, at least 72; tx rose by 13, at least 18"));
+    expect(out).not.toHaveProperty("cause");
+    const none = ok(await run(lines));
+    expect(none).toMatchObject(failing("rx rose by 66"));
+    expect(none).not.toHaveProperty("cause");
+  });
+
+  it("fails as today when the span is not degraded", async () => {
+    const lines = boot(tr(s1, s2, ...slowWindow(30, 566, 138), ...slowWindow(35, 666, 163)));
+    const out = ok(await run(lines, new FakeRelay(), {}, suite, { probe: clean }));
+    expect(out).toMatchObject(failing("rx rose by 66"));
+    expect(out).not.toHaveProperty("cause");
+  });
+
+  it("fails with no cause for a fault that is not a rate fault, in a degraded span", async () => {
+    const lines = boot(tr(s1, s2, gap(1000), stat(30, 566, 138, { rx_malformed: 1 }), ...slowWindow(35, 666, 163)));
+    const out = ok(await run(lines, new FakeRelay(), {}, suite, { probe: slow }));
+    expect(out).toMatchObject(failing("rx_malformed rose by 1"));
+    expect(out).not.toHaveProperty("cause");
+  });
+
+  it("fails with cause link when every window was passed over for timeouts_s.link seconds", async () => {
+    const lines = boot(tr(s1, s2, ...slowWindow(30, 566, 138), ...slowWindow(35, 632, 151), ...slowWindow(40, 698, 164), ...slowWindow(45, 764, 177), ...slowWindow(50, 830, 190)));
+    const out = ok(await run(lines, new FakeRelay(), {}, suite, { probe: slow, cfg: withLink(2) }));
+    expect(out).toMatchObject({ status: "fail", cause: "link", message: expect.stringMatching(/^link degraded: rx rose by 66, at least 72; tx rose by 13, at least 18: panelator status .*\| panelator status .*; link: \d+ samples, bytes_sent rose by \d+, bytes_retrans by \d+, rtt_ms at most 5/) });
+  });
+
+  it("does not pass over more than the bound allows", async () => {
+    const lines = boot(tr(s1, s2, ...slowWindow(30, 566, 138), ...slowWindow(35, 632, 151), ...slowWindow(40, 698, 164)));
+    const out = ok(await run(lines, new FakeRelay(), {}, suite, { probe: slow, cfg: withLink(100) }));
+    // Two windows passed over, then no status line is left: the test fails as it does today, with no cause.
+    expect(out).toMatchObject({ status: "fail" });
+    expect(out).not.toHaveProperty("cause");
+  });
+
+  describe("relay-reconnect", () => {
+    const reconnect = (o: Record<string, TestOutcome>) => o["relay-reconnect"]!;
+    const sigterm = (relay: FakeRelay, clock: FakeClock, at: number[]) => {
+      relay.onSignal = (s, stub) => {
+        if (s === "SIGTERM" && stub === relay.stubs[1]) at.push(clock.t - BASE);
+      };
+    };
+
+    // Time passes between the status lines, so that the harness takes samples.
+    const spaced = { traffic: [gap(2000), netStatus(SHA, 20), gap(1000), netStatus(SHA, 25), gap(1000), netStatus(SHA, 30), gap(1000)] };
+
+    it("waits for a settled link before the SIGTERM", async () => {
+      const clock = new FakeClock();
+      const relay = new FakeRelay();
+      const at: number[] = [];
+      sigterm(relay, clock, at);
+      // The link retransmits until D and is quiet after; the close comes after a silence.
+      const D = 20_000;
+      const lines = boot({ ...spaced, close: [gap(22_000), closed()] });
+      const probe = probeOf((ms) => ({ retrans: Math.min(ms, D) * 0.1 }));
+      const outcomes = await run(lines, relay, {}, suite, { probe, clock, cfg: withLink(40) });
+      expect(reconnect(outcomes)).toMatchObject({ status: "pass" });
+      expect(at[0]).toBeGreaterThanOrEqual(D + 3000);
+      expect(at[0]).toBeLessThan(D + 6000);
+    });
+
+    it("sends the SIGTERM when the bound is reached, settled or not", async () => {
+      const clock = new FakeClock();
+      const relay = new FakeRelay();
+      const at: number[] = [];
+      sigterm(relay, clock, at);
+      const lines = boot({ ...spaced, close: [gap(10_000), closed()] });
+      const outcomes = await run(lines, relay, {}, suite, { probe: slow, clock, cfg: withLink(4) });
+      expect(reconnect(outcomes)).toMatchObject({ status: "pass" });
+      // The traffic ends about 5 s in; the wait lasts the 4 s of the bound.
+      expect(at[0]).toBeGreaterThanOrEqual(9000);
+      expect(at[0]).toBeLessThan(12_000);
+    });
+
+    it("fails with cause link when no announced close came on a degraded link", async () => {
+      const relay = new FakeRelay();
+      // The probe gives null from the SIGTERM on, as ss does once the connection is closed.
+      const probe = (clock: FakeClock): LinkProbe => async () => {
+        if (relay.stubs[1]?.signals.length) return null;
+        const ms = clock.t - BASE;
+        return { rtt_ms: 5, bytes_sent: ms, bytes_retrans: Math.round(ms * 0.1) };
+      };
+      const lines = boot({ ...spaced, close: [gap(3000)] });
+      const out = reconnect(await run(lines, relay, {}, suite, { probe, cfg: withLink(4) }));
+      expect(out).toMatchObject({ status: "fail", cause: "link", message: expect.stringMatching(/^link degraded: no relay state=closed reason=peer_closed code=1001 line within 10 s; link: \d+ samples/) });
+    });
+
+    it("fails as today when the link was not degraded or nothing was sampled", async () => {
+      for (const probe of [clean, probeOf(() => null)]) {
+        const relay = new FakeRelay();
+        const lines = boot({ ...spaced, close: [gap(3000)] });
+        const out = reconnect(await run(lines, relay, {}, suite, { probe }));
+        expect(out).toMatchObject({ status: "fail", message: expect.stringMatching(/^no relay state=closed reason=peer_closed code=1001 line within 10 s/) });
+        expect(out).not.toHaveProperty("cause");
+      }
+    });
   });
 });

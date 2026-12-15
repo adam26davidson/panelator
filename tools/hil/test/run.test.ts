@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { consoleMarker, CUT_LINE, restoredLine, restoreFailedLine, RESTORE_LOG_LIMIT, schemaErrors } from "../src/result.ts";
 import { readLastGood } from "../src/last-good.ts";
+import type { LinkProbe } from "../src/link.ts";
 import { deriveKind, runHil, type RunInput } from "../src/run.ts";
 import { banner, bootLines, makeBuild, MAIN_SHA, rig, SHA, status } from "./fakes.ts";
 
@@ -324,3 +325,119 @@ function require_exists(p: string): boolean {
 }
 void mkdtempSync;
 void tmpdir;
+
+describe("the link of a run, and outcome rig (spec 276 AC-2, AC-6, AC-7)", () => {
+  const caused = { status: "fail" as const, message: "link degraded: rx rose by 1", cause: "link" as const };
+  /** A probe on the run's own clock: one byte a millisecond, and a new connection (bytes_sent from 0) from 2.5 s on. */
+  const probeFor = (r: ReturnType<typeof rig>, log: number[] = []): LinkProbe => async () => {
+    const ms = r.clock.t;
+    log.push(ms);
+    return { rtt_ms: 7, bytes_sent: ms < 2_500_000 ? ms % 1000000 : ms - 2_500_000, bytes_retrans: 0 };
+  };
+  const sampling = (wait: number) => ({
+    name: "sampling",
+    run: async (board: import("../src/board.ts").Board) => {
+      board.link.start(8443);
+      await board.waitForLine(/(?!)/, wait);
+      return caused;
+    },
+  });
+
+  it("samples once a second from start, and carries the summary with the host and the rssi", async () => {
+    const r = rig([bootLines(SHA)]);
+    const asked: number[] = [];
+    r.deps.network!.probe = probeFor(r, asked);
+    r.deps.network!.hostKind = () => "wifi";
+    r.deps.tests = [{ name: "before", run: async () => { await new Promise((ok) => setTimeout(ok, 0)); return { status: "pass" }; } }, sampling(3500)];
+    const res = await runHil(input(), r.deps);
+    expect(asked).toHaveLength(4);
+    expect(asked.slice(1).map((t, i) => t - asked[i]!)).toEqual([1000, 1000, 1000]);
+    expect(res.link).toEqual({ samples: 4, bytes_sent: expect.any(Number), bytes_retrans: 0, rtt_ms_max: 7, host: "wifi", rssi: -51 });
+    expect(schemaErrors(res)).toBeNull();
+  });
+
+  it("samples nothing before relay-connect starts it, and nothing without a rig", async () => {
+    const r = rig([bootLines(SHA)]);
+    const asked: number[] = [];
+    r.deps.network!.probe = probeFor(r, asked);
+    r.deps.tests = [{ name: "idle", run: async (b) => { await b.waitForLine(/(?!)/, 5000); return { status: "pass" }; } }];
+    const res = await runHil(input(), r.deps);
+    expect(asked).toEqual([]);
+    expect(res.link).toMatchObject({ samples: 0, bytes_sent: 0, bytes_retrans: 0, rtt_ms_max: null, host: "unknown", rssi: -51 });
+    const none = rig([bootLines(SHA)]);
+    delete none.deps.network;
+    const plain = await runHil(input(), none.deps);
+    expect(plain).not.toHaveProperty("link");
+    expect(schemaErrors(plain)).toBeNull();
+  });
+
+  it("sums the rises of one connection and starts a new one when bytes_sent falls", async () => {
+    const r = rig([bootLines(SHA)]);
+    let n = 0;
+    const sent = [100, 600, 50, 250];
+    r.deps.network!.probe = async () => ({ rtt_ms: 3 + n, bytes_sent: sent[n]!, bytes_retrans: [0, 10, 0, 4][n++]! });
+    r.deps.tests = [sampling(3500)];
+    const res = await runHil(input(), r.deps);
+    expect(res.link).toMatchObject({ samples: 4, bytes_sent: 700, bytes_retrans: 14, rtt_ms_max: 6 });
+  });
+
+  it("ends a wait at once when the serial stream has ended while sampling", async () => {
+    const r = rig([bootLines(SHA)]);
+    r.deps.network!.probe = async () => null;
+    let ended = false;
+    const open = r.serial.open.bind(r.serial);
+    r.serial.open = async (port, options) => {
+      const session = await open(port, options);
+      return { ...session, nextLine: (ms) => (ended ? Promise.resolve(null) : session.nextLine(ms)) };
+    };
+    let took = -1;
+    r.deps.tests = [{ name: "ended", run: async (b) => {
+      b.link.start(8443);
+      ended = true;
+      const t0 = b.now();
+      const line = await b.waitForLine(/(?!)/, 10_000);
+      took = b.now() - t0;
+      return line === null && took < 10_000 ? { status: "pass" } : { status: "fail", message: "waited" };
+    } }];
+    const res = await runHil(input(), r.deps);
+    expect(res.outcome).toBe("pass");
+    expect(took).toBeLessThan(10_000);
+  });
+
+  it("is not failed by a probe that throws or answers null", async () => {
+    const r = rig([bootLines(SHA)]);
+    let n = 0;
+    r.deps.network!.probe = async () => {
+      if (n++ % 2) throw new Error("ss exploded");
+      return null;
+    };
+    r.deps.tests = [{ name: "sampling", run: async (b) => { b.link.start(8443); await b.waitForLine(/(?!)/, 3500); return { status: "pass" }; } }];
+    const res = await runHil(input(), r.deps);
+    expect(res.outcome).toBe("pass");
+    expect(res.link?.samples).toBe(0);
+  });
+
+  it("is rig when every failed test has cause link: summary, no stored image, the last-good image flashed back", async () => {
+    const r = rig([bootLines(SHA), [banner(MAIN_SHA), status(MAIN_SHA, 11)]], { lastGood: MAIN_SHA });
+    r.deps.tests = [{ name: "a", run: async () => ({ status: "pass" }) }, { name: "relay-traffic", run: async () => caused }, { name: "c", run: async () => ({ status: "skip" }) }];
+    const res = await runHil(input({ kind: "main" }), r.deps);
+    expect(res).toMatchObject({ outcome: "rig", board: { firmware_sha: MAIN_SHA } });
+    expect(res.tests[1]).toMatchObject({ status: "fail", cause: "link" });
+    expect(res.tests[0]).not.toHaveProperty("cause");
+    expect(readLastGood(r.cache)?.commit).toBe(MAIN_SHA);
+    expect(r.flasher.calls.at(-1)).toMatch(/^flash:.*last-good$/);
+    expect(schemaErrors(res)).toBeNull();
+    const lone = rig([bootLines(SHA)]);
+    lone.deps.tests = [{ name: "relay-traffic", run: async () => caused }];
+    await runHil(input({ kind: "main" }), lone.deps);
+    expect(readLastGood(lone.cache)).toBeNull();
+  });
+
+  it("is fail when one failed test has a cause and another has none", async () => {
+    const r = rig([bootLines(SHA)]);
+    r.deps.tests = [{ name: "a", run: async () => caused }, { name: "b", run: async () => ({ status: "fail", message: "wrong" }) }];
+    const res = await runHil(input(), r.deps);
+    expect(res.outcome).toBe("fail");
+    expect(res.tests.map((t) => t.cause)).toEqual(["link", undefined]);
+  });
+});

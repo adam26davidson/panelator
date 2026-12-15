@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": ["outcome", "kind", "sha", "run_id", "board", "tests", "log"],
   "properties": {
-    "outcome": { "enum": ["pass", "fail", "bricked", "absent"] },
+    "outcome": { "enum": ["pass", "fail", "rig", "bricked", "absent"] },
     "kind": { "enum": ["pr", "main", "soak"] },
     "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
     "run_id": { "type": "integer", "minimum": 0 },
@@ -34,7 +34,8 @@
           "name": { "type": "string", "minLength": 1 },
           "status": { "enum": ["pass", "fail", "skip"] },
           "duration_ms": { "type": "integer", "minimum": 0 },
-          "message": { "type": "string" }
+          "message": { "type": "string" },
+          "cause": { "enum": ["link"] }
         }
       }
     },
@@ -45,6 +46,19 @@
       "properties": {
         "firmware_sha": { "type": ["string", "null"] },
         "resets": { "type": ["integer", "null"] }
+      }
+    },
+    "link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["samples", "bytes_sent", "bytes_retrans", "rtt_ms_max", "host", "rssi"],
+      "properties": {
+        "samples": { "type": "integer", "minimum": 0 },
+        "bytes_sent": { "type": "integer", "minimum": 0 },
+        "bytes_retrans": { "type": "integer", "minimum": 0 },
+        "rtt_ms_max": { "type": ["number", "null"] },
+        "host": { "enum": ["wifi", "wired", "unknown"] },
+        "rssi": { "type": ["integer", "null"] }
       }
     },
     "reason": { "type": "string" },

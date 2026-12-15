@@ -1,5 +1,6 @@
 // The board as a test sees it: the lines read so far, and a wait for the next matching line.
 import type { BoardConfig, Mode } from "./config.ts";
+import { LinkSampler, type LinkProbe, type LinkSample } from "./link.ts";
 import type { Clock } from "./lock.ts";
 import type { RelayRig } from "./relay-stub.ts";
 import type { SerialSession } from "./serial.ts";
@@ -16,7 +17,16 @@ export interface BoardRelay extends RelayRig {
   impostorDir: string;
 }
 
+/** The samples of the stub's connection (spec 276 AC-2): started by relay-connect, kept for the tests. */
+export interface BoardLink {
+  /** Starts sampling the connection of this local port. */
+  start(port: number): void;
+  samples(): readonly LinkSample[];
+}
+
 export interface Board {
+  /** The link's samples; none in a run without a relay rig. */
+  link: BoardLink;
   /** The relay rig; absent when the run has none. */
   relay?: BoardRelay;
   /** The commit under test. */
@@ -60,11 +70,13 @@ export class LiveBoard implements Board {
   readonly config: BoardConfig;
   readonly mode: Mode;
   relay?: BoardRelay;
+  readonly link: LinkSampler;
   readonly reset: (() => Promise<void>) | undefined;
   readonly holdBoot: ((ms: number) => Promise<void>) | undefined;
   readonly writeNetwork: (() => Promise<void>) | undefined;
 
-  constructor(session: SerialSession, clock: Clock, log: Log, commit: string, config: BoardConfig, mode: Mode = "interp", reopen?: () => Promise<void>, extra: { holdBoot?: (ms: number) => Promise<void>; writeNetwork?: () => Promise<void> } = {}) {
+  constructor(session: SerialSession, clock: Clock, log: Log, commit: string, config: BoardConfig, mode: Mode = "interp", reopen?: () => Promise<void>, extra: { holdBoot?: (ms: number) => Promise<void>; writeNetwork?: () => Promise<void>; probe?: LinkProbe } = {}) {
+    this.link = new LinkSampler(extra.probe, () => this.clock.now());
     this.reset = reopen;
     this.holdBoot = extra.holdBoot;
     this.writeNetwork = extra.writeNetwork;
@@ -95,10 +107,18 @@ export class LiveBoard implements Board {
         const line = this.read[this.cursor++]!;
         if (pattern.test(line)) return line;
       }
+      await this.link.tick();
       const remaining = deadline - this.clock.now();
       if (remaining <= 0) return null;
-      const line = await this.session.nextLine(remaining);
-      if (line === null) return null;
+      // A wait ends when the next sample is due, so that sampling goes on while nothing arrives.
+      const wait = Math.min(remaining, this.link.nextIn());
+      const before = this.clock.now();
+      const line = await this.session.nextLine(wait);
+      if (line === null) {
+        // A null that came back before the wait had gone is an ended stream, not a due sample.
+        if (wait < remaining && this.clock.now() - before >= wait) continue;
+        return null;
+      }
       const clean = line.replace(/\r?\n$/, "").replace(/\r$/, "");
       this.read.push(clean);
       this.times.push(this.clock.now());

@@ -7,13 +7,15 @@ import { applyResult } from "./board.ts";
 import { readJson, writeJson } from "./json.ts";
 
 export interface HilResult {
-  outcome: "pass" | "fail" | "bricked" | "absent";
+  outcome: "pass" | "fail" | "rig" | "bricked" | "absent";
   kind: "pr" | "main" | "soak";
   sha: string;
   run_id: number;
   board: { status: "ok" | "bricked" | "absent"; firmware_sha: string | null; uptime_s: number | null; resets: number | null; free_heap: number | null; free_psram: number | null };
-  tests: { name: string; status: "pass" | "fail" | "skip"; duration_ms: number; message?: string }[];
+  tests: { name: string; status: "pass" | "fail" | "skip"; duration_ms: number; message?: string; cause?: "link" }[];
   before?: { firmware_sha: string | null; resets: number | null };
+  /** Spec 276 AC-6: the run's samples of the stub's connection, on a run with a relay rig. */
+  link?: { samples: number; bytes_sent: number; bytes_retrans: number; rtt_ms_max: number | null; host: "wifi" | "wired" | "unknown"; rssi: number | null };
   reason?: string;
   log: string;
 }

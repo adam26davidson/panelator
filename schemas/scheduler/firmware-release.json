@@ -165,6 +165,7 @@
           "enum": [
             "pass",
             "fail",
+            "rig",
             "bricked",
             "absent",
             null
