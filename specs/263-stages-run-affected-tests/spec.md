@@ -129,7 +129,7 @@ it.
   included), together with those `git ls-files --others --exclude-standard`
   lists. It prints the base's commit id and every changed path. It never
   fetches.
-- AC-3. **The table.** Given the changed paths, then each path takes the
+- AC-3. Amended by [278-web-checks-run-in-their-own-group](../278-web-checks-run-in-their-own-group/spec.md) AC-5: the `shared` rule also holds `tools/scheduler/test/helpers/suite-projects.ts`. **The table.** Given the changed paths, then each path takes the
   first rule below that matches it, and the rule decides what the path adds
   to the selection:
 
@@ -168,7 +168,7 @@ it.
   `pnpm test` runs. It also runs the package checks that the `related` and
   `package` paths add (AC-8), and prints the mode `full` with every path that
   caused it.
-- AC-7. **The selected files.** Given no path under `shared` or `other`,
+- AC-7. Amended by [278-web-checks-run-in-their-own-group](../278-web-checks-run-in-their-own-group/spec.md) AC-6: the run names the project `web` beside `tests` when `web/checks.test.ts` is among the files, and removes `PANELATOR_TEST_PART` from its environment. **The selected files.** Given no path under `shared` or `other`,
   and not all paths under `docs`, then the script runs `vitest run --project
   tests <files>` on the union of the files the paths add, minus the files
   below, and prints the mode `affected` with the file list:
