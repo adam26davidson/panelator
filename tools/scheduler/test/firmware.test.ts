@@ -165,7 +165,7 @@ describe("a soak's count is the largest one read for its image (spec 255 AC-5, A
     expect((await readHilReads(p))[0]).toMatchObject({ outcome: "rig", conclusion: "failure" });
     expect((await readBoard(p)).status).toBe("ok");
     // A rig result is not a pass: it keeps a soak from being clean.
-    expect(run([main, read(2, "soak", 6, 0)]).soak.clean).toBe(true);
-    expect(run([main, { ...read(2, "soak", 6, 0), outcome: "rig" }]).soak.clean).toBe(false);
+    expect(derive(release(), [main, read(2, "soak", 6, 0)]).soak?.clean).toBe(true);
+    expect(derive(release(), [main, { ...read(2, "soak", 6, 0), outcome: "rig" }]).soak?.clean).toBe(false);
   });
 });
