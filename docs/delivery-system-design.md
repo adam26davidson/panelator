@@ -497,6 +497,7 @@ are stale and are corrected as part of B.
 ## Children
 
 - `docs/designs/hardware-lifecycle.md` (rig evidence, prototype tracking, read-only order reconciliation, inventory and acceptance; #1186–#1188)
+- `docs/designs/data-protection-and-recovery.md` (delivery host inventory, encrypted backups, independent archives and tested recovery)
 - `specs/001-scheduler-core/spec.md`
 - `specs/002-pipeline-smoke-run/spec.md`
 - `specs/003-stage-scope-runtime-max/spec.md`
