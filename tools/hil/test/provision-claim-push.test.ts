@@ -234,7 +234,7 @@ describe("provision-claim-push (spec 246 AC-5 to AC-9)", () => {
     ["the board does not boot after reset-button's write-back", { noBoot: true }, "step boot: no net line of the boot after reset-button wrote the network configuration back within 60 s"],
     ["the first dump is not the portal", { setupFirst: "none" }, "step portal screen: the frame dump says setup=none, not portal"],
     ["the portal frame holds no QR code", { blackPortal: true }, "no QR code decodes"],
-    ["the board's access point cannot be joined", { joinFails: true }, "step join: join: nmcli connection up exited 4"],
+    ["the board's access point cannot be joined", { joinFails: true }, "step join: nmcli connection up exited 4"],
     ["the form's backend field is not required", { page: PAGE.replace(" required", "") }, "the backend field is not required"],
     ["the form's backend field is inside details", { page: '<form><input name="ssid"><input name="pass"><details><input name="backend" required></details></form>' }, "inside <details>"],
     ["the connectivity probe is not redirected", { probe: { status: 200, headers: {} } }, "GET /generate_204 answered 200"],

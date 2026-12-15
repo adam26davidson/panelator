@@ -177,7 +177,8 @@ export const provisionClaimPush = test(
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         const lines = backend ? backend.logLines().slice(-8).join(" | ") : "";
-        throw new Failed(`step ${step}: ${message}${lines ? `\nbackend lines: ${lines}` : ""}`);
+        // The portal driver names its own step (scan or join); the same name is not said twice.
+        throw new Failed(`step ${message.startsWith(`${step}: `) ? message : `${step}: ${message}`}${lines ? `\nbackend lines: ${lines}` : ""}`);
       }
     } finally {
       await portal.leave();
