@@ -381,6 +381,29 @@ describe("the link of a run, and outcome rig (spec 276 AC-2, AC-6, AC-7)", () =>
     expect(res.link).toMatchObject({ samples: 4, bytes_sent: 700, bytes_retrans: 14, rtt_ms_max: 6 });
   });
 
+  it("ends a wait at once when the serial stream has ended while sampling", async () => {
+    const r = rig([bootLines(SHA)]);
+    r.deps.network!.probe = async () => null;
+    let ended = false;
+    const open = r.serial.open.bind(r.serial);
+    r.serial.open = async (port, options) => {
+      const session = await open(port, options);
+      return { ...session, nextLine: (ms) => (ended ? Promise.resolve(null) : session.nextLine(ms)) };
+    };
+    let took = -1;
+    r.deps.tests = [{ name: "ended", run: async (b) => {
+      b.link.start(8443);
+      ended = true;
+      const t0 = b.now();
+      const line = await b.waitForLine(/(?!)/, 10_000);
+      took = b.now() - t0;
+      return line === null && took < 10_000 ? { status: "pass" } : { status: "fail", message: "waited" };
+    } }];
+    const res = await runHil(input(), r.deps);
+    expect(res.outcome).toBe("pass");
+    expect(took).toBeLessThan(10_000);
+  });
+
   it("is not failed by a probe that throws or answers null", async () => {
     const r = rig([bootLines(SHA)]);
     let n = 0;

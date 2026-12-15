@@ -112,9 +112,11 @@ export class LiveBoard implements Board {
       if (remaining <= 0) return null;
       // A wait ends when the next sample is due, so that sampling goes on while nothing arrives.
       const wait = Math.min(remaining, this.link.nextIn());
+      const before = this.clock.now();
       const line = await this.session.nextLine(wait);
       if (line === null) {
-        if (wait < remaining) continue;
+        // A null that came back before the wait had gone is an ended stream, not a due sample.
+        if (wait < remaining && this.clock.now() - before >= wait) continue;
         return null;
       }
       const clean = line.replace(/\r?\n$/, "").replace(/\r$/, "");
