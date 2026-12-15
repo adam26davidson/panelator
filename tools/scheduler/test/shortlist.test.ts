@@ -184,6 +184,14 @@ describe("selectEligible: UI design (spec 029 AC-1)", () => {
     expect(r.designProblems.size).toBe(0);
     expect(r.decisions.at(-1)).toMatchObject({ gate: "eligible" });
   });
+  it("plans no design run for a spec that declares no screens (spec 273 AC-4)", () => {
+    const none = readFileSync(join(import.meta.dirname, "fixtures", "specs", "no-screens-webui.md"), "utf8");
+    const r = selectEligible([issue(1)], { ...ctxFor([]), readSpec: (p) => withTopDesign({ "specs/010-thing/spec.md": none }, "specs/010-thing/spec.md")[p] ?? null });
+    expect(r.eligible.map((i) => i.number)).toEqual([1]);
+    expect(r.decisions.at(-1)).toMatchObject({ gate: "eligible" });
+    expect(r.designProblems.size).toBe(0);
+    expect(r.specProblems.size).toBe(0);
+  });
   it("leaves a non-UI spec unchanged", () => {
     const r = selectEligible([issue(1)], { ...ctxFor([]), readSpec: (p) => withTopDesign({ "specs/010-thing/spec.md": good }, "specs/010-thing/spec.md")[p] ?? null });
     expect(r.designProblems.size).toBe(0);

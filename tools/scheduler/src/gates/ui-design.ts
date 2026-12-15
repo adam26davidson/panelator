@@ -7,10 +7,11 @@ const RENDER_SUFFIXES = ["", ".mobile", ".tablet"];
 
 /**
  * `designFiles` are the file names under the spec's design/ directory. A failure labels nothing: it is the
- * reason the chain starts the design stage (spec 029 AC-1).
+ * reason the chain starts the design stage (spec 029 AC-1). A spec that says `Screens: none` needs no
+ * design/ at all (spec 273 AC-3).
  */
 export function uiDesignGate(spec: ParsedSpec, designFiles: string[]): GateResult {
-  if (!spec.domain || !UI_DOMAINS.has(spec.domain)) return pass;
+  if (!spec.domain || !UI_DOMAINS.has(spec.domain) || spec.uiNoScreens) return pass;
   const problems: string[] = [];
   const hasStory = designFiles.some((f) => /\.stories\.(tsx?|jsx?|mdx)$/.test(f));
   const hasTokenPrototype = designFiles.some((f) => /^tokens.*\.html$/.test(f) || /-prototype\.html$/.test(f));

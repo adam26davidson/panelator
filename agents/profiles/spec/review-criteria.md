@@ -51,3 +51,10 @@
    or add, or a directory holding it. A sensitive path the section names as unchanged, read only or
    sensitive is written without backticks, because the scope gate reads every backticked path in
    the section as listed, whatever its sentence says.
+11. A `web-ui` or `widget` spec whose UI design section says `Screens: none` gives its reason there, and the
+    spec needs no design decision: everything a person sees once it is built (a page, state or viewport of
+    the web app or the console, a frame a widget or a scene draws) is as it was, or as a `design/` already
+    on `main`, named in the reason, shows it. An acceptance criterion that needs a design decision in such
+    a spec is a finding, since a spec that needs one names its screens and gets the design stage. A
+    `Domain:` line that avoids `web-ui` or `widget` for work in `web/`, `widgets/` or `sdk/` because the
+    spec has no screen to name is a finding: such a spec says `Screens: none`.

@@ -390,6 +390,14 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(flat(read("plan"))).toContain("lists nothing");
     expect(criteriaRaw).toMatch(/^10\. /m);
   });
+  it("spec.md, the spec review criteria and specs/README.md state when a UI-domain spec says `Screens: none` (spec 273 AC-8)", () => {
+    const flat = (t: string) => t.replace(/\s+/g, " ");
+    const criteriaRaw = readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8");
+    for (const text of [read("spec"), criteriaRaw, readFileSync(`${agentsDir}/../specs/README.md`, "utf8")]) {
+      for (const p of ["`Screens: none`", "needs no design decision"]) expect(flat(text)).toContain(p);
+    }
+    expect(criteriaRaw).toMatch(/^11\. /m);
+  });
   it("spec.md, the spec profile and specs/README.md say a spec PR rewrites the siblings' after: and keeps the issue (spec 212 AC-3, AC-4)", () => {
     const flat = (t: string) => t.replace(/\s+/g, " ");
     const spec = flat(read("spec"));

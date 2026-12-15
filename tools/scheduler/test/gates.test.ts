@@ -116,6 +116,11 @@ describe("uiDesignGate (AC-8)", () => {
   it("passes a story and all three sizes per screen", () => {
     expect(uiDesignGate(web, ["editor.stories.tsx", ...all])).toEqual({ ok: true });
   });
+  it("asks nothing of design/ for a spec that declares no screens (spec 273 AC-3)", () => {
+    const none = parseSpec(fx("no-screens-webui.md"));
+    expect(uiDesignGate(none, [])).toEqual({ ok: true });
+    expect(uiDesignGate(none, ["editor-empty.png", "notes.md"])).toEqual({ ok: true });
+  });
 });
 
 describe("readyGate (AC-9)", () => {
