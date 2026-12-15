@@ -3,6 +3,12 @@
 //!
 //! The golden tests need the spike modules and the clock (`sdk/rust/build-widgets.sh`); without them they fail,
 //! they do not skip. With `PANELATOR_BLESS=1` they write the golden files instead of comparing.
+//!
+//! The regeneration command of sdk/conformance/README.md selects its tests by the text `golden_`: it runs every
+//! test whose name, module path included, contains that text. Only the per-scene tests (one per entry of `SCENES`)
+//! may have it in the name of a function or a module of this package; anything else the command selected would
+//! read the directories those tests remove and rewrite. `only_the_per_scene_tests_match_the_regeneration_filter`
+//! checks this over the package's sources.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -115,6 +121,74 @@ fn golden_clock_formats() {
 #[test]
 fn golden_clock_zones() {
     per_scene_test("clock-zones");
+}
+
+/// The text by which the regeneration command of sdk/conformance/README.md selects its tests.
+const FILTER: &str = "golden_";
+
+fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_sources(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// Every name in `src` that follows the keyword `fn` or `mod` and contains the filter's text. This does not
+/// parse Rust: it reads comments and string literals too, so it is stricter than the filter and cannot miss a test.
+fn names_the_filter_matches(src: &str, out: &mut BTreeSet<String>) {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut rest = src;
+    while let Some(at) = rest.find(word) {
+        rest = &rest[at..];
+        let end = rest.find(|c| !word(c)).unwrap_or(rest.len());
+        let (keyword, after) = rest.split_at(end);
+        rest = after;
+        if keyword != "fn" && keyword != "mod" {
+            continue;
+        }
+        let name = after.trim_start();
+        if name.len() == after.len() {
+            continue;
+        }
+        let name = &name[..name.find(|c| !word(c)).unwrap_or(name.len())];
+        if name.contains(FILTER) {
+            out.insert(name.to_string());
+        }
+    }
+}
+
+#[test]
+fn only_the_per_scene_tests_match_the_regeneration_filter() {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut sources = vec![];
+    rust_sources(&package.join("src"), &mut sources);
+    rust_sources(&package.join("tests"), &mut sources);
+    assert!(
+        sources.iter().any(|p| p.ends_with("tests/golden.rs")),
+        "the package's sources were not found under {}",
+        package.display()
+    );
+    let mut found = BTreeSet::new();
+    for path in &sources {
+        names_the_filter_matches(&std::fs::read_to_string(path).unwrap(), &mut found);
+    }
+    let per_scene: BTreeSet<String> = SCENES
+        .iter()
+        .map(|scene| format!("{FILTER}{}", scene.replace('-', "_")))
+        .collect();
+    let other: Vec<&String> = found.difference(&per_scene).collect();
+    let missing: Vec<&String> = per_scene.difference(&found).collect();
+    assert!(
+        other.is_empty() && missing.is_empty(),
+        "the regeneration command of sdk/conformance/README.md selects every test whose name contains \
+         `{FILTER}`, so only the per-scene tests may have it in the name of a function or a module of this \
+         package. Names that contain it and are not per-scene names: {other:?}. Per-scene names with no \
+         function: {missing:?}."
+    );
 }
 
 #[test]
