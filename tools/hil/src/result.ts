@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
-export type Outcome = "pass" | "fail" | "bricked" | "absent";
+export type Outcome = "pass" | "fail" | "rig" | "bricked" | "absent";
 export type Kind = "pr" | "main" | "soak";
 export type BoardStatus = "ok" | "bricked" | "absent";
 
@@ -19,6 +19,18 @@ export interface TestResult {
   status: "pass" | "fail" | "skip";
   duration_ms: number;
   message?: string;
+  /** Set on a failure the rig's link explains (spec 276 AC-6). */
+  cause?: "link";
+}
+
+/** What the run's samples of the stub's connection came to (spec 276 AC-6). */
+export interface LinkSummary {
+  samples: number;
+  bytes_sent: number;
+  bytes_retrans: number;
+  rtt_ms_max: number | null;
+  host: "wifi" | "wired" | "unknown";
+  rssi: number | null;
 }
 
 export interface HilResult {
@@ -28,6 +40,8 @@ export interface HilResult {
   run_id: number;
   board: BoardFields;
   tests: TestResult[];
+  /** Present on a run with a relay rig. */
+  link?: LinkSummary;
   reason?: string;
   log: string;
 }

@@ -6,7 +6,7 @@ import { parseBanner, parseStatus } from "../src/lines.ts";
 import { acquireLock, LockTimeout, type Clock } from "../src/lock.ts";
 import { readLastGood, storeLastGood, cacheDir } from "../src/last-good.ts";
 import { findPort } from "../src/port.ts";
-import { fitSummary, completeCheck, CheckError, type CheckApi } from "../src/check.ts";
+import { fitSummary, completeCheck, summaryOf, CheckError, type CheckApi } from "../src/check.ts";
 import { consoleMarker, CUT_LINE, cutLog, emptyBoard, fitResult, OUTPUT_LIMIT, schemaErrors, type HilResult } from "../src/result.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -281,5 +281,47 @@ describe("cutLog with the console marker (spec 262 AC-3)", () => {
     const out = fitResult(r);
     expect(JSON.stringify(out).length).toBeLessThanOrEqual(OUTPUT_LIMIT);
     expect(out.log.startsWith(`${marker}\n`)).toBe(true);
+  });
+});
+
+describe("a rig result (spec 276 AC-6, AC-7)", () => {
+  const base = (): HilResult => ({
+    outcome: "rig", kind: "pr", sha: SHA, run_id: 7,
+    board: { status: "ok", firmware_sha: SHA, uptime_s: 3, resets: 0, free_heap: 1, free_psram: 2 },
+    tests: [
+      { name: "relay-traffic", status: "fail", duration_ms: 12, message: "link degraded: rx rose by 66", cause: "link" },
+      { name: "relay-connect", status: "pass", duration_ms: 1 },
+      { name: "wifi-join", status: "fail", duration_ms: 1, message: "no\nnet" },
+    ],
+    link: { samples: 40, bytes_sent: 1000, bytes_retrans: 90, rtt_ms_max: 812, host: "wifi", rssi: -61 },
+    log: "x\n",
+  });
+  it("validates with cause, link and outcome rig", () => {
+    expect(schemaErrors(base())).toBeNull();
+    expect(schemaErrors({ ...base(), link: { ...base().link!, rtt_ms_max: null, rssi: null, host: "unknown" } })).toBeNull();
+  });
+  it("refuses an unknown cause and a link missing a field", () => {
+    const r = base();
+    expect(schemaErrors({ ...r, tests: [{ ...r.tests[0]!, cause: "rig" }] })).not.toBeNull();
+    const { rssi: _rssi, ...rest } = r.link!;
+    expect(schemaErrors({ ...r, link: rest })).not.toBeNull();
+    expect(schemaErrors({ ...r, link: { ...r.link!, host: "wired2" } })).not.toBeNull();
+  });
+  it("marks the cause in the summary line, and only there", () => {
+    expect(summaryOf(base()).split("\n")).toEqual([
+      "relay-traffic: fail [link] (link degraded: rx rose by 66)", "relay-connect: pass", "wifi-join: fail (no net)",
+    ]);
+  });
+  it("completes the check with conclusion failure and title hil: rig", async () => {
+    let body: { conclusion: string; output: { title: string } } | undefined;
+    const a: CheckApi = {
+      apiUrl: "https://x", repo: "o/r", token: "t", sleep: async () => {},
+      fetch: (async (_u: string, init: { body: string }) => {
+        body = JSON.parse(init.body);
+        return new Response("{}", { status: 200 });
+      }) as unknown as typeof fetch,
+    };
+    await completeCheck(a, 1, base());
+    expect(body).toMatchObject({ conclusion: "failure", output: { title: "hil: rig" } });
   });
 });
