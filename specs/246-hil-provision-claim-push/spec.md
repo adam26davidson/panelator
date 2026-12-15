@@ -332,7 +332,7 @@ image* is the image the `hil` workflow builds. *A frame dump* is AC-3's.
 ## 4. Interfaces and files
 
 Sensitive paths this spec has the implementation change or add (each matched
-by a glob of `agents/sensitive-paths.txt`):
+by a glob of agents/sensitive-paths.txt):
 
 - `tools/hil/`: the serial reader's write, the frame reader, the text and QR
   readers, the portal driver, the backend runner, the rig CA command and
