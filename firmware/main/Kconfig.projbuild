@@ -93,4 +93,12 @@ menu "panelator provisioning"
           A public address, never a secret. The portal's page offers it under "Advanced"; with none, the page asks for
           the backend's address. firmware/scripts/build.sh sets it from the environment variable of the same name.
 
+    config PANELATOR_FRAME_DUMP
+        bool "Print the panel's frame on request (spec 246 AC-3)"
+        default n
+        help
+          A task on core 0 reads console lines; "panelator dump-frame" prints the next frame the render task presents. A dump
+          may show the portal's password and the claim code, as the panel does: only for the test image of the HIL
+          rig. firmware/scripts/build.sh sets it from PANELATOR_FRAME_DUMP.
+
 endmenu

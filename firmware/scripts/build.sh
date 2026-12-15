@@ -31,6 +31,28 @@ if [ -n "$up_rate" ] && { ! [[ "$up_rate" =~ ^(0|[1-9][0-9]{0,2})$ ]] || [ "$up_
   echo "build.sh: PANELATOR_RELAY_UP_RATE must be a decimal integer from 0 to 100, got '$up_rate'" >&2
   exit 1
 fi
+# Test equipment (spec 246 AC-1): the rig CA in the bundle, and the frame dump.
+extra_ca="${PANELATOR_EXTRA_CA_FILE:-}"
+frame_dump="${PANELATOR_FRAME_DUMP:-}"
+if [ -n "$frame_dump" ] && [ "$frame_dump" != 0 ] && [ "$frame_dump" != 1 ]; then
+  echo "build.sh: PANELATOR_FRAME_DUMP must be 0 or 1, got '$frame_dump'" >&2
+  exit 1
+fi
+if [ -n "$extra_ca" ]; then
+  if [ ! -f "$extra_ca" ]; then
+    echo "build.sh: PANELATOR_EXTRA_CA_FILE must name a file, got '$extra_ca'" >&2
+    exit 1
+  fi
+  if [ "$(wc -c <"$extra_ca")" -gt 2048 ]; then
+    echo "build.sh: PANELATOR_EXTRA_CA_FILE must be at most 2048 bytes, got '$extra_ca'" >&2
+    exit 1
+  fi
+  if [ "$(grep -c -e '^-----BEGIN [C]ERTIFICATE-----$' "$extra_ca" || true)" != 1 ] ||
+    ! openssl x509 -in "$extra_ca" -noout -text 2>/dev/null | grep -q 'CA:TRUE'; then
+    echo "build.sh: PANELATOR_EXTRA_CA_FILE must be one PEM certificate with basicConstraints CA:TRUE, got '$extra_ca'" >&2
+    exit 1
+  fi
+fi
 # The image's default backend (spec 235 AC-9): refused before the build when the portal's rule for the backend field
 # (spec 235 AC-8, pc_form_relay_url) would refuse it. Empty means none.
 default_backend="${PANELATOR_DEFAULT_BACKEND_URL:-}"
@@ -66,8 +88,15 @@ if [ -n "$scene" ]; then wanted+="CONFIG_PANELATOR_LIVE_SCENE=\"$scene\""$'\n'; 
 if [ -n "$budget" ]; then wanted+="CONFIG_PANELATOR_WIDGET_BUDGET_US=$budget"$'\n'; fi
 if [ -n "$up_rate" ]; then wanted+="CONFIG_PANELATOR_RELAY_UP_RATE=$up_rate"$'\n'; fi
 if [ -n "$default_backend" ]; then wanted+="CONFIG_PANELATOR_DEFAULT_BACKEND_URL=\"$default_backend\""$'\n'; fi
+if [ "$frame_dump" = 1 ]; then wanted+="CONFIG_PANELATOR_FRAME_DUMP=y"$'\n'; fi
+if [ -n "$extra_ca" ]; then
+  # The container sees the repository at /work only: the certificate goes under build/, which that mount holds.
+  cp "$extra_ca" "$here/build/extra-ca.pem"
+  wanted+="CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y"$'\n'
+  wanted+="CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH=\"/work/firmware/build/extra-ca.pem\""$'\n'
+fi
 if [ "$wanted" != "$(cat "$extra" 2>/dev/null || true)" ] && { [ -n "$wanted" ] || [ -e "$extra" ]; }; then
-  rm -f "$here/build/sdkconfig" "$here/build/sdkconfig.aot"
+  rm -f "$here/sdkconfig" "$here/build/sdkconfig" "$here/build/sdkconfig.aot"
 fi
 if [ -n "$wanted" ]; then printf '%s' "$wanted" >"$extra"; else rm -f "$extra"; fi
 
