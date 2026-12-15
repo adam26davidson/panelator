@@ -58,8 +58,9 @@ On `main` at 36f827f5, on the pipeline host (8 cores):
   child processes under fixed timeouts of 10 to 30 s) share the cores with
   a build that takes as many as it can.
 - The pinned vitest (3.2.7) runs groups in turn: it sorts the group numbers
-  and awaits each group's files before it starts the next (`executeTests` in
-  its pool module). So a later group never overlaps an earlier one.
+  and awaits each group's files before it starts the next (the loop over
+  the sorted groups in its pool module, read in the installed package). So a
+  later group never overlaps an earlier one.
 - The same code applies `--shard` to each group separately, and throws
   "--shard <count> must be a smaller than count of test files" when a group
   has fewer files than shards and `passWithNoTests` is false. CI's
