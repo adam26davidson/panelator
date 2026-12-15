@@ -148,3 +148,25 @@ describe("selectTests modes", () => {
     expect(r.checks).toEqual([{ pkg: "@panelator/hil", script: "typecheck" }]);
   });
 });
+
+describe("selectTests projects (spec 278 AC-5, AC-6)", () => {
+  it("suite-projects.ts is shared and runs the whole suite", () => {
+    const r = run(["tools/scheduler/test/helpers/suite-projects.ts"]);
+    expect(r.reasons[0]?.rule).toBe("shared");
+    expect(r.mode).toBe("full");
+    expect(r.projects).toEqual([]);
+  });
+  it("a web path alone runs tests and web", () => {
+    expect(run(["web/src/x.ts"]).projects).toEqual(["tests", "web"]);
+  });
+  it("a related path alone runs tests only", () => {
+    expect(run(["tools/hil/src/a.ts"], { related: ["tools/hil/test/workflows.test.ts"] }).projects).toEqual(["tests"]);
+  });
+  it("a mix gives tests and web", () => {
+    expect(run(["tools/hil/src/a.ts", "web/src/x.ts"], { related: [] }).projects).toEqual(["tests", "web"]);
+  });
+  it("docs and full give no projects", () => {
+    expect(run(["README.md"]).projects).toEqual([]);
+    expect(run(["specs/263-x/spec.md"]).projects).toEqual([]);
+  });
+});

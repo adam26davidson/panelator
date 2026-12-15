@@ -26,6 +26,8 @@ export interface Selection {
   mode: "docs" | "full" | "affected";
   reasons: { path: string; rule: Rule }[];
   files: string[];
+  /** The vitest projects the mode `affected` runs: `tests`, and `web` when the web checks are selected. */
+  projects: string[];
   checks: { pkg: string; script: string }[];
   fallback?: string;
 }
@@ -35,7 +37,7 @@ const DOCS_FILES = ["docs/product-spec.md", "docs/delivery-system-design.md", "d
 const EVENT_KINDS = "tools/scheduler/test/e2e-event-kinds.test.ts";
 const WIRE = "web/src/shared/api/wire.gen.ts";
 const WEB_CHECKS = "web/checks.test.ts";
-const SHARED_FILES = [EVENT_KINDS, "tools/scheduler/test/helpers/e2e-files.ts"];
+const SHARED_FILES = [EVENT_KINDS, "tools/scheduler/test/helpers/e2e-files.ts", "tools/scheduler/test/helpers/suite-projects.ts"];
 
 export function isDocsPath(path: string): boolean {
   return path.endsWith(".md") && (DOCS_DIRS.some((d) => path.startsWith(d)) || DOCS_FILES.includes(path));
@@ -105,14 +107,15 @@ export function selectTests(input: SelectInput): Selection {
   }
 
   if (fallback !== undefined || wholeSuite) {
-    return { mode: "full", reasons, files: [], checks, ...(fallback !== undefined ? { fallback } : {}) };
+    return { mode: "full", reasons, files: [], projects: [], checks, ...(fallback !== undefined ? { fallback } : {}) };
   }
   if (docs && reasons.every((r) => r.rule === "docs")) {
-    return { mode: "docs", reasons, files: [...input.docsFiles], checks: [] };
+    return { mode: "docs", reasons, files: [...input.docsFiles], projects: [], checks: [] };
   }
 
   const changedPaths = new Set(input.changed.map((c) => c.path));
   const chains = new Set(input.e2eNames.map((n) => `tools/scheduler/test/${n}.test.ts`));
   const selected = [...files].filter((f) => f !== EVENT_KINDS && !(chains.has(f) && !changedPaths.has(f))).sort();
-  return { mode: "affected", reasons, files: selected, checks };
+  const projects = selected.includes(WEB_CHECKS) ? ["tests", "web"] : ["tests"];
+  return { mode: "affected", reasons, files: selected, projects, checks };
 }

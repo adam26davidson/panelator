@@ -136,6 +136,7 @@ function main(argv: string[]): number {
       mode: "full",
       reasons: [],
       files: [],
+      projects: [],
       checks: [],
       fallback: err instanceof Error ? err.message : String(err),
     };
@@ -152,7 +153,10 @@ function main(argv: string[]): number {
   } else if (selection.mode === "docs") {
     ok = runPart(root, "pnpm", ["run", "test:docs"]) && ok;
   } else if (selection.files.length > 0) {
-    ok = runPart(root, "pnpm", ["exec", "vitest", "run", "--project", "tests", ...selection.files]) && ok;
+    const env = { ...process.env };
+    delete env.PANELATOR_TEST_PART;
+    const projects = selection.projects.flatMap((p) => ["--project", p]);
+    ok = runPart(root, "pnpm", ["exec", "vitest", "run", ...projects, ...selection.files], env) && ok;
   } else console.log("\nno test file selected");
   for (const c of selection.checks) ok = runPart(root, "pnpm", ["-F", c.pkg, c.script]) && ok;
 
