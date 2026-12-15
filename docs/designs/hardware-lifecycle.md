@@ -6,7 +6,7 @@ implementation work. The scheduler files the tasks under `## Children`.
 Parent: docs/delivery-system-design.md
 Derives from: [delivery-system design](../delivery-system-design.md) sections
 3, 5, 8–10; [HIL](../../specs/106-firmware-project-and-hil/spec.md),
-[frame evidence](hil-provision-claim-push.md),
+[frame evidence](../../specs/246-hil-provision-claim-push/README.md),
 [console](../../specs/051-console/spec.md) and
 [planned children](../../specs/031-design-files-children/spec.md).
 
