@@ -263,7 +263,73 @@ changed through the backend's API.
 - `specs/241-web-login-and-boards/spec.md` (issue #445)
 - `specs/248-web-board-timezone/spec.md` (issue #996)
 - `specs/249-editor-preview-in-board-timezone/spec.md` (issue #1091)
-- `specs/246-hil-provision-claim-push/spec.md` (issue #446)
+- planned: hil-portal-screen
+  title: On the rig: from a factory reset to the portal's QR code read from a frame dump, with the join tried and its failure diagnosed over USB
+  brief: Part 1 (README section 4). From spec 246 as section 1 of `specs/246-hil-provision-claim-push/README.md` names it, take over unchanged: the build variable
+    `PANELATOR_FRAME_DUMP` and what the default build keeps (AC-1, without the CA variable); the frame dump
+    with its header's time and its memory in PSRAM (AC-3, with the platform's two files of that spec's section 4); the
+    serial reader's write, the frame reader with dump lines withheld from every published text, the QR
+    reader and the portal driver with `portal_if`, its scan before the join and its clean-up (AC-4 a, b, d,
+    e and the `frame_dump` and `portal` timeouts of h); the wait for the boot after `reset-button`'s
+    write-back, the hold, the portal's lines and the QR code (AC-6); the write-back of the network
+    configuration at the end (AC-5); the unit tests of those (AC-10) and their documents (AC-12). The `hil`
+    workflow's build job passes `PANELATOR_FRAME_DUMP=1`. The HIL test is `portal-screen`, after spec 235's
+    six tests: it passes when a dump with `setup=portal` decodes to the printed name and an 8-symbol
+    password. It then tries the join once and adds the outcome to its message without failing on it, and a
+    failed attempt must say which of README section 2's three causes holds, by USB-only means that this child
+    builds: (i) before the portal join, the harness joins the rig file's own network on `portal_if`, 2.4 GHz
+    only, bound to the interface, taking no address and no route, and leaves, which shows whether the
+    adapter can authenticate to any access point; (ii) the test image prints, while the portal is up, its
+    free internal RAM without RTC memory, the DMA-capable part and the largest block, a line for each client
+    the access point sees associate or leave (no address), and the WiFi driver's own warnings and errors,
+    which firmware/main/net.c silences today (spec 182 AC-3 still holds for any line naming a station
+    network); (iii) the same attempt against an image built without the frame dump cannot be made, so the
+    child states the dump's internal RAM from the two status lines instead. The implementation PR's `hil`
+    run passes, and `dev-logs/<date>-hil-portal-screen.md` records the run, the attempt's outcome and the
+    cause it shows (no password, code, link or address). The spec PR rewrites the two marks on spec 235
+    (AC-6 and AC-14), which still name spec 246 AC-3, to name its own criterion, and lists every sensitive
+    path (`tools/hil/`, `.github/workflows/hil.yml`, the two platform files, and firmware/main/net.c if the
+    diagnostic lines need it). It leaves the correction of the join to `portal-accepts-a-client` and the CA,
+    the backend, the text reader, the claim and the frame to `hil-claim-push-frame`.
+  class: class:product
+- planned: portal-accepts-a-client
+  title: The board's setup access point accepts the rig's client: the cause `portal-screen` reports is corrected and the join becomes a required test
+  brief: Part 2 (README section 4). The spec stage first reads what `portal-screen`'s join attempt reported in the
+    dev-log of `hil-portal-screen` and in the `hil` check runs on `main` since, and writes the spec for the
+    cause shown; if the report still leaves two causes open, the spec adds the diagnostic that separates
+    them as its first criterion. Cause (a), the adapter: a setting the harness may make on `portal_if` alone
+    (band, channel width, power saving), or, where only a root or physical change helps (the driver's USB
+    mode parameter, a USB 2 port, another adapter), a capability question to the maintainer naming the one
+    action. Cause (b), the frame dump's own memory: less of it. Cause (c), the firmware's portal: the
+    internal RAM the image has with the portal up (firmware/sdkconfig.defaults, firmware/main/net.c,
+    firmware/main/provisioning/), so that the access point answers and serves a client, as spec 235 AC-6 and
+    AC-7 already ask; this is a correction of spec 235's build, marked on spec 235 only where a sentence of
+    it changes, and it changes nothing a person setting up a board sees, nor the content rate of spec 182
+    AC-14. The child adds the HIL test `portal-join` after `portal-screen`: the join is required, and
+    through `portal_if` the page answers 200 with the form of spec 246 AC-7 and `/generate_204` answers 302;
+    the harness leaves without submitting the form. The implementation PR's `hil` run passes with
+    `portal-join` passing, and the dev-log of part 1 gains the run. Any other defect it meets is a finding.
+    It leaves the form's submission and everything after it to `hil-claim-push-frame`.
+  after: hil-portal-screen
+  class: class:product
+- planned: hil-claim-push-frame
+  title: End-to-end on the rig: submit the portal's form, claim, push a screen with the clock, and compare the board's frame with the reference host's
+  brief: Part 3 (README section 4), and milestone 3's proof (product spec 13). From spec 246 as section 1 of
+    `specs/246-hil-provision-claim-push/README.md` names it, take over unchanged what the first two children did not: the build variable
+    `PANELATOR_EXTRA_CA_FILE` (AC-1) and the rig's CA with its command and per-run server certificate
+    (AC-2); the text reader, the backend runner, the new options of `cli.ts run` with the backend, test
+    host and clock module artifact, and the remaining entries of `tools/hil/board.json` (AC-4 c, f, g, h);
+    the test `provision-claim-push` (AC-5), which now starts from `portal-join`'s steps and goes on to the
+    form's submission (AC-7), the claim (AC-8) and the screen and its frame (AC-9); the unit tests, with
+    the rule that no published text holds a dump's data, the portal's password, a login link or the
+    database password (AC-10); the first full run written up in
+    `dev-logs/<date>-hil-provision-claim-push.md` (AC-11); and the documents (AC-12). The frame compared is
+    the frame dump's, the firmware's composed frame; no criterion asks for a check of light from a panel
+    (README section 2). A step that fails because of a defect outside this child's code is a finding with its
+    lines, and the spec says which earlier child or spec owns it. The spec lists every sensitive path
+    (`tools/hil/`, `.github/workflows/hil.yml`).
+  after: portal-accepts-a-client
+  class: class:product
 - planned: abi-fonts-and-host-animations
   title: Widget ABI 0.2: Unifont, truffle-shuffle and the host's scroll and fade
   brief: Milestone 4 (product spec 3.2, 3.3). Add to the ABI document, the Rust SDK, the Rust test host
@@ -274,7 +340,7 @@ changed through the backend's API.
     version rises. The spec states what a scrolled line and a Unifont line cost against the 5500 µs budget
     on the test host's counts. The device and the browser are `firmware-fonts-and-host-animations` and
     `simulator-fonts-animations-storage-and-logs`.
-  after: specs/246-hil-provision-claim-push/spec.md
+  after: hil-claim-push-frame
   class: class:product
 - planned: abi-widget-storage-and-logs
   title: Widget ABI: the per-placement key-value store and the log import
@@ -307,7 +373,7 @@ changed through the backend's API.
     app an API to read them and to follow them live; this is the backend's first live channel to the
     browser, and later children reuse it. A widget error stays until the next apply clears it. The board's
     side is `firmware-widget-storage-logs-and-overruns`, the screens are `web-widget-logs-and-errors`.
-  after: specs/246-hil-provision-claim-push/spec.md
+  after: hil-claim-push-frame
   class: class:product
 - planned: firmware-widget-storage-logs-and-overruns
   title: Firmware: the key-value store, widget logs, and a widget disabled after repeated overruns
@@ -352,7 +418,7 @@ changed through the backend's API.
     the assets an applied screen names before its config push and again on reconnect when the board lacks
     them, and tells the board which to drop. Delete-account and a released claim remove the board's assets.
     The budget ladder's transcoding stop is `backend-shared-budget`.
-  after: specs/246-hil-provision-claim-push/spec.md
+  after: hil-claim-push-frame
   class: class:product
 - planned: firmware-assets
   title: Firmware: assets received over the relay, kept in LittleFS and blitted by name
