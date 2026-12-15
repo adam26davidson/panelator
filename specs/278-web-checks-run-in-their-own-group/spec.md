@@ -147,7 +147,7 @@ cores.
     `after`: `include` exactly the check, `sequence.groupOrder` 1, no
     `globalSetup`.
     `web`: `include` exactly `["web/checks.test.ts"]`,
-    `sequence.groupOrder` 2, no `globalSetup` and no `exclude` of its own.
+    `sequence.groupOrder` 2, the setup and no `exclude` of its own.
   - `"e2e-chains"`: as on `main`. `tests`: `include` exactly the chains,
     `exclude` the defaults and the check, the setup, `groupOrder` 0.
     `after` as above. No `web` project.
@@ -161,9 +161,18 @@ cores.
   The module imports `configDefaults` from `vitest/config` and `E2E_FILES`
   from `tools/scheduler/test/helpers/e2e-files.ts`, and nothing else, so
   both the root configuration and a test can load it. The `web` project
-  has no setup because in a whole run its worker inherits the `TMPDIR` that
-  the `tests` project's setup put in the main process, as the `after`
-  group's workers do *(agent's call)*.
+  has the setup too, because vitest starts a project's global setup only
+  for the projects of the files it is about to run: a run of the checks
+  file without a `tests` file (`vitest run web/checks.test.ts`, or AC-6's
+  `--project tests --project web web/checks.test.ts` for a diff that
+  touches only `web/`) would otherwise give the checks' children the
+  host's `TMPDIR`, and `web/e2e/parity.spec.ts` leaves a
+  `panelator-parity-<random>` directory in it. As on `main`, where the file
+  is in `tests`, such a run then has a root of its own, removed at
+  teardown. In a whole run the setup runs once for `tests` and once for
+  `web`: the second root is made inside the first (the first has already
+  set `TMPDIR`), the `web` workers use it, and teardown restores `TMPDIR`
+  and removes each root, so nothing is left in either order of teardown *(agent's call)*.
 
 - AC-2. **The root configuration uses it.** Given `vitest.config.ts`, then
   it reads `PANELATOR_TEST_PART` (unset is `""`) as on `main`, and its
