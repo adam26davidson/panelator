@@ -66,9 +66,11 @@ interface Running {
   update: (tick: bigint) => void;
 }
 
-/** The document's size bounds: a panel's width and height, and a layer's. */
+/** The document's size bounds: panel, layer and asset sides, and an asset's length in bytes. */
 export const MAX_PANEL_SIDE = 16384;
 export const MAX_LAYER_SIDE = 4096;
+export const MAX_ASSET_SIDE = 4096;
+export const MAX_ASSET_BYTES = 2147483647;
 
 const isSide = (n: unknown, max: number): boolean =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= 1 && n <= max;
@@ -283,6 +285,22 @@ export async function createScene(init: SceneInit): Promise<Scene> {
   const { panel, assets, placements, environment } = init;
   checkSize(panel, MAX_PANEL_SIDE, "panel");
   for (const a of assets) {
+    for (const field of ["width", "height"] as const) {
+      if (!isSide(a[field], MAX_ASSET_SIDE))
+        throw new SimulatorError(
+          `scene: asset ${a.name}: ${field} is ${a[field]}, not an integer from 1 to ${MAX_ASSET_SIDE}`,
+          { rule: "scene asset" },
+        );
+    }
+    if (!Number.isSafeInteger(a.frames) || a.frames < 1)
+      throw new SimulatorError(`scene: asset ${a.name}: frames must be an integer of at least 1`, {
+        rule: "scene asset",
+      });
+    if (a.frames > Math.floor(MAX_ASSET_BYTES / (a.width * a.height * 3)))
+      throw new SimulatorError(
+        `scene: asset ${a.name}: ${a.width} * ${a.height} * 3 * ${a.frames} is over ${MAX_ASSET_BYTES} bytes`,
+        { rule: "scene asset" },
+      );
     if (a.bytes.length !== a.width * a.height * 3 * a.frames)
       throw new SimulatorError(
         `scene: asset ${a.name} has ${a.bytes.length} bytes, expected ${a.width} * ${a.height} * 3 * ${a.frames}`,

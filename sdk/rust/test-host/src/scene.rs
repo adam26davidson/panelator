@@ -26,9 +26,35 @@ struct PanelDef {
 struct AssetDef {
     name: String,
     file: String,
-    width: usize,
-    height: usize,
-    frames: usize,
+    width: u64,
+    height: u64,
+    frames: u64,
+}
+
+/// The largest width or height of an asset (the document's "Assets").
+const MAX_ASSET_SIDE: u64 = 4096;
+/// The largest length of an asset, `width * height * frames * 3` bytes.
+const MAX_ASSET_BYTES: u64 = 2_147_483_647;
+
+/// The width, height and frame count of `assets[i]`, inside the document's bounds. No product of
+/// the three is taken before they hold.
+fn asset_size(i: usize, a: &AssetDef) -> Result<(usize, usize, usize), String> {
+    let side = 1..=MAX_ASSET_SIDE;
+    if !side.contains(&a.width) || !side.contains(&a.height) {
+        return Err(format!(
+            "assets[{i}]: width and height are 1 to {MAX_ASSET_SIDE}"
+        ));
+    }
+    if a.frames == 0 {
+        return Err(format!("assets[{i}].frames: must be at least 1"));
+    }
+    if a.frames > MAX_ASSET_BYTES / (a.width * a.height * 3) {
+        return Err(format!(
+            "assets[{i}]: width x height x frames x 3 is over {MAX_ASSET_BYTES} bytes"
+        ));
+    }
+    let to_usize = |n: u64| usize::try_from(n).map_err(|e| format!("assets[{i}]: {e}"));
+    Ok((to_usize(a.width)?, to_usize(a.height)?, to_usize(a.frames)?))
 }
 
 /// One placement of a scene.
@@ -184,26 +210,24 @@ impl Scene {
             config::canonical(&p.config).map_err(|e| format!("placements[{i}].config: {e}"))?;
         }
         let mut assets = Assets::new();
-        for a in &s.assets {
+        for (i, a) in s.assets.iter().enumerate() {
+            let (width, height, frames) = asset_size(i, a)?;
             let data = std::fs::read(assets_dir.join(&a.file))
                 .map_err(|e| format!("assets: {}: {e}", a.file))?;
-            if data.len() != a.width * a.height * a.frames * 3 {
+            let length = width * height * frames * 3;
+            if data.len() != length {
                 return Err(format!(
-                    "assets: {} is {} bytes, width {} x height {} x frames {} x 3 is {}",
+                    "assets: {} is {} bytes, width {width} x height {height} x frames {frames} x 3 is {length}",
                     a.file,
                     data.len(),
-                    a.width,
-                    a.height,
-                    a.frames,
-                    a.width * a.height * a.frames * 3
                 ));
             }
             assets.insert(
                 a.name.clone(),
                 Asset {
-                    width: a.width,
-                    height: a.height,
-                    frames: a.frames,
+                    width,
+                    height,
+                    frames,
                     data,
                 },
             );

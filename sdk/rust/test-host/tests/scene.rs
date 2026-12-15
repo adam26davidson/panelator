@@ -534,3 +534,106 @@ fn the_panel_and_a_placement_have_bounds_and_the_error_names_the_field() {
         }
     }
 }
+
+/// Spec 274 AC-3's rows as digits: width, height, frames.
+const OUTSIDE: [[&str; 3]; 9] = [
+    ["0", "1", "1"],
+    ["1", "0", "1"],
+    ["1", "1", "0"],
+    ["4097", "1", "1"],
+    ["1", "4097", "1"],
+    ["4096", "4096", "43"],
+    ["1", "1", "715827883"],
+    ["4294967296", "4294967296", "4294967296"],
+    ["1", "1", "6148914691236517206"],
+];
+
+fn asset(name: &str, file: &str, [w, h, f]: [&str; 3]) -> String {
+    format!(r#"{{"name": "{name}", "file": "{file}", "width": {w}, "height": {h}, "frames": {f}}}"#)
+}
+
+/// A scene with these assets, read with the suite's assets directory.
+fn with_assets(assets: &[String]) -> Result<Scene, String> {
+    let text = scene_json((8, 8), "[0]", &[]).replace(
+        "\"assets\": []",
+        &format!(r#""assets": [{}]"#, assets.join(",")),
+    );
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/assets");
+    Scene::from_json("t", &text, &dir)
+}
+
+// Separate tests keep a failure on one row from hiding a panic or a broken bound on another.
+macro_rules! outside_asset_tests {
+    ($($name:ident: $index:expr),+ $(,)?) => {
+        $(#[test]
+        fn $name() {
+            let row = OUTSIDE[$index];
+            let e = with_assets(&[asset("a", "spike-image.rgb", row)]).unwrap_err();
+            assert!(e.contains("assets[0]"), "{row:?}: {e}");
+        })+
+    };
+}
+
+outside_asset_tests! {
+    asset_row_1_zero_width: 0,
+    asset_row_2_zero_height: 1,
+    asset_row_3_zero_frames: 2,
+    asset_row_4_width_over_4096: 3,
+    asset_row_5_height_over_4096: 4,
+    asset_row_6_length_over_limit_at_maximum_sides: 5,
+    asset_row_7_length_over_limit_at_minimum_sides: 6,
+    asset_row_8_product_overflows: 7,
+    asset_row_9_product_wraps_to_two: 8,
+}
+
+#[test]
+fn an_asset_outside_the_bounds_names_its_index() {
+    let e = with_assets(&[
+        asset("a", "spike-image.rgb", ["128", "64", "1"]),
+        asset("b", "spike-image.rgb", ["1", "0", "1"]),
+    ])
+    .unwrap_err();
+    assert!(e.contains("assets[1]"), "{e}");
+}
+
+#[test]
+fn the_bounds_of_an_asset_come_before_its_file() {
+    let e = with_assets(&[asset("a", "no-such.rgb", ["0", "1", "1"])]).unwrap_err();
+    assert!(
+        e.contains("assets[0]") && e.contains("1 to 4096") && !e.contains("no-such"),
+        "{e}"
+    );
+}
+
+#[test]
+fn an_asset_inside_the_bounds_is_held_to_its_files_length() {
+    for (row, size) in [
+        (["128", "64", "1"], (128, 64, 1)),
+        (["4096", "2", "1"], (4096, 2, 1)),
+        (["2", "4096", "1"], (2, 4096, 1)),
+        (["1", "1", "8192"], (1, 1, 8192)),
+    ] {
+        let scene = with_assets(&[asset("a", "spike-image.rgb", row)]).unwrap();
+        let a = &scene.assets["a"];
+        assert_eq!((a.width, a.height, a.frames), size);
+    }
+}
+
+fn assert_asset_length_error(row: [&str; 3], length: &str) {
+    let e = with_assets(&[asset("a", "spike-image.rgb", row)]).unwrap_err();
+    assert!(
+        e.contains("spike-image.rgb") && e.contains("24576") && e.contains(length),
+        "{e}"
+    );
+    assert!(!e.contains("assets[0]"), "{e}");
+}
+
+#[test]
+fn asset_row_14_length_inside_limit_at_maximum_sides() {
+    assert_asset_length_error(["4096", "4096", "42"], "2113929216");
+}
+
+#[test]
+fn asset_row_15_length_inside_limit_at_minimum_sides() {
+    assert_asset_length_error(["1", "1", "715827882"], "2147483646");
+}
