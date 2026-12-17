@@ -168,8 +168,11 @@ Paths in this section without a directory are under `tools/scheduler/`.
 
   A term holds as follows. `until` D holds while the current UTC date is D
   or earlier. `until_issue` N holds while issue N of the configured
-  repository is open; it has ended when the issue is closed or GitHub
-  answers `404`. When the lookup fails any other way the term holds for this
+  repository is open; it has ended when the issue is closed, is missing
+  or is a pull request (`GithubClient.issue` returns `null`, which it does
+  for a `404`), or GitHub answers `410` (a deleted issue; the call site
+  catches a thrown error whose `status` is `410` and treats it as ended,
+  since `GithubClient.issue` rethrows it). When the lookup fails any other way the term holds for this
   judgement and the service log gets `contact-scope-term-unchecked`.
 
   At start-up the check runs where it runs today and its `contact-scope`
@@ -342,6 +345,32 @@ sensitive path:
 - `agents/standing/credential-check.md` (AC-7).
 - `tools/README.md`: the three commands and the once-per-scope question
   (AC-6).
+
+Outbound calls. The implementation adds these call sites, each using a client
+and credential the scheduler already holds, and no other:
+
+- The issue read of AC-3: `GithubClient.issue(N)` in `judgeScope`, that is
+  `GET /repos/{owner}/{repo}/issues/{issue_number}` (and the timeline read
+  that method makes for an open issue) on the configured repository, with
+  the installation token the scheduler's GitHub client already uses. It runs
+  at a judgement of a failed scope whose decision names an issue. The
+  answers that end the term are an issue that is closed, `null` (missing, `404`,
+  or a pull request) and a thrown `410`; any other error keeps the term for
+  that judgement and logs `contact-scope-term-unchecked`.
+- The question's send of AC-4: `sendMessage` with an inline keyboard to the
+  configured chat through the Telegram channel, with the bot token already
+  held, asked for by AC-4 and the issue. No other chat is addressed.
+- The answers of AC-5: `answerCallbackQuery`, `editMessageReplyMarkup` and
+  reply `sendMessage` calls to the same chat, with the same bot token, made
+  when an update of the existing poller carries a scope answer.
+- The scope check run by AC-5 on a `narrowed` answer: the existing
+  `checkInstallationScope`, that is `GET /app/installations` with the App
+  JWT and `GET /installation/repositories` with the installation token. It
+  is now also called when a Telegram update arrives, as well as at start-up
+  and in the credential check's pre-run.
+
+No network listener and no shell execution is added; the commands of AC-6
+read and write the record file only.
 
 Tests. The searches for the tests that pin what this spec changes (the
 number of spec 099 and its AC-11 and AC-12, the names of the files above,
