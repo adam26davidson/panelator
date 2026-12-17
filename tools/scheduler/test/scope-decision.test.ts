@@ -1,5 +1,6 @@
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { validate } from "../src/schema/validate.ts";
@@ -12,7 +13,7 @@ import { TelegramAnswers } from "../src/telegram/answers.ts";
 import { TelegramClient } from "../src/telegram/client.ts";
 import { telegramChannel } from "../src/telegram/channel.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
-import { judgeScope, readScopeRecord, scopeKey, termHolds, writeScopeRecord, type ScopeRecord } from "../src/contacts/scope-decision.ts";
+import { formatScopeAuthLine, judgeScope, readScopeRecord, scopeKey, termHolds, writeScopeRecord, type ScopeRecord } from "../src/contacts/scope-decision.ts";
 import { fakeTelegram } from "./helpers/fake-telegram.ts";
 
 const mk = async () => {
@@ -204,7 +205,38 @@ describe("judgeScope (spec 281 AC-3, AC-4)", () => {
   });
 });
 
+describe("check-auth scope output (spec 281 AC-7)", () => {
+  it("shows a matching decision's term without changing the record or verdict", () => {
+    const decision = { found: F, until: "2026-12-20", until_issue: null, recorded_at: NOW.toISOString(), by: "command" as const };
+    const record = { asked: { found: F, at: NOW.toISOString(), message_id: 50 }, decision };
+    const before = structuredClone(record);
+    expect(formatScopeAuthLine(failed(), "o/r", record)).toBe(`installation scope FAILED: ${failed().reason}; kept by the maintainer's decision of ${NOW.toISOString()} until 2026-12-20`);
+    expect(formatScopeAuthLine(failed(), "o/r", { ...record, decision: { ...decision, until: null, until_issue: 12 } })).toBe(`installation scope FAILED: ${failed().reason}; kept by the maintainer's decision of ${NOW.toISOString()} until issue #12 closes`);
+    expect(formatScopeAuthLine(failed(found("o/new")), "o/r", record)).toContain("open the App's installation settings");
+    expect(formatScopeAuthLine({ status: "failed", reason: "scope check failed: offline" }, "o/r", record)).toContain("open the App's installation settings");
+    expect(formatScopeAuthLine({ status: "ok" }, "o/r", record)).toBe("installation scope ok (o/r only)");
+    expect(record).toEqual(before);
+  });
+});
+
 describe("contacts scope commands (spec 281 AC-6)", () => {
+  it("dispatches the host commands without GitHub credentials or a Telegram channel", async () => {
+    const paths = await mk();
+    const config = join(paths.root, "config.json");
+    writeFileSync(config, JSON.stringify({ repo: "o/r", maintainer: "m", state_dir: paths.root, app: { id: 0, installation_id: 0, private_key_path: join(paths.root, "missing.pem"), bot_login: "bot[bot]" }, credentials: { dir: join(paths.root, "credentials") }, telegram: { credentials_path: join(paths.root, "missing-telegram.json") } }));
+    const cli = (...words: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "../bin/scheduler.ts"), "contacts", "scope", ...words, "--config", config], { encoding: "utf8", timeout: 20_000, env: { ...process.env, HOME: paths.root } });
+    const empty = cli();
+    expect(empty.status, empty.stderr).toBe(0);
+    expect(JSON.parse(empty.stdout)).toEqual({ asked: null, decision: null });
+    await writeScopeRecord(paths, { asked: { found: F, at: NOW.toISOString(), message_id: null }, decision: null });
+    const kept = cli("keep", "--until-issue", "574");
+    expect(kept.status, kept.stderr).toBe(0);
+    expect(JSON.parse(kept.stdout)).toMatchObject({ found: F, until: null, until_issue: 574, by: "command" });
+    const cleared = cli("clear");
+    expect(cleared.status, cleared.stderr).toBe(0);
+    expect(await readScopeRecord(paths)).toEqual({ asked: null, decision: null });
+    expect(readFileSync(paths.serviceLog, "utf8")).toContain('"reason":"cleared"');
+  }, 60_000);
   it("prints, keeps, refuses and clears", async () => {
     const paths = await mk();
     const deps = { paths, now: () => NOW, log: () => {} };
@@ -215,6 +247,8 @@ describe("contacts scope commands (spec 281 AC-6)", () => {
     expect((await readScopeRecord(paths)).decision).toBeNull();
     expect((await scopeCommand(["keep", "--until-issue", "9"], deps)).exitCode).toBe(0);
     expect((await readScopeRecord(paths)).decision).toMatchObject({ until: null, until_issue: 9, by: "command", found: F });
+    expect((await scopeCommand(["keep", "--until", "2026-12-17"], deps)).exitCode).toBe(0);
+    expect((await readScopeRecord(paths)).decision).toMatchObject({ until: "2026-12-17", until_issue: null, by: "command", found: F });
     expect((await scopeCommand(["clear"], deps)).exitCode).toBe(0);
     expect(await readScopeRecord(paths)).toEqual({ asked: null, decision: null });
   });

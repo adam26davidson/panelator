@@ -70,6 +70,8 @@ export interface SchedulerDeps extends DriverDeps {
   metrics?:Record<string,MetricDefinition>;
   parameters?:ParameterStore;
   runStanding?:typeof runStandingAgent;
+  /** Spec 281: startTelegram found credentials; distinct from the channel being attached. */
+  scopeTelegramConfigured?:boolean;
   botLogin: string;
   serviceLog: ServiceLog;
   /** Spec 072: the store, the two configured plain-file paths and the credentials this process read from the store. */

@@ -402,7 +402,7 @@ describe('requests, alerts and the credential check (spec 099 section 6)', () =>
     const store = new CredentialStore({ dir: join(w.pair.root, 'cred-store'), systemdCreds: FAKE_CREDS });
     await store.writeSecret('fake-token', 's', 'maintainer');
     const catalogue = loadCatalogue(join(import.meta.dirname, 'fixtures', 'test-catalogue.yaml'), { profiles: ['backend'], agents: [] });
-    const deps = { ...w.deps, parameters: w.parameters, catalogue, cfg: { ...w.deps.cfg, telegram: undefined }, checkContext: { store, app: w.deps.cfg.app, now: () => w.deps.now() }, scope: async () => ({ status: 'failed' as const, reason: 'the installation also reaches o/other', found: { installations: [7], repository_selection: 'selected' as const, repositories: ['o/other', 'o/r'] } }) };
+    const deps = { ...w.deps, parameters: w.parameters, catalogue, scopeTelegramConfigured: false, checkContext: { store, app: w.deps.cfg.app, now: () => w.deps.now() }, scope: async () => ({ status: 'failed' as const, reason: 'the installation also reaches o/other', found: { installations: [7], repository_selection: 'selected' as const, repositories: ['o/other', 'o/r'] } }) };
     w.setNow(new Date('2026-10-01T12:00:00Z'));
     const def = w.registry['credential-check']!;
     await runStandingAgent(deps as never, def, (await readAgentState(w.paths, 'credential-check'))!);

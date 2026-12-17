@@ -63,6 +63,13 @@ export const plusDays = (d: Date, n: number): string => utcDate(new Date(d.getTi
 
 export const termText = (d: Pick<ScopeDecision, "until" | "until_issue">): string => (d.until ? `until ${d.until}` : `until issue #${d.until_issue} closes`);
 
+/** Read-only --check-auth output: the decision explains silence, never changes the verdict. */
+export function formatScopeAuthLine(result: ScopeResult, repo: string, rec: ScopeRecord): string {
+  if (result.status === "ok") return `installation scope ok (${repo} only)`;
+  const kept = result.found && rec.decision && sameScope(rec.decision.found, result.found) ? rec.decision : null;
+  return `installation scope FAILED: ${result.reason}; ${kept ? `kept by the maintainer's decision of ${kept.recorded_at} ${termText(kept)}` : SCOPE_FIX}`;
+}
+
 type TermGh = { issue(n: number): Promise<{ state: "open" | "closed" } | null> };
 
 /** Spec 281 AC-3: whether the decision's term holds. A lookup that fails other than as the rule says holds the term for this judgement. */

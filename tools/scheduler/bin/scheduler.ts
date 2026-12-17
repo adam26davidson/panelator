@@ -33,8 +33,8 @@ import {initializeAgents,listAgentStates} from '../src/standing/state.ts';
 import {loadParameterDefinitions} from '../src/parameters/definitions.ts';
 import type {TelegramChannel} from '../src/telegram/channel.ts';
 import {contactsCommand,scopeCommand} from '../src/contacts/commands.ts';
-import {judgeScope,readScopeRecord,sameScope,termText} from '../src/contacts/scope-decision.ts';
-import {checkInstallationScope,SCOPE_FIX,type ScopeResult} from '../src/contacts/scope.ts';
+import {formatScopeAuthLine,judgeScope,readScopeRecord} from '../src/contacts/scope-decision.ts';
+import {checkInstallationScope,type ScopeResult} from '../src/contacts/scope.ts';
 import {readContactLog} from '../src/contacts/log.ts';
 import {ParameterStore} from '../src/parameters/store.ts';
 import {setParameterModeCommand} from '../src/parameters/command.ts';
@@ -318,8 +318,7 @@ const scope = await checkInstallationScope({ app, installationId: cfg.app.instal
 if (scope.status === "failed") serviceLog.write({ kind: "contact-scope", reason: scope.reason });
 if (has("--check-auth")) {
   console.log(`bot ${botLogin}, token expires ${token.expires_at}`);
-  const kept = scope.status === "failed" && scope.found ? await readScopeRecord(paths).then((r) => (r.decision && sameScope(r.decision.found, scope.found!) ? r.decision : null)) : null;
-  console.log(scope.status === "ok" ? `installation scope ok (${cfg.repo} only)` : `installation scope FAILED: ${scope.reason}; ${kept ? `kept by the maintainer's decision of ${kept.recorded_at} ${termText(kept)}` : SCOPE_FIX}`);
+  console.log(formatScopeAuthLine(scope, cfg.repo, await readScopeRecord(paths)));
   process.exit(0);
 }
 const stopRefresh = app.startTokenRefresh(paths);
@@ -329,6 +328,9 @@ const inhibitor = new SleepInhibitor({ enabled: cfg.systemd.inhibit, log: (rec) 
 // The lock never outlives the process, whatever path ends it.
 process.on("exit", () => inhibitor.release());
 const telegram=await startTelegram(cfg,credStore,rec=>serviceLog.write(rec));
+// Spec 281 AC-3: judge at once without Telegram, otherwise once the channel attaches.
+const judgeAtStartup=async()=>{await judgeScope(scope,{paths,repo:cfg.repo,telegram:attachedTelegram,telegramConfigured:Boolean(telegram),notifier,gh,now:()=>new Date(),log:rec=>serviceLog.write(rec)}).catch(e=>serviceLog.write({kind:'error',error:`contact-scope judgement: ${(e as Error).message}`}));};
+if(!telegram)await judgeAtStartup();
 // Spec 072 AC-2: the credentials this process reads from the store, fixed for its life.
 const fromStore=new Set<string>();
 if(appKeySource==='store')fromStore.add('github-app-key');
@@ -354,7 +356,7 @@ if(cfg.console){
 // Spec 162 AC-1: after the state-space gate and every configuration check, so only a process that runs as the service counts.
 if(servicePath)await logStart(paths,new Date(),rec=>serviceLog.write(rec));
 const scheduler: Scheduler = new Scheduler({
-  cfg, paths, gh, telegram: null,registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
+  cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
   stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
   adapterFor: (h) => adapterFor(h), systemdScope: cfg.systemd.scope, now: () => new Date(),
   unitActive: (unit) => systemdUnitActive(unit, { enabled: cfg.systemd.scope }),
@@ -381,11 +383,8 @@ const scheduler: Scheduler = new Scheduler({
   },
 });
 
-// Spec 281 AC-3: the start-up judgement of the scope check's result, once the channel is attached (or at once with no Telegram).
-const judgeAtStartup=()=>{void judgeScope(scope,{paths,repo:cfg.repo,telegram:attachedTelegram,telegramConfigured:Boolean(cfg.telegram),notifier,gh,now:()=>new Date(),log:rec=>serviceLog.write(rec)}).catch(e=>serviceLog.write({kind:'error',error:`contact-scope judgement: ${(e as Error).message}`}));};
-const telegramPoller=telegram?new TelegramPoller(telegram.client,paths.telegramOffset,cfg.telegram!.long_poll_timeout_s,u=>scheduler.handleTelegramUpdate(u),rec=>serviceLog.write(rec),undefined,u=>scheduler.confirmTelegramUpdate(u),()=>{attachedTelegram=telegram;scheduler.setTelegram(telegram);judgeAtStartup();}):null;
+const telegramPoller=telegram?new TelegramPoller(telegram.client,paths.telegramOffset,cfg.telegram!.long_poll_timeout_s,u=>scheduler.handleTelegramUpdate(u),rec=>serviceLog.write(rec),undefined,u=>scheduler.confirmTelegramUpdate(u),async()=>{attachedTelegram=telegram;scheduler.setTelegram(telegram);await judgeAtStartup();}):null;
 telegramPoller?.start();
-if(!telegramPoller)judgeAtStartup();
 telegramPollerRef=telegramPoller;
 if(cfg.console&&consoleDep){
   const {ConsolePoller}=await import('../src/console/poll.ts');
