@@ -46,6 +46,32 @@ typedef struct {
   const char* name;
 } fx_backend_t;
 
+/* The time message (spec 247 AC-2): an accepted one carries its twin's three values. */
+typedef struct {
+  const char* file;
+  const uint8_t* bytes;
+  size_t length;
+  int accept;
+  const char* error;
+  uint64_t unix_ms;
+  const char* timezone;
+  const char* rule;
+} fx_time_t;
+
+/* A zone or a rule of tz-offsets.json (spec 247 AC-5) with its offsets at listed UTC seconds. */
+typedef struct {
+  int64_t unix_s;
+  int32_t offset_s;
+} fx_tz_point_t;
+
+typedef struct {
+  const char* kind; /* "zone" or "rule" */
+  const char* name;
+  const char* rule;
+  const fx_tz_point_t* points;
+  size_t count;
+} fx_tz_case_t;
+
 /* An accepted auth: its twin's two texts, decoded. */
 typedef struct {
   const char* file;
@@ -91,6 +117,12 @@ extern const fx_hello_t fx_hellos[];
 extern const size_t fx_hello_count;
 extern const fx_backend_t fx_backends[];
 extern const size_t fx_backend_count;
+extern const fx_time_t fx_times[];
+extern const size_t fx_time_count;
+extern const fx_tz_case_t fx_tz_cases[];
+extern const size_t fx_tz_case_count;
+extern const char* const fx_tz_refused[];
+extern const size_t fx_tz_refused_count;
 extern const fx_auth_t fx_auths[];
 extern const size_t fx_auth_count;
 

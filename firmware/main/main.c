@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "board.h"
+#include "board_time.h"
 #include "button.h"
 #include "console.h"
 #include "esp_flash.h"
@@ -165,6 +166,7 @@ static void status_task(void* arg) {
     }
     window_start_us = now_us;
     relay_status(&status);
+    board_time_status(&status);
     status.setup = pc_setup_name(render_setup_screen());
     if (pc_format_status(line, sizeof line, &status) > 0) {
       console_line(line);
@@ -289,6 +291,8 @@ void app_main(void) {
   }
 
   const int32_t resets = update_reset_count(reason);
+  /* The stored timezone rule, before the content loop draws its first frame (spec 247 AC-8). */
+  board_time_boot(line, sizeof line);
   /* The screen's volume, before the render task starts (spec 224 AC-1); a failure never restarts the board. */
   const storage_info_t volume = storage_mount();
   if (pc_format_storage(line, sizeof line, volume.state, volume.total, volume.used) > 0) {

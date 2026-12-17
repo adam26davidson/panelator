@@ -88,6 +88,8 @@ pub struct Config {
     pub push: Option<Push>,
     /// The challenge mode of spec 235 AC-18, when asked for.
     pub challenge: Option<crate::challenge::ChallengeConfig>,
+    /// The `time` message of spec 247 AC-11, when asked for.
+    pub time: Option<crate::push::TimeConfig>,
 }
 
 #[derive(Clone)]
@@ -132,6 +134,7 @@ async fn upgrade(
         shutdown: st.shutdown.clone(),
         push: st.cfg.push.clone(),
         challenge: st.cfg.challenge.clone(),
+        time: st.cfg.time.clone(),
     };
     ws.max_frame_size(limit)
         .max_message_size(limit)

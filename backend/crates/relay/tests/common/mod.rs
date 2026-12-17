@@ -150,6 +150,7 @@ pub fn base_config() -> Config {
         timings: Timings::default(),
         push: None,
         challenge: None,
+        time: None,
     }
 }
 
