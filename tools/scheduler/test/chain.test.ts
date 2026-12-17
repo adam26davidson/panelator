@@ -1972,7 +1972,7 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
     const r = transition(fixing("spec", { specRescues: 1 }), verdict());
     expect(r.state).toMatchObject({ stage: "blocked", fixes: 0, specRescues: 0, rescueRun: false, blocked: { on: { kind: "paths", paths: [".github/workflows/ci.yml"], main_sha: sha }, blocks: 1 } });
     expect(r.state.history.slice(-2)).toEqual(["fix: cause outside the PR's scope: chromium is missing on the runner (paths: .github/workflows/ci.yml)", "block: returned 1 fixes and the rescue spent on main's failure"]);
-    expect(types(r.actions)).toEqual(["finding", "comment", "notify", "block"]);
+    expect(types(r.actions)).toEqual(["finding", "comment", "block"]);
     expect(r.actions[0]).toMatchObject({ finding: { where: ".github/workflows/ci.yml", evidence: expect.stringContaining("chromium is missing") } });
   });
 
