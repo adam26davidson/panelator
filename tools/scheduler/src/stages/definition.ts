@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { STRONG_OPENAI_FALLBACK, isBounds, type AgentStageName, type StageDefinition, type AgentDefinition } from "../types.ts";
+import { ASTRA, STRONG_OPENAI_FALLBACK, isBounds, type AgentStageName, type StageDefinition, type AgentDefinition } from "../types.ts";
 
 import {parseStandingDefinition} from '../standing/registry.ts';
 
@@ -30,7 +30,7 @@ export function sharedDefinitionChecks(fm: Record<string, unknown>): void {
   if (fm.independent !== undefined && typeof fm.independent !== 'boolean') throw new Error('independent must be boolean');
   if (fm.fallback !== undefined && (typeof fm.fallback !== 'string' || !fm.fallback)) throw new Error('fallback must be a model name');
   // Only the approved OpenAI peer can back up a non-independent strong Claude stage.
-  const peer = fm.kind === 'agent' && fm.harness === 'claude' && fm.fallback === STRONG_OPENAI_FALLBACK;
+  const peer = fm.kind === 'agent' && fm.harness === 'claude' && (fm.fallback === STRONG_OPENAI_FALLBACK || fm.fallback === ASTRA);
   if (fm.fallback && fm.tier === 'strong' && fm.independent !== true && !peer) throw new Error('a strong-tier stage may not name a fallback unless independent');
 }
 

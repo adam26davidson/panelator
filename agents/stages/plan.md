@@ -3,7 +3,7 @@ name: plan
 kind: agent
 harness: claude
 model: claude-fable-5-2
-fallback: openai/gpt-6.1-sol
+fallback: openai/gpt-6.3-astra
 tier: strong
 effort: high
 bounds: { timeout_min: 30, max_turns: 80, max_cost_usd: 5 }

@@ -10,7 +10,7 @@ import { record } from "../events/store.ts";
 import { listClaims } from "../state/claims.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { UsageRecord } from "../state/runs.ts";
-import { STRONG_OPENAI_FALLBACK, type Harness, type Tier } from "../types.ts";
+import { ASTRA, STRONG_OPENAI_FALLBACK, type Harness, type Tier } from "../types.ts";
 import { JUST_RESET_WAIT_MS, keyCovers, parseLimit, type LimitScope } from "./parse.ts";
 
 /** Spec 013: the quota book, `quota.json` in the state directory. */
@@ -289,16 +289,18 @@ export type LaunchDecision =
 
 const harnessOf = (model: string): Harness => (model.includes("/") ? "pi" : "claude");
 
-/** Shared by launch and cost-capped retry. Prefer Opus for a model-only limit. */
+/** Shared by launch and cost-capped retry. Astra-enabled stages prefer it to Opus and retain Sol as a last resort. */
 export function modelLimitFallback(book: Book, req: Pick<LaunchRequest, "tier" | "harness" | "model" | "fallback" | "independent">, params: QuotaParams, now: Date): string | null {
   const blk = blocking(book, req.harness, req.model, now);
   if (!blk || req.tier !== "strong" || req.harness !== "claude") return null;
+  if (blk.scope === "model" && !params.modelFallback) return null;
+  const preferAstra = !req.independent && req.fallback === ASTRA;
+  if (preferAstra && !blocking(book, "pi", ASTRA, now)) return ASTRA;
   if (blk.scope === "model") {
-    if (!params.modelFallback) return null;
     const to = params.modelFallbackModel;
     if (to && to !== req.model && harnessOf(to) === "claude" && !blocking(book, "claude", to, now)) return to;
   }
-  const peer = req.fallback;
+  const peer = preferAstra ? STRONG_OPENAI_FALLBACK : req.fallback;
   return !req.independent && peer === STRONG_OPENAI_FALLBACK && !blocking(book, "pi", peer, now) ? peer : null;
 }
 

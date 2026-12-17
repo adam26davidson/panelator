@@ -89,10 +89,12 @@ describe("committed stage definitions", () => {
     const s = loadStageDefinitions(`${agentsDir}/stages`).spec;
     expect(s).toMatchObject({ tier: "strong", profile: "spec", output: "spec-result", harness: "claude", model: "claude-fable-5-2" });
     const stages = loadStageDefinitions(`${agentsDir}/stages`);
-    for (const stage of [s, stages.plan, stages.review, stages.design]) {
+    for (const stage of [s, stages.review]) {
       expect(stage).toMatchObject({ independent: false, fallback: "openai/gpt-6.1-sol" });
     }
-    expect(s.independent).toBe(false);
+    for (const stage of [stages.plan, stages.design]) {
+      expect(stage).toMatchObject({ model: "claude-fable-5-2", independent: false, fallback: "openai/gpt-6.3-astra" });
+    }
   });
 });
 

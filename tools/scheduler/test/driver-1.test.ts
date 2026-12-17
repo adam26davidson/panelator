@@ -205,7 +205,7 @@ describe("driver: quota (spec 013)", () => {
     const adapter = quotaAdapter(answers);
     let clock = new Date(now);
     const logs: Record<string, unknown>[] = [];
-    t.deps.adapterFor = () => adapter;
+    t.deps.adapterFor = (harness) => harness === "pi" ? { ...adapter, quotaHarness: "pi" } : adapter;
     t.deps.now = () => clock;
     t.deps.log = (r) => { logs.push(r); };
     t.deps.parameters = new ParameterStore(t.paths, loadParameterDefinitions(join(agentsDir, "parameters.yaml"), t.deps.cfg, {}));
@@ -298,7 +298,7 @@ describe("driver: quota (spec 013)", () => {
     }, 60_000);
 
     it("drops the cut session under a model-scope limit and launches fresh on the fallback model (AC-6)", async () => {
-      const w = await world({ "claude-opus-5-5": [plan] }, "2026-10-29T03:00:00Z");
+      const w = await withoutPlanFallback({ "claude-opus-5-5": [plan] }, "2026-10-29T03:00:00Z");
       writeFileSync(w.paths.quota, JSON.stringify({ limits: { "claude:fable": { key: "claude:fable", scope: "model", resets_at: "2026-10-29T12:00:00.000Z", source: "stated", reason: FABLE, hit_at: "2026-10-29T02:59:00.000Z", run_id: "x" } } }));
       const c = at(w.claim, { stage: "plan", resumeSession: cutSession(w.claim.worktree) });
       await writeClaim(w.paths, c);
@@ -572,19 +572,34 @@ describe("driver: quota (spec 013)", () => {
     }, 60_000);
   });
 
-  it("moves a strong stage to the next-best Claude model on a model-only limit, then launches there directly (AC-9)", async () => {
-    const w = await world({ "claude-fable-5-2": [FABLE], "claude-opus-5-5": [plan, plan] }, "2026-10-29T07:15:00Z");
+  it.each([
+    [FABLE, "claude-opus-5-5"],
+    [SESSION, "openai/gpt-6.1-sol"],
+  ])("advances past limited Astra after %s", async (limit, next) => {
+    const now = "2026-10-29T07:15:00Z";
+    const w = await world({ "claude-fable-5-2": [limit], "openai/gpt-6.3-astra": ["429"], [next]: [plan] }, now);
+    const c = at(w.claim, { stage: "plan" });
+    await writeClaim(w.paths, c);
+    const waiting = await step(w.deps, c);
+    expect(waiting.claim.state).toMatchObject({ stage: "waiting", postponedUntil: new Date(now).toISOString() });
+    const done = await step(w.deps, at(waiting.claim, { stage: "plan", postponedUntil: null }));
+    expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:openai/gpt-6.3-astra", `plan:${next}`]);
+    expect(done.claim.state.stage).toBe("implement");
+  }, 60_000);
+
+  it("moves a strong stage to the preferred Astra model on a model-only limit, then launches there directly (AC-9)", async () => {
+    const w = await world({ "claude-fable-5-2": [FABLE], "openai/gpt-6.3-astra": [plan, plan] }, "2026-10-29T07:15:00Z");
     const c = at(w.claim, { stage: "plan" });
     await writeClaim(w.paths, c);
     const r = await step(w.deps, c);
-    expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-opus-5-5"]);
+    expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:openai/gpt-6.3-astra"]);
     expect(r.claim.state.stage).toBe("implement");
-    expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([{ kind: "quota-fallback", issue: 7, stage: "plan", from: "claude-fable-5-2", to: "claude-opus-5-5", key: "claude:fable" }]);
+    expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([{ kind: "quota-fallback", issue: 7, stage: "plan", from: "claude-fable-5-2", to: "openai/gpt-6.3-astra", key: "claude:fable" }]);
     const again = at(r.claim, { stage: "plan" });
     await step(w.deps, again);
-    expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-opus-5-5", "plan:claude-opus-5-5"]);
+    expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:openai/gpt-6.3-astra", "plan:openai/gpt-6.3-astra"]);
     const usage = readdirSync(w.paths.usage).map((f) => JSON.parse(readFileSync(join(w.paths.usage, f), "utf8")).model).sort();
-    expect(usage).toEqual(["claude-fable-5-2", "claude-opus-5-5", "claude-opus-5-5"]);
+    expect(usage).toEqual(["claude-fable-5-2", "openai/gpt-6.3-astra", "openai/gpt-6.3-astra"]);
   }, 60_000);
 
   it("moves a rescue to the next-best Claude model under a Fable limit, then launches there directly (AC-9; ADR 0003 amendment 2026-11-17)", async () => {
@@ -622,7 +637,7 @@ describe("driver: quota (spec 013)", () => {
     const NOW = "2026-10-29T07:15:00Z";
     const OPUS = "You've hit your Opus limit · resets 9pm (UTC)";
     const over = async (answers: Record<string, unknown[]>) => {
-      const w = await world(answers, NOW);
+      const w = await withoutPlanFallback(answers, NOW);
       // the fake run costs 0.5, so a cap of 0.1 puts it over
       w.deps.cfg = { ...w.deps.cfg, retry_cost_limit_usd: 0.1 };
       return w;
@@ -684,7 +699,7 @@ describe("driver: quota (spec 013)", () => {
     }, 120_000);
 
     it("still retries in the run at or below the cap (AC-4)", async () => {
-      const w = await world({ "claude-fable-5-2": [FABLE], "claude-opus-5-5": [plan] }, NOW);
+      const w = await withoutPlanFallback({ "claude-fable-5-2": [FABLE], "claude-opus-5-5": [plan] }, NOW);
       const r = await step(w.deps, at(w.claim, { stage: "plan" }));
       expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-opus-5-5"]);
       expect(r.claim.state.stage).toBe("implement");
@@ -769,13 +784,13 @@ describe("driver: quota (spec 013)", () => {
   }, 60_000);
 
   it("never moves a strong stage to another Claude model on a weekly limit (AC-9)", async () => {
-    const w = await world({ "claude-fable-5-2": ["You've hit your weekly limit · resets Nov 3, 9am (Europe/Berlin)"], "openai/gpt-6.1-sol": [plan] }, "2026-10-29T07:15:00Z");
+    const w = await world({ "claude-fable-5-2": ["You've hit your weekly limit · resets Nov 3, 9am (Europe/Berlin)"], "openai/gpt-6.3-astra": [plan] }, "2026-10-29T07:15:00Z");
     const c = at(w.claim, { stage: "plan" });
     await writeClaim(w.paths, c);
     const r = await step(w.deps, c);
-    expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:openai/gpt-6.1-sol"]);
+    expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:openai/gpt-6.3-astra"]);
     expect(r.claim.state.stage).toBe("implement");
-    expect(w.logs.find((l) => l.kind === "quota-fallback")).toMatchObject({ from: "claude-fable-5-2", to: "openai/gpt-6.1-sol" });
+    expect(w.logs.find((l) => l.kind === "quota-fallback")).toMatchObject({ from: "claude-fable-5-2", to: "openai/gpt-6.3-astra" });
   }, 60_000);
 
   it("defers a strong stage to the window's end once, then runs it (AC-8)", async () => {
