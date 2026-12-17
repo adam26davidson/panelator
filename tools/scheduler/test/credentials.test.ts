@@ -636,6 +636,7 @@ describe("credential check input (spec 099 AC-12)", () => {
     const def = loadRegistry(join(agentsDir, "standing"), EVENT_NAMES, registryActionsCheck(join(agentsDir, "actions.yaml")))["credential-check"]!;
     expect(def).toMatchObject({ tier: "standard", worktree: "none", profile: "none", input: "credential-check-input", output: "credential-check-result", actions: ["renew_credential"], trigger: { schedule: "1d", events: ["credential_expiry"] } });
     expect(def.credentials ?? []).toEqual([]);
+    expect(readFileSync(join(agentsDir, "standing", "credential-check.md"), "utf8")).toContain("`scope.decision` holds the recorded answer");
     expect(validate("credential-check-result", { summary: "s", warnings: [{ name: "a", expires_at: null, steps: ["x"] }] })).toEqual({ ok: true });
     expect(validate("credential-check-result", { summary: "s", warnings: [{ name: "a" }] })).toMatchObject({ ok: false });
   });
