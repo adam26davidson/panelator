@@ -179,6 +179,55 @@ describe("driver: a branch left on origin by a failed attempt (final review T2)"
     expect((await readLedger(t.paths, 7))?.droppedWork).toBeUndefined();
   }, 60_000);
 
+  describe("spec 284: earlier_answers (AC-4)", () => {
+    const log = (paths: Parameters<typeof appendQuestionLog>[0], id: number, over: Record<string, unknown> = {}) => appendQuestionLog(paths, { issue: 7, at: `2026-12-0${(id % 9) + 1}T00:00:00Z`, event: "answered", asking_stage: "plan", question_comment_id: id, reply_comment_id: id + 1, answer: `answer ${id}`, question: { ...Q, question: `Question\n${id}?` }, ...over } as never);
+    it("lists the issue's answered questions that the chain does not hold, with kinds, cuts and the ten newest", async () => {
+      const t = await setup(() => ({ plan: [] }));
+      await log(t.paths, 100, { question: { ...Q, kind: "capability", question: "Which branch?" }, answer: "line one\nline two" });
+      await log(t.paths, 102, { question: { ...Q, kind: "technical" } });
+      await log(t.paths, 104, { question: undefined });
+      await log(t.paths, 106, { question: { ...Q, kind: "product", protected_change: true } });
+      await log(t.paths, 108, { answer: "x".repeat(4100) });
+      await log(t.paths, 110, { answer: "y".repeat(4100), reply_comment_id: undefined });
+      await log(t.paths, 112);
+      await appendQuestionLog(t.paths, { issue: 8, at: "2026-12-01T00:00:00Z", event: "answered", asking_stage: "plan", question_comment_id: 900, answer: "other issue" } as never);
+      const c = at(t.claim, { stage: "plan", answerQuestionIds: [112] });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      const text = inputOf(t.paths, "7-plan-").earlier_answers!;
+      expect(text).toContain("#100 (capability, answered 2026-12-02T00:00:00Z): Question: Which branch? Answer: line one\nline two");
+      expect(text).toContain("#102 (technical, answered ");
+      expect(text).toContain("#104 (unknown, answered ");
+      expect(text).toContain("Question: (not logged)");
+      expect(text).toContain("#106 (product, protected change, answered ");
+      expect(text).toContain("Question: Question 108? Answer: " + "x".repeat(4000) + " [cut; the rest is in reply comment #109 on the issue]");
+      expect(text).toContain("y".repeat(4000) + " [cut]");
+      expect(text).not.toContain("#112");
+      expect(text).not.toContain("#900");
+      expect(text.indexOf("#100")).toBeLessThan(text.indexOf("#102"));
+      expect(text).not.toContain("older answers");
+    }, 60_000);
+    it("gives the newest ten with a first line naming the older ones, and nothing to a fix", async () => {
+      const t = await setup(() => ({ plan: [], fix: [] }));
+      for (let i = 0; i < 11; i++) await log(t.paths, 200 + i * 2);
+      const c = at(t.claim, { stage: "plan" });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      const text = inputOf(t.paths, "7-plan-").earlier_answers!;
+      expect(text.split("\n")[0]).toBe("(1 older answers are not shown; the issue's comments hold them.)");
+      expect(text).not.toContain("#200 ");
+      expect(text).toContain("#202 ");
+      expect(text).toContain("#220 ");
+    }, 60_000);
+    it("is absent with no entry", async () => {
+      const t = await setup(() => ({ plan: [] }));
+      const c = at(t.claim, { stage: "plan" });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-plan-").earlier_answers).toBeUndefined();
+    }, 60_000);
+  });
+
   describe("spec 284: the cleanup records what it drops (AC-1, AC-3)", () => {
     const routesWith = (state: { pair?: ReturnType<typeof repoPair> }, prs: number[], over: Route[] = []) => (sha: string): Route[] => [
       ...over,
