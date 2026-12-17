@@ -294,6 +294,74 @@ describe("the maintainer answers in the chat (spec 281 AC-5)", () => {
       expect((await readScopeRecord(w.paths)).decision).toBeNull();
     } finally { await w.server.close(); }
   });
+  it("bounds an oversized not-narrowed reply and journals it before later answers", async () => {
+    const large = found(...Array.from({ length: 130 }, (_, i) => `o/repository-${i}-${"long".repeat(15)}`));
+    const w = await world(async () => failed(large));
+    try {
+      await writeScopeRecord(w.paths, { asked: { found: large, at: NOW.toISOString(), message_id: 50 }, decision: null });
+      const send = w.channel.sendReply;
+      vi.spyOn(w.channel, "sendReply").mockImplementation((text, ...args) => {
+        if (text.length > 4096) throw new Error("message is too long");
+        return send(text, ...args);
+      });
+      const before = await readScopeRecord(w.paths);
+      await w.answers.handle(w.text(1, "narrowed"));
+      expect(w.last()).toMatch(/^Not narrowed yet: /);
+      expect(w.last().length).toBeLessThanOrEqual(4096);
+      expect(w.last().endsWith(CUT_SUFFIX)).toBe(true);
+      expect(await readScopeRecord(w.paths)).toEqual(before);
+      await w.answers.handle(w.text(2, "keep until #12"));
+      expect((await readScopeRecord(w.paths)).decision).toMatchObject({ found: large, until_issue: 12 });
+      expect(JSON.parse(readFileSync(w.paths.telegramPending, "utf8")).handled).toEqual([1, 2]);
+    } finally { await w.server.close(); }
+  });
+  it.each([false, true])("processes and journals an expired callback acknowledgement (stale: %s)", async (stale) => {
+    const w = await world();
+    try {
+      w.server.fail("answerCallbackQuery", 400, 1, JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: query is too old and response timeout expired or query ID is invalid" }));
+      const update = w.cb(1, `scope:keep30:${stale ? "deadbeef" : scopeKey(F)}`);
+      await w.answers.handle(update);
+      if (stale) {
+        expect(w.last()).toBe("That question is about an earlier scope; nothing was recorded.");
+        expect((await readScopeRecord(w.paths)).decision).toBeNull();
+      } else {
+        expect(w.last()).toContain("Recorded: this scope is kept until 2027-01-16.");
+        expect((await readScopeRecord(w.paths)).decision).toMatchObject({ until: "2027-01-16", by: "telegram" });
+      }
+      const sent = w.server.sent.length;
+      await w.answers.handle(update);
+      expect(w.server.sent).toHaveLength(sent);
+      await w.answers.handle(w.text(2, "keep until #12"));
+      expect(JSON.parse(readFileSync(w.paths.telegramPending, "utf8")).handled).toEqual([1, 2]);
+      expect((await readScopeRecord(w.paths)).decision).toMatchObject({ until_issue: 12 });
+    } finally { await w.server.close(); }
+  });
+  it("treats an already-installed chosen keyboard as success for repeated valid replies", async () => {
+    const w = await world();
+    try {
+      await w.answers.handle(w.text(1, "keep until #12"));
+      expect(w.server.edits).toHaveLength(1);
+      w.server.fail("editMessageReplyMarkup", 400, 1, JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: message is not modified: specified new reply markup is exactly the same" }));
+      const repeated = w.text(2, "keep until #12");
+      await w.answers.handle(repeated);
+      expect(w.last()).toContain("Recorded: this scope is kept until issue #12 closes.");
+      expect((await readScopeRecord(w.paths)).decision).toMatchObject({ until_issue: 12 });
+      const sent = w.server.sent.length;
+      await w.answers.handle(repeated);
+      expect(w.server.sent).toHaveLength(sent);
+      await w.answers.handle(w.text(3, "keep until #13"));
+      expect((await readScopeRecord(w.paths)).decision).toMatchObject({ until_issue: 13 });
+      expect(JSON.parse(readFileSync(w.paths.telegramPending, "utf8")).handled).toEqual([1, 2, 3]);
+    } finally { await w.server.close(); }
+  });
+  it.each(["answerCallbackQuery", "editMessageReplyMarkup"])("does not swallow unrelated errors from %s", async (method) => {
+    const w = await world();
+    try {
+      w.server.fail(method, 400);
+      await expect(w.answers.handle(w.cb(1, `scope:keep30:${scopeKey(F)}`))).rejects.toThrow("Telegram API 400: test error");
+      expect(() => readFileSync(w.paths.telegramPending, "utf8")).toThrow();
+    } finally { await w.server.close(); }
+  });
   it("handles scope answers before reading paused records, including a pausing question", async () => {
     const w = await world();
     try {

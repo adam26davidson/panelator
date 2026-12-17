@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { DriverDeps } from "../chain/driver.ts";
 import { listPaused, writePaused, type PausedRecord } from "../state/paused.ts";
 import { answeredEntry, appendQuestionLog } from "../state/questions.ts";
-import type { TelegramUpdate } from "./client.ts";
+import { TelegramApiError, type TelegramUpdate } from "./client.ts";
 import {
   ackText,
   alreadyAnswered,
@@ -15,7 +15,7 @@ import {
 } from "./questions.ts";
 import { saveJson } from "./poller.ts";
 import { REQUEST_BUTTONS } from "../chain/question.ts";
-import { readAlertIds } from "../notify/telegram.ts";
+import { fitMessage, readAlertIds } from "../notify/telegram.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
 import type { ScopeResult } from "../contacts/scope.ts";
 import {
@@ -271,8 +271,17 @@ export class TelegramAnswers {
     const channel = d.telegram!;
     const cb = u.callback_query;
     const replyTo = u.message?.message_id;
-    const reply = (text: string) => channel.sendReply(text, replyTo);
-    if (cb) await channel.answerCallback(cb.id);
+    const reply = (text: string) => channel.sendReply(fitMessage(text), replyTo);
+    if (cb) {
+      try {
+        await channel.answerCallback(cb.id);
+      } catch (e) {
+        // Queued buttons can outlive Telegram's acknowledgement window. The
+        // answer is still valid input; only this permanent expiry is harmless.
+        if (!(e instanceof TelegramApiError && e.bot_api && e.error_code === 400 &&
+          /query is too old|query id is invalid/i.test(e.description))) throw e;
+      }
+    }
     const latest = await readScopeRecord(d.paths, d.log);
     if (!asked || !latest.asked || !sameScope(asked.found, latest.asked.found)) {
       await reply("That question is about an earlier scope; nothing was recorded.");
@@ -298,7 +307,14 @@ export class TelegramAnswers {
     }
     const messageId = cb?.message?.message_id ?? asked.message_id ?? undefined;
     const chosen = async (text: string) => {
-      if (messageId !== undefined) await channel.replaceKeyboard(messageId, { inline_keyboard: [[{ text: `Chosen: ${text}`.slice(0, 64), callback_data: "answered" }]] });
+      if (messageId === undefined) return;
+      try {
+        await channel.replaceKeyboard(messageId, { inline_keyboard: [[{ text: `Chosen: ${text}`.slice(0, 64), callback_data: "answered" }]] });
+      } catch (e) {
+        // Repeating a valid answer may select the keyboard already on display.
+        if (!(e instanceof TelegramApiError && e.bot_api && e.error_code === 400 &&
+          /message is not modified/i.test(e.description))) throw e;
+      }
     };
     const judgeDeps = { paths: d.paths, repo: d.cfg.repo, telegram: channel, telegramConfigured: true, notifier: d.notifier, gh: d.gh, now: () => d.now(), log: d.log };
     if (parsed.kind === "narrowed") {
