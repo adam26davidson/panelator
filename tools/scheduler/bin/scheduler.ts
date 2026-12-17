@@ -32,8 +32,9 @@ import {EVENT_NAMES} from '../src/standing/events.ts';
 import {initializeAgents,listAgentStates} from '../src/standing/state.ts';
 import {loadParameterDefinitions} from '../src/parameters/definitions.ts';
 import type {TelegramChannel} from '../src/telegram/channel.ts';
-import {contactsCommand} from '../src/contacts/commands.ts';
-import {checkInstallationScope,SCOPE_FIX} from '../src/contacts/scope.ts';
+import {contactsCommand,scopeCommand} from '../src/contacts/commands.ts';
+import {judgeScope,readScopeRecord,sameScope,termText} from '../src/contacts/scope-decision.ts';
+import {checkInstallationScope,SCOPE_FIX,type ScopeResult} from '../src/contacts/scope.ts';
 import {readContactLog} from '../src/contacts/log.ts';
 import {ParameterStore} from '../src/parameters/store.ts';
 import {setParameterModeCommand} from '../src/parameters/command.ts';
@@ -266,6 +267,7 @@ if(['param','agent','action','cred','contacts','board','firmware'].includes(args
       process.exit(out.exitCode);
     }
     else if(command==='contacts'&&(verb==='list'||verb==='remove')){const out=await contactsCommand(verb,name,{paths,now:()=>new Date()});for(const l of out.lines)console.log(l);process.exit(out.exitCode);}
+    else if(command==='contacts'&&verb==='scope'){const out=await scopeCommand(words.slice(2),{paths,now:()=>new Date(),log:rec=>new ServiceLog(paths.serviceLog).write(rec)});for(const l of out.lines)console.log(l);process.exit(out.exitCode);}
     else if(command==='contacts'&&verb==='log'){
       const log=(rec:Record<string,unknown>)=>{serviceLog.write(rec);console.error(`contacts log: skipped ${rec.skipped}, recovered ${rec.recovered} line(s) at byte offsets ${(rec.offsets as number[]).join(', ')}`);};
       console.log(JSON.stringify(await readContactLog(paths,flag('--since'),log),null,2));
@@ -284,7 +286,7 @@ if(['param','agent','action','cred','contacts','board','firmware'].includes(args
       if(row.status!=='applied')throw new Error(row.reason);console.log(JSON.stringify(row));
     } else if(command==='action'&&verb==='undo') {
       const row=await undoAction(ctx,name,'maintainer');if(row.status!=='applied')throw new Error(row.reason);console.log(JSON.stringify(row));
-    } else throw new Error('usage: param list|set <name> <value>|mode <name> auto|locked; agent list|pause|resume|run <name>; action list [--since time]|undo <id>; contacts list|remove <party>|log [--since time]; cred set|list|check|import|remove; claude login-expiry; quota; board [back|bricked <reason>]; firmware [promote <tag>|demote <tag> <reason>]');
+    } else throw new Error('usage: param list|set <name> <value>|mode <name> auto|locked; agent list|pause|resume|run <name>; action list [--since time]|undo <id>; contacts list|remove <party>|log [--since time]|scope [keep --until <YYYY-MM-DD>|keep --until-issue <n>|clear]; cred set|list|check|import|remove; claude login-expiry; quota; board [back|bricked <reason>]; firmware [promote <tag>|demote <tag> <reason>]');
     process.exit(0);
   }catch(e){console.error((e as Error).message);process.exit(1);}
 }
@@ -312,14 +314,12 @@ if (!origin.startsWith("https://")) fail(`origin must be an https URL (stages ca
 const app = createAppClient(cfg.app, privateKey);
 const token = await app.refreshTokenFile(paths);
 const botLogin = await app.botLogin();
-const scope = await checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }).catch((e): { status: "failed"; reason: string } => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }));
-if (scope.status === "failed") {
-  serviceLog.write({ kind: "contact-scope", reason: scope.reason });
-  if (!has("--check-auth")) await notifier.notify({ issue: 0, gate: "infra", label: "contact-scope", text: `${scope.reason}; ${SCOPE_FIX}` }).catch(() => {});
-}
+const scope = await checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }).catch((e): ScopeResult => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }));
+if (scope.status === "failed") serviceLog.write({ kind: "contact-scope", reason: scope.reason });
 if (has("--check-auth")) {
   console.log(`bot ${botLogin}, token expires ${token.expires_at}`);
-  console.log(scope.status === "ok" ? `installation scope ok (${cfg.repo} only)` : `installation scope FAILED: ${scope.reason}; ${SCOPE_FIX}`);
+  const kept = scope.status === "failed" && scope.found ? await readScopeRecord(paths).then((r) => (r.decision && sameScope(r.decision.found, scope.found!) ? r.decision : null)) : null;
+  console.log(scope.status === "ok" ? `installation scope ok (${cfg.repo} only)` : `installation scope FAILED: ${scope.reason}; ${kept ? `kept by the maintainer's decision of ${kept.recorded_at} ${termText(kept)}` : SCOPE_FIX}`);
   process.exit(0);
 }
 const stopRefresh = app.startTokenRefresh(paths);
@@ -381,8 +381,11 @@ const scheduler: Scheduler = new Scheduler({
   },
 });
 
-const telegramPoller=telegram?new TelegramPoller(telegram.client,paths.telegramOffset,cfg.telegram!.long_poll_timeout_s,u=>scheduler.handleTelegramUpdate(u),rec=>serviceLog.write(rec),undefined,u=>scheduler.confirmTelegramUpdate(u),()=>{attachedTelegram=telegram;scheduler.setTelegram(telegram);}):null;
+// Spec 281 AC-3: the start-up judgement of the scope check's result, once the channel is attached (or at once with no Telegram).
+const judgeAtStartup=()=>{void judgeScope(scope,{paths,repo:cfg.repo,telegram:attachedTelegram,telegramConfigured:Boolean(cfg.telegram),notifier,gh,now:()=>new Date(),log:rec=>serviceLog.write(rec)}).catch(e=>serviceLog.write({kind:'error',error:`contact-scope judgement: ${(e as Error).message}`}));};
+const telegramPoller=telegram?new TelegramPoller(telegram.client,paths.telegramOffset,cfg.telegram!.long_poll_timeout_s,u=>scheduler.handleTelegramUpdate(u),rec=>serviceLog.write(rec),undefined,u=>scheduler.confirmTelegramUpdate(u),()=>{attachedTelegram=telegram;scheduler.setTelegram(telegram);judgeAtStartup();}):null;
 telegramPoller?.start();
+if(!telegramPoller)judgeAtStartup();
 telegramPollerRef=telegramPoller;
 if(cfg.console&&consoleDep){
   const {ConsolePoller}=await import('../src/console/poll.ts');

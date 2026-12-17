@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contact-scope.json",
+  "description": "Spec 281 AC-2: the latest wider-scope question and the maintainer's recorded decision about it.",
+  "type": "object",
+  "$defs": {
+    "found": {
+      "type": "object",
+      "properties": {
+        "installations": { "type": "array", "items": { "type": "integer" } },
+        "repository_selection": { "type": ["string", "null"] },
+        "repositories": { "type": ["array", "null"], "items": { "type": "string" } }
+      },
+      "required": ["installations", "repository_selection", "repositories"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "asked": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "found": { "$ref": "#/$defs/found" },
+            "at": { "type": "string" },
+            "message_id": { "type": ["integer", "null"] }
+          },
+          "required": ["found", "at", "message_id"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "decision": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "found": { "$ref": "#/$defs/found" },
+            "until": { "type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+            "until_issue": { "type": ["integer", "null"], "minimum": 1 },
+            "recorded_at": { "type": "string" },
+            "by": { "enum": ["telegram", "command"] }
+          },
+          "required": ["found", "until", "until_issue", "recorded_at", "by"],
+          "oneOf": [
+            { "properties": { "until": { "type": "string" }, "until_issue": { "type": "null" } } },
+            { "properties": { "until": { "type": "null" }, "until_issue": { "type": "integer" } } }
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": ["asked", "decision"],
+  "additionalProperties": false
+}

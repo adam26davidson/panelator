@@ -17,6 +17,23 @@ import { saveJson } from "./poller.ts";
 import { REQUEST_BUTTONS } from "../chain/question.ts";
 import { readAlertIds } from "../notify/telegram.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
+import type { ScopeResult } from "../contacts/scope.ts";
+import {
+  BUTTON_KEEP30,
+  BUTTON_NARROWED,
+  USAGE_FORMS,
+  judgeScope,
+  keepDecision,
+  parseAnswer,
+  plusDays,
+  readScopeRecord,
+  sameScope,
+  scopeKey,
+  termText,
+  withScopeRecord,
+  writeScopeRecord,
+  type ParsedAnswer,
+} from "../contacts/scope-decision.ts";
 interface Journal {
   ignored_issue_comments?: number[];
   selection: PendingSelection | null;
@@ -116,6 +133,18 @@ export class TelegramAnswers {
     if (!channel) return;
     const journal = await this.journal();
     if (journal.handled.includes(u.update_id)) return;
+    // Spec 281 AC-5: a scope answer is handled before any paused record is read or matched.
+    const scopeRec = await readScopeRecord(d.paths, d.log);
+    const data = u.callback_query?.data;
+    const replyTo = u.message?.reply_to_message?.message_id;
+    if (data?.startsWith("scope:") || (replyTo !== undefined && scopeRec.asked?.message_id === replyTo)) {
+      await this.scopeAnswer(u, scopeRec.asked);
+      journal.handled.push(u.update_id);
+      journal.handled = journal.handled.slice(-1000);
+      journal.answered = journal.answered.slice(-1000);
+      await saveJson(d.paths.telegramPending, journal);
+      return;
+    }
     const records = await listPaused(d.paths);
     // Delivery can be clicked before completePause finishes its GitHub bookkeeping.
     // Leave the update unconfirmed until that record is committed, rather than
@@ -235,6 +264,62 @@ export class TelegramAnswers {
     journal.handled = journal.handled.slice(-1000);
     journal.answered = journal.answered.slice(-1000);
     await saveJson(d.paths.telegramPending, journal);
+  }
+  /** Spec 281 AC-5: the maintainer's answer to the wider-scope question, by button or by reply. */
+  private async scopeAnswer(u: TelegramUpdate, asked: { found: import("../contacts/scope.ts").ScopeFound; message_id: number | null } | null) {
+    const d = this.d;
+    const channel = d.telegram!;
+    const cb = u.callback_query;
+    const replyTo = u.message?.message_id;
+    const reply = (text: string) => channel.sendReply(text, replyTo);
+    if (cb) await channel.answerCallback(cb.id);
+    const data = cb?.data ?? "";
+    let parsed: ParsedAnswer;
+    let label: string = BUTTON_NARROWED;
+    if (cb) {
+      const [, action, key] = data.split(":");
+      if (!asked || key !== scopeKey(asked.found)) {
+        await reply("That question is about an earlier scope; nothing was recorded.");
+        return;
+      }
+      parsed = action === "narrowed" ? { kind: "narrowed" } : action === "keep30" ? { kind: "keep", until: plusDays(d.now(), 30), until_issue: null } : { kind: "invalid" };
+      label = action === "keep30" ? BUTTON_KEEP30 : BUTTON_NARROWED;
+    } else {
+      if (!asked) {
+        await reply("That question is about an earlier scope; nothing was recorded.");
+        return;
+      }
+      parsed = parseAnswer(u.message?.text ?? "", d.now());
+    }
+    const messageId = cb?.message?.message_id ?? asked.message_id ?? undefined;
+    const chosen = async (text: string) => {
+      if (messageId !== undefined) await channel.replaceKeyboard(messageId, { inline_keyboard: [[{ text: `Chosen: ${text}`.slice(0, 64), callback_data: "answered" }]] });
+    };
+    const judgeDeps = { paths: d.paths, repo: d.cfg.repo, telegram: channel, telegramConfigured: true, notifier: d.notifier, gh: d.gh, now: () => d.now(), log: d.log };
+    if (parsed.kind === "narrowed") {
+      const result: ScopeResult = d.scope
+        ? await d.scope().catch((e): ScopeResult => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }))
+        : { status: "failed", reason: "scope check failed: no scope check wired" };
+      if (result.status === "failed" && result.found && sameScope(result.found, asked.found)) {
+        await reply(`Not narrowed yet: ${result.reason}`);
+        return;
+      }
+      await judgeScope(result, judgeDeps);
+      if (result.status === "ok") {
+        await reply(`The installation reaches ${d.cfg.repo} only.`);
+        await chosen(label);
+      } else if (result.found) await reply("The scope changed; see the new question.");
+      else await reply(`Could not check: ${result.reason}`);
+    } else if (parsed.kind === "keep") {
+      const term = { until: parsed.until, until_issue: parsed.until_issue };
+      await withScopeRecord(async () => {
+        const rec = await readScopeRecord(d.paths, d.log);
+        await writeScopeRecord(d.paths, { asked: rec.asked, decision: keepDecision(asked.found, term, "telegram", d.now()) });
+      });
+      d.log({ kind: "contact-scope-decision", until: term.until, until_issue: term.until_issue, by: "telegram" });
+      await reply(`Recorded: this scope is kept ${termText(term)}.\nIt is asked about again when the scope changes or the term ends.`);
+      await chosen(cb ? label : `keep ${termText(term)}`);
+    } else await reply(USAGE_FORMS);
   }
   async confirmed(u: TelegramUpdate) {
     const records = await listPaused(this.d.paths);
