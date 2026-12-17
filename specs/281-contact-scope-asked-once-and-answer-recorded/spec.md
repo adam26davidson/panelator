@@ -109,15 +109,17 @@ Paths in this section without a directory are under `tools/scheduler/`.
 - AC-1. **The check says what it found, and decides as before.** Given
   `checkInstallationScope(ctx)` in `src/contacts/scope.ts`, when it runs,
   then it returns `ok` exactly when spec 099 AC-11 says so, and otherwise
-  `failed` with the `reason` it gives today and a field `found`:
+  `failed` with a `reason` and a field `found`:
   `{ installations, repository_selection, repositories }`. `installations` is
   the ids of the App's installations in ascending order.
   `repository_selection` is the configured installation's value, or `null`
   when that installation is not among them. `repositories` is the sorted
   list `installationRepositories()` returns, read whenever the configured
   installation is among the App's installations, whatever its selection (so
-  a selection of `all` lists its repositories too, and its `reason` names
-  the extra ones), or `null` when it is not. Two scopes are the same scope
+  a selection of `all` lists its repositories too), or `null` when it is not. The `reason` is as today except that it names
+  every extra repository, and for `repository_selection: all` it is today's
+  `repository_selection is all (all repositories)` followed by the extra
+  repositories' names. Two scopes are the same scope
   when their `found` values are equal. A check that throws is, as today, a
   result `failed` with the reason `scope check failed: <message>` and no
   `found`: this spec calls it *unchecked*. The function reads no state file:
@@ -192,6 +194,15 @@ Paths in this section without a directory are under `tools/scheduler/`.
   - a sentence saying the question is not sent again while the scope stays
     as it is and a recorded term holds, and that the scope check reports the
     scope as failed until it is narrowed.
+
+  The text is cut to Telegram's 4096-character limit as the notifier's
+  `fitMessage` cuts an alert, applied to the text before the send, and the
+  buttons are kept; `found` and the record are never cut. A scope whose
+  repository list passes the limit (for example `all` over some 130
+  repositories) is therefore asked, not failed on, and a test shows it: the
+  text sent is at most 4096 characters, ends with the cut marker
+  `fitMessage` writes, still holds the first line and the buttons, and the
+  record holds the whole `found`.
 
   The message's id is stored in `asked.message_id` and is not added to the
   alert ids of spec 099 AC-7, so a reply to it is not answered "Alerts take
@@ -340,7 +351,7 @@ and the literals `contact-scope`, `SCOPE_FIX`, `Alerts take no reply` and
 - `tools/scheduler/test/contacts.test.ts`: the block
   `installation scope (spec 099 AC-11)` gains `found` for a second
   repository, for `all` and for a second installation (AC-1); new tests for
-  the record, the judgement, the term rule, the commands and the grep of
+  the record, the judgement, the term rule, the cut of an over-long question (AC-4), the commands and the grep of
   AC-2 (AC-2, AC-3, AC-6, AC-8).
 - `tools/scheduler/test/e2e-9.test.ts`: the test
   `the credential check woken for an entry near expiry sends one credential-expiry notification and nothing twice that day; a scope failure sends one contact-scope notification`
