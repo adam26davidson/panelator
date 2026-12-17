@@ -88,6 +88,8 @@ today.
 
 ## 2. Out of scope
 
+> Amended by [285-board-alert-through-the-notifier](../285-board-alert-through-the-notifier/spec.md) AC-1: the board's message of AC-7 goes through the Notifier and no longer over the Telegram channel directly; the promotion message of AC-10 is still sent directly.
+
 - **The firmware side** (ADR 0013): the HIL workflow under
   `.github/workflows/`, the serial harness that flashes the board, the HIL
   suite (product-spec 13: provision, claim, push a screen, see the frame),
@@ -226,7 +228,7 @@ the one test board, with its state in `board.json` (AC-4).
   standing agents) before verify. The re-run's result is read as AC-2 says;
   a second `bricked` result counts as AC-5 says. `schemas/scheduler/blocked.json`
   gains the `board` condition (`{ kind: "board", main_sha }`).
-- AC-7. **The maintainer is told, once per change, with the steps.** Given
+- AC-7. Amended by [285-board-alert-through-the-notifier](../285-board-alert-through-the-notifier/spec.md) AC-1 and AC-3: the message and its reminder are one notification each through the Notifier (gate `firmware`, label `board-<status>`), which sends or queues it, writes the service-log line and records the contact event; nothing is sent over the channel directly and no `board-alert` line is written. **The maintainer is told, once per change, with the steps.** Given
   `board.json` changes to `bricked` or `absent`, then the scheduler sends one
   message over the Telegram channel of spec 007 (`sendReply` with no reply
   target) when the channel is configured, and in every case writes the same
@@ -350,6 +352,8 @@ the one test board, with its state in `board.json` (AC-4).
 
 ## 4. Design notes (agent's calls)
 
+> Amended by [285-board-alert-through-the-notifier](../285-board-alert-through-the-notifier/spec.md) AC-1: the last sentence of "A brick blocks; it is not a question" no longer applies; the Notifier reaches Telegram and the board's message goes through it.
+
 - **The channel is the release's prerelease flag.** Product-spec 3 and
   R3.Q11 want stable and beta channels and signed builds; the backend that
   serves OTA does not exist. A GitHub Release per build, tagged
@@ -455,6 +459,8 @@ No file outside `tools/scheduler/`, `agents/`, `schemas/scheduler/`,
 under `.github/` is added or changed.
 
 ## 6. Verification
+
+> Amended by [285-board-alert-through-the-notifier](../285-board-alert-through-the-notifier/spec.md) AC-1: the bricked run's "one Telegram message and one service-log alert" is one notification through the Notifier, with gate `firmware` and label `board-bricked`.
 
 - `pnpm test` passes and `pnpm -F @panelator/scheduler typecheck` is clean,
   including recorded end-to-end runs (fake adapter, mocked GitHub) for:
