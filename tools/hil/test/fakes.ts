@@ -1,7 +1,10 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
+import type { Frame } from "../src/dump.ts";
+import type { Run } from "../src/proc.ts";
+import { dumpLines } from "./dump-lines.ts";
 import type { ExtraImage, Flasher, ToolResult } from "../src/flasher.ts";
 import type { NvsGenerator } from "../src/net-config.ts";
 import type { RelayRig, Stub, StubEvent, StubOptions, StubSignal } from "../src/relay-stub.ts";
@@ -162,6 +165,14 @@ export const provisioning = (sha: string) => ({
     "panelator button state=held", "panelator reset source=button nvs=ok storage=ok", banner(sha), `panelator identity state=created key=${KEY}`, screenNone,
     "panelator portal state=up ssid=panelator-a1b2", "reboot",
   ],
+  /** The boot after reset-button's write-back, the hold of portal-screen and the portal it brings up (spec 280 AC-6). */
+  portal: [
+    banner(sha), `panelator identity state=loaded key=${KEY}`, netLine(),
+    "panelator button state=held", "panelator reset source=button nvs=ok storage=ok", banner(sha), `panelator identity state=created key=${KEY2}`, screenNone,
+    "panelator net config=missing", "panelator portal state=up ssid=panelator-a1b2",
+    "panelator portal-diag heap internal=90000 dma=80000 largest=30000", setupStatus(sha, 29, "portal", "live"),
+    "panelator portal-diag heap internal=89000 dma=79000 largest=29000", "reboot",
+  ],
 });
 
 /** What a healthy board prints while the five network tests run, and then the window of spike-load. */
@@ -196,6 +207,10 @@ export class FakeSerial implements Serial {
     this.rebooted = rest;
     return this.session(first);
   }
+  /** The lines written to the board, and the frame its dump request is answered with (spec 280 AC-4 a). */
+  written: string[] = [];
+  frame?: Frame;
+  frameSetup = "portal";
   /** The lengths of the BOOT holds asked of the reader, in milliseconds. */
   holds: number[] = [];
   private rebooted: string[][] = [];
@@ -224,6 +239,10 @@ export class FakeSerial implements Serial {
       holdBoot: async (ms) => {
         this.holds.push(ms);
         this.clock.t += ms;
+      },
+      write: async (line) => {
+        this.written.push(line);
+        if (line === "panelator dump-frame" && this.frame) lines.unshift(...dumpLines(this.frame, { setup: this.frameSetup, id: this.written.length }));
       },
       close: async () => {},
     };
@@ -384,6 +403,7 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
   const clock = new FakeClock();
   const flasher = new FakeFlasher();
   const serial = new FakeSerial(clock, scripts);
+  serial.frame = portalFrame();
   const cache = mkdtempSync(join(tmpdir(), "hil-cache-"));
   if (opts.lastGood) storeLastGood(cache, makeBuild(), opts.lastGood);
   const written: HilResult[] = [];
@@ -398,6 +418,7 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
     ports: { env: {}, list: () => opts.ports ?? ["usb-1a86_USB_Serial-if00-port0", "usb-FIBOCOM_L850"], exists: () => true },
     isAlive: () => true,
     network: { env: { PANELATOR_HIL_NET: netFile() }, relay, nvs },
+    commands: new FakeNm().run,
     writeResult: (r) => {
       const errors = schemaErrors(r);
       if (errors) throw new Error(`invalid: ${errors}`);
@@ -405,4 +426,78 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
     },
   };
   return { clock, flasher, serial, cache, deps, written, relay, nvs };
+}
+
+/** The portal's frame of the committed fixture: its QR code is WIFI:T:WPA;S:panelator-a1b2;P:K7M2QX4P;; (test values). */
+export const PORTAL_PASSWORD = "K7M2QX4P";
+export const portalFrame = (): Frame => ({ width: 128, height: 64, data: new Uint8Array(readFileSync(join(import.meta.dirname, "fixtures/portal-frame.rgb"))) });
+
+export interface NmOptions {
+  /** The portal interface is a WiFi device (default false). */
+  device?: boolean;
+  /** The device holds an active connection. */
+  busy?: boolean;
+  /** The frequency the rig's network is listed on; null: not listed. */
+  rigFreq?: number | null;
+  /** The scan that first lists the board's access point (1 is the first; Infinity never). */
+  portalFrom?: number;
+  /** nmcli's error text of the probe's and of the portal's activation; null: it works. */
+  probeError?: string | null;
+  portalError?: string | null;
+  deleteFails?: boolean;
+  /** What journalctl -k prints. */
+  kernel?: string;
+}
+
+/** A fake of nmcli and the kernel's log: records every call, and the mode and content of each password file at its use. */
+export class FakeNm {
+  calls: string[][] = [];
+  files: { mode: number; dirMode: number; content: string }[] = [];
+  live = new Set<string>();
+  scans: Record<string, number> = {};
+  options: NmOptions;
+  constructor(options: NmOptions = {}) {
+    this.options = options;
+  }
+  run: Run = async (cmd, args) => {
+    this.calls.push([cmd, ...args]);
+    const o = this.options;
+    const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+    const fail = (stderr: string) => ({ code: 1, stdout: "", stderr });
+    if (cmd === "journalctl") return ok(o.kernel ?? "");
+    if (cmd !== "nmcli") return fail("unknown command");
+    const [a, b] = args.filter((x) => !x.startsWith("-") && x !== "SSID,FREQ,CHAN,SIGNAL" && x !== "DEVICE,TYPE,STATE" && !/^\d+$/.test(x));
+    if (a === "device" && b === "status") return ok(o.device ? `wlan0:wifi:connected\nwlan1:wifi:${o.busy ? "connected" : "disconnected"}\n` : "wlan0:wifi:connected\n");
+    if (a === "device" && b === "wifi" && args.includes("rescan")) return ok();
+    if (a === "device" && b === "wifi") {
+      const n = (this.scans.list = (this.scans.list ?? 0) + 1);
+      const rows: string[] = [];
+      if (o.rigFreq !== null && o.rigFreq !== undefined) rows.push(`${NET.ssid}:${o.rigFreq}:${o.rigFreq < 2500 ? 6 : 36}:71`);
+      else if (o.rigFreq === undefined) rows.push(`${NET.ssid}:2437:6:71`);
+      if (n >= (o.portalFrom ?? 1)) rows.push("panelator-a1b2:2412:1:80");
+      return ok(`${rows.join("\n")}\n`);
+    }
+    if (a === "connection" && b === "add") {
+      const name = args[args.indexOf("con-name") + 1]!;
+      this.live.add(name);
+      return ok();
+    }
+    if (a === "connection" && b === "up") {
+      const name = args[args.indexOf("id") + 1]!;
+      const pf = args.indexOf("passwd-file");
+      if (pf >= 0) {
+        const file = args[pf + 1]!;
+        this.files.push({ mode: statSync(file).mode & 0o777, dirMode: statSync(join(file, "..")).mode & 0o777, content: readFileSync(file, "utf8") });
+      }
+      const error = name.endsWith("probe") ? o.probeError : o.portalError;
+      return error ? fail(error) : ok();
+    }
+    if (a === "connection" && b === "down") return ok();
+    if (a === "connection" && b === "delete") {
+      if (o.deleteFails) return fail("could not delete");
+      this.live.delete(args[args.indexOf("id") + 1]!);
+      return ok();
+    }
+    return fail(`unexpected nmcli ${args.join(" ")}`);
+  };
 }

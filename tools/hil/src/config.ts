@@ -66,6 +66,8 @@ export interface ProvisioningExpected {
   held_min_ms: number;
   held_max_ms: number;
   held_tolerance_ms: number;
+  /** The rig's second WiFi interface, for the portal test (spec 280 AC-5). */
+  portal_if: string;
 }
 
 /** What counts as a link-degraded span (spec 276 AC-3). */
@@ -82,7 +84,7 @@ export interface BoardConfig {
   port_prefixes: string[];
   /** The spike measurement (spec 191 AC-7, AC-8). */
   spike: { window_s: number };
-  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number; auth: number; reset: number; link: number };
+  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number; auth: number; reset: number; link: number; frame_dump: number; portal: number };
 }
 
 export function loadConfig(path = new URL("../board.json", import.meta.url)): BoardConfig {

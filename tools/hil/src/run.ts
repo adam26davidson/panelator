@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LiveBoard, Log, type BoardRelay } from "./board.ts";
+import type { Run } from "./proc.ts";
 import type { BoardConfig, Mode } from "./config.ts";
 import { readFlasherArgs } from "./flasher-args.ts";
 import type { ExtraImage } from "./flasher.ts";
@@ -72,6 +73,8 @@ export interface RunDeps extends Hardware {
     /** Says whether the rig's host is on WiFi (spec 276 AC-6). */
     hostKind?: (host: string) => HostKind;
   };
+  /** The commands of the portal test (nmcli, the kernel's lines); the real ones when absent (spec 280 AC-5). */
+  commands?: Run;
   /** Called with the finished result while the lock is still held. */
   writeResult: (result: HilResult) => void;
 }
@@ -149,6 +152,7 @@ async function prepareNetwork(deps: RunDeps, buildDir: string): Promise<Network 
     const file = readNetFile(netFilePath(network.env));
     dir = mkdtempSync(join(tmpdir(), "hil-net-")); // mode 0700
     relay.host = file.host;
+    relay.wifi = { ssid: file.ssid, psk: file.psk };
     relay.port = file.port;
     relay.certDir = join(dir, "certs");
     relay.impostorDir = join(dir, "impostor");
@@ -322,8 +326,13 @@ async function flashing(
         if (!current.holdBoot) throw new Error("the serial reader cannot hold the BOOT button");
         await current.holdBoot(ms);
       };
-      const live = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode, reopen, { holdBoot, writeNetwork, ...(deps.network?.probe ? { probe: deps.network.probe } : {}) });
+      const writeLine = async (line: string): Promise<void> => {
+        if (!current.write) throw new Error("the serial reader cannot write to the board");
+        await current.write(line);
+      };
+      const live = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode, reopen, { holdBoot, writeNetwork, writeLine, ...(deps.network?.probe ? { probe: deps.network.probe } : {}) });
       live.relay = network?.relay;
+      if (deps.commands) live.commands = deps.commands;
       board = live;
       for (const test of deps.tests ?? suite) {
         const [outcome, ms] = await timed(deps.clock, async () => {

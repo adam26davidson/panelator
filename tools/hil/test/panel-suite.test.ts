@@ -44,7 +44,7 @@ describe("what the suite expects (AC-12)", () => {
       "boot-banner", "panel-boot", "runtime-boot", "golden-frames", "call-budget", "frame-rate", "runtime-steady",
       "wifi-join", "net-cores", "relay-connect", "relay-traffic", "relay-reconnect", "spike-load",
       "screen-hello", "screen-apply", "screen-repush", "screen-refused", "screen-offline",
-      "identity-created", "identity-kept", "claim-code", "reset-relay", "claim-claimed", "reset-button",
+      "identity-created", "identity-kept", "claim-code", "reset-relay", "claim-claimed", "reset-button", "portal-screen",
     ]);
   });
 });
