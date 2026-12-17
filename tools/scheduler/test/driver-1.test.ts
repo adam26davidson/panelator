@@ -645,15 +645,34 @@ describe("driver: quota (spec 013)", () => {
     const waitLines = (w: { logs: Record<string, unknown>[] }) => w.logs.filter((l) => l.kind === "quota-wait");
 
     it("relaunches a plan stage on the fallback model at the next tick (AC-1, AC-2)", async () => {
-      const w = await over({ "claude-fable-5-2": [FABLE], "claude-opus-5-5": [plan] });
+      const now = "2026-11-21T09:31:39.000Z";
+      const reset = "2026-11-26T10:00:00.000Z";
+      const w = await withoutPlanFallback({
+        "claude-fable-5-2": ["You've hit your Fable limit · resets Nov 26, 11am (Europe/Berlin)"],
+        "claude-opus-5-5": [plan],
+      }, now);
+      w.deps.cfg = { ...w.deps.cfg, retry_cost_limit_usd: 1 };
+      const baseUsage = w.adapter.usage;
+      w.adapter.usage = (e) => ({ ...baseUsage(e), cost_usd: 2.57 });
       const c = at(w.claim, { stage: "plan" });
       await writeClaim(w.paths, c);
       let r = await step(w.deps, c);
       expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
-      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: new Date(NOW).toISOString(), attempt: 1 });
-      expect(waitLines(w)).toEqual([expect.objectContaining({ issue: 7, stage: "plan", model: "claude-fable-5-2", key: "claude:fable", until: new Date(NOW).toISOString(), reason: expect.stringContaining("claude-opus-5-5") })]);
+      expect(JSON.parse(readFileSync(w.paths.quota, "utf8")).limits["claude:fable"]).toMatchObject({ scope: "model", resets_at: reset });
+      const waiting = (await readClaim(w.paths, 7))!;
+      expect(waiting.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: now, attempt: c.state.attempt, rescues: c.state.rescues });
+      expect(waiting.state.history).toEqual(c.state.history);
+      expect(waitLines(w)).toEqual([expect.objectContaining({
+        issue: 7, stage: "plan", model: "claude-fable-5-2", key: "claude:fable", until: now,
+        reason: "run cost 2.57 is over retry_cost_limit_usd 1; relaunching on claude-opus-5-5 at the next tick",
+      })]);
       expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([]);
-      r = await step(w.deps, at(r.claim, { stage: "plan", postponedUntil: null }));
+      // Let the persisted wait expire normally, without clearing postponedUntil or rewriting the stage.
+      w.setNow("2026-11-21T09:32:39.000Z");
+      r = await step(w.deps, waiting);
+      expect(r.claim.state).toMatchObject({ stage: "plan", attempt: c.state.attempt });
+      expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+      r = await step(w.deps, (await readClaim(w.paths, 7))!);
       expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-opus-5-5"]);
       expect(r.claim.state.stage).toBe("implement");
       expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([{ kind: "quota-fallback", issue: 7, stage: "plan", from: "claude-fable-5-2", to: "claude-opus-5-5", key: "claude:fable" }]);
