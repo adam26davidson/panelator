@@ -339,22 +339,27 @@ reused, not written again.
 
 - AC-8. **The cause of a failed join** *(agent's call)*. Given
   `join=failed`, the message ends with `cause=<adapter|board|open>` and one
-  sentence of reason, by this rule, which a pure function applies:
-  - `adapter` (README cause (a)): the probe's outcome is `adapter=failed`.
+  sentence of reason, by this rule, which a pure function applies. The rows
+  apply in the order written, the first that matches giving the cause, so
+  a join that failed at its `scan` step is `open` whatever the probe said
+  (no client ever tried the board's access point, so neither `adapter` nor
+  `board` can be judged):
+  - `open` (first): the join failed at its `scan` step, or the probe's
+    outcome is `adapter=unlisted`. The reason names what stays possible and
+    why (the rig's network has no 2.4 GHz side to probe; the access point
+    was not listed).
+  - `adapter` (README cause (a)): the join failed at its `join` step and
+    the probe's outcome is `adapter=failed`.
     The adapter authenticated to no access point on 2.4 GHz, so the board
     is not yet judged.
-  - `board` (README causes (b) and (c)): the probe's outcome is
-    `adapter=joined`. The adapter is heard on 2.4 GHz, on the channel the
+  - `board` (README causes (b) and (c)): the join failed at its `join`
+    step and the probe's outcome is `adapter=joined`. The adapter is heard on 2.4 GHz, on the channel the
     message names, and the board's access point did not take it. The
     reason then says which of these the board's lines show:
     `saw-client` (a `client=joined` line: the access point associated the
     client and a later step failed), `driver` (no such line, and at least
     one driver warning or error), `silent` (neither: the access point
     printed nothing while the client tried), or `no-diag` (`diag=off`).
-  - `open`: the probe's outcome is `adapter=unlisted`, or the join failed
-    at its `scan` step. The reason names what stays possible and why (the
-    rig's network has no 2.4 GHz side to probe; the access point was not
-    listed).
 
   Given `join=ok` or `join=not-tried`, the message has no `cause`. Which of
   (b) and (c) a `board` cause is, is AC-11's to say.
@@ -473,6 +478,34 @@ Other files:
 - A new dev-log under `dev-logs/` (AC-11); `tools/README.md`.
 - `specs/235-firmware-provisioning/spec.md`: the two marks only, in this
   spec's PR.
+
+Commands, outbound calls and listeners (security review's list):
+
+- Commands the harness runs that it does not run today, all on the laptop
+  and all through an argument array handed to the process (`execFile` or
+  `spawn` without a shell), never a shell string: `nmcli` (device and
+  connection listing, a rescan on the portal interface, the scan list,
+  connection add, up, down and delete; AC-5, AC-7) and one read of the
+  kernel's recent lines about the portal interface (`dmesg` or
+  `journalctl -k` as the laptop allows, without privilege, its output
+  filtered to the interface's name and its MAC addresses replaced; AC-7
+  (c)). The network names (the board's `<name>`, read from its line, and
+  the rig file's `ssid`), the connection names and the password file's
+  path are each one array element, never joined into a string a shell
+  reads; the board's `<name>` is checked against the printed alphabet and
+  length before it is used, and a value that fails the check fails the
+  test and makes no command. The passwords are never an element: they are
+  in a 0600 file inside a 0700 directory the harness creates and removes
+  (AC-5).
+- Outbound connections that are new: the laptop's portal interface joins
+  the rig file's own network, with no address (AC-7 (b)), and the board's
+  access point, with an address from the board's DHCP server and no route
+  (AC-7 (c)). Neither sends a request beyond the association, the key
+  handshake and the DHCP exchange. Nothing else leaves the laptop on that
+  interface, and the rig interface is not touched.
+- Listeners: none added, on the laptop or on the board. The frame dump is
+  printed on the board's console and read from the serial port the harness
+  already opens.
 
 No file under backend/, web/ or firmware/main/provisioning/ changes, nor
 firmware/main/relay.c, nor any file under firmware/main/wasm/ but the two
