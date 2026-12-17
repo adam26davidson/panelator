@@ -623,7 +623,7 @@ describe("credential check input (spec 099 AC-12)", () => {
     const input = await buildCredentialCheckInput({ paths: t.paths, catalogue: t.ctx.credentials!.catalogue, probe: t.probe, warnDays: 7, scope: async () => (scopeCalls++, { status: "failed", reason: "also o/other" }), now: new Date("2026-11-20T10:00:00Z") }, [], null);
     expect(scopeCalls).toBe(1);
     expect(Object.keys(input.checks)).toEqual(["fake-token"]);
-    expect(input.scope).toEqual({ status: "failed", reason: "also o/other" });
+    expect(input.scope).toEqual({ status: "failed", reason: "also o/other", found: null, asked_at: null, decision: null });
     expect(input.entries[0]).toMatchObject({ name: "fake-token", set: true, renew: "command", expiry: "probe" });
     expect(validate("credential-check-input", input)).toEqual({ ok: true });
     expect(input.checks["fake-token"]).toEqual({ status: "ok" });
