@@ -137,7 +137,7 @@ the *question path* are as spec 006 AC-12 to AC-15 define them.
   it runs on the branch at the held head, with the pushed branch and any
   open PR from it still there. The same holds for the resumed stage in decide
   mode (spec 006 AC-14) and after a follow-up's reply.
-- AC-4. Amended by [113-retried-chain-starts-from-closed-pr](../113-retried-chain-starts-from-closed-pr/spec.md) AC-4: with no hold kept and a closed PR recorded on the chain's branch, `held_work` names the PR, its head and the saved patch instead of being absent, and a kept closed-PR hold is described as the earlier chain's work. **The resumed stage is told.** Given a plan, implement, fix or spec
+- AC-4. Amended by [284-dropped-work-and-earlier-answers-reach-the-next-run](../284-dropped-work-and-earlier-answers-reach-the-next-run/spec.md) AC-3: `held_work` is also not absent when the stale-branch cleanup dropped work on the chain's branch and no hold is kept. Amended by [113-retried-chain-starts-from-closed-pr](../113-retried-chain-starts-from-closed-pr/spec.md) AC-4: with no hold kept and a closed PR recorded on the chain's branch, `held_work` names the PR, its head and the saved patch instead of being absent, and a kept closed-PR hold is described as the earlier chain's work. **The resumed stage is told.** Given a plan, implement, fix or spec
   stage runs while the chain holds work on the chain's branch, then its input
   carries `held_work`: a short text naming the branch, the held head, whether
   the branch is on origin, and any open PR from it (`gh pr list` would show
