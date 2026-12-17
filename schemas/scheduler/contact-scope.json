@@ -38,7 +38,7 @@
           "type": "object",
           "properties": {
             "found": { "$ref": "#/$defs/found" },
-            "until": { "type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+            "until": { "type": ["string", "null"], "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
             "until_issue": { "type": ["integer", "null"], "minimum": 1 },
             "recorded_at": { "type": "string" },
             "by": { "enum": ["telegram", "command"] }

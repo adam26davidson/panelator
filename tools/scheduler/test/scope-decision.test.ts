@@ -1,7 +1,10 @@
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { validate } from "../src/schema/validate.ts";
+import { initialChainState } from "../src/chain/machine.ts";
+import { writePaused } from "../src/state/paused.ts";
 import { checkInstallationScope } from "../src/contacts/scope.ts";
 import { scopeCommand } from "../src/contacts/commands.ts";
 import { CUT_SUFFIX } from "../src/notify/telegram.ts";
@@ -57,6 +60,26 @@ describe("the record and the term rule (spec 281 AC-2, AC-3)", () => {
     const rec: ScopeRecord = { asked: { found: F, at: NOW.toISOString(), message_id: 5 }, decision: { found: F, until: "2026-12-20", until_issue: null, recorded_at: NOW.toISOString(), by: "telegram" } };
     await writeScopeRecord(paths, rec);
     expect(await readScopeRecord(paths)).toEqual(rec);
+  });
+  it("rejects malformed terms rather than silently keeping a scope indefinitely", async () => {
+    const paths = await mk();
+    mkdirSync(dirname(paths.contactsScope), { recursive: true });
+    const decision = { found: F, until: "2026-12-20", until_issue: null, recorded_at: NOW.toISOString(), by: "command" };
+    for (const term of [
+      { until: "2026-99-99", until_issue: null },
+      { until: "2026-02-30", until_issue: null },
+      { until: null, until_issue: null },
+      { until: "2026-12-20", until_issue: 12 },
+      { until: null, until_issue: 0 },
+      { until: null, until_issue: 1.5 },
+    ]) {
+      const rec = { asked: null, decision: { ...decision, ...term } };
+      expect(validate("contact-scope", rec).ok, JSON.stringify(term)).toBe(false);
+      writeFileSync(paths.contactsScope, JSON.stringify(rec));
+      const log = vi.fn();
+      expect(await readScopeRecord(paths, log)).toEqual({ asked: null, decision: null });
+      expect(log).toHaveBeenCalledWith(expect.objectContaining({ kind: "contact-scope-record-unreadable" }));
+    }
   });
   it("holds a date term through that day, and an issue term while the issue is open", async () => {
     const dec = (o: object) => ({ found: F, until: null, until_issue: null, recorded_at: "x", by: "command" as const, ...o });
@@ -146,6 +169,29 @@ describe("judgeScope (spec 281 AC-3, AC-4)", () => {
       expect(await judgeScope({ status: "ok" }, t.deps())).toEqual({ kind: "ok", cleared: true });
       expect(await readScopeRecord(t.paths)).toEqual({ asked: null, decision: null });
       expect(t.log.map((l) => l.kind)).toContain("contact-scope-ended");
+    } finally { await t.server.close(); }
+  });
+  it("serializes concurrent judgements so a scope produces only one question", async () => {
+    const t = await setup(true);
+    try {
+      const results = await Promise.all(Array.from({ length: 5 }, () => judgeScope(failed(), t.deps())));
+      expect(results.filter((r) => r.kind === "asked")).toHaveLength(1);
+      expect(results.filter((r) => r.kind === "pending")).toHaveLength(4);
+      expect(t.server.sent).toHaveLength(1);
+    } finally { await t.server.close(); }
+  });
+  it("leaves the old record when a changed scope's send throws, then retries", async () => {
+    const t = await setup(true);
+    try {
+      await judgeScope(failed(), t.deps());
+      const before = await readScopeRecord(t.paths);
+      const send = vi.spyOn(t.deps().telegram!, "sendReply").mockRejectedValueOnce(new Error("unavailable"));
+      expect(await judgeScope(failed(found("o/new")), t.deps())).toMatchObject({ kind: "send-failed" });
+      expect(await readScopeRecord(t.paths)).toEqual(before);
+      expect(t.log.at(-1)).toMatchObject({ kind: "contact-scope-send-failed" });
+      send.mockRestore();
+      expect(await judgeScope(failed(found("o/new")), t.deps())).toEqual({ kind: "asked", why: "changed" });
+      expect(t.server.sent).toHaveLength(2);
     } finally { await t.server.close(); }
   });
   it("is the only writer of the record: no action kind mentions it", () => {
