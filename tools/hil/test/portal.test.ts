@@ -207,7 +207,7 @@ describe("the portal driver and the probe (AC-5, AC-7)", () => {
 });
 
 /** The board of portal-screen: its lines are the portal chunk of the fakes with `extra` printed during the join. */
-async function scenario(over: { nm?: NmOptions; extra?: string[]; noDiag?: boolean; frame?: ReturnType<typeof portalFrame> | null; relay?: boolean; resetButton?: string; host?: string; mutate?: (lines: string[]) => string[] } = {}) {
+async function scenario(over: { nm?: NmOptions; extra?: string[]; during?: string[]; noDiag?: boolean; frame?: ReturnType<typeof portalFrame> | null; relay?: boolean; resetButton?: string; host?: string; mutate?: (lines: string[]) => string[] } = {}) {
   const clock = new FakeClock();
   const portal = provisioning(SHA).portal.filter((l) => l !== "reboot" && !(over.noDiag && l.includes("portal-diag")));
   let lines = [panelLine(), "panelator reset source=button nvs=ok storage=ok", ...portal, ...(over.extra ?? []), `panelator status sha=${SHA} uptime_s=40 resets=0 free_heap=1 free_psram=1 frames=1 late=0 fps=60.00 frame_us_max=1`];
@@ -216,7 +216,7 @@ async function scenario(over: { nm?: NmOptions; extra?: string[]; noDiag?: boole
   serial.frame = over.frame === null ? undefined : (over.frame ?? portalFrame());
   const session = await serial.open("p", { reset: true });
   const log = new Log();
-  const nm = new FakeNm({ device: true, ...over.nm });
+  const nm = new FakeNm({ device: true, ...over.nm, ...(over.during ? { onPortalUp: () => serial.inject(...over.during!) } : {}) });
   let written = 0;
   const board = new LiveBoard(session, clock, log, SHA, config, "interp", undefined, {
     holdBoot: (ms) => session.holdBoot!(ms),
@@ -269,6 +269,37 @@ describe("portal-screen (AC-6, AC-7, AC-8)", () => {
     expect(rig.nm.calls.some((c) => c[2] === "add")).toBe(false);
   });
 
+  it("reads what the board printed during the probe and the join, status lines among it", async () => {
+    const st = (n: number): string => `panelator status sha=${SHA} uptime_s=${n} resets=0 free_heap=1 free_psram=1 frames=1 late=0 fps=60.00 frame_us_max=1`;
+    const heap = (n: number): string => `panelator portal-diag heap internal=${n} dma=${n} largest=${n}`;
+    const r = await scenario({
+      nm: { portalError: "Error: x" },
+      during: [st(45), heap(7000), "panelator portal-diag client=joined aid=1 stations=1", st(50), heap(9000), "W (9) wifi:late", st(55)],
+    });
+    expect(msg(r)).toContain("client=joined x1 client=left x0");
+    expect(msg(r)).toContain("cause=board reason=saw-client");
+    expect(msg(r)).toContain("lowest internal=7000 dma=7000 largest=7000");
+    noLeak(published(r));
+  });
+
+  it("bounds the kernel's lines to the join when journalctl is refused and dmesg is read", async () => {
+    const dmesg = [
+      "1970-01-01T00:16:00,000000+00:00 wlan1: authenticated",
+      "1970-01-01T00:16:00,500000+00:00 wlan1: associated",
+      "1970-01-01T00:16:00,900000+00:00 wlan1: deauthenticating from aa:bb:cc:dd:ee:ff by local choice",
+      "no timestamp wlan1: authenticated",
+      "1970-01-01T23:00:00,000000+00:00 wlan1: authentication with aa:bb:cc:dd:ee:ff timed out",
+    ].join("\n");
+    const r = await scenario({ nm: { portalError: "Error: x", journalFails: true, dmesg } });
+    const m = msg(r);
+    expect(m).toContain("authentication with <mac> timed out");
+    expect(m).not.toContain("deauthenticating");
+    expect(m).not.toContain("associated");
+    expect(m).not.toContain("no timestamp");
+    const none = await scenario({ nm: { portalError: "Error: x", journalFails: true } });
+    expect(msg(none)).toContain("kernel: no lines");
+  });
+
   it("fails the join without failing the test, with each cause", async () => {
     const scanOnly = await scenario({ nm: { portalFrom: Infinity } });
     expect(scanOnly.outcome.status).toBe("pass");
@@ -282,10 +313,10 @@ describe("portal-screen (AC-6, AC-7, AC-8)", () => {
     const silent = await scenario({ nm: { portalError: "Error: x", kernel: "wlan1: authentication with aa:bb:cc:dd:ee:ff timed out" } });
     expect(msg(silent)).toContain("cause=board reason=silent");
     expect(msg(silent)).toContain("authentication with <mac> timed out");
-    const saw = await scenario({ nm: { portalError: "Error: x" }, extra: ["panelator portal-diag client=joined aid=1 stations=1", "panelator portal-diag client=left aid=1 stations=0"] });
+    const saw = await scenario({ nm: { portalError: "Error: x" }, during: ["panelator portal-diag client=joined aid=1 stations=1", "panelator portal-diag client=left aid=1 stations=0"] });
     expect(msg(saw)).toContain("client=joined x1 client=left x1");
     expect(msg(saw)).toContain("cause=board reason=saw-client");
-    const driver = await scenario({ nm: { portalError: "Error: x" }, extra: ["W (1) wifi:alloc eb len=12 type=2 fail 192.168.4.2 aa:bb:cc:dd:ee:ff", "E (2) wifi:b", "W (3) wifi:c", "W (4) wifi:d"] });
+    const driver = await scenario({ nm: { portalError: "Error: x" }, during: ["W (1) wifi:alloc eb len=12 type=2 fail 192.168.4.2 aa:bb:cc:dd:ee:ff", "E (2) wifi:b", "W (3) wifi:c", "W (4) wifi:d"] });
     expect(msg(driver)).toContain("driver lines 4 (W (1) wifi:alloc eb len=12 type=2 fail <ip> <mac> | E (2) wifi:b | W (3) wifi:c)");
     expect(msg(driver)).toContain("cause=board reason=driver");
     noLeak(published(driver));
@@ -309,6 +340,11 @@ describe("portal-screen (AC-6, AC-7, AC-8)", () => {
     expect(msg(none)).not.toContain("data=");
     const wrongName = await scenario({ mutate: (l) => l.map((x) => x.replace("ssid=panelator-a1b2", "ssid=panelator-c3d4")) });
     expect(msg(wrongName)).toContain("QR code names another network");
+    // A failing run publishes no dump data, password, passphrase or MAC address either: its outcome and its log (AC-9).
+    for (const failing of [noNet, noPortal, bad, none, wrongName]) {
+      expect(failing.outcome.status).toBe("fail");
+      noLeak(published(failing));
+    }
   });
 
   it("fails on a secret in a line, naming the kind and never the value", async () => {

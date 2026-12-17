@@ -165,14 +165,20 @@ export type JoinOutcome =
 /** The kernel's recent lines about the interface's authentication and association, MAC addresses masked; empty when the laptop refuses. */
 async function kernelLines(run: Run, iface: string, sinceMs: number): Promise<string[]> {
   const since = `@${Math.floor(sinceMs / 1000)}`;
-  let r = await run("journalctl", ["-k", "--no-pager", "-o", "cat", "--since", since], { timeoutMs: 15_000 });
-  if (r.code !== 0) r = await run("dmesg", [], { timeoutMs: 15_000 });
-  if (r.code !== 0) return [];
-  return r.stdout
-    .split("\n")
-    .filter((l) => l.includes(`${iface}:`) && /auth|assoc|deauth|timed out/i.test(l))
-    .map((l) => maskMacs(l.replace(/^\[[^\]]*\]\s*/, "")))
-    .slice(-4);
+  const keep = (l: string): boolean => l.includes(`${iface}:`) && /auth|assoc|deauth|timed out/i.test(l);
+  const tail = (lines: string[]): string[] => lines.filter(keep).map(maskMacs).slice(-4);
+  const r = await run("journalctl", ["-k", "--no-pager", "-o", "cat", "--since", since], { timeoutMs: 15_000 });
+  if (r.code === 0) return tail(r.stdout.split("\n").map((l) => l.replace(/^\[[^\]]*\]\s*/, "")));
+  // dmesg is not bounded in time by itself: ask for ISO timestamps and drop every line from before the join began or without one.
+  const d = await run("dmesg", ["--time-format", "iso"], { timeoutMs: 15_000 });
+  if (d.code !== 0) return [];
+  const sinceMsFloor = Math.floor(sinceMs / 1000) * 1000;
+  const after = d.stdout.split("\n").flatMap((l) => {
+    const m = /^(\S+)\s+(.*)$/.exec(l);
+    const at = m === null ? NaN : Date.parse(m[1]!.replace(",", "."));
+    return Number.isNaN(at) || at < sinceMsFloor ? [] : [m![2]!];
+  });
+  return tail(after);
 }
 
 /** The portal join (spec 280 AC-7 c): the board's access point, with an address from its DHCP server, once. Makes no request and leaves. */

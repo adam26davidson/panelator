@@ -53,6 +53,8 @@ async function attempt(board: Board, name: string, password: string, portalAt: n
   left.push(...probed.left);
   const probe = probed.outcome;
   const adapter = probe.kind === "joined" ? `adapter=joined chan=${probe.chan}` : probe.kind === "failed" ? `adapter=failed (${probe.text})` : "adapter=unlisted";
+  // The board's lines are read only while a wait reads them: take what it printed during the probe before the join's start.
+  await board.drain();
   const start = board.lines().length;
   const joined: JoinOutcome = await joinPortal(deps, name, password);
   left.push(...joined.left);
@@ -60,6 +62,7 @@ async function attempt(board: Board, name: string, password: string, portalAt: n
   if (joined.kind === "ok") parts.push("join=ok");
   else parts.push(`join=failed step=${joined.step} (${joined.text}; seen ${joined.seen || "none"}; kernel: ${joined.kernel.join(" | ") || "no lines"})`);
   // The board's side: its lines from the start of the join to the first status line after its end.
+  await board.drain();
   const after = await lineIndex(board, STATUS_PATTERN, board.lines().length, board.now() + timeouts_s.status * 1000);
   const side = noDump(board.lines().slice(start, after < 0 ? undefined : after));
   const driver = side.filter(isDriverLine);

@@ -214,7 +214,10 @@ export class FakeSerial implements Serial {
   /** The lengths of the BOOT holds asked of the reader, in milliseconds. */
   holds: number[] = [];
   private rebooted: string[][] = [];
+  /** Puts lines at the front of what the board prints next (the board prints while the harness does something else). */
+  inject = (..._lines: string[]): void => {};
   private session(lines: string[]): SerialSession {
+    this.inject = (...more) => void lines.unshift(...more);
     return {
       nextLine: async (ms) => {
         while (lines[0]?.startsWith("gap:")) {
@@ -447,6 +450,11 @@ export interface NmOptions {
   deleteFails?: boolean;
   /** What journalctl -k prints. */
   kernel?: string;
+  /** journalctl is refused; dmesg's ISO-timestamped output. */
+  journalFails?: boolean;
+  dmesg?: string;
+  /** Called when the portal's connection is brought up (the board prints during the join). */
+  onPortalUp?: () => void;
 }
 
 /** A fake of nmcli and the kernel's log: records every call, and the mode and content of each password file at its use. */
@@ -464,7 +472,8 @@ export class FakeNm {
     const o = this.options;
     const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
     const fail = (stderr: string) => ({ code: 1, stdout: "", stderr });
-    if (cmd === "journalctl") return ok(o.kernel ?? "");
+    if (cmd === "journalctl") return o.journalFails ? fail("not permitted") : ok(o.kernel ?? "");
+    if (cmd === "dmesg") return o.dmesg === undefined ? fail("not permitted") : ok(o.dmesg);
     if (cmd !== "nmcli") return fail("unknown command");
     const [a, b] = args.filter((x) => !x.startsWith("-") && x !== "SSID,FREQ,CHAN,SIGNAL" && x !== "DEVICE,TYPE,STATE" && !/^\d+$/.test(x));
     if (a === "device" && b === "status") return ok(o.device ? `wlan0:wifi:connected\nwlan1:wifi:${o.busy ? "connected" : "disconnected"}\n` : "wlan0:wifi:connected\n");
@@ -489,6 +498,7 @@ export class FakeNm {
         const file = args[pf + 1]!;
         this.files.push({ mode: statSync(file).mode & 0o777, dirMode: statSync(join(file, "..")).mode & 0o777, content: readFileSync(file, "utf8") });
       }
+      if (!name.endsWith("probe")) o.onPortalUp?.();
       const error = name.endsWith("probe") ? o.probeError : o.portalError;
       return error ? fail(error) : ok();
     }

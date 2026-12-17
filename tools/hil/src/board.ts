@@ -49,6 +49,8 @@ export interface Board {
   arrivedAt(index: number): number;
   /** The first line matching `pattern` that arrives (or was read but not yet consumed) within `timeoutMs`, else null. */
   waitForLine(pattern: RegExp, timeoutMs: number): Promise<string | null>;
+  /** Reads every line the board has printed so far into lines(), without waiting for more. */
+  drain(): Promise<void>;
   /** Resets the board and goes on reading its console; absent where the run cannot (spec 224 AC-19). */
   reset?(): Promise<void>;
   /** Holds the BOOT button for `ms` without resetting the board (spec 235 AC-19). */
@@ -114,6 +116,23 @@ export class LiveBoard implements Board {
     return this.times[index]!;
   }
 
+  async drain(): Promise<void> {
+    await this.link.tick();
+    for (;;) {
+      const line = await this.session.nextLine(0);
+      if (line === null) return;
+      this.take(line);
+    }
+  }
+
+  private take(line: string): void {
+    const clean = line.replace(/\r?\n$/, "").replace(/\r$/, "");
+    this.read.push(clean);
+    this.times.push(this.clock.now());
+    // A dump holds what the panel shows, the portal's password among it: never in the log (spec 280 AC-4 b).
+    this.log.add(maskMacs(withheldLine(clean)));
+  }
+
   async waitForLine(pattern: RegExp, timeoutMs: number): Promise<string | null> {
     const deadline = this.clock.now() + timeoutMs;
     for (;;) {
@@ -133,11 +152,7 @@ export class LiveBoard implements Board {
         if (wait < remaining && this.clock.now() - before >= wait) continue;
         return null;
       }
-      const clean = line.replace(/\r?\n$/, "").replace(/\r$/, "");
-      this.read.push(clean);
-      this.times.push(this.clock.now());
-      // A dump holds what the panel shows, the portal's password among it: never in the log (spec 280 AC-4 b).
-      this.log.add(maskMacs(withheldLine(clean)));
+      this.take(line);
     }
   }
 }
