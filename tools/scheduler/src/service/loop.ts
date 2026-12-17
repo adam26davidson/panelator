@@ -5,6 +5,7 @@ import { CLAIM_LABEL, ENDED, HISTORY_ENTRY_MAX, NEEDS_DECISION_LABEL, initialCha
 import {emit} from '../standing/events.ts';
 import { quotaSummary } from "../quota/book.ts";
 import { appendFindings, onFindingsQueued } from "../state/findings.ts";
+import { livenessReleases } from "../events/liveness.ts";
 import { livenessGate } from "../gates/index.ts";
 import { ensureWorktree, uncommittedPatch } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
@@ -441,10 +442,12 @@ export class Scheduler {
     }
     const ghActivity = await d.gh.issueActivityAt(claim.issue).catch(() => claim.last_activity_at);
     const last = ghActivity > claim.last_activity_at ? ghActivity : claim.last_activity_at;
-    const g = livenessGate(last, claim.run_id !== null, d.now(), d.cfg.liveness_hours, d.host!.downtimeMs(last, d.now().getTime()));
+    const now = d.now();
+    const downtimeMs = d.host!.downtimeMs(last, now.getTime());
+    const g = livenessGate(last, claim.run_id !== null, now, d.cfg.liveness_hours, downtimeMs);
     // Spec 023: a waiting claim is not stalled, before or after its reset: each tick starts it or it is queued for a slot, and starting it leaves `waiting`.
     if (g.ok || !expirable(claim) || claim.state.stage === "waiting") return false;
-    await this.#expire(claim);
+    await this.#expire(claim, last, downtimeMs, now);
     return true;
   }
 
@@ -453,10 +456,26 @@ export class Scheduler {
     await d.refreshToken?.().catch((e) => d.log({ kind: "error", error: `token refresh: ${(e as Error).message}` }));
   }
 
-  async #expire(claim: Claim): Promise<void> {
+  async #expire(claim: Claim, lastActivityAt: string, downtimeMs: number, now: Date): Promise<void> {
+    const d = this.#deps;
     const { state, actions } = transition(claim.state, { type: "liveness_expired" });
-    await recordTransition(this.#deps, claim.issue, claim.state, state, "liveness_expired");
-    await applyActions(this.#deps, { ...claim, state }, actions);
+    await recordTransition(d, claim.issue, claim.state, state, "liveness_expired");
+    await applyActions(d, { ...claim, state }, actions);
+    // Spec 282 AC-3: the release is a log line, not a notification.
+    const line = { kind: "liveness-released", issue: claim.issue, stage: claim.state.stage, last_activity_at: lastActivityAt, idle_ms: now.getTime() - Date.parse(lastActivityAt) - downtimeMs, downtime_ms: downtimeMs };
+    d.serviceLog.write(line);
+    // AC-4: a release that recurs is a finding; a store that cannot be read files nothing.
+    try {
+      const releases = livenessReleases(d.paths, d.now());
+      if (releases.length < 2) return;
+      await appendFindings(d.paths, { issue: claim.issue, stage: stuckStage(claim.state), run_id: "liveness", timestamp: d.now().toISOString() }, [{
+        what: `claims were released by liveness ${releases.length} times in 7 days`, where: "tools/scheduler/src/service/loop.ts (liveness)",
+        evidence: [...releases.map((r) => `${r.at} issue #${r.issue ?? "?"} released from ${r.from}`), JSON.stringify(line)].join("\n"),
+        noticed_how: `liveness release of issue #${claim.issue}`,
+      }]);
+    } catch (e) {
+      d.log({ kind: "error", error: `liveness finding: ${(e as Error).message}` });
+    }
   }
 
   /** Step 2 of a tick, for one paused record of an issue not running in this process (AC-13, AC-15, AC-16). True when it resumed the issue into a slot. */

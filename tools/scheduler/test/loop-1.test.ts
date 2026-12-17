@@ -243,14 +243,20 @@ describe("Scheduler.tick", () => {
   }, 30_000);
 
   it("releases a claim with no run and no activity for the liveness window, saving a patch (AC-15)", async () => {
-    const { s, deps, paths, pair, gh, setNow } = await setup(routes([]));
+    const { s, deps, paths, pair, gh, setNow, notifications } = await setup(routes([]));
     const wt = join(pair.worktrees, "issue-7");
     git(pair.repo, "worktree", "add", "-q", "-B", "issue-7", wt, "origin/main");
     writeFileSync(join(wt, "wip.txt"), "wip\n");
     await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "implement" }, worktree: wt, started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T09:00:00Z", run_id: null });
+    // Spec 282 AC-3: 30 minutes of recorded downtime inside the idle time.
+    writeFileSync(paths.host, JSON.stringify({ paused: null, last_seen_at: "2026-10-12T12:30:00Z", downtime: [{ from: "2026-10-12T10:00:00Z", to: "2026-10-12T10:30:00Z", reason: "host" }] }));
     setNow(new Date("2026-10-12T12:30:00Z"));
     const t = await s.tick();
     expect(t.released).toEqual([7]);
+    expect(notifications.filter((n) => n.gate === "liveness")).toEqual([]);
+    expect(serviceRecords(paths).filter((r) => r.kind === "liveness-released")).toEqual([
+      expect.objectContaining({ kind: "liveness-released", issue: 7, stage: "implement", last_activity_at: "2026-10-12T09:00:00Z", idle_ms: 3 * 3600_000, downtime_ms: 1_800_000 }),
+    ]);
     expect(readdirSync(paths.patches)).toHaveLength(1);
     expect(gh.calls.find((c) => c.url === "/repos/o/r/issues/7/comments")).toBeTruthy();
     expect(gh.calls.find((c) => c.method === "DELETE" && c.url.endsWith("/labels/in-progress"))).toBeTruthy();
