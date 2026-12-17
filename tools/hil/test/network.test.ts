@@ -6,7 +6,7 @@ import { LiveBoard, Log, type BoardRelay } from "../src/board.ts";
 import { main } from "../src/cli.ts";
 import type { BoardConfig } from "../src/config.ts";
 import type { LinkProbe } from "../src/link.ts";
-import { flashArgs, nvsArgs, writeImageArgs } from "../src/docker.ts";
+import { dockerNvs, flashArgs, nvsArgs, writeImageArgs } from "../src/docker.ts";
 import { readFlasherArgs } from "../src/flasher-args.ts";
 import { parseNet, parseRelay, parseStatus, parseTasks, parseWifi } from "../src/lines.ts";
 import { netCsv, netFilePath, readNetFile, redactor, secretsOf } from "../src/net-config.ts";
@@ -381,6 +381,18 @@ describe("the commands (AC-16, AC-17)", () => {
     const nvs = nvsArgs("img", "/run/x", "net.csv", "net.bin", 0x6000, "1:2");
     expect(nvs.slice(0, 6)).toEqual(["run", "--rm", "--network", "none", "--user", "1:2"]);
     expect(nvs.slice(-6)).toEqual(["-m", "esp_idf_nvs_partition_gen", "generate", "net.csv", "net.bin", "0x6000"]);
+  });
+
+  it("runs the NVS generator once more when its container fails, and no more than twice", async () => {
+    const codes = [1, 0];
+    const calls: number[] = [];
+    const again = dockerNvs("img", async () => (calls.push(1), { code: codes.shift() ?? 1, output: "" }), "1:2");
+    expect(await again.generate("/d", "net.csv", "net.bin", 0x6000)).toMatchObject({ ok: true });
+    expect(calls).toHaveLength(2);
+    calls.length = 0;
+    const never = dockerNvs("img", async () => (calls.push(1), { code: 1, output: "" }), "1:2");
+    expect(await never.generate("/d", "net.csv", "net.bin", 0x6000)).toMatchObject({ ok: false });
+    expect(calls).toHaveLength(2);
   });
 
   it("start the stub on the rig's address", () => {

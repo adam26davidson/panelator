@@ -48,7 +48,10 @@ export function nvsArgs(image: string, dir: string, csv: string, bin: string, si
 export function dockerNvs(image: string, exec: Exec = dockerExec, user = `${process.getuid!()}:${process.getgid!()}`): NvsGenerator {
   return {
     async generate(dir, csv, bin, size) {
-      const r = await exec(nvsArgs(image, dir, csv, bin, size, user), 60_000);
+      // Once more on a failure: a container that starts while the laptop builds or flashes can time out or fail to start,
+      // and the same call succeeds a moment later; a CSV the generator rejects fails both times.
+      let r = await exec(nvsArgs(image, dir, csv, bin, size, user), 60_000);
+      if (r.code !== 0) r = await exec(nvsArgs(image, dir, csv, bin, size, user), 60_000);
       return { ok: r.code === 0, output: r.output };
     },
   };
