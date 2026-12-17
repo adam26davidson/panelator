@@ -139,7 +139,7 @@ run instead, so the fix stage still sees the failing command's output.
   Across all jobs there is exactly one step of each of the three
   typecheck and lint `run`s above.
 
-- AC-3. Amended by [278-web-checks-run-in-their-own-group](../278-web-checks-run-in-their-own-group/spec.md) AC-1: with the variable unset or empty a third project, `web`, runs `web/checks.test.ts` in a group after the other two, and `tools/scheduler/test/helpers/suite-projects.ts` builds the projects of every part. **The suite's parts.** Given `vitest.config.ts` and the
+- AC-3. Amended by [278-web-checks-run-in-their-own-group](../278-web-checks-run-in-their-own-group/spec.md) AC-1: with the variable unset or empty a third project, `web`, runs `web/checks.test.ts` in a group after the other two, no project of any part has a `globalSetup` because the configuration declares it once for all of them, and `tools/scheduler/test/helpers/suite-projects.ts` builds the projects of every part. **The suite's parts.** Given `vitest.config.ts` and the
   environment variable `PANELATOR_TEST_PART`:
   - unset or empty: the configuration is the one on `main` (the projects
     `tests` and `after`, their `include`, `exclude`, `globalSetup` and
