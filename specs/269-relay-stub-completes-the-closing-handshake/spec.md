@@ -133,15 +133,17 @@ shorten or lengthen; neither is a command-line option.
 - AC-5. **Tested where it is built.** The crate's tests, run by `cargo
   nextest run` with real sockets on loopback, certificates from the
   `gen-cert` code and a WebSocket client that trusts only that CA, as spec
-  111 AC-17 asks, cover:
+  111 AC-17 asks, cover the cases below. For AC-1 and AC-2, an end of file
+  includes the client's `UnexpectedEof` when TLS ends without `close_notify`;
+  that is not a reset. Resets and all other errors fail the tests.
   - AC-1: a client sends a close with status 1000 and then reads, and gets a
-    close frame with status 1000 before the stream ends without an error; a
+    close frame with status 1000 before the stream ends at EOF with no reset; a
     client sends a close with no status and gets a close with no status; in
     both, `disconnected` has reason `peer_closed`.
   - AC-2: a client sends a text frame followed at once, without reading, by
     at least 32 binary frames of 1024 bytes each, then reads: it gets a close
     frame with status 1003, its library echoes it, and its stream then ends
-    with no I/O error (no reset); the same with an oversized binary frame
+    at EOF with no reset; the same with an oversized binary frame
     (1009) in place of the text frame. A client that reads the stub's close
     and never echoes it sees the connection end, and `disconnected` is
     emitted, within a bound of the close grace plus the close wait plus a
