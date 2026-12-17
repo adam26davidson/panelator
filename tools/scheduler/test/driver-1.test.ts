@@ -14,7 +14,7 @@ import { applyActions, CHARTER_REVERT_LINE, CLOSING_KEYWORD, designTop, step, ty
 import { agentsDir } from "../src/config.ts";
 import { readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { statePaths } from "../src/state/paths.ts";
-import { writeLedger } from "../src/state/ledger.ts";
+import { readLedger, writeLedger } from "../src/state/ledger.ts";
 import { appendQuestionLog } from "../src/state/questions.ts";
 import type { Question } from "../src/types.ts";
 import type { Route } from "./helpers/mock-github.ts";
@@ -174,7 +174,77 @@ describe("driver: a branch left on origin by a failed attempt (final review T2)"
     await step(t.deps, c);
     expect(t.adapter.heads).toEqual(["spec-7"]);
     expect(originHas(pair, "spec-7")).toBe(false);
+    // Spec 284 AC-1: a branch with nothing origin/main lacks and no open PR records nothing.
+    expect((await readClaim(t.paths, 7))!.state.droppedWork).toEqual([]);
+    expect((await readLedger(t.paths, 7))?.droppedWork).toBeUndefined();
   }, 60_000);
+
+  describe("spec 284: the cleanup records what it drops (AC-1, AC-3)", () => {
+    const routesWith = (state: { pair?: ReturnType<typeof repoPair> }, prs: number[], over: Route[] = []) => (sha: string): Route[] => [
+      ...over,
+      { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => ({ body: url.searchParams.get("head") === "o:issue-7" && url.searchParams.get("state") === "open" ? prs.map((number) => ({ number })) : [] }) },
+      { method: "DELETE", path: /^\/repos\/o\/r\/git\/refs\/heads\/(.+)$/, reply: (m) => { git(state.pair!.origin, "update-ref", "-d", `refs/heads/${decodeURIComponent(m[1])}`); return { status: 204, body: null }; } },
+      ...ghRoutes(sha),
+    ];
+    const stale = (state: { pair?: ReturnType<typeof repoPair> }) => (p: ReturnType<typeof repoPair>) => { state.pair = p; leaveStaleBranch(p); };
+
+    it("records an entry with the PR, the head and the patch, and tells the stage in held_work", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const t = await setup(() => ({ implement: [] }), routesWith(state, [9]), stale(state));
+      const staleHead = git(state.pair!.origin, "rev-parse", "refs/heads/issue-7").trim();
+      const c = at(t.claim, { stage: "implement", plan: plan as never });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      const saved = readdirSync(t.paths.patches).filter((f) => f.includes("stale-branch"));
+      const entry = (await readClaim(t.paths, 7))!.state.droppedWork;
+      expect(entry).toHaveLength(1);
+      expect(entry[0]).toMatchObject({ branch: "issue-7", head: staleHead, prs: [9] });
+      expect(entry[0].patch).toContain(saved[0]);
+      expect((await readLedger(t.paths, 7))!.droppedWork).toEqual(entry);
+      const text = inputOf(t.paths, "7-implement-").held_work!;
+      expect(text).toContain(`An earlier run left issue-7 at ${staleHead} on origin, and the scheduler's cleanup dropped it on ${entry[0].at}. It closed PR #9 from it; the commits stay on origin at refs/pull/9/head. Its commits are saved as a patch at ${entry[0].patch} on this machine.`);
+      expect(text).toContain("This is work of this issue from an attempt that failed or a chain that was abandoned. Read it as reference where your plan or task covers the same ground; the history says what failed.");
+    }, 60_000);
+
+    it("records an entry with a patch and no PR, and says so when no patch was saved", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const t = await setup(() => ({ implement: [] }), routesWith(state, []), stale(state));
+      const c = at(t.claim, { stage: "implement", plan: plan as never });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      const [entry] = (await readClaim(t.paths, 7))!.state.droppedWork;
+      expect(entry).toMatchObject({ branch: "issue-7", prs: [] });
+      expect(entry.patch).toEqual(expect.stringContaining("stale-branch"));
+      expect(inputOf(t.paths, "7-implement-").held_work).not.toContain("It closed PR");
+    }, 60_000);
+
+    it("a failed lookup of the open PRs records prs: [] and a refused closing leaves the entry in the claim file and the ledger", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const t = await setup(() => ({ implement: [] }), routesWith(state, [9], [{ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => url.searchParams.get("head") === "o:issue-7" ? { status: 500, body: { message: "boom" } } : { body: [] } }]), stale(state));
+      const c = at(t.claim, { stage: "implement", plan: plan as never });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect((await readClaim(t.paths, 7))!.state.droppedWork).toMatchObject([{ branch: "issue-7", prs: [] }]);
+
+      const state2: { pair?: ReturnType<typeof repoPair> } = {};
+      const refuse: Route = { method: "PATCH", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ status: 500, body: { message: "no" } }) };
+      const t2 = await setup(() => ({ implement: [] }), routesWith(state2, [9], [refuse]), stale(state2));
+      const c2 = at(t2.claim, { stage: "implement", plan: plan as never });
+      await writeClaim(t2.paths, c2);
+      await step(t2.deps, c2).catch(() => undefined);
+      expect((await readClaim(t2.paths, 7))!.state.droppedWork).toMatchObject([{ branch: "issue-7", prs: [9] }]);
+      expect((await readLedger(t2.paths, 7))!.droppedWork).toMatchObject([{ branch: "issue-7", prs: [9] }]);
+    }, 120_000);
+
+    it("names no dropped work beside a PR bound, and none of another branch", async () => {
+      const t = await setup(() => ({ implement: [] }));
+      const entry = (branch: string) => ({ branch, head: "a".repeat(40), prs: [9], patch: "/p", at: "2026-12-01T00:00:00.000Z" });
+      const c = at(t.claim, { stage: "implement", plan: plan as never, droppedWork: [entry("spec-7")] });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-implement-").held_work).toBeUndefined();
+    }, 60_000);
+  });
 });
 describe("driver: quota (spec 013)", () => {
   const SESSION = "You've hit your session limit · resets 8:10am (Europe/Berlin)";
