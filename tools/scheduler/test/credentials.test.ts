@@ -227,8 +227,8 @@ describe("cred set and cred check (AC-3, AC-5, AC-10, AC-11)", () => {
     writeFileSync(t.ctx.credentials!.configPaths["github-app-key"], keys.priv);
     const imported = await t.cred("import", undefined);
     expect(imported.exitCode).toBe(0);
-    expect(imported.lines.join("\n")).toContain(`${t.ctx.credentials!.configPaths["github-app-key"]}: safe to delete after the service has restarted; the scheduler reminds you while it remains`);
-    expect(imported.lines.join("\n")).toContain(`${t.ctx.credentials!.configPaths["telegram-bot"]}: safe to delete after the service has restarted; the scheduler reminds you while it remains`);
+    expect(imported.lines.join("\n")).toContain(`${t.ctx.credentials!.configPaths["github-app-key"]}: safe to delete after the service has restarted; the scheduler tells you once while it remains`);
+    expect(imported.lines.join("\n")).toContain(`${t.ctx.credentials!.configPaths["telegram-bot"]}: safe to delete after the service has restarted; the scheduler tells you once while it remains`);
     expect(imported.lines.join("\n")).not.toContain("still read by the Telegram poller");
     expect((await t.store.readIndex())["github-app-key"].set_by).toBe("import");
     expect((await t.cred("remove", "telegram-bot")).lines).toEqual(["telegram-bot: removed"]);
