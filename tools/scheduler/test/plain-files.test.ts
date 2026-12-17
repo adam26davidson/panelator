@@ -47,36 +47,58 @@ async function setup(fromStore: string[] = ["github-app-key", "telegram-bot"]) {
 }
 
 describe("checkPlainFiles (spec 072 AC-3 to AC-6)", () => {
-  it("sends once naming both, then not within the week or after a restart, then weekly", async () => {
+  it("sends once naming both, and not again at 0, 1 hour, 8 or 30 days or after a restart (spec 282 AC-5)", async () => {
     const t = await setup();
     await checkPlainFiles(t.mk());
     expect(t.notes.map((n) => n.text)).toHaveLength(1);
-    expect(t.notes.map((n) => n.text)[0]).toContain(`- ${t.paths["github-app-key"]} (github-app-key)\n- ${t.paths["telegram-bot"]} (telegram-bot)\nDelete them by hand; this reminder repeats weekly while one remains.`);
+    expect(t.notes.map((n) => n.text)[0]).toContain(`- ${t.paths["github-app-key"]} (github-app-key)\n- ${t.paths["telegram-bot"]} (telegram-bot)\nDelete them by hand; this notice is not repeated.`);
     expect(t.notes).toEqual([{ issue: 0, gate: "credential", label: "plain-files", text: t.notes.map((n) => n.text)[0] }]);
     expect(JSON.parse(readFileSync(t.sp.plainFilesReminder, "utf8")).files).toHaveLength(2);
     t.advance(3_600_000);
     await checkPlainFiles(t.mk());
     await checkPlainFiles(t.mk());
-    expect(t.notes.map((n) => n.text)).toHaveLength(1);
-    t.advance(7 * DAY);
-    await checkPlainFiles(t.mk());
-    expect(t.notes.map((n) => n.text)).toHaveLength(2);
-    expect(existsSync(t.sp.findingsQueue)).toBe(false);
-  });
-  it("names only the remaining file, and removes the state once both are gone", async () => {
-    const t = await setup();
-    await checkPlainFiles(t.mk());
-    const { rmSync } = await import("node:fs");
-    rmSync(t.paths["github-app-key"]);
     t.advance(8 * DAY);
     await checkPlainFiles(t.mk());
-    expect(t.notes.map((n) => n.text)[1]).toContain("telegram.json");
-    expect(t.notes.map((n) => n.text)[1]).not.toContain("app.pem");
-    rmSync(t.paths["telegram-bot"]);
+    t.advance(22 * DAY);
+    await checkPlainFiles(t.mk());
+    expect(t.notes).toHaveLength(1);
+    expect(existsSync(t.sp.findingsQueue)).toBe(false);
+  });
+  it("a second file appearing is told once more, and the state is removed once both are gone", async () => {
+    const t = await setup();
+    const { rmSync } = await import("node:fs");
+    rmSync(t.paths["github-app-key"]);
+    await checkPlainFiles(t.mk());
+    expect(t.notes.map((n) => n.text)[0]).toContain("telegram.json");
+    expect(t.notes.map((n) => n.text)[0]).not.toContain("app.pem");
+    writeFileSync(t.paths["github-app-key"], "x");
     t.advance(DAY);
     await checkPlainFiles(t.mk());
-    expect(t.notes.map((n) => n.text)).toHaveLength(2);
+    expect(t.notes).toHaveLength(2);
+    expect(t.notes.map((n) => n.text)[1]).toContain("app.pem");
+    rmSync(t.paths["telegram-bot"]);
+    rmSync(t.paths["github-app-key"]);
+    await checkPlainFiles(t.mk());
+    expect(t.notes).toHaveLength(2);
     expect(existsSync(t.sp.plainFilesReminder)).toBe(false);
+    writeFileSync(t.paths["telegram-bot"], "y");
+    await checkPlainFiles(t.mk());
+    expect(t.notes).toHaveLength(3);
+  });
+  it("a state file from before spec 282 that names every file sends nothing, whatever its sent_at", async () => {
+    const t = await setup();
+    writeFileSync(t.sp.plainFilesReminder, JSON.stringify({ sent_at: "2026-01-01T00:00:00Z", files: [t.paths["github-app-key"], t.paths["telegram-bot"]] }) + "\n");
+    await checkPlainFiles(t.mk());
+    expect(t.notes).toEqual([]);
+  });
+  it("logs plain-files-remain on the first check only, and not when a notice was due", async () => {
+    const t = await setup();
+    await checkPlainFiles({ ...t.mk(), first: true });
+    expect(t.logs).toEqual([]);
+    await checkPlainFiles({ ...t.mk(), first: true });
+    expect(t.logs).toEqual([{ kind: "plain-files-remain", files: [t.paths["github-app-key"], t.paths["telegram-bot"]] }]);
+    await checkPlainFiles({ ...t.mk(), first: false });
+    expect(t.logs).toHaveLength(1);
   });
   it("does not name a credential the process read from its file, an entry removed from the index, or a directory", async () => {
     const t = await setup(["github-app-key"]);
@@ -100,7 +122,7 @@ describe("checkPlainFiles (spec 072 AC-3 to AC-6)", () => {
     await checkPlainFiles(t.mk());
     expect(t.notes).toHaveLength(2);
   });
-  it("counts only a reminder the chat took or will take toward the week (AC-3)", async () => {
+  it("counts only a notice the chat took or will take as sent (AC-3)", async () => {
     const t = await setup();
     t.setResult({ channel: "log" });
     await checkPlainFiles(t.mk());
@@ -112,6 +134,9 @@ describe("checkPlainFiles (spec 072 AC-3 to AC-6)", () => {
     t.setResult({ channel: "telegram" });
     await checkPlainFiles(t.mk());
     expect(existsSync(t.sp.plainFilesReminder)).toBe(true);
+    expect(t.notes).toHaveLength(3);
+    await checkPlainFiles(t.mk());
+    expect(t.notes).toHaveLength(3);
     const v = await setup();
     v.setResult(undefined);
     await checkPlainFiles(v.mk());

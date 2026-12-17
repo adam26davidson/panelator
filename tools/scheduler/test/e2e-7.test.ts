@@ -235,7 +235,7 @@ describe("end to end: a check failing outside the PR's scope waits for main (spe
     expect(queued(w)[0].finding).toMatchObject({ what: "required check test fails on a spec PR for a cause outside its scope", where: expect.stringContaining("origin/main"), stops_pipeline: true });
     expect(w.comments.filter((c) => c.body.includes("outside its scope"))).toHaveLength(1);
     expect(w.comments[0].body).not.toContain("@");
-    expect(w.notifications.map((n) => n.gate)).toEqual(["infra"]);
+    expect(w.notifications).toEqual([]);
     expect(w.labels.has("in-progress")).toBe(true);
     expect(w.prs.get(12)!.state).toBe("open");
     expect(w.rerequested).toEqual([]);

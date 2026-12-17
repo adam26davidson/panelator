@@ -506,6 +506,12 @@ describe("console schemas (spec 051)", () => {
     expect(validate("console-change", { id: 1, at: "t", by: "me", kind: "k", args: {}, extra: 1 }).ok).toBe(false);
     const snap = { generated_at: "t", repo: "a/b", tick_s: 45, questions: [], current: [], next_tick_at: null, up_next: [], tiles: { merged_per_week: null, issue_to_merge_days: null, rework_per_merge: null, aws: { actual_usd: null, forecast_usd: null, cap_usd: null } }, metrics: null, actions: [], agents: [], parameters: [], changes: [] };
     expect(validate("console-state", snap).ok).toBe(true);
+    // Spec 282 AC-2: `blocked` is optional and strict.
+    const entry = { issue: 1, title: "", track: "spec", pr: 2, since: "t", kind: "paths", waits_on: "a", blocks: 0 };
+    expect(validate("console-state", { ...snap, blocked: [] }).ok).toBe(true);
+    expect(validate("console-state", { ...snap, blocked: [{ ...entry, ended_at: "t" }] }).ok).toBe(true);
+    expect(validate("console-state", { ...snap, blocked: [{ ...entry, extra: 1 }] }).ok).toBe(false);
+    expect(validate("console-state", { ...snap, blocked: [{ ...entry, kind: "other" }] }).ok).toBe(false);
   });
   it("accepts a snapshot with trimmed, rejects an unknown key inside it (spec 219 AC-2)", () => {
     const snap = { generated_at: "t", repo: "a/b", tick_s: 45, questions: [], current: [], next_tick_at: null, up_next: [], tiles: { merged_per_week: null, issue_to_merge_days: null, rework_per_merge: null, aws: { actual_usd: null, forecast_usd: null, cap_usd: null } }, metrics: null, actions: [], agents: [], parameters: [], changes: [] };

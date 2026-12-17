@@ -536,19 +536,20 @@ describe("chain: merge, rebase, liveness, postpone", () => {
     expect(r.actions[0].type).toBe("comment");
     expect(r.actions).toContainEqual({ type: "release", reason: "liveness expired", savePatch: true });
     expect(r.actions.filter((a) => a.type === "comment")).toHaveLength(1);
-    const notifies = r.actions.filter((a) => a.type === "notify");
-    expect(notifies).toHaveLength(1);
-    expect(notifies[0]).toMatchObject({ gate: "liveness", label: "" });
+    // Spec 282 AC-3: a liveness release sends no notification; a chain_error release still does.
+    expect(r.actions.some((a) => a.type === "notify")).toBe(false);
+    const errored = transition(at("implement"), { type: "chain_error", error: "boom" });
+    expect(errored.actions.filter((a) => a.type === "notify")).toHaveLength(1);
     expect(r.actions.some((a) => a.type === "close_pr" || a.type === "delete_branch")).toBe(false);
   });
   it("liveness on the spec track closes the spec PR, or deletes spec-<issue> without one (AC-21)", () => {
     const withPr = transition(at("verify", { track: "spec", pr: { number: 12, head_sha: "c".repeat(40) } }), { type: "liveness_expired" });
     expect(withPr.actions[0]).toEqual({ type: "close_pr", pr: 12, branch: "spec-1", comment: expect.any(String) });
-    expect(types(withPr.actions)).toEqual(["close_pr", "comment", "label", "notify", "release"]);
+    expect(types(withPr.actions)).toEqual(["close_pr", "comment", "label", "release"]);
     expect(withPr.state.stage).toBe("released");
     const without = transition(at("spec", { track: "spec" }), { type: "liveness_expired" });
     expect(without.actions[0]).toEqual({ type: "delete_branch", branch: "spec-1" });
-    expect(types(without.actions)).toEqual(["delete_branch", "comment", "label", "notify", "release"]);
+    expect(types(without.actions)).toEqual(["delete_branch", "comment", "label", "release"]);
   });
   it("liveness on the spec track also closes a parked issue PR (AC-21, AC-18)", () => {
     const r = transition(at("review", { track: "spec", pr: { number: 12, head_sha: "c".repeat(40) }, parkedPr: pr3 }), { type: "liveness_expired" });
@@ -556,7 +557,7 @@ describe("chain: merge, rebase, liveness, postpone", () => {
       { type: "close_pr", pr: 12, branch: "spec-1", comment: expect.any(String) },
       { type: "close_pr", pr: 3, branch: "issue-1", comment: expect.any(String) },
     ]);
-    expect(types(r.actions)).toEqual(["close_pr", "close_pr", "comment", "label", "notify", "release"]);
+    expect(types(r.actions)).toEqual(["close_pr", "close_pr", "comment", "label", "release"]);
     expect(r.state).toMatchObject({ stage: "released", pr: null, parkedPr: null });
     const noSpecPr = transition(at("spec", { track: "spec", parkedPr: pr3 }), { type: "liveness_expired" });
     expect(noSpecPr.actions.slice(0, 2)).toEqual([
@@ -1864,15 +1865,14 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
   const verifying = (track: "issue" | "spec" | "design", over: Partial<ChainState> = {}) => at("verify", { track, pr: pr8, ...over });
   const failedEvent = (over: Partial<Extract<ChainEvent, { type: "checks" }>> = {}): ChainEvent => ({ type: "checks", status: "failed", log: failedLog, sensitive: false, at: AT, failedId: 41, ...over });
 
-  it("AC-2: main red on the same check blocks a spec or design PR without a fix, with finding, comment, notify and block in order", () => {
+  it("AC-2: main red on the same check blocks a spec or design PR without a fix, with finding, comment and block in order, and no notification (spec 282 AC-1)", () => {
     for (const track of ["spec", "design"] as const) {
       const r = transition(verifying(track), failedEvent({ main: { sha, failed: ["test"] } }));
       expect(r.state).toMatchObject({ stage: "blocked", fixes: 0, specRescues: 0, rescues: 0, blocked: { on: { kind: "main_green", check: "test", main_sha: sha }, check: "test", blocks: 1 } });
-      expect(types(r.actions)).toEqual(["finding", "comment", "notify", "block"]);
+      expect(types(r.actions)).toEqual(["finding", "comment", "block"]);
       expect(r.actions[0]).toMatchObject({ type: "finding", finding: { what: `required check test fails on a ${track} PR for a cause outside its scope`, where: `origin/main ${sha}`, noticed_how: `verify of PR #8 on the ${track} track`, stops_pipeline: true } });
       expect(r.actions[1]).toMatchObject({ text: expect.not.stringContaining("@") });
-      expect(r.actions[2]).toMatchObject({ gate: "infra" });
-      expect(r.actions[3]).toEqual({ type: "block", condition: { kind: "main_green", check: "test", main_sha: sha } });
+      expect(r.actions[2]).toEqual({ type: "block", condition: { kind: "main_green", check: "test", main_sha: sha } });
       expect(r.state.history.slice(-2)).toEqual([expect.stringContaining("A required check failed:\ntest\nFAIL"), `check test also fails on origin/main ${sha}; blocked until main is green on it`]);
     }
   });
@@ -1921,7 +1921,7 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
     for (const track of ["spec", "design"] as const) {
       const last = transition(verifying(track, spent(MAX_BLOCKS - 1)), failedEvent(red));
       expect(last.state).toMatchObject({ stage: "blocked", blocked: { blocks: MAX_BLOCKS } });
-      expect(types(last.actions)).toEqual(["finding", "comment", "notify", "block"]);
+      expect(types(last.actions)).toEqual(["finding", "comment", "block"]);
       expect(last.state.history.at(-1)).toBe(`check test also fails on origin/main ${sha}; blocked until main is green on it`);
       const resumed = transition(last.state, { type: "unblocked", main_sha: "8".repeat(40) }).state;
       const next = transition(resumed, failedEvent(red));
@@ -1972,7 +1972,7 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
     const r = transition(fixing("spec", { specRescues: 1 }), verdict());
     expect(r.state).toMatchObject({ stage: "blocked", fixes: 0, specRescues: 0, rescueRun: false, blocked: { on: { kind: "paths", paths: [".github/workflows/ci.yml"], main_sha: sha }, blocks: 1 } });
     expect(r.state.history.slice(-2)).toEqual(["fix: cause outside the PR's scope: chromium is missing on the runner (paths: .github/workflows/ci.yml)", "block: returned 1 fixes and the rescue spent on main's failure"]);
-    expect(types(r.actions)).toEqual(["finding", "comment", "notify", "block"]);
+    expect(types(r.actions)).toEqual(["finding", "comment", "block"]);
     expect(r.actions[0]).toMatchObject({ finding: { where: ".github/workflows/ci.yml", evidence: expect.stringContaining("chromium is missing") } });
   });
 

@@ -212,6 +212,58 @@
         }
       }
     },
+    "blocked": {
+      "type": "array",
+      "description": "Spec 282 AC-2: issues blocked on main, a path or the test board, oldest first. Optional: a snapshot from before spec 282 stays valid.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "issue",
+          "title",
+          "track",
+          "pr",
+          "since",
+          "kind",
+          "waits_on",
+          "blocks"
+        ],
+        "properties": {
+          "issue": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          },
+          "pr": {
+            "type": "integer"
+          },
+          "since": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "main_green",
+              "paths",
+              "board"
+            ]
+          },
+          "waits_on": {
+            "type": "string"
+          },
+          "blocks": {
+            "type": "integer"
+          },
+          "ended_at": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "tiles": {
       "type": "object",
       "additionalProperties": false,

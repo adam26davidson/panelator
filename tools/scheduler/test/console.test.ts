@@ -10,6 +10,8 @@ import { ANSWERED_QUESTIONS_KEPT, buildConsoleState, fitSnapshot, SNAPSHOT_MAX_B
 import { ParameterStore } from "../src/parameters/store.ts";
 import { validate } from "../src/schema/validate.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
+import { writeBlocked as writeBlockedRecord } from "../src/state/blocked.ts";
+import { initialChainState as blockedChainState } from "../src/chain/machine.ts";
 
 export async function consoleCtx() {
   const dir = mkdtempSync(join(tmpdir(), "console-"));
@@ -1150,4 +1152,48 @@ describe("console check (spec 129 AC-4)", () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("no console URL");
   }, 30_000);
+});
+
+describe("buildConsoleState: blocked (spec 282 AC-2)", () => {
+  const sha = "a".repeat(40);
+  const rec = (issue: number, since: string, condition: Parameters<typeof writeBlockedRecord>[1]["condition"], extra: object = {}, blocks?: number) => ({
+    issue, state: { ...blockedChainState(issue), stage: "blocked" as const, track: "spec" as const, ...(blocks === undefined ? {} : { blocked: { on: condition, since, check: null, main_sha: null, blocks } }) },
+    worktree: "/w", since, condition, pr: { number: 100 + issue, head_sha: sha }, ...extra,
+  });
+
+  it("is [] with no record", async () => {
+    const { base } = await consoleCtx();
+    const s = await buildConsoleState(base);
+    expect(s.blocked).toEqual([]);
+    expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+
+  it("carries one entry per record, oldest first, with waits_on for each kind", async () => {
+    const { base, paths } = await consoleCtx();
+    await writeBlockedRecord(paths, rec(3, "2026-11-22T08:00:00Z", { kind: "board", main_sha: sha }));
+    await writeBlockedRecord(paths, rec(1, "2026-11-22T07:00:00Z", { kind: "main_green", check: "test", main_sha: sha }, {}, 2));
+    await writeBlockedRecord(paths, rec(2, "2026-11-22T07:30:00Z", { kind: "paths", paths: ["a.yml", "b.yml"], main_sha: sha }, { ended: { at: "2026-11-22T09:00:00Z", main_sha: sha } }, 1));
+    const s = await buildConsoleState({ ...base, issues: () => new Map([[1, { title: "One", class: "tooling" }]]) });
+    expect(s.blocked).toEqual([
+      { issue: 1, title: "One", track: "spec", pr: 101, since: "2026-11-22T07:00:00Z", kind: "main_green", waits_on: "test", blocks: 2 },
+      { issue: 2, title: "", track: "spec", pr: 102, since: "2026-11-22T07:30:00Z", kind: "paths", waits_on: "a.yml, b.yml", blocks: 1, ended_at: "2026-11-22T09:00:00Z" },
+      { issue: 3, title: "", track: "spec", pr: 103, since: "2026-11-22T08:00:00Z", kind: "board", waits_on: "test board", blocks: 0 },
+    ]);
+    expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+
+  it("is [] when a record cannot be read", async () => {
+    const { base, paths } = await consoleCtx();
+    writeFileSync(join(paths.blocked, "5.json"), "{ not json");
+    expect((await buildConsoleState(base)).blocked).toEqual([]);
+  });
+
+  it("is never cut by fitSnapshot", async () => {
+    const { base, paths } = await consoleCtx();
+    await writeBlockedRecord(paths, rec(1, "2026-11-22T07:00:00Z", { kind: "main_green", check: "test", main_sha: sha }));
+    const s = await buildConsoleState(base);
+    const big = { ...s, actions: Array.from({ length: 50 }, (_, i) => ({ id: i, pad: "x".repeat(100) })) };
+    const cut = fitSnapshot(big, 2000);
+    expect(cut.blocked).toEqual(s.blocked);
+  });
 });

@@ -808,7 +808,6 @@ function block(state: ChainState, condition: Exclude<BlockCondition, { kind: "bo
       },
       // Spec 070 AC-3: no check failed here, so the comment says what is missing.
       { type: "comment", text: (own ? `This PR changes firmware and cannot be tested on the board yet: ${own.where} does not exist on its branch. The PR stays open; the chain waits for main to gain it, then rebases the PR and verifies again. This has been filed as a finding.` : text + latest).replaceAll("@", "(at)") },
-      { type: "notify", gate: "infra", label: "", text: `Issue #${state.issue}: the ${track} PR waits for main (${where}).` },
       { type: "block", condition, ...(cause ? { cause } : {}) },
     ],
   };
@@ -1034,7 +1033,7 @@ function answered(state: ChainState, event: Extract<ChainEvent, { type: "answere
  * A release (liveness, C7 chain errors). AC-21: a released spec track frees `spec-<issue>` for the next spec PR, and a
  * parked issue PR is closed so the next claim can open `issue-<issue>`. An unrecorded answer stays in the ledger (T4).
  */
-function releaseClaim(state: ChainState, why: string, text: string, gate: string, reason: string, extra: Action[] = []): Step {
+function releaseClaim(state: ChainState, why: string, text: string, gate: string | null, reason: string, extra: Action[] = []): Step {
   const closeComment = `Closed by the scheduler: the claim was released ${why}.`;
   const closes: Action[] = [];
   if (state.track !== "issue") {
@@ -1048,7 +1047,7 @@ function releaseClaim(state: ChainState, why: string, text: string, gate: string
       { type: "comment", text },
       { type: "label", add: [], remove: [CLAIM_LABEL] },
       ...extra,
-      { type: "notify", gate, label: "", text },
+      ...(gate ? [{ type: "notify" as const, gate, label: "", text }] : []),
       { type: "release", reason, savePatch: true },
     ],
   };
@@ -1115,7 +1114,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
     if (ENDED.includes(state.stage)) invalid(state, event);
     if (event.type === "chain_error") return chainError(state, event.error);
     const text = "Claim released: no run in flight and no activity for the liveness window. Uncommitted work was saved as a patch in the scheduler state directory.";
-    return releaseClaim(state, "by liveness", text, "liveness", "liveness expired");
+    return releaseClaim(state, "by liveness", text, null, "liveness expired");
   }
   if (event.type === "rebase_conflict") {
     if (!["plan", "implement", "review", "fix", "verify", "merge"].includes(state.stage)) invalid(state, event);
