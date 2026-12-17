@@ -1883,6 +1883,24 @@ describe("driver: a stage that asks a question keeps its work (spec 011)", () =>
       expect(text).toContain("This chain's plan is new; read the earlier work as reference where the plan covers the same ground.");
     }, 60_000);
 
+    it("spec 284 AC-3: the pointer is followed by the dropped entries newest first and the closing line; a kept hold names none", async () => {
+      const t = await setup(() => ({ spec: [] }));
+      const d = (head: string, prs: number[], patch: string | null, at: string) => ({ branch: "spec-7", head, prs, patch, at });
+      const c = at(t.claim, { stage: "spec", track: "spec", specMode: "write", closedWork: [{ pr: 4, branch: "spec-7", head: "3".repeat(40), patch: null, at: "2026-11-20T10:00:00.000Z" }],
+        droppedWork: [d("1".repeat(40), [5, 6], "/p/a.patch", "2026-12-01T00:00:00.000Z"), d("2".repeat(40), [], null, "2026-12-02T00:00:00.000Z"), { ...d("9".repeat(40), [8], "/p/z", "2026-12-03T00:00:00.000Z"), branch: "design-7" }] });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      const text = inputOf(t.paths, "7-spec-").held_work!;
+      const parts = text.split("\n\n");
+      expect(parts[0]).toContain("The earlier chain's PR #4 (spec-7 at ");
+      expect(parts[1].split("\n")).toEqual([
+        `An earlier run left spec-7 at ${"2".repeat(40)} on origin, and the scheduler's cleanup dropped it on 2026-12-02T00:00:00.000Z. No patch of it was saved.`,
+        `An earlier run left spec-7 at ${"1".repeat(40)} on origin, and the scheduler's cleanup dropped it on 2026-12-01T00:00:00.000Z. It closed PR #5, #6 from it; the commits stay on origin at refs/pull/5/head, refs/pull/6/head. Its commits are saved as a patch at /p/a.patch on this machine.`,
+      ]);
+      expect(parts[2]).toBe("This is work of this issue that no run was told to continue: a failed attempt's, or a chain that was abandoned. The history and the issue's comments say what failed. Read it, check it against the issue, its parent design and main as it is now, and reuse what holds instead of writing it again.");
+      expect(text).not.toContain("design-7");
+    }, 60_000);
+
     it("a stage with a PR bound gets no pointer (AC-4)", async () => {
       const state: { pair?: ReturnType<typeof repoPair> } = {};
       const t = await setup(() => ({ fix: [] }), prRoutes(state), (p, wt) => {
