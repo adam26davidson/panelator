@@ -195,7 +195,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
 
 **The portal**
 
-- AC-6. Amended by [246-hil-provision-claim-push](../246-hil-provision-claim-push/spec.md) AC-3: an image built with `PANELATOR_FRAME_DUMP` prints, when asked, a frame that may show the portal's password. **The access point** (amending spec 182 AC-3). When networking
+- AC-6. Amended by [280-hil-portal-screen](../280-hil-portal-screen/spec.md) AC-2: an image built with `PANELATOR_FRAME_DUMP` prints, when asked, a frame that may show the portal's password. **The access point** (amending spec 182 AC-3). When networking
   starts and the net line is `config=missing` or `config=invalid
   key=<key>`, then, where spec 182 started no networking, the board starts
   the portal: WiFi in access point and station mode; an access point named
@@ -351,7 +351,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
 
 **Lines, trust and cores**
 
-- AC-14. Amended by [246-hil-provision-claim-push](../246-hil-provision-claim-push/spec.md) AC-3: an image built with `PANELATOR_FRAME_DUMP` prints, when asked, the panel's frame, which may show the portal's password, the claim code and the board's name. **Lines are portable texts,** written by portable formatters with
+- AC-14. Amended by [280-hil-portal-screen](../280-hil-portal-screen/spec.md) AC-2: an image built with `PANELATOR_FRAME_DUMP` prints, when asked, the panel's frame, which may show the portal's password, the claim code and the board's name. **Lines are portable texts,** written by portable formatters with
   host tests, like spec 182 AC-11's:
 
   ```
