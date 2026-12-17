@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
@@ -272,8 +272,11 @@ export class FakeFlasher implements Flasher {
   }
   extras: (ExtraImage | undefined)[] = [];
   written: ExtraImage[] = [];
+  /** What each written image file held at the write; null for a file that was not there. */
+  writtenBytes: (string | null)[] = [];
   async writeImage(_port: string, image: ExtraImage): Promise<ToolResult> {
     this.written.push(image);
+    this.writtenBytes.push(existsSync(image.file) ? readFileSync(image.file, "utf8") : null);
     return { ok: this.flashes.shift() ?? true, output: "write output" };
   }
   async flash(_port: string, dir: string, extra?: ExtraImage): Promise<ToolResult> {

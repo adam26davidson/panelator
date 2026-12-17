@@ -1,6 +1,6 @@
 // The sequence of a HIL run: the flashing run of spec 106 AC-12, the soak run of AC-15, the build-failed run of
 // AC-11, all under the board lock of AC-9. Hardware, clock, lock and files are injected.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LiveBoard, Log, type BoardRelay } from "./board.ts";
@@ -125,7 +125,7 @@ interface Network {
   relay: BoardRelay;
   /** The NVS image to flash with the image under test; absent when nothing is to be written. */
   image?: ExtraImage;
-  /** Makes the image again, for a write in the middle of the run (spec 235 AC-19); absent when nothing is to be written. */
+  /** Writes the image file again, for a write in the middle of the run (spec 235 AC-19); absent when nothing is to be written. */
   makeImage?: () => Promise<ExtraImage>;
   cleanup(): void;
 }
@@ -163,12 +163,16 @@ async function prepareNetwork(deps: RunDeps, buildDir: string): Promise<Network 
     const nvs = nvsPartition(readFileSync(join(buildDir, table)));
     const url = `wss://${file.host}:${file.port}${deps.config.expected.relay.path}`;
     const ca = readFileSync(join(relay.certDir, "ca.pem"), "utf8");
-    const work = dir;
-    const makeImage = async (): Promise<ExtraImage> => ({
-      offset: nvs.offset,
-      file: await writeNvsImage(network.nvs, work, { ssid: file.ssid, pass: file.psk, url, ca }, nvs.size),
-    });
-    return { relay, image: await makeImage(), makeImage, cleanup };
+    // Generated once, before the flash and before any serial reader runs. A write in the middle of the run (spec 235
+    // AC-19) writes the same bytes to the file again: the values have not changed, and on the rig docker did not create
+    // the generator's container while the reader's container was alive (hil run 50171268628: four calls, 60 s each).
+    const first = await writeNvsImage(network.nvs, dir, { ssid: file.ssid, pass: file.psk, url, ca }, nvs.size);
+    const bytes = readFileSync(first);
+    const makeImage = async (): Promise<ExtraImage> => {
+      writeFileSync(first, bytes, { mode: 0o600 });
+      return { offset: nvs.offset, file: first };
+    };
+    return { relay, image: { offset: nvs.offset, file: first }, makeImage, cleanup };
   } catch (e) {
     relay.problem = `no network configuration was written: ${e instanceof Error ? e.message : String(e)}`;
     return { relay, cleanup };

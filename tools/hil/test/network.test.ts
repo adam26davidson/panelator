@@ -283,8 +283,11 @@ describe("a flashing run with the network (AC-16, AC-17)", () => {
     const r = rig([bootLines(SHA), [banner(SHA)]], { lastGood: "c".repeat(40) });
     const result = await runHil(input(), r.deps);
     expect(result.outcome).toBe("pass");
-    // The image for the flash, and the two the provisioning tests write in the middle of the run (spec 235 AC-19).
-    expect(r.nvs.calls).toHaveLength(4);
+    // Generated once, for the flash; the writes in the middle of the run (spec 235 AC-19, spec 280 AC-6) write the same
+    // bytes again and start no generator while the serial reader runs. Each file is removed after its write.
+    expect(r.nvs.calls).toHaveLength(1);
+    expect(r.flasher.writtenBytes).toEqual(r.flasher.written.map(() => "nvs"));
+    expect(r.flasher.written.length).toBeGreaterThanOrEqual(3);
     const call = r.nvs.calls[0]!;
     expect(call).toMatchObject({ csv: "net.csv", bin: "net.bin", size: 0x6000 });
     expect(call.text).toContain(`pass,data,string,"${NET.psk}"`);
