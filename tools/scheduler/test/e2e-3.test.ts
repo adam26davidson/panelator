@@ -281,12 +281,13 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
       const lastHead = git(w.pair.origin, "rev-parse", "refs/heads/spec-7").trim();
 
       retried = true;
+      const mainBefore = git(w.pair.origin, "rev-parse", "refs/heads/main").trim();
       w.labels.delete("abandoned");
       await w.tick();
       await expectSettled(w);
       expect(w.writes()).toContain(`PATCH /repos/o/r/pulls/${lastPr}`);
       const input = runsOf(w, "spec").at(-1)!.input;
-      expect(seen.head).toBe(git(w.pair.repo, "rev-parse", "origin/main").trim());
+      expect(seen.head).toBe(mainBefore);
       expect(input.history ?? "(none)").toBe("(none)");
       expect(input.answer).toBeUndefined();
       expect(input.held_work).toContain(`An earlier run left spec-7 at ${lastHead} on origin`);
