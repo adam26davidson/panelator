@@ -47,6 +47,9 @@ jobs:
       PANELATOR_WIDGET_BUDGET_US: ${{ inputs.budget_us }}
       # The rig keeps judging rendering under milestone 1's load: the default image sends no filler (spec 224 AC-18).
       PANELATOR_RELAY_UP_RATE: "5"
+      # The test image prints a frame on request and the portal's diagnostic lines (spec 280 AC-10).
+      PANELATOR_FRAME_DUMP: "1"
+      PANELATOR_PORTAL_DIAG: "1"
     steps:
       - uses: actions/checkout@v4
         with:

@@ -2,6 +2,7 @@
 import type { BoardConfig, Mode } from "./config.ts";
 import { LinkSampler, type LinkProbe, type LinkSample } from "./link.ts";
 import { repeatsWithheld, withheldLine } from "./dump.ts";
+import { maskMacs } from "./portal.ts";
 import type { Run } from "./proc.ts";
 import type { Clock } from "./lock.ts";
 import type { RelayRig } from "./relay-stub.ts";
@@ -84,6 +85,7 @@ export class LiveBoard implements Board {
   readonly holdBoot: ((ms: number) => Promise<void>) | undefined;
   readonly writeNetwork: (() => Promise<void>) | undefined;
   commands?: Run;
+  wait?: (ms: number) => Promise<void>;
   readonly writeLine: ((line: string) => Promise<void>) | undefined;
 
   constructor(session: SerialSession, clock: Clock, log: Log, commit: string, config: BoardConfig, mode: Mode = "interp", reopen?: () => Promise<void>, extra: { holdBoot?: (ms: number) => Promise<void>; writeNetwork?: () => Promise<void>; writeLine?: (line: string) => Promise<void>; probe?: LinkProbe } = {}) {
@@ -135,7 +137,7 @@ export class LiveBoard implements Board {
       this.read.push(clean);
       this.times.push(this.clock.now());
       // A dump holds what the panel shows, the portal's password among it: never in the log (spec 280 AC-4 b).
-      this.log.add(withheldLine(clean));
+      this.log.add(maskMacs(withheldLine(clean)));
     }
   }
 }
