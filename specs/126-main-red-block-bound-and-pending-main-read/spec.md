@@ -268,7 +268,7 @@ the summary's failed runs, and *green* otherwise (the three cases
   again). The existing AC-7 loop tests (the `BLOCK_RECHECK_S` case, "a
   pending check on main does not resume", the `paths` cases and the slot
   order) pass unchanged.
-- AC-6. **The main-red end-to-end chain asserts the freed slot.** Given the
+- AC-6. Amended by [282-notices-that-ask-nothing-are-records](../282-notices-that-ask-nothing-are-records/spec.md) AC-1: the block sends no `infra` notification, so the remaining assertions for issue #7 no longer include one. **The main-red end-to-end chain asserts the freed slot.** Given the
   first recorded chain of spec 060 AC-10 (`e2e-7.test.ts`, "main red on the
   same check: …"), then its world holds a second open, eligible issue (#8,
   through `chainWorld`'s `second` option) and `slots: 1`, and the test

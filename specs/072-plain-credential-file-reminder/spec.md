@@ -133,7 +133,7 @@ notifier recording what it is given, and an injected clock.
   it again. A failure of the check (index unreadable, a `stat` error other
   than not-found) is logged as `{ kind: "plain-files-check-failed", error }`
   and never stops the tick; the next check is an hour later.
-- AC-4. Amended by [150-plain-files-reminder-through-the-outbox](../150-plain-files-reminder-through-the-outbox/spec.md) AC-1: the reminder is one notification through the notifier and no direct Telegram send, and the state file is written only when the notifier sent or queued it (its AC-3), a throwing notification being logged as `plain-files-reminder-failed`. **One message, at most weekly, naming every file.** Given the named
+- AC-4. Amended by [282-notices-that-ask-nothing-are-records](../282-notices-that-ask-nothing-are-records/spec.md) AC-5: the notice is sent once for the named files and is not repeated after 7 days, and its last line says so. Amended by [150-plain-files-reminder-through-the-outbox](../150-plain-files-reminder-through-the-outbox/spec.md) AC-1: the reminder is one notification through the notifier and no direct Telegram send, and the state file is written only when the notifier sent or queued it (its AC-3), a throwing notification being logged as `plain-files-reminder-failed`. **One message, at most weekly, naming every file.** Given the named
   files are not empty, then a reminder is sent when the state file
   `plain-files-reminder.json` (section 5) is absent, or names a file list
   that lacks one of the named files, or its `sent_at` is 7 days or more
@@ -165,7 +165,7 @@ notifier recording what it is given, and an injected clock.
   (`paths.findingsQueue`) and the GitHub fake received nothing. Spec 030 AC-4
   and AC-13 carry the marks of section 4, so the credential check, when it is
   built, has no plain-file input and files no plain-file finding.
-- AC-7. **`cred import` prints what this spec makes true.** `cred import`
+- AC-7. Amended by [282-notices-that-ask-nothing-are-records](../282-notices-that-ask-nothing-are-records/spec.md) AC-6: the line ends "the scheduler tells you once while it remains". **`cred import` prints what this spec makes true.** `cred import`
   prints, after its per-credential lines, one line per file:
   `<path>: safe to delete after the service has restarted; the scheduler
   reminds you while it remains`, for `app.private_key_path` and for
