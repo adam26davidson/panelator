@@ -7,6 +7,9 @@ decision whose investigation left one clearly right answer, recorded with its
 reasoning), while writing
 [spec 099](../../specs/099-beyond-github-rest-on-the-credential-store/spec.md),
 which builds the rest of spec 030 (row F2, first part).
+Amended by [ADR 0030](0030-wider-installation-scope-is-asked-once-and-the-answer-recorded.md):
+a failed scope check is asked about once per distinct scope and the
+maintainer's answer is recorded, in place of "once per day while it lasts".
 
 ## Context
 
