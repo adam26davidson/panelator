@@ -4,6 +4,9 @@ Status: written 2026-12-17 from the delivery-system design for issue #575;
 specs derived from that design need no maintainer approval (design section 11).
 Amends [060-out-of-scope-check-failure-blocks-on-main](../060-out-of-scope-check-failure-blocks-on-main/spec.md)
 AC-4 (a block sends no notification),
+[126-main-red-block-bound-and-pending-main-read](../126-main-red-block-bound-and-pending-main-read/spec.md)
+AC-6 (the main-red chain's remaining assertions, which asked for one `infra`
+notification at the block),
 [051-console](../051-console/spec.md) AC-2 (the snapshot carries the blocked
 issues), [001-scheduler-core](../001-scheduler-core/spec.md) AC-15 (a liveness
 release is logged, and a repeated one is a finding) and AC-27 (a liveness
@@ -11,7 +14,7 @@ release sends no notification), and
 [072-plain-credential-file-reminder](../072-plain-credential-file-reminder/spec.md)
 AC-4 (the reminder is sent once and not repeated weekly) and AC-7 (what
 `cred import` prints). Each is marked in this spec's PR as section 4 records
-(spec 039). Specs 001, 051, 060 and 072 are built; the marks are plain, and
+(spec 039). Specs 001, 051, 060, 126 and 072 are built; the marks are plain, and
 this spec's build carries them out.
 Class: tooling. Domain: backend *(agent's call: the work is in the scheduler
 under tools/scheduler/ and in one schema; no file under console/, web/,
@@ -186,7 +189,7 @@ maintainer everything the weekly one does.
 - AC-6. **`cred import` says so.** The line spec 072 AC-7 prints for each of
   the two paths reads `<path>: safe to delete after the service has
   restarted; the scheduler tells you once while it remains`.
-- AC-7. **The earlier text is marked.** Spec 060 AC-4, spec 051 AC-2, spec 001
+- AC-7. **The earlier text is marked.** Spec 060 AC-4, spec 126 AC-6, spec 051 AC-2, spec 001
   AC-15 and AC-27, and spec 072 AC-4 and AC-7 carry the marks of section 4,
   each after its `AC-n.` number and before its text, with the earlier text
   unchanged after them.
@@ -194,9 +197,12 @@ maintainer everything the weekly one does.
 ## 4. Amendments to earlier specs
 
 - **Spec 060 AC-4** asks for "one `notify` (gate `infra`, rate-limited as
-  today)" among a block's actions. AC-1 removes it. Specs 125 and 126 mention
-  "the block's notification" in their goals and verification; they describe
-  AC-4's action and ask for none of their own.
+  today)" among a block's actions. AC-1 removes it. Spec 125 mentions
+  "the block's notification" in its goals and verification and asks for none of
+  its own. **Spec 126 AC-6** says the main-red chain's remaining assertions for
+  issue #7 stay: "one finding, one comment, one `infra` notification and no
+  re-run at the block". AC-1 changes that to no notification, so the notification
+  is dropped from that list and the test asserts the notifier received none.
 - **Spec 051 AC-2** lists what the snapshot carries. AC-2 adds `blocked`.
 - **Spec 001 AC-15** describes the liveness release. AC-3 adds its log line
   and AC-4 the finding for a release that recurs.
