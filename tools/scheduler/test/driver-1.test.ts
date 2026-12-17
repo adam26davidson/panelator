@@ -212,8 +212,14 @@ describe("driver: quota (spec 013)", () => {
     return { ...t, adapter, logs, setNow: (v: string) => { clock = new Date(v); } };
   }
 
+  async function withoutPlanFallback(answers: Record<string, unknown[]>, now: string) {
+    const w = await world(answers, now);
+    delete w.deps.stages.plan.fallback;
+    return w;
+  }
+
   it("postpones a strong stage to the stated reset and starts no run before it (AC-4, AC-5, AC-6)", async () => {
-    const w = await world({ "claude-fable-5-2": [SESSION, plan] }, "2026-10-29T02:58:53Z");
+    const w = await withoutPlanFallback({ "claude-fable-5-2": [SESSION, plan] }, "2026-10-29T02:58:53Z");
     const c = at(w.claim, { stage: "plan" });
     await writeClaim(w.paths, c);
     let r = await step(w.deps, c);
@@ -245,7 +251,7 @@ describe("driver: quota (spec 013)", () => {
     const cutSession = (worktree: string) => ({ harness: "fake" as const, model: "claude-fable-5-2", session_id: "cut-session", worktree, cut_run_id: "7-plan-1-20261029T025853" });
 
     it("keeps the cut run's session, marks the quota transition, and resumes the session with the cut prompt after the reset (AC-1, AC-5, AC-6, AC-10)", async () => {
-      const w = await world({ "claude-fable-5-2": [SESSION, plan] }, "2026-10-29T02:58:53Z");
+      const w = await withoutPlanFallback({ "claude-fable-5-2": [SESSION, plan] }, "2026-10-29T02:58:53Z");
       const c = at(w.claim, { stage: "plan" });
       await writeClaim(w.paths, c);
       let r = await step(w.deps, c);
@@ -377,7 +383,7 @@ describe("driver: quota (spec 013)", () => {
     }, 60_000);
 
     it("marks a launch wait with quota: true on the stage_failed and its transition (AC-10)", async () => {
-      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      const w = await withoutPlanFallback({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
       writeFileSync(w.paths.quota, JSON.stringify({ limits: { claude: { key: "claude", scope: "session", resets_at: "2026-10-29T07:10:00.000Z", source: "stated", reason: SESSION, hit_at: "2026-10-29T02:59:00.000Z", run_id: "x" } } }));
       const c = at(w.claim, { stage: "plan" });
       await writeClaim(w.paths, c);
@@ -502,7 +508,7 @@ describe("driver: quota (spec 013)", () => {
     ];
     for (const c of cases) {
       it(`waits with the session after ${c.name}, and resumes it after the wait`, async () => {
-        const w = await world(c.answers, "2026-10-29T02:58:53Z");
+        const w = await withoutPlanFallback(c.answers, "2026-10-29T02:58:53Z");
         const claim = answeredPlan(w.claim);
         await writeClaim(w.paths, claim);
         let r = await step(w.deps, claim);
@@ -528,7 +534,7 @@ describe("driver: quota (spec 013)", () => {
     }
 
     it("a resumed run after a postponed one still carries the fast-forward note, origin/main unmoved since (spec 205 AC-3)", async () => {
-      const w = await world({ "claude-fable-5-2": [SESSION, plan] }, "2026-10-29T02:58:53Z");
+      const w = await withoutPlanFallback({ "claude-fable-5-2": [SESSION, plan] }, "2026-10-29T02:58:53Z");
       const claim = answeredPlan(w.claim);
       const asked = head(w.claim.worktree);
       claim.state.heldWork = [{ branch: "issue-7", head: asked }];
@@ -548,7 +554,7 @@ describe("driver: quota (spec 013)", () => {
     }, 60_000);
 
     it("a run that is fresh because the harness changed keeps the session when it is postponed or host-refused (AC-5)", async () => {
-      const w = await world({ "claude-fable-5-2": [SESSION, plan] }, "2026-10-29T02:58:53Z");
+      const w = await withoutPlanFallback({ "claude-fable-5-2": [SESSION, plan] }, "2026-10-29T02:58:53Z");
       const claim = answeredPlan(w.claim, "pi");
       await writeClaim(w.paths, claim);
       const r = await step(w.deps, claim);
@@ -657,7 +663,9 @@ describe("driver: quota (spec 013)", () => {
       const off = await over({ "claude-fable-5-2": [FABLE] });
       await off.deps.parameters!.setParameter("quota.model_limit_fallback", false, "maintainer");
       const weekly = await over({ "claude-fable-5-2": ["You've hit your weekly limit · resets Nov 3, 9am (Europe/Berlin)"] });
+      delete weekly.deps.stages.plan.fallback;
       const both = await over({ "claude-fable-5-2": [FABLE] });
+      delete both.deps.stages.plan.fallback;
       await observeRun(both.paths, {
         run_id: "u", issue: 7, stage: "plan", attempt: 1, outcome: "failed", harness: "claude", model: "claude-opus-5-5", cost_usd: 0, input_tokens: 0, output_tokens: 0,
         cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: NOW, ended_at: NOW, events_path: "",
@@ -731,6 +739,7 @@ describe("driver: quota (spec 013)", () => {
 
       it("a session whose own model is limited waits for that model's reset, and resumes there after it", async () => {
         const w = await over({ "claude-opus-5-5": [OPUS, plan] });
+        delete w.deps.stages.plan.fallback; // Exercise the wait path without a cross-provider fallback.
         const c = answeredPlan(w.claim, "claude-opus-5-5");
         await writeClaim(w.paths, c);
         let r = await step(w.deps, c);
@@ -748,7 +757,7 @@ describe("driver: quota (spec 013)", () => {
 
   it("caps a session wait at quota.session_window as set in the parameter store (AC-1, AC-8)", async () => {
     // 8:10 Berlin read an hour after it passed would be tomorrow; with a 2h window the wait is 2h.
-    const w = await world({ "claude-fable-5-2": ["You've hit your session limit · resets 8:10am (Europe/Berlin)"] }, "2026-10-29T08:10:00Z");
+    const w = await withoutPlanFallback({ "claude-fable-5-2": ["You've hit your session limit · resets 8:10am (Europe/Berlin)"] }, "2026-10-29T08:10:00Z");
     await w.deps.parameters!.setParameter("quota.session_window", "2h", "maintainer");
     const c = at(w.claim, { stage: "plan" });
     await writeClaim(w.paths, c);
@@ -760,13 +769,13 @@ describe("driver: quota (spec 013)", () => {
   }, 60_000);
 
   it("never moves a strong stage to another Claude model on a weekly limit (AC-9)", async () => {
-    const w = await world({ "claude-fable-5-2": ["You've hit your weekly limit · resets Nov 3, 9am (Europe/Berlin)"] }, "2026-10-29T07:15:00Z");
+    const w = await world({ "claude-fable-5-2": ["You've hit your weekly limit · resets Nov 3, 9am (Europe/Berlin)"], "openai/gpt-6.1-sol": [plan] }, "2026-10-29T07:15:00Z");
     const c = at(w.claim, { stage: "plan" });
     await writeClaim(w.paths, c);
     const r = await step(w.deps, c);
-    expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
-    expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-11-03T08:00:00.000Z" });
-    expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([]);
+    expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:openai/gpt-6.1-sol"]);
+    expect(r.claim.state.stage).toBe("implement");
+    expect(w.logs.find((l) => l.kind === "quota-fallback")).toMatchObject({ from: "claude-fable-5-2", to: "openai/gpt-6.1-sol" });
   }, 60_000);
 
   it("defers a strong stage to the window's end once, then runs it (AC-8)", async () => {
@@ -2197,7 +2206,7 @@ describe("driver: a rebase respects merged main (spec 024)", () => {
     const { deps, claim, adapter, sha } = await setup(() => ({ review: [approve] }), undefined, (pair, wt) => { conflicting(pair, wt); mergeMainResolved(wt); });
     const atReview: Claim = { ...claim, state: { ...claim.state, stage: "review", plan: plan as never, pr: { number: 9, head_sha: sha } } };
     const r = await step(deps, atReview);
-    expect(adapter.ran).toEqual(["review:claude-fable-5-2"]);
+    expect(adapter.ran).toEqual(["review:claude-opus-5-5"]);
     expect(r.claim.state).toMatchObject({ stage: "merge", fixes: 0, conflictPending: false, history: [] });
     expect(head(claim.worktree)).toBe(sha);
   }, 60_000);
@@ -2240,7 +2249,7 @@ describe("driver: a rebase respects merged main (spec 024)", () => {
     expect(input).toMatch(/merge origin\/main into it rather than rebasing/);
     expect(r.claim.state).toMatchObject({ stage: "verify", fixes: 0, conflictRounds: 1, conflictPending: false });
     expect((await steps(deps, r.claim, 2)).state.stage).toBe("merge");
-    expect(adapter.ran).toEqual(["fix:claude-sonnet-5-5", "review:claude-fable-5-2"]);
+    expect(adapter.ran).toEqual(["fix:claude-sonnet-5-5", "review:claude-opus-5-5"]);
     expect(git(claim.worktree, "rev-list", "--merges", "--count", "origin/main..HEAD").trim()).toBe("2");
   }, 60_000);
 
