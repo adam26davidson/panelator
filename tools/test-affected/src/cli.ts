@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { E2E_FILES } from "../../scheduler/test/helpers/e2e-files.ts";
+import { vitestRun } from "./command.ts";
 import { selectTests, type PackageInfo, type Selection } from "./select.ts";
 
 const DOCS_PREFIX = "vitest run --project tests ";
@@ -136,6 +137,7 @@ function main(argv: string[]): number {
       mode: "full",
       reasons: [],
       files: [],
+      projects: [],
       checks: [],
       fallback: err instanceof Error ? err.message : String(err),
     };
@@ -145,15 +147,10 @@ function main(argv: string[]): number {
   if (dry) return 0;
 
   let ok = true;
-  if (selection.mode === "full") {
-    const env = { ...process.env };
-    delete env.PANELATOR_TEST_PART;
-    ok = runPart(root, "pnpm", ["exec", "vitest", "run"], env) && ok;
-  } else if (selection.mode === "docs") {
-    ok = runPart(root, "pnpm", ["run", "test:docs"]) && ok;
-  } else if (selection.files.length > 0) {
-    ok = runPart(root, "pnpm", ["exec", "vitest", "run", "--project", "tests", ...selection.files]) && ok;
-  } else console.log("\nno test file selected");
+  const run = vitestRun(selection, process.env);
+  if (run !== undefined) ok = runPart(root, run.cmd, run.args, run.env) && ok;
+  else if (selection.mode === "docs") ok = runPart(root, "pnpm", ["run", "test:docs"]) && ok;
+  else console.log("\nno test file selected");
   for (const c of selection.checks) ok = runPart(root, "pnpm", ["-F", c.pkg, c.script]) && ok;
 
   const n = selection.mode === "full" ? "all" : String(selection.files.length);
