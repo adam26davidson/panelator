@@ -645,15 +645,34 @@ describe("driver: quota (spec 013)", () => {
     const waitLines = (w: { logs: Record<string, unknown>[] }) => w.logs.filter((l) => l.kind === "quota-wait");
 
     it("relaunches a plan stage on the fallback model at the next tick (AC-1, AC-2)", async () => {
-      const w = await over({ "claude-fable-5-2": [FABLE], "claude-opus-5-5": [plan] });
+      const now = "2026-11-21T09:31:39.000Z";
+      const reset = "2026-11-26T10:00:00.000Z";
+      const w = await withoutPlanFallback({
+        "claude-fable-5-2": ["You've hit your Fable limit · resets Nov 26, 11am (Europe/Berlin)"],
+        "claude-opus-5-5": [plan],
+      }, now);
+      w.deps.cfg = { ...w.deps.cfg, retry_cost_limit_usd: 1 };
+      const baseUsage = w.adapter.usage;
+      w.adapter.usage = (e) => ({ ...baseUsage(e), cost_usd: 2.57 });
       const c = at(w.claim, { stage: "plan" });
       await writeClaim(w.paths, c);
       let r = await step(w.deps, c);
       expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
-      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: new Date(NOW).toISOString(), attempt: 1 });
-      expect(waitLines(w)).toEqual([expect.objectContaining({ issue: 7, stage: "plan", model: "claude-fable-5-2", key: "claude:fable", until: new Date(NOW).toISOString(), reason: expect.stringContaining("claude-opus-5-5") })]);
+      expect(JSON.parse(readFileSync(w.paths.quota, "utf8")).limits["claude:fable"]).toMatchObject({ scope: "model", resets_at: reset });
+      const waiting = (await readClaim(w.paths, 7))!;
+      expect(waiting.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: now, attempt: c.state.attempt, rescues: c.state.rescues });
+      expect(waiting.state.history).toEqual(c.state.history);
+      expect(waitLines(w)).toEqual([expect.objectContaining({
+        issue: 7, stage: "plan", model: "claude-fable-5-2", key: "claude:fable", until: now,
+        reason: "run cost 2.57 is over retry_cost_limit_usd 1; relaunching on claude-opus-5-5 at the next tick",
+      })]);
       expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([]);
-      r = await step(w.deps, at(r.claim, { stage: "plan", postponedUntil: null }));
+      // Let the persisted wait expire normally, without clearing postponedUntil or rewriting the stage.
+      w.setNow("2026-11-21T09:32:39.000Z");
+      r = await step(w.deps, waiting);
+      expect(r.claim.state).toMatchObject({ stage: "plan", attempt: c.state.attempt });
+      expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+      r = await step(w.deps, (await readClaim(w.paths, 7))!);
       expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-opus-5-5"]);
       expect(r.claim.state.stage).toBe("implement");
       expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([{ kind: "quota-fallback", issue: 7, stage: "plan", from: "claude-fable-5-2", to: "claude-opus-5-5", key: "claude:fable" }]);
@@ -672,6 +691,77 @@ describe("driver: quota (spec 013)", () => {
       expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-opus-5-5"]);
       expect(w.logs.filter((l) => l.kind === "quota-fallback")).toHaveLength(1);
       expect(w.logs.filter((l) => l.kind === "stage").at(-1)).toMatchObject({ outcome: "ok", fallback: "claude-opus-5-5", run_id: expect.stringMatching(/-rescue-fallback$/) });
+    }, 60_000);
+
+    it.each([false, true])("relaunches the costly fix rescue on Opus before the multi-day reset (fallback limited: %s; AC-1, AC-2, spec 006 AC-26/27)", async (fallbackLimited) => {
+      const now = "2026-12-06T01:04:00.000Z";
+      const reset = "2026-12-10T10:00:00.000Z";
+      const answers: Record<string, unknown[]> = {
+        "claude-fable-5-2": ["You've hit your Fable limit · resets Dec 10, 11am (Europe/Berlin)"],
+        "claude-opus-5-5": [],
+      };
+      const w = await world(answers, now);
+      answers["claude-opus-5-5"].push(fallbackLimited
+        ? "You've hit your Opus limit · resets Dec 10, 11am (Europe/Berlin)"
+        : { head_sha: w.sha, addressed: [] });
+      w.deps.cfg = { ...w.deps.cfg, retry_cost_limit_usd: 1 };
+      const costs = [2.98, 0.5];
+      const baseUsage = w.adapter.usage;
+      w.adapter.usage = (e) => ({ ...baseUsage(e), cost_usd: costs.shift()! });
+      git(w.claim.worktree, "push", "-q", "-u", "origin", "HEAD:issue-7");
+      // The fix stage is normally standard tier, with its own cross-provider fallback.
+      // An active rescue must instead use the strongest available Claude model.
+      expect(w.deps.stages.fix).toMatchObject({ model: "claude-sonnet-5-5", fallback: "openai/gpt-6.1-sol", tier: "standard" });
+      const rescue = { rescueRun: true, rescueOn: "issue-7", rescueFirstRun: true, rescues: 1, attempt: 1, fixes: 0 };
+      const c = at(w.claim, {
+        stage: "fix", pr: { number: 9, head_sha: w.sha }, plan: plan as never,
+        pendingFixInput: "Repair the firmware WASM runtime after the failed check.", ...rescue,
+      });
+      await writeClaim(w.paths, c);
+      let r = await step(w.deps, c);
+      expect(r.status).toBe("waiting");
+      expect(w.adapter.ran).toEqual(["fix:claude-fable-5-2"]);
+      expect(JSON.parse(readFileSync(w.paths.quota, "utf8")).limits["claude:fable"]).toMatchObject({ scope: "model", resets_at: reset });
+      const waiting = (await readClaim(w.paths, 7))!;
+      expect(waiting.state).toMatchObject({ stage: "waiting", resumeStage: "fix", postponedUntil: now, pendingFixInput: c.state.pendingFixInput, ...rescue });
+      expect(waiting.state.history).toEqual(c.state.history);
+      expect(waitLines(w)).toEqual([expect.objectContaining({
+        issue: 7, stage: "fix", model: "claude-fable-5-2", key: "claude:fable", until: now,
+        reason: "run cost 2.98 is over retry_cost_limit_usd 1; relaunching on claude-opus-5-5 at the next tick",
+      })]);
+      expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([]);
+
+      w.setNow("2026-12-06T01:05:00.000Z");
+      r = await step(w.deps, waiting);
+      expect(r.claim.state).toMatchObject({ stage: "fix", pendingFixInput: c.state.pendingFixInput, ...rescue });
+      expect(w.adapter.ran).toEqual(["fix:claude-fable-5-2"]);
+      r = await step(w.deps, (await readClaim(w.paths, 7))!);
+      expect(w.adapter.ran).toEqual(["fix:claude-fable-5-2", "fix:claude-opus-5-5"]);
+      expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([
+        { kind: "quota-fallback", issue: 7, stage: "fix", from: "claude-fable-5-2", to: "claude-opus-5-5", key: "claude:fable" },
+      ]);
+      expect(w.logs.filter((l) => l.kind === "stage").at(-1)).toMatchObject({
+        outcome: fallbackLimited ? "failed" : "ok", rescue: true, fallback: "claude-opus-5-5",
+        run_id: expect.stringMatching(/-rescue-fallback$/),
+      });
+      const usage = readdirSync(w.paths.usage).map((f) => JSON.parse(readFileSync(join(w.paths.usage, f), "utf8")));
+      expect(usage).toEqual(expect.arrayContaining([
+        expect.objectContaining({ model: "claude-fable-5-2", cost_usd: 2.98 }),
+        expect.objectContaining({ model: "claude-opus-5-5", run_id: expect.stringMatching(/-rescue-fallback$/) }),
+      ]));
+      expect(usage).toHaveLength(2);
+      if (fallbackLimited) {
+        expect((await readClaim(w.paths, 7))?.state).toMatchObject({
+          stage: "waiting", resumeStage: "fix", postponedUntil: reset, pendingFixInput: c.state.pendingFixInput, ...rescue,
+        });
+        w.setNow("2026-12-06T01:06:00.000Z");
+        r = await step(w.deps, (await readClaim(w.paths, 7))!);
+        expect(r.status).toBe("waiting");
+        expect(w.adapter.ran).toEqual(["fix:claude-fable-5-2", "fix:claude-opus-5-5"]);
+      } else {
+        // Only the completed fix spends a round; neither quota postponement spent one.
+        expect(r.claim.state).toMatchObject({ stage: "verify", rescueRun: false, rescueOn: "issue-7", rescues: 1, attempt: 1, fixes: 1 });
+      }
     }, 60_000);
 
     it("waits for the reset when the fallback is off, limited too, the limit is weekly, or the claim holds fallbackWrongKind (AC-4)", async () => {
