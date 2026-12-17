@@ -246,6 +246,101 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
     }, 180_000);
   });
 
+  describe("spec 284: work the stale-branch cleanup dropped and the earlier answers reach the retried stage", () => {
+    const ledgerOf7 = (w: ChainWorld) => JSON.parse(readFileSync(join(w.paths.escalations, "7.json"), "utf8")) as { droppedWork?: { branch: string; head: string; prs: number[]; patch: string | null; at: string }[]; history: string[]; specRescues: number; rescues: number };
+    const CLOSING = "This is work of this issue that no run was told to continue: a failed attempt's, or a chain that was abandoned. The history and the issue's comments say what failed. Read it, check it against the issue, its parent design and main as it is now, and reuse what holds instead of writing it again.";
+
+    it("the drop in the retried claim: held_work names the closed PR and earlier_answers carries the capability answer (AC-6)", async () => {
+      let w!: ChainWorld;
+      const a = agents(() => w);
+      let retried = false;
+      let prNumber = 20;
+      const seen: { head?: string } = {};
+      const asks = () => ({ verdict: "question", question: ask("capability", "Which branch holds the imported files?") });
+      const attempt = (run: StageRun) => {
+        if (retried) {
+          seen.head = rev(run);
+          return a.spec(40, { "specs/010-thing/spec.md": specOf() })(run);
+        }
+        const sha = w.push(run, { "specs/010-thing/spec.md": specOf(), "docs/notes.txt": `attempt ${prNumber}\n` }, "spec");
+        w.openPr(run, prNumber++, sha, "Spec revision for the thing");
+        return undefined;
+      };
+      w = await chainWorld({
+        files: repoFiles({ spec: null }),
+        results: { spec: [asks, ...Array.from({ length: 14 }, () => attempt)], "question-check": [SEND], plan: [PLAN], review: [APPROVE, APPROVE], implement: [a.implement(13, { "a.txt": "pr 13\n" })] },
+      });
+      await w.tick();
+      const [question] = w.questions();
+      w.reply("The imported files are on branch import-x; the predecessor is frozen on Friday.");
+      await w.tick();
+      if (w.labelLog.at(-2) !== "+abandoned") throw new Error(`not abandoned: ${w.labelLog.join(",")} ran ${w.adapter.ran.join(",")}`);
+      const lastPr = prNumber - 1;
+      // No PR was bound, so the abandonment closed none: the last attempt's PR is open on GitHub.
+      expect(w.writes().filter((c) => c === `PATCH /repos/o/r/pulls/${lastPr}`)).toEqual([]);
+      const lastHead = git(w.pair.origin, "rev-parse", "refs/heads/spec-7").trim();
+
+      retried = true;
+      w.labels.delete("abandoned");
+      await w.tick();
+      await expectSettled(w);
+      expect(w.writes()).toContain(`PATCH /repos/o/r/pulls/${lastPr}`);
+      const input = runsOf(w, "spec").at(-1)!.input;
+      expect(seen.head).toBe(git(w.pair.repo, "rev-parse", "origin/main").trim());
+      expect(input.history ?? "(none)").toBe("(none)");
+      expect(input.answer).toBeUndefined();
+      expect(input.held_work).toContain(`An earlier run left spec-7 at ${lastHead} on origin`);
+      expect(input.held_work).toContain(`It closed PR #${lastPr} from it; the commits stay on origin at refs/pull/${lastPr}/head.`);
+      expect(input.held_work).toMatch(/Its commits are saved as a patch at \S+stale-branch\S*\.patch on this machine\./);
+      expect(input.held_work!.endsWith(CLOSING)).toBe(true);
+      expect(input.earlier_answers).toContain(`#${question.id} (capability, answered `);
+      expect(input.earlier_answers).toContain("Answer: The imported files are on branch import-x; the predecessor is frozen on Friday.");
+      expect(w.mergeRequests).toEqual([40, 13]);
+      expect(existsSync(join(w.paths.escalations, "7.json")) ? ledgerOf7(w).droppedWork?.some((d) => d.branch === "spec-7") : false).toBeFalsy();
+    }, 240_000);
+
+    it("the drop inside the chain, as on #427: the fresh ledger carries it and the retried stage is told (AC-6)", async () => {
+      let w!: ChainWorld;
+      const a = agents(() => w);
+      let run = 0;
+      let retried = false;
+      const attempt = (r: StageRun) => {
+        if (retried) return a.spec(40, { "specs/010-thing/spec.md": specOf() })(r);
+        if (run++ === 0) {
+          const sha = w.push(r, { "specs/010-thing/spec.md": specOf(), "docs/notes.txt": "attempt\n" }, "spec");
+          w.openPr(r, 20, sha, "Spec revision for the thing");
+        }
+        return undefined;
+      };
+      w = await chainWorld({
+        files: repoFiles({ spec: null }),
+        results: { spec: Array.from({ length: 14 }, () => attempt), plan: [PLAN], review: [APPROVE, APPROVE], implement: [a.implement(13, { "a.txt": "pr 13\n" })] },
+      });
+      const firstHead = () => git(w.pair.origin, "rev-parse", "refs/pull/20/head").trim();
+      await w.tick();
+      if (w.labelLog.at(-2) !== "+abandoned") throw new Error(`not abandoned: ${w.labelLog.join(",")} ran ${w.adapter.ran.join(",")}`);
+      const second = runsOf(w, "spec")[1].input;
+      expect(second.held_work).toContain("It closed PR #20 from it; the commits stay on origin at refs/pull/20/head.");
+      expect(second.held_work).toContain(firstHead());
+      const fresh = ledgerOf7(w);
+      expect(fresh.droppedWork).toEqual([expect.objectContaining({ branch: "spec-7", head: firstHead(), prs: [20] })]);
+      expect(fresh.rescues).toBe(0);
+      expect(fresh.specRescues).toBe(0);
+      expect(fresh.history).toEqual([]);
+      expect(existsSync(fresh.droppedWork![0].patch!)).toBe(true);
+
+      retried = true;
+      w.labels.delete("abandoned");
+      await w.tick();
+      await expectSettled(w);
+      const input = runsOf(w, "spec").at(-1)!.input;
+      expect(input.held_work).toContain(`An earlier run left spec-7 at ${firstHead()} on origin`);
+      expect(input.held_work).toContain("refs/pull/20/head");
+      expect(input.held_work!.endsWith(CLOSING)).toBe(true);
+      expect(w.mergeRequests).toEqual([40, 13]);
+    }, 240_000);
+  });
+
   describe("spec 268: a failed attempt that rebased and pushed the restored work", () => {
     it("leaves no branch on origin for the retried spec stage, which starts from the closed head and pushes (AC-5)", async () => {
       let w!: ChainWorld;
