@@ -128,11 +128,15 @@ export interface ChainState {
   heldWork: { branch: string; head: string; carried?: string; /** Spec 113: the closed PR whose work this hold carries. */ pr?: number }[];
   /** Spec 113: the PRs an abandonment closed, kept in the ledger for a retried chain. */
   closedWork: ClosedWork[];
+  /** Spec 284: the branches the stale-branch cleanup dropped, oldest first; kept in the ledger, never a hold. */
+  droppedWork: DroppedWork[];
   /** Spec 070 AC-5: how often this issue's own head bricked the test board; absent until it has; kept in the ledger. */
   board_bricks?: number;
 }
 
 /** Spec 113: a PR closed at abandonment; `patch` is the saved `closed-pr` patch's path and `at` the time the driver closed it. */
+/** Spec 284: a branch the cleanup dropped; `prs` are the open PRs it closed, `patch` the saved `stale-branch` patch's path. */
+export type DroppedWork = { branch: string; head: string; prs: number[]; patch: string | null; at: string };
 export type ClosedWork = { pr: number; branch: string; head: string; patch: string | null; at: string | null };
 
 export type ChainEvent =

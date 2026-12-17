@@ -626,3 +626,23 @@ describe("one schema registry from the directory (spec 187)", () => {
     expect(fn(1)).toBe(false);
   });
 });
+
+describe("spec 284 droppedWork (AC-5)", () => {
+  const entry = { branch: "spec-7", head: "a".repeat(40), prs: [5], patch: "/state/patches/7.patch", at: "2026-12-17T00:00:00.000Z" };
+  const claim = (state: unknown) => ({ issue: 7, state, worktree: "/tmp/wt", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null });
+  it("the ledger accepts droppedWork and rejects an entry missing branch or head", () => {
+    const base = ledgerOf(initialChainState(7));
+    expect(validate("escalation-ledger", { ...base, droppedWork: [entry, { ...entry, patch: null, prs: [] }] }).ok).toBe(true);
+    for (const k of ["branch", "head"] as const) {
+      const { [k]: _gone, ...rest } = entry;
+      expect(validate("escalation-ledger", { ...base, droppedWork: [rest] }).ok, k).toBe(false);
+    }
+  });
+  it("the claim accepts droppedWork, rejects a bad entry and still accepts a state without it", () => {
+    const s = initialChainState(7);
+    const { droppedWork: _d, ...old } = s;
+    expect(validate("claim", claim(old)).ok).toBe(true);
+    expect(validate("claim", claim({ ...s, droppedWork: [entry] })).ok).toBe(true);
+    expect(validate("claim", claim({ ...s, droppedWork: [{ branch: "spec-7" }] })).ok).toBe(false);
+  });
+});

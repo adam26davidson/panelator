@@ -424,6 +424,22 @@
             }
           }
         },
+        "droppedWork": {
+          "type": "array",
+          "description": "Spec 284: the branches the stale-branch cleanup dropped.",
+          "items": {
+            "type": "object",
+            "required": ["branch", "head"],
+            "additionalProperties": false,
+            "properties": {
+              "branch": { "type": "string" },
+              "head": { "type": "string" },
+              "prs": { "type": "array", "items": { "type": "integer" } },
+              "patch": { "type": ["string", "null"] },
+              "at": { "type": "string" }
+            }
+          }
+        },
         "answerQuestionIds": {
           "type": "array",
           "items": {

@@ -1,7 +1,7 @@
 import { fixBound, fixLoopGate, MAX_CONFLICT_ROUNDS, readyGate, type ScopeResult } from "../gates/index.ts";
 import type { Finding, AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, SpecMode } from "../types.ts";
 import { checkRequest } from "./question.ts";
-import type { Action, BlockCondition, ChainEvent, ChainStage, ChainState, ClosedWork } from "./types.ts";
+import type { Action, BlockCondition, ChainEvent, ChainStage, ChainState, ClosedWork, DroppedWork } from "./types.ts";
 
 export const CLAIM_LABEL = "in-progress";
 export const ABANDONED_LABEL = "abandoned";
@@ -55,8 +55,23 @@ export type LedgerCounts = Pick<
   rescueOn?: string | null;
   /** Spec 113: the PRs an abandonment closed, written only while there are any, so a retried chain starts from their work. */
   closedWork?: ClosedWork[];
+  /** Spec 284: the work the stale-branch cleanup dropped, written only while there is any. */
+  droppedWork?: DroppedWork[];
 };
 type LedgerSource = Omit<LedgerCounts, "pendingAnswer" | "chainFailures" | "chainErrors"> & Partial<LedgerCounts> & { blocked?: ChainState["blocked"] };
+
+/** Spec 284 AC-1: at most this many dropped entries are kept per branch. */
+export const MAX_DROPPED_WORK = 3;
+
+/** Spec 284 AC-1: adds a drop to the list, replacing an entry of the same branch and head, and keeps the newest three per branch. */
+export function addDroppedWork(list: DroppedWork[], entry: DroppedWork): DroppedWork[] {
+  const next = [...list.filter((d) => !(d.branch === entry.branch && d.head === entry.head)), entry];
+  const onBranch = next.filter((d) => d.branch === entry.branch);
+  const excess = onBranch.length - MAX_DROPPED_WORK;
+  if (excess <= 0) return next;
+  const drop = new Set(onBranch.slice(0, excess));
+  return next.filter((d) => !drop.has(d));
+}
 
 /** The ledger's fields of a state; a ledger written before T4 and C7 lacks the last three, which default. */
 export function ledgerOf(state: LedgerSource): LedgerCounts {
@@ -71,6 +86,7 @@ export function ledgerOf(state: LedgerSource): LedgerCounts {
     ...(state.incompleteRequests ? { incompleteRequests: state.incompleteRequests } : {}),
     ...(state.rescueOn ? { rescueOn: state.rescueOn } : {}),
     ...(state.closedWork?.length ? { closedWork: state.closedWork.map((c) => ({ ...c })) } : {}),
+    ...(state.droppedWork?.length ? { droppedWork: state.droppedWork.map((c) => ({ ...c, prs: [...c.prs] })) } : {}),
   };
 }
 
@@ -88,19 +104,19 @@ export function initialChainState(issue: number, specProblem: string | null = nu
     rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, askingAttempt: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
     pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false,
     chainFailures: null, chainErrors: 0, heldWork: [], checkRerun: null, unchangedWithoutVerdict: false, blocked: null, reserved: { spec: null, adr: null },
-    closedWork: [], correctionRefused: false,
+    closedWork: [], droppedWork: [], correctionRefused: false,
     ...(ledger ? seedFromLedger(ledger, issue, specProblem, designProblem) : {}),
   };
 }
 
 function seedFromLedger(ledger: LedgerSource, issue: number, specProblem: string | null, designProblem: string | null): Partial<ChainState> {
-  const { blocks, closedWork: closed, ...counts } = ledgerOf(ledger);
+  const { blocks, closedWork: closed, droppedWork: dropped, ...counts } = ledgerOf(ledger);
   const closedWork = closed ?? [];
   // Spec 113 AC-2: the closed PR's work on the first stage's branch is a hold, from the start the claim will take.
   const startBranch = specProblem ? `spec-${issue}` : designProblem && !ledger.pendingAnswer ? `design-${issue}` : null;
   const onStart = startBranch ? closedWork.find((c) => c.branch === startBranch) : undefined;
   return {
-    ...counts, closedWork, heldWork: onStart ? [{ branch: onStart.branch, head: onStart.head, pr: onStart.pr }] : [],
+    ...counts, closedWork, droppedWork: dropped ?? [], heldWork: onStart ? [{ branch: onStart.branch, head: onStart.head, pr: onStart.pr }] : [],
     history: ledger.history.slice(-HISTORY_MAX_ENTRIES).map(clip),
     ...(blocks ? { blocked: { on: null, since: null, check: null, main_sha: null, blocks } } : {}),
   };
@@ -115,9 +131,10 @@ export function normalizeChainState(raw: unknown): ChainState {
   const state = { ...initialChainState(rest.issue as number), ...rest } as ChainState;
   state.heldWork = normalizeHeld(rest.heldWork);
   if (!Array.isArray(rest.closedWork)) state.closedWork = [];
+  if (!Array.isArray(rest.droppedWork)) state.droppedWork = [];
   const conv = state.conversation;
   if (conv && typeof conv === "object" && conv.next && typeof conv.next === "object") {
-    state.conversation = { ...conv, next: { ...conv.next, heldWork: normalizeHeld((conv.next as { heldWork?: unknown }).heldWork), closedWork: Array.isArray((conv.next as { closedWork?: unknown }).closedWork) ? conv.next.closedWork : [] } };
+    state.conversation = { ...conv, next: { ...conv.next, heldWork: normalizeHeld((conv.next as { heldWork?: unknown }).heldWork), closedWork: Array.isArray((conv.next as { closedWork?: unknown }).closedWork) ? conv.next.closedWork : [], droppedWork: Array.isArray((conv.next as { droppedWork?: unknown }).droppedWork) ? conv.next.droppedWork : [] } };
   }
   return state;
 }
@@ -295,6 +312,8 @@ function escalate(state: ChainState, stuck: Stuck, reason: string, fixInput: str
   const dropPr: Partial<ChainState> = {
     pr: null, pendingFixInput: null, conflictPending: false, conflictRounds: 0, conflictRound: false, rescueRun: false, rescueOn: null, rescueFirstRun: false, decideInput: null, decidedQuestion: null, recordAnswer: false, securityPass: false,
     answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null, recordIds: [], recordKind: null,
+    // Spec 284 AC-2: the re-plan and the spec revision discard the issue PR's work by design, so the dropped work on issue-<n> goes.
+    droppedWork: s.droppedWork.filter((d) => d.branch !== `issue-${s.issue}`),
   };
   const close = (why: string): Action[] => (s.pr ? [{ type: "close_pr", pr: s.pr.number, branch: branchOf(s), comment: `${why}${clip(reason)}` }] : []);
   if (s.replans < MAX_REPLANS) {
@@ -1214,7 +1233,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
         if (event.status === "merged") {
           const gate = event.specGate ?? { ok: false as const, gate: "spec-present" as const, reason: "the post-merge spec gates did not run" };
           // Spec 113 AC-2: what merged supersedes the closed PRs' work on its branch.
-          const merged: ChainState = { ...state, closedWork: state.closedWork.filter((c) => c.branch !== branchOf(state)) };
+          const merged: ChainState = { ...state, closedWork: state.closedWork.filter((c) => c.branch !== branchOf(state)), droppedWork: state.droppedWork.filter((d) => d.branch !== branchOf(state)) };
           if (state.track === "spec") return specMerged(merged, gate);
           if (state.track === "design") return designMerged(merged, gate, bounds);
           return { state: { ...merged, stage: "done", pendingAnswer: null, heldWork: [] }, actions: [{ type: "label", add: [], remove: [CLAIM_LABEL] }, { type: "done" }] };
