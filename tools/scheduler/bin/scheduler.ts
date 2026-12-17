@@ -32,8 +32,9 @@ import {EVENT_NAMES} from '../src/standing/events.ts';
 import {initializeAgents,listAgentStates} from '../src/standing/state.ts';
 import {loadParameterDefinitions} from '../src/parameters/definitions.ts';
 import type {TelegramChannel} from '../src/telegram/channel.ts';
-import {contactsCommand} from '../src/contacts/commands.ts';
-import {checkInstallationScope,SCOPE_FIX} from '../src/contacts/scope.ts';
+import {contactsCommand,scopeCommand} from '../src/contacts/commands.ts';
+import {formatScopeAuthLine,judgeScope,readScopeRecord} from '../src/contacts/scope-decision.ts';
+import {checkInstallationScope,type ScopeResult} from '../src/contacts/scope.ts';
 import {readContactLog} from '../src/contacts/log.ts';
 import {ParameterStore} from '../src/parameters/store.ts';
 import {setParameterModeCommand} from '../src/parameters/command.ts';
@@ -266,6 +267,7 @@ if(['param','agent','action','cred','contacts','board','firmware'].includes(args
       process.exit(out.exitCode);
     }
     else if(command==='contacts'&&(verb==='list'||verb==='remove')){const out=await contactsCommand(verb,name,{paths,now:()=>new Date()});for(const l of out.lines)console.log(l);process.exit(out.exitCode);}
+    else if(command==='contacts'&&verb==='scope'){const out=await scopeCommand(words.slice(2),{paths,now:()=>new Date(),log:rec=>new ServiceLog(paths.serviceLog).write(rec)});for(const l of out.lines)console.log(l);process.exit(out.exitCode);}
     else if(command==='contacts'&&verb==='log'){
       const log=(rec:Record<string,unknown>)=>{serviceLog.write(rec);console.error(`contacts log: skipped ${rec.skipped}, recovered ${rec.recovered} line(s) at byte offsets ${(rec.offsets as number[]).join(', ')}`);};
       console.log(JSON.stringify(await readContactLog(paths,flag('--since'),log),null,2));
@@ -284,7 +286,7 @@ if(['param','agent','action','cred','contacts','board','firmware'].includes(args
       if(row.status!=='applied')throw new Error(row.reason);console.log(JSON.stringify(row));
     } else if(command==='action'&&verb==='undo') {
       const row=await undoAction(ctx,name,'maintainer');if(row.status!=='applied')throw new Error(row.reason);console.log(JSON.stringify(row));
-    } else throw new Error('usage: param list|set <name> <value>|mode <name> auto|locked; agent list|pause|resume|run <name>; action list [--since time]|undo <id>; contacts list|remove <party>|log [--since time]; cred set|list|check|import|remove; claude login-expiry; quota; board [back|bricked <reason>]; firmware [promote <tag>|demote <tag> <reason>]');
+    } else throw new Error('usage: param list|set <name> <value>|mode <name> auto|locked; agent list|pause|resume|run <name>; action list [--since time]|undo <id>; contacts list|remove <party>|log [--since time]|scope [keep --until <YYYY-MM-DD>|keep --until-issue <n>|clear]; cred set|list|check|import|remove; claude login-expiry; quota; board [back|bricked <reason>]; firmware [promote <tag>|demote <tag> <reason>]');
     process.exit(0);
   }catch(e){console.error((e as Error).message);process.exit(1);}
 }
@@ -312,14 +314,11 @@ if (!origin.startsWith("https://")) fail(`origin must be an https URL (stages ca
 const app = createAppClient(cfg.app, privateKey);
 const token = await app.refreshTokenFile(paths);
 const botLogin = await app.botLogin();
-const scope = await checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }).catch((e): { status: "failed"; reason: string } => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }));
-if (scope.status === "failed") {
-  serviceLog.write({ kind: "contact-scope", reason: scope.reason });
-  if (!has("--check-auth")) await notifier.notify({ issue: 0, gate: "infra", label: "contact-scope", text: `${scope.reason}; ${SCOPE_FIX}` }).catch(() => {});
-}
+const scope = await checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }).catch((e): ScopeResult => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }));
+if (scope.status === "failed") serviceLog.write({ kind: "contact-scope", reason: scope.reason });
 if (has("--check-auth")) {
   console.log(`bot ${botLogin}, token expires ${token.expires_at}`);
-  console.log(scope.status === "ok" ? `installation scope ok (${cfg.repo} only)` : `installation scope FAILED: ${scope.reason}; ${SCOPE_FIX}`);
+  console.log(formatScopeAuthLine(scope, cfg.repo, await readScopeRecord(paths)));
   process.exit(0);
 }
 const stopRefresh = app.startTokenRefresh(paths);
@@ -329,6 +328,9 @@ const inhibitor = new SleepInhibitor({ enabled: cfg.systemd.inhibit, log: (rec) 
 // The lock never outlives the process, whatever path ends it.
 process.on("exit", () => inhibitor.release());
 const telegram=await startTelegram(cfg,credStore,rec=>serviceLog.write(rec));
+// Spec 281 AC-3: judge at once without Telegram, otherwise once the channel attaches.
+const judgeAtStartup=async()=>{await judgeScope(scope,{paths,repo:cfg.repo,telegram:attachedTelegram,telegramConfigured:Boolean(telegram),notifier,gh,now:()=>new Date(),log:rec=>serviceLog.write(rec)}).catch(e=>serviceLog.write({kind:'error',error:`contact-scope judgement: ${(e as Error).message}`}));};
+if(!telegram)await judgeAtStartup();
 // Spec 072 AC-2: the credentials this process reads from the store, fixed for its life.
 const fromStore=new Set<string>();
 if(appKeySource==='store')fromStore.add('github-app-key');
@@ -354,7 +356,7 @@ if(cfg.console){
 // Spec 162 AC-1: after the state-space gate and every configuration check, so only a process that runs as the service counts.
 if(servicePath)await logStart(paths,new Date(),rec=>serviceLog.write(rec));
 const scheduler: Scheduler = new Scheduler({
-  cfg, paths, gh, telegram: null,registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
+  cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
   stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
   adapterFor: (h) => adapterFor(h), systemdScope: cfg.systemd.scope, now: () => new Date(),
   unitActive: (unit) => systemdUnitActive(unit, { enabled: cfg.systemd.scope }),
@@ -381,7 +383,7 @@ const scheduler: Scheduler = new Scheduler({
   },
 });
 
-const telegramPoller=telegram?new TelegramPoller(telegram.client,paths.telegramOffset,cfg.telegram!.long_poll_timeout_s,u=>scheduler.handleTelegramUpdate(u),rec=>serviceLog.write(rec),undefined,u=>scheduler.confirmTelegramUpdate(u),()=>{attachedTelegram=telegram;scheduler.setTelegram(telegram);}):null;
+const telegramPoller=telegram?new TelegramPoller(telegram.client,paths.telegramOffset,cfg.telegram!.long_poll_timeout_s,u=>scheduler.handleTelegramUpdate(u),rec=>serviceLog.write(rec),undefined,u=>scheduler.confirmTelegramUpdate(u),async()=>{attachedTelegram=telegram;scheduler.setTelegram(telegram);await judgeAtStartup();}):null;
 telegramPoller?.start();
 telegramPollerRef=telegramPoller;
 if(cfg.console&&consoleDep){

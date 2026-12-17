@@ -402,7 +402,7 @@ describe('requests, alerts and the credential check (spec 099 section 6)', () =>
     const store = new CredentialStore({ dir: join(w.pair.root, 'cred-store'), systemdCreds: FAKE_CREDS });
     await store.writeSecret('fake-token', 's', 'maintainer');
     const catalogue = loadCatalogue(join(import.meta.dirname, 'fixtures', 'test-catalogue.yaml'), { profiles: ['backend'], agents: [] });
-    const deps = { ...w.deps, parameters: w.parameters, catalogue, checkContext: { store, app: w.deps.cfg.app, now: () => w.deps.now() }, scope: async () => ({ status: 'failed' as const, reason: 'the installation also reaches o/other' }) };
+    const deps = { ...w.deps, parameters: w.parameters, catalogue, scopeTelegramConfigured: false, checkContext: { store, app: w.deps.cfg.app, now: () => w.deps.now() }, scope: async () => ({ status: 'failed' as const, reason: 'the installation also reaches o/other', found: { installations: [7], repository_selection: 'selected' as const, repositories: ['o/other', 'o/r'] } }) };
     w.setNow(new Date('2026-10-01T12:00:00Z'));
     const def = w.registry['credential-check']!;
     await runStandingAgent(deps as never, def, (await readAgentState(w.paths, 'credential-check'))!);
@@ -414,4 +414,69 @@ describe('requests, alerts and the credential check (spec 099 section 6)', () =>
     await runStandingAgent(deps as never, def, (await readAgentState(w.paths, 'credential-check'))!);
     expect(keys().filter((k) => k === 'credential-expiry:fake-token')).toHaveLength(1);
   }, 60000);
+  // Spec 281 AC-9: the whole course of one wider scope, from the first question to a check that throws.
+  it('a wider scope is asked about once; a kept term, its end, a changed scope, a narrowed one and a failing check are each handled (spec 281 AC-9)', async () => {
+    const { loadCatalogue } = await import('../src/credentials/catalogue.ts');
+    const { CredentialStore } = await import('../src/credentials/store.ts');
+    const { scopeCommand } = await import('../src/contacts/commands.ts');
+    const { readScopeRecord } = await import('../src/contacts/scope-decision.ts');
+    const ok = { summary: 'ok', warnings: [] };
+    const w = await standingWorld({ 'credential-check': Array.from({ length: 16 }, () => ok) });
+    const server = await fakeTelegram();
+    try {
+      const store = new CredentialStore({ dir: join(w.pair.root, 'cred-store'), systemdCreds: FAKE_CREDS });
+      await store.writeSecret('fake-token', 's', 'maintainer');
+      const catalogue = loadCatalogue(join(import.meta.dirname, 'fixtures', 'test-catalogue.yaml'), { profiles: ['backend'], agents: [] });
+      const found = (extra: string) => ({ installations: [7], repository_selection: 'selected' as const, repositories: [extra, 'o/r'] });
+      let next: () => Promise<any> = async () => ({ status: 'failed', reason: 'also o/other', found: found('o/other') });
+      const checkContext = { store, app: w.deps.cfg.app, now: () => w.deps.now() };
+      let scopeChecks = 0;
+      const deps = { ...w.deps, telegram: telegramChannel(new TelegramClient('SECRET', 42, server.url)), parameters: w.parameters, catalogue, checkContext, scope: () => { scopeChecks++; return next(); } };
+      const def = w.registry['credential-check']!;
+      const run = async (day: string) => {
+        w.setNow(new Date(`${day}T12:00:00Z`));
+        const before = scopeChecks;
+        await runStandingAgent(deps as never, def, (await readAgentState(w.paths, 'credential-check'))!);
+        expect(scopeChecks).toBe(before + 1);
+        const state = (await readAgentState(w.paths, 'credential-check'))!;
+        expect(state.last_run!.outcome).toBe('ok');
+        // Inspect the input actually passed to this run, not a second build after it.
+        return JSON.parse(readFileSync(join(w.paths.runs, state.last_run!.run_id, 'input.json'), 'utf8')).events.input.scope;
+      };
+      const asks = () => contacts(w as never).filter((p) => p.label === 'contact-scope');
+      for (const day of ['2026-10-01', '2026-10-02', '2026-10-03']) {
+        expect(await run(day)).toMatchObject({ status: 'failed', found: found('o/other'), asked_at: '2026-10-01T12:00:00.000Z', decision: null });
+      }
+      expect(asks()).toHaveLength(1);
+      expect(server.sent.at(-1)!.reply_markup).toBeTruthy();
+      const out = await scopeCommand(['keep', '--until', '2026-10-05'], { paths: w.paths, now: () => w.deps.now(), log: () => {} });
+      expect(out.exitCode).toBe(0);
+      for (const day of ['2026-10-04', '2026-10-05']) {
+        expect(await run(day)).toMatchObject({ status: 'failed', found: found('o/other'), decision: { until: '2026-10-05', until_issue: null, recorded_at: '2026-10-03T12:00:00.000Z', by: 'command' } });
+        expect(asks()).toHaveLength(1);
+      }
+      expect(await run('2026-10-06')).toMatchObject({ status: 'failed', decision: null, asked_at: '2026-10-06T12:00:00.000Z' });
+      expect(asks()).toHaveLength(2);
+      expect(String(asks()[1]!.text)).toContain('The decision recorded 2026-10-03');
+      expect(String(asks()[1]!.text)).toContain('until 2026-10-05');
+      await run('2026-10-07');
+      expect(asks()).toHaveLength(2);
+      next = async () => ({ status: 'failed', reason: 'also o/second', found: found('o/second') });
+      await run('2026-10-08');
+      expect(asks()).toHaveLength(3);
+      next = async () => ({ status: 'ok' });
+      expect(await run('2026-10-09')).toMatchObject({ status: 'ok', found: null, asked_at: null, decision: null });
+      expect(asks()).toHaveLength(3);
+      expect(await readScopeRecord(w.paths)).toEqual({ asked: null, decision: null });
+      next = async () => ({ status: 'failed', reason: 'also o/other', found: found('o/other') });
+      await run('2026-10-10');
+      expect(asks()).toHaveLength(4);
+      const before = await readScopeRecord(w.paths);
+      next = async () => { throw new Error('boom'); };
+      expect(await run('2026-10-11')).toMatchObject({ status: 'failed', reason: 'scope check failed: boom', found: null, asked_at: null, decision: null });
+      expect(await readScopeRecord(w.paths)).toEqual(before);
+      expect(asks()).toHaveLength(4);
+      expect(w.notifications.map((n) => `${n.gate}:${n.label}`)).toContain('infra:contact-scope-unchecked');
+    } finally { await server.close(); }
+  }, 120000);
 });

@@ -623,7 +623,7 @@ describe("credential check input (spec 099 AC-12)", () => {
     const input = await buildCredentialCheckInput({ paths: t.paths, catalogue: t.ctx.credentials!.catalogue, probe: t.probe, warnDays: 7, scope: async () => (scopeCalls++, { status: "failed", reason: "also o/other" }), now: new Date("2026-11-20T10:00:00Z") }, [], null);
     expect(scopeCalls).toBe(1);
     expect(Object.keys(input.checks)).toEqual(["fake-token"]);
-    expect(input.scope).toEqual({ status: "failed", reason: "also o/other" });
+    expect(input.scope).toEqual({ status: "failed", reason: "also o/other", found: null, asked_at: null, decision: null });
     expect(input.entries[0]).toMatchObject({ name: "fake-token", set: true, renew: "command", expiry: "probe" });
     expect(validate("credential-check-input", input)).toEqual({ ok: true });
     expect(input.checks["fake-token"]).toEqual({ status: "ok" });
@@ -632,10 +632,36 @@ describe("credential check input (spec 099 AC-12)", () => {
     expect(JSON.stringify(input)).not.toContain("plain");
     expect(readdirSync(t.paths.root)).toBeDefined();
   });
+  it("keeps the strict check and input failed even while the maintainer's decision holds (spec 281 AC-7, AC-8)", async () => {
+    const { checkInstallationScope } = await import("../src/contacts/scope.ts");
+    const { judgeScope, readScopeRecord, writeScopeRecord } = await import("../src/contacts/scope-decision.ts");
+    const t = await setup();
+    const now = new Date("2026-11-20T10:00:00Z");
+    const found = { installations: [7], repository_selection: "selected", repositories: ["o/other", "o/r"] };
+    const scope = () => checkInstallationScope({ app: { appInstallations: async () => [{ id: 7, repository_selection: "selected" }], installationRepositories: async () => ["o/r", "o/other"] }, installationId: 7, repo: "o/r" });
+    const sent: string[] = [];
+    const judge = (result: Awaited<ReturnType<typeof scope>>) => judgeScope(result, { paths: t.paths, repo: "o/r", telegram: null, telegramConfigured: false, notifier: { notify: async (n) => { sent.push(n.text); } }, gh: { issue: async () => { throw new Error("a date term needs no GitHub lookup"); } }, now: () => now, log: () => {} });
+    const build = () => buildCredentialCheckInput({ paths: t.paths, catalogue: {}, probe: t.probe, warnDays: 7, scope, judge, now }, [], null);
+    const first = await build();
+    expect(first.scope).toMatchObject({ status: "failed", found, asked_at: now.toISOString(), decision: null });
+    expect(sent).toHaveLength(1);
+    const rec = await readScopeRecord(t.paths);
+    const decision = { found, until: "2026-12-20", until_issue: null, recorded_at: now.toISOString(), by: "command" as const };
+    await writeScopeRecord(t.paths, { ...rec, decision });
+    expect(await scope()).toMatchObject({ status: "failed", found });
+    const kept = await build();
+    expect(kept.scope).toMatchObject({ status: "failed", found, asked_at: now.toISOString(), decision: { until: "2026-12-20", until_issue: null, recorded_at: now.toISOString(), by: "command" } });
+    expect(kept.scope.decision).not.toHaveProperty("found");
+    expect(sent).toHaveLength(1);
+    expect(validate("credential-check-input", kept)).toEqual({ ok: true });
+    expect(validate("credential-check-input", { ...kept, scope: { ...kept.scope, found: { repositories: [] } } }).ok).toBe(false);
+    expect(validate("credential-check-input", { ...kept, scope: { ...kept.scope, decision: { until: "2026-12-20" } } }).ok).toBe(false);
+  });
   it("the checked-in agent loads with its limits and the result schema accepts warnings", () => {
     const def = loadRegistry(join(agentsDir, "standing"), EVENT_NAMES, registryActionsCheck(join(agentsDir, "actions.yaml")))["credential-check"]!;
     expect(def).toMatchObject({ tier: "standard", worktree: "none", profile: "none", input: "credential-check-input", output: "credential-check-result", actions: ["renew_credential"], trigger: { schedule: "1d", events: ["credential_expiry"] } });
     expect(def.credentials ?? []).toEqual([]);
+    expect(readFileSync(join(agentsDir, "standing", "credential-check.md"), "utf8")).toContain("`scope.decision` holds the recorded answer");
     expect(validate("credential-check-result", { summary: "s", warnings: [{ name: "a", expires_at: null, steps: ["x"] }] })).toEqual({ ok: true });
     expect(validate("credential-check-result", { summary: "s", warnings: [{ name: "a" }] })).toMatchObject({ ok: false });
   });

@@ -38,6 +38,8 @@ export interface StatePaths {
   contactsLog: string;
   /** Spec 099: the approved parties (AC-8). */
   contactsParties: string;
+  /** Spec 281 AC-2: the latest wider-scope question and the maintainer's decision about it. */
+  contactsScope: string;
   /** Spec 099 AC-3: the last `credential_expiry` emission per name, and the last `credential-expiry` notification per name. */
   credentialsExpiryState: string;
   /** Spec 099 AC-7: ids of the messages the notifier sent. */
@@ -97,6 +99,7 @@ export function statePaths(root: string): StatePaths {
     actionsLog: join(root, 'actions', 'log.jsonl'),
     contactsLog: join(root, 'contacts', 'log.jsonl'),
     contactsParties: join(root, 'contacts', 'parties.json'),
+    contactsScope: join(root, 'contacts', 'scope.json'),
     credentialsExpiryState: join(root, 'credentials', 'expiry-state.json'),
     telegramAlerts: join(root, 'telegram', 'alerts.json'),
     telegramOutbox: join(root, 'telegram', 'outbox.json'),

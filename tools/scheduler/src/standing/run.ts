@@ -3,7 +3,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {join} from 'node:path';
 import {mkdir,writeFile} from 'node:fs/promises';
-import {SCOPE_FIX} from '../contacts/scope.ts';
+import {judgeScope} from '../contacts/scope-decision.ts';
 import {buildCredentialCheckInput} from './credential-check-input.ts';
 import {readJsonFile,writeJsonAtomic} from '../credentials/check.ts';
 import {validate} from '../schema/validate.ts';
@@ -35,7 +35,7 @@ import {applyReflectionResult,rankingOf,type ReflectionResult} from '../reflecti
 import type {MetricDefinition} from '../metrics/definitions.ts';
 import type {AwsContext} from '../aws/context.ts';
 const exec=promisify(execFile);
-export interface StandingDeps extends DriverDeps {aws?:AwsContext;parameters:ParameterStore;botLogin:string;metrics?:Record<string,MetricDefinition>;registry?:Record<string,StandingDefinition>}
+export interface StandingDeps extends DriverDeps {aws?:AwsContext;parameters:ParameterStore;botLogin:string;metrics?:Record<string,MetricDefinition>;registry?:Record<string,StandingDefinition>;/** Whether startTelegram found credentials, including before the channel attaches. */scopeTelegramConfigured?:boolean}
 /** The end of the agent's latest successful run: its state record, else its latest `ok` agent.run event (a failed pair of attempts leaves `last_run` failed). */
 function lastSuccess(d:StandingDeps,def:StandingDefinition,state:AgentState):string|null {
  if(state.last_run?.outcome==='ok')return state.last_run.at;
@@ -97,8 +97,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
    await exec('git',['worktree','add','--detach',worktree,'origin/main'],{cwd:d.repoDir});created=true;
   }
   const reflectionInput=reflective?await buildReflectionInput({paths:d.paths,gh:d.gh,botLogin:d.botLogin,parameters:d.parameters,metrics:d.metrics??{},agentsDir:d.agentsDir,reflectionAgents:Object.values(d.registry??{[def.name]:def}).filter(x=>x.output==='reflection-result').map(x=>x.name),now:d.now},def,runId,new Date(reflection!.period_from),worktree):null;
-  const input=reflectionInput??(def.output==='filer-result'?await buildFilerInput(filer):def.input==='audit-input'?await buildAuditInput(d.paths,state.last_run?.at??null,now,d.log):def.input==='credential-check-input'&&d.checkContext&&d.catalogue?await buildCredentialCheckInput({paths:d.paths,catalogue:d.catalogue,probe:d.checkContext,warnDays:d.cfg.credentials.warn_days,scope:d.scope??(async()=>({status:'failed' as const,reason:'no scope check wired'})),now},received,state.last_run?.at??null):def.input==='infra-health-input'?await buildInfraHealthInput({paths:d.paths,pollIntervalS:d.cfg.poll_interval_s,freeSpace:d.freeSpace,log:d.log,aws:d.aws},received,state.last_run?.at??null,now):null);
-  if(def.input==='credential-check-input'&&(input as {scope?:{status:string;reason?:string}}|null)?.scope?.status==='failed')await d.notifier.notify({issue:0,gate:'infra',label:'contact-scope',text:`${(input as {scope:{reason:string}}).scope.reason}; ${SCOPE_FIX}`}).catch(()=>{});
+  const input=reflectionInput??(def.output==='filer-result'?await buildFilerInput(filer):def.input==='audit-input'?await buildAuditInput(d.paths,state.last_run?.at??null,now,d.log):def.input==='credential-check-input'&&d.checkContext&&d.catalogue?await buildCredentialCheckInput({paths:d.paths,catalogue:d.catalogue,probe:d.checkContext,warnDays:d.cfg.credentials.warn_days,scope:d.scope??(async()=>({status:'failed' as const,reason:'no scope check wired'})),judge:r=>judgeScope(r,{paths:d.paths,repo:d.cfg.repo,telegram:d.telegram??null,telegramConfigured:d.scopeTelegramConfigured??Boolean(d.cfg.telegram),notifier:d.notifier,gh:d.gh,now:d.now,log:d.log}),now},received,state.last_run?.at??null):def.input==='infra-health-input'?await buildInfraHealthInput({paths:d.paths,pollIntervalS:d.cfg.poll_interval_s,freeSpace:d.freeSpace,log:d.log,aws:d.aws},received,state.last_run?.at??null,now):null);
   const parameters=await d.parameters.all();
   const inputCheck=validate(def.input,input??{events:received,since:state.last_run?.at??null,parameters});
   if(!inputCheck.ok)throw new Error(`standing input: ${inputCheck.errors.join('; ')}`);

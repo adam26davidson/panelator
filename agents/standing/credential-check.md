@@ -32,7 +32,7 @@ least 20 characters naming the evidence.
 - An entry whose `used_by` names nothing: file one finding. An `access` entry you judge wider than the uses
   you find under `agents/` and `tools/scheduler/`: file one finding naming the entry and the narrower
   access. `github-app-key`'s installation line ("installed on adam26davidson/panelator only") is the
-  baseline for its scope; a `scope` that failed is already notified, do not file it again.
+  baseline for its scope; a `scope` that failed is the scheduler's to raise: it asks the maintainer once per distinct scope, and `scope.decision` holds the recorded answer when there is one. File no finding and no warning for a failed `scope`, with or without a decision.
 - You never rotate, set, remove or import a credential and never read a secret; only `renew_credential`.
 - When nothing is wrong, return a summary with the counts (entries, set, expiring, failing).
 
