@@ -1318,7 +1318,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       // Already on the fallback: only afterFallback judges it (AC-26).
       if (afterFallback(retryDef, out.judgement).kind === "postpone") { keepCut(out); return postponed(out.reason ?? out.outcome); }
     } else {
-      const toModel = modelLimitFallback(await readBook(deps.paths), { tier: retryDef.tier, harness: primaryHarness, model: primaryModel }, quota, deps.now());
+      const toModel = modelLimitFallback(await readBook(deps.paths), { ...retryDef, harness: primaryHarness, model: primaryModel }, quota, deps.now());
       const retry = retryDecision(retryDef, out.judgement, out.usage.cost_usd ?? 0, deps.cfg.retry_cost_limit_usd, toModel);
       if (retry.kind === "postpone") { keepCut(out); return postponed(out.reason ?? out.outcome); }
       if (retry.kind === "relaunch") {

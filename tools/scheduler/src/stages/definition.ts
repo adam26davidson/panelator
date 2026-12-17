@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { isBounds, type AgentStageName, type StageDefinition, type AgentDefinition } from "../types.ts";
+import { STRONG_OPENAI_FALLBACK, isBounds, type AgentStageName, type StageDefinition, type AgentDefinition } from "../types.ts";
 
 import {parseStandingDefinition} from '../standing/registry.ts';
 
@@ -29,7 +29,9 @@ export function sharedDefinitionChecks(fm: Record<string, unknown>): void {
   if (fm.permission !== 'no-prompt') throw new Error('permission must be no-prompt');
   if (fm.independent !== undefined && typeof fm.independent !== 'boolean') throw new Error('independent must be boolean');
   if (fm.fallback !== undefined && (typeof fm.fallback !== 'string' || !fm.fallback)) throw new Error('fallback must be a model name');
-  if (fm.fallback && fm.tier === 'strong' && fm.independent !== true) throw new Error('a strong-tier stage may not name a fallback unless independent');
+  // Only the approved OpenAI peer can back up a non-independent strong Claude stage.
+  const peer = fm.kind === 'agent' && fm.harness === 'claude' && fm.fallback === STRONG_OPENAI_FALLBACK;
+  if (fm.fallback && fm.tier === 'strong' && fm.independent !== true && !peer) throw new Error('a strong-tier stage may not name a fallback unless independent');
 }
 
 export function parseStageDefinition(markdown: string): StageDefinition {
@@ -55,7 +57,6 @@ export function parseStageDefinition(markdown: string): StageDefinition {
   const fallback = typeof fm.fallback === "string" ? fm.fallback : undefined;
   if (fm.independent !== undefined && typeof fm.independent !== "boolean") throw new Error("stage definition: independent must be a boolean");
   const independent = fm.independent === true;
-  if (fallback && tier === "strong" && !independent) throw new Error("stage definition: a strong-tier stage may not name a fallback unless independent (AC-25, AC-26)");
   return {
     name: name as AgentStageName,
     kind: "agent",

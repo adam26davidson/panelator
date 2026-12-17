@@ -102,6 +102,18 @@ describe("the quota book", () => {
     expect(await quotaSummary(paths, at("2026-10-29T07:10:00Z"))).toBeNull();
   });
 
+  it("uses the strong OpenAI peer until Claude resets, waiting if both are limited", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const now = at("2026-10-29T02:58:53Z");
+    const req = { ...strong, fallback: "openai/gpt-6.1-sol" };
+    const failed = usage({ outcome: "failed", started_at: now.toISOString() });
+    await observeRun(paths, failed, limited(SESSION), now);
+    expect(await planLaunch(paths, req, DEFAULT_QUOTA_PARAMS, now)).toMatchObject({ kind: "run", harness: "pi", model: req.fallback });
+    await observeRun(paths, usage({ ...failed, run_id: "pi-run", harness: "pi", model: req.fallback }), limited("429"), now);
+    expect(await planLaunch(paths, req, DEFAULT_QUOTA_PARAMS, now)).toMatchObject({ kind: "wait" });
+    expect(await planLaunch(paths, req, DEFAULT_QUOTA_PARAMS, at("2026-10-29T07:10:00Z"))).toMatchObject({ kind: "run", harness: "claude" });
+  });
+
   it("backs off exponentially on a limit with no reset, up to 4 hours, and a success clears it (AC-3)", async () => {
     const paths = setup(); await ensureStateDirs(paths);
     let now = at("2026-10-29T07:15:00Z");
