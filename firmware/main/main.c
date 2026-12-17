@@ -24,6 +24,9 @@
 #include "pc_screen_lines.h"
 #include "pn_runtime.h"
 #include "portal_diag.h"
+#if CONFIG_PANELATOR_PORTAL_DIAG
+#include "net.h"
+#endif
 #include "provisioning/wipe.h"
 #include "relay.h"
 #include "render.h"
