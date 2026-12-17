@@ -510,6 +510,8 @@ describe("end to end: the retry of a refused or postponed resume keeps the askin
       files: repoFiles(),
       results: { plan: [{ escalation: ask("capability", "Enable it?") }, RATE_LIMITED, PLAN], implement: [a.implement(9)], review: [APPROVE], "question-check": [SEND] },
     });
+    // Force a wait so the retry must resume the original asking session.
+    delete w.deps.stages.plan.fallback;
     const server = await connectTelegram(w);
     try {
       const c = clock(w);

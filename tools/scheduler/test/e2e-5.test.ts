@@ -147,6 +147,8 @@ describe("end to end: the chain keeps its work (spec 015 AC-12)", () => {
     };
     // Main moves on after the PR is opened: every review is prepared with a rebase that moves HEAD.
     w = await chainWorld({ files: repoFiles(), results: { plan: [PLAN], implement: [(run: StageRun) => { const r = a.implement(9)(run); moveMain(); return r; }], review: [RATE_LIMITED, RATE_LIMITED, RATE_LIMITED, APPROVE] } });
+    // Each rate limit must postpone review to exercise rebase rollback.
+    delete w.deps.stages.review.fallback;
     const n = network(w);
     await w.tick();
     // Each wait ends when the quota book says the limit resets (spec 013): move the clock past it and tick again.
