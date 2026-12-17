@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main, type CliDeps } from "../src/cli.ts";
 import { schemaErrors, type HilResult } from "../src/result.ts";
 import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile } from "./fakes.ts";
@@ -42,6 +42,15 @@ function setup(scripts: string[][], env: Record<string, string> = {}) {
   const flags = ["--sha", SHA, "--result", join(dir, "hil-result.json"), "--state", join(dir, "check-run.json")];
   return { dir, deps, flasher, serial, reqs, out, flags, sleeps, patches, clock };
 }
+
+// The time tests compare the board's clock with the host's: freeze the host's date so a slow machine cannot drift it from the fake board's (spec 247 AC-12).
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date());
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("the check run (AC-10)", () => {
   it("creates it in_progress, then completes it success with exactly the result JSON on a pass", async () => {
