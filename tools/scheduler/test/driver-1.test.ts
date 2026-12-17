@@ -285,14 +285,72 @@ describe("driver: a branch left on origin by a failed attempt (final review T2)"
       expect((await readLedger(t2.paths, 7))!.droppedWork).toMatchObject([{ branch: "issue-7", prs: [9] }]);
     }, 120_000);
 
-    it("names no dropped work beside a PR bound, and none of another branch", async () => {
-      const t = await setup(() => ({ implement: [] }));
+    it("names no dropped work of another branch, beside a PR bound, or beside a kept hold on the chain's branch", async () => {
       const entry = (branch: string) => ({ branch, head: "a".repeat(40), prs: [9], patch: "/p", at: "2026-12-01T00:00:00.000Z" });
+      const t = await setup(() => ({ implement: [] }));
       const c = at(t.claim, { stage: "implement", plan: plan as never, droppedWork: [entry("spec-7")] });
       await writeClaim(t.paths, c);
       await step(t.deps, c);
       expect(inputOf(t.paths, "7-implement-").held_work).toBeUndefined();
+
+      // A PR bound: the entry is on the chain's branch and is still not named.
+      const t2 = await setup(() => ({ implement: [] }));
+      const c2 = at(t2.claim, { stage: "implement", plan: plan as never, pr: { number: 12, head_sha: t2.sha }, droppedWork: [entry("issue-7")] });
+      await writeClaim(t2.paths, c2);
+      await step(t2.deps, c2);
+      expect(inputOf(t2.paths, "7-implement-").held_work).toBeUndefined();
+
+      // A hold kept at the worktree's HEAD: today's text, no dropped work.
+      const t3 = await setup(() => ({ implement: [] }));
+      const heldHead = head(t3.claim.worktree);
+      const c3 = at(t3.claim, { stage: "implement", plan: plan as never, heldWork: [{ branch: "issue-7", head: heldHead }], droppedWork: [entry("issue-7")] });
+      await writeClaim(t3.paths, c3);
+      await step(t3.deps, c3);
+      const kept = inputOf(t3.paths, "7-implement-").held_work!;
+      expect(kept).toContain(`Branch issue-7 is at ${heldHead}`);
+      expect(kept).not.toContain("An earlier run left");
+    }, 120_000);
+
+    it("tells a plan stage the issue-<n> closing line", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const t = await setup(() => ({ plan: [] }), routesWith(state, [9]), stale(state));
+      const c = at(t.claim, { stage: "plan" });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      const text = inputOf(t.paths, "7-plan-").held_work!;
+      expect(text).toContain("An earlier run left issue-7 at ");
+      expect(text).toContain("This is work of this issue from an attempt that failed or a chain that was abandoned.");
     }, 60_000);
+
+    it("one entry after the same head is dropped twice, three entries after four drops of different heads (AC-1)", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const t = await setup(() => ({ implement: [] }), routesWith(state, []), stale(state));
+      const scratch = join(state.pair!.root, "stale-clone");
+      let prior = [] as never[];
+      const heads: string[] = [];
+      const drop = async () => {
+        const c = at(t.claim, { stage: "implement", plan: plan as never, droppedWork: prior });
+        await writeClaim(t.paths, c);
+        await step(t.deps, c);
+        prior = (await readClaim(t.paths, 7))!.state.droppedWork as never[];
+      };
+      await drop();
+      heads.push(git(scratch, "rev-parse", "HEAD").trim());
+      expect(prior).toHaveLength(1);
+      git(scratch, "push", "-q", "origin", "issue-7");
+      await drop();
+      expect(prior).toHaveLength(1);
+      for (let i = 0; i < 3; i++) {
+        writeFileSync(join(scratch, `more-${i}.txt`), `${i}\n`);
+        git(scratch, "add", ".");
+        git(scratch, "commit", "-q", "-m", `more ${i}`);
+        heads.push(git(scratch, "rev-parse", "HEAD").trim());
+        git(scratch, "push", "-q", "origin", "issue-7");
+        await drop();
+      }
+      expect((prior as { head: string }[]).map((d) => d.head)).toEqual(heads.slice(1));
+      expect((await readLedger(t.paths, 7))!.droppedWork).toHaveLength(3);
+    }, 240_000);
   });
 });
 describe("driver: quota (spec 013)", () => {
@@ -1995,7 +2053,13 @@ describe("driver: a stage that asks a question keeps its work (spec 011)", () =>
       const logs = logsOf(t.deps);
       const c = specState(t, { heldWork: [{ branch: "spec-7", head: store.k, pr: 9 }], closedWork: [closed(store.k)] });
       await writeClaim(t.paths, c);
+      const pushedHead = originHead(state.pair!, "spec-7");
       const r = await step(t.deps, c);
+      // Spec 284 AC-1: the drop beside a kept hold is recorded in the claim and the ledger, and the stage is not told of it.
+      const recorded = [{ branch: "spec-7", head: pushedHead, prs: [12], patch: expect.stringContaining("stale-branch") }];
+      expect((await readClaim(t.paths, 7))!.state.droppedWork).toMatchObject(recorded);
+      expect((await readLedger(t.paths, 7))!.droppedWork).toMatchObject(recorded);
+      expect(inputOf(t.paths, "7-spec-").held_work).not.toContain("An earlier run left");
       expect(head(t.claim.worktree)).toBe(store.k);
       expect(branchIn(t.claim.worktree)).toBe("spec-7");
       expect(originHas(state.pair!, "spec-7")).toBe(false);

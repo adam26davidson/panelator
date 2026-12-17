@@ -255,11 +255,15 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
       const a = agents(() => w);
       let retried = false;
       let prNumber = 20;
-      const seen: { head?: string } = {};
+      const seen: { head?: string; claim?: { droppedWork: unknown[] }; ledger?: { droppedWork?: unknown[] }; comments?: string[] } = {};
       const asks = () => ({ verdict: "question", question: ask("capability", "Which branch holds the imported files?") });
       const attempt = (run: StageRun) => {
         if (retried) {
           seen.head = rev(run);
+          // The record was written to the claim file and the ledger before the retried run, with the PR closed by the cleanup's comment.
+          seen.claim = JSON.parse(readFileSync(join(w.paths.claims, "7.json"), "utf8")).state;
+          seen.ledger = ledgerOf7(w);
+          seen.comments = w.prComments.filter((c) => c.pr === prNumber - 1).map((c) => c.body);
           return a.spec(40, { "specs/010-thing/spec.md": specOf() })(run);
         }
         const sha = w.push(run, { "specs/010-thing/spec.md": specOf(), "docs/notes.txt": `attempt ${prNumber}\n` }, "spec");
@@ -286,6 +290,12 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
       await w.tick();
       await expectSettled(w);
       expect(w.writes()).toContain(`PATCH /repos/o/r/pulls/${lastPr}`);
+      const entry = { branch: "spec-7", head: lastHead, prs: [lastPr], patch: expect.stringMatching(/stale-branch\S*\.patch$/) };
+      expect(seen.claim!.droppedWork.at(-1)).toEqual(expect.objectContaining(entry));
+      expect(seen.ledger!.droppedWork!.at(-1)).toEqual(expect.objectContaining(entry));
+      expect(seen.ledger!.droppedWork).toEqual(seen.claim!.droppedWork);
+      expect(existsSync((seen.ledger!.droppedWork!.at(-1) as { patch: string }).patch)).toBe(true);
+      expect(seen.comments).toEqual([`Closed by the scheduler: this PR is from a failed attempt at issue #7, which starts again from origin/main. Its commits are saved as a patch.`]);
       const input = runsOf(w, "spec").at(-1)!.input;
       expect(seen.head).toBe(mainBefore);
       expect(input.history ?? "(none)").toBe("(none)");
