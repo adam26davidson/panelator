@@ -23,6 +23,7 @@
 #include "pc_lines.h"
 #include "pc_screen_lines.h"
 #include "pn_runtime.h"
+#include "portal_diag.h"
 #include "provisioning/wipe.h"
 #include "relay.h"
 #include "render.h"
@@ -168,6 +169,11 @@ static void status_task(void* arg) {
     status.setup = pc_setup_name(render_setup_screen());
     if (pc_format_status(line, sizeof line, &status) > 0) {
       console_line(line);
+#if CONFIG_PANELATOR_PORTAL_DIAG
+      if (net_portal_diag_open()) {
+        portal_diag_heap();
+      }
+#endif
     }
     /* A calls line for each live placement, right after the status line (spec 191 AC-3). */
     for (size_t i = 0; i < pn_runtime_placements(); i++) {

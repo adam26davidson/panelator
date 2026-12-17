@@ -25,6 +25,15 @@ static int64_t s_start_unix_ms;
 static int32_t s_utc_offset_s;
 static uint64_t s_loop_started_us; /* 0 before the loop */
 
+#if CONFIG_PANELATOR_FRAME_DUMP
+/* The last value each clock function returned since boot (spec 246 AC-3). Only the render task writes and reads it: the
+ * two functions are the widgets' imports', and the reader is called at the frame's copy. */
+static int64_t s_given_unix_ms;
+static int32_t s_given_offset_s;
+static bool s_gave_unix_ms;
+static bool s_gave_offset_s;
+#endif
+
 static esp_timer_handle_t s_alarm;
 static SemaphoreHandle_t s_alarm_lock;
 static void (*s_fire)(void* arg);
@@ -51,13 +60,26 @@ static uint64_t monotonic_us(void* ctx) {
   return (uint64_t)esp_timer_get_time();
 }
 
-static int64_t unix_ms(void* ctx) {
+static int64_t clock_unix_ms(void* ctx) {
   const uint64_t since = s_loop_started_us == 0U ? 0U : monotonic_us(ctx) - s_loop_started_us;
   return s_start_unix_ms + (int64_t)(since / 1000U);
 }
 
+static int64_t unix_ms(void* ctx) {
+  const int64_t value = clock_unix_ms(ctx);
+#if CONFIG_PANELATOR_FRAME_DUMP
+  s_given_unix_ms = value;
+  s_gave_unix_ms = true;
+#endif
+  return value;
+}
+
 static int32_t utc_offset_s(void* ctx) {
   (void)ctx;
+#if CONFIG_PANELATOR_FRAME_DUMP
+  s_given_offset_s = s_utc_offset_s;
+  s_gave_offset_s = true;
+#endif
   return s_utc_offset_s;
 }
 
@@ -135,3 +157,10 @@ const wh_platform_t* pn_platform(int64_t start_unix_ms, int32_t offset_s) {
 void pn_platform_clock_starts(void) {
   s_loop_started_us = (uint64_t)esp_timer_get_time();
 }
+
+#if CONFIG_PANELATOR_FRAME_DUMP
+void pn_platform_given_time(int64_t* given_unix_ms, int32_t* given_offset_s) {
+  *given_unix_ms = s_gave_unix_ms ? s_given_unix_ms : clock_unix_ms(NULL);
+  *given_offset_s = s_gave_offset_s ? s_given_offset_s : s_utc_offset_s;
+}
+#endif
