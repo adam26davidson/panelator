@@ -63,7 +63,7 @@ README and the criterion disagree again.
 
 ## 3. Acceptance criteria
 
-- AC-1. **How each service is scoped.** Given spec 068 AC-9 and ADR 0020,
+- AC-1. Amended by [283-aws-sso-unused-scale-actions](../283-aws-sso-unused-scale-actions/spec.md) AC-1: the same resources scope the single remaining Lambda action, the single remaining DynamoDB action and the two CloudFront actions. **How each service is scoped.** Given spec 068 AC-9 and ADR 0020,
   when a stage reads which resources `aws_scale`'s six actions are granted
   on, then the reading is: the two Lambda actions on functions named
   `panelator-*` (`arn:aws:lambda:*:*:function:panelator-*`); the two
@@ -80,7 +80,7 @@ README and the criterion disagree again.
   to a tag or a distribution id nor reports its scope as a finding, unless
   the account hosts a distribution that is not panelator's or `ConsoleCdn`
   is narrowed (ADR 0020, consequences).
-- AC-2. **The README says it per service.** Given `tools/README.md` on
+- AC-2. Amended by [283-aws-sso-unused-scale-actions](../283-aws-sso-unused-scale-actions/spec.md) AC-2: the introduction says four actions and the JSON drops the two unused actions while preserving its resources. **The README says it per service.** Given `tools/README.md` on
   `main`, when the implementing PR merges, then the sentence above the
   policy JSON reads, word for word:
 
@@ -94,7 +94,7 @@ README and the criterion disagree again.
   (line breaks as the file wraps at 120 columns; the words are what is
   pinned). The policy JSON block and the parenthetical note after it keep
   their text, and nothing else in the file changes.
-- AC-3. **A test holds the policy.** Given
+- AC-3. Amended by [283-aws-sso-unused-scale-actions](../283-aws-sso-unused-scale-actions/spec.md) AC-3: the test locates the four-action introduction and asserts the reduced action list while preserving its resource and scope-wording assertions. **A test holds the policy.** Given
   `tools/scheduler/test/credentials.test.ts`, when `pnpm test` runs, then a
   test reads `tools/README.md`, takes the first fenced `json` block after
   the line starting "The six policy actions `aws_scale` needs", parses it,

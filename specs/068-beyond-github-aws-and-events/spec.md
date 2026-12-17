@@ -193,7 +193,7 @@ AC-3's definitions; "Telegram on" is spec 007's; *store directory* and
 **The `aws-sso` credential** (design section 8, "Credentials"; spec 030
 section 2, first bullet)
 
-- AC-1. Amended by [144-scheduler-used-by-in-the-marks](../144-scheduler-used-by-in-the-marks/spec.md) AC-3: the field does not name the scheduler's own use of the profile because `scheduler` is a valid `used_by` only for a `wrapper: none` entry (spec 069 AC-8), and `aws-sso` has a wrapper. **The catalogue knows the SSO session.** `agents/credentials.yaml`
+- AC-1. Amended by [283-aws-sso-unused-scale-actions](../283-aws-sso-unused-scale-actions/spec.md) AC-1: the catalogue lists four scaling actions plus identity and cost, retaining the separate console-deployment policy reference. Amended by [144-scheduler-used-by-in-the-marks](../144-scheduler-used-by-in-the-marks/spec.md) AC-3: the field does not name the scheduler's own use of the profile because `scheduler` is a valid `used_by` only for a `wrapper: none` entry (spec 069 AC-8), and `aws-sso` has a wrapper. **The catalogue knows the SSO session.** `agents/credentials.yaml`
   gains the entry `aws-sso`: `provider: aws`; `purpose` "the AWS CLI SSO
   session of the delivery-system account (spec 022 section 8)"; `access` the
   policy actions the pipeline's permission set grants, as a list: the two of
@@ -724,7 +724,7 @@ and AC-9; spec 030 section 2, fourth bullet; spec 064 AC-5)
   `reservations` come from `readCost` and `readLedger` (`src/aws/book.ts`).
   `infra-health-input.test.ts` covers the three states: no block, off with a
   reason, on.
-- AC-9. Amended by [143-aws-scale-cloudfront-scope](../143-aws-scale-cloudfront-scope/spec.md) AC-1: the Lambda and DynamoDB actions are scoped to names starting `panelator-`, the CloudFront actions to the delivery account's distributions. **The policy asks for what `aws_scale` calls.** The six actions
+- AC-9. Amended by [283-aws-sso-unused-scale-actions](../283-aws-sso-unused-scale-actions/spec.md) AC-1: the scale-and-monitoring grant contains four scaling actions plus identity and cost, with a one-time credential request to remove the two unused explicit grants as AC-4 there requires. Amended by [143-aws-scale-cloudfront-scope](../143-aws-scale-cloudfront-scope/spec.md) AC-1: the Lambda and DynamoDB actions are scoped to names starting `panelator-`, the CloudFront actions to the delivery account's distributions. **The policy asks for what `aws_scale` calls.** The six actions
   `aws_scale` needs (`lambda:PutFunctionConcurrency`,
   `lambda:DeleteFunctionConcurrency`, `cloudfront:GetDistributionConfig`,
   `cloudfront:UpdateDistribution`, `dynamodb:DescribeTable`,
