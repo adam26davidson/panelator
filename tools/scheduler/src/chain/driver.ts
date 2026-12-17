@@ -59,7 +59,7 @@ import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, branchOf, heldOn, initialChainState, ledgerOf, transition } from "./machine.ts";
+import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, addDroppedWork, branchOf, heldOn, initialChainState, ledgerOf, transition } from "./machine.ts";
 import { HARNESS_AUTH, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replySuffix, replyToRead } from "./reply-as-it-stands.ts";
@@ -415,6 +415,31 @@ async function issueAnswers(deps: DriverDeps, issue: number): Promise<{ answered
   };
 }
 
+/** Spec 284 AC-4: the longest answer given whole, and how many entries `earlier_answers` shows. */
+const EARLIER_ANSWER_MAX = 4000;
+const EARLIER_ANSWERS_SHOWN = 10;
+
+/**
+ * Spec 284 AC-4: the answered questions of this issue that the chain does not hold as its answer, oldest first, the newest
+ * ten, for a spec, design, plan or implement stage; undefined when there are none. An unreadable log throws.
+ */
+async function earlierAnswersText(deps: DriverDeps, state: ChainState, issue: number): Promise<string | undefined> {
+  if (!["spec", "design", "plan", "implement"].includes(state.stage)) return undefined;
+  const entries = (await answeredForIssue(deps.paths, issue)).filter((e) => e.question_comment_id === undefined || !state.answerQuestionIds.includes(e.question_comment_id));
+  if (!entries.length) return undefined;
+  const shown = entries.slice(-EARLIER_ANSWERS_SHOWN);
+  const lines = shown.map((e) => {
+    const kind = e.question ? `${e.question.kind}${e.question.protected_change === true ? ", protected change" : ""}` : "unknown";
+    const raw = e.answer ?? "";
+    const answer = raw.length > EARLIER_ANSWER_MAX
+      ? `${raw.slice(0, EARLIER_ANSWER_MAX)}${e.reply_comment_id !== undefined ? ` [cut; the rest is in reply comment #${e.reply_comment_id} on the issue]` : " [cut]"}`
+      : raw;
+    return `#${e.question_comment_id} (${kind}, answered ${e.at}): Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${answer}`;
+  });
+  const older = entries.length - shown.length;
+  return [...(older > 0 ? [`(${older} older answers are not shown; the issue's comments hold them.)`] : []), lines.join("\n\n")].join("\n");
+}
+
 /** The Parent: of the sub-design a split spec PR adds (a README.md beside the missing spec.md, a design under docs/designs/ with two children); null otherwise. */
 async function splitParent(worktree: string, specPath: string, diff: string[]): Promise<string | null> {
   if (!existsSync(join(worktree, specPath.replace(/[^/]*$/, "README.md")))) return null;
@@ -472,7 +497,7 @@ function dropHeld(state: ChainState, branch: string): ChainState {
 async function heldWorkText(deps: DriverDeps, claim: Claim): Promise<string | undefined> {
   const held = heldOn(claim.state, branchOf(claim.state));
   // Never claim work the worktree does not hold: the preparation kept it, advanced it, or dropped it.
-  if (!held || (await worktreeHead(claim.worktree)) !== held.head) return closedWorkPointer(claim);
+  if (!held || (await worktreeHead(claim.worktree)) !== held.head) return unheldWorkText(claim);
   const pushed = await pushedBranch(claim.worktree, held.branch);
   const prs = await openPrsFrom(deps, claim.issue, held.branch);
   // A failed lookup is "unknown", never "not on origin" or "(none)": the stage must not open a second PR on a guess.
@@ -490,6 +515,24 @@ async function heldWorkText(deps: DriverDeps, claim: Claim): Promise<string | un
     `Open pull requests from it: ${open}.`,
     closing,
   ].join("\n");
+}
+
+/** Spec 284 AC-3: with no PR bound and no hold kept, the closed PR's pointer (spec 113), then the work the stale-branch cleanup dropped on this branch, newest first. */
+function unheldWorkText(claim: Claim): string | undefined {
+  const s = claim.state;
+  const pointer = closedWorkPointer(claim);
+  if (s.pr !== null || !["spec", "design", "plan", "implement"].includes(s.stage)) return pointer;
+  const dropped = s.droppedWork.filter((d) => d.branch === branchOf(s)).reverse();
+  if (!dropped.length) return pointer;
+  const lines = dropped.map((d) => {
+    const closed = d.prs.length ? ` It closed PR ${d.prs.map((n) => `#${n}`).join(", ")} from it; the commits stay on origin at ${d.prs.map((n) => `refs/pull/${n}/head`).join(", ")}.` : "";
+    const patch = d.patch ? ` Its commits are saved as a patch at ${d.patch} on this machine.` : " No patch of it was saved.";
+    return `An earlier run left ${d.branch} at ${d.head} on origin, and the scheduler's cleanup dropped it on ${d.at}.${closed}${patch}`;
+  });
+  const closing = branchOf(s) === `issue-${s.issue}`
+    ? "This is work of this issue from an attempt that failed or a chain that was abandoned. Read it as reference where your plan or task covers the same ground; the history says what failed."
+    : "This is work of this issue that no run was told to continue: a failed attempt's, or a chain that was abandoned. The history and the issue's comments say what failed. Read it, check it against the issue, its parent design and main as it is now, and reuse what holds instead of writing it again.";
+  return [...(pointer ? [pointer] : []), lines.join("\n"), closing].join("\n\n");
 }
 
 /** Spec 113 AC-4: with no PR bound and no hold kept, the earlier chain's closed PR on this branch is still pointed to. */
@@ -547,6 +590,7 @@ async function buildInput(
     answered_questions: answered,
     reported_actions: reported,
     held_work: claim.state.stage === "question-check" ? undefined : await heldWorkText(deps, claim),
+    earlier_answers: await earlierAnswersText(deps, s, claim.issue),
     mention_accounts: await mentionAccounts(deps.paths, deps.cfg),
     result_path: "", profile_instructions: "",
   };
@@ -608,6 +652,13 @@ async function dropStaleRemoteBranch(deps: DriverDeps, claim: Claim, branch: str
     deps.log({ kind: "warn", issue: claim.issue, msg: `open PRs from ${branch}: ${(e as Error).message}` });
     return [] as number[];
   });
+  // Spec 284 AC-1: what the cleanup drops is recorded in the state and the ledger before a PR is closed or the branch deleted.
+  if (saved !== null || prs.length) {
+    const head = (await gitOut(claim.worktree, "rev-parse", tracking)).trim();
+    claim.state.droppedWork = addDroppedWork(claim.state.droppedWork, { branch, head, prs: [...prs], patch: saved, at: deps.now().toISOString() });
+    await writeClaim(deps.paths, claim);
+    await writeLedger(deps.paths, claim.issue, ledgerOf(claim.state));
+  }
   for (const pr of prs) {
     await deps.gh.comment(pr, held === undefined
       ? `Closed by the scheduler: this PR is from a failed attempt at issue #${claim.issue}, which starts again from origin/main. Its commits are saved as a patch.`
@@ -2017,8 +2068,9 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
           // but an answer not yet recorded on main is carried into the fresh ledger (Tm4).
           await archiveLedger(deps.paths, claim.issue, deps.now());
           // Spec 113 AC-1: the closed PRs' pointers are carried too, so the retried chain starts from their work.
-          if (claim.state.pendingAnswer || claim.state.closedWork.length) {
-            await writeLedger(deps.paths, claim.issue, { ...ledgerOf(initialChainState(claim.issue)), pendingAnswer: claim.state.pendingAnswer, closedWork: claim.state.closedWork });
+          // Spec 284 AC-2: so is the work the stale-branch cleanup dropped.
+          if (claim.state.pendingAnswer || claim.state.closedWork.length || claim.state.droppedWork.length) {
+            await writeLedger(deps.paths, claim.issue, ledgerOf({ ...initialChainState(claim.issue), pendingAnswer: claim.state.pendingAnswer, closedWork: claim.state.closedWork, droppedWork: claim.state.droppedWork }));
           }
         }
         await removeWorktree(deps.repoDir, claim.worktree).catch((e) => deps.log({ kind: "error", issue: claim.issue, error: `worktree remove: ${(e as Error).message}` }));

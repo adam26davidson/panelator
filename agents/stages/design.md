@@ -36,7 +36,13 @@ Viewports: {{viewports}}
 History of earlier attempts: {{history}}
 The question, if any: {{question}}
 The maintainer's answer, if any: {{answer}}
-Work of an earlier run of this issue (before your question, or of a chain that was abandoned and retried), if any: {{held_work}}
+Answers the maintainer gave to earlier questions on this issue, if any: {{earlier_answers}}
+Work of an earlier run of this issue (before your question, of an attempt whose branch the scheduler dropped, or of a chain that was abandoned and retried), if any: {{held_work}}
+Answers listed above under "earlier questions" were given to an earlier run or an earlier chain of this
+issue. They are not the answer to a question of this run, and nothing is recorded from them (a product or
+technical answer among them is on `main` with its mark, or is given above as the maintainer's answer). Do not
+ask a question this list already answers. A capability answer reports what the maintainer did on its date, so
+check that it still holds (the branch exists, the access works) before relying on it.
 The question check sent this back for you to decide: {{decide_input}}
 Settled decision, if any: {{decision}}
 
