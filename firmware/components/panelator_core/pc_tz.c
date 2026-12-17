@@ -59,7 +59,7 @@ static bool number(reader_t* r, size_t min_digits, size_t max_digits, int32_t ma
 }
 
 /* [+-]hh[:mm[:ss]], hh up to max_hours: seconds, with the sign. */
-static bool hms(reader_t* r, int32_t max_hours, int32_t* out) {
+static bool hms(reader_t* r, int32_t max_hours, size_t max_digits, int32_t* out) {
   int32_t sign = 1;
   if (peek(r) == '+' || peek(r) == '-') {
     sign = peek(r) == '-' ? -1 : 1;
@@ -68,7 +68,7 @@ static bool hms(reader_t* r, int32_t max_hours, int32_t* out) {
   int32_t h = 0;
   int32_t m = 0;
   int32_t s = 0;
-  if (!number(r, 1, 3, max_hours, &h)) {
+  if (!number(r, 1, max_digits, max_hours, &h)) {
     return false;
   }
   if (peek(r) == ':') {
@@ -128,7 +128,7 @@ static bool date(reader_t* r, pc_tz_date_t* d) {
   d->time_s = 2 * 3600;
   if (peek(r) == '/') {
     r->at++;
-    return hms(r, 167, &d->time_s);
+    return hms(r, 167, 3, &d->time_s);
   }
   return true;
 }
@@ -140,7 +140,7 @@ bool pc_tz_parse(const char* text, size_t length, pc_tz_t* out) {
   reader_t r = {text, length, 0};
   pc_tz_t tz = {0};
   int32_t v = 0;
-  if (!name(&r) || !hms(&r, 24, &v)) {
+  if (!name(&r) || !hms(&r, 24, 2, &v)) {
     return false;
   }
   tz.std_offset_s = -v;
@@ -154,7 +154,7 @@ bool pc_tz_parse(const char* text, size_t length, pc_tz_t* out) {
   tz.has_dst = true;
   tz.dst_offset_s = tz.std_offset_s + 3600;
   if (peek(&r) != ',' && peek(&r) >= 0) {
-    if (!hms(&r, 24, &v)) {
+    if (!hms(&r, 24, 2, &v)) {
       return false;
     }
     tz.dst_offset_s = -v;
