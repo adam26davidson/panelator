@@ -8,7 +8,7 @@ export interface LivenessRelease { at: string; issue: number | null; from: strin
 /** Spec 282 AC-4: the `chain.transition` events with `event: "liveness_expired"` in the 7 days up to `now`, oldest first. Reads only. */
 export function livenessReleases(paths: StatePaths, now: Date): LivenessRelease[] {
   const since = new Date(now.getTime() - LIVENESS_WINDOW_MS).toISOString();
-  const db = openIndex(paths);
+  const db = openIndex(paths, { readOnly: true });
   try {
     const rows = db.prepare("SELECT at, issue, payload FROM events WHERE kind = 'chain.transition' AND at >= ? AND at <= ? ORDER BY at, rowid").all(since, now.toISOString()) as { at: string; issue: number | null; payload: string }[];
     const out: LivenessRelease[] = [];
