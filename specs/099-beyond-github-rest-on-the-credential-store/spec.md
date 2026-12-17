@@ -241,7 +241,7 @@ AC-11 says.
   a stage reaches the mocked GitHub as the App's installation token would
   send it (so GitHub, not the shim, answers), and that the stage prompts of
   AC-14 say what a `404` on another repository means.
-- AC-11. **The installation's scope is verified.** `checkInstallationScope(ctx)`
+- AC-11. Amended by [281-contact-scope-asked-once-and-answer-recorded](../281-contact-scope-asked-once-and-answer-recorded/spec.md) AC-3: a failed check is asked about once per distinct scope, as a question the maintainer answers, and not again until the scope changes or a recorded term ends, and a check that could not run is notified under the label `contact-scope-unchecked`. **The installation's scope is verified.** `checkInstallationScope(ctx)`
   in `src/contacts/scope.ts` calls `GET /app/installations` with the App JWT
   (through `createAppClient`'s octokit) and `GET /installation/repositories`
   with the installation token, and returns `ok` when there is exactly one
@@ -263,7 +263,7 @@ AC-11 says.
 
 **Credential check agent** (spec 030 AC-13, AC-14, as amended by spec 072)
 
-- AC-12. Amended by [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md) AC-2: the notification carries the entry's `renew_steps` when it has them and the credential is set, else its `setup` steps, and for a renewable credential it is sent once per distinct `expires_at`, not once a day. **The credential check is a standing agent.**
+- AC-12. Amended by [281-contact-scope-asked-once-and-answer-recorded](../281-contact-scope-asked-once-and-answer-recorded/spec.md) AC-7: the input's `scope` also carries what the check found, when the question was asked and the maintainer's recorded decision. Amended by [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md) AC-2: the notification carries the entry's `renew_steps` when it has them and the credential is set, else its `setup` steps, and for a renewable credential it is sent once per distinct `expires_at`, not once a day. **The credential check is a standing agent.**
   `agents/standing/credential-check.md`: standard tier, Claude, `worktree:
   none`, schedule `1d`, events `credential_expiry`, credentials none, actions
   `renew_credential`, output `credential-check-result`
