@@ -233,7 +233,7 @@ describe("the maintainer answers in the chat (spec 281 AC-5)", () => {
     const cb = (id: number, data: string) => ({ update_id: id, callback_query: { id: `c${id}`, data, message: { message_id: 50, date: 1, chat: { id: 42 } } } });
     const text = (id: number, t: string, replyTo = 50) => ({ update_id: id, message: { message_id: 100 + id, date: 1, chat: { id: 42 }, text: t, reply_to_message: { message_id: replyTo } } });
     const last = () => String(server.sent.at(-1)!.text);
-    return { paths, server, answers, cb, text, last };
+    return { paths, server, channel, answers, cb, text, last, log };
   };
   it("keeps by button and by reply, with the replies and the replaced keyboard", async () => {
     const w = await world();
@@ -258,6 +258,57 @@ describe("the maintainer answers in the chat (spec 281 AC-5)", () => {
       await w.answers.handle(w.text(3, "Narrowed") as never);
       expect(w.last()).toMatch(/^Not narrowed yet: /);
       expect((await readScopeRecord(w.paths)).decision).toBeNull();
+    } finally { await w.server.close(); }
+  });
+  it("handles scope answers before reading paused records, including a pausing question", async () => {
+    const w = await world();
+    try {
+      await writePaused(w.paths, { issue: 7, phase: "pausing", state: initialChainState(7), question: { kind: "product", question: "Choose?", options: [{ label: "one", cost: "none" }], recommendation: "one" }, asking_stage: "plan", nonce: "pending", question_comment_id: null, asked_at: null, reminded: false, answer: null, reply_comment_id: null });
+      await w.answers.handle(w.text(1, "keep until 2026-12-17") as never);
+      expect((await readScopeRecord(w.paths)).decision).toMatchObject({ until: "2026-12-17", by: "telegram" });
+      // An unreadable paused record proves the scope path doesn't even read them.
+      writeFileSync(join(w.paths.paused, "7.json"), "not JSON");
+      await w.answers.handle(w.text(2, "keep until #7") as never);
+      expect((await readScopeRecord(w.paths)).decision).toMatchObject({ until_issue: 7 });
+      expect(JSON.parse(readFileSync(w.paths.telegramPending, "utf8")).handled).toEqual([1, 2]);
+      expect(readdirSync(w.paths.events)).toHaveLength(0);
+    } finally { await w.server.close(); }
+  });
+  it("keeps alert replies separate from scope answers", async () => {
+    const w = await world();
+    try {
+      writeFileSync(w.paths.telegramAlerts, JSON.stringify([88]));
+      await w.answers.handle(w.text(1, "keep until #7", 88) as never);
+      expect(w.last()).toContain("Alerts take no reply");
+      expect((await readScopeRecord(w.paths)).decision).toBeNull();
+    } finally { await w.server.close(); }
+  });
+  it("asks about a changed scope on narrowed and reports an unchecked check without changing the record", async () => {
+    const changed = await world(async () => failed(found("o/changed")));
+    try {
+      await changed.answers.handle(changed.cb(1, `scope:narrowed:${scopeKey(F)}`) as never);
+      expect(changed.last()).toBe("The scope changed; see the new question.");
+      expect((await readScopeRecord(changed.paths)).asked!.found).toEqual(found("o/changed"));
+      expect(changed.server.sent).toHaveLength(2); // one question, one reply
+    } finally { await changed.server.close(); }
+    const unchecked = await world(async () => { throw new Error("offline"); });
+    try {
+      const before = await readScopeRecord(unchecked.paths);
+      await unchecked.answers.handle(unchecked.text(1, "done") as never);
+      expect(unchecked.last()).toBe("Could not check: scope check failed: offline");
+      expect(await readScopeRecord(unchecked.paths)).toEqual(before);
+      expect(readdirSync(unchecked.paths.events)).toHaveLength(0);
+    } finally { await unchecked.server.close(); }
+  });
+  it("does not record a keep for a question superseded while acknowledging the button", async () => {
+    const w = await world();
+    try {
+      const newer: ScopeRecord = { asked: { found: found("o/new"), at: NOW.toISOString(), message_id: 51 }, decision: null };
+      vi.spyOn(w.channel, "answerCallback").mockImplementationOnce(async () => { await writeScopeRecord(w.paths, newer); });
+      await w.answers.handle(w.cb(1, `scope:keep30:${scopeKey(F)}`) as never);
+      expect(w.last()).toBe("That question is about an earlier scope; nothing was recorded.");
+      expect(await readScopeRecord(w.paths)).toEqual(newer);
+      expect(w.server.edits).toHaveLength(0);
     } finally { await w.server.close(); }
   });
   it("clears the record on a narrowed answer when the scope is ok, and handles the update once", async () => {

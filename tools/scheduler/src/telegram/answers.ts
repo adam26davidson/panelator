@@ -273,6 +273,11 @@ export class TelegramAnswers {
     const replyTo = u.message?.message_id;
     const reply = (text: string) => channel.sendReply(text, replyTo);
     if (cb) await channel.answerCallback(cb.id);
+    const latest = await readScopeRecord(d.paths, d.log);
+    if (!asked || !latest.asked || !sameScope(asked.found, latest.asked.found)) {
+      await reply("That question is about an earlier scope; nothing was recorded.");
+      return;
+    }
     const data = cb?.data ?? "";
     let parsed: ParsedAnswer;
     let label: string = BUTTON_NARROWED;
@@ -312,11 +317,19 @@ export class TelegramAnswers {
       else await reply(`Could not check: ${result.reason}`);
     } else if (parsed.kind === "keep") {
       const term = { until: parsed.until, until_issue: parsed.until_issue };
-      await withScopeRecord(async () => {
+      const recorded = await withScopeRecord(async () => {
         const rec = await readScopeRecord(d.paths, d.log);
+        // A start-up or pre-run judgement may have superseded the question while
+        // this answer was being handled. Never attach the old decision to it.
+        if (!rec.asked || !sameScope(rec.asked.found, asked.found)) return false;
         await writeScopeRecord(d.paths, { asked: rec.asked, decision: keepDecision(asked.found, term, "telegram", d.now()) });
+        d.log({ kind: "contact-scope-decision", until: term.until, until_issue: term.until_issue, by: "telegram" });
+        return true;
       });
-      d.log({ kind: "contact-scope-decision", until: term.until, until_issue: term.until_issue, by: "telegram" });
+      if (!recorded) {
+        await reply("That question is about an earlier scope; nothing was recorded.");
+        return;
+      }
       await reply(`Recorded: this scope is kept ${termText(term)}.\nIt is asked about again when the scope changes or the term ends.`);
       await chosen(cb ? label : `keep ${termText(term)}`);
     } else await reply(USAGE_FORMS);
