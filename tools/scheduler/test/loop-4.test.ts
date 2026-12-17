@@ -30,6 +30,24 @@ describe("Scheduler.tick plain files (spec 072)", () => {
     expect(info.errors).toEqual([]);
     expect(readFileSync(paths.serviceLog, "utf8")).toContain('"kind":"plain-files-check-failed"');
   }, 60000);
+  it("logs plain-files-remain on the process's first check only, and sends nothing while the state names the file (spec 282 AC-5)", async () => {
+    const { s, deps, paths, setNow, notifications } = await setup(routes([]));
+    const { CredentialStore } = await import("../src/credentials/store.ts");
+    const store = new CredentialStore({ dir: join(paths.root, "cred-store"), systemdCreds: join(import.meta.dirname, "helpers", "fake-systemd-creds") });
+    mkdirSync(store.dir, { recursive: true });
+    const file = join(paths.root, "app.pem");
+    writeFileSync(file, "x");
+    await store.writeSecret("github-app-key", "k", "import");
+    writeFileSync(paths.plainFilesReminder, JSON.stringify({ sent_at: "2026-09-01T00:00:00Z", files: [file] }) + "\n");
+    deps.plainFiles = { store, paths: { "github-app-key": file }, fromStore: new Set(["github-app-key"]) };
+    await s.tick();
+    setNow(new Date("2026-10-12T13:00:00Z"));
+    await s.tick();
+    setNow(new Date("2026-10-12T14:30:00Z"));
+    await s.tick();
+    expect(notifications.filter((n) => n.label === "plain-files")).toEqual([]);
+    expect(serviceRecords(paths).filter((r) => r.kind === "plain-files-remain")).toEqual([expect.objectContaining({ kind: "plain-files-remain", files: [file] })]);
+  }, 60000);
 });
 describe("Scheduler.tick: transient failures (spec 015)", () => {
   describe("host outage pauses the scheduler (spec 100)", () => {
