@@ -34,7 +34,7 @@ describe("driveChain", () => {
     const { deps, claim, gh, adapter, paths, sha } = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
     const final = await driveChain(deps, claim, () => false);
     expect(final.state.stage).toBe("done");
-    expect(adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-5", "review:claude-fable-5-2"]);
+    expect(adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-5", "review:claude-opus-5-5"]);
     expect(gh.calls.find((c) => c.method === "PUT")?.body).toEqual({ merge_method: "squash", sha });
     expect(gh.calls.filter((c) => c.method === "DELETE").map((c) => c.url)).toContain("/repos/o/r/issues/7/labels/in-progress");
     expect(await listClaims(paths)).toEqual([]);
@@ -793,7 +793,7 @@ describe("driver: the chain keeps its work (spec 015)", () => {
     expect(kept.state.stage).toBe("review");
     expect(kept.stageRun?.stage).toBe("review");
     const r = await step(deps, kept);
-    expect(adapter.ran).toEqual(["review:claude-fable-5-2"]);
+    expect(adapter.ran).toEqual(["review:claude-opus-5-5"]);
     expect(logs).toContainEqual(expect.objectContaining({ kind: "stage-result-kept", stage: "review" }));
     expect(logs).toContainEqual(expect.objectContaining({ kind: "pr-closed", pr: 9 }));
     expect(r.claim.state).toMatchObject({ stage: "plan", replans: 1, pr: null });

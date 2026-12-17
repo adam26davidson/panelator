@@ -29,7 +29,7 @@ describe("driver: Children appends merge during the rebase (spec 201)", () => {
     deps.log = (r) => { logs.push(r); };
     const r = await step(deps, at(claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: sha } }));
     expect(r.claim.pendingEvent).toBeUndefined();
-    expect(adapter.ran).toEqual(["review:claude-fable-5-2"]);
+    expect(adapter.ran).toEqual(["review:claude-opus-5-5"]);
     // The design file is a sensitive path, so the approved review goes on to its security pass: not to a fix.
     expect(r.claim.state).toMatchObject({ stage: "review", securityPass: true, fixes: 0, conflictPending: false, conflictRounds: 0, history: [] });
     expect(logs).toContainEqual({ kind: "rebase-children-resolved", issue: 7, stage: "review", paths: [DESIGN] });

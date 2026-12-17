@@ -1,4 +1,6 @@
 export type Harness = "claude" | "pi" | "fake";
+export const ASTRA = "openai/gpt-6.3-astra";
+export const STRONG_OPENAI_FALLBACK = "openai/gpt-6.1-sol";
 export type Tier = "strong" | "standard";
 export type AgentStageName = "plan" | "implement" | "review" | "fix" | "spec" | "design" | "question-check";
 export type StageName = AgentStageName | "verify" | "merge";

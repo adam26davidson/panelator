@@ -1314,11 +1314,21 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     // A rescue is a strong-tier stage: on a rate limit it takes spec 013 AC-9's model-limit fallback (ADR 0003
     // amendment 2026-11-17) or is postponed (AC-27), never the stage's own fallback.
     const retryDef: StageDefinition = state.rescueRun ? { ...def, tier: "strong", independent: false, fallback: undefined } : def;
+    // One retry per tick. If a fallback also hits quota, let the next tick
+    // launch the next available model instead of waiting for Fable to reset.
+    const deferFallback = async (): Promise<ChainEvent> => {
+      if (out.limit && retryDef.fallback && !state.conversation && !resumeBefore) {
+        const next = modelLimitFallback(await readBook(deps.paths), retryDef, quota, deps.now());
+        if (next && next !== out.usage.model) return postponed(out.reason ?? out.outcome, deps.now().toISOString());
+      }
+      keepCut(out);
+      return postponed(out.reason ?? out.outcome);
+    };
     if (firstRun) {
       // Already on the fallback: only afterFallback judges it (AC-26).
-      if (afterFallback(retryDef, out.judgement).kind === "postpone") { keepCut(out); return postponed(out.reason ?? out.outcome); }
+      if (afterFallback(retryDef, out.judgement).kind === "postpone") return deferFallback();
     } else {
-      const toModel = modelLimitFallback(await readBook(deps.paths), { tier: retryDef.tier, harness: primaryHarness, model: primaryModel }, quota, deps.now());
+      const toModel = modelLimitFallback(await readBook(deps.paths), { ...retryDef, harness: primaryHarness, model: primaryModel }, quota, deps.now());
       const retry = retryDecision(retryDef, out.judgement, out.usage.cost_usd ?? 0, deps.cfg.retry_cost_limit_usd, toModel);
       if (retry.kind === "postpone") { keepCut(out); return postponed(out.reason ?? out.outcome); }
       if (retry.kind === "relaunch") {
@@ -1345,7 +1355,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
         await rejectTransient(out);
         if (out.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: out.runId, key: out.limit.key, scope: out.limit.scope, resets_at: out.limit.resets_at, source: out.limit.source });
         // Only afterFallback judges the fallback run (AC-26).
-        if (out.outcome !== "ok" && afterFallback(retryDef, out.judgement).kind === "postpone") { keepCut(out); return postponed(out.reason ?? out.outcome); }
+        if (out.outcome !== "ok" && afterFallback(retryDef, out.judgement).kind === "postpone") return deferFallback();
       }
     }
   }

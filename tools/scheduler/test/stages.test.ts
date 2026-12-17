@@ -85,11 +85,16 @@ describe("committed stage definitions", () => {
     const q = loadStageDefinitions(`${agentsDir}/stages`)["question-check"];
     expect(q).toMatchObject({ harness: "pi", model: "openai/gpt-6.1-sol", independent: true, fallback: "claude-fable-5-2", input: "stage-input", tier: "strong", output: "question-check-result" });
   });
-  it("define the spec stage as strong tier with the spec profile and no fallback (AC-21)", () => {
+  it("define the spec stage as strong tier with the spec profile with a quota fallback (AC-21)", () => {
     const s = loadStageDefinitions(`${agentsDir}/stages`).spec;
     expect(s).toMatchObject({ tier: "strong", profile: "spec", output: "spec-result", harness: "claude", model: "claude-fable-5-2" });
-    expect(s.fallback).toBeUndefined();
-    expect(s.independent).toBe(false);
+    const stages = loadStageDefinitions(`${agentsDir}/stages`);
+    for (const stage of [s, stages.review]) {
+      expect(stage).toMatchObject({ independent: false, fallback: "openai/gpt-6.1-sol" });
+    }
+    for (const stage of [stages.plan, stages.design]) {
+      expect(stage).toMatchObject({ model: "claude-fable-5-2", independent: false, fallback: "openai/gpt-6.3-astra" });
+    }
   });
 });
 

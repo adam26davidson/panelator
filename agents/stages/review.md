@@ -2,7 +2,8 @@
 name: review
 kind: agent
 harness: claude
-model: claude-fable-5-2
+model: claude-opus-5-5
+fallback: openai/gpt-6.1-sol
 tier: strong
 effort: high
 bounds: { timeout_min: 40, max_turns: 150, max_cost_usd: 6 }
