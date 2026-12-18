@@ -27,13 +27,13 @@ export async function boardTick(d: AlertDeps): Promise<{ status: string; since: 
   return { status, since };
 }
 
-/** AC-5: while the board is held, the issues with an open firmware PR and the paths the shortlist skips by. */
-export async function firmwareHold(paths: ReleaseDeps["paths"], gh: Pick<GitHubClient, "openPullRequestsFiles">, globs: string[]): Promise<{ issues: Set<number>; paths: string[] } | undefined> {
+/** AC-5, as amended by spec 297 AC-2: while the board is held, the issues with an open firmware PR that `authors` opened from a branch of this repository, and the paths the shortlist skips by. */
+export async function firmwareHold(paths: ReleaseDeps["paths"], gh: Pick<GitHubClient, "openPullRequestsFiles">, globs: string[], authors: string[]): Promise<{ issues: Set<number>; paths: string[] } | undefined> {
   if (!boardHeld(await readBoard(paths))) return undefined;
   const issues = new Set<number>();
-  for (const pr of await gh.openPullRequestsFiles()) {
+  for (const pr of await gh.openPullRequestsFiles(authors)) {
     const m = /^(?:issue|spec|design)-(\d+)$/.exec(pr.head_ref);
-    if (m && isFirmwarePr(pr.files, globs)) issues.add(Number(m[1]));
+    if (m && pr.in_repo && isFirmwarePr(pr.files, globs)) issues.add(Number(m[1]));
   }
   return { issues, paths: globs };
 }

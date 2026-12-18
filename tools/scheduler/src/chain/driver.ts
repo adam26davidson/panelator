@@ -345,7 +345,7 @@ async function addedDecisionFiles(worktree: string): Promise<string[]> {
   return (await addedFiles(worktree)).filter((f) => f.startsWith(DECISIONS));
 }
 
-const numberDeps = (deps: DriverDeps): NumberDeps => ({ repoDir: deps.repoDir, paths: deps.paths, gh: deps.gh, listClaims, listPaused, listBlocked });
+const numberDeps = (deps: DriverDeps): NumberDeps => ({ repoDir: deps.repoDir, paths: deps.paths, gh: deps.gh, authors: [deps.cfg.app.bot_login, deps.cfg.maintainer], listClaims, listPaused, listBlocked });
 /** The pull requests that are this chain's own, whose added numbers the chain does not collide with. */
 const ownPrs = (claim: Claim, ...more: (number | undefined)[]): number[] => [claim.state.pr?.number, claim.state.parkedPr?.number, ...more].filter((n): n is number => n !== undefined);
 

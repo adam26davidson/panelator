@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
 import { applyResult, confirmBoardBack, markBricked, readBoard } from "../src/firmware/board.ts";
+import { firmwareHold } from "../src/firmware/tick.ts";
 import { failureLines, parseHil, readHilReads, takeResult, type HilRead, type HilResult } from "../src/firmware/hil.ts";
 import { criteria } from "../src/firmware/promote.ts";
 import { derive, type FirmwareRelease } from "../src/firmware/releases.ts";
@@ -266,5 +267,41 @@ describe("a soak's count is the largest one read for its image (spec 255 AC-5, A
     // A rig result is not a pass: it keeps a soak from being clean.
     expect(derive(release(), [main, read(2, "soak", 6, 0)]).soak?.clean).toBe(true);
     expect(derive(release(), [main, { ...read(2, "soak", 6, 0), outcome: "rig" }]).soak?.clean).toBe(false);
+  });
+});
+
+describe("firmwareHold counts only trusted PRs on a branch of this repository (spec 297 AC-2)", () => {
+  const authors = ["app[bot]", "maint"];
+  const pr = (number: number, ref: string, login: string | null, head: number | null) => ({
+    number, user: login === null ? null : { login }, head: { ref, repo: head === null ? null : { id: head } }, base: { repo: { id: 1 } },
+  });
+  const prs = [
+    pr(101, "issue-1", "app[bot]", 1), pr(102, "spec-2", "app[bot]", 1), pr(103, "design-3", "app[bot]", 1), pr(104, "issue-4", "maint", 1),
+    pr(105, "issue-5", "stranger", 2), pr(106, "issue-6", "stranger", 1), pr(107, "issue-7", "maint", 2), pr(108, "issue-8", "app[bot]", null),
+    pr(109, "fix/9", "app[bot]", 1), pr(110, "issue-10", "app[bot]", 1),
+  ];
+  const served = () => {
+    const gh = mockGitHub([
+      { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: prs }) },
+      { method: "GET", path: /^\/repos\/o\/r\/pulls\/(\d+)\/files$/, reply: (_m, _b, u) => ({ body: [{ filename: u.pathname.includes("/pulls/110/") ? "web/a.ts" : "firmware/main/app_main.c", status: "modified" }] }) },
+    ]);
+    return { gh, c: new GitHubClient(new Octokit({ auth: "x", request: { fetch: gh.fetch } }), "o/r") };
+  };
+  for (const status of ["bricked", "absent"] as const) {
+    it(`holds exactly issues 1 to 4 while the board is ${status}`, async () => {
+      const paths = await world();
+      await markBricked(paths, new Date("2026-12-01T00:00:00Z"), "x");
+      if (status === "absent") writeFileSync(paths.board, JSON.stringify({ ...(await readBoard(paths)), status: "absent" }));
+      const { c, gh } = served();
+      const hold = await firmwareHold(paths, c, ["firmware/**"], authors);
+      expect([...hold!.issues].sort()).toEqual([1, 2, 3, 4]);
+      expect(gh.calls.map((x) => x.url).filter((u) => u.includes("/pulls/105/") || u.includes("/pulls/106/"))).toEqual([]);
+    });
+  }
+  it("returns undefined and lists nothing while the board is ok or unknown", async () => {
+    const paths = await world();
+    const { c, gh } = served();
+    expect(await firmwareHold(paths, c, ["firmware/**"], authors)).toBeUndefined();
+    expect(gh.calls).toEqual([]);
   });
 });
