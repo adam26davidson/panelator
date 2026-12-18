@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LiveBoard, Log, type BoardRelay } from "./board.ts";
-import type { Run } from "./portal.ts";
+import type { PortalRequests, RequestTarget, Run } from "./portal.ts";
 import type { BoardConfig, Mode } from "./config.ts";
 import { readFlasherArgs } from "./flasher-args.ts";
 import type { ExtraImage } from "./flasher.ts";
@@ -75,6 +75,8 @@ export interface RunDeps extends Hardware {
   };
   /** The commands of the portal test (nmcli, the kernel's lines); the real ones when absent (spec 280 AC-5). */
   commands?: Run;
+  /** The two requests of portal-join (spec 294 AC-5); the real ones when absent. */
+  requests?: (target: RequestTarget) => Promise<PortalRequests>;
   /** Called with the finished result while the lock is still held. */
   writeResult: (result: HilResult) => void;
 }
@@ -340,6 +342,7 @@ async function flashing(
       const live = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode, reopen, { holdBoot, writeNetwork, writeLine, ...(deps.network?.probe ? { probe: deps.network.probe } : {}) });
       live.relay = network?.relay;
       if (deps.commands) live.commands = deps.commands;
+      if (deps.requests) live.requests = deps.requests;
       board = live;
       for (const test of deps.tests ?? suite) {
         const [outcome, ms] = await timed(deps.clock, async () => {

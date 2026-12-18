@@ -13,7 +13,7 @@ import { realClock, type Clock } from "./lock.ts";
 import { findPort } from "./port.ts";
 import { netFilePath, readNetFile, writeNvsImage, type NvsGenerator } from "./net-config.ts";
 import { nvsPartition } from "./partition-table.ts";
-import type { Run } from "./portal.ts";
+import type { PortalRequests, RequestTarget, Run } from "./portal.ts";
 import { processRelayRig, type RelayRig } from "./relay-stub.ts";
 import { restoreLastGood, type Hardware } from "./restore.ts";
 import { fitResult, harnessFailure, schemaErrors, type HilResult } from "./result.ts";
@@ -29,6 +29,8 @@ export interface CliDeps {
   linkProbe?: LinkProbe;
   /** The commands of the portal test; the real ones when absent. */
   commands?: Run;
+  /** The two requests of portal-join; the real ones when absent. */
+  requests?: (target: RequestTarget) => Promise<PortalRequests>;
   hostKind?: (host: string) => HostKind;
   /** The rig over the binary of --relay-stub. */
   relayRig?: (binary: string) => RelayRig;
@@ -195,6 +197,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
           ports,
           isAlive: deps.isAlive,
           ...(deps.commands ? { commands: deps.commands } : {}),
+          ...(deps.requests ? { requests: deps.requests } : {}),
           ...(deps.nvs ? { network: { env, relay: relayRig(deps, values["relay-stub"]), nvs: deps.nvs, probe: deps.linkProbe ?? ssProbe(), hostKind: deps.hostKind ?? ((h: string) => hostKind(h, realHostProbe)) } } : {}),
           writeResult: (r) => {
             const errors = schemaErrors(r);

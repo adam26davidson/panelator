@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import type { Frame } from "../src/frame.ts";
-import type { Run } from "../src/portal.ts";
+import type { PortalRequests, Run } from "../src/portal.ts";
 import { dumpLines } from "./dump-lines.ts";
 import type { ExtraImage, Flasher, ToolResult } from "../src/flasher.ts";
 import type { NvsGenerator } from "../src/net-config.ts";
@@ -200,6 +200,8 @@ export const network = (sha: string) => {
   ...provisioningLines,
   ...timeBoard(sha),
   portal,
+  // portal-join repeats portal-screen's hold and boot (spec 294 AC-6 b); its client line is printed during its join.
+  portalJoin: portal,
   };
 };
 export const networkLines = (sha: string, over: Partial<ReturnType<typeof network>> = {}) => Object.values({ ...network(sha), ...over }).flat();
@@ -417,6 +419,9 @@ export function makeBuild(): string {
   return dir;
 }
 
+/** The two requests of portal-join, answered as a healthy portal answers them (spec 294 AC-5). */
+export const okRequests = async (): Promise<PortalRequests> => ({ page: { status: 200, failed: [] }, redirect: { status: 302, failed: [] } });
+
 export interface Rig {
   clock: FakeClock;
   flasher: FakeFlasher;
@@ -447,7 +452,8 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
     ports: { env: {}, list: () => opts.ports ?? ["usb-1a86_USB_Serial-if00-port0", "usb-FIBOCOM_L850"], exists: () => true },
     isAlive: () => true,
     network: { env: { PANELATOR_HIL_NET: netFile() }, relay, nvs },
-    commands: new FakeNm().run,
+    commands: new FakeNm({ device: true, onPortalUp: () => serial.inject("panelator portal-diag client=joined aid=1 stations=1") }).run,
+    requests: okRequests,
     writeResult: (r) => {
       const errors = schemaErrors(r);
       if (errors) throw new Error(`invalid: ${errors}`);

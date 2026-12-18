@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main, type CliDeps } from "../src/cli.ts";
 import { schemaErrors, type HilResult } from "../src/result.ts";
-import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile, FakeNm, portalFrame, PORTAL_PASSWORD, NET } from "./fakes.ts";
+import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile, FakeNm, okRequests, portalFrame, PORTAL_PASSWORD, NET } from "./fakes.ts";
 import { storeLastGood } from "../src/last-good.ts";
 
 interface Req { method: string; url: string; body: any; auth: string | null }
@@ -38,7 +38,7 @@ function setup(scripts: string[][], env: Record<string, string> = {}) {
       GITHUB_REF: "refs/pull/1/merge", PANELATOR_HIL_CACHE: join(dir, "cache"), PANELATOR_HIL_NET: netFile(), ...env,
     },
     fetch: fakeFetch, hardware: { flasher, serial }, clock, out: (l) => out.push(l), nvs: new FakeNvs(), relayRig: () => new FakeRelay(),
-    commands: new FakeNm().run, listPorts: () => ["usb-1a86_USB_Serial-if00-port0"], portExists: () => true, isAlive: () => true,
+    commands: new FakeNm({ device: true, onPortalUp: () => serial.inject("panelator portal-diag client=joined aid=1 stations=1") }).run, requests: okRequests, listPorts: () => ["usb-1a86_USB_Serial-if00-port0"], portExists: () => true, isAlive: () => true,
   };
   const flags = ["--sha", SHA, "--result", join(dir, "hil-result.json"), "--state", join(dir, "check-run.json")];
   return { dir, deps, flasher, serial, reqs, out, flags, sleeps, patches, clock };
@@ -52,6 +52,9 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
+
+// The full suite runs two QR decodes now (portal-screen and portal-join): allow a loaded machine more than the default.
+vi.setConfig({ testTimeout: 30_000 });
 
 describe("the check run (AC-10)", () => {
   it.each(["before-decode", "during-join", "join-fails"])("withholds secrets in the actual file, console, summary and check text (%s)", async (when) => {
@@ -68,7 +71,7 @@ describe("the check run (AC-10)", () => {
     });
     t.deps.commands = nm.run;
     await main(["start", ...t.flags], t.deps);
-    expect(await main(["run", ...t.flags, "--build-dir", makeBuild(), "--relay-stub", "stub"], t.deps)).toBe(when === "join-fails" ? 0 : 1);
+    expect(await main(["run", ...t.flags, "--build-dir", makeBuild(), "--relay-stub", "stub"], t.deps)).toBe(1);
     const file = readFileSync(join(t.dir, "hil-result.json"), "utf8");
     const published = JSON.stringify({ file, out: t.out, checks: t.reqs });
     for (const bad of [PORTAL_PASSWORD, NET.psk, NET.ssid, mac, "data="]) expect(published).not.toContain(bad);

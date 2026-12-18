@@ -3,7 +3,7 @@ import type { BoardConfig, Mode } from "./config.ts";
 import { LinkSampler, type LinkProbe, type LinkSample } from "./link.ts";
 import { repeatsWithheld, withheldLine } from "./frame.ts";
 import { maskMacs } from "./portal.ts";
-import type { Run } from "./portal.ts";
+import type { PortalRequests, RequestTarget, Run } from "./portal.ts";
 import type { Clock } from "./lock.ts";
 import type { RelayRig } from "./relay-stub.ts";
 import type { SerialSession } from "./serial.ts";
@@ -36,6 +36,8 @@ export interface Board {
   relay?: BoardRelay;
   /** The commands of the portal test (nmcli and the kernel's lines), and a wait; the real ones when absent (spec 280 AC-5). */
   commands?: Run;
+  /** The two requests of portal-join (spec 294 AC-5); the real ones when absent. */
+  requests?: (target: RequestTarget) => Promise<PortalRequests>;
   wait?: (ms: number) => Promise<void>;
   /** The commit under test. */
   commit: string;
@@ -102,6 +104,7 @@ export class LiveBoard implements Board {
   readonly holdBoot: ((ms: number) => Promise<void>) | undefined;
   readonly writeNetwork: (() => Promise<void>) | undefined;
   commands?: Run;
+  requests?: (target: RequestTarget) => Promise<PortalRequests>;
   wait?: (ms: number) => Promise<void>;
   readonly writeLine: ((line: string) => Promise<void>) | undefined;
 
