@@ -180,7 +180,7 @@ the one test board, with its state in `board.json` (AC-4).
 
 **The board** (design section 5, section 3 item 3)
 
-- AC-4. **The board has a state that only the maintainer clears from
+- AC-4. Amended by [295-board-follows-hil-results-in-completion-order](../295-board-follows-hil-results-in-completion-order/spec.md) AC-1: `board.json` carries `as_of`, the time of the observation its status rests on, and a result whose run completed no later than it leaves the board unchanged, while one that shows the present status moves only `as_of`. **The board has a state that only the maintainer clears from
   bricked.** `board.json` in the state directory validates against
   `schemas/scheduler/board-state.json`: `{ status: "ok" | "absent" |
   "bricked" | "unknown", since, reason, check_run_id, pr, confirmed_at,
@@ -196,7 +196,7 @@ the one test board, with its state in `board.json` (AC-4).
   `bricked` result, a `pass` result, an `absent` result, and a request of
   every kind in `agents/actions.yaml` by a standing agent leave `bricked` in
   place.
-- AC-5. **A bricked or absent board pauses firmware work.** Given a chain at
+- AC-5. Amended by [295-board-follows-hil-results-in-completion-order](../295-board-follows-hil-results-in-completion-order/spec.md) AC-4 and AC-5: a `bricked` or `absent` result that is too old to change the board does not block the chain and has its run re-run, and a `bricked` result counts in `board_bricks` only when applying it changed the board from `ok` or `unknown` to `bricked`. **A bricked or absent board pauses firmware work.** Given a chain at
   verify whose HIL result is `bricked` or `absent`, or whose firmware PR
   reaches verify while `board.json` is `bricked` or `absent`, then the chain
   blocks (spec 060 AC-4) with condition `{ kind: "board", main_sha }`, its
