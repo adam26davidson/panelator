@@ -20,14 +20,14 @@ const CROCKFORD8 = /^[0-9A-HJKMNP-TV-Z]{8}$/;
 const MAC_OR_IP = /\b\d{1,3}(\.\d{1,3}){3}\b/g;
 
 /** A secret in a line: the kind is the message, never the value. */
-class Secret extends Failed {}
+export class Secret extends Failed {}
 
-const publishable = (line: string): string => maskMacs(line).replace(MAC_OR_IP, "<ip>");
+export const publishable = (line: string): string => maskMacs(line).replace(MAC_OR_IP, "<ip>");
 
 /** The board's lines of the test without dump lines. */
-const noDump = (lines: readonly string[]): string[] => lines.filter((l) => !l.startsWith("panelator frame-dump "));
+export const noDump = (lines: readonly string[]): string[] => lines.filter((l) => !l.startsWith("panelator frame-dump "));
 
-function checkSecrets(board: Board, from: number, password: string | null): void {
+export function checkSecrets(board: Board, from: number, password: string | null): void {
   const lines = noDump(board.lines().slice(from));
   if (password !== null && lines.some((l) => l.includes(password))) throw new Secret("a line the board printed holds the portal's password");
   const rig = board.relay?.wifi;
@@ -118,54 +118,109 @@ export const portalScreen: HilTest = {
   },
 };
 
-async function body(board: Board, start: number): Promise<TestOutcome> {
+/** A failure of one of the shared steps, naming which (spec 294 AC-4 d). */
+export class StepFailed extends Failed {
+  readonly step: "boot" | "hold" | "dump" | "qr" | "secret";
+  constructor(step: StepFailed["step"], message: string) {
+    super(message);
+    this.step = step;
+  }
+}
+
+async function inStep<T>(step: StepFailed["step"], fn: () => Promise<T> | T): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof Secret) throw e;
+    throw new StepFailed(step, e instanceof Error ? e.message : String(e));
+  }
+}
+
+export interface PortalReached {
+  name: string;
+  password: string;
+  /** The index of the `portal state=up` line. */
+  upAt: number;
+  /** The index of the first heap line, or -1 when the image prints none (`diag=off`). */
+  heapAt: number;
+  diag: boolean;
+  /** The board's lines of the steps, addresses and MAC addresses masked. */
+  evidence: string[];
+  header: { setup: string; width: number; height: number };
+}
+
+/** Spec 280 AC-6 (a) to (c) and (e): the wait for the `net config=` line of the current boot, the hold, the reset and the boot into
+ * the portal, the frame dump with its QR code (the password is registered as a secret) and the check for secrets. `portal-join` shares it. */
+export async function reachPortal(board: Board, start: number, fromResetButton: boolean): Promise<PortalReached> {
   const { timeouts_s, expected } = board.config;
   const { provisioning: p } = expected;
-  check(board.holdBoot !== undefined, "the run cannot hold the BOOT button");
-  // (a) Keep the actual reset-button write-back evidence even when a time test replaced its session; also require the
-  // current boot to be ready. A config=ok from an earlier boot cannot establish that the current one reads BOOT.
-  const prerequisite = resetButtonBoot.get(board);
-  if (prerequisite) check(prerequisite.ready, prerequisite.error ?? "no net config=ok line of reset-button's write-back boot");
-  const currentBoot = board.lines().findLastIndex((l) => /panelator boot /.test(l));
-  const ready = await expectRead(board, /panelator net /, parseNet, (n) => n.config === "ok", Math.max(currentBoot, 0), timeouts_s.reset, "net config=ok line of the current boot after the write-back");
+  const boot = await inStep("boot", async () => {
+    check(board.holdBoot !== undefined, "the run cannot hold the BOOT button");
+    // (a) Keep the actual reset-button write-back evidence even when a time test replaced its session; also require the
+    // current boot to be ready. A config=ok from an earlier boot cannot establish that the current one reads BOOT.
+    const prerequisite = fromResetButton ? resetButtonBoot.get(board) : undefined;
+    if (prerequisite) check(prerequisite.ready, prerequisite.error ?? "no net config=ok line of reset-button's write-back boot");
+    const currentBoot = board.lines().findLastIndex((l) => /panelator boot /.test(l));
+    return expectRead(board, /panelator net /, parseNet, (n) => n.config === "ok", Math.max(currentBoot, 0), timeouts_s.reset, "net config=ok line of the current boot after the write-back");
+  });
+  const ready = boot;
   // (b) the hold, the reset and the portal's lines.
-  const mark = board.lines().length;
-  await board.holdBoot!(p.hold_long_s * 1000);
-  const long = await expectRead(board, /panelator button /, parseButton, (b) => b.state === "held", mark, timeouts_s.reset, "button state=held line");
-  const reset = await expectRead(board, /panelator reset /, parseReset, (r) => r.source === "button" && r.nvs === "ok" && r.storage === "ok", long.at + 1, timeouts_s.reset, "reset source=button nvs=ok storage=ok line");
-  const banner = await bootAfter(board, reset.at + 1, timeouts_s.reset);
-  const identity = await expectRead(board, /panelator identity /, parseIdentity, (i) => i.state === "created", banner, timeouts_s.reset, "identity state=created line");
-  const screen = await expectRead(board, /panelator screen /, parseScreen, (s) => s.source === "boot" && s.state === "none", banner, timeouts_s.reset, "screen source=boot state=none line");
-  const missing = await expectRead(board, /panelator net /, parseNet, (n) => n.config === "missing", banner, timeouts_s.reset, "net config=missing line");
-  const up = await expectRead(board, /panelator portal /, parsePortal, (q) => q.state === "up", banner, timeouts_s.reset, "portal state=up line");
-  const name = (up.value as { ssid: string }).ssid;
-  check(checkBoardName(name), "the portal's ssid is not panelator-<4 hex>");
+  const held = await inStep("hold", async () => {
+    const mark = board.lines().length;
+    await board.holdBoot!(p.hold_long_s * 1000);
+    const long = await expectRead(board, /panelator button /, parseButton, (b) => b.state === "held", mark, timeouts_s.reset, "button state=held line");
+    const reset = await expectRead(board, /panelator reset /, parseReset, (r) => r.source === "button" && r.nvs === "ok" && r.storage === "ok", long.at + 1, timeouts_s.reset, "reset source=button nvs=ok storage=ok line");
+    return { long, reset };
+  });
+  const { long, reset } = held;
+  const booted = await inStep("boot", async () => {
+    const banner = await bootAfter(board, reset.at + 1, timeouts_s.reset);
+    const identity = await expectRead(board, /panelator identity /, parseIdentity, (i) => i.state === "created", banner, timeouts_s.reset, "identity state=created line");
+    const screen = await expectRead(board, /panelator screen /, parseScreen, (s) => s.source === "boot" && s.state === "none", banner, timeouts_s.reset, "screen source=boot state=none line");
+    const missing = await expectRead(board, /panelator net /, parseNet, (n) => n.config === "missing", banner, timeouts_s.reset, "net config=missing line");
+    const up = await expectRead(board, /panelator portal /, parsePortal, (q) => q.state === "up", banner, timeouts_s.reset, "portal state=up line");
+    const name = (up.value as { ssid: string }).ssid;
+    check(checkBoardName(name), "the portal's ssid is not panelator-<4 hex>");
+    return { banner, identity, screen, missing, up, name };
+  });
+  const { banner, identity, screen, missing, up, name } = booted;
   // (c) the frame dump and its QR code.
-  await statusWhere(board, up.at, (s) => s.setup === "portal", "setup=portal");
-  const panel = board.lines().map(parsePanel).find((v) => v !== null && "w" in v) as { w: number; h: number } | undefined;
-  check(panel !== undefined, "the run has no panel line to give the panel's width and height");
-  let dump = await readFrame(board, timeouts_s.frame_dump);
-  for (let again = 0; again < 2 && dump.header.setup !== "portal"; again++) dump = await readFrame(board, timeouts_s.frame_dump);
-  check(dump.header.setup === "portal", `the frame dump says setup=${dump.header.setup}, not portal`);
-  check(dump.header.width === panel!.w && dump.header.height === panel!.h, `the frame dump is ${dump.header.width}x${dump.header.height}, not the panel's ${panel!.w}x${panel!.h}`);
-  const text = readQr(dump.frame);
-  const m = text === null ? null : QR.exec(text);
-  check(m !== null, "the frame's QR code does not decode to WIFI:T:WPA;S:<name>;P:<password>;;");
-  const password = m![2]!;
-  board.registerSecret(password);
-  check(m![1] === name, "the QR code names another network than the portal's ssid line");
-  check(CROCKFORD8.test(password), "the QR code's password is not 8 symbols of the Crockford alphabet");
+  const dump = await inStep("dump", async () => {
+    await statusWhere(board, up.at, (s) => s.setup === "portal", "setup=portal");
+    const panel = board.lines().map(parsePanel).find((v) => v !== null && "w" in v) as { w: number; h: number } | undefined;
+    check(panel !== undefined, "the run has no panel line to give the panel's width and height");
+    let d = await readFrame(board, timeouts_s.frame_dump);
+    for (let again = 0; again < 2 && d.header.setup !== "portal"; again++) d = await readFrame(board, timeouts_s.frame_dump);
+    check(d.header.setup === "portal", `the frame dump says setup=${d.header.setup}, not portal`);
+    check(d.header.width === panel!.w && d.header.height === panel!.h, `the frame dump is ${d.header.width}x${d.header.height}, not the panel's ${panel!.w}x${panel!.h}`);
+    return d;
+  });
+  const password = await inStep("qr", () => {
+    const text = readQr(dump.frame);
+    const m = text === null ? null : QR.exec(text);
+    check(m !== null, "the frame's QR code does not decode to WIFI:T:WPA;S:<name>;P:<password>;;");
+    const secret = m![2]!;
+    board.registerSecret(secret);
+    check(m![1] === name, "the QR code names another network than the portal's ssid line");
+    check(CROCKFORD8.test(secret), "the QR code's password is not 8 symbols of the Crockford alphabet");
+    return secret;
+  });
   // (d) the diagnostic lines.
-  const heap = await lineIndex(board, DIAG_HEAP_PATTERN, up.at + 1, board.now() + timeouts_s.status * 1000);
-  const diag = heap >= 0;
+  const heapAt = await lineIndex(board, DIAG_HEAP_PATTERN, up.at + 1, board.now() + timeouts_s.status * 1000);
   // (e) no secret in what has been printed.
-  checkSecrets(board, start, password);
-  const tried = await attempt(board, name, password, up.at, diag);
+  await inStep("secret", () => checkSecrets(board, start, password));
+  const evidence = [ready.at, long.at, reset.at, banner, identity.at, screen.at, missing.at, up.at].map((at) => publishable(board.lines()[at]!));
+  return { name, password, upAt: up.at, heapAt, diag: heapAt >= 0, evidence, header: dump.header };
+}
+
+async function body(board: Board, start: number): Promise<TestOutcome> {
+  const reached = await reachPortal(board, start, true);
+  const { name, password, diag, evidence, header } = reached;
+  const tried = await attempt(board, name, password, reached.upAt, diag);
   checkSecrets(board, start, password);
   if (tried.left.length > 0) return { status: "fail", message: `the harness could not remove what it created: ${tried.left.join(", ")}` };
   // Keep the AC-6 evidence in the test result as well as the (bounded) console log; no dump bytes or QR payload.
-  const evidence = [ready.at, long.at, reset.at, banner, identity.at, screen.at, missing.at, up.at].map((at) => publishable(board.lines()[at]!));
-  return { status: "pass", message: `portal ssid=${name} qr=ok${diag ? "" : " diag=off"}; ${tried.message}\nsteps: ${evidence.join(" | ")} | frame setup=${dump.header.setup} width=${dump.header.width} height=${dump.header.height} qr=ok; secret-check=ok` };
+  return { status: "pass", message: `portal ssid=${name} qr=ok${diag ? "" : " diag=off"}; ${tried.message}\nsteps: ${evidence.join(" | ")} | frame setup=${header.setup} width=${header.width} height=${header.height} qr=ok; secret-check=ok` };
 }
 
 export const portalScreenTests: HilTest[] = [portalScreen];

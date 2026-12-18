@@ -88,7 +88,7 @@ const ruleFrom = (uptime: number) => {
 
 describe("the three time tests (spec 247 AC-12)", () => {
   it("run after reset-button, in order, and all pass on a healthy board", async () => {
-    expect(suite.map((t) => t.name).slice(-5, -1)).toEqual(["reset-button", ...NAMES]);
+    expect(suite.map((t) => t.name).slice(-6, -2)).toEqual(["reset-button", ...NAMES]);
     const { outcomes, relay } = await run(boot());
     expect(statuses(outcomes)).toEqual(["pass", "pass", "pass"]);
     // The stubs of the three tests run without filler, with the options of AC-11.
@@ -182,7 +182,7 @@ describe("the three time tests (spec 247 AC-12)", () => {
     // The first time is not from past notAfter.
     expect(await outcome("time-cert-dates", edit("timeCert", /^panelator time /, timeLine(1000, "UTC", 1)))).toMatchObject(failing("not from"));
     expect(await outcome("time-cert-dates", edit("timeCert", /^panelator tz source=relay/, tzLine("relay", "stored", "UTC", 3600)))).toMatchObject(failing("not zone=UTC utc_offset_s=0"));
-    expect(await outcome("time-cert-dates", boot({ timeCert: without(/panelator boot /), portal: [] }))).toMatchObject(failing("boot banner after the reset"));
+    expect(await outcome("time-cert-dates", boot({ timeCert: without(/panelator boot /), portal: [], portalJoin: [] }))).toMatchObject(failing("boot banner after the reset"));
     const noConnect = cert.filter((l, i) => !(i > at && /state=connected/.test(l)));
     expect(await outcome("time-cert-dates", boot({ timeCert: noConnect }))).toMatchObject(failing("relay state=connected line after the reset"));
     expect(await outcome("time-cert-dates", boot({ timeCert: without(/^panelator time /) }))).toMatchObject(failing("time line with first=1 after the reset"));
