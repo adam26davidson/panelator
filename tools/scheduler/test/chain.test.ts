@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  branchOf, checkFailureEntry, FAILURE_MARKER, HISTORY_ENTRY_MAX, HISTORY_MAX_ENTRIES, initialChainState, ledgerOf, MAX_CHAIN_ERRORS, MAX_DECIDE_RETURNS, MAX_REPLANS, MAX_RESCUES,
+  addDroppedWork, branchOf, checkFailureEntry, FAILURE_MARKER, HISTORY_ENTRY_MAX, HISTORY_MAX_ENTRIES, initialChainState, ledgerOf, MAX_CHAIN_ERRORS, MAX_DECIDE_RETURNS, MAX_REPLANS, MAX_RESCUES,
   MAX_BLOCKS, MAX_SPEC_ANSWERS, MAX_SPEC_RESCUES, MAX_TIMEOUT_RETRIES, MAX_SPEC_REVISIONS, normalizeChainState, prFixBound, transition, VERIFY_PENDING_MAX_H, type LedgerCounts,
 } from "../src/chain/machine.ts";
 import type { Action, ChainEvent, ChainStage, ChainState } from "../src/chain/types.ts";
@@ -2601,6 +2601,74 @@ describe("spec 113: a retried chain starts from the closed PR's work", () => {
         if (r.state.stage === "abandoned" || r.state.stage === "released") expect(r.state.heldWork, label).toEqual([]);
       }
     }
+  });
+});
+
+describe("spec 284: dropped work in the state and the ledger", () => {
+  const H1 = "1".repeat(40);
+  const d = (branch: string, head = H1, prs: number[] = [], at = "2026-12-17T00:00:00.000Z") => ({ branch, head, prs, patch: null, at });
+  const driveOn = (s: ChainState, stage: AgentStageName, until: (st: ChainState) => boolean) => {
+    let r = transition(s, { type: "stage_failed", stage, reason: "x" });
+    for (let i = 0; i < 12 && !until(r.state); i++) r = transition(r.state, { type: "stage_failed", stage: r.state.stage as AgentStageName, reason: "x" });
+    return r;
+  };
+
+  it("AC-1: addDroppedWork replaces the same branch and head and keeps three per branch, oldest first", () => {
+    const one = addDroppedWork([], d("spec-1", "a", [4]));
+    expect(addDroppedWork(one, d("spec-1", "a", [5]))).toEqual([d("spec-1", "a", [5])]);
+    let list = one;
+    for (const h of ["b", "c", "e"]) list = addDroppedWork(list, d("spec-1", h));
+    list = addDroppedWork(list, d("design-1", "z"));
+    expect(list.filter((x) => x.branch === "spec-1").map((x) => x.head)).toEqual(["b", "c", "e"]);
+    expect(list.some((x) => x.branch === "design-1")).toBe(true);
+  });
+
+  it("AC-2: the ledger writes droppedWork only when non-empty, and seeding takes it without making a hold", () => {
+    expect(ledgerOf(initialChainState(1))).not.toHaveProperty("droppedWork");
+    const l = ledgerOf({ ...initialChainState(1), droppedWork: [d("spec-1", H1, [3])] });
+    expect(l.droppedWork).toEqual([d("spec-1", H1, [3])]);
+    const seeded = initialChainState(1, "no spec", l);
+    expect(seeded.droppedWork).toEqual(l.droppedWork);
+    expect(seeded.heldWork).toEqual([]);
+    expect(initialChainState(1, "no spec", ledgerOf(initialChainState(1))).droppedWork).toEqual([]);
+    expect(initialChainState(1).droppedWork).toEqual([]);
+  });
+
+  it("AC-2: a merge removes the entries on its branch only", () => {
+    const list = [d("spec-1"), d("issue-1", "b"), d("design-1", "c")];
+    const spec = transition(at("merge", { track: "spec", pr: pr8, droppedWork: list }), { type: "merge_result", status: "merged", specGate: { ok: true } });
+    expect(spec.state.droppedWork).toEqual([d("issue-1", "b"), d("design-1", "c")]);
+    const issue = transition(at("merge", { track: "issue", pr: pr3, droppedWork: list }), { type: "merge_result", status: "merged" });
+    expect(issue.state.droppedWork).toEqual([d("spec-1"), d("design-1", "c")]);
+  });
+
+  it("AC-2: the re-plan and the spec revision remove the entries on issue-<n>, a stop and abandonment keep the list", () => {
+    const list = [d("spec-1"), d("issue-1", "b")];
+    const stuck = { rescues: MAX_RESCUES, pr: pr3, droppedWork: list };
+    const replan = driveOn(at("implement", stuck), "implement", (s) => s.replans > 0);
+    expect(replan.state.replans).toBe(1);
+    expect(replan.state.droppedWork).toEqual([d("spec-1")]);
+    const revise = driveOn(at("implement", { ...stuck, replans: MAX_REPLANS }), "implement", (s) => s.specRevisions > 0);
+    expect(revise.state.specRevisions).toBe(1);
+    expect(revise.state.droppedWork).toEqual([d("spec-1")]);
+    const gone = driveOn(at("implement", { ...stuck, replans: MAX_REPLANS, specRevisions: MAX_SPEC_REVISIONS }), "implement", (s) => s.stage === "abandoned");
+    expect(gone.state.stage).toBe("abandoned");
+    expect(gone.state.droppedWork).toEqual(list);
+  });
+
+  it("AC-2: designToSpecRevise keeps the list", () => {
+    const list = [d("design-1"), d("issue-1", "b")];
+    const r = driveOn(at("design", { track: "design", rescues: MAX_RESCUES, droppedWork: list }), "design", (s) => s.specRevisions > 0);
+    expect(r.state.specRevisions).toBe(1);
+    expect(r.state.droppedWork).toEqual(list);
+  });
+
+  it("AC-5: a state and a conversation's next without droppedWork normalize to []", () => {
+    const { droppedWork: _d, ...old } = initialChainState(1);
+    expect(normalizeChainState(old).droppedWork).toEqual([]);
+    const { droppedWork: _e, ...next } = initialChainState(1) as unknown as Record<string, unknown>;
+    const n = normalizeChainState({ ...old, conversation: { next } });
+    expect(n.conversation!.next.droppedWork).toEqual([]);
   });
 });
 

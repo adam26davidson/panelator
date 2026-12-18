@@ -497,10 +497,31 @@ describe("renderPrompt", () => {
       expect(renderPrompt(t, { ...input, held_work: undefined }), n).toContain(n === "implement" ? "or a chain that was abandoned and retried), if any: (none)" : n === "fix" ? "before your question, if any: (none)" : "or of a chain that was abandoned and retried), if any: (none)");
     }
     // Spec 053 AC-6: the implement line covers an earlier attempt, and the stage is told to commit after each task.
-    expect(read("implement")).toMatch(/earlier run of this issue \(before your question, an attempt that stopped before it finished, or a chain that was abandoned and retried\)/);
+    expect(read("implement")).toMatch(/earlier run of this issue \(before your question, an attempt that stopped before it finished, an attempt whose branch the scheduler dropped, or a chain that was abandoned and retried\)/);
     expect(read("implement")).toMatch(/Commit after each task[^]*only committed work is carried to the next\s+attempt/);
     for (const n of ["implement", "fix", "spec"]) expect(read(n), n).toMatch(/Commit your work before you (escalate|return a question)/);
     expect(read("implement")).toMatch(/push to it and report its number/);
+  });
+  it("spec 284 AC-3: the held_work line of the four stages names an attempt whose branch the scheduler dropped", () => {
+    const read = (n: string) => readFileSync(join(agentsDir, "stages", `${n}.md`), "utf8");
+    for (const n of ["spec", "design", "plan", "implement"]) expect(read(n), n).toContain("an attempt whose branch the scheduler dropped");
+    expect(read("fix")).not.toContain("the scheduler dropped");
+  });
+  it("spec 284 AC-4: earlier_answers renders (none) when absent, its text when present, directly after the answer line of the four stages", () => {
+    const read = (n: string) => readFileSync(join(agentsDir, "stages", `${n}.md`), "utf8");
+    expect(renderPrompt("{{earlier_answers}}", input)).toBe("(none)");
+    expect(renderPrompt("{{earlier_answers}}", { ...input, earlier_answers: "#5 (capability, answered x): Question: q Answer: a" })).toBe("#5 (capability, answered x): Question: q Answer: a");
+    for (const n of ["spec", "design", "plan", "implement"]) {
+      const t = read(n);
+      expect(t, n).toContain("The maintainer's answer, if any: {{answer}}\nAnswers the maintainer gave to earlier questions on this issue, if any: {{earlier_answers}}\n");
+      expect(t.match(/\{\{earlier_answers\}\}/g), n).toHaveLength(1);
+      expect(t, n).toMatch(/nothing is recorded from them[^]*do not\s+ask a question this list already answers[^]*capability answer reports what the maintainer did on its date/i);
+      expect(renderPrompt(t, { ...input, earlier_answers: "EARLIER-TEXT" }), n).toContain("EARLIER-TEXT");
+      expect(renderPrompt(t, { ...input, earlier_answers: undefined }), n).toContain("Answers the maintainer gave to earlier questions on this issue, if any: (none)");
+    }
+    for (const n of ["fix", "review", "verify", "question-check"]) {
+      try { expect(read(n), n).not.toContain("{{earlier_answers}}"); } catch (e) { if ((e as { code?: string }).code === "ENOENT") continue; throw e; }
+    }
   });
   it("throws on an unknown placeholder", () => {
     expect(() => renderPrompt("{{nope}}", input)).toThrow(/unknown placeholder/);

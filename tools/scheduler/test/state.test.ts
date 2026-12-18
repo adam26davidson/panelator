@@ -72,6 +72,21 @@ describe("claims", () => {
     await writeLedger(p, 7, { ...ledgerOf(initialChainState(7)), closedWork: closed });
     expect((await readLedger(p, 7))!.closedWork).toEqual(closed);
   });
+  it("reads a claim and a ledger without droppedWork as [] and absent, and round-trips one with it (spec 284 AC-5)", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    const { droppedWork: _d, ...old } = initialChainState(7);
+    const c = { issue: 7, state: old, worktree: "/w/7", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null };
+    writeFileSync(join(p.claims, "7.json"), JSON.stringify(c));
+    expect((await readClaim(p, 7))!.state.droppedWork).toEqual([]);
+    const dropped = [{ branch: "spec-7", head: "a".repeat(40), prs: [5], patch: "/p", at: "2026-12-17T00:00:00.000Z" }];
+    await writeClaim(p, { ...c, state: { ...initialChainState(7), droppedWork: dropped } });
+    expect((await readClaim(p, 7))!.state.droppedWork).toEqual(dropped);
+    writeFileSync(join(p.escalations, "7.json"), JSON.stringify(ledgerOf(initialChainState(7))));
+    expect((await readLedger(p, 7))!.droppedWork).toBeUndefined();
+    await writeLedger(p, 7, { ...ledgerOf(initialChainState(7)), droppedWork: dropped });
+    expect((await readLedger(p, 7))!.droppedWork).toEqual(dropped);
+  });
   it("reads a pre-034 claim without slot and drops it on the next write (spec 034 AC-4)", async () => {
     const p = fresh();
     await ensureStateDirs(p);

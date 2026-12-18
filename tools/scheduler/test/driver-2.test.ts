@@ -463,6 +463,7 @@ describe("driver: escalation (spec 006 AC-1 to AC-5, AC-7)", () => {
     const c = at(claim, {
       stage: "fix", track: "spec", plan: plan as never, pr: { number: 12, head_sha: sha }, parkedPr: { number: 9, head_sha: issueSha },
       rescues: 1, replans: 1, specRevisions: 1, specRescues: 2, pendingFixInput: "Fix the spec PR.", history: ["review: @someone asked for x"],
+      droppedWork: [{ branch: "spec-7", head: "d".repeat(40), prs: [3], patch: "/p/x.patch", at: "2026-12-01T00:00:00.000Z" }],
     });
     await writeClaim(paths, c);
     const r = await step(deps, c);
@@ -491,6 +492,8 @@ describe("driver: escalation (spec 006 AC-1 to AC-5, AC-7)", () => {
       expect(existsSync(w.patch!)).toBe(true);
       expect(w.at).not.toBeNull();
     }
+    // Spec 284 AC-2: the work the cleanup dropped is carried into the fresh ledger beside the closed PRs, with fresh counts.
+    expect((fresh as unknown as { droppedWork: unknown }).droppedWork).toEqual([{ branch: "spec-7", head: "d".repeat(40), prs: [3], patch: "/p/x.patch", at: "2026-12-01T00:00:00.000Z" }]);
     expect(readdirSync(paths.escalations).some((f) => f.startsWith("7.abandoned-"))).toBe(true);
     expect(await listClaims(paths)).toEqual([]);
     const patches = readdirSync(paths.patches).filter((f) => f.includes("closed-pr")).map((f) => readFileSync(join(paths.patches, f), "utf8"));
