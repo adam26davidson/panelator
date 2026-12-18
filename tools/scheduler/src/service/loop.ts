@@ -1036,7 +1036,7 @@ export class Scheduler {
             info.errors.push(`relabel ${issue.number}: ${(e as Error).message}`);
           }
         }
-        if (d.cfg.firmware) ctx.firmwareHold = await firmwareHold(d.paths, d.gh, d.cfg.firmware.paths);
+        if (d.cfg.firmware) ctx.firmwareHold = await firmwareHold(d.paths, d.gh, d.cfg.firmware.paths, [d.cfg.app.bot_login, d.cfg.maintainer]);
         const sel = selectEligible(issues!, ctx);
         specProblems = sel.specProblems;
         designProblems = sel.designProblems;

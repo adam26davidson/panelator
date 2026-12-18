@@ -6,6 +6,17 @@ import { cleanJobLog } from "./job-log.ts";
 type Rec = Record<string, unknown>;
 const toComment = (c: Rec): IssueComment => ({ id: Number(c.id), author: String(rec(c.user).login ?? ""), at: String(c.created_at), body: String(c.body ?? "") });
 const rec = (x: unknown): Rec => (typeof x === "object" && x !== null ? (x as Rec) : {});
+/** Spec 297: the entries of a list of open pull requests whose author's login is, whole and exactly, one of `authors`. */
+const countedPrs = (prs: Rec[], authors: string[]): Rec[] => prs.filter((pr) => {
+  const login = rec(pr.user).login;
+  return typeof login === "string" && login !== "" && authors.includes(login);
+});
+/** Spec 297 AC-1: the entry's head repository is present and is the base repository (by id). */
+const inRepo = (pr: Rec): boolean => {
+  const head = rec(rec(pr.head).repo).id;
+  const base = rec(rec(pr.base).repo).id;
+  return head !== undefined && head !== null && head === base;
+};
 
 export class GitHubClient {
   readonly octokit: Octokit;
@@ -146,9 +157,9 @@ export class GitHubClient {
     return (data as { number: number }[]).map((p) => p.number);
   }
 
-  /** Spec 065: every open pull request with the files it adds; any read error propagates. */
-  async openPullRequestsAddedFiles(): Promise<{ number: number; added: string[] }[]> {
-    const prs = (await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "open", per_page: 100 })) as Rec[];
+  /** Spec 065, spec 297 AC-1: every open pull request opened by one of `authors` with the files it adds; any read error propagates. */
+  async openPullRequestsAddedFiles(authors: string[]): Promise<{ number: number; added: string[] }[]> {
+    const prs = countedPrs((await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "open", per_page: 100 })) as Rec[], authors);
     const out: { number: number; added: string[] }[] = [];
     for (const pr of prs) {
       const files = (await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", { ...this.base, pull_number: Number(pr.number), per_page: 100 })) as Rec[];
@@ -307,13 +318,13 @@ export class GitHubClient {
     await this.octokit.request("PATCH /repos/{owner}/{repo}/releases/{release_id}", { ...this.base, release_id: data.id, prerelease, request: { retries: 0 } });
   }
 
-  /** Spec 070 AC-5: every open pull request with its head branch and all its files. */
-  async openPullRequestsFiles(): Promise<{ number: number; head_ref: string; files: string[] }[]> {
-    const prs = (await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "open", per_page: 100 })) as Rec[];
-    const out: { number: number; head_ref: string; files: string[] }[] = [];
+  /** Spec 070 AC-5, spec 297 AC-1: every open pull request opened by one of `authors` with its head branch, all its files and whether its head is a branch of this repository. */
+  async openPullRequestsFiles(authors: string[]): Promise<{ number: number; head_ref: string; files: string[]; in_repo: boolean }[]> {
+    const prs = countedPrs((await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "open", per_page: 100 })) as Rec[], authors);
+    const out: { number: number; head_ref: string; files: string[]; in_repo: boolean }[] = [];
     for (const pr of prs) {
       const files = (await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", { ...this.base, pull_number: Number(pr.number), per_page: 100 })) as Rec[];
-      out.push({ number: Number(pr.number), head_ref: String(rec(pr.head).ref ?? ""), files: files.map((f) => String(f.filename)) });
+      out.push({ number: Number(pr.number), head_ref: String(rec(pr.head).ref ?? ""), files: files.map((f) => String(f.filename)), in_repo: inRepo(pr) });
     }
     return out;
   }

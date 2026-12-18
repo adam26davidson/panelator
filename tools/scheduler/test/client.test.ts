@@ -279,7 +279,7 @@ describe("spec 006 calls", () => {
       { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/7$/, reply: () => ({ body: { id: 7, node_id: "N7" } }) },
       { method: "POST", path: /^\/graphql$/, reply: () => ({ body: { data: { node: { author: { login: "a" }, body: "b", lastEditedAt: "2026-11-22T10:31:00Z", userContentEdits: { totalCount: 2, nodes: [{ editor: { login: "a" }, deletedBy: null }, { editor: null, deletedBy: { login: "z" } }] } } } } }) },
       { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/8$/, reply: () => ({ status: 404, body: { message: "Not Found" } }) },
-      { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/9$/, reply: () => ({ status: 500, body: { message: "x" } }) },
+      { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/9$/, reply: () => ({ status: 422, body: { message: "x" } }) },
     ]);
     expect(await c.commentAsItStands(7)).toEqual({ id: 7, author: "a", body: "b", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["a", null], deletedBy: ["z"], editCount: 2 });
     expect(await c.commentAsItStands(8)).toBeNull();
@@ -316,16 +316,44 @@ describe("spec 006 calls", () => {
     const url = new URL(`https://x${gh.calls[0].url}`);
     expect(Object.fromEntries(url.searchParams)).toMatchObject({ head: "o:issue-7", state: "open" });
   });
-  it("openPullRequestsAddedFiles lists every open PR with the files it adds, and lets a read error through (spec 065)", async () => {
-    const { c, gh } = client([
-      { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: [{ number: 9 }, { number: 12 }] }) },
-      { method: "GET", path: /^\/repos\/o\/r\/pulls\/9\/files$/, reply: () => ({ body: [{ filename: "specs/065-x/spec.md", status: "added" }, { filename: "a.txt", status: "modified" }] }) },
-      { method: "GET", path: /^\/repos\/o\/r\/pulls\/12\/files$/, reply: () => ({ body: [] }) },
-    ]);
-    expect(await c.openPullRequestsAddedFiles()).toEqual([{ number: 9, added: ["specs/065-x/spec.md"] }, { number: 12, added: [] }]);
+  const listed = [
+    { number: 9, user: { login: "app[bot]" }, head: { ref: "issue-1", repo: { id: 1 } }, base: { repo: { id: 1 } } },
+    { number: 12, user: { login: "maint" }, head: { ref: "issue-2", repo: { id: 7 } }, base: { repo: { id: 1 } } },
+    { number: 13, user: { login: "stranger" }, head: { ref: "issue-3", repo: { id: 1 } }, base: { repo: { id: 1 } } },
+    { number: 14, user: null, head: { ref: "issue-4", repo: { id: 1 } }, base: { repo: { id: 1 } } },
+    { number: 15, user: { login: "app[bot]" }, head: { ref: "issue-5", repo: null }, base: { repo: { id: 1 } } },
+  ];
+  const listRoutes = (prs: unknown[]): Route[] => [
+    { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: prs }) },
+    { method: "GET", path: /^\/repos\/o\/r\/pulls\/9\/files$/, reply: () => ({ body: [{ filename: "specs/065-x/spec.md", status: "added" }, { filename: "a.txt", status: "modified" }] }) },
+    { method: "GET", path: /^\/repos\/o\/r\/pulls\/(12|15)\/files$/, reply: () => ({ body: [] }) },
+  ];
+  const fileRequests = (gh: { calls: { url: string }[] }) => gh.calls.map((x) => x.url).filter((u) => u.includes("/files")).sort();
+  it("openPullRequestsAddedFiles lists only the open PRs the trusted logins opened and reads no files of the others (spec 297 AC-1)", async () => {
+    const { c, gh } = client(listRoutes(listed.slice(0, 4)));
+    expect(await c.openPullRequestsAddedFiles(["app[bot]", "maint"])).toEqual([{ number: 9, added: ["specs/065-x/spec.md"] }, { number: 12, added: [] }]);
     expect(new URL(`https://x${gh.calls[0].url}`).searchParams.get("state")).toBe("open");
+    expect(fileRequests(gh).map((u) => u.split("?")[0])).toEqual(["/repos/o/r/pulls/12/files", "/repos/o/r/pulls/9/files"]);
+    const none = client(listRoutes(listed.slice(2, 4)));
+    expect(await none.c.openPullRequestsAddedFiles(["app[bot]", "maint"])).toEqual([]);
+    expect(fileRequests(none.gh)).toEqual([]);
     const failing = client([{ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ status: 422, body: { message: "down" } }) }]);
-    await expect(failing.c.openPullRequestsAddedFiles()).rejects.toThrow();
+    await expect(failing.c.openPullRequestsAddedFiles(["app[bot]"])).rejects.toThrow();
+    const filesFail = client([listRoutes(listed)[0], { method: "GET", path: /^\/repos\/o\/r\/pulls\/9\/files$/, reply: () => ({ status: 422, body: { message: "x" } }) }]);
+    await expect(filesFail.c.openPullRequestsAddedFiles(["app[bot]"])).rejects.toThrow();
+  });
+  it("openPullRequestsFiles lists only counted PRs with whether the head is a branch of this repository (spec 297 AC-1)", async () => {
+    const { c, gh } = client(listRoutes(listed));
+    expect(await c.openPullRequestsFiles(["app[bot]", "maint"])).toEqual([
+      { number: 9, head_ref: "issue-1", files: ["specs/065-x/spec.md", "a.txt"], in_repo: true },
+      { number: 12, head_ref: "issue-2", files: [], in_repo: false },
+      { number: 15, head_ref: "issue-5", files: [], in_repo: false },
+    ]);
+    expect(fileRequests(gh).map((u) => u.split("?")[0])).toEqual(["/repos/o/r/pulls/12/files", "/repos/o/r/pulls/15/files", "/repos/o/r/pulls/9/files"]);
+    const none = client(listRoutes(listed.slice(2, 4)));
+    expect(await none.c.openPullRequestsFiles(["app[bot]"])).toEqual([]);
+    const failing = client([{ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ status: 422, body: { message: "down" } }) }]);
+    await expect(failing.c.openPullRequestsFiles(["app[bot]"])).rejects.toThrow();
   });
   it("workflowRun reads a run's status and conclusion (spec 192 AC-7)", async () => {
     const { c, gh } = client([{ method: "GET", path: /^\/repos\/o\/r\/actions\/runs\/5$/, reply: () => ({ body: { id: 5, status: "completed", conclusion: "cancelled", name: "x" } }) }]);
