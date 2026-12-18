@@ -65,18 +65,37 @@ waiting for a later run on an unchanged main head.
   after main advances again, then AC-1 enumerates the available workflow
   history again. A discovered SHA other than the current head and the beta
   SHAs (which are always queried) has its checks listed only while it is
-  due: one of its selected runs has a `status` other than `completed`, or
-  has an `updated_at` later than the time this scheduler process last
-  listed that SHA's checks successfully, or the process has not yet listed
-  it. A rerun resets a run's status and bumps `updated_at`, so a late
-  check, a pending check and an old rerun all make their SHA due again;
-  a SHA whose selected runs are all completed and unchanged since its last
-  successful listing costs no request. The last-listing times are held in
-  memory only (no new persisted state, per section 2), so after a restart
-  each discovered SHA is listed once more, and a failed listing is not
-  recorded, so a later due read retries it. The steady-state cost of a read
-  is the workflow-run pages plus the checks of the head, beta SHAs and
-  SHAs with changed runs, not one listing per historical main head. Only
+  due. This scheduler process keeps, for each SHA it has listed
+  successfully, the `id`, `status`, `updated_at` and `run_attempt` of each
+  selected run of that SHA as the run listing showed them when the checks
+  were listed (taken from that read's own run pages, never from a local
+  clock). A SHA is due when one of its selected runs has a `status` other
+  than `completed`, or is not in that record, or differs from it in
+  `status`, `updated_at` or `run_attempt`. A run seen in progress at the
+  last listing and completed now therefore always makes its SHA due once
+  more, however close the two reads are, and a rerun (new `run_attempt`,
+  reset status, bumped `updated_at`) does too. A failed listing is not
+  recorded, so a later due read retries it. A SHA whose selected runs are
+  all completed and unchanged since its last successful listing costs no
+  request.
+
+  After a restart the in-memory record is empty, and the first read seeds
+  each completed SHA's baseline from `firmware/hil-read.json`, the existing
+  state, instead of listing every historical head: a SHA with consumed
+  entries in it is due only if one of its selected runs has an `updated_at`
+  later than the latest `completed_at` among that SHA's entries or has
+  `run_attempt` above 1 with no entry newer than that run's `updated_at`;
+  a SHA with no entry is due only if a selected run's `updated_at` is later
+  than the latest `completed_at` among all entries. A SHA with a run that
+  is not completed is due as above. The post-restart read therefore lists
+  the head, beta SHAs, SHAs with unfinished runs and SHAs with runs newer
+  than the recorded results, not one listing per historical main head. A
+  check that completed unread before a restart, on a SHA whose runs all
+  finished before the newest recorded result, is the one case this does not
+  recover; it is accepted to keep a restart's request count independent of
+  history length. No new persisted state is added (section 2). The
+  steady-state and restart cost of a read is the workflow-run pages plus the
+  checks of the head, beta SHAs and SHAs with changed runs. Only
   completed checks are ingested. A workflow's age, completion or run ID
   does not by itself retire a SHA from the history enumeration.
   There is no fixed recent-time window or last-main-head watermark. An
@@ -132,10 +151,12 @@ commit cursor alone misses checks completing after the cursor passes their
 commit, and a bounded overlap assumes a limit on queueing, outage or rerun
 age. Re-enumeration needs no migration or durable pending set, works from
 existing state, and catches late checks and old reruns. Run-history pages grow with history (100 runs a page, one request each),
-but check listings do not: the run record's status and `updated_at` show
-whether a SHA's checks can have changed, so unchanged completed SHAs cost
-nothing and the per-read request count stays bounded by the history pages
-plus the changed SHAs, far under the installation's hourly request limit.
+but check listings do not: the run record's status, `run_attempt` and `updated_at`, compared with the
+values seen at the SHA's last listing (or, after a restart, with the
+results in `hil-read.json`), show whether a SHA's checks can have changed,
+so unchanged completed SHAs cost nothing, across restarts too, and the
+per-read request count stays bounded by the history pages plus the changed
+SHAs, far under the installation's hourly request limit.
 A future optimization must preserve late-completion and rerun coverage, not
 silently add an age cutoff. This is a local, reversible discovery change, not a new release
 policy or large architectural decision.
@@ -151,7 +172,7 @@ Implementation scope (all paths are repository-relative):
   listing, configurable workflow identifier, missing-workflow handling and
   normal error propagation (AC-1, AC-2).
 - `tools/scheduler/src/github/types.ts`: the workflow-run discovery record,
-  carrying at least ID, head SHA, head branch, event, status and updated_at (AC-1, AC-2).
+  carrying at least ID, head SHA, head branch, event, status, `run_attempt` and updated_at (AC-1, AC-2).
 - `tools/scheduler/test/firmware.test.ts`: extend the existing firmware
   GitHub API tests with multi-page workflow listing, request filters,
   configured workflow name and errors; keep the named-check pagination
