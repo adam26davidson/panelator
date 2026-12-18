@@ -7,6 +7,7 @@ import { applyResult, confirmBoardBack, markBricked, readBoard } from "../src/fi
 import { failureLines, parseHil, readHilReads, takeResult, type HilRead, type HilResult } from "../src/firmware/hil.ts";
 import { criteria } from "../src/firmware/promote.ts";
 import { derive, type FirmwareRelease } from "../src/firmware/releases.ts";
+import { defaultConfigPath, loadConfig } from "../src/config.ts";
 import { validate } from "../src/schema/validate.ts";
 import { isFirmwarePr, specNamesFirmware } from "../src/firmware/paths.ts";
 import { GitHubClient } from "../src/github/client.ts";
@@ -28,6 +29,21 @@ describe("firmware paths (spec 070 AC-1, AC-5)", () => {
     expect(isFirmwarePr(["tools/firmware/x"], ["firmware/**"])).toBe(false);
     expect(specNamesFirmware("## Interfaces and files\n\n- `firmware/main/`\n", ["firmware/**"])).toBe(true);
     expect(specNamesFirmware("## Goal\n\n`firmware/x.c`\n\n## Interfaces and files\n\n- `web/a.ts`\n", ["firmware/**"])).toBe(false);
+  });
+});
+
+describe("the deployed firmware.paths (spec 291 AC-3, AC-5)", () => {
+  const paths = loadConfig(defaultConfigPath).firmware!.paths;
+  const spec = (p: string) => `## Interfaces and files\n\n- \`${p}\`\n`;
+  const yes = ["tools/hil/src/run.ts", ".github/workflows/hil.yml", "backend/crates/relay/src/lib.rs", "backend/Cargo.lock"];
+  const no = ["tools/scheduler/src/config.ts", ".github/workflows/ci.yml", "backend/Cargo.toml", "backend/crates/api/src/lib.rs"];
+  it("makes a firmware PR of each of the five globs and of nothing else", () => {
+    for (const p of ["firmware/main/app_main.c", ...yes]) expect(isFirmwarePr([p], paths), p).toBe(true);
+    expect(isFirmwarePr([...no, "agents/scheduler.yaml"], paths)).toBe(false);
+  });
+  it("makes a spec naming the paths firmware work, and not the others", () => {
+    for (const p of [...yes, "tools/hil/"]) expect(specNamesFirmware(spec(p), paths), p).toBe(true);
+    for (const p of no) expect(specNamesFirmware(spec(p), paths), p).toBe(false);
   });
 });
 
