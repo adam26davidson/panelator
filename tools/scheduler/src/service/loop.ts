@@ -1115,7 +1115,7 @@ export class Scheduler {
       if (d.console) void d.console.pusher.tick().catch(() => {});
       // Spec 070 AC-7, AC-11: after the tick's reads, so a change they made is told now.
       if (d.cfg.firmware) {
-        info.board = await boardTick({ paths: d.paths, repo: d.cfg.repo, now: d.now, telegram: d.telegram ?? null, log: (rec) => d.serviceLog.write(rec) })
+        info.board = await boardTick({ paths: d.paths, repo: d.cfg.repo, now: d.now, notifier: d.notifier, log: (rec) => d.serviceLog.write(rec) })
           .catch((e: Error) => { info.errors.push(`board: ${e.message}`); return undefined; });
       }
       d.serviceLog.tick({ ...info, active: [...this.#active.keys()], ...(quota ? { quota } : {}), ...(hostSummary ? { host: hostSummary } : {}) });

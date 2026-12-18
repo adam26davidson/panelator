@@ -1,3 +1,5 @@
+import { rm } from "node:fs/promises";
+import type { Notifier, NotifyResult } from "../notify/types.ts";
 import { record } from "../events/store.ts";
 import { withStateLock } from "../parameters/store.ts";
 import { validate } from "../schema/validate.ts";
@@ -94,33 +96,42 @@ export interface AlertDeps {
   paths: StatePaths;
   repo: string;
   now: () => Date;
-  telegram?: { sendReply(text: string, replyTo?: number): Promise<number> } | null;
+  notifier: Notifier;
   log: (rec: Record<string, unknown>) => void;
 }
 
 interface Alerted { status: BoardStatus; since: string | null; alerted_at: string; reminded_at: string | null }
 
-/** AC-7: the message owed for the board's present state, if any: one per change, one reminder after 24 hours. */
+/** Spec 285: the message owed for the board's present state, if any (one per change, one reminder after 24 hours), told through the Notifier. */
 export function sendBoardAlert(d: AlertDeps): Promise<void> {
   return withStateLock(d.paths.firmwareAlert + ".send", async () => {
     const board = await readBoard(d.paths);
-    if (!boardHeld(board)) return;
-    const sent = await readJson<Alerted | null>(d.paths.firmwareAlert, null);
-    const same = sent?.status === board.status && sent.since === board.since;
-    const at = d.now();
-    if (same && (sent.reminded_at || at.getTime() - Date.parse(sent.alerted_at) < REMINDER_MS)) return;
-    const text = alertText(board, d.repo);
-    // In every case in the service log, whether or not the chat takes it; a failed send is tried again next time.
-    d.log({ kind: "board-alert", status: board.status, text });
-    if (d.telegram) {
+    let sent = await readJson<Alerted | null>(d.paths.firmwareAlert, null);
+    if (sent && !(sent.status === board.status && sent.since === board.since)) {
+      // AC-5: the change the record was for has ended.
       try {
-        await d.telegram.sendReply(text);
+        await d.notifier.clear?.({ issue: 0, gate: "firmware", labelPrefix: "board-" });
       } catch (e) {
-        d.log({ kind: "board-alert-failed", error: (e as Error).message });
+        d.log({ kind: "board-alert-clear-failed", error: (e as Error).message });
         return;
       }
+      await rm(d.paths.firmwareAlert, { force: true });
+      sent = null;
     }
-    await writeJson(d.paths.firmwareAlert, same ? { ...sent, reminded_at: at.toISOString() } : { status: board.status, since: board.since, alerted_at: at.toISOString(), reminded_at: null });
-    await record(d.paths, "maintainer.contact", at, { channel: d.telegram ? "telegram" : "log", kind: "notification", label: `board-${board.status}`, text });
+    if (!boardHeld(board)) return;
+    const at = d.now();
+    if (sent && (sent.reminded_at || at.getTime() - Date.parse(sent.alerted_at) < REMINDER_MS)) return;
+    let result: NotifyResult | void;
+    try {
+      result = await d.notifier.notify({ issue: 0, gate: "firmware", label: `board-${board.status}`, text: alertText(board, d.repo) });
+    } catch (e) {
+      d.log({ kind: "board-alert-failed", error: (e as Error).message });
+      return;
+    }
+    if (result && result.channel === "suppressed") {
+      d.log({ kind: "board-alert-unsent", status: board.status, channel: "suppressed" });
+      return;
+    }
+    await writeJson(d.paths.firmwareAlert, sent ? { ...sent, reminded_at: at.toISOString() } : { status: board.status, since: board.since, alerted_at: at.toISOString(), reminded_at: null });
   });
 }
