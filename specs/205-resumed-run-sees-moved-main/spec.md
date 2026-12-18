@@ -172,7 +172,7 @@ specs 011 and 124 do. Definitions:
   file again before relying on it. Given neither AC-2 nor AC-3 applies
   (`origin/main` did not move past `B`), then `resume_tree` is absent. A
   fresh step never carries `resume_tree`.
-- AC-4. **The note reaches the run's prompt.** Given a stage input with
+- AC-4. Amended by [300-read-only-stages-have-no-shell](../300-read-only-stages-have-no-shell/spec.md) AC-7: a review's reply prompt also carries one line naming the file that holds the pull request's diff, with or without `resume_tree`. **The note reaches the run's prompt.** Given a stage input with
   `resume_tree`, then the runner's prompt carries it as its own paragraph:
   in the reply prompt (`renderReplyPrompt`, spec 007 AC-13) after the answer
   and before the line `Continue <stage> in <mode> mode.`, for a resumed run
