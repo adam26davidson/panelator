@@ -70,7 +70,7 @@ Security findings are routed to draft repository advisories, never public issues
 
 Wiping the state directory forgets every claim but leaves their `in-progress` labels on GitHub; remove those by hand, or the issues are never picked up again.
 
-The shipped profiles are `backend`, `design`, `security` and `spec`. A plan whose domain names any other profile fails, and the firmware HIL check of spec section 8 has no owner until the firmware profile spec.
+The shipped profiles are `backend`, `design`, `firmware`, `security`, `spec`, `web-ui` and `widget`. Each is a directory under `agents/profiles/`. The implementation profiles are `backend`, `firmware`, `web-ui` and `widget`: the plan stage names one of them as the issue's domain, and the implement, fix and review stages run under it. The other three belong to stages: `spec` to the spec stage and to the review and fix of a spec PR, `design` to the design stage and to the review and fix of a design PR, and `security` to the security review of a sensitive diff. A plan whose domain has no implementation profile fails with the reason `profile not available`; the plan result's schema already refuses a stage profile as a domain.
 
 ## Firmware: the test board and the release channels (spec 070)
 
