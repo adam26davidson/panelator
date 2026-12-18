@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The firmware's host-side checks: clang-format, the host build with sanitizers, clang-tidy, ctest.
+# The firmware's host-side checks: clang-format, the generator-target check (spec 287), the host build with sanitizers, clang-tidy, ctest.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,6 +15,9 @@ find . \( -path ./build -o -path ./managed_components -o -path '*/third_party' \
 echo "check-host: widgets and fixtures"
 "$here/../sdk/rust/build-widgets.sh"
 (cd "$here/.." && cargo run -q -p panelator-assemble-fixtures -- firmware/test/host/fixtures "$build/fixtures")
+
+echo "check-host: generator targets"
+python3 -B scripts/check_generator_targets.py test/host/CMakeLists.txt
 
 echo "check-host: host build"
 cmake -S test/host -B "$build" -DCMAKE_BUILD_TYPE=Debug >/dev/null
