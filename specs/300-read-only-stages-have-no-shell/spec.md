@@ -2,9 +2,16 @@
 
 Status: written 2026-12-18 from the delivery-system design for issue #637;
 specs derived from that design need no maintainer approval (design section
-11). Amends or supersedes no criterion of a landed spec, so its PR writes no
-mark: spec 017 AC-5 and spec 046 AC-4 ask that `--allowedTools` stays
-`Read,Glob,Grep` plus the result-file rule for these stages, and it does.
+11). Amends [007-telegram-channel](../007-telegram-channel/spec.md) AC-13
+(what the reply prompt holds),
+[205-resumed-run-sees-moved-main](../205-resumed-run-sees-moved-main/spec.md)
+AC-4 (the reply and fresh prompts without a tree note) and
+[260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md)
+AC-6 (what the cut-resume prompt holds), all for the line AC-7 adds to a
+review's prompts, and marks those three; all three are built, so the marks
+are plain. Spec 017 AC-5 and spec 046 AC-4 are not amended: they ask that
+`--allowedTools` stays `Read,Glob,Grep` plus the result-file rule for these
+stages, and it does.
 Not a correction of a landed spec (spec 200): no landed criterion asks the
 claude adapter to pass `--tools` for the plan, review and question-check
 stages, and none asks the scheduler to give a review the pull request's diff.
@@ -132,8 +139,9 @@ run's directory. Every review then reads the same diff, whatever the harness.
 - The re-review of spec 228: what it hands over, its cap and its rules stay
   as they are. A re-review also gets the list and the file of this spec.
 - What a review judges, its criteria, the security review and what decides
-  that a diff gets it, and the scope gate. The review reads the same diff it
-  read before; only where it comes from changes.
+  that a diff gets it, and the scope gate. The review reads the diff it read
+  before, `git diff origin/main...HEAD` in its worktree; only who runs the
+  command changes.
 - The plan and review prompts' instruction to read a maintainer's pushed
   reference files with `git fetch` and `git show`, which a stage without a
   shell cannot follow. It could not follow it before this spec either
@@ -168,16 +176,20 @@ run of the review stage for a pull request that is not a conversation turn
 a fresh run, a resumed run or a run resumed after a usage limit), when the
 run starts, then before the harness is spawned the run's directory holds a
 file `pr.diff` whose content is the output of
-`git diff origin/main...<head>` run in the claim's worktree, with `<head>`
-the pull request's head commit as the claim records it: the pull request's
-changes against its merge base with `origin/main`, the range `changedAt`
-already uses. A pull request with no changes gets an empty file. The diff is
-not copied into `input.json` or the prompt.
+`git diff origin/main...HEAD` run in the claim's worktree at the time the
+review's input is built, after any rebase the driver made for this step: the
+pull request's changes against the merge base of `origin/main` and the commit
+the review reads. `HEAD`, not the pushed head the claim records, because the
+driver may have rebased the worktree onto a newer `main` without pushing, and
+the diff's merge base and line numbers must be the worktree's. A pull request
+with no changes gets an empty file. The diff is not copied into `input.json`
+or the prompt.
 
 AC-5. **The prompt lists the changed files and names the file.** Given the
 same run with a fresh prompt (the stage prompt, not a reply), then the
-prompt holds, after the `Pull request:` line, the output of
-`git diff --name-status origin/main...<head>` (one line per changed file,
+prompt holds, between the pull request's description (with the text about it)
+and the CI summary, the output of
+`git diff --name-status origin/main...HEAD` (one line per changed file,
 its status letter first), or `(none)` when it is empty, and the absolute
 path of `pr.diff`. The stage input carries both, as `pr_files` and
 `pr_diff_path`, and `schemas/scheduler/stage-input.json` admits them as
@@ -186,8 +198,10 @@ For a run of any other stage, and for a conversation turn, neither is set
 and no file is written.
 
 AC-6. **The review prompt says how to use them.** Given
-`agents/stages/review.md`, then after the `Pull request: {{pr}}` line it
-holds this paragraph, with the two placeholders:
+`agents/stages/review.md`, then it holds this paragraph, with the two
+placeholders, directly before the `CI summary` paragraph: after `{{pr_body}}`
+and the paragraph on the description's statements, so that the description
+still follows the `Pull request: {{pr}}` line directly (spec 080 AC-5):
 
 > The files the pull request changes, against its merge base with `main`
 > (status letter, then path):
@@ -262,6 +276,8 @@ file is written by the runner and the prompt text is the same.
   makes false; one of them gains an assertion that the prompt holds both
   placeholders of AC-6. A driver test whose scripted git answers only the
   commands it expects gains answers for the two new commands.
+- The marks on specs 007, 205 and 260 are written by this spec's own PR. The
+  implementation does not change them.
 - docs/delivery-system-design.md: this spec under its Children section,
   written by this spec's own PR. The implementation does not change it.
 
@@ -289,7 +305,7 @@ reviews must approve, or that a sensitive path must be listed in the spec.
   file list, the diff handed to the runner, the absence of both for a plan
   run and a conversation turn, and the postponement when git fails.
 - AC-6: a test reads `agents/stages/review.md` and finds both placeholders
-  after the `Pull request:` line; reading the file shows the paragraph
+  after `{{pr_body}}` and before the `CI summary` paragraph; reading the file shows the paragraph
   verbatim and `git diff main -- agents/stages/review.md` shows no other
   change.
 - AC-9: the driver and runner tests use the fake adapter, so they hold for
