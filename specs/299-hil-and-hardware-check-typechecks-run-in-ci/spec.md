@@ -170,9 +170,10 @@ is.
   `tools/hardware-check/test/zz-probe.ts` holding
   `export const probe: number = "not a number";`), then that package's script
   prints the error and exits non-zero. If a type error has reached `main` in
-  either package after this spec was written, the implementation PR fixes it
-  by changing types only (a declaration, an annotation, or a guard or
-  assertion on a value already of the right type), in the file that holds it.
+  either package after this spec was written, the implementation changes no
+  file to fix it: it stops and reports the error (the file, the line and the
+  diagnostic) as a finding, since the files of `tools/hil/` other than the one
+  named in section 4 are outside its scope.
 - AC-3. **A test guards the steps, the scripts and their coverage.** Given
   `pnpm test` from the repository root, then a test in
   `tools/scheduler/test/workspace-config.test.ts`, in a `describe` block of
@@ -304,8 +305,7 @@ the security review.
 - AC-2: `pnpm -F @panelator/hil typecheck` and
   `pnpm -F @panelator/hardware-check typecheck` exit 0 from the repository
   root. `git diff main --stat -- tools/hil/ tools/hardware-check/` lists only
-  `tools/hil/test/workflows.test.ts` (and, if `main` had gained a type error,
-  the file that held it). With an uncommitted `tools/hil/src/zz-probe.ts`
+  `tools/hil/test/workflows.test.ts`. With an uncommitted `tools/hil/src/zz-probe.ts`
   holding the line of AC-2 the first script prints `error TS2322` and exits
   1; the same with `tools/hardware-check/test/zz-probe.ts` and the second
   script; both files are deleted again and `git status` shows no trace of
