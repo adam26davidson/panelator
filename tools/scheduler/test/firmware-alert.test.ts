@@ -48,7 +48,7 @@ describe("the board's alert through the Notifier (spec 285)", () => {
     const w = await world();
     await sendBoardAlert(w.d);
     expect(w.ch.sent).toHaveLength(0);
-    await applyResult(w.p, at, hilResult("bricked"), who);
+    await applyResult(w.p, at, at, hilResult("bricked"), who);
     await sendBoardAlert(w.d);
     expect(w.ch.sent).toHaveLength(1);
     expect(w.ch.sent[0]!.startsWith("firmware: board-bricked\n\nThe test board is bricked.")).toBe(true);
@@ -66,17 +66,17 @@ describe("the board's alert through the Notifier (spec 285)", () => {
 
   it("AC-2: once per change, once more after 24 hours; an old record counts", async () => {
     const w = await world();
-    await applyResult(w.p, at, hilResult("bricked"), who);
+    await applyResult(w.p, at, at, hilResult("bricked"), who);
     await sendBoardAlert(w.d);
     await sendBoardAlert(w.d);
-    await applyResult(w.p, at, hilResult("bricked"), who);
+    await applyResult(w.p, at, at, hilResult("bricked"), who);
     await sendBoardAlert(w.d);
     expect(w.ch.sent).toHaveLength(1);
     for (const h of [25, 60]) { w.setNow(new Date(at.getTime() + h * H)); await sendBoardAlert(w.d); }
     expect(w.ch.sent).toHaveLength(2);
 
     const v = await world();
-    await applyResult(v.p, at, hilResult("bricked"), who);
+    await applyResult(v.p, at, at, hilResult("bricked"), who);
     const { readBoard } = await import("../src/firmware/board.ts");
     const b = await readBoard(v.p);
     const { writeFileSync } = await import("node:fs");
@@ -88,7 +88,7 @@ describe("the board's alert through the Notifier (spec 285)", () => {
   it("AC-3: the record follows the result", async () => {
     for (const r of [{ channel: "telegram" }, { channel: "queued" }, { channel: "log" }, undefined] as (NotifyResult | undefined)[]) {
       const w = await world();
-      await applyResult(w.p, at, hilResult("bricked"), who);
+      await applyResult(w.p, at, at, hilResult("bricked"), who);
       const f = fake(() => r);
       await sendBoardAlert({ ...w.d, notifier: f.n });
       expect(alertRecord(w.p)).toMatchObject({ status: "bricked", alerted_at: at.toISOString(), reminded_at: null });
@@ -100,7 +100,7 @@ describe("the board's alert through the Notifier (spec 285)", () => {
       expect(alertRecord(w.p).reminded_at).toBe(new Date(at.getTime() + 25 * H).toISOString());
     }
     const w = await world();
-    await applyResult(w.p, at, hilResult("bricked"), who);
+    await applyResult(w.p, at, at, hilResult("bricked"), who);
     const s = fake(() => ({ channel: "suppressed" }));
     await sendBoardAlert({ ...w.d, notifier: s.n });
     await sendBoardAlert({ ...w.d, notifier: s.n });
@@ -110,7 +110,7 @@ describe("the board's alert through the Notifier (spec 285)", () => {
     let fail = true;
     const t = fake(() => (fail ? new Error("neither sent nor queued") : { channel: "telegram" }));
     const w2 = await world();
-    await applyResult(w2.p, at, hilResult("bricked"), who);
+    await applyResult(w2.p, at, at, hilResult("bricked"), who);
     await expect(sendBoardAlert({ ...w2.d, notifier: t.n })).resolves.toBeUndefined();
     expect(alertRecord(w2.p)).toBeNull();
     expect(w2.logs).toContainEqual({ kind: "board-alert-failed", error: "neither sent nor queued" });
@@ -123,7 +123,7 @@ describe("the board's alert through the Notifier (spec 285)", () => {
   it("AC-4: an alert queued while the chat is away arrives once it is back", async () => {
     const w = await world();
     w.channel(null);
-    await applyResult(w.p, at, hilResult("bricked"), who);
+    await applyResult(w.p, at, at, hilResult("bricked"), who);
     await sendBoardAlert(w.d);
     await sendBoardAlert(w.d);
     expect(JSON.parse(readFileSync(w.p.telegramOutbox, "utf8"))).toHaveLength(1);
@@ -138,7 +138,7 @@ describe("the board's alert through the Notifier (spec 285)", () => {
 
     const v = await world();
     v.channel(null);
-    await applyResult(v.p, at, hilResult("bricked"), who);
+    await applyResult(v.p, at, at, hilResult("bricked"), who);
     await sendBoardAlert(v.d);
     v.setNow(new Date(at.getTime() + 25 * H));
     await sendBoardAlert(v.d);
@@ -154,7 +154,7 @@ describe("the board's alert through the Notifier (spec 285)", () => {
 
   it("AC-5: an ended change is cleared first", async () => {
     const a = await world();
-    await applyResult(a.p, at, hilResult("bricked"), who);
+    await applyResult(a.p, at, at, hilResult("bricked"), who);
     await sendBoardAlert(a.d);
     a.setNow(new Date(at.getTime() + H));
     await confirmBoardBack(a.p, a.d.now());
@@ -168,7 +168,7 @@ describe("the board's alert through the Notifier (spec 285)", () => {
 
     const b = await world();
     b.channel(null);
-    await applyResult(b.p, at, hilResult("bricked"), who);
+    await applyResult(b.p, at, at, hilResult("bricked"), who);
     await sendBoardAlert(b.d);
     b.setNow(new Date(at.getTime() + H));
     await confirmBoardBack(b.p, b.d.now());
@@ -180,7 +180,7 @@ describe("the board's alert through the Notifier (spec 285)", () => {
     expect(ch.sent[0]).toMatch(/queued \S+, cleared \S+/);
 
     const c = await world();
-    await applyResult(c.p, at, hilResult("absent"), who);
+    await applyResult(c.p, at, at, hilResult("absent"), who);
     await sendBoardAlert(c.d);
     c.setNow(new Date(at.getTime() + H));
     const { markBricked: mb } = await import("../src/firmware/board.ts");
@@ -189,7 +189,7 @@ describe("the board's alert through the Notifier (spec 285)", () => {
     expect(c.ch.sent.map((t) => t.split("\n")[0])).toEqual(["firmware: board-absent", "firmware: board-bricked"]);
 
     const e = await world();
-    await applyResult(e.p, at, hilResult("absent"), who);
+    await applyResult(e.p, at, at, hilResult("absent"), who);
     let boom = true;
     const f = fake(() => ({ channel: "telegram" }), () => { if (boom) throw new Error("no clear"); });
     await sendBoardAlert({ ...e.d, notifier: f.n });

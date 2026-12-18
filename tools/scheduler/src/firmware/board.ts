@@ -11,7 +11,12 @@ export type BoardStatus = "ok" | "absent" | "bricked" | "unknown";
 export interface BoardState {
   status: BoardStatus; since: string | null; reason: string | null; check_run_id: number | null; pr: number | null;
   confirmed_at: string | null; confirmed_by: "maintainer" | null;
+  /** Spec 295 AC-1: the time of the observation the status rests on. */
+  as_of: string | null;
 }
+
+/** What applying one HIL result did (spec 295 AC-1). */
+export interface Applied { stale: boolean; did: "changed" | "as_of" | "none"; from: BoardStatus; to: BoardStatus }
 
 /** Spec 070 section 8; the project's own steps replace these with the firmware work. */
 export const RECOVERY_STEPS = [
@@ -25,13 +30,13 @@ const ABSENT_STEPS = "Connect the board's USB cable to the laptop.";
 const CLOSING = "When the board is back, run `panelator-scheduler board back` on the laptop. Firmware work waits until then; other work continues.";
 export const REMINDER_MS = 24 * 3_600_000;
 
-const UNKNOWN: BoardState = { status: "unknown", since: null, reason: null, check_run_id: null, pr: null, confirmed_at: null, confirmed_by: null };
+const UNKNOWN: BoardState = { status: "unknown", since: null, reason: null, check_run_id: null, pr: null, confirmed_at: null, confirmed_by: null, as_of: null };
 
 export async function readBoard(p: StatePaths): Promise<BoardState> {
   const state = await readJson<BoardState>(p.board, UNKNOWN);
   const v = validate("board-state", state);
   if (!v.ok) throw new Error(`invalid board.json: ${v.errors.join("; ")}`);
-  return state;
+  return state.as_of === undefined ? { ...state, as_of: state.since } : state;
 }
 
 /** Whether firmware work is paused (AC-5). */
@@ -51,18 +56,34 @@ function change(p: StatePaths, at: Date, decide: (old: BoardState) => BoardState
   });
 }
 
-/** AC-4: what one HIL result does to the board. `bricked` is never left here. */
-export function applyResult(p: StatePaths, at: Date, result: HilResult, who: { check_run_id: number; pr: number | null }): Promise<BoardState> {
-  return change(p, at, (old) => {
-    if (old.status === "bricked") return null;
+/** AC-4 with spec 295 AC-1: what one HIL result does to the board. `bricked` is never left here; a stale result changes nothing. */
+export function applyResult(p: StatePaths, at: Date, time: Date, result: HilResult, who: { check_run_id: number; pr: number | null }): Promise<Applied> {
+  return withStateLock(p.board, async (): Promise<Applied> => {
+    const old = await readBoard(p);
+    const t = time.toISOString();
+    const stale = old.as_of !== null && time.getTime() <= Date.parse(old.as_of);
+    const none: Applied = { stale, did: "none", from: old.status, to: old.status };
+    if (stale || old.status === "bricked") return none;
     const status: BoardStatus | null = result.outcome === "bricked" ? "bricked" : result.outcome === "absent" ? "absent" : result.board.status === "ok" ? "ok" : null;
-    if (!status) return null;
-    return {
+    if (!status) return none;
+    if (status === old.status) {
+      await writeJson(p.board, { ...old, as_of: t });
+      return { stale, did: "as_of", from: old.status, to: status };
+    }
+    const next: BoardState = {
       status, since: at.toISOString(), reason: result.reason ?? `HIL result: ${status === "ok" ? "the board is seen" : status}`,
-      check_run_id: who.check_run_id, pr: who.pr, confirmed_at: old.confirmed_at, confirmed_by: old.confirmed_by,
+      check_run_id: who.check_run_id, pr: who.pr, confirmed_at: old.confirmed_at, confirmed_by: old.confirmed_by, as_of: t,
     };
+    const v = validate("board-state", next);
+    if (!v.ok) throw new Error(`invalid board state: ${v.errors.join("; ")}`);
+    await writeJson(p.board, next);
+    await record(p, "board.changed", at, { from: old.status, to: status, reason: next.reason, check_run_id: next.check_run_id });
+    return { stale, did: "changed", from: old.status, to: status };
   });
 }
+
+/** `as_of` only moves forward. */
+const later = (a: string | null, at: Date): string => (a !== null && Date.parse(a) > at.getTime() ? a : at.toISOString());
 
 /** The `board_back` kind's write, the only way out of `bricked`. From `ok` or `unknown` nothing changes. */
 export function confirmBoardBack(p: StatePaths, at: Date): Promise<{ before: BoardStatus }> {
@@ -70,13 +91,13 @@ export function confirmBoardBack(p: StatePaths, at: Date): Promise<{ before: Boa
   return change(p, at, (old) => {
     before = old.status;
     if (!boardHeld(old)) return null;
-    return { status: "ok", since: at.toISOString(), reason: "confirmed by the maintainer", check_run_id: null, pr: null, confirmed_at: at.toISOString(), confirmed_by: "maintainer" };
+    return { status: "ok", since: at.toISOString(), reason: "confirmed by the maintainer", check_run_id: null, pr: null, confirmed_at: at.toISOString(), confirmed_by: "maintainer", as_of: later(old.as_of, at) };
   }).then(() => ({ before }));
 }
 
 /** The `board_bricked` kind's write. */
 export function markBricked(p: StatePaths, at: Date, reason: string): Promise<BoardState> {
-  return change(p, at, (old) => ({ ...old, status: "bricked", since: at.toISOString(), reason, check_run_id: null, pr: null }));
+  return change(p, at, (old) => ({ ...old, status: "bricked", since: at.toISOString(), reason, check_run_id: null, pr: null, as_of: later(old.as_of, at) }));
 }
 
 export function alertText(b: BoardState, repo: string): string {

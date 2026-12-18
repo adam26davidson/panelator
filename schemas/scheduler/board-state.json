@@ -56,6 +56,12 @@
         "maintainer",
         null
       ]
+    },
+    "as_of": {
+      "type": [
+        "string",
+        "null"
+      ]
     }
   }
 }

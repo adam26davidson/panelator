@@ -95,7 +95,9 @@ its HIL result and waits while the board is bricked or absent.
   hand. The scheduler promotes only at a tick that has just listed the releases and read the HIL results (every 600
   seconds).
 - **State.** `board.json` and `firmware/` in the state directory. Each tick's service-log line carries `board`
-  and `firmware` (the stable tag, and what the next build waits on).
+  and `firmware` (the stable tag, and what the next build waits on). `board.json` carries `as_of`, the time of the
+  observation its status rests on (a HIL run's completion time, or the time of `board back` or `board bricked`); a HIL
+  result whose run completed no later than it is still read and recorded but does not change the board (spec 295).
 
 Commands, on the laptop:
 

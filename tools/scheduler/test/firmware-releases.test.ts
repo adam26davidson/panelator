@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
-import { readBoard } from "../src/firmware/board.ts";
+import { confirmBoardBack, markBricked, readBoard, sendBoardAlert } from "../src/firmware/board.ts";
 import { readHilReads } from "../src/firmware/hil.ts";
 import { LIST_EVERY_MS, readReleases, readStep, type ReleaseDeps } from "../src/firmware/releases.ts";
 import { GitHubClient } from "../src/github/client.ts";
@@ -259,6 +259,43 @@ describe("the release read step reads former main heads (spec 290)", () => {
     await w.read();
     expect(readFileSyncJsonl(w.paths.events).filter((e) => e.kind === "hil.result")).toHaveLength(2);
   }, 60_000);
+
+  for (const outcome of ["bricked", "absent"] as const) {
+    it(`does not put the board back on hold by a ${outcome} soak result that completed before board back (spec 295 AC-2)`, async () => {
+      for (const after of [false, true]) {
+        const w = await world();
+        const A = w.commit("a"); w.commit("b");
+        w.wruns.push(workflowRun(10, A));
+        await markBricked(w.paths, new Date(iso(10)), "unplugged");
+        await confirmBoardBack(w.paths, new Date(iso(100)));
+        w.checks[A] = [soak(2, w.R, 1, { sha: A }), hilRun(3, outcome, { kind: "soak", sha: A }, iso(after ? 120 : 50), { firmware_sha: null })];
+        const notices: { label?: string }[] = [];
+        const alertDeps = { paths: w.paths, repo: "o/r", now: () => new Date(iso(130)), log: () => {}, notifier: { async notify(x: { label?: string }) { notices.push(x); }, async clear() {} } };
+        await sendBoardAlert(alertDeps as never);
+        const before = notices.length;
+        await w.read();
+        await sendBoardAlert(alertDeps as never);
+        const sinceRead = notices.slice(before);
+        const changed = readFileSyncJsonl(w.paths.events).filter((e) => e.kind === "board.changed");
+        expect(readFileSyncJsonl(w.paths.events).filter((e) => e.kind === "hil.result")).toHaveLength(2);
+        expect((await readHilReads(w.paths)).map((e) => e.check_run_id)).toContain(3);
+        if (after) {
+          expect((await readBoard(w.paths)).status).toBe(outcome);
+          expect(changed).toHaveLength(3);
+          expect(sinceRead.map((n) => n.label)).toEqual([`board-${outcome}`]);
+        } else {
+          expect(await readBoard(w.paths)).toMatchObject({ status: "ok", confirmed_at: iso(100) });
+          expect(changed).toHaveLength(2);
+          expect(sinceRead).toEqual([]);
+          // The board condition (spec 070 AC-6) still holds at the next tick: another read leaves it ok and sends nothing.
+          await w.read();
+          await sendBoardAlert(alertDeps as never);
+          expect((await readBoard(w.paths)).status).toBe("ok");
+          expect(notices.slice(before)).toEqual([]);
+        }
+      }
+    }, 60_000);
+  }
 
   it("makes no call before 600 seconds have passed", async () => {
     const w = await world();

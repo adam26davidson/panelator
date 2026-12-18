@@ -3,7 +3,7 @@ import type { HilCheckRun } from "../github/types.ts";
 import { withStateLock } from "../parameters/store.ts";
 import { validate } from "../schema/validate.ts";
 import type { StatePaths } from "../state/paths.ts";
-import { applyResult } from "./board.ts";
+import { applyResult, type Applied } from "./board.ts";
 import { readJson, writeJson } from "./json.ts";
 
 export interface HilResult {
@@ -57,14 +57,15 @@ export const readHilReads = (p: StatePaths): Promise<HilRead[]> => readJson<HilR
  * `hil.result` and appends its entry; a later read of the same run does none of these (`seen`).
  * With `apply: false` the first read leaves the board alone (AC-6: a result whose run is being re-run after the board came back).
  */
-export function takeResult(p: StatePaths, at: Date, run: HilCheckRun, ref: { sha: string; pr: number | null; issue?: number }, opts: { apply: boolean } = { apply: true }): Promise<{ parsed: ParsedHil; seen: boolean }> {
+export function takeResult(p: StatePaths, at: Date, run: HilCheckRun, ref: { sha: string; pr: number | null; issue?: number }, opts: { apply: boolean } = { apply: true }): Promise<{ parsed: ParsedHil; seen: boolean; applied: Applied | null }> {
   return withStateLock(p.firmwareHilRead + ".take", async () => {
     const parsed = parseHil(run.output_text);
     const entries = await readHilReads(p).catch((e) => { throw new Error(`hil-read.json: ${(e as Error).message}`); });
-    if (entries.some((e) => e.check_run_id === run.id)) return { parsed, seen: true };
+    if (entries.some((e) => e.check_run_id === run.id)) return { parsed, seen: true, applied: null };
     const r = parsed.ok ? parsed.result : null;
+    let applied: Applied | null = null;
     if (r) {
-      if (opts.apply) await applyResult(p, at, r, { check_run_id: run.id, pr: ref.pr });
+      if (opts.apply) applied = await applyResult(p, at, new Date(run.completed_at ?? at.toISOString()), r, { check_run_id: run.id, pr: ref.pr });
       const { log: _log, ...payload } = r;
       await record(p, "hil.result", at, payload, ref.issue === undefined ? {} : { issue: ref.issue });
     }
@@ -76,6 +77,6 @@ export function takeResult(p: StatePaths, at: Date, run: HilCheckRun, ref: { sha
     const v = validate("firmware-release", entry, "hil-read");
     if (!v.ok) throw new Error(`invalid hil-read entry: ${v.errors.join("; ")}`);
     await writeJson(p.firmwareHilRead, [...entries, entry]);
-    return { parsed, seen: false };
+    return { parsed, seen: false, applied };
   });
 }

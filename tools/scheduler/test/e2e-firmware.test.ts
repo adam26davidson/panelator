@@ -122,7 +122,7 @@ describe("end to end: firmware (spec 070)", () => {
 
   it.each([["pass", [9]], ["bricked", []]] as const)("re-runs the HIL run after board back; a %s result then", async (second, merged) => {
     const { w, hil, onPr, rerun } = await world();
-    hil.runs = onPr(() => (rerun() ? [hilRun(11, "bricked"), hilRun(12, second)] : [hilRun(11, "bricked")]));
+    hil.runs = onPr(() => (rerun() ? [hilRun(11, "bricked"), hilRun(12, second, {}, "2099-01-01T00:00:00Z")] : [hilRun(11, "bricked")]));
     await w.tick();
     await confirmBoardBack(w.paths, new Date());
     await w.tick();
@@ -140,7 +140,7 @@ describe("end to end: firmware (spec 070)", () => {
     await w.tick();
     expect((await readBoard(w.paths)).status).toBe("absent");
     await rm(w.paths.firmwareListed, { force: true });
-    hil.runs = (sha) => (sha === git(w.pair.origin, "rev-parse", "main").trim() ? [hilRun(12, "pass", { kind: "soak" })] : [hilRun(11, "absent"), hilRun(13, "pass")]);
+    hil.runs = (sha) => (sha === git(w.pair.origin, "rev-parse", "main").trim() ? [hilRun(12, "pass", { kind: "soak" }, "2026-12-02T00:00:00Z")] : [hilRun(11, "absent"), hilRun(13, "pass", {}, "2026-12-02T00:00:00Z")]);
     await w.tick();
     expect((await readBoard(w.paths)).status).toBe("ok");
     await w.tick();
@@ -159,7 +159,7 @@ describe("end to end: firmware (spec 070)", () => {
     await rm(w.paths.firmwareListed, { force: true });
     w.moveMain({ "docs/other2.md": "other\n" });
     wruns[0] = workflowRun(50, A, { run_attempt: 2, run_started_at: "2026-12-02T00:00:00Z", updated_at: "2026-12-02T01:00:00Z" });
-    hil.runs = (sha) => (sha === A ? [hilRun(21, "absent", { kind: "soak", sha: A }), hilRun(22, "pass", { kind: "soak", sha: A })] : []);
+    hil.runs = (sha) => (sha === A ? [hilRun(21, "absent", { kind: "soak", sha: A }), hilRun(22, "pass", { kind: "soak", sha: A }, "2026-12-02T00:00:00Z")] : []);
     await w.tick();
     expect((await readBoard(w.paths)).status).toBe("ok");
   }, 120_000);

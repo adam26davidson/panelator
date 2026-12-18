@@ -75,7 +75,7 @@ describe("the loop with firmware (spec 070)", () => {
 
   it("skips a firmware issue while the board is held and claims it once it is back", async () => {
     const w = await world(firmwareSpec, [{ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: [] }) }]);
-    await applyResult(w.paths, new Date(), hilResult("bricked"), { check_run_id: 1, pr: null });
+    await applyResult(w.paths, new Date(), new Date(), hilResult("bricked"), { check_run_id: 1, pr: null });
     expect((await w.tick()).claimed).toEqual([]);
     expect(w.notifications.filter((n) => n.gate === "firmware")).toEqual([expect.objectContaining({ issue: 0, gate: "firmware", label: "board-bricked" })]);
     expect(w.sent.filter((t) => t.startsWith("The test board is"))).toEqual([]);
@@ -90,7 +90,7 @@ describe("the loop with firmware (spec 070)", () => {
     const w = await world(spec, [{ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: [] }) }]);
     const state = { ...initialChainState(7), stage: "blocked" as const, pr: { number: 9, head_sha: "h" } };
     await writeBlocked(w.paths, { issue: 7, state, worktree: w.pair.repo, since: new Date().toISOString(), condition: { kind: "board", main_sha: w.head() }, pr: { number: 9, head_sha: "h" } });
-    await applyResult(w.paths, new Date(), hilResult("bricked"), { check_run_id: 1, pr: 9 });
+    await applyResult(w.paths, new Date(), new Date(), hilResult("bricked"), { check_run_id: 1, pr: 9 });
     await w.tick();
     expect(await listBlocked(w.paths)).toHaveLength(1);
     await confirmBoardBack(w.paths, new Date());

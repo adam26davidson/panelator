@@ -1713,7 +1713,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   if (gate && "hil" in gate && gate.hil === "pending" && gate.rerun !== undefined) {
     try {
       await deps.gh.rerunWorkflowRun(gate.rerun);
-      deps.log({ kind: "hil-rerun", issue: claim.issue, run_id: gate.rerun, cause: "rig" });
+      deps.log({ kind: "hil-rerun", issue: claim.issue, run_id: gate.rerun, cause: gate.cause ?? "rig" });
     } catch (e) {
       deps.log({ kind: "hil-rerun-error", issue: claim.issue, sha: pr.head_sha, error: (e as Error).message });
     }
