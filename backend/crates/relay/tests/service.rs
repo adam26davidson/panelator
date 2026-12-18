@@ -821,7 +821,9 @@ async fn an_invalid_frame_in_the_unread_uplink_holds_the_connection_for_the_clos
     ws.feed(Message::Text("x".into())).await.unwrap();
     ws.feed(Message::Frame(invalid)).await.unwrap();
     for _ in 0..32 {
-        ws.feed(Message::Binary(vec![0x41; 1024].into())).await.unwrap();
+        ws.feed(Message::Binary(vec![0x41; 1024].into()))
+            .await
+            .unwrap();
     }
     ws.flush().await.unwrap();
     assert_eq!(close_code(&mut ws).await, 1003);
