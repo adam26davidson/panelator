@@ -30,9 +30,10 @@ AssertionError: expected [ 1, 2, 3, 4, 5, 6, 7, 8 ] to deeply equal [ 1, 2, 3, 4
 
 ## Test against main's holders (before; the `specs/999-x` case)
 
-```
+Run with `src/chain/numbers.ts`, `src/chain/driver.ts` and `src/github/client.ts` taken from origin/main:
 
- FAIL  |tests| tools/scheduler/test/driver-2.test.ts > driver: spec and ADR numbers are reserved by the scheduler (spec 065) > an outside PR holds no number: a spec 999 and an ADR it adds change no reservation (spec 297 AC-3)
+```
+ FAIL  tests  tools/scheduler/test/driver-2.test.ts > driver: spec and ADR numbers are reserved by the scheduler (spec 065) > an outside PR holds no number: a spec 999 and an ADR it adds change no reservation (spec 297 AC-3)
 AssertionError: expected { issue: { number: 7, …(2) }, …(8) } to match object { spec_number: '011', …(1) }
 (10 matching properties omitted from actual)
 
@@ -42,11 +43,23 @@ AssertionError: expected { issue: { number: 7, …(2) }, …(8) } to match objec
   {
 -   "adr_number": "0006",
 -   "spec_number": "011",
---
++   "adr_number": "0007",
++   "spec_number": "1000",
+  }
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 147 skipped (148)
 ```
 
-(The assertion fails on main because the reservation moved past 999; the received number was not captured in this excerpt.) After the change both tests pass:
-firmware.test.ts "holds exactly issues 1 to 4" (bricked and absent) and driver-2.test.ts "an outside PR holds no number".
+## After the change
+
+```
+ ✓ firmware.test.ts > firmwareHold counts only trusted PRs on a branch of this repository (spec 297 AC-2) > holds exactly issues 1 to 4 while the board is bricked 304ms
+ ✓ firmware.test.ts > firmwareHold counts only trusted PRs on a branch of this repository (spec 297 AC-2) > holds exactly issues 1 to 4 while the board is absent 136ms
+ ✓ driver-2.test.ts > driver: spec and ADR numbers are reserved by the scheduler (spec 065) > an outside PR holds no number: a spec 999 and an ADR it adds change no reservation (spec 297 AC-3) 466ms
+```
+
+The spec 006 test "commentAsItStands ... throws on 500" keeps its 500 reply (an earlier commit had changed it to 422; restored).
 
 ## To check after the merge
 

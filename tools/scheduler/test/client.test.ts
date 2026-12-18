@@ -279,7 +279,7 @@ describe("spec 006 calls", () => {
       { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/7$/, reply: () => ({ body: { id: 7, node_id: "N7" } }) },
       { method: "POST", path: /^\/graphql$/, reply: () => ({ body: { data: { node: { author: { login: "a" }, body: "b", lastEditedAt: "2026-11-22T10:31:00Z", userContentEdits: { totalCount: 2, nodes: [{ editor: { login: "a" }, deletedBy: null }, { editor: null, deletedBy: { login: "z" } }] } } } } }) },
       { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/8$/, reply: () => ({ status: 404, body: { message: "Not Found" } }) },
-      { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/9$/, reply: () => ({ status: 422, body: { message: "x" } }) },
+      { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/9$/, reply: () => ({ status: 500, body: { message: "x" } }) },
     ]);
     expect(await c.commentAsItStands(7)).toEqual({ id: 7, author: "a", body: "b", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["a", null], deletedBy: ["z"], editCount: 2 });
     expect(await c.commentAsItStands(8)).toBeNull();
