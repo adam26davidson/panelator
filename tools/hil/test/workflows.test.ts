@@ -498,6 +498,10 @@ describe("hil.yml (AC-8)", () => {
     expect(wf.jobs.build.env.PANELATOR_WIDGET_BUDGET_US).toBe("${{ inputs.budget_us }}");
     // The rig keeps milestone 1's load while the default image sends no filler (spec 224 AC-18).
     expect(String(wf.jobs.build.env.PANELATOR_RELAY_UP_RATE)).toBe("5");
+    // The test image prints a frame on request and the portal's diagnostic lines, and takes no CA file (spec 280 AC-10).
+    expect(String(wf.jobs.build.env.PANELATOR_FRAME_DUMP)).toBe("1");
+    expect(String(wf.jobs.build.env.PANELATOR_PORTAL_DIAG)).toBe("1");
+    expect(JSON.stringify(wf)).not.toContain("PANELATOR_EXTRA_CA_FILE");
     expect(JSON.parse(readFileSync(join(root, "tools/hil/board.json"), "utf8")).expected.relay.up_rate).toBe(5);
     // No input is written into a run: line.
     for (const job of Object.values<any>(wf.jobs)) for (const step of job.steps) expect(step.run ?? "").not.toMatch(/\$\{\{\s*inputs\./);

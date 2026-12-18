@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main, type CliDeps } from "../src/cli.ts";
 import { schemaErrors, type HilResult } from "../src/result.ts";
-import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile } from "./fakes.ts";
+import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile, FakeNm, portalFrame } from "./fakes.ts";
 import { storeLastGood } from "../src/last-good.ts";
 
 interface Req { method: string; url: string; body: any; auth: string | null }
@@ -14,6 +14,7 @@ function setup(scripts: string[][], env: Record<string, string> = {}) {
   const clock = new FakeClock();
   const flasher = new FakeFlasher();
   const serial = new FakeSerial(clock, scripts);
+  serial.frame = portalFrame();
   const reqs: Req[] = [];
   const out: string[] = [];
   const sleeps: number[] = [];
@@ -37,7 +38,7 @@ function setup(scripts: string[][], env: Record<string, string> = {}) {
       GITHUB_REF: "refs/pull/1/merge", PANELATOR_HIL_CACHE: join(dir, "cache"), PANELATOR_HIL_NET: netFile(), ...env,
     },
     fetch: fakeFetch, hardware: { flasher, serial }, clock, out: (l) => out.push(l), nvs: new FakeNvs(), relayRig: () => new FakeRelay(),
-    listPorts: () => ["usb-1a86_USB_Serial-if00-port0"], portExists: () => true, isAlive: () => true,
+    commands: new FakeNm().run, listPorts: () => ["usb-1a86_USB_Serial-if00-port0"], portExists: () => true, isAlive: () => true,
   };
   const flags = ["--sha", SHA, "--result", join(dir, "hil-result.json"), "--state", join(dir, "check-run.json")];
   return { dir, deps, flasher, serial, reqs, out, flags, sleeps, patches, clock };

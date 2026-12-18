@@ -23,16 +23,28 @@ async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", sk
   const reopen = async (): Promise<void> => {
     current = await serial.open("p", { reset: true, again: true });
   };
+  /** What happened to the stubs and the board's network image, in order, each with the test it happened in. */
+  const steps: string[] = [];
+  let now = "";
   const board = new LiveBoard(session, clock, new Log(), SHA, config, "interp", reopen, {
     holdBoot: (ms: number) => current.holdBoot!(ms),
-    writeNetwork: reopen,
+    writeNetwork: async () => {
+      steps.push(`${now} write`);
+      await reopen();
+    },
   });
   const certDir = mkdtempSync(join(tmpdir(), "hil-time-"));
   writeFileSync(join(certDir, "server.pem"), SERVER_CERT);
   board.relay = {
     genCert: (d) => relay.genCert(d),
-    start: (o) => relay.start(o),
-    stopAll: () => relay.stopAll(),
+    start: (o) => {
+      steps.push(`${now} start`);
+      return relay.start(o);
+    },
+    stopAll: () => {
+      steps.push(`${now} stop`);
+      return relay.stopAll();
+    },
     problem: null,
     host: NET.host,
     port: NET.port,
@@ -41,6 +53,7 @@ async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", sk
   } satisfies BoardRelay;
   const outcomes: Record<string, TestOutcome> = {};
   for (const test of suite) {
+    now = test.name;
     const all = board.lines.bind(board);
     if (test.name === hideBanner) board.lines = () => all().filter((l) => !/panelator boot /.test(l));
     // The harness reads the host's time twice in time-rule: the second reading, which sets T, is moved by `skew.ms`.
@@ -54,7 +67,7 @@ async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", sk
     }
     board.lines = all;
   }
-  return { outcomes, relay, board };
+  return { outcomes, relay, board, steps };
 }
 const statuses = (o: Record<string, TestOutcome>) => NAMES.map((n) => o[n]!.status);
 const failing = (message: string) => ({ status: "fail", message: expect.stringContaining(message) });
@@ -75,7 +88,7 @@ const ruleFrom = (uptime: number) => {
 
 describe("the three time tests (spec 247 AC-12)", () => {
   it("run after reset-button, in order, and all pass on a healthy board", async () => {
-    expect(suite.map((t) => t.name).slice(-4)).toEqual(["reset-button", ...NAMES]);
+    expect(suite.map((t) => t.name).slice(-5, -1)).toEqual(["reset-button", ...NAMES]);
     const { outcomes, relay } = await run(boot());
     expect(statuses(outcomes)).toEqual(["pass", "pass", "pass"]);
     // The stubs of the three tests run without filler, with the options of AC-11.
@@ -88,6 +101,17 @@ describe("the three time tests (spec 247 AC-12)", () => {
     expect(certNow).not.toContain("--time-start-ms");
     expect(certAgain).toContain("--time --time-zone UTC --time-rule UTC0");
     expect(relay.stubs.slice(-5).map((s) => s.options.downRate)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it("time-set stops every stub before it writes the network configuration, so no unread boot reaches an earlier test's stub", async () => {
+    const { outcomes, steps } = await run(boot());
+    expect(outcomes["time-set"]!.status).toBe("pass");
+    const write = steps.indexOf("time-set write");
+    expect(write).toBeGreaterThan(0);
+    // The last thing done to the stubs before the write is the stop, and the test's own stub starts after it.
+    expect(steps[write - 1]).toBe("time-set stop");
+    expect(steps.slice(write + 1)).toContain("time-set start");
+    expect(steps.slice(0, write).filter((s) => s.startsWith("time-set"))).toEqual(["time-set stop"]);
   });
 
   it("time-set fails with each thing it checks", async () => {
@@ -158,7 +182,7 @@ describe("the three time tests (spec 247 AC-12)", () => {
     // The first time is not from past notAfter.
     expect(await outcome("time-cert-dates", edit("timeCert", /^panelator time /, timeLine(1000, "UTC", 1)))).toMatchObject(failing("not from"));
     expect(await outcome("time-cert-dates", edit("timeCert", /^panelator tz source=relay/, tzLine("relay", "stored", "UTC", 3600)))).toMatchObject(failing("not zone=UTC utc_offset_s=0"));
-    expect(await outcome("time-cert-dates", boot({ timeCert: without(/panelator boot /) }))).toMatchObject(failing("boot banner after the reset"));
+    expect(await outcome("time-cert-dates", boot({ timeCert: without(/panelator boot /), portal: [] }))).toMatchObject(failing("boot banner after the reset"));
     const noConnect = cert.filter((l, i) => !(i > at && /state=connected/.test(l)));
     expect(await outcome("time-cert-dates", boot({ timeCert: noConnect }))).toMatchObject(failing("relay state=connected line after the reset"));
     expect(await outcome("time-cert-dates", boot({ timeCert: without(/^panelator time /) }))).toMatchObject(failing("time line with first=1 after the reset"));
