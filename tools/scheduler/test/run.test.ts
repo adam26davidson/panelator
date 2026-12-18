@@ -442,7 +442,7 @@ describe("runStage and the pull request's diff (spec 300)", () => {
   async function reviewRun(over: Partial<StageRequest> = {}, stage = "review") {
     const w = setup({ result: goodPlan });
     await ensureStateDirs(w.paths);
-    const req: StageRequest = { ...w.req, def: { ...w.req.def, name: stage, prompt: review }, input: { ...w.req.input, pr_files: "M\ta.txt\n" }, ...over };
+    const req: StageRequest = { ...w.req, def: { ...w.req.def, name: stage as StageDefinition["name"], prompt: review }, input: { ...w.req.input, pr_files: "M\ta.txt\n" }, ...over };
     const out = await runStage(w.ctx, req);
     const dir = join(w.paths.runs, out.runId);
     const read = (name: string) => readFileSync(join(dir, name), "utf8");
