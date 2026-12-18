@@ -121,6 +121,7 @@ describe("the design stage (spec 029)", () => {
   it("tells the agent to render with the package's command, never hand-make a PNG, and open a Refs PR", () => {
     const t = defs.design.prompt.replace(/\s+/g, " ");
     expect(t).toContain("pnpm -F @panelator/design-stage render");
+    expect(t).toContain("pnpm -F @panelator/design-stage typecheck");
     expect(t).toMatch(/Never draw, paste or edit a PNG/);
     expect(t).toContain("body starts with `Refs #<issue>`");
     expect(t).toContain("design-<issue>");

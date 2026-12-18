@@ -348,3 +348,63 @@ describe("a documentation-only diff runs the documentation checks (spec 167)", (
     }
   });
 });
+
+describe("the design package's typecheck covers the stories and kits (spec 298)", () => {
+  type DesignsProject = { extends?: unknown; compilerOptions?: Record<string, unknown>; include?: unknown; exclude?: unknown };
+  const INCLUDES = ["../../specs/*/design/*.ts", "../../specs/*/design/*.tsx"];
+
+  function hasCommand(commands: string[][], project: string): boolean {
+    return commands.some((words) => {
+      const p = words.indexOf("-p");
+      return words.includes("tsc") && words.includes("--noEmit") && p >= 0 && words[p + 1] === project;
+    });
+  }
+
+  function checkDesigns(scripts: Record<string, string>, project: DesignsProject): string[] {
+    const problems: string[] = [];
+    const commands = (scripts.typecheck ?? "").split("&&").map((c) => c.trim().split(/\s+/));
+    if (!hasCommand(commands, "tsconfig.json")) problems.push("no tsc --noEmit -p tsconfig.json command");
+    if (!hasCommand(commands, "tsconfig.designs.json")) problems.push("no tsc --noEmit -p tsconfig.designs.json command");
+    if (project.extends !== "./tsconfig.json") problems.push("designs project does not extend ./tsconfig.json");
+    const include = Array.isArray(project.include) ? (project.include as unknown[]) : [];
+    for (const glob of INCLUDES) if (!include.includes(glob)) problems.push(`designs project does not include ${glob}`);
+    const options = project.compilerOptions ?? {};
+    if ("strict" in options && options.strict !== true) problems.push("designs project sets strict other than true");
+    if ("noEmit" in options && options.noEmit !== true) problems.push("designs project sets noEmit other than true");
+    if ("exclude" in project) problems.push("designs project has an exclude");
+    return problems;
+  }
+
+  const read = <T>(name: string): T => JSON.parse(readFileSync(join(root, "tools", "design-stage", name), "utf8")) as T;
+  const scripts = read<{ scripts: Record<string, string> }>("package.json").scripts;
+  const project = read<DesignsProject>("tsconfig.designs.json");
+  const both = "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.designs.json";
+
+  it("checks both projects and has the designs project cover the stories", () => {
+    expect(checkDesigns(scripts, project)).toEqual([]);
+  });
+
+  it("fails for each way the coverage can go", () => {
+    const { extends: _extends, ...noExtends } = project;
+    const variants: [string, string[]][] = [
+      ["script as on main", checkDesigns({ ...scripts, typecheck: "tsc --noEmit -p tsconfig.json" }, project)],
+      [
+        "second command without --noEmit",
+        checkDesigns({ ...scripts, typecheck: "tsc --noEmit -p tsconfig.json && tsc -p tsconfig.designs.json" }, project),
+      ],
+      ["extends removed", checkDesigns({ ...scripts, typecheck: both }, noExtends)],
+      [
+        "tsx dropped",
+        checkDesigns(scripts, { ...project, include: INCLUDES.filter((g) => !g.endsWith(".tsx")) }),
+      ],
+      [
+        "strict false",
+        checkDesigns(scripts, { ...project, compilerOptions: { ...project.compilerOptions, strict: false } }),
+      ],
+      ["exclude", checkDesigns(scripts, { ...project, exclude: ["../../specs/241-web-login-and-boards"] })],
+    ];
+    for (const [label, problems] of variants) {
+      expect(problems.length, label).toBeGreaterThan(0);
+    }
+  });
+});

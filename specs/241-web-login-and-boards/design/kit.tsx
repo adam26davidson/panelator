@@ -33,7 +33,7 @@ export type Account =
   | { kind: "none" };
 
 export const ADDRESS = "ada.lovelace@example.com";
-export const SESSION: Account = { kind: "session", address: ADDRESS, current: "boards" };
+export const SESSION: Extract<Account, { kind: "session" }> = { kind: "session", address: ADDRESS, current: "boards" };
 
 const BAND_LINK =
   "inline-flex min-h-tap items-center rounded-sm px-2 font-semibold leading-tight text-text no-underline hover:text-accent-hover";
