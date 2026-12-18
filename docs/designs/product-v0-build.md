@@ -266,26 +266,7 @@ changed through the backend's API.
 - `specs/248-web-board-timezone/spec.md` (issue #996)
 - `specs/249-editor-preview-in-board-timezone/spec.md` (issue #1091)
 - `specs/280-hil-portal-screen/spec.md` (issue #1220)
-- planned: portal-accepts-a-client
-  title: The board's setup access point accepts the rig's client: the cause `portal-screen` reports is corrected and the join becomes a required test
-  brief: Part 2 (README section 4). The spec stage first reads what `portal-screen`'s join attempt reported in the
-    dev-log of `hil-portal-screen` and in the `hil` check runs on `main` since, and writes the spec for the
-    cause shown; if the report still leaves two causes open, the spec adds the diagnostic that separates
-    them as its first criterion. Cause (a), the adapter: a setting the harness may make on `portal_if` alone
-    (band, channel width, power saving), or, where only a root or physical change helps (the driver's USB
-    mode parameter, a USB 2 port, another adapter), a capability question to the maintainer naming the one
-    action. Cause (b), the frame dump's own memory: less of it. Cause (c), the firmware's portal: the
-    internal RAM the image has with the portal up (firmware/sdkconfig.defaults, firmware/main/net.c,
-    firmware/main/provisioning/), so that the access point answers and serves a client, as spec 235 AC-6 and
-    AC-7 already ask; this is a correction of spec 235's build, marked on spec 235 only where a sentence of
-    it changes, and it changes nothing a person setting up a board sees, nor the content rate of spec 182
-    AC-14. The child adds the HIL test `portal-join` after `portal-screen`: the join is required, and
-    through `portal_if` the page answers 200 with the form of spec 246 AC-7 and `/generate_204` answers 302;
-    the harness leaves without submitting the form. The implementation PR's `hil` run passes with
-    `portal-join` passing, and the dev-log of part 1 gains the run. Any other defect it meets is a finding.
-    It leaves the form's submission and everything after it to `hil-claim-push-frame`.
-  after: specs/280-hil-portal-screen/spec.md
-  class: class:product
+- `specs/294-portal-accepts-a-client/spec.md` (issue #1221)
 - planned: hil-claim-push-frame
   title: End-to-end on the rig: submit the portal's form, claim, push a screen with the clock, and compare the board's frame with the reference host's
   brief: Part 3 (README section 4), and milestone 3's proof (product spec 13). From spec 246 as section 1 of
@@ -302,7 +283,7 @@ changed through the backend's API.
     (README section 2). A step that fails because of a defect outside this child's code is a finding with its
     lines, and the spec says which earlier child or spec owns it. The spec lists every sensitive path
     (`tools/hil/`, `.github/workflows/hil.yml`).
-  after: portal-accepts-a-client
+  after: specs/294-portal-accepts-a-client/spec.md
   class: class:product
 - planned: abi-fonts-and-host-animations
   title: Widget ABI 0.2: Unifont, truffle-shuffle and the host's scroll and fade
