@@ -138,7 +138,7 @@ text for the other hosts and this section is what the document must say.
   `runtime-spike-measurement`)*. Given a module that breaks any of these,
   when the host loads it, then the load fails with an error naming the rule
   and the offending import, export or feature.
-- AC-4. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-11: a module's manifest, where it has one, states the same ABI version and rate, and its default size is the declared size. **Exports.** Besides `memory`, a module exports exactly these
+- AC-4. Amended by [286-declarations-called-in-table-order](../286-declarations-called-in-table-order/spec.md) AC-1: a host calls the four declarations in the order of the export table on every instance it calls them on. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-11: a module's manifest, where it has one, states the same ABI version and rate, and its default size is the declared size. **Exports.** Besides `memory`, a module exports exactly these
   functions; a missing one or a wrong signature fails the load, naming it.
 
   | Export | Signature | Meaning |
