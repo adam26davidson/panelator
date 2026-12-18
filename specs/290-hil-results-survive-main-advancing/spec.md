@@ -81,19 +81,36 @@ waiting for a later run on an unchanged main head.
 
   After a restart the in-memory record is empty, and the first read seeds
   each completed SHA's baseline from `firmware/hil-read.json`, the existing
-  state, instead of listing every historical head: a SHA with consumed
-  entries in it is due only if one of its selected runs has an `updated_at`
-  later than the latest `completed_at` among that SHA's entries or has
-  `run_attempt` above 1 with no entry newer than that run's `updated_at`;
-  a SHA with no entry is due only if a selected run's `updated_at` is later
-  than the latest `completed_at` among all entries. A SHA with a run that
-  is not completed is due as above. The post-restart read therefore lists
-  the head, beta SHAs, SHAs with unfinished runs and SHAs with runs newer
-  than the recorded results, not one listing per historical main head. A
-  check that completed unread before a restart, on a SHA whose runs all
-  finished before the newest recorded result, is the one case this does not
-  recover; it is accepted to keep a restart's request count independent of
-  history length. No new persisted state is added (section 2). The
+  state, instead of listing every historical head. A workflow run's
+  `updated_at` cannot serve as that comparison: the run finishes (upload,
+  cleanup) after the check it posted completes, so every read SHA would
+  look changed. The comparison uses each run's `run_started_at`, the start
+  of its current attempt, which a rerun moves forward. A SHA with consumed
+  entries is due only if one of its selected runs has a `run_started_at`
+  later than the latest `completed_at` among that SHA's entries: a run or
+  rerun that started after the newest result read from that SHA. A SHA
+  whose latest attempt's check was read has an entry completed after that
+  attempt started, so it is not due, and a fully read history costs no
+  check listing on restart. A SHA with no entry is due only if a selected
+  run's `updated_at` is later than the latest `completed_at` among all
+  entries (with no entries at all, every such SHA is due); this set is
+  limited to runs that finished after the newest recorded result, and it
+  empties as their checks are read or a later result is recorded. A SHA
+  with a run that is not completed is due as above. A SHA the seeding finds
+  not due is recorded with its runs' current values, so later reads in the
+  process compare as in the first paragraph. The post-restart read
+  therefore lists the head, beta SHAs, SHAs with unfinished runs, SHAs
+  with a run started after their newest read result, and unread SHAs whose
+  runs finished after the newest recorded result, not one listing per
+  historical main head. Two cases are not recovered after a restart and
+  are accepted to keep a restart's request count independent of history
+  length: a check that completed unread on a SHA with no entry whose runs
+  all finished before the newest recorded result; and a check that
+  completed unread on a SHA with entries when its run's current attempt
+  started before the newest result read from that SHA (two runs of one
+  SHA overlapping, with a restart between their results). Both need a
+  restart in the at most 600 seconds between a check completing and the
+  next due read. No new persisted state is added (section 2). The
   steady-state and restart cost of a read is the workflow-run pages plus the
   checks of the head, beta SHAs and SHAs with changed runs. Only
   completed checks are ingested. A workflow's age, completion or run ID
@@ -152,11 +169,14 @@ commit, and a bounded overlap assumes a limit on queueing, outage or rerun
 age. Re-enumeration needs no migration or durable pending set, works from
 existing state, and catches late checks and old reruns. Run-history pages grow with history (100 runs a page, one request each),
 but check listings do not: the run record's status, `run_attempt` and `updated_at`, compared with the
-values seen at the SHA's last listing (or, after a restart, with the
-results in `hil-read.json`), show whether a SHA's checks can have changed,
-so unchanged completed SHAs cost nothing, across restarts too, and the
-per-read request count stays bounded by the history pages plus the changed
-SHAs, far under the installation's hourly request limit.
+values seen at the SHA's last listing, show whether a SHA's checks can
+have changed, so unchanged completed SHAs cost nothing. After a restart
+the run's `run_started_at` is compared with the results in
+`hil-read.json` instead: a run's `updated_at` is always later than its
+own check's completion, but its current attempt's start is earlier, so a
+SHA whose latest attempt was read is not listed again. The per-read
+request count, restart included, stays bounded by the history pages plus
+the changed SHAs, far under the installation's hourly request limit.
 A future optimization must preserve late-completion and rerun coverage, not
 silently add an age cutoff. This is a local, reversible discovery change, not a new release
 policy or large architectural decision.
@@ -172,7 +192,7 @@ Implementation scope (all paths are repository-relative):
   listing, configurable workflow identifier, missing-workflow handling and
   normal error propagation (AC-1, AC-2).
 - `tools/scheduler/src/github/types.ts`: the workflow-run discovery record,
-  carrying at least ID, head SHA, head branch, event, status, `run_attempt` and updated_at (AC-1, AC-2).
+  carrying at least ID, head SHA, head branch, event, status, `run_attempt`, `run_started_at` and updated_at (AC-1, AC-2).
 - `tools/scheduler/test/firmware.test.ts`: extend the existing firmware
   GitHub API tests with multi-page workflow listing, request filters,
   configured workflow name and errors; keep the named-check pagination
@@ -213,6 +233,10 @@ the implementation does not edit either document.
   head), with A distinct from R and B. Poll before a check exists, while
   pending, and after completion; advance main during each gap, recreate
   the dependencies from the same state, then assert consumption once.
+  After a restart with many fully read old heads, each with a run whose
+  `updated_at` is later than its recorded check's `completed_at`, assert
+  no check listing for any of them, and one for a head whose run was
+  rerun (`run_started_at` after its newest entry).
   Add a new check ID from a rerun of an old workflow, repeat a consumed ID
   through multiple sources, and inject a check-list failure followed by a
   successful due read. Assert no call before 600 seconds and no discovery
