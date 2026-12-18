@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SimulatorError } from "./errors.ts";
 import { loadModule } from "./module.ts";
 import { sceneOf } from "./scenehelp.ts";
-import { assemble, call, emit, growv, i32c, type ModuleSpec } from "./testwasm.ts";
+import { assemble, call, emit, growv, i32c, ld32, type ModuleSpec, st32 } from "./testwasm.ts";
 
 const rejects = async (spec: ModuleSpec | Uint8Array, ...parts: string[]) => {
   const err = await loadModule(spec instanceof Uint8Array ? spec : assemble(spec)).then(
@@ -147,5 +147,56 @@ describe("memory growth (spec 130 AC-5)", () => {
     const pixel = (x: number) => scene.frame.subarray(x * 3, x * 3 + 3).reduce((v, b) => v * 256 + b, 0);
     expect([pixel(0), pixel(1), pixel(2)]).toEqual([...c.results, 7]);
     expect(scene.tick).toBe(1);
+  });
+});
+
+describe("the order of the four declarations (spec 286 AC-5)", () => {
+  // Declaration number k traps unless the number at address 0 is `expects`, then stores `n * 5 + k`.
+  const step = (expects: number, k: number): number[] => [
+    ...ld32(0),
+    ...i32c(expects),
+    0x47, // i32.ne
+    0x04,
+    0x40, // if
+    0x00, // unreachable
+    0x0b, // end
+    ...st32(0, [...ld32(0), ...i32c(5), 0x6c, ...i32c(k), 0x6a]),
+  ];
+
+  it("loads the strict witness, whose declarations return only in the table's order", async () => {
+    const m = await loadModule(
+      assemble({
+        hz: 30,
+        width: 12,
+        height: 5,
+        declare: {
+          pn_abi_version: step(0, 1),
+          pn_update_hz: step(1, 2),
+          pn_width: step(7, 3),
+          pn_height: step(38, 4),
+        },
+      }),
+    );
+    expect([m.abi, m.updateHz, m.width, m.height]).toEqual([1, 30, 12, 5]);
+  });
+
+  it("refuses the strict witness when its declarations are called in another order", async () => {
+    // The module expects pn_abi_version, pn_width, pn_update_hz, pn_height; the engine calls pn_update_hz second.
+    const err = await loadModule(
+      assemble({
+        declare: {
+          pn_abi_version: step(0, 1),
+          pn_width: step(1, 3),
+          pn_update_hz: step(8, 2),
+          pn_height: step(42, 4),
+        },
+      }),
+    ).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(SimulatorError);
+    expect((err as SimulatorError).rule).toBe("declarations");
+    expect((err as SimulatorError).export).toBe("pn_update_hz");
   });
 });

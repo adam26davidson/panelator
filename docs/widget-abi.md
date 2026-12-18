@@ -74,7 +74,11 @@ wrong signature fails the load, naming it.
 | `pn_update` | `(tick: i64)` | called when an update is due with the current tick; it may draw |
 
 The four declarations are constant, take no host state and call no import. A host calls them once,
-after instantiation and before `pn_init`. The widget's manifest states them again and says which
+after instantiation and before `pn_init`, in the order of the table: `pn_abi_version`,
+`pn_update_hz`, `pn_width`, `pn_height`. The order is the same on every instance a host calls them
+on. A declaration can write the module's own memory and globals, which no host checks, so the state
+in which `pn_init` starts may depend on the order. A host that fails the load at one declaration
+(its call fails or its value is refused) need not call the ones after it. The widget's manifest states them again and says which
 other sizes a placement may have (see "The manifest"); a placement's actual size is its layer's.
 
 ## Imports
