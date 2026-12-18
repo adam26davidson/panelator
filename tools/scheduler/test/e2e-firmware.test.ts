@@ -20,11 +20,11 @@ recordWorlds("e2e-firmware");
 const FILE = "firmware/main/x.c";
 const FIRMWARE_PLAN = { ...PLAN, tasks: [{ id: "T1", description: "d", files: [FILE] }] };
 
-async function world(o: { workflow?: boolean; labels?: string[] } = {}) {
+async function world(o: { workflow?: boolean; labels?: string[]; mainGains?: Record<string, string> } = {}) {
   let w!: ChainWorld;
   const a = agents(() => w);
   const files = { ...repoFiles({ spec: specOf([FILE]) }), ...(o.workflow === false ? {} : { [HIL_WORKFLOW]: "name: hil\n" }) };
-  const results: Record<string, unknown[]> = { plan: [FIRMWARE_PLAN], implement: [a.implement(9, { [FILE]: "int x;\n" })], review: [APPROVE, APPROVE] };
+  const results: Record<string, unknown[]> = { plan: [FIRMWARE_PLAN], implement: [o.mainGains ? (run: StageRun) => { const r = a.implement(9, { [FILE]: "int x;\n" })(run); w.moveMain(o.mainGains!); return r; } : a.implement(9, { [FILE]: "int x;\n" })], review: [APPROVE, APPROVE] };
   w = await chainWorld({ files, ...(o.labels ? { labels: o.labels } : {}), results });
   w.cfg.firmware = loadConfig(defaultConfigPath).firmware;
   const sent: string[] = [];
@@ -58,6 +58,21 @@ describe("end to end: firmware (spec 070)", () => {
     await w.tick();
     await expectSettled(w);
     expect(w.mergeRequests).toEqual([9]);
+  }, 120_000);
+
+  it("rebases a PR cut before main gained the HIL workflow, with no block (spec 293 AC-6)", async () => {
+    const { w, hil, onPr } = await world({ workflow: false, mainGains: { [HIL_WORKFLOW]: "name: hil\n" } });
+    hil.runs = onPr(() => [hilRun(11, "pass")]);
+    const logged: Record<string, unknown>[] = [];
+    w.deps.log = (r) => void logged.push(r);
+    for (let n = 0; n < 6 && w.mergeRequests.length === 0; n++) {
+      await w.tick();
+      expect(await listBlocked(w.paths)).toEqual([]);
+      expect(() => readFileSync(w.paths.findingsQueue, "utf8")).toThrow();
+    }
+    await expectSettled(w);
+    expect(w.mergeRequests).toEqual([9]);
+    expect(logged.filter((l) => l.kind === "hil-workflow-behind")).toHaveLength(1);
   }, 120_000);
 
   it("does not end the wait for the HIL workflow by age (spec 125 AC-2, AC-8)", async () => {
