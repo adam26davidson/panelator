@@ -221,10 +221,11 @@ fn check_auth(
 /// socket with unread data resets the connection, and the reset can discard the close frame before the peer has
 /// read it. A short wait: a peer that does not echo must not hold the stub.
 ///
-/// `errored`: the library's stream ended on a read error (a frame over its limits), after which it reads
-/// nothing more; the same holds when such a frame arrives during the wait. The socket is then held for the
-/// rest of the wait, so that the peer can read the close frame before the unread data it sent makes the
-/// dropped socket reset.
+/// `errored`: the library's stream ended on a read error that is not the transport ending (a frame over its
+/// limits, a text frame that is not UTF-8, another protocol violation), after which it reads nothing more; the
+/// same holds when such an error comes during the wait. The socket is then held for the rest of the wait, so
+/// that the peer can read the close frame before the unread data it sent makes the dropped socket reset. A read
+/// error that is the transport ending (`PeerLost`) ends the wait at once.
 async fn drain_after_close(stream: &mut SplitStream<WebSocket>, wait: Duration, errored: bool) {
     let _ = timeout(wait, async {
         let mut hold = errored;
@@ -233,7 +234,7 @@ async fn drain_after_close(stream: &mut SplitStream<WebSocket>, wait: Duration, 
                 Some(Ok(Message::Close(_))) => return,
                 Some(Ok(_)) => {}
                 Some(Err(e)) => {
-                    hold |= classify(&e) == Reason::TooBig;
+                    hold |= classify(&e) != Reason::PeerLost;
                     break;
                 }
                 None => break,

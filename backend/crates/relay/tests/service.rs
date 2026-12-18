@@ -792,6 +792,48 @@ async fn a_frame_over_the_librarys_limit_holds_the_connection_for_the_close_wait
     writer.abort();
 }
 
+/// Any read error during the close wait but the transport ending leaves nothing more to read: the stub holds the
+/// socket for the rest of the close wait (spec 269 AC-2), here after an unread text frame that is not UTF-8.
+#[tokio::test]
+async fn an_invalid_frame_in_the_unread_uplink_holds_the_connection_for_the_close_wait() {
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
+    use tokio_tungstenite::tungstenite::protocol::frame::{Frame, FrameHeader};
+    let close_wait = Duration::from_secs(3);
+    let mut rig = start(common::Config {
+        down_rate: 0,
+        timings: common::Timings {
+            close_wait,
+            ..open_timings()
+        },
+        ..base_config()
+    })
+    .await;
+    let mut ws = rig.connect().await;
+    let start_at = Instant::now();
+    let invalid = Frame::from_payload(
+        FrameHeader {
+            is_final: true,
+            opcode: OpCode::Data(Data::Text),
+            ..FrameHeader::default()
+        },
+        vec![0xff, 0xfe].into(),
+    );
+    ws.feed(Message::Text("x".into())).await.unwrap();
+    ws.feed(Message::Frame(invalid)).await.unwrap();
+    for _ in 0..32 {
+        ws.feed(Message::Binary(vec![0x41; 1024].into()))
+            .await
+            .unwrap();
+    }
+    ws.flush().await.unwrap();
+    assert_eq!(close_code(&mut ws).await, 1003);
+    assert_eq!(rig.event("disconnected").await["reason"], "text_frame");
+    assert!(
+        start_at.elapsed() >= close_wait,
+        "the socket was dropped before the close wait had passed"
+    );
+}
+
 /// One peer's close, sent while the downlink keeps the writer busy, must get a close frame in reply.
 async fn closes_under_downlink(rig: &mut common::Rig, stall: Duration) {
     use tokio_tungstenite::tungstenite::protocol::CloseFrame;
