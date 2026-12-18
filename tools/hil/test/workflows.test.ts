@@ -107,7 +107,7 @@ describe("ci.yml (AC-7; spec 244 AC-2 to AC-10; spec 250)", () => {
     expect(ci.jobs["node-rest"].strategy).toEqual({ "fail-fast": false, matrix: { shard: [1, 2] } });
   });
 
-  it("starts each Node job with the seven setup steps and runs the ten of spec 115 AC-18 in node-e2e (spec 244 AC-2)", () => {
+  it("starts each Node job with the seven setup steps and runs the ten of spec 115 AC-18 in node-e2e (spec 244 AC-2; spec 299)", () => {
     for (const id of ["node-e2e", "node-rest"]) {
       const st = jobSteps(id);
       expect(st.slice(0, 6).map(label), id).toEqual([
@@ -131,6 +131,8 @@ describe("ci.yml (AC-7; spec 244 AC-2 to AC-10; spec 250)", () => {
       "pnpm -F @panelator/scheduler typecheck",
       "pnpm -F @panelator/design-stage lint",
       "pnpm -F @panelator/design-stage typecheck",
+      "pnpm -F @panelator/hil typecheck",
+      "pnpm -F @panelator/hardware-check typecheck",
     ]);
     expect(steps[7].env).toEqual({ PANELATOR_TEST_PART: "e2e-chains" });
     for (const st of steps.slice(8)) expect(Object.keys(st)).toEqual(["run"]);
@@ -143,7 +145,7 @@ describe("ci.yml (AC-7; spec 244 AC-2 to AC-10; spec 250)", () => {
     expect(rest[7].run).toContain(`/${matrix.length}"`);
     for (const id of ids) for (const st of jobSteps(id)) expect(st.run ?? "", id).not.toContain("${{");
     const all = ids.flatMap(jobSteps);
-    for (const run of ["pnpm -F @panelator/scheduler typecheck", "pnpm -F @panelator/design-stage lint", "pnpm -F @panelator/design-stage typecheck"]) {
+    for (const run of ["pnpm -F @panelator/scheduler typecheck", "pnpm -F @panelator/design-stage lint", "pnpm -F @panelator/design-stage typecheck", "pnpm -F @panelator/hil typecheck", "pnpm -F @panelator/hardware-check typecheck"]) {
       expect(all.filter((s) => s.run === run), run).toHaveLength(1);
     }
   });

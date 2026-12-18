@@ -408,3 +408,104 @@ describe("the design package's typecheck covers the stories and kits (spec 298)"
     }
   });
 });
+
+describe("CI runs the typechecks of the HIL harness and the hardware check (spec 299)", () => {
+  type Step = { run?: string; if?: unknown; "continue-on-error"?: unknown; [key: string]: unknown };
+  type Tsconfig = { compilerOptions?: { strict?: unknown }; include?: unknown; exclude?: unknown };
+  type Row = { name: string; dir: string; globs: [string, ...string[]] };
+  const ROWS: Row[] = [
+    { name: "@panelator/hil", dir: "tools/hil", globs: ["src/**/*.ts", "test/**/*.ts"] },
+    { name: "@panelator/hardware-check", dir: "tools/hardware-check", globs: ["test/**/*.ts"] },
+  ];
+  const INSTALL = "pnpm install --frozen-lockfile";
+  const runOf = (row: Row): string => `pnpm -F ${row.name} typecheck`;
+
+  function checkTypecheck(
+    jobs: Record<string, Step[]>,
+    scripts: Record<string, string>,
+    tsconfig: Tsconfig,
+    row: Row,
+  ): string[] {
+    const problems: string[] = [];
+    const run = runOf(row);
+    const found = Object.entries(jobs).flatMap(([id, steps]) => steps.filter((s) => s.run === run).map(() => id));
+    if (found.length !== 1 || found[0] !== "node-e2e") {
+      problems.push(`expected one typecheck step, in node-e2e, found them in [${found.join(", ")}]`);
+    }
+    for (const steps of Object.values(jobs)) {
+      const at = steps.findIndex((s) => s.run === run);
+      const step = steps[at];
+      if (step === undefined) continue;
+      const frozen = steps.findIndex((s) => s.run === INSTALL);
+      if (frozen < 0 || at < frozen) problems.push("the typecheck step must come after the frozen install");
+      if (Object.keys(step).some((k) => k !== "run")) problems.push("the typecheck step must have no key but run");
+    }
+    const words = (scripts.typecheck ?? "").split(/\s+/);
+    const tsc = words.indexOf("tsc");
+    if (tsc < 0 || words.indexOf("--noEmit", tsc + 1) < 0) problems.push("the typecheck script lacks tsc --noEmit in order");
+    if (tsconfig.compilerOptions?.strict !== true) problems.push("tsconfig.json is not strict");
+    const include = Array.isArray(tsconfig.include) ? (tsconfig.include as unknown[]) : [];
+    for (const glob of row.globs) {
+      if (!include.includes(glob)) problems.push(`tsconfig.json does not include ${glob}`);
+    }
+    if ("exclude" in tsconfig) problems.push("tsconfig.json has an exclude");
+    return problems;
+  }
+
+  const jobs = ciJobSteps<Step>();
+  const read = <T>(dir: string, name: string): T => JSON.parse(readFileSync(join(root, dir, name), "utf8")) as T;
+  const load = (row: Row) => ({
+    scripts: read<{ scripts: Record<string, string> }>(row.dir, "package.json").scripts,
+    tsconfig: read<{ compilerOptions: Record<string, unknown>; include: string[] }>(row.dir, "tsconfig.json"),
+  });
+
+  it("has each typecheck step after the install, the script and its coverage", () => {
+    for (const row of ROWS) {
+      const { scripts, tsconfig } = load(row);
+      expect(checkTypecheck(jobs, scripts, tsconfig, row), row.name).toEqual([]);
+    }
+  });
+
+  it("fails when a step, a script or what it covers goes away", () => {
+    for (const row of ROWS) {
+      const { scripts, tsconfig } = load(row);
+      const run = runOf(row);
+      const step: Step = { run };
+      const mapStep = (f: (s: Step) => Step[]): Record<string, Step[]> =>
+        Object.fromEntries(
+          Object.entries(jobs).map(([id, steps]) => [id, steps.flatMap((s) => (s.run === run ? f(s) : [s]))]),
+        );
+      const removed = mapStep(() => []);
+      const docs = removed.docs ?? [];
+      const afterInstall = docs.findIndex((s) => s.run === INSTALL) + 1;
+      expect(afterInstall, "the docs job has a frozen install").toBeGreaterThan(0);
+      const { typecheck: _typecheck, ...withoutScript } = scripts;
+      const check = (j: Record<string, Step[]>): string[] => checkTypecheck(j, scripts, tsconfig, row);
+      const variants: [string, string[]][] = [
+        ["step removed", check(removed)],
+        ["second copy in node-rest", check({ ...jobs, "node-rest": [...(jobs["node-rest"] ?? []), step] })],
+        [
+          "step moved to docs",
+          check({ ...removed, docs: [...docs.slice(0, afterInstall), step, ...docs.slice(afterInstall)] }),
+        ],
+        ["continue-on-error", check(mapStep((s) => [{ ...s, "continue-on-error": true }]))],
+        ["if", check(mapStep((s) => [{ ...s, if: "always()" }]))],
+        ["step before the install", check({ ...removed, "node-e2e": [step, ...(removed["node-e2e"] ?? [])] })],
+        ["script removed", checkTypecheck(jobs, withoutScript, tsconfig, row)],
+        ["script without --noEmit", checkTypecheck(jobs, { ...scripts, typecheck: "tsc -p tsconfig.json" }, tsconfig, row)],
+        [
+          "strict false",
+          checkTypecheck(jobs, scripts, { ...tsconfig, compilerOptions: { ...tsconfig.compilerOptions, strict: false } }, row),
+        ],
+        [
+          "first glob dropped",
+          checkTypecheck(jobs, scripts, { ...tsconfig, include: tsconfig.include.filter((g) => g !== row.globs[0]) }, row),
+        ],
+        ["exclude added", checkTypecheck(jobs, scripts, { ...tsconfig, exclude: ["test"] }, row)],
+      ];
+      for (const [label, problems] of variants) {
+        expect(problems.length, `${row.name}: ${label}`).toBeGreaterThan(0);
+      }
+    }
+  });
+});
