@@ -62,6 +62,11 @@ Settled decision, if any: {{decision}}
   or overlapping content, tap targets under 44 CSS pixels on mobile, text under 14 CSS pixels, low contrast.
   Never draw, paste or edit a PNG by hand: the reviewer rejects a PNG without the renderer's
   `panelator-render` chunk.
+- the type check. Run `pnpm -F @panelator/design-stage typecheck` after your last story change and before
+  every push. It type-checks every `.ts` and `.tsx` file under `specs/*/design/` under `strict`; Storybook's
+  build does not, because it strips types, and CI runs the script on the design PR. Fix an error in your own
+  files before the push; an error in another spec's `design/` is outside the design PR's scope, so report it
+  as a finding.
 
 Decide UI and UX detail yourself; do not defer it to implementation. Commit only files under
 `specs/NNN-<slug>/design/`: a file elsewhere is a scope violation.

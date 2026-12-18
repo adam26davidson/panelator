@@ -8,7 +8,7 @@
     "storybook": "storybook dev -p 6006 --config-dir .storybook",
     "render": "node src/cli.ts",
     "test": "cd ../.. && vitest run tools/design-stage",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.designs.json",
     "lint": "biome check . && knip --directory ../.. --config tools/design-stage/knip.json --workspace tools/design-stage"
   },
   "engines": {
