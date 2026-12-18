@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { step } from "../src/chain/driver.ts";
 import { ledgerOf, transition, initialChainState, normalizeChainState } from "../src/chain/machine.ts";
+import { defaultConfigPath, loadConfig } from "../src/config.ts";
 import { confirmBoardBack, markBricked, readBoard } from "../src/firmware/board.ts";
 import type { HilCheckRun } from "../src/github/types.ts";
 import { validate } from "../src/schema/validate.ts";
@@ -34,6 +35,36 @@ async function world(files: Record<string, string>) {
 const firmware = { "firmware/main/x.c": "x\n", [HIL_WORKFLOW]: "name: hil\n" };
 const once = async (w: Awaited<ReturnType<typeof world>>, claim: Claim = w.claim) => (await step(w.deps, claim)).claim;
 const events = (p: { events: string }) => readFileSync(`${p.events}/${new Date().toISOString().slice(0, 7)}.jsonl`, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+describe("a harness-only PR at verify with the deployed list (spec 291 AC-4)", () => {
+  const harness = { "tools/hil/src/run.ts": "x\n", [HIL_WORKFLOW]: "name: hil\n" };
+  const deployed = async () => {
+    const w = await world(harness);
+    w.deps.cfg.firmware = loadConfig(defaultConfigPath).firmware;
+    return w;
+  };
+  it("waits for the HIL check", async () => {
+    const w = await deployed();
+    const waiting = await once(w);
+    expect(waiting.state.stage).toBe("verify");
+    expect(waiting.state.pendingSince).not.toBeNull();
+    expect(w.gh.calls.some((c) => c.url.includes("check_name"))).toBe(true);
+  }, 60_000);
+  it("runs fix with the failed tests' lines on fail", async () => {
+    const w = await deployed();
+    w.runs.push(hilRun(11, "fail"));
+    const failed = await once(w);
+    expect(failed.state.stage).toBe("fix");
+    expect(failed.state.pendingFixInput).toContain("hil\npush-screen: no frame seen\nserial tail");
+  }, 60_000);
+  it("blocks with the board condition on a brick", async () => {
+    const w = await deployed();
+    w.runs.push(hilRun(11, "bricked"));
+    expect((await once(w)).state.stage).toBe("blocked");
+    expect((await readBoard(w.paths)).status).toBe("bricked");
+    expect((await listBlocked(w.paths))[0]!.condition.kind).toBe("board");
+  }, 60_000);
+});
 
 describe("the board gate in verify (spec 070 AC-2, AC-3, AC-5, AC-6)", () => {
   it("neither requires nor reads the HIL check of a PR outside firmware.paths", async () => {

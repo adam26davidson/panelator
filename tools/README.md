@@ -79,7 +79,11 @@ The `firmware` block of `agents/scheduler.yaml` turns firmware handling on; with
 (`hil`), `hil_workflow` (`hil.yml`), `release_tag_prefix` (`firmware-v`). `bounds.board_bricks` (2) is how often
 one issue's firmware may brick the board before the issue is abandoned. `bounds.rig_reruns` (3) is how often verify
 re-runs a HIL result of outcome `rig` (below) on one head before the check counts as failed (spec 276 AC-8). The block
-is read at service start.
+is read at service start. The deployed `paths` is `["firmware/**", "tools/hil/**", ".github/workflows/hil.yml",
+"backend/crates/relay/**", "backend/Cargo.lock"]`, equal to the path filter of the `pull_request` and `push` triggers
+of `.github/workflows/hil.yml`; the test of spec 291 AC-2 (`tools/scheduler/test/config.test.ts`) fails when they
+differ. A PR that changes only the harness, the workflow, the relay crate or `backend/Cargo.lock` is therefore held to
+its HIL result and waits while the board is bricked or absent.
 
 - **The gate.** A PR touching `paths` passes verify only when the HIL check passed on its head. A head without
   the HIL workflow waits for `main` to gain it.
