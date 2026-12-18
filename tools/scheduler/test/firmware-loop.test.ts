@@ -185,7 +185,7 @@ describe("a result on a former main head (spec 290)", () => {
     advance(w);
     w.runs[A] = [hilRun(1, "absent", { kind: "soak", sha: A }, "2026-10-12T01:00:00Z", { firmware_sha: null }), hilRun(2, "bricked", { kind: "soak", sha: A }, "2026-10-12T02:00:00Z", { firmware_sha: null })];
     const info = await w.tick();
-    expect(info.board.status).toBe("bricked");
+    expect(info.board?.status).toBe("bricked");
     expect(info.claimed).toEqual([7]); // non-firmware work proceeds
     const count = () => w.notifications.filter((n) => n.gate === "firmware" && n.label === "board-bricked").length;
     expect(count()).toBe(1);
