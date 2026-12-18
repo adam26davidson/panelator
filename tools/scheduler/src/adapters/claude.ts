@@ -22,6 +22,9 @@ export function claudeResult(events: unknown[]): Rec | null {
 /** Spec 245 AC-6: how long `claude -p` waits for a background task after its last turn. */
 export const BG_WAIT_CEILING_MS = 5 * 60_000;
 
+/** Spec 300 AC-1: the tools a read-only run has: no shell; Write and Edit are for the result file alone. */
+const READ_ONLY_TOOL_SET = "Read,Glob,Grep,Write,Edit";
+
 function buildCommand(run: ClaudeStageRun): Command {
   const argv = [
     "claude", "-p",
@@ -39,7 +42,9 @@ function buildCommand(run: ClaudeStageRun): Command {
   ];
   if (run.effort) argv.push("--effort", run.effort);
   if (run.fallbackModel) argv.push("--fallback-model", run.fallbackModel);
-  // I5: plan, review and the question check only read, whatever the profile allows; the result file is their one write.
+  // I5: plan, review, the question check and every conversation turn only read, whatever the profile allows; the result
+  // file is their one write. `--allowedTools` is the approval rule, not a limit on which tools exist: the boundary is
+  // `--tools` (spec 300), without which the session keeps Bash and the harness runs what it classifies as read-only.
   const readOnly = run.conversation || run.stage === "plan" || run.stage === "review" || run.stage === "question-check";
   const tools = !readOnly && run.profile && run.profile.tools.length ? run.profile.tools : ["Read", "Glob", "Grep"];
   // Absolute-path permission rule: the // prefix replaces the leading slash (Edit(//tmp/x) means /tmp/x). Claude Code
@@ -48,7 +53,7 @@ function buildCommand(run: ClaudeStageRun): Command {
   const writeResult = `Edit(/${run.resultPath})`;
   argv.push("--add-dir", dirname(run.resultPath));
   argv.push("--allowedTools", [...tools, writeResult].join(","));
-  if(run.conversation)argv.push('--tools','Read,Glob,Grep,Write,Edit');
+  if (readOnly) argv.push("--tools", READ_ONLY_TOOL_SET);
   // The prompt goes on stdin: a standing agent's input can pass the 128 KiB a single argument may hold (spawn E2BIG).
   return { argv, stdin: run.prompt, env: { CI: "true", CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(Math.min(BG_WAIT_CEILING_MS, run.bounds.timeout_min * 60_000)) } };
 }
