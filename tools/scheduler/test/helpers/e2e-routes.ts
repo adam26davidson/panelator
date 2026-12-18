@@ -158,7 +158,7 @@ export async function standingWorld(results:Record<string,Scripted[]>,freeSpace:
   return {pair,paths,registry,parameters,deps,scheduler,adapter,mock,gh,issues,closed,hooks,comments,notifications,clears,clearFails,setNow:(value:Date)=>{now=value;},/** Spec 100: what the host probe reports from now on (null: the host can work). */setProbe:(cause:string|null)=>{probeCause=cause;},/** Spec 118: what the harness probe reports from now on (null: a run can authenticate). */setHarness:(cause:string|null)=>{harnessCause=cause;},harnessProbes};
 }
 
-export interface MockPr { number: number; head: string; sha: string; body: string; state: "open" | "closed"; merged: boolean }
+export interface MockPr { number: number; head: string; sha: string; body: string; state: "open" | "closed"; merged: boolean; /** Spec 297: who opened it (a hand-made PR is the maintainer's unless said) and whether its head is in another repository. */ author?: string; fork?: boolean }
 export interface MockComment { id: number; author: string; body: string; at: string }
 
 /**
@@ -294,7 +294,7 @@ export async function chainWorld(opts: {
     {
       method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => {
         const head = url.searchParams.get("head")?.replace(/^o:/, "");
-        return { body: [...prs.values()].filter((pr) => pr.state === "open" && (head === undefined || pr.head === head)).map((pr) => ({ number: pr.number })) };
+        return { body: [...prs.values()].filter((pr) => pr.state === "open" && (head === undefined || pr.head === head)).map((pr) => ({ number: pr.number, user: { login: pr.author ?? cfg.maintainer }, head: { ref: pr.head, repo: { id: pr.fork ? 2 : 1 } }, base: { repo: { id: 1 } } })) };
       },
     },
     // Spec 065: the files an open PR adds; a hand-made PR's are set with `addedByPr`, the scheduler's own are the diff of its branch's commits on origin.
@@ -445,7 +445,7 @@ export async function chainWorld(opts: {
     /** A stage opening PR `n` from the worktree's branch at `sha`. */
     openPr(run: StageRun, n: number, sha: string, body = "Closes #7"): void {
       const head = git(run.worktree, "rev-parse", "--abbrev-ref", "HEAD").trim();
-      prs.set(n, { number: n, head, sha, body, state: "open", merged: false });
+      prs.set(n, { number: n, head, sha, body, state: "open", merged: false, author: BOT });
     },
     /** Every non-GET call, as `METHOD path`, in order. */
     writes(): string[] {

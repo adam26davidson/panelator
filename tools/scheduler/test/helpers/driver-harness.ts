@@ -51,7 +51,7 @@ export function scriptedAdapter(results: Record<string, Scripted[]>): Adapter & 
 export interface PrOver { headRef?: string; head?: string | (() => string); body?: string; merged?: boolean; mergeable?: boolean; state?: "open" | "closed"; author?: string }
 /** The login of the App in agents/scheduler.yaml: the author of every PR a stage opens. */
 export const BOT = "panelator-pipeline[bot]";
-export interface RouteOver { openPrs?: { number: number; added: string[] }[]; checks?: unknown[]; mergeable?: boolean; merged?: boolean; issueLabels?: string[]; prHead?: string; headRef?: string; issueBody?: string; prs?: Record<number, PrOver>; replyComments?: Record<number, { author?: string; body: string; lastEditedAt?: string | null; editors?: (string | null)[]; fail?: boolean }> }
+export interface RouteOver { openPrs?: { number: number; added: string[]; author?: string; headRef?: string; fork?: boolean }[]; checks?: unknown[]; mergeable?: boolean; merged?: boolean; issueLabels?: string[]; prHead?: string; headRef?: string; issueBody?: string; prs?: Record<number, PrOver>; replyComments?: Record<number, { author?: string; body: string; lastEditedAt?: string | null; editors?: (string | null)[]; fail?: boolean }> }
 
 export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
   const labels = [...["validated", "in-progress", "class:product"], ...(over.issueLabels ?? [])].map((name) => ({ name }));
@@ -80,7 +80,7 @@ export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
         return { body: { number: Number(m[1]), user: { login: pr.author ?? BOT }, base: { ref: "main" }, head: { ref: pr.headRef ?? "issue-7", sha: head }, html_url: "u", body: pr.body ?? "", mergeable: pr.mergeable ?? true, mergeable_state: "clean", merged: pr.merged ?? false, state: pr.state ?? (pr.merged ? "closed" : "open") } };
       },
     },
-    { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: (over.openPrs ?? []).map((p) => ({ number: p.number })) }) },
+    { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: (over.openPrs ?? []).map((p) => ({ number: p.number, user: { login: p.author ?? "adam26davidson" }, head: { ref: p.headRef ?? `hand-${p.number}`, repo: { id: p.fork ? 2 : 1 } }, base: { repo: { id: 1 } } })) }) },
     { method: "GET", path: /^\/repos\/o\/r\/pulls\/(\d+)\/files$/, reply: (m) => ({ body: (over.openPrs?.find((p) => p.number === Number(m[1]))?.added ?? []).map((filename) => ({ filename, status: "added" })) }) },
     { method: "PATCH", path: /^\/repos\/o\/r\/pulls\/\d+$/, reply: () => ({ body: {} }) },
     { method: "DELETE", path: /^\/repos\/o\/r\/git\/refs\/heads\/.+$/, reply: () => ({ status: 204, body: null }) },

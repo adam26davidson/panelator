@@ -1615,6 +1615,34 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
     expect(inputOf(t.paths, "7-spec-2-").spec_number).toBe("011");
   }, 60_000);
 
+  it("an outside PR holds no number: a spec 999 and an ADR it adds change no reservation (spec 297 AC-3)", async () => {
+    const t = await env({ spec: [undefined] }, { openPrs: [{ number: 30, author: "stranger", added: ["specs/999-x/spec.md", "docs/decisions/0006-x.md"] }] });
+    await step(t.deps, t.specClaim);
+    expect(inputOf(t.paths, "7-spec-1-")).toMatchObject({ spec_number: "011", adr_number: "0006" });
+    expect(t.gh.calls.map((x) => x.url).filter((u) => u.includes("/pulls/30/files"))).toEqual([]);
+  }, 60_000);
+
+  it("an outside PR taking the reserved numbers replaces nothing, and the result passes (spec 297 AC-3)", async () => {
+    const t = await env({ spec: [specAt("011", { "docs/decisions/0006-mine.md": "adr\n" })] }, { openPrs: [{ number: 30, author: "stranger", added: ["specs/011-x/spec.md", "docs/decisions/0006-x.md"] }] });
+    const c: Claim = { ...t.specClaim, state: { ...t.specClaim.state, reserved: { spec: 11, adr: 6 } } };
+    await writeClaim(t.paths, c);
+    const r = await step(t.deps, c);
+    expect(inputOf(t.paths, "7-spec-1-")).toMatchObject({ spec_number: "011", adr_number: "0006" });
+    expect(t.reserved({})).toEqual([]);
+    expect(r.claim.state.history.join()).not.toMatch(/failed/);
+    expect(issuePatched(t.gh)).toBe(true);
+  }, 60_000);
+
+  it("a PR the maintainer or the App opened holds its number (spec 297 AC-3)", async () => {
+    for (const author of ["adam26davidson", "panelator-pipeline[bot]"]) {
+      const t = await env({ spec: [specAt("011")] }, { openPrs: [{ number: 30, author, added: ["specs/011-hand/spec.md"] }] });
+      const c: Claim = { ...t.specClaim, state: { ...t.specClaim.state, reserved: { spec: null, adr: null } } };
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-spec-1-").spec_number, author).toBe("012");
+    }
+  }, 120_000);
+
   it("names the holder of a spec or ADR number the branch adds: another PR, main or another claim's reservation (AC-3)", async () => {
     const cases: [string, Record<string, string>, string, { number: number; added: string[] }[]][] = [
       ["PR", { "docs/decisions/0006-mine.md": "a\n" }, "result: ADR 0006 is held by PR #30", [{ number: 30, added: ["docs/decisions/0006-other.md"] }]],
@@ -1634,7 +1662,7 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
     // The hand-made PR is not visible when the number is reserved: it opens while the stage runs.
     let open: { number: number; added: string[] }[] = [];
     const t = await env({ spec: [(run: StageRun) => { open.push({ number: 31, added: ["specs/011-hand/spec.md"] }); return specAt("011")(run); }] });
-    t.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: open.map((p) => ({ number: p.number })) }) },
+    t.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: open.map((p) => ({ number: p.number, user: { login: "adam26davidson" }, head: { ref: "hand", repo: { id: 1 } }, base: { repo: { id: 1 } } })) }) },
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/31\/files$/, reply: () => ({ body: [{ filename: "specs/011-hand/spec.md", status: "added" }] }) });
     const r = await step(t.deps, t.specClaim);
     expect(r.claim.state.history).toContain("spec attempt 1 failed: result: spec number 011 is held by PR #31");
@@ -1709,7 +1737,7 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
     expect(done.claim.state).toMatchObject({ stage: "verify", reserved: { spec: null, adr: null } });
 
     const held = await env({ implement: [adr("0006-mine.md")] }, { issueBody: "Spec: specs/010-thing/spec.md" });
-    held.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => ({ body: url.searchParams.has("head") ? [] : [{ number: 30 }] }) },
+    held.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => ({ body: url.searchParams.has("head") ? [] : [{ number: 30, user: { login: "adam26davidson" }, head: { ref: "hand", repo: { id: 1 } }, base: { repo: { id: 1 } } }] }) },
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/30\/files$/, reply: () => ({ body: [{ filename: "docs/decisions/0006-other.md", status: "added" }] }) });
     // Reserved 0007 past the other PR, so the 0006 the run takes is held.
     const failed = await step(held.deps, at(held.claim, { stage: "implement", plan: implPlan as never }));
@@ -1720,7 +1748,7 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
 
   it("counts the chain's own PR's added ADR when reserving for the fix stage (AC-2)", async () => {
     const t = await env({ fix: [(run: StageRun) => ({ head_sha: head(run.worktree), addressed: [] })] }, { issueBody: "Spec: specs/010-thing/spec.md" });
-    t.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => ({ body: url.searchParams.has("head") ? [] : [{ number: 9 }] }) },
+    t.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => ({ body: url.searchParams.has("head") ? [] : [{ number: 9, user: { login: "panelator-pipeline[bot]" }, head: { ref: "issue-7", repo: { id: 1 } }, base: { repo: { id: 1 } } }] }) },
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/9\/files$/, reply: () => ({ body: [{ filename: "docs/decisions/0006-mine.md", status: "added" }] }) });
     await step(t.deps, at(t.claim, { stage: "fix", plan: implPlan as never, pr: { number: 9, head_sha: t.sha }, pendingFixInput: "fix it" }));
     expect(inputOf(t.paths, "7-fix-1-").adr_number).toBe("0007");
