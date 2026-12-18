@@ -12,6 +12,9 @@ export type FirmwareBlock =
   | { block: "workflow"; path: string; files: string[]; main_sha: string }
   | { block: "board"; status: string; bricked: boolean; main_sha: string };
 
+/** Spec 293 AC-3: the head lacks the workflow only because the branch was cut before main gained it; a rebase gives it the file. */
+export type FirmwareBehind = { behind: "workflow"; path: string; main_sha: string };
+
 export type HilVerdict =
   | { hil: "pass" }
   /** `rerun`: the workflow run to re-run, set once for a result the rig's link spoiled (spec 276 AC-8). */
@@ -41,12 +44,30 @@ function headHas(worktree: string, sha: string, path: string): boolean {
   }
 }
 
-/** Spec 070 AC-2, AC-3, AC-5: the board gate of one verify; null for a PR that is not a firmware PR. */
-export async function boardGate(i: GateInput): Promise<FirmwareBlock | HilVerdict | null> {
+/** The merge base of two commits, or null when git prints none or fails. */
+function mergeBase(worktree: string, a: string, b: string): string | null {
+  try {
+    return execFileSync("git", ["merge-base", a, b], { cwd: worktree, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Spec 070 AC-2, AC-3, AC-5 and spec 293: the board gate of one verify; null for a PR that is not a firmware PR. */
+export async function boardGate(i: GateInput): Promise<FirmwareBlock | FirmwareBehind | HilVerdict | null> {
   if (!isFirmwarePr(i.files, i.cfg.paths)) return null;
   const sha = i.pr.head_sha;
   const path = `.github/workflows/${i.cfg.hil_workflow}`;
-  if (!headHas(i.worktree, sha, path)) return { block: "workflow", path, files: i.files.filter((f) => isFirmwarePr([f], i.cfg.paths)).slice(0, 10), main_sha: await i.mainSha() };
+  if (!headHas(i.worktree, sha, path)) {
+    // Spec 293 AC-1: main's head is read once; every test and the recorded main_sha use that commit.
+    const main = await i.mainSha();
+    const block: FirmwareBlock = { block: "workflow", path, files: i.files.filter((f) => isFirmwarePr([f], i.cfg.paths)).slice(0, 10), main_sha: main };
+    if (!headHas(i.worktree, main, path)) return block;
+    // AC-3, AC-4: behind only when the PR's own commits did not remove the file (the merge base lacks it).
+    const base = mergeBase(i.worktree, main, sha);
+    if (base === null || headHas(i.worktree, base, path)) return block;
+    return { behind: "workflow", path, main_sha: main };
+  }
   const run = latestRun(await i.gh.checkRunsNamed(sha, i.cfg.hil_check));
   const done = run?.status === "completed" ? run : null;
   let read: Awaited<ReturnType<typeof takeResult>> | null = null;

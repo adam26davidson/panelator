@@ -164,6 +164,8 @@ export type ChainEvent =
       conflicts?: boolean;
       /** Spec 070 AC-3, AC-5: the board gate stops the chain; the rest of the event is not read. */
       firmware?: import("../firmware/gate.ts").FirmwareBlock;
+      /** Spec 293 AC-3: the branch was cut before main gained the HIL workflow; verify rebases it and goes again. */
+      firmwareBehind?: { path: string; main_sha: string };
       /** Spec 100 AC-7: on a pending result, the downtime (scheduler not running or paused) between `pendingSince` and `at`, which the six-hour bound does not count. */
       downtime_ms?: number }
   /** `specGate`: on the spec and design tracks, spec-present and the UI-design gate run again on origin/main after the merge (AC-4). */

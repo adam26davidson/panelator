@@ -1704,6 +1704,10 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   const files = await diffFilesAgainstBase(claim.worktree);
   const sensitive = isSensitive(files, readSensitiveGlobs(deps.agentsDir)).length > 0;
   const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns }) : null;
+  if (gate && "behind" in gate) {
+    deps.log({ kind: "hil-workflow-behind", issue: claim.issue, pr: pr.number, path: gate.path, main_sha: gate.main_sha });
+    return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmwareBehind: { path: gate.path, main_sha: gate.main_sha } };
+  }
   if (gate && "block" in gate) return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmware: gate };
   // Spec 276 AC-8: a result the rig's link spoiled is re-run by the chain itself; verify then waits for it, and no fix stage starts.
   if (gate && "hil" in gate && gate.hil === "pending" && gate.rerun !== undefined) {
