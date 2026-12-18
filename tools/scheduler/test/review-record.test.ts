@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MAX_DIFF_CHARS, analyzeEvidence, buildRecord, checkReReview, prepareReReview, type Git } from "../src/chain/review-record.ts";
+import { MAX_DIFF_CHARS, analyzeEvidence, buildRecord, checkReReview, decideCriteria, prepareReReview, type Git } from "../src/chain/review-record.ts";
 import type { ReviewRecord } from "../src/state/claims.ts";
 import type { ReviewResult } from "../src/types.ts";
 
@@ -104,8 +104,22 @@ describe("buildRecord (AC-3)", () => {
   });
 });
 
+describe("kept carried evidence (spec 288 AC-6)", () => {
+  it("keeps mapped evidence and earlier judgement, without changing the result or earlier record", () => {
+    const earlier = record({ criteria: [E("AC-1", "met", ["spec.md:20-25"]), E("AC-2", "not_met", ["spec.md:5"])] });
+    const r = result([E("AC-1", "met", ["ci"], true), E("AC-2", "met", ["spec.md:5-8"])]);
+    const before = JSON.stringify({ earlier, r });
+    const decisions = decideCriteria(earlier, new Map([["spec.md:20-25", { touched: false, evidence: "spec.md:24-29" }], ["spec.md:5", { touched: true, evidence: "spec.md:5" }]]));
+    const kept = buildRecord(r, { pr: 7, head_sha: "new", profile: "backend", run_id: "r2" }, { record: earlier, decisions });
+    expect(kept?.criteria).toEqual([E("AC-1", "met", ["spec.md:24-29"], true), r.criteria![1]]);
+    expect(JSON.stringify({ earlier, r })).toBe(before);
+    expect(kept?.head_sha).toBe("new");
+  });
+});
+
 describe("checkReReview (AC-7)", () => {
-  const paths = ["c.ts"];
+  const decisions = (rec = record(), touched: string[] = []) => decideCriteria(rec, new Map(rec.criteria.flatMap((c) => c.evidence).map((e) => [e, { touched: touched.includes(e), evidence: e }])));
+  const paths = decisions();
   const full = (over: Record<string, ReturnType<typeof E>> = {}) => {
     const base: Record<string, ReturnType<typeof E>> = { "AC-1": E("AC-1", "met", ["a.ts:1-3"], true), "AC-2": E("AC-2", "met", ["b.ts:2"]), "AC-3": E("AC-3", "not_applicable", [], true), "AC-4": E("AC-4", "met", ["ci"]) };
     return Object.values({ ...base, ...over });
@@ -114,13 +128,18 @@ describe("checkReReview (AC-7)", () => {
     expect(checkReReview(result(full()), record(), paths)).toBeNull();
     expect(checkReReview(result(undefined, "escalate"), record(), paths)).toBeNull();
   });
+  it("ignores a carried entry's returned evidence but refuses a changed judgement", () => {
+    expect(checkReReview(result(full({ "AC-1": E("AC-1", "met", ["ci", "c.ts:1"], true) })), record(), paths)).toBeNull();
+    expect(checkReReview(result(full({ "AC-1": E("AC-1", "not_applicable", [], true) })), record(), paths)).toMatch(/carries AC-1,.*judged/);
+    expect(checkReReview(result(full({ "AC-4": E("AC-4", "met", ["elsewhere:10"], true) })), record({ criteria: record().criteria.map((c) => c.criterion === "AC-4" ? E("AC-4", "met", ["pr-description"]) : c) }), decisions(record({ criteria: record().criteria.map((c) => c.criterion === "AC-4" ? E("AC-4", "met", ["pr-description"]) : c) })))).toMatch(/pr-description/);
+  });
   it("refuses no criteria, a missing criterion, and each wrong carry", () => {
     expect(checkReReview(result(), record(), paths)).toMatch(/^review: re-review /);
     expect(checkReReview(result(full().filter((c) => c.criterion !== "AC-3")), record(), paths)).toMatch(/^review: re-review leaves out AC-3/);
     expect(checkReReview(result(full({ "AC-2": E("AC-2", "met", ["b.ts:2"], true) })), record(), paths)).toMatch(/not_met/);
-    expect(checkReReview(result(full({ "AC-1": E("AC-1", "met", ["a.ts:1"], true) })), record({ findings_on_pr: [{ criterion: "AC-1", file: "a.ts", line: 1, scenario: "s" }] }), paths)).toMatch(/finding/);
-    expect(checkReReview(result(full({ "AC-1": E("AC-1", "met", ["a.ts:1-3"], true) })), record(), ["a.ts"])).toMatch(/touches/);
-    expect(checkReReview(result(full({ "AC-4": E("AC-4", "met", ["ci"], true) })), record(), paths)).toMatch(/evidence is ci/);
+    expect(checkReReview(result(full({ "AC-1": E("AC-1", "met", ["a.ts:1"], true) })), record({ findings_on_pr: [{ criterion: "AC-1", file: "a.ts", line: 1, scenario: "s" }] }), decisions(record({ findings_on_pr: [{ criterion: "AC-1", file: "a.ts", line: 1, scenario: "s" }] })))).toMatch(/finding/);
+    expect(checkReReview(result(full({ "AC-1": E("AC-1", "met", ["a.ts:1-3"], true) })), record(), decisions(record(), ["a.ts:1-3"]))).toMatch(/a.ts:1-3 changed/);
+    expect(checkReReview(result(full({ "AC-4": E("AC-4", "met", ["ci"], true) })), record(), paths)).toMatch(/ci/);
     expect(checkReReview(result(full({ "AC-9": E("AC-9", "met", ["a.ts:1"], true) })), record(), paths)).toMatch(/does not name/);
   });
 });

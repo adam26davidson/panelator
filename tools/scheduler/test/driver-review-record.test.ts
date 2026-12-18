@@ -59,11 +59,11 @@ describe("driver: the review record (spec 228)", () => {
   it.each([
     ["leaves out a criterion", [E("AC-1", "met", ["a.txt:1"], true), E("AC-2", "met", ["work.txt:1"])]],
     ["carries a not_met criterion", [E("AC-1", "met", ["a.txt:1"], true), E("AC-2", "not_met", ["work.txt:1"], true), E("AC-3", "not_applicable", [], true)]],
-    ["carries one whose evidence names a touched path", [E("AC-1", "met", ["work.txt:1"], true), E("AC-2", "met", ["work.txt:1"]), E("AC-3", "not_applicable", [], true)]],
+    ["carries one whose recorded evidence lines a hunk touches", [E("AC-1", "met", ["work.txt:1"], true), E("AC-2", "met", ["work.txt:1"]), E("AC-3", "not_applicable", [], true)]],
     ["has no criteria", undefined],
-  ])("refuses a re-review that %s (AC-7)", async (_n, criteria) => {
+  ])("refuses a re-review that %s (AC-7)", async (name, criteria) => {
     const w = await world(() => ({ review: [res(criteria), res(criteria)] }));
-    const r = await w.run(w.claim({}, w.rec({ criteria: [E("AC-1", "met", ["a.txt:1"]), E("AC-2", "met", ["a.txt:2"]), E("AC-3", "not_applicable", [])], findings_on_pr: [] })));
+    const r = await w.run(w.claim({}, w.rec({ criteria: [E("AC-1", "met", [name.includes("recorded") ? "work.txt:1" : "a.txt:1"]), E("AC-2", name.includes("not_met") ? "not_met" : "met", ["a.txt:2"]), E("AC-3", "not_applicable", [])], findings_on_pr: [] })));
     expect(r.claim.review_record).toBeUndefined();
     expect(JSON.stringify(r.claim.state.history ?? [])).toContain("review: re-review");
   }, 60_000);

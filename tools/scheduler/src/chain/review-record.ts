@@ -14,10 +14,20 @@ export type Git = (...args: string[]) => Promise<string>;
 export interface RecordContext { pr: number; head_sha: string; profile: string; run_id: string }
 
 /** Spec 228 AC-3: the record a normal review's result leaves, or null when it leaves none (no `criteria`, or no verdict to record). */
-export function buildRecord(result: ReviewResult, ctx: RecordContext): ReviewRecord | null {
+export function buildRecord(result: ReviewResult, ctx: RecordContext, previous?: { record: ReviewRecord; decisions: CriterionDecision[] }): ReviewRecord | null {
   if (!result.criteria) return null;
   if (result.verdict !== "approve" && result.verdict !== "changes_requested") return null;
-  return { ...ctx, verdict: result.verdict, findings_on_pr: result.findings_on_pr ?? [], criteria: result.criteria };
+  const earlier = new Map(previous?.record.criteria.map((c) => [c.criterion, c]));
+  const decisions = new Map(previous?.decisions.map((d) => [d.criterion, d]));
+  // Spec 288 AC-6: only the kept record is canonicalized, never the run's result, event or PR output.
+  const criteria = result.criteria.map((c) => {
+    if (!previous || !c.carried) return c;
+    const was = earlier.get(c.criterion);
+    const decision = decisions.get(c.criterion);
+    if (!was || !decision?.may_carry) throw new Error(`cannot keep refused carry ${c.criterion}`);
+    return { criterion: c.criterion, judged: was.judged, evidence: [...decision.evidence], carried: true };
+  });
+  return { ...ctx, verdict: result.verdict, findings_on_pr: result.findings_on_pr ?? [], criteria };
 }
 
 export type CriterionDecision =
@@ -171,12 +181,11 @@ export function decideCriteria(record: ReviewRecord, changes: ReadonlyMap<string
  * Spec 228 AC-7: the first way a re-review narrows the judgement, as the reason `review: re-review <what>`, or null.
  * Not applied to a verdict `escalate`.
  */
-export function checkReReview(result: ReviewResult, record: ReviewRecord, paths: string[]): string | null {
+export function checkReReview(result: ReviewResult, record: ReviewRecord, decisions: CriterionDecision[]): string | null {
   if (result.verdict === "escalate") return null;
   const fail = (what: string): string => `review: re-review ${what}`;
   if (!result.criteria) return fail("result has no criteria");
-  const touched = new Set(paths);
-  const cited = new Set(record.findings_on_pr.map((f) => f.criterion));
+  const byCriterion = new Map(decisions.map((d) => [d.criterion, d]));
   const earlier = new Map(record.criteria.map((c) => [c.criterion, c]));
   const now = new Map<string, CriterionEntry>(result.criteria.map((c) => [c.criterion, c]));
   for (const c of record.criteria) if (!now.has(c.criterion)) return fail(`leaves out ${c.criterion}`);
@@ -184,12 +193,9 @@ export function checkReReview(result: ReviewResult, record: ReviewRecord, paths:
     if (!e.carried) continue;
     const was = earlier.get(e.criterion);
     if (!was) return fail(`carries ${e.criterion}, which the record does not name`);
-    if (was.judged === "not_met") return fail(`carries ${e.criterion}, which the record has as not_met`);
-    if (cited.has(e.criterion)) return fail(`carries ${e.criterion}, which a finding of the earlier review cites`);
-    for (const ev of [...e.evidence, ...was.evidence]) {
-      if (ev === "pr-description" || ev === "ci") return fail(`carries ${e.criterion}, whose evidence is ${ev}`);
-      if (touched.has(evidencePath(ev))) return fail(`carries ${e.criterion}, whose evidence ${ev} names a path the diff since touches`);
-    }
+    const decision = byCriterion.get(e.criterion);
+    if (!decision?.may_carry) return fail(`carries ${e.criterion}, ${decision?.reason ?? "no carry decision"}`);
+    if (e.judged !== was.judged) return fail(`carries ${e.criterion}, whose judged differs from the record's ${was.judged}`);
   }
   return null;
 }
