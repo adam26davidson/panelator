@@ -6,7 +6,7 @@ import { LiveBoard, Log, type BoardRelay } from "../src/board.ts";
 import { main } from "../src/cli.ts";
 import type { BoardConfig } from "../src/config.ts";
 import type { LinkProbe } from "../src/link.ts";
-import { flashArgs, nvsArgs, writeImageArgs } from "../src/docker.ts";
+import { dockerNvs, flashArgs, nvsArgs, writeImageArgs } from "../src/docker.ts";
 import { readFlasherArgs } from "../src/flasher-args.ts";
 import { parseNet, parseRelay, parseStatus, parseTasks, parseWifi } from "../src/lines.ts";
 import { netCsv, netFilePath, readNetFile, redactor, secretsOf } from "../src/net-config.ts";
@@ -76,7 +76,7 @@ describe("what the suite expects of the relay (AC-13)", () => {
 
 describe("the five tests (AC-14, AC-15)", () => {
   it("run after runtime-steady, in order", () => {
-    expect(suite.map((t) => t.name).slice(-21, -14)).toEqual(["runtime-steady", ...NAMES, "spike-load"]);
+    expect(suite.map((t) => t.name).slice(-22, -15)).toEqual(["runtime-steady", ...NAMES, "spike-load"]);
   });
 
   it("all pass on a healthy board, with the stubs asked for the configured traffic", async () => {
@@ -283,8 +283,11 @@ describe("a flashing run with the network (AC-16, AC-17)", () => {
     const r = rig([bootLines(SHA), [banner(SHA)]], { lastGood: "c".repeat(40) });
     const result = await runHil(input(), r.deps);
     expect(result.outcome).toBe("pass");
-    // The image for the flash, the two the provisioning tests write in the middle of the run (spec 235 AC-19) and the one time-set writes.
-    expect(r.nvs.calls).toHaveLength(4);
+    // Generated once, for the flash; the writes in the middle of the run (spec 235 AC-19, spec 280 AC-6) write the same
+    // bytes again and start no generator while the serial reader runs. Each file is removed after its write.
+    expect(r.nvs.calls).toHaveLength(1);
+    expect(r.flasher.writtenBytes).toEqual(r.flasher.written.map(() => "nvs"));
+    expect(r.flasher.written.length).toBeGreaterThanOrEqual(3);
     const call = r.nvs.calls[0]!;
     expect(call).toMatchObject({ csv: "net.csv", bin: "net.bin", size: 0x6000 });
     expect(call.text).toContain(`pass,data,string,"${NET.psk}"`);
@@ -381,6 +384,18 @@ describe("the commands (AC-16, AC-17)", () => {
     const nvs = nvsArgs("img", "/run/x", "net.csv", "net.bin", 0x6000, "1:2");
     expect(nvs.slice(0, 6)).toEqual(["run", "--rm", "--network", "none", "--user", "1:2"]);
     expect(nvs.slice(-6)).toEqual(["-m", "esp_idf_nvs_partition_gen", "generate", "net.csv", "net.bin", "0x6000"]);
+  });
+
+  it("runs the NVS generator once more when its container fails, and no more than twice", async () => {
+    const codes = [1, 0];
+    const calls: number[] = [];
+    const again = dockerNvs("img", async () => (calls.push(1), { code: codes.shift() ?? 1, output: "" }), "1:2");
+    expect(await again.generate("/d", "net.csv", "net.bin", 0x6000)).toMatchObject({ ok: true });
+    expect(calls).toHaveLength(2);
+    calls.length = 0;
+    const never = dockerNvs("img", async () => (calls.push(1), { code: 1, output: "" }), "1:2");
+    expect(await never.generate("/d", "net.csv", "net.bin", 0x6000)).toMatchObject({ ok: false });
+    expect(calls).toHaveLength(2);
   });
 
   it("start the stub on the rig's address", () => {

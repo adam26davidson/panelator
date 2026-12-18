@@ -43,6 +43,12 @@ void net_portal_leave(void);
 bool net_portal_finish(void);
 
 /* Whether the station has an IPv4 address. */
+#include "sdkconfig.h"
+#if CONFIG_PANELATOR_PORTAL_DIAG
+/* True while the portal's diagnostic window is open (spec 280 AC-3). */
+bool net_portal_diag_open(void);
+#endif
+
 bool net_wifi_up(void);
 
 /* Rises with every loss, so a loss that came and went between two looks is seen. */

@@ -40,7 +40,7 @@ describe("a flashing run (AC-12)", () => {
     const res = await runHil(input(), r.deps);
     expect(res).toMatchObject({
       outcome: "pass", kind: "pr", sha: SHA, run_id: 9,
-      board: { status: "ok", firmware_sha: SHA, uptime_s: 5, resets: 0, free_heap: 200000, free_psram: 8000000 },
+      board: { status: "ok", firmware_sha: SHA, uptime_s: 29, resets: 0, free_heap: 200000, free_psram: 8000000 },
       tests: [
         { name: "boot-banner", status: "pass" },
         { name: "panel-boot", status: "pass" },
@@ -69,6 +69,7 @@ describe("a flashing run (AC-12)", () => {
         { name: "time-set", status: "pass" },
         { name: "time-rule", status: "pass" },
         { name: "time-cert-dates", status: "pass" },
+        { name: "portal-screen", status: "pass" },
       ],
     });
     expect(r.flasher.calls.filter((c) => c.startsWith("flash"))).toHaveLength(1);
@@ -76,6 +77,20 @@ describe("a flashing run (AC-12)", () => {
     expect(res.log).toContain("ESP-ROM:esp32s3-20210327");
     expect(readLastGood(r.cache)).toBeNull();
     expect(r.written).toHaveLength(1);
+  });
+
+  it("retains reset-button's actual write-back readiness across the three time tests", async () => {
+    const lines = bootLines(SHA);
+    const wipedTz = lines.findLastIndex((l) => l.startsWith("panelator tz source=boot state=none"));
+    const ready = lines.findIndex((l, i) => i > wipedTz && l.startsWith("panelator net config=ok"));
+    expect(ready).toBeGreaterThan(wipedTz);
+    lines.splice(ready, 1);
+    const r = rig([lines]);
+    const res = await runHil(input(), r.deps);
+    expect(res.tests.find((t) => t.name === "reset-button")?.status).toBe("pass");
+    for (const name of ["time-set", "time-rule", "time-cert-dates"]) expect(res.tests.find((t) => t.name === name)?.status).toBe("pass");
+    expect(res.tests.find((t) => t.name === "portal-screen")).toMatchObject({ status: "fail", message: expect.stringContaining("after reset-button's write-back") });
+    expect(r.serial.holds).toHaveLength(2); // short and long of reset-button only; no portal-screen hold
   });
 
   it("stores the last-good image on a passing main run only", async () => {

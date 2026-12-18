@@ -16,6 +16,7 @@ import { lineIndex } from "./find.ts";
 import type { HilTest, TestOutcome } from "./index.ts";
 import { recordOutcome, networkOutcome } from "./network.ts";
 import { screenFile } from "./screens.ts";
+import { resetButtonBoot } from "./provisioning.ts";
 
 const QUOTED_LINES = 14;
 const QUOTED_EVENTS = 8;
@@ -155,8 +156,14 @@ export const timeSet: HilTest = test("time-set", "reset-button", async (board, r
   check(board.writeNetwork !== undefined, "the run cannot write the network configuration");
   const banner = board.lines().map((l, i) => (/panelator boot /.test(l) ? i : -1)).filter((i) => i >= 0).pop() ?? -1;
   check(banner >= 0, "no boot banner");
-  await expectRead(board, TZ_PATTERN, parseTz, (t) => t.source === "boot" && t.state === "none", banner, timeouts_s.reset, "tz source=boot state=none line after the wipe");
+  const wipedFrom = resetButtonBoot.get(board)?.wipedFrom ?? banner;
+  await expectRead(board, TZ_PATTERN, parseTz, (t) => t.source === "boot" && t.state === "none", wipedFrom, timeouts_s.reset, "tz source=boot state=none line after the wipe");
   const mark = board.lines().length;
+  // No stub runs while the image is written: the write resets the board, and the reader's reopening resets it again, so
+  // a boot the harness does not read comes between. A stub an earlier test left running (claim-claimed's, which pushes
+  // the screen) could be reached by that boot, which would store the screen, and this test's push would then be
+  // answered state=unchanged (hil run 50215242356).
+  await relay.stopAll();
   await board.writeNetwork!();
   const stub = await restart(board, relay, { pushScreen: screenFile(board, relay), time: true, timeZone: want.zone, timeRule: want.rule });
   const wait = timeouts_s.reconnect + timeouts_s.screen_apply;

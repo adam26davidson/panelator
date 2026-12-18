@@ -22,6 +22,15 @@
  * (setting a trap formats a message) and interrupt frames run there unchecked. */
 #define STACK_RESERVE_BYTES (8U * 1024U)
 
+#if CONFIG_PANELATOR_FRAME_DUMP
+/* The last value each clock function returned since boot (spec 280 AC-2). Only the render task writes and reads it: the
+ * two functions are the widgets' imports', and the reader is called at the frame's copy. */
+static int64_t s_given_unix_ms;
+static int32_t s_given_offset_s;
+static bool s_gave_unix_ms;
+static bool s_gave_offset_s;
+#endif
+
 static esp_timer_handle_t s_alarm;
 static SemaphoreHandle_t s_alarm_lock;
 static void (*s_fire)(void* arg);
@@ -51,13 +60,23 @@ static uint64_t monotonic_us(void* ctx) {
 /* The board's clock (spec 247 AC-6): outside the conformance run every scene reads it. */
 static int64_t unix_ms(void* ctx) {
   (void)ctx;
-  return (int64_t)board_time_now_ms();
+  const int64_t value = (int64_t)board_time_now_ms();
+#if CONFIG_PANELATOR_FRAME_DUMP
+  s_given_unix_ms = value;
+  s_gave_unix_ms = true;
+#endif
+  return value;
 }
 
 /* The stored rule's offset at the second unix_ms gives now. */
 static int32_t utc_offset_s(void* ctx) {
   (void)ctx;
-  return board_time_utc_offset_s((int64_t)(board_time_now_ms() / 1000U));
+  const int32_t value = board_time_utc_offset_s((int64_t)(board_time_now_ms() / 1000U));
+#if CONFIG_PANELATOR_FRAME_DUMP
+  s_given_offset_s = value;
+  s_gave_offset_s = true;
+#endif
+  return value;
 }
 
 static uint32_t random_u32(void* ctx) {
@@ -128,3 +147,11 @@ const wh_platform_t* pn_platform(void) {
   }
   return &k_platform;
 }
+
+#if CONFIG_PANELATOR_FRAME_DUMP
+void pn_platform_given_time(int64_t* given_unix_ms, int32_t* given_offset_s) {
+  const uint64_t now_ms = board_time_now_ms();
+  *given_unix_ms = s_gave_unix_ms ? s_given_unix_ms : (int64_t)now_ms;
+  *given_offset_s = s_gave_offset_s ? s_given_offset_s : board_time_utc_offset_s((int64_t)(now_ms / 1000U));
+}
+#endif

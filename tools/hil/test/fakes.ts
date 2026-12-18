@@ -1,8 +1,11 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { X509Certificate } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
+import type { Frame } from "../src/frame.ts";
+import type { Run } from "../src/portal.ts";
+import { dumpLines } from "./dump-lines.ts";
 import type { ExtraImage, Flasher, ToolResult } from "../src/flasher.ts";
 import type { NvsGenerator } from "../src/net-config.ts";
 import type { RelayRig, Stub, StubEvent, StubOptions, StubSignal } from "../src/relay-stub.ts";
@@ -168,12 +171,23 @@ export const provisioning = (sha: string) => ({
   button: [
     "panelator button state=held", "panelator button state=released held_ms=3010", setupStatus(sha, 28, "none"),
     "panelator button state=held", "panelator reset source=button nvs=ok storage=ok", banner(sha), `panelator identity state=created key=${KEY}`, screenNone,
-    "panelator tz source=boot state=none zone=- utc_offset_s=0", "panelator portal state=up ssid=panelator-a1b2", "reboot",
+    "panelator tz source=boot state=none zone=- utc_offset_s=0", "panelator portal state=up ssid=panelator-a1b2", "reboot", banner(sha), netLine(),
+  ],
+  /** The boot after reset-button's write-back, the hold of portal-screen and the portal it brings up (spec 280 AC-6). */
+  portal: [
+    banner(sha), `panelator identity state=loaded key=${KEY}`, netLine(),
+    "panelator button state=held", "panelator reset source=button nvs=ok storage=ok", banner(sha), `panelator identity state=created key=${KEY2}`, screenNone,
+    "panelator net config=missing", "panelator portal state=up ssid=panelator-a1b2",
+    "panelator portal-diag heap internal=90000 dma=80000 largest=30000", setupStatus(sha, 29, "portal", "live"),
+    "panelator portal-diag heap internal=89000 dma=79000 largest=29000", "reboot",
   ],
 });
 
 /** What a healthy board prints while the five network tests run, and then the window of spike-load. */
-export const network = (sha: string) => ({
+export const network = (sha: string) => {
+  // portal-screen is the suite's last test, after the time tests (spec 280 AC-9), so its lines are printed last.
+  const { portal, ...provisioningLines } = provisioning(sha);
+  return {
   join: [netLine(), wifiUp, tasksLine()],
   connect: [certRetry, connected],
   traffic: [netStatus(sha, 20), netStatus(sha, 25), netStatus(sha, 30)],
@@ -183,9 +197,11 @@ export const network = (sha: string) => ({
   silent: [closed("timeout", 0), connected],
   spike: spikeWindow(sha),
   ...screens(sha),
-  ...provisioning(sha),
+  ...provisioningLines,
   ...timeBoard(sha),
-});
+  portal,
+  };
+};
 export const networkLines = (sha: string, over: Partial<ReturnType<typeof network>> = {}) => Object.values({ ...network(sha), ...over }).flat();
 
 export class FakeSerial implements Serial {
@@ -205,10 +221,17 @@ export class FakeSerial implements Serial {
     this.rebooted = rest;
     return this.session(first);
   }
+  /** The lines written to the board, and the frame its dump request is answered with (spec 280 AC-4 a). */
+  written: string[] = [];
+  frame?: Frame;
+  frameSetup = "portal";
   /** The lengths of the BOOT holds asked of the reader, in milliseconds. */
   holds: number[] = [];
   private rebooted: string[][] = [];
+  /** Puts lines at the front of what the board prints next (the board prints while the harness does something else). */
+  inject = (..._lines: string[]): void => {};
   private session(lines: string[]): SerialSession {
+    this.inject = (...more) => void lines.unshift(...more);
     return {
       nextLine: async (ms) => {
         while (lines[0]?.startsWith("gap:")) {
@@ -233,6 +256,10 @@ export class FakeSerial implements Serial {
       holdBoot: async (ms) => {
         this.holds.push(ms);
         this.clock.t += ms;
+      },
+      write: async (line) => {
+        this.written.push(line);
+        if (line === "panelator dump-frame" && this.frame) lines.unshift(...dumpLines(this.frame, { setup: this.frameSetup, id: this.written.length }));
       },
       close: async () => {},
     };
@@ -259,8 +286,11 @@ export class FakeFlasher implements Flasher {
   }
   extras: (ExtraImage | undefined)[] = [];
   written: ExtraImage[] = [];
+  /** What each written image file held at the write; null for a file that was not there. */
+  writtenBytes: (string | null)[] = [];
   async writeImage(_port: string, image: ExtraImage): Promise<ToolResult> {
     this.written.push(image);
+    this.writtenBytes.push(existsSync(image.file) ? readFileSync(image.file, "utf8") : null);
     return { ok: this.flashes.shift() ?? true, output: "write output" };
   }
   async flash(_port: string, dir: string, extra?: ExtraImage): Promise<ToolResult> {
@@ -402,6 +432,7 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
   const clock = new FakeClock();
   const flasher = new FakeFlasher();
   const serial = new FakeSerial(clock, scripts);
+  serial.frame = portalFrame();
   const cache = mkdtempSync(join(tmpdir(), "hil-cache-"));
   if (opts.lastGood) storeLastGood(cache, makeBuild(), opts.lastGood);
   const written: HilResult[] = [];
@@ -416,6 +447,7 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
     ports: { env: {}, list: () => opts.ports ?? ["usb-1a86_USB_Serial-if00-port0", "usb-FIBOCOM_L850"], exists: () => true },
     isAlive: () => true,
     network: { env: { PANELATOR_HIL_NET: netFile() }, relay, nvs },
+    commands: new FakeNm().run,
     writeResult: (r) => {
       const errors = schemaErrors(r);
       if (errors) throw new Error(`invalid: ${errors}`);
@@ -423,6 +455,93 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
     },
   };
   return { clock, flasher, serial, cache, deps, written, relay, nvs };
+}
+
+/** The portal's frame of the committed fixture: its QR code is WIFI:T:WPA;S:panelator-a1b2;P:K7M2QX4P;; (test values). */
+export const PORTAL_PASSWORD = "K7M2QX4P";
+export const portalFrame = (): Frame => ({ width: 128, height: 64, data: new Uint8Array(readFileSync(join(import.meta.dirname, "fixtures/portal-frame.rgb"))) });
+
+export interface NmOptions {
+  /** The portal interface is a WiFi device (default false). */
+  device?: boolean;
+  /** The device holds an active connection. */
+  busy?: boolean;
+  /** The frequency the rig's network is listed on; null: not listed. */
+  rigFreq?: number | null;
+  /** The scan that first lists the board's access point (1 is the first; Infinity never). */
+  portalFrom?: number;
+  /** nmcli's error text of the probe's and of the portal's activation; null: it works. */
+  probeError?: string | null;
+  portalError?: string | null;
+  deleteFails?: boolean;
+  /** What journalctl -k prints. */
+  kernel?: string;
+  /** journalctl is refused; dmesg's ISO-timestamped output. */
+  journalFails?: boolean;
+  dmesg?: string;
+  /** Called when the portal's connection is brought up (the board prints during the join). */
+  onPortalUp?: () => void;
+  onProbeUp?: () => void;
+  onPortalDown?: () => void;
+}
+
+/** A fake of nmcli and the kernel's log: records every call, and the mode and content of each password file at its use. */
+export class FakeNm {
+  calls: string[][] = [];
+  files: { mode: number; dirMode: number; content: string }[] = [];
+  live = new Set<string>();
+  scans: Record<string, number> = {};
+  options: NmOptions;
+  constructor(options: NmOptions = {}) {
+    this.options = options;
+  }
+  run: Run = async (cmd, args) => {
+    this.calls.push([cmd, ...args]);
+    const o = this.options;
+    const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+    const fail = (stderr: string) => ({ code: 1, stdout: "", stderr });
+    if (cmd === "journalctl") return o.journalFails ? fail("not permitted") : ok(o.kernel ?? "");
+    if (cmd === "dmesg") return o.dmesg === undefined ? fail("not permitted") : ok(o.dmesg);
+    if (cmd !== "nmcli") return fail("unknown command");
+    const [a, b] = args.filter((x) => !x.startsWith("-") && x !== "SSID,FREQ,CHAN,SIGNAL" && x !== "DEVICE,TYPE,STATE" && !/^\d+$/.test(x));
+    if (a === "device" && b === "status") return ok(o.device ? `wlan0:wifi:connected\nwlan1:wifi:${o.busy ? "connected" : "disconnected"}\n` : "wlan0:wifi:connected\n");
+    if (a === "device" && b === "wifi" && args.includes("rescan")) return ok();
+    if (a === "device" && b === "wifi") {
+      const n = (this.scans.list = (this.scans.list ?? 0) + 1);
+      const rows: string[] = [];
+      if (o.rigFreq !== null && o.rigFreq !== undefined) rows.push(`${NET.ssid}:${o.rigFreq}:${o.rigFreq < 2500 ? 6 : 36}:71`);
+      else if (o.rigFreq === undefined) rows.push(`${NET.ssid}:2437:6:71`);
+      if (n >= (o.portalFrom ?? 1)) rows.push("panelator-a1b2:2412:1:80");
+      return ok(`${rows.join("\n")}\n`);
+    }
+    if (a === "connection" && b === "add") {
+      const name = args[args.indexOf("con-name") + 1]!;
+      this.live.add(name);
+      return ok();
+    }
+    if (a === "connection" && b === "up") {
+      const name = args[args.indexOf("id") + 1]!;
+      const pf = args.indexOf("passwd-file");
+      if (pf >= 0) {
+        const file = args[pf + 1]!;
+        this.files.push({ mode: statSync(file).mode & 0o777, dirMode: statSync(join(file, "..")).mode & 0o777, content: readFileSync(file, "utf8") });
+      }
+      if (name.startsWith("panelator-hil-probe")) o.onProbeUp?.();
+      else o.onPortalUp?.();
+      const error = name.startsWith("panelator-hil-probe") ? o.probeError : o.portalError;
+      return error ? fail(error) : ok();
+    }
+    if (a === "connection" && b === "down") {
+      if (args.some((arg) => arg.startsWith("panelator-hil-portal"))) o.onPortalDown?.();
+      return ok();
+    }
+    if (a === "connection" && b === "delete") {
+      if (o.deleteFails) return fail("could not delete");
+      this.live.delete(args[args.indexOf("id") + 1]!);
+      return ok();
+    }
+    return fail(`unexpected nmcli ${args.join(" ")}`);
+  };
 }
 
 const clockSample = (sha: string, up: number, calls: number, clock: string, unixS: number, offset: number) => [
@@ -455,7 +574,7 @@ export const timeBoard = (sha: string, o: { setMs?: number; pastMs?: number; hos
     timeCert: [
       "panelator relay state=connected attempt=1 ms=700", timeLine(pastMs, "UTC", 1), tzLine("relay", "stored", "UTC", 0),
       "panelator relay state=retry attempt=1 error=cert in_ms=1000", "panelator relay state=retry attempt=2 error=cert in_ms=2000",
-      "reboot", banner(sha), "panelator relay state=connected attempt=1 ms=700", timeLine(hostMs, "UTC", 1), "panelator relay state=connected attempt=1 ms=700",
+      "reboot", banner(sha), netLine(), "panelator relay state=connected attempt=1 ms=700", timeLine(hostMs, "UTC", 1), "panelator relay state=connected attempt=1 ms=700",
     ],
   };
 };

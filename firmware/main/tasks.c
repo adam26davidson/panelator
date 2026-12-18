@@ -4,6 +4,10 @@
 
 #include "esp_err.h"
 #include "esp_pthread.h"
+#if CONFIG_PANELATOR_FRAME_DUMP
+#include "esp_heap_caps.h"
+#include "freertos/idf_additions.h"
+#endif
 
 typedef struct {
   TaskFunction_t function;
@@ -45,5 +49,12 @@ bool task_create(const task_spec_t* spec, TaskFunction_t function, void* arg, Ta
   if (spec->posix) {
     return handle == NULL && create_posix(spec, function, arg);
   }
+#if CONFIG_PANELATOR_FRAME_DUMP
+  if (spec->psram_stack) {
+    /* The task's control block stays in internal RAM (ESP-IDF allocates it there); only the stack is in PSRAM. */
+    return xTaskCreatePinnedToCoreWithCaps(function, spec->name, spec->stack_bytes, arg, spec->priority, handle, spec->core,
+                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
+  }
+#endif
   return xTaskCreatePinnedToCore(function, spec->name, spec->stack_bytes, arg, spec->priority, handle, spec->core) == pdPASS;
 }

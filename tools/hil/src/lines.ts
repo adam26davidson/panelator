@@ -496,6 +496,64 @@ export function parseReset(line: string): ResetLine | null {
   return m ? { source: m[1] as ResetLine["source"], nvs: m[2] as ResetLine["nvs"], storage: m[3] as ResetLine["storage"] } : null;
 }
 
+export interface DiagHeapLine {
+  internal: number;
+  dma: number;
+  largest: number;
+}
+export interface DiagClientLine {
+  client: "joined" | "left";
+  aid: number;
+  stations: number;
+}
+export const DIAG_HEAP_PATTERN = /panelator portal-diag heap /;
+export const DIAG_CLIENT_PATTERN = /panelator portal-diag client=/;
+const DIAG_HEAP = /^panelator portal-diag heap internal=(\d+) dma=(\d+) largest=(\d+)$/;
+const DIAG_CLIENT = /^panelator portal-diag client=(joined|left) aid=(\d+) stations=(\d+)$/;
+/** The WiFi driver's own warning and error lines, which a portal-diag image lets through (spec 280 AC-3 c). */
+const DRIVER_LINE = /^[WE] \(\d+\) wifi:/;
+
+/** The memory line of spec 280 AC-3 (a). */
+export function parseDiagHeap(line: string): DiagHeapLine | null {
+  const m = DIAG_HEAP.exec(line);
+  return m ? { internal: Number(m[1]), dma: Number(m[2]), largest: Number(m[3]) } : null;
+}
+
+/** The client line of spec 280 AC-3 (b). */
+export function parseDiagClient(line: string): DiagClientLine | null {
+  const m = DIAG_CLIENT.exec(line);
+  return m ? { client: m[1] as "joined" | "left", aid: Number(m[2]), stations: Number(m[3]) } : null;
+}
+
+/** Whether the line is a warning or an error of the WiFi driver. */
+export const isDriverLine = (line: string): boolean => DRIVER_LINE.test(line);
+
+export type ProbeOutcome = { kind: "joined"; chan: number } | { kind: "failed"; text: string } | { kind: "unlisted" };
+export type BoardReason = "saw-client" | "driver" | "silent" | "no-diag";
+export type Cause =
+  | { cause: "open"; reason: string }
+  | { cause: "adapter"; reason: string }
+  | { cause: "board"; boardReason: BoardReason; reason: string };
+
+/** The cause of a failed join (spec 280 AC-8), the rows in this order: `open`, `adapter`, `board`. */
+export function causeOf(join: { step: "scan" | "join" }, probe: ProbeOutcome, board: { diag: boolean; clientJoined: number; driverLines: number }): Cause {
+  if (join.step === "scan" || probe.kind === "unlisted") {
+    return {
+      cause: "open",
+      reason: join.step === "scan"
+        ? "the board's access point was not listed, so no client ever tried it and neither the adapter nor the board can be judged"
+        : "the rig's network has no 2.4 GHz side to probe, so the adapter is not judged and the board stays possible",
+    };
+  }
+  if (probe.kind === "failed") return { cause: "adapter", reason: "the adapter authenticated to no access point on 2.4 GHz, so the board is not yet judged" };
+  const chan = probe.chan;
+  const heard = `the adapter is heard on 2.4 GHz (channel ${chan}) and the board's access point did not take it`;
+  if (!board.diag) return { cause: "board", boardReason: "no-diag", reason: `${heard}; the image has no diagnostic lines` };
+  if (board.clientJoined > 0) return { cause: "board", boardReason: "saw-client", reason: `${heard}; the access point associated the client and a later step failed` };
+  if (board.driverLines > 0) return { cause: "board", boardReason: "driver", reason: `${heard}; the driver warned while the client tried` };
+  return { cause: "board", boardReason: "silent", reason: `${heard}; the access point printed nothing while the client tried` };
+}
+
 // The board's time (spec 247 AC-7, AC-8).
 export const TIME_PATTERN = /panelator time /;
 export const TZ_PATTERN = /panelator tz /;

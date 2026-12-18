@@ -31,6 +31,17 @@ if [ -n "$up_rate" ] && { ! [[ "$up_rate" =~ ^(0|[1-9][0-9]{0,2})$ ]] || [ "$up_
   echo "build.sh: PANELATOR_RELAY_UP_RATE must be a decimal integer from 0 to 100, got '$up_rate'" >&2
   exit 1
 fi
+# Test equipment (spec 280 AC-1): the frame dump and the portal's diagnostic lines.
+frame_dump="${PANELATOR_FRAME_DUMP-0}"
+if [ "$frame_dump" != 0 ] && [ "$frame_dump" != 1 ]; then
+  echo "build.sh: PANELATOR_FRAME_DUMP must be 0 or 1, got '$frame_dump'" >&2
+  exit 1
+fi
+portal_diag="${PANELATOR_PORTAL_DIAG-0}"
+if [ "$portal_diag" != 0 ] && [ "$portal_diag" != 1 ]; then
+  echo "build.sh: PANELATOR_PORTAL_DIAG must be 0 or 1, got '$portal_diag'" >&2
+  exit 1
+fi
 # The image's default backend (spec 235 AC-9): refused before the build when the portal's rule for the backend field
 # (spec 235 AC-8, pc_form_relay_url) would refuse it. Empty means none.
 default_backend="${PANELATOR_DEFAULT_BACKEND_URL:-}"
@@ -66,8 +77,10 @@ if [ -n "$scene" ]; then wanted+="CONFIG_PANELATOR_LIVE_SCENE=\"$scene\""$'\n'; 
 if [ -n "$budget" ]; then wanted+="CONFIG_PANELATOR_WIDGET_BUDGET_US=$budget"$'\n'; fi
 if [ -n "$up_rate" ]; then wanted+="CONFIG_PANELATOR_RELAY_UP_RATE=$up_rate"$'\n'; fi
 if [ -n "$default_backend" ]; then wanted+="CONFIG_PANELATOR_DEFAULT_BACKEND_URL=\"$default_backend\""$'\n'; fi
+if [ "$frame_dump" = 1 ]; then wanted+="CONFIG_PANELATOR_FRAME_DUMP=y"$'\n'; fi
+if [ "$portal_diag" = 1 ]; then wanted+="CONFIG_PANELATOR_PORTAL_DIAG=y"$'\n'; fi
 if [ "$wanted" != "$(cat "$extra" 2>/dev/null || true)" ] && { [ -n "$wanted" ] || [ -e "$extra" ]; }; then
-  rm -f "$here/build/sdkconfig" "$here/build/sdkconfig.aot"
+  rm -f "$here/sdkconfig" "$here/build/sdkconfig" "$here/build/sdkconfig.aot"
 fi
 if [ -n "$wanted" ]; then printf '%s' "$wanted" >"$extra"; else rm -f "$extra"; fi
 
