@@ -157,26 +157,40 @@ describe("the release read step reads former main heads (spec 290)", () => {
   it("after a restart lists no fully read old head, but one rerun after its newest entry, an unread later one and an unfinished one", async () => {
     const w = await world();
     const heads: string[] = [];
-    for (let i = 0; i < 6; i++) heads.push(w.commit(`h${i}`));
+    for (let i = 0; i < 8; i++) heads.push(w.commit(`h${i}`));
     w.commit("tip");
-    heads.slice(0, 3).forEach((h, i) => {
-      w.checks[h] = [soak(20 + i, w.R, i + 1, { sha: h })];
+    // Five read heads: each run's updated_at is later than its check's completed_at.
+    heads.slice(0, 5).forEach((h, i) => {
+      w.checks[h] = [soak(20 + i, w.R, i + 0.5, { sha: h })];
       w.wruns.push(workflowRun(100 + i, h, { run_started_at: iso(i), updated_at: iso(i + 1) }));
     });
     await w.read();
     w.restart();
-    // 3: rerun started after the newest entry (1 hour); 4: unread, finished after the newest recorded result; 5: unfinished.
-    w.wruns[2] = workflowRun(102, heads[2]!, { run_attempt: 2, run_started_at: iso(10), updated_at: iso(11) });
-    w.wruns.push(workflowRun(200, heads[3]!, { run_started_at: iso(10), updated_at: iso(12) }));
-    w.wruns.push(workflowRun(201, heads[4]!, { status: "in_progress", run_started_at: iso(10), updated_at: iso(12) }));
-    // 5: unread, finished before the newest recorded result: not recovered after a restart.
-    w.wruns.push(workflowRun(202, heads[5]!, { run_started_at: iso(0), updated_at: iso(0.5) }));
+    // 4: rerun started after its newest entry; 5: unread, finished after the newest recorded result; 6: unfinished.
+    w.wruns[4] = workflowRun(104, heads[4]!, { run_attempt: 2, run_started_at: iso(10), updated_at: iso(11) });
+    w.wruns.push(workflowRun(200, heads[5]!, { run_started_at: iso(10), updated_at: iso(12) }));
+    w.wruns.push(workflowRun(201, heads[6]!, { status: "in_progress", run_started_at: iso(10), updated_at: iso(12) }));
+    // 7: unread, finished before the newest recorded result: not recovered after a restart.
+    w.wruns.push(workflowRun(202, heads[7]!, { run_started_at: iso(0), updated_at: iso(0.2) }));
     const m = w.mark();
     await w.read();
     const listed = w.listed(m);
-    expect(listed.filter((s) => s === heads[0] || s === heads[1])).toEqual([]);
-    expect(listed).toEqual(expect.arrayContaining([heads[2]!, heads[3]!, heads[4]!]));
-    expect(listed).not.toContain(heads[5]);
+    expect(listed.filter((s) => heads.slice(0, 4).includes(s))).toEqual([]);
+    expect(listed).toEqual(expect.arrayContaining([heads[4]!, heads[5]!, heads[6]!]));
+    expect(listed).not.toContain(heads[7]);
+  }, 60_000);
+
+  it("consumes a failed soak on a former head as R's unclean soak, once", async () => {
+    const w = await world();
+    w.publish("firmware-v1", w.R);
+    w.checks[w.R] = [mainRun(1, w.R, 0)];
+    const A = w.commit("a"); w.commit("b");
+    w.wruns.push(workflowRun(10, A));
+    w.checks[A] = [soak(2, w.R, 13, { sha: A }, "fail")];
+    await w.read();
+    await w.read();
+    expect((await readHilReads(w.paths)).filter((e) => e.check_run_id === 2)).toEqual([expect.objectContaining({ sha: A, firmware_sha: w.R })]);
+    expect((await readReleases(w.paths))[0]).toMatchObject({ soak: { results: 1, clean: false } });
   }, 60_000);
 
   it("reports a failed check listing, still reads the head, and consumes the former head on the next read", async () => {
