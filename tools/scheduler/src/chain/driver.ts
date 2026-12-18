@@ -1250,7 +1250,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile: profile?.name ?? "", rescue: state.rescueRun });
     if (rr.handed) {
       input.re_review = rr.text;
-      deps.log({ kind: "review-record", issue: claim.issue, handed: true, from_run_id: rr.from_run_id, reviewed_head: rr.reviewed_head, head: rr.head, paths: rr.paths, diff_chars: rr.diff_chars });
+      deps.log({ kind: "review-record", issue: claim.issue, handed: true, from_run_id: rr.from_run_id, reviewed_head: rr.reviewed_head, head: rr.head, paths: rr.paths, diff_chars: rr.diff_chars, criteria: rr.criteria, may_carry: rr.may_carry });
     } else deps.log({ kind: "review-record", issue: claim.issue, handed: false, reason: rr.reason });
   }
   // Spec 205 AC-2 to AC-4: every run of a resumed step carries the note (a resumed run, a turn, a fresh fallback run).
@@ -1478,8 +1478,9 @@ async function keepReviewRecord(deps: DriverDeps, claim: Claim, result: ReviewRe
   if (security || !state.pr || !("verdict" in result)) return null;
   const profile = pickProfile(deps, deps.stages.review, state, false)?.name ?? "";
   const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile, rescue: state.rescueRun });
-  const refused = rr.handed && claim.review_record ? (checkReReview(result, claim.review_record, rr.paths) ?? checkEarlierFindings(result, claim.review_record)) : null;
-  const next = refused === null ? buildRecord(result, { pr: state.pr.number, head_sha: state.pr.head_sha, profile, run_id: runId }) : null;
+  const previous = rr.handed && claim.review_record ? { record: claim.review_record, decisions: rr.decisions } : undefined;
+  const refused = previous ? (checkReReview(result, previous.record, previous.decisions) ?? checkEarlierFindings(result, previous.record)) : null;
+  const next = refused === null ? buildRecord(result, { pr: state.pr.number, head_sha: state.pr.head_sha, profile, run_id: runId }, previous) : null;
   if (next) claim.review_record = next;
   else delete claim.review_record;
   return refused;
