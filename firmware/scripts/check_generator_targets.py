@@ -75,12 +75,29 @@ def parse_calls(text):
 
 
 def substitute(name, variables):
-    for _ in range(20):
-        new = re.sub(r"\$\{([A-Za-z0-9_]+)\}", lambda m: variables.get(m.group(1), m.group(0)), name)
-        if new == name:
-            break
-        name = new
-    return name
+    """Expand defined references; leave unknown or cyclic references as text.
+
+    Track the active variable path, not an expansion limit: acyclic chains
+    resolve completely, while even cycles that grow their value terminate.
+    An explicit stack also avoids Python's recursion limit for long chains.
+    """
+    reference = re.compile(r"\$\{([^{}]+)\}")
+    pending = [(name, frozenset())]
+    result = []
+    while pending:
+        text, active = pending.pop()
+        match = reference.search(text)
+        if not match:
+            result.append(text)
+            continue
+        result.append(text[:match.start()])
+        pending.append((text[match.end():], active))
+        variable = match.group(1)
+        if variable in variables and variable not in active:
+            pending.append((variables[variable], active | {variable}))
+        else:
+            result.append(match.group(0))
+    return "".join(result)
 
 
 def after(args, keyword):

@@ -8,7 +8,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from check_generator_targets import analyse  # noqa: E402
+from check_generator_targets import analyse, substitute  # noqa: E402
 
 REAL = os.path.join(HERE, "..", "test", "host", "CMakeLists.txt")
 GEN = """set(G ${CMAKE_BINARY_DIR}/g_generated.c)
@@ -78,6 +78,42 @@ class Accepts(unittest.TestCase):
         body = "# add_executable(ta a.c ${G})\nadd_library(lib STATIC ${G}) # add_executable(tb ${G})\n"
         self.assertEqual(breaks(body), [])
         self.assertEqual(len(analyse("# add_custom_command(OUTPUT x.c)\n")[0]), 0)
+
+
+class VariableExpansion(unittest.TestCase):
+    def assert_two_carriers(self, definitions, reference):
+        text = (definitions + "add_custom_command(OUTPUT " + reference + " COMMAND gen)\n"
+                "add_executable(ta a.c " + reference + ")\nadd_executable(tb b.c /g.c)\n")
+        generators, found = analyse(text)
+        self.assertEqual(generators[0]["files"], ["/g.c"])
+        self.assertEqual(generators[0]["carriers"], {"ta", "tb"})
+        self.assertEqual(len(found), 1)
+        for word in ("/g.c", "ta", "tb"):
+            self.assertIn(word, found[0])
+
+    def test_punctuation_in_defined_variable_names(self):
+        for name in ("G-FILE", "G.FILE", "G/FILE", "G+FILE"):
+            with self.subTest(name=name):
+                self.assert_two_carriers("set(" + name + " /g.c)\n", "${" + name + "}")
+
+    def test_acyclic_chain_has_no_expansion_depth_limit(self):
+        for depth in (21, 1100):
+            with self.subTest(depth=depth):
+                definitions = "set(G0 /g.c)\n" + "".join(
+                    "set(G%d ${G%d})\n" % (i, i - 1) for i in range(1, depth + 1))
+                self.assert_two_carriers(definitions, "${G%d}" % depth)
+
+    def test_unknown_reference_stays_as_text(self):
+        self.assertEqual(substitute("${G}/g.c", {"G": "${UNKNOWN}"}), "${UNKNOWN}/g.c")
+
+    def test_cycles_terminate_and_independent_references_still_expand(self):
+        for variables in ({"A": "${A}"}, {"A": "${B}", "B": "${A}"},
+                          {"A": "prefix/${A}"}):
+            with self.subTest(variables=variables):
+                variables["G"] = "/g.c"
+                result = substitute("${A}:${G}:${G}", variables)
+                self.assertIn("${A}", result)
+                self.assertTrue(result.endswith(":/g.c:/g.c"))
 
 
 class Real(unittest.TestCase):
