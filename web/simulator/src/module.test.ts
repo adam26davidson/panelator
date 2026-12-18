@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SimulatorError } from "./errors.ts";
 import { loadModule } from "./module.ts";
 import { sceneOf } from "./scenehelp.ts";
-import { assemble, call, emit, growv, i32c, ld32, st32, type ModuleSpec } from "./testwasm.ts";
+import { assemble, call, emit, growv, i32c, ld32, type ModuleSpec, st32 } from "./testwasm.ts";
 
 const rejects = async (spec: ModuleSpec | Uint8Array, ...parts: string[]) => {
   const err = await loadModule(spec instanceof Uint8Array ? spec : assemble(spec)).then(

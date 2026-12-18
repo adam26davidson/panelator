@@ -46,7 +46,7 @@ describe("the order of the four declarations (spec 286 AC-5)", () => {
     const words = section.split(/\s+/).join(" ");
     const m = /in the order of the table: ((?:`pn_\w+`(?:, )?){4})/.exec(words);
     expect(m, words).not.toBeNull();
-    const names = [...(m as RegExpExecArray)[1]?.matchAll(/`(pn_\w+)`/g) ?? []].map((x) => x[1]);
+    const names = [...((m as RegExpExecArray)[1]?.matchAll(/`(pn_\w+)`/g) ?? [])].map((x) => x[1]);
     expect(names).toEqual([...DECLARATIONS]);
   });
 });
