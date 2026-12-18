@@ -1240,11 +1240,24 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       return postponed(`pr description: ${(e as Error).message}`, undefined, false);
     }
   }
+  // Spec 300 AC-4, AC-5: a review has no shell, so it is handed the diff. HEAD, not the claim's pushed head: the rebase
+  // above may have moved the worktree without pushing.
+  let prFiles: string | undefined;
+  let prDiff: string | undefined;
+  if (stage === "review" && state.pr && !state.conversation) {
+    try {
+      prFiles = await gitOut(claim.worktree, "diff", "--name-status", "origin/main...HEAD");
+      prDiff = await gitOut(claim.worktree, "diff", "origin/main...HEAD");
+    } catch (e) {
+      return postponed(`pr diff: ${(e as Error).message}`, undefined, false);
+    }
+  }
   // AC-10: review gets the diff's cited answers; C8: the question check gets the issue's answered questions.
   const checkAnswers = stage === "question-check" ? await issueAnswers(deps, claim.issue) : undefined;
   const answered = stage === "review" ? await answeredQuestions(deps, claim.issue, claim.worktree) : checkAnswers?.answered;
   const input = await buildInput(deps, claim, issue.title, issue.body, specText, ci, answered, checkAnswers?.reported);
   if (input.pr && prBody !== undefined) input.pr.body = prBody;
+  input.pr_files = prFiles;
   // Spec 228 AC-4, AC-5: a normal review of a pull request already reviewed gets the earlier record and the diff since.
   if (stage === "review" && !security && !state.conversation && state.pr) {
     const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile: profile?.name ?? "", rescue: state.rescueRun });
@@ -1277,7 +1290,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
           paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
           gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs,
         },
-        { def, input, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
+        { def, input, prDiff, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,
           resume:!fresh&&state.resumeSession&&sameHarness(h)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model,...(state.resumeSession.cut_run_id?{cut:true}:{})}:undefined }, 
       );
