@@ -6,6 +6,7 @@
 #include "console.h"
 #include "esp_err.h"
 #include "esp_timer.h"
+#include "frame_dump.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "panel.h"
@@ -14,6 +15,7 @@
 #include "pc_pacing.h"
 #include "pc_pattern.h"
 #include "pc_setup.h"
+#include "pn_platform.h"
 #include "pn_runtime.h"
 #include "pn_screen.h"
 #include "provisioning/setup_state.h"
@@ -30,6 +32,51 @@ static esp_timer_handle_t s_alarm = NULL;
 static atomic_int s_choice = PC_SETUP_NONE;
 static StaticSemaphore_t s_loop_memory;
 static SemaphoreHandle_t s_loop_started = NULL;
+
+#if CONFIG_PANELATOR_FRAME_DUMP
+/* The dump task and the render task hand a request over with atomics alone (spec 246 AC-3): the render task makes no
+ * FreeRTOS call, takes no lock and never waits. */
+static _Atomic(uint8_t*) s_dump_buffer; /* the buffer asked for; NULL when none */
+static size_t s_dump_len;               /* written before s_dump_buffer is set */
+static render_dump_t s_dump_info;       /* written before s_dump_ready is set */
+static atomic_bool s_dump_ready;
+
+void render_dump_arm(uint8_t* buffer, size_t len) {
+  atomic_store(&s_dump_ready, false);
+  s_dump_len = len;
+  atomic_store(&s_dump_buffer, buffer);
+}
+
+bool render_dump_cancel(void) {
+  return atomic_exchange(&s_dump_buffer, NULL) != NULL;
+}
+
+bool render_dump_done(render_dump_t* info) {
+  if (!atomic_load(&s_dump_ready)) {
+    return false;
+  }
+  *info = s_dump_info;
+  return true;
+}
+
+/* A copy of the frame about to be presented, when one is asked for, and the time its scene was drawn from. */
+static void dump_copy(const pc_fb_t* fb, pc_setup_screen_t screen) {
+  uint8_t* const buffer = atomic_exchange(&s_dump_buffer, NULL);
+  if (buffer == NULL) {
+    return;
+  }
+  const size_t bytes = (size_t)fb->width * fb->height * PC_FB_BYTES_PER_LED;
+  if (s_dump_len >= bytes) {
+    memcpy(buffer, fb->pixels, bytes);
+  }
+  render_dump_t info = {.width = fb->width, .height = fb->height, .setup = screen};
+  if (screen == PC_SETUP_NONE) {
+    pn_platform_given_time(&info.unix_ms, &info.offset_s);
+  }
+  s_dump_info = info;
+  atomic_store(&s_dump_ready, true);
+}
+#endif
 
 static void on_alarm(void* arg) {
   (void)arg;
@@ -208,6 +255,9 @@ static void render_task(void* arg) {
     } else {
       pc_pattern_draw(s_setup.fb, frame);
     }
+#if CONFIG_PANELATOR_FRAME_DUMP
+    dump_copy(s_setup.fb, screen);
+#endif
     const uint64_t drawn = now_us();
     const panel_present_t presented = panel_present(s_setup.fb);
     const uint64_t end = now_us();
@@ -239,7 +289,13 @@ bool render_start(const render_setup_t* setup) {
     return false;
   }
   /* The present task first: the render task's second present waits for its flip (spec 183 AC-2). */
-  return task_create(&k_tasks[TASK_PRESENT], panel_present_task, NULL, NULL) && task_create(&k_tasks[TASK_RENDER], render_task, NULL, NULL);
+  const bool started =
+      task_create(&k_tasks[TASK_PRESENT], panel_present_task, NULL, NULL) && task_create(&k_tasks[TASK_RENDER], render_task, NULL, NULL);
+#if CONFIG_PANELATOR_FRAME_DUMP
+  return started && frame_dump_start(setup->fb->width, setup->fb->height);
+#else
+  return started;
+#endif
 }
 
 void render_wait_loop(void) {
