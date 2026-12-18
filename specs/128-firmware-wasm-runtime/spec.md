@@ -314,7 +314,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
 
 **Tests**
 
-- AC-14. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: item 7 gains the fixtures listed there, and every fixture that is to load declares a maximum of at most 4 pages. **On the host, in CI.** Under `ctest` with the sanitizers:
+- AC-14. Amended by [286-declarations-called-in-table-order](../286-declarations-called-in-table-order/spec.md) AC-4: item 7 gains the fixture `declaration-order` and the test that the four declarations are called in the order of the export table before `pn_init`. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: item 7 gains the fixtures listed there, and every fixture that is to load declares a maximum of at most 4 pages. **On the host, in CI.** Under `ctest` with the sanitizers:
   1. the four scenes of the suite, run by the widget host with the built
      modules, give for every captured tick the hash in
      `golden/<scene>/frames.json` (31 frames);
