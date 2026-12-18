@@ -79,6 +79,20 @@ describe("a flashing run (AC-12)", () => {
     expect(r.written).toHaveLength(1);
   });
 
+  it("retains reset-button's actual write-back readiness across the three time tests", async () => {
+    const lines = bootLines(SHA);
+    const wipedTz = lines.findLastIndex((l) => l.startsWith("panelator tz source=boot state=none"));
+    const ready = lines.findIndex((l, i) => i > wipedTz && l.startsWith("panelator net config=ok"));
+    expect(ready).toBeGreaterThan(wipedTz);
+    lines.splice(ready, 1);
+    const r = rig([lines]);
+    const res = await runHil(input(), r.deps);
+    expect(res.tests.find((t) => t.name === "reset-button")?.status).toBe("pass");
+    for (const name of ["time-set", "time-rule", "time-cert-dates"]) expect(res.tests.find((t) => t.name === name)?.status).toBe("pass");
+    expect(res.tests.find((t) => t.name === "portal-screen")).toMatchObject({ status: "fail", message: expect.stringContaining("after reset-button's write-back") });
+    expect(r.serial.holds).toHaveLength(2); // short and long of reset-button only; no portal-screen hold
+  });
+
   it("stores the last-good image on a passing main run only", async () => {
     const r = rig([bootLines(SHA)]);
     await runHil(input({ kind: "main" }), r.deps);

@@ -13,7 +13,7 @@ import { readQr } from "../qr.ts";
 import { lineIndex } from "./find.ts";
 import type { HilTest, TestOutcome } from "./index.ts";
 import { recordOutcome } from "./network.ts";
-import { bootAfter, check, expectRead, Failed, failure, results, statusWhere } from "./provisioning.ts";
+import { bootAfter, check, expectRead, Failed, failure, resetButtonBoot, results, statusWhere } from "./provisioning.ts";
 
 const QR = /^WIFI:T:WPA;S:([^;]+);P:([^;]*);;$/;
 const CROCKFORD8 = /^[0-9A-HJKMNP-TV-Z]{8}$/;
@@ -56,14 +56,19 @@ async function attempt(board: Board, name: string, password: string, portalAt: n
   // The board's lines are read only while a wait reads them: take what it printed during the probe before the join's start.
   await board.drain();
   const start = board.lines().length;
-  const joined: JoinOutcome = await joinPortal(deps, name, password);
+  let activationEnd: number | undefined;
+  const joined: JoinOutcome = await joinPortal({ ...deps, activationEnded: async () => {
+    await board.drain();
+    activationEnd = board.lines().length;
+  } }, name, password);
   left.push(...joined.left);
   const parts = [adapter];
   if (joined.kind === "ok") parts.push("join=ok");
   else parts.push(`join=failed step=${joined.step} (${joined.text}; seen ${joined.seen || "none"}; kernel: ${joined.kernel.join(" | ") || "no lines"})`);
   // The board's side: its lines from the start of the join to the first status line after its end.
   await board.drain();
-  const after = await lineIndex(board, STATUS_PATTERN, board.lines().length, board.now() + timeouts_s.status * 1000);
+  const after = await lineIndex(board, STATUS_PATTERN, activationEnd ?? board.lines().length, board.now() + timeouts_s.status * 1000);
+  await board.drain(); // include the heap line printed directly after that status, without extending the client/driver interval
   const side = noDump(board.lines().slice(start, after < 0 ? undefined : after));
   const driver = side.filter(isDriverLine);
   const clients = side.map(parseDiagClient).filter((c) => c !== null);
@@ -117,19 +122,21 @@ async function body(board: Board, start: number): Promise<TestOutcome> {
   const { timeouts_s, expected } = board.config;
   const { provisioning: p } = expected;
   check(board.holdBoot !== undefined, "the run cannot hold the BOOT button");
-  // (a) a boot after reset-button's wipe (its write-back's, or time-set's once the time tests ran) has read its configuration, so
-  // the hold meets a board that reads its button.
-  const lastReset = board.lines().map(parseReset).findLastIndex((r) => r?.source === "button");
-  await expectRead(board, /panelator net /, parseNet, (n) => n.config === "ok", Math.max(lastReset, 0), timeouts_s.reset, "net config=ok line of the boot after the write-back");
+  // (a) Keep the actual reset-button write-back evidence even when a time test replaced its session; also require the
+  // current boot to be ready. A config=ok from an earlier boot cannot establish that the current one reads BOOT.
+  const prerequisite = resetButtonBoot.get(board);
+  if (prerequisite) check(prerequisite.ready, prerequisite.error ?? "no net config=ok line of reset-button's write-back boot");
+  const currentBoot = board.lines().findLastIndex((l) => /panelator boot /.test(l));
+  const ready = await expectRead(board, /panelator net /, parseNet, (n) => n.config === "ok", Math.max(currentBoot, 0), timeouts_s.reset, "net config=ok line of the current boot after the write-back");
   // (b) the hold, the reset and the portal's lines.
   const mark = board.lines().length;
   await board.holdBoot!(p.hold_long_s * 1000);
   const long = await expectRead(board, /panelator button /, parseButton, (b) => b.state === "held", mark, timeouts_s.reset, "button state=held line");
   const reset = await expectRead(board, /panelator reset /, parseReset, (r) => r.source === "button" && r.nvs === "ok" && r.storage === "ok", long.at + 1, timeouts_s.reset, "reset source=button nvs=ok storage=ok line");
   const banner = await bootAfter(board, reset.at + 1, timeouts_s.reset);
-  await expectRead(board, /panelator identity /, parseIdentity, (i) => i.state === "created", banner, timeouts_s.reset, "identity state=created line");
-  await expectRead(board, /panelator screen /, parseScreen, (s) => s.source === "boot" && s.state === "none", banner, timeouts_s.reset, "screen source=boot state=none line");
-  await expectRead(board, /panelator net /, parseNet, (n) => n.config === "missing", banner, timeouts_s.reset, "net config=missing line");
+  const identity = await expectRead(board, /panelator identity /, parseIdentity, (i) => i.state === "created", banner, timeouts_s.reset, "identity state=created line");
+  const screen = await expectRead(board, /panelator screen /, parseScreen, (s) => s.source === "boot" && s.state === "none", banner, timeouts_s.reset, "screen source=boot state=none line");
+  const missing = await expectRead(board, /panelator net /, parseNet, (n) => n.config === "missing", banner, timeouts_s.reset, "net config=missing line");
   const up = await expectRead(board, /panelator portal /, parsePortal, (q) => q.state === "up", banner, timeouts_s.reset, "portal state=up line");
   const name = (up.value as { ssid: string }).ssid;
   check(checkBoardName(name), "the portal's ssid is not panelator-<4 hex>");
@@ -156,7 +163,9 @@ async function body(board: Board, start: number): Promise<TestOutcome> {
   const tried = await attempt(board, name, password, up.at, diag);
   checkSecrets(board, start, password);
   if (tried.left.length > 0) return { status: "fail", message: `the harness could not remove what it created: ${tried.left.join(", ")}` };
-  return { status: "pass", message: `portal ssid=${name} qr=ok${diag ? "" : " diag=off"}; ${tried.message}` };
+  // Keep the AC-6 evidence in the test result as well as the (bounded) console log; no dump bytes or QR payload.
+  const evidence = [ready.at, long.at, reset.at, banner, identity.at, screen.at, missing.at, up.at].map((at) => publishable(board.lines()[at]!));
+  return { status: "pass", message: `portal ssid=${name} qr=ok${diag ? "" : " diag=off"}; ${tried.message}\nsteps: ${evidence.join(" | ")} | frame setup=${dump.header.setup} width=${dump.header.width} height=${dump.header.height} qr=ok; secret-check=ok` };
 }
 
 export const portalScreenTests: HilTest[] = [portalScreen];

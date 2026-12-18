@@ -131,6 +131,9 @@ export async function statusWhere(board: Board, from: number, ok: (s: Status) =>
 /** The boot that starts at the first banner from `from` on; its first line. */
 export const bootAfter = (board: Board, from: number, seconds: number): Promise<number> => expectLine(board, /panelator boot /, from, seconds, "boot banner");
 
+/** The exact reset-button write-back boot is consumed before any time test can replace its serial session. */
+export const resetButtonBoot = new WeakMap<Board, { wipedFrom: number; ready: boolean; error?: string }>();
+
 export const results = new WeakMap<Board, Map<string, TestOutcome["status"]>>();
 const test = (name: string, starts: string, last: boolean, body: (board: Board, relay: BoardRelay) => Promise<TestOutcome>): HilTest => ({
   name,
@@ -149,8 +152,20 @@ const test = (name: string, starts: string, last: boolean, body: (board: Board, 
       }
     }
     if (last && board.relay && board.writeNetwork) {
+      const boot = { wipedFrom: board.lines().findLastIndex((l) => /panelator boot /.test(l)), ready: false } as { wipedFrom: number; ready: boolean; error?: string };
+      resetButtonBoot.set(board, boot);
       try {
+        const from = board.lines().length;
         await board.writeNetwork();
+        // This is a prerequisite for portal-screen, not an additional pass/skip condition on reset-button or time-set.
+        try {
+          const banner = await bootAfter(board, from, board.config.timeouts_s.reset);
+          const net = await expectRead(board, /panelator net /, parseNet, () => true, banner, board.config.timeouts_s.reset, "net config line after reset-button's write-back");
+          boot.ready = net.value.config === "ok";
+          if (!boot.ready) boot.error = "reset-button's write-back boot did not read config=ok";
+        } catch (e) {
+          boot.error = e instanceof Error ? e.message : String(e);
+        }
       } catch (e) {
         const message = `the network configuration was not written back, the board is left unprovisioned: ${e instanceof Error ? e.message : String(e)}`;
         outcome = outcome.status === "fail" ? { ...outcome, message: `${outcome.message}\n${message}` } : { status: "fail", message };

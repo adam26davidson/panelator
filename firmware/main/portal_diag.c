@@ -6,10 +6,10 @@
 
 #include "console.h"
 #include "esp_heap_caps.h"
-#include "pc_lines.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "net.h"
+#include "pc_lines.h"
 
 static _Atomic(TaskHandle_t) s_status;
 

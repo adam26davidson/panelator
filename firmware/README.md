@@ -369,7 +369,7 @@ Two variables of `build.sh`, read as `PANELATOR_RELAY_UP_RATE` is and refused be
 - `panelator portal-diag client=<joined|left> aid=<n> stations=<n>` for each station the access point sees associate or leave (from the event handler `net.c` already registers; no address is printed).
 - The WiFi driver's own warning and error lines (`W (<ms>) wifi:…`, `E (<ms>) wifi:…`): the log level of the tag `wifi`, which `net.c` sets to none at start, is warning from the window's opening until the first time the station is given a network to try (the portal's form is submitted), and none for the rest of the boot. It is never raised in a boot whose net line is `config=ok` and never to info, so spec 182 AC-3 holds.
 
-The diagnostics create no task and no timer and allocate nothing from the heap. The lines are formatted by `pc_format_portal_diag_*` in `pc_lines.c` (host-tested) and hold numbers and the two words only.
+The diagnostics create no task and no timer and allocate nothing from the heap. Both opening and periodic heap samples are printed by the existing status task: a task notification wakes its delay for the opening sample without moving the next periodic status deadline. The lines are formatted by `pc_format_portal_diag_*` in `pc_lines.c` (host-tested) and hold numbers and the two words only.
 
 ## The board's time (spec 247)
 

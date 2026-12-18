@@ -53,6 +53,8 @@ export interface Deps {
   tmp?: () => string;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** Serial evidence boundary at activation completion, before cleanup or kernel-log commands can wait. */
+  activationEnded?: () => Promise<void>;
 }
 
 /** Why a join is not tried (spec 280 AC-7 a), or null. */
@@ -83,7 +85,7 @@ export interface Seen {
 function why(args: string[], r: RunResult): string {
   const words = args.filter((a, i) => !a.startsWith("-") && args[i - 1] !== "-f" && args[i - 1] !== "--wait" && args[i - 1] !== "-g");
   const text = (r.stderr.trim() || r.stdout.trim()).replace(/\s*\n\s*/g, " ") || "no error text";
-  return `nmcli ${words.slice(0, words[0] === "device" && words[1] === "wifi" ? 3 : 2).join(" ")} exited ${r.code ?? "without a code"}: ${text}`;
+  return maskMacs(`nmcli ${words.slice(0, words[0] === "device" && words[1] === "wifi" ? 3 : 2).join(" ")} exited ${r.code ?? "without a code"}: ${text}`).replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, "<ip>");
 }
 
 /** Asks the interface for a new scan until the list holds the network (or, with `below`, holds it on a lower frequency), for up to the deadline. */
@@ -91,14 +93,16 @@ export async function scanFor(deps: Deps, ssid: string, below = Infinity): Promi
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const deadline = now() + deps.seconds * 1000;
-  let last = "";
+  let lastFailure: StepError | null = null;
   for (;;) {
     const rescan = ["device", "wifi", "rescan", "ifname", deps.iface];
-    const asked = await deps.run("nmcli", rescan, { timeoutMs: 30_000 });
-    if (asked.code !== 0) return new StepError("scan", why(rescan, asked));
+    const asked = await deps.run("nmcli", rescan, { timeoutMs: Math.max(1, Math.min(30_000, deadline - now())) });
+    // A rescan may be refused because NetworkManager is already scanning: still inspect its list.
+    lastFailure = asked.code !== 0 ? new StepError("scan", why(rescan, asked)) : null;
     const list = ["-t", "-f", "SSID,FREQ,CHAN,SIGNAL", "device", "wifi", "list", "ifname", deps.iface, "--rescan", "no"];
-    const listed = await deps.run("nmcli", list, { timeoutMs: 30_000 });
-    if (listed.code !== 0) return new StepError("scan", why(list, listed));
+    if (now() >= deadline) return lastFailure ?? new Unlisted("scan", `the network was not listed on ${deps.iface} within ${deps.seconds} s`);
+    const listed = await deps.run("nmcli", list, { timeoutMs: Math.max(1, Math.min(30_000, deadline - now())) });
+    if (listed.code !== 0) lastFailure = new StepError("scan", why(list, listed));
     else {
       for (const l of listed.stdout.split("\n")) {
         const [name, freq, chan, signal] = fields(l);
@@ -107,8 +111,8 @@ export async function scanFor(deps: Deps, ssid: string, below = Infinity): Promi
         if (seen.freq < below) return seen;
       }
     }
-    if (now() >= deadline) return new Unlisted("scan", `the network was not listed on ${deps.iface} within ${deps.seconds} s${last ? `; ${last}` : ""}`);
-    await sleep(SCAN_PAUSE_MS);
+    if (now() >= deadline) return lastFailure ?? new Unlisted("scan", `the network was not listed on ${deps.iface} within ${deps.seconds} s`);
+    await sleep(Math.min(SCAN_PAUSE_MS, Math.max(0, deadline - now())));
   }
 }
 
@@ -149,7 +153,12 @@ export async function connectOnce(deps: Deps, spec: ConnectionSpec): Promise<{ e
     const add = await run("nmcli", args, { timeoutMs: 60_000 });
     if (add.code !== 0) throw new StepError("join", why(args, add));
     const up = ["--wait", String(deps.seconds), "connection", "up", "id", name, "ifname", iface, ...(file === null ? [] : ["passwd-file", file])];
-    const r = await run("nmcli", up, { timeoutMs: (deps.seconds + 15) * 1000 });
+    let r: RunResult;
+    try {
+      r = await run("nmcli", up, { timeoutMs: (deps.seconds + 15) * 1000 });
+    } finally {
+      await deps.activationEnded?.();
+    }
     if (r.code !== 0) throw new StepError("join", why(up, r));
   } catch (e) {
     error = e instanceof StepError ? e : new StepError("join", e instanceof Error ? e.message : String(e));

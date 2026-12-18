@@ -171,7 +171,7 @@ export const provisioning = (sha: string) => ({
   button: [
     "panelator button state=held", "panelator button state=released held_ms=3010", setupStatus(sha, 28, "none"),
     "panelator button state=held", "panelator reset source=button nvs=ok storage=ok", banner(sha), `panelator identity state=created key=${KEY}`, screenNone,
-    "panelator tz source=boot state=none zone=- utc_offset_s=0", "panelator portal state=up ssid=panelator-a1b2", "reboot",
+    "panelator tz source=boot state=none zone=- utc_offset_s=0", "panelator portal state=up ssid=panelator-a1b2", "reboot", banner(sha), netLine(),
   ],
   /** The boot after reset-button's write-back, the hold of portal-screen and the portal it brings up (spec 280 AC-6). */
   portal: [
@@ -481,6 +481,8 @@ export interface NmOptions {
   dmesg?: string;
   /** Called when the portal's connection is brought up (the board prints during the join). */
   onPortalUp?: () => void;
+  onProbeUp?: () => void;
+  onPortalDown?: () => void;
 }
 
 /** A fake of nmcli and the kernel's log: records every call, and the mode and content of each password file at its use. */
@@ -524,11 +526,15 @@ export class FakeNm {
         const file = args[pf + 1]!;
         this.files.push({ mode: statSync(file).mode & 0o777, dirMode: statSync(join(file, "..")).mode & 0o777, content: readFileSync(file, "utf8") });
       }
-      if (!name.startsWith("panelator-hil-probe")) o.onPortalUp?.();
+      if (name.startsWith("panelator-hil-probe")) o.onProbeUp?.();
+      else o.onPortalUp?.();
       const error = name.startsWith("panelator-hil-probe") ? o.probeError : o.portalError;
       return error ? fail(error) : ok();
     }
-    if (a === "connection" && b === "down") return ok();
+    if (a === "connection" && b === "down") {
+      if (args.some((arg) => arg.startsWith("panelator-hil-portal"))) o.onPortalDown?.();
+      return ok();
+    }
     if (a === "connection" && b === "delete") {
       if (o.deleteFails) return fail("could not delete");
       this.live.delete(args[args.indexOf("id") + 1]!);
@@ -568,7 +574,7 @@ export const timeBoard = (sha: string, o: { setMs?: number; pastMs?: number; hos
     timeCert: [
       "panelator relay state=connected attempt=1 ms=700", timeLine(pastMs, "UTC", 1), tzLine("relay", "stored", "UTC", 0),
       "panelator relay state=retry attempt=1 error=cert in_ms=1000", "panelator relay state=retry attempt=2 error=cert in_ms=2000",
-      "reboot", banner(sha), "panelator relay state=connected attempt=1 ms=700", timeLine(hostMs, "UTC", 1), "panelator relay state=connected attempt=1 ms=700",
+      "reboot", banner(sha), netLine(), "panelator relay state=connected attempt=1 ms=700", timeLine(hostMs, "UTC", 1), "panelator relay state=connected attempt=1 ms=700",
     ],
   };
 };

@@ -181,7 +181,7 @@ describe("the portal driver and the probe (AC-5, AC-7)", () => {
     const d = deps(nm);
     d.run = async () => ({ code: 7, stdout: "", stderr: "scan refused" });
     const out = await probeAdapter(d, NET);
-    expect(out.outcome).toMatchObject({ kind: "failed", text: expect.stringContaining("nmcli device wifi rescan exited 7: scan refused") });
+    expect(out.outcome).toMatchObject({ kind: "failed", text: expect.stringContaining("nmcli device wifi list exited 7: scan refused") });
     expect(nm.live.size).toBe(0);
   });
 
@@ -243,7 +243,7 @@ describe("the portal driver and the probe (AC-5, AC-7)", () => {
 });
 
 /** The board of portal-screen: its lines are the portal chunk of the fakes with `extra` printed during the join. */
-async function scenario(over: { nm?: NmOptions; extra?: string[]; during?: string[]; noDiag?: boolean; frame?: ReturnType<typeof portalFrame> | null; relay?: boolean; resetButton?: string; host?: string; mutate?: (lines: string[]) => string[] } = {}) {
+async function scenario(over: { nm?: NmOptions; extra?: string[]; during?: string[]; probe?: string[]; after?: string[]; noDiag?: boolean; frame?: ReturnType<typeof portalFrame> | null; relay?: boolean; resetButton?: string; host?: string; mutate?: (lines: string[]) => string[] } = {}) {
   const clock = new FakeClock();
   const portal = provisioning(SHA).portal.filter((l) => l !== "reboot" && !(over.noDiag && l.includes("portal-diag")));
   let lines = [panelLine(), "panelator reset source=button nvs=ok storage=ok", ...portal, ...(over.extra ?? []), `panelator status sha=${SHA} uptime_s=40 resets=0 free_heap=1 free_psram=1 frames=1 late=0 fps=60.00 frame_us_max=1`];
@@ -252,7 +252,11 @@ async function scenario(over: { nm?: NmOptions; extra?: string[]; during?: strin
   serial.frame = over.frame === null ? undefined : (over.frame ?? portalFrame());
   const session = await serial.open("p", { reset: true });
   const log = new Log();
-  const nm = new FakeNm({ device: true, ...over.nm, ...(over.during ? { onPortalUp: () => serial.inject(...over.during!) } : {}) });
+  const nm = new FakeNm({ device: true, ...over.nm,
+    ...(over.during ? { onPortalUp: () => serial.inject(...over.during!) } : {}),
+    ...(over.probe ? { onProbeUp: () => serial.inject(...over.probe!) } : {}),
+    ...(over.after ? { onPortalDown: () => serial.inject(...over.after!) } : {}),
+  });
   let written = 0;
   const board = new LiveBoard(session, clock, log, SHA, config, "interp", undefined, {
     holdBoot: (ms) => session.holdBoot!(ms),
@@ -315,6 +319,20 @@ describe("portal-screen (AC-6, AC-7, AC-8)", () => {
     expect(msg(r)).toContain("client=joined x1 client=left x0");
     expect(msg(r)).toContain("cause=board reason=saw-client");
     expect(msg(r)).toContain("lowest internal=7000 dma=7000 largest=7000");
+    noLeak(published(r));
+  });
+
+  it("excludes probe events, uses the first status after activation, and includes its heap sample", async () => {
+    const st = (n: number) => `panelator status sha=${SHA} uptime_s=${n} resets=0 free_heap=1 free_psram=1 frames=1 late=0 fps=60.00 frame_us_max=1`;
+    const r = await scenario({
+      nm: { portalError: "activation failed" },
+      probe: [st(41), "panelator portal-diag client=joined aid=9 stations=1", "W (1) wifi:probe-only"],
+      during: [st(45), "panelator portal-diag heap internal=600 dma=500 largest=400", st(50), "W (2) wifi:late-join"],
+      after: [st(55), "panelator portal-diag heap internal=0 dma=0 largest=0", "panelator portal-diag client=joined aid=2 stations=1", "W (3) wifi:after-boundary"],
+    });
+    expect(msg(r)).toContain("client=joined x0 client=left x0; driver lines 1 (W (2) wifi:late-join)");
+    expect(msg(r)).toContain("cause=board reason=driver");
+    expect(msg(r)).toContain("lowest internal=0 dma=0 largest=0");
     noLeak(published(r));
   });
 
