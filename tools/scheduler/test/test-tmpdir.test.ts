@@ -13,6 +13,8 @@ afterEach(() => { process.env.TMPDIR = saved; rmSync(outer, { recursive: true, f
 test("this run's temp files live under the run's own root", () => {
   process.env.TMPDIR = saved;
   expect(basename(tmpdir())).toMatch(new RegExp(`^${PREFIX}`));
+  // One setup ran: the directory holding the root is not itself a run's root.
+  expect(basename(dirname(tmpdir()))).not.toMatch(new RegExp(`^${PREFIX}`));
 });
 
 test("a run's temp files, repo pairs included, are gone after its teardown and TMPDIR is restored", () => {
