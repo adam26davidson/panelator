@@ -475,3 +475,64 @@ fn an_externref_in_an_import_or_export_signature_is_refused_naming_it() {
         .to_string();
     assert!(e.contains("pn_update"), "{e}");
 }
+
+/// The witness of spec 286: declaration number k folds k into the number at
+/// address 0 (`n * 5 + k`), and `pn_init` shows the number as the pixel's
+/// red, green and blue. The calls in the table's order leave 194.
+fn witness() -> Wat {
+    let fold = |k: u32| {
+        format!(
+            "(i32.store (i32.const 0) (i32.add (i32.mul (i32.load (i32.const 0)) (i32.const 5)) (i32.const {k})))"
+        )
+    };
+    Wat {
+        imports: DRAW_PIXEL.into(),
+        declare: [fold(1), fold(2), fold(3), fold(4)],
+        init: "(call $draw_pixel (i32.const 0) (i32.const 0)
+                 (i32.or (i32.shl (i32.load (i32.const 0)) (i32.const 8)) (i32.const 255)))"
+            .into(),
+        ..Wat::default()
+    }
+}
+
+#[test]
+fn the_declarations_are_called_in_the_tables_order() {
+    let mut i = witness().load().unwrap();
+    i.init(0, 0).unwrap();
+    // The base 5 digits of the number are the calls made, in order: 194 is 1, 2, 3, 4.
+    let want = (194 << 8) | 255;
+    let got = i.layer().get(0, 0);
+    assert_eq!(
+        got,
+        Some(want),
+        "the pixel is {got:x?}: its number's base 5 digits are the declarations called, in order"
+    );
+}
+
+#[test]
+fn the_document_states_the_order_of_the_four_declarations() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/widget-abi.md");
+    let doc = std::fs::read_to_string(path).unwrap();
+    let section = doc
+        .split_once("\n## Exports\n")
+        .and_then(|(_, rest)| rest.split("\n## ").next())
+        .expect("the section \"Exports\"");
+    let words = section.split_whitespace().collect::<Vec<_>>().join(" ");
+    let exact =
+        "in the order of the table: `pn_abi_version`, `pn_update_hz`, `pn_width`, `pn_height`";
+    assert!(words.contains(exact), "{words}");
+    let names: Vec<&str> = exact.split('`').skip(1).step_by(2).collect();
+    let rows: Vec<&str> = section
+        .lines()
+        .filter(|l| l.starts_with("| `pn_"))
+        .take(4)
+        .map(|l| l.split('`').nth(1).unwrap())
+        .collect();
+    let host: Vec<&str> = panelator_test_host::abi::EXPORTS
+        .iter()
+        .take(4)
+        .map(|f| f.name)
+        .collect();
+    assert_eq!(names, rows);
+    assert_eq!(names, host);
+}

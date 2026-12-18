@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EXPORT_TABLE, IMPORT_TABLE } from "./abi.ts";
+import { DECLARATIONS, EXPORT_TABLE, IMPORT_TABLE } from "./abi.ts";
 import { root } from "./files.ts";
 
 const doc = readFileSync(join(root, "docs", "widget-abi.md"), "utf8");
@@ -37,5 +37,16 @@ describe("the import table", () => {
       "pn_update",
     ]);
     for (const name of Object.keys(EXPORT_TABLE)) expect(doc).toContain(`\`${name}\``);
+  });
+});
+
+describe("the order of the four declarations (spec 286 AC-5)", () => {
+  it("DECLARATIONS is the order the document states", () => {
+    const section = doc.split("\n## Exports\n")[1]?.split("\n## ")[0] ?? "";
+    const words = section.split(/\s+/).join(" ");
+    const m = /in the order of the table: ((?:`pn_\w+`(?:, )?){4})/.exec(words);
+    expect(m, words).not.toBeNull();
+    const names = [...(m as RegExpExecArray)[1]?.matchAll(/`(pn_\w+)`/g) ?? []].map((x) => x[1]);
+    expect(names).toEqual([...DECLARATIONS]);
   });
 });

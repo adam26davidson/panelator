@@ -156,6 +156,20 @@ static void memory_grows_to_four_pages_and_no_further(void) {
   wh_scene_destroy(scene);
 }
 
+static void the_declarations_are_called_in_the_tables_order(void) {
+  const wh_placement_def_t placement = placement_of("declaration-order");
+  wh_scene_t* scene = scene_of(&placement, 1);
+  /* Each declaration folds its number k into the i32 at address 0 (n * 5 + k) and pn_init draws it as the red, green and
+   * blue of pixel (0, 0). The base 5 digits of any other number are the calls made, in order: 194 is 1, 2, 3, 4. */
+  TEST_ASSERT_EQUAL_STRING("ok", wh_error_token(wh_scene_state(scene, 0).error));
+  const uint8_t* px = wh_scene_layer(scene, 0);
+  TEST_ASSERT_EQUAL_UINT8(0, px[0]);
+  TEST_ASSERT_EQUAL_UINT8(0, px[1]);
+  TEST_ASSERT_EQUAL_UINT8(194, px[2]);
+  TEST_ASSERT_EQUAL_UINT8(255, px[3]);
+  wh_scene_destroy(scene);
+}
+
 static void an_out_of_range_argument_traps_and_the_layer_is_not_composed(void) {
   const char* const names[] = {"text-range", "config-range"};
   for (size_t i = 0; i < 2U; i++) {
@@ -353,6 +367,7 @@ int main(void) {
   RUN_TEST(a_huge_initial_memory_is_refused_by_its_rule);
   RUN_TEST(a_memory_without_a_maximum_or_with_one_over_four_pages_is_refused);
   RUN_TEST(memory_grows_to_four_pages_and_no_further);
+  RUN_TEST(the_declarations_are_called_in_the_tables_order);
   RUN_TEST(an_out_of_range_argument_traps_and_the_layer_is_not_composed);
   RUN_TEST(unbounded_recursion_traps_and_the_others_run_on);
   RUN_TEST(a_module_is_held_to_the_platforms_stack_floor);
