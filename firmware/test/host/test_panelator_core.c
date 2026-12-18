@@ -283,6 +283,11 @@ static void test_portal_diag_lines(void) {
   TEST_ASSERT_EQUAL_STRING("panelator portal-diag client=joined aid=1 stations=1", line);
   TEST_ASSERT_GREATER_THAN_INT(0, pc_format_portal_diag_client(line, sizeof line, false, 2U, 0U));
   TEST_ASSERT_EQUAL_STRING("panelator portal-diag client=left aid=2 stations=0", line);
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_portal_diag_alloc(line, sizeof line, 3U, 24U, 4096U, 0x00001c0aU));
+  TEST_ASSERT_EQUAL_STRING("panelator portal-diag alloc refused=3 min=24 max=4096 caps=00001c0a", line);
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_portal_diag_alloc(line, sizeof line, 1U, 0U, 4294967295U, 0xABCDEF01U));
+  TEST_ASSERT_EQUAL_STRING("panelator portal-diag alloc refused=1 min=0 max=4294967295 caps=abcdef01", line);
+  TEST_ASSERT_EQUAL_INT(-1, pc_format_portal_diag_alloc(line, 20, 1U, 2U, 3U, 4U));
   TEST_ASSERT_EQUAL_INT(-1, pc_format_portal_diag_heap(line, 20, 1U, 2U, 3U));
   TEST_ASSERT_EQUAL_INT(-1, pc_format_portal_diag_client(line, 20, true, 1U, 1U));
 }

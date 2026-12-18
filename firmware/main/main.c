@@ -288,6 +288,9 @@ static bool start_panel(void) {
 }
 
 void app_main(void) {
+#if CONFIG_PANELATOR_PORTAL_DIAG
+  portal_diag_alloc_start(); /* before anything allocates, so the first alloc line covers the boot (spec 294 AC-1) */
+#endif
   const pc_reset_reason_t reason = map_reset_reason(esp_reset_reason());
 
   uint32_t flash_bytes = 0;
