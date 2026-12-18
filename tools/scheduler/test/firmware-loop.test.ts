@@ -86,6 +86,32 @@ describe("the loop with firmware (spec 070)", () => {
     expect(selectEligible([{ ...issue(7), author: "b", labelEvents: [], labels: ["validated"], createdAt: "", number: 7 } as never], held).eligible).toEqual([]);
   }, 60_000);
 
+  describe("an open firmware PR keeps its issue off the shortlist only when the App or the maintainer opened it (spec 297 AC-4)", () => {
+    const prWorld = (login: (w: { deps: { cfg: { app: { bot_login: string } } } }) => string, headRepo: number) => {
+      const asked: string[] = [];
+      let who = () => "";
+      const routesFor: Route[] = [
+        { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: [{ number: 50, user: { login: who() }, head: { ref: "issue-7", repo: { id: headRepo } }, base: { repo: { id: 1 } } }] }) },
+        { method: "GET", path: /^\/repos\/o\/r\/pulls\/50\/files$/, reply: (_m, _b, u) => (asked.push(u.pathname), { body: [{ filename: "firmware/main/app_main.c", status: "modified" }] }) },
+      ];
+      return world(spec, routesFor).then((w) => { who = () => login(w); return { w, asked }; });
+    };
+    it("claims the issue at once when the PR is from a fork and another account", async () => {
+      const { w, asked } = await prWorld(() => "stranger", 2);
+      await applyResult(w.paths, new Date(), new Date(), hilResult("bricked"), { check_run_id: 1, pr: null });
+      expect((await w.tick()).claimed).toEqual([7]);
+      expect(asked).toEqual([]);
+    }, 60_000);
+    it("claims nothing while the App's PR from a branch of this repository is open, and claims after the board is back", async () => {
+      const { w, asked } = await prWorld((x) => x.deps.cfg.app.bot_login, 1);
+      await applyResult(w.paths, new Date(), new Date(), hilResult("bricked"), { check_run_id: 1, pr: null });
+      expect((await w.tick()).claimed).toEqual([]);
+      expect(asked).toEqual(["/repos/o/r/pulls/50/files"]);
+      await confirmBoardBack(w.paths, new Date());
+      expect((await w.tick()).claimed).toEqual([7]);
+    }, 60_000);
+  });
+
   it("resumes a board block when the board is ok or unknown, not while bricked", async () => {
     const w = await world(spec, [{ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: [] }) }]);
     const state = { ...initialChainState(7), stage: "blocked" as const, pr: { number: 9, head_sha: "h" } };
