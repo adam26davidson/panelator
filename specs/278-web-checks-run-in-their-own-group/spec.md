@@ -436,7 +436,7 @@ cores.
   replaces the run by hand that this spec first asked for: no check of
   AC-6 needs the web checks to run.
 
-- AC-10. **One temp root for each run, directly in the host's temp
+- AC-10. Amended by [292-test-ticks-sweep-a-directory-of-their-own](../292-test-ticks-sweep-a-directory-of-their-own/spec.md) AC-1: the setup also makes a directory `harness-tmp` in the root and sets `CLAUDE_CODE_TMPDIR` to it for the run, which teardown restores, so the setup's file and the two tests of `tools/scheduler/test/test-tmpdir.test.ts` that check the root and the teardown change. **One temp root for each run, directly in the host's temp
   directory.** Given any run of the root configuration that runs a test
   file (a whole run; `vitest run web/checks.test.ts`;
   `vitest run --project tests --project web web/checks.test.ts`; a run of
