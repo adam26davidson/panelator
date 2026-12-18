@@ -51,8 +51,9 @@ describe("collisions", () => {
 });
 
 describe("holders", () => {
+  const asked: string[][] = [];
   const deps = (prs: { number: number; added: string[] }[], claims: Claim[], paused: Claim[] = [], blocked: Claim[] = []) => ({
-    repoDir: "r", paths: {} as never, gh: { openPullRequestsAddedFiles: async () => prs }, listClaims: async () => claims,
+    repoDir: "r", paths: {} as never, gh: { openPullRequestsAddedFiles: async (a: string[]) => { asked.push(a); return prs; } }, authors: ["app[bot]", "maint"], listClaims: async () => claims,
     listPaused: async () => paused as never, listBlocked: async () => blocked as never,
     mainFiles: async () => ["specs/064-a/spec.md", "docs/decisions/0010-a.md", "docs/charter.md"],
   });
@@ -65,11 +66,23 @@ describe("holders", () => {
   it("skips the run's own pull requests", async () => {
     expect(await holders(deps([{ number: 5, added: ["specs/065-h/spec.md"] }], []), 2, [5])).toEqual([h("spec", 64, "specs/064-a"), h("adr", 10, "docs/decisions/0010-a.md")]);
   });
+  it("lists pull requests for the deps' trusted logins only; an outside PR holds no number (spec 297 AC-3)", async () => {
+    asked.length = 0;
+    // The listing drops an outside PR (a spec 999 and an ADR 0006), so what it returns holds.
+    const got = await holders(deps([], []), 2);
+    expect(asked).toEqual([["app[bot]", "maint"]]);
+    expect(nextFree(got, "spec")).toBe(65);
+    expect(nextFree(got, "adr")).toBe(1);
+    expect(collisions(["specs/065-mine/spec.md", "docs/decisions/0001-mine.md"], got)).toEqual([]);
+    const kept = await holders(deps([{ number: 5, added: ["specs/065-hand/spec.md"] }], []), 2);
+    expect(nextFree(kept, "spec")).toBe(66);
+    expect(collisions(["specs/065-x/spec.md"], kept)[0].holder).toBe("PR #5");
+  });
 });
 
 describe("holders of paused and blocked chains (spec 251 AC-1)", () => {
   const mk = (paused: Claim[], blocked: Claim[], over: Partial<Record<string, unknown>> = {}) => ({
-    repoDir: "r", paths: {} as never, gh: { openPullRequestsAddedFiles: async () => [] }, listClaims: async () => [],
+    repoDir: "r", paths: {} as never, gh: { openPullRequestsAddedFiles: async () => [] }, authors: ["app[bot]", "maint"], listClaims: async () => [],
     listPaused: async () => paused as never, listBlocked: async () => blocked as never,
     mainFiles: async () => ["specs/064-a/spec.md"], ...over,
   });
