@@ -135,6 +135,7 @@ export async function writeNvsImage(
   chmodSync(dir, 0o700);
   writeFileSync(join(dir, CA_COPY), values.ca, { mode: 0o600 });
   writeFileSync(csv, netCsv(values, CA_COPY), { mode: 0o600 });
+  rmSync(join(dir, NVS_BIN), { force: true }); // an image left by a call that failed
   try {
     const made = await generator.generate(dir, NVS_CSV, NVS_BIN, size);
     // The generator's output is not passed on: its errors can quote a row of the CSV.
