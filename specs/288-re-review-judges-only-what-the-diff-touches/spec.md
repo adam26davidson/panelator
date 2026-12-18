@@ -49,9 +49,14 @@ which are still objects in the repository.
 - The nine records name 99 criteria. The nine re-review results hold 101
   entries (two re-reviews added a criterion the record did not name), 6 of
   them carried. The design's 101 is the second number.
-- All 270 evidence items in the nine records carry a line or a line range;
-  none names a whole file. 79 of the 270 name a file the pull request does
-  not change (another spec, a source file, `specs/README.md`).
+- Across all 99 criteria in the nine records there are 348 evidence items:
+  337 carry a line or a line range and 11 are `pr-description` or `ci`;
+  none names a whole file. 79 of those 337 line-ranged items name a file the
+  pull request does not change (another spec, a source file,
+  `specs/README.md`). The 270 items counted by the carry-eligibility replay
+  are only those in the 82 criteria left after excluding `not_met`
+  criteria, criteria cited by an earlier finding and criteria with
+  `pr-description` or `ci` evidence; they are not the full inventory.
 - Under spec 228's rule (the evidence names a path the diff since touches) 13
   of the 99 could have been carried.
 - Under the rule of this spec (AC-1: a hunk within 3 lines of the evidence's
@@ -101,8 +106,9 @@ of #540 read sixteen, of #541 fourteen), so the reading is real.
 The record gains no new field. What it already holds is enough, once the
 driver uses it:
 
-1. The record's evidence already names those files by line: 79 of the 270
-   evidence items are in files the pull request does not change. That is what
+1. The record's evidence already names those files by line: across all 99
+   recorded criteria, 79 of the 337 line-ranged evidence items are in files
+   the pull request does not change. That is what
    the first review established about them in a form the driver can check.
 2. The driver's test of AC-1 covers every path the evidence names, not only
    the pull request's files. So the input says, per criterion, that the lines
