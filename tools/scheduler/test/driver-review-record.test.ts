@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { step } from "../src/chain/driver.ts";
-import { writeClaim, type ReviewRecord } from "../src/state/claims.ts";
+import { writeClaim, type Claim, type ReviewRecord } from "../src/state/claims.ts";
 import { openIndex } from "../src/events/index.ts";
-import { at, commitIn, inputOf, plan, setup, rateLimited } from "./helpers/driver-harness.ts";
+import { at, commitIn, ghRoutes, inputOf, plan, setup, rateLimited, spec, type Scripted } from "./helpers/driver-harness.ts";
+import { git, withTopDesign } from "./helpers/repo-pair.ts";
 
 // Spec 228: the review record kept on the claim, handed to the next normal review and checked.
 const E = (criterion: string, judged: "met" | "not_met" | "not_applicable" = "met", evidence: string[] = ["a.txt:1"], carried = false) => ({ criterion, judged, evidence, carried });
@@ -27,6 +28,107 @@ async function world(results: (sha: string) => Record<string, unknown[]>, files:
 }
 const withEarlier = (r: ReturnType<typeof res>, e: { finding: number; settled: boolean }[] = [{ finding: 1, settled: true }]) => ({ ...r, earlier_findings: e });
 const good = [E("AC-1", "met", ["a.txt:1"], true), E("AC-2", "met", ["work.txt:1"]), E("AC-3", "not_applicable", [], true)];
+
+describe("driver: spec-PR evidence lines (spec 288)", () => {
+  const path = "specs/010-thing/spec.md";
+  const prefix = spec.endsWith("\n") ? spec : `${spec}\n`;
+  const offset = prefix.split("\n").length - 1;
+  const line = (n: number) => offset + n;
+  const original = Array.from({ length: 140 }, (_, i) => `paragraph line ${i + 1}`);
+  const firstFix = [...original];
+  firstFix[39] = "fixed criterion two";
+  firstFix.splice(90, 0, "added one", "added two", "added three", "added four");
+  const text = (body: string[]) => `${prefix}${body.join("\n")}\n`;
+  const entries = [
+    E("AC-1", "met", [`${path}:${line(10)}-${line(12)}`]),
+    E("AC-2", "met", [`${path}:${line(40)}-${line(42)}`]),
+    E("AC-3", "met", [`${path}:${line(80)}-${line(82)}`, "docs/top.md:1-3"]),
+    E("AC-4", "met", [`${path}:${line(120)}`]),
+  ];
+  // Deliberately wrong evidence in the carried result: only the claim record is canonicalized.
+  const returned = [E("AC-1", "met", ["ci"], true), E("AC-2", "met", [`${path}:${line(40)}`]), E("AC-3", "met", ["pr-description"], true), E("AC-4", "met", [`${path}:1`], true)];
+  const canonical = [E("AC-1", "met", entries[0]!.evidence, true), returned[1], E("AC-3", "met", entries[2]!.evidence, true), E("AC-4", "met", [`${path}:${line(124)}`], true)];
+
+  async function specWorld(results: Scripted[]) {
+    let reviewed = "", current = "";
+    const w = await setup(() => ({ review: results }), (sha) => {
+      current = sha;
+      return ghRoutes(sha, { headRef: "spec-7", prs: { 9: { headRef: "spec-7", head: () => current } } });
+    }, (_p, wt) => {
+      git(wt, "checkout", "-qb", "spec-7");
+      reviewed = commitIn(wt, { [path]: text(original) }, "spec PR reviewed");
+      commitIn(wt, { [path]: text(firstFix) }, "fix one criterion and insert four lines");
+    }, withTopDesign({ "a.txt": "a\n", [path]: spec }, path));
+    const logs: Record<string, unknown>[] = [];
+    w.deps.log = (r) => { logs.push(r); };
+    const record: ReviewRecord = { pr: 9, head_sha: reviewed, profile: "spec", run_id: "7-review-original", verdict: "approve", findings_on_pr: [], criteria: entries };
+    const claim = (rec = record, head = current, attempt = 1) => at(w.claim, { stage: "review", track: "spec", attempt, pr: { number: 9, head_sha: head } }, { review_record: rec });
+    const run = async (c: Claim) => { await writeClaim(w.paths, c); return step(w.deps, c); };
+    const fix = (body: string[]) => { current = commitIn(w.claim.worktree, { [path]: text(body) }, "second fix at mapped evidence"); return current; };
+    return { ...w, logs, reviewed, record, claim, run, fix };
+  }
+
+  it("hands three carries on one spec file, accepts them, and checks their mapped evidence on a third review", async () => {
+    const third = [E("AC-1", "met", ["ci"], true), E("AC-2", "met", ["ci"], true), E("AC-3", "met", ["ci"], true), E("AC-4", "met", [`${path}:${line(127)}`])];
+    const w = await specWorld([res(returned), res(third)]);
+    const first = await w.run(w.claim());
+    const input = inputOf(w.paths, "7-review-1-");
+    expect(input.profile_instructions).toMatch(/^Spec profile\./);
+    expect(input.re_review).toContain([
+      "Per criterion:",
+      `AC-1: may carry ${JSON.stringify(entries[0]!.evidence)}`,
+      `AC-2: judge again (${entries[1]!.evidence[0]} changed)`,
+      `AC-3: may carry ${JSON.stringify(entries[2]!.evidence)}`,
+      `AC-4: may carry ["${path}:${line(124)}"]`,
+    ].join("\n"));
+    expect(w.logs).toContainEqual(expect.objectContaining({ kind: "review-record", handed: true, criteria: 4, may_carry: 3, paths: [path] }));
+    expect(first.claim.review_record?.criteria).toEqual(canonical);
+    expect(first.claim.review_record?.head_sha).toBe(w.sha);
+    expect(first.claim.state.history.join("\n")).not.toContain("review: re-review");
+    const kept = first.claim.review_record!;
+    const body = [...firstFix];
+    // More than three lines from the original evidence, within three of the mapped line.
+    body[126] = "third review must judge criterion four again";
+    const head = w.fix(body);
+    const next = await w.run(w.claim(kept, head, 2));
+    expect(inputOf(w.paths, "7-review-2-").re_review).toContain(`AC-4: judge again (${path}:${line(124)} changed)`);
+    expect(w.logs.filter((r) => r.kind === "review-record").at(-1)).toMatchObject({ criteria: 4, may_carry: 3, from_run_id: kept.run_id });
+    expect(next.claim.review_record?.head_sha).toBe(head);
+    expect(next.claim.review_record?.criteria[0]?.evidence).toEqual(entries[0]!.evidence);
+    expect(next.claim.state.history.join("\n")).not.toContain("review: re-review");
+    // The run's result file is kept as returned, not rewritten to the claim's evidence.
+    const runId = kept.run_id;
+    expect(JSON.parse(readFileSync(`${w.paths.runs}/${runId}/result.json`, "utf8")).criteria).toEqual(returned);
+  }, 60_000);
+
+  it.each([false, true])("refuses touched carries and changed judgements (kept run: %s)", async (kept) => {
+    for (const [criterion, bad, reason] of [
+      ["AC-2", E("AC-2", "met", ["a.txt:1"], true), `${entries[1]!.evidence[0]} changed`],
+      ["AC-1", E("AC-1", "not_applicable", [], true), "judged differs"],
+    ] as const) {
+      const criteria = returned.map((e) => e.criterion === criterion ? bad : e);
+      const result = res(criteria);
+      const w = await specWorld([result]);
+      const c = w.claim();
+      if (kept) c.stageRun = { stage: "review", attempt: c.state.attempt, run_id: "7-review-kept", result: result as never, start: w.sha, security: false, sensitive: false };
+      const r = await w.run(c);
+      expect(r.claim.review_record).toBeUndefined();
+      expect(r.claim.state.history.join("\n")).toContain(`review: re-review carries ${criterion},`);
+      expect(r.claim.state.history.join("\n")).toContain(reason);
+      if (kept) expect(w.adapter.ran).toHaveLength(0);
+    }
+  }, 60_000);
+
+  it("normalizes an accepted kept run with the same mapped evidence as a fresh run", async () => {
+    const w = await specWorld([]);
+    const c = w.claim();
+    c.stageRun = { stage: "review", attempt: c.state.attempt, run_id: "7-review-kept", result: res(returned) as never, start: w.sha, security: false, sensitive: false };
+    const r = await w.run(c);
+    expect(w.adapter.ran).toHaveLength(0);
+    expect(r.claim.review_record?.criteria).toEqual(canonical);
+    expect(r.claim.review_record?.run_id).toBe("7-review-kept");
+  }, 60_000);
+});
 
 describe("driver: the review record (spec 228)", () => {
   it("keeps the normal review's record on the claim, replaces it, and removes it for a result without criteria (AC-3)", async () => {
