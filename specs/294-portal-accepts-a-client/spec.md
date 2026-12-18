@@ -182,10 +182,8 @@ portal-diag heap internal=<n> dma=<n> largest=<n>`) are spec 280's. *D* is
   - leaves WiFi able to start and the relay able to hold its connection,
     as the existing tests check.
 
-  A defect of spec 235's build, other than memory, that keeps (a) or (b)
-  from holding for the rig's client is corrected here too, in the files
-  section 4 lists, when the correction changes no criterion of spec 235;
-  any other defect the work meets is a finding with its lines.
+  Any defect the work meets other than the cause this criterion corrects
+  is a finding with its lines, and is not corrected here.
 
 **The harness**
 
