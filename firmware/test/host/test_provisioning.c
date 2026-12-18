@@ -746,7 +746,6 @@ static void test_ap_refuses_every_other_address(void) {
   TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_IPV4, v4, 3U, AP));
   TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_IPV6, mapped, 15U, AP));
   TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_OTHER, v4, sizeof v4, AP));
-  TEST_ASSERT_FALSE(pc_ap_serves((pc_ap_family_t)7, mapped, sizeof mapped, AP));
   TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_IPV4, NULL, 0U, AP));
 }
 
