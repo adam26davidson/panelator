@@ -45,7 +45,7 @@ AssertionError: expected { issue: { number: 7, …(2) }, …(8) } to match objec
 --
 ```
 
-(The received spec number was 1000, the next after 999.) After the change both tests pass:
+(The assertion fails on main because the reservation moved past 999; the received number was not captured in this excerpt.) After the change both tests pass:
 firmware.test.ts "holds exactly issues 1 to 4" (bricked and absent) and driver-2.test.ts "an outside PR holds no number".
 
 ## To check after the merge
