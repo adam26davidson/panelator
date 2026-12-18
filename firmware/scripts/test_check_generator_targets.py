@@ -46,6 +46,21 @@ class Refuses(unittest.TestCase):
         self.assertIn("g1", b[0])
         self.assertIn("g2", b[0])
 
+    def test_two_custom_targets_with_target_sources(self):
+        # The target's type does not depend on which call supplies its sources,
+        # or on whether its declaration precedes target_sources.
+        for declaration in ("add_custom_target(g2)\n", ""):
+            with self.subTest(declared_first=bool(declaration)):
+                body = ("add_custom_target(g1 DEPENDS ${G})\n" + declaration
+                        + "target_sources(g2 PRIVATE ${G})\n"
+                        + ("" if declaration else "add_custom_target(g2)\n")
+                        + "add_dependencies(g2 g1)\n")
+                generators, found = analyse(GEN + body)
+                self.assertEqual(generators[0]["custom"], {"g1", "g2"})
+                self.assertEqual(len(found), 1)
+                for word in ("g_generated.c", "g1", "g2"):
+                    self.assertIn(word, found[0])
+
     def test_5_second_executable_gives_the_path(self):
         b = breaks("add_executable(ta a.c ${G})\nadd_executable(tb b.c ${CMAKE_BINARY_DIR}/g_generated.c)\n")
         self.assertEqual(len(b), 1)
@@ -102,6 +117,20 @@ class VariableExpansion(unittest.TestCase):
                 definitions = "set(G0 /g.c)\n" + "".join(
                     "set(G%d ${G%d})\n" % (i, i - 1) for i in range(1, depth + 1))
                 self.assert_two_carriers(definitions, "${G%d}" % depth)
+
+    def test_nested_defined_reference(self):
+        self.assert_two_carriers("set(SELECT G)\nset(G /g.c)\n", "${${SELECT}}")
+        self.assert_two_carriers("set(SELECT INNER)\nset(INNER G)\nset(G /g.c)\n",
+                                 "${${${SELECT}}}")
+
+    def test_explicit_empty_value(self):
+        self.assert_two_carriers('set(BASE "")\nset(G ${BASE}/g.c)\n', "${G}")
+        self.assert_two_carriers('set(BASE "")\n', "${BASE}/g.c")
+
+    def test_nested_reference_cycles_terminate(self):
+        variables = {"SELECT": "G", "G": "${${SELECT}}"}
+        self.assertEqual(substitute("${${SELECT}}", variables), "${G}")
+        self.assertEqual(substitute("${${UNKNOWN}}", variables), "${${UNKNOWN}}")
 
     def test_unknown_reference_stays_as_text(self):
         self.assertEqual(substitute("${G}/g.c", {"G": "${UNKNOWN}"}), "${UNKNOWN}/g.c")

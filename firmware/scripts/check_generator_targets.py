@@ -37,17 +37,19 @@ def strip_comments(text):
 
 
 def split_args(body):
-    args, cur, quoted = [], "", False
+    args, cur, quoted, started = [], "", False, False
     for ch in body:
         if ch == '"':
             quoted = not quoted
+            started = True
         elif ch.isspace() and not quoted:
-            if cur:
+            if started:
                 args.append(cur)
-            cur = ""
+            cur, started = "", False
         else:
             cur += ch
-    if cur:
+            started = True
+    if started:
         args.append(cur)
     return args
 
@@ -81,23 +83,47 @@ def substitute(name, variables):
     resolve completely, while even cycles that grow their value terminate.
     An explicit stack also avoids Python's recursion limit for long chains.
     """
-    reference = re.compile(r"\$\{([^{}]+)\}")
-    pending = [(name, frozenset())]
+    # Evaluate a reference's name before looking it up: ${${SELECT}}
+    # first resolves SELECT, then the variable whose name it supplied.
+    pending = [("text", name, frozenset())]
     result = []
     while pending:
-        text, active = pending.pop()
-        match = reference.search(text)
-        if not match:
+        operation, text, active = pending.pop()
+        if operation == "join":
+            suffix, value, prefix = result.pop(), result.pop(), result.pop()
+            result.append(prefix + value + suffix)
+            continue
+        if operation == "lookup":
+            variable = result.pop()
+            if variable in variables and variable not in active:
+                pending.append(("text", variables[variable], active | {variable}))
+            else:
+                result.append("${" + variable + "}")
+            continue
+        start = text.find("${")
+        if start == -1:
             result.append(text)
             continue
-        result.append(text[:match.start()])
-        pending.append((text[match.end():], active))
-        variable = match.group(1)
-        if variable in variables and variable not in active:
-            pending.append((variables[variable], active | {variable}))
-        else:
-            result.append(match.group(0))
-    return "".join(result)
+        depth, end = 1, start + 2
+        while end < len(text) and depth:
+            if text.startswith("${", end):
+                depth += 1
+                end += 2
+            else:
+                if text[end] == "}":
+                    depth -= 1
+                end += 1
+        if depth:
+            result.append(text)
+            continue
+        result.append(text[:start])
+        pending.extend([
+            ("join", "", active),
+            ("text", text[end:], active),
+            ("lookup", "", active),
+            ("text", text[start + 2:end - 1], active),
+        ])
+    return result[0]
 
 
 def after(args, keyword):
@@ -125,23 +151,24 @@ def analyse(text):
         if name == "add_custom_command" and "OUTPUT" in args:
             generators.append({"files": [sub(f) for f in after(args, "OUTPUT")], "carriers": set(), "custom": set()})
     deps = {}
+    custom_targets = set()
     for name, args in calls:
         if name == "add_dependencies" and args:
             deps.setdefault(args[0], set()).update(args[1:])
-    for name, args in calls:
-        if name in ("add_library", "add_executable") and args:
-            target, named, custom = args[0], args[1:], False
-        elif name == "target_sources" and args:
-            target, named, custom = args[0], args[1:], False
         elif name == "add_custom_target" and args:
-            target, named, custom = args[0], after(args, "DEPENDS"), True
+            custom_targets.add(args[0])
+    for name, args in calls:
+        if name in ("add_library", "add_executable", "target_sources") and args:
+            target, named = args[0], args[1:]
+        elif name == "add_custom_target" and args:
+            target, named = args[0], after(args, "DEPENDS")
         else:
             continue
         named = {sub(a) for a in named if a not in SOURCE_SKIP}
         for g in generators:
             if named & set(g["files"]):
                 g["carriers"].add(target)
-                if custom:
+                if target in custom_targets:
                     g["custom"].add(target)
     breaks = []
     for g in generators:
