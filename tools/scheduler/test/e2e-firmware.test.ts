@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadConfig, defaultConfigPath } from "../src/config.ts";
 import { confirmBoardBack, readBoard } from "../src/firmware/board.ts";
@@ -8,7 +9,7 @@ import { readReleases } from "../src/firmware/releases.ts";
 import type { StageRun } from "../src/adapters/types.ts";
 import type { HilCheckRun, WorkflowRun } from "../src/github/types.ts";
 import { listBlocked } from "../src/state/blocked.ts";
-import { APPROVE, PLAN, agents, expectSettled, recordWorlds, repoFiles, specOf } from "./helpers/e2e-chain.ts";
+import { APPROVE, PLAN, agents, expectSettled, kinds, recordWorlds, repoFiles, specOf } from "./helpers/e2e-chain.ts";
 import { chainWorld, type ChainWorld } from "./helpers/e2e-routes.ts";
 import { HIL_WORKFLOW, hilRoutes, workflowRun } from "./helpers/firmware.ts";
 import { hilRun } from "./helpers/hil.ts";
@@ -63,8 +64,6 @@ describe("end to end: firmware (spec 070)", () => {
   it("rebases a PR cut before main gained the HIL workflow, with no block (spec 293 AC-6)", async () => {
     const { w, hil, onPr } = await world({ workflow: false, mainGains: { [HIL_WORKFLOW]: "name: hil\n" } });
     hil.runs = onPr(() => [hilRun(11, "pass")]);
-    const logged: Record<string, unknown>[] = [];
-    w.deps.log = (r) => void logged.push(r);
     for (let n = 0; n < 6 && w.mergeRequests.length === 0; n++) {
       await w.tick();
       expect(await listBlocked(w.paths)).toEqual([]);
@@ -72,7 +71,9 @@ describe("end to end: firmware (spec 070)", () => {
     }
     await expectSettled(w);
     expect(w.mergeRequests).toEqual([9]);
-    expect(logged.filter((l) => l.kind === "hil-workflow-behind")).toHaveLength(1);
+    expect(kinds(w, "hil-workflow-behind")).toHaveLength(1);
+    // The ledger keeps `blocks` only once a block has been counted, so absent is 0.
+    expect(JSON.parse(readFileSync(join(w.paths.escalations, "7.json"), "utf8")).blocks ?? 0).toBe(0);
   }, 120_000);
 
   it("does not end the wait for the HIL workflow by age (spec 125 AC-2, AC-8)", async () => {
