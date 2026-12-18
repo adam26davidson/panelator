@@ -289,7 +289,7 @@ the one test board, with its state in `board.json` (AC-4).
   HIL result has been read and asserts `hil` and `soak` are set from it.
   *(agent's call: derived, not accumulated, so the order of publication
   and result cannot lose a result; review of the first implementation.)*
-- AC-10. **Promotion is automatic under these criteria, and only these.**
+- AC-10. Amended by [296-stable-release-supersedes-older-betas](../296-stable-release-supersedes-older-betas/spec.md) AC-1: criterion 5 `latest` is also false when a stable release, however it became stable, descends from this one. Amended by [296-stable-release-supersedes-older-betas](../296-stable-release-supersedes-older-betas/spec.md) AC-2: at every tick a beta release that a stable release descends from is recorded `superseded`, also when that release was published as stable by hand. Amended by [296-stable-release-supersedes-older-betas](../296-stable-release-supersedes-older-betas/spec.md) AC-3: the scheduler promotes, and tries a failed release edit again, only at a tick whose read step of AC-8 and AC-9 ran and did not fail. **Promotion is automatic under these criteria, and only these.**
   Given `firmware.promotion_enabled` is true and a beta release for which
   all of the following hold at a tick, then the scheduler promotes it: it
   edits the release through the App to clear the prerelease flag, then
