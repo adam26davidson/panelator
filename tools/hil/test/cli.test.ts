@@ -7,6 +7,9 @@ import { schemaErrors, type HilResult } from "../src/result.ts";
 import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile, FakeNm, okRequests, portalFrame, PORTAL_PASSWORD, NET } from "./fakes.ts";
 import { storeLastGood } from "../src/last-good.ts";
 
+// The cli has no seam for the portal-join requests: the real ones would open sockets to 192.168.4.1.
+vi.mock("../src/portal.ts", async (orig) => ({ ...(await orig<typeof import("../src/portal.ts")>()), portalRequests: (await import("./fakes.ts")).okRequests }));
+
 interface Req { method: string; url: string; body: any; auth: string | null }
 
 function setup(scripts: string[][], env: Record<string, string> = {}) {
@@ -38,7 +41,7 @@ function setup(scripts: string[][], env: Record<string, string> = {}) {
       GITHUB_REF: "refs/pull/1/merge", PANELATOR_HIL_CACHE: join(dir, "cache"), PANELATOR_HIL_NET: netFile(), ...env,
     },
     fetch: fakeFetch, hardware: { flasher, serial }, clock, out: (l) => out.push(l), nvs: new FakeNvs(), relayRig: () => new FakeRelay(),
-    commands: new FakeNm({ device: true, onPortalUp: () => serial.inject("panelator portal-diag client=joined aid=1 stations=1") }).run, requests: okRequests, listPorts: () => ["usb-1a86_USB_Serial-if00-port0"], portExists: () => true, isAlive: () => true,
+    commands: new FakeNm({ device: true, onPortalUp: () => serial.inject("panelator portal-diag client=joined aid=1 stations=1") }).run, listPorts: () => ["usb-1a86_USB_Serial-if00-port0"], portExists: () => true, isAlive: () => true,
   };
   const flags = ["--sha", SHA, "--result", join(dir, "hil-result.json"), "--state", join(dir, "check-run.json")];
   return { dir, deps, flasher, serial, reqs, out, flags, sleeps, patches, clock };
