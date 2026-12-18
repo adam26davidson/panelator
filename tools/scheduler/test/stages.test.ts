@@ -567,7 +567,7 @@ describe("the pull request's diff (spec 300)", () => {
     for (const name of ["{{pr_files}}", "{{pr_diff_path}}"]) {
       expect(t.split(name)).toHaveLength(2);
       expect(t.indexOf(name)).toBeGreaterThan(t.indexOf("{{pr_body}}"));
-      expect(t.indexOf(name)).toBeLessThan(t.indexOf("CI summary"));
+      expect(t.indexOf(name)).toBeLessThan(t.indexOf("CI summary (each"));
     }
   });
   it("adds one line to the reply and cut-resume prompts only when a path is given (AC-7)", () => {
