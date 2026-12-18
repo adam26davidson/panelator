@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { openIndex } from "../src/events/index.ts";
 import { applyResult, confirmBoardBack, readBoard } from "../src/firmware/board.ts";
 import { criteria, demoteByHand, promoteByHand } from "../src/firmware/promote.ts";
 import { derive, readReleases, writeReleases, type FirmwareRelease } from "../src/firmware/releases.ts";
@@ -261,14 +262,19 @@ describe("a stable release supersedes the older beta builds (spec 296)", () => {
     w.publish("firmware-v1", older);
     w.publish("firmware-v2", newer, false);
     ready(w, older, 1);
-    await w.tick();
+    const first = await w.tick();
     const rec = await readReleases(w.paths);
     expect(rec[0]).toMatchObject({ channel: "beta", promoted_by: "superseded" });
     expect(rec[1]).toMatchObject({ channel: "stable", promoted_at: null, promoted_by: null });
     expect(w.edits).toEqual([]);
+    expect(first.firmware).toEqual({ stable: "firmware-v2", next: null });
     const info = await w.tick();
     expect(info.firmware).toEqual({ stable: "firmware-v2", next: null });
     expect(w.edits).toEqual([]);
+    const db = openIndex(w.paths);
+    const promoted = db.prepare("SELECT id FROM events WHERE kind = 'firmware.promoted'").all();
+    db.close();
+    expect(promoted).toEqual([]);
     expect(logged(w.paths.serviceLog).filter((l) => l.kind === "firmware-superseded")).toEqual([expect.objectContaining({ kind: "firmware-superseded", tag: "firmware-v1", by: "firmware-v2" })]);
   }, 90_000);
 
