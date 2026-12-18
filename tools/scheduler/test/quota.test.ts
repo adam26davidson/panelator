@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -256,7 +256,8 @@ describe("the quota book", () => {
     // Two windows that held $45 before the limit, then a third at $40.88 with review estimate $2.90.
     const paths = setup(); await ensureStateDirs(paths);
     for (const [start, reset] of [["2026-10-28T06:00:00Z", "11am"], ["2026-10-28T12:00:00Z", "5pm"]]) {
-      await observeRun(paths, usage({ cost_usd: 45, started_at: start }), ok, at(start));
+      // Spec 289: the spend-building runs are another stage, so the review history stays the three $2.90 runs.
+      await observeRun(paths, usage({ stage: "fix", model: "claude-sonnet-5-5", cost_usd: 45, started_at: start }), ok, at(start));
       await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: start }), SESS(reset), at(start));
     }
     for (let i = 0; i < 3; i++) await observeRun(paths, usage({ cost_usd: 2.9, started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
@@ -283,7 +284,7 @@ describe("the quota book", () => {
     const paths = await plannedBook();
     const t = at("2026-10-29T06:14:39Z");
     await noteRunStarted(paths, { what: "issue:432", stage: "implement", model: "claude-sonnet-5-5", started_at: t.toISOString() });
-    // implement|sonnet median is 32.18 in flight: far over.
+    // implement|sonnet highest is 32.18 in flight: far over.
     expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, t)).toMatchObject({ kind: "wait", defer: { in_flight: 32.18 } });
   });
 
@@ -374,5 +375,172 @@ describe("the quota book", () => {
     expect(q).toHaveLength(3);
     expect(q[0]).toMatchObject({ issue: 429, payload: { key: "claude", scope: "session", stage: "review", cause: "window", estimate: 2.9, in_flight: 2.9, capacity: 45 } });
     expect(q[2]).toMatchObject({ agent: "filer", payload: { key: "claude", scope: "session", cause: "limit", stage: "filer", resets_at: "2026-10-29T11:00:00.000Z" } });
+  });
+});
+
+// Spec 289: the window plan against the lowest sample and the highest recent cost.
+describe("the window plan (spec 289)", () => {
+  const T = at("2026-10-29T06:14:39Z");
+  const WIN = { start: "2026-10-29T02:00:00.000Z", end: "2026-10-29T07:00:00.000Z", sampled: false };
+  const FM = "claude-fable-5-2";
+  const SESS = (reset: string) => limited(`You've hit your session limit · resets ${reset} (UTC)`);
+  const events = (paths: ReturnType<typeof setup>) =>
+    readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown> }));
+  async function book(o: { capacity: number[]; spent: number; costs?: Record<string, number[]>; in_flight?: Record<string, { model: string }>; rule?: boolean }) {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify({
+      capacity: o.capacity, ...(o.rule === false ? {} : { capacity_rule: 2 }), seeded: true, limits: {}, backoff: {},
+      costs: o.costs ?? {}, window: { ...WIN, spent_usd: o.spent },
+      in_flight: Object.fromEntries(Object.entries(o.in_flight ?? {}).map(([k, v]) => [k, { ...v, started_at: T.toISOString(), confirmed: true }])),
+    }));
+    return paths;
+  }
+  const plan = (paths: ReturnType<typeof setup>, req: Partial<typeof strong> & { what?: string } = {}, params = DEFAULT_QUOTA_PARAMS) => planLaunch(paths, { ...strong, ...req }, params, T);
+
+  it("uses the lowest eligible sample, not the median (AC-1)", async () => {
+    // estimate 4: the $7 sample is below $8 and ignored; capacity is 40.61, not 44.87.
+    const paths = await book({ capacity: [7, 40.61, 49.13], spent: 37, costs: { [`review|${FM}`]: [4] } });
+    expect(await plan(paths)).toMatchObject({ kind: "wait", defer: { estimate: 4, capacity: 40.61, spent: 37 } });
+  });
+
+  it("plans from one sample and not from none (AC-1)", async () => {
+    const costs = { [`review|${FM}`]: [6] };
+    expect(await plan(await book({ capacity: [40.61], spent: 35, costs }))).toMatchObject({ kind: "wait", defer: { estimate: 6, capacity: 40.61 } });
+    expect(await plan(await book({ capacity: [], spent: 35, costs }))).toMatchObject({ kind: "run" });
+    // Every sample below twice the estimate: none eligible.
+    expect(await plan(await book({ capacity: [11, 5], spent: 35, costs }))).toMatchObject({ kind: "run" });
+  });
+
+  it("keeps a sample of exactly twice the estimate and ignores one just below (AC-1)", async () => {
+    const costs = { [`review|${FM}`]: [4] };
+    expect(await plan(await book({ capacity: [8], spent: 5, costs }))).toMatchObject({ kind: "wait", defer: { capacity: 8 } });
+    expect(await plan(await book({ capacity: [7.99], spent: 5, costs }))).toMatchObject({ kind: "run" });
+  });
+
+  it("starts at equality and defers a cent above (AC-1)", async () => {
+    const costs = { [`review|${FM}`]: [4] };
+    expect(await plan(await book({ capacity: [40], spent: 36, costs }))).toMatchObject({ kind: "run" });
+    expect(await plan(await book({ capacity: [40], spent: 36.01, costs }))).toMatchObject({ kind: "wait" });
+  });
+
+  it("estimates a candidate at the highest of its last ten, per stage and model, ageing the outlier out (AC-2)", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const s = "2026-10-29T06:00:00Z";
+    for (let i = 0; i < 9; i++) await observeRun(paths, usage({ cost_usd: 1, started_at: s }), ok, at(s));
+    await observeRun(paths, usage({ cost_usd: 4, started_at: s }), ok, at(s));
+    // A failed run and another model add nothing to this list.
+    await observeRun(paths, usage({ outcome: "failed", cost_usd: 90, started_at: s }), { ...ok, outcome: "failed" as const }, at(s));
+    await observeRun(paths, usage({ model: "claude-opus-5-5", cost_usd: 70, started_at: s }), ok, at(s));
+    const b = await readBook(paths);
+    expect(b.costs[`review|${FM}`]).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 4]);
+    expect(b.costs["review|claude-opus-5-5"]).toEqual([70]);
+    await observeRun(paths, usage({ cost_usd: 1, started_at: s }), ok, at(s));
+    expect((await readBook(paths)).costs[`review|${FM}`]).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 4, 1]);
+    for (let i = 0; i < 9; i++) await observeRun(paths, usage({ cost_usd: 1, started_at: s }), ok, at(s));
+    expect((await readBook(paths)).costs[`review|${FM}`]).toEqual(Array(10).fill(1));
+    // Highest 4 of the nine-ones-and-a-four history: 36.5 + 4 > 40 defers (the median 1 would run).
+    const hi = await book({ capacity: [40], spent: 36.5, costs: { [`review|${FM}`]: [1, 1, 1, 1, 1, 1, 1, 1, 1, 4] } });
+    expect(await plan(hi)).toMatchObject({ kind: "wait", defer: { estimate: 4 } });
+    const lo = await book({ capacity: [40], spent: 36.5, costs: { [`review|${FM}`]: Array(10).fill(1) } });
+    expect(await plan(lo)).toMatchObject({ kind: "run" });
+  });
+
+  it("counts an in-flight entry at its highest, none without history, never its own key (AC-2)", async () => {
+    const costs = { [`review|${FM}`]: [1, 1, 1, 1, 1, 1, 1, 1, 1, 5], "plan|claude-opus-5-5": [1, 1, 1, 1, 1, 1, 1, 1, 1, 4] };
+    const inflight = { "issue:9|plan": { model: "claude-opus-5-5" }, "issue:8|fix": { model: "claude-opus-5-5" }, "issue:1|review": { model: FM } };
+    const paths = await book({ capacity: [40.61], spent: 32, costs, in_flight: inflight });
+    expect(await plan(paths)).toMatchObject({ kind: "wait", defer: { in_flight: 4, estimate: 5, capacity: 40.61 } });
+  });
+
+  it("is untouched by planning off, standard tier, a non-Claude harness and a deferred key (AC-4)", async () => {
+    const mk = () => book({ capacity: [40], spent: 39, costs: { [`review|${FM}`]: [4] } });
+    expect(await plan(await mk(), {}, { ...DEFAULT_QUOTA_PARAMS, planWindows: false })).toMatchObject({ kind: "run" });
+    expect(await plan(await mk(), { tier: "standard" as never })).toMatchObject({ kind: "run" });
+    expect(await plan(await mk(), { harness: "pi" as never, model: "openai/gpt-6.1-sol" })).toMatchObject({ kind: "run" });
+    const paths = await mk();
+    const d = await plan(paths);
+    expect(d).toMatchObject({ kind: "wait", until: WIN.end, key: "claude", scope: "session" });
+    expect(await plan(paths)).toMatchObject({ kind: "run" });
+    const q = events(paths).filter((e) => e.kind === "quota.deferred");
+    expect(q).toHaveLength(1);
+    expect(Object.keys(q[0].payload).sort()).toEqual(["capacity", "cause", "estimate", "in_flight", "key", "model", "resets_at", "scope", "spent", "stage"]);
+  });
+
+  it("keeps a known blocking limit first and a limit wait without the window fields (AC-4)", async () => {
+    const paths = await book({ capacity: [40], spent: 39, costs: { [`review|${FM}`]: [4] } });
+    await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: T.toISOString() }), SESS("11am"), T);
+    expect(await plan(paths)).toMatchObject({ kind: "wait", until: "2026-10-29T11:00:00.000Z" });
+    const q = events(paths).filter((e) => e.kind === "quota.deferred");
+    expect(Object.keys(q[0].payload).sort()).toEqual(["cause", "key", "model", "resets_at", "scope", "stage"]);
+    expect(q[0].payload.cause).toBe("limit");
+  });
+
+  it("raises a lone low sample after a window closed above it without a limit (AC-4)", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify({ capacity: [20], capacity_rule: 2, window: { start: "2026-10-29T00:00:00Z", end: "2026-10-29T05:00:00Z", spent_usd: 25, sampled: false } }));
+    await observeRun(paths, usage({ started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
+    expect((await readBook(paths)).capacity).toEqual([25]);
+  });
+
+  it("keeps a rule-2 book whole and logs no reset (AC-3)", async () => {
+    const paths = await book({ capacity: [40.61, 49.13], spent: 10, costs: { [`review|${FM}`]: [3] } });
+    const lines: Record<string, unknown>[] = [];
+    await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, T, (r) => lines.push(r));
+    await observeRun(paths, usage({ cost_usd: 2, started_at: T.toISOString() }), ok, T, undefined, { log: (r) => lines.push(r) });
+    await noteRunStarted(paths, { what: "issue:3", stage: "review", model: FM, started_at: T.toISOString() });
+    expect(lines).toEqual([]);
+    const b = await readBook(paths);
+    expect(b).toMatchObject({ capacity: [40.61, 49.13], capacity_rule: 2 });
+    expect(b.costs[`review|${FM}`]).toEqual([3, 2]);
+    expect(existsSync(paths.serviceLog) ? readFileSync(paths.serviceLog, "utf8") : "").not.toContain("quota-capacity-reset");
+  });
+
+  it("defers at once on the first sample after the old-rule reset, and not before it (AC-3)", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify({ capacity: [91.86, 91.86], limits: {}, costs: { [`review|${FM}`]: [4] } }));
+    const s = "2026-10-29T06:00:00Z";
+    await observeRun(paths, usage({ stage: "fix", cost_usd: 30, started_at: s }), ok, at(s));
+    expect(await readBook(paths)).toMatchObject({ capacity: [], capacity_rule: 2 });
+    expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, at("2026-10-29T06:01:00Z"))).toMatchObject({ kind: "run" });
+    await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: s }), SESS("11am"), at(s));
+    await observeRun(paths, usage({ cost_usd: 3, started_at: "2026-10-29T11:01:00Z" }), ok, at("2026-10-29T11:01:00Z"));
+    await observeRun(paths, usage({ stage: "fix", cost_usd: 25, started_at: "2026-10-29T11:02:00Z" }), ok, at("2026-10-29T11:02:00Z"));
+    expect((await readBook(paths)).capacity).toEqual([30]);
+    expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, at("2026-10-29T11:03:00Z"))).toMatchObject({ kind: "wait", defer: { capacity: 30 } });
+  });
+
+  // Replay of specs/289-window-plan-keeps-a-margin/replay.md. Capacity samples are the learned values; the split of the
+  // in-flight totals across entries is this fixture's (replay.md states totals only).
+  const S1 = 40.6076476, S2 = 49.1316393;
+  const inflight = (total: number, a: string, b: string) => ({
+    costs: { [`${a}|${FM}`]: [total / 2], [`${b}|${FM}`]: [total / 2] },
+    in_flight: { [`issue:900|${a}`]: { model: FM }, [`issue:901|${b}`]: { model: FM } },
+  });
+  it("replays the learned 22:40 window: the #543 review defers with $14.246175 of headroom", async () => {
+    const f = inflight(13.350972, "implement", "fix");
+    const paths = await book({ capacity: [S1], spent: 26.361472, costs: { ...f.costs, [`review|${FM}`]: [3.714908] }, in_flight: f.in_flight });
+    const d = await plan(paths, { what: "issue:543" });
+    expect(d).toMatchObject({ kind: "wait", defer: { estimate: 3.714908, capacity: S1 } });
+    const x = (d as { defer: { in_flight: number; spent: number; capacity: number } }).defer;
+    expect(x.in_flight).toBeCloseTo(13.350972, 6);
+    expect(x.capacity - x.spent).toBeCloseTo(14.246175, 5);
+  });
+  it("replays the learned 03:40 window: the #1141 review defers against the lowest sample, not the median 44.87", async () => {
+    const f = inflight(13.458787, "implement", "fix");
+    const paths = await book({ capacity: [S1, S2], spent: 33.596706, costs: { ...f.costs, [`review|${FM}`]: [4.317786] }, in_flight: f.in_flight });
+    const d = await plan(paths, { what: "issue:1141" });
+    expect(d).toMatchObject({ kind: "wait", defer: { estimate: 4.317786, capacity: S1 } });
+    const x = (d as { defer: { in_flight: number; spent: number; capacity: number } }).defer;
+    expect(x.in_flight).toBeCloseTo(13.458787, 6);
+    expect(x.capacity - x.spent).toBeCloseTo(7.010942, 5);
+  });
+  it("replays the warm 17:40 window with a hypothetical $40.61 sample; the actual empty book plans nothing", async () => {
+    const mk = (capacity: number[]) => { const f = inflight(2.2849332, "implement", "fix"); return book({ capacity, spent: 35.9822252, costs: { ...f.costs, [`plan|${FM}`]: [2.8598758] }, in_flight: f.in_flight }); };
+    const d = await plan(await mk([S1]), { what: "issue:540", stage: "plan" });
+    expect(d).toMatchObject({ kind: "wait", defer: { estimate: 2.8598758, capacity: S1 } });
+    const x = (d as { defer: { in_flight: number; spent: number; capacity: number } }).defer;
+    expect(x.in_flight).toBeCloseTo(2.2849332, 6);
+    expect(x.capacity - x.spent).toBeCloseTo(4.6254224, 5);
+    expect(await plan(await mk([]), { what: "issue:540", stage: "plan" })).toMatchObject({ kind: "run" });
   });
 });

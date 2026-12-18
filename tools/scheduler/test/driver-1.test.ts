@@ -1060,28 +1060,55 @@ describe("driver: quota (spec 013)", () => {
     expect(w.logs.find((l) => l.kind === "quota-fallback")).toMatchObject({ from: "claude-fable-5-2", to: "openai/gpt-6.3-astra" });
   }, 60_000);
 
-  it("defers a strong stage to the window's end once, then runs it (AC-8)", async () => {
+  // Spec 289: one capacity sample ($22) and unequal plan costs (highest $6, median $4); $17.50 spent in the live window.
+  // The old rule (two samples, median estimate) would have launched: 17.50 + 4 <= 22.
+  async function lowSampleWorld() {
     const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
     const u = (over: Record<string, unknown>) => ({
       run_id: `u${Math.random()}`, issue: 1, stage: "plan", attempt: 1, outcome: "ok" as const, harness: "claude" as const, model: "claude-fable-5-2", cost_usd: 4, input_tokens: 0, output_tokens: 0,
       cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: "", ended_at: "", events_path: "", ...over,
     });
     const okJ = { outcome: "ok" as const, reason: null, apiErrorStatus: null, finalText: null };
-    for (const [start, reset] of [["2026-10-28T12:00:00Z", "6pm"], ["2026-10-28T18:00:00Z", "12am"]]) {
-      for (let i = 0; i < 5; i++) await observeRun(w.paths, u({ started_at: start }), okJ, new Date(start));
-      await observeRun(w.paths, u({ outcome: "failed", cost_usd: 0, started_at: start }), { outcome: "failed", reason: `You've hit your session limit · resets ${reset} (UTC)`, apiErrorStatus: 429, finalText: null }, new Date(start));
-    }
-    for (let i = 0; i < 5; i++) await observeRun(w.paths, u({ started_at: "2026-10-29T00:01:00Z" }), okJ, new Date("2026-10-29T00:01:00Z"));
+    const start = "2026-10-28T18:00:00Z";
+    for (const cost of [4, 4, 4, 4, 6]) await observeRun(w.paths, u({ cost_usd: cost, started_at: start }), okJ, new Date(start));
+    await observeRun(w.paths, u({ outcome: "failed", cost_usd: 0, started_at: start }), { outcome: "failed", reason: "You've hit your session limit · resets 12am (UTC)", apiErrorStatus: 429, finalText: null }, new Date(start));
+    const live = "2026-10-29T00:01:00Z";
+    for (const cost of [4, 4, 4, 4, 1.5]) await observeRun(w.paths, u({ cost_usd: cost, started_at: live }), okJ, new Date(live));
+    return w;
+  }
+  const quotaDeferred = (paths: ReturnType<typeof statePaths>) =>
+    readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown>; issue?: number })).filter((e) => e.kind === "quota.deferred");
+
+  it("defers a strong stage to the window's end once, against one sample and the highest recent cost, then runs it (AC-8, spec 289)", async () => {
+    const w = await lowSampleWorld();
+    expect(JSON.parse(readFileSync(w.paths.quota, "utf8")).capacity).toEqual([22]);
     const c = at(w.claim, { stage: "plan" });
     await writeClaim(w.paths, c);
     let r = await step(w.deps, c);
     expect(w.adapter.ran).toEqual([]);
     expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T05:01:00.000Z" });
-    expect(w.logs.find((l) => l.kind === "quota-defer")).toMatchObject({ issue: 7, stage: "plan", estimate: 4, spent: 20, capacity: 20, until: "2026-10-29T05:01:00.000Z" });
+    expect(w.logs.find((l) => l.kind === "quota-defer")).toMatchObject({ issue: 7, stage: "plan", estimate: 6, spent: 17.5, in_flight: 0, capacity: 22, until: "2026-10-29T05:01:00.000Z" });
+    const q = quotaDeferred(w.paths);
+    expect(q).toHaveLength(1);
+    expect(q[0]).toMatchObject({ issue: 7, payload: { cause: "window", stage: "plan", model: "claude-fable-5-2", key: "claude", scope: "session", estimate: 6, spent: 17.5, in_flight: 0, capacity: 22 } });
+    expect(Object.keys(q[0].payload).sort()).toEqual(["capacity", "cause", "estimate", "in_flight", "key", "model", "resets_at", "scope", "spent", "stage"]);
     // Started again before the end (a restart), it is not deferred a second time in the same window.
     r = await step(w.deps, at(r.claim, { stage: "plan", postponedUntil: null }));
     expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
     expect(r.claim.state.stage).toBe("implement");
+    expect(quotaDeferred(w.paths)).toHaveLength(1);
+  }, 60_000);
+
+  it("launches the same defer-worthy stage when quota.plan_windows is off (spec 289 AC-4)", async () => {
+    const w = await lowSampleWorld();
+    await w.deps.parameters!.setParameter("quota.plan_windows", false, "maintainer");
+    const c = at(w.claim, { stage: "plan" });
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+    expect(r.claim.state.stage).toBe("implement");
+    expect(w.logs.find((l) => l.kind === "quota-defer")).toBeUndefined();
+    expect(quotaDeferred(w.paths)).toHaveLength(0);
   }, 60_000);
 
   it("waits instead when the model-limit fallback parameter is off (AC-9)", async () => {

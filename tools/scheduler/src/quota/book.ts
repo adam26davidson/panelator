@@ -63,7 +63,6 @@ export const BACKOFF_MAX_MS = 4 * 3_600_000;
 export const MAX_WAIT_MS = 7 * 86_400_000;
 const CAPACITY_SAMPLES = 5;
 const COST_SAMPLES = 10;
-const MIN_CAPACITY_SAMPLES = 2;
 /** AC-8: a capacity sample below this many of the stage's estimate says nothing about the stage and is ignored. */
 const SAMPLE_MIN_ESTIMATES = 2;
 const CAPACITY_RULE = 2;
@@ -145,11 +144,8 @@ function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Prom
   });
 }
 
-const median = (xs: number[]): number => {
-  const s = [...xs].sort((a, b) => a - b);
-  const mid = Math.floor(s.length / 2);
-  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
-};
+/** Spec 289 AC-2: a stage's estimate is the highest of its last ten successful costs. */
+const highest = (xs: number[]): number => Math.max(...xs);
 const push = (xs: number[], x: number, keep: number): number[] => [...xs, x].slice(-keep);
 
 /** AC-8: the first read of the book takes the stage estimates from the usage records already on disk. */
@@ -324,17 +320,18 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
   const estimates = book.costs[`${req.stage}|${model}`];
   const once = `${req.what}|${req.stage}`;
   if (params.planWindows && req.tier === "strong" && harness === "claude" && w && Date.parse(w.end) > now.getTime() && estimates?.length && !w.deferred?.includes(once)) {
-    const estimate = median(estimates);
+    const estimate = highest(estimates);
     const samples = book.capacity.filter((c) => c >= SAMPLE_MIN_ESTIMATES * estimate);
-    if (samples.length >= MIN_CAPACITY_SAMPLES) {
-      const capacity = median(samples);
-      // Spec 260 AC-2: every other Claude run in flight counts at the median cost of its stage and model.
+    // Spec 289 AC-1: one sample is enough, and the lowest one is the capacity.
+    if (samples.length >= 1) {
+      const capacity = Math.min(...samples);
+      // Spec 260 AC-2, spec 289 AC-2: every other Claude run in flight counts at the highest recent cost of its stage and model.
       const own = inFlightKey(req.what, req.stage);
       let inFlight = 0;
       for (const [k, e] of Object.entries(book.in_flight)) {
         if (k === own) continue;
         const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
-        if (c?.length) inFlight += median(c);
+        if (c?.length) inFlight += highest(c);
       }
       if (w.spent_usd + inFlight + estimate > capacity) {
         w.deferred = [...(w.deferred ?? []), once];
