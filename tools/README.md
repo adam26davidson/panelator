@@ -97,7 +97,7 @@ Commands, on the laptop:
   `firmware promote <tag>` promotes a beta release whatever the criteria; `firmware demote <tag> <reason>` sets
   it back to beta, and the scheduler never promotes it again.
 
-**When the board alert arrives** (Telegram, and `board-alert` in the service log): for `absent`, connect the
+**When the board alert arrives** (Telegram, and the `notify` line with gate `firmware` in the service log): for `absent`, connect the
 board's USB cable to the laptop. For `bricked`, follow the steps in the message (unplug and replug, enter
 download mode with BOOT and RESET, restore the last-good image, wait for the boot banner). Then run
 `panelator-scheduler board back`. Firmware work waits until then; other work continues. One reminder follows

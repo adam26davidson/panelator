@@ -74,7 +74,8 @@ describe("the loop with firmware (spec 070)", () => {
     const w = await world(firmwareSpec, [{ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: [] }) }]);
     await applyResult(w.paths, new Date(), hilResult("bricked"), { check_run_id: 1, pr: null });
     expect((await w.tick()).claimed).toEqual([]);
-    expect(w.sent).toHaveLength(1);
+    expect(w.notifications.filter((n) => n.gate === "firmware")).toEqual([expect.objectContaining({ issue: 0, gate: "firmware", label: "board-bricked" })]);
+    expect(w.sent.filter((t) => t.startsWith("The test board is"))).toEqual([]);
     await confirmBoardBack(w.paths, new Date());
     expect((await w.tick()).claimed).toEqual([7]);
     const ctx = { appBot: "b", maintainer: "m", labels: w.deps.cfg.labels, claimed: new Set<number>(), readSpec: () => spec, listDesign: () => [] };

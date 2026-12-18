@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
-import { applyResult, confirmBoardBack, markBricked, readBoard, sendBoardAlert } from "../src/firmware/board.ts";
+import { applyResult, confirmBoardBack, markBricked, readBoard } from "../src/firmware/board.ts";
 import { failureLines, parseHil, readHilReads, takeResult, type HilRead, type HilResult } from "../src/firmware/hil.ts";
 import { criteria } from "../src/firmware/promote.ts";
 import { derive, type FirmwareRelease } from "../src/firmware/releases.ts";
@@ -47,29 +47,6 @@ describe("the board (spec 070 AC-4)", () => {
     expect(await confirmBoardBack(p, at)).toEqual({ before: "ok" });
     await markBricked(p, at, "unplugged by hand");
     expect(await readBoard(p)).toMatchObject({ status: "bricked", reason: "unplugged by hand" });
-  });
-
-  it("alerts once per change and reminds once after 24 hours (AC-7)", async () => {
-    const p = await world();
-    const sent: string[] = [];
-    const logs: Record<string, unknown>[] = [];
-    let now = at;
-    const d = { paths: p, repo: "o/r", now: () => now, log: (r: Record<string, unknown>) => void logs.push(r), telegram: { sendReply: async (t: string) => sent.push(t) } };
-    await sendBoardAlert(d);
-    expect(sent).toHaveLength(0);
-    await applyResult(p, at, hilResult("bricked"), who);
-    await sendBoardAlert(d);
-    await sendBoardAlert(d);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toContain("PR #5");
-    expect(sent[0]).toContain("https://github.com/o/r/runs/1");
-    expect(sent[0]!.endsWith("Firmware work waits until then; other work continues.")).toBe(true);
-    for (const hours of [25, 60]) {
-      now = new Date(at.getTime() + hours * 3_600_000);
-      await sendBoardAlert(d);
-    }
-    expect(sent).toHaveLength(2);
-    expect(logs.filter((l) => l.kind === "board-alert")).toHaveLength(2);
   });
 });
 

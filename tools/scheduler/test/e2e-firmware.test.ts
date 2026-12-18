@@ -94,8 +94,12 @@ describe("end to end: firmware (spec 070)", () => {
     const info = await w.tick();
     expect(info.claimed).toEqual([8]);
     expect(w.mergeRequests).toEqual([10]);
-    expect(sent.filter((t) => t.startsWith("The test board is bricked"))).toHaveLength(1);
-    expect(alerts()).toHaveLength(1);
+    const told = w.notifications.filter((n) => n.gate === "firmware");
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ label: "board-bricked" });
+    expect(told[0]!.text.startsWith("The test board is bricked")).toBe(true);
+    expect(sent.filter((t) => t.startsWith("The test board is"))).toEqual([]);
+    expect(alerts()).toHaveLength(0);
     w.filed.length = 0;
   }, 120_000);
 
