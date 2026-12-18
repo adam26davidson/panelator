@@ -33,8 +33,9 @@ async function world(specFile = spec, extra: Route[] = []) {
   const edits: unknown[] = [];
   const sent: string[] = [];
   let broken = false;
+  let listBroken = false;
   const releaseRoutes: Route[] = [
-    { method: "GET", path: /^\/repos\/o\/r\/releases$/, reply: () => ({ body: releases }) },
+    { method: "GET", path: /^\/repos\/o\/r\/releases$/, reply: () => (listBroken ? { status: 422, body: {} } : { body: releases }) },
     { method: "GET", path: /^\/repos\/o\/r\/git\/ref\/tags\/(.+)$/, reply: (m) => ({ body: { object: { type: "commit", sha: shas[m[1]!] } } }) },
     { method: "GET", path: /^\/repos\/o\/r\/releases\/tags\/(.+)$/, reply: () => ({ body: { id: 9 } }) },
     { method: "PATCH", path: /^\/repos\/o\/r\/releases\/9$/, reply: (_m, body) => (broken ? { status: 422, body: {} } : (edits.push(body), { body: {} })) },
@@ -44,19 +45,19 @@ async function world(specFile = spec, extra: Route[] = []) {
   w.deps.telegram = { sendReply: async (t: string) => sent.push(t) } as never;
   w.deps.parameters = new ParameterStore(w.paths, loadParameterDefinitions(join(agentsDir, "parameters.yaml"), { slots: 1 }, {}));
   const head = () => git(w.pair.repo, "rev-parse", "origin/main").trim();
-  const publish = (tag: string, sha = head()) => {
+  const publish = (tag: string, sha = head(), prerelease = true) => {
     shas[tag] = sha;
-    releases.push({ tag_name: tag, prerelease: true, draft: false, published_at: new Date(Date.parse("2026-10-12T12:00:00Z") + releases.length * 1000).toISOString() });
+    releases.push({ tag_name: tag, prerelease, draft: false, published_at: new Date(Date.parse("2026-10-12T12:00:00Z") + releases.length * 1000).toISOString() });
   };
   const hil = (id: number, kind: "main" | "soak", sha: string, hours: number, outcome: "pass" | "fail" = "pass", on = sha) => {
     (runs[on] ??= []).push(hilRun(id, outcome, { kind, sha: on }, new Date(Date.parse("2026-10-12T00:00:00Z") + hours * 3_600_000).toISOString(), { firmware_sha: sha }));
   };
   let minutes = 0;
-  const tick = async () => {
-    w.setNow(new Date(Date.parse("2026-10-16T00:00:00Z") + (minutes += 11) * 60_000));
+  const tick = async (advance = 11) => {
+    w.setNow(new Date(Date.parse("2026-10-16T00:00:00Z") + (minutes += advance) * 60_000));
     return w.s.tick();
   };
-  return { ...w, releases, runs, wruns, edits, sent, publish, hil, head, tick, breakEdit: (v: boolean) => { broken = v; } };
+  return { ...w, releases, runs, wruns, edits, sent, publish, hil, head, tick, breakEdit: (v: boolean) => { broken = v; }, breakList: (v: boolean) => { listBroken = v; } };
 }
 
 describe("the loop with firmware (spec 070)", () => {
@@ -233,4 +234,36 @@ describe("the promotion criteria (spec 070 AC-10)", () => {
     expect(derive(release, [read(1, "main", "failure", 1)])).toMatchObject({ hil: { conclusion: "failure" }, soak: null });
     expect(derive(release, [read(3, "soak", "failure", 3), read(1, "main", "success", 1)]).soak).toMatchObject({ results: 1, clean: false });
   });
+});
+
+describe("a stable release supersedes the older beta builds (spec 296)", () => {
+  const advance = (w: Awaited<ReturnType<typeof world>>) => {
+    git(w.pair.repo, "commit", "-q", "--allow-empty", "-m", "next");
+    git(w.pair.repo, "push", "-q", "origin", "main");
+    git(w.pair.repo, "fetch", "-q", "origin");
+    return w.head();
+  };
+  const ready = (w: Awaited<ReturnType<typeof world>>, sha: string, id: number) => {
+    w.hil(id, "main", sha, 0);
+    w.hil(id + 1, "soak", sha, 12);
+    w.hil(id + 2, "soak", sha, 80);
+  };
+
+  it("records an older beta superseded by a newer build published as stable", async () => {
+    const w = await world();
+    const older = w.head();
+    const newer = advance(w);
+    w.publish("firmware-v1", older);
+    w.publish("firmware-v2", newer, false);
+    ready(w, older, 1);
+    await w.tick();
+    const rec = await readReleases(w.paths);
+    expect(rec[0]).toMatchObject({ channel: "beta", promoted_by: "superseded" });
+    expect(rec[1]).toMatchObject({ channel: "stable", promoted_at: null, promoted_by: null });
+    expect(w.edits).toEqual([]);
+    const info = await w.tick();
+    expect(info.firmware).toEqual({ stable: "firmware-v2", next: null });
+    expect(w.edits).toEqual([]);
+    expect(logged(w.paths.serviceLog).filter((l) => l.kind === "firmware-superseded")).toEqual([{ kind: "firmware-superseded", tag: "firmware-v1", by: "firmware-v2" }]);
+  }, 90_000);
 });
