@@ -8,7 +8,11 @@ of [280-hil-portal-screen](../280-hil-portal-screen/spec.md): AC-3 (by AC-1
 here) and AC-9 (by AC-6 here). Spec 280 is built (issue #1220 closed), so
 the marks are plain and this spec's build carries them out. It corrects the
 build of [spec 235](../235-firmware-provisioning/spec.md) and changes no
-sentence of it, so spec 235 gets no mark.
+sentence of it, so spec 235 gets no mark. Revised 2026-12-18 in answer to
+the plan stage, after the first build of this spec (pull request #1288,
+closed unmerged) met a second defect of spec 235's build: AC-2 names the
+run in which the reading was made, AC-9 says which run is written up and
+by whom, and AC-11 corrects the HTTP server's open hook.
 Class: product. Domain: firmware (sensitive paths: section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
@@ -65,10 +69,52 @@ largest=0`; `cause=board reason=driver`.
   in the test image, which is `main`'s image with *D* more taken: what holds
   there holds without the options.
 
-This corrects the build of spec 235, whose AC-6 and AC-7 already ask that
-the access point takes a client and serves it. It changes nothing a person
-setting up a board sees, and the content rate of spec 182 AC-14 holds as
-before.
+**What the first build of this spec showed.** Pull request #1288 built
+this spec and was closed unmerged; its `hil` runs stand.
+
+- Run 50297465649 (head `148be1e4`, the diagnostic and `portal-join`,
+  nothing of AC-3) gave the size: the heap refused requests of 128 to 336
+  bytes while the client tried, with `largest=0`. AC-2 records the reading.
+- Runs 50307561638, 50316619142 and 50355372925 (heads `d2006569`,
+  `d007fc75`, `bdd292ce`), with one setting of AC-3's means
+  (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0`): the client joined and was
+  given an address, every heap line read `internal=9203 dma=9203
+  largest=8704`, no allocation was refused, and each of the two requests
+  ended in the board's line `httpd: httpd_accept_conn: session creation
+  failed`. `portal-join` failed at step `page`.
+- So the page has a second cause, which is not memory. The HTTP server's
+  open hook (`on_open` in firmware/main/provisioning/portal.c) serves a
+  connection only when its local address is 192.168.4.1, and reads that
+  address as an IPv4 socket address. The image keeps lwIP's IPv6, with
+  which ESP-IDF's HTTP server listens on one IPv6 socket for both
+  families, and the local address of an IPv4 client's connection is
+  reported in the IPv4-mapped form (`::ffff:192.168.4.1`). The hook
+  compares other bytes than the address and refuses every connection. No
+  client had reached the server on the rig before, so no run showed it.
+- Run 50359485657 (head `461af471`), with the hook reading both forms,
+  passed: `portal-join` reported `join=ok; page=200 redirect=302;
+  refused=0; lowest internal=9203 dma=9203 largest=8704`, and every
+  earlier test passed.
+
+**This spec corrects both** *(agent's call)*: the internal RAM (AC-3) and
+the open hook (AC-11). The second is part of this work and not a finding,
+for three reasons. The issue's cause (c) is the firmware's portal, "so that
+the access point answers and serves a client, as spec 235 AC-6 and AC-7
+already ask", and it asks that the page answers 200 in the implementation
+PR's own `hil` run; with the hook as it is, no memory setting gives that.
+The split says of this part that it makes "the join and the portal's pages
+required", and that each part's `hil` check passes when it merges, "so none
+waits on a defect it does not own" (README section 4): the hook is spec
+235's portal, which this part owns. And a separate issue for the hook
+would be a change of a few lines that nothing on the rig can judge until
+this spec's test exists, while this spec's build could pass nothing until
+that issue closed. The issue's rule stands for everything else: any
+further defect the work meets is a finding (section 2).
+
+Both correct the build of spec 235, whose AC-6 and AC-7 already ask that
+the access point takes a client and serves it on port 80 of the access
+point only. They change nothing a person setting up a board sees, and the
+content rate of spec 182 AC-14 holds as before.
 
 **The rig has no panel** (README section 2 of the split,
 hardware/status.yaml). No criterion here asks for a physical check.
@@ -88,6 +134,14 @@ hardware/status.yaml). No criterion here asks for a physical check.
   and changes no criterion of specs 123, 128, 182, 191, 224, 235 or 247.
 - **`portal-screen`'s own steps and message** (spec 280 AC-6 to AC-8). The
   test keeps its one attempt, which no longer needs to fail.
+- **Any defect other than the two this spec corrects** (the internal RAM
+  with the portal up, AC-3; the open hook's reading of the local address,
+  AC-11). Whatever else the work meets, in the portal, the harness, the
+  adapter or the rig, is a finding with its lines and is not corrected
+  here, also when it keeps a criterion from holding: the stage then says
+  which criterion and stops, and does not widen the work.
+- **lwIP's IPv6.** It stays as it is. Turning it off would hide AC-11's
+  defect and change the default image for a reason no spec gives.
 - A physical check. Any change to `AGENTS.md`, the root `package.json`,
   `agents/`, the `hil` workflow, the sensitive-path list or the review
   criteria.
@@ -127,24 +181,39 @@ portal-diag heap internal=<n> dma=<n> largest=<n>`) are spec 280's. *D* is
   nothing and prints no such line, and its bytes do not depend on this
   criterion.
 
-- AC-2. **The reading, before the correction.** The implementation's first
-  push to its pull request carries AC-1 and AC-4 to AC-8 and nothing of
-  AC-3. Its `hil` run is expected to fail at `portal-join`, whose message
-  (AC-6) holds the refusals. The dev-log gains, under a heading for this
-  spec, that run's id and head, the `alloc` lines of the portal's boot, and
-  the reading by spec 280 AC-11's rule, with *M* the lowest `largest` of the
-  window and *X* the largest `max` of the `alloc` lines printed while the
-  client tried:
+- AC-2. **The reading, made before the correction** *(agent's call: the
+  reading is taken from a run that exists, and the implementation makes no
+  push whose required check is meant to fail)*. The rule is spec 280
+  AC-11's, with *M* the lowest `largest` of the window and *X* the largest
+  `max` of the `alloc` lines printed while the client tried:
   - (c), the firmware's portal, when *X* > *M* + *D* (`main`'s image, with
     *D* more, would have refused the request too), or when no `alloc` line
     was printed while the client tried (the dump's memory then explains
     nothing);
   - (b), the frame dump's memory, when *X* ≤ *M* + *D*.
 
-  Given that run's `portal-join` passes or is skipped, the dev-log says so
-  with its message, and no reading is made. Whichever the reading, the
-  correction is AC-3's; given (b), the plan may also take less internal RAM
-  for the dump, and the dev-log then gives the new *D*.
+  The run is `hil` run 50297465649, on head
+  `148be1e4ece5dcffaf989241f179415ec4d7ec5f` of pull request #1288. That
+  head carried AC-1 and AC-4 to AC-8 and nothing of AC-3: its
+  `firmware/sdkconfig.defaults`, firmware/main/net.c and
+  firmware/main/provisioning/ were `main`'s. Its `portal-join` failed at
+  step `join` with `refused=20 min=128 max=336 caps=0000080c; lowest
+  internal=19 dma=19 largest=0`, no `client=joined` line, and
+  `cause=board reason=driver`. Over the run's two portal boots
+  (`portal-screen`'s and `portal-join`'s) the image printed fifteen
+  `alloc` lines, each after a heap line `internal=19 dma=19 largest=0`:
+  `refused` from 1 to 5 a line, `min` from 128 to 336, `max` 336 in every
+  line but one (132), `caps=0000080c` in all. So *M* = 0, *X* = 336 and
+  *D* = 672: *X* ≤ *M* + *D*, and **the reading is (b)**, the frame dump's
+  memory. It does not follow that `main`'s image without the test options
+  answers a client: its internal RAM is as full, by section 1's argument,
+  and the correction is AC-3's whichever the reading.
+
+  The implementation makes no diagnostic-only push and repeats no reading.
+  The dev-log gains, under a heading for this spec, the run's id and head,
+  the numbers above and the reading, as this criterion gives them (the
+  check run `hil` of that head still holds the lines). Given the plan also
+  takes less internal RAM for the dump, the dev-log gives the new *D*.
 
 **The correction**
 
@@ -155,7 +224,9 @@ portal-diag heap internal=<n> dma=<n> largest=<n>`) are spec 280's. *D* is
   - (a) a station that sends an 802.11 authentication to the access point
     is answered, associates, completes the WPA2 handshake with the
     portal's password and is given an address by the board's DHCP server;
-  - (b) the HTTP server answers it as spec 235 AC-7 says;
+  - (b) the HTTP server answers it as spec 235 AC-7 says (which also
+    needs AC-11: with the open hook as it is on `main`, no connection is
+    served whatever the memory);
   - (c) every heap line has `largest` of at least 2048 bytes *(agent's
     call: one more full-size frame of the WiFi driver, about 1.6 KiB, can
     be had in one block at any moment)*;
@@ -182,8 +253,14 @@ portal-diag heap internal=<n> dma=<n> largest=<n>`) are spec 280's. *D* is
   - leaves WiFi able to start and the relay able to hold its connection,
     as the existing tests check.
 
+  What is known *(agent's call)*: in the runs of section 1, the one setting
+  `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0` met (a), (c) and (d) with
+  `largest=8704`, and run 50359485657 passed every rendering test with it.
+  The plan may take that setting or another within the means above.
+
   Any defect the work meets other than the cause this criterion corrects
-  is a finding with its lines, and is not corrected here.
+  and the one AC-11 corrects is a finding with its lines, and is not
+  corrected here (section 2).
 
 **The harness**
 
@@ -288,21 +365,76 @@ portal-diag heap internal=<n> dma=<n> largest=<n>`) are spec 280's. *D* is
 - AC-8. **Host test.** `firmware/test/host/test_panelator_core.c` tests the
   formatter of AC-1's line, a buffer too short among its cases.
 
-- AC-9. **The run, written up.** The implementation PR's `hil` run on its
-  final head passes with `portal-join` passing, `diag=on`, and every
-  earlier test as before. The dev-log gains, under this spec's heading and
-  after AC-2's reading: that run's id and head; `portal-join`'s message;
-  what AC-3 changed, each setting with the internal RAM it freed where the
-  runs show it; the lowest `internal` and `largest` of the window; and
-  `free_heap` less `free_psram` of the `frame-rate` baseline and of
-  `spike-load`'s lowest line, before (run 50257844366) and after. It holds
-  no password, code, link or address. It says what `portal-screen`'s own
-  attempt now reports.
+- AC-9. **The run, written up.** The implementation PR's `hil` run passes
+  with `portal-join` passing, `diag=on`, and every earlier test as before.
+  *(agent's call)* The run written up is the run of *the code head*, the
+  last head of the pull request that changes anything but the dev-log. The
+  stage that pushes the code head waits for that head's `hil` run to end
+  and then pushes one commit that changes the dev-log only; the pull
+  request's required checks are judged on that last commit as on any
+  other, and the dev-log does not name its run. Given the code head's run
+  fails, the write-up is not made: the failure is corrected, or is a
+  finding by section 2, and the next code head's run is the one written
+  up. The dev-log gains, under this spec's heading and after AC-2's
+  reading: the run's id and head; `portal-join`'s message; what AC-3
+  changed, each setting with the internal RAM it freed where the runs
+  show it; what AC-11 changed, with the board's line of section 1 that
+  showed the hook's refusal; the lowest `internal` and `largest` of the
+  window; and `free_heap` less `free_psram` of the `frame-rate` baseline
+  and of `spike-load`'s lowest line, before (run 50257844366) and after.
+  It holds no password, code, link or address. It says what
+  `portal-screen`'s own attempt now reports.
 
 - AC-10. **Documents.** `firmware/README.md` gains AC-1's line beside the
-  other diagnostic lines, and, in its table of memory settings, what AC-3
-  set and why; `tools/README.md` gains `portal-join`, its two requests,
-  what it never sends, how to read its message, and `portal_largest_min`.
+  other diagnostic lines; in its table of memory settings, what AC-3 set
+  and why; and, where it describes the portal's HTTP server, that only a
+  connection to the access point's address is served, in either form the
+  socket reports it (AC-11). `tools/README.md` gains `portal-join`, its
+  two requests, what it never sends, how to read its message, and
+  `portal_largest_min`.
+
+**The page's server takes the client's connection**
+
+- AC-11. **The open hook reads the local address in both forms** (a
+  correction of spec 235's build, by its AC-7: an HTTP server "on TCP port
+  80 of the access point only"; numbered last so that the marks on spec
+  280, which name AC-1 and AC-6, stand). Given a connection the portal's
+  HTTP server has accepted:
+  - (a) when its local address is 192.168.4.1, reported by the socket
+    either as an IPv4 address or as the IPv4-mapped IPv6 address
+    `::ffff:192.168.4.1`, then the connection is served;
+  - (b) when the local address is any other (another IPv4 address, the
+    mapped form of another IPv4 address, an IPv6 address that is not
+    IPv4-mapped, whatever its last four bytes), the address family is
+    neither of the two, the address reported is shorter than its family's,
+    or the local address cannot be read, then the connection is refused,
+    as today.
+
+  *(agent's call)* The decision of (a) and (b) is one portable function
+  under `firmware/components/panelator_core/provisioning/`, beside the
+  portal's other portable code. It takes which of the two families the
+  socket reported (as a value of its own, not lwIP's constant), the
+  address bytes in network order with their count, and the access point's
+  address, and returns whether to serve. It includes no ESP-IDF or lwIP
+  header, and its name does not begin `pc_net`. `on_open` reads the local
+  address into storage large enough for either family, hands the
+  function the family and the bytes, and returns its answer; it decides
+  nothing else. A host test in `firmware/test/host/test_provisioning.c`
+  holds (a) in both forms and each refusal of (b) the function can see:
+  192.168.4.2 in both forms; `::192.168.4.1` (no `ffff`); `::1` and a
+  link-local address whose last four bytes are 192.168.4.1; 3 bytes given
+  as IPv4 and 15 as IPv6; a family value that is neither. A static test of
+  `tools/hil/test/firmware-net.test.ts` holds that
+  `firmware/main/provisioning/portal.c` calls the function and still sets
+  the hook as the server's `open_fn`, so that a later change that drops
+  the check or goes back to reading one form fails a test off the rig. On
+  the rig the hook is judged by AC-6 (d): the two requests answer only
+  when it serves the client.
+
+  The correction changes nothing else of the portal: its handlers, its
+  limits (4 sockets, the body and page sizes), its lines, its DNS server
+  and what a person setting up a board sees are as they are. It takes
+  effect in every image. No lwIP setting changes for it (section 2).
 
 ## 4. Interfaces and files
 
@@ -332,8 +464,13 @@ matched by a glob of agents/sensitive-paths.txt):
   AC-7's static test.
 - `firmware/main/net.c` and `firmware/main/net.h`: only where AC-3 changes
   how the portal starts WiFi or where its memory comes from.
-- `firmware/main/provisioning/`: only where AC-3 changes where the portal's
-  servers take their memory from or the order in which they start.
+- `firmware/main/provisioning/portal.c`: the open hook (AC-11). This file
+  and any other under `firmware/main/provisioning/` also change where
+  AC-3 changes where the portal's servers take their memory from or the
+  order in which they start, and nowhere else.
+- `firmware/components/panelator_core/provisioning/`: the portable
+  function of AC-11 and its declaration, in a new pair of files or in an
+  existing pair *(the plan's choice)*.
 
 Other files:
 
@@ -346,8 +483,16 @@ Other files:
   `firmware/components/panelator_core/pc_lines.c` and
   `firmware/components/panelator_core/include/pc_lines.h` (the formatter),
   with its host test in `firmware/test/host/test_panelator_core.c`.
+- `firmware/test/host/test_provisioning.c` (AC-11's host test); and, given
+  the function has files of its own, their entries in
+  `firmware/components/panelator_core/CMakeLists.txt` and
+  `firmware/test/host/CMakeLists.txt`.
 - `firmware/README.md`, `tools/README.md`,
   `dev-logs/2026-12-18-hil-portal-screen.md`.
+- No existing test asserts the open hook's text or behaviour (searched:
+  the tests under tools/hil/test/ and firmware/test/ for the hook, its
+  file and the socket calls), so AC-11 changes no test's assertions and
+  adds the two it names.
 - `specs/280-hil-portal-screen/spec.md`: the two marks only, in this spec's
   PR.
 
@@ -374,10 +519,28 @@ option).
 ## 5. Design notes *(agent's calls)*
 
 - **Why one correction for two causes.** Section 1 gives the reason: a
-  full heap, not a missing 672 bytes. The reading of AC-2 is still made,
-  because the parent design asks that the two be told apart before the
-  correction and because it says whether `main`'s image, without the test
-  options, ever answered a client; it costs one line and one run.
+  full heap, not a missing 672 bytes. The reading of AC-2 is still
+  recorded, because the parent design asks that the two be told apart
+  before the correction; the first build's run made it, so it costs the
+  line of AC-1 and no further run.
+- **Why the reading is taken from the first build's run.** A push that
+  carries the diagnostic without the correction fails its required `hil`
+  check by design, and the pipeline answers a failed check with a fix
+  round, of which an issue has two. The first build spent them that way.
+  The run exists, its head is as `main` in everything AC-3 may change, and
+  its check run holds the lines; a second such run would measure the same
+  full heap.
+- **Why the open hook is corrected here, and why by a portable function.**
+  Section 1 gives the first reason. The hook's purpose is kept: it still
+  serves only what was sent to the access point's own address. The
+  decision is a comparison of bytes, which a host test can hold in every
+  case, where the rig can only show the one case of a client that is
+  served; so the bytes are compared in portable code and the hook is left
+  with the socket call.
+- **Why the dev-log names the code head's run.** A dev-log cannot name the
+  run of the commit that writes it. The run of the last head that changes
+  code is the one that judges the corrections; the commit after it
+  changes one document.
 - **Why the size comes from the heap and not from the driver.** The WiFi
   driver's warning names no size and its library has no source in the
   repository. The heap knows the size of every request it refuses,
@@ -413,13 +576,14 @@ option).
 ## 6. Verification
 
 - `pnpm test` passes, with the unit tests of AC-7.
-- `firmware/scripts/check-host.sh` passes, with AC-8's test.
+- `firmware/scripts/check-host.sh` passes, with AC-8's and AC-11's tests.
 - `firmware/scripts/build.sh` with neither test variable builds; the
   default image has no symbol of AC-1's record.
-- The `hil` check of the implementation PR's first push gives AC-2's
-  reading; the `hil` check on its final head passes with `portal-join`
-  passing and the earlier tests as before, and the dev-log records both
-  (AC-2, AC-9).
+- The `hil` check of the implementation PR's code head passes with
+  `portal-join` passing (the join made and both requests answered) and
+  the earlier tests as before; the dev-log records that run and AC-2's reading
+  from run 50297465649 (AC-2, AC-9); the `hil` check of the last commit,
+  which adds the write-up, passes as well.
 - Nothing is checked by eye: the rig has no panel.
 
 ## 7. Open decisions
