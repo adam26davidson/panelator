@@ -151,7 +151,7 @@ directory, written under the state lock.
 
 **Planning around the window**
 
-- AC-8. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-1 to AC-4: the comparison adds the estimates of every Claude run in flight, a limited window's sample is its spend after every run the limit cut, a window closed without a limit replaces only the lowest sample, and a book written under the old rule drops its samples once. Window and estimates. The book keeps, for the Claude provider, the
+- AC-8. Amended by [289-window-plan-keeps-a-margin](../289-window-plan-keeps-a-margin/spec.md) AC-1: the plan uses one eligible sample and the lowest eligible capacity with the maximum-cost estimates of AC-2. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-1 to AC-4: the comparison adds the estimates of every Claude run in flight, a limited window's sample is its spend after every run the limit cut, a window closed without a limit replaces only the lowest sample, and a book written under the old rule drops its samples once. Window and estimates. The book keeps, for the Claude provider, the
   current session window: it starts at the first Claude run started at or
   after the previous window's end and ends `quota.session_window` (default
   5h) later, or at the stated reset of a session limit hit inside it. Each
