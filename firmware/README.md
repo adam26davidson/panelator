@@ -245,7 +245,8 @@ Core 0 and core 1 share the ESP32-S3's instruction cache, data cache and the bus
 | `ESP_WIFI_NVS_ENABLED=n`, `ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n` | joining writes no flash while the picture runs; the radio is calibrated at each boot |
 | `ESP_SYSTEM_EVENT_TASK_STACK_SIZE`, `ESP_MAIN_TASK_STACK_SIZE` | the long network lines |
 | `ESP_WIFI_IRAM_OPT=n`, `ESP_WIFI_RX_IRAM_OPT=n`, `HEAP_PLACE_FUNCTION_INTO_FLASH`, `FREERTOS_PLACE_FUNCTIONS_INTO_FLASH` | internal RAM is needed by the panel's DMA buffers and the render task's stack |
-| `ESP_WIFI_STATIC_RX_BUFFER_NUM`, `ESP_WIFI_RX_BA_WIN`, `ESP_WIFI_STATIC_TX_BUFFER_NUM`, `SPIRAM_TRY_ALLOCATE_WIFI_LWIP`, `MBEDTLS_EXTERNAL_MEM_ALLOC`, `SPIRAM_MALLOC_ALWAYSINTERNAL` | fewer or PSRAM buffers for WiFi, lwIP and mbedTLS, for the same reason |
+| `ESP_WIFI_STATIC_RX_BUFFER_NUM`, `ESP_WIFI_RX_BA_WIN`, `ESP_WIFI_STATIC_TX_BUFFER_NUM`, `SPIRAM_TRY_ALLOCATE_WIFI_LWIP`, `MBEDTLS_EXTERNAL_MEM_ALLOC` | fewer or PSRAM buffers for WiFi, lwIP and mbedTLS, for the same reason |
+| `SPIRAM_MALLOC_ALWAYSINTERNAL=0` (spec 294 AC-3) | a plain `malloc()` is taken from PSRAM first and from internal RAM only when PSRAM refuses. At 4096 every small allocation took internal RAM until it was full (19 bytes free with the portal up), and the WiFi driver's own requests for internal RAM, 128 to 336 bytes, were refused, so the access point answered no client. Requests that need internal RAM name it by capability and do not depend on the threshold |
 
 ### The tasks of core 1
 
