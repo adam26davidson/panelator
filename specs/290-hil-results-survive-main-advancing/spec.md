@@ -142,7 +142,7 @@ waiting for a later run on an unchanged main head.
   transitions for a consumed ID. This adds no new crash-transaction guarantee
   to the existing consumer.
 
-- AC-4. **Account for the image, not the check's former main head.** Given
+- AC-4. Amended by [295-board-follows-hil-results-in-completion-order](../295-board-follows-hil-results-in-completion-order/spec.md) AC-1: an `absent` or `bricked` result found on a former main head changes the board only when its run completed later than the observation the board's status rests on; it is read and recorded either way. **Account for the image, not the check's former main head.** Given
   a successful main HIL result for beta image R and a later soak check on
   commit A whose `board.firmware_sha` is R, with origin/main now at B and
   A neither the current head nor a beta release SHA, when a due read finds
