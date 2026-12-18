@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Octokit } from "octokit";
@@ -48,21 +48,70 @@ describe("the deployed firmware.paths (spec 291 AC-3, AC-5)", () => {
 });
 
 describe("the board (spec 070 AC-4)", () => {
+  const evs = (p: { events: string }) => readdirSync(p.events).filter((f) => f.endsWith(".jsonl")).map((f) => readFileSync(`${p.events}/${f}`, "utf8")).join("");
+  const tm = (n: number) => new Date(at.getTime() + n * 60_000);
   it("follows results and never leaves bricked by one", async () => {
     const p = await world();
     expect((await readBoard(p)).status).toBe("unknown");
-    await applyResult(p, at, hilResult("absent"), who);
+    await applyResult(p, at, tm(1), hilResult("absent"), who);
     expect((await readBoard(p)).status).toBe("absent");
-    await applyResult(p, at, hilResult("pass"), who);
+    await applyResult(p, at, tm(2), hilResult("pass"), who);
     expect((await readBoard(p)).status).toBe("ok");
-    await applyResult(p, at, hilResult("bricked"), who);
-    for (const o of ["bricked", "pass", "fail", "absent"] as const) await applyResult(p, at, hilResult(o), who);
+    await applyResult(p, at, tm(3), hilResult("bricked"), who);
+    for (const [i, o] of (["bricked", "pass", "fail", "absent"] as const).entries()) await applyResult(p, at, tm(4 + i), hilResult(o), who);
     expect((await readBoard(p)).status).toBe("bricked");
     expect(await confirmBoardBack(p, at)).toEqual({ before: "bricked" });
     expect(await readBoard(p)).toMatchObject({ status: "ok", confirmed_by: "maintainer", confirmed_at: at.toISOString() });
     expect(await confirmBoardBack(p, at)).toEqual({ before: "ok" });
     await markBricked(p, at, "unplugged by hand");
     expect(await readBoard(p)).toMatchObject({ status: "bricked", reason: "unplugged by hand" });
+  });
+  it("leaves the file as it was for a stale result of each outcome (spec 295 AC-1)", async () => {
+    const p = await world();
+    await applyResult(p, at, tm(10), hilResult("pass"), who);
+    const before = readFileSync(p.board, "utf8");
+    const events = evs(p).length;
+    for (const o of ["bricked", "absent", "pass", "fail", "rig"] as const) {
+      for (const t of [tm(10), tm(5)]) {
+        const r = await applyResult(p, tm(30), t, hilResult(o), who);
+        expect(r).toMatchObject({ stale: true, did: "none" });
+      }
+    }
+    expect(readFileSync(p.board, "utf8")).toBe(before);
+    expect(evs(p).length).toBe(events);
+  });
+  it("moves only as_of for a newer result that agrees, and sets it for one that differs (spec 295 AC-1)", async () => {
+    const p = await world();
+    await applyResult(p, tm(1), tm(0), hilResult("absent"), who);
+    expect(await readBoard(p)).toMatchObject({ status: "absent", since: tm(1).toISOString(), as_of: tm(0).toISOString() });
+    const r = await applyResult(p, tm(9), tm(5), hilResult("absent"), { check_run_id: 99, pr: 7 });
+    expect(r).toMatchObject({ stale: false, did: "as_of" });
+    expect(await readBoard(p)).toMatchObject({ status: "absent", since: tm(1).toISOString(), as_of: tm(5).toISOString(), check_run_id: who.check_run_id, pr: who.pr });
+    await applyResult(p, tm(20), tm(15), hilResult("pass"), who);
+    expect(await readBoard(p)).toMatchObject({ status: "ok", since: tm(20).toISOString(), as_of: tm(15).toISOString() });
+  });
+  it("reads a board.json without as_of with its since, and no file with as_of null (spec 295 AC-1)", async () => {
+    const p = await world();
+    expect(await readBoard(p)).toMatchObject({ status: "unknown", as_of: null });
+    writeFileSync(p.board, JSON.stringify({ status: "ok", since: tm(3).toISOString(), reason: null, check_run_id: null, pr: null, confirmed_at: null, confirmed_by: null }));
+    expect((await readBoard(p)).as_of).toBe(tm(3).toISOString());
+    expect((await applyResult(p, tm(9), tm(2), hilResult("absent"), who)).stale).toBe(true);
+  });
+  it("ends on the later run's status whichever result is read first (spec 295 AC-3)", async () => {
+    for (const absentLater of [false, true]) {
+      for (const absentFirst of [false, true]) {
+        const p = await world();
+        const items = [
+          { o: "absent" as const, t: absentLater ? tm(2) : tm(1) },
+          { o: "pass" as const, t: absentLater ? tm(1) : tm(2) },
+        ];
+        const order = absentFirst ? items : [...items].reverse();
+        let n = 0;
+        for (const i of order) await applyResult(p, tm(10 + n++), i.t, hilResult(i.o), who);
+        expect((await readBoard(p)).status).toBe(absentLater ? "absent" : "ok");
+        if (!absentLater && !absentFirst) expect(evs(p).includes('"to":"absent"')).toBe(false);
+      }
+    }
   });
 });
 
@@ -210,7 +259,7 @@ describe("a soak's count is the largest one read for its image (spec 255 AC-5, A
     expect(validate("hil-result", { ...rig, tests: [{ ...rig.tests[0]!, cause: "rig" }] }).ok).toBe(false);
     expect(validate("hil-result", { ...rig, link: { ...link, host: "radio" } }).ok).toBe(false);
     const p = await world();
-    await applyResult(p, at, hilResult("pass"), who);
+    await applyResult(p, at, at, hilResult("pass"), who);
     await takeResult(p, at, hilRun(31, "rig", { link }), { sha: "a".repeat(40), pr: 5 });
     expect((await readHilReads(p))[0]).toMatchObject({ outcome: "rig", conclusion: "failure" });
     expect((await readBoard(p)).status).toBe("ok");
