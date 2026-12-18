@@ -196,7 +196,7 @@ the one test board, with its state in `board.json` (AC-4).
   `bricked` result, a `pass` result, an `absent` result, and a request of
   every kind in `agents/actions.yaml` by a standing agent leave `bricked` in
   place.
-- AC-5. Amended by [295-board-follows-hil-results-in-completion-order](../295-board-follows-hil-results-in-completion-order/spec.md) AC-4 and AC-5: a `bricked` or `absent` result that is too old to change the board does not block the chain and has its run re-run, and a `bricked` result counts in `board_bricks` only when applying it changed the board from `ok` or `unknown` to `bricked`. **A bricked or absent board pauses firmware work.** Given a chain at
+- AC-5. Amended by [297-outside-pr-holds-no-issue-and-no-number](../297-outside-pr-holds-no-issue-and-no-number/spec.md) AC-2: an open firmware PR keeps its issue off the shortlist only when the App or the maintainer opened it from a branch of this repository. Amended by [295-board-follows-hil-results-in-completion-order](../295-board-follows-hil-results-in-completion-order/spec.md) AC-4 and AC-5: a `bricked` or `absent` result that is too old to change the board does not block the chain and has its run re-run, and a `bricked` result counts in `board_bricks` only when applying it changed the board from `ok` or `unknown` to `bricked`. **A bricked or absent board pauses firmware work.** Given a chain at
   verify whose HIL result is `bricked` or `absent`, or whose firmware PR
   reaches verify while `board.json` is `bricked` or `absent`, then the chain
   blocks (spec 060 AC-4) with condition `{ kind: "board", main_sha }`, its
