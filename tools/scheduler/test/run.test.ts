@@ -434,3 +434,49 @@ describe("lastJsonObject (final review T1)", () => {
     expect(JSON.parse(readFileSync(join(paths.runs, out.runId, "outcome.json"), "utf8")).hostRefusal).toBe("ENOSPC");
   });
 });
+
+describe("runStage and the pull request's diff (spec 300)", () => {
+  const review = readFileSync(join(import.meta.dirname, "..", "..", "..", "agents", "stages", "review.md"), "utf8").replace(/^---[\s\S]*?\n---\n/, "");
+  const DIFF = "diff --git a/a.txt b/a.txt\n-DIFF-ONLY-TEXT\n";
+  const line = (path: string) => `The pull request's diff against its merge base with \`main\`, at its current head, is the file ${path}.`;
+  async function reviewRun(over: Partial<StageRequest> = {}, stage = "review") {
+    const w = setup({ result: goodPlan });
+    await ensureStateDirs(w.paths);
+    const req: StageRequest = { ...w.req, def: { ...w.req.def, name: stage, prompt: review }, input: { ...w.req.input, pr_files: "M\ta.txt\n" }, ...over };
+    const out = await runStage(w.ctx, req);
+    const dir = join(w.paths.runs, out.runId);
+    const read = (name: string) => readFileSync(join(dir, name), "utf8");
+    return { dir, read, path: join(dir, "pr.diff") };
+  }
+
+  it("writes pr.diff, names it in the prompt and keeps the diff out of input.json and the command (AC-4, AC-5)", async () => {
+    const r = await reviewRun({ prDiff: DIFF });
+    expect(r.read("pr.diff")).toBe(DIFF);
+    expect(r.read("prompt.md")).toContain(`(status letter, then path):\nM\ta.txt\nThe pull request's whole diff against that merge base is the file\n${r.path}.`);
+    expect(JSON.parse(r.read("input.json"))).toMatchObject({ pr_files: "M\ta.txt\n", pr_diff_path: r.path });
+    for (const name of ["input.json", "prompt.md", "command.txt"]) expect(r.read(name)).not.toContain("DIFF-ONLY-TEXT");
+  });
+  it("writes an empty file for an empty diff (AC-4)", async () => {
+    expect((await reviewRun({ prDiff: "" })).read("pr.diff")).toBe("");
+  });
+  it("writes no file and names none without a diff, whatever the input carried (AC-5)", async () => {
+    const w = await reviewRun({ input: { issue: { number: 7, title: "t", body: "b" }, spec: "s", result_path: "", profile_instructions: "", mention_accounts: "`@m`", pr_diff_path: "/stale" } });
+    expect(existsSync(w.path)).toBe(false);
+    expect(JSON.parse(w.read("input.json"))).not.toHaveProperty("pr_diff_path");
+  });
+  it.each([
+    ["resumed", { sessionId: "s", harness: "claude" as const, model: "m" }],
+    ["cut-resumed", { sessionId: "s", harness: "claude" as const, model: "m", cut: true }],
+  ])("tells a %s review where this run's file is (AC-7)", async (_name, resume) => {
+    const r = await reviewRun({ prDiff: DIFF, resume, runId: "7-review-resumed" });
+    expect(r.read("prompt.md")).toContain(line(r.path));
+  });
+  it.each([
+    ["a resumed run of another stage", { resume: { sessionId: "s", harness: "claude" as const, model: "m" } }, "plan"],
+    ["a conversation turn", { conversation: true }, "review"],
+  ])("holds no such line for %s (AC-7)", async (_name, over, stage) => {
+    const r = await reviewRun(over, stage);
+    expect(r.read("prompt.md")).not.toContain("merge base with");
+    expect(existsSync(r.path)).toBe(false);
+  });
+});
