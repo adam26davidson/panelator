@@ -131,6 +131,12 @@
     },
     "re_review": {
       "type": "string"
+    },
+    "pr_files": {
+      "type": "string"
+    },
+    "pr_diff_path": {
+      "type": "string"
     }
   }
 }

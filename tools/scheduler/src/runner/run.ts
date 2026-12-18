@@ -60,6 +60,11 @@ export interface StageRequest {
   harness?: Harness;
   /** I2: the driver persists the run id in the claim before the run, so it supplies it here. */
   runId?: string;
+  /**
+   * Spec 300 AC-4: a review's pull request diff. When set, even to "", it is written to `pr.diff` in the run's directory
+   * before the harness starts, and the input and prompts name that file.
+   */
+  prDiff?: string;
 }
 
 export interface StageOutcome {
@@ -113,14 +118,21 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
     ? [req.profile.instructions, req.profile.reviewCriteria].filter(Boolean).join("\n\n")
     : req.input.profile_instructions ?? "";
   const input: StageInput = { ...req.input, result_path: resultPath, profile_instructions: profileInstructions };
+  // Spec 300 AC-5: the runner alone names the diff file, as it does the result file.
+  const prDiffPath = req.prDiff === undefined ? undefined : join(dir, "pr.diff");
+  if (prDiffPath === undefined) delete input.pr_diff_path;
+  else {
+    input.pr_diff_path = prDiffPath;
+    await writeFile(prDiffPath, req.prDiff!);
+  }
   const iv = req.def.kind === 'standing' ? {ok:true as const} : validate("stage-input", input);
   if (!iv.ok) throw new Error(`stage input invalid: ${iv.errors.join("; ")}`);
   const prompt = req.replyPrompt ?? (req.resume?.cut
-    ? renderCutResumePrompt({ stage: req.def.name, mode: input.mode ?? 'work', result_path: resultPath, resume_tree: input.resume_tree })
+    ? renderCutResumePrompt({ stage: req.def.name, mode: input.mode ?? 'work', result_path: resultPath, resume_tree: input.resume_tree, pr_diff_path: prDiffPath })
     : req.resume || req.conversation
     ? renderReplyPrompt({
       answer: req.resume ? input.answer ?? '' : `${input.question ?? ''}\n\n${input.answer ?? ''}`,
-      mode: input.mode ?? 'work', result_path: resultPath, conversation: req.conversation, stage: req.def.name, resume_tree: input.resume_tree,
+      mode: input.mode ?? 'work', result_path: resultPath, conversation: req.conversation, stage: req.def.name, resume_tree: input.resume_tree, pr_diff_path: prDiffPath,
     })
     : req.def.kind === 'standing'
       ? renderStandingPrompt(req.def.prompt, {...req.standingInput,result_path:resultPath,profile_instructions:profileInstructions}) + '\nIf no write tool is available, return the result JSON as your final response. Never post to GitHub or modify repository content.'

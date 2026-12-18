@@ -7,6 +7,11 @@ import type { StageRun } from "../src/adapters/types.ts";
 
 const fx = async (n: string) => (await readJsonlFile(join(import.meta.dirname, "fixtures", "streams", n))).records;
 
+const expectReadOnlyTools = (argv: string[]) => {
+  expect(argv.filter((a) => a === "--tools")).toHaveLength(1);
+  expect(argv[argv.indexOf("--tools") + 1]).toBe("Read,Glob,Grep,Write,Edit");
+};
+
 const run: StageRun = {
   runId: "r", stage: "review", attempt: 1, issue: 7, prompt: "Review and write /tmp/r.json", model: "claude-fable-5-2",
   bounds: { timeout_min: 40, max_turns: 150, max_cost_usd: 6 }, worktree: "/w", sessionId: "11111111-1111-4111-8111-111111111111",
@@ -17,6 +22,7 @@ describe("claudeAdapter.buildCommand (AC-18)", () => {
   it('resumes the asking session and limits conversation tools',()=>{
     const {argv}=claudeAdapter.buildCommand({...run,stage:'implement',resume:{sessionId:'old-session'},conversation:true});
     expect(argv).not.toContain('--session-id');expect(argv[argv.indexOf('--resume')+1]).toBe('old-session');expect(argv[argv.indexOf('--allowedTools')+1]).toBe('Read,Glob,Grep,Edit(//tmp/r.json)');
+    expectReadOnlyTools(argv);
   });
   it("isolates every run from the user's MCP servers, settings, hooks and plugins", () => {
     const backend = { name: "backend", dir: "/a", skillsDir: "/a/skills", instructions: "", tools: ["Read", "Bash"] };
@@ -58,6 +64,8 @@ describe("claudeAdapter.buildCommand (AC-18)", () => {
     for (const stage of ["review", "plan"] as const) {
       const { argv } = claudeAdapter.buildCommand({ ...run, stage, profile: backend });
       expect(argv.slice(argv.indexOf("--allowedTools"), argv.indexOf("--allowedTools") + 2)).toEqual(["--allowedTools", "Read,Glob,Grep,Edit(//tmp/r.json)"]);
+      expectReadOnlyTools(argv);
+      expectReadOnlyTools(claudeAdapter.buildCommand({ ...run, stage, profile: backend, resume: { sessionId: "old-session" } }).argv);
     }
     const impl = claudeAdapter.buildCommand({ ...run, stage: "fix", profile: backend }).argv;
     expect(impl[impl.indexOf("--allowedTools") + 1]).toBe("Read,Edit,Write,Bash,Glob,Grep,Edit(//tmp/r.json)");
@@ -67,12 +75,24 @@ describe("claudeAdapter.buildCommand (AC-18)", () => {
     for (const profile of [backend, null]) {
       const { argv } = claudeAdapter.buildCommand({ ...run, stage: "question-check", profile });
       expect(argv[argv.indexOf("--allowedTools") + 1]).toBe("Read,Glob,Grep,Edit(//tmp/r.json)");
+      expectReadOnlyTools(argv);
     }
   });
   it("without a profile still allows reading and writing the result file outside the worktree (plan stage)", () => {
     const { argv } = claudeAdapter.buildCommand({ ...run, profile: null });
     expect(argv.slice(argv.indexOf("--allowedTools"), argv.indexOf("--allowedTools") + 2)).toEqual(["--allowedTools", "Read,Glob,Grep,Edit(//tmp/r.json)"]);
     expect(argv.slice(argv.indexOf("--add-dir"), argv.indexOf("--add-dir") + 2)).toEqual(["--add-dir", "/tmp"]);
+    expectReadOnlyTools(argv);
+  });
+  it("leaves the stages with a shell their tools and no --tools (spec 300 AC-2)", () => {
+    const backend = { name: "backend", dir: "/a", skillsDir: "/a/skills", instructions: "", tools: ["Read", "Edit", "Bash"] };
+    for (const stage of ["spec", "design", "implement", "fix"] as const) {
+      for (const [profile, allowed] of [[backend, "Read,Edit,Bash,Edit(//tmp/r.json)"], [null, "Read,Glob,Grep,Edit(//tmp/r.json)"]] as const) {
+        const { argv } = claudeAdapter.buildCommand({ ...run, stage, profile });
+        expect(argv).not.toContain("--tools");
+        expect(argv[argv.indexOf("--allowedTools") + 1]).toBe(allowed);
+      }
+    }
   });
 });
 
