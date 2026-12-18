@@ -237,15 +237,32 @@ static esp_err_t on_submit(httpd_req_t* req) {
   return ESP_OK;
 }
 
-/* Only a connection to the access point's address is served: the station's own address is not the portal's. */
+/* Only a connection to the access point's address is served: the station's own address is not the portal's. With IPv6
+ * in lwIP the HTTP server listens on a dual-stack socket, and an IPv4 connection's local address is then given in the
+ * IPv4-mapped form (::ffff:a.b.c.d), so both forms are read. */
 static esp_err_t on_open(httpd_handle_t server, int socket_fd) {
   (void)server;
-  struct sockaddr_in local;
+  struct sockaddr_storage local = {0};
   socklen_t length = sizeof local;
-  if (getsockname(socket_fd, (struct sockaddr*)&local, &length) != 0 || local.sin_addr.s_addr != htonl(AP_ADDRESS)) {
+  if (getsockname(socket_fd, (struct sockaddr*)&local, &length) != 0) {
     return ESP_FAIL;
   }
-  return ESP_OK;
+  const uint32_t portal = htonl(AP_ADDRESS);
+  if (local.ss_family == AF_INET && length >= sizeof(struct sockaddr_in)) {
+    struct sockaddr_in in4;
+    memcpy(&in4, &local, sizeof in4);
+    return in4.sin_addr.s_addr == portal ? ESP_OK : ESP_FAIL;
+  }
+#if CONFIG_LWIP_IPV6
+  if (local.ss_family == AF_INET6 && length >= sizeof(struct sockaddr_in6)) {
+    static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+    struct sockaddr_in6 in6;
+    memcpy(&in6, &local, sizeof in6);
+    const uint8_t* bytes = (const uint8_t*)&in6.sin6_addr;
+    return memcmp(bytes, mapped, sizeof mapped) == 0 && memcmp(bytes + sizeof mapped, &portal, sizeof portal) == 0 ? ESP_OK : ESP_FAIL;
+  }
+#endif
+  return ESP_FAIL;
 }
 
 static bool http_start(void) {

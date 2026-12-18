@@ -89,3 +89,17 @@ cause is not memory. The page's own `open_fn` (`on_open` in firmware/main/provis
 HTTP server's session creation can fail here besides a full socket table; it is not read as the cause without a
 measurement, and AC-3's means do not reach it. This is recorded as a finding of the fix run, and AC-9's write-up
 waits for a run that passes.
+
+## Spec 294: why the page did not answer, and its correction (ADR 0023)
+
+The runs on heads `d2006569`, `d007fc75` and `2acce8c1` all failed `portal-join` at step `page` in the same way:
+`join=ok`, `refused=0`, lowest `internal=9203 dma=9203 largest=8704`, and `httpd_accept_conn: session creation failed`
+once for each request. Read against the pinned ESP-IDF's sources (nothing was run on the board): the HTTP server listens
+on a dual-stack IPv6 socket when lwIP has IPv6, which the image keeps; `getsockname` on a connection it accepts gives the
+IPv4-mapped form of the local address; `on_open` in firmware/main/provisioning/portal.c read it as a plain IPv4 address,
+found the zero flow label where it looked for the address, and refused every connection. It is a defect of spec 235's
+build that no run reached before the memory setting let a client join. AC-3's last paragraph makes any defect other than
+memory a finding; docs/decisions/0023-portal-join-carries-the-open-hook-correction.md records why this one is corrected
+in this pull request all the same: `on_open` now reads both forms of the address and still serves only a connection to
+the access point's own address. The run of the head that carries it had not reported when this was written; AC-9's
+write-up waits for a run that passes.
