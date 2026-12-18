@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProbeOutcome } from "./lines.ts";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 
 export interface RunResult { code: number | null; stdout: string; stderr: string }
 export type Run = (cmd: string, args: string[], options?: { timeoutMs?: number; env?: Record<string, string> }) => Promise<RunResult>;
@@ -40,6 +41,9 @@ export class StepError extends Error {
     this.step = step;
   }
 }
+
+/** A successful scan that did not list the requested band; not an adapter failure. */
+export class Unlisted extends StepError {}
 
 export interface Deps {
   run: Run;
@@ -91,11 +95,10 @@ export async function scanFor(deps: Deps, ssid: string, below = Infinity): Promi
   for (;;) {
     const rescan = ["device", "wifi", "rescan", "ifname", deps.iface];
     const asked = await deps.run("nmcli", rescan, { timeoutMs: 30_000 });
-    // A scan NetworkManager refuses because one is running may still be listed.
-    if (asked.code !== 0) last = why(rescan, asked);
+    if (asked.code !== 0) return new StepError("scan", why(rescan, asked));
     const list = ["-t", "-f", "SSID,FREQ,CHAN,SIGNAL", "device", "wifi", "list", "ifname", deps.iface, "--rescan", "no"];
     const listed = await deps.run("nmcli", list, { timeoutMs: 30_000 });
-    if (listed.code !== 0) last = why(list, listed);
+    if (listed.code !== 0) return new StepError("scan", why(list, listed));
     else {
       for (const l of listed.stdout.split("\n")) {
         const [name, freq, chan, signal] = fields(l);
@@ -104,7 +107,7 @@ export async function scanFor(deps: Deps, ssid: string, below = Infinity): Promi
         if (seen.freq < below) return seen;
       }
     }
-    if (now() >= deadline) return new StepError("scan", `the network was not listed on ${deps.iface} within ${deps.seconds} s${last ? `; ${last}` : ""}`);
+    if (now() >= deadline) return new Unlisted("scan", `the network was not listed on ${deps.iface} within ${deps.seconds} s${last ? `; ${last}` : ""}`);
     await sleep(SCAN_PAUSE_MS);
   }
 }
@@ -122,13 +125,15 @@ export interface ConnectionSpec {
  * Returns what could not be removed, as well as the failure of the join, if any. */
 export async function connectOnce(deps: Deps, spec: ConnectionSpec): Promise<{ error: StepError | null; left: string[] }> {
   const { run, iface } = deps;
+  // The name is unguessable and owned by this attempt, never a pre-existing profile with a fixed shared name.
+  const name = `${spec.name}-${randomUUID()}`;
   const left: string[] = [];
   let dir: string | null = null;
-  let added = false;
+  let attempted = false;
   let error: StepError | null = null;
   try {
     const args = [
-      "connection", "add", "type", "wifi", "ifname", iface, "con-name", spec.name, "ssid", spec.ssid, "connection.interface-name", iface,
+      "connection", "add", "type", "wifi", "ifname", iface, "con-name", name, "ssid", spec.ssid, "connection.interface-name", iface,
       "connection.autoconnect", "no", "ipv4.never-default", "yes", "ipv4.ignore-auto-dns", "yes", "ipv6.method", "disabled",
     ];
     if (spec.probe) args.push("802-11-wireless.band", "bg", "ipv4.method", "disabled");
@@ -140,23 +145,33 @@ export async function connectOnce(deps: Deps, spec: ConnectionSpec): Promise<{ e
       writeFileSync(file, `802-11-wireless-security.psk:${spec.psk}\n`, { mode: 0o600 });
       args.push("wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk-flags", "2");
     }
+    attempted = true;
     const add = await run("nmcli", args, { timeoutMs: 60_000 });
     if (add.code !== 0) throw new StepError("join", why(args, add));
-    added = true;
-    const up = ["--wait", String(deps.seconds), "connection", "up", "id", spec.name, "ifname", iface, ...(file === null ? [] : ["passwd-file", file])];
+    const up = ["--wait", String(deps.seconds), "connection", "up", "id", name, "ifname", iface, ...(file === null ? [] : ["passwd-file", file])];
     const r = await run("nmcli", up, { timeoutMs: (deps.seconds + 15) * 1000 });
     if (r.code !== 0) throw new StepError("join", why(up, r));
   } catch (e) {
     error = e instanceof StepError ? e : new StepError("join", e instanceof Error ? e.message : String(e));
   } finally {
-    if (added) {
-      await run("nmcli", ["connection", "down", "id", spec.name], { timeoutMs: 30_000 });
-      const del = await run("nmcli", ["connection", "delete", "id", spec.name], { timeoutMs: 30_000 });
-      if (del.code !== 0) left.push(`the connection ${spec.name} (${why(["connection", "delete"], del)})`);
+    if (attempted) {
+      // A refused/throwing down must not prevent deletion or removal of the password file.
+      try { await run("nmcli", ["connection", "down", "id", name], { timeoutMs: 30_000 }); } catch { /* deletion still removes it */ }
+      try {
+        const del = await run("nmcli", ["connection", "delete", "id", name], { timeoutMs: 30_000 });
+        // nmcli code 10 means the named connection does not exist (e.g. add was refused).
+        if (del.code !== 0 && del.code !== 10) left.push(`the connection ${name} (${why(["connection", "delete"], del)})`);
+      } catch {
+        left.push(`the connection ${name} (deletion threw)`);
+      }
     }
     if (dir !== null) {
-      rmSync(dir, { recursive: true, force: true });
-      if (existsSync(dir)) left.push(`the password directory ${dir}`);
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        if (existsSync(dir)) left.push(`the password directory ${dir}`);
+      } catch {
+        left.push(`the password directory ${dir}`);
+      }
     }
   }
   return { error, left };
@@ -167,7 +182,8 @@ export async function connectOnce(deps: Deps, spec: ConnectionSpec): Promise<{ e
 export async function probeAdapter(deps: Deps, rig: { ssid: string; psk: string }): Promise<{ outcome: ProbeOutcome; left: string[] }> {
   const scrub = (t: string): string => maskMacs(t.split(rig.ssid).join("the rig's network"));
   const seen = await scanFor(deps, rig.ssid, 2500);
-  if (seen instanceof StepError) return { outcome: { kind: "unlisted" }, left: [] };
+  if (seen instanceof Unlisted) return { outcome: { kind: "unlisted" }, left: [] };
+  if (seen instanceof StepError) return { outcome: { kind: "failed", text: scrub(seen.message) }, left: [] };
   const { error, left } = await connectOnce(deps, { name: PROBE_CONNECTION, ssid: rig.ssid, psk: rig.psk, probe: true });
   if (error) return { outcome: { kind: "failed", text: scrub(error.message) }, left };
   return { outcome: { kind: "joined", chan: seen.chan }, left };
@@ -179,7 +195,7 @@ export type JoinOutcome =
 
 /** The kernel's recent lines about the interface's authentication and association, MAC addresses masked; empty when the laptop refuses. */
 async function kernelLines(run: Run, iface: string, sinceMs: number): Promise<string[]> {
-  const since = `@${Math.floor(sinceMs / 1000)}`;
+  const since = `@${(sinceMs / 1000).toFixed(3)}`;
   const keep = (l: string): boolean => l.includes(`${iface}:`) && /auth|assoc|deauth|timed out/i.test(l);
   const tail = (lines: string[]): string[] => lines.filter(keep).map(maskMacs).slice(-4);
   const r = await run("journalctl", ["-k", "--no-pager", "-o", "cat", "--since", since], { timeoutMs: 15_000 });
@@ -187,11 +203,10 @@ async function kernelLines(run: Run, iface: string, sinceMs: number): Promise<st
   // dmesg is not bounded in time by itself: ask for ISO timestamps and drop every line from before the join began or without one.
   const d = await run("dmesg", ["--time-format", "iso"], { timeoutMs: 15_000 });
   if (d.code !== 0) return [];
-  const sinceMsFloor = Math.floor(sinceMs / 1000) * 1000;
   const after = d.stdout.split("\n").flatMap((l) => {
     const m = /^(\S+)\s+(.*)$/.exec(l);
     const at = m === null ? NaN : Date.parse(m[1]!.replace(",", "."));
-    return Number.isNaN(at) || at < sinceMsFloor ? [] : [m![2]!];
+    return Number.isNaN(at) || at < sinceMs ? [] : [m![2]!];
   });
   return tail(after);
 }

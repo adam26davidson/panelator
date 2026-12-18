@@ -32,13 +32,13 @@ if [ -n "$up_rate" ] && { ! [[ "$up_rate" =~ ^(0|[1-9][0-9]{0,2})$ ]] || [ "$up_
   exit 1
 fi
 # Test equipment (spec 280 AC-1): the frame dump and the portal's diagnostic lines.
-frame_dump="${PANELATOR_FRAME_DUMP:-}"
-if [ -n "$frame_dump" ] && [ "$frame_dump" != 0 ] && [ "$frame_dump" != 1 ]; then
+frame_dump="${PANELATOR_FRAME_DUMP-0}"
+if [ "$frame_dump" != 0 ] && [ "$frame_dump" != 1 ]; then
   echo "build.sh: PANELATOR_FRAME_DUMP must be 0 or 1, got '$frame_dump'" >&2
   exit 1
 fi
-portal_diag="${PANELATOR_PORTAL_DIAG:-}"
-if [ -n "$portal_diag" ] && [ "$portal_diag" != 0 ] && [ "$portal_diag" != 1 ]; then
+portal_diag="${PANELATOR_PORTAL_DIAG-0}"
+if [ "$portal_diag" != 0 ] && [ "$portal_diag" != 1 ]; then
   echo "build.sh: PANELATOR_PORTAL_DIAG must be 0 or 1, got '$portal_diag'" >&2
   exit 1
 fi

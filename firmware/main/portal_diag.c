@@ -2,9 +2,41 @@
 
 #if CONFIG_PANELATOR_PORTAL_DIAG
 
+#include <stdatomic.h>
+
 #include "console.h"
 #include "esp_heap_caps.h"
 #include "pc_lines.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "net.h"
+
+static _Atomic(TaskHandle_t) s_status;
+
+void portal_diag_status_init(void) {
+  atomic_store(&s_status, xTaskGetCurrentTaskHandle());
+}
+
+void portal_diag_window_opened(void) {
+  /* The status task is created before networking. No new task, timer or allocation. */
+  const TaskHandle_t status = atomic_load(&s_status);
+  if (status != NULL) {
+    xTaskNotifyGive(status);
+  }
+}
+
+void portal_diag_status_wait(uint32_t milliseconds) {
+  const TickType_t until = xTaskGetTickCount() + pdMS_TO_TICKS(milliseconds);
+  for (;;) {
+    const int32_t left = (int32_t)(until - xTaskGetTickCount());
+    if (left <= 0) {
+      return;
+    }
+    if (ulTaskNotifyTake(pdTRUE, (TickType_t)left) > 0U && net_portal_diag_open()) {
+      portal_diag_heap();
+    }
+  }
+}
 
 /* The diagnostics allocate nothing from the heap (spec 280 AC-3 (d)): the heap line is short enough for its caller's stack, the
  * client line comes from the event loop's task only and has a static buffer. */

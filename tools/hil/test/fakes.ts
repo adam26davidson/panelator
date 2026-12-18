@@ -524,8 +524,8 @@ export class FakeNm {
         const file = args[pf + 1]!;
         this.files.push({ mode: statSync(file).mode & 0o777, dirMode: statSync(join(file, "..")).mode & 0o777, content: readFileSync(file, "utf8") });
       }
-      if (!name.endsWith("probe")) o.onPortalUp?.();
-      const error = name.endsWith("probe") ? o.probeError : o.portalError;
+      if (!name.startsWith("panelator-hil-probe")) o.onPortalUp?.();
+      const error = name.startsWith("panelator-hil-probe") ? o.probeError : o.portalError;
       return error ? fail(error) : ok();
     }
     if (a === "connection" && b === "down") return ok();

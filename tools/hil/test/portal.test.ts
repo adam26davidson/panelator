@@ -149,6 +149,42 @@ describe("the portal driver and the probe (AC-5, AC-7)", () => {
     expect(secrets(nm).some((a) => a.includes(PORTAL_PASSWORD))).toBe(false);
   });
 
+  it("uses unique owned profiles even when a fixed-name profile already exists", async () => {
+    const nm = new FakeNm({ device: true });
+    nm.live.add("panelator-hil-portal");
+    await joinPortal(deps(nm), "panelator-a1b2", PORTAL_PASSWORD);
+    await joinPortal(deps(nm), "panelator-a1b2", PORTAL_PASSWORD);
+    const adds = nm.calls.filter((c) => c[2] === "add");
+    const names = adds.map((c) => c[c.indexOf("con-name") + 1]);
+    expect(new Set(names).size).toBe(2);
+    expect(nm.live).toEqual(new Set(["panelator-hil-portal"]));
+  });
+
+  it("continues every cleanup operation when down or delete throws", async () => {
+    for (const step of ["down", "delete"]) {
+      const nm = new FakeNm({ device: true });
+      const run = nm.run;
+      nm.run = async (cmd, args, opts) => {
+        if (args[0] === "connection" && args[1] === step) throw new Error("transport failed");
+        return run(cmd, args, opts);
+      };
+      const out = await joinPortal(deps(nm), "panelator-a1b2", PORTAL_PASSWORD);
+      expect(out.left.length).toBe(step === "delete" ? 1 : 0);
+      expect(nm.files).toHaveLength(1);
+      const up = nm.calls.find((c) => c.includes("passwd-file"))!;
+      expect(existsSync(up[up.indexOf("passwd-file") + 1]!)).toBe(false);
+    }
+  });
+
+  it("reports a failed probe scan as adapter=failed, not an unlisted network", async () => {
+    const nm = new FakeNm({ device: true });
+    const d = deps(nm);
+    d.run = async () => ({ code: 7, stdout: "", stderr: "scan refused" });
+    const out = await probeAdapter(d, NET);
+    expect(out.outcome).toMatchObject({ kind: "failed", text: expect.stringContaining("nmcli device wifi rescan exited 7: scan refused") });
+    expect(nm.live.size).toBe(0);
+  });
+
   it("reports what it could not remove", async () => {
     const nm = new FakeNm({ device: true, deleteFails: true });
     const out = await joinPortal(deps(nm), "panelator-a1b2", PORTAL_PASSWORD);

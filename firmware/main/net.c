@@ -298,7 +298,7 @@ size_t net_portal_scan(char (*names)[PC_NET_SSID_MAX + 1U], size_t max) {
     atomic_store(&s_diag_stations, 0U);
     atomic_store(&s_diag_open, true);
     esp_log_level_set("wifi", ESP_LOG_WARN);
-    portal_diag_heap();
+    portal_diag_window_opened();
   }
 #endif
   return count;

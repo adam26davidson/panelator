@@ -140,6 +140,9 @@ static int32_t update_reset_count(pc_reset_reason_t reason) {
 }
 
 static void status_task(void* arg) {
+#if CONFIG_PANELATOR_PORTAL_DIAG
+  portal_diag_status_init();
+#endif
   const int32_t resets = (int32_t)(intptr_t)arg;
   char line[PC_LINE_MAX];
   uint64_t window_start_us = 0; /* the first line's window is since boot */
@@ -220,7 +223,11 @@ static void status_task(void* arg) {
       }
     }
 #endif
+#if CONFIG_PANELATOR_PORTAL_DIAG
+    portal_diag_status_wait(STATUS_PERIOD_MS);
+#else
     vTaskDelay(pdMS_TO_TICKS(STATUS_PERIOD_MS));
+#endif
   }
 }
 

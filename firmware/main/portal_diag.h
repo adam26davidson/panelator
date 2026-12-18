@@ -8,6 +8,10 @@
 #include "sdkconfig.h"
 
 #if CONFIG_PANELATOR_PORTAL_DIAG
+/* Register the existing status task, notify it at window opening, and wait without shifting its cadence. */
+void portal_diag_status_init(void);
+void portal_diag_window_opened(void);
+void portal_diag_status_wait(uint32_t milliseconds);
 /* The memory line: free internal RAM without RTC memory, the DMA-capable part and its largest block. */
 void portal_diag_heap(void);
 /* The line for a station that associated (joined) or left. */
