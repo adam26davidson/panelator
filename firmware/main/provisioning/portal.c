@@ -2,6 +2,7 @@
 
 #include <lwip/sockets.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -15,6 +16,7 @@
 #include "net.h"
 #include "nvs.h"
 #include "panelator_core.h"
+#include "pc_ap_addr.h"
 #include "pc_dns.h"
 #include "pc_form.h"
 #include "pc_net_lines.h"
@@ -238,31 +240,44 @@ static esp_err_t on_submit(httpd_req_t* req) {
 }
 
 /* Only a connection to the access point's address is served: the station's own address is not the portal's. With IPv6
- * in lwIP the HTTP server listens on a dual-stack socket, and an IPv4 connection's local address is then given in the
- * IPv4-mapped form (::ffff:a.b.c.d), so both forms are read. */
+ * in lwIP the HTTP server listens on a dual-stack socket, which gives an IPv4 connection's local address in the
+ * IPv4-mapped form, so the socket's family and address bytes go to pc_ap_serves (spec 294 AC-11). */
 static esp_err_t on_open(httpd_handle_t server, int socket_fd) {
   (void)server;
-  struct sockaddr_storage local = {0};
+  union {
+    struct sockaddr_storage storage;
+    struct sockaddr_in in4;
+#if CONFIG_LWIP_IPV6
+    struct sockaddr_in6 in6;
+#endif
+  } local;
+  memset(&local, 0, sizeof local);
   socklen_t length = sizeof local;
   if (getsockname(socket_fd, (struct sockaddr*)&local, &length) != 0) {
     return ESP_FAIL;
   }
-  const uint32_t portal = htonl(AP_ADDRESS);
-  if (local.ss_family == AF_INET && length >= sizeof(struct sockaddr_in)) {
-    struct sockaddr_in in4;
-    memcpy(&in4, &local, sizeof in4);
-    return in4.sin_addr.s_addr == portal ? ESP_OK : ESP_FAIL;
+  pc_ap_family_t family = PC_AP_FAMILY_OTHER;
+  const uint8_t* bytes = NULL;
+  size_t offset = 0;
+  size_t size = 0;
+  if (local.storage.ss_family == AF_INET) {
+    family = PC_AP_FAMILY_IPV4;
+    bytes = (const uint8_t*)&local.in4.sin_addr;
+    offset = offsetof(struct sockaddr_in, sin_addr);
+    size = sizeof local.in4.sin_addr;
   }
 #if CONFIG_LWIP_IPV6
-  if (local.ss_family == AF_INET6 && length >= sizeof(struct sockaddr_in6)) {
-    static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
-    struct sockaddr_in6 in6;
-    memcpy(&in6, &local, sizeof in6);
-    const uint8_t* bytes = (const uint8_t*)&in6.sin6_addr;
-    return memcmp(bytes, mapped, sizeof mapped) == 0 && memcmp(bytes + sizeof mapped, &portal, sizeof portal) == 0 ? ESP_OK : ESP_FAIL;
+  if (local.storage.ss_family == AF_INET6) {
+    family = PC_AP_FAMILY_IPV6;
+    bytes = (const uint8_t*)&local.in6.sin6_addr;
+    offset = offsetof(struct sockaddr_in6, sin6_addr);
+    size = sizeof local.in6.sin6_addr;
   }
 #endif
-  return ESP_FAIL;
+  /* The address bytes the reported length really covers. */
+  size_t count = length > offset ? length - offset : 0;
+  count = count < size ? count : size;
+  return pc_ap_serves(family, bytes, count, AP_ADDRESS) ? ESP_OK : ESP_FAIL;
 }
 
 static bool http_start(void) {

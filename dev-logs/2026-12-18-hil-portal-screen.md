@@ -44,62 +44,43 @@ needs is exhausted while the portal is up.
 
 ## Spec 294: the reading before the correction (AC-2)
 
-`hil` run 50297465649, head `148be1e4ece5dcffaf989241f179415ec4d7ec5f`: the first push of the implementation of
-spec 294 (the `alloc` line and `portal-join`, nothing of AC-3). Every test before `portal-join` passed as before.
-`portal-screen` passed with `join=failed step=join` and `cause=board reason=driver` (adapter joined on channel 4,
-12 driver warnings `wifi:m f auth`, lowest `internal=19 dma=19 largest=0`), as in the runs above.
-`portal-join` failed at step `join`, as the push expected, with the refusals in its message:
-`refused=20 min=128 max=336 caps=0000080c`, lowest `internal=19 dma=19 largest=0`, `client=joined x0 client=left x0`,
-`driver lines 8`.
+`hil` run 50297465649, head `148be1e4ece5dcffaf989241f179415ec4d7ec5f` of pull request #1288 (closed unmerged): the
+diagnostic and `portal-join`, nothing of AC-3. Every test before `portal-join` passed as before. `portal-join` failed at
+step `join` with `refused=20 min=128 max=336 caps=0000080c; lowest internal=19 dma=19 largest=0`, no `client=joined`
+line, and `cause=board reason=driver`. Over the run's two portal boots the image printed fifteen `alloc` lines, each
+after a heap line `internal=19 dma=19 largest=0`: `refused` from 1 to 5 a line, `min` from 128 to 336, `max` 336 in every
+line but one (132), `caps=0000080c` in all.
 
-The `alloc` lines of the portal's boot (the lines the failure quotes, each directly after a heap line, all
-`internal=19 dma=19 largest=0`):
+Reading by spec 280 AC-11's rule: *M* = 0, *X* = 336, *D* = 672, so *X* ≤ *M* + *D* and **the reading is (b)**, the
+frame dump's memory. It does not follow that the default image answers a client: its internal RAM is as full, and the
+correction is AC-3's whichever the reading. The dump's memory is not touched, so *D* stays 672. No diagnostic-only push
+was made and no reading repeated.
 
-- `refused=5 min=132 max=336 caps=0000080c`
-- `refused=4 min=336 max=336 caps=0000080c`
-- `refused=1 min=336 max=336 caps=0000080c`
-- `refused=4 min=128 max=336 caps=0000080c`
+## Spec 294: what was corrected
 
-`caps=0000080c` is `MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT | MALLOC_CAP_32BIT`: requests that name internal RAM
-themselves (the WiFi driver's), so no PSRAM fallback met them. The message quotes only the last lines of the test, so
-whether one `alloc` line was printed between the window's opening and its first status line (AC-3 (d)) is not read
-from this run; `portal-join` judges it from now on.
+- **AC-3, one setting.** `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` from 4096 to 0 in `firmware/sdkconfig.defaults`: plain
+  allocations go to PSRAM first, and internal RAM is left to what asks for it by capability. In the runs of pull request
+  #1288 the heap lines went from `internal=19 dma=19 largest=0` to `internal=9203 dma=9203 largest=8704`, with no
+  refused allocation, and the client joined and was given an address. No other setting and nothing in `net.c` or the
+  frame dump changed.
+- **AC-11, the HTTP server's open hook.** With the setting alone, each of the two requests ended in the board's line
+  `httpd: httpd_accept_conn: session creation failed` (with 8704 bytes free in one block): `on_open` read the dual-stack
+  socket's local address, `::ffff:192.168.4.1`, as a plain IPv4 address and refused every connection. It now hands the
+  family and the address bytes to `pc_ap_serves`, which serves the access point's address in either form and nothing
+  else.
 
-Reading by spec 280 AC-11's rule: *M* (the lowest `largest` of the window) = 0; *X* (the largest `max` of the `alloc`
-lines printed while the client tried) = 336; *D* = 672. *X* ≤ *M* + *D*, so the reading is **(b)**, the frame dump's
-memory: with the two test options' 672 bytes back, the 336-byte requests would have fitted. It does not follow that the
-default image answers a client: its internal RAM is as full as the test image's, the same 19 bytes less what the options
-took, and everything that is small and plain is taken from internal RAM first (`SPIRAM_MALLOC_ALWAYSINTERNAL=4096`).
-Whichever the reading the correction is AC-3's. This plan takes no internal RAM from the frame dump (its stack is in
-PSRAM and *D* is the cost of its task block), so *D* stays 672.
+## Spec 294: the run (AC-9)
 
-The correction (AC-3, one setting): `SPIRAM_MALLOC_ALWAYSINTERNAL` from 4096 to 0, so plain allocations go to PSRAM
-first and the internal RAM is left to what asks for it by capability. Its result, `portal-join`'s message and the
-numbers AC-9 asks for are written here once the `hil` run of the head that carries it has reported.
+**Not yet written up.** No `hil` run of a head of this pull request had reported when this was written, so the passing
+run's id and head, `portal-join`'s message, the lowest `internal` and `largest` of the window and the "after" memory
+numbers are still to be added by a later stage run.
 
-## Spec 294: the run with `SPIRAM_MALLOC_ALWAYSINTERNAL=0` (head `d2006569`)
+Before, from run 50257844366 on `main` (head `49f4c99f`), `free_heap` less `free_psram`: 16835 bytes in the `frame-rate`
+baseline (6494547 − 6477712) and 12991 bytes at `spike-load`'s lowest (6462623 − 6449632).
 
-The first run on the head that carries the setting. `portal-join` failed at step `page` (`GET / failed: error`) with
-`join=ok`, `client=joined x1 client=left x1`, `refused=0`, lowest `internal=9203 dma=9203 largest=8704`. The setting
-freed about 9 KiB of internal RAM: the access point now answers, associates, completes the handshake and the DHCP
-server gives the client an address (AC-3 (a), (c) hold; the floor of 2048 has a margin of 6656 bytes; no `alloc` line
-was printed, so (d) holds). AC-3 (b) does not hold yet: the board logged, for each of the two requests,
-`httpd: httpd_accept_conn: session creation failed`, with no refusal recorded and 8704 bytes free in one block, so the
-cause is not memory. The page's own `open_fn` (`on_open` in firmware/main/provisioning/portal.c) is the only place the
-HTTP server's session creation can fail here besides a full socket table; it is not read as the cause without a
-measurement, and AC-3's means do not reach it. This is recorded as a finding of the fix run, and AC-9's write-up
-waits for a run that passes.
-
-## Spec 294: why the page did not answer, and its correction (ADR 0023)
-
-The runs on heads `d2006569`, `d007fc75` and `2acce8c1` all failed `portal-join` at step `page` in the same way:
-`join=ok`, `refused=0`, lowest `internal=9203 dma=9203 largest=8704`, and `httpd_accept_conn: session creation failed`
-once for each request. Read against the pinned ESP-IDF's sources (nothing was run on the board): the HTTP server listens
-on a dual-stack IPv6 socket when lwIP has IPv6, which the image keeps; `getsockname` on a connection it accepts gives the
-IPv4-mapped form of the local address; `on_open` in firmware/main/provisioning/portal.c read it as a plain IPv4 address,
-found the zero flow label where it looked for the address, and refused every connection. It is a defect of spec 235's
-build that no run reached before the memory setting let a client join. AC-3's last paragraph makes any defect other than
-memory a finding; docs/decisions/0023-portal-join-carries-the-open-hook-correction.md records why this one is corrected
-in this pull request all the same: `on_open` now reads both forms of the address and still serves only a connection to
-the access point's own address. The run of the head that carries it had not reported when this was written; AC-9's
-write-up waits for a run that passes.
+For orientation only, and not the run AC-9 asks for: the closed pull request #1288's last run (50359485657, head
+`461af471`, the same setting and an open hook reading both forms) passed, with `portal-join` reporting `join=ok; page=200
+redirect=302; refused=0; lowest internal=9203 dma=9203 largest=8704`, and the same two differences at 24463 and 23991
+bytes (7628 and 11000 bytes more internal RAM free than before). `portal-screen`'s own attempt in that run reported
+`adapter=joined chan=4; join=ok; board: client=joined x1 client=left x1; driver lines 0; lowest internal=9203 dma=9203
+largest=8704`: the one attempt it makes now succeeds, where on `main` it failed with `cause=board reason=driver`.

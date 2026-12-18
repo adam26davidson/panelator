@@ -13,24 +13,28 @@
 
 static _Atomic(TaskHandle_t) s_status;
 
-/* The record of refused allocations (spec 294 AC-1): four static words, touched by whatever task asked. */
-static _Atomic uint32_t s_refused;
-static _Atomic uint32_t s_min = UINT32_MAX;
-static _Atomic uint32_t s_max;
-static _Atomic uint32_t s_caps;
+/* The record of refused allocations (spec 294 AC-1): a few static words, touched by whatever asked, under one lock so
+ * that the printing task takes and clears them together. */
+static portMUX_TYPE s_alloc_lock = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_refused;
+static uint32_t s_min;
+static uint32_t s_max;
+static uint32_t s_caps;
 
-/* Runs in the task that was refused: atomics only, no print, no allocation, no wait. */
+/* Runs in the context that was refused: the static words only, no print, no allocation, no wait. */
 static void failed_alloc(size_t size, uint32_t caps, const char* function_name) {
   (void)function_name;
   const uint32_t asked = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;
-  uint32_t seen = atomic_load(&s_min);
-  while (asked < seen && !atomic_compare_exchange_weak(&s_min, &seen, asked)) {
+  portENTER_CRITICAL_SAFE(&s_alloc_lock);
+  if (s_refused == 0U || asked < s_min) {
+    s_min = asked;
   }
-  seen = atomic_load(&s_max);
-  while (asked > seen && !atomic_compare_exchange_weak(&s_max, &seen, asked)) {
+  if (asked > s_max) {
+    s_max = asked;
   }
-  atomic_fetch_or(&s_caps, caps);
-  atomic_fetch_add(&s_refused, 1U);
+  s_caps |= caps;
+  s_refused++;
+  portEXIT_CRITICAL_SAFE(&s_alloc_lock);
 }
 
 void portal_diag_alloc_start(void) {
@@ -76,14 +80,17 @@ void portal_diag_heap(void) {
       0) {
     console_line(line);
   }
-  const uint32_t refused = atomic_exchange(&s_refused, 0U);
-  if (refused > 0U) {
-    const uint32_t min = atomic_exchange(&s_min, UINT32_MAX);
-    const uint32_t max = atomic_exchange(&s_max, 0U);
-    const uint32_t caps = atomic_exchange(&s_caps, 0U);
-    if (pc_format_portal_diag_alloc(line, sizeof line, refused, min == UINT32_MAX ? 0U : min, max, caps) > 0) {
-      console_line(line);
-    }
+  portENTER_CRITICAL_SAFE(&s_alloc_lock);
+  const uint32_t refused = s_refused;
+  const uint32_t min = s_min;
+  const uint32_t max = s_max;
+  const uint32_t caps = s_caps;
+  s_refused = 0U;
+  s_max = 0U;
+  s_caps = 0U;
+  portEXIT_CRITICAL_SAFE(&s_alloc_lock);
+  if (refused > 0U && pc_format_portal_diag_alloc(line, sizeof line, refused, min, max, caps) > 0) {
+    console_line(line);
   }
 }
 

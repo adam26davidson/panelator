@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "pc_ap_addr.h"
 #include "pc_dns.h"
 #include "pc_form.h"
 #include "pc_net.h"
@@ -720,8 +721,39 @@ static void test_fingerprint_is_the_first_16_hex_of_the_sha256(void) {
   TEST_ASSERT_EQUAL_STRING("59ef1a5a00f35b1a", key);
 }
 
+#define AP 0xC0A80401U /* 192.168.4.1 */
+
+static void test_ap_serves_the_access_points_address_in_both_forms(void) {
+  const uint8_t v4[4] = {192, 168, 4, 1};
+  const uint8_t mapped[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 168, 4, 1};
+  TEST_ASSERT_TRUE(pc_ap_serves(PC_AP_FAMILY_IPV4, v4, sizeof v4, AP));
+  TEST_ASSERT_TRUE(pc_ap_serves(PC_AP_FAMILY_IPV6, mapped, sizeof mapped, AP));
+}
+
+static void test_ap_refuses_every_other_address(void) {
+  const uint8_t v4[4] = {192, 168, 4, 1};
+  const uint8_t other[4] = {192, 168, 4, 2};
+  const uint8_t mapped[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 168, 4, 1};
+  const uint8_t other_mapped[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 168, 4, 2};
+  const uint8_t unmapped[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 192, 168, 4, 1};
+  const uint8_t loopback[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+  const uint8_t link_local[16] = {0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 192, 168, 4, 1};
+  TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_IPV4, other, sizeof other, AP));
+  TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_IPV6, other_mapped, sizeof other_mapped, AP));
+  TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_IPV6, unmapped, sizeof unmapped, AP));
+  TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_IPV6, loopback, sizeof loopback, AP));
+  TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_IPV6, link_local, sizeof link_local, AP));
+  TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_IPV4, v4, 3U, AP));
+  TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_IPV6, mapped, 15U, AP));
+  TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_OTHER, v4, sizeof v4, AP));
+  TEST_ASSERT_FALSE(pc_ap_serves((pc_ap_family_t)7, mapped, sizeof mapped, AP));
+  TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_IPV4, NULL, 0U, AP));
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_ap_serves_the_access_points_address_in_both_forms);
+  RUN_TEST(test_ap_refuses_every_other_address);
   RUN_TEST(test_dns_a_record);
   RUN_TEST(test_dns_other_types_get_an_empty_answer);
   RUN_TEST(test_dns_dropped_cases);

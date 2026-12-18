@@ -72,6 +72,13 @@ describe("networking is on core 0 and trusts the configured CA only (AC-4, AC-5,
     expect(read("firmware/sdkconfig.defaults").split("\n").filter((l) => l.startsWith("CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL="))).toEqual(["CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0"]);
   });
 
+  it("has the portal's open hook decide by pc_ap_serves, which reads both forms of the local address (spec 294 AC-11)", () => {
+    const portal = read("firmware/main/provisioning/portal.c");
+    const hook = /static esp_err_t on_open\([^)]*\) \{\n[\s\S]*?\n\}\n/.exec(portal)?.[0] ?? "";
+    expect(hook).toContain("return pc_ap_serves(family, bytes, count, AP_ADDRESS) ? ESP_OK : ESP_FAIL;");
+    expect(portal).toContain("config.open_fn = on_open;");
+  });
+
   it("opens the connection in relay.c only, with the bundle only for an absent CA, no global store or skipped check", () => {
     const code = files().filter((f) => /\.(c|cpp|h)$/.test(f));
     expect(code.filter((f) => /esp_transport_(connect|ssl_init|ws_init)\b/.test(read(f)))).toEqual(["firmware/main/relay.c"]);

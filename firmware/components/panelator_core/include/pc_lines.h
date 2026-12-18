@@ -112,9 +112,9 @@ int pc_format_frame_dump_state(char* buf, size_t size, const char* state);
 
 /* The portal's diagnostic lines (spec 280 AC-3): free bytes only, never a name, a password or an address. */
 int pc_format_portal_diag_heap(char* buf, size_t size, uint32_t internal, uint32_t dma, uint32_t largest);
-/* joined is true for client=joined and false for client=left. */
 /* The refused-allocation line (spec 294 AC-1): counts and sizes only, caps as 8 lower-case hex digits. */
 int pc_format_portal_diag_alloc(char* buf, size_t size, uint32_t refused, uint32_t min, uint32_t max, uint32_t caps);
+/* joined is true for client=joined and false for client=left. */
 int pc_format_portal_diag_client(char* buf, size_t size, bool joined, uint32_t aid, uint32_t stations);
 
 #ifdef __cplusplus
