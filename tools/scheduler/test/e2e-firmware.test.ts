@@ -6,11 +6,11 @@ import { confirmBoardBack, readBoard } from "../src/firmware/board.ts";
 import { demoteByHand } from "../src/firmware/promote.ts";
 import { readReleases } from "../src/firmware/releases.ts";
 import type { StageRun } from "../src/adapters/types.ts";
-import type { HilCheckRun } from "../src/github/types.ts";
+import type { HilCheckRun, WorkflowRun } from "../src/github/types.ts";
 import { listBlocked } from "../src/state/blocked.ts";
 import { APPROVE, PLAN, agents, expectSettled, recordWorlds, repoFiles, specOf } from "./helpers/e2e-chain.ts";
 import { chainWorld, type ChainWorld } from "./helpers/e2e-routes.ts";
-import { HIL_WORKFLOW, hilRoutes } from "./helpers/firmware.ts";
+import { HIL_WORKFLOW, hilRoutes, workflowRun } from "./helpers/firmware.ts";
 import { hilRun } from "./helpers/hil.ts";
 import { git } from "./helpers/repo-pair.ts";
 
@@ -30,10 +30,11 @@ async function world(o: { workflow?: boolean; labels?: string[] } = {}) {
   const sent: string[] = [];
   w.deps.telegram = { sendReply: async (t: string) => sent.push(t) } as never;
   const hil: { runs: (sha: string) => HilCheckRun[] } = { runs: () => [] };
+  const wruns: WorkflowRun[] = [];
   const releases: { tag_name: string; prerelease: boolean; draft: boolean; published_at: string }[] = [];
   const edits: unknown[] = [];
   w.gh.routes.unshift(
-    ...hilRoutes((sha) => hil.runs(sha)),
+    ...hilRoutes((sha) => hil.runs(sha), () => wruns),
     { method: "GET", path: /^\/repos\/o\/r\/releases$/, reply: () => ({ body: releases }) },
     { method: "GET", path: /^\/repos\/o\/r\/git\/ref\/tags\/.+$/, reply: () => ({ body: { object: { type: "commit", sha: git(w.pair.origin, "rev-parse", "main").trim() } } }) },
     { method: "GET", path: /^\/repos\/o\/r\/releases\/tags\/.+$/, reply: () => ({ body: { id: 9 } }) },
@@ -43,7 +44,7 @@ async function world(o: { workflow?: boolean; labels?: string[] } = {}) {
   const alerts = () => readFileSync(w.paths.serviceLog, "utf8").split("\n").filter((l) => l.includes('"board-alert"'));
   /** HIL runs on a PR's head only: main's head, which the release step reads, has none. */
   const onPr = (runs: () => HilCheckRun[]) => (sha: string) => (sha === git(w.pair.origin, "rev-parse", "main").trim() ? [] : runs());
-  return { w, results, onPr, hil, sent, releases, edits, rerun, alerts };
+  return { w, results, onPr, hil, wruns, sent, releases, edits, rerun, alerts };
 }
 
 describe("end to end: firmware (spec 070)", () => {
@@ -128,6 +129,23 @@ describe("end to end: firmware (spec 070)", () => {
     expect((await readBoard(w.paths)).status).toBe("ok");
     await w.tick();
     expect(w.mergeRequests).toEqual([9]);
+  }, 120_000);
+
+  it("reads a soak result on a former main head, which clears an absent board", async () => {
+    const { w, hil, wruns } = await world();
+    const A = git(w.pair.origin, "rev-parse", "main").trim();
+    wruns.push(workflowRun(50, A, { status: "in_progress" }));
+    w.moveMain({ "docs/other.md": "other\n" });
+    hil.runs = (sha) => (sha === A ? [hilRun(21, "absent", { kind: "soak", sha: A })] : []);
+    wruns[0] = workflowRun(50, A);
+    await w.tick();
+    expect((await readBoard(w.paths)).status).toBe("absent");
+    await rm(w.paths.firmwareListed, { force: true });
+    w.moveMain({ "docs/other2.md": "other\n" });
+    wruns[0] = workflowRun(50, A, { run_attempt: 2, run_started_at: "2026-12-02T00:00:00Z", updated_at: "2026-12-02T01:00:00Z" });
+    hil.runs = (sha) => (sha === A ? [hilRun(21, "absent", { kind: "soak", sha: A }), hilRun(22, "pass", { kind: "soak", sha: A })] : []);
+    await w.tick();
+    expect((await readBoard(w.paths)).status).toBe("ok");
   }, 120_000);
 
   it("records a beta release, promotes it after the soak, and demotes it for good", async () => {
