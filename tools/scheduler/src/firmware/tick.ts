@@ -5,10 +5,16 @@ import { readStep, type ReleaseDeps } from "./releases.ts";
 import { isFirmwarePr } from "./paths.ts";
 import type { GitHubClient } from "../github/client.ts";
 
-/** The release step of a tick: read, then evaluate. A failed read is reported and the stored records are still evaluated. */
+/**
+ * The release step of a tick: read, then evaluate. A failed read is reported and the stored records are still evaluated,
+ * but the scheduler promotes only at a tick whose read listed the releases (spec 296 AC-3).
+ */
 export async function releaseTick(d: ReleaseDeps & PromoteDeps, errors: string[]): Promise<FirmwareTick | null> {
-  await readStep(d).catch((e: Error) => errors.push(`firmware releases: ${e.message}`));
-  return promotionStep(d).catch((e: Error) => {
+  const read = await readStep(d).catch((e: Error) => {
+    errors.push(`firmware releases: ${e.message}`);
+    return false;
+  });
+  return promotionStep(d, read).catch((e: Error) => {
     errors.push(`firmware promotion: ${e.message}`);
     return null;
   });

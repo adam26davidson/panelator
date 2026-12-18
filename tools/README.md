@@ -89,7 +89,10 @@ its HIL result and waits while the board is bricked or absent.
   the HIL workflow waits for `main` to gain it.
 - **Releases.** A GitHub Release tagged `firmware-v<version>` is beta while it is a prerelease. The scheduler
   follows the board's results and promotes it to stable when the criteria of spec 070 AC-10 hold. Parameters:
-  `firmware.soak_hours` (72h) and `firmware.promotion_enabled` (true).
+  `firmware.soak_hours` (72h) and `firmware.promotion_enabled` (true). A build older than a stable release is
+  recorded `superseded` and never promoted by the scheduler, also when the newer build was published as stable by
+  hand. The scheduler promotes only at a tick that has just listed the releases and read the HIL results (every 600
+  seconds).
 - **State.** `board.json` and `firmware/` in the state directory. Each tick's service-log line carries `board`
   and `firmware` (the stable tag, and what the next build waits on).
 
@@ -98,7 +101,7 @@ Commands, on the laptop:
 - `panelator-scheduler board` prints the board's state; `board back` confirms the board is back;
   `board bricked <reason>` marks it bricked by hand (for instance after unplugging it).
 - `panelator-scheduler firmware` prints the releases with their channel, HIL state, soak and criteria;
-  `firmware promote <tag>` promotes a beta release whatever the criteria; `firmware demote <tag> <reason>` sets
+  `firmware promote <tag>` promotes a beta release whatever the criteria, a superseded build included; `firmware demote <tag> <reason>` sets
   it back to beta, and the scheduler never promotes it again.
 
 **When the board alert arrives** (Telegram, and the `notify` line with gate `firmware` in the service log): for `absent`, connect the

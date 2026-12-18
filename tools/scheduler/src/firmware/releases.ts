@@ -75,13 +75,14 @@ export function derive(release: FirmwareRelease, reads: HilRead[]): Pick<Firmwar
 }
 
 /** AC-8, AC-9: at most once every 600 seconds, records new releases, reads the HIL results and derives each beta release. */
-export function readStep(d: ReleaseDeps): Promise<void> {
+export function readStep(d: ReleaseDeps): Promise<boolean> {
   return withStateLock(d.paths.firmwareReleases, () => readLocked(d));
 }
 
-async function readLocked(d: ReleaseDeps): Promise<void> {
+/** Resolves true when this call listed the releases and read the results without an error, false when the last listing was too recent. */
+async function readLocked(d: ReleaseDeps): Promise<boolean> {
   const listed = await readJson<{ at: string } | null>(d.paths.firmwareListed, null);
-  if (listed && d.now().getTime() - Date.parse(listed.at) < LIST_EVERY_MS) return;
+  if (listed && d.now().getTime() - Date.parse(listed.at) < LIST_EVERY_MS) return false;
   // Written first: a listing that fails is tried again in 600 seconds, not at the next tick.
   await writeJson(d.paths.firmwareListed, { at: d.now().toISOString() });
   const published = (await d.gh.listReleases()).filter((r) => !r.draft && r.tag_name.startsWith(d.cfg.release_tag_prefix));
@@ -130,6 +131,7 @@ async function readLocked(d: ReleaseDeps): Promise<void> {
   const reads = await readHilReads(d.paths);
   await writeReleases(d.paths, releases.map((r) => (r.channel === "beta" && isAncestor(d.repoDir, r.sha, "origin/main") ? { ...r, ...derive(r, reads) } : r)));
   if (failure) throw failure;
+  return true;
 }
 
 type RunState = { status: string; updated_at: string; run_attempt: number };

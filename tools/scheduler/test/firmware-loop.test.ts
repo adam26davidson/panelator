@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { applyResult, confirmBoardBack, readBoard } from "../src/firmware/board.ts";
 import { criteria, demoteByHand, promoteByHand } from "../src/firmware/promote.ts";
-import { derive, readReleases, type FirmwareRelease } from "../src/firmware/releases.ts";
+import { derive, readReleases, writeReleases, type FirmwareRelease } from "../src/firmware/releases.ts";
 import type { HilRead } from "../src/firmware/hil.ts";
 import type { HilCheckRun, WorkflowRun } from "../src/github/types.ts";
 import { ParameterStore } from "../src/parameters/store.ts";
@@ -223,9 +223,14 @@ describe("the promotion criteria (spec 070 AC-10)", () => {
     ["board_ok", { board: "unknown" as const }],
     ["board_ok", { boardLeftOk: true }],
     ["latest", { releases: [release, newer], descends: () => true }],
+    ["latest", { releases: [release, { ...newer, channel: "stable" as const, hil: null }], descends: () => true }],
+    ["latest", { releases: [release, { ...newer, channel: "stable" as const, promoted_by: "maintainer" as const, hil: { ...release.hil!, conclusion: "failure" } }], descends: () => true }],
     ["not_demoted", { release: { ...release, demoted_at: "2026-10-13T00:00:00Z" } }],
   ])("%s alone is false", (name, change) => {
     expect(Object.entries(criteria({ ...base, ...change })).filter(([, ok]) => !ok).map(([k]) => k)).toEqual([name]);
+  });
+  it("keeps latest true when the stable release does not descend from it", () => {
+    expect(Object.values(criteria({ ...base, releases: [release, { ...newer, channel: "stable", hil: null }] })).every(Boolean)).toBe(true);
   });
   it("derives nothing from a failed main run, and marks a failed soak", () => {
     const read = (check_run_id: number, kind: "main" | "soak", conclusion: string, hour: number): HilRead => ({
@@ -264,6 +269,94 @@ describe("a stable release supersedes the older beta builds (spec 296)", () => {
     const info = await w.tick();
     expect(info.firmware).toEqual({ stable: "firmware-v2", next: null });
     expect(w.edits).toEqual([]);
-    expect(logged(w.paths.serviceLog).filter((l) => l.kind === "firmware-superseded")).toEqual([{ kind: "firmware-superseded", tag: "firmware-v1", by: "firmware-v2" }]);
+    expect(logged(w.paths.serviceLog).filter((l) => l.kind === "firmware-superseded")).toEqual([expect.objectContaining({ kind: "firmware-superseded", tag: "firmware-v1", by: "firmware-v2" })]);
+  }, 90_000);
+
+  it("supersedes an older beta recorded after the stable release", async () => {
+    const w = await world();
+    const older = w.head();
+    const newer = advance(w);
+    w.publish("firmware-v2", newer, false);
+    await w.tick();
+    w.publish("firmware-v1", older);
+    await w.tick(11);
+    expect((await readReleases(w.paths)).find((r) => r.tag === "firmware-v1")).toMatchObject({ promoted_by: "superseded" });
+  }, 90_000);
+
+  it("promotes a beta build that descends from the stable one", async () => {
+    const w = await world();
+    const first = w.head();
+    advance(w);
+    const third = advance(w);
+    w.publish("firmware-v1", first, false);
+    w.publish("firmware-v2", third);
+    ready(w, third, 1);
+    await w.tick();
+    const info = await w.tick();
+    expect(w.edits).toEqual([{ prerelease: false }]);
+    expect((await readReleases(w.paths))[1]).toMatchObject({ channel: "stable", promoted_by: "scheduler" });
+    expect(info.firmware?.stable).toBe("firmware-v2");
+  }, 90_000);
+
+  it("supersedes with promotion disabled", async () => {
+    const w = await world();
+    const older = w.head();
+    const newer = advance(w);
+    w.publish("firmware-v1", older);
+    w.publish("firmware-v2", newer, false);
+    await w.deps.parameters!.setParameter("firmware.promotion_enabled", false, "maintainer");
+    await w.tick();
+    expect((await readReleases(w.paths))[0]).toMatchObject({ promoted_by: "superseded" });
+  }, 90_000);
+
+  it("promotes only at a reading tick", async () => {
+    const w = await world();
+    const sha = w.head();
+    w.publish("firmware-v1", sha);
+    ready(w, sha, 1);
+    await w.deps.parameters!.setParameter("firmware.promotion_enabled", false, "maintainer");
+    await w.tick();
+    await w.deps.parameters!.setParameter("firmware.promotion_enabled", true, "maintainer");
+    const info = await w.tick(5);
+    expect(w.edits).toEqual([]);
+    expect(info.firmware).toEqual({ stable: null, next: { tag: "firmware-v1", waiting_on: [] } });
+    await w.tick(11);
+    expect(w.edits).toEqual([{ prerelease: false }]);
+  }, 90_000);
+
+  it("does not promote at a tick whose release listing failed, and still writes the criteria", async () => {
+    const w = await world();
+    const sha = w.head();
+    w.publish("firmware-v1", sha);
+    ready(w, sha, 1);
+    await w.deps.parameters!.setParameter("firmware.promotion_enabled", false, "maintainer");
+    await w.tick();
+    await w.deps.parameters!.setParameter("firmware.promotion_enabled", true, "maintainer");
+    await writeReleases(w.paths, (await readReleases(w.paths)).map((r) => ({ ...r, criteria: null })));
+    w.breakList(true);
+    w.allowErrors(/firmware releases/);
+    const info = await w.tick(11);
+    expect(info.errors.some((e: string) => e.startsWith("firmware releases:"))).toBe(true);
+    expect(w.edits).toEqual([]);
+    expect(Object.keys((await readReleases(w.paths))[0]!.criteria!)).toHaveLength(6);
+  }, 90_000);
+
+  it("ends a hand publication inside the 600 seconds with the older superseded and nothing edited", async () => {
+    const w = await world();
+    const older = w.head();
+    const newer = advance(w);
+    w.publish("firmware-v1", older);
+    ready(w, older, 1);
+    await w.deps.parameters!.setParameter("firmware.promotion_enabled", false, "maintainer");
+    await w.tick();
+    w.publish("firmware-v2", newer, false);
+    await w.deps.parameters!.setParameter("firmware.promotion_enabled", true, "maintainer");
+    await w.tick(5);
+    expect(w.edits).toEqual([]);
+    await w.tick(11);
+    expect(w.edits).toEqual([]);
+    const rec = await readReleases(w.paths);
+    expect(rec[0]).toMatchObject({ promoted_by: "superseded" });
+    expect(rec[1]).toMatchObject({ channel: "stable" });
   }, 90_000);
 });

@@ -27,7 +27,10 @@ export interface CriteriaInput {
   descends: (newer: string, older: string) => boolean;
 }
 
-/** AC-10's six criteria, each with its value. */
+/**
+ * AC-10's six criteria, each with its value. `latest` is false when a release that descends from this one is stable
+ * (however it became stable) or is a beta release with a passed HIL result (spec 296 AC-1).
+ */
 export function criteria(i: CriteriaInput): Record<string, boolean> {
   const { release: r } = i;
   const s = r.soak;
@@ -36,7 +39,7 @@ export function criteria(i: CriteriaInput): Record<string, boolean> {
     soaked: !!s?.last_at && Date.parse(s.last_at) - Date.parse(s.started_at) >= i.soakMs && s.results >= 2,
     soak_clean: !!s && s.clean && s.resets === 0,
     board_ok: i.board === "ok" && !i.boardLeftOk,
-    latest: !i.releases.some((o) => o.tag !== r.tag && o.sha !== r.sha && o.channel === "beta" && o.hil?.conclusion === "success" && i.descends(o.sha, r.sha)),
+    latest: !i.releases.some((o) => o.tag !== r.tag && o.sha !== r.sha && (o.channel === "stable" || (o.channel === "beta" && o.hil?.conclusion === "success")) && i.descends(o.sha, r.sha)),
     not_demoted: r.demoted_at === null,
   };
 }
@@ -79,17 +82,32 @@ async function promote(d: PromoteDeps, releases: FirmwareRelease[], r: FirmwareR
 
 export interface FirmwareTick { stable: string | null; next: { tag: string; waiting_on: string[] } | null }
 
-/** AC-10: evaluates every beta release, promotes at most one, and says where the channels stand. */
-export function promotionStep(d: PromoteDeps): Promise<FirmwareTick> {
+/**
+ * AC-10: supersedes the beta releases a stable release descends from (spec 296 AC-2), evaluates every beta release,
+ * promotes at most one, only when `read` says this tick listed the releases (spec 296 AC-3), and says where the channels stand.
+ */
+export function promotionStep(d: PromoteDeps, read = true): Promise<FirmwareTick> {
   return locked(d.paths, async () => {
     const releases = await readReleases(d.paths);
+    const stables = releases.filter((r) => r.channel === "stable");
+    let swept = false;
+    for (const b of releases) {
+      if (b.channel !== "beta" || b.promoted_by !== null) continue;
+      const by = stables.filter((s) => s.sha !== b.sha && isAncestor(d.repoDir, b.sha, s.sha)).sort((x, y) => Date.parse(y.promoted_at ?? y.published_at) - Date.parse(x.promoted_at ?? x.published_at))[0];
+      if (!by) continue;
+      b.promoted_by = "superseded";
+      swept = true;
+      d.log({ kind: "firmware-superseded", tag: b.tag, by: by.tag });
+    }
+    if (swept) await writeReleases(d.paths, releases);
     const onMain = releases.filter((r) => isAncestor(d.repoDir, r.sha, "origin/main"));
+    const counted = [...onMain, ...stables.filter((s) => !onMain.includes(s))];
     const candidates = onMain.filter((r) => r.channel === "beta" && r.promoted_by === null).sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
-    for (const r of candidates) r.criteria = await evaluate(d, r, onMain);
+    for (const r of candidates) r.criteria = await evaluate(d, r, counted);
     if (candidates.length) await writeReleases(d.paths, releases);
     const enabled = (await d.parameters?.read("firmware.promotion_enabled"))?.value ?? true;
     const ready = candidates.find((r) => Object.values(r.criteria!).every(Boolean));
-    if (ready && enabled === true) {
+    if (ready && enabled === true && read) {
       try {
         await promote(d, releases, ready, "scheduler");
       } catch (e) {

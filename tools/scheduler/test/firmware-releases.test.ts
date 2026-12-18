@@ -52,7 +52,7 @@ async function world() {
     publish: (tag: string, sha: string) => { tags[tag] = sha; published.push({ tag_name: tag, prerelease: true, draft: false, published_at: iso(0) }); },
     /** A restart: new client (so no in-process record), same state. */
     restart: () => { gh = mock(); client = new GitHubClient(new Octokit({ auth: "x", request: { fetch: gh.fetch } }), "o/r"); },
-    read: async (advanceMs = LIST_EVERY_MS + 1000) => { now += advanceMs; await readStep(deps()); },
+    read: async (advanceMs = LIST_EVERY_MS + 1000) => { now += advanceMs; return readStep(deps()); },
     advance: (ms: number) => { now += ms; },
     failCheckOn: (s: string | null) => { failCheck = s; },
     failRuns: (v: boolean) => { failRuns = v; },
@@ -266,6 +266,14 @@ describe("the release read step reads former main heads (spec 290)", () => {
     const m = w.mark();
     await w.read(LIST_EVERY_MS - 1000);
     expect(w.mark()).toBe(m);
+  }, 60_000);
+
+  it("says whether it listed (spec 296 AC-3)", async () => {
+    const w = await world();
+    expect(await w.read()).toBe(true);
+    expect(await w.read(LIST_EVERY_MS - 1000)).toBe(false);
+    w.failRuns(true);
+    await expect(w.read()).rejects.toThrow();
   }, 60_000);
 });
 
