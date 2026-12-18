@@ -62,8 +62,14 @@ describe("networking is on core 0 and trusts the configured CA only (AC-4, AC-5,
     "CONFIG_FREERTOS_TIMER_TASK_AFFINITY_CPU0=y",
     "CONFIG_ESP_WIFI_NVS_ENABLED=n",
     "CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n",
+    // Spec 294 AC-3: plain allocations go to PSRAM first, so internal RAM is left to the requests that ask for it by capability.
+    "CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0",
   ])("sets %s", (setting) => {
     expect(read("firmware/sdkconfig.defaults").split("\n")).toContain(setting);
+  });
+
+  it("keeps no second threshold for plain allocations (spec 294 AC-3)", () => {
+    expect(read("firmware/sdkconfig.defaults").split("\n").filter((l) => l.startsWith("CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL="))).toEqual(["CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0"]);
   });
 
   it("opens the connection in relay.c only, with the bundle only for an absent CA, no global store or skipped check", () => {
