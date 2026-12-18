@@ -66,6 +66,9 @@ describe("a flashing run (AC-12)", () => {
         { name: "reset-relay", status: "pass" },
         { name: "claim-claimed", status: "pass" },
         { name: "reset-button", status: "pass" },
+        { name: "time-set", status: "pass" },
+        { name: "time-rule", status: "pass" },
+        { name: "time-cert-dates", status: "pass" },
         { name: "portal-screen", status: "pass" },
       ],
     });

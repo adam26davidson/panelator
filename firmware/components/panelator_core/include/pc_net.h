@@ -132,6 +132,10 @@ typedef struct {
 /* WiFi first, then a certificate refused, then a timeout, then the step. */
 pc_relay_error_t pc_relay_classify(const pc_failed_attempt_t* failed);
 
+/* Whether a UTC time in whole seconds is within a certificate's validity, both dates included (spec 247 AC-9). Each date
+ * is year, month, day, hour, minute, second in UTC. */
+bool pc_cert_dates_hold(const int32_t not_before[6], const int32_t not_after[6], int64_t unix_s);
+
 #ifdef __cplusplus
 }
 #endif

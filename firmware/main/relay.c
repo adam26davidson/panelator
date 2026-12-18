@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "board_time.h"
 #include "console.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -22,6 +23,7 @@
 #include "panel.h"
 #include "pc_cbor.h"
 #include "pc_cbor_msg.h"
+#include "pc_net.h"
 #include "pc_net_lines.h"
 #include "pc_pacing.h"
 #include "pc_screen_lines.h"
@@ -118,9 +120,25 @@ static void print(int length) {
   }
 }
 
+/* Once the board's clock is set, every certificate the verification is given must be within its dates, both ends
+ * included (spec 247 AC-9). MBEDTLS_HAVE_TIME_DATE stays off: before the clock is set there is no time to check against. */
+static void check_dates(const mbedtls_x509_crt* certificate, uint32_t* flags) {
+  if (!board_time_is_set()) {
+    return;
+  }
+  const mbedtls_x509_time* from = &certificate->valid_from;
+  const mbedtls_x509_time* to = &certificate->valid_to;
+  const int32_t not_before[6] = {from->year, from->mon, from->day, from->hour, from->min, from->sec};
+  const int32_t not_after[6] = {to->year, to->mon, to->day, to->hour, to->min, to->sec};
+  if (!pc_cert_dates_hold(not_before, not_after, (int64_t)(board_time_now_ms() / 1000U))) {
+    *flags |= MBEDTLS_X509_BADCERT_EXPIRED;
+  }
+}
+
 /* The host must be among the subject alternative names: without them mbedTLS would fall back to the common name. */
 static int require_names(void* arg, mbedtls_x509_crt* certificate, int depth, uint32_t* flags) {
   (void)arg;
+  check_dates(certificate, flags);
   if (depth == 0 && !mbedtls_x509_crt_has_ext_type(certificate, MBEDTLS_X509_EXT_SUBJECT_ALT_NAME)) {
     *flags |= MBEDTLS_X509_BADCERT_CN_MISMATCH;
   }
@@ -403,6 +421,9 @@ static bool on_message(const link_t* link, size_t length) {
       setup_set_code(NULL);
       setup_set_claimed(s_msg.name);
       print(pc_format_claim(s_line, sizeof s_line, true));
+      break;
+    case PC_BACKEND_TIME:
+      board_time_take(&s_msg, s_line, sizeof s_line);
       break;
     case PC_BACKEND_FACTORY_RESET:
       (void)wipe_all(PC_RESET_RELAY);

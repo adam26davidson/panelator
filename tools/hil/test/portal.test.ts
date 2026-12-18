@@ -242,9 +242,9 @@ const noLeak = (text: string, extra: string[] = []): void => {
 const msg = (r: { outcome: { message?: string } }): string => r.outcome.message ?? "";
 
 describe("portal-screen (AC-6, AC-7, AC-8)", () => {
-  it("is last in the suite, after spec 235's six tests", () => {
+  it("is last in the suite, after spec 235's six tests and spec 247's three", () => {
     expect(suite.at(-1)).toBe(portalScreen);
-    expect(suite.slice(-7, -1).map((t) => t.name)).toEqual(["identity-created", "identity-kept", "claim-code", "reset-relay", "claim-claimed", "reset-button"]);
+    expect(suite.slice(-10, -1).map((t) => t.name)).toEqual(["identity-created", "identity-kept", "claim-code", "reset-relay", "claim-claimed", "reset-button", "time-set", "time-rule", "time-cert-dates"]);
   });
 
   it("passes with join=ok and writes the network configuration back", async () => {

@@ -68,12 +68,13 @@ bool wipe_all(pc_reset_source_t source) {
   }
   const bool identity_ok = erase_namespace("identity");
   const bool net_ok = erase_namespace("net");
+  const bool time_ok = erase_namespace("time");
   pc_reset_storage_t storage = PC_RESET_STORAGE_NONE;
   if (s_storage != PC_STORAGE_FAILED) {
     storage = remove_under(STORAGE_BASE, 0U) ? PC_RESET_STORAGE_OK : PC_RESET_STORAGE_FAILED;
   }
   char line[PC_LINE_MAX];
-  if (pc_format_reset(line, sizeof line, source, identity_ok && net_ok, storage) > 0) {
+  if (pc_format_reset(line, sizeof line, source, identity_ok && net_ok && time_ok, storage) > 0) {
     console_line(line);
   }
   return true;

@@ -117,7 +117,8 @@ async function body(board: Board, start: number): Promise<TestOutcome> {
   const { timeouts_s, expected } = board.config;
   const { provisioning: p } = expected;
   check(board.holdBoot !== undefined, "the run cannot hold the BOOT button");
-  // (a) the boot that follows reset-button's write-back has read its configuration, so the hold meets a board that reads its button.
+  // (a) a boot after reset-button's wipe (its write-back's, or time-set's once the time tests ran) has read its configuration, so
+  // the hold meets a board that reads its button.
   const lastReset = board.lines().map(parseReset).findLastIndex((r) => r?.source === "button");
   await expectRead(board, /panelator net /, parseNet, (n) => n.config === "ok", Math.max(lastReset, 0), timeouts_s.reset, "net config=ok line of the boot after the write-back");
   // (b) the hold, the reset and the portal's lines.

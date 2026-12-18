@@ -262,6 +262,11 @@ of UTC. `random_u32` returns 32 random bits. A widget takes local time as
 `time_unix_ms / 1000 + time_utc_offset_s`. In the conformance profile all three are fixed by the
 scene (below) so that frames repeat.
 
+**Before a device knows the time.** A device learns the time from its backend. Until it first does,
+`time_unix_ms` counts from 0 at boot (1970-01-01T00:00:00Z), and `time_utc_offset_s` is the offset of
+the board's stored timezone at that time (0 when it has none). The simulator and the test host
+always know the time.
+
 ## Stepping and composition
 
 **When a widget is called.** For a placement with declared rate `hz`, an update is due at tick `t`

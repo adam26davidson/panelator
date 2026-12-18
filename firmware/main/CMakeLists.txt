@@ -6,7 +6,7 @@ endif()
 if(CONFIG_PANELATOR_PORTAL_DIAG)
   list(APPEND dump_srcs "portal_diag.c")
 endif()
-idf_component_register(SRCS ${dump_srcs} "main.c" "render.c" "tasks.c" "net.c" "relay.c" "button.c" "provisioning/setup_state.c" "provisioning/identity.c" "provisioning/portal.c" "provisioning/wipe.c" "wasm/pn_platform.c" "wasm/pn_runtime.c" "wasm/pn_screen.c" "wasm/pn_aot_memory.c"
+idf_component_register(SRCS ${dump_srcs} "main.c" "render.c" "tasks.c" "net.c" "relay.c" "board_time.c" "button.c" "provisioning/setup_state.c" "provisioning/identity.c" "provisioning/portal.c" "provisioning/wipe.c" "wasm/pn_platform.c" "wasm/pn_runtime.c" "wasm/pn_screen.c" "wasm/pn_aot_memory.c"
                             "${tables}"
                        INCLUDE_DIRS "." "wasm"
                        REQUIRES board panel panelator_core wasm storage nvs_flash esp_psram esp_timer spi_flash esp_system heap pthread
