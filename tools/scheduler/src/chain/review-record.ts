@@ -20,8 +20,12 @@ export function buildRecord(result: ReviewResult, ctx: RecordContext): ReviewRec
   return { ...ctx, verdict: result.verdict, findings_on_pr: result.findings_on_pr ?? [], criteria: result.criteria };
 }
 
+export type CriterionDecision =
+  | { criterion: string; may_carry: false; reason: string }
+  | { criterion: string; may_carry: true; evidence: string[] };
+
 export type ReReview =
-  | { handed: true; text: string; from_run_id: string; reviewed_head: string; head: string; paths: string[]; diff_chars: number }
+  | { handed: true; text: string; from_run_id: string; reviewed_head: string; head: string; paths: string[]; diff_chars: number; decisions: CriterionDecision[]; criteria: number; may_carry: number }
   | { handed: false; reason: "no record" | "other pr" | "other profile" | "rescue" | "reviewed head missing" | "diff too long" };
 
 export interface HandInput { record: ReviewRecord | undefined; pr: number; head: string; profile: string; rescue: boolean }
@@ -51,15 +55,17 @@ export async function prepareReReview(git: Git, i: HandInput): Promise<ReReview>
   // The paths the diff since touches: the files in that diff, not the whole union.
   const paths = union.length ? lines(await git("diff", "--name-only", "-z", rec.head_sha, i.head, "--", ...union)).sort() : [];
   if (diff.length > MAX_DIFF_CHARS) return { handed: false, reason: "diff too long" };
+  const decisions = decideCriteria(rec, await analyzeEvidence(git, rec, i.head));
   const text = [
     `Reviewed head: ${rec.head_sha} (run ${rec.run_id})`,
     `Current head: ${i.head}`,
     `Earlier verdict: ${rec.verdict}\nEarlier findings: ${JSON.stringify(rec.findings_on_pr)}`,
     `Record (criteria):\n${JSON.stringify(rec.criteria)}`,
+    `Per criterion:\n${decisions.map((d) => `${d.criterion}: ${d.may_carry ? `may carry ${JSON.stringify(d.evidence)}` : `judge again (${d.reason})`}`).join("\n")}`,
     `Paths the diff since touches:\n${paths.length ? paths.join("\n") : "(none)"}`,
     `Diff since the reviewed head:\n${diff.trim() ? diff : "(empty)"}`,
   ].join("\n\n");
-  return { handed: true, text, from_run_id: rec.run_id, reviewed_head: rec.head_sha, head: i.head, paths, diff_chars: diff.length };
+  return { handed: true, text, from_run_id: rec.run_id, reviewed_head: rec.head_sha, head: i.head, paths, diff_chars: diff.length, decisions, criteria: decisions.length, may_carry: decisions.filter((d) => d.may_carry).length };
 }
 
 /** The path an evidence string names: `<path>:<line>` and `<path>:<first>-<last>` lose their line part. */
@@ -140,6 +146,25 @@ export async function analyzeEvidence(git: Git, record: ReviewRecord, head: stri
     for (const item of items) out.set(item, { touched: true, evidence: item });
   }
   return out;
+}
+
+/** Spec 288 AC-3: one ordered decision shared by the prompt, the refusal, and the next record. */
+export function decideCriteria(record: ReviewRecord, changes: ReadonlyMap<string, EvidenceChange>): CriterionDecision[] {
+  const cited = new Set(record.findings_on_pr.map((f) => f.criterion));
+  return record.criteria.map((c): CriterionDecision => {
+    let reason: string | undefined;
+    if (c.judged === "not_met") reason = "not_met";
+    else if (cited.has(c.criterion)) reason = "earlier finding";
+    else if (c.evidence.includes("pr-description")) reason = "pr-description";
+    else if (c.evidence.includes("ci")) reason = "ci";
+    else {
+      const touched = c.evidence.find((e) => changes.get(e)?.touched !== false);
+      if (touched !== undefined) reason = `${touched} changed`;
+    }
+    return reason !== undefined
+      ? { criterion: c.criterion, may_carry: false, reason }
+      : { criterion: c.criterion, may_carry: true, evidence: c.evidence.map((e) => changes.get(e)!.evidence) };
+  });
 }
 
 /**

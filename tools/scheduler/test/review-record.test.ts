@@ -158,7 +158,7 @@ describe("prepareReReview (AC-4, AC-5)", () => {
     expect(r.text).not.toContain("main-change");
     // b.ts is a PR file but the fix did not touch it: not in the paths the diff since touches.
     expect(r.paths).not.toContain("b.ts");
-    const at = ["Reviewed head:", "Current head:", "Earlier verdict:", "Record (criteria):", "Paths the diff since touches:", "Diff since the reviewed head:"].map((k) => r.text.indexOf(k));
+    const at = ["Reviewed head:", "Current head:", "Earlier verdict:", "Record (criteria):", "Per criterion:", "Paths the diff since touches:", "Diff since the reviewed head:"].map((k) => r.text.indexOf(k));
     expect(at).toEqual([...at].sort((x, y) => x - y));
     expect(at.every((x) => x >= 0)).toBe(true);
     expect(r.from_run_id).toBe("r1");
@@ -169,6 +169,40 @@ describe("prepareReReview (AC-4, AC-5)", () => {
     expect(a.get("m.ts:1")?.touched).toBe(true);
     expect(r.handed && r.paths).toEqual(["a.ts"]);
     expect(r.handed && r.text).not.toContain("main-change");
+  });
+  it("renders ordered decisions with reason precedence, mapped evidence, and counts (spec 288 AC-3)", async () => {
+    const rec = record({ findings_on_pr: [1, 2].map((n) => ({ criterion: `AC-${n}`, file: "spec.md", line: 5, scenario: "s" })), criteria: [
+      E("AC-1", "not_met", ["ci", "spec.md:5"]),
+      E("AC-2", "met", ["ci", "spec.md:5"]),
+      E("AC-3", "met", ["ci", "pr-description", "spec.md:5"]),
+      E("AC-4", "met", ["ci", "spec.md:5"]),
+      E("AC-5", "met", ["spec.md:5", "spec.md:6"]),
+      E("AC-6", "met", ["spec.md:20-25"]),
+      E("AC-7", "not_applicable", []),
+    ] });
+    const fake: Git = async (...args) => {
+      if (args[0] === "cat-file") return "";
+      if (args.includes("--name-only")) return "spec.md\0";
+      return "diff --git a/spec.md b/spec.md\n--- a/spec.md\n+++ b/spec.md\n@@ -5 +5,5 @@\n";
+    };
+    const r = await prepareReReview(fake, input({ record: rec }));
+    expect(r.handed).toBe(true);
+    if (!r.handed) return;
+    expect(r.criteria).toBe(7);
+    expect(r.may_carry).toBe(2);
+    expect(r.decisions.map((d) => d.criterion)).toEqual(rec.criteria.map((c) => c.criterion));
+    expect(r.text).toContain([
+      "Per criterion:",
+      "AC-1: judge again (not_met)",
+      "AC-2: judge again (earlier finding)",
+      "AC-3: judge again (pr-description)",
+      "AC-4: judge again (ci)",
+      "AC-5: judge again (spec.md:5 changed)",
+      'AC-6: may carry ["spec.md:24-29"]',
+      "AC-7: may carry []",
+    ].join("\n"));
+    expect(r.text.indexOf("Record (criteria):")).toBeLessThan(r.text.indexOf("Per criterion:"));
+    expect(r.text.indexOf("Per criterion:")).toBeLessThan(r.text.indexOf("Paths the diff since touches:"));
   });
   it("gives each reason for a full review", async () => {
     const reason = async (over: Record<string, unknown>) => { const r = await prepareReReview(git, input(over)); return r.handed ? "handed" : r.reason; };
