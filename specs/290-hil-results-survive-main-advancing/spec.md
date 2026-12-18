@@ -49,8 +49,8 @@ waiting for a later run on an unchanged main head.
   `push`, `schedule` or `workflow_dispatch`, regardless of run status or
   conclusion. The distinct selected `head_sha` values are added to, not
   substituted for, the existing set containing the fetched origin/main
-  head and every recorded beta release SHA. For each distinct SHA the step
-  lists all check runs named `firmware.hil_check`, with output and full
+  head and every recorded beta release SHA. For the current head and each beta release SHA, and for each other
+  discovered SHA that AC-2 says is due, the step lists all check runs named `firmware.hil_check`, with output and full
   pagination as today. A SHA is queried once per read step even if several
   workflow runs, the head and a beta release all name it. PR runs and
   dispatches of other branches do not add their SHAs to this discovery
@@ -63,9 +63,22 @@ waiting for a later run on an unchanged main head.
   or a previously read workflow is later rerun with a new check-run ID,
   when subsequent due reads occur, including after process restart and
   after main advances again, then AC-1 enumerates the available workflow
-  history again and queries those SHAs again. Only completed checks are
-  ingested. Neither a workflow's creation time, completion, run ID, nor a
-  prior read of another check on its SHA retires that SHA from discovery.
+  history again. A discovered SHA other than the current head and the beta
+  SHAs (which are always queried) has its checks listed only while it is
+  due: one of its selected runs has a `status` other than `completed`, or
+  has an `updated_at` later than the time this scheduler process last
+  listed that SHA's checks successfully, or the process has not yet listed
+  it. A rerun resets a run's status and bumps `updated_at`, so a late
+  check, a pending check and an old rerun all make their SHA due again;
+  a SHA whose selected runs are all completed and unchanged since its last
+  successful listing costs no request. The last-listing times are held in
+  memory only (no new persisted state, per section 2), so after a restart
+  each discovered SHA is listed once more, and a failed listing is not
+  recorded, so a later due read retries it. The steady-state cost of a read
+  is the workflow-run pages plus the checks of the head, beta SHAs and
+  SHAs with changed runs, not one listing per historical main head. Only
+  completed checks are ingested. A workflow's age, completion or run ID
+  does not by itself retire a SHA from the history enumeration.
   There is no fixed recent-time window or last-main-head watermark. An
   empty workflow listing leaves the existing head and beta lookups intact;
   a workflow-list 404 (workflow not yet present) adds no SHAs. Other listing
@@ -118,12 +131,13 @@ commits, rather than scanning every main commit since the last poll. A
 commit cursor alone misses checks completing after the cursor passes their
 commit, and a bounded overlap assumes a limit on queueing, outage or rerun
 age. Re-enumeration needs no migration or durable pending set, works from
-existing state, and catches late checks and old reruns. Full history and
-per-SHA check reads cost more API calls as history grows; keeping the
-600-second throttle, selecting only the one workflow's main events and
-deduplicating SHAs avoids polling unrelated commits. A future optimization
-must preserve late-completion and rerun coverage, not silently add an age
-cutoff. This is a local, reversible discovery change, not a new release
+existing state, and catches late checks and old reruns. Run-history pages grow with history (100 runs a page, one request each),
+but check listings do not: the run record's status and `updated_at` show
+whether a SHA's checks can have changed, so unchanged completed SHAs cost
+nothing and the per-read request count stays bounded by the history pages
+plus the changed SHAs, far under the installation's hourly request limit.
+A future optimization must preserve late-completion and rerun coverage, not
+silently add an age cutoff. This is a local, reversible discovery change, not a new release
 policy or large architectural decision.
 
 ## 4. Interfaces and files
