@@ -76,3 +76,16 @@ PSRAM and *D* is the cost of its task block), so *D* stays 672.
 The correction (AC-3, one setting): `SPIRAM_MALLOC_ALWAYSINTERNAL` from 4096 to 0, so plain allocations go to PSRAM
 first and the internal RAM is left to what asks for it by capability. Its result, `portal-join`'s message and the
 numbers AC-9 asks for are written here once the `hil` run of the head that carries it has reported.
+
+## Spec 294: the run with `SPIRAM_MALLOC_ALWAYSINTERNAL=0` (head `d2006569`)
+
+The first run on the head that carries the setting. `portal-join` failed at step `page` (`GET / failed: error`) with
+`join=ok`, `client=joined x1 client=left x1`, `refused=0`, lowest `internal=9203 dma=9203 largest=8704`. The setting
+freed about 9 KiB of internal RAM: the access point now answers, associates, completes the handshake and the DHCP
+server gives the client an address (AC-3 (a), (c) hold; the floor of 2048 has a margin of 6656 bytes; no `alloc` line
+was printed, so (d) holds). AC-3 (b) does not hold yet: the board logged, for each of the two requests,
+`httpd: httpd_accept_conn: session creation failed`, with no refusal recorded and 8704 bytes free in one block, so the
+cause is not memory. The page's own `open_fn` (`on_open` in firmware/main/provisioning/portal.c) is the only place the
+HTTP server's session creation can fail here besides a full socket table; it is not read as the cause without a
+measurement, and AC-3's means do not reach it. This is recorded as a finding of the fix run, and AC-9's write-up
+waits for a run that passes.
