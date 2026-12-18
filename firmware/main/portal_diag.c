@@ -13,6 +13,30 @@
 
 static _Atomic(TaskHandle_t) s_status;
 
+/* The record of refused allocations (spec 294 AC-1): four static words, touched by whatever task asked. */
+static _Atomic uint32_t s_refused;
+static _Atomic uint32_t s_min = UINT32_MAX;
+static _Atomic uint32_t s_max;
+static _Atomic uint32_t s_caps;
+
+/* Runs in the task that was refused: atomics only, no print, no allocation, no wait. */
+static void failed_alloc(size_t size, uint32_t caps, const char* function_name) {
+  (void)function_name;
+  const uint32_t asked = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;
+  uint32_t seen = atomic_load(&s_min);
+  while (asked < seen && !atomic_compare_exchange_weak(&s_min, &seen, asked)) {
+  }
+  seen = atomic_load(&s_max);
+  while (asked > seen && !atomic_compare_exchange_weak(&s_max, &seen, asked)) {
+  }
+  atomic_fetch_or(&s_caps, caps);
+  atomic_fetch_add(&s_refused, 1U);
+}
+
+void portal_diag_alloc_start(void) {
+  (void)heap_caps_register_failed_alloc_callback(failed_alloc);
+}
+
 void portal_diag_status_init(void) {
   atomic_store(&s_status, xTaskGetCurrentTaskHandle());
 }
@@ -51,6 +75,15 @@ void portal_diag_heap(void) {
   if (pc_format_portal_diag_heap(line, sizeof line, (uint32_t)(internal > rtc ? internal - rtc : 0U), (uint32_t)dma, (uint32_t)largest) >
       0) {
     console_line(line);
+  }
+  const uint32_t refused = atomic_exchange(&s_refused, 0U);
+  if (refused > 0U) {
+    const uint32_t min = atomic_exchange(&s_min, UINT32_MAX);
+    const uint32_t max = atomic_exchange(&s_max, 0U);
+    const uint32_t caps = atomic_exchange(&s_caps, 0U);
+    if (pc_format_portal_diag_alloc(line, sizeof line, refused, min == UINT32_MAX ? 0U : min, max, caps) > 0) {
+      console_line(line);
+    }
   }
 }
 
