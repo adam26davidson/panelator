@@ -65,6 +65,83 @@ export async function prepareReReview(git: Git, i: HandInput): Promise<ReReview>
 /** The path an evidence string names: `<path>:<line>` and `<path>:<first>-<last>` lose their line part. */
 const evidencePath = (e: string): string => e.replace(/:\d+(-\d+)?$/, "");
 
+/** Spec 288 AC-1: the same margin around every recorded evidence range. */
+export const EVIDENCE_WINDOW = 3;
+
+interface OldHunk { start: number; count: number; added: number }
+export interface EvidenceChange { touched: boolean; evidence: string }
+
+/** Git quotes unusual paths using C escapes, including octal bytes for non-ASCII UTF-8. */
+function unquotePath(path: string): string {
+  if (!path.startsWith('"')) return path;
+  const bytes: number[] = [];
+  const escapes: Record<string, string> = { a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r" };
+  for (const m of path.slice(1, -1).matchAll(/\\([0-7]{1,3}|.)|([^\\]+)/g)) {
+    if (m[2] !== undefined) bytes.push(...Buffer.from(m[2]));
+    else if (/^[0-7]/.test(m[1]!)) bytes.push(parseInt(m[1]!, 8));
+    else bytes.push(...Buffer.from(escapes[m[1]!] ?? m[1]!));
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+/** Kept separate from spec 234's current-head parser: evidence belongs to the old head. */
+function oldHunks(diff: string): Map<string, OldHunk[]> {
+  const out = new Map<string, OldHunk[]>();
+  let file: string | null = null;
+  let inHunk = false;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) { file = null; inHunk = false; }
+    if (!inHunk && line.startsWith("--- ")) {
+      const p = unquotePath(line.slice(4).replace(/\t$/, ""));
+      file = p === "/dev/null" ? null : p.replace(/^a\//, "");
+      if (file) out.set(file, []);
+    }
+    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (m && file) {
+      inHunk = true;
+      out.get(file)!.push({ start: Number(m[1]), count: m[2] === undefined ? 1 : Number(m[2]), added: m[4] === undefined ? 1 : Number(m[4]) });
+    }
+  }
+  return out;
+}
+
+/** Spec 288 AC-1, AC-2: check all recorded paths, even those outside the PR, and map untouched lines. */
+export async function analyzeEvidence(git: Git, record: ReviewRecord, head: string): Promise<Map<string, EvidenceChange>> {
+  const items = [...new Set(record.criteria.flatMap((c) => c.evidence))].filter((e) => e !== "ci" && e !== "pr-description");
+  const paths = [...new Set(items.map(evidencePath))];
+  const out = new Map<string, EvidenceChange>();
+  if (!paths.length) return out;
+  try {
+    const diff = await git("diff", "-U0", "--no-color", "--no-renames", record.head_sha, head, "--", ...paths);
+    const changed = new Set(lines(await git("diff", "--name-only", "-z", "--no-renames", record.head_sha, head, "--", ...paths)));
+    const hunks = oldHunks(diff);
+    const missing = new Set<string>();
+    for (const path of paths) {
+      try { await git("cat-file", "-e", `${record.head_sha}:${path}`); }
+      catch {
+        // Missing evidence is local to that path; an operational failure is not. Confirm absence before proceeding.
+        if ((await git("ls-tree", "--name-only", "-z", record.head_sha, "--", path)).length) throw new Error("evidence existence check failed");
+        missing.add(path);
+      }
+    }
+    for (const item of items) {
+      const path = evidencePath(item);
+      const m = /:(\d+)(?:-(\d+))?$/.exec(item);
+      const a = Number(m?.[1]), b = Number(m?.[2] ?? m?.[1]);
+      const hs = hunks.get(path) ?? [];
+      const touched = missing.has(path) || (m
+        ? changed.has(path) && (!hs.length || hs.some((h) => h.start <= b + EVIDENCE_WINDOW && h.start + (h.count ? h.count - 1 : 1) >= a - EVIDENCE_WINDOW))
+        : [...changed].some((p) => p === path || p.startsWith(`${path.replace(/\/$/, "")}/`)));
+      const delta = !touched && m ? hs.filter((h) => h.start < a).reduce((n, h) => n + h.added - h.count, 0) : 0;
+      out.set(item, { touched, evidence: m && !touched ? `${path}:${a + delta}${m[2] === undefined ? "" : `-${b + delta}`}` : item });
+    }
+  } catch {
+    // A failed diff must never permit a carry.
+    for (const item of items) out.set(item, { touched: true, evidence: item });
+  }
+  return out;
+}
+
 /**
  * Spec 228 AC-7: the first way a re-review narrows the judgement, as the reason `review: re-review <what>`, or null.
  * Not applied to a verdict `escalate`.
