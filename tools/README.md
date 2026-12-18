@@ -92,7 +92,9 @@ its HIL result and waits while the board is bricked or absent.
   follows the board's results and promotes it to stable when the criteria of spec 070 AC-10 hold. Parameters:
   `firmware.soak_hours` (72h) and `firmware.promotion_enabled` (true).
 - **State.** `board.json` and `firmware/` in the state directory. Each tick's service-log line carries `board`
-  and `firmware` (the stable tag, and what the next build waits on).
+  and `firmware` (the stable tag, and what the next build waits on). `board.json` carries `as_of`, the time of the
+  observation its status rests on (a HIL run's completion time, or the time of `board back` or `board bricked`); a HIL
+  result whose run completed no later than it is still read and recorded but does not change the board (spec 295).
 
 Commands, on the laptop:
 
