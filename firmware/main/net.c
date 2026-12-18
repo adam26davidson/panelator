@@ -18,6 +18,7 @@
 #include "nvs.h"
 #include "panelator_core.h"
 #include "pc_net_lines.h"
+#include "portal_diag.h"
 
 #define NAMESPACE "net"
 
@@ -142,6 +143,33 @@ static void on_got_ip(const ip_event_got_ip_t* event) {
   (void)xEventGroupSetBits(s_join_events, JOINED_BIT);
 }
 
+#if CONFIG_PANELATOR_PORTAL_DIAG
+/* The diagnostic window (spec 280 AC-3): from the portal's scan until the board leaves access point mode. The driver's
+ * level is warning from its opening until the first network is given to the station, and none after that for the boot. */
+static atomic_bool s_diag_open;
+static atomic_bool s_diag_spent;
+static atomic_uint s_diag_stations;
+
+static void diag_client(bool joined, const void* data) {
+  if (!atomic_load(&s_diag_open)) {
+    return;
+  }
+  const uint32_t aid = joined ? ((const wifi_event_ap_staconnected_t*)data)->aid : ((const wifi_event_ap_stadisconnected_t*)data)->aid;
+  uint32_t stations = atomic_load(&s_diag_stations);
+  if (joined) {
+    stations++;
+  } else if (stations > 0U) {
+    stations--;
+  }
+  atomic_store(&s_diag_stations, stations);
+  portal_diag_client(joined, aid, stations);
+}
+
+bool net_portal_diag_open(void) {
+  return atomic_load(&s_diag_open);
+}
+#endif
+
 static void on_event(void* arg, esp_event_base_t base, int32_t id, void* data) {
   (void)arg;
   if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
@@ -150,6 +178,12 @@ static void on_event(void* arg, esp_event_base_t base, int32_t id, void* data) {
     }
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
     on_disconnected((const wifi_event_sta_disconnected_t*)data);
+#if CONFIG_PANELATOR_PORTAL_DIAG
+  } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STACONNECTED) {
+    diag_client(true, data);
+  } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STADISCONNECTED) {
+    diag_client(false, data);
+#endif
   } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
     on_got_ip((const ip_event_got_ip_t*)data);
   }
@@ -259,6 +293,14 @@ size_t net_portal_scan(char (*names)[PC_NET_SSID_MAX + 1U], size_t max) {
     }
   }
   free(records);
+#if CONFIG_PANELATOR_PORTAL_DIAG
+  if (!atomic_load(&s_diag_spent)) {
+    atomic_store(&s_diag_stations, 0U);
+    atomic_store(&s_diag_open, true);
+    esp_log_level_set("wifi", ESP_LOG_WARN);
+    portal_diag_heap();
+  }
+#endif
   return count;
 }
 
@@ -288,6 +330,11 @@ void net_portal_leave(void) {
 }
 
 bool net_portal_join(const char* ssid, const char* pass, uint32_t timeout_ms, pc_join_failure_t* reason) {
+#if CONFIG_PANELATOR_PORTAL_DIAG
+  /* The station is given a network for the first time: the driver's lines may name it from here on (spec 182 AC-3). */
+  atomic_store(&s_diag_spent, true);
+  esp_log_level_set("wifi", ESP_LOG_NONE);
+#endif
   wifi_config_t station;
   fill_station(&station, ssid, pass);
   *reason = PC_JOIN_OTHER;
@@ -306,6 +353,11 @@ bool net_portal_join(const char* ssid, const char* pass, uint32_t timeout_ms, pc
 }
 
 bool net_portal_finish(void) {
+#if CONFIG_PANELATOR_PORTAL_DIAG
+  atomic_store(&s_diag_open, false);
+  atomic_store(&s_diag_spent, true);
+  esp_log_level_set("wifi", ESP_LOG_NONE);
+#endif
   atomic_store(&s_auto, true);
   TRY(esp_wifi_set_mode(WIFI_MODE_STA));
   return true;
