@@ -141,7 +141,7 @@ export interface PortalReached {
   password: string;
   /** The index of the `portal state=up` line. */
   upAt: number;
-  /** The index of the first heap line, or -1 when the image prints none (`diag=off`). */
+  /** The index of the window's opening heap line, or -1 when the image prints none (`diag=off`). */
   heapAt: number;
   diag: boolean;
   /** The board's lines of the steps, addresses and MAC addresses masked. */
@@ -206,7 +206,9 @@ export async function reachPortal(board: Board, start: number, fromResetButton: 
     return secret;
   });
   // (d) the diagnostic lines.
-  const heapAt = await lineIndex(board, DIAG_HEAP_PATTERN, up.at + 1, board.now() + timeouts_s.status * 1000);
+  const after = await lineIndex(board, DIAG_HEAP_PATTERN, up.at + 1, board.now() + timeouts_s.status * 1000);
+  // The window opens when the portal's scan returns, so its first heap line may come before the portal's up line (spec 294).
+  const heapAt = after < 0 ? -1 : board.lines().findIndex((l, i) => i >= banner && DIAG_HEAP_PATTERN.test(l));
   // (e) no secret in what has been printed.
   await inStep("secret", () => checkSecrets(board, start, password));
   const evidence = [ready.at, long.at, reset.at, banner, identity.at, screen.at, missing.at, up.at].map((at) => publishable(board.lines()[at]!));

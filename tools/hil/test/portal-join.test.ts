@@ -190,6 +190,17 @@ describe("portal-join (spec 294 AC-6)", () => {
     expect(msg(opening)).toContain("refused=1 min=96 max=96 caps=00000804");
   });
 
+  it("reads the window from its opening heap line, which may come before the portal's up line", async () => {
+    const openingFirst = (extra: string[]) => (l: string[]) =>
+      l.flatMap((x) => (x.startsWith("panelator portal state=up") ? [...extra, x] : [x]));
+    const heap = (largest: number) => `panelator portal-diag heap internal=90000 dma=80000 largest=${largest}`;
+    const low = await scenario({ mutate: openingFirst([heap(1000)]) });
+    expect(msg(low)).toMatch(/^memory: 1 heap line\(s\) have largest under 2048 \(lowest 1000\)/);
+    expect(msg(low)).toContain("largest=1000");
+    const refused = await scenario({ mutate: openingFirst([heap(30000), "panelator portal-diag alloc refused=1 min=96 max=96 caps=00000804"]) });
+    expect(msg(refused)).toMatch(/^memory: an alloc line was printed between the window's opening/);
+  });
+
   it("fails at secret, quoting no line, and at cleanup when the harness could not remove something", async () => {
     const secret = await scenario({ during: [CLIENT, `panelator note ${PORTAL_PASSWORD}`] });
     expect(msg(secret)).toBe("secret: a line the board printed holds the portal's password");
