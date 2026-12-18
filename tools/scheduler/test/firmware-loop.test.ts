@@ -4,7 +4,7 @@ import { applyResult, confirmBoardBack, readBoard } from "../src/firmware/board.
 import { criteria, demoteByHand, promoteByHand } from "../src/firmware/promote.ts";
 import { derive, readReleases, type FirmwareRelease } from "../src/firmware/releases.ts";
 import type { HilRead } from "../src/firmware/hil.ts";
-import type { HilCheckRun } from "../src/github/types.ts";
+import type { HilCheckRun, WorkflowRun } from "../src/github/types.ts";
 import { ParameterStore } from "../src/parameters/store.ts";
 import { loadParameterDefinitions } from "../src/parameters/definitions.ts";
 import { selectEligible } from "../src/shortlist/select.ts";
@@ -12,7 +12,7 @@ import { listBlocked, writeBlocked } from "../src/state/blocked.ts";
 import { initialChainState } from "../src/chain/machine.ts";
 import { agentsDir, loadConfig, defaultConfigPath } from "../src/config.ts";
 import { join } from "node:path";
-import { hilRoutes } from "./helpers/firmware.ts";
+import { hilRoutes, workflowRun } from "./helpers/firmware.ts";
 import { hilResult, hilRun } from "./helpers/hil.ts";
 import { issue, routes, setup, spec } from "./helpers/loop-harness.ts";
 import { git } from "./helpers/repo-pair.ts";
@@ -28,6 +28,7 @@ interface Published { tag_name: string; prerelease: boolean; draft: boolean; pub
 async function world(specFile = spec, extra: Route[] = []) {
   const releases: Published[] = [];
   const runs: Record<string, HilCheckRun[]> = {};
+  const wruns: WorkflowRun[] = [];
   const shas: Record<string, string> = {};
   const edits: unknown[] = [];
   const sent: string[] = [];
@@ -38,7 +39,7 @@ async function world(specFile = spec, extra: Route[] = []) {
     { method: "GET", path: /^\/repos\/o\/r\/releases\/tags\/(.+)$/, reply: () => ({ body: { id: 9 } }) },
     { method: "PATCH", path: /^\/repos\/o\/r\/releases\/9$/, reply: (_m, body) => (broken ? { status: 422, body: {} } : (edits.push(body), { body: {} })) },
   ];
-  const w = await setup([...releaseRoutes, ...extra, ...hilRoutes((sha) => runs[sha] ?? []), ...routes([issue(7)])], 1, undefined, specFile);
+  const w = await setup([...releaseRoutes, ...extra, ...hilRoutes((sha) => runs[sha] ?? [], () => wruns), ...routes([issue(7)])], 1, undefined, specFile);
   w.deps.cfg.firmware = FIRMWARE;
   w.deps.telegram = { sendReply: async (t: string) => sent.push(t) } as never;
   w.deps.parameters = new ParameterStore(w.paths, loadParameterDefinitions(join(agentsDir, "parameters.yaml"), { slots: 1 }, {}));
@@ -55,7 +56,7 @@ async function world(specFile = spec, extra: Route[] = []) {
     w.setNow(new Date(Date.parse("2026-10-16T00:00:00Z") + (minutes += 11) * 60_000));
     return w.s.tick();
   };
-  return { ...w, releases, runs, edits, sent, publish, hil, head, tick, breakEdit: (v: boolean) => { broken = v; } };
+  return { ...w, releases, runs, wruns, edits, sent, publish, hil, head, tick, breakEdit: (v: boolean) => { broken = v; } };
 }
 
 describe("the loop with firmware (spec 070)", () => {
@@ -152,6 +153,56 @@ describe("the loop with firmware (spec 070)", () => {
     expect(logged(w.paths.serviceLog).filter((l) => l.kind === "firmware-release-off-main")).toHaveLength(1);
     expect((await readBoard(w.paths)).status).toBe("ok");
   }, 90_000);
+});
+
+describe("a result on a former main head (spec 290)", () => {
+  const advance = (w: Awaited<ReturnType<typeof world>>) => {
+    git(w.pair.repo, "commit", "-q", "--allow-empty", "-m", "next");
+    git(w.pair.repo, "push", "-q", "origin", "main");
+    git(w.pair.repo, "fetch", "-q", "origin");
+    return w.head();
+  };
+
+  it("counts a soak whose check was pending while main advanced toward the image it measured", async () => {
+    const w = await world();
+    const R = w.head();
+    w.publish("firmware-v1", R);
+    w.hil(1, "main", R, 0);
+    const A = advance(w);
+    w.wruns.push(workflowRun(10, A, { status: "in_progress" }));
+    await w.tick();
+    advance(w); // main is now B; the soak run's check is still not posted
+    w.hil(2, "soak", R, 13, "pass", A);
+    w.wruns[0] = workflowRun(10, A);
+    await w.tick();
+    expect((await readReleases(w.paths))[0]).toMatchObject({ soak: { results: 1, clean: true } });
+  }, 90_000);
+
+  it("holds on an absent and a bricked result found on a former head, notifies once, and does not clear on a pass", async () => {
+    const w = await world(spec, [{ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: [] }) }]);
+    const A = advance(w);
+    w.wruns.push(workflowRun(10, A));
+    advance(w);
+    w.runs[A] = [hilRun(1, "absent", { kind: "soak", sha: A }, "2026-10-12T01:00:00Z", { firmware_sha: null }), hilRun(2, "bricked", { kind: "soak", sha: A }, "2026-10-12T02:00:00Z", { firmware_sha: null })];
+    const info = await w.tick();
+    expect(info.board?.status).toBe("bricked");
+    expect(info.claimed).toEqual([7]); // non-firmware work proceeds
+    const count = () => w.notifications.filter((n) => n.gate === "firmware" && n.label === "board-bricked").length;
+    expect(count()).toBe(1);
+    await w.tick();
+    expect(count()).toBe(1);
+    w.runs[A]!.push(hilRun(3, "pass", { kind: "soak", sha: A }, "2026-10-12T03:00:00Z"));
+    await w.tick();
+    expect((await readBoard(w.paths)).status).toBe("bricked");
+    await confirmBoardBack(w.paths, new Date());
+    expect((await readBoard(w.paths)).status).not.toBe("bricked");
+  }, 90_000);
+
+  it("makes no workflow-run request with firmware off", async () => {
+    const off = await setup(routes([]));
+    await off.s.tick();
+    expect(off.gh.calls.some((c) => c.url.includes("/actions/workflows/"))).toBe(false);
+  }, 60_000);
 });
 
 describe("the promotion criteria (spec 070 AC-10)", () => {

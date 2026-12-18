@@ -12,7 +12,7 @@ import { isFirmwarePr, specNamesFirmware } from "../src/firmware/paths.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { hilResult, hilRun } from "./helpers/hil.ts";
-import { mockGitHub } from "./helpers/mock-github.ts";
+import { mockGitHub, pageLink, type Route } from "./helpers/mock-github.ts";
 
 async function world() {
   const paths = statePaths(mkdtempSync(join(tmpdir(), "fw-")));
@@ -83,6 +83,63 @@ describe("GitHub calls for firmware", () => {
     expect(gh.calls.at(-1)).toMatchObject({ method: "PATCH", body: { prerelease: false } });
     expect(gh.unmatched).toEqual([]);
   }, 20000);
+});
+
+describe("workflowRuns (spec 290 AC-1)", () => {
+  const run = (id: number, extra: Record<string, unknown> = {}) => ({ id, head_sha: `s${id}`, head_branch: "main", event: "push", status: "completed", run_attempt: 1, run_started_at: "t0", updated_at: "t1", ...extra });
+  const client = (routes: Route[]) => {
+    const gh = mockGitHub(routes);
+    return { gh, c: new GitHubClient(new Octokit({ auth: "x", request: { fetch: gh.fetch } }), "o/r") };
+  };
+  const pages = (all: ReturnType<typeof run>[]): Route => ({
+    method: "GET", path: /\/actions\/workflows\/([^/]+)\/runs$/,
+    reply: (_m, _b, url) => {
+      const page = Number(url.searchParams.get("page") ?? "1");
+      return { body: { total_count: all.length, workflow_runs: all.slice((page - 1) * 100, page * 100) }, headers: pageLink(url, page, Math.ceil(all.length / 100)) };
+    },
+  });
+
+  it("returns every run of more than 1,000, with the old one on the last page, and sends no search filter", async () => {
+    const all = Array.from({ length: 1150 }, (_, i) => run(i + 1));
+    const { gh, c } = client([pages(all)]);
+    const runs = await c.workflowRuns("hil.yml");
+    expect(runs).toHaveLength(1150);
+    expect(runs.some((r) => r.id === 1150)).toBe(true);
+    expect(gh.calls).toHaveLength(12);
+    for (const call of gh.calls) {
+      const u = new URL(call.url, "https://x");
+      expect(u.pathname).toBe("/repos/o/r/actions/workflows/hil.yml/runs");
+      expect([...u.searchParams.keys()].filter((k) => k !== "page")).toEqual(["per_page"]);
+      expect(u.searchParams.get("per_page")).toBe("100");
+    }
+  }, 20000);
+
+  it("uses the configured workflow name and returns all events and statuses with every field", async () => {
+    const all = [run(1, { event: "schedule", status: "queued" }), run(2, { event: "pull_request", head_branch: "x", status: "in_progress", run_attempt: 2 }), run(3, { event: "workflow_dispatch" })];
+    const { gh, c } = client([pages(all)]);
+    const runs = await c.workflowRuns("other.yml");
+    expect(gh.calls[0]!.url).toContain("/workflows/other.yml/runs");
+    expect(runs.map((r) => [r.event, r.status, r.run_attempt])).toEqual([["schedule", "queued", 1], ["pull_request", "in_progress", 2], ["workflow_dispatch", "completed", 1]]);
+    expect(runs[1]).toEqual({ id: 2, head_sha: "s2", head_branch: "x", event: "pull_request", status: "in_progress", run_attempt: 2, run_started_at: "t0", updated_at: "t1" });
+  });
+
+  it("returns [] for an empty listing and for a 404, and rejects when a later page fails", async () => {
+    expect(await client([pages([])]).c.workflowRuns("hil.yml")).toEqual([]);
+    expect(await client([{ method: "GET", path: /\/runs$/, reply: () => ({ status: 404, body: { message: "Not Found" } }) }]).c.workflowRuns("hil.yml")).toEqual([]);
+    const all = Array.from({ length: 250 }, (_, i) => run(i + 1));
+    const failing: Route = { method: "GET", path: /\/runs$/, reply: (m, b, url) => (url.searchParams.get("page") === "2" ? { status: 422, body: { message: "bad" } } : pages(all).reply(m, b, url)) };
+    await expect(client([failing]).c.workflowRuns("hil.yml")).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("lists named check runs across two pages", async () => {
+    const mk = (id: number) => ({ id, name: "hil", status: "completed", conclusion: "success", completed_at: "t", html_url: "u", output: { text: "x" } });
+    const all = Array.from({ length: 130 }, (_, i) => mk(i + 1));
+    const { c } = client([{ method: "GET", path: /\/check-runs$/, reply: (_m, _b, url) => {
+      const page = Number(url.searchParams.get("page") ?? "1");
+      return { body: { total_count: 130, check_runs: all.slice((page - 1) * 100, page * 100) }, headers: pageLink(url, page, 2) };
+    } }]);
+    expect(await c.checkRunsNamed("s", "hil")).toHaveLength(130);
+  });
 });
 
 describe("a soak's count is the largest one read for its image (spec 255 AC-5, AC-6)", () => {

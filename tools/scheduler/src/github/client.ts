@@ -1,6 +1,6 @@
 import type { Octokit } from "octokit";
 import type { IssueData, LabelEvent } from "../types.ts";
-import type { CheckRun, CheckSummary, HilCheckRun, Release, IssueComment, CommentAsItStands, IssueState, PullRequestInfo, ClosedPullRequest } from "./types.ts";
+import type { CheckRun, CheckSummary, HilCheckRun, WorkflowRun, Release, IssueComment, CommentAsItStands, IssueState, PullRequestInfo, ClosedPullRequest } from "./types.ts";
 import { cleanJobLog } from "./job-log.ts";
 
 type Rec = Record<string, unknown>;
@@ -265,6 +265,27 @@ export class GitHubClient {
       id: Number(r.id), status: r.status, conclusion: r.conclusion ?? null, completed_at: r.completed_at ?? null,
       html_url: r.html_url ?? null, output_text: r.output?.text ?? null,
     }));
+  }
+
+  /** Spec 290 AC-1: every run of the workflow file, all pages, with no search filter; the caller selects locally. A 404 (no such workflow yet) is an empty history. */
+  async workflowRuns(workflow: string): Promise<WorkflowRun[]> {
+    let raw: Rec[];
+    try {
+      raw = (await this.octokit.paginate("GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs", { ...this.base, workflow_id: workflow, per_page: 100 })) as unknown as Rec[];
+    } catch (e) {
+      if ((e as { status?: number }).status === 404) return [];
+      throw e;
+    }
+    const seen = new Map<number, WorkflowRun>();
+    for (const r of raw) {
+      const id = Number(r.id);
+      if (seen.has(id)) continue;
+      seen.set(id, {
+        id, head_sha: String(r.head_sha), head_branch: r.head_branch == null ? null : String(r.head_branch), event: String(r.event), status: String(r.status),
+        run_attempt: Number(r.run_attempt ?? 1), run_started_at: String(r.run_started_at ?? r.created_at ?? ""), updated_at: String(r.updated_at ?? ""),
+      });
+    }
+    return [...seen.values()];
   }
 
   async listReleases(): Promise<Release[]> {
