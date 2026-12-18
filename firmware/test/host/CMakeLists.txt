@@ -170,6 +170,7 @@ target_link_libraries(test_provisioning PRIVATE panelator_core unity)
 target_compile_options(test_provisioning PRIVATE ${OURS})
 add_test(NAME provisioning COMMAND test_provisioning)
 add_test(NAME gen_fixture_tables COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_gen_fixture_tables.py)
+add_test(NAME check_generator_targets COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_check_generator_targets.py)
 
 add_executable(test_screen_store test_screen_store.c)
 target_link_libraries(test_screen_store PRIVATE panelator_core unity)
