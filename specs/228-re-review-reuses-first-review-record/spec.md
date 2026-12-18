@@ -156,7 +156,7 @@ reading and reasoning through the whole pull request again.
   `judged: "partly"`, or with a `criterion` of `criterion 2`, fails validation;
   a result without `criteria`, and every result valid today, still passes.
 
-- **AC-3. The driver keeps the normal review's record on the claim.**
+- **AC-3. Amended by [288-re-review-judges-only-what-the-diff-touches](../288-re-review-judges-only-what-the-diff-touches/spec.md) AC-6: a carried entry of an accepted re-review is kept with the earlier record's `judged` and that record's evidence mapped to the current head. The driver keeps the normal review's record on the claim.**
   Given a review run on the normal pass (not the security pass) that ends `ok`
   with a valid result, when the driver takes the result (and when it checks a
   kept run's result again, spec 015 AC-10), then the claim carries
@@ -168,7 +168,7 @@ reading and reasoning through the whole pull request again.
   run, a conversation turn, and a run that does not end `ok` leave it as it is.
   `schemas/scheduler/claim.json` accepts the field and a claim without it.
 
-- **AC-4. A re-review gets the record and the diff since the reviewed head.**
+- **AC-4. Amended by [288-re-review-judges-only-what-the-diff-touches](../288-re-review-judges-only-what-the-diff-touches/spec.md) AC-3: `re_review` also holds, after the record's `criteria`, a `Per criterion:` part saying for each criterion whether it is judged again or may be carried, and the log line also has `criteria` and `may_carry`. A re-review gets the record and the diff since the reviewed head.**
   Given a claim whose `review_record` has the `pr` of the chain's pull request
   and the `profile` the run will use, when the driver builds the input of a
   normal-pass review run that is not a rescue run and not a conversation turn,
@@ -198,7 +198,7 @@ reading and reasoning through the whole pull request again.
   characters (`diff too long`). On the security pass `re_review` is always
   absent.
 
-- **AC-6. The review prompt says how a re-review uses the record.**
+- **AC-6. Amended by [288-re-review-judges-only-what-the-diff-touches](../288-re-review-judges-only-what-the-diff-touches/spec.md) AC-4: a criterion is judged again when the `Per criterion:` part says so (a hunk within 3 lines of the lines its evidence names, not any change to a path it names) or the diff can bear on it in the reviewer's judgement, and no file is read for a carried criterion. The review prompt says how a re-review uses the record.**
   Given `agents/stages/review.md`, when it is rendered, then it says, beside
   the `{{re_review}}` placeholder, that when a record is present: the pull
   request is judged at its current head against every acceptance criterion and
@@ -216,7 +216,7 @@ reading and reasoning through the whole pull request again.
   settled is not raised again (the existing history rule). The paragraph says
   it does not apply to the security pass, which never receives a record.
 
-- **AC-7. Amended by [234-review-reports-every-finding-in-one-pass](../234-review-reports-every-finding-in-one-pass/spec.md) AC-4: a re-review is also refused, after these checks, for an incomplete or contradictory `earlier_findings`. The driver refuses a re-review that narrows the judgement.**
+- **AC-7. Amended by [288-re-review-judges-only-what-the-diff-touches](../288-re-review-judges-only-what-the-diff-touches/spec.md) AC-5: a carried entry is refused when a hunk is within 3 lines of the lines its recorded evidence names, or its `judged` is not the record's, and no longer because its evidence names a path the diff since touches. Amended by [234-review-reports-every-finding-in-one-pass](../234-review-reports-every-finding-in-one-pass/spec.md) AC-4: a re-review is also refused, after these checks, for an incomplete or contradictory `earlier_findings`. The driver refuses a re-review that narrows the judgement.**
   Given a review run that was handed a record (AC-4) and ends `ok` with a
   result whose verdict is `approve` or `changes_requested`, when the driver
   checks the result (also a kept run's result, spec 015 AC-10), then it
