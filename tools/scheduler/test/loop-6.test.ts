@@ -1,7 +1,7 @@
 import { TelegramClient } from '../src/telegram/client.ts';
 import { telegramChannel } from '../src/telegram/channel.ts';
 import { fakeTelegram } from './helpers/fake-telegram.ts';
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
@@ -590,6 +590,22 @@ describe("Scheduler.tick: the disk sweep step (spec 064)", () => {
       if (before === undefined) delete process.env.CLAUDE_CODE_TMPDIR;
       else process.env.CLAUDE_CODE_TMPDIR = before;
       rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("does not sweep the root that holds the run's fixtures (spec 292)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "panelator-test-"));
+    try {
+      const { s, deps, paths } = await setup(routes([]));
+      const old = new Date(deps.now().getTime() - 3 * 3600_000);
+      utimesSync(dir, old, old);
+      const t = await s.tick();
+      expect(t.errors).toEqual([]);
+      expect(existsSync(dir)).toBe(true);
+      expect(serviceRecords(paths).filter((r) => r.kind === "disk-sweep")).toEqual([]);
+      expect(JSON.parse(readFileSync(paths.diskSweep, "utf8")).volumes[0]).toMatchObject({ path: process.env.CLAUDE_CODE_TMPDIR, removed: 0 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);
 
