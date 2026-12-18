@@ -261,7 +261,7 @@ the one test board, with its state in `board.json` (AC-4).
   `hil: null`, is never promoted, and is named once in the service log as
   `{ kind: "firmware-release-off-main", tag }`. A release recorded as stable
   when first seen (published as stable by hand) is recorded, never edited.
-- AC-9. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-5: a soak's `resets` is the largest count read for the release's image over the soak, a result's `before` read included, and null when any of them is unknown. **HIL results on the board are followed per build.** In the same
+- AC-9. Amended by [290-hil-results-survive-main-advancing](../290-hil-results-survive-main-advancing/spec.md) AC-1: the release poll also reads checks on every main-branch push, schedule and dispatch head exposed by the configured HIL workflow's available run history. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-5: a soak's `resets` is the largest count read for the release's image over the soak, a result's `before` read included, and null when any of them is unknown. **HIL results on the board are followed per build.** In the same
   step, for `origin/main`'s head and each beta release's `sha`, the tick
   lists the HIL check runs on that commit (all of them, not only the
   latest), reads each completed one not yet read, applies it to the board
