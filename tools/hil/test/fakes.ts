@@ -483,6 +483,10 @@ export interface NmOptions {
   onPortalUp?: () => void;
   onProbeUp?: () => void;
   onPortalDown?: () => void;
+  /** The address the portal interface holds ("192.168.4.2/24"); null: none. Default 192.168.4.2/24. */
+  address?: string | null;
+  /** Connections that already exist (their names), listed by `connection show`. */
+  existing?: string[];
 }
 
 /** A fake of nmcli and the kernel's log: records every call, and the mode and content of each password file at its use. */
@@ -490,6 +494,7 @@ export class FakeNm {
   calls: string[][] = [];
   files: { mode: number; dirMode: number; content: string }[] = [];
   live = new Set<string>();
+  deleted: string[] = [];
   scans: Record<string, number> = {};
   options: NmOptions;
   constructor(options: NmOptions = {}) {
@@ -503,8 +508,10 @@ export class FakeNm {
     if (cmd === "journalctl") return o.journalFails ? fail("not permitted") : ok(o.kernel ?? "");
     if (cmd === "dmesg") return o.dmesg === undefined ? fail("not permitted") : ok(o.dmesg);
     if (cmd !== "nmcli") return fail("unknown command");
-    const [a, b] = args.filter((x) => !x.startsWith("-") && x !== "SSID,FREQ,CHAN,SIGNAL" && x !== "DEVICE,TYPE,STATE" && !/^\d+$/.test(x));
+    const [a, b] = args.filter((x) => !x.startsWith("-") && x !== "SSID,FREQ,CHAN,SIGNAL" && x !== "DEVICE,TYPE,STATE" && x !== "NAME" && x !== "IP4.ADDRESS" && !/^\d+$/.test(x));
     if (a === "device" && b === "status") return ok(o.device ? `wlan0:wifi:connected\nwlan1:wifi:${o.busy ? "connected" : "disconnected"}\n` : "wlan0:wifi:connected\n");
+    if (a === "device" && b === "show") return ok(o.address === null ? "" : `${o.address ?? "192.168.4.2/24"}\n`);
+    if (a === "connection" && b === "show") return ok([...this.live, ...(o.existing ?? [])].join("\n") + "\n");
     if (a === "device" && b === "wifi" && args.includes("rescan")) return ok();
     if (a === "device" && b === "wifi") {
       const n = (this.scans.list = (this.scans.list ?? 0) + 1);
@@ -537,7 +544,10 @@ export class FakeNm {
     }
     if (a === "connection" && b === "delete") {
       if (o.deleteFails) return fail("could not delete");
-      this.live.delete(args[args.indexOf("id") + 1]!);
+      const gone = args[args.indexOf("id") + 1]!;
+      this.live.delete(gone);
+      this.deleted.push(gone);
+      if (o.existing) o.existing = o.existing.filter((n) => n !== gone);
       return ok();
     }
     return fail(`unexpected nmcli ${args.join(" ")}`);
