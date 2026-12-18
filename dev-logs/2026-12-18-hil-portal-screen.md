@@ -41,3 +41,38 @@ needs is exhausted while the portal is up.
 
 - The portal's access point answers nothing and holds 19 bytes of internal RAM (largest block 0) from the opening of the portal on, in the test image; this is the join defect that `portal-accepts-a-client` corrects. This PR does not correct it.
 - The first run's log lines `esp_littlefs: Corrupted dir pair ... mount failed (-84)` appear in the same boot; not caused by this spec.
+
+## Spec 294: the reading before the correction (AC-2)
+
+`hil` run 50297465649, head `148be1e4ece5dcffaf989241f179415ec4d7ec5f`: the first push of the implementation of
+spec 294 (the `alloc` line and `portal-join`, nothing of AC-3). Every test before `portal-join` passed as before.
+`portal-screen` passed with `join=failed step=join` and `cause=board reason=driver` (adapter joined on channel 4,
+12 driver warnings `wifi:m f auth`, lowest `internal=19 dma=19 largest=0`), as in the runs above.
+`portal-join` failed at step `join`, as the push expected, with the refusals in its message:
+`refused=20 min=128 max=336 caps=0000080c`, lowest `internal=19 dma=19 largest=0`, `client=joined x0 client=left x0`,
+`driver lines 8`.
+
+The `alloc` lines of the portal's boot (the lines the failure quotes, each directly after a heap line, all
+`internal=19 dma=19 largest=0`):
+
+- `refused=5 min=132 max=336 caps=0000080c`
+- `refused=4 min=336 max=336 caps=0000080c`
+- `refused=1 min=336 max=336 caps=0000080c`
+- `refused=4 min=128 max=336 caps=0000080c`
+
+`caps=0000080c` is `MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT | MALLOC_CAP_32BIT`: requests that name internal RAM
+themselves (the WiFi driver's), so no PSRAM fallback met them. The message quotes only the last lines of the test, so
+whether one `alloc` line was printed between the window's opening and its first status line (AC-3 (d)) is not read
+from this run; `portal-join` judges it from now on.
+
+Reading by spec 280 AC-11's rule: *M* (the lowest `largest` of the window) = 0; *X* (the largest `max` of the `alloc`
+lines printed while the client tried) = 336; *D* = 672. *X* ≤ *M* + *D*, so the reading is **(b)**, the frame dump's
+memory: with the two test options' 672 bytes back, the 336-byte requests would have fitted. It does not follow that the
+default image answers a client: its internal RAM is as full as the test image's, the same 19 bytes less what the options
+took, and everything that is small and plain is taken from internal RAM first (`SPIRAM_MALLOC_ALWAYSINTERNAL=4096`).
+Whichever the reading the correction is AC-3's. This plan takes no internal RAM from the frame dump (its stack is in
+PSRAM and *D* is the cost of its task block), so *D* stays 672.
+
+The correction (AC-3, one setting): `SPIRAM_MALLOC_ALWAYSINTERNAL` from 4096 to 0, so plain allocations go to PSRAM
+first and the internal RAM is left to what asks for it by capability. Its result, `portal-join`'s message and the
+numbers AC-9 asks for are written here once the `hil` run of the head that carries it has reported.
