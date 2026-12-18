@@ -151,7 +151,7 @@ Implementation scope (all paths are repository-relative):
   listing, configurable workflow identifier, missing-workflow handling and
   normal error propagation (AC-1, AC-2).
 - `tools/scheduler/src/github/types.ts`: the workflow-run discovery record,
-  carrying at least ID, head SHA, head branch and event (AC-1).
+  carrying at least ID, head SHA, head branch, event, status and updated_at (AC-1, AC-2).
 - `tools/scheduler/test/firmware.test.ts`: extend the existing firmware
   GitHub API tests with multi-page workflow listing, request filters,
   configured workflow name and errors; keep the named-check pagination
