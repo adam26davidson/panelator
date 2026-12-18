@@ -11,8 +11,8 @@ build of [spec 235](../235-firmware-provisioning/spec.md) and changes no
 sentence of it, so spec 235 gets no mark. Revised 2026-12-18 in answer to
 the plan stage, after the first build of this spec (pull request #1288,
 closed unmerged) met a second defect of spec 235's build: AC-2 names the
-run in which the reading was made, AC-9 says which run is written up and
-by whom, and AC-11 corrects the HTTP server's open hook.
+run in which the reading was made, AC-9 says which run may be written up,
+by which stage run and what a review makes of its absence, and AC-11 corrects the HTTP server's open hook.
 Class: product. Domain: firmware (sensitive paths: section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
@@ -365,25 +365,33 @@ portal-diag heap internal=<n> dma=<n> largest=<n>`) are spec 280's. *D* is
 - AC-8. **Host test.** `firmware/test/host/test_panelator_core.c` tests the
   formatter of AC-1's line, a buffer too short among its cases.
 
-- AC-9. **The run, written up.** The implementation PR's `hil` run passes
-  with `portal-join` passing, `diag=on`, and every earlier test as before.
-  *(agent's call)* The run written up is the run of *the code head*, the
-  last head of the pull request that changes anything but the dev-log. The
-  stage that pushes the code head waits for that head's `hil` run to end
-  and then pushes one commit that changes the dev-log only; the pull
-  request's required checks are judged on that last commit as on any
-  other, and the dev-log does not name its run. Given the code head's run
-  fails, the write-up is not made: the failure is corrected, or is a
-  finding by section 2, and the next code head's run is the one written
-  up. The dev-log gains, under this spec's heading and after AC-2's
-  reading: the run's id and head; `portal-join`'s message; what AC-3
-  changed, each setting with the internal RAM it freed where the runs
-  show it; what AC-11 changed, with the board's line of section 1 that
-  showed the hook's refusal; the lowest `internal` and `largest` of the
-  window; and `free_heap` less `free_psram` of the `frame-rate` baseline
-  and of `spike-load`'s lowest line, before (run 50257844366) and after.
-  It holds no password, code, link or address. It says what
-  `portal-screen`'s own attempt now reports.
+- AC-9. **The run, written up.** The implementation PR's `hil` run on its
+  final head passes with `portal-join` passing, `diag=on`, and every
+  earlier test as before. The dev-log gains, under this spec's heading and
+  after AC-2's reading: the id and head of one such passing run of the pull
+  request; `portal-join`'s message; what AC-3 changed, each setting with
+  the internal RAM it freed where the runs show it; what AC-11 changed,
+  with the board's line of section 1 that showed the hook's refusal; the
+  lowest `internal` and `largest` of the window; and `free_heap` less
+  `free_psram` of the `frame-rate` baseline and of `spike-load`'s lowest
+  line, before (run 50257844366) and after. It holds no password, code,
+  link or address. It says what `portal-screen`'s own attempt now reports.
+
+  *(agent's call)* Who writes the run up, and which run:
+  - no stage waits for the checks of its own push. A stage run on the pull
+    request (implement or fix) that finds a passing run as above, of the
+    head it started from or of an earlier head of the pull request, writes
+    it up and pushes that, with its other changes or alone;
+  - a stage run that finds none writes the rest of this criterion's
+    content that it has, and says in the dev-log and in its result that
+    the run is not yet written up;
+  - a review of a head whose dev-log names no such run reports a defect
+    under this criterion, once that head's `hil` check has passed; the fix
+    this starts writes the run up;
+  - the run written up need not be the final head's, which its required
+    `hil` check judges and records itself. A dev-log that names an earlier
+    head is not a defect. A later stage run that changes what the write-up
+    says AC-3 or AC-11 changed corrects that text in the same push.
 
 - AC-10. **Documents.** `firmware/README.md` gains AC-1's line beside the
   other diagnostic lines; in its table of memory settings, what AC-3 set
@@ -537,10 +545,14 @@ option).
   case, where the rig can only show the one case of a client that is
   served; so the bytes are compared in portable code and the hook is left
   with the socket call.
-- **Why the dev-log names the code head's run.** A dev-log cannot name the
-  run of the commit that writes it. The run of the last head that changes
-  code is the one that judges the corrections; the commit after it
-  changes one document.
+- **Why the dev-log may name an earlier head's run.** A dev-log cannot
+  name the run of the commit that writes it, and the stages that push do
+  not wait for checks (spec 245 AC-8), so the write-up is made by a later
+  stage run from a run that has ended. Where no other work starts one, the
+  review's finding does, at the cost of one fix round, which the same run
+  shares with any other finding. Asking for the final head's run would
+  cost a round again after every later change of code, and the required
+  check already judges that head.
 - **Why the size comes from the heap and not from the driver.** The WiFi
   driver's warning names no size and its library has no source in the
   repository. The heap knows the size of every request it refuses,
@@ -579,11 +591,10 @@ option).
 - `firmware/scripts/check-host.sh` passes, with AC-8's and AC-11's tests.
 - `firmware/scripts/build.sh` with neither test variable builds; the
   default image has no symbol of AC-1's record.
-- The `hil` check of the implementation PR's code head passes with
+- The `hil` check of the implementation PR's final head passes with
   `portal-join` passing (the join made and both requests answered) and
-  the earlier tests as before; the dev-log records that run and AC-2's reading
-  from run 50297465649 (AC-2, AC-9); the `hil` check of the last commit,
-  which adds the write-up, passes as well.
+  the earlier tests as before. The dev-log records one passing run of the
+  pull request (AC-9) and AC-2's reading from run 50297465649.
 - Nothing is checked by eye: the rig has no panel.
 
 ## 7. Open decisions
