@@ -15,16 +15,22 @@ import { hilRun } from "./helpers/hil.ts";
 import { git, withTopDesign } from "./helpers/repo-pair.ts";
 import { spec } from "./helpers/driver-harness.ts";
 
-async function world(files: Record<string, string>) {
+/** `main`: what origin's main gains after the PR's branch is cut (spec 293); `base`: files on main when the branch is cut. */
+async function world(files: Record<string, string>, opts: { main?: Record<string, string>; base?: Record<string, string>; remove?: string[] } = {}) {
   const runs: HilCheckRun[] = [];
   const w = await setup(
     () => ({}),
     (sha) => [...hilRoutes(() => runs), ...ghRoutes(sha)],
     (_pair, wt) => {
+      for (const f of opts.remove ?? []) git(wt, "rm", "-q", f);
       commitIn(wt, files);
       git(wt, "push", "-q", "origin", "HEAD:refs/heads/issue-7");
+      if (opts.main) {
+        commitIn(_pair.repo, opts.main, "main moves");
+        git(_pair.repo, "push", "-q", "origin", "main");
+      }
     },
-    withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec }, "specs/010-thing/spec.md"),
+    withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec, ...opts.base }, "specs/010-thing/spec.md"),
   );
   w.deps.cfg.firmware = { paths: ["firmware/**"], hil_check: "hil", hil_workflow: "hil.yml", release_tag_prefix: "firmware-v" };
   const logs: Record<string, unknown>[] = [];
@@ -231,4 +237,46 @@ describe("the board gate in verify (spec 070 AC-2, AC-3, AC-5, AC-6)", () => {
       expect(w.logs.some((l) => l.kind === "hil-rerun")).toBe(false);
     }, 60_000);
   });
+});
+
+describe("a firmware PR cut before main gained the HIL workflow (spec 293)", () => {
+  const behind = { main: { [HIL_WORKFLOW]: "name: hil\n" } };
+  const behindRecords = (w: { logs: Record<string, unknown>[] }) => w.logs.filter((l) => l.kind === "hil-workflow-behind");
+
+  it("is rebased onto main, not blocked, and then reaches the HIL check (AC-3, AC-5, AC-6)", async () => {
+    const w = await world({ "firmware/main/x.c": "x\n" }, behind);
+    const first = await once(w);
+    expect(first.state.stage).toBe("verify");
+    expect(first.pendingEvent ?? null).toBeNull();
+    const remote = git(w.pair.repo, "ls-remote", "origin", "refs/heads/issue-7").split("\t")[0]!;
+    git(w.pair.repo, "fetch", "-q", "origin");
+    expect(() => git(w.pair.repo, "cat-file", "-e", `${remote}:${HIL_WORKFLOW}`)).not.toThrow();
+    expect(await listBlocked(w.paths)).toEqual([]);
+    expect(() => readFileSync(w.paths.findingsQueue, "utf8")).toThrow();
+    expect(w.gh.calls.some((c) => c.url.endsWith("/issues/7/comments"))).toBe(false);
+    const kinds = w.logs.map((l) => l.kind);
+    expect(kinds.indexOf("hil-workflow-behind")).toBeGreaterThanOrEqual(0);
+    expect(kinds.indexOf("rebase-pushed")).toBeGreaterThan(kinds.indexOf("hil-workflow-behind"));
+    expect(behindRecords(w)).toEqual([{ kind: "hil-workflow-behind", issue: 7, pr: 9, path: HIL_WORKFLOW, main_sha: git(w.pair.repo, "rev-parse", "origin/main").trim() }]);
+    w.runs.push(hilRun(11, "pass"));
+    expect((await once(w, first)).state.stage).toBe("review");
+    expect(behindRecords(w)).toHaveLength(1);
+  }, 60_000);
+
+  it("blocks as before when the PR removes the workflow (AC-4)", async () => {
+    const w = await world({ "firmware/main/x.c": "x\n" }, { base: { [HIL_WORKFLOW]: "name: hil\n" }, remove: [HIL_WORKFLOW] });
+    expect((await once(w)).state.stage).toBe("blocked");
+    expect((await listBlocked(w.paths))[0]!.condition).toMatchObject({ kind: "paths", paths: [HIL_WORKFLOW], source: "gate" });
+    expect(readFileSync(w.paths.findingsQueue, "utf8")).toContain("cannot be tested on the board");
+    expect(behindRecords(w)).toEqual([]);
+  }, 60_000);
+
+  it("leaves a rebase_conflict when the rebase conflicts (AC-3)", async () => {
+    const w = await world({ "firmware/main/x.c": "mine\n" }, { base: { "firmware/main/x.c": "base\n" }, main: { [HIL_WORKFLOW]: "name: hil\n", "firmware/main/x.c": "theirs\n" } });
+    const out = await once(w);
+    expect(out.pendingEvent).toMatchObject({ type: "rebase_conflict" });
+    expect(await listBlocked(w.paths)).toEqual([]);
+    expect(() => readFileSync(w.paths.findingsQueue, "utf8")).toThrow();
+    expect(w.gh.calls.some((c) => c.url.endsWith("/issues/7/comments"))).toBe(false);
+  }, 60_000);
 });
