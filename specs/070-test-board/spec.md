@@ -126,7 +126,7 @@ the one test board, with its state in `board.json` (AC-4).
 
 **Configuration**
 
-- AC-1. **Firmware handling is configured, and off without its block.**
+- AC-1. Amended by [291-firmware-paths-match-the-hil-workflow](../291-firmware-paths-match-the-hil-workflow/spec.md) AC-1: the `firmware` block of `agents/scheduler.yaml` carries the five path globs of the HIL workflow's triggers as `paths`, not the default, and a test keeps the two lists equal. **Firmware handling is configured, and off without its block.**
   The scheduler configuration gains an optional `firmware` block: `paths`
   (globs, default `["firmware/**"]`), `hil_check` (check run name, default
   `hil`), `hil_workflow` (workflow file name under `.github/workflows/`,
