@@ -133,7 +133,7 @@ describe("the board gate in verify (spec 070 AC-2, AC-3, AC-5, AC-6)", () => {
     expect(waiting.state.stage).toBe("verify");
     expect((await readBoard(w.paths)).status).toBe("ok");
 
-    w.runs.push(hilRun(12, "bricked"));
+    w.runs.push(hilRun(12, "bricked", {}, new Date(Date.now() + 60_000).toISOString()));
     const final = await once(w, waiting);
     expect(final.state.stage).toBe("abandoned");
     expect(final.state.history.at(-1)).toBe("the PR's firmware bricked the test board 2 times");

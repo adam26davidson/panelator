@@ -18,7 +18,7 @@ export type FirmwareBehind = { behind: "workflow"; path: string; main_sha: strin
 export type HilVerdict =
   | { hil: "pass" }
   /** `rerun`: the workflow run to re-run, set once for a result the rig's link spoiled (spec 276 AC-8). */
-  | { hil: "pending"; rerun?: number }
+  | { hil: "pending"; rerun?: number; cause?: "rig" | "stale" }
   | { hil: "failed"; id: number; log: string };
 
 export interface GateInput {
@@ -78,7 +78,11 @@ export async function boardGate(i: GateInput): Promise<FirmwareBlock | FirmwareB
   }
   const outcome = read?.parsed.ok ? read.parsed.result.outcome : null;
   const board = await readBoard(i.paths);
-  if (boardHeld(board)) return { block: "board", status: board.status, bricked: !read?.seen && outcome === "bricked", main_sha: await i.mainSha() };
+  // Spec 295 AC-5: a brick counts against the PR only when applying its result turned a working board.
+  const turned = !!read && !read.seen && outcome === "bricked" && read.applied?.did === "changed" && read.applied.to === "bricked" && (read.applied.from === "ok" || read.applied.from === "unknown");
+  if (boardHeld(board)) return { block: "board", status: board.status, bricked: turned, main_sha: await i.mainSha() };
+  // Spec 295 AC-4: a bricked or absent result too old to change the board says nothing of it now: re-run it, once.
+  if (read && !read.seen && read.applied?.stale && read.parsed.ok && (outcome === "bricked" || outcome === "absent")) return { hil: "pending", rerun: read.parsed.result.run_id, cause: "stale" };
   // A brick or absence already acted on, with the board back since: the re-run of AC-6 has yet to report.
   if (!done || !read || (read.seen && (outcome === "bricked" || outcome === "absent"))) return { hil: "pending" };
   if (done.conclusion === "success" && outcome === "pass") return { hil: "pass" };
@@ -86,7 +90,7 @@ export async function boardGate(i: GateInput): Promise<FirmwareBlock | FirmwareB
     // Spec 276 AC-8: the rig's link spoiled the run. It is re-run, once per result, up to the bound; past it the check counts as failed.
     const bound = i.rigReruns ?? 3;
     const spoiled = (await readHilReads(i.paths)).filter((e) => e.sha === sha && e.outcome === "rig").length;
-    if (spoiled <= bound) return read.seen ? { hil: "pending" } : { hil: "pending", rerun: read.parsed.result.run_id };
+    if (spoiled <= bound) return read.seen ? { hil: "pending" } : { hil: "pending", rerun: read.parsed.result.run_id, cause: "rig" };
     return { hil: "failed", id: done.id, log: `the rig's link was degraded in ${spoiled} runs of this head; the failures below are not known to be the diff's\n${failureLines(read.parsed)}` };
   }
   return { hil: "failed", id: done.id, log: failureLines(read.parsed) };
