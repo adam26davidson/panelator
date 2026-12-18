@@ -873,6 +873,12 @@ function neverReported(pr: number, names: string): Question {
 
 function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "checks" }>, bounds: Bounds): Step {
   const checked = { ...state, sensitive: event.sensitive };
+  if (event.firmwareBehind) {
+    // Spec 293 AC-3: nothing is counted or blocked; the head is about to change.
+    const { path, main_sha } = event.firmwareBehind;
+    const s = note({ ...checked, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false }, `firmware gate: ${path} is on origin/main ${main_sha} and not on this branch, which was cut before main gained it; rebasing onto origin/main`);
+    return { state: s, actions: [{ type: "rebase_push" }, { type: "verify" }] };
+  }
   if (event.firmware) return firmwareBlock(checked, event.firmware, bounds);
   if (event.status === "pending") {
     const since = checked.pendingSince ?? event.at;

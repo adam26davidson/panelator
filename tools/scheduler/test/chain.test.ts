@@ -2965,3 +2965,22 @@ describe("chain: a stage timeout runs the stage once more before it counts (spec
     expect(validate("claim", { ...claim, state: at("plan", { timeoutRetries: 1 }) })).toEqual({ ok: true });
   });
 });
+
+describe("spec 293: a firmware PR behind main's HIL workflow is rebased, not blocked", () => {
+  const sha = "9".repeat(40);
+  const behind = (extra: object = {}): ChainEvent => ({ type: "checks", status: "pending", sensitive: false, at: AT, firmwareBehind: { path: ".github/workflows/hil.yml", main_sha: sha }, ...extra } as ChainEvent);
+  const line = `firmware gate: .github/workflows/hil.yml is on origin/main ${sha} and not on this branch, which was cut before main gained it; rebasing onto origin/main`;
+
+  it("AC-3: stays at verify, rebases and verifies again, counting nothing", () => {
+    const from = at("verify", { track: "issue", pr: pr3, checkRerun: "x".repeat(40), unchangedWithoutVerdict: true });
+    const r = transition(from, behind());
+    expect(r.state).toEqual({ ...from, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false, history: [...from.history, line] });
+    expect(r.state.history.at(-1)).toBe(line);
+    expect(r.actions).toEqual([{ type: "rebase_push" }, { type: "verify" }]);
+  });
+
+  it("AC-3: the same when the event also carries conflicts", () => {
+    const from = at("verify", { track: "issue", pr: pr3 });
+    expect(transition(from, behind({ conflicts: true }))).toEqual(transition(from, behind()));
+  });
+});

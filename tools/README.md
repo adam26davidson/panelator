@@ -86,7 +86,8 @@ differ. A PR that changes only the harness, the workflow, the relay crate or `ba
 its HIL result and waits while the board is bricked or absent.
 
 - **The gate.** A PR touching `paths` passes verify only when the HIL check passed on its head. A head without
-  the HIL workflow waits for `main` to gain it.
+  the HIL workflow is rebased onto `main` when `main` has the workflow and the branch was cut before it landed, and
+  otherwise waits, blocked, for `main` to change the workflow's path.
 - **Releases.** A GitHub Release tagged `firmware-v<version>` is beta while it is a prerelease. The scheduler
   follows the board's results and promotes it to stable when the criteria of spec 070 AC-10 hold. Parameters:
   `firmware.soak_hours` (72h) and `firmware.promotion_enabled` (true).
