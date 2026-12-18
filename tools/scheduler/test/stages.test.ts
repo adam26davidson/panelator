@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { agentsDir } from "../src/config.ts";
 import { loadStageDefinitions, parseStageDefinition } from "../src/stages/definition.ts";
 import { implementationProfiles, resolveProfile } from "../src/profiles/resolve.ts";
-import { renderReplyPrompt,renderPrompt } from "../src/stages/prompt.ts";
+import { renderCutResumePrompt,renderReplyPrompt,renderPrompt } from "../src/stages/prompt.ts";
 import { validate } from "../src/schema/validate.ts";
 import { checkRequest } from "../src/chain/question.ts";
 
@@ -550,6 +550,39 @@ describe("{{pr_body}} (spec 080)", () => {
     expect(out.indexOf("Pull request: #9")).toBeGreaterThan(-1);
     expect(out.indexOf("BODY-TEXT")).toBeGreaterThan(out.indexOf("Pull request: #9"));
     expect(out.indexOf("BODY-TEXT")).toBeLessThan(out.indexOf("CI summary"));
+  });
+});
+
+describe("the pull request's diff (spec 300)", () => {
+  const base = { mention_accounts: "`@m`", issue: { number: 1, title: "t", body: "b" }, spec: "S", result_path: "/r", profile_instructions: "p" };
+  const render = (over: Partial<Parameters<typeof renderPrompt>[1]>) => renderPrompt("<{{pr_files}}|{{pr_diff_path}}>", { ...base, ...over });
+  const line = "The pull request's diff against its merge base with `main`, at its current head, is the file /runs/x/pr.diff.";
+  it("renders the list and the path, and (none) without them (AC-5)", () => {
+    expect(render({})).toBe("<(none)|(none)>");
+    expect(render({ pr_files: "", pr_diff_path: "/d" })).toBe("<(none)|/d>");
+    expect(render({ pr_files: "A\ta.txt\nD\t{{spec}}\n", pr_diff_path: "/d" })).toBe("<A\ta.txt\nD\t{{spec}}|/d>");
+  });
+  it("review.md holds both placeholders between the description and the CI summary (AC-6)", () => {
+    const t = readFileSync(join(agentsDir, "stages", "review.md"), "utf8");
+    for (const name of ["{{pr_files}}", "{{pr_diff_path}}"]) {
+      expect(t.split(name)).toHaveLength(2);
+      expect(t.indexOf(name)).toBeGreaterThan(t.indexOf("{{pr_body}}"));
+      expect(t.indexOf(name)).toBeLessThan(t.indexOf("CI summary"));
+    }
+  });
+  it("adds one line to the reply and cut-resume prompts only when a path is given (AC-7)", () => {
+    for (const resume_tree of [undefined, "TREE"]) {
+      for (const conversation of [false, true]) {
+        const reply = { answer: "A", mode: "work", result_path: "/r", conversation, stage: "review", resume_tree };
+        const without = renderReplyPrompt(reply);
+        expect(without).not.toContain("merge base");
+        expect(renderReplyPrompt({ ...reply, pr_diff_path: "/runs/x/pr.diff" })).toBe(without.replace("Continue review", `${line}\n\nContinue review`));
+      }
+      const cut = { stage: "review", mode: "work", result_path: "/r", resume_tree };
+      const without = renderCutResumePrompt(cut);
+      expect(without).not.toContain("merge base");
+      expect(renderCutResumePrompt({ ...cut, pr_diff_path: "/runs/x/pr.diff" })).toBe(without.replace("Continue review", `${line}\n\nContinue review`));
+    }
   });
 });
 
