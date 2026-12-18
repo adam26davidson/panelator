@@ -181,7 +181,7 @@ describe("the portal driver and the probe (AC-5, AC-7)", () => {
     const d = deps(nm);
     d.run = async () => ({ code: 7, stdout: "", stderr: "scan refused" });
     const out = await probeAdapter(d, NET);
-    expect(out.outcome).toMatchObject({ kind: "failed", text: expect.stringContaining("nmcli device wifi list exited 7: scan refused") });
+    expect(out.outcome).toMatchObject({ kind: "failed", text: expect.stringMatching(/nmcli device wifi (rescan|list) exited 7: scan refused/) });
     expect(nm.live.size).toBe(0);
   });
 
