@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agentsDir } from "../src/config.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { buildInfraHealthInput } from "../src/standing/infra-health-input.ts";
 import { writeAgentState } from "../src/standing/state.ts";
@@ -403,4 +404,11 @@ it("shows a torn action-log line still there in this build and an earlier one (s
   const current = second.skipped_lines.filter((s) => s.file === paths.actionsLog);
   expect(current).toHaveLength(1);
   expect(current[0].offsets).toEqual(earlier[0].offsets);
+});
+
+it("tells infra health what a harness_auth_outage alarm is (spec 311 AC-5)", () => {
+  const definition = readFileSync(join(agentsDir, "standing", "infra-health.md"), "utf8").replace(/\s+/g, " ");
+  expect(definition).toContain(
+    "- An `infra_alarm` of kind `harness_auth_outage`: the outage alarm of one chain (`issue`) or one standing agent (`agent`) whose runs could not authenticate the Claude harness while the scheduler's harness probe did not confirm that the login has ended, so nothing is paused. The maintainer has been told and a finding is filed. An outage that continues past that alarm is a finding, not an action.",
+  );
 });
