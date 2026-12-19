@@ -503,6 +503,11 @@ describe("renderPrompt", () => {
     for (const n of ["implement", "fix", "spec"]) expect(read(n), n).toMatch(/Commit your work before you (escalate|return a question)/);
     expect(read("implement")).toMatch(/push to it and report its number/);
   });
+  it.each(["spec", "design"])("%s.md holds 'Commit your work before you return a question' exactly once (spec 304 AC-2)", (n) => {
+    const sentence = "Commit your work before you return a question: it is kept, and your resumed run continues from it.";
+    const read = (name: string) => readFileSync(join(agentsDir, "stages", `${name}.md`), "utf8");
+    expect(read(n).split(sentence).length - 1, n).toBe(1);
+  });
   it("spec 284 AC-3: the held_work line of the four stages names an attempt whose branch the scheduler dropped", () => {
     const read = (n: string) => readFileSync(join(agentsDir, "stages", `${n}.md`), "utf8");
     for (const n of ["spec", "design", "plan", "implement"]) expect(read(n), n).toContain("an attempt whose branch the scheduler dropped");
