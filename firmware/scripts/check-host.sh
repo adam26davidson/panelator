@@ -7,9 +7,11 @@ build="${PANELATOR_HOST_BUILD:-$here/build/host}"
 cd "$here"
 
 echo "check-host: clang-format"
+# The pinned release or nothing (spec 318), checked before any work, even with no source to format.
+"$here/scripts/clang-format.sh" --version >/dev/null
 find . \( -path ./build -o -path ./managed_components -o -path '*/third_party' \) -prune -o \
   \( -name '*.c' -o -name '*.h' -o -name '*.cpp' -o -name '*.hpp' \) -print0 |
-  xargs -0 clang-format-18 --dry-run --Werror
+  xargs -0 "$here/scripts/clang-format.sh" --dry-run --Werror
 
 # What the host build embeds: the widgets and the fixtures, built by the Rust toolchain.
 echo "check-host: widgets and fixtures"
