@@ -769,7 +769,9 @@ function stageOk(state: ChainState, event: StageOk): Step {
         if (marked && askingStage === "verify") {
           return pause(note(state, "the question check marked the scheduler's own question as a protected change; the mark is not taken, since the question asks for an action and its answer only starts verify's window again"), sent, askingStage);
         }
-        return pause(state, marked ? { ...sent, protected_change: true } : sent, askingStage);
+        // Spec 330: the pause, and the conversation an answer opens, carry the asking stage's attempt, not the check's.
+        const own = askingStage === "verify" ? state : { ...state, attempt: state.askingAttempt ?? state.attempt };
+        return pause(own, marked ? { ...sent, protected_change: true } : sent, askingStage);
       }
       return decideYourself({ ...state, attempt: state.askingAttempt ?? 1 }, askingStage, event.result.reasoning);
     }
@@ -1130,7 +1132,7 @@ export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAU
   const asking=state.askingStage!;
   const action=next.actions.find(a=>a.type==='run_stage');
   if(!action||(action.type==='run_stage'&&action.stage!==asking)){
-   return {state:{...next.state,stage:asking,track:state.track,pr:state.pr,specMode:state.specMode,askingStage:asking,conversation:{asking,retried:false,next:{...next.state,resumeSession:null},actions:next.actions},resumeSession:state.resumeSession,timeoutRetries:0},actions:[{type:'run_stage',stage:asking,attempt:state.attempt,conversation:true}]};
+   return {state:{...next.state,stage:asking,track:state.track,pr:state.pr,specMode:state.specMode,attempt:state.attempt,askingStage:asking,conversation:{asking,retried:false,next:{...next.state,resumeSession:null},actions:next.actions},resumeSession:state.resumeSession,timeoutRetries:0},actions:[{type:'run_stage',stage:asking,attempt:state.attempt,conversation:true}]};
   }
  }
  // Issue #663: a postponed run failed nothing and spent nothing; the answer stays in the state for the run after the wait.
