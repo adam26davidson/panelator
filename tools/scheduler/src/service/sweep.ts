@@ -410,7 +410,7 @@ export interface SweepResult {
   patches: string[];
 }
 
-export interface SweepDeps extends ListDeps {
+export interface SweepDeps extends MeasureDeps {
   agentsDir: string;
   gh: Pick<GitHubClient, "rerunWorkflowRun" | "cancelWorkflowRun">;
   parameters?: ParameterStore;
