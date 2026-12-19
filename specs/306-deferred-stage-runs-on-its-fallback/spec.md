@@ -96,7 +96,9 @@ the issue names.
   are. Only what follows a deferral changes.
 - The routing of a launch that a limit in the book blocks, the retry of a
   run that a limit cut, and the judging of a fallback run. This spec reuses
-  them unchanged.
+  them unchanged. What it adds beside them: a launch that a model limit
+  moved to another Claude model is still subject to the plan (AC-1), and a
+  run the plan moved is postponed by the same route (AC-5).
 - A fallback for a rescue or for a standing agent. A rescue passes no
   fallback to the launch decision (ADR 0003, amendment of 2026-11-17) and no
   standing agent names one, so both still wait (AC-3).
@@ -106,51 +108,64 @@ the issue names.
 
 ## 3. Acceptance criteria
 
-In these criteria, **the session route** of a launch request is the model
-that `decide` would move the request to if an unexpired `session`-scope limit
-with key `claude` blocked its model: today `modelLimitFallback(...)`, or else
-the request's own `fallback` for an independent stage (spec 006 AC-26), each
-only when no limit blocks that model. `quota.model_limit_fallback_model` is
-never the session route, since a Claude model shares the window.
+In these criteria, **the decided model** of a launch is the model `decide`
+has after the limits in the book and before the plan: the request's own
+model, or the one a limit moved it to (for a model-scope limit on Fable,
+usually `quota.model_limit_fallback_model`). **The session route** of a
+launch request is the model `decide` returns for the same request and the
+same book with one unexpired `session`-scope limit on key `claude` added,
+when that decision is a `run`; when it is a `wait`, the request has no
+session route. For a request whose own model is Claude this is today
+`modelLimitFallback(...)`, or else the request's own `fallback` for an
+independent stage (spec 006 AC-26), each only when no limit blocks that
+model. A Claude model is never the session route, since it shares the
+window.
 
 - AC-1. **A deferred launch with a route runs on it.** Given a launch for
   which spec 289 AC-1 and AC-2 make the window plan defer
   (`window.spent_usd + in_flight + estimate > capacity`, the key not yet
-  deferred in this window, planning on), whose model no limit blocked (the
-  decision so far is the request's own model), when `decide` evaluates it and
-  the session route gives a model, then the decision is `run` on that model
-  and its harness, with the note
-  `{ kind: "quota-fallback", from: <the request's model>, key: "claude", cause: "window", defer: { estimate, in_flight, spent, capacity } }`
-  holding the numbers the deferral would have carried. Then also: no `wait`
-  is returned; no `quota.deferred` event is recorded; `<what>|<stage>` is not
-  added to `window.deferred`; no in-flight entry is written (the decided
+  deferred in this window, planning on), whether its decided model is the
+  request's own or another Claude model that a limit moved it to, when
+  `decide` evaluates it and the request has a session route, then the
+  decision is `run` on that model and its harness, with the note
+  `{ kind: "quota-fallback", from: <the request's model>, key: "claude", cause: "window", defer: { estimate, in_flight, spent, capacity } }`.
+  `from` is the request's own model and `key` is `claude` also when a model
+  limit had moved the launch first; the numbers are those the deferral would
+  have carried, computed for the decided model. Then also: no `wait` is
+  returned; no `quota.deferred` event is recorded; `<what>|<stage>` is not
+  added to `window.deferred`; no in-flight entry is written (the routed
   harness is not Claude); `window.spent_usd` is unchanged. For example, with
   $35 spent, capacity $40.61, estimate $6 and nothing limited: a spec or
   review request (fallback `openai/gpt-6.1-sol`) runs on
   `openai/gpt-6.1-sol`; a plan or design request (fallback
   `openai/gpt-6.3-astra`) runs on `openai/gpt-6.3-astra`, and on
-  `openai/gpt-6.1-sol` when a limit blocks Astra. The note of a launch that a
-  limit moved keeps its three fields and gains none.
+  `openai/gpt-6.1-sol` when a limit blocks Astra. With the same numbers and
+  a limit on `claude:fable`, a spec request on Fable, which the limit alone
+  moves to `claude-opus-5-5`, runs on `openai/gpt-6.1-sol`. The note of a
+  launch that a limit moved and the plan does not defer keeps its three
+  fields and gains none.
 
 - AC-2. **One rule for both cases.** Given any launch request and book for
-  which AC-1's condition holds, then the model AC-1 runs it on is the model
-  `decide` returns for the same request and the same book with one unexpired
-  `session`-scope limit on key `claude` added, and AC-1 gives no model
-  exactly when that decision is a `wait`. The implementation computes both
-  from the same function, so a later change to the routing of a known limit
-  changes the routing of a deferral with it. `quota.model_limit_fallback`
-  has no part in either, as it has none for a session-scope limit today.
+  which the plan would defer, then AC-1 runs it on the session route, and
+  keeps a wait exactly when there is none. The implementation computes the
+  route of a deferral and of a known limit from the same function, so a
+  later change to the routing of a known limit changes the routing of a
+  deferral with it. `quota.model_limit_fallback` changes nothing here: with
+  it off, a launch that a model limit blocks already waits before the plan
+  is consulted.
 
 - AC-3. **Without a route the launch waits, and no longer than it must.**
-  Given AC-1's condition and no session route, then the decision is the
-  `wait` of spec 289 AC-4, with the same `key`, `scope`, `reason` form and
-  `defer` numbers, the `quota-defer` log line and exactly one
-  `quota.deferred` event with cause `window`.
-  - Given the request names no model the route could use (no `fallback`; a
-    rescue, to which the driver passes none; a standing agent; a fallback
-    that is not an approved peer on a stage that is not independent), then
-    `until` is the window's end and the key is added to `window.deferred`,
-    as today.
+  Given a launch the plan would defer that has no session route, then the
+  decision is the `wait` of spec 289 AC-4, with the same `key`, `scope`,
+  `reason` form and `defer` numbers, the `quota-defer` log line and exactly
+  one `quota.deferred` event with cause `window`.
+  - Given there is no non-Claude model the route could name (no `fallback`;
+    a rescue, to which the driver passes none, on its own model or moved to
+    Opus by a model limit; a standing agent; a fallback that is not an
+    approved peer on a stage that is not independent; a request whose own
+    model is not Claude, such as a question check that a limit moved to
+    Claude), then `until` is the window's end and the key is added to
+    `window.deferred`, as today.
   - Given the route's candidate models exist but a limit blocks each of
     them, then `until` is the earlier of the window's end and the earliest
     reset among those candidates (for each, the reset `blocking` reports),
@@ -182,10 +197,19 @@ never the session route, since a Claude model shares the window.
   fallback run (spec 006 AC-26). The claim does not enter `waiting`. Given
   the standing runner receives such a decision, then it logs the same line
   with `agent` in place of `issue` and `stage`, and runs the agent on that
-  model. Given the routed run meets its own model's limit, then it is
-  postponed as a fallback run under a known limit is, and the next launch
-  is decided by AC-1 or AC-3 again. A `quota-fallback` line for a launch
-  that a limit moved keeps its fields and gains none.
+  model. Given a chain stage's routed run meets its own model's limit, then
+  it is postponed as a fallback run under a known session limit is: to now
+  when the session route, read from the book that holds the new limit,
+  names a model other than the one just run (an Astra stage cut on Astra,
+  with Sol free, runs on Sol at the next tick), under the conditions the
+  driver sets for that today (the stage names a fallback and no session was
+  being resumed). Otherwise it is postponed as today, by the backoff of
+  `waitAfterLimit` when no limit on the request's own model is in the book.
+  In both cases the next launch is decided by AC-1 or AC-3 again, or runs
+  on Claude when the plan no longer defers. A standing agent's postponement
+  is unchanged: none names a peer the plan's route could change to. A
+  `quota-fallback` line for a launch that a limit moved, and the plan did
+  not, keeps its fields and gains none.
 
 - AC-6. **Everything else about the launch decision is as it was.** Given
   `quota.plan_windows` false, a standard-tier request, a decided harness
@@ -203,7 +227,10 @@ never the session route, since a Claude model shares the window.
   `tools/README.md` after the change, then one passage states, for a
   strong-tier Claude stage, which model it runs on in each case: a
   model-scope limit (the Claude fallback model of spec 013 AC-9, or the
-  stage's Astra peer first where it names one), a session or weekly limit
+  stage's Astra peer first where it names one; and the stage's approved
+  OpenAI peer when that Claude model is the stage's own or is itself
+  limited, as for a review, whose model is `claude-opus-5-5`, under an Opus
+  limit), a session or weekly limit
   on Claude (the stage's approved OpenAI peer), and a window the plan finds
   full (the same peer, this spec); that a stage with no peer, a rescue and
   a standing agent wait; that an independent stage keeps spec 006 AC-26;
@@ -221,20 +248,25 @@ The implementation may change only:
 - `tools/scheduler/src/quota/book.ts`: `decide`, `modelLimitFallback` or a
   helper beside it so that one function gives the route for a known
   session limit and for a deferral (AC-1 to AC-3); the optional `cause` and
-  `defer` fields on the `run` decision's note; an optional field on
+  `defer` fields on the `run` decision's note; an export of the session
+  route for the driver (AC-5); an optional field on
   `LaunchRequest` by which the driver says the session route may not be
   used (AC-4; its name is the implementation's). `planLaunch` still records
   the event for every `wait` and none for a `run`.
 - `tools/scheduler/src/chain/driver.ts`: the launch step of
   `runAgentStageBody` passes AC-4's field when the claim's
-  fallbackWrongKind is set and the fields of AC-5 to the `quota-fallback` line. Nothing after the
-  launch step changes.
+  fallbackWrongKind is set and the fields of AC-5 to the `quota-fallback`
+  line; and, for a first run that the plan moved, `deferFallback` takes the
+  next model from the session route (AC-5). Nothing else after the launch
+  step changes.
 - `tools/scheduler/src/standing/run.ts`: the fields of AC-5 on its
   `quota-fallback` line.
 - `tools/scheduler/test/quota.test.ts`: AC-1 to AC-3 and AC-6. Its window
   plan tests use requests without a `fallback` and stay as they are under
   AC-3; it gains the routed cases (Sol, Astra, Astra limited, an independent
-  stage, a rescue-shaped request, each peer limited with the earlier and the
+  stage, a rescue-shaped request on its own model and under a model limit,
+  a launch a model limit moved to Opus, a non-Claude request moved to
+  Claude, each peer limited with the earlier and the
   later reset, the once key and the in-flight entry untouched, no event),
   the equality of AC-2 over those requests, and the unchanged limit note.
 - `tools/scheduler/test/driver-1.test.ts`: AC-4 to AC-6. The deferral test
@@ -243,7 +275,9 @@ The implementation may change only:
   fallback; where it names one, the test asserts the routed run instead and
   a second test keeps the wait for a stage without one. It gains the
   `quota-fallback` line of AC-5, the absence of a quota.deferred event
-  and of a `waiting` claim for a routed launch, and AC-4's wait.
+  and of a `waiting` claim for a routed launch, AC-4's wait, and AC-5's
+  postponement of a routed Astra run that meets Astra's limit (to now with
+  Sol free; by the backoff with Sol limited too).
 - `tools/scheduler/test/standing.test.ts`: AC-3, a strong standing agent
   that the plan defers still waits; and AC-5's line, where the test can give
   an agent a usable fallback (an independent one, since a standing
@@ -274,15 +308,18 @@ under them are listed above one by one, and no directory is.
   and for a session limit come from different code and one is changed; if a
   rescue-shaped request or one without a fallback is routed; if a limited
   peer makes the wait end at the window's end when the peer's reset is
-  earlier; and if `fallbackWrongKind` leads to a run on the fallback.
+  earlier; if a launch that a model limit moved to Opus waits while the
+  peer is free; if a routed Astra run cut by its limit waits for the backoff
+  while Sol is free; and if `fallbackWrongKind` leads to a run on the
+  fallback.
 - After deploy, from the event store and the service log of the first full
   week (the issue's measures):
   - `quota_hours` per merged issue is below 2 (6.07 for the week of
     2026-12-14, n=51).
   - Every `quota.deferred` event with cause `window` belongs to a stage
     with no usable peer at that moment: a rescue, a standing agent, a stage
-    whose claim had `fallbackWrongKind`, or one whose peers the book showed
-    limited. Any other is a defect of this spec's build.
+    whose claim had `fallbackWrongKind`, one whose own model is not Claude,
+    or one whose peers the book showed limited. Any other is a defect of this spec's build.
   - The `quota-fallback` lines with `cause: "window"` give the number of
     launches the plan moved, and the usage records of those runs their
     outcomes, beside the Claude runs of the same stages.
