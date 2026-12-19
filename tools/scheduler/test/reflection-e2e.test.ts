@@ -98,6 +98,22 @@ describe("end to end: charter and meta reflection (spec 028 AC-2, AC-3, AC-9)", 
   }, 150_000);
 });
 
+describe("end to end: the charter reflection and the console (spec 324 AC-3)", () => {
+  it("runs the check once and puts the console in the prompt", async () => {
+    let prompt = "";
+    const w = await reflectionWorld("charter-reflection", [(run: { prompt: string }) => { prompt = run.prompt; return result([]); }]);
+    let checks = 0;
+    w.deps.cfg.console = { url: "https://console.example", credentials_path: "/none", github_client_id: "cid", push_min_s: 30, long_poll_s: 25 };
+    w.deps.consoleCheck = async () => { checks++; return { ok: true, lines: ["ok  GET /: 200"] }; };
+    w.setNow(day(8));
+    await w.tick();
+    expect((await w.state()).last_run?.outcome).toBe("ok");
+    expect(checks).toBe(1);
+    expect(prompt).toContain('"console_available":true');
+    expect(prompt).toContain('"url":"https://console.example"');
+  }, 150_000);
+});
+
 describe("end to end: bounds, crashes and retries (spec 028 AC-6, AC-7, AC-10)", () => {
   const twelve = Array.from({ length: 12 }, (_, i) => item(i));
   it("files eight of twelve and defers four", async () => {

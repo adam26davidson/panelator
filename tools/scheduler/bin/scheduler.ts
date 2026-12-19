@@ -214,6 +214,7 @@ if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
     else {
       const {execSync}=await import('node:child_process');
       const consoleDir=join(repoRoot,'console');
+      const {consoleSource}=await import('../src/console/source.ts');
       const credentialsPath=cfg.console?.credentials_path??expandHome('~/.config/panelator/console.json');
       await deployConsole({ctx:awsContext,maintainer:cfg.maintainer,clientId:flag('--client-id')??cfg.console?.github_client_id??'',credentialsPath,
         templatePath:join(consoleDir,'infra','stack.yaml'),print:l=>console.log(l),
@@ -221,7 +222,8 @@ if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
           execSync('pnpm -F @panelator/console build',{cwd:repoRoot,stdio:'inherit'});
           execSync('pnpm -F @panelator/console build:api',{cwd:repoRoot,stdio:'inherit'});
           return {appDir:join(consoleDir,'dist'),lambdaZip:join(consoleDir,'dist-api','lambda.zip')};
-        }});
+        },
+        source:()=>consoleSource(repoRoot)});
     }
     process.exit(0);
   } catch(e) {console.error(`panelator-scheduler: ${(e as Error).message}`);process.exit(1);}
@@ -342,12 +344,22 @@ const consoleView={issues:new Map<number,{title:string;class:string}>(),next:[] 
 let consolePoller:import('../src/console/poll.ts').ConsolePoller|null=null;
 let consoleWatch:{close():void}|null=null;
 let consoleDep:{pusher:import('../src/console/push.ts').ConsolePusher;view:typeof consoleView}|undefined;
+let consoleCheck:(()=>Promise<{ok:boolean;lines:string[]}>)|undefined;
 let telegramPollerRef:TelegramPoller|null=null;
 if(cfg.console){
   const {ConsolePusher}=await import('../src/console/push.ts');
   const {buildConsoleState}=await import('../src/console/state.ts');
-  const pusher=new ConsolePusher({cfg:cfg.console,fetch:globalThis.fetch,now:()=>new Date(),log:rec=>serviceLog.write(rec),
-    build:()=>buildConsoleState({cfg,paths,parameters,log:actionLog,registry,metrics,now:()=>new Date(),issues:()=>consoleView.issues,upNext:()=>consoleView.next,telegramUsername:()=>telegramPollerRef?.username??null})});
+  const consoleCfg=cfg.console;
+  const snapshot=()=>buildConsoleState({cfg,paths,parameters,log:actionLog,registry,metrics,now:()=>new Date(),issues:()=>consoleView.issues,upNext:()=>consoleView.next,telegramUsername:()=>telegramPollerRef?.username??null});
+  const pusher=new ConsolePusher({cfg:consoleCfg,fetch:globalThis.fetch,now:()=>new Date(),log:rec=>serviceLog.write(rec),build:snapshot});
+  // Spec 324 AC-3: the check of `console check`, run while the charter reflection's input is built.
+  const {checkConsole}=await import('../src/console/check.ts');
+  const {readApiKey}=await import('../src/console/push.ts');
+  const {cursor}=await import('../src/console/apply.ts');
+  // A parse error quotes the file, which holds the key: the service's log gets none of it.
+  const readKey=()=>readApiKey(consoleCfg.credentials_path).catch((e:Error)=>{throw e instanceof SyntaxError?new Error('the console credentials file is not JSON'):e;});
+  consoleCheck=()=>checkConsole({url:consoleCfg.url,clientId:consoleCfg.github_client_id,fetch:globalThis.fetch,readKey,build:snapshot,
+    cursor:()=>cursor({paths} as import('../src/actions/index.ts').ActionContext)});
   // AC-3: a question, claim, action or parameter write is seen on its state file and pushed, debounced by the pusher.
   const {watchConsoleSources}=await import('../src/console/watch.ts');
   consoleWatch=watchConsoleSources(paths,()=>pusher.notify(),rec=>serviceLog.write(rec));
@@ -363,7 +375,7 @@ const scheduler: Scheduler = new Scheduler({
   stopUnit: (unit) => systemdStopUnit(unit, { enabled: cfg.systemd.scope }),
   refreshToken: () => app.refreshTokenFile(paths).then(() => {}),
   log: (rec) => serviceLog.write(rec), fetchOrigin: () => fetchOrigin(repoRoot),
-  aws: awsContext, botLogin, serviceLog, inhibitor, console: consoleDep,
+  aws: awsContext, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck,
   // Spec 100: the real host probe (GitHub's hosts over the global fetch, statfs); the scheduler builds its host monitor around it.
   probeHost: () => probeHost({ paths, fetch: globalThis.fetch, freeSpace: statfsFreeSpace, log: (rec) => serviceLog.write(rec) }),
   // Spec 118: the real harness probe, run by the monitor only for a login that failed.

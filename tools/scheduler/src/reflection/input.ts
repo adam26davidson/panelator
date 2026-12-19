@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { CLAIM_LABEL } from "../chain/machine.ts";
+import { readDeployRecord } from "../console/source.ts";
 import { openIndex } from "../events/index.ts";
 import { designTreeReport } from "../gates/index.ts";
 import type { GitHubClient } from "../github/client.ts";
@@ -31,7 +32,13 @@ export interface ReflectionDeps {
   /** The names of the agents whose output is a reflection result: their plans are `previous_plans`. */
   reflectionAgents: string[];
   now: () => Date;
+  /** Spec 324: the `console` block's URL and client id and the service's check; absent means no console is configured. */
+  console?: { url: string; clientId: string; check?: () => Promise<CheckResult> };
+  log?: (rec: Record<string, unknown>) => void;
 }
+
+/** What `checkConsole` returns (spec 129 AC-4). */
+export interface CheckResult { ok: boolean; lines: string[] }
 
 interface Row { id: string; at: string; kind: string; issue: number | null; run_id: string | null; agent: string | null; payload: any }
 const rows = (db: DatabaseSync, sql: string, ...args: (string | number)[]): Row[] =>
@@ -240,6 +247,41 @@ async function designTree(root: string, db: DatabaseSync, issues: Awaited<Return
   return { designs, specs };
 }
 
+/** Spec 324 AC-3: one run of the check; a failure is logged and never stops the input. */
+async function runCheck(d: ReflectionDeps, check: () => Promise<CheckResult>) {
+  let ok = false;
+  let lines: string[] = [];
+  try {
+    const r = await check();
+    ok = r.ok;
+    lines = r.lines.filter((l) => l.startsWith("failed"));
+  } catch (e) {
+    lines = [(e as Error).message];
+  }
+  const at = d.now().toISOString();
+  if (!ok) d.log?.({ kind: "console", status: "check-failed", lines });
+  return { at, ok };
+}
+
+/** Spec 324 AC-2: the console as deployed, beside the console of the worktree at `root`, which is `origin/main`. */
+async function consoleOf(d: ReflectionDeps, c: NonNullable<ReflectionDeps["console"]>, root: string) {
+  const record = await readDeployRecord(d.paths.consoleDeploy);
+  const rev = (name: string): string | null => {
+    try { return gitOut(root, ["rev-parse", name]).trim(); } catch { return null; }
+  };
+  const main = rev("HEAD");
+  const tree = main === null ? null : rev(`${main}:console`);
+  const check = c.check ? await runCheck(d, c.check) : null;
+  return {
+    url: c.url,
+    deployed_commit: record?.commit ?? null,
+    main_commit: main,
+    behind_main: record && tree !== null ? record.console_tree !== tree : null,
+    last_check_at: check?.at ?? null,
+    last_check_ok: check?.ok ?? null,
+  };
+}
+
 /**
  * The reflection input of spec 028 AC-5, for the period from `from` to now. Records the run's `metrics.snapshot`.
  * `root` is the repository the agent reads (its fresh worktree).
@@ -287,7 +329,9 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
     if (def.name === "charter-reflection") {
       const text = existsSync(join(root, CHARTER)) ? readFileSync(join(root, CHARTER), "utf8") : "";
       input.charter = text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).map((p, i) => ({ n: i + 1, text: p }));
-      input.console_available = false;
+      const view = d.console ? await consoleOf(d, d.console, root) : null;
+      input.console = view;
+      input.console_available = Boolean(d.console?.url && d.console.clientId && view?.last_check_ok === true);
       input.maintainer_contacts = groupContacts(db, f, t);
     }
     if (def.name === "meta-reflection") {

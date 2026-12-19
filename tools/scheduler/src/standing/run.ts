@@ -30,12 +30,12 @@ import {updateAgentState,type AgentState} from './state.ts';
 import {parseDuration} from './registry.ts';
 import {record} from '../events/store.ts';
 import {openIndex} from '../events/index.ts';
-import {buildReflectionInput,periodStart} from '../reflection/input.ts';
+import {buildReflectionInput,periodStart,type CheckResult} from '../reflection/input.ts';
 import {applyReflectionResult,rankingOf,type ReflectionResult} from '../reflection/apply.ts';
 import type {MetricDefinition} from '../metrics/definitions.ts';
 import type {AwsContext} from '../aws/context.ts';
 const exec=promisify(execFile);
-export interface StandingDeps extends DriverDeps {aws?:AwsContext;parameters:ParameterStore;botLogin:string;metrics?:Record<string,MetricDefinition>;registry?:Record<string,StandingDefinition>;/** Whether startTelegram found credentials, including before the channel attaches. */scopeTelegramConfigured?:boolean}
+export interface StandingDeps extends DriverDeps {aws?:AwsContext;parameters:ParameterStore;botLogin:string;metrics?:Record<string,MetricDefinition>;registry?:Record<string,StandingDefinition>;/** Whether startTelegram found credentials, including before the channel attaches. */scopeTelegramConfigured?:boolean;/** Spec 324 AC-3: `console check` against the configured console; absent means no check. */consoleCheck?:()=>Promise<CheckResult>}
 /** The end of the agent's latest successful run: its state record, else its latest `ok` agent.run event (a failed pair of attempts leaves `last_run` failed). */
 function lastSuccess(d:StandingDeps,def:StandingDefinition,state:AgentState):string|null {
  if(state.last_run?.outcome==='ok')return state.last_run.at;
@@ -96,7 +96,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
    await checkHostSpace(d.paths,d.paths.worktrees,{freeSpace:d.freeSpace,log:d.log});
    await exec('git',['worktree','add','--detach',worktree,'origin/main'],{cwd:d.repoDir});created=true;
   }
-  const reflectionInput=reflective?await buildReflectionInput({paths:d.paths,gh:d.gh,botLogin:d.botLogin,parameters:d.parameters,metrics:d.metrics??{},agentsDir:d.agentsDir,reflectionAgents:Object.values(d.registry??{[def.name]:def}).filter(x=>x.output==='reflection-result').map(x=>x.name),now:d.now},def,runId,new Date(reflection!.period_from),worktree):null;
+  const reflectionInput=reflective?await buildReflectionInput({paths:d.paths,gh:d.gh,botLogin:d.botLogin,parameters:d.parameters,metrics:d.metrics??{},agentsDir:d.agentsDir,reflectionAgents:Object.values(d.registry??{[def.name]:def}).filter(x=>x.output==='reflection-result').map(x=>x.name),now:d.now,log:d.log,console:d.cfg.console?{url:d.cfg.console.url,clientId:d.cfg.console.github_client_id,check:d.consoleCheck}:undefined},def,runId,new Date(reflection!.period_from),worktree):null;
   const input=reflectionInput??(def.output==='filer-result'?await buildFilerInput(filer):def.input==='audit-input'?await buildAuditInput(d.paths,state.last_run?.at??null,now,d.log):def.input==='credential-check-input'&&d.checkContext&&d.catalogue?await buildCredentialCheckInput({paths:d.paths,catalogue:d.catalogue,probe:d.checkContext,warnDays:d.cfg.credentials.warn_days,scope:d.scope??(async()=>({status:'failed' as const,reason:'no scope check wired'})),judge:r=>judgeScope(r,{paths:d.paths,repo:d.cfg.repo,telegram:d.telegram??null,telegramConfigured:d.scopeTelegramConfigured??Boolean(d.cfg.telegram),notifier:d.notifier,gh:d.gh,now:d.now,log:d.log}),now},received,state.last_run?.at??null):def.input==='infra-health-input'?await buildInfraHealthInput({paths:d.paths,pollIntervalS:d.cfg.poll_interval_s,freeSpace:d.freeSpace,log:d.log,aws:d.aws},received,state.last_run?.at??null,now):null);
   const parameters=await d.parameters.all();
   const inputCheck=validate(def.input,input??{events:received,since:state.last_run?.at??null,parameters});
