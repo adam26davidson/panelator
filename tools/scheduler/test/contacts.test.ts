@@ -110,8 +110,8 @@ describe("the gh shim is unchanged (spec 099 AC-10)", () => {
 });
 
 describe("stage prompts (spec 099 AC-14)", () => {
-  it("each of the five says the token reaches one repository and what a 404 means", () => {
-    for (const f of ["plan", "implement", "fix", "review", "spec"]) {
+  it("spec 329: each of the six says the token reaches one repository and what a 404 means", () => {
+    for (const f of ["plan", "implement", "fix", "review", "spec", "design"]) {
       const text = readFileSync(join(agentsDir, "stages", `${f}.md`), "utf8");
       const norm = text.replace(/\s+/g, " ");
       expect(norm, f).toContain("`adam26davidson/panelator` only");
@@ -121,9 +121,9 @@ describe("stage prompts (spec 099 AC-14)", () => {
     expect(readFileSync(join(agentsDir, "standing", "credential-check.md"), "utf8")).toContain("renew_credential");
   });
 
-  it("spec 261: the five tell an own repository from an outside party's", () => {
+  it("spec 261, spec 329: the six tell an own repository from an outside party's", () => {
     const paragraphs: string[] = [];
-    for (const f of ["plan", "implement", "fix", "review", "spec"]) {
+    for (const f of ["plan", "implement", "fix", "review", "spec", "design"]) {
       const raw = readFileSync(join(agentsDir, "stages", `${f}.md`), "utf8");
       const norm = raw.replace(/\s+/g, " ");
       for (const s of [
@@ -143,6 +143,10 @@ describe("stage prompts (spec 099 AC-14)", () => {
       expect(start, f).toBeGreaterThanOrEqual(0);
       const end = raw.indexOf("\n\n", start);
       paragraphs.push(raw.slice(start, end).replace(/\s+/g, " "));
+      if (f === "design") {
+        expect(raw.split("**Reach of the App's token.**"), f).toHaveLength(2);
+        expect(raw.slice(end).trimStart().startsWith("**Mentions.**"), f).toBe(true);
+      }
     }
     for (const p of paragraphs) expect(p).toBe(paragraphs[0]);
     const qc = readFileSync(join(agentsDir, "stages", "question-check.md"), "utf8").replace(/\s+/g, " ");
