@@ -90,6 +90,8 @@ most one resume attempt.
 
 ## 2. Out of scope
 
+> Amended by [313-rate-limited-conversation-turn-waits](../313-rate-limited-conversation-turn-waits/spec.md) AC-1: a conversation turn that meets a rate limit is a postponed run, not a failed turn, and keeps the asking session as AC-2 says.
+
 - What a host-refused, transient or postponed run is, how it is recognised,
   logged, counted and retried (specs 059, 092, 100, 013, 015): unchanged.
   Only what happens to `resumeSession` on those paths changes.
