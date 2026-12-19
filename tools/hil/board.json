@@ -20,12 +20,12 @@
     },
     "runtime": { "placements": 3, "live_scene": "spike", "budget_us": 5500, "budget_slack_us": 1000, "scenes": ["spike-clock", "spike-scroll", "spike-image", "spike", "clock-default", "clock-formats", "clock-minimum", "clock-zones"] },
     "screens": { "file": "clock.json", "module": "clock", "hz": 1, "calls_slack": 1, "narrower_by": 1 },
-    "provisioning": { "claim_code": "ABCD-2345", "claimed_name": "HIL board", "hold_short_s": 3, "hold_long_s": 11, "held_min_ms": 2000, "held_max_ms": 4000, "held_tolerance_ms": 250, "portal_if": "wlan1", "portal_largest_min": 2048 },
+    "provisioning": { "claim_code": "ABCD-2345", "claimed_name": "HIL board", "account": "hil@example.com", "hold_short_s": 3, "hold_long_s": 11, "held_min_ms": 2000, "held_max_ms": 4000, "held_tolerance_ms": 250, "portal_if": "wlan1", "portal_largest_min": 2048 },
     "link": { "retrans_share": 0.02, "rtt_ms": 500, "settle_s": 3 },
     "time": { "zone": "Asia/Kolkata", "rule": "IST-5:30", "utc_offset_s": 19800, "tolerance_s": 2 },
     "relay": { "path": "/relay-stub", "down_rate": 20, "down_size": 1024, "up_rate": 5, "up_size": 64, "rate_tolerance": 0.1, "fps_tolerance": 1.5, "down_s": 15, "core1_tasks": ["render", "present", "IDLE1", "ipc1"], "unpinned_tasks": [] }
   },
   "spike": { "window_s": 120 },
   "port_prefixes": ["usb-Espressif_", "usb-Silicon_Labs_CP21", "usb-1a86_"],
-  "timeouts_s": { "banner": 30, "status": 10, "soak": 20, "lock": 900, "download_mode": 60, "flash": 300, "panel": 10, "frame_rate": 30, "runtime": 15, "conformance": 120, "wifi": 45, "relay_connect": 45, "reconnect": 45, "liveness": 45, "screen_apply": 20, "auth": 20, "reset": 60, "link": 120, "frame_dump": 20, "portal": 45, "time": 10 }
+  "timeouts_s": { "banner": 30, "status": 10, "soak": 20, "lock": 900, "download_mode": 60, "flash": 300, "panel": 10, "frame_rate": 30, "runtime": 15, "conformance": 120, "wifi": 45, "relay_connect": 45, "reconnect": 45, "liveness": 45, "screen_apply": 20, "auth": 20, "reset": 60, "link": 120, "frame_dump": 20, "portal": 45, "time": 10, "backend": 120, "claim": 20 }
 }

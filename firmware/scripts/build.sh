@@ -42,6 +42,19 @@ if [ "$portal_diag" != 0 ] && [ "$portal_diag" != 1 ]; then
   echo "build.sh: PANELATOR_PORTAL_DIAG must be 0 or 1, got '$portal_diag'" >&2
   exit 1
 fi
+# Test equipment (spec 309 AC-1): the rig's CA in the certificate bundle, beside the common list.
+extra_ca="${PANELATOR_EXTRA_CA_FILE:-}"
+if [ -n "$extra_ca" ]; then
+  bad_ca() {
+    echo "build.sh: PANELATOR_EXTRA_CA_FILE must $1, got '$extra_ca'" >&2
+    exit 1
+  }
+  [ -f "$extra_ca" ] || bad_ca "name a file"
+  [ "$(wc -c <"$extra_ca")" -le 2048 ] || bad_ca "be at most 2048 bytes"
+  [ "$(grep -c -e '^-----BEGIN .*CERTIFICATE-----' "$extra_ca" || true)" = 1 ] || bad_ca "hold exactly one PEM certificate"
+  openssl x509 -in "$extra_ca" -noout -text 2>/dev/null | grep -q 'CA:TRUE' ||
+    bad_ca "be a PEM certificate with basicConstraints CA:TRUE"
+fi
 # The image's default backend (spec 235 AC-9): refused before the build when the portal's rule for the backend field
 # (spec 235 AC-8, pc_form_relay_url) would refuse it. Empty means none.
 default_backend="${PANELATOR_DEFAULT_BACKEND_URL:-}"
@@ -79,6 +92,16 @@ if [ -n "$up_rate" ]; then wanted+="CONFIG_PANELATOR_RELAY_UP_RATE=$up_rate"$'\n
 if [ -n "$default_backend" ]; then wanted+="CONFIG_PANELATOR_DEFAULT_BACKEND_URL=\"$default_backend\""$'\n'; fi
 if [ "$frame_dump" = 1 ]; then wanted+="CONFIG_PANELATOR_FRAME_DUMP=y"$'\n'; fi
 if [ "$portal_diag" = 1 ]; then wanted+="CONFIG_PANELATOR_PORTAL_DIAG=y"$'\n'; fi
+if [ -n "$extra_ca" ]; then
+  # The container sees the repository at /work only, so the certificate goes under build/. The hash line makes a changed
+  # certificate a changed override, which drops the cached sdkconfig and its bundle.
+  cp "$extra_ca" "$here/build/extra-ca.pem"
+  wanted+="# extra CA $(sha256sum "$here/build/extra-ca.pem" | cut -d' ' -f1)"$'\n'
+  wanted+="CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y"$'\n'
+  wanted+="CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH=\"/work/firmware/build/extra-ca.pem\""$'\n'
+else
+  rm -f "$here/build/extra-ca.pem"
+fi
 if [ "$wanted" != "$(cat "$extra" 2>/dev/null || true)" ] && { [ -n "$wanted" ] || [ -e "$extra" ]; }; then
   rm -f "$here/sdkconfig" "$here/build/sdkconfig" "$here/build/sdkconfig.aot"
 fi
