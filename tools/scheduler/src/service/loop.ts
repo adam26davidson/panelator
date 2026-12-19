@@ -15,7 +15,7 @@ import type { FirmwareTick } from "../firmware/promote.ts";
 import {eventsWake,initializeAgents,readAgentState,runningUnits,type OnUnreadable} from '../standing/state.ts';
 import { StateFileError } from "../state/json-file.ts";
 import {parseDuration} from '../standing/registry.ts';
-import {runStandingAgent} from '../standing/run.ts';
+import {runStandingAgent,type StandingDeps} from '../standing/run.ts';
 import type {MetricDefinition} from '../metrics/definitions.ts';
 import {CAPABILITY_CLOSED_MARKER,hasCapabilityClosedComment,isCapabilityIssue} from '../filer/input.ts';
 import type {StandingDefinition} from '../types.ts';
@@ -91,6 +91,8 @@ export interface SchedulerDeps extends DriverDeps {
   aws?: AwsContext;
   /** Spec 051 AC-3: the maintainer console's pusher and the view the tick fills for the snapshot (titles, classes, next picks); absent means the console is off. */
   console?: { pusher: ConsolePusher; view: { issues: Map<number, { title: string; class: string }>; next: number[] } };
+  /** Spec 324 AC-3: the console's check, handed to the standing run for the charter reflection's input. */
+  consoleCheck?: StandingDeps["consoleCheck"];
   /** Spec 100: the host probe the default monitor uses (null when the host can work, else the cause); test seam, bin supplies a monitor with the real probe. */
   probeHost?: () => Promise<string | null>;
   /** Spec 118 AC-4: the harness probe of the default monitor (null when a run can authenticate); test seam, passing when unset. */
