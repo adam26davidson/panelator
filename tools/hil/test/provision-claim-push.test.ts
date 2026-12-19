@@ -172,6 +172,24 @@ describe("provision-claim-push (spec 309 AC-6)", () => {
     if (step === "frame") expect(e2e!.kept).toHaveLength(1);
   });
 
+  it("has a failed GET / be the last request of the portal", async () => {
+    const asked: (boolean | undefined)[] = [];
+    await scenario({
+      board: (board) => {
+        board.requests = async (target) => {
+          asked.push(target.stopAtPageFailure);
+          return { page: { status: 500, failed: ["status"] }, redirect: { status: null, failed: [] } };
+        };
+      },
+    });
+    expect(asked).toEqual([true]);
+  });
+
+  it("keeps the lines of the hold and the boot in a passing result, which the console's cut cannot take", async () => {
+    const { message } = await scenario();
+    expect(message).toMatch(/^steps: .*button state=held \| panelator reset source=button nvs=ok storage=ok \| panelator boot .*identity state=created/m);
+  });
+
   it("takes the two code lines in either order after the authentication", async () => {
     const { test, message } = await scenario({ e2e: { connectLines: [CONNECT_LINES[0]!, CONNECT_LINES[2]!, CONNECT_LINES[1]!] } });
     expect(test.status, message).toBe("pass");

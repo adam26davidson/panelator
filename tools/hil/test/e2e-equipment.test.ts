@@ -238,6 +238,16 @@ describe("the backend runner (AC-4)", () => {
     expect(f.signals).toEqual(["SIGTERM", "SIGKILL"]);
   });
 
+  it("names each container an interrupted run left that it could not remove, having tried them all", async () => {
+    const f = fake({ stale: "old1\nold2\n", rm: { code: 1, stderr: "device busy" } });
+    const error = (await startBackend(f.run, f.options, f.deps).catch((e: unknown) => e)) as BackendError;
+    expect(error).toBeInstanceOf(BackendError);
+    expect(error.message).toContain("the container old1, the container old2");
+    expect(error.left).toEqual(["the container old1", "the container old2"]);
+    expect(f.rmd()).toEqual(["old1", "old2"]);
+    expect(f.spawned).toEqual([]);
+  });
+
   it.each<[string, Fake, RegExp, string[]]>([
     ["Postgres never accepts connections", { ready: false }, /did not accept connections within 120 s/, []],
     ["listening never comes", { listening: false }, /listening event within 120 s/, ["SIGTERM"]],

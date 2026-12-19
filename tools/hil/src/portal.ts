@@ -272,10 +272,12 @@ export interface RequestTarget {
   port?: number;
   /** Told when the page's request has ended and the redirect's begins, so a caller can time the two apart. */
   redirecting?: () => void;
+  /** Whether a failed GET / is the last request, so no redirect is asked for (spec 309 AC-6); spec 294 AC-5 makes both. */
+  stopAtPageFailure?: boolean;
 }
 
 /** A target with its host and port filled in. */
-type Endpoint = Required<Omit<RequestTarget, "redirecting">>;
+type Endpoint = Required<Omit<RequestTarget, "redirecting" | "stopAtPageFailure">>;
 
 type Answer = { status: number; headers: Record<string, string | string[] | undefined>; body: string } | { error: string };
 
@@ -354,6 +356,7 @@ export async function portalRequests(target: RequestTarget): Promise<PortalReque
     for (const field of ["ssid", "pass"]) if (!new RegExp(`<input\\b[^>]*\\bname="${field}"`).test(page.body)) f.push(`field-${field}`);
     f.push(...backendChecks(page.body));
   }
+  if (target.stopAtPageFailure && pageOut.failed.length > 0) return { page: pageOut, redirect: { status: null, failed: [] } };
   target.redirecting?.();
   const redirect = await get(full, "/generate_204");
   const redirectOut: RequestOutcome = "error" in redirect ? { status: null, failed: [redirect.error] } : { status: redirect.status, failed: [] };

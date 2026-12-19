@@ -193,13 +193,14 @@ export async function joinSteps(board: Board, start: number, facts: Facts, enter
   return { reached, deps, held, joinFrom };
 }
 
-/** portal-join's requests (d): the interface's address, GET / and the redirect. Returns the address the requests went from. */
-export async function portalPages(board: Board, deps: Deps, facts: Facts, entered: (step: string) => void = () => {}): Promise<string> {
+/** portal-join's requests (d): the interface's address, GET / and the redirect. Returns the address the requests went from.
+ * With `stopAtPageFailure` a failed GET / is the last request. */
+export async function portalPages(board: Board, deps: Deps, facts: Facts, entered: (step: string) => void = () => {}, stopAtPageFailure = false): Promise<string> {
   entered("address");
   const address = await portalAddress(deps);
   if (address === null) throw new StepError("address", "the portal interface holds no IPv4 address in 192.168.4.0/24, so no request was made");
   entered("page");
-  const out = await (board.requests ?? portalRequests)({ localAddress: address, seconds: board.config.timeouts_s.portal, redirecting: () => entered("redirect") });
+  const out = await (board.requests ?? portalRequests)({ localAddress: address, seconds: board.config.timeouts_s.portal, redirecting: () => entered("redirect"), stopAtPageFailure });
   facts.page = out.page.status;
   facts.redirect = out.redirect.status;
   if (out.page.failed.length > 0) throw new StepError("page", `GET / failed: ${out.page.failed.join(", ")}`);

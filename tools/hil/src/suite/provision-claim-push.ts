@@ -104,7 +104,7 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
   t.leave = joined.held.leave;
   const { reached, deps } = joined;
   t.password = reached.password;
-  const address = await portalPages(board, deps, t.facts, step);
+  const address = await portalPages(board, deps, t.facts, step, true);
 
   enter(board, t, "submit");
   const done = await submit(board, e2e, address);
@@ -191,7 +191,8 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
   await board.drain();
   checkSecrets(board, start, reached.password);
   if (noDump(board.lines().slice(start)).some((l) => l.includes(code))) throw new Secret("a line the board printed holds the claim code");
-  return frame;
+  // The console log is cut in its middle, so the lines of the hold and the boot it led to are kept in the result (AC-12).
+  return `${frame}\nsteps: ${reached.evidence.join(" | ")}`;
 }
 
 /** What no message holds: each value the test knows, every address but the access point's, and MAC addresses. */

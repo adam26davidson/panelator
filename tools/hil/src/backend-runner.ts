@@ -200,14 +200,17 @@ export async function startBackend(run: Run, options: BackendOptions, deps: Back
     return left;
   };
   const stop = (): Promise<string[]> => (stopping ??= tearDown());
+  /** The containers of interrupted runs that would not go. */
+  const staleLeft: string[] = [];
 
   try {
     const stale = await run("docker", ["ps", "-a", "-q", "--filter", `label=${POSTGRES_LABEL}`], { timeoutMs: 60_000 });
     if (stale.code !== 0) throw new Error("docker could not list the containers");
     for (const id of stale.stdout.split("\n").map((l) => l.trim()).filter((l) => l !== "")) {
       const removed = await run("docker", ["rm", "-f", "-v", id], { timeoutMs: 60_000 });
-      if (removed.code !== 0) throw new Error("a container an interrupted run left could not be removed");
+      if (removed.code !== 0 && !/no such container/i.test(removed.stderr)) staleLeft.push(`the container ${id}`);
     }
+    if (staleLeft.length > 0) throw new Error(`could not remove what an interrupted run left: ${staleLeft.join(", ")}`);
 
     const deadline = now() + options.listenSeconds * 1000;
     const remaining = (): number => Math.max(1, deadline - now());
@@ -278,7 +281,7 @@ export async function startBackend(run: Run, options: BackendOptions, deps: Back
       stop,
     };
   } catch (e) {
-    const left = await stop();
+    const left = [...staleLeft, ...(await stop())];
     throw new BackendError(e instanceof Error ? e.message : String(e), logLines(), left);
   }
 }

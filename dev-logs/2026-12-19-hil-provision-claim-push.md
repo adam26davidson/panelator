@@ -1,40 +1,38 @@
 # 2026-12-19: `provision-claim-push` on the rig (spec 309, issue #1222)
 
-## The full run recorded: run 50534669330
+## The full run recorded: run 50542081938
 
-`hil` run 50534669330, head `2812d79899dfa1856a181ee5cd56e5b2e39d2e54`: passed, all 30 tests, `provision-claim-push` among them (not
-skipped). The run is of pull request #1336, the earlier pull request of this branch, which the scheduler closed. Its
-commits were then applied to a newer `main` for the pull request that carries this log; the code this spec changes is
-the same, and `tools/README.md` alone also holds what `main` added.
-
-The first runs that passed the test were 50501898163 and 50503639251, on heads before the review's fixes.
+`hil` run 50542081938 of pull request #1371, head `a88a2749e71c86d68d27a9bae9ddd3fffc739fd1` (an earlier head, before the
+branch was rebased): passed, all 30 tests, `provision-claim-push` among them (not skipped).
 
 ### The time of each step
 
 | Step | ms | Step | ms |
 | --- | --- | --- | --- |
-| `rig-ca` | 55 | `page` | 16 |
-| `backend` | 4075 | `redirect` | 20 |
-| `boot` | 19113 | `submit` | 8356 |
-| `hold` | 11012 | `connect` | 341 |
-| `dump` | 4730 | `code` | 3856 |
-| `qr` | 78 | `login` | 27 |
-| `not-tried` | 34 | `claim` | 158 |
-| `scan` | 83 | `screen` | 2285 |
-| `join` | 6317 | `frame` | 5810 |
-| `address` | 40 | `secret` | 1 |
-| | | `cleanup` | 755 |
+| `rig-ca` | 122 | `page` | 27 |
+| `backend` | 3297 | `redirect` | 13 |
+| `boot` | 18434 | `submit` | 11076 |
+| `hold` | 11022 | `connect` | 20 |
+| `dump` | 4726 | `code` | 3702 |
+| `qr` | 138 | `login` | 85 |
+| `not-tried` | 38 | `claim` | 336 |
+| `scan` | 120 | `screen` | 4609 |
+| `join` | 6380 | `frame` | 5820 |
+| `address` | 104 | `secret` | 1 |
+| | | `cleanup` | 270 |
 
 ### The board's lines
 
-From the run's published console. Its middle is cut there, so no line of this test's hold (the BOOT button and the reset
-it makes) is published; the lines begin with the boot the hold led to. `address`, `page` and `redirect` make the board
-print no line. Frame dumps are withheld, and the portal's heap diagnostics are left out here.
+From the run's published console. Its middle is cut there, and **the lines of this test's hold (`button state=held`,
+`reset source=button`) are in the cut part, so this run does not give them.** The harness now keeps the hold's and the
+boot's lines in the test's passing message (`steps:`), which the cut does not reach; no run that has reported has that
+change yet, so a later stage on this pull request has to quote them from a run that does. `address`, `page` and
+`redirect` make the board print no line. Frame dumps are withheld, and the portal's heap diagnostics are left out here.
 
-`boot`, `hold`:
+`boot`, `hold` (the boot the hold led to):
 
 ```
-panelator identity state=created key=cee40b26b18e1223
+panelator identity state=created key=1d0db11e0e67e45b
 panelator net config=missing
 ```
 
@@ -63,8 +61,8 @@ panelator setup screen=none
 `connect`:
 
 ```
-panelator relay state=connected attempt=1 ms=945
-panelator auth key=cee40b26b18e1223 bytes=209
+panelator relay state=connected attempt=1 ms=827
+panelator auth key=1d0db11e0e67e45b bytes=209
 panelator claim state=code
 panelator setup screen=code
 ```
@@ -87,7 +85,7 @@ panelator setup screen=claimed
 ```
 panelator setup screen=none
 panelator screen source=push state=applied placements=1 bytes=161 sha256=57d99bb18396200715e0eef8ffa2083a9ac54e0ba20b6ad9a6e584a97440f7cd stored=1
-panelator status sha=2812d79899dfa1856a181ee5cd56e5b2e39d2e54 uptime_s=36 resets=0 free_heap=6730107 free_psram=6705168 frames=1759 late=39 fps=59.53 frame_us_max=58717 frame_us_avg=1358 widgets_us_max=956 compose_us_max=219 overruns=0 stopped=0 present_us_max=15910 flip_us_max=15572 net=up connects=1 rx=5 rx_bytes=340 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0 screen=config pushes=1 push_refused=0 rx_unknown=0 setup=none msg_refused=0 clock=set unix_s=1797713665 utc_offset_s=0
+panelator status sha=a88a2749e71c86d68d27a9bae9ddd3fffc739fd1 uptime_s=41 resets=0 free_heap=6730043 free_psram=6705104 frames=2061 late=39 fps=59.49 frame_us_max=57776 frame_us_avg=1286 widgets_us_max=965 compose_us_max=225 overruns=0 stopped=0 present_us_max=15147 flip_us_max=15614 net=up connects=1 rx=5 rx_bytes=340 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0 screen=config pushes=1 push_refused=0 rx_unknown=0 setup=none msg_refused=0 clock=set unix_s=1797719090 utc_offset_s=0
 ```
 
 `frame`:
@@ -98,10 +96,17 @@ panelator frame-dump id=3 (withheld)
 
 ### The frame compared
 
-The board's frame equalled the test host's (`frame=equal`): 128x64, `unix_ms=1797713667849`, `offset_s=0`, `sha256`
-`02a8aac62b8c890cc3fdf60cd23e83ac4f71655e2a754cb29d7386b61ab62849`.
+The board's frame equalled the test host's (`frame=equal`): 128x64, `unix_ms=1797719092475`, `offset_s=0`, `sha256`
+`6e242af2c85205a8a7b76920c4b7ae23bbd24844d2e867d12495d047949efc13`.
 
 The rig has no panel: this is the frame the firmware composed, read over USB by the frame dump. Nothing is checked by eye.
+
+## Earlier runs of this code
+
+Run 50534669330, head `2812d79899dfa1856a181ee5cd56e5b2e39d2e54`, passed all 30 tests, `provision-claim-push` among them
+(frame 128x64, `unix_ms=1797713667849`, `offset_s=0`, `sha256`
+`02a8aac62b8c890cc3fdf60cd23e83ac4f71655e2a754cb29d7386b61ab62849`). It is a run of pull request #1336, the earlier pull
+request of this branch, which the scheduler closed; its commits were then applied to a newer `main` for pull request #1371.
 
 ## Checked on the runner's host without the board
 
@@ -113,7 +118,7 @@ The rig has no panel: this is the frame the firmware composed, read over USB by 
 
 The board's side (the form, the join, the claim, the push and the frame) is checked by the `hil` run only.
 
-Runs 50501898163 (head `41231311500f7a07c64f02fd8fdf9a87d86c97f3`), 50503639251, 50513050917 (head
+Of #1336, runs 50501898163 (head `41231311500f7a07c64f02fd8fdf9a87d86c97f3`), 50503639251, 50513050917 (head
 `770020c54f2ceb550bff73fe010931f7cd40b552`), 50525929293 (head `283f26eaba6763406865f85121812e420b8ddf8f`) and 50534669330
 passed, each with `provision-claim-push` passing. The three failed runs are below; the review's findings on the harness and `build.sh` came from
 reading the code, not from a run.
@@ -166,7 +171,7 @@ So the submission worked and its answer was lost. The laptop's own log (`wpa_sup
 | end of the connection | 20:31:06.59, the harness leaves | 21:00:01.65 `DISCONNECTED reason=4 locally_generated=1` |
 | the access point seen again | | 21:00:05.90 on 2427 MHz (channel 4); it no longer answers |
 
-The other three passing runs show the same two channel-switch events. In the failed run there is none: the access point moved
+Three other passing runs of #1336 show the same two channel-switch events. In the failed run there is none: the access point moved
 from channel 1 to channel 4 with the board's station, and the laptop stayed behind. The board sent its page to a client that
 no longer heard it and stopped the access point 3 seconds later, as spec 235 AC-8 has it, before the laptop had found it
 again. It is the case section 5 of spec 309 describes, a client that was lost. The board printed no `client=left`, because it
@@ -174,7 +179,7 @@ had not noticed either. The logs do not show whether the board did not announce 
 announcement.
 
 A person's phone can lose the page the same way: the board is set up, and the phone shows no answer. The firmware and the
-harness's code for the submission are the same in run 50525929293, which passed, so this happens now and then: once in the seven
+harness's code for the submission are the same in run 50525929293, which passed, so this happens now and then: once in the eight
 runs that have reached `submit`. By AC-10 nothing is corrected here, and the step is not relaxed, retried or skipped. AC-7 (a) is
 not met in that run, and the correction is an issue against spec 235.
 
