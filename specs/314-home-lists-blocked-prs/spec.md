@@ -19,7 +19,9 @@ its own spec with the design stage");
 [060-out-of-scope-check-failure-blocks-on-main](../060-out-of-scope-check-failure-blocks-on-main/spec.md)
 AC-4 (the blocked record) and section 2 (the console left to a finding);
 [229-block-cause-and-end-recorded](../229-block-cause-and-end-recorded/spec.md)
-AC-3 (`ended`: the condition held, the record waits for a slot);
+AC-3 (`ended`: the block has ended, the record waits for a slot);
+[125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md)
+AC-2 (a `paths` block can end by age);
 [051-console](../051-console/spec.md) AC-8 (Home), AC-14 (freshness) and
 section 7 (the states);
 [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md)
@@ -40,7 +42,7 @@ it. Since spec 282 a block sends no Telegram notice either.
 Half of what issue #662 asks is already on `main`. Since spec 282 AC-2,
 `buildConsoleState` puts every blocked record in the snapshot as `blocked`,
 with its issue, title, track, PR, start, condition, block count and, once the
-condition has held, when it ended. Nothing under `console/src` reads the list.
+block has ended, when it did. Nothing under `console/src` reads the list.
 
 After this spec, a person who opens Home sees each blocked pull request, what
 it waits for, since when, and how many times its issue has blocked on main,
@@ -103,8 +105,11 @@ screens use.
   `<w>` is shown whole: a long list of paths wraps and is never cut.
 - AC-4. **An ended block says so.** Given an entry with `ended_at`, then its
   wait text begins `Waited` in place of `Waits`, and the entry also says
-  `Condition met <ago>; resumes when a slot is free`, with `<ago>` from
-  `ended_at`. Given no `ended_at`, then neither appears.
+  `Block ended <ago>; resumes when a slot is free`, with `<ago>` from
+  `ended_at`. Given no `ended_at`, then neither appears. The text does not say
+  that the awaited change happened: a `paths` block can also end by age,
+  with main unchanged (spec 125 AC-2), and the snapshot does not tell the two
+  ends apart.
 - AC-5. **Many blocks do not push Home away.** Given more than three entries,
   then the first three are shown, followed by a button `Show all <n>` with
   `aria-expanded="false"`, where `<n>` is the number of entries. Pressing it
@@ -196,7 +201,7 @@ change no file of an earlier design.
 | Default | Home with two running claims and three blocked PRs, one of each kind, the `paths` one waiting for several long paths, the board one without a count (AC-1, AC-3) |
 | Many | Five blocked PRs, three shown, with **Show all 5** (AC-5) |
 | ManyExpanded | The same five, all shown, with **Show fewer** (AC-5) |
-| EndedWhileIdle | Nothing running, one blocked PR whose condition has held, and one with an empty title that still waits (AC-1, AC-3, AC-4) |
+| EndedWhileIdle | Nothing running, one blocked PR whose block has ended, and one with an empty title that still waits (AC-1, AC-3, AC-4) |
 
 Home with nothing blocked is spec 051's and spec 221's design, unchanged, and
 gets no story. Loading keeps its skeleton, which shows no block for the list.
