@@ -543,4 +543,113 @@ describe("the window plan (spec 289)", () => {
     expect(x.capacity - x.spent).toBeCloseTo(4.6254224, 5);
     expect(await plan(await mk([]), { what: "issue:540", stage: "plan" })).toMatchObject({ kind: "run" });
   });
+
+  // Spec 306: a deferred launch runs on the model a known session limit would have moved it to.
+  describe("a deferred launch with a session route (spec 306)", () => {
+    const SOL = "openai/gpt-6.1-sol", ASTRA = "openai/gpt-6.3-astra", OPUS = "claude-opus-5-5";
+    type Req = Partial<Parameters<typeof planLaunch>[1]>;
+    const limit = (key: string, resets_at: string, scope = "model") => ({ key, scope, resets_at, source: "stated", reason: "r", hit_at: T.toISOString(), run_id: "r" });
+    const WEEK = "2026-11-03T00:00:00.000Z";
+    const stages = { review: { fallback: SOL }, plan: { stage: "plan", fallback: ASTRA }, independent: { fallback: SOL, independent: true } };
+    async function full(limits: Record<string, string> = {}, costs: Record<string, number[]> = {}) {
+      const paths = await book({ capacity: [40.61], spent: 35, costs: { [`review|${FM}`]: [6], [`plan|${FM}`]: [6], [`review|${OPUS}`]: [6], [`question-check|${FM}`]: [6], ...costs } });
+      const b = JSON.parse(readFileSync(paths.quota, "utf8"));
+      b.limits = Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, limit(k, v)]));
+      writeFileSync(paths.quota, JSON.stringify(b));
+      return paths;
+    }
+    const go = (paths: ReturnType<typeof setup>, req: Req = {}) => planLaunch(paths, { ...strong, ...req }, DEFAULT_QUOTA_PARAMS, T);
+    const DEFER = { estimate: 6, in_flight: 0, spent: 35, capacity: 40.61 };
+    const routed = (model: string) => ({ kind: "run", model, harness: "pi", note: { kind: "quota-fallback", from: FM, key: "claude", cause: "window", defer: DEFER } });
+    const deferredEvents = (paths: ReturnType<typeof setup>) => (existsSync(paths.events) ? readdirSync(paths.events).length ? events(paths) : [] : []).filter((e) => e.kind === "quota.deferred");
+
+    it.each([
+      ["a spec or review request on Sol", stages.review, {}, SOL],
+      ["a plan or design request on Astra", stages.plan, {}, ASTRA],
+      ["a plan request on Sol when Astra is limited", stages.plan, { [`pi:${ASTRA}`]: WEEK }, SOL],
+      ["an independent stage on its own fallback", stages.independent, {}, SOL],
+      ["a launch a Fable limit moved to Opus", stages.review, { "claude:fable": WEEK }, SOL],
+    ] as [string, Req, Record<string, string>, string][])("runs %s, with no once key, in-flight entry or event (AC-1)", async (_n, req, limits, model) => {
+      const paths = await full(limits);
+      expect(await go(paths, req)).toEqual(routed(model));
+      const b = await readBook(paths);
+      expect(b.window?.deferred).toBeUndefined();
+      expect(b.in_flight).toEqual({});
+      expect(b.window?.spent_usd).toBe(35);
+      expect(Object.keys(b.limits)).toEqual(Object.keys(limits));
+      expect(deferredEvents(paths)).toEqual([]);
+    });
+
+    it.each([
+      ["no fallback", {}, {}],
+      ["a rescue on its own model", { fallback: undefined, independent: false }, {}],
+      ["a rescue a model limit moved to Opus", { fallback: undefined, independent: false }, { "claude:fable": WEEK }],
+      ["a peer that is not approved", { fallback: "openai/gpt-5" }, {}],
+      ["a request on another harness that a limit moved to Claude", { stage: "question-check", harness: "pi", model: SOL, fallback: FM, independent: true }, { [`pi:${SOL}`]: WEEK }],
+    ] as [string, Req, Record<string, string>][])("waits to the window's end with %s (AC-3)", async (_n, req, limits) => {
+      const paths = await full(limits);
+      expect(await go(paths, req)).toMatchObject({ kind: "wait", until: WIN.end, key: "claude", scope: "session" });
+      expect((await readBook(paths)).window?.deferred).toEqual([`issue:1|${req.stage ?? "review"}`]);
+      expect(deferredEvents(paths)).toHaveLength(1);
+    });
+
+    const EARLY = "2026-10-29T06:30:00.000Z", LATE = "2026-10-29T09:00:00.000Z";
+    it.each([
+      ["Sol until before the end", stages.review, { [`pi:${SOL}`]: EARLY }, EARLY],
+      ["Sol until after the end", stages.review, { [`pi:${SOL}`]: LATE }, WIN.end],
+      ["both peers of an Astra stage, the earlier first", stages.plan, { [`pi:${ASTRA}`]: LATE, [`pi:${SOL}`]: EARLY }, EARLY],
+      ["both peers of an Astra stage, the earlier on Astra", stages.plan, { [`pi:${ASTRA}`]: EARLY, [`pi:${SOL}`]: LATE }, EARLY],
+      ["an independent stage's fallback", stages.independent, { [`pi:${SOL}`]: EARLY }, EARLY],
+    ] as [string, Req, Record<string, string>, string][])("waits for %s, no longer than the window (AC-3)", async (_n, req, limits, until) => {
+      const paths = await full(limits);
+      expect(await go(paths, req)).toMatchObject({ kind: "wait", until, key: "claude", scope: "session", defer: DEFER });
+      expect((await readBook(paths)).window?.deferred ?? []).toHaveLength(until === WIN.end ? 1 : 0);
+      expect(deferredEvents(paths).map((e) => e.payload.resets_at)).toEqual([until]);
+    });
+
+    it("decides a wait for a peer's reset afresh at the next launch (AC-3)", async () => {
+      const paths = await full({ [`pi:${SOL}`]: EARLY });
+      expect(await go(paths, stages.review)).toMatchObject({ kind: "wait", until: EARLY });
+      expect(await planLaunch(paths, { ...strong, ...stages.review }, DEFAULT_QUOTA_PARAMS, at("2026-10-29T06:31:00Z"))).toMatchObject({ kind: "run", model: SOL });
+    });
+
+    it("waits to the window's end when the route may not be used (AC-4)", async () => {
+      const paths = await full();
+      expect(await go(paths, { ...stages.review, noSessionRoute: true })).toMatchObject({ kind: "wait", until: WIN.end });
+      expect((await readBook(paths)).window?.deferred).toEqual(["issue:1|review"]);
+      expect(deferredEvents(paths)).toHaveLength(1);
+    });
+
+    it("gives a deferral the route and the wait of a known session limit (AC-2)", async () => {
+      const requests: Req[] = [stages.review, stages.plan, stages.independent, {}, { fallback: "openai/gpt-5" }, { fallback: OPUS, independent: true }];
+      const books: Record<string, string>[] = [{}, { [`pi:${ASTRA}`]: WEEK }, { [`pi:${SOL}`]: WEEK }, { [`pi:${ASTRA}`]: WEEK, [`pi:${SOL}`]: WEEK }, { "claude:fable": WEEK }, { "claude:opus": WEEK }];
+      for (const req of requests) for (const limits of books) {
+        const planned = await go(await full(limits), req);
+        const known = await full(limits);
+        const b = JSON.parse(readFileSync(known.quota, "utf8"));
+        b.limits.claude = limit("claude", WIN.end, "session");
+        writeFileSync(known.quota, JSON.stringify(b));
+        const real = await go(known, req);
+        const label = JSON.stringify([req, limits]);
+        expect(planned.kind, label).toBe(real.kind);
+        if (planned.kind === "run" && real.kind === "run") expect(planned.model, label).toBe(real.model);
+      }
+    });
+
+    it("neither defers nor routes where the plan does not apply (AC-6)", async () => {
+      const run = { kind: "run", model: FM, harness: "claude" };
+      expect(await planLaunch(await full(), { ...strong, ...stages.review }, { ...DEFAULT_QUOTA_PARAMS, planWindows: false }, T)).toEqual(run);
+      expect(await go(await full(), { ...stages.review, tier: "standard" as never })).toEqual(run);
+      const once = await full();
+      await go(once, { ...stages.review, noSessionRoute: true });
+      expect(await go(once, stages.review)).toEqual(run);
+      expect(await go(await book({ capacity: [], spent: 35, costs: { [`review|${FM}`]: [6] } }), stages.review)).toEqual(run);
+      expect(await go(await book({ capacity: [40.61], spent: 35 }), stages.review)).toEqual(run);
+    });
+
+    it("leaves the note of a limit-moved launch that the plan does not defer at three fields (AC-1)", async () => {
+      const paths = await full({ "claude:fable": WEEK }, { [`review|${OPUS}`]: [1] });
+      expect(await go(paths, stages.review)).toEqual({ kind: "run", model: OPUS, harness: "claude", note: { kind: "quota-fallback", from: FM, key: "claude:fable" } });
+    });
+  });
 });

@@ -64,7 +64,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   return;
  }
  const moved=launch.model!==def.model?{model:launch.model,harness:launch.harness}:null;
- if(moved)d.log({kind:'quota-fallback',agent:def.name,from:def.model,to:moved.model,key:launch.note?.key});
+ if(moved)d.log({kind:'quota-fallback',agent:def.name,from:def.model,to:moved.model,key:launch.note?.key,...(launch.note?.cause==='window'?{cause:'window',...launch.note.defer}:{})});
  let postponedUntil:string|null=null;
  const postpone=async(reason:string,at?:string)=>{postponedUntil=at??await waitAfterLimit(d.paths,def.harness,def.model,d.now());throw new Error(`${reason}; postponed until ${postponedUntil}`);};
  const filer:FilerDeps={paths:d.paths,gh:d.gh,botLogin:d.botLogin,now:d.now,classes:[...d.cfg.labels.feature_classes,...d.cfg.labels.debt_classes],stopsPipelineLabel:d.cfg.labels.stops_pipeline,readMain:(path)=>buildSelectContext(d.repoDir,d.cfg,new Set(),d.botLogin).readSpec(path),notify:(text,key)=>d.notifier.notify({issue:0,gate:'standing',label:`${def.name}:${key??text}`,text}).then(()=>{}),log:d.log};

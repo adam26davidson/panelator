@@ -1127,12 +1127,16 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   const primaryHarness = state.rescueRun ? harnessForModel(primaryModel) : def.harness;
   const tier = state.rescueRun ? "strong" : def.tier;
   let firstRun: { model: string; harness: Harness } | null = null;
+  /** Spec 306: the window plan moved the first run to its session route. */
+  let planMoved = false;
   if (!state.conversation && !state.resumeSession) {
     // A rescue is "one more attempt on the strongest available model" (design section 4; ADR 0003 amendment
     // 2026-11-17): it takes the model-limit fallback, never the stage's own fallback.
     const launch = await planLaunch(deps.paths, {
       what, stage, tier, harness: primaryHarness, model: primaryModel,
       fallback: state.rescueRun ? undefined : def.fallback, independent: state.rescueRun ? false : def.independent,
+      // Spec 306 AC-4: after a wrong-kind fallback (issue #467) a deferral waits for the window's end.
+      noSessionRoute: state.fallbackWrongKind,
     }, quota, deps.now(), deps.log);
     if (launch.kind === "run") decided.what = what;
     if (launch.kind === "wait") {
@@ -1146,7 +1150,8 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       return { type: "stage_failed", stage, reason: "quota: fallback returned a conversation turn before", postpone: true, until, quota: true };
     }
     if (launch.model !== primaryModel) {
-      deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: launch.model, key: launch.note?.key });
+      planMoved = launch.note?.cause === "window";
+      deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: launch.model, key: launch.note?.key, ...(planMoved ? { cause: "window", ...launch.note?.defer } : {}) });
       firstRun = { model: launch.model, harness: launch.harness };
     }
   }
@@ -1388,6 +1393,9 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     // One retry per tick. If a fallback also hits quota, let the next tick
     // launch the next available model instead of waiting for Fable to reset.
     const deferFallback = async (): Promise<ChainEvent> => {
+      // Spec 306 AC-5: no limit on the request's own model need stand behind a run the plan moved, so the next tick's
+      // launch decision reads the book with the new limit and decides.
+      if (planMoved && out.limit) return postponed(out.reason ?? out.outcome, deps.now().toISOString());
       if (out.limit && retryDef.fallback && !state.conversation && !resumeBefore) {
         const next = modelLimitFallback(await readBook(deps.paths), retryDef, quota, deps.now());
         if (next && next !== out.usage.model) return postponed(out.reason ?? out.outcome, deps.now().toISOString());

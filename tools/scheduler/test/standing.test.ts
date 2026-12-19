@@ -341,3 +341,37 @@ describe('a standing agent leaves no run in flight in the quota book (spec 260 A
   expect(t.inFlight()).toEqual({});
  },30000);
 });
+
+// Spec 306 AC-3, AC-5: a standing agent the window plan defers waits unless its definition gives it a peer.
+describe('a standing agent the window plan defers (spec 306)',()=>{
+ const AGENT='operator',END='2026-10-01T05:00:00.000Z';
+ async function world(results:Scripted[],patch:Record<string,unknown>={}){
+  const w=await standingWorld({[AGENT]:results});
+  const logs:Record<string,unknown>[]=[];w.deps.log=r=>{logs.push(r as Record<string,unknown>);};
+  for(const name of Object.keys(w.registry).filter(n=>n!==AGENT))await writeAgentState(w.paths,name,{...(await readAgentState(w.paths,name))!,paused:true,paused_by:'maintainer'});
+  w.registry[AGENT]={...w.registry[AGENT]!,...patch} as never;
+  const def=w.registry[AGENT]!;
+  w.setNow(new Date('2026-10-01T02:00:00Z'));
+  writeFileSync(w.paths.quota,JSON.stringify({capacity:[22],capacity_rule:2,seeded:true,limits:{},backoff:{},costs:{[`${AGENT}|${def.model}`]:[6]},in_flight:{},window:{start:'2026-10-01T00:00:00.000Z',end:END,spent_usd:17.5,sampled:false}}));
+  const wake=async()=>runStandingAgent({...w.deps,parameters:w.parameters},def,(await readAgentState(w.paths,AGENT))!);
+  const deferred=async()=>(await readJsonLines<{kind:string;payload:Record<string,unknown>}>(join(w.paths.events,'2026-10.jsonl'))).filter(e=>e.kind==='quota.deferred');
+  return {w,logs,def,wake,deferred,state:async()=>(await readAgentState(w.paths,AGENT))!};
+ }
+ it('waits for the window\'s end without a fallback',async()=>{
+  const t=await world([{summary:'never'}]);
+  expect(t.def).toMatchObject({tier:'strong',harness:'claude'});expect(t.def.fallback).toBeUndefined();
+  await t.wake();
+  expect(t.w.adapter.runs).toEqual([]);
+  expect(t.logs.filter(l=>l.kind==='quota-defer')).toHaveLength(1);
+  expect((await t.deferred()).map(e=>e.payload.cause)).toEqual(['window']);
+  expect((await t.state()).postponed_until).toBe(END);
+ },30000);
+ it('runs on an independent agent\'s fallback and logs the move',async()=>{
+  const t=await world([{summary:'all well'}],{independent:true,fallback:'openai/gpt-6.1-sol'});
+  await t.wake();
+  expect(t.logs.filter(l=>l.kind==='quota-fallback')).toEqual([{kind:'quota-fallback',agent:AGENT,from:t.def.model,to:'openai/gpt-6.1-sol',key:'claude',cause:'window',estimate:6,in_flight:0,spent:17.5,capacity:22}]);
+  expect(t.w.adapter.runs.map(r=>r.stage)).toEqual([AGENT]);
+  expect(await t.deferred()).toEqual([]);
+  expect((await t.state()).postponed_until).toBeUndefined();
+ },30000);
+});
