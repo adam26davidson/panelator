@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { appendFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { initialChainState } from "../src/chain/machine.ts";
 import { archiveLedger, readLedger, writeLedger } from "../src/state/ledger.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { emptyTelegram,listPaused, pausedDecision, removePaused, writePaused, type IssueComment, type PausedRecord } from "../src/state/paused.ts";
-import { answeredEntry, appendQuestionLog } from "../src/state/questions.ts";
+import { answeredEntries, answeredEntry, answeredForIssue, appendQuestionLog } from "../src/state/questions.ts";
 import { validate } from "../src/schema/validate.ts";
 
 const Q = { kind: "product" as const, question: "Which?", options: [{ label: "A", cost: "cheap" }, { label: "B", cost: "dear" }], recommendation: "A" };
@@ -138,6 +138,26 @@ describe("questions log", () => {
     await appendQuestionLog(p, { issue: 7, at: "2026-10-20T01:00:00Z", event: "answered", asking_stage: "plan", question_comment_id: 100, reply_comment_id: 101, answer: "A" });
     expect((await answeredEntry(p, 100))?.answer).toBe("A");
     expect(await answeredEntry(p, 5)).toBeNull();
+  });
+  it("reads every answered entry across issues in append order, and keeps answeredForIssue issue-local (spec 331 AC-5)", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    const add = (issue: number, id: number, event: "sent" | "answered", at = "2026-10-20T00:00:00Z") => appendQuestionLog(p, { issue, at, event, asking_stage: "plan", question_comment_id: id });
+    await add(8, 1, "answered", "2026-10-21T00:00:00Z");
+    await add(7, 2, "sent");
+    appendFileSync(p.questionsLog, '{"issue":7,"ev\n');
+    await add(7, 3, "answered");
+    await add(8, 4, "answered");
+    expect((await answeredEntries(p)).map((e) => e.question_comment_id)).toEqual([1, 3, 4]);
+    expect((await answeredForIssue(p, 7)).map((e) => e.question_comment_id)).toEqual([3]);
+    expect((await answeredEntry(p, 4))?.issue).toBe(8);
+  });
+  it("answeredEntries is empty with no log and throws on another read error (spec 331 AC-2, AC-5)", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    expect(await answeredEntries(p)).toEqual([]);
+    mkdirSync(p.questionsLog);
+    await expect(answeredEntries(p)).rejects.toThrow(/EISDIR/);
   });
   it("returns null when there is no log, and rejects an invalid entry", async () => {
     const p = fresh();
