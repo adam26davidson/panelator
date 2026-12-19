@@ -1233,6 +1233,9 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       break;
     case "waiting":
       if (event.type === "start" && state.resumeStage) {
+        // Spec 313 AC-3: a postponed turn runs again as the first try did; the work-mode entries below would change the
+        // state it is judged in (a rescue fix, the spec stage's answer and mode).
+        if (state.conversation) return { state: { ...state, stage: state.resumeStage, resumeStage: null }, actions: [{ type: "run_stage", stage: state.resumeStage, attempt: state.attempt, conversation: true }] };
         if (state.resumeStage === "spec") return toSpec(state, state.specMode ?? "write", { attempt: state.attempt });
         if (state.resumeStage === "design") return toDesign(state, { attempt: state.attempt });
         const extra = state.resumeStage === "fix" && state.pendingFixInput ? { fixInput: state.pendingFixInput }

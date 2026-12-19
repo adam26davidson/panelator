@@ -75,6 +75,7 @@ describe('asking session conversation',()=>{
     if(event===unread)expect(w.actions[0]).not.toHaveProperty('until');
     expect(w.state).toEqual({...s,stage:'waiting',resumeStage:'review',postponedUntil:null});
     const back=transition(w.state,{type:'start'});
+    expect(back.actions).toEqual([{type:'run_stage',stage:'review',attempt:before.attempt,conversation:true}]);
     expect(back.state).toMatchObject({stage:'review',conversation:before.conversation,resumeSession:session,attempt:before.attempt,track:before.track,pr:before.pr,history:before.history});
     s=back.state;
    }
@@ -100,6 +101,17 @@ describe('asking session conversation',()=>{
     }
    });
   }
+  it('runs a postponed fix turn again as the first try, with a rescue in effect on the branch (AC-3)',()=>{
+   const paused=at('paused',{question:qProduct,askingStage:'fix',pr:pr3,rescues:1,rescueOn:'issue-1',resumeSession:session});
+   const first=transition(paused,{type:'answered',answer:'why not the second?',questionId:9});
+   expect(first.state).toMatchObject({stage:'fix',rescueRun:false,rescueOn:'issue-1'});
+   const waiting=transition(first.state,{type:'stage_failed',stage:'fix',reason:'429',postpone:true,until,quota:true});
+   const back=transition(waiting.state,{type:'start'});
+   expect(back.actions).toEqual(first.actions);
+   expect(back.state).toEqual({...first.state,postponedUntil:null});
+   const followUp=transition(back.state,{type:'stage_ok',stage:'fix',result:{conversation:'follow_up',escalation:{...qProduct,follow_up:true,reply_quote:'why not the second?'}} as never});
+   expect(followUp.state).toMatchObject({stage:'paused',rescueRun:false,rescueOn:'issue-1'});
+  });
  });
  it('carries held work into a session resume; the resumed stage failing clears it (spec 011 AC-3, AC-7)',()=>{
   const held=[{branch:'issue-1',head:'a'.repeat(40)}];
