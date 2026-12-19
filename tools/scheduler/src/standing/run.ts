@@ -223,9 +223,13 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   const outage:NonNullable<AgentState['outage']>={since,count,last,alarmed:Boolean(prev?.alarmed)||alarm};
   if(alarm) {
    d.log({kind:'standing-outage-alarm',agent:def.name,since,failures:count,cause});
-   await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:at.toISOString()},[{what:`network outage blocks standing agent ${def.name}`,where:`agents/standing/${def.name}.md`,evidence:`${count} transient failures since ${since} (${cause}); last: ${last}`,noticed_how:'standing run transient error'}],{exclude:def.name});
-   await d.notifier.notify({issue:0,gate:'infra',label:`${def.name}:outage`,text:`Standing agent ${def.name} has failed on a transient network error ${count} times since ${since} (${cause}); it keeps retrying. Last error: ${last}`});
-   await d.emitEvent?.('infra_alarm',{kind:'network_outage',agent:def.name,since,failures:count,cause});
+   // Spec 311 AC-2: a harness that could not authenticate is a login to check, not a network to wait out.
+   const auth=cause===HARNESS_AUTH;
+   await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:at.toISOString()},[{what:`${auth?'harness login failure':'network outage'} blocks standing agent ${def.name}`,where:`agents/standing/${def.name}.md`,evidence:`${count} transient failures since ${since} (${cause}); last: ${last}`,noticed_how:'standing run transient error'}],{exclude:def.name});
+   await d.notifier.notify({issue:0,gate:'infra',label:`${def.name}:outage`,text:auth
+    ?`Standing agent ${def.name} has failed ${count} times since ${since}; its last run could not authenticate the Claude harness (${cause}). The scheduler's own check did not find that the login has ended, so it is not paused and keeps retrying. To check the login, run \`claude auth status\` on the laptop as the user the scheduler runs as. Last error: ${last}`
+    :`Standing agent ${def.name} has failed on a transient network error ${count} times since ${since} (${cause}); it keeps retrying. Last error: ${last}`});
+   await d.emitEvent?.('infra_alarm',{kind:auth?'harness_auth_outage':'network_outage',agent:def.name,since,failures:count,cause});
   }
   // AC-6: past the ceiling a failure counts as genuine only once enough of them span enough time.
   if(age>=OUTAGE_CEILING_MS) {
