@@ -5,6 +5,7 @@ import { clock, dayMonth, duration, usd } from "../../shared/lib/format.ts";
 import { Icon } from "../../shared/ui/Icon.tsx";
 import { LineChart } from "../../shared/ui/LineChart.tsx";
 import { Skel } from "../../shared/ui/parts.tsx";
+import { BlockedPRs } from "./BlockedPRs.tsx";
 
 /** Spec 221 AC-4, AC-5: the stage named is the running one, never a failed one; with none running, the claim's `stage`. */
 function StageProgress({ stages, stage }: { stages: Claim["stages"]; stage: string }) {
@@ -276,7 +277,7 @@ function HomeSkeleton() {
 export function Home() {
   return (
     <Screen screen="home" skeleton={<HomeSkeleton />}>
-      {(s) => {
+      {(s, now) => {
         const open = s.questions.filter((q) => q.status !== "answered").length;
         const [first, ...rest] = s.current;
         return (
@@ -295,6 +296,7 @@ export function Home() {
               {rest.length ? <OtherClaims claims={rest} repo={s.repo} /> : null}
             </div>
             <UpNext items={s.up_next} />
+            {s.blocked?.length ? <BlockedPRs entries={s.blocked} repo={s.repo} now={now} /> : null}
             <section className="c-section full" aria-label="Stats">
               <div className="c-tiles">
                 {TILES.map((t) => (
