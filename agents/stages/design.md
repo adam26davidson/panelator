@@ -123,6 +123,26 @@ is already open from that branch, push to it. Its body starts with `Refs #<issue
 screen with its three renders inline (markdown images). Never use `Closes`, `Fixes` or `Resolves` (or any
 other closing keyword) for any issue: the issue stays open for the implementation.
 
+**Reach of the App's token.** The App's installation token reaches `adam26davidson/panelator`
+only. A `404` or `403` from `gh` or `git` on another repository means ask first, and what you ask
+depends on who owns it. A repository under the maintainer's own account `adam26davidson` (such as
+`adam26davidson/char-matrix-dashboard`) is not an outside party: raise no `first_contact` request
+for it, since its approval is recorded and gives you no access. To read it, raise a capability
+question with no `request` that names the files or directories the work needs and why, and whose
+options are the actions that resume the work, each label saying what the maintainer has done so
+that the button pressed after acting is the answer: the files are pushed to the branch
+`ref/<repository>` of `adam26davidson/panelator`, which is public, so what is pushed becomes public;
+the repository is made public; and, when you can name one, the way the work goes ahead without
+them. Do not offer granting the App access to the repository: the installation covers
+`adam26davidson/panelator` alone, `checkInstallationScope` reports any wider scope to the
+maintainer every day (ADR 0014), and the App's write permissions would cover that repository too.
+Once the files are pushed, read them with `git fetch origin ref/<repository>` and
+`git show FETCH_HEAD:<path>`; once the repository is public, read it with `gh api` or `git`. A write
+to such a repository needs a `credential` request and no `first_contact` request. Any other
+repository belongs to an outside party: raise a capability question with a `first_contact` request,
+and a write there also needs a `credential` request. The `gh` shim refuses nothing itself; GitHub
+answers.
+
 **Mentions.** Writing `@` before a GitHub account or team name, anywhere this run writes text
 that may reach GitHub (an issue or PR title or body, a comment, a review or review comment, a
 commit message, and every field of your result that the scheduler posts, such as a question or a
