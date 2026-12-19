@@ -4,7 +4,15 @@ import { chromium } from "playwright-core";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ConsoleState } from "../src/shared/api/types.ts";
-import { fixAfterRedVerify, noRunningStage, snapshot } from "./fixtures.ts";
+import {
+  blockedEndedIdle,
+  blockedFive,
+  blockedThree,
+  fixAfterRedVerify,
+  LONG_PATH,
+  noRunningStage,
+  snapshot,
+} from "./fixtures.ts";
 
 // The built app in a real browser at the design's three viewports (390x844, 820x1180, 1440x900), with the API faked.
 const dist = join(import.meta.dirname, "..", "dist");
@@ -136,5 +144,51 @@ describe.each(VIEWPORTS)("$name ($width px)", ({ width, height }) => {
     expect(await caption.textContent()).toBe("question-check");
     expect(await page.locator(".c-current .c-stages").getAttribute("aria-label")).toBe("Stage: question-check");
     await page.close();
+  }, 60_000);
+
+  it("places Blocked PRs after Up next and before the tiles and keeps the layout rules (spec 314 AC-1, AC-6)", async () => {
+    for (const [snap, count] of [
+      [blockedThree, 3],
+      [blockedFive, 5],
+      [blockedEndedIdle, 2],
+    ] as const) {
+      const page = await open(width, height, "/", snap);
+      const check = async (shown: number) => {
+        const got = await page.evaluate(() => {
+          const names = [...document.querySelectorAll(".c-home section")].map((el) => {
+            const id = el.getAttribute("aria-labelledby");
+            return el.getAttribute("aria-label") ?? document.getElementById(id ?? "")?.textContent;
+          });
+          const root = document.querySelector<HTMLElement>(".c-blocked") as HTMLElement;
+          return {
+            names,
+            entries: root.querySelectorAll("li").length,
+            text: root.textContent ?? "",
+            wide: document.documentElement.scrollWidth <= window.innerWidth,
+            small: [...root.querySelectorAll<HTMLElement>("*")]
+              .filter((el) => !el.closest("svg") && Number.parseFloat(getComputedStyle(el).fontSize) < 14)
+              .map((el) => el.tagName),
+            targets: [...root.querySelectorAll<HTMLElement>("a, button")]
+              .map((el) => el.getBoundingClientRect())
+              .filter((r) => r.width < 44 || r.height < 44).length,
+            // Nothing is cut off: no element hides what overflows it.
+            cut: [...root.querySelectorAll<HTMLElement>("*")].filter(
+              (el) => !el.closest("svg") && getComputedStyle(el).overflow !== "visible",
+            ).length,
+          };
+        });
+        expect(got.names).toEqual(["Running now", "Up next", "Blocked PRs", "Stats"]);
+        expect(got.entries).toBe(shown);
+        if (count > 2) expect(got.text).toContain(LONG_PATH);
+        expect(got).toMatchObject({ wide: true, small: [], cut: 0 });
+        if (width < 720) expect(got.targets).toBe(0);
+      };
+      await check(Math.min(count, 3));
+      if (count > 3) {
+        await page.getByRole("button", { name: `Show all ${count}` }).click();
+        await check(count);
+      }
+      await page.close();
+    }
   }, 60_000);
 });
