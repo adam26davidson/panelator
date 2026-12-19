@@ -120,7 +120,8 @@ standard-tier work and launches exempt from planning can still meet a limit.
   reading rule-2 books nor adopting the new comparison bumps the book's
   rule version or clears samples again.
 
-- AC-4. **Preserve the launch contract and recovery from low samples.**
+- AC-4. Amended by [306-deferred-stage-runs-on-its-fallback](../306-deferred-stage-runs-on-its-fallback/spec.md) AC-1: a launch the plan would defer runs on the model a known session limit would move it to, and is deferred as below only when that routing gives none (AC-3 there).
+  **Preserve the launch contract and recovery from low samples.**
   Given a launch eligible under AC-1 and AC-2 whose total exceeds capacity,
   when it is deferred, then it waits to the existing window end and records
   the same deferred key once per stage of an issue or agent per window.
