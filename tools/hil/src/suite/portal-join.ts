@@ -163,8 +163,8 @@ export async function joinSteps(board: Board, start: number, facts: Facts, enter
   const joinFrom = board.lines().length;
   // AC-7 (d): the board's side ends at the first status line after the activation's end, so it is marked before the probe.
   let activationEnd: number | undefined;
-  entered("join"); // the scan and the activation
-  const held = await joinPortalHeld({ ...deps, activationEnded: async () => {
+  entered("scan");
+  const held = await joinPortalHeld({ ...deps, scanned: () => entered("join"), activationEnded: async () => {
     await board.drain();
     activationEnd = board.lines().length;
   } }, name, password);
@@ -199,7 +199,7 @@ export async function portalPages(board: Board, deps: Deps, facts: Facts, entere
   const address = await portalAddress(deps);
   if (address === null) throw new StepError("address", "the portal interface holds no IPv4 address in 192.168.4.0/24, so no request was made");
   entered("page");
-  const out = await (board.requests ?? portalRequests)({ localAddress: address, seconds: board.config.timeouts_s.portal });
+  const out = await (board.requests ?? portalRequests)({ localAddress: address, seconds: board.config.timeouts_s.portal, redirecting: () => entered("redirect") });
   facts.page = out.page.status;
   facts.redirect = out.redirect.status;
   if (out.page.failed.length > 0) throw new StepError("page", `GET / failed: ${out.page.failed.join(", ")}`);
