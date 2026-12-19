@@ -616,6 +616,14 @@ static void test_page_message_and_done(void) {
     TEST_ASSERT_EQUAL_STRING("", buf); \
   } while (0)
 
+static void test_filler_rate_in_force(void) {
+  static const uint32_t built[] = {0U, 5U, 100U};
+  for (size_t i = 0; i < sizeof built / sizeof built[0]; i++) {
+    TEST_ASSERT_EQUAL_UINT32(built[i], pc_net_up_rate(PC_NET_TRUST_CA, built[i]));
+    TEST_ASSERT_EQUAL_UINT32(0U, pc_net_up_rate(PC_NET_TRUST_BUNDLE, built[i]));
+  }
+}
+
 static void test_trust_in_the_net_line(void) {
   static pc_net_url_t url;
   const pc_net_values_t no_ca = {"net", "", "wss://host.example:8443/relay", NULL};
@@ -769,6 +777,7 @@ int main(void) {
   RUN_TEST(test_page_escape_function);
   RUN_TEST(test_page_size);
   RUN_TEST(test_page_message_and_done);
+  RUN_TEST(test_filler_rate_in_force);
   RUN_TEST(test_trust_in_the_net_line);
   RUN_TEST(test_every_formatter);
   RUN_TEST(test_fingerprint_is_the_first_16_hex_of_the_sha256);
