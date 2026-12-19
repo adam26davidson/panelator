@@ -38,6 +38,8 @@ interface Over {
   relay?: boolean;
   boot?: (lines: string[]) => string[];
   frameAtStart?: boolean;
+  noDump?: boolean;
+  requests?: { page: string[]; redirect: string[] };
 }
 
 /** portal-join's result given, then the test alone, on the boot its write-back brought up. */
@@ -45,6 +47,11 @@ async function scenario(over: Over = {}) {
   const portal = provisioning(SHA).portal.filter((l) => l !== "reboot");
   const r = rig([[panelLine(), ...(over.boot ? over.boot(portal) : portal)]]);
   if (over.frameAtStart === false) r.serial.frame = { width: 128, height: 64, data: new Uint8Array(128 * 64 * 3) };
+  if (over.noDump) r.serial.frame = undefined;
+  if (over.requests) {
+    const { page, redirect } = over.requests;
+    r.deps.requests = async () => ({ page: { status: 200, failed: page }, redirect: { status: 302, failed: redirect } });
+  }
   const e2e = over.e2e === null ? null : new FakeE2e(r.serial, over.e2e);
   if (e2e) r.deps.e2e = e2e;
   const nm = new FakeNm({ device: true, onPortalUp: () => r.serial.inject("panelator portal-diag client=joined aid=1 stations=1"), ...over.nm });
@@ -111,6 +118,9 @@ describe("provision-claim-push (spec 309 AC-6)", () => {
     ["boot", { boot: (l) => l.filter((x) => !x.startsWith("panelator net config=ok")) }, /write-back/],
     ["hold", { boot: (l) => l.filter((x) => !x.startsWith("panelator reset ")) }, /reset source=button/],
     ["qr", { frameAtStart: false }, /QR/],
+    ["dump", { noDump: true }, /no frame dump/],
+    ["page", { requests: { page: ["form"], redirect: [] } }, /GET \/ failed: form/],
+    ["redirect", { requests: { page: [], redirect: ["location"] } }, /generate_204 failed: location/],
     ["not-tried", { nm: { device: false } }, /no-device/],
     ["scan", { nm: { portalFrom: Infinity } }, /join failed/],
     ["join", { nm: { portalError: "activation failed" } }, /join failed/],
