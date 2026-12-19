@@ -121,10 +121,10 @@ export interface ChainState {
   correctionRefused?: boolean;
   /** Spec 060 AC-4: the block's condition while blocked; `blocks` counts this issue's blocks and is kept in the ledger. */
   blocked: { on: BlockCondition | null; since: string | null; check: string | null; main_sha: string | null; blocks: number; /** Spec 125 AC-4: the paths of a block that ended by age; the next fix input names them. */ agedPaths?: string[] | null } | null;
-  /** Spec 011 AC-1, spec 040: the branch and head a stage left when its result carried a question, one entry per branch; an entry is kept until a PR is bound on its branch or the attempt is discarded. */
-  /** Spec 053: `carried` is the failure reason of an implement run that stopped before it finished; the entry is that run's work, not a question's hold. */
   /** Spec 065 AC-1, AC-2: the spec and ADR numbers the scheduler reserved for this chain's next runs; null when none. */
   reserved: { spec: number | null; adr: number | null };
+  /** Spec 011 AC-1, spec 040: the branch and head a stage left when its result carried a question, one entry per branch; an entry is kept until a PR is bound on its branch or the attempt is discarded.
+   * Spec 053: `carried` is the failure reason of an implement run that stopped before it finished; the entry is that run's work, not a question's hold. */
   heldWork: { branch: string; head: string; carried?: string; /** Spec 113: the closed PR whose work this hold carries. */ pr?: number }[];
   /** Spec 113: the PRs an abandonment closed, kept in the ledger for a retried chain. */
   closedWork: ClosedWork[];

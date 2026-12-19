@@ -735,7 +735,6 @@ async function dropStrayPr(deps: DriverDeps, claim: Claim, prNumber: number): Pr
   }
 }
 
-/** Whether `branch` exists on origin (a live lookup, not the tracking ref). */
 /** Whether `branch` exists on origin (a live lookup, not the tracking ref); null when the lookup failed. */
 async function pushedBranch(worktree: string, branch: string): Promise<boolean | null> {
   try {

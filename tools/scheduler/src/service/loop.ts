@@ -543,10 +543,6 @@ export class Scheduler {
     return false;
   }
 
-  /**
-   * AC-15 from the record marked `resuming`; each step is guarded, so a resume a crash interrupted is finished here
-   * with one claim and one `answered` line. The chain's first step applies the `answered` event.
-   */
   /** Open bot issues raised by the findings filer for a missing App permission (spec 014 AC-8), refreshed each tick. */
   #capabilityIssues = new Set<number>();
   /**
@@ -593,6 +589,10 @@ export class Scheduler {
     d.serviceLog.write({ kind: "capability-answered", issue: rec.issue, question_id: questionId });
   }
 
+  /**
+   * AC-15 from the record marked `resuming`; each step is guarded, so a resume a crash interrupted is finished here
+   * with one claim and one `answered` line. The chain's first step applies the `answered` event.
+   */
   async #resume(rec: PausedRecord, info: TickInfo): Promise<void> {
     const d = this.#deps;
     if (rec.question_comment_id === null || rec.answer === null || rec.reply_comment_id === null) throw new Error("resuming record without its question or reply");
