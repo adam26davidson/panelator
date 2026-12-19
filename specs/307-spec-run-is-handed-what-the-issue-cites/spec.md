@@ -40,17 +40,19 @@ Children line without printing that section.
   design. The commands that did this returned 13,000 to 77,000 characters a
   run (median 34,000, an upper bound, since one command often mixes a rule
   with a subject file), about a third of everything read.
-- What the specs used was the subject: the files the fix changes and their
-  tests, the criteria of the two to six specs each one amends, and the last
-  lines of the parent's Children.
+- What the specs used was mostly the subject: the files the fix changes and
+  their tests, the criteria of the two to six specs each one amends, and the
+  last lines of the parent's Children. In the five runs the issue names, 62%
+  to 91% of the characters of the subject files opened are in files the
+  written spec names (reading.md section 3).
 
 **What this does to the cost.** Reading is the smaller part. Of the median
-run's $3.46, about $1.24 is output, about $0.85 is that output written back
-to the cache, $0.31 is the first turn (the harness's context and the 37 KB
-prompt), about $0.45 is tool results written to the cache, and about $0.57
+run's $3.46, about $1.32 is output, up to $0.53 is that output written back
+to the cache, $0.33 is the first turn (the harness's context and the 37 KB
+prompt), about $0.79 is tool results written to the cache, and about $0.39
 is cache reads over 17 to 34 turns. reading.md estimates that this spec
-saves $0.3 to $0.6 a run, three to five turns included, and brings the
-median to about $2.9 to $3.1. It does not show the issue's measure (under
+saves $0.4 to $0.7 a run, three to five turns included, and brings the
+median to about $2.8 to $3.1. It does not show the issue's measure (under
 $2) reached. Section 5 says how the measure is read and what a miss means.
 No figure is adjusted to make the measure pass.
 
@@ -172,11 +174,19 @@ sensitive paths, the correction track and a design's breakdown, with the
 profile text, hold everything about a spec's form; that the run therefore
 opens neither `specs/README.md`, nor the specs that define the form (001
 section 10, 039, 196 and 200), nor another spec as a model of the form; and
-that another spec is opened for what it asks. So that this is true, the new
-text also holds the two rules of `specs/README.md` the prompt lacks today:
-a bug, debt, dependency or tooling spec may name a top design as its parent
-directly, and a spec that would contradict its parent is a change to the
-parent first.
+that another spec is opened for what it asks. It says that this takes precedence
+over the profile text's pointer to `specs/README.md` and spec 001 section 10.
+So that this is true, the new text also holds the three rules of
+`specs/README.md` the prompt lacks today:
+
+- a bug, debt, dependency or tooling spec may name a top design as its parent
+  directly;
+- a spec that would contradict its parent is a change to the parent first;
+- the UI design section of a `web-ui` or `widget` spec that needs a design
+  decision holds the line `Screens: <name>, <name>`, naming each screen, and
+  the flow diagram, the artifact for each screen and state (a catalogue story
+  or a token prototype in `design/`, which the design stage renders), the
+  component mapping and the interaction notes.
 
 AC-9. **The parent's Children line.** Given `agents/stages/spec.md`, then
 the new text says that the run adds its bullet to the parent's `## Children`
@@ -291,16 +301,20 @@ the share of spec runs that open `agents/sensitive-paths.txt` or
 `specs/README.md`, or list `specs/` (from each run's `events.jsonl`), which
 this spec should bring from sixteen in sixteen to near none; and the share
 of spec PRs whose first review returns `changes_requested`, which was 4 of
-16 on 2026-12-18 and must not be higher.
+16 on 2026-12-18 and must not be higher. The median characters of tool
+results a run (about 112,000 on 2026-12-18) is read with them, since the
+subject reading is the part this spec does not target.
 
-The build is done when the criteria pass. reading.md expects a median near
-$3, so a median between $2 and $3.1 with the second figure near none means
-the change did what reading can do. What is left is then the run's output
-(its reasoning at `effort: high`, about 70% of the output tokens, and the
-spec's own text) and the first turn. That is a finding for the strong-tier
-design, whose section 3 names the stage's effort and model as the
-maintainer's question. It is not a reason to cut the spec's reading of its
-subject, its sections or its search for tests.
+The build is done when the criteria pass. reading.md expects a median of
+about $2.8 to $3.1, so a median in that range or below it, with the second
+figure near none, means the lookups' saving was made. A median still over $2
+is then a finding for the strong-tier design, with three parts named: the
+output and writing it back (about $1.85; reasoning at `effort: high` is about
+70% of the output tokens), the first turn ($0.33), and the subject reading
+(about $0.6, taken again from the runs' events). The design's section 3 names
+the stage's effort and model as the maintainer's question. The subject
+reading is for that finding to weigh; this spec does not cut it, and a miss is
+no reason to cut the spec's sections or its search for tests.
 
 ## 6. Open decisions
 
