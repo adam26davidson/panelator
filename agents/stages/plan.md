@@ -66,6 +66,27 @@ in section 4. A glob in the spec's interfaces and files section (for example
 `tools/scheduler/test/e2e-*.test.ts`) lists nothing, so a sensitive file that only a glob there
 covers is not covered and is a `spec_gap` as this describes.
 
+The spec's interfaces and files section as the scope gate reads it, with each entry's state in
+this issue's worktree:
+{{listed_paths}}
+And this is the whole list of sensitive paths:
+{{sensitive_globs}}
+In a glob, `dir/` matches everything under `dir`, `*` matches within a segment and `**`
+across segments. A file is covered when it is on the first list or under a directory on it
+that ends in `/`; a file that matches a glob and is not covered is the `spec_gap` the
+paragraph above describes. These two lists are all the plan needs for that judgement, so it
+does not open `agents/sensitive-paths.txt`, the scheduler's scope gate or spec parser, or
+another spec, to learn how the section is read.
+
+The text under `Spec:` is the whole spec file as it is on `main`, and the plan does not open
+that file. Begin with the listed files the tasks will change, opening them together in the
+first turn; then search for what the change can break (callers, and tests that assert what a
+criterion changes). The byte counts say what opening a file whole costs; in a large file,
+search for the names the criteria use and read those ranges. None of this limits the plan's
+judgement: a file the spec's work changes, or that a criterion names, is read wherever it
+lies, the scheduler's own sources and the stage prompts included; and a spec that cannot be
+built as written is still a `spec_gap`.
+
 Set `domain` to the profile the implement, fix and review stages run
 under, by where the work lies: `web-ui` for `web/`, `widget` for
 `widgets/` and `sdk/`, `firmware` for `firmware/`, and `backend` for
@@ -76,6 +97,11 @@ implementation profile fails with `profile not available`; that is
 intended, so do not put work that belongs to another domain under
 `backend` to avoid it. If the spec cannot be implemented as written, set verdict to spec_gap and
 list precise questions; the spec stage answers them. Do not guess past a gap in the spec.
+
+The rule above and the files the tasks list settle the domain. A profile's content, whether
+the design stage runs (the driver reads that from the spec's UI design section) and which
+checks a diff runs do not depend on anything the plan can find, so the plan opens nothing
+under `agents/profiles/`, `tools/scheduler/` or `tools/test-affected/` for the domain's sake.
 
 **The correction track (spec 200).** When the issue body has the line `Track: correction`,
 the issue was filed as a correction of the spec its `Spec:` line names, to land as one

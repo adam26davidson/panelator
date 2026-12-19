@@ -137,6 +137,12 @@
     },
     "pr_diff_path": {
       "type": "string"
+    },
+    "listed_paths": {
+      "type": "string"
+    },
+    "sensitive_globs": {
+      "type": "string"
     }
   }
 }
