@@ -52,7 +52,8 @@ if [ -n "$extra_ca" ]; then
   [ -f "$extra_ca" ] || bad_ca "name a file"
   [ "$(wc -c <"$extra_ca")" -le 2048 ] || bad_ca "be at most 2048 bytes"
   [ "$(grep -c -e '^-----BEGIN .*CERTIFICATE-----' "$extra_ca" || true)" = 1 ] || bad_ca "hold exactly one PEM certificate"
-  openssl x509 -in "$extra_ca" -noout -text 2>/dev/null | grep -q 'CA:TRUE' ||
+  # The extension alone, not the whole text: a subject or another field may hold these words.
+  openssl x509 -in "$extra_ca" -noout -ext basicConstraints 2>/dev/null | grep -q '^[[:space:]]*CA:TRUE' ||
     bad_ca "be a PEM certificate with basicConstraints CA:TRUE"
 fi
 # The image's default backend (spec 235 AC-9): refused before the build when the portal's rule for the backend field

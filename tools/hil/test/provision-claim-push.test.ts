@@ -83,7 +83,9 @@ describe("provision-claim-push (spec 309 AC-6)", () => {
     expect(message).toContain("frame=equal");
     expect(message).toContain("unix_ms=0 offset_s=0");
     expect(message).toMatch(/frame sha256 [0-9a-f]{64}/);
-    for (const step of ["rig-ca", "backend", "boot", "hold", "dump", "qr", "join", "submit", "connect", "code", "login", "claim", "screen", "frame", "secret"]) expect(message).toContain(`${step}=`);
+    for (const step of ["rig-ca", "backend", "boot", "hold", "dump", "qr", "not-tried", "scan", "join", "address", "page", "redirect", "submit", "connect", "code", "login", "claim", "screen", "frame", "secret", "cleanup"]) {
+      expect(message).toMatch(new RegExp(`[ :]${step}=\\d+ ms`));
+    }
     expect(e2e!.submitted).toEqual([{ ssid: NET.ssid, pass: NET.psk, backend: `https://${NET.host}:${NET.port}` }]);
     expect(e2e!.requests.map((q) => `${q.method} ${q.path}`)).toEqual([
       "POST /api/v0/auth/email", "POST /api/v0/auth/email/verify", "POST /api/v0/boards/claim", "GET /api/v0/boards",
@@ -142,6 +144,8 @@ describe("provision-claim-push (spec 309 AC-6)", () => {
     ["claim", { e2e: { boards: [{ name: "HIL board" }, { name: "other" }] } }, /holds 2 boards/],
     ["screen", { e2e: { applyLines: appliedLines(5) } }, /tx=0/],
     ["screen", { e2e: { applyLines: [] } }, /state=applied/],
+    ["screen", { e2e: { applyLines: [...appliedLines().filter((l) => !l.startsWith("panelator screen ")), ...appliedLines().filter((l) => l.startsWith("panelator screen "))] } }, /no status line says setup=none/],
+    ["connect", { e2e: { connectLines: [...CONNECT_LINES.slice(1), CONNECT_LINES[0]!] } }, /claim state=code/],
     ["frame", { e2e: { golden: { width: 128, height: 64, data: new Uint8Array(128 * 64 * 3) } } }, /first at 0,0 board #c80000 host #000000; \d+ pixel\(s\) differ; unix_ms=0 offset_s=0/],
     ["secret", { e2e: { applyLines: [`panelator note ${CLAIM_CODE}`, ...appliedLines()] } }, /claim code/],
     ["cleanup", { e2e: { cleanupLeft: ["the certificate directory"] } }, /certificate directory/],
@@ -157,6 +161,31 @@ describe("provision-claim-push (spec 309 AC-6)", () => {
     expect(e2e!.log).toContain("cleanup");
     if (e2e!.log.includes("start") && !over.e2e?.backendFails) expect(e2e!.log).toContain("stop");
     if (step === "frame") expect(e2e!.kept).toHaveLength(1);
+  });
+
+  it.each([
+    ["the claim code", `panelator note ${CLAIM_CODE}`, /claim code/],
+    ["the portal's password", `panelator note ${PORTAL_PASSWORD}`, /portal's password/],
+    ["the rig's network name in a driver line", `W (9) wifi:ssid ${NET.ssid}`, /rig's network name/],
+  ])("finds %s when the board printed it while the host drew its frame", async (_what, line, why) => {
+    const portal = provisioning(SHA).portal.filter((l) => l !== "reboot");
+    const r = rig([[panelLine(), ...portal]]);
+    const e2e = new FakeE2e(r.serial);
+    const hostFrame = e2e.hostFrame.bind(e2e);
+    e2e.hostFrame = async (scene) => {
+      r.serial.inject(line);
+      return hostFrame(scene);
+    };
+    r.deps.e2e = e2e;
+    r.deps.tests = [{ name: "portal-join", async run(board) {
+      await board.waitForLine(/panelator panel /, 100);
+      results.set(board, new Map([["portal-join", "pass"]]));
+      return { status: "pass" };
+    } }, provisionClaimPush];
+    const result = await runHil({ kind: "pr", sha: SHA, runId: 9, buildDir: makeBuild() }, r.deps);
+    safe(result);
+    expect(result.tests[1]!.message).toMatch(/^secret: /);
+    expect(result.tests[1]!.message).toMatch(why);
   });
 
   it("asks for the code's frame again when the first is of another screen", async () => {

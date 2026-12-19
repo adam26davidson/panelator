@@ -1,25 +1,122 @@
 # 2026-12-19: `provision-claim-push` on the rig (spec 309, issue #1222)
 
-## The first full run: not yet recorded
+## The first full run: run 50503639251
 
-**No passing `hil` run of this pull request had reported when this was last written**, so AC-12's record is missing: the
-passing run's id and head, the time of each step, the board's lines of each step, and the frame compared (size, `unix_ms`,
-`offset_s`, `sha256`). No stage waits for the checks of its own push. A later stage run on the pull request that finds a
-passing run of its starting head, or of an earlier head, writes it up here. The run's message holds each of those values
-for a pass.
+`hil` run 50503639251 of pull request #1336, head `dfdcf23b08dd7aa4b55bf33f3a3cc81702bbdf6b`: passed, with
+`provision-claim-push` passing (not skipped) and every test before it passing, `portal-screen` and `portal-join` among
+them. The head is an earlier one of the pull request. Later commits changed the harness's checks and step timing, and
+`build.sh`'s test of a CA.
 
-The rig has no panel: the frame compared will be the frame the firmware composed, read over USB by the frame dump. Nothing
-is checked by eye.
+### The time of each step
+
+| Step | ms | Step | ms |
+| --- | --- | --- | --- |
+| `rig-ca` | 53 | `submit` | 10182 |
+| `backend` | 4914 | `connect` | 19 |
+| `boot` | 18672 | `code` | 3821 |
+| `hold` | 11012 | `login` | 43 |
+| `dump` | 4661 | `claim` | 301 |
+| `qr` | 153 | `screen` | 511 |
+| `not-tried` | 69 | `frame` | 5812 |
+| `join` | 6840 | `secret` | 1 |
+| `address` | 71 | `cleanup` | 525 |
+| `page` | 24 | | |
+
+That head timed no `scan` and no `redirect` of its own: its `join` holds the scan and the activation, and its `page` holds
+both requests. The harness now times the two apart.
+
+### The board's lines
+
+From the run's published console. Its middle is cut there, so no line of this test's hold (the BOOT button and the reset
+it makes) is published; the lines begin with the boot the hold led to. `address`, `page` and `redirect` make the board
+print no line. Frame dumps are withheld.
+
+`boot`, `hold`:
+
+```
+panelator boot sha=dfdcf23b08dd7aa4b55bf33f3a3cc81702bbdf6b idf=v5.5.6 flash_mb=16 psram_mb=8 reset=sw
+panelator screen source=boot state=none
+panelator identity state=created key=13035c3ffc8ba0ee
+panelator net config=missing
+```
+
+`dump`, `qr`:
+
+```
+panelator portal state=up ssid=panelator-9ccd
+panelator setup screen=portal
+panelator frame-dump id=1 (withheld)
+```
+
+`scan`, `join`:
+
+```
+panelator portal-diag client=joined aid=1 stations=1
+```
+
+`submit`:
+
+```
+panelator portal state=done
+panelator net config=ok host=<host> port=8443 path=/relay up_rate=0 up_size=64 max_down=65536 trust=bundle
+panelator setup screen=none
+```
+
+`connect`:
+
+```
+panelator relay state=connected attempt=1 ms=808
+panelator auth key=13035c3ffc8ba0ee bytes=209
+panelator claim state=code
+panelator setup screen=code
+```
+
+`code`, `login` (the board prints nothing for the login):
+
+```
+panelator frame-dump id=2 (withheld)
+```
+
+`claim`:
+
+```
+panelator claim state=claimed
+panelator setup screen=claimed
+```
+
+`screen`:
+
+```
+panelator setup screen=none
+panelator screen source=push state=applied placements=1 bytes=161 sha256=57d99bb18396200715e0eef8ffa2083a9ac54e0ba20b6ad9a6e584a97440f7cd stored=1
+panelator status sha=dfdcf23b08dd7aa4b55bf33f3a3cc81702bbdf6b uptime_s=36 resets=0 free_heap=6730179 free_psram=6705232 frames=1767 late=39 fps=59.52 frame_us_max=60707 frame_us_avg=1161 widgets_us_max=2834 compose_us_max=2075 overruns=0 stopped=0 present_us_max=15143 flip_us_max=15596 net=up connects=1 rx=5 rx_bytes=340 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0 screen=config pushes=1 push_refused=0 rx_unknown=0 setup=none msg_refused=0 clock=set unix_s=1797696020 utc_offset_s=0
+```
+
+`frame`:
+
+```
+panelator frame-dump id=3 (withheld)
+```
+
+### The frame compared
+
+The board's frame equalled the test host's (`frame=equal`): 128x64, `unix_ms=1797696022679`, `offset_s=0`, `sha256`
+`3953fdcdefd3ca5bb261e1487246dad1375eca1b3847e4ef908dd03cd12f5240`.
+
+The rig has no panel: this is the frame the firmware composed, read over USB by the frame dump. Nothing is checked by eye.
 
 ## Checked on the runner's host without the board
 
 - `rig-ca`: the key in `~/.config/panelator-hil/rig-ca/` is the committed certificate's.
-- The backend runner with the real `panelator-backend` and Postgres in Docker, on `127.0.0.1`: `serve` listened with the
+- The backend runner with the real `panelator-backend` and Postgres in Docker, on loopback: `serve` listened with the
   checkout's `widgets/`, the email login signed in, a claim of an unknown code was refused as `not_found`, the account had
   no board, and nothing was left behind.
 - `panelator-test-host run` drew a 128x64 frame of `tools/hil/screens/clock.json` with the `clock.wasm` of the firmware build.
 
 The board's side (the form, the join, the claim, the push and the frame) is checked by the `hil` run only.
+
+Runs 50501898163 (head `41231311500f7a07c64f02fd8fdf9a87d86c97f3`) and 50503639251 passed. The one failed run is below; the review's
+findings on the harness and `build.sh` came from reading the code, not from a run.
 
 ## Defects found
 
