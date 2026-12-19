@@ -238,6 +238,11 @@ describe('the reflection agents (spec 028 AC-1 to AC-3)', () => {
     expect(r['charter-reflection']).toMatchObject({ trigger: { schedule: '7d' }, bounds, actions: ['set_parameter', 'pause_agent', 'resume_agent', 'run_agent'] });
     expect(r['meta-reflection']).toMatchObject({ trigger: { schedule: '30d' }, bounds, actions: [] });
   });
+  it('the charter prompt judges the console from the input (spec 324 AC-5)', () => {
+    const body = r['charter-reflection']!.prompt.replace(/\s+/g, ' ');
+    expect(body).not.toContain('does not exist');
+    for (const w of ['console_available', '`console`', '`url`', 'deployed_commit', 'main_commit', 'behind_main', 'last_check_at', 'last_check_ok', 'tests included', 'no client id', 'failed check', 'existing_issue', '`parameters`']) expect(body).toContain(w);
+  });
   it('every prompt renders and forbids posting to GitHub', () => {
     for (const n of ['delivery-reflection', 'charter-reflection', 'meta-reflection']) {
       const out = renderStandingPrompt(r[n]!.prompt, { agent: n, events: '{}', parameters: '{}', profile_instructions: '', since: 'x', result_path: '/r.json' });

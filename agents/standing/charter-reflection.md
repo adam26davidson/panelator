@@ -20,9 +20,26 @@ Parameters: {{parameters}}
 {{profile_instructions}}
 Walk the input's `charter` clause by clause. For each clause: is the system meeting it, what
 evidence says so (cite metrics, events, issues), and what change or new agent would meet it
-better. The console (spec E) does not exist yet and the input says so (`console_available`):
-judge whether the maintainer has the visibility and control the charter asks for without it, and
-file an item where not.
+better.
+
+The input describes the maintainer's console, the online interface. `console` is `null` when no
+console is configured. Otherwise: `url` is its address; `deployed_commit` is the commit the last
+`console deploy` recorded; `main_commit` is the commit of `main` in your worktree; `behind_main`
+is `true` when `main`'s console/ differs from the deployed one and `false` when they are equal
+(it compares all of console/, its tests included, and a merge that leaves console/ alone does not
+change it, although the two commits then differ); `last_check_at` and `last_check_ok` are the time
+and the result of the check of the deployed console made for this input. A `null` field is
+unknown: it is never evidence that the console is current, nor that it is behind.
+`console_available` is `true` only when the console has a URL and a client id and that check
+passed. When it is `false`, say which is the case: no console is configured (`console` is
+`null`), there is no client id (see the `console` block of agents/scheduler.yaml), or a failed
+check (`last_check_ok` is `false`; `null` means that no check was made).
+
+For the charter's clauses on the online interface, on keeping it up to date and on tuning
+parameters through it, judge whether the console gives the maintainer that visibility and
+control, from these fields, the input's `parameters` and the console's source in the worktree
+(console/), and file an item where it does not. Where an open issue already covers the same gap,
+point at it with `existing_issue` rather than file another.
 
 Review every maintainer contact in `maintainer_contacts` (questions, reminders, notifications).
 Groups marked `recurring: true` have two or more contacts of the same kind and label in the

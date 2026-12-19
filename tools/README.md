@@ -277,6 +277,9 @@ permission set (added to its inline policy) so the pipeline can deploy, check an
   a `ROLLBACK_COMPLETE` stack before it deploys.
   A deploy that stops before `cloudformation deploy` (for example a refused `describe-stacks` or a failed delete of a
   `ROLLBACK_COMPLETE` stack) releases the reservations that run made and leaves those open before it as they were.
+  A deploy that runs to its end records the deployed commit in `console/deploy.json` in the state directory; one made
+  with uncommitted changes under console/ records none. The charter reflection's input reads that record and runs the
+  check below against the `console` block's URL. `deployed_commit` is unknown until a deploy has recorded it.
 - `panelator-scheduler console check [--url <url>] [--client-id <id>]` (each defaulting to the block's value) checks a
   deployed console: the site answers with HTML, `/state` is refused without a session, a push with the API key is taken,
   the pending changes are listed (none is applied) and sign-in redirects to GitHub with the client id (or answers 503
