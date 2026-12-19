@@ -315,6 +315,56 @@ it("keeps the 20 longest gaps (spec 181 AC-2)", async () => {
   expect(input.service_log_summary.omitted).toEqual({ "tick:gap": 264 });
 });
 
+it("tells the agent to judge a full volume by bytes and by held (spec 323 AC-7)", () => {
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  for (const said of [
+    "bytes when `free_bytes` is, inodes when `free_inodes` is",
+    "Read `usage.change` first: growth elsewhere on the volume points outside the state directory (Docker's images and layers, another program, a deleted file still held open), and growth in the state directory points at `largest` and `files`.",
+    "Only a worktree whose `held` is `none` is a chain that did not clean up.",
+    "One that is `claim`, `paused` or `blocked` is kept on purpose and one that is `running` is in use: never call these leftovers or propose removing them by hand.",
+    "The `disk-sweep-holders` and `disk-sweep-alarm` lines of `service_log` are the timeline of a spell that is over.",
+    "at most one `sweep_volume` with `{path, age: \"urgent\"}`",
+  ]) expect(text).toContain(said);
+  expect(text).not.toContain("a worktree with no claim");
+});
+
+const measured = (pad: number) => {
+  const name = (i: number) => `${i}`.padEnd(pad, "n");
+  const five = <T>(of: (name: string) => T): T[] => [0, 1, 2, 3, 4].map((i) => of(name(i)));
+  const mtime = NOW.toISOString(), bytes = 12_345_678_901;
+  return {
+    usage: { at: mtime, free_bytes: bytes, walked_bytes: bytes, used_bytes: bytes, elsewhere_bytes: bytes, cut: true as const, change: { since: mtime, free_bytes: -bytes, walked_bytes: bytes, elsewhere_bytes: -bytes } },
+    holders: five((n) => ({ name: n, inodes: 500_000, bytes, cut: true as const, mtime })),
+    largest: five((n) => ({ name: n, bytes, cut: true as const, mtime, held: "running" as const })),
+    files: five((n) => ({ name: n, bytes, mtime })),
+  };
+};
+
+it("takes a report with the breakdown, and keeps a full-size measurement line whole (spec 323 AC-7)", async () => {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-sweep-lines-")));
+  await ensureStateDirs(paths);
+  const { usage, holders, largest, files } = measured(200);
+  await writeDiskSweep(paths, { last_at: NOW.toISOString(), volumes: [{ path: "/t", free_bytes: 1, free_inodes: 2, removed: 0, freed_inodes: 0, low_since: NOW.toISOString(), usage, holders, largest, files }] });
+  const at = new Date(NOW.getTime() - 3600_000).toISOString();
+  const head = { at, path: "/t", free_bytes: 1, free_inodes: 2 };
+  const whole = [
+    { kind: "disk-sweep-holders", ...head, usage, holders, largest, files },
+    { kind: "disk-sweep-alarm", ...head, removed: 0, usage, holders, largest, files },
+  ];
+  const long = measured(600);
+  const over = { kind: "disk-sweep-holders", ...head, ...long };
+  writeFileSync(paths.serviceLog, [...whole, over].map((r) => JSON.stringify(r) + "\n").join(""));
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+  expect(Buffer.byteLength(JSON.stringify(whole[1]))).toBeGreaterThan(2048);
+  expect(input.service_log.slice(0, 2)).toEqual(whole);
+  const json = JSON.stringify(over);
+  expect(Buffer.byteLength(json)).toBeGreaterThan(8192);
+  expect(input.service_log[2]).toEqual({ at, kind: "disk-sweep-holders", cut: { bytes: Buffer.byteLength(json), head: json.slice(0, 8192) } });
+  expect(input.service_log[2].cut!.head).toContain(`"usage":${JSON.stringify(long.usage)}`);
+  expect(input.disk_sweep?.volumes[0]).toMatchObject({ usage, largest, files, low_since: NOW.toISOString() });
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+});
+
 it("cuts a line longer than 2 KiB (spec 181 AC-2)", async () => {
   const long = { at: iso(START + 200_000), kind: "tick", errors: ["z".repeat(5000)] };
   const stopped = { at: iso(START + 300_000), kind: "stopped", reason: "r".repeat(3000) };

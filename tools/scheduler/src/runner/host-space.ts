@@ -17,12 +17,16 @@ export const STATE_WRITE_FLOOR_INODES = 100;
 /** Spec 114: a space failure is an error for which `transientCause` returns `ENOSPC`. */
 export const isSpaceFailure = (e: unknown): boolean => transientCause(e) === DISK_FULL;
 
-/** `inodes` is null when the volume reports none (btrfs), which is then not judged on inodes. */
-export type FreeSpace = { bytes: number; inodes: number | null };
+/** `inodes` is null when the volume reports none (btrfs), which is then not judged on inodes. `used` is the volume's bytes in use (spec 323 AC-4). */
+export type FreeSpace = { bytes: number; inodes: number | null; used?: number };
 
 export async function statfsFreeSpace(path: string): Promise<FreeSpace> {
   const s = await statfs(path);
-  return { bytes: Number(s.bavail) * Number(s.bsize), inodes: Number(s.files) > 0 ? Number(s.ffree) : null };
+  return {
+    bytes: Number(s.bavail) * Number(s.bsize),
+    inodes: Number(s.files) > 0 ? Number(s.ffree) : null,
+    used: (Number(s.blocks) - Number(s.bfree)) * Number(s.bsize),
+  };
 }
 
 export const underWriteFloor = (f: FreeSpace): boolean => f.bytes < STATE_WRITE_FLOOR_BYTES || (f.inodes !== null && f.inodes < STATE_WRITE_FLOOR_INODES);
