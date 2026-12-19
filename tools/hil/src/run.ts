@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LiveBoard, Log, type BoardRelay } from "./board.ts";
+import type { EndToEnd } from "./e2e.ts";
 import type { PortalRequests, RequestTarget, Run } from "./portal.ts";
 import type { BoardConfig, Mode } from "./config.ts";
 import { readFlasherArgs } from "./flasher-args.ts";
@@ -77,6 +78,8 @@ export interface RunDeps extends Hardware {
   commands?: Run;
   /** The two requests of portal-join (spec 294 AC-5); the real ones when absent. */
   requests?: (target: RequestTarget) => Promise<PortalRequests>;
+  /** What provision-claim-push reaches outside the board (spec 309 AC-5); absent, the test is skipped. */
+  e2e?: EndToEnd;
   /** Called with the finished result while the lock is still held. */
   writeResult: (result: HilResult) => void;
 }
@@ -343,6 +346,7 @@ async function flashing(
       live.relay = network?.relay;
       if (deps.commands) live.commands = deps.commands;
       if (deps.requests) live.requests = deps.requests;
+      if (deps.e2e) live.e2e = deps.e2e;
       board = live;
       for (const test of deps.tests ?? suite) {
         const [outcome, ms] = await timed(deps.clock, async () => {

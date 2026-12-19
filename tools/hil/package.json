@@ -8,6 +8,7 @@
     "hil": "node src/cli.ts",
     "restore": "node src/cli.ts restore",
     "net-config": "node src/cli.ts net-config",
+    "rig-ca": "node src/rig-ca.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "engines": { "node": ">=26" },
