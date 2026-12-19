@@ -298,6 +298,28 @@ no flow, artifact list or component mapping, and the spec gets no `design/` and 
 spec with any acceptance criterion that needs a design decision names its screens and gets the
 design stage.
 
+**Who carries out a verification.** The plan, review and question-check stages have no shell:
+they have Read, Glob and Grep, and write nothing but their result file. Only the spec, design,
+implement and fix stages can run a command. So the verification section gives the review no
+command to run (no `git`, `pnpm`, `gh`, build or script) and no check that only a command's
+output settles. Write a check that needs a command as one of these:
+
+- a test that `pnpm test` runs, so that CI's required `test` check carries it;
+- a step of a CI workflow;
+- a command for the implement stage, named there as the implement stage's, when it can be run
+  only once or only before the change (that a new test fails on `main`, for example). The
+  implement stage reports its output in the pull request's description, and the review reads
+  that report as a claim, not as evidence. So no acceptance criterion rests on such a report
+  alone: what it asks is also held by a test or is something the review can judge by reading.
+
+A check given to the review is one it does by reading. What it can read: the worktree at the
+pull request's head; the list of the files the pull request changes and the pull request's
+whole diff against its merge base with `main`, both handed to it by the scheduler; the pull
+request's description; and the conclusion of each required check. So "the diff changes only
+these paths" is a check the review makes on the list it is handed, and is written without a
+`git diff` for it to run. Where a check is not a test, say which stage carries it out. This
+holds in every mode in which you write or change a verification section.
+
 **Sensitive paths in section 4.** The scope gate admits a changed file that matches
 `agents/sensitive-paths.txt` only when the interfaces and files section of the spec on `main`
 names it, or a directory above it, as a backticked repo-relative path. Two forms count: a file,

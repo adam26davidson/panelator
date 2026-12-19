@@ -411,6 +411,26 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     ]) expect(para).toContain(p);
     expect(para).not.toContain("{{");
   });
+  it("spec.md says who carries out a verification and gives the review no command to run (spec 308 AC-3)", () => {
+    const spec = read("spec").replace(/\s+/g, " ");
+    const heading = "**Who carries out a verification.**";
+    const at = ["**The spec's field set.**", heading, "**Sensitive paths in section 4.**"].map((h) => spec.indexOf(h));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(spec.split(heading).length - 1).toBe(1);
+    const para = spec.slice(at[1], at[2]);
+    for (const p of [
+      "The plan, review and question-check stages have no shell",
+      "Only the spec, design, implement and fix stages can run a command",
+      "gives the review no command to run",
+      "a test that `pnpm test` runs",
+      "a step of a CI workflow",
+      "as a claim, not as evidence",
+      "A check given to the review is one it does by reading",
+      "say which stage carries it out",
+    ]) expect(para).toContain(p);
+    expect(para).not.toContain("{{");
+  });
   it("spec.md, the spec review criteria and specs/README.md state when a UI-domain spec says `Screens: none` (spec 273 AC-8)", () => {
     const flat = (t: string) => t.replace(/\s+/g, " ");
     const criteriaRaw = readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8");
