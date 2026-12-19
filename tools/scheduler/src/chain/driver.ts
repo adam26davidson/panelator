@@ -34,6 +34,7 @@ import { buildSelectContext } from "../shortlist/fetch.ts";
 import { specPathFromIssueBody, trackFromIssueBody, withSpecPath } from "../spec/link.ts";
 import { correctionCheck, enterCorrectionTrack, leaveCorrectionTrack } from "./correction.ts";
 import { parseChildEntries, parseSpec } from "../spec/parse.ts";
+import { listedPathsText, sensitiveGlobsText } from "../stages/plan-input.ts";
 import type { StageInput } from "../stages/prompt.ts";
 import { listClaims, removeClaim, writeClaim, type Claim } from "../state/claims.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
@@ -1256,6 +1257,11 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   const checkAnswers = stage === "question-check" ? await issueAnswers(deps, claim.issue) : undefined;
   const answered = stage === "review" ? await answeredQuestions(deps, claim.issue, claim.worktree) : checkAnswers?.answered;
   const input = await buildInput(deps, claim, issue.title, issue.body, specText, ci, answered, checkAnswers?.reported);
+  // Spec 305 AC-1, AC-2, AC-4: the plan alone, from the spec text and globs the scope gate is given.
+  if (stage === "plan") {
+    input.listed_paths = listedPathsText(specText, claim.worktree);
+    input.sensitive_globs = sensitiveGlobsText(sensitiveGlobs);
+  }
   if (input.pr && prBody !== undefined) input.pr.body = prBody;
   input.pr_files = prFiles;
   // Spec 228 AC-4, AC-5: a normal review of a pull request already reviewed gets the earlier record and the diff since.
