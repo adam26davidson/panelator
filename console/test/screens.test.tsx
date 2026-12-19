@@ -2,7 +2,19 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { SignInRefused } from "../src/pages/sign-in/SignIn.tsx";
-import { emptySnapshot, fixAfterRedVerify, mergeAfterFix, noRunningStage, snapshot } from "./fixtures.ts";
+import type { ConsoleState } from "../src/shared/api/types.ts";
+import {
+  blockedEndedIdle,
+  blockedFive,
+  blockedNone,
+  blockedThree,
+  emptySnapshot,
+  fixAfterRedVerify,
+  LONG_PATH,
+  mergeAfterFix,
+  noRunningStage,
+  snapshot,
+} from "./fixtures.ts";
 import { makeNet, mount } from "./harness.tsx";
 
 afterEach(cleanup);
@@ -439,5 +451,120 @@ describe("Parameters", () => {
         .getByRole("button", { name: "Auto" })
         .hasAttribute("disabled"),
     ).toBe(true);
+  });
+});
+
+describe("Home: Blocked PRs (spec 314)", () => {
+  const home = async (snap: ConsoleState) => {
+    const net = makeNet({ snapshot: snap });
+    mount("/", net);
+    await heading("Home");
+    return net;
+  };
+  const section = () => screen.getByRole("region", { name: "Blocked PRs" });
+  const entries = () => [...section().querySelectorAll("li")];
+  const issues = () => entries().map((li) => within(li).getAllByRole("link")[0].textContent?.trim());
+
+  it.each([
+    ["claims running", blockedThree],
+    ["no claim running", { ...blockedThree, current: [] }],
+  ])("lists them in the snapshot's order with the count, with %s (AC-1)", async (_, snap) => {
+    await home(snap);
+    expect(within(section()).getByRole("heading", { level: 2, name: "Blocked PRs" })).toBeTruthy();
+    expect(section().querySelector(".c-section-head .c-badge")?.textContent).toBe("3");
+    expect(issues()).toEqual(["#92", "#95", "#103"]);
+    const after = (name: string) => screen.getByRole("region", { name }).compareDocumentPosition(section());
+    for (const name of ["Running now", "Up next"]) expect(after(name)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(after("Stats")).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+  });
+
+  it.each([
+    ["an empty list", blockedNone],
+    ["no list", snapshot],
+  ])("has no section with %s (AC-2)", async (_, snap) => {
+    await home(snap);
+    expect(screen.queryByRole("heading", { name: "Blocked PRs" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Blocked PRs" })).toBeNull();
+  });
+
+  it("says what each waits for, since when and how often, with both links (AC-3)", async () => {
+    await home(blockedThree);
+    const [check, paths, board] = entries();
+    expect(within(check).getByRole("heading", { name: "Keep the last good widget frame" })).toBeTruthy();
+    expect(check.textContent).toContain("Waits for check test to be green on main");
+    expect(check.textContent).toContain("since 22 Nov 07:45 (3 h ago)");
+    expect(check.textContent).toContain("2 blocks on main");
+    expect(within(check).getByText("spec")).toBeTruthy();
+    const links = within(check).getAllByRole("link");
+    expect(links.map((a) => [a.textContent?.trim(), a.getAttribute("href"), a.getAttribute("target")])).toEqual([
+      ["#92", "https://github.com/adam26davidson/panelator/issues/92", "_blank"],
+      ["PR #192", "https://github.com/adam26davidson/panelator/pull/192", "_blank"],
+    ]);
+    const waits = blockedThree.blocked?.[1].waits_on;
+    expect(paths.textContent).toContain(`Waits for a change on main to ${waits}`);
+    expect(paths.textContent).toContain(LONG_PATH);
+    expect(paths.textContent).toContain("1 block on main");
+    expect(within(paths).getByText("issue")).toBeTruthy();
+    expect(board.textContent).toContain("Waits for the test board");
+    expect(board.textContent).not.toContain("on main");
+    expect(within(board).getByText("design")).toBeTruthy();
+    expect(section().textContent).not.toContain("Block ended");
+    expect(section().textContent).not.toContain("Waited");
+  });
+
+  it("says an ended block has ended, and leaves an empty title out (AC-3, AC-4)", async () => {
+    await home(blockedEndedIdle);
+    const [ended, untitled] = entries();
+    expect(ended.textContent).toContain("Waited for a change on main to ");
+    expect(ended.textContent).toContain("Block ended 5 min ago; resumes when a slot is free");
+    expect(ended.textContent).not.toContain("Waits");
+    expect(untitled.textContent).toContain("Waits for check test");
+    expect(untitled.textContent).not.toContain("Block ended");
+    expect(within(untitled).queryByRole("heading")).toBeNull();
+    expect(within(untitled).getAllByRole("link")).toHaveLength(2);
+  });
+
+  it("shows three or fewer with no button (AC-5)", async () => {
+    await home(blockedThree);
+    expect(within(section()).queryByRole("button")).toBeNull();
+  });
+
+  it("shows three of five and the rest on a press, and keeps the choice across polls (AC-5)", async () => {
+    const net = await home(blockedFive);
+    const button = () => within(section()).getByRole("button");
+    const b = button();
+    const state = () => [entries().length, button().textContent, button().getAttribute("aria-expanded")];
+    expect(state()).toEqual([3, "Show all 5", "false"]);
+    expect(section().querySelector(".c-section-head .c-badge")?.textContent).toBe("5");
+    b.focus();
+    fireEvent.click(b);
+    expect(state()).toEqual([5, "Show fewer", "true"]);
+    expect(issues()).toEqual(["#92", "#95", "#103", "#108", "#112"]);
+    expect(document.activeElement).toBe(b);
+    fireEvent.click(b);
+    expect(state()).toEqual([3, "Show all 5", "false"]);
+    fireEvent.click(b);
+    net.snapshot = { ...blockedFive, blocked: blockedFive.blocked?.slice(1) };
+    await waitFor(() => expect(entries()).toHaveLength(4));
+    expect(state()).toEqual([4, "Show fewer", "true"]);
+    expect(button()).toBe(b);
+    expect(document.activeElement).toBe(b);
+  });
+
+  it("stays, with working links and button, while the API is unreachable (AC-7)", async () => {
+    const net = await home(blockedFive);
+    net.failing = true;
+    await screen.findByText("Can't reach the console API");
+    expect(entries()).toHaveLength(3);
+    expect(within(entries()[0]).getAllByRole("link")[0].getAttribute("href")).toContain("/issues/92");
+    fireEvent.click(within(section()).getByRole("button", { name: "Show all 5" }));
+    expect(entries()).toHaveLength(5);
+    expect(net.posts).toEqual([]);
+  });
+
+  it("stays under a stale snapshot (AC-7)", async () => {
+    mount("/", makeNet({ snapshot: blockedThree, ageS: 600 }));
+    expect(await screen.findByText(/Stale · 10 min old/)).toBeTruthy();
+    expect(entries()).toHaveLength(3);
   });
 });

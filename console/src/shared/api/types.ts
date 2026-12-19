@@ -87,6 +87,19 @@ export interface ChangeEntry {
   action_id?: string;
   reason?: string;
 }
+/** A pull request whose chain is blocked (spec 282 AC-2). */
+export interface Blocked {
+  issue: number;
+  title: string;
+  track: string;
+  pr: number;
+  since: string;
+  kind: "main_green" | "paths" | "board";
+  waits_on: string;
+  blocks: number;
+  /** Set once the block has ended and the chain waits for a slot. */
+  ended_at?: string;
+}
 export interface ConsoleState {
   generated_at: string;
   /** owner/name of the repository, for links to issues and pull requests. */
@@ -107,6 +120,8 @@ export interface ConsoleState {
   agents: Agent[];
   parameters: Parameter[];
   changes: ChangeEntry[];
+  /** Oldest block first; absent in a snapshot from before spec 282. */
+  blocked?: Blocked[];
   /** What the scheduler cut to keep the snapshot under its byte bound (spec 219 AC-2); not rendered. */
   trimmed?: { questions: number; actions: number; changes: number; metrics: boolean };
 }
