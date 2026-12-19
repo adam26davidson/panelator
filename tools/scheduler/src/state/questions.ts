@@ -45,7 +45,7 @@ export async function appendQuestionLog(p: StatePaths, entry: QuestionLogEntry, 
 }
 
 /** Every `answered` line of the log, oldest first. */
-async function answeredEntries(p: StatePaths): Promise<QuestionLogEntry[]> {
+export async function answeredEntries(p: StatePaths): Promise<QuestionLogEntry[]> {
   let text: string;
   try {
     text = await readFile(p.questionsLog, "utf8");
@@ -72,7 +72,7 @@ export async function answeredEntry(p: StatePaths, questionCommentId: number): P
   return (await answeredEntries(p)).find((e) => e.question_comment_id === questionCommentId) ?? null;
 }
 
-/** C8: the issue's answered questions, oldest first, for the question check. */
+/** The issue's own answered questions, oldest first; the question check also reads rewrite predecessors' (spec 331). */
 export async function answeredForIssue(p: StatePaths, issue: number): Promise<QuestionLogEntry[]> {
   return (await answeredEntries(p)).filter((e) => e.issue === issue);
 }

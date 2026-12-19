@@ -51,7 +51,7 @@ import { blockEndsWhen } from "../service/loop.ts";
 import { emptyTelegram, listPaused, writePaused, type PausedRecord } from "../state/paused.ts";
 import { savePatch } from "../state/patches.ts";
 import type { StatePaths } from "../state/paths.ts";
-import { answeredEntry, answeredForIssue, appendQuestionLog, type QuestionLogEntry } from "../state/questions.ts";
+import { answeredEntries, answeredEntry, answeredForIssue, appendQuestionLog, type QuestionLogEntry } from "../state/questions.ts";
 import { readJsonLines } from "../state/jsonl.ts";
 import type { TriageEntry } from "../filer/input.ts";
 import { rewriteLineage } from "../filer/lineage.ts";
@@ -260,6 +260,19 @@ async function addedLines(worktree: string): Promise<string[]> {
 const ids = (lines: string[], re: RegExp): number[] => [...new Set(lines.flatMap((l) => [...l.matchAll(re)].map((m) => Number(m[1]))))].sort((a, b) => a - b);
 const oneLine = (text: string) => text.replace(/\s*\n\s*/g, " ").trim();
 
+type Lineage = ReturnType<typeof rewriteLineage>;
+
+/** Spec 145 AC-6, spec 331 AC-1: the rewrite path that carries `entry` to the lineage's issue, or null when it is not inherited. */
+function inheritedVia(lineage: Lineage, entry: QuestionLogEntry): number[] | null {
+  const p = lineage.get(entry.issue);
+  if (!p) return null;
+  const answeredAt = Date.parse(entry.at);
+  const replaced = Date.parse(p.replacedAt);
+  return Number.isFinite(answeredAt) && Number.isFinite(replaced) && answeredAt <= replaced ? p.via : null;
+}
+
+const provenance = (from: number, via: number[]) => ` (asked on #${from}; rewritten as ${via.map((n) => `#${n}`).join(", then as ")})`;
+
 /**
  * Spec 145 AC-6: the one rule for a cited answer. It is verified for `issue` when the questions log has an `answered`
  * entry for it on `issue`, or on an issue the filer's rewrite rows show was replaced (directly or through rewrites)
@@ -275,12 +288,8 @@ async function citedAnswer(deps: DriverDeps, issue: number, id: number): Promise
   } catch {
     return null;
   }
-  const p = rewriteLineage(rows, issue).get(entry.issue);
-  if (!p) return null;
-  const answeredAt = Date.parse(entry.at);
-  const replaced = Date.parse(p.replacedAt);
-  if (!Number.isFinite(answeredAt) || !Number.isFinite(replaced) || answeredAt > replaced) return null;
-  return { entry, via: { from: entry.issue, issues: p.via } };
+  const via = inheritedVia(rewriteLineage(rows, issue), entry);
+  return via ? { entry, via: { from: entry.issue, issues: via } } : null;
 }
 
 /** AC-10, C7: every id the diff cites, verified only by an `answered` entry in the questions log for this issue or an issue it replaced by rewrite (spec 145). */
@@ -294,7 +303,7 @@ async function answeredQuestions(deps: DriverDeps, issue: number, worktree: stri
       lines.push(`#${id}: NOT verified; treat as no citation`);
       continue;
     }
-    const how = c.via ? ` (asked on #${c.via.from}; rewritten as ${c.via.issues.map((n) => `#${n}`).join(", then as ")})` : "";
+    const how = c.via ? provenance(c.via.from, c.via.issues) : "";
     let suffix = "";
     const reply = replyToRead(c.entry);
     if (reply !== null) {
@@ -395,14 +404,27 @@ async function recordsAnswer(worktree: string, questionIds: number[], start: str
 }
 
 /**
- * C8, spec 062 AC-1: the issue's answered questions for the question check, split by the logged question's kind: decisions
+ * C8, spec 062 AC-1: the answered questions for the question check, split by the logged question's kind: decisions
  * (product, technical, or not logged) may settle the new question; capability answers are reported actions, which settle
  * one only if the action was carried out. Spec 121 AC-5: a question the check marked as a protected change is a decision
- * whatever its kind.
+ * whatever its kind. Spec 331: the issue's own entries and those its rewrite predecessors held when rewritten, in log
+ * order. Reads the log and `findings/triage.jsonl`; writes nothing.
  */
 async function issueAnswers(deps: DriverDeps, issue: number): Promise<{ answered: string; reported: string }> {
-  const entries = await answeredForIssue(deps.paths, issue);
-  const text = (e: (typeof entries)[number]) => `Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${oneLine(e.answer ?? "")}`;
+  const all = await answeredEntries(deps.paths);
+  let rows: TriageEntry[] = [];
+  try {
+    rows = await readJsonLines<TriageEntry>(deps.paths.findingsTriage);
+  } catch {
+    // an unreadable triage file establishes no lineage; the issue's own answers stand
+  }
+  const lineage = rewriteLineage(rows, issue);
+  const entries = all.flatMap((e) => {
+    if (e.issue === issue) return [{ ...e, from: "" }];
+    const via = inheritedVia(lineage, e);
+    return via ? [{ ...e, from: provenance(e.issue, via) }] : [];
+  });
+  const text = (e: (typeof entries)[number]) => `${e.from}: Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${oneLine(e.answer ?? "")}`;
   const isReported = (e: (typeof entries)[number]) => e.question?.kind === "capability" && e.question.protected_change !== true;
   const reported = entries.filter(isReported);
   const decisions = entries.filter((e) => !isReported(e));
@@ -411,8 +433,8 @@ async function issueAnswers(deps: DriverDeps, issue: number): Promise<{ answered
     return e.question?.kind === "product" || e.question?.kind === "technical" ? e.question.kind : "unknown";
   };
   return {
-    answered: decisions.length ? decisions.map((e) => `#${e.question_comment_id} (${kindOf(e)}): ${text(e)}`).join("\n") : "(none)",
-    reported: reported.length ? reported.map((e) => `#${e.question_comment_id} (capability, answered ${e.at}): ${text(e)}`).join("\n") : "(none)",
+    answered: decisions.length ? decisions.map((e) => `#${e.question_comment_id} (${kindOf(e)})${text(e)}`).join("\n") : "(none)",
+    reported: reported.length ? reported.map((e) => `#${e.question_comment_id} (capability, answered ${e.at})${text(e)}`).join("\n") : "(none)",
   };
 }
 
