@@ -258,6 +258,28 @@ A config's text, the bytes a module reads, and their count:
 {"a":1,"a":2}                       {"a":2}                          7 bytes
 ```
 
+**Depth.** A config nests at most **64** containers, inclusive. Its depth is the largest number of
+objects and arrays on a path that starts with the config's root object: the root is depth 1, each
+object or array inside it adds 1, and scalar values and member names add nothing. An empty
+container counts:
+
+```
+{}             depth 1
+{"a":0}        depth 1
+{"a":[]}       depth 2
+{"a":{}}       depth 2
+{"a":[{}]}     depth 3
+```
+
+The scene, the placement and a wire message around the config are not counted, siblings do not add
+to each other, and a brace or bracket inside a string (a member name too, escaped or not) is not a
+container. In JSON text the bound holds for every member value as written, including one that a
+repeated member name later overwrites: last-member-wins does not erase a depth fault. For a config
+already built as an object it holds for the object's and array's actual paths. A host that is given
+a scene with a config deeper than 64 refuses the scene before it calls any of its widgets, naming
+the placement and its config, the depth rule and the bound 64. It does not truncate the config and
+accepts no larger limit of its own. A config of depth 64 is accepted, subject to the other limits.
+
 ## Time, timezone and random
 
 `time_unix_ms` is the current time in milliseconds since the Unix epoch, UTC.
