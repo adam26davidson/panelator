@@ -31,7 +31,7 @@ commit `4f0cb20b727cc5780857be44a80a8e2b379a0e45`:
 
 - **The clock.** `src/platforms/esp32s3/gdma_lcd_parallel16.cpp` divides a
   160 MHz source by a whole number: 16 for a request of 10 MHz or less, 10
-  for one below 20 MHz, 7 for anything above. So the Kconfig choices run so:
+  for one above that and below 20 MHz, 7 from 20 MHz up. So the Kconfig choices run so:
 
   | Requested | Divider | Really runs at |
   |---|---|---|
@@ -166,8 +166,8 @@ After this spec:
   at 10 and 16 MHz. At 20 MHz the real rate is above the library's figure, so
   the minimum is still met.
 - **The predecessor's settings still carry over.** Spec 123 took 8 MHz as a
-  setting found by trial on the panel. On this board and library that request
-  has always meant a 10 MHz clock and the schedule of AC-4, and both stay.
+  setting found by trial on the panel. In this firmware, with the pinned library, that
+  request has always meant a 10 MHz clock and the schedule of AC-4, and both stay.
 - **Not a true 8 MHz.** The library's build flag `S3_LCD_DIV_NUM=20` would
   give one. The sweep would become 9,728 µs and two of them 19.5 ms, so the
   content loop could not hold 60 Hz with the present path of spec 183.
