@@ -185,6 +185,26 @@ deployed commit and `behind_main` follow the next `console deploy`.
   block and a check.
 - `tools/scheduler/test/standing.test.ts`: the prompt's assertions (AC-5).
 
+Commands, outbound calls and listeners (security review's list):
+
+- Commands: `git`, each through an argument array and never a shell string.
+  `consoleSource(dir)` runs `git rev-parse HEAD`, `git rev-parse HEAD:console`
+  and `git status --porcelain -- console` in `dir`, when `console deploy` reads
+  its checkout (AC-1). The input builder runs `git rev-parse HEAD` and `git
+  rev-parse <main_commit>:console` in the run's fresh worktree, where
+  `<main_commit>` is the hash the first of the two printed (AC-2). The tests
+  run `git` the same way in temporary repositories.
+- Outbound calls: the service gains one call site, the check of AC-3, which
+  nobody types. It makes the five requests of `checkConsole` to the URL of the
+  `console` block, once per charter-reflection input build (a retried attempt
+  builds the input again): `GET /`; `GET /state` without a credential; `PUT
+  /state`, with the snapshot as its body; `GET /changes`, which applies no
+  change; and `GET /auth/login`. The API key is sent by `PUT /state` and `GET
+  /changes` only, in their `authorization` header. No redirect is followed, so
+  nothing is requested from GitHub, and each request has the 30 s timeout of
+  spec 129's check. The tests request no deployed console.
+- Listeners: none added.
+
 The searches for specs 028 and 051, for the changed files and for
 console_available found no existing assertion that this spec makes false.
 Everything under tools/scheduler/ and agents/ is a sensitive path, so the
