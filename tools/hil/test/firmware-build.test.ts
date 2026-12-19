@@ -1,0 +1,236 @@
+// firmware/scripts/build.sh configures from the current defaults on every build (spec 326). The real script runs in a
+// temporary checkout; Docker, cargo, the widget build, wamrc and the AOT compiler are stubs. The stubbed `docker`
+// records what the container would see. CMake's side of the per-mode selection is checked statically.
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const repo = fileURLToPath(new URL("../../../", import.meta.url));
+
+const GENERATED = ["firmware/sdkconfig", "firmware/build/sdkconfig", "firmware/build/sdkconfig.aot"];
+const RUN = "firmware/build/sdkconfig.run";
+const DEFAULTS = "firmware/sdkconfig.defaults";
+const DEFAULTS_AOT = "firmware/sdkconfig.defaults.aot";
+const CACHED = [
+  "firmware/build/CMakeCache.txt",
+  "firmware/build/esp-idf/object.o",
+  "firmware/managed_components/component/source.c",
+  "target/widgets/unrelated.wasm",
+  "wamrc-cache/unrelated",
+];
+const MODES = ["interp", "aot"] as const;
+type Mode = (typeof MODES)[number];
+
+const ALL_OVERRIDES: Record<string, string> = {
+  PANELATOR_LIVE_SCENE: "spike-scroll",
+  PANELATOR_WIDGET_BUDGET_US: "2500",
+  PANELATOR_RELAY_UP_RATE: "7",
+  PANELATOR_DEFAULT_BACKEND_URL: "https://example.test:8443/base",
+  PANELATOR_FRAME_DUMP: "1",
+  PANELATOR_PORTAL_DIAG: "1",
+};
+const ALL_ENCODED = [
+  'CONFIG_PANELATOR_LIVE_SCENE="spike-scroll"',
+  "CONFIG_PANELATOR_WIDGET_BUDGET_US=2500",
+  "CONFIG_PANELATOR_RELAY_UP_RATE=7",
+  'CONFIG_PANELATOR_DEFAULT_BACKEND_URL="https://example.test:8443/base"',
+  "CONFIG_PANELATOR_FRAME_DUMP=y",
+  "CONFIG_PANELATOR_PORTAL_DIAG=y",
+  "",
+].join("\n");
+
+interface Boundary {
+  args: string[];
+  generated: string[];
+  defaults: string;
+  defaultsAot: string;
+  run: string | null;
+}
+
+let checkout: string;
+
+const at = (path: string) => join(checkout, path);
+
+function put(path: string, content: string): void {
+  mkdirSync(dirname(at(path)), { recursive: true });
+  writeFileSync(at(path), content);
+}
+
+function stub(path: string, body: string): void {
+  put(path, `#!/usr/bin/env bash\nset -euo pipefail\n${body}\n`);
+  chmodSync(at(path), 0o755);
+}
+
+beforeEach(() => {
+  checkout = mkdtempSync(join(tmpdir(), "panelator-fw-build-"));
+  for (const path of ["firmware/scripts/build.sh", "firmware/idf-image.txt", "firmware/wamr-commit.txt"]) {
+    mkdirSync(dirname(at(path)), { recursive: true });
+    copyFileSync(join(repo, path), at(path));
+  }
+  chmodSync(at("firmware/scripts/build.sh"), 0o755);
+  put(DEFAULTS, "CONFIG_KEPT=y\nCONFIG_CHANGED=1\nCONFIG_REMOVED=y\n");
+  put(DEFAULTS_AOT, "CONFIG_AOT_CHANGED=1\nCONFIG_AOT_REMOVED=y\n");
+
+  const log = `echo "$(basename "$0") $*" >>"${checkout}/host.log"`;
+  stub(
+    "sdk/rust/build-widgets.sh",
+    `${log}\nmkdir -p "${checkout}/target/widgets"
+for w in spike-clock spike-scroll spike-image clock; do : >"${checkout}/target/widgets/$w.wasm"; done`,
+  );
+  stub("bin/cargo", `${log}\nmkdir -p "\${@: -1}"\n: >"\${@: -1}/overrun.wasm"`);
+  stub("firmware/scripts/build-wamrc.sh", log);
+  stub("firmware/scripts/wasm/compile-aot.sh", log);
+
+  put(
+    "bin/docker",
+    `#!${process.execPath}
+const fs = require("node:fs");
+const root = ${JSON.stringify(checkout)};
+const read = (p) => (fs.existsSync(root + "/" + p) ? fs.readFileSync(root + "/" + p, "utf8") : null);
+fs.writeFileSync(root + "/boundary.json", JSON.stringify({
+  args: process.argv.slice(2),
+  generated: ${JSON.stringify(GENERATED)}.filter((p) => fs.existsSync(root + "/" + p)),
+  defaults: read(${JSON.stringify(DEFAULTS)}),
+  defaultsAot: read(${JSON.stringify(DEFAULTS_AOT)}),
+  run: read(${JSON.stringify(RUN)}),
+}));
+`,
+  );
+  chmodSync(at("bin/docker"), 0o755);
+});
+
+afterEach(() => rmSync(checkout, { recursive: true, force: true }));
+
+function run(mode: Mode, overrides: Record<string, string> = {}) {
+  for (const path of ["boundary.json", "host.log"]) rmSync(at(path), { force: true });
+  // Nothing of the caller's build settings reaches the script.
+  const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("PANELATOR_"));
+  return spawnSync("bash", [at("firmware/scripts/build.sh")], {
+    encoding: "utf8",
+    env: {
+      ...Object.fromEntries(inherited),
+      PATH: `${at("bin")}:${process.env.PATH}`,
+      PANELATOR_WAMRC_DIR: at("wamrc-cache"),
+      PANELATOR_WASM_MODE: mode,
+      ...overrides,
+    },
+  });
+}
+
+/** Seeds every generated sdkconfig with a stale value, builds, and returns what Docker saw. */
+function build(mode: Mode, overrides: Record<string, string> = {}): Boundary {
+  for (const path of GENERATED) put(path, "CONFIG_STALE_SENTINEL=y\n");
+  const result = run(mode, overrides);
+  expect(result.status, result.stderr).toBe(0);
+  return JSON.parse(readFileSync(at("boundary.json"), "utf8")) as Boundary;
+}
+
+function expectFresh(seen: Boundary, mode: Mode, wanted: string | null): void {
+  expect(seen.generated).toEqual([]);
+  expect(seen.defaults).toBe(readFileSync(at(DEFAULTS), "utf8"));
+  expect(seen.defaultsAot).toBe(readFileSync(at(DEFAULTS_AOT), "utf8"));
+  expect(seen.run).toBe(wanted);
+  expect(seen.args).toContain(`PANELATOR_WASM_MODE=${mode}`);
+  expect(seen.args.slice(-3)).toEqual(["idf.py", "reconfigure", "build"]);
+}
+
+describe("every configure starts without generated configuration (spec 326)", () => {
+  for (const mode of MODES) {
+    it(`${mode}: removes all three generated files with no overrides, as the defaults change (AC-1, AC-2)`, () => {
+      expectFresh(build(mode), mode, null);
+      expectFresh(build(mode), mode, null);
+      put(DEFAULTS, "CONFIG_KEPT=y\nCONFIG_CHANGED=2\nCONFIG_ADDED=y\n");
+      expectFresh(build(mode), mode, null);
+      put(DEFAULTS_AOT, "CONFIG_AOT_CHANGED=2\n");
+      expectFresh(build(mode), mode, null);
+    });
+
+    it(`${mode}: keeps only this run's overrides (AC-1, AC-3)`, () => {
+      expectFresh(build(mode, ALL_OVERRIDES), mode, ALL_ENCODED);
+      expectFresh(build(mode, ALL_OVERRIDES), mode, ALL_ENCODED);
+      expectFresh(
+        build(mode, { PANELATOR_WIDGET_BUDGET_US: "100", PANELATOR_RELAY_UP_RATE: "0" }),
+        mode,
+        "CONFIG_PANELATOR_WIDGET_BUDGET_US=100\nCONFIG_PANELATOR_RELAY_UP_RATE=0\n",
+      );
+      const disabled = Object.fromEntries(Object.keys(ALL_OVERRIDES).map((name) => [name, ""]));
+      expectFresh(build(mode, { ...disabled, PANELATOR_FRAME_DUMP: "0", PANELATOR_PORTAL_DIAG: "0" }), mode, null);
+      expect(existsSync(at(RUN))).toBe(false);
+      expectFresh(build(mode, ALL_OVERRIDES), mode, ALL_ENCODED);
+      expectFresh(build(mode), mode, null);
+      expect(existsSync(at(RUN))).toBe(false);
+    });
+
+    it(`${mode}: builds a fresh checkout`, () => {
+      const result = run(mode);
+      expect(result.status, result.stderr).toBe(0);
+      expectFresh(JSON.parse(readFileSync(at("boundary.json"), "utf8")) as Boundary, mode, null);
+    });
+
+    it(`${mode}: keeps the host preparation, the container invocation and the caches (AC-3)`, () => {
+      for (const path of CACHED) put(path, "cached");
+      const commit = "0123456789abcdef0123456789abcdef01234567";
+      const { args } = build(mode, { PANELATOR_COMMIT: commit });
+      for (const path of CACHED) expect(readFileSync(at(path), "utf8"), path).toBe("cached");
+
+      const image = readFileSync(at("firmware/idf-image.txt"), "utf8").trim();
+      expect(args.slice(0, 4)).toEqual(["run", "--rm", "--user", `${process.getuid!()}:${process.getgid!()}`]);
+      expect(args).toContain(`PANELATOR_COMMIT=${commit}`);
+      expect(args).toContain(`${checkout}:/work`);
+      expect(args.slice(-4)).toEqual([image, "idf.py", "reconfigure", "build"]);
+
+      const host = readFileSync(at("host.log"), "utf8").trim().split("\n").map((line) => line.split(" ")[0]);
+      const aot = mode === "aot" ? ["build-wamrc.sh", "compile-aot.sh"] : [];
+      expect(host).toEqual(["build-widgets.sh", "cargo", ...aot]);
+    });
+  }
+
+  it("carries no other mode's configuration when the mode switches (AC-2)", () => {
+    for (const mode of ["interp", "aot", "interp", "aot"] as const) expectFresh(build(mode), mode, null);
+  });
+
+  for (const path of GENERATED) {
+    it(`does not start the container when ${path} cannot be removed (AC-1)`, () => {
+      put(`${path}/occupant`, "a directory where a file belongs");
+      const result = run("interp");
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("sdkconfig");
+      expect(existsSync(at("boundary.json"))).toBe(false);
+      expect(existsSync(at(`${path}/occupant`))).toBe(true);
+    });
+  }
+});
+
+describe("CMake selects each mode's configuration (spec 326 AC-2)", () => {
+  const cmake = readFileSync(join(repo, "firmware/CMakeLists.txt"), "utf8");
+
+  it("names both sdkconfig paths, so a cached selection never wins", () => {
+    expect(cmake).toMatch(
+      /if\("\$ENV\{PANELATOR_WASM_MODE\}" STREQUAL "aot"\)\n {2}list\(APPEND SDKCONFIG_DEFAULTS "\$\{CMAKE_CURRENT_LIST_DIR\}\/sdkconfig\.defaults\.aot"\)\n {2}set\(SDKCONFIG "\$\{CMAKE_CURRENT_LIST_DIR\}\/build\/sdkconfig\.aot"\)\nelse\(\)\n {2}set\(SDKCONFIG "\$\{CMAKE_CURRENT_LIST_DIR\}\/sdkconfig"\)\nendif\(\)/,
+    );
+  });
+
+  it("orders the common, aot and run defaults before the project starts", () => {
+    const positions = [
+      'set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")',
+      'list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults.aot")',
+      'list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/build/sdkconfig.run")',
+      "include($ENV{IDF_PATH}/tools/cmake/project.cmake)",
+      "project(panelator)",
+    ].map((line) => cmake.indexOf(line));
+    expect(positions).not.toContain(-1);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  });
+});
