@@ -253,7 +253,7 @@ has none. New module constants of `infra-health-input.ts`: `GROUP_MAX` (20),
   `run_agent` and `disk_full` limits, the alarm kinds, the AWS limits, the
   torn-line rule, the `unreadable_files` findings and their repair rules) is
   unchanged.
-- AC-6. **A prompt that is too long is not retried.** A new export,
+- AC-6. Amended by [325-meta-reflection-bounded-input-and-cost-stop](../325-meta-reflection-bounded-input-and-cost-stop/spec.md) AC-4: a cost-bound judgement is another no-retry case, separate from the prompt-too-long refusal. **A prompt that is too long is not retried.** A new export,
   `promptTooLong(judgement)` (`tools/scheduler/src/runner/retry.ts`), is
   true when the judgement's outcome is `failed` and its `reason` starts with
   `Prompt is too long`. Given a standing attempt (first or retry) whose
