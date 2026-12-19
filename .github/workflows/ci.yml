@@ -227,10 +227,14 @@ jobs:
       # The firmware (spec 106): host checks on every run.
       - name: Install the clang tools when missing
         run: |
-          if ! command -v clang-format-18 >/dev/null || ! command -v clang-tidy-18 >/dev/null; then
+          if ! command -v clang-tidy-18 >/dev/null || ! python3 -c 'import ensurepip' 2>/dev/null; then
             sudo apt-get update
-            sudo apt-get install -y clang-format-18 clang-tidy-18
+            sudo apt-get install -y clang-tidy-18 python3-venv
           fi
+          # clang-format at the pinned release (spec 318), ahead of any preinstalled one.
+          python3 -m venv "$RUNNER_TEMP/clang-format"
+          "$RUNNER_TEMP/clang-format/bin/python" -m pip install "clang-format==$(cat firmware/clang-format-version.txt)"
+          echo "$RUNNER_TEMP/clang-format/bin" >> "$GITHUB_PATH"
       - name: Firmware host checks
         run: firmware/scripts/check-host.sh
 

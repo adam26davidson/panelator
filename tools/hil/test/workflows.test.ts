@@ -183,12 +183,32 @@ describe("ci.yml (AC-7; spec 244 AC-2 to AC-10; spec 250)", () => {
     expect(st.map((s) => s.name ?? label(s))).toEqual([
       "actions/checkout@v4", "rustup toolchain install", st[2].uses, "Install the clang tools when missing", "Firmware host checks",
     ]);
-    const text = JSON.stringify(st);
-    expect(text).toContain("clang-format-18");
-    expect(text).toContain("clang-tidy-18");
     const host = st.find((s) => s.run === "firmware/scripts/check-host.sh");
     expect(host.name).toBe("Firmware host checks");
     expect(host.if).toBeUndefined();
+  });
+
+  it("installs the pinned clang-format ahead of any preinstalled one (spec 318 AC-3)", () => {
+    const st = jobSteps("firmware-host");
+    const setup = st.find((s) => s.name === "Install the clang tools when missing");
+    expect(setup.if).toBeUndefined();
+    expect(setup.run).not.toContain("${{");
+    const lines: string[] = setup.run.trim().split("\n").map((l: string) => l.trim()).filter((l: string) => !l.startsWith("#"));
+    // clang-tidy, and the venv support when missing, come from apt inside the condition; the formatter never does.
+    const end = lines.indexOf("fi");
+    expect(lines.slice(0, end + 1)).toEqual([
+      "if ! command -v clang-tidy-18 >/dev/null || ! python3 -c 'import ensurepip' 2>/dev/null; then",
+      "sudo apt-get update",
+      "sudo apt-get install -y clang-tidy-18 python3-venv",
+      "fi",
+    ]);
+    // Unconditional, from the shared pin, exactly, and ahead of the system directories for the next step.
+    expect(lines.slice(end + 1)).toEqual([
+      'python3 -m venv "$RUNNER_TEMP/clang-format"',
+      '"$RUNNER_TEMP/clang-format/bin/python" -m pip install "clang-format==$(cat firmware/clang-format-version.txt)"',
+      'echo "$RUNNER_TEMP/clang-format/bin" >> "$GITHUB_PATH"',
+    ]);
+    expect(st.indexOf(setup)).toBeLessThan(st.findIndex((s) => s.run === "firmware/scripts/check-host.sh"));
   });
 
   it("builds only when firmware or workflows changed, in firmware-build (spec 244 AC-8)", () => {
