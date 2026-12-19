@@ -1062,8 +1062,8 @@ describe("driver: quota (spec 013)", () => {
 
   // Spec 289: one capacity sample ($22) and unequal plan costs (highest $6, median $4); $17.50 spent in the live window.
   // The old rule (two samples, median estimate) would have launched: 17.50 + 4 <= 22.
-  async function lowSampleWorld() {
-    const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+  async function lowSampleWorld(answers: Record<string, unknown[]> = { "claude-fable-5-2": [plan], "openai/gpt-6.3-astra": [plan] }) {
+    const w = await world(answers, "2026-10-29T03:00:00Z");
     const u = (over: Record<string, unknown>) => ({
       run_id: `u${Math.random()}`, issue: 1, stage: "plan", attempt: 1, outcome: "ok" as const, harness: "claude" as const, model: "claude-fable-5-2", cost_usd: 4, input_tokens: 0, output_tokens: 0,
       cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: "", ended_at: "", events_path: "", ...over,
@@ -1079,8 +1079,83 @@ describe("driver: quota (spec 013)", () => {
   const quotaDeferred = (paths: ReturnType<typeof statePaths>) =>
     readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown>; issue?: number })).filter((e) => e.kind === "quota.deferred");
 
-  it("defers a strong stage to the window's end once, against one sample and the highest recent cost, then runs it (AC-8, spec 289)", async () => {
+  const readQuota = (paths: ReturnType<typeof statePaths>) => JSON.parse(readFileSync(paths.quota, "utf8"));
+
+  it("runs a strong stage the plan would defer on its fallback, without waiting (spec 306 AC-1, AC-5)", async () => {
     const w = await lowSampleWorld();
+    const c = at(w.claim, { stage: "plan" });
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.adapter.ran).toEqual(["plan:openai/gpt-6.3-astra"]);
+    expect(r.claim.state.stage).toBe("implement");
+    expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([{ kind: "quota-fallback", issue: 7, stage: "plan", from: "claude-fable-5-2", to: "openai/gpt-6.3-astra", key: "claude", cause: "window", estimate: 6, in_flight: 0, spent: 17.5, capacity: 22 }]);
+    expect(w.logs.find((l) => l.kind === "stage")).toMatchObject({ fallback: "openai/gpt-6.3-astra", run_id: expect.stringMatching(/-fallback$/) });
+    expect(w.logs.find((l) => l.kind === "quota-defer")).toBeUndefined();
+    expect(quotaDeferred(w.paths)).toHaveLength(0);
+    const book = readQuota(w.paths);
+    expect(book.window.deferred).toBeUndefined();
+    expect(book.window.spent_usd).toBe(17.5);
+    expect(book.in_flight).toEqual({});
+  }, 60_000);
+
+  it("waits for the window's end, not the backoff, after a wrong-kind fallback (spec 306 AC-4)", async () => {
+    const w = await lowSampleWorld();
+    const c = at(w.claim, { stage: "plan", fallbackWrongKind: true });
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.adapter.ran).toEqual([]);
+    expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T05:01:00.000Z" });
+    expect(w.logs.find((l) => l.kind === "quota-defer")).toMatchObject({ issue: 7, stage: "plan", until: "2026-10-29T05:01:00.000Z" });
+    expect(quotaDeferred(w.paths)).toHaveLength(1);
+    expect(readQuota(w.paths).window.deferred).toEqual(["issue:7|plan"]);
+  }, 60_000);
+
+  it.each([
+    ["runs Sol at the next tick", [plan], "implement"],
+    ["waits when Sol is limited too", ["429"], "waiting"],
+  ])("postpones a routed Astra run cut on Astra to now, then %s (spec 306 AC-5)", async (_n, sol, stage) => {
+    const now = "2026-10-29T03:00:00.000Z";
+    const w = await lowSampleWorld({ "openai/gpt-6.3-astra": ["429"], "openai/gpt-6.1-sol": sol });
+    if (stage === "waiting") {
+      // Sol is limited before the next launch: by a limit of its own, as a run of another chain would leave it.
+      await observeRun(w.paths, {
+        run_id: "s", issue: 9, stage: "review", attempt: 1, outcome: "failed", harness: "pi", model: "openai/gpt-6.1-sol", cost_usd: 0, input_tokens: 0, output_tokens: 0,
+        cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: now, ended_at: now, events_path: "",
+      }, { outcome: "failed", reason: "429", apiErrorStatus: 429, finalText: null }, new Date(now));
+    }
+    const c = at(w.claim, { stage: "plan" });
+    await writeClaim(w.paths, c);
+    const cut = await step(w.deps, c);
+    expect(cut.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: now, attempt: 1, rescues: 0 });
+    const next = await step(w.deps, at(cut.claim, { stage: "plan", postponedUntil: null }));
+    expect(next.claim.state.stage).toBe(stage);
+    if (stage === "implement") expect(w.adapter.ran).toEqual(["plan:openai/gpt-6.3-astra", "plan:openai/gpt-6.1-sol"]);
+    else {
+      // Sol's backoff (03:15Z) lifts before Astra's and the window's end.
+      expect(w.adapter.ran).toEqual(["plan:openai/gpt-6.3-astra"]);
+      expect(next.claim.state.postponedUntil).toBe("2026-10-29T03:15:00.000Z");
+    }
+  }, 60_000);
+
+  it("postpones a routed run cut under a Fable limit to now, not to Fable's reset (spec 306 AC-5)", async () => {
+    const now = "2026-10-29T03:00:00.000Z";
+    const w = await lowSampleWorld({ "openai/gpt-6.1-sol": ["429"] });
+    w.deps.stages.plan.fallback = "openai/gpt-6.1-sol";
+    const book = readQuota(w.paths);
+    book.limits["claude:fable"] = { key: "claude:fable", scope: "model", resets_at: "2026-11-03T00:00:00.000Z", source: "stated", reason: "r", hit_at: now, run_id: "f" };
+    book.costs["plan|claude-opus-5-5"] = [6];
+    writeFileSync(w.paths.quota, JSON.stringify(book));
+    const c = at(w.claim, { stage: "plan" });
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.adapter.ran).toEqual(["plan:openai/gpt-6.1-sol"]);
+    expect(w.logs.find((l) => l.kind === "quota-fallback")).toMatchObject({ cause: "window", key: "claude" });
+    expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: now });
+  }, 60_000);
+
+  it("defers a strong stage without a fallback to the window's end once, against one sample and the highest recent cost, then runs it (AC-8, spec 289; spec 306 AC-3)", async () => {
+    const w = await lowSampleWorld();
+    delete w.deps.stages.plan.fallback;
     expect(JSON.parse(readFileSync(w.paths.quota, "utf8")).capacity).toEqual([22]);
     const c = at(w.claim, { stage: "plan" });
     await writeClaim(w.paths, c);
