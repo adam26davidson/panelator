@@ -246,7 +246,7 @@ AC-4.
 
 **The screens**
 
-- AC-8. Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) AC-4: the stage the large card names as current is the one whose status is `running`, never a failed stage before it, and with none running the card names the claim's `stage` alone. **Home (direction A).** Given a signed-in maintainer on any
+- AC-8. Amended by [314-home-lists-blocked-prs](../314-home-lists-blocked-prs/spec.md) AC-1: Home also lists the blocked pull requests, after the running claims and before the stat tiles, when there are any. Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) AC-4: the stage the large card names as current is the one whose status is `running`, never a failed stage before it, and with none running the card names the claim's `stage` alone. **Home (direction A).** Given a signed-in maintainer on any
   viewport, then Home shows: a banner with the count of open questions
   linking to Questions, absent when there are none; one large card for the
   oldest entry of `current` (issue, title, the stage progress with the
@@ -469,6 +469,7 @@ says.
 
 > Amended by [215-console-colours-come-from-tokens](../215-console-colours-come-from-tokens/spec.md) AC-1: `design/console-kit.tsx` and `design/tokens.html` are also edited by spec 215's build, which adds three colour tokens to the token set and replaces the kit's literal colours with tokens, changing no render.
 > Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) section 6: every screen also has the state "no snapshot yet", and Home's stage progress has stories with a failed or pending stage before the running one; both are designed in `specs/221-console-running-stage-and-first-snapshot/design/`.
+> Amended by [314-home-lists-blocked-prs](../314-home-lists-blocked-prs/spec.md) section 6: Home also has states with blocked pull requests, designed in `specs/314-home-lists-blocked-prs/design/`.
 
 Screens: home, questions, history, actions, agents, parameters
 
