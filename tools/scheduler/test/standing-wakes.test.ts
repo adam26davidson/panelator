@@ -122,6 +122,17 @@ describe('the repair turn (spec 025 AC-3 to AC-6)',()=>{
   expect(w.notifications[0]).toMatchObject({issue:0,gate:'standing',label:'findings-filer:failed:result: invalid',text:expect.stringMatching(/^Standing agent findings-filer failed twice: /)});
   expect(w.clears).toEqual([]);
  },30000);
+ it('a repair turn that reaches the cost bound settles the wake: nothing applied, no later retry (spec 325 AC-4)',async()=>{
+  const w=await standingWorld({[FILER]:[unknownShape,good,good]});
+  let n=0;
+  w.deps.adapterFor=()=>({...w.adapter,judge:(e:unknown[],exit:number|null,t:boolean)=>++n===2?{outcome:'bounds',reason:'max budget reached',apiErrorStatus:null,finalText:null}:w.adapter.judge(e,exit,t)});
+  await queue(w);await tick(w);await tick(w);
+  expect(filerRuns(w)).toHaveLength(2);
+  expect(await readAgentState(w.paths,FILER)).toMatchObject({failures:0,failed_runs:1,last_run:{outcome:'failed'},pending_events:[]});
+  expect(await readJsonLines<TriageEntry>(w.paths.findingsTriage)).toEqual([]);
+  expect(w.notifications).toEqual([expect.objectContaining({label:'findings-filer:failed:max budget reached'})]);
+  expect((await readJsonLines<{finding:{what:string;evidence:string}}>(w.paths.findingsQueue)).at(-1)?.finding).toMatchObject({what:'standing agent findings-filer failed without retry: max budget reached',evidence:expect.stringContaining('-repair; configured max_cost_usd')});
+ },30000);
  it('a run that failed some other way gets no repair turn',async()=>{
   const w=await standingWorld({[FILER]:[undefined,good]});
   await queue(w);await tick(w);

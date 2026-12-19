@@ -319,6 +319,76 @@ describe('a prompt that is too long is not retried, and failed runs are counted 
  },30000);
 });
 
+describe('a run that reached its cost bound is not retried (spec 325 AC-4, AC-5)',()=>{
+ const AGENT='operator';
+ type End={outcome:'bounds'|'timeout'|'failed'|'ok';reason:string|null};
+ const SPENT:End={outcome:'bounds',reason:'max budget reached'};
+ /** Only `operator` runs; its Nth run is judged `ends[N]` (the script's own judgement when absent). */
+ async function world(results:Scripted[],ends:(End|undefined)[],cost:number|null=14.42){
+  const w=await standingWorld({[AGENT]:results});
+  const logs:Record<string,unknown>[]=[];w.deps.log=r=>{logs.push(r as Record<string,unknown>);};
+  let n=0;
+  w.deps.adapterFor=()=>({...w.adapter,
+   judge:(e:unknown[],exit:number|null,t:boolean)=>{const end=ends[n++];return end?{...end,apiErrorStatus:null,finalText:null}:w.adapter.judge(e,exit,t);},
+   usage:(e:unknown[])=>({...w.adapter.usage(e),cost_usd:cost}),
+  });
+  for(const name of Object.keys(w.registry).filter(n=>n!==AGENT))await writeAgentState(w.paths,name,{...(await readAgentState(w.paths,name))!,paused:true,paused_by:'maintainer'});
+  const state=async()=>(await readAgentState(w.paths,AGENT))!;
+  const tick=async()=>{await w.scheduler.tick();for(let i=0;i<1000&&w.scheduler.active;i++)await new Promise(r=>setTimeout(r,25));};
+  const runs=()=>w.adapter.runs.filter(r=>r.stage===AGENT);
+  const recorded=async()=>(await readJsonLines<{kind:string;run_id:string;payload:{outcome:string;error?:string}}>(join(w.paths.events,'2026-10.jsonl'))).filter(e=>e.kind==='agent.run');
+  const findings=async()=>(await readJsonLines<{finding:Record<string,string>}>(w.paths.findingsQueue)).map(f=>f.finding);
+  const usage=()=>readdirSync(w.paths.usage).map(f=>JSON.parse(readFileSync(join(w.paths.usage,f),'utf8')));
+  return {w,logs,state,tick,runs,recorded,findings,usage};
+ }
+ const event={event:'merge',payload:{},at:'2026-10-01T00:00:00.000Z'};
+ const later={event:'merge',payload:{n:2},at:'2026-10-01T02:00:00.000Z'};
+ const valid={summary:'must not be applied',findings:[{what:'applied',where:'a',evidence:'b',noticed_how:'c'}]};
+ it.each([[0,14.42],[1,14.42],[0,null],[1,null]])('with failures at %i and cost %s: one launch, one finding, one notification',async(failures,cost)=>{
+  let arrive=async()=>{};
+  const t=await world([()=>{void arrive();return valid;},{summary:'never'}],[SPENT],cost);
+  await writeAgentState(t.w.paths,AGENT,{...(await t.state()),failures,failed_runs:2,pending_events:[event]});
+  // An event delivered while the attempt runs (written before the adapter returns) stays pending.
+  const file=join(t.w.paths.agents,`${AGENT}.json`);
+  arrive=async()=>{const s=JSON.parse(readFileSync(file,'utf8'));writeFileSync(file,JSON.stringify({...s,pending_events:[...s.pending_events,later]}));};
+  t.w.setNow(new Date('2026-10-01T02:00:00Z'));
+  await t.tick();
+  expect(t.runs()).toHaveLength(1);
+  const [run]=await t.recorded();
+  expect(run!.payload).toMatchObject({outcome:'failed',error:'max budget reached'});
+  expect(t.usage()).toMatchObject([{outcome:'bounds',cost_usd:cost}]);
+  const state=await t.state();
+  expect(state).toMatchObject({failures:0,failed_runs:3,pending_events:[later],next_run:'2026-10-01T03:00:00.000Z',last_run:{outcome:'failed',at:'2026-10-01T02:00:00.000Z'}});
+  expect(state.running).toBeUndefined();
+  const id=t.usage()[0].run_id;
+  const spent=`run_id ${id}; configured max_cost_usd ${t.w.registry[AGENT]!.bounds.max_cost_usd}; reported cost_usd ${cost??'unknown'}`;
+  expect(t.logs.filter(l=>l.kind==='standing-no-retry')).toEqual([{kind:'standing-no-retry',agent:AGENT,reason:'max budget reached',run_id:id,max_cost_usd:t.w.registry[AGENT]!.bounds.max_cost_usd,cost_usd:cost}]);
+  expect(await t.findings()).toEqual([{what:'standing agent operator failed without retry: max budget reached',where:'agents/standing/operator.md',evidence:`max budget reached; ${spent}`,noticed_how:'standing run cost bound'}]);
+  expect(t.w.notifications).toEqual([expect.objectContaining({issue:0,gate:'standing',label:'operator:failed:max budget reached',text:`Standing agent operator failed without retry: max budget reached (${spent})`})]);
+  // Without a new event, an ordinary tick before the next schedule launches nothing.
+  await writeAgentState(t.w.paths,AGENT,{...state,pending_events:[]});
+  t.w.setNow(new Date('2026-10-01T02:59:00Z'));await t.tick();
+  expect(t.runs()).toHaveLength(1);
+ },30000);
+ it.each<[string,End]>([
+  ['the turn bound',{outcome:'bounds',reason:'max_turns'}],['a timeout',{outcome:'timeout',reason:'max budget reached'}],['another failure',{outcome:'failed',reason:'max budget reached'}],
+ ])('%s is retried as before',async(_name,end)=>{
+  const t=await world([{summary:'x'},{summary:'all well'}],[end]);
+  t.w.setNow(new Date('2026-10-01T02:00:00Z'));await t.tick();
+  expect(await t.state()).toMatchObject({failures:1,last_run:null});
+  expect(t.logs.filter(l=>l.kind==='standing-no-retry')).toEqual([]);
+  await t.tick();
+  expect(t.runs()).toHaveLength(2);
+  expect(await t.state()).toMatchObject({failures:0,failed_runs:0,last_run:{outcome:'ok'}});
+ },30000);
+ it('a successful run reporting a cost over the threshold stays successful',async()=>{
+  const t=await world([{summary:'all well'}],[],999);
+  t.w.setNow(new Date('2026-10-01T02:00:00Z'));await t.tick();
+  expect(await t.state()).toMatchObject({failures:0,failed_runs:0,last_run:{outcome:'ok'}});
+  expect(t.logs.filter(l=>l.kind==='standing-no-retry')).toEqual([]);
+ },30000);
+});
+
 describe('a standing agent leaves no run in flight in the quota book (spec 260 AC-1)',()=>{
  const AGENT='operator';
  async function world(results:Scripted[]){

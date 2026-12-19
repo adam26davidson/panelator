@@ -11,7 +11,7 @@ import {entriesFor,type DriverDeps} from '../chain/driver.ts';
 import type {StandingDefinition,StageDefinition} from '../types.ts';
 import type {ParameterStore} from '../parameters/store.ts';
 import {runStage,type StageOutcome} from '../runner/run.ts';
-import {retryDecision,afterFallback,promptTooLong} from '../runner/retry.ts';
+import {retryDecision,afterFallback,promptTooLong,costBoundReached} from '../runner/retry.ts';
 import {modelLimitFallback,planLaunch,quotaParams,readBook,releaseInFlight,waitAfterLimit} from '../quota/book.ts';
 import {removeWorktree} from '../runner/worktree.ts';
 import {resolveProfile} from '../profiles/resolve.ts';
@@ -83,6 +83,8 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
  let transient:string|null=null,judged=false;
  // Spec 181 AC-6: the standing input's size when the harness refused it as too long, which no retry would change.
  let tooLongBytes:number|null=null;
+ // Spec 325 AC-4, AC-5: the run that ended on its cost bound; the same work under the same bound is not run again.
+ let costStop:{runId:string;costUsd:number|null}|null=null;
  try {
   await updateAgentState(d.paths,def.name,s=>{const next={...s,running:{run_id:moved?runId+'-fallback':runId,started_at:now.toISOString()}};delete next.postponed_until;return next;});
   // Spec 059 AC-3: no run is launched into a full volume; the error is classified below like any thrown around the run.
@@ -139,7 +141,10 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   }
   // Spec 013 AC-7: a run still rate limited is postponed whatever the tier, never counted as a failure.
   if(!authFailed&&result.judgement.outcome==='failed'&&result.judgement.apiErrorStatus===429)await postpone('rate limited (429)');
-  if(promptTooLong(result.judgement)) {
+  if(costBoundReached(result.judgement)) {
+   costStop={runId:result.runId,costUsd:result.usage.cost_usd??null};
+   d.log({kind:'standing-no-retry',agent:def.name,reason:'max budget reached',run_id:costStop.runId,max_cost_usd:def.bounds.max_cost_usd,cost_usd:costStop.costUsd});
+  } else if(promptTooLong(result.judgement)) {
    tooLongBytes=Buffer.byteLength(JSON.stringify(req.standingInput));
    d.log({kind:'standing-no-retry',agent:def.name,reason:'prompt too long',input_bytes:tooLongBytes});
   } else if(result.judgement.outcome==='failed')transient=transientRun(result.judgement);
@@ -248,12 +253,15 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
  // Spec 045 AC-4: the next real outcome ends the outage.
  const over=keepOutage?undefined:state.outage;
  if(over)d.log({kind:'standing-outage-over',agent:def.name,since:over.since,failures:over.count});
- if(outcome!=='ok'&&state.failures===0&&tooLongBytes===null){await updateAgentState(d.paths,def.name,current=>{const n={...current,failures:1};if(over)delete n.outage;return n;});return;}
+ if(outcome!=='ok'&&state.failures===0&&tooLongBytes===null&&costStop===null){await updateAgentState(d.paths,def.name,current=>{const n={...current,failures:1};if(over)delete n.outage;return n;});return;}
  const at=d.now().toISOString();
  const next=def.trigger.schedule?new Date(d.now().getTime()+parseDuration(String((await d.parameters.read(`schedule.${def.name}`)).value))).toISOString():null;
  await updateAgentState(d.paths,def.name,current=>{const n={...current,last_run:{at,run_id:runId,outcome},summary:summary||error,next_run:next,failures:0,failed_runs:outcome==='ok'?0:(current.failed_runs??0)+1,pending_events:current.pending_events.filter(e=>!received.some(r=>JSON.stringify(r)===JSON.stringify(e)))};if(over)delete n.outage;if(outcome==='ok')delete n.reflection;return n;});
  if(outcome!=='ok') {
-  const report=tooLongBytes===null
+  const spent=costStop&&`run_id ${costStop.runId}; configured max_cost_usd ${def.bounds.max_cost_usd}; reported cost_usd ${costStop.costUsd??'unknown'}`;
+  const report=costStop!==null
+   ?{what:`standing agent ${def.name} failed without retry: max budget reached`,evidence:`${error}; ${spent}`,noticed_how:'standing run cost bound',text:`Standing agent ${def.name} failed without retry: max budget reached (${spent})`,key:'failed:max budget reached'}
+   :tooLongBytes===null
    ?{what:`standing agent ${def.name} failed twice: ${failureCause(error,transient)}`,evidence:error,noticed_how:'standing run retry exhausted',text:`Standing agent ${def.name} failed twice: ${error}`,key:`failed:${failureCause(error,transient)}`}
    :{what:`standing agent ${def.name} failed without retry: prompt too long`,evidence:`${error}; input_bytes ${tooLongBytes}`,noticed_how:'standing run prompt too long',text:`Standing agent ${def.name} failed without retry: prompt too long (input ${tooLongBytes} bytes): ${error}`,key:'failed:prompt too long'};
   await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:at},[{what:report.what,where:`agents/standing/${def.name}.md`,evidence:report.evidence,noticed_how:report.noticed_how}],{exclude:def.name});
