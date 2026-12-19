@@ -275,6 +275,8 @@ permission set (added to its inline policy) so the pipeline can deploy, check an
 - A failed `cloudformation deploy` prints each resource that failed with its reason. When it was a first create that left
   no stack (or one in `ROLLBACK_COMPLETE`), the reservation that run made is released. The next `console deploy` deletes
   a `ROLLBACK_COMPLETE` stack before it deploys.
+  A deploy that stops before `cloudformation deploy` (for example a refused `describe-stacks` or a failed delete of a
+  `ROLLBACK_COMPLETE` stack) releases the reservations that run made and leaves those open before it as they were.
 - `panelator-scheduler console check [--url <url>] [--client-id <id>]` (each defaulting to the block's value) checks a
   deployed console: the site answers with HTML, `/state` is refused without a session, a push with the API key is taken,
   the pending changes are listed (none is applied) and sign-in redirects to GitHub with the client id (or answers 503

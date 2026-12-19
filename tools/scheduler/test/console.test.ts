@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ActionLog } from "../src/actions/log.ts";
 import { loadConfig } from "../src/config.ts";
 import { ANSWERED_QUESTIONS_KEPT, buildConsoleState, fitSnapshot, SNAPSHOT_MAX_BYTES } from "../src/console/state.ts";
@@ -563,6 +563,24 @@ import { awsWorld, fakeAwsCommand } from "./helpers/aws.ts";
 import { scaleProblem } from "../src/aws/scale.ts";
 import { checkConsole } from "../src/console/check.ts";
 
+// The real ledger, except where a spec 322 case asks a call to throw.
+const ledgerFault = vi.hoisted(() => ({ reserve: null as string | null, release: null as ((id: string) => boolean) | null, released: [] as string[] }));
+vi.mock("../src/aws/ledger.ts", async (original) => {
+  const real = await original<typeof import("../src/aws/ledger.ts")>();
+  return {
+    ...real,
+    reserveSpend: async (...[ctx, req]: Parameters<typeof real.reserveSpend>) => {
+      if (req.what === ledgerFault.reserve) throw new Error("the ledger cannot be written");
+      return real.reserveSpend(ctx, req);
+    },
+    releaseSpend: async (...[ctx, id]: Parameters<typeof real.releaseSpend>) => {
+      ledgerFault.released.push(id);
+      if (ledgerFault.release?.(id)) throw new Error("the ledger is locked");
+      return real.releaseSpend(ctx, id);
+    },
+  };
+});
+
 const stackJson = { Stacks: [{ Outputs: [{ OutputKey: "BucketName", OutputValue: "bkt" }, { OutputKey: "DistributionId", OutputValue: "DIST1" }, { OutputKey: "FunctionName", OutputValue: "fn" }, { OutputKey: "ConsoleUrl", OutputValue: "https://d.example" }] }] };
 
 describe("console deploy (spec 051 AC-7)", () => {
@@ -1114,6 +1132,101 @@ describe("a failed console deploy (spec 129 AC-3)", () => {
     expect(t.commands().filter((c) => c.startsWith("cloudformation"))).toEqual([]);
     expect(t.commands()).toContain("ssm describe-parameters");
     expect(t.commands().filter((c) => c.startsWith("ssm get-"))).toEqual([]);
+  });
+
+  describe("that stops before the launch (spec 322)", () => {
+    afterEach(() => Object.assign(ledgerFault, { reserve: null, release: null, released: [] }));
+    const denied = "An error occurred (AccessDenied): User is not authorized to perform: cloudformation:DescribeStacks";
+    type World = Awaited<ReturnType<typeof world>>;
+    type Row = { id: string; what: string; released_at: string | null };
+    const openRows = (t: World) => (JSON.parse(readFileSync(t.w.ctx.paths.awsLedger, "utf8")).reservations as Row[]).filter((r) => r.released_at === null);
+    const openWhats = (t: World) => openRows(t).map((r) => r.what);
+    const parts = CONSOLE_PARTS.map((p) => p.what);
+    const seed = (t: World, what: string) => writeFile(t.w.ctx.paths.awsLedger, JSON.stringify({ reservations: [{ id: "BEFORE", what, expected_monthly_usd: 0.8, why: "the console is the maintainer's interface", by: "console deploy", at: "2026-11-01T00:00:00Z", released_at: null }] }));
+    const refused = (t: World) => t.fixture("fail-cf", denied);
+    const failedDelete = (t: World) => {
+      t.fixture("stack.json", stackWith("ROLLBACK_COMPLETE"));
+      t.fixture("fail-delete");
+    };
+
+    it.each<[string, (t: World) => void, RegExp]>([
+      ["describe-stacks is refused", refused, /not authorized to perform: cloudformation:DescribeStacks/],
+      ["delete-stack fails", failedDelete, /delete-stack failed/],
+      ["the wait for the deletion fails", (t) => {
+        t.fixture("stack.json", stackWith("ROLLBACK_COMPLETE"));
+        t.fixture("fail-wait");
+      }, /wait failed/],
+      ["the credentials file is not JSON", (t) => {
+        mkdirSync(join(t.w.dir, "cred"));
+        writeFileSync(join(t.w.dir, "cred", "console.json"), "not json");
+      }, /JSON/],
+      ["reserving a later part throws", () => { ledgerFault.reserve = parts[2]; }, /the ledger cannot be written/],
+    ])("releases what it reserved when %s", async (_n, arrange, reason) => {
+      const t = await world();
+      arrange(t);
+      await expect(t.deploy()).rejects.toThrow(reason);
+      expect(openWhats(t)).toEqual([]);
+      expect(t.commands()).not.toContain("cloudformation deploy");
+    });
+
+    it("releases only what it reserved, leaving a part that was open", async () => {
+      const t = await world();
+      await seed(t, parts[0]);
+      refused(t);
+      await expect(t.deploy()).rejects.toThrow(/DescribeStacks/);
+      expect(openWhats(t)).toEqual([parts[0]]);
+    });
+
+    it.each([["a refused describe-stacks", refused], ["a failed delete", failedDelete]])("keeps the earlier reservation through %s", async (_n, arrange) => {
+      const t = await world();
+      await seed(t, EARLIER_CONSOLE_WHAT);
+      arrange(t);
+      await expect(t.deploy()).rejects.toThrow();
+      expect(openWhats(t)).toEqual([EARLIER_CONSOLE_WHAT]);
+    });
+
+    it("keeps the parts and launches nothing when the earlier reservation cannot be released", async () => {
+      const t = await world();
+      await seed(t, EARLIER_CONSOLE_WHAT);
+      ledgerFault.release = (id) => id === "BEFORE";
+      await expect(t.deploy()).rejects.toThrow(/the ledger is locked/);
+      expect(openWhats(t)).toEqual([EARLIER_CONSOLE_WHAT, ...parts]);
+      expect(t.commands()).not.toContain("cloudformation deploy");
+    });
+
+    it("tries every release and throws the refusal when the releases throw", async () => {
+      const t = await world();
+      refused(t);
+      ledgerFault.release = () => true;
+      await expect(t.deploy()).rejects.toThrow(/DescribeStacks/);
+      expect(ledgerFault.released).toEqual(openRows(t).map((r) => r.id));
+      expect(t.printed).toHaveLength(3);
+      for (const [i, what] of parts.entries()) {
+        expect(t.printed[i]).toContain(what);
+        expect(t.printed[i]).toContain("the ledger is locked");
+      }
+    });
+
+    it.each([["no stack", null], ["a ROLLBACK_COMPLETE stack", "ROLLBACK_COMPLETE"]])("leaves nothing open when the next first create fails and leaves %s", async (_n, after) => {
+      const t = await world();
+      refused(t);
+      await expect(t.deploy()).rejects.toThrow(/DescribeStacks/);
+      rmSync(join(t.w.dir, "fixtures", "fail-cf"));
+      t.fixture("fail-deploy");
+      if (after) t.fixture("stack-after.json", stackWith(after));
+      await expect(t.deploy()).rejects.toThrow(/cloudformation deploy failed/);
+      expect(openWhats(t)).toEqual([]);
+    });
+
+    it("leaves each part open once when the next deploy succeeds", async () => {
+      const t = await world();
+      refused(t);
+      await expect(t.deploy()).rejects.toThrow(/DescribeStacks/);
+      rmSync(join(t.w.dir, "fixtures", "fail-cf"));
+      t.fixture("stack.json", stackWith("CREATE_COMPLETE"));
+      await t.deploy();
+      expect(openWhats(t)).toEqual(parts);
+    });
   });
 });
 

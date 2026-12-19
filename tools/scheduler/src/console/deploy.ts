@@ -145,7 +145,21 @@ async function deployStack(o: DeployOptions, overrides: string[], existed: boole
   }
 }
 
-/** `console deploy`: reserve inside the cap, then deploy the stack, upload the code and the app. Throws with the reason when refused. */
+/** Spec 322 AC-1, AC-3: releases each reservation; one that cannot be released is printed and does not stop the rest. */
+async function releaseReserved(o: DeployOptions, made: { id: string; what: string }[]): Promise<void> {
+  for (const r of made) {
+    try {
+      await releaseSpend(o.ctx, r.id);
+    } catch (e) {
+      o.print(`could not release the reservation of ${r.what}: ${(e as Error).message}`);
+    }
+  }
+}
+
+/**
+ * `console deploy`: reserve inside the cap, then deploy the stack, upload the code and the app. Throws with the reason when
+ * refused. A run that stops before `cloudformation deploy` releases the parts it reserved (spec 322).
+ */
 export async function deployConsole(o: DeployOptions): Promise<{ url: string }> {
   const { ctx } = o;
   if (!ctx.cli) throw new Error("aws is off: no aws block in agents/scheduler.yaml");
@@ -153,29 +167,39 @@ export async function deployConsole(o: DeployOptions): Promise<{ url: string }> 
   const start = (await readLedger(ctx.paths)).reservations.filter((r) => r.released_at === null);
   const down = CONSOLE_PARTS.filter((p) => start.some((r) => r.what === p.what && r.scale?.state === "down"));
   if (down.length) throw new Error(`the console is scaled down (${down.map((p) => p.what).join("; ")}): a deploy would put it back behind the ledger's back. Bring it back with aws_scale (direction up) once the forecast allows, or run panelator-scheduler console destroy and a new deploy`);
-  const mine: string[] = [];
-  for (const part of CONSOLE_PARTS) {
-    if (start.some((r) => r.what === part.what)) continue;
-    const up = partScale(part, part.id ?? "pending").up.expected_monthly_usd;
-    const r = await reserveSpend(ctx, { what: part.what, expected_monthly_usd: up, why: WHY, by: "console deploy", ...(part.id ? { scale: partScale(part, part.id) } : {}) });
-    if (!r.ok) {
-      for (const id of mine) await releaseSpend(ctx, id);
-      const earlier = start.some((x) => x.what === EARLIER_CONSOLE_WHAT);
-      throw new Error(`reservation refused: ${r.reason}${earlier ? " (the parts were reserved beside the earlier console reservation, which stays open; panelator-scheduler console destroy then console deploy reserves them with nothing held)" : ""}`);
+  const mine: { id: string; what: string }[] = [];
+  let key: string;
+  let overrides: string[];
+  let stack: Stack | null;
+  let earlier: Reservation | null;
+  try {
+    for (const part of CONSOLE_PARTS) {
+      if (start.some((r) => r.what === part.what)) continue;
+      const up = partScale(part, part.id ?? "pending").up.expected_monthly_usd;
+      const r = await reserveSpend(ctx, { what: part.what, expected_monthly_usd: up, why: WHY, by: "console deploy", ...(part.id ? { scale: partScale(part, part.id) } : {}) });
+      if (!r.ok) {
+        const beside = start.some((x) => x.what === EARLIER_CONSOLE_WHAT);
+        throw new Error(`reservation refused: ${r.reason}${beside ? " (the parts were reserved beside the earlier console reservation, which stays open; panelator-scheduler console destroy then console deploy reserves them with nothing held)" : ""}`);
+      }
+      mine.push({ id: r.id, what: part.what });
     }
-    mine.push(r.id);
+    key = (await readKey(o.credentialsPath)) ?? randomBytes(32).toString("hex");
+    overrides = [`MaintainerLogin=${o.maintainer}`, `GithubClientId=${o.clientId}`, `ApiKeyHash=${hashOf(key)}`];
+    stack = await describeStack(ctx);
+    // A stack whose first create failed cannot be updated.
+    if (stack?.status === "ROLLBACK_COMPLETE") {
+      await deleteStack(ctx);
+      stack = null;
+    }
+    earlier = await openOf(ctx, EARLIER_CONSOLE_WHAT);
+  } catch (e) {
+    // Spec 322: nothing was launched, so give back what this run reserved.
+    await releaseReserved(o, mine);
+    throw e;
   }
-  const earlier = await openOf(ctx, EARLIER_CONSOLE_WHAT);
+  // Released last, once nothing but the launch is left: a running stack must never be unreserved (spec 322 AC-2).
   if (earlier) await releaseSpend(ctx, earlier.id);
-  const key = (await readKey(o.credentialsPath)) ?? randomBytes(32).toString("hex");
-  const overrides = [`MaintainerLogin=${o.maintainer}`, `GithubClientId=${o.clientId}`, `ApiKeyHash=${hashOf(key)}`];
-  let stack = await describeStack(ctx);
-  // A stack whose first create failed cannot be updated.
-  if (stack?.status === "ROLLBACK_COMPLETE") {
-    await deleteStack(ctx);
-    stack = null;
-  }
-  await deployStack(o, overrides, stack !== null, mine);
+  await deployStack(o, overrides, stack !== null, mine.map((r) => r.id));
   const out = (await describeStack(ctx))?.outputs;
   if (!out?.BucketName || !out.DistributionId || !out.FunctionName || !out.ConsoleUrl) throw new Error("the stack did not report its outputs");
   const dist = CONSOLE_PARTS.find((p) => p.kind === "cloudfront-distribution")!;
