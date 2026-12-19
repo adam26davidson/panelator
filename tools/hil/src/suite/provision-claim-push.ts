@@ -114,10 +114,11 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
 
   enter(board, t, "connect");
   const by = doneAt + timeouts_s.backend * 1000;
-  // Each line is looked for after the one before it: a code line of before this boot's authentication does not count.
+  // A code line of before this boot's authentication does not count. The board prints the two code lines from different
+  // tasks, so in either order.
   const auth = await lineBy(board, /panelator auth /, parseAuth, (a) => "key" in a && a.key === reached.key, done, by, "auth key line with this boot's identity key");
-  const state = await lineBy(board, /panelator claim /, parseClaim, (c) => c === "code", auth + 1, by, "claim state=code line");
-  await lineBy(board, SETUP_PATTERN, parseSetup, (s) => s === "code", state + 1, by, "setup screen=code line");
+  await lineBy(board, /panelator claim /, parseClaim, (c) => c === "code", auth + 1, by, "claim state=code line");
+  await lineBy(board, SETUP_PATTERN, parseSetup, (s) => s === "code", auth + 1, by, "setup screen=code line");
 
   enter(board, t, "code");
   let dump = await readFrame(board, timeouts_s.frame_dump);
@@ -223,6 +224,12 @@ export const provisionClaimPush: HilTest = {
       }
       const step = e instanceof Secret ? "secret" : e instanceof StepError || e instanceof StepFailed ? e.step : t.step;
       failure = { step, text: e instanceof Error ? e.message : String(e), secret: e instanceof Secret };
+      // What the board printed while the harness awaited something else, which often explains the failure.
+      try {
+        await board.drain();
+      } catch {
+        // The lines read so far are reported, and the clean-up goes on.
+      }
     }
     enter(board, t, "cleanup");
     // Each is done also when one before it failed.
@@ -242,30 +249,28 @@ export const provisionClaimPush: HilTest = {
 
     const name = `ssid=${t.facts.name ?? "unknown"}`;
     const kept = t.left.length > 0 ? `the harness could not remove what it created: ${t.left.join(", ")}` : "";
-    let outcome: TestOutcome;
-    if (failure === null && kept === "") outcome = { status: "pass", message: `${name}; ${passed}\ntimes: ${took(t)}` };
-    else if (failure === null) outcome = { status: "fail", message: `cleanup: ${kept}\n${name}; times: ${took(t)}` };
-    else {
-      const parts = [`${failure.step}: ${failure.text}`, `${name}; times: ${took(t)}`];
-      // A failed join's own evidence (spec 294 AC-6), as portal-join reports it.
-      if (t.facts.join?.startsWith("join=") && t.facts.join !== "join=ok") parts.push(t.facts.join, ...(t.facts.extra ? [t.facts.extra] : []));
-      // A failure about a secret quotes no line.
-      if (!failure.secret) {
-        parts.push(`lines: ${noDump(board.lines().slice(start)).map(publishable).slice(-QUOTED_LINES).join(" | ") || "none"}`);
-        parts.push(`backend lines: ${lines.slice(-BACKEND_LINES).join(" | ") || "none"}`);
-      }
-      if (kept) parts.push(kept);
-      outcome = { status: "fail", message: parts.join("\n") };
-    }
+    if (failure === null && kept !== "") failure = { step: "cleanup", text: kept, secret: false };
+    else if (failure !== null && kept !== "") failure.text += `\n${kept}`;
+    // Taken before the write-back, whose reset starts another boot's lines.
+    const boardLines = noDump(board.lines().slice(start)).map(publishable).slice(-QUOTED_LINES).join(" | ") || "none";
     if (board.writeNetwork) {
       try {
         await board.writeNetwork();
       } catch (e) {
-        const message = `the network configuration was not written back, the board is left unprovisioned: ${e instanceof Error ? e.message : String(e)}`;
-        outcome = { status: "fail", message: outcome.status === "fail" ? `${outcome.message}\n${message}` : message };
+        const text = `the network configuration was not written back, the board is left unprovisioned: ${e instanceof Error ? e.message : String(e)}`;
+        if (failure === null) failure = { step: "cleanup", text, secret: false };
+        else failure.text += `\n${text}`;
       }
     }
-    outcome = { ...outcome, message: clean(board, t, (outcome as { message: string }).message) } as TestOutcome;
+    const parts = [`${name}${passed === null ? "" : `; ${passed}`}`, `times: ${took(t)}`];
+    if (failure !== null) {
+      parts.unshift(`${failure.step}: ${failure.text}`);
+      // A failed join's own evidence (spec 294 AC-6), as portal-join reports it.
+      if (t.facts.join?.startsWith("join=") && t.facts.join !== "join=ok") parts.push(t.facts.join, ...(t.facts.extra ? [t.facts.extra] : []));
+      // A failure about a secret quotes no line.
+      if (!failure.secret) parts.push(`lines: ${boardLines}`, `backend lines: ${lines.slice(-BACKEND_LINES).join(" | ") || "none"}`);
+    }
+    const outcome: TestOutcome = { status: failure === null ? "pass" : "fail", message: clean(board, t, parts.join("\n")) };
     done.set(NAME, outcome.status);
     recordOutcome(board, NAME, outcome.status);
     return outcome;
