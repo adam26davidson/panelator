@@ -319,6 +319,8 @@ export async function measure(volume: string, free: FreeSpace, previous: Usage |
   /** Walks what is under an entry already counted. Returns whether all of it was. */
   const under = async (path: string, st: Stats, tallies: Tally[]): Promise<boolean> => {
     if (!st.isDirectory() || st.dev !== device) return true;
+    // Before the read: the directories queued when a bound is reached would each cost one more.
+    if (spent()) return false;
     const names = await readdir(path).catch(() => [] as string[]);
     const below: { path: string; st: Stats; tallies: Tally[]; own: Tally | null }[] = [];
     let complete = true;

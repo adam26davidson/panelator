@@ -1,5 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeSync, existsSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fsp from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -198,6 +200,40 @@ describe("measure (spec 323)", () => {
     const whole = await measure(w.paths.root, room, undefined, w.deps);
     expect(whole.usage.cut).toBeUndefined();
     expect(whole.holders.every((h) => !h.cut)).toBe(true);
+  });
+
+  it("reads no directory queued before the time bound or the entry bound was reached (AC-1)", async () => {
+    const w = await world();
+    const runs = ["r1", "r2", "r3", "r4", "r5"].map((n) => put(join(w.paths.runs, n)));
+    const read: string[] = [];
+    const real = fsp.readdir;
+    const spy = vi.spyOn(fsp, "readdir").mockImplementation(((path: string, ...rest: []) => {
+      read.push(path);
+      return real(path, ...rest);
+    }) as typeof fsp.readdir);
+    syncBuiltinESMExports();
+    try {
+      // The time is up on the second look after `runs` was read: its entries are counted and queued by then.
+      let looks = 0;
+      const clock = () => (read.includes(w.paths.runs) && ++looks > 1 ? HOLDER_WALK_MS : 0);
+      const byTime = await measure(w.paths.root, room, undefined, { ...w.deps, clock });
+      expect(byTime.holders.find((h) => h.name === "runs")).toMatchObject({ inodes: 6, cut: true });
+      expect(byTime.largest!.map((p) => [p.name, p.cut]).sort()).toEqual(runs.map((_, i) => [`runs/r${i + 1}`, true]));
+      expect(read).toContain(w.paths.runs);
+      expect(read.filter((p) => runs.includes(p))).toEqual([]);
+      read.length = 0;
+      // `worktrees`, `runs` and its five entries.
+      const byEntries = await measure(w.paths.root, room, undefined, w.deps, 7);
+      expect(byEntries.holders.find((h) => h.name === "runs")).toMatchObject({ inodes: 6, cut: true });
+      expect(read).toContain(w.paths.runs);
+      expect(read.filter((p) => runs.includes(p))).toEqual([]);
+      read.length = 0;
+      await measure(w.paths.root, room, undefined, w.deps);
+      expect(read.filter((p) => runs.includes(p)).sort()).toEqual(runs);
+    } finally {
+      spy.mockRestore();
+      syncBuiltinESMExports();
+    }
   });
 
   it("ranks by inodes only when inodes are short, else by bytes (AC-2)", async () => {
