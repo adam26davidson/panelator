@@ -143,6 +143,9 @@
     },
     "sensitive_globs": {
       "type": "string"
+    },
+    "cited_paths": {
+      "type": "string"
     }
   }
 }

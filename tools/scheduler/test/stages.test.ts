@@ -507,6 +507,10 @@ describe("renderPrompt", () => {
     const lists = { listed_paths: "- `a` (directory)\n- `b.ts` (not in the worktree)", sensitive_globs: "- `agents/`" };
     expect(renderPrompt("{{listed_paths}}|{{sensitive_globs}}", { ...input, ...lists })).toBe(`${lists.listed_paths}|${lists.sensitive_globs}`);
   });
+  it("renders the spec run's cited paths, (none) when absent (spec 307 AC-3)", () => {
+    expect(renderPrompt("{{cited_paths}}", input)).toBe("(none)");
+    expect(renderPrompt("{{cited_paths}}", { ...input, cited_paths: "- `a` (directory)" })).toBe("- `a` (directory)");
+  });
   it("renders the spec 006 placeholders, (none) when absent", () => {
     expect(renderPrompt("{{mode}}|{{history}}|{{answer}}", { ...input, mode: "revise", history: "h" })).toBe("revise|h|(none)");
     expect(renderPrompt("{{question}}{{decide_input}}{{spec_problem}}{{answered_questions}}", input)).toBe("(none)".repeat(4));
