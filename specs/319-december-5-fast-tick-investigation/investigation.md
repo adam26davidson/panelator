@@ -160,14 +160,42 @@ listOpenIssues is not one HTTP call: the client paginates issues, checks
 the GraphQL total and reads label timelines. It is wrong to multiply tick
 count by one request and call that the tick's complete GitHub cost.
 
-### Current-code fixture measurements (implementation work)
+### Current-code fixture measurements
 
-Spec 319 AC-3 requires an endpoint-grouped table, matching explicit test
-assertions, for one pending plus one active chain, two pending chains, and
-one pending chain with a spare slot and one ineligible listed issue.
-The integration test must count through recording mock fetch, include
-asynchronous drive reads, separate setup/startup work, and state its
-single-page/no-retry assumptions. These results will be measurements of
-those fixtures on current code, **not** reconstructed December 5 totals.
-Git transport, concurrent external processes and rate-limit point costs
-are outside that HTTP count.
+Measured by `tools/scheduler/test/loop-20261205-incident.test.ts`, which
+holds these numbers as explicit assertions: the real Scheduler.run,
+driveChain and GitHubClient over a recording mock fetch, two slots,
+Telegram attached with no updates, no paused records, and a required check
+reported in progress. Every listing is a single page and no request is
+retried. Completions before the loop's sleep and during it give the same
+counts, as does a fresh Scheduler over the saved claims.
+
+Requests per tick, by endpoint. "Start-up" is the first tick of a Scheduler's
+life; "steady" is each later tick. No request was recorded before the first
+tick or outside a measured tick.
+
+| Fixture | Tick | `GET .../issues/{n}` | `GET .../commits/{sha}/check-runs` | `GET .../issues` | `POST /graphql` | `GET .../issues/{n}/timeline` | Total |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| One pending chain, one active chain | start-up | 4 | 1 | 0 | 0 | 0 | 5 |
+| One pending chain, one active chain | steady | 2 | 1 | 0 | 0 | 0 | 3 |
+| Two pending chains | start-up | 4 | 2 | 0 | 0 | 0 | 6 |
+| Two pending chains | steady | 4 | 2 | 0 | 0 | 0 | 6 |
+| One pending chain, spare slot, one ineligible listed issue | start-up | 2 | 1 | 1 | 1 | 1 | 6 |
+| One pending chain, spare slot, one ineligible listed issue | steady | 2 | 1 | 1 | 1 | 1 | 6 |
+
+Each pending claim costs one check-runs read and two reads of its issue
+(labels, then last activity) per tick. The start-up tick of the first fixture
+also reads the active chain's issue twice, because that chain is not yet
+running in the new process.
+
+The shortlist listing (issues, the GraphQL total and one timeline per listed
+issue) is read only when something needs it: here, a slot that no held claim
+fills. With both slots held it is not read, so it is not a cost every tick
+incurs. It grows with the number of open issues and pages.
+
+These are measurements of these fixtures on current code, **not**
+reconstructed December 5 totals. The December 5 figure remains the
+source-derived lower bound above (at least 1,412 check-runs requests in the
+three windows); the exact historical total is unknown. Not counted here: git
+transport (fetch and push), calls by other processes such as stage agents,
+and GitHub's rate-limit point accounting.
