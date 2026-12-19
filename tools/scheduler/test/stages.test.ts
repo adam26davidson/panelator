@@ -266,6 +266,15 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(t).toContain("A second incomplete request is a failed run");
   });
 
+  it.each([["plan", "escalation"], ["implement", "escalation"], ["fix", "escalation"], ["review", "escalation"], ["spec", "question"], ["design", "question"]])("%s.md permits request in the closed field list (spec 332 AC-1)", (n, object) => {
+    const t = read(n).replace(/\s+/g, " ");
+    const sentences = t.match(new RegExp(`The \`${object}\` object may also carry.*?no other fields\\.`, "g"));
+    expect(sentences).toHaveLength(1);
+    const expected = `The \`${object}\` object may also carry \`follow_up\` with \`reply_quote\`, \`new_blocker\`, and \`request\`, as this prompt describes; no other fields.`;
+    expect(sentences![0]).toBe(expected);
+    expect(t).toContain(`${expected} **A request for a credential, funds or a first contact.**`);
+  });
+
   it("question-check.md lists reported actions apart and sends a follow-up when the blocker still stands (spec 062 AC-2)", () => {
     const t = read("question-check").replace(/\s+/g, " ");
     expect(t).toContain("{{reported_actions}}");

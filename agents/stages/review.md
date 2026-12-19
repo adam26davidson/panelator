@@ -165,8 +165,8 @@ three, or `other`, which means "the spec or approach is wrong, not a question": 
 then rescues the work with your escalation as input instead of asking anyone. `question`
 states the question (or, for `other`, what is wrong) in a sentence or two, `options` gives
 each sensible choice with its cost, and `recommendation` says which you would pick and
-why. The `escalation` object may also carry `follow_up` with `reply_quote`, and
-`new_blocker`, as this prompt describes; no other fields.
+why. The `escalation` object may also carry `follow_up` with `reply_quote`, `new_blocker`, and
+`request`, as this prompt describes; no other fields.
 
 **A request for a credential, funds or a first contact.** A capability question for one of
 these carries a `request` object (spec 030 AC-6) beside its `kind` and `question`. The

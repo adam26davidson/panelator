@@ -134,7 +134,7 @@ To escalate, write a result holding only the optional `escalation` object and `f
 `kind` names which of the three it is, `question` is the question in a sentence or two,
 `options` gives each sensible choice with its cost, and `recommendation` says which you
 would pick and why. The `escalation` object may also carry `follow_up` with `reply_quote`,
-and `new_blocker`, as this prompt describes; no other fields.
+`new_blocker`, and `request`, as this prompt describes; no other fields.
 
 **A request for a credential, funds or a first contact.** A capability question for one of
 these carries a `request` object (spec 030 AC-6) beside its `kind` and `question`. The
