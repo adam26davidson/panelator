@@ -30,7 +30,10 @@ git -C "$work/wamr" checkout -q FETCH_HEAD
 emit="$work/wamr/core/iwasm/compilation/aot_emit_control.c"
 grep -q 'bool is_shared_memory =' "$emit"
 sed -i '/bool is_shared_memory =/,/Offset of suspend_flags/{/Offset of suspend_flags/!d}' "$emit"
-! grep -q 'is_shared_memory' "$emit"
+if grep -q 'is_shared_memory' "$emit"; then
+  echo 'build-wamrc: the edit of aot_emit_control.c left is_shared_memory' >&2
+  exit 1
+fi
 
 # WAMR's script installs its Python needs with `pip --user`; a virtual environment holds them (and Ninja) instead, so
 # nothing is installed into the user's or the system's Python.
