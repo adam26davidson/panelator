@@ -147,12 +147,12 @@ The tests that pin what this spec changes: a search of every test file
 your work" and for "return a question" finds one assertion, in
 tools/scheduler/test/stages.test.ts (the spec 011 AC-4 test), which matches
 the sentence in the implement, fix and spec prompts and does not read
-`design.md`, so it stays true and keeps its text. The tests of that file
-that read `design.md` (those of spec 063 AC-2, spec 067 AC-4, spec 121 AC-6,
-spec 146 AC-2 and spec 284 AC-3 and AC-4, and the render test of AC-3 here)
-assert other text of the prompt and need no change. No fixture or recorded
-prompt holds the sentence. The one test file that gains an assertion is the
-one listed above.
+`agents/stages/design.md`, so it stays true and keeps its text. The tests of
+that file that read `agents/stages/design.md` (those of spec 063 AC-2, spec
+067 AC-4, spec 121 AC-6, spec 146 AC-2 and spec 284 AC-3 and AC-4, and the
+render test of AC-3 here) assert other text of the prompt and need no
+change. No fixture or recorded prompt holds the sentence. The one test file
+that gains an assertion is the one listed above.
 
 This spec writes no mark on another spec.
 
