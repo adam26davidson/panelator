@@ -63,9 +63,15 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   `pause_agent` for it. The state's `failures` is the retry owed (0 or 1), not a count of runs.
 - An alarm that names an agent: request `run_agent` for that agent, marking it due.
 - An `infra_alarm` of kind `disk_full`: the scheduler's sweep has already removed what it may and
-  alarmed. Judge the holders in `disk_sweep` for the volume: a `panelator-test-*` root is a killed test
-  run; a worktree with no claim is a chain that did not clean up; an entry the sweep may not touch
-  (`claude-<uid>`, caches, run or usage records, anything else) is the maintainer's. File one finding
+  alarmed. Judge the volume in `disk_sweep` by what is short: bytes when `free_bytes` is, inodes when
+  `free_inodes` is. Read `usage.change` first: growth elsewhere on the volume points outside the state
+  directory (Docker's images and layers, another program, a deleted file still held open), and growth in
+  the state directory points at `largest` and `files`. Then judge the holders: a `panelator-test-*` root is
+  a killed test run; an entry the sweep may not touch (`claude-<uid>`, caches, run or usage records,
+  anything else) is the maintainer's. Only a worktree whose `held` is `none` is a chain that did not clean
+  up. One that is `claim`, `paused` or `blocked` is kept on purpose and one that is `running` is in use:
+  never call these leftovers or propose removing them by hand. The `disk-sweep-holders` and
+  `disk-sweep-alarm` lines of `service_log` are the timeline of a spell that is over. File one finding
   naming the holder and the likely source, with `noticed_how` "infra health sweep" and
   `stops_pipeline` true while a volume in `free_space` is under 512 MiB or 1000 inodes. You may request
   at most one `sweep_volume` with `{path, age: "urgent"}`, and only when the report's `last_at` is older
