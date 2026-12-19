@@ -1,6 +1,6 @@
 # 309. End-to-end on the rig: submit the portal's form, claim, push the clock, compare the frame
 
-Status: written 2026-12-19 for issue #1222, the planned child
+Status: written and revised 2026-12-19 for issue #1222, the planned child
 `hil-claim-push-frame` of the v0 build design (part 3 of the split of spec
 246); a spec derived from its parent design needs no maintainer approval
 (delivery-system design section 11). It marks as amended
@@ -123,7 +123,11 @@ redactor (`registerSecret`), which replaces the value in every text the run
 publishes, earlier lines included. *Taken over* means the criterion is spec
 246's as it last stood; where this spec is silent on a detail, that text and
 the diff of pull request #1181 are the reference, and the diff is reused, not
-written again.
+written again. Reuse means porting the relevant changes onto the current
+source, not restoring an earlier version of a file. In particular,
+[spec 326](../326-firmware-build-fresh-sdkconfig/spec.md)'s unconditional
+removal of generated sdkconfig files, defaults ordering and cache
+preservation stay in force when AC-1 is added.
 
 **The test image trusts the rig's CA**
 
@@ -136,7 +140,12 @@ written again.
   exactly one certificate, or one that is not a CA, then the script refuses
   it before the build, naming the variable. Unset or empty, the bundle is the
   common list alone, and the sdkconfig is what it is without this spec; no
-  Kconfig option of this firmware's is added.
+  Kconfig option of this firmware's is added. The CA decision reads the
+  certificate's actual `basicConstraints` extension: `CA:TRUE` in a subject
+  or any other text is not evidence that the certificate is a CA. Given
+  successive builds with the variable set, changed, empty and unset, in
+  either build mode, only the current invocation's extra certificate is
+  configured; no generated sdkconfig retains the earlier trust.
 
 - AC-2. **The rig's CA** (taken over from spec 246 AC-2).
   - `pnpm -F @panelator/hil run rig-ca` creates, when it is absent,
@@ -155,8 +164,10 @@ written again.
   - Each run the harness issues the backend's server certificate from that CA
     (P-256, `subjectAltName` the IP address `host`, valid from now for one
     day), with its key, in a temporary directory of mode 0700, each file of
-    mode 0600, and removes the directory at the test's end whatever the
-    outcome.
+    mode 0600 from creation, including auxiliary CSR, extension and serial
+    files that the certificate command creates. This holds also with the
+    caller's umask 0022. It removes the directory at the test's end whatever
+    the outcome.
 
 **The harness**
 
@@ -186,7 +197,10 @@ written again.
     login link logged for an address, and the log lines that hold no token,
     address, link or database URL.
   - On every outcome it stops the backend (a signal to end, then a kill after
-    5 seconds) and removes the container; one it could not remove is named.
+    5 seconds) and removes the container; one it could not remove is named
+    by its container ID. This includes a labelled container left by an
+    interrupted run whose removal failed before this run created a container;
+    that ID is retained in the failure and is not lost during clean-up.
   - It is the API's client too: requests to `https://<host>:<port>` that
     trust the rig's CA and nothing else, each bounded by 20 seconds.
 
@@ -239,19 +253,55 @@ written again.
   8. `cleanup`: the harness could remove every connection, password file,
      container and certificate directory it created.
 
+  For this test, sharing helpers must not merge step boundaries. `scan`
+  ends before activation begins at `join`; `page` ends after its answer is
+  validated, before `redirect` starts. Given `page` fails, no redirect
+  request is made and no redirect timeout is waited out. This is the new
+  test's stop-on-first-failure rule, not a change to `portal-join`'s existing
+  two-request behaviour. Every entered step, the failed one included, has
+  its own elapsed time; an unentered step is not reported as having run.
+
+  Before `secret`, after the reference host returns, the harness drains
+  pending serial lines into the board evidence. Given any earlier step
+  throws, it also attempts that drain before collecting failure evidence
+  and before clean-up or write-back can close the serial session. A drain
+  failure is reported without replacing the original failure or preventing
+  any clean-up. Lines queued while an API call or the reference host ran
+  are thus included, not only lines consumed by waits for board output.
+
   Whatever the outcome (a skip aside) the harness leaves the access point,
   stops what AC-4 started, removes AC-2's directory, and then writes the
   network configuration image as spec 235 AC-19 (b) does, so the board ends
-  the run provisioned. Each of these is done also when one before it failed.
+  the run provisioned. Each of these is attempted also when one before it
+  failed. Write-back belongs to `cleanup`, whose timing includes it.
 
-  The message gives `<name>`, the time each step took, and, passing, the
-  dump's `unix_ms` and `offset_s` with `frame=equal`. A failure names its
-  step and gives what failed, the board's last lines of the test (dump lines
-  withheld) and the backend's last log lines that AC-4 gives. `<p>`, the
-  claim code, the login token and link, the session cookie's value and the
-  database password are registered as soon as the harness knows them. No
-  message holds any of them, the test account's address, a network name but
-  `<name>`, an address but `192.168.4.1`, a MAC address or a dump's data.
+  The message gives `<name>` (or says it was not learned), the time each
+  entered step took, and, passing, the frame's size, `sha256`, `unix_ms` and
+  `offset_s` with `frame=equal`. Every failure names its step and gives what
+  failed, the board's last lines of the test (dump lines withheld) and the
+  backend's last log lines that AC-4 gives, or explicitly says there are no
+  such lines. This same format applies when only clean-up or write-back
+  fails after otherwise passing. A write-back failure makes the result
+  fail at `cleanup` if no step failed earlier; otherwise it is appended to
+  the earlier failure. Neither case drops the name, timings, lines or any
+  completed frame comparison's metadata. A `secret` failure quotes only
+  lines safe to publish, never the disclosed value.
+
+  For AC-12 the message also retains a bounded selection of the board
+  lines used as evidence for each board-observing step, selected as the
+  steps run, including the button-held and button-reset lines of `hold`.
+  Steps with no board output say so. This selection is independent of the
+  truncated console log, uses the existing test message in `hil-result.json`
+  (no result-schema change), and remains available when the console tail
+  no longer contains those lines. It holds no dump payload or page body.
+
+  `<p>`, the claim code, the login token and link, the session cookie's value
+  and the database password are registered as soon as the harness knows
+  them. No message holds any of them, the test account's address, a network
+  name but `<name>`, an address but `192.168.4.1`, a MAC address or a dump's
+  data. Retained step evidence passes through the same publication redactor
+  as the rest of the message, including for secrets learned after a line
+  was selected.
 
 - AC-7. **The submission** (spec 246 AC-7's last bullet; its first two are
   `portal-join`'s; amending spec 294 AC-5, whose rules for a request hold).
@@ -276,7 +326,12 @@ written again.
 - AC-8. **The claim** (taken over from spec 246 AC-8).
   - `connect`: within `backend` seconds of `portal state=done` the board
     prints `auth key=<k>`, with `<k>` the key of this test's `identity
-    state=created` line, then `claim state=code` and `setup screen=code`.
+    state=created` line, then both `claim state=code` and `setup screen=code`.
+    Both lines must follow the matching authentication line, but may occur
+    in either order: they are printed by different tasks. The harness
+    searches for each from immediately after that authentication line,
+    within the same deadline, not from after whichever code line it found
+    first. Lines preceding the matching authentication do not count.
   - `code`: a frame dump has `setup=code` (given the first does not, the
     harness asks at most twice more). The text reader reads `XXXX-XXXX` from
     it, each `X` a symbol of the Crockford alphabet, and the dumped frame is,
@@ -297,9 +352,10 @@ written again.
     /api/v0/boards/{board}/screens`) and applies it with its revision (`POST
     /api/v0/boards/{board}/screens/{screen}/apply`). Within `screen_apply`
     seconds the board prints `screen source=push state=applied` and `setup
-    screen=none`, and a status line then says `setup=none`,
-    `screen=config` and `tx=0`: since its boot into the portal the board has
-    sent no filler (AC-14).
+    screen=none` (in either order), and a status line after both accepted
+    lines says `setup=none`, `screen=config` and `tx=0`: since its boot into
+    the portal the board has sent no filler (AC-14). A qualifying status
+    before either of those two lines does not count.
   - `frame`: two seconds later a frame dump has `setup=none` and the board's
     panel as its size. The harness writes the scene the screen maps to (the
     mapping of spec 242's vectors), with the board's panel, `start_unix_ms`
@@ -351,24 +407,59 @@ written again.
   over from spec 246 AC-10, for what this spec builds; amending spec 294
   AC-7's last place in the suite):
   - `build.sh`'s refusal of each bad `PANELATOR_EXTRA_CA_FILE` of AC-1,
-    before any build;
+    before any build, including a leaf certificate with `basicConstraints`
+    CA false and misleading `CA:TRUE` text in its subject. Tests exercise
+    the real script in the temporary-checkout fixture of spec 326, keeping
+    its existing assertions. In both modes they cover extra CA set, changed,
+    empty and unset on successive invocations with stale generated
+    sdkconfigs seeded, checking that the current CA settings alone reach
+    the container boundary;
   - the rig CA: a key that exists is never made again, a missing key and
     another key each fail naming the command, and the server certificate
-    verifies against the CA for the address `host` and for no other;
+    verifies against the CA for the address `host` and for no other. A test
+    uses real certificate generation under umask 0022 and checks the mode
+    of every file in the per-run directory, auxiliary serial files included,
+    as well as removal after passing and failing outcomes;
   - the text reader on frames drawn from the font: every Crockford symbol and
     the hyphen, a wrong glyph, a lit pixel outside the text;
   - the backend runner: the arguments of both processes, with the manifests
-    and without the password; its wait; a container an interrupted run left;
-    its clean-up when Postgres does not start, when `listening` never comes
-    and after a pass; the token and the lines it gives;
+    and without the password; its wait; a container an interrupted run left,
+    including failed removal before any new container exists and publication
+    of that stale container's ID; its clean-up when Postgres does not start,
+    when `listening` never comes and after a pass; the token and the lines
+    it gives;
   - the scene writer against the cases of spec 242's vectors, and for the
     clock screen at a dump's time;
   - the `POST` against a local server: the fields, the bound address, a page
     with the form again, a timeout;
   - `provision-claim-push`: its pass, each failing step of AC-6 with its
     message, each skip, and the clean-up and the write-back after every
-    outcome; `portal-join`'s tests pass with its assertions unchanged but for
-    its place;
+    outcome. Regressions specifically cover:
+    - separate timings for every entered step, including `scan` and
+      `redirect`, on a pass and when either is the failing step;
+    - a page answered 500 or with no form: only `GET /` is sent, with no
+      redirect step entered, while `portal-join` retains its existing two
+      requests; these request-sequence tests use a local server;
+    - both orders of the two code lines after authentication pass; code
+      lines only before the matching authentication do not pass;
+    - both orders of the application/setup lines pass with a status after
+      both; a qualifying status only before one of them does not pass;
+    - a password, claim code or driver disclosure of the rig's SSID queued
+      while the reference host runs is drained and fails `secret`, with
+      no disclosure in any published output;
+    - a board line queued during an API request that then fails appears
+      sanitized in the failure's evidence before write-back; a failed drain
+      still allows every clean-up action;
+    - clean-up-only failure and write-back failure after a pass retain
+      `cleanup`, the name, every entered step's timing, both sets of last
+      lines and the completed frame comparison's metadata; write-back
+      failure after an earlier failed step appends without replacing it;
+    - a console long enough to cut out `hold`'s lines still leaves those
+      selected lines, the other step evidence and the frame metadata in
+      the published test message, within the existing result/output limits;
+      late secret registration also scrubs the selected lines.
+    `portal-join`'s tests pass with its assertions unchanged but for its
+    place;
   - the options of AC-5 (all, none, some), and the workflow's facts of AC-5;
   - the filler's rate (AC-14): the firmware's host tests (run by
     `firmware/scripts/check-host.sh`, not by `pnpm test`), for each trust and
@@ -400,6 +491,23 @@ written again.
   head writes it up; one that finds none says so in the dev-log and in its
   result; and a review of a head whose dev-log names no such run reports that
   under this criterion once that head's `hil` check has passed.
+
+  An eligible run belongs to this implementation pull request, and the
+  write-up names that PR number as well as the run ID and tested head. A
+  run of a closed or different PR is historical evidence only, even when
+  its commits were cherry-picked or its content is identical; it cannot
+  replace this PR's proof. A successful `hil` conclusion alone does not
+  establish that `provision-claim-push` ran: the selected run's test result
+  must say `pass`, not `skip`. The write-up uses AC-6's retained step
+  evidence, including both hold/reset lines, rather than inventing lines
+  absent from a cut console tail. It quotes the selected board evidence for
+  every step that produces it and says which steps produce none. If no
+  eligible run with the required evidence exists, it records the omission,
+  which remains unmet, rather than treating history as a pass. Before
+  publishing, the writer withholds every address, including loopback and
+  the portal's literal address; a listener can be called loopback without
+  its numeric address. These are evidence-selection and publication rules,
+  not permission to relax the passing run or to wait for one's own push.
 
 - AC-13. **Documents** (spec 246 AC-12). `tools/README.md` gains the rig CA
   and its command, the new options of `cli.ts run`, the backend runner, the
@@ -441,8 +549,11 @@ by a glob of agents/sensitive-paths.txt):
 
 - `tools/hil/`: the rig CA's module and `tools/hil/rig-ca.pem` (new); the
   text reader, the backend runner, the scene writer and PNG reading and
-  writing (new modules under `tools/hil/src/`); the `POST`
-  (`tools/hil/src/portal.ts`); the new test
+  writing (new modules under `tools/hil/src/`, including
+  `tools/hil/src/rig-ca.ts` and `tools/hil/src/backend-runner.ts`); the `POST`
+  and separately observable scan, join, page and redirect boundaries, with
+  stop-on-page-failure for the new test only (`tools/hil/src/portal.ts`);
+  the new test
   `tools/hil/src/suite/provision-claim-push.ts` and its place in
   `tools/hil/src/suite/index.ts`; the steps shared with it
   (`tools/hil/src/suite/portal-join.ts`,
@@ -454,18 +565,31 @@ by a glob of agents/sensitive-paths.txt):
   `tools/hil/test/`.
 - The existing tests whose assertions change: `tools/hil/test/workflows.test.ts`
   (it asserts that the workflow names no CA file, and gains AC-5's facts and
-  AC-1's refusals); `tools/hil/test/panel-suite.test.ts` (the suite's names);
+  AC-1's refusals); `tools/hil/test/firmware-build.test.ts` (AC-1 and AC-11's
+  real-script CA validation and successive-build cases, preserving spec
+  326's assertions); `tools/hil/test/portal-requests.test.ts` (AC-6 and
+  AC-11's request boundaries and new-test short circuit, preserving the
+  existing two-request behaviour); `tools/hil/test/panel-suite.test.ts`
+  (the suite's names);
   `tools/hil/test/run.test.ts` (a run's outcomes);
   `tools/hil/test/runtime-suite.test.ts` (the count of skips without a relay
   rig); `tools/hil/test/network.test.ts`, `tools/hil/test/screens.test.ts`,
   `tools/hil/test/provisioning.test.ts`, `tools/hil/test/time.test.ts`,
   `tools/hil/test/portal.test.ts` and `tools/hil/test/portal-join.test.ts`
-  (each test's place counted from the suite's end);
+  (each test's place counted from the suite's end; `portal-join` also keeps
+  its existing request behaviour under the shared helpers);
   `tools/hil/test/portal-publication.test.ts` (AC-11's list of what no
-  published text holds); `tools/hil/test/cli.test.ts` (the options);
+  published text holds, late disclosures and retained step evidence under
+  console truncation); `tools/hil/test/cli.test.ts` (the options);
   `tools/hil/test/firmware-net.test.ts` (it gains AC-11's static test of the
   filler's rate);
   and `tools/hil/test/fakes.ts` (the board's lines of the new test).
+- New tests: `tools/hil/test/provision-claim-push.test.ts` (AC-6, AC-8,
+  AC-9 and AC-11's ordering, timing, drain and failure-report regressions);
+  `tools/hil/test/backend-runner.test.ts` (AC-4 and AC-11's lifecycle and
+  stale-container failure); `tools/hil/test/rig-ca.test.ts` (AC-2 and AC-11's
+  certificate files and permissions); other new helper tests under
+  `tools/hil/test/` for the text reader and scene/frame comparison.
 - `.github/workflows/hil.yml`: AC-5.
 - `firmware/main/relay.c`: AC-14, the rate in force in place of the built one
   in the session's loop and in the net line; nothing else of it changes.
@@ -584,22 +708,47 @@ defect elsewhere and falls under AC-10.
   seconds.
 - **A mistake in options is refused.** A workflow that passed two of the
   three would otherwise skip the proof quietly.
+- **Revision after the attempted builds.** The regressions in AC-11 make
+  the earlier review failures explicit without changing the product or
+  weakening the proof. Shared helpers must expose actual step boundaries,
+  not label a group of operations after it has finished. The two tasks'
+  code-screen lines have no order relative to each other; both follow the
+  matching authentication. Buffered serial evidence must be read before
+  checking secrets or reporting an error, and restoration errors must not
+  replace the evidence explaining the run. Selected, redacted step lines in
+  the test message keep the first full run writable after console truncation
+  without publishing frames or adding a schema. Historical PR runs cannot
+  settle the new PR's criterion. Porting the old diff must also preserve
+  the independent sdkconfig fix now on main (spec 326); restoring an old
+  build script would reintroduce that defect.
 
 ## 6. Verification
 
-- `pnpm test` passes, with the unit tests of AC-11; the firmware's host
-  tests, AC-14's among them, pass in CI's job `firmware-host`, which the
-  required `test` check needs.
-- On the rig, AC-7 (b)'s `up_rate=0` and AC-9's `tx=0` show that the backend
-  was sent no filler, and the earlier relay tests and `spike-load`, which
-  require `tx` to rise at 5 a second, that the stub still is.
-- `firmware/scripts/build.sh` without the variable builds the sdkconfig it
-  builds on `main`; with `tools/hil/rig-ca.pem` it builds an image whose
-  bundle holds the rig's CA; each bad value of AC-1 is refused before the
-  build.
-- The `hil` check of the implementation PR's final head passes with
-  `provision-claim-push` passing and the earlier tests as before, and the
-  dev-log of AC-12 records one such run.
+- CI's required `test` check runs AC-11's unit tests, including the real
+  build-script fixture and the ordering, short-circuit, timing, late-evidence,
+  permissions and clean-up regressions. The firmware's host tests, AC-14's
+  among them, pass in CI's job `firmware-host`, which the required `test`
+  check needs. The implementation stage runs the repository-prescribed local
+  tests and reports their output; review reads that report as a claim.
+- CI's `hil` workflow builds the image with `tools/hil/rig-ca.pem` and runs
+  the suite. AC-7 (b)'s `up_rate=0` and AC-9's `tx=0` judge the backend
+  connection; the earlier relay tests and `spike-load`, which require `tx`
+  to rise at 5 a second, judge the stub connection. No review-stage command
+  or manual board access is required.
+- The build-script unit tests cover refusal before any build, actual
+  basicConstraints validation and both modes' successive CA settings while
+  retaining spec 326's fresh-sdkconfig assertions. The workflow build and
+  board's connection with `trust=bundle` check the custom bundle in use;
+  unset and empty settings retain the existing default configuration path.
+- The implementation or a later fix stage selects an eligible passing run
+  already available at that stage's start and writes AC-12's dev-log; it
+  does not wait for its own push. Review reads the dev-log and the retained
+  evidence supplied in the PR description, checking the same-PR run/head,
+  non-skipped result, every step's timing and selected lines (hold/reset
+  included), frame metadata and redaction. Required check conclusions still
+  must include a passing `hil` on the implementation PR's final head. Once
+  that check has passed, absent eligible evidence is an AC-12 finding, not
+  a waived proof or an instruction for review to run a command.
 - Nothing is checked by eye: the rig has no panel.
 
 ## 7. Open decisions
