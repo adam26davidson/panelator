@@ -229,6 +229,7 @@ changed through the backend's API.
 - `specs/123-firmware-panel-driver/spec.md` (issue #429)
 - `specs/107-widget-abi-and-rust-sdk/spec.md` (issue #430)
 - `specs/128-firmware-wasm-runtime/spec.md` (issue #431)
+- `specs/327-runtime-startup-single-outcome/spec.md` (issue #707; a fix inside spec 128's startup diagnostics: create the live scene before reporting success and print only one runtime outcome, no new part of this design)
 - `specs/111-backend-workspace-and-relay-stub/spec.md` (issue #432)
 - `specs/182-firmware-relay-client/spec.md` (issue #433)
 - `specs/112-web-app-skeleton/spec.md` (issue #434)
