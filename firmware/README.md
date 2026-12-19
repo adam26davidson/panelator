@@ -12,6 +12,8 @@ PANELATOR_COMMIT=$(git rev-parse HEAD) firmware/scripts/build.sh
 
 `PANELATOR_COMMIT` (40 hex digits) is the commit the image carries. Unset, CMake asks `git rev-parse HEAD` and appends `-dirty` when the work tree differs; inside a git worktree whose `.git` lies outside the mounted tree, set it yourself. The result is in `firmware/build/`: `panelator.bin`, `bootloader/bootloader.bin`, `partition_table/partition-table.bin` and `flasher_args.json`. To change the ESP-IDF version, change the one line of `idf-image.txt` in its own PR.
 
+The generated sdkconfig (`firmware/sdkconfig` in `interp`, `firmware/build/sdkconfig.aot` in `aot`) is a disposable output. `build.sh` removes it and regenerates it on every build, in both modes, from the current `sdkconfig.defaults` (in `aot` also `sdkconfig.defaults.aot`), the Kconfig definitions and this run's overrides (the `PANELATOR_*` variables this file describes), so a local build configures as a fresh checkout does. Do not edit it: an edit, `menuconfig`'s included, is lost at the next build. Compiler and dependency caches are kept.
+
 ## Board and panel configuration
 
 `components/board/include/board.h` selects the one board definition through the Kconfig choice `PANELATOR_BOARD`. `boards/devkit_carrier_a1.h` holds all fourteen HUB75 pins and the console UART pins of the ESP32-S3-N16R8 in carriers A1 and A2 (the board ID remains `devkit_carrier_a1`). Before panel initialization the shared profile waits 500 ms for A2's U5 to release the translators. This does not detect later brownouts. **For A2 USB flashing: switch the panel supply off, unplug J4, use only one USB port, then remove USB before reconnecting J4.** See the [power rules](../hardware/carrier/electrical-review.md). Its HUB75 pins are checked against `hardware/README.md`. GPIO48 (B) also drives the devkit RGB LED: do not use that LED. GPIO45 (A) is a strapping pin: configure no pull and drive it only after boot.
@@ -45,9 +47,9 @@ The clock is a request. The library's S3 backend divides 160 MHz by a whole numb
 
 The library repeats the sweeps of the higher bit planes less often until its own figure for the refresh rate reaches the minimum. At the default geometry, colour depth and clock, a minimum from 38 to 71 gives a 71 Hz refresh, whose flips do not fit a 60 Hz content period, 37 or less gives 37 Hz or less, and 72 to 128 gives 128 Hz.
 
-**An existing `firmware/sdkconfig`** keeps its old values: take both new defaults together (`CONFIG_PANELATOR_PANEL_CLOCK_10M=y` and `CONFIG_PANELATOR_PANEL_MIN_REFRESH_HZ=75`), or delete the file. An old minimum of 60 kept beside the 10 MHz clock gives the 71 Hz schedule.
+**The clock and the minimum belong together:** `sdkconfig.defaults` sets `CONFIG_PANELATOR_PANEL_CLOCK_10M=y` and `CONFIG_PANELATOR_PANEL_MIN_REFRESH_HZ=75`, and every build takes both current defaults. An old minimum of 60 beside the 10 MHz clock gives the 71 Hz schedule.
 
-For example, to build for 64×32 chain 1, set `CONFIG_PANELATOR_PANEL_WIDTH=64`, `CONFIG_PANELATOR_PANEL_HEIGHT=32`, `CONFIG_PANELATOR_PANEL_CHAIN=1` and `CONFIG_PANELATOR_PANEL_SCAN=16` in the build's `firmware/sdkconfig`, then use `build.sh`. A fresh build takes defaults from `sdkconfig.defaults`; an existing `sdkconfig` overrides those defaults. Change the HIL `board.json` expectations to match hardware actually attached. Zero dimensions, more than 65,536 framebuffer LEDs, unsupported scan, invalid brightness and content rate are refused by name, not silently misdriven. Other geometries must check their own power budget.
+For example, to build for 64×32 chain 1 as a local experiment, set `CONFIG_PANELATOR_PANEL_WIDTH=64`, `CONFIG_PANELATOR_PANEL_HEIGHT=32`, `CONFIG_PANELATOR_PANEL_CHAIN=1` and `CONFIG_PANELATOR_PANEL_SCAN=16` in `firmware/sdkconfig.defaults`, then use `build.sh`. These edits change the build's inputs: for CI to reproduce the image, they must be part of the source under test. Change the HIL `board.json` expectations to match hardware actually attached. Zero dimensions, more than 65,536 framebuffer LEDs, unsupported scan, invalid brightness and content rate are refused by name, not silently misdriven. Other geometries must check their own power budget.
 
 The component manager fetches `mrfaptastic/ESP32-HUB75-MatrixPanel-DMA`, release **3.1.3**, commit `4f0cb20b727cc5780857be44a80a8e2b379a0e45`, from the panel component's `idf_component.yml`. `dependencies.lock` is committed; fetched `managed_components/` is git-ignored. Adafruit GFX is disabled. `panel_hub75.cpp` alone knows the library: it copies RGB888 pixels into its back buffer and flips (see "The present path"); the library's S3 flip waits for safe DMA handover before returning the old front buffer for drawing. Two shadow buffers avoid re-encoding unchanged pixels. No content task is involved in DMA refresh; if rendering stalls, the last frame stays on the panel.
 
@@ -112,7 +114,7 @@ The board is a host of widget ABI 0.1 (`docs/widget-abi.md`). WAMR 2.4.6, pinned
 
 In `aot` the compiled code lies in PSRAM and runs through the instruction bus, whatever `PANELATOR_WASM_MEM` says. WAMR 2.4.6's ESP-IDF port does not do this correctly for the ESP32-S3 with ESP-IDF 5 (a wrong instruction-bus address, and a cache flush that disables the instruction cache the other core is running from), so `main/wasm/pn_aot_memory.c` replaces four of its functions at link time (`-Wl,--wrap`). A change of the WAMR pin must check whether the replacement is still needed. `aot` builds also compile WAMR with `-fno-strict-aliasing` (`CMakeLists.txt`): without it GCC drops most of the writes by which WAMR relocates the code's literal loads.
 
-Both images use the table of `firmware/partitions.csv` (spec 224 AC-1): `nvs` and `phy_init` where ESP-IDF's tables put them, one 3 MB `factory` app, and `storage` (LittleFS) as the last 4 MB of the 16 MB flash. `storage` sits last so that `firmware-ota` can lay two app slots and `otadata` in the 12 MB before it without moving what boards hold. A build directory from before a change to `sdkconfig.defaults` keeps its generated `sdkconfig`: delete `sdkconfig` and `build/sdkconfig.aot` to take the new defaults.
+Both images use the table of `firmware/partitions.csv` (spec 224 AC-1): `nvs` and `phy_init` where ESP-IDF's tables put them, one 3 MB `factory` app, and `storage` (LittleFS) as the last 4 MB of the 16 MB flash. `storage` sits last so that `firmware-ota` can lay two app slots and `otadata` in the 12 MB before it without moving what boards hold.
 
 ### The widget host and the platform table
 
@@ -136,7 +138,7 @@ A module that recurses too deep traps, and its placement is in error `trap`. In 
 
 ### Conformance at boot
 
-With `PANELATOR_CONFORMANCE` (default on; turn it off in `menuconfig`) the board runs the eight scenes of the suite (the spike's four and the clock's four, `clock-default`, `clock-formats`, `clock-minimum` and `clock-zones`) off-screen before the content loop, with a 1 s guard on each call, prints the SHA-256 of every captured frame, then calls a module whose `pn_update` never returns and prints how soon it was ended. It delays the first live frame by the `ms=` it reports.
+With `PANELATOR_CONFORMANCE` (default on; to turn it off, set `CONFIG_PANELATOR_CONFORMANCE=n` in `sdkconfig.defaults`) the board runs the eight scenes of the suite (the spike's four and the clock's four, `clock-default`, `clock-formats`, `clock-minimum` and `clock-zones`) off-screen before the content loop, with a 1 s guard on each call, prints the SHA-256 of every captured frame, then calls a module whose `pn_update` never returns and prints how soon it was ended. It delays the first live frame by the `ms=` it reports.
 
 ## Networking (spec 182)
 
