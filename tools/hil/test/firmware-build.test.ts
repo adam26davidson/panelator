@@ -57,6 +57,7 @@ interface Boundary {
   defaults: string;
   defaultsAot: string;
   run: string | null;
+  extraCa: string | null;
 }
 
 let checkout: string;
@@ -107,6 +108,7 @@ fs.writeFileSync(root + "/boundary.json", JSON.stringify({
   defaults: read(${JSON.stringify(DEFAULTS)}),
   defaultsAot: read(${JSON.stringify(DEFAULTS_AOT)}),
   run: read(${JSON.stringify(RUN)}),
+  extraCa: read("firmware/build/extra-ca.pem"),
 }));
 `,
   );
@@ -212,6 +214,47 @@ describe("every configure starts without generated configuration (spec 326)", ()
       expect(result.stderr).toContain("sdkconfig");
       expect(existsSync(at("boundary.json"))).toBe(false);
       expect(existsSync(at(`${path}/occupant`))).toBe(true);
+    });
+  }
+});
+
+describe("the extra CA is the current invocation's alone (spec 309 AC-1)", () => {
+  const WANTED = 'CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y\nCONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="/work/firmware/build/extra-ca.pem"\n';
+
+  function certificate(name: string, constraints: string, subject = `/CN=${name}`): string {
+    const made = spawnSync(
+      "openssl",
+      ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", subject, "-addext", `basicConstraints=critical,${constraints}`, "-keyout", at(`${name}.key`), "-out", at(`${name}.pem`)],
+      { encoding: "utf8" },
+    );
+    expect(made.status, made.stderr).toBe(0);
+    return at(`${name}.pem`);
+  }
+
+  for (const mode of MODES) {
+    it(`${mode}: set, changed, empty and unset over stale sdkconfigs`, () => {
+      const first = certificate("first", "CA:TRUE");
+      const second = certificate("second", "CA:TRUE");
+      for (const path of [first, second]) {
+        const seen = build(mode, { PANELATOR_EXTRA_CA_FILE: path });
+        expectFresh(seen, mode, WANTED);
+        expect(seen.extraCa).toBe(readFileSync(path, "utf8"));
+      }
+      for (const overrides of [{ PANELATOR_EXTRA_CA_FILE: "" }, {} as Record<string, string>]) {
+        build(mode, { PANELATOR_EXTRA_CA_FILE: first });
+        const seen = build(mode, overrides);
+        expectFresh(seen, mode, null);
+        expect(seen.extraCa).toBeNull();
+      }
+    });
+
+    it(`${mode}: refuses a leaf certificate whose subject says CA:TRUE, before any build`, () => {
+      const leaf = certificate("leaf", "CA:FALSE", "/CN=CA:TRUE");
+      const result = run(mode, { PANELATOR_EXTRA_CA_FILE: leaf });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("PANELATOR_EXTRA_CA_FILE");
+      expect(existsSync(at("boundary.json"))).toBe(false);
+      expect(existsSync(at("host.log"))).toBe(false);
     });
   }
 });

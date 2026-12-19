@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Board } from "../src/board.ts";
 import { main, type CliDeps } from "../src/cli.ts";
+import { OUTPUT_LIMIT } from "../src/result.ts";
 import { runHil } from "../src/run.ts";
 import { suite, type HilTest } from "../src/suite/index.ts";
 import { provisionClaimPush } from "../src/suite/provision-claim-push.ts";
@@ -14,7 +15,7 @@ import {
   bootLines, CLAIM_CODE, FakeClock, FakeFlasher, FakeNm, FakeNvs, FakeRelay, FakeSerial, gap, makeBuild, NET, netFile, netStatus, panelLine,
   PORTAL_PASSWORD, portalFrame, provisioning, rig, SHA, type NmOptions,
 } from "./fakes.ts";
-import { appliedLines, clockFrame, CONNECT_LINES, COOKIE_VALUE, DB_PASSWORD, FakeE2e, savedLine, TOKEN, type E2eFakeOptions } from "./e2e-fakes.ts";
+import { appliedLines, clockFrame, CONNECT_LINES, COOKIE_VALUE, DB_PASSWORD, FakeE2e, savedLine, SUBMIT_LINES, TOKEN, type E2eFakeOptions } from "./e2e-fakes.ts";
 
 vi.mock("../src/portal.ts", async (orig) => ({ ...(await orig<typeof import("../src/portal.ts")>()), portalRequests: (await import("./fakes.ts")).okRequests }));
 vi.setConfig({ testTimeout: 60_000 });
@@ -187,7 +188,8 @@ describe("provision-claim-push (spec 309 AC-6)", () => {
 
   it("keeps the lines of the hold and the boot in a passing result, which the console's cut cannot take", async () => {
     const { message } = await scenario();
-    expect(message).toMatch(/^steps: .*button state=held \| panelator reset source=button nvs=ok storage=ok \| panelator boot .*identity state=created/m);
+    expect(message).toMatch(/^step hold: panelator button state=held.* \| panelator reset source=button nvs=ok storage=ok$/m);
+    expect(message).toMatch(/^step boot: .*panelator boot .*identity state=created.*portal state=up/m);
   });
 
   it("takes the two code lines in either order after the authentication", async () => {
@@ -219,8 +221,59 @@ describe("provision-claim-push (spec 309 AC-6)", () => {
     });
     expect(refused).toBe(1);
     expect(message).toMatch(/^claim: .*answered 504/);
+    expect(message).toContain("the board's pending lines could not be read: the serial reader is gone");
     expect(e2e!.log.slice(-2)).toEqual(["stop", "cleanup"]);
     expect(r.flasher.written).toHaveLength(1);
+  });
+
+  it("takes the setup line before the applied line, with a status line after both", async () => {
+    const [applied, none, status] = appliedLines();
+    const { test, message } = await scenario({ e2e: { applyLines: [none!, applied!, status!] } });
+    expect(test.status, message).toBe("pass");
+  });
+
+  it("keeps each step's lines in the result, and says which steps have none", async () => {
+    const { message } = await scenario();
+    expect(message).toMatch(/^step submit: panelator portal state=done \| panelator net config=ok .*trust=bundle$/m);
+    expect(message).toMatch(/^step connect: panelator auth key=.* \| panelator claim state=code \| panelator setup screen=code$/m);
+    expect(message).toMatch(/^step claim: panelator claim state=claimed \| panelator setup screen=claimed$/m);
+    expect(message).toMatch(/^step screen: .*state=applied.*setup screen=none \| panelator status .*tx=0 /m);
+    for (const step of ["dump", "code", "frame"]) expect(message).toMatch(new RegExp(`^step ${step}: frame dump .*payload not kept`, "m"));
+    for (const step of ["rig-ca", "backend", "address", "page", "redirect", "login", "secret", "cleanup"]) expect(message).toContain(`step ${step}: none`);
+  });
+
+  it.each([
+    ["scan", { nm: { portalFrom: Infinity } }],
+    ["redirect", { board: (board: Board) => { board.requests = async (target) => { target.redirecting?.(); return { page: { status: 200, failed: [] }, redirect: { status: 302, failed: ["location"] } }; }; } }],
+  ])("times the failing %s step on its own", async (step, over) => {
+    const { message } = await scenario(over);
+    expect(message.startsWith(`${step}: `), message).toBe(true);
+    expect(message).toMatch(new RegExp(`^times: .* ${step}=\\d+ ms cleanup=\\d+ ms$`, "m"));
+  });
+
+  it("keeps the frame's metadata and the safe lines when the secret check fails after the comparison", async () => {
+    const { message } = await scenario({ e2e: { applyLines: [`panelator note ${CLAIM_CODE}`, ...appliedLines()] } });
+    expect(message).toMatch(/^secret: /);
+    expect(message).toContain("frame=equal");
+    expect(message).toMatch(/^lines: .*setup screen=none/m);
+    expect(message).toContain("backend lines: INFO backend ready");
+    expect(message).not.toContain("panelator note");
+  });
+
+  it("still has the hold's lines and the frame's metadata when the console's cut takes those lines", async () => {
+    const filler = Array.from({ length: 200 }, (_, i) => `panelator filler ${i} ${"x".repeat(400)}`);
+    const { result, message } = await scenario({
+      // Enough before the hold to fill the log's kept head, and enough after it to fill the tail.
+      boot: (lines) => {
+        const hold = lines.findIndex((l) => l.startsWith("panelator button "));
+        return [...lines.slice(0, hold), ...filler, ...lines.slice(hold)];
+      },
+      e2e: { submitLines: [...filler, ...SUBMIT_LINES] },
+    });
+    expect(result.log).not.toContain("button state=held");
+    expect(message).toMatch(/^step hold: panelator button state=held/m);
+    expect(message).toContain("frame=equal");
+    expect(message.length).toBeLessThan(OUTPUT_LIMIT / 4);
   });
 
   const whole = (message: string): void => {
