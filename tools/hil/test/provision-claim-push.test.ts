@@ -175,7 +175,8 @@ describe("the whole run with the three artifacts (spec 309 AC-5, AC-11)", () => 
   async function run(o: E2eFakeOptions) {
     const dir = mkdtempSync(join(tmpdir(), "hil-e2e-cli-"));
     const clock = new FakeClock();
-    const serial = new FakeSerial(clock, [bootLines(SHA)]);
+    // The third boot into the portal (spec 309 AC-6), after the one portal-join reads.
+    const serial = new FakeSerial(clock, [[...bootLines(SHA), ...provisioning(SHA).portal]]);
     serial.frame = portalFrame();
     const out: string[] = [];
     const bodies: string[] = [];
