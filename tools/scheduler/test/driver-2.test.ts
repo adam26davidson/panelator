@@ -1204,6 +1204,16 @@ describe("driver: a run that cannot reach the API waits out the outage (spec 092
       expect(w.logs.some((l) => l.kind === "stage-transient")).toBe(false);
     }, 60_000);
 
+    it("a rate-limited turn that changed the worktree is restored and fails, not postponed (spec 313 AC-1)", async () => {
+      const w = await turn(() => undefined);
+      w.deps.adapterFor = () => rateLimited({ plan: [(r: StageRun) => { writeFileSync(join(r.worktree, "a.txt"), "forbidden\n"); return undefined; }] });
+      writeFileSync(join(w.claim.worktree, "a.txt"), "kept\n");
+      const r = await step(w.deps, w.c);
+      expect(readFileSync(join(w.claim.worktree, "a.txt"), "utf8")).toBe("kept\n");
+      expect(r.claim.state).toMatchObject({ stage: "plan", conversation: { retried: true } });
+      expect(r.claim.state.resumeSession).toBeNull();
+    }, 60_000);
+
     it("a turn whose login failed rejects the step and does not spend the retry (spec 118 AC-3)", async () => {
       const w = await turn(() => undefined);
       w.deps.adapterFor = () => authFailed({ plan: [undefined] });
