@@ -2,7 +2,7 @@ import type { ParsedSpec } from "../spec/parse.ts";
 import type { PlanResult } from "../types.ts";
 import { isSensitive } from "./sensitive.ts";
 
-const ALWAYS_ALLOWED = [/^schemas\//, /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock)$/];
+const ALWAYS_ALLOWED = [/^schemas\//, /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|dependencies\.lock)$/];
 
 function inScope(file: string, scope: string[]): boolean {
   return scope.some((s) => (s.endsWith("/") ? file.startsWith(s) : file === s));

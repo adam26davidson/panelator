@@ -140,6 +140,15 @@ describe("scopeGate (AC-10) and isSensitive (AC-11)", () => {
   it("passes a diff inside the plan plus lockfiles and schemas", () => {
     expect(scopeGate(["backend/a.rs", "pnpm-lock.yaml", "Cargo.lock", "schemas/x.json"], plan, spec, globs)).toEqual({ ok: true });
   });
+  it("passes the ESP-IDF component lock outside the plan, and only under its exact name (spec 001)", () => {
+    expect(scopeGate(["firmware/dependencies.lock"], plan, spec, globs)).toEqual({ ok: true });
+    const lookalikes = ["firmware/dependencies.lock.bak", "firmware/old-dependencies.lock", "firmware/dependencies-lock"];
+    expect(scopeGate(lookalikes, plan, spec, globs)).toEqual({ ok: false, violations: lookalikes.map((f) => `${f}: outside plan file scope`) });
+    expect(scopeGate(["backend/auth/dependencies.lock"], plan, spec, globs)).toEqual({
+      ok: false,
+      violations: ["backend/auth/dependencies.lock: sensitive path not listed in the spec"],
+    });
+  });
   it("lists files outside scope", () => {
     expect(scopeGate(["backend/a.rs", "web/x.ts"], plan, spec, globs)).toEqual({ ok: false, violations: ["web/x.ts: outside plan file scope"] });
   });
