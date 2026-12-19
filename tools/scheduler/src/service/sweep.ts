@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, type Stats } from "node:fs";
 import { lstat, readdir, rename, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { ActionLog } from "../actions/log.ts";
 import { applyAction, loadActionLevels, type ActionContext } from "../actions/index.ts";
 import type { GitHubClient } from "../github/client.ts";
@@ -24,6 +24,12 @@ export const STALE_MS = 2 * 3600_000;
 export const URGENT_STALE_MS = 15 * 60_000;
 export const SWEEP_INTERVAL_MS = 3600_000;
 export const HOLDER_WALK_MAX = 500_000;
+/** Spec 323 AC-1: the walk also stops this long after it began, so a slow disk does not hold up an alarm. */
+export const HOLDER_WALK_MS = 45_000;
+/** `lstat`s the walk runs at once. */
+const WALK_BATCH = 64;
+/** Spec 323 AC-2 and AC-3: how many holders, largest parts and largest files are kept. */
+const TOP = 5;
 /** The `PREFIX` of `test/helpers/test-tmpdir.ts`; a test asserts the two are equal. */
 export const TEST_ROOT_PREFIX = "panelator-test-";
 
@@ -39,9 +45,48 @@ export interface Leftover {
 export interface Holder {
   name: string;
   inodes: number;
-  /** The walk was cut short: `inodes` is a lower bound. */
+  /** Space allocated to the entry and everything under it. */
+  bytes: number;
+  /** The walk was cut short or did not reach the entry: `inodes` and `bytes` are lower bounds. */
   cut?: true;
   mtime: string;
+}
+
+/** Spec 323 AC-3: whether a worktree is in use (`running`), kept on purpose, or neither. */
+export type Held = "running" | "claim" | "paused" | "blocked" | "none";
+
+/** A worktree, run directory or Cargo build output, its name relative to the state root. */
+export interface LargeEntry {
+  name: string;
+  bytes: number;
+  cut?: true;
+  mtime: string;
+  held?: Held;
+}
+
+export interface LargeFile {
+  name: string;
+  bytes: number;
+  mtime: string;
+}
+
+/** Spec 323 AC-4: the volume as a whole, in bytes. */
+export interface Usage {
+  at: string;
+  free_bytes: number;
+  walked_bytes: number;
+  used_bytes?: number;
+  elsewhere_bytes?: number;
+  cut?: true;
+  change?: { since: string; free_bytes: number; walked_bytes: number; elsewhere_bytes?: number };
+}
+
+export interface Measurement {
+  holders: Holder[];
+  /** The state root only, as `files`. */
+  largest?: LargeEntry[];
+  files?: LargeFile[];
+  usage: Usage;
 }
 
 export interface VolumeReport {
@@ -51,7 +96,12 @@ export interface VolumeReport {
   removed: number;
   freed_inodes: number;
   episode?: { since: string; alarmed: boolean };
+  /** Spec 323 AC-5: when the volume's low spell started. */
+  low_since?: string;
   holders: Holder[];
+  largest?: LargeEntry[];
+  files?: LargeFile[];
+  usage?: Usage;
 }
 
 export interface DiskSweep {
@@ -115,6 +165,33 @@ export async function lastBuilt(target: string): Promise<number> {
   return newest;
 }
 
+/** The issues with a paused or a blocked record. By file name: a record that does not parse still protects its issue. */
+async function recordedIssues(dir: string): Promise<Set<number>> {
+  return new Set((await entries(dir)).flatMap((n) => /^(\d+)\.json$/.exec(n)?.[1] ?? []).map(Number));
+}
+
+/** Who holds the worktree `name`, the first that applies; null when it is neither an issue's nor a standing agent's. */
+async function heldBy(name: string, paths: StatePaths, records: { active: Set<number>; paused: Set<number>; blocked: Set<number> }): Promise<Held | null> {
+  const issue = /^issue-(\d+)$/.exec(name);
+  if (issue) {
+    const n = Number(issue[1]);
+    if (records.active.has(n)) return "running";
+    const claim = await readClaim(paths, n).catch(() => ({}) as { run_id?: string | null });
+    // A claim with a stage run in it is active whatever process lists: the infra-health agent's `sweep_volume` has no
+    // `activeIssues`, and its build may be reading `target/`.
+    if (claim?.run_id) return "running";
+    if (claim !== null) return "claim";
+    return records.paused.has(n) ? "paused" : records.blocked.has(n) ? "blocked" : "none";
+  }
+  const standing = /^standing-(.+)$/.exec(name);
+  if (standing) return (await readAgentState(paths, standing[1]).catch(() => null))?.running ? "running" : "none";
+  return null;
+}
+
+async function heldRecords(deps: ListDeps) {
+  return { active: new Set<number>(deps.activeIssues?.() ?? []), paused: await recordedIssues(deps.paths.paused), blocked: await recordedIssues(deps.paths.blocked) };
+}
+
 /**
  * The things the system created on this volume and can recreate, older than `age`. A closed list: nothing else is ever
  * listed. On the state root, an issue worktree with an active chain is never touched; one kept for its claim, paused or
@@ -132,30 +209,12 @@ export async function staleLeftovers(volume: string, age: SweepAge, deps: ListDe
     }
   }
   if (volume === paths.root) {
-    const protectedIssues = new Set<number>(deps.activeIssues?.() ?? []);
-    // By file name: a record that does not parse still protects its issue.
-    for (const dir of [paths.paused, paths.blocked])
-      for (const n of await entries(dir)) {
-        const m = /^(\d+)\.json$/.exec(n);
-        if (m) protectedIssues.add(Number(m[1]));
-      }
-    const active = new Set<number>(deps.activeIssues?.() ?? []);
+    const records = await heldRecords(deps);
     for (const name of await entries(paths.worktrees)) {
       const path = join(paths.worktrees, name);
-      const issue = /^issue-(\d+)$/.exec(name);
-      const standing = /^standing-(.+)$/.exec(name);
-      let held = false;
-      if (issue) {
-        const n = Number(issue[1]);
-        if (active.has(n)) continue;
-        const claim = await readClaim(paths, n).catch(() => ({}) as { run_id?: string | null });
-        // A claim with a stage run in it is active whatever process lists: the infra-health agent's `sweep_volume` has no
-        // `activeIssues`, and its build may be reading `target/`.
-        if (claim?.run_id) continue;
-        held = protectedIssues.has(n) || claim !== null;
-      } else if (standing) {
-        if ((await readAgentState(paths, standing[1]).catch(() => null))?.running) continue;
-      } else continue;
+      const by = await heldBy(name, paths, records);
+      if (by === null || by === "running") continue;
+      const held = by !== "none";
       const st = await lstat(path).catch(() => null);
       if (!st?.isDirectory()) continue;
       if (!held && older(st.mtimeMs, age, deps.now())) out.push({ kind: "worktree", name, path });
@@ -194,19 +253,142 @@ export async function walkCount(root: string, budget: { left: number }): Promise
   return { count, cut: false };
 }
 
-/** The direct entries of the volume's checked directory, ranked by inode count (a walk bounded in total by `HOLDER_WALK_MAX`), at most five. */
-export async function holders(volume: string, deps: { paths: StatePaths }): Promise<Holder[]> {
+export type MeasureDeps = ListDeps & {
+  /** Monotonic milliseconds, for the walk's time bound. */
+  clock?: () => number;
+};
+
+/** One accumulator of the walk; `done` once everything under its entry is counted. */
+interface Tally {
+  name: string;
+  inodes: number;
+  bytes: number;
+  done: boolean;
+  mtime: string;
+}
+
+const newTally = (name: string, st: Stats): Tally => ({ name, inodes: 0, bytes: 0, done: false, mtime: st.mtime.toISOString() });
+const cutMark = (t: Tally): { cut?: true } => (t.done ? {} : { cut: true });
+
+/**
+ * Spec 323 AC-1 to AC-4: one walk of the volume's checked directory, giving every number of the measurement. No symlink
+ * is followed, no directory on another file system is entered, a hard-linked file counts its bytes once, and the walk
+ * stops after `max` entries or `HOLDER_WALK_MS`. It reads names and sizes, never a file's contents.
+ */
+export async function measure(volume: string, free: FreeSpace, previous: Usage | undefined, deps: MeasureDeps, max = HOLDER_WALK_MAX): Promise<Measurement> {
   const { paths } = deps;
-  const targets = volume === paths.root ? [paths.runs, paths.worktrees, paths.patches, paths.usage, paths.events] : (await entries(volume)).map((n) => join(volume, n));
-  const budget = { left: HOLDER_WALK_MAX };
-  const found: Holder[] = [];
-  for (const path of targets) {
+  const state = volume === paths.root;
+  const clock = deps.clock ?? (() => performance.now());
+  const start = clock();
+  let left = max;
+  const spent = (): boolean => left <= 0 || clock() - start >= HOLDER_WALK_MS;
+  const device = (await lstat(volume)).dev;
+  const linked = new Set<string>();
+  const holders: Tally[] = [];
+  const parts: Tally[] = [];
+  const files: LargeFile[] = [];
+  const targets = new Set<string>();
+
+  const count = (path: string, st: Stats, tallies: Tally[]): void => {
+    left--;
+    let bytes = st.blocks * 512;
+    if (!st.isDirectory() && st.nlink > 1) {
+      const key = `${st.dev}:${st.ino}`;
+      if (linked.has(key)) bytes = 0;
+      else linked.add(key);
+    }
+    for (const t of tallies) {
+      t.inodes++;
+      t.bytes += bytes;
+    }
+    if (state && st.isFile() && (files.length < TOP || bytes > files[TOP - 1].bytes)) {
+      files.push({ name: relative(volume, path), bytes, mtime: st.mtime.toISOString() });
+      files.sort((a, b) => b.bytes - a.bytes).splice(TOP);
+    }
+  };
+  /** The entry's own accumulator, for the parts of the state root that `largest` names. */
+  const partOf = async (dir: string, path: string, st: Stats): Promise<Tally | null> => {
+    if (!state) return null;
+    const worktree = dir === paths.worktrees;
+    if (worktree) for (const target of await cargoTargets(path).catch(() => [] as string[])) targets.add(target);
+    if (!worktree && dir !== paths.runs && !targets.has(path)) return null;
+    const part = newTally(relative(volume, path), st);
+    parts.push(part);
+    return part;
+  };
+  /** Walks what is under an entry already counted. Returns whether all of it was. */
+  const under = async (path: string, st: Stats, tallies: Tally[]): Promise<boolean> => {
+    if (!st.isDirectory() || st.dev !== device) return true;
+    const names = await readdir(path).catch(() => [] as string[]);
+    const below: { path: string; st: Stats; tallies: Tally[]; own: Tally | null }[] = [];
+    let complete = true;
+    for (let i = 0; i < names.length;) {
+      if (spent()) {
+        complete = false;
+        break;
+      }
+      const batch = names.slice(i, i + Math.min(WALK_BATCH, left)).map((n) => join(path, n));
+      i += batch.length;
+      const stats = await Promise.all(batch.map((p) => lstat(p).catch(() => null)));
+      for (const [j, childStat] of stats.entries()) {
+        if (!childStat) continue;
+        const child = batch[j];
+        const own = await partOf(path, child, childStat);
+        const inner = own ? [...tallies, own] : tallies;
+        count(child, childStat, inner);
+        if (childStat.isDirectory()) below.push({ path: child, st: childStat, tallies: inner, own });
+        else if (own) own.done = true;
+      }
+    }
+    for (const c of below) {
+      const done = await under(c.path, c.st, c.tallies);
+      if (c.own) c.own.done = done;
+      complete &&= done;
+    }
+    return complete;
+  };
+
+  const first = state ? [paths.worktrees, paths.runs].map((p) => relative(volume, p)) : [];
+  const names = await entries(volume);
+  for (const name of [...first.filter((n) => names.includes(n)), ...names.filter((n) => !first.includes(n))]) {
+    const path = join(volume, name);
     const st = await lstat(path).catch(() => null);
     if (!st) continue;
-    const { count, cut } = await walkCount(path, budget);
-    found.push({ name: relative(volume, path), inodes: count, ...(cut ? { cut: true as const } : {}), mtime: st.mtime.toISOString() });
+    const holder = newTally(name, st);
+    holders.push(holder);
+    if (spent()) continue;
+    count(path, st, [holder]);
+    holder.done = await under(path, st, [holder]);
   }
-  return found.sort((a, b) => b.inodes - a.inodes).slice(0, 5);
+
+  const byInodes = free.inodes !== null && free.inodes < SWEEP_FREE_INODES;
+  const walked = holders.reduce((sum, h) => sum + h.bytes, 0);
+  const cut = holders.some((h) => !h.done);
+  const usage: Usage = { at: deps.now().toISOString(), free_bytes: free.bytes, walked_bytes: walked };
+  if (free.used !== undefined) {
+    usage.used_bytes = free.used;
+    usage.elsewhere_bytes = Math.max(0, free.used - walked);
+  }
+  if (cut) usage.cut = true;
+  if (previous && !previous.cut && !cut) {
+    usage.change = { since: previous.at, free_bytes: free.bytes - previous.free_bytes, walked_bytes: walked - previous.walked_bytes };
+    if (usage.elsewhere_bytes !== undefined && previous.elsewhere_bytes !== undefined) usage.change.elsewhere_bytes = usage.elsewhere_bytes - previous.elsewhere_bytes;
+  }
+  const measurement: Measurement = {
+    holders: holders.sort((a, b) => (byInodes ? b.inodes - a.inodes : b.bytes - a.bytes)).slice(0, TOP)
+      .map((h) => ({ name: h.name, inodes: h.inodes, bytes: h.bytes, ...cutMark(h), mtime: h.mtime })),
+    usage,
+  };
+  if (!state) return measurement;
+  const records = await heldRecords(deps);
+  measurement.largest = [];
+  for (const p of parts.sort((a, b) => b.bytes - a.bytes).slice(0, TOP)) {
+    const [kind, worktree] = p.name.split(sep);
+    const held = kind === relative(volume, paths.worktrees) ? (await heldBy(worktree, paths, records)) ?? "none" : undefined;
+    measurement.largest.push({ name: p.name, bytes: p.bytes, ...cutMark(p), mtime: p.mtime, ...(held ? { held } : {}) });
+  }
+  measurement.files = files;
+  return measurement;
 }
 
 export const holderText = (h: Holder): string => `${h.name} (${h.cut ? ">=" : ""}${h.inodes} inodes, mtime ${h.mtime})`;
@@ -358,7 +540,7 @@ export async function sweepVolumes(d: SweepDeps): Promise<void> {
     const known = memory.get(path);
     if (!report.episode && known) report.episode = { since: known.since, alarmed: true };
     if (over && !report.episode?.alarmed) {
-      report.holders = await holders(path, d).catch(() => report.holders);
+      report.holders = (await measure(path, free, prev?.usage, d).catch(() => null))?.holders ?? report.holders;
       const since = now.toISOString();
       report.episode = { since, alarmed: true };
       changed = true;
@@ -377,7 +559,7 @@ export async function sweepVolumes(d: SweepDeps): Promise<void> {
     } else if (over && known) {
       await runAlarm(known, d);
     } else if (swept && !measured && due) {
-      report.holders = await holders(path, d).catch(() => report.holders);
+      report.holders = (await measure(path, free, prev?.usage, d).catch(() => null))?.holders ?? report.holders;
     }
     reports.push(report);
   }

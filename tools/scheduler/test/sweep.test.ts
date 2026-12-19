@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PREFIX } from "./helpers/test-tmpdir.ts";
@@ -10,10 +11,10 @@ import { writeClaim } from "../src/state/claims.ts";
 import { writeAgentState } from "../src/standing/state.ts";
 import { ActionLog } from "../src/actions/log.ts";
 import { applyAction, KINDS, loadActionLevels, registryActionsCheck, type ActionContext } from "../src/actions/index.ts";
-import { cargoTargets, HOLDER_WALK_MAX, holders, lastBuilt, newSweepMemory, readDiskSweep, staleLeftovers, sweepVolumes, TEST_ROOT_PREFIX, type SweepDeps } from "../src/service/sweep.ts";
+import { cargoTargets, HOLDER_WALK_MAX, HOLDER_WALK_MS, lastBuilt, measure, newSweepMemory, readDiskSweep, staleLeftovers, sweepVolumes, TEST_ROOT_PREFIX, type SweepDeps } from "../src/service/sweep.ts";
 import { readJsonLines } from "../src/filer/input.ts";
 import { StateFileError } from "../src/state/json-file.ts";
-import type { FreeSpace } from "../src/runner/host-space.ts";
+import { statfsFreeSpace, type FreeSpace } from "../src/runner/host-space.ts";
 
 const NOW = new Date("2026-11-14T12:00:00Z");
 const ago = (min: number): Date => new Date(NOW.getTime() - min * 60_000);
@@ -138,16 +139,134 @@ function require_rm(path: string): void {
 import { rmSync } from "node:fs";
 const execRm = (p: string): void => rmSync(p, { recursive: true, force: true });
 
-describe("holders", () => {
-  it("ranks direct entries by inode count and bounds the walk", async () => {
+const MIB = 2 ** 20;
+/** A file of random bytes, so no file system stores it smaller than it is. */
+const big = (path: string, size: number): string => {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, randomBytes(size));
+  return path;
+};
+/** The space allocated to `path` and everything under it. */
+const allocated = (path: string): number => {
+  const st = lstatSync(path);
+  return st.blocks * 512 + (st.isDirectory() ? readdirSync(path).reduce((sum, n) => sum + allocated(join(path, n)), 0) : 0);
+};
+const room: FreeSpace = { bytes: 20 * 2 ** 30, inodes: 1_000_000 };
+
+describe("measure (spec 323)", () => {
+  it("gives each holder its inodes and allocated bytes (AC-1)", async () => {
     const w = await world();
     put(join(w.tmp, "big"), 30); put(join(w.tmp, "small"), 2); put(join(w.tmp, "mid"), 10);
-    const h = await holders(w.tmp, w.deps);
-    expect(h.map((x) => x.name)).toEqual(["big", "mid", "small"]);
-    expect(h[0]).toMatchObject({ inodes: 31 });
+    const m = await measure(w.tmp, { ...room, inodes: 500 }, undefined, w.deps);
+    expect(m.holders.map((x) => x.name)).toEqual(["big", "mid", "small"]);
+    expect(m.holders[0]).toEqual({ name: "big", inodes: 31, bytes: allocated(join(w.tmp, "big")), mtime: lstatSync(join(w.tmp, "big")).mtime.toISOString() });
     expect(HOLDER_WALK_MAX).toBe(500_000);
-    put(join(w.paths.runs, "r1"), 5);
-    expect((await holders(w.paths.root, w.deps)).map((x) => x.name)[0]).toBe("runs");
+    expect(HOLDER_WALK_MS).toBe(45_000);
+  });
+
+  it("counts a sparse file by its blocks, a hard-linked file once, and follows no symlink (AC-1)", async () => {
+    const w = await world();
+    const outside = mkdtempSync(join(tmpdir(), "sweep-outside-"));
+    big(join(outside, "f"), MIB);
+    mkdirSync(join(w.tmp, "a"));
+    const fd = openSync(join(w.tmp, "a", "sparse"), "w"); ftruncateSync(fd, 512 * MIB); closeSync(fd);
+    big(join(w.tmp, "a", "one"), MIB);
+    mkdirSync(join(w.tmp, "b"));
+    linkSync(join(w.tmp, "a", "one"), join(w.tmp, "b", "two"));
+    symlinkSync(outside, join(w.tmp, "b", "link"));
+    const m = await measure(w.tmp, room, undefined, w.deps);
+    const total = m.holders.reduce((sum, h) => sum + h.bytes, 0);
+    expect(total).toBe(allocated(join(w.tmp, "a")) + allocated(join(w.tmp, "b")) - lstatSync(join(w.tmp, "a", "one")).blocks * 512);
+    expect(total).toBeLessThan(100 * MIB);
+    expect(m.holders.map((h) => h.inodes).sort()).toEqual([3, 3]);
+    expect(m.usage.walked_bytes).toBe(total);
+  });
+
+  it("marks what the entry bound or the time bound cut short or did not reach (AC-1)", async () => {
+    const w = await world();
+    put(join(w.paths.worktrees, "standing-a"), 6);
+    put(join(w.paths.runs, "r1"), 6);
+    const byEntries = await measure(w.paths.root, room, undefined, w.deps, 4);
+    expect(byEntries.usage.cut).toBe(true);
+    expect(byEntries.holders.find((h) => h.name === "worktrees")).toMatchObject({ inodes: 4, cut: true });
+    expect(byEntries.holders.find((h) => h.name === "runs")).toMatchObject({ inodes: 0, bytes: 0, cut: true });
+    expect(byEntries.largest).toEqual([expect.objectContaining({ name: "worktrees/standing-a", cut: true })]);
+    let t = 0;
+    const byTime = await measure(w.paths.root, room, undefined, { ...w.deps, clock: () => (t += 20_000) });
+    expect(byTime.usage.cut).toBe(true);
+    expect(byTime.holders.find((h) => h.name === "runs")).toMatchObject({ cut: true });
+    const whole = await measure(w.paths.root, room, undefined, w.deps);
+    expect(whole.usage.cut).toBeUndefined();
+    expect(whole.holders.every((h) => !h.cut)).toBe(true);
+  });
+
+  it("ranks by inodes only when inodes are short, else by bytes (AC-2)", async () => {
+    const w = await world();
+    put(join(w.tmp, "many"), 40);
+    for (let i = 0; i < 40; i++) writeFileSync(join(w.tmp, "many", `f${i}`), "");
+    big(join(w.tmp, "large", "f"), 4 * MIB);
+    const lead = async (inodes: number | null) => (await measure(w.tmp, { bytes: 1, inodes }, undefined, w.deps)).holders[0].name;
+    expect(await lead(500)).toBe("many");
+    expect(await lead(1_000_000)).toBe("large");
+    expect(await lead(null)).toBe("large");
+  });
+
+  it("breaks the state directory down into parts with who holds them, and its largest files (AC-3)", async () => {
+    const w = await world();
+    const claim = (issue: number, run_id: string | null) => writeClaim(w.paths, { issue, state: initialChainState(issue), worktree: join(w.paths.worktrees, `issue-${issue}`), started_at: NOW.toISOString(), last_activity_at: NOW.toISOString(), run_id });
+    const wt = (name: string, size: number) => big(join(w.paths.worktrees, name, "f"), size);
+    await claim(1, "1-implement-1-x"); wt("issue-1", 9 * MIB);
+    await claim(2, null); writeFileSync(join(w.paths.paused, "2.json"), "{}"); wt("issue-2", 8 * MIB);
+    writeFileSync(join(w.paths.paused, "3.json"), "{}"); writeFileSync(join(w.paths.blocked, "3.json"), "{}"); wt("issue-3", 7 * MIB);
+    writeFileSync(join(w.paths.blocked, "4.json"), "not json"); wt("issue-4", 6 * MIB);
+    const target = cargoTarget(join(w.paths.worktrees, "issue-1", "backend"), 0);
+    big(join(target, "debug", "deps", "lib.rlib"), 10 * MIB);
+    const m = await measure(w.paths.root, room, undefined, w.deps);
+    expect(m.largest!.map((p) => [p.name, p.held])).toEqual([
+      ["worktrees/issue-1", "running"], ["worktrees/issue-1/backend/target", "running"], ["worktrees/issue-2", "claim"], ["worktrees/issue-3", "paused"], ["worktrees/issue-4", "blocked"],
+    ]);
+    expect(m.largest![0].bytes).toBe(allocated(join(w.paths.worktrees, "issue-1")));
+    expect(m.largest![1].bytes).toBe(allocated(target));
+    expect(m.files!.map((f) => f.name)).toEqual(["worktrees/issue-1/backend/target/debug/deps/lib.rlib", "worktrees/issue-1/f", "worktrees/issue-2/f", "worktrees/issue-3/f", "worktrees/issue-4/f"]);
+    expect(m.files![0].bytes).toBe(lstatSync(join(target, "debug", "deps", "lib.rlib")).blocks * 512);
+    expect(m.holders.map((h) => h.name)).toContain("claims");
+  });
+
+  it("holds an unparsable claim as a claim, a record-less worktree as none, and a run directory without held (AC-3)", async () => {
+    const w = await world();
+    big(join(w.paths.worktrees, "issue-5", "f"), 3 * MIB);
+    writeFileSync(join(w.paths.claims, "5.json"), "not json");
+    big(join(w.paths.worktrees, "issue-6", "f"), 2 * MIB);
+    big(join(w.paths.runs, "r1", "log"), MIB);
+    const m = await measure(w.paths.root, room, undefined, w.deps);
+    expect(m.largest!.map((p) => [p.name, p.held])).toEqual([["worktrees/issue-5", "claim"], ["worktrees/issue-6", "none"], ["runs/r1", undefined]]);
+    expect("held" in m.largest![2]).toBe(false);
+    const tmp = await measure(w.tmp, room, undefined, w.deps);
+    expect(tmp.largest).toBeUndefined();
+    expect(tmp.files).toBeUndefined();
+  });
+
+  it("reports the rest of the volume and the change since the previous measurement (AC-4)", async () => {
+    const w = await world();
+    big(join(w.tmp, "a", "f"), MIB);
+    const first = (await measure(w.tmp, { bytes: 5000, inodes: null, used: 100 * MIB }, undefined, w.deps)).usage;
+    const walked = allocated(join(w.tmp, "a"));
+    expect(first).toEqual({ at: NOW.toISOString(), free_bytes: 5000, walked_bytes: walked, used_bytes: 100 * MIB, elsewhere_bytes: 100 * MIB - walked });
+    big(join(w.tmp, "a", "g"), 2 * MIB);
+    const grown = allocated(join(w.tmp, "a")) - walked;
+    const next = (await measure(w.tmp, { bytes: 1000, inodes: null, used: 200 * MIB }, { ...first, at: "then" }, w.deps)).usage;
+    expect(next.change).toEqual({ since: "then", free_bytes: -4000, walked_bytes: grown, elsewhere_bytes: 100 * MIB - grown });
+    const bare = (await measure(w.tmp, { bytes: 1000, inodes: null }, first, w.deps)).usage;
+    expect(bare).not.toHaveProperty("used_bytes");
+    expect(bare).not.toHaveProperty("elsewhere_bytes");
+    expect(bare.change).not.toHaveProperty("elsewhere_bytes");
+    expect((await measure(w.tmp, { bytes: 1, inodes: null, used: 0 }, undefined, w.deps)).usage.elsewhere_bytes).toBe(0);
+    expect((await measure(w.tmp, room, first, w.deps, 1)).usage).not.toHaveProperty("change");
+    expect((await measure(w.tmp, room, { ...first, cut: true }, w.deps)).usage).not.toHaveProperty("change");
+  });
+
+  it("reads the bytes in use from the file system (AC-4)", async () => {
+    expect((await statfsFreeSpace(tmpdir())).used).toBeGreaterThan(0);
   });
 });
 
