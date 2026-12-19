@@ -1115,7 +1115,8 @@ function chainError(state: ChainState, error: string): Step {
 }
 
 export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAULT_BOUNDS):Step {
- if(state.conversation&&(event.type==='stage_ok'||event.type==='stage_failed')){
+ // Spec 313 AC-2: a postponed turn is no failed turn; the ordinary rule waits, and the state keeps the conversation.
+ if(state.conversation&&(event.type==='stage_ok'||(event.type==='stage_failed'&&!event.postpone))){
   const c=state.conversation;
   const result=event.type==='stage_ok'?event.result as unknown as {conversation?:string;decision?:string;escalation?:Question}:null;
   if(result?.escalation&&isFollowUp(state,result.escalation))return pause({...state,conversation:null},ownQuestion(result.escalation),c.asking);

@@ -56,6 +56,51 @@ describe('asking session conversation',()=>{
   const settled=transition(failed.state,{type:'stage_ok',stage:'implement',result:{conversation:'settled',decision:'second'} as never});
   expect(settled.state).toMatchObject({stage:'spec',specMode:'record',heldWork:held});
  });
+ describe('a postponed turn waits and spends nothing (spec 313 AC-2, AC-3)',()=>{
+  const session={harness:'claude' as const,model:'m',session_id:'s',worktree:'/w'};
+  const until='2026-10-29T07:10:00.000Z';
+  const turnAt=(retried:boolean)=>{
+   const paused=at('paused',{question:q,askingStage:'review',pr:pr3,attempt:2,rescues:1,fixes:1,history:['earlier'],resumeSession:session});
+   const turn=transition(paused,{type:'answered',answer:'why not the second?',questionId:9}).state;
+   return retried?transition(turn,{type:'stage_failed',stage:'review',reason:'invalid'}).state:turn;
+  };
+  const limited={type:'stage_failed' as const,stage:'review' as const,reason:'429',postpone:true,until,quota:true as const};
+  const unread={type:'stage_failed' as const,stage:'review' as const,reason:'pr description: boom',postpone:true};
+  /** Two postponements in a row, each followed by its `start`; returns the turn that runs next. */
+  const postponedTwice=(before:ChainState)=>{
+   let s=before;
+   for(const event of [limited,unread]){
+    const w=transition(s,event);
+    expect(w.actions).toEqual([expect.objectContaining(event===limited?{type:'wait',until}:{type:'wait'})]);
+    if(event===unread)expect(w.actions[0]).not.toHaveProperty('until');
+    expect(w.state).toEqual({...s,stage:'waiting',resumeStage:'review',postponedUntil:null});
+    const back=transition(w.state,{type:'start'});
+    expect(back.state).toMatchObject({stage:'review',conversation:before.conversation,resumeSession:session,attempt:before.attempt,track:before.track,pr:before.pr,history:before.history});
+    s=back.state;
+   }
+   return s;
+  };
+  for(const retried of [false,true]){
+   it(`keeps the conversation through two postponements (retried ${retried})`,()=>{
+    const before=turnAt(retried);
+    expect(before.conversation?.retried).toBe(retried);
+    const s=postponedTwice(before);
+    const settled=transition(s,{type:'stage_ok',stage:'review',result:{conversation:'settled',decision:'second'} as never});
+    expect(settled.state).toMatchObject({stage:before.conversation!.next.stage,decision:'second',conversation:null,resumeSession:null});
+    expect(settled.actions).toEqual([{type:'thread_reply',text:'Settled: second; recording it next'},...before.conversation!.actions]);
+    const followUp=transition(s,{type:'stage_ok',stage:'review',result:{conversation:'follow_up',escalation:{...q,follow_up:true,reply_quote:'why not the second?'}} as never});
+    expect(followUp.state).toMatchObject({stage:'paused',conversation:null});
+    const failed=transition(s,{type:'stage_failed',stage:'review',reason:'invalid'});
+    if(retried){
+     expect(failed.state).toMatchObject({decision:null,conversation:null});
+     expect(failed.actions[0]).toEqual({type:'thread_reply',text:'Settled: continuing with your answer'});
+    }else{
+     expect(failed.state.conversation?.retried).toBe(true);
+     expect(failed.actions.map(a=>a.type)).toEqual(['thread_reply','run_stage']);
+    }
+   });
+  }
+ });
  it('carries held work into a session resume; the resumed stage failing clears it (spec 011 AC-3, AC-7)',()=>{
   const held=[{branch:'issue-1',head:'a'.repeat(40)}];
   const s=at('paused',{question:qCapability,askingStage:'implement',heldWork:held,plan,resumeSession:{harness:'claude',model:'m',session_id:'s',worktree:'/w'}});
