@@ -163,7 +163,7 @@ export async function joinSteps(board: Board, start: number, facts: Facts, enter
   const joinFrom = board.lines().length;
   // AC-7 (d): the board's side ends at the first status line after the activation's end, so it is marked before the probe.
   let activationEnd: number | undefined;
-  entered("scan");
+  entered("join"); // the scan and the activation
   const held = await joinPortalHeld({ ...deps, activationEnded: async () => {
     await board.drain();
     activationEnd = board.lines().length;
