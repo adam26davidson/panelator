@@ -1348,6 +1348,135 @@ describe("driver: questions (spec 006 AC-12, AC-13, AC-17)", () => {
     expect(input.reported_actions).toBe("#703 (capability, answered 2026-10-20T02:00:00Z): Question: Q703? Answer: reclaim space");
   }, 60_000);
 
+  describe("answers inherited through the filer's rewrites (spec 331)", () => {
+    const T1 = "2026-11-01T00:00:00Z";
+    const T2 = "2026-11-02T00:00:00Z";
+    const rw = (from: number, to: number, at = T1, extra: Record<string, unknown> = {}) => ({ ref: `issue:${from}`, outcome: "rewrite", issue: to, at, ...extra });
+    const chain = [rw(103, 200), rw(200, 7, T2)];
+    /** Raw lines: some cases need values `appendQuestionLog` would refuse. */
+    const entry = (issue: number, id: number, over: Record<string, unknown> = {}) => ({
+      issue, at: "2026-10-20T00:00:00Z", event: "answered", asking_stage: "plan", question_comment_id: id, reply_comment_id: id + 1,
+      answer: `A${id}`, question: { ...Q, kind: "technical", question: `Q${id}?` }, ...over,
+    });
+    const writeLines = (path: string, rows: unknown[]) => {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, rows.map((r) => (typeof r === "string" ? r : JSON.stringify(r)) + "\n").join(""));
+    };
+    const triageRows = (rows: Record<string, unknown>[]) => rows.map((r) => ({ reason: "r", run_id: "x", ...r }));
+    const checked = async (log: unknown[] | null, triage: unknown[] | null, prepare: (paths: ReturnType<typeof statePaths>) => void = () => {}) => {
+      const t = await setup(() => ({ "question-check": [{ verdict: "send", reasoning: "x" }] }));
+      if (log) writeLines(t.paths.questionsLog, log);
+      if (triage) writeLines(t.paths.findingsTriage, triage);
+      prepare(t.paths);
+      const c = at(t.claim, { stage: "question-check", question: Q, askingStage: "plan" });
+      await writeClaim(t.paths, c);
+      const r = await step(t.deps, c);
+      const input = inputOf(t.paths, "7-question-check-");
+      const prompt = readFileSync(join(t.paths.runs, readdirSync(t.paths.runs).find((d) => d.startsWith("7-question-check-"))!, "prompt.md"), "utf8");
+      return { ...t, input, prompt, state: r.claim.state };
+    };
+
+    it("lists direct and transitive predecessors' answers in log order, split, with provenance, and copies nothing (AC-1, AC-3, AC-5)", async () => {
+      const via103 = "(asked on #103; rewritten as #200, then as #7)";
+      const via200 = "(asked on #200; rewritten as #7)";
+      const log = [
+        entry(103, 101, { at: T1, answer: "Lo\ncal", question: { ...Q, kind: "technical", question: "Where\n?" } }),
+        entry(7, 301),
+        entry(200, 201, { at: T2, question: { ...Q, kind: "product", question: "Q201?" } }),
+        entry(200, 202, { question: { ...Q, kind: "capability", question: "Access?" }, answer: "Done" }),
+        entry(103, 102, { question: undefined }),
+        entry(103, 104, { question: { ...Q, kind: "capability", question: "Q104?", protected_change: true } }),
+        entry(103, 105, { question: { ...Q, kind: "capability", question: "Q105?" } }),
+        entry(7, 302, { at: "2026-12-01T00:00:00Z", question: { ...Q, kind: "capability", question: "Q302?" } }),
+        entry(7, 303, { at: "not a time" }),
+      ];
+      const triage = triageRows(chain);
+      const t = await checked(log, triage);
+      const answered = [
+        `#101 (technical) ${via103}: Question: Where ? Answer: Lo cal`,
+        "#301 (technical): Question: Q301? Answer: A301",
+        `#201 (product) ${via200}: Question: Q201? Answer: A201`,
+        `#102 (unknown) ${via103}: Question: (not logged) Answer: A102`,
+        `#104 (capability, protected change) ${via103}: Question: Q104? Answer: A104`,
+        "#303 (technical): Question: Q303? Answer: A303",
+      ].join("\n");
+      const reported = [
+        `#202 (capability, answered 2026-10-20T00:00:00Z) ${via200}: Question: Access? Answer: Done`,
+        `#105 (capability, answered 2026-10-20T00:00:00Z) ${via103}: Question: Q105? Answer: A105`,
+        "#302 (capability, answered 2026-12-01T00:00:00Z): Question: Q302? Answer: A302",
+      ].join("\n");
+      expect(t.input.answered_questions).toBe(answered);
+      expect(t.input.reported_actions).toBe(reported);
+      expect(t.prompt).toContain(answered);
+      expect(t.prompt).toContain(reported);
+      const after = readFileSync(t.paths.questionsLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      expect(after.filter((e) => e.event === "answered")).toEqual(JSON.parse(JSON.stringify(log)));
+      expect(after.slice(log.length).every((e) => e.issue === 7)).toBe(true);
+      expect(readFileSync(t.paths.findingsTriage, "utf8")).toBe(triage.map((r) => JSON.stringify(r) + "\n").join(""));
+      expect(t.state).toMatchObject({ answer: null, answerQuestionId: null, answerQuestionIds: [], recordIds: [] });
+    }, 60_000);
+
+    it("excludes late, untimed, unrelated, successor and unanswered entries (AC-1, AC-2)", async () => {
+      const late = "2026-11-01T00:00:01Z";
+      const log = [
+        entry(103, 101, { at: late }),
+        entry(103, 102, { at: "not a time" }),
+        entry(200, 201, { at: "2026-11-02T00:00:01Z" }),
+        entry(8, 801),
+        entry(9, 901),
+        entry(103, 103, { event: "sent" }),
+        entry(300, 3001),
+        entry(400, 4001),
+        entry(200, 202, { at: late }),
+      ];
+      // #9 is a successor of #7; #300 was rewritten at a time that does not parse.
+      const t = await checked(log, triageRows([...chain, rw(7, 9), rw(300, 7, "nope")]));
+      expect(t.input.answered_questions).toBe("#202 (technical) (asked on #200; rewritten as #7): Question: Q202? Answer: A202");
+      expect(t.input.reported_actions).toBe("(none)");
+    }, 60_000);
+
+    it.each<[string, unknown[]]>([
+      ["non-rewrite outcomes", ["retry", "close", "escalate", "file", "defer"].map((outcome) => ({ ...rw(103, 7), outcome }))],
+      ["a failed row", [rw(103, 7, T1, { failed: true })]],
+      ["a malformed ref", [{ ...rw(103, 7), ref: "finding:103" }, { ...rw(103, 7), ref: "issue:x" }]],
+      ["a malformed issue number", [{ ...rw(103, 7), issue: "7" }]],
+      ["a self-rewrite", [rw(7, 7)]],
+      ["ambiguous successors", [rw(103, 7), rw(103, 8)]],
+      ["a cycle", [rw(103, 7), rw(7, 103)]],
+      ["torn and non-object lines", ['{"ref":"issue:103","outcome":"rewr', "null", "[1]"]],
+    ])("inherits nothing through %s (AC-2)", async (_name, rows) => {
+      const t = await checked([entry(103, 101), entry(7, 301)], rows);
+      expect(t.input.answered_questions).toBe("#301 (technical): Question: Q301? Answer: A301");
+      expect(t.input.reported_actions).toBe("(none)");
+    }, 60_000);
+
+    it("keeps the issue's own answers when the triage file is missing or unreadable (AC-2)", async () => {
+      const log = [entry(103, 101), entry(7, 301)];
+      for (const prepare of [() => {}, (p: ReturnType<typeof statePaths>) => { mkdirSync(p.findingsTriage, { recursive: true }); }]) {
+        const t = await checked(log, null, prepare);
+        expect(t.input.answered_questions).toBe("#301 (technical): Question: Q301? Answer: A301");
+        expect(t.input.reported_actions).toBe("(none)");
+      }
+    }, 120_000);
+
+    it("gives two empty lists with no questions log, and fails on one it cannot read (AC-2)", async () => {
+      const t = await checked(null, triageRows(chain));
+      expect(t.input.answered_questions).toBe("(none)");
+      expect(t.input.reported_actions).toBe("(none)");
+      await expect(checked(null, triageRows(chain), (p) => { mkdirSync(p.questionsLog, { recursive: true }); })).rejects.toThrow(/EISDIR/);
+    }, 120_000);
+
+    it("leaves a predecessor's answer out of a plan's earlier_answers (AC-5)", async () => {
+      const t = await setup(() => ({ plan: [] }));
+      writeLines(t.paths.questionsLog, [entry(103, 101)]);
+      writeLines(t.paths.findingsTriage, triageRows(chain));
+      const c = at(t.claim, { stage: "plan" });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-plan-").earlier_answers).toBeUndefined();
+    }, 60_000);
+  });
+
   it("logs a follow-up as asked when it pauses without the check (T-minor 5)", async () => {
     const fu = { ...Q, follow_up: true, reply_quote: "Which store do you mean?" };
     const { deps, claim, paths } = await setup(() => ({ plan: [{ escalation: fu }] }));
