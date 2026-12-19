@@ -202,6 +202,8 @@ export const network = (sha: string) => {
   portal,
   // portal-join repeats portal-screen's hold and boot (spec 294 AC-6 b); its client line is printed during its join.
   portalJoin: portal,
+  // provision-claim-push repeats it once more (spec 309 AC-6).
+  endToEnd: portal,
   };
 };
 export const networkLines = (sha: string, over: Partial<ReturnType<typeof network>> = {}) => Object.values({ ...network(sha), ...over }).flat();
