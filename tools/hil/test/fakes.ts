@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import type { Frame } from "../src/frame.ts";
-import type { Run } from "../src/portal.ts";
+import type { PortalRequests, Run } from "../src/portal.ts";
 import { dumpLines } from "./dump-lines.ts";
 import type { ExtraImage, Flasher, ToolResult } from "../src/flasher.ts";
 import type { NvsGenerator } from "../src/net-config.ts";
@@ -200,6 +200,8 @@ export const network = (sha: string) => {
   ...provisioningLines,
   ...timeBoard(sha),
   portal,
+  // portal-join repeats portal-screen's hold and boot (spec 294 AC-6 b); its client line is printed during its join.
+  portalJoin: portal,
   };
 };
 export const networkLines = (sha: string, over: Partial<ReturnType<typeof network>> = {}) => Object.values({ ...network(sha), ...over }).flat();
@@ -417,6 +419,9 @@ export function makeBuild(): string {
   return dir;
 }
 
+/** The two requests of portal-join, answered as a healthy portal answers them (spec 294 AC-5). */
+export const okRequests = async (): Promise<PortalRequests> => ({ page: { status: 200, failed: [] }, redirect: { status: 302, failed: [] } });
+
 export interface Rig {
   clock: FakeClock;
   flasher: FakeFlasher;
@@ -447,7 +452,8 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
     ports: { env: {}, list: () => opts.ports ?? ["usb-1a86_USB_Serial-if00-port0", "usb-FIBOCOM_L850"], exists: () => true },
     isAlive: () => true,
     network: { env: { PANELATOR_HIL_NET: netFile() }, relay, nvs },
-    commands: new FakeNm().run,
+    commands: new FakeNm({ device: true, onPortalUp: () => serial.inject("panelator portal-diag client=joined aid=1 stations=1") }).run,
+    requests: okRequests,
     writeResult: (r) => {
       const errors = schemaErrors(r);
       if (errors) throw new Error(`invalid: ${errors}`);
@@ -483,6 +489,10 @@ export interface NmOptions {
   onPortalUp?: () => void;
   onProbeUp?: () => void;
   onPortalDown?: () => void;
+  /** The address the portal interface holds ("192.168.4.2/24"); null: none. Default 192.168.4.2/24. */
+  address?: string | null;
+  /** Connections that already exist (their names), listed by `connection show`. */
+  existing?: string[];
 }
 
 /** A fake of nmcli and the kernel's log: records every call, and the mode and content of each password file at its use. */
@@ -490,6 +500,7 @@ export class FakeNm {
   calls: string[][] = [];
   files: { mode: number; dirMode: number; content: string }[] = [];
   live = new Set<string>();
+  deleted: string[] = [];
   scans: Record<string, number> = {};
   options: NmOptions;
   constructor(options: NmOptions = {}) {
@@ -503,8 +514,10 @@ export class FakeNm {
     if (cmd === "journalctl") return o.journalFails ? fail("not permitted") : ok(o.kernel ?? "");
     if (cmd === "dmesg") return o.dmesg === undefined ? fail("not permitted") : ok(o.dmesg);
     if (cmd !== "nmcli") return fail("unknown command");
-    const [a, b] = args.filter((x) => !x.startsWith("-") && x !== "SSID,FREQ,CHAN,SIGNAL" && x !== "DEVICE,TYPE,STATE" && !/^\d+$/.test(x));
+    const [a, b] = args.filter((x) => !x.startsWith("-") && x !== "SSID,FREQ,CHAN,SIGNAL" && x !== "DEVICE,TYPE,STATE" && x !== "NAME" && x !== "IP4.ADDRESS" && !/^\d+$/.test(x));
     if (a === "device" && b === "status") return ok(o.device ? `wlan0:wifi:connected\nwlan1:wifi:${o.busy ? "connected" : "disconnected"}\n` : "wlan0:wifi:connected\n");
+    if (a === "device" && b === "show") return ok(o.address === null ? "" : `${o.address ?? "192.168.4.2/24"}\n`);
+    if (a === "connection" && b === "show") return ok([...this.live, ...(o.existing ?? [])].join("\n") + "\n");
     if (a === "device" && b === "wifi" && args.includes("rescan")) return ok();
     if (a === "device" && b === "wifi") {
       const n = (this.scans.list = (this.scans.list ?? 0) + 1);
@@ -537,7 +550,10 @@ export class FakeNm {
     }
     if (a === "connection" && b === "delete") {
       if (o.deleteFails) return fail("could not delete");
-      this.live.delete(args[args.indexOf("id") + 1]!);
+      const gone = args[args.indexOf("id") + 1]!;
+      this.live.delete(gone);
+      this.deleted.push(gone);
+      if (o.existing) o.existing = o.existing.filter((n) => n !== gone);
       return ok();
     }
     return fail(`unexpected nmcli ${args.join(" ")}`);

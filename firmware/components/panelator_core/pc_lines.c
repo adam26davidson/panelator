@@ -127,6 +127,12 @@ int pc_format_portal_diag_heap(char* buf, size_t size, uint32_t internal, uint32
       snprintf(buf, size, "panelator portal-diag heap internal=%" PRIu32 " dma=%" PRIu32 " largest=%" PRIu32, internal, dma, largest));
 }
 
+int pc_format_portal_diag_alloc(char* buf, size_t size, uint32_t refused, uint32_t min, uint32_t max, uint32_t caps) {
+  return finish(buf, size,
+                snprintf(buf, size, "panelator portal-diag alloc refused=%" PRIu32 " min=%" PRIu32 " max=%" PRIu32 " caps=%08" PRIx32,
+                         refused, min, max, caps));
+}
+
 int pc_format_portal_diag_client(char* buf, size_t size, bool joined, uint32_t aid, uint32_t stations) {
   return finish(
       buf, size,

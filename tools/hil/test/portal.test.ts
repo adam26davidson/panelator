@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { LiveBoard, Log, type BoardRelay } from "../src/board.ts";
 import { assembleDump, DUMP_HEADER, withhold, withheldLine } from "../src/frame.ts";
 import { readFrame } from "../src/frame.ts";
-import { causeOf, isDriverLine, parseDiagClient, parseDiagHeap, type ProbeOutcome } from "../src/lines.ts";
+import { loadConfig } from "../src/config.ts";
+import { causeOf, isDriverLine, parseDiagAlloc, parseDiagClient, parseDiagHeap, type ProbeOutcome } from "../src/lines.ts";
 import { checkBoardName, connectOnce, joinPortal, maskMacs, notTried, probeAdapter, scanFor, StepError, type Deps } from "../src/portal.ts";
 import { readQr } from "../src/qr.ts";
 import type { SerialSession } from "../src/serial.ts";
@@ -80,6 +81,17 @@ describe("the parsers of the diagnostic lines (AC-3, AC-4 f)", () => {
   it("reads the memory line, the client line and the driver's lines", () => {
     expect(parseDiagHeap("panelator portal-diag heap internal=1 dma=2 largest=3")).toEqual({ internal: 1, dma: 2, largest: 3 });
     expect(parseDiagHeap("panelator portal-diag heap internal=1 dma=2")).toBeNull();
+    expect(parseDiagAlloc("panelator portal-diag alloc refused=3 min=24 max=4096 caps=00001c0a")).toEqual({ refused: 3, min: 24, max: 4096, caps: 0x1c0a });
+    for (const bad of [
+      "panelator portal-diag alloc refused=3 min=24 max=4096 caps=1c0a",
+      "panelator portal-diag alloc refused=3 min=24 max=4096 caps=00001C0A",
+      "panelator portal-diag alloc refused=3 min=24 max=4096",
+      "panelator portal-diag alloc refused=x min=24 max=4096 caps=00001c0a",
+      " panelator portal-diag alloc refused=3 min=24 max=4096 caps=00001c0a",
+      "panelator portal-diag alloc refused=3 min=24 max=4096 caps=00001c0a extra",
+      "panelator portal-diag heap internal=1 dma=2 largest=3",
+    ]) expect(parseDiagAlloc(bad), bad).toBeNull();
+    expect(loadConfig().expected.provisioning.portal_largest_min).toBe(2048);
     expect(parseDiagClient("panelator portal-diag client=joined aid=1 stations=1")).toEqual({ client: "joined", aid: 1, stations: 1 });
     expect(parseDiagClient("panelator portal-diag client=left aid=2 stations=0")).toEqual({ client: "left", aid: 2, stations: 0 });
     expect(parseDiagClient("panelator portal-diag client=gone aid=2 stations=0")).toBeNull();
@@ -282,9 +294,10 @@ const noLeak = (text: string, extra: string[] = []): void => {
 const msg = (r: { outcome: { message?: string } }): string => r.outcome.message ?? "";
 
 describe("portal-screen (AC-6, AC-7, AC-8)", () => {
-  it("is last in the suite, after spec 235's six tests and spec 247's three", () => {
-    expect(suite.at(-1)).toBe(portalScreen);
-    expect(suite.slice(-10, -1).map((t) => t.name)).toEqual(["identity-created", "identity-kept", "claim-code", "reset-relay", "claim-claimed", "reset-button", "time-set", "time-rule", "time-cert-dates"]);
+  it("is followed by portal-join, after spec 235's six tests and spec 247's three", () => {
+    expect(suite.at(-1)!.name).toBe("portal-join");
+    expect(suite.at(-2)).toBe(portalScreen);
+    expect(suite.slice(-11, -2).map((t) => t.name)).toEqual(["identity-created", "identity-kept", "claim-code", "reset-relay", "claim-claimed", "reset-button", "time-set", "time-rule", "time-cert-dates"]);
   });
 
   it("passes with join=ok and writes the network configuration back", async () => {

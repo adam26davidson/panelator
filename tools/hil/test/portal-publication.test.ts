@@ -38,7 +38,8 @@ describe("portal publication at the run boundary", () => {
     const result = await runHil({ kind: "pr", sha: SHA, runId: 9, buildDir: makeBuild() }, r.deps);
     safe(result);
     safe(r.written);
-    if (!writeFails) expect(result.tests.find((t) => t.name === portalScreen.name)).toMatchObject({ status: "fail", message: expect.stringContaining("holds the portal's password") });
+    // The note is in the last portal boot, which portal-join reads (portal-screen read the boot before it).
+    if (!writeFails) expect(result.tests.find((t) => t.name === "portal-join")).toMatchObject({ status: "fail", message: expect.stringContaining("holds the portal's password") });
     else expect(result.tests).toMatchObject([{ name: "harness", status: "fail" }]);
   });
 

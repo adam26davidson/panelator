@@ -2,6 +2,7 @@
 
 #include <lwip/sockets.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -15,6 +16,7 @@
 #include "net.h"
 #include "nvs.h"
 #include "panelator_core.h"
+#include "pc_ap_addr.h"
 #include "pc_dns.h"
 #include "pc_form.h"
 #include "pc_net_lines.h"
@@ -237,15 +239,45 @@ static esp_err_t on_submit(httpd_req_t* req) {
   return ESP_OK;
 }
 
-/* Only a connection to the access point's address is served: the station's own address is not the portal's. */
+/* Only a connection to the access point's address is served: the station's own address is not the portal's. With IPv6
+ * in lwIP the HTTP server listens on a dual-stack socket, which gives an IPv4 connection's local address in the
+ * IPv4-mapped form, so the socket's family and address bytes go to pc_ap_serves (spec 294 AC-11). */
 static esp_err_t on_open(httpd_handle_t server, int socket_fd) {
   (void)server;
-  struct sockaddr_in local;
+  union {
+    struct sockaddr_storage storage;
+    struct sockaddr_in in4;
+#if CONFIG_LWIP_IPV6
+    struct sockaddr_in6 in6;
+#endif
+  } local;
+  memset(&local, 0, sizeof local);
   socklen_t length = sizeof local;
-  if (getsockname(socket_fd, (struct sockaddr*)&local, &length) != 0 || local.sin_addr.s_addr != htonl(AP_ADDRESS)) {
+  if (getsockname(socket_fd, (struct sockaddr*)&local, &length) != 0) {
     return ESP_FAIL;
   }
-  return ESP_OK;
+  pc_ap_family_t family = PC_AP_FAMILY_OTHER;
+  const uint8_t* bytes = NULL;
+  size_t offset = 0;
+  size_t size = 0;
+  if (local.storage.ss_family == AF_INET) {
+    family = PC_AP_FAMILY_IPV4;
+    bytes = (const uint8_t*)&local.in4.sin_addr;
+    offset = offsetof(struct sockaddr_in, sin_addr);
+    size = sizeof local.in4.sin_addr;
+  }
+#if CONFIG_LWIP_IPV6
+  if (local.storage.ss_family == AF_INET6) {
+    family = PC_AP_FAMILY_IPV6;
+    bytes = (const uint8_t*)&local.in6.sin6_addr;
+    offset = offsetof(struct sockaddr_in6, sin6_addr);
+    size = sizeof local.in6.sin6_addr;
+  }
+#endif
+  /* The address bytes the reported length really covers. */
+  size_t count = length > offset ? length - offset : 0;
+  count = count < size ? count : size;
+  return pc_ap_serves(family, bytes, count, AP_ADDRESS) ? ESP_OK : ESP_FAIL;
 }
 
 static bool http_start(void) {

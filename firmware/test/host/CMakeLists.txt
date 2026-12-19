@@ -66,7 +66,7 @@ add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${
   ${CORE}/wasm/pc_text.c ${FONTS_C})
 target_include_directories(panelator_core PUBLIC ${CORE}/include ${CORE}/wasm)
 # The portal's portable parts (spec 235 AC-7, AC-8).
-target_sources(panelator_core PRIVATE ${CORE}/provisioning/pc_dns.c ${CORE}/provisioning/pc_form.c ${CORE}/provisioning/pc_page.c)
+target_sources(panelator_core PRIVATE ${CORE}/provisioning/pc_ap_addr.c ${CORE}/provisioning/pc_dns.c ${CORE}/provisioning/pc_form.c ${CORE}/provisioning/pc_page.c)
 target_include_directories(panelator_core PUBLIC ${CORE}/provisioning)
 # The setup screens and the button, and the vendored QR code library (not ours to hold to our warnings).
 target_sources(panelator_core PRIVATE ${CORE}/pc_setup.c ${CORE}/pc_button.c ${CORE}/third_party/qrcodegen/qrcodegen.c)

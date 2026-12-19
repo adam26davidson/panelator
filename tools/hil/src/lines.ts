@@ -507,8 +507,10 @@ export interface DiagClientLine {
   stations: number;
 }
 export const DIAG_HEAP_PATTERN = /panelator portal-diag heap /;
+export const DIAG_ALLOC_PATTERN = /panelator portal-diag alloc /;
 export const DIAG_CLIENT_PATTERN = /panelator portal-diag client=/;
 const DIAG_HEAP = /^panelator portal-diag heap internal=(\d+) dma=(\d+) largest=(\d+)$/;
+const DIAG_ALLOC = /^panelator portal-diag alloc refused=(\d+) min=(\d+) max=(\d+) caps=([0-9a-f]{8})$/;
 const DIAG_CLIENT = /^panelator portal-diag client=(joined|left) aid=(\d+) stations=(\d+)$/;
 /** The WiFi driver's own warning and error lines, which a portal-diag image lets through (spec 280 AC-3 c). */
 const DRIVER_LINE = /^[WE] \(\d+\) wifi:/;
@@ -517,6 +519,19 @@ const DRIVER_LINE = /^[WE] \(\d+\) wifi:/;
 export function parseDiagHeap(line: string): DiagHeapLine | null {
   const m = DIAG_HEAP.exec(line);
   return m ? { internal: Number(m[1]), dma: Number(m[2]), largest: Number(m[3]) } : null;
+}
+
+export interface DiagAllocLine {
+  refused: number;
+  min: number;
+  max: number;
+  caps: number;
+}
+
+/** The refused-allocation line of spec 294 AC-1. */
+export function parseDiagAlloc(line: string): DiagAllocLine | null {
+  const m = DIAG_ALLOC.exec(line);
+  return m ? { refused: Number(m[1]), min: Number(m[2]), max: Number(m[3]), caps: parseInt(m[4]!, 16) } : null;
 }
 
 /** The client line of spec 280 AC-3 (b). */

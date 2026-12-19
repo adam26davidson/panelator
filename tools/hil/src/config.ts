@@ -68,6 +68,8 @@ export interface ProvisioningExpected {
   held_tolerance_ms: number;
   /** The rig's second WiFi interface, for the portal test (spec 280 AC-5). */
   portal_if: string;
+  /** The least `largest` of any heap line with the portal up (spec 294 AC-3 c). */
+  portal_largest_min: number;
 }
 
 /** What counts as a link-degraded span (spec 276 AC-3). */

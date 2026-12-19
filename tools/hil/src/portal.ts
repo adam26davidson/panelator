@@ -2,7 +2,9 @@
 // through nmcli, each with a name of its own, bound to the interface, with no route and no DNS, and always taken down,
 // deleted and its password file removed. Every command is an argument array handed to the process, never a shell string,
 // and no password is ever an element: it is in a mode 0600 file in a mode 0700 directory.
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { Agent, request as httpRequest } from "node:http";
+import { isIPv4 } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProbeOutcome } from "./lines.ts";
@@ -51,6 +53,8 @@ export interface Deps {
   /** Seconds a scan and an activation may take (`portal` of board.json). */
   seconds: number;
   tmp?: () => string;
+  /** Where the password directories are made and looked for (default: the temporary directory). */
+  tmpRoot?: string;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   /** Serial evidence boundary at activation completion, before cleanup or kernel-log commands can wait. */
@@ -125,13 +129,44 @@ export interface ConnectionSpec {
   probe: boolean;
 }
 
-/** Makes one connection, waits for its activation, and always takes it down, deletes it and removes the password file.
- * Returns what could not be removed, as well as the failure of the join, if any. */
-export async function connectOnce(deps: Deps, spec: ConnectionSpec): Promise<{ error: StepError | null; left: string[] }> {
+/** Takes a connection down, deletes it and removes its password directory; returns what could not be removed. */
+async function cleanUp(run: Run, name: string | null, dir: string | null): Promise<string[]> {
+  const left: string[] = [];
+  if (name !== null) {
+    // A refused/throwing down must not prevent deletion or removal of the password file.
+    try { await run("nmcli", ["connection", "down", "id", name], { timeoutMs: 30_000 }); } catch { /* deletion still removes it */ }
+    try {
+      const del = await run("nmcli", ["connection", "delete", "id", name], { timeoutMs: 30_000 });
+      // nmcli code 10 means the named connection does not exist (e.g. add was refused).
+      if (del.code !== 0 && del.code !== 10) left.push(`the connection ${name} (${why(["connection", "delete"], del)})`);
+    } catch {
+      left.push(`the connection ${name} (deletion threw)`);
+    }
+  }
+  if (dir !== null) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      if (existsSync(dir)) left.push(`the password directory ${dir}`);
+    } catch {
+      left.push(`the password directory ${dir}`);
+    }
+  }
+  return left;
+}
+
+export interface Held {
+  error: StepError | null;
+  /** What a failed attempt could not remove (it has already cleaned up). */
+  left: string[];
+  /** Takes the connection down, deletes it and removes the password file; returns what could not be removed. Nothing to do after a failure. */
+  leave: () => Promise<string[]>;
+}
+
+/** Makes one connection and waits for its activation. A failure is cleaned up before this returns; a success stays up until `leave`. */
+export async function connectHeld(deps: Deps, spec: ConnectionSpec): Promise<Held> {
   const { run, iface } = deps;
   // The name is unguessable and owned by this attempt, never a pre-existing profile with a fixed shared name.
   const name = `${spec.name}-${randomUUID()}`;
-  const left: string[] = [];
   let dir: string | null = null;
   let attempted = false;
   let error: StepError | null = null;
@@ -143,7 +178,8 @@ export async function connectOnce(deps: Deps, spec: ConnectionSpec): Promise<{ e
     if (spec.probe) args.push("802-11-wireless.band", "bg", "ipv4.method", "disabled");
     let file: string | null = null;
     if (spec.psk !== "") {
-      dir = (deps.tmp ?? (() => mkdtempSync(join(tmpdir(), "hil-portal-"))))();
+      // The directory's name carries the connection's name, so an interrupted run's leftover can be found by it.
+      dir = (deps.tmp ?? (() => mkdtempSync(join(deps.tmpRoot ?? tmpdir(), `hil-portal-${name}-`))))();
       chmodSync(dir, 0o700);
       file = join(dir, "passwd");
       writeFileSync(file, `802-11-wireless-security.psk:${spec.psk}\n`, { mode: 0o600 });
@@ -162,28 +198,158 @@ export async function connectOnce(deps: Deps, spec: ConnectionSpec): Promise<{ e
     if (r.code !== 0) throw new StepError("join", why(up, r));
   } catch (e) {
     error = e instanceof StepError ? e : new StepError("join", e instanceof Error ? e.message : String(e));
-  } finally {
-    if (attempted) {
-      // A refused/throwing down must not prevent deletion or removal of the password file.
-      try { await run("nmcli", ["connection", "down", "id", name], { timeoutMs: 30_000 }); } catch { /* deletion still removes it */ }
-      try {
-        const del = await run("nmcli", ["connection", "delete", "id", name], { timeoutMs: 30_000 });
-        // nmcli code 10 means the named connection does not exist (e.g. add was refused).
-        if (del.code !== 0 && del.code !== 10) left.push(`the connection ${name} (${why(["connection", "delete"], del)})`);
-      } catch {
-        left.push(`the connection ${name} (deletion threw)`);
-      }
-    }
-    if (dir !== null) {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-        if (existsSync(dir)) left.push(`the password directory ${dir}`);
-      } catch {
-        left.push(`the password directory ${dir}`);
-      }
-    }
   }
-  return { error, left };
+  const leave = (): Promise<string[]> => cleanUp(run, attempted ? name : null, dir);
+  if (error === null) return { error, left: [], leave };
+  return { error, left: await leave(), leave: async () => [] };
+}
+
+/** Makes one connection, waits for its activation, and always takes it down, deletes it and removes the password file.
+ * Returns what could not be removed, as well as the failure of the join, if any. */
+export async function connectOnce(deps: Deps, spec: ConnectionSpec): Promise<{ error: StepError | null; left: string[] }> {
+  const held = await connectHeld(deps, spec);
+  return { error: held.error, left: held.error === null ? await held.leave() : held.left };
+}
+
+const LEFTOVER = /^panelator-hil-(portal|probe)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Removes the connections of the forms the harness names its own (and their password directories) that an interrupted run left
+ * behind; touches nothing else (spec 294 AC-6 a). */
+export async function removeLeftovers(deps: Deps): Promise<{ removed: string[]; left: string[] }> {
+  const listed = await deps.run("nmcli", ["-t", "-f", "NAME", "connection", "show"], { timeoutMs: 30_000 });
+  const removed: string[] = [];
+  const left: string[] = [];
+  if (listed.code !== 0) return { removed, left };
+  const root = deps.tmpRoot ?? tmpdir();
+  for (const name of listed.stdout.split("\n").map((l) => l.trim()).filter((l) => LEFTOVER.test(l))) {
+    let dirs: string[] = [];
+    try { dirs = readdirSync(root).filter((d) => d.startsWith(`hil-portal-${name}-`)).map((d) => join(root, d)); } catch { /* no directory to look in */ }
+    const failed = await cleanUp(deps.run, name, null);
+    for (const dir of dirs) failed.push(...(await cleanUp(deps.run, null, dir)));
+    (failed.length === 0 ? removed : left).push(...(failed.length === 0 ? [name] : failed));
+  }
+  return { removed, left };
+}
+
+const PORTAL_NET = /^192\.168\.4\.(\d{1,3})$/;
+
+/** The IPv4 address the portal interface holds, without its prefix length; null when missing or outside 192.168.4.0/24. */
+export async function portalAddress(deps: Deps): Promise<string | null> {
+  const r = await deps.run("nmcli", ["-g", "IP4.ADDRESS", "device", "show", deps.iface], { timeoutMs: 30_000 });
+  if (r.code !== 0) return null;
+  for (const part of r.stdout.split(/[\n|]/).map((x) => x.trim())) {
+    const m = /^(\d{1,3}(?:\.\d{1,3}){3})(?:\/\d{1,2})?$/.exec(part);
+    if (m === null || !isIPv4(m[1]!)) continue;
+    const net = PORTAL_NET.exec(m[1]!);
+    return net !== null && Number(net[1]) <= 255 ? m[1]! : null;
+  }
+  return null;
+}
+
+export const PORTAL_HOST = "192.168.4.1";
+const BODY_LIMIT = 16384;
+const PAGE_LIMIT = 8192;
+
+export interface RequestOutcome {
+  /** The status, or null when no response came. */
+  status: number | null;
+  /** The names of AC-5's checks that failed; never any of the body. */
+  failed: string[];
+}
+
+export interface PortalRequests {
+  page: RequestOutcome;
+  redirect: RequestOutcome;
+}
+
+export interface RequestTarget {
+  /** The portal interface's address, which the sockets are bound to. */
+  localAddress: string;
+  seconds: number;
+  host?: string;
+  port?: number;
+}
+
+/** One GET on a new connection: the response's status and headers and at most BODY_LIMIT bytes of its body. */
+function get(target: Required<RequestTarget>, path: string): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string } | { error: string }> {
+  return new Promise((done) => {
+    // An agent of its own with no keep-alive, and no proxy: the environment's variables are never read.
+    const agent = new Agent({ keepAlive: false });
+    let finished = false;
+    const finish = (value: { status: number; headers: Record<string, string | string[] | undefined>; body: string } | { error: string }): void => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      agent.destroy();
+      done(value);
+    };
+    const req = httpRequest({ host: target.host, port: target.port, path, method: "GET", localAddress: target.localAddress, agent, setHost: true, headers: { Connection: "close" } }, (res) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on("data", (c: Buffer) => {
+        size += c.length;
+        if (size > BODY_LIMIT) {
+          finish({ error: "body-limit" });
+          req.destroy();
+          return;
+        }
+        chunks.push(c);
+      });
+      res.on("end", () => finish({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+      res.on("error", () => finish({ error: "error" }));
+    });
+    const timer = setTimeout(() => {
+      finish({ error: "timeout" });
+      req.destroy();
+    }, target.seconds * 1000);
+    req.on("error", () => finish({ error: "error" }));
+    req.end();
+  });
+}
+
+const header = (h: Record<string, string | string[] | undefined>, name: string): string => {
+  const v = h[name];
+  return (Array.isArray(v) ? v[0] : v) ?? "";
+};
+
+/** Whether `<input name="backend" ...>` is required and lies outside every `<details>` of the page. */
+function backendChecks(body: string): string[] {
+  const tag = /<input\b[^>]*\bname="backend"[^>]*>/.exec(body);
+  if (tag === null) return ["field-backend"];
+  const failed: string[] = [];
+  if (!/\srequired(\s|>|=|\/)/.test(tag[0])) failed.push("backend-required");
+  const before = body.slice(0, tag.index);
+  if ((before.match(/<details\b/g) ?? []).length > (before.match(/<\/details>/g) ?? []).length) failed.push("backend-in-details");
+  return failed;
+}
+
+/** The two requests of spec 294 AC-5, made through the portal interface's address to the literal address of the board's access
+ * point: GET / (the form) and GET /generate_204 (the redirect). No POST, no other request, no redirect followed. */
+export async function portalRequests(target: RequestTarget): Promise<PortalRequests> {
+  const full: Required<RequestTarget> = { host: PORTAL_HOST, port: 80, ...target };
+  if (!isIPv4(full.host) || !isIPv4(full.localAddress)) {
+    const refused = { status: null, failed: ["address"] };
+    return { page: refused, redirect: { ...refused, failed: ["address"] } };
+  }
+  const page = await get(full, "/");
+  const pageOut: RequestOutcome = "error" in page ? { status: null, failed: [page.error] } : { status: page.status, failed: [] };
+  if (!("error" in page)) {
+    const f = pageOut.failed;
+    if (page.status !== 200) f.push("status");
+    if (header(page.headers, "content-type").toLowerCase() !== "text/html; charset=utf-8") f.push("content-type");
+    if (header(page.headers, "cache-control").toLowerCase() !== "no-store") f.push("cache-control");
+    if (Buffer.byteLength(page.body) > PAGE_LIMIT) f.push("body-size");
+    if (!/<form\b/i.test(page.body)) f.push("form");
+    for (const field of ["ssid", "pass"]) if (!new RegExp(`<input\\b[^>]*\\bname="${field}"`).test(page.body)) f.push(`field-${field}`);
+    f.push(...backendChecks(page.body));
+  }
+  const redirect = await get(full, "/generate_204");
+  const redirectOut: RequestOutcome = "error" in redirect ? { status: null, failed: [redirect.error] } : { status: redirect.status, failed: [] };
+  if (!("error" in redirect)) {
+    if (redirect.status !== 302) redirectOut.failed.push("status");
+    if (header(redirect.headers, "location") !== `http://${PORTAL_HOST}/`) redirectOut.failed.push("location");
+  }
+  return { page: pageOut, redirect: redirectOut };
 }
 
 /** The adapter probe (spec 280 AC-7 b): joins the rig's own network on 2.4 GHz, with no address, and leaves. The rig's
@@ -231,4 +397,22 @@ export async function joinPortal(deps: Deps, name: string, password: string): Pr
   if (!error) return { kind: "ok", left };
   const kernel = await kernelLines(deps.run, deps.iface, began);
   return { kind: "failed", step: "join", text: maskMacs(error.message), seen: `signal=${seen.signal} chan=${seen.chan}`, kernel, left };
+}
+
+
+export type HeldJoin =
+  | { kind: "ok"; left: string[]; leave: () => Promise<string[]> }
+  | { kind: "failed"; step: "scan" | "join"; text: string; seen: string; kernel: string[]; left: string[] };
+
+/** `joinPortal`'s rules, but the connection stays up until the caller leaves (spec 294 AC-4 b). */
+export async function joinPortalHeld(deps: Deps, name: string, password: string): Promise<HeldJoin> {
+  if (!checkBoardName(name)) return { kind: "failed", step: "scan", text: "scan: the board's name is not the printed form, so no command was made", seen: "", kernel: [], left: [] };
+  const now = deps.now ?? Date.now;
+  const began = now();
+  const seen = await scanFor(deps, name);
+  if (seen instanceof StepError) return { kind: "failed", step: "scan", text: seen.message, seen: "not listed", kernel: [], left: [] };
+  const held = await connectHeld(deps, { name: PORTAL_CONNECTION, ssid: name, psk: password, probe: false });
+  if (held.error === null) return { kind: "ok", left: [], leave: held.leave };
+  const kernel = await kernelLines(deps.run, deps.iface, began);
+  return { kind: "failed", step: "join", text: maskMacs(held.error.message), seen: `signal=${seen.signal} chan=${seen.chan}`, kernel, left: held.left };
 }
