@@ -71,6 +71,9 @@ menu "panelator relay"
         int "Filler frames a second up (0 sends none)"
         default 0
         range 0 100
+        help
+          Measurement load, sent only on a connection whose server is verified against a written CA (the rig's relay
+          stub). On a connection trusted by the certificate bundle the rate in force is 0 (spec 309 AC-14).
 
     config PANELATOR_RELAY_UP_SIZE
         int "Filler bytes of an up frame"
