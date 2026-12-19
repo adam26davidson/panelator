@@ -68,8 +68,7 @@ if [ -n "$default_backend" ] && ! (export LC_ALL=C; backend_ok "$default_backend
   echo "build.sh: PANELATOR_DEFAULT_BACKEND_URL must be https://<host>[:<port>][<path>] (or without https://), got '$default_backend'" >&2
   exit 1
 fi
-# The values reach the build as one more sdkconfig defaults file (firmware/CMakeLists.txt); a cached sdkconfig would
-# win over it, so it is dropped whenever the run's overrides change.
+# The values reach the build as one more sdkconfig defaults file (firmware/CMakeLists.txt).
 extra="$here/build/sdkconfig.run"
 mkdir -p "$here/build"
 wanted=""
@@ -79,9 +78,9 @@ if [ -n "$up_rate" ]; then wanted+="CONFIG_PANELATOR_RELAY_UP_RATE=$up_rate"$'\n
 if [ -n "$default_backend" ]; then wanted+="CONFIG_PANELATOR_DEFAULT_BACKEND_URL=\"$default_backend\""$'\n'; fi
 if [ "$frame_dump" = 1 ]; then wanted+="CONFIG_PANELATOR_FRAME_DUMP=y"$'\n'; fi
 if [ "$portal_diag" = 1 ]; then wanted+="CONFIG_PANELATOR_PORTAL_DIAG=y"$'\n'; fi
-if [ "$wanted" != "$(cat "$extra" 2>/dev/null || true)" ] && { [ -n "$wanted" ] || [ -e "$extra" ]; }; then
-  rm -f "$here/sdkconfig" "$here/build/sdkconfig" "$here/build/sdkconfig.aot"
-fi
+# A generated sdkconfig wins over the defaults, so one left by an earlier build would keep settings the defaults no
+# longer assign (spec 326): every configure starts without one, as in a fresh checkout.
+rm -f "$here/sdkconfig" "$here/build/sdkconfig" "$here/build/sdkconfig.aot"
 if [ -n "$wanted" ]; then printf '%s' "$wanted" >"$extra"; else rm -f "$extra"; fi
 
 # What the image embeds, built on the host before the container (spec 128 AC-12).
