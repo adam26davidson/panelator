@@ -43,6 +43,13 @@ static void print_screen(const pc_screen_line_t* line) {
   }
 }
 
+static void print_config_depth(uint32_t index) {
+  char text[PC_LINE_MAX];
+  if (pc_format_config_depth(text, sizeof text, "screen", index) > 0) {
+    console_line(text);
+  }
+}
+
 static void sha_of(const uint8_t* data, size_t length, uint8_t out[WH_SCREEN_SHA_BYTES], char hex[PC_SHA256_HEX]) {
   pc_sha256_hex(data, length, hex);
   for (size_t i = 0; i < WH_SCREEN_SHA_BYTES; i++) {
@@ -122,6 +129,10 @@ bool pn_screen_boot(bool live_running) {
   if (kind != PC_MSG_OK || !panel_is(&s_decoded, &decision)) {
     line.reason = kind != PC_MSG_OK ? reason_of(kind) : wh_screen_reason(decision);
     print_screen(&line);
+    size_t deep = 0;
+    if (decision == WH_SCREEN_REFUSE_CONFIG_DEPTH && wh_screen_config_too_deep(&s_decoded, &deep)) {
+      print_config_depth((uint32_t)deep);
+    }
     free(buffer);
     return false;
   }

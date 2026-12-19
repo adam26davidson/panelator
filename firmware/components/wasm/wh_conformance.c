@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "pc_lines.h"
+#include "pc_screen_lines.h"
 #include "pc_sha256.h"
 #include "wh_internal.h"
 
@@ -51,6 +52,15 @@ static uint32_t run_scene(run_t* run) {
   const wh_scene_table_t* table = run->table;
   const wh_scene_options_t options = {
       .conformance = true, .start_unix_ms = table->start_unix_ms, .utc_offset_s = table->utc_offset_s, .on_error = on_error, .ctx = run};
+  size_t deep = 0;
+  if (wh_scene_config_too_deep(&table->def, &deep)) {
+    run->errors++;
+    char line[LINE_BYTES];
+    if (pc_format_config_depth(line, sizeof line, table->name, (uint32_t)deep) > 0) {
+      run->print(run->ctx, line);
+    }
+    return 0;
+  }
   const size_t bytes = (size_t)table->panel_width * table->panel_height * PC_FB_BYTES_PER_LED;
   pc_fb_t fb = {.width = table->panel_width, .height = table->panel_height};
   fb.pixels = wh_platform()->alloc(wh_platform()->ctx, bytes);

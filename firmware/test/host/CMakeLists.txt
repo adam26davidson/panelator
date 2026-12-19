@@ -62,7 +62,7 @@ add_custom_command(OUTPUT ${FONTS_C}
   DEPENDS ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf VERBATIM)
 add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${CORE}/pc_fb.c ${CORE}/pc_pacing.c
   ${CORE}/pc_pattern.c ${CORE}/pc_compose.c ${CORE}/pc_sha256.c ${CORE}/pc_lines.c ${CORE}/pc_net.c
-  ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_net_lines.c ${CORE}/pc_clock.c ${CORE}/pc_tz.c ${CORE}/pc_time_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
+  ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_config_depth.c ${CORE}/pc_net_lines.c ${CORE}/pc_clock.c ${CORE}/pc_tz.c ${CORE}/pc_time_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
   ${CORE}/wasm/pc_text.c ${FONTS_C})
 target_include_directories(panelator_core PUBLIC ${CORE}/include ${CORE}/wasm)
 # The portal's portable parts (spec 235 AC-7, AC-8).
@@ -105,7 +105,8 @@ set(GOLDEN_H ${CMAKE_BINARY_DIR}/golden_generated.h)
 add_custom_command(OUTPUT ${TABLES_C} ${GOLDEN_H}
   COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/gen_tables.py --conformance ${ROOT}/sdk/conformance --live spike
           --widget clock=${ROOT}/widgets/clock/manifest.json --out ${TABLES_C} --golden ${GOLDEN_H} ${MODULE_ARGS}
-  DEPENDS ${FIRMWARE}/scripts/gen_tables.py ${ROOT}/widgets/clock/manifest.json ${MODULE_FILES} VERBATIM)
+  DEPENDS ${FIRMWARE}/scripts/gen_tables.py ${ROOT}/widgets/clock/manifest.json ${ROOT}/sdk/conformance/config/vectors.json
+          ${MODULE_FILES} VERBATIM)
 add_custom_target(gen_pn_tables DEPENDS ${TABLES_C} ${GOLDEN_H})
 add_library(pn_tables STATIC ${TABLES_C})
 add_dependencies(pn_tables gen_pn_tables)

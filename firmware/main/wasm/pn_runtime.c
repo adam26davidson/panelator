@@ -88,6 +88,15 @@ static bool create_scene(const wh_scene_table_t* table, bool sleeping) {
   static const wh_scene_options_t k_options = {.init_budget_us = CONFIG_PANELATOR_WIDGET_INIT_BUDGET_US,
                                                .update_budget_us = CONFIG_PANELATOR_WIDGET_BUDGET_US,
                                                .on_error = on_scene_error};
+  /* A config past the depth bound refuses the scene while the old one still runs. */
+  size_t deep = 0;
+  if (wh_scene_config_too_deep(&table->def, &deep)) {
+    char line[PC_LINE_MAX];
+    if (pc_format_config_depth(line, sizeof line, table->name, (uint32_t)deep) > 0) {
+      console_line(line);
+    }
+    return false;
+  }
   /* The old scene goes first, and the status task does not see it go (spec 224 AC-9). */
   portENTER_CRITICAL(&s_calls_lock);
   wh_scene_t* old = s_scene;

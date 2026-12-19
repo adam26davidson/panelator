@@ -301,8 +301,12 @@ static void on_config_push(size_t length) {
   bool stored = false;
   const wh_screen_running_t running = pn_screen_running(&stored);
   const wh_screen_decision_t decision = wh_screen_decide(&s_msg.screen, pc_panel_fb_width(&panel), panel.height, sha, &running);
-  if (decision == WH_SCREEN_REFUSE_PANEL || decision == WH_SCREEN_REFUSE_PLACEMENTS) {
+  if (decision == WH_SCREEN_REFUSE_PANEL || decision == WH_SCREEN_REFUSE_PLACEMENTS || decision == WH_SCREEN_REFUSE_CONFIG_DEPTH) {
     refuse(wh_screen_reason(decision));
+    size_t deep = 0;
+    if (decision == WH_SCREEN_REFUSE_CONFIG_DEPTH && wh_screen_config_too_deep(&s_msg.screen, &deep)) {
+      print(pc_format_config_depth(s_line, sizeof s_line, "screen", (uint32_t)deep));
+    }
     return;
   }
   if (decision == WH_SCREEN_UNCHANGED) {
