@@ -114,9 +114,10 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
 
   enter(board, t, "connect");
   const by = doneAt + timeouts_s.backend * 1000;
-  await lineBy(board, /panelator auth /, parseAuth, (a) => "key" in a && a.key === reached.key, done, by, "auth key line with this boot's identity key");
-  await lineBy(board, /panelator claim /, parseClaim, (c) => c === "code", done, by, "claim state=code line");
-  await lineBy(board, SETUP_PATTERN, parseSetup, (s) => s === "code", done, by, "setup screen=code line");
+  // Each line is looked for after the one before it: a code line of before this boot's authentication does not count.
+  const auth = await lineBy(board, /panelator auth /, parseAuth, (a) => "key" in a && a.key === reached.key, done, by, "auth key line with this boot's identity key");
+  const state = await lineBy(board, /panelator claim /, parseClaim, (c) => c === "code", auth + 1, by, "claim state=code line");
+  await lineBy(board, SETUP_PATTERN, parseSetup, (s) => s === "code", state + 1, by, "setup screen=code line");
 
   enter(board, t, "code");
   let dump = await readFrame(board, timeouts_s.frame_dump);
@@ -162,9 +163,10 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
   const applyFrom = board.lines().length;
   const applyBy = board.now() + timeouts_s.screen_apply * 1000;
   success((await backend.api("POST", `/api/v0/boards/${id}/screens/${encodeURIComponent(screen.id)}/apply`, { body: { revision: screen.revision }, cookie })).status, "POST .../apply");
-  await lineBy(board, /panelator screen /, parseScreen, (s) => s.source === "push" && s.state === "applied", applyFrom, applyBy, "screen source=push state=applied line");
+  const applied = await lineBy(board, /panelator screen /, parseScreen, (s) => s.source === "push" && s.state === "applied", applyFrom, applyBy, "screen source=push state=applied line");
   const none = await lineBy(board, SETUP_PATTERN, parseSetup, (s) => s === "none", applyFrom, applyBy, "setup screen=none line");
-  await statusWhere(board, none, (s) => s.setup === "none" && s.screen === "config" && s.tx === 0, "setup=none screen=config tx=0");
+  // The board prints the two lines in either order; the status line must come after both.
+  await statusWhere(board, Math.max(applied, none), (s) => s.setup === "none" && s.screen === "config" && s.tx === 0, "setup=none screen=config tx=0");
 
   enter(board, t, "frame");
   await board.waitForLine(/^never$/, 2000);
@@ -184,6 +186,8 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
   const frame = `size=${header.width}x${header.height} unix_ms=${header.unix_ms} offset_s=${header.offset_s} frame sha256 ${createHash("sha256").update(shown.frame.data).digest("hex")} frame=equal`;
 
   enter(board, t, "secret");
+  // Whatever the board printed while the host drew its frame is read before the lines are judged.
+  await board.drain();
   checkSecrets(board, start, reached.password);
   if (noDump(board.lines().slice(start)).some((l) => l.includes(code))) throw new Secret("a line the board printed holds the claim code");
   return frame;

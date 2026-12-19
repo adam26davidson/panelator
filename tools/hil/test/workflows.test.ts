@@ -687,9 +687,9 @@ describe("hil.yml's artifacts for the end-to-end test (spec 309 AC-5)", () => {
 
 describe("build.sh refuses a bad PANELATOR_EXTRA_CA_FILE before any build (spec 309 AC-1)", () => {
   const pem = read("tools/hil/rig-ca.pem");
-  // A certificate that is no CA, made here: the committed server fixture says CA:TRUE.
+  // A certificate that is no CA, made here (the committed server fixture is one), whose subject reads like the extension.
   const leafDir = mkdtempSync(join(tmpdir(), "extra-ca-leaf-"));
-  spawnSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", join(leafDir, "key"), "-out", join(leafDir, "leaf.pem"), "-subj", "/CN=leaf", "-days", "1", "-addext", "basicConstraints=critical,CA:FALSE"]);
+  spawnSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", join(leafDir, "key"), "-out", join(leafDir, "leaf.pem"), "-subj", "/CN=CA:TRUE", "-days", "1", "-addext", "basicConstraints=critical,CA:FALSE"]);
   const leaf = readFileSync(join(leafDir, "leaf.pem"), "utf8");
   rmSync(leafDir, { recursive: true, force: true });
   const attempt = (content: string | null) => {
@@ -717,7 +717,7 @@ describe("build.sh refuses a bad PANELATOR_EXTRA_CA_FILE before any build (spec 
     ["over 2048 bytes", pem + "#".repeat(2048), "at most 2048 bytes"],
     ["no certificate", "junk\n", "exactly one PEM certificate"],
     ["two certificates", pem + pem, "exactly one PEM certificate"],
-    ["a certificate that is no CA", leaf, "basicConstraints CA:TRUE"],
+    ["a certificate that is no CA, though its subject says CA:TRUE", leaf, "basicConstraints CA:TRUE"],
   ])("%s", (_name, content, why) => {
     const r = attempt(content);
     expect(r.status).toBe(1);
