@@ -1,8 +1,15 @@
 // Spec 325 AC-1, AC-2: the meta-reflection's bounded overview and its complete evidence.
-import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { fakeAdapter } from "../src/adapters/fake.ts";
+import { agentsDir } from "../src/config.ts";
+import { runStage, type RunnerContext, type StageRequest } from "../src/runner/run.ts";
+import { loadRegistry } from "../src/standing/registry.ts";
+import { EVENT_NAMES } from "../src/standing/events.ts";
+import { registryActionsCheck } from "../src/actions/index.ts";
+import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { META_OVERVIEW_MAX_BYTES, META_PROMPT_MAX_BYTES, buildMetaOverview, prepareMetaOverview, type MetaOverview } from "../src/reflection/meta-input.ts";
 
 /** A generated canonical meta input the size of 2026-12-15's (spec 325 AC-6.2); `scale` multiplies its history. */
@@ -110,4 +117,65 @@ describe("meta overview evidence (spec 325 AC-1)", () => {
     await expect(prepareMetaOverview(undefined, dir, "/r/input.json")).rejects.toThrow(/no canonical/);
     expect(readdirSync(dir)).toEqual([]);
   });
+});
+
+describe("the runner's meta presentation (spec 325 AC-1, AC-2, AC-6.3)", () => {
+  const def = loadRegistry(join(agentsDir, "standing"), EVENT_NAMES, registryActionsCheck(join(agentsDir, "actions.yaml")))["meta-reflection"]!;
+  async function world() {
+    const root = temp(), paths = statePaths(join(root, "state"));
+    await ensureStateDirs(paths);
+    const fake = fakeAdapter({ events: [], scriptPath: join(import.meta.dirname, "fixtures", "stage-script.ts"), eventsFile: join(import.meta.dirname, "fixtures", "streams", "claude-success.jsonl") });
+    const launches: { prompt: string; argv: string[]; evidence: string[]; input: unknown }[] = [];
+    const adapter = { ...fake, buildCommand(run: Parameters<typeof fake.buildCommand>[0]) {
+      const dir = join(paths.runs, run.runId), command = fake.buildCommand(run);
+      launches.push({ prompt: run.prompt, argv: command.argv, evidence: existsSync(join(dir, "evidence")) ? readdirSync(join(dir, "evidence")) : [], input: existsSync(join(dir, "input.json")) ? JSON.parse(readFileSync(join(dir, "input.json"), "utf8")) : null });
+      return command;
+    } };
+    const ctx: RunnerContext = { paths, adapter, systemdScope: false, binDir: join(root, "bin") };
+    const standingInput = { agent: "meta-reflection", events: { events: [{ event: "PENDING-EVENT" }], input: bigMetaInput() }, since: null, parameters: { secret: "PARAMETER-STORE" } };
+    const req: StageRequest = { def, input: {} as StageRequest["input"], standingInput, issue: 0, attempt: 1, worktree: root, profile: null, runId: "standing-meta-reflection-1-1-fallback" };
+    return { paths, ctx, req, launches, standingInput };
+  }
+
+  it("writes the evidence in its own run directory before the launch, for an initial, a fallback and a fresh repair run", async () => {
+    const { paths, ctx, req, launches, standingInput } = await world();
+    for (const runId of ["standing-meta-reflection-1-1", req.runId!]) await runStage(ctx, { ...req, runId });
+    await runStage(ctx, { ...req, runId: "standing-meta-reflection-1-1-repair-fresh", resumeFallback: "resume: no init event" });
+    expect(launches).toHaveLength(3);
+    for (const [i, runId] of ["standing-meta-reflection-1-1", req.runId!, "standing-meta-reflection-1-1-repair-fresh"].entries()) {
+      const launch = launches[i]!, dir = join(paths.runs, runId);
+      expect(Buffer.byteLength(launch.prompt)).toBeLessThanOrEqual(META_PROMPT_MAX_BYTES);
+      expect(launch.prompt).toContain("return the result JSON as your final response");
+      for (const absent of [HISTORY_SENTINEL, "PENDING-EVENT", "PARAMETER-STORE"]) expect(launch.prompt).not.toContain(absent);
+      const overview = JSON.parse(launch.prompt.split("\n").find((l) => l.startsWith('{"format"'))!) as MetaOverview;
+      expect(overview.canonical_input_path).toBe(join(dir, "input.json"));
+      for (const m of overview.manifest) expect(existsSync(m.type === "value" ? m.path : m.directory) && (m.type === "value" ? m.path : m.directory).startsWith(join(dir, "evidence"))).toBe(true);
+      expect(launch.evidence).toContain("all_plans");
+      expect(launch.input).toEqual(standingInput);
+    }
+  }, 120_000);
+
+  it("keeps a repair reply short, without evidence", async () => {
+    const { paths, ctx, req, launches } = await world();
+    await runStage(ctx, { ...req, resume: { sessionId: "s", harness: "claude", model: "m" }, replyPrompt: "Fix the result.", runId: "standing-meta-reflection-1-1-repair" });
+    expect(launches[0]!.prompt).toBe("Fix the result.");
+    expect(existsSync(join(paths.runs, "standing-meta-reflection-1-1-repair", "evidence"))).toBe(false);
+  }, 60_000);
+
+  it("starts no harness when the evidence cannot be written or the prompt is too large", async () => {
+    const { paths, ctx, req, launches } = await world();
+    mkdirSync(join(paths.runs, "blocked"), { recursive: true });
+    writeFileSync(join(paths.runs, "blocked", "evidence"), "");
+    chmodSync(join(paths.runs, "blocked"), 0o555);
+    await expect(runStage(ctx, { ...req, runId: "blocked" })).rejects.toThrow(/EACCES|EPERM/);
+    chmodSync(join(paths.runs, "blocked"), 0o755);
+    await expect(runStage(ctx, { ...req, def: { ...def, prompt: `${def.prompt}${"x".repeat(META_PROMPT_MAX_BYTES)}` } })).rejects.toThrow(/over 131072/);
+    expect(launches).toEqual([]);
+  }, 60_000);
+
+  it("renders any other standing agent as before", async () => {
+    const { ctx, req, launches } = await world();
+    await runStage(ctx, { ...req, def: { ...def, name: "delivery-reflection", prompt: "{{events}}" }, standingInput: { events: { input: { a: 1 } } }, runId: "other" });
+    expect(launches[0]!.prompt.split("\n")[0]).toBe('{"input":{"a":1}}');
+  }, 60_000);
 });

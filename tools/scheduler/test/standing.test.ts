@@ -37,6 +37,14 @@ it('the filer prompt carries the stops_pipeline rule and input name (spec 063 AC
  const text=readFileSync(join(agentsDir,'standing','findings-filer.md'),'utf8');
  expect(text).toContain('issue.stops_pipeline');expect(text).toContain('stops every run or every PR');expect(text).toContain('stops_pipeline_label');
 });
+it('the meta prompt works from the overview and keeps its bounds and questions (spec 325 AC-3)',()=>{
+ const def=loadRegistry(join(agentsDir,'standing'),EVENT_NAMES,registryActionsCheck(join(agentsDir,'actions.yaml')))['meta-reflection']!;
+ expect(def).toMatchObject({model:'claude-fable-5-2',tier:'strong',trigger:{schedule:'30d'},actions:[],bounds:{timeout_min:45,max_turns:80,max_cost_usd:8}});
+ const prompt=def.prompt.replace(/\s+/g,' ');
+ for(const part of ['meta-reflection-overview-v1','`manifest`','read the current metrics and your own previous plan','Do not bulk-read every evidence file','never evidence that the omitted work, questions or data do not exist','state the limitation and defer the item','small actionable plan',
+  'does each metric still track the charter goal','learned the metric','lead to merged changes','gaps, tiny n, missing events','prompt or cadence wrong','Ranking of plan items','## Rationale','Take no direct actions','never post to GitHub'])expect(prompt).toContain(part);
+ expect(def.prompt).not.toContain('{{parameters}}');
+});
 describe('trigger.min_events (spec 028 AC-4)', () => {
   const withTrigger = (t: string) => text.replace('trigger: {schedule: 1d, events: [merge]}', `trigger: ${t}`);
   const load = (s: string) => { const dir = mkdtempSync(join(tmpdir(), 'registry-')); writeFileSync(join(dir, 'test.md'), s); return loadRegistry(dir, ['merge'], []); };
