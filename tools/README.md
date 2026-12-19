@@ -23,6 +23,16 @@ The first run is `node tools/scheduler/bin/scheduler.ts --check-auth`, which pri
 
 Security findings go to the fix loop and nothing waits for a human to clear a label; see spec 006 (`specs/006-no-human-stops/spec.md`) for the escalation path, the question flow and the labels.
 
+## Which model a stage runs on under a quota limit
+
+A strong-tier Claude stage that is not independent runs as follows (specs 013, 289 and 306). Its approved OpenAI peer is the `fallback` its definition names, `openai/gpt-6.1-sol` or `openai/gpt-6.3-astra`; a stage whose peer is Astra takes `openai/gpt-6.1-sol` when Astra is limited.
+
+- A model-scope limit: a stage whose peer is Astra takes Astra; any other takes the Claude fallback model (`quota.model_limit_fallback_model`). When that model is the stage's own or is itself limited, as for a review (`claude-opus-5-5`) under an Opus limit, the stage takes its approved OpenAI peer. With `quota.model_limit_fallback` off, the stage waits.
+- A session or weekly limit on Claude: the stage's approved OpenAI peer.
+- A session window the plan finds full (`quota.plan_windows`): the same peer.
+
+A stage with no peer that is not limited, a rescue and a standing agent have no OpenAI route: under a session or weekly limit, or a full window, they wait (a rescue still takes the Claude fallback model under a model limit). A full window's wait lasts to the window's end, or to the reset of a limited peer when that is sooner. An independent stage takes its own `fallback` (spec 006 AC-26). Each move is a `quota-fallback` line in the service log, with `cause: "window"` when the plan made it.
+
 ## The design stage
 
 A `web-ui` or `widget` spec on `main` without its design artifacts (three renders per named screen and a story or token prototype) starts the `design` stage (`agents/stages/design.md`, strong tier) instead of parking the issue. It runs on branch `design-<issue>`, writes Storybook stories under `specs/NNN-<slug>/design/` and renders them with the package above, and opens a design PR whose body starts with `Refs #<issue>`. The PR's scope is that `design/` directory and nothing else. It is reviewed under the `design` profile (`agents/profiles/design/`: the visual criteria in `review-criteria.md`) by an independent reviewer, goes through the fix loop on the design stage's model, and merges. The gate is then checked on `main`: if it still fails, the design stage runs again, up to `bounds.design_revisions` in `agents/scheduler.yaml` (default 2), after which the spec agent revises the UI design section. When the gate passes, the chain plans the implementation.
