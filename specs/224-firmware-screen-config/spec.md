@@ -235,7 +235,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
 
 **Applying a screen**
 
-- AC-7. **What the board checks beyond the decoder.** Given a decoded
+- AC-7. Amended by [316-config-nesting-depth](../316-config-nesting-depth/spec.md) AC-5: the board also refuses overdeep configs with reason config-depth and placement diagnostics before unchanged detection or replacing the running screen. **What the board checks beyond the decoder.** Given a decoded
   screen whose panel is not the board's panel, then it is refused with
   reason `panel` (a screen is laid out for one geometry; the board neither
   clips nor scales it, and the backend of spec 217 sends none). Given more

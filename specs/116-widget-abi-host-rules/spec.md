@@ -81,7 +81,7 @@ what it must say.
 
 **The document**
 
-- AC-1. **The config's bytes** ("Config"). The bytes `config_len` counts and
+- AC-1. Amended by [316-config-nesting-depth](../316-config-nesting-depth/spec.md) AC-1: a config also has at most 64 nested object/array containers by that criterion's counting rule. **The config's bytes** ("Config"). The bytes `config_len` counts and
   `config_read` copies are the config in the canonical form of RFC 8785:
   no whitespace; the members of every object in ascending order of their
   names compared as sequences of UTF-16 code units; a string written with
@@ -152,7 +152,7 @@ what it must say.
 
 **The reference host**
 
-- AC-6. **The host follows AC-1 to AC-4.**
+- AC-6. Amended by [316-config-nesting-depth](../316-config-nesting-depth/spec.md) AC-2: scene parsing and direct canonicalisation also enforce the explicit config-depth bound and name a scene's offending placement. **The host follows AC-1 to AC-4.**
   - Given a scene, then the bytes the host serves as a placement's config
     are AC-1's canonical form of the scene's `config`, made by one public
     function of the library that the tests call.
@@ -221,7 +221,7 @@ what it must say.
 
 **The engine**
 
-- AC-8. **The engine follows AC-1 to AC-4.** Given `web/simulator/` is on
+- AC-8. Amended by [316-config-nesting-depth](../316-config-nesting-depth/spec.md) AC-3: text and object entry paths also enforce the explicit config-depth bound before an implicit recursion failure. **The engine follows AC-1 to AC-4.** Given `web/simulator/` is on
   `main` when this is implemented (the pull request of issue #435 has
   merged), then the same pull request changes it:
   - a placement's config is served as AC-1's canonical form, made by one
@@ -252,7 +252,7 @@ what it must say.
 
 **The suite**
 
-- AC-9. **The config vectors.** `sdk/conformance/config/vectors.json` is one
+- AC-9. Amended by [316-config-nesting-depth](../316-config-nesting-depth/spec.md) AC-7: the shared vectors also pin accepted and rejected object, array and mixed config nesting at depth 64 and 65. **The config vectors.** `sdk/conformance/config/vectors.json` is one
   JSON object with two lists. `cases`: each entry has `name`, `config` (a
   string: the config's text as a scene file could hold it) and `canonical`
   (a string: the canonical form's bytes as text). `rejected`: each entry

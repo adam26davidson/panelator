@@ -234,6 +234,7 @@ changed through the backend's API.
 - `specs/112-web-app-skeleton/spec.md` (issue #434)
 - `specs/115-simulator-engine/spec.md` (issue #435)
 - `specs/116-widget-abi-host-rules/spec.md` (issue #522; a correction to the ABI document of spec 107 and to its two hosts, no new part of this design)
+- `specs/316-config-nesting-depth/spec.md` (issue #681; one explicit config nesting-depth bound in the ABI, the three hosts and upstream validation, with shared boundary vectors; a correction inside the parts specs 116, 128, 210 and 224 cover, no new part of this design)
 - `specs/130-widget-abi-declared-memory-maximum/spec.md` (issue #536; a correction to the ABI document of spec 107 and to its three hosts, no new part of this design)
 - `specs/256-widget-abi-externref-only-at-the-boundary/spec.md` (issue #510; a correction to spec 107 AC-3 and the ABI document, no new part of this design)
 - `specs/274-scene-asset-size-bounds/spec.md` (issue #543; a correction to the ABI document of spec 107 and to its two hosts that read scenes: an asset's width, height and frame count get bounds, no new part of this design)
