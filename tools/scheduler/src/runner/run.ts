@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { finished } from "node:stream/promises";
 import { JsonlSplitter } from "../adapters/jsonl.ts";
 import { normalizeFilerResult } from "../filer/normalize.ts";
@@ -12,6 +12,7 @@ import type { StatePaths } from "../state/paths.ts";
 import { newRunId, runDir, writeUsageRecord, type TimeoutRecord, type UsageRecord } from "../state/runs.ts";
 import type { Harness, Profile, AgentDefinition, AgentStageName } from "../types.ts";
 import { renderStandingPrompt } from '../standing/registry.ts';
+import { META_PROMPT_MAX_BYTES, prepareMetaOverview } from "../reflection/meta-input.ts";
 import { stageEnv } from "./credentials.ts";
 import { writeShims } from "../credentials/shims.ts";
 import { validate } from "../schema/validate.ts";
@@ -127,6 +128,16 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   }
   const iv = req.def.kind === 'standing' ? {ok:true as const} : validate("stage-input", input);
   if (!iv.ok) throw new Error(`stage input invalid: ${iv.errors.join("; ")}`);
+  // Spec 325 AC-1: a meta-reflection's first turn carries an overview of its input; the input is written as evidence
+  // files in this run's own directory, so a fallback or a fresh run names files it can read. A reply turn repeats none.
+  const meta = req.def.kind === 'standing' && req.def.name === 'meta-reflection' && req.def.input === 'reflection-input'
+    && !req.replyPrompt && !req.resume && !req.conversation;
+  const standingValues = meta
+    ? {
+      agent: req.standingInput?.agent, since: req.standingInput?.since,
+      events: await prepareMetaOverview(rec(req.standingInput?.events).input, resolve(dir), resolve(dir, "input.json")),
+    }
+    : req.standingInput;
   const prompt = req.replyPrompt ?? (req.resume?.cut
     ? renderCutResumePrompt({ stage: req.def.name, mode: input.mode ?? 'work', result_path: resultPath, resume_tree: input.resume_tree, pr_diff_path: prDiffPath })
     : req.resume || req.conversation
@@ -135,8 +146,10 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
       mode: input.mode ?? 'work', result_path: resultPath, conversation: req.conversation, stage: req.def.name, resume_tree: input.resume_tree, pr_diff_path: prDiffPath,
     })
     : req.def.kind === 'standing'
-      ? renderStandingPrompt(req.def.prompt, {...req.standingInput,result_path:resultPath,profile_instructions:profileInstructions}) + '\nIf no write tool is available, return the result JSON as your final response. Never post to GitHub or modify repository content.'
+      ? renderStandingPrompt(req.def.prompt, {...standingValues,result_path:resultPath,profile_instructions:profileInstructions}) + '\nIf no write tool is available, return the result JSON as your final response. Never post to GitHub or modify repository content.'
       : renderPrompt(req.def.prompt, input) + (input.answer && req.def.name !== 'question-check' ? `\n\n${FRESH_WITH_ANSWER_NOTE}\n${input.resume_tree ? `\n${input.resume_tree}\n` : ''}` : ''));
+  // Spec 325 AC-2: an oversized prompt starts no harness.
+  if (meta && Buffer.byteLength(prompt) > META_PROMPT_MAX_BYTES) throw new Error(`meta-reflection prompt is ${Buffer.byteLength(prompt)} bytes, over ${META_PROMPT_MAX_BYTES}`);
   await writeFile(join(dir, "prompt.md"), prompt);
   await writeFile(join(dir, "input.json"), JSON.stringify(req.standingInput ?? input, null, 2));
 

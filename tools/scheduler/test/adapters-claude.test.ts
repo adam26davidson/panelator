@@ -112,6 +112,10 @@ describe("claudeAdapter.judge (AC-21)", () => {
   it("bounds on error_max_turns (review focus 1)", async () => {
     expect(claudeAdapter.judge(await fx("claude-max-turns.jsonl"), 1, false)).toMatchObject({ outcome: "bounds", reason: expect.stringMatching(/max turns/i) });
   });
+  it("maps error_max_budget_usd to the cost bound (spec 325 AC-4)", () => {
+    const event = { type: "result", subtype: "error_max_budget_usd", is_error: true, terminal_reason: "budget_exhausted", total_cost_usd: 14.42 };
+    expect(claudeAdapter.judge([event], 1, false)).toMatchObject({ outcome: "bounds", reason: "max budget reached" });
+  });
   it("reports a null status, not 0, for an unreachable API (spec 045 AC-1)", async () => {
     const j = claudeAdapter.judge(await fx("claude-unreachable.jsonl"), 1, false);
     expect(j).toMatchObject({ outcome: "failed", reason: "API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)", apiErrorStatus: null });
