@@ -115,8 +115,10 @@ The rig has no panel: this is the frame the firmware composed, read over USB by 
 
 The board's side (the form, the join, the claim, the push and the frame) is checked by the `hil` run only.
 
-Runs 50501898163 (head `41231311500f7a07c64f02fd8fdf9a87d86c97f3`) and 50503639251 passed. The one failed run is below; the review's
-findings on the harness and `build.sh` came from reading the code, not from a run.
+Runs 50501898163 (head `41231311500f7a07c64f02fd8fdf9a87d86c97f3`), 50503639251, 50513050917 (head
+`770020c54f2ceb550bff73fe010931f7cd40b552`) and 50525929293 (head `283f26eaba6763406865f85121812e420b8ddf8f`) passed, each with
+`provision-claim-push` passing. The two failed runs are below; the review's findings on the harness and `build.sh` came from
+reading the code, not from a run.
 
 ## Defects found
 
@@ -136,3 +138,44 @@ The harness did not have the banner within its 30 s, which start when it starts 
 took 7.1 s in run 50466158295 (`main`) and 7.8 s in run 50439551124. The likely cause is that the reader's container was
 slow to start on the runner's host; the log carries no times that would show it. It is not this spec's code, and no spec
 owns it (AC-10, the rig's state): nothing is changed for it, and a later run of the unchanged check is the one that counts.
+
+### Run 50526812863 (head `aa65e5331ea95e35eeabd575b813ed79faf07b92`): `submit` got no answer, a finding for spec 235 (AC-8)
+
+`provision-claim-push: submit: the answer is not the connected page; answer=none done=yes client=left x0`. Every test before it
+passed, `portal-join` among them. The harness had waited 45 s for the answer. Its step times:
+
+`rig-ca` 32 ms, `backend` 2493, `boot` 18406, `hold` 11011, `dump` 4725, `qr` 39, `not-tried` 25, `scan` 54, `join` 6344, `address` 68,
+`page` 32, `redirect` 69, `submit` 45024, `cleanup` 2461.
+
+The board took the form, joined the rig's network, saved, and went on as far as the claim code:
+
+```
+panelator portal state=done
+panelator net config=ok host=<host> port=8443 path=/relay up_rate=0 up_size=64 max_down=65536 trust=bundle
+panelator relay state=connected attempt=1 ms=860
+panelator auth key=352f5bf41a81d1e3 bytes=209
+panelator claim state=code
+panelator setup screen=code
+```
+
+So the submission worked and its answer was lost. The laptop's own log (`wpa_supplicant`, local time) shows where:
+
+| | Passing run 50525929293 | Failed run 50526812863 |
+| --- | --- | --- |
+| joined the access point, channel 1 | 20:31:00.45 | 20:59:55.33 |
+| after the form was sent | 20:31:01.68 `STARTED-CHANNEL-SWITCH freq=2427` | 20:59:57.51 `BEACON-LOSS` |
+| | 20:31:02.14 `CHANNEL-SWITCH freq=2427` | 20:59:59.49 and 21:00:01.54 `BEACON-LOSS` |
+| end of the connection | 20:31:06.59, the harness leaves | 21:00:01.65 `DISCONNECTED reason=4 locally_generated=1` |
+| the access point seen again | | 21:00:05.90 on 2427 MHz (channel 4); it no longer answers |
+
+The other three passing runs show the same two channel-switch events. In the failed run there is none: the access point moved
+from channel 1 to channel 4 with the board's station, and the laptop stayed behind. The board sent its page to a client that
+no longer heard it and stopped the access point 3 seconds later, as spec 235 AC-8 has it, before the laptop had found it
+again. It is the case section 5 of spec 309 describes, a client that was lost. The board printed no `client=left`, because it
+had not noticed either. The logs do not show whether the board did not announce the move or the laptop's adapter missed the
+announcement.
+
+A person's phone can lose the page the same way: the board is set up, and the phone shows no answer. The firmware and the
+harness's code for the submission are the same in run 50525929293, which passed, so this happens now and then: once in the five
+runs that reached `submit`. By AC-10 nothing is corrected here, and the step is not relaxed, retried or skipped. AC-7 (a) is
+not met in that run, and the correction is an issue against spec 235.
