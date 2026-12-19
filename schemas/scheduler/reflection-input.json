@@ -295,6 +295,19 @@
         ]
       }
     },
+    "console": {
+      "type": ["object", "null"],
+      "properties": {
+        "url": { "type": "string" },
+        "deployed_commit": { "type": ["string", "null"] },
+        "main_commit": { "type": ["string", "null"] },
+        "behind_main": { "type": ["boolean", "null"] },
+        "last_check_at": { "type": ["string", "null"] },
+        "last_check_ok": { "type": ["boolean", "null"] }
+      },
+      "required": ["url", "deployed_commit", "main_commit", "behind_main", "last_check_at", "last_check_ok"],
+      "additionalProperties": false
+    },
     "console_available": {
       "type": "boolean"
     },
