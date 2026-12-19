@@ -214,6 +214,7 @@ if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
     else {
       const {execSync}=await import('node:child_process');
       const consoleDir=join(repoRoot,'console');
+      const {consoleSource}=await import('../src/console/source.ts');
       const credentialsPath=cfg.console?.credentials_path??expandHome('~/.config/panelator/console.json');
       await deployConsole({ctx:awsContext,maintainer:cfg.maintainer,clientId:flag('--client-id')??cfg.console?.github_client_id??'',credentialsPath,
         templatePath:join(consoleDir,'infra','stack.yaml'),print:l=>console.log(l),
@@ -221,7 +222,8 @@ if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
           execSync('pnpm -F @panelator/console build',{cwd:repoRoot,stdio:'inherit'});
           execSync('pnpm -F @panelator/console build:api',{cwd:repoRoot,stdio:'inherit'});
           return {appDir:join(consoleDir,'dist'),lambdaZip:join(consoleDir,'dist-api','lambda.zip')};
-        }});
+        },
+        source:()=>consoleSource(repoRoot)});
     }
     process.exit(0);
   } catch(e) {console.error(`panelator-scheduler: ${(e as Error).message}`);process.exit(1);}
