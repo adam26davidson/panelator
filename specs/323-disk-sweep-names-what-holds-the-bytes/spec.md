@@ -3,7 +3,9 @@
 Status: written 2026-12-19 from the delivery-system design for issue #972;
 specs derived from that design need no maintainer approval (design section 11).
 Amends [064-disk-sweep-and-infra-health](../064-disk-sweep-and-infra-health/spec.md)
-AC-1, AC-2, AC-3, AC-4 and AC-5 (marked as section 4 records).
+AC-1, AC-2, AC-3, AC-4 and AC-5, and
+[181-infra-health-input-summarises-ticks](../181-infra-health-input-summarises-ticks/spec.md)
+AC-2 and AC-4 (marked as section 4 records).
 Class: tooling. Domain: backend.
 Parent: docs/delivery-system-design.md
 Derives from: [delivery-system design](../../docs/delivery-system-design.md)
@@ -11,7 +13,10 @@ section 6.1 (infra health is woken by alarms and judges their cause) and section
 10 ("Small work skips layers": a tooling spec hangs directly off a top design);
 [064-disk-sweep-and-infra-health](../064-disk-sweep-and-infra-health/spec.md),
 whose sweep, floors, ages, episode and alarm this spec keeps and whose report it
-extends; and
+extends;
+[181-infra-health-input-summarises-ticks](../181-infra-health-input-summarises-ticks/spec.md)
+AC-2 and AC-4, whose line size limit this spec raises for the two lines that
+carry a measurement; and
 [114-full-state-volume-does-not-stop-scheduler](../114-full-state-volume-does-not-stop-scheduler/spec.md)
 AC-4, whose order and retry of the alarm's four parts stay as they are.
 
@@ -169,7 +174,7 @@ first.
   episode, so a `disk-sweep.json` that cannot be written does not start the
   spell again. Given the tick a spell starts, when it raises no alarm, then one
   measurement is taken and logged as `{ kind: "disk-sweep-holders", path,
-  free_bytes, free_inodes, holders, largest, files, usage }` (`largest` and
+  free_bytes, free_inodes, usage, holders, largest, files }` (`largest` and
   `files` only for the state root). Given the alarm is raised on that tick, then
   the alarm's line carries the measurement and no `disk-sweep-holders` line is
   written. Later ticks of the spell take no measurement, except the one that
@@ -180,6 +185,10 @@ first.
 - AC-6. **The alarm says where the bytes are.** Given the alarm of spec 064
   AC-2, then its `disk-sweep-alarm` line and its `infra_alarm` payload carry
   `usage`, and for the state root `largest` and `files`, beside `holders`. The
+  line's fields are `{ kind: "disk-sweep-alarm", path, free_bytes,
+  free_inodes, removed, usage, holders, largest, files }`: in this line and in
+  `disk-sweep-holders`, `usage` comes before the lists, so a line that is cut
+  (AC-7) still has it. The
   notification's text and the finding's `evidence` give, after what the sweep
   removed, the holders, each with its size in MiB, its inodes and its `mtime`
   (`>=` before the numbers of one cut short); then, for the state root, the
@@ -213,7 +222,20 @@ first.
     `service_log` as the timeline of a spell that is over.
 
   The rest of the limit stays, the one finding and the one `sweep_volume` it
-  allows included. The input schema is unchanged: `disk_sweep` is an object
+  allows included.
+
+  Those two lines are longer than the 2,048 bytes of spec 181 AC-2 when their
+  lists are full, so they would reach the agent cut. Given a kept line of kind
+  `disk-sweep-holders` or `disk-sweep-alarm`, then its size limit is
+  `SWEEP_LINE_MAX_BYTES` (8,192) in place of `LINE_MAX_BYTES`, for keeping it
+  whole and for the length of `cut.head`. Every other kind keeps
+  `LINE_MAX_BYTES`, and the group caps apply to these two as to any other.
+  Test: a `disk-sweep-holders` line and a `disk-sweep-alarm` line, each with
+  `usage` and its `change`, five `holders`, five `largest` and five `files`
+  whose names are 200 bytes long, reach `service_log` whole, with no `cut`; one
+  of more than 8,192 bytes is cut, and its `head` holds all of `usage`.
+
+  The input schema is unchanged: `disk_sweep` is an object
   without a fixed shape, and `free_space` keeps its fields.
 - AC-8. **What the sweep may reclaim, recorded.** The stale leftovers of spec
   064 include one more entry, as `main` has it since PR #975: for a worktree
@@ -231,15 +253,19 @@ first.
 
 ## 4. Marks on spec 064
 
-- AC-1 is marked `Amended by` AC-4 here: the report of each volume has more
-  fields.
-- AC-2 is marked `Amended by` AC-6 here: the holders carry bytes and are ranked
-  by what is short, the alarm carries the breakdown, and a low spell is measured
-  when it starts.
+- AC-1 is marked `Amended by` AC-4 and AC-5 here: the report of each volume
+  has more fields.
+- AC-2 is marked `Amended by` AC-1, AC-2, AC-5 and AC-6 here: the holders carry
+  bytes and are ranked by what is short, a low spell is measured when it starts,
+  and the alarm carries the breakdown.
 - AC-3 and AC-4 are marked `Amended by` AC-8 here: the closed list has the Cargo
   build output of a kept worktree.
 - AC-5 is marked `Amended by` AC-7 here: how the agent judges a `disk_full`
   alarm.
+
+On spec 181, AC-2 and AC-4 are marked `Amended by` AC-7 here: the two lines
+that carry a measurement have a larger size limit. Spec 181 is built, so the
+marks are plain.
 
 Spec 114 AC-4 is not marked: the alarm's order, retries and episode are as it
 says.
@@ -257,14 +283,18 @@ says.
   a removal frees.
 - `tools/scheduler/src/runner/host-space.ts`: `FreeSpace.used`, optional, so no
   other reader or test world changes; `statfsFreeSpace` fills it (AC-4).
+- `tools/scheduler/src/standing/infra-health-input.ts`:
+  `SWEEP_LINE_MAX_BYTES` and the limit `bounded` uses for the two lines
+  (AC-7).
 - `agents/standing/infra-health.md`: the `disk_full` limit (AC-7).
 - `tools/scheduler/test/sweep.test.ts`: the `holders` test follows the
   measurement's interface (AC-1, AC-2); the test of a volume between the sweep
   floors and the launch floors, which lists the log's kinds, gains the
   `disk-sweep-holders` line (AC-5); new tests for AC-1 to AC-6.
 - `tools/scheduler/test/infra-health-input.test.ts`: assertions on the prompt's
-  `disk_full` limit (AC-7), and on a report with the new fields reaching the
-  agent's input and passing its schema.
+  `disk_full` limit (AC-7), on a report with the new fields reaching the
+  agent's input and passing its schema, and the full-size and over-size lines
+  of AC-7.
 
 The tests of spec 064's alarm in tools/scheduler/test/e2e-sweep.test.ts match
 parts of the text and of the payload that stay, so they need no change.
@@ -295,7 +325,8 @@ the security criteria or what routes a sensitive diff to the security review.
     same tick; a new one after the volume recovered and ran low again;
   - AC-6: the world the criterion describes.
 - AC-7 is held by the assertions in
-  `tools/scheduler/test/infra-health-input.test.ts`.
+  `tools/scheduler/test/infra-health-input.test.ts`, the two size cases
+  included.
 - The review checks by reading that the walk compares each directory's device
   with the checked directory's (AC-1), which a test cannot set up without a
   mount, and that `staleLeftovers` lists what it listed before (AC-8).

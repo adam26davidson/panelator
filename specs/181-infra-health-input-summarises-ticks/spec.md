@@ -180,7 +180,7 @@ has none. New module constants of `infra-health-input.ts`: `GROUP_MAX` (20),
   (`kept: ["first"]`), the last (`["last"]`), the 500th (`["before-start"]`),
   the late one (`["gap"]`, `gap_ms` 1,200,000) and the errored one
   (`["errors"]`).
-- AC-2. **Every group has a cap, and every line a size.** A line's *group*
+- AC-2. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-7: a `disk-sweep-holders` or `disk-sweep-alarm` line has a size limit of 8,192 bytes. **Every group has a cap, and every line a size.** A line's *group*
   is its `kind`, except a tick's, which is `tick:` followed by the first of
   its reasons among `before-start`, `gap` and `errors`; the first and last
   ticks are in no group and always stay. Given a group with more than
@@ -213,7 +213,7 @@ has none. New module constants of `infra-health-input.ts`: `GROUP_MAX` (20),
   `last_at` date-time or null). Given the window of AC-1, then `count` is
   1,000, `with_errors` 1, `hours` sums to 1,000 ticks, and `errors` is one
   entry `{error: "board: timeout", ticks: 1, ...}`.
-- AC-4. **The input is bounded whatever the tick rate.** `restarts` (spec
+- AC-4. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-7: the per-line bound of a `disk-sweep-holders` or `disk-sweep-alarm` line is 8,192 bytes. **The input is bounded whatever the tick rate.** `restarts` (spec
   162 AC-3) is counted over every `started` line of the window before any
   cap. Given a 24-hour window of 80,000 ticks, each about 600 bytes, one
   second apart except 50 that come 2 minutes after the tick before and
