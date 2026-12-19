@@ -105,7 +105,7 @@ built, then `listed_paths` is absent. Given an input without `listed_paths`
 or without `sensitive_globs`, when a prompt is rendered, then each
 placeholder renders `(none)`.
 
-AC-4. **Only the plan.** Given a run of any stage other than `plan`, when
+AC-4. Amended by [307-spec-run-is-handed-what-the-issue-cites](../307-spec-run-is-handed-what-the-issue-cites/spec.md) AC-2: a run of the `spec` stage carries `sensitive_globs` too, and its prompt holds the placeholder. **Only the plan.** Given a run of any stage other than `plan`, when
 its input is built, then it carries neither field, and its rendered prompt
 is what it was before this spec. The stage-input schema accepts both fields
 as optional strings and refuses any other type.
