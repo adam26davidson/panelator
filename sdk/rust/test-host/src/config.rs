@@ -3,21 +3,34 @@
 
 use std::fmt::Write;
 
-use serde_json::{Map, Value};
+use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Number, Value};
+
+/// The most objects and arrays on a path from a config's root object, the root included (the
+/// document's "Config").
+pub const MAX_DEPTH: usize = 64;
+
+fn too_deep() -> String {
+    format!("config depth is over {MAX_DEPTH}")
+}
 
 /// The bytes `config_len` counts and `config_read` copies: no whitespace, the members of every
 /// object in ascending order of their names as UTF-16 code units, strings and numbers written as
 /// ECMAScript writes them. The order the map holds its members in does not matter.
 ///
 /// # Errors
-/// If a number is not a finite double, so the document is not a config.
+/// If a number is not a finite double or the config is deeper than [`MAX_DEPTH`], so the document
+/// is not a config.
 pub fn canonical(config: &Map<String, Value>) -> Result<Vec<u8>, String> {
     let mut out = String::new();
-    object(&mut out, config)?;
+    object(&mut out, config, 1)?;
     Ok(out.into_bytes())
 }
 
-fn object(out: &mut String, map: &Map<String, Value>) -> Result<(), String> {
+fn object(out: &mut String, map: &Map<String, Value>, depth: usize) -> Result<(), String> {
+    if depth > MAX_DEPTH {
+        return Err(too_deep());
+    }
     let mut members: Vec<(&String, &Value)> = map.iter().collect();
     members.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
     out.push('{');
@@ -27,13 +40,13 @@ fn object(out: &mut String, map: &Map<String, Value>) -> Result<(), String> {
         }
         string(out, name);
         out.push(':');
-        value(out, v)?;
+        value(out, v, depth)?;
     }
     out.push('}');
     Ok(())
 }
 
-fn value(out: &mut String, v: &Value) -> Result<(), String> {
+fn value(out: &mut String, v: &Value, depth: usize) -> Result<(), String> {
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -47,18 +60,119 @@ fn value(out: &mut String, v: &Value) -> Result<(), String> {
         }
         Value::String(s) => string(out, s),
         Value::Array(items) => {
+            if depth >= MAX_DEPTH {
+                return Err(too_deep());
+            }
             out.push('[');
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
-                value(out, item)?;
+                value(out, item, depth + 1)?;
             }
             out.push(']');
         }
-        Value::Object(map) => object(out, map)?,
+        Value::Object(map) => object(out, map, depth + 1)?,
     }
     Ok(())
+}
+
+/// Reads a config object, refusing it at the first object or array past [`MAX_DEPTH`]. Every
+/// member value is read as written, also one a repeated name overwrites.
+///
+/// # Errors
+/// The deserializer's, or the depth fault.
+pub(crate) fn deserialize_bounded<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Map<String, Value>, D::Error> {
+    d.deserialize_map(Root)
+}
+
+fn members<'de, A: MapAccess<'de>>(
+    mut map: A,
+    depth: usize,
+) -> Result<Map<String, Value>, A::Error> {
+    let mut out = Map::new();
+    while let Some(name) = map.next_key::<String>()? {
+        out.insert(name, map.next_value_seed(Bounded(depth))?);
+    }
+    Ok(out)
+}
+
+struct Root;
+
+impl<'de> Visitor<'de> for Root {
+    type Value = Map<String, Value>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a map")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        members(map, 1)
+    }
+}
+
+/// A value inside a container of the given depth.
+#[derive(Clone, Copy)]
+struct Bounded(usize);
+
+impl<'de> DeserializeSeed<'de> for Bounded {
+    type Value = Value;
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Bounded {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(Value::Bool(v))
+    }
+
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(Value::Number(v.into()))
+    }
+
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(Value::Number(v.into()))
+    }
+
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+        Ok(Number::from_f64(v).map_or(Value::Null, Value::Number))
+    }
+
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(Value::String(v.to_owned()))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        if self.0 >= MAX_DEPTH {
+            return Err(de::Error::custom(too_deep()));
+        }
+        let mut items = vec![];
+        while let Some(item) = seq.next_element_seed(Bounded(self.0 + 1))? {
+            items.push(item);
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Value, A::Error> {
+        if self.0 >= MAX_DEPTH {
+            return Err(de::Error::custom(too_deep()));
+        }
+        members(map, self.0 + 1).map(Value::Object)
+    }
 }
 
 fn string(out: &mut String, s: &str) {
