@@ -141,7 +141,7 @@ After this spec:
   when either default differs from the value above. A host test computes,
   with `pc_panel_refresh_hz` at 10 MHz, that at 128×64 (chain 1, depth 8) 75
   lies above the rate of transition bit 3 and not above that of bit 4.
-- AC-5. **Documents.** Given the change, then:
+- AC-5. Amended by [326-firmware-build-fresh-sdkconfig](../326-firmware-build-fresh-sdkconfig/spec.md) AC-4: the README explains automatic regeneration from current defaults instead of asking developers to edit or delete generated sdkconfig. **Documents.** Given the change, then:
   - `firmware/README.md`'s configuration table has the two new defaults; it
     says that the clock is a request, and gives what the S3 runs for each
     choice (the table of section 1 without its first row); it says what
