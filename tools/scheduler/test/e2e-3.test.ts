@@ -642,6 +642,50 @@ describe("end to end: the retry of a refused or postponed resume keeps the askin
       await server.close();
     }
   }, 180_000);
+
+  it("a conversation turn that meets a rate limit waits for the reset and settles in the asking session (spec 313 AC-4)", async () => {
+    let w!: ChainWorld;
+    const a = agents(() => w);
+    const decision = "Use option one: it is the smaller change.";
+    w = await chainWorld({
+      files: repoFiles(),
+      results: {
+        plan: [PLAN], implement: [a.implement(9)], "question-check": [SEND], fix: [a.adr()],
+        review: [ESCALATE(ask("technical", "Which cache?")), RATE_LIMITED, { conversation: "settled", decision, findings: [] }, APPROVE, APPROVE],
+      },
+    });
+    const server = await connectTelegram(w);
+    try {
+      const c = clock(w);
+      await w.tick();
+      const paused = pausedRecord(w);
+      expect(paused).toMatchObject({ phase: "paused", asking_stage: "review" });
+      const asking = paused.session!.session_id;
+      const sent = () => server.sent.map((m) => String(m.text)).join("\n");
+      await reply(w, "why not option two?");
+      await w.tick();
+      expect(runsOf(w, "review")).toHaveLength(2);
+      const claim = (await listClaims(w.paths))[0];
+      expect(claim.state).toMatchObject({ stage: "waiting", resumeStage: "review", conversation: { retried: false } });
+      expect(claim.state.resumeSession?.session_id).toBe(asking);
+      expect(sent()).not.toContain("run failed; the chain retries");
+      expect(sent()).not.toContain("Settled:");
+
+      await w.tick();
+      expect(runsOf(w, "review")).toHaveLength(2);
+      expect(runsOf(w, "fix")).toHaveLength(0);
+
+      c.offset += 1000_000;
+      await w.tick();
+      await expectSettled(w);
+      expect(runsOf(w, "review")[2].resume?.sessionId).toBe(asking);
+      expect(inputsOf(w, "fix")[0].decision).toBe(decision);
+      expect(sent()).toContain("Settled: Use option one");
+      expect(w.mergeRequests).toEqual([9]);
+    } finally {
+      await server.close();
+    }
+  }, 180_000);
 });
 // ---------------------------------------------------------------------------------------------------------------
 // Spec 031: a merged design files issues for its children.
