@@ -268,6 +268,7 @@ changed through the backend's API.
 - `specs/280-hil-portal-screen/spec.md` (issue #1220)
 - `specs/294-portal-accepts-a-client/spec.md` (issue #1221)
 - `specs/309-hil-claim-push-frame/spec.md` (issue #1222)
+- `specs/312-panel-line-reports-the-real-clock/spec.md` (issue #660; a correction to the panel line and clock options of spec 123: the line reports the clock and refresh rate the panel really runs at, no new part of this design)
 - planned: abi-fonts-and-host-animations
   title: Widget ABI 0.2: Unifont, truffle-shuffle and the host's scroll and fade
   brief: Milestone 4 (product spec 3.2, 3.3). Add to the ABI document, the Rust SDK, the Rust test host
