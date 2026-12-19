@@ -35,8 +35,10 @@ export interface StageInput {
   pr_diff_path?: string;
   /** Spec 305 AC-1: the plan's list of the paths the spec's section 4 names, as the scope gate reads them. */
   listed_paths?: string;
-  /** Spec 305 AC-2: the plan's list of the sensitive globs. */
+  /** Spec 305 AC-2, spec 307 AC-2: the plan's and the spec's list of the sensitive globs. */
   sensitive_globs?: string;
+  /** Spec 307 AC-1: the spec's list of the paths and specs its issue cites that exist. */
+  cited_paths?: string;
   /** Spec 175 AC-3: the accounts this run may `@`-mention. */
   mention_accounts: string;
   result_path: string;
@@ -94,6 +96,7 @@ export function renderPrompt(template: string, input: StageInput): string {
     pr_diff_path: input.pr_diff_path ?? NONE,
     listed_paths: input.listed_paths ?? NONE,
     sensitive_globs: input.sensitive_globs ?? NONE,
+    cited_paths: input.cited_paths ?? NONE,
     result_path: input.result_path,
     profile_instructions: input.profile_instructions,
   };

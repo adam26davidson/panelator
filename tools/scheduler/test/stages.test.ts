@@ -485,9 +485,10 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
       "a spec that cannot be built as written is still a `spec_gap`",
     ]) expect(t).toContain(p);
   });
-  it("only plan.md holds the two lists, rendered or (none) (spec 305 AC-3, AC-4)", () => {
-    for (const d of Object.values(loadStageDefinitions(`${agentsDir}/stages`))) {
-      if (d.name !== "plan") expect(d.prompt).not.toMatch(/\{\{(listed_paths|sensitive_globs)\}\}/);
+  it("only the plan's and the spec's prompts hold the lists they are handed, rendered or (none) (spec 305 AC-3, spec 307 AC-2, AC-4)", () => {
+    const holders = { listed_paths: ["plan"], sensitive_globs: ["plan", "spec"], cited_paths: ["spec"] };
+    for (const [key, stages] of Object.entries(holders)) {
+      expect(Object.values(loadStageDefinitions(`${agentsDir}/stages`)).filter((d) => d.prompt.includes(`{{${key}}}`)).map((d) => d.name).sort()).toEqual(stages);
     }
     const set = renderPrompt(read("plan"), { ...full, listed_paths: "- `a.ts` (file, 1 bytes)", sensitive_globs: "- `agents/`" });
     expect(set).toContain("- `a.ts` (file, 1 bytes)");
@@ -495,6 +496,46 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     const unset = renderPrompt(read("plan"), full);
     expect(unset).toContain("this issue's worktree:\n(none)\n");
     expect(unset).toContain("the whole list of sensitive paths:\n(none)\n");
+  });
+  it("spec.md shows the cited paths and the sensitive globs and says what the spec run need not open (spec 307 AC-5 to AC-10)", () => {
+    const t = read("spec").replace(/\s+/g, " ");
+    const order = ["{{cited_paths}}", "{{sensitive_globs}}", "**What to do in each mode.**"].map((p) => t.indexOf(p));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    for (const p of ["{{cited_paths}}", "{{sensitive_globs}}"]) expect(t.split(p)).toHaveLength(2);
+    for (const p of [
+      // AC-5
+      "Every file, directory and spec that the issue's title and body name and that exists in this issue's worktree: {{cited_paths}}",
+      "found mechanically: it can hold a path that does not matter and miss one the issue words differently",
+      "the whole list of sensitive paths: {{sensitive_globs}}",
+      "`dir/` matches everything under `dir`, `*` matches within a segment and `**` across segments",
+      "this list is all the spec needs to name the sensitive files in its interfaces and files section",
+      "does not open `agents/sensitive-paths.txt`, or the scheduler's scope gate or spec parser",
+      // AC-6
+      "Begin with the cited files the fix concerns, opening them together in the first turn",
+      "The byte counts say what opening a file whole costs",
+      "search for the criterion or the name and read that range",
+      "Then make the searches for the tests that pin the change",
+      // AC-7
+      "reserved for this run and free on `main` and in open pull requests (ADR 0011)",
+      "lists neither `specs/` nor `docs/decisions/` nor the open pull requests to check them",
+      "by its number, as `ls -d specs/NNN-*`, not by listing `specs/`",
+      // AC-8
+      "with the profile text above, hold everything about a spec's form",
+      "opens neither `specs/README.md`, nor the specs that define the form (001 section 10, 039, 196 and 200), nor another spec as a model",
+      "another spec is opened for what it asks",
+      "takes precedence over the profile text's pointer to `specs/README.md` and spec 001 section 10",
+      "a bug, debt, dependency or tooling spec may name a top design as its parent directly",
+      "a spec that would contradict its parent is a change to the parent first",
+      "`Screens: <name>, <name>`, naming each screen, and the flow diagram, the artifact for each screen and state (a catalogue story or a token prototype in `design/`, which the design stage renders), the component mapping and the interaction notes",
+      // AC-9
+      "without printing the section",
+      "find the heading's line with a search, read only the section's last bullets (or, for a planned child, the lines of its own planned bullet)",
+      "write the bullet in their form",
+      // AC-10
+      "is read wherever it lies, `specs/README.md`, the list of sensitive paths, the scheduler's sources and the stage prompts included",
+      "Nothing here changes the search for the tests that pin a change, what may be returned as a question, or the correction track",
+    ]) expect(t).toContain(p);
   });
   it("every committed prompt renders with a full StageInput", () => {
     for (const d of Object.values(loadStageDefinitions(`${agentsDir}/stages`))) expect(() => renderPrompt(d.prompt, full)).not.toThrow();
@@ -526,6 +567,10 @@ describe("renderPrompt", () => {
     expect(renderPrompt("{{listed_paths}}|{{sensitive_globs}}", input)).toBe("(none)|(none)");
     const lists = { listed_paths: "- `a` (directory)\n- `b.ts` (not in the worktree)", sensitive_globs: "- `agents/`" };
     expect(renderPrompt("{{listed_paths}}|{{sensitive_globs}}", { ...input, ...lists })).toBe(`${lists.listed_paths}|${lists.sensitive_globs}`);
+  });
+  it("renders the spec run's cited paths, (none) when absent (spec 307 AC-3)", () => {
+    expect(renderPrompt("{{cited_paths}}", input)).toBe("(none)");
+    expect(renderPrompt("{{cited_paths}}", { ...input, cited_paths: "- `a` (directory)" })).toBe("- `a` (directory)");
   });
   it("renders the spec 006 placeholders, (none) when absent", () => {
     expect(renderPrompt("{{mode}}|{{history}}|{{answer}}", { ...input, mode: "revise", history: "h" })).toBe("revise|h|(none)");

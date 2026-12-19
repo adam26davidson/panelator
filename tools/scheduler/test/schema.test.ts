@@ -361,6 +361,13 @@ describe("spec 029 schemas", () => {
     expect(validate("stage-input", { ...base, listed_paths: ["a"] }).ok).toBe(false);
     expect(validate("stage-input", { ...base, sensitive_globs: 3 }).ok).toBe(false);
   });
+  it("stage-input accepts cited_paths as an optional string only (spec 307 AC-4)", () => {
+    const base = { issue: { number: 1, title: "t", body: "b" }, spec: "s", result_path: "/r", profile_instructions: "p" };
+    expect(validate("stage-input", base).ok).toBe(true);
+    expect(validate("stage-input", { ...base, cited_paths: "- `a.txt` (file, 2 bytes)" }).ok).toBe(true);
+    expect(validate("stage-input", { ...base, cited_paths: ["a"] }).ok).toBe(false);
+    expect(validate("stage-input", { ...base, cited_paths: 3 }).ok).toBe(false);
+  });
   it("stage-input accepts reported_actions as a string only (spec 062)", () => {
     const base = { issue: { number: 1, title: "t", body: "b" }, spec: "s", result_path: "/r", profile_instructions: "p" };
     expect(validate("stage-input", { ...base, reported_actions: "#1 (capability, answered t): Question: q Answer: a" }).ok).toBe(true);
