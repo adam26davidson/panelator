@@ -309,6 +309,7 @@ written again.
 
   | Step | Owner of a defect outside this spec |
   | --- | --- |
+  | `backend` | spec 217 (AC-5, AC-6, AC-15) for `serve`'s start, its database and migrations, TLS, the listener and the catalogue, spec 231 (AC-4) for the login options; for a manifest under `widgets/` that does not load, that widget's spec |
   | `boot`, `hold` | spec 235 (AC-12, AC-13) |
   | `dump`, `qr` | spec 280 (AC-2) for the dump, spec 235 (AC-11) for the picture |
   | `scan`, `join`, `address`, `page`, `redirect` | spec 294 |
@@ -320,6 +321,13 @@ written again.
   | `screen` | spec 217 for the API and the push, spec 224 for the board's side |
   | `frame` | spec 280 (AC-2) for the header's time, spec 224 (AC-8) for the mapping, spec 216 for the clock |
   | `secret` | the spec that owns the line |
+
+  The steps the table leaves out, `rig-ca`, `not-tried` and `cleanup`, are
+  this spec's own code or the rig's state. Given `backend` fails because the
+  host's Docker cannot start Postgres (section 5), or a step fails because of
+  the rig's state, no spec owns it and no code is changed for it: the finding
+  names the runner's host or the rig, and a later run of the unchanged check,
+  once the state is mended, is the one that counts.
 
 **Tests, the run and the documents**
 
