@@ -687,7 +687,11 @@ describe("hil.yml's artifacts for the end-to-end test (spec 309 AC-5)", () => {
 
 describe("build.sh refuses a bad PANELATOR_EXTRA_CA_FILE before any build (spec 309 AC-1)", () => {
   const pem = read("tools/hil/rig-ca.pem");
-  const leaf = read("tools/hil/test/fixture-server-cert.pem");
+  // A certificate that is no CA, made here: the committed server fixture says CA:TRUE.
+  const leafDir = mkdtempSync(join(tmpdir(), "extra-ca-leaf-"));
+  spawnSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", join(leafDir, "key"), "-out", join(leafDir, "leaf.pem"), "-subj", "/CN=leaf", "-days", "1", "-addext", "basicConstraints=critical,CA:FALSE"]);
+  const leaf = readFileSync(join(leafDir, "leaf.pem"), "utf8");
+  rmSync(leafDir, { recursive: true, force: true });
   const attempt = (content: string | null) => {
     const dir = mkdtempSync(join(tmpdir(), "extra-ca-"));
     const file = join(dir, "ca.pem");
