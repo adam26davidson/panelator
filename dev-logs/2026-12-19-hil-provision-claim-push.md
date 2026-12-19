@@ -174,8 +174,8 @@ had not noticed either. The logs do not show whether the board did not announce 
 announcement.
 
 A person's phone can lose the page the same way: the board is set up, and the phone shows no answer. The firmware and the
-harness's code for the submission are the same in run 50525929293, which passed, so this happens now and then: once in the five
-runs that reached `submit`. By AC-10 nothing is corrected here, and the step is not relaxed, retried or skipped. AC-7 (a) is
+harness's code for the submission are the same in run 50525929293, which passed, so this happens now and then: once in the seven
+runs that have reached `submit`. By AC-10 nothing is corrected here, and the step is not relaxed, retried or skipped. AC-7 (a) is
 not met in that run, and the correction is an issue against spec 235.
 
 ### Run 50533595775 (head `7d7af4fb8c9d4e7453798a66769e80916fcb67d0`): `time-set` failed, a finding for spec 247
