@@ -60,6 +60,8 @@ interface Boundary {
 }
 
 let checkout: string;
+/** The checked-in defaults as they were before the latest run of the script. */
+let inputs: Pick<Boundary, "defaults" | "defaultsAot">;
 
 const at = (path: string) => join(checkout, path);
 
@@ -115,6 +117,7 @@ afterEach(() => rmSync(checkout, { recursive: true, force: true }));
 
 function run(mode: Mode, overrides: Record<string, string> = {}) {
   for (const path of ["boundary.json", "host.log"]) rmSync(at(path), { force: true });
+  inputs = { defaults: readFileSync(at(DEFAULTS), "utf8"), defaultsAot: readFileSync(at(DEFAULTS_AOT), "utf8") };
   // Nothing of the caller's build settings reaches the script.
   const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("PANELATOR_"));
   return spawnSync("bash", [at("firmware/scripts/build.sh")], {
@@ -139,8 +142,8 @@ function build(mode: Mode, overrides: Record<string, string> = {}): Boundary {
 
 function expectFresh(seen: Boundary, mode: Mode, wanted: string | null): void {
   expect(seen.generated).toEqual([]);
-  expect(seen.defaults).toBe(readFileSync(at(DEFAULTS), "utf8"));
-  expect(seen.defaultsAot).toBe(readFileSync(at(DEFAULTS_AOT), "utf8"));
+  expect(seen.defaults).toBe(inputs.defaults);
+  expect(seen.defaultsAot).toBe(inputs.defaultsAot);
   expect(seen.run).toBe(wanted);
   expect(seen.args).toContain(`PANELATOR_WASM_MODE=${mode}`);
   expect(seen.args.slice(-3)).toEqual(["idf.py", "reconfigure", "build"]);
