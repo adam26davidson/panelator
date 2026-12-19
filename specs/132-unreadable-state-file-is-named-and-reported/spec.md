@@ -104,6 +104,8 @@ unchanged, and the readers are internal to the scheduler.
 
 ## 2. Out of scope
 
+> Amended by [328-unreadable-disk-sweep-report-is-rebuilt](../328-unreadable-disk-sweep-report-is-rebuilt/spec.md) AC-1 and AC-2: the sweep's own unreadable-report read now falls back to missing and its normal writer replaces the report without manual removal.
+
 - The JSONL readers: spec 103 covers them; unchanged.
 - The tick's reads of agent state (`initializeAgents`, the standing scan,
   `pruneRemovedAgents`) beyond the error naming the file: a finding.
@@ -141,7 +143,7 @@ array or number.
   `JSON.parse` message. Given any read error other than `ENOENT` (for
   example `EISDIR`), then it throws a `StateFileError` whose message is the
   path, `: `, and the error's message, with the original as `cause`.
-- AC-2. **The readers of the infra health input name their file.**
+- AC-2. Amended by [328-unreadable-disk-sweep-report-is-rebuilt](../328-unreadable-disk-sweep-report-is-rebuilt/spec.md) AC-1: the sweep catches the strict reader's `StateFileError` locally and proceeds as for a missing report. **The readers of the infra health input name their file.**
   `readAgentState` (`src/standing/state.ts`), `readDiskSweep`
   (`src/service/sweep.ts`) and `readJson` in `src/aws/book.ts` (so
   `readCost`, `readLedger` and `readNotices`) read through `readJsonFile`.
@@ -179,7 +181,7 @@ array or number.
   agent's state file NUL bytes (the infra-health agent's own is valid) and
   asserts the run fails before the adapter with an error text (the run's
   recorded and logged error) that contains that file's path.
-- AC-5. Amended by [178-unreadable-agent-state-skips-the-agent](../178-unreadable-agent-state-skips-the-agent/spec.md) AC-6: the repair names `agents/<name>.json` too. **Infra health knows what an unreadable file is.**
+- AC-5. Amended by [328-unreadable-disk-sweep-report-is-rebuilt](../328-unreadable-disk-sweep-report-is-rebuilt/spec.md) AC-5: the disk report is replaced by the sweep without manual removal and a continuing unreadable report calls for investigation of a persistent read/write failure. Amended by [178-unreadable-agent-state-skips-the-agent](../178-unreadable-agent-state-skips-the-agent/spec.md) AC-6: the repair names `agents/<name>.json` too. **Infra health knows what an unreadable file is.**
   `agents/standing/infra-health.md` describes `unreadable_files` beside
   `skipped_lines` and adds one limit: each entry of `unreadable_files` is a
   finding, one per file per run, with `what` "unreadable state file <file>"
