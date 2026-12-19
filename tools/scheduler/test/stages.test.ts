@@ -272,6 +272,25 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(t).toContain("already settles the question, return `decide_yourself` and cite it");
     for (const p of ["is not a decision", "still stands", "who carries it out"]) expect(t).toContain(p);
   });
+  it("question-check.md says both answer lists reach rewrite predecessors, with provenance and no broader authority (spec 331 AC-4)", () => {
+    const t = read("question-check").replace(/\s+/g, " ");
+    const answered = t.slice(t.indexOf("The product and technical answers"), t.indexOf("{{answered_questions}}"));
+    const reported = t.slice(t.indexOf("Capability answers on this issue"), t.indexOf("{{reported_actions}}"));
+    for (const section of [answered, reported]) {
+      expect(section).toContain("on this issue, and on the predecessors it replaced by scheduler-recorded rewrites");
+      expect(section).toContain("where it was asked");
+      expect(section).toContain("not any broader authority");
+    }
+    expect(answered).toContain("(asked on #<source>; rewritten as #<successor>, then as #<next>)");
+    expect(answered).toContain("judge whether that answer actually settles this question");
+    expect(reported).toContain("rewrite path");
+    expect(t).toContain("already settles the question, return `decide_yourself` and cite it");
+    expect(t).toContain("it settles a later question only if that action was carried out");
+    expect(t).toContain("still stands after its answer, and your own investigation does not show the blocker gone, return `send`");
+    expect(t).toContain("Word that `send` as a follow-up on the earlier answer");
+    expect(t).toContain("is always `send`");
+  });
+
   for (const n of ["plan", "review", "question-check"]) {
     it(`${n}.md says how to return the result without a write tool (T1)`, () => {
       expect(read(n)).toMatch(/If you have no tool that can write files, give the result instead as the last thing in your\s+final message/);
