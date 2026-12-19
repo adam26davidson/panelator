@@ -124,12 +124,19 @@ After this spec:
   - `PANELATOR_PANEL_CLOCK_HZ` defaults to 10000000;
   - `PANELATOR_PANEL_MIN_REFRESH_HZ` defaults to 75, with a help text that
     says the library lowers the repeated sweeps until this rate is reached,
-    and that at the default geometry and clock a value of 71 or less gives a
-    71 Hz refresh, whose flips do not fit a 60 Hz content period.
+    and that at the default geometry, colour depth and clock a value from 38
+    to 71 gives a 71 Hz refresh, whose flips do not fit a 60 Hz content
+    period, a value of 37 or less gives 37 Hz or less, and a value from 72 to
+    128 gives 128 Hz.
 
   75 is today's 60 scaled by 10/8, the ratio of the real clock to the
   requested one, so the library chooses the same transition bit for every
-  geometry and depth as it does today with the two old defaults. A static
+  geometry and depth as it does today with the two old defaults. This is
+  exact: the library stops at the first bit whose figure, rounded down, is at
+  least the minimum (`>=`), its time for one clock is a whole number of
+  nanoseconds at both clocks (125 and 100), and it adds no clocks for the
+  latch (`CLKS_DURING_LATCH` is 0), so 60 at 8 MHz and 75 at 10 MHz hold for
+  the same bits. A static
   test fails when the menu holds `PANELATOR_PANEL_CLOCK_8M` or `8000000`, or
   when either default differs from the value above. A host test computes,
   with `pc_panel_refresh_hz` at 10 MHz, that at 128×64 (chain 1, depth 8) 75
