@@ -218,3 +218,15 @@ target_link_libraries(test_screen_fallback PRIVATE widget_host panelator_core un
 target_compile_definitions(test_screen_fallback PRIVATE _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
 target_compile_options(test_screen_fallback PRIVATE ${OURS})
 add_test(NAME screen_fallback COMMAND test_screen_fallback)
+
+# The start-up of the device's runtime (spec 327), its production source over stubbed dependencies: with the widgets and
+# with the pattern.
+foreach(content widgets pattern)
+  set(t test_runtime_start_${content})
+  add_executable(${t} test_runtime_start.c runtime_stubs/runtime_stubs.c ${FIRMWARE}/main/wasm/pn_runtime.c)
+  target_include_directories(${t} PRIVATE runtime_stubs ${FIRMWARE}/main/wasm ${WH}/include)
+  target_link_libraries(${t} PRIVATE panelator_core unity)
+  target_compile_options(${t} PRIVATE ${OURS})
+  add_test(NAME runtime_start_${content} COMMAND ${t})
+endforeach()
+target_compile_definitions(test_runtime_start_widgets PRIVATE CONFIG_PANELATOR_CONTENT_WIDGETS=1)
