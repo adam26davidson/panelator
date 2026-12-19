@@ -509,3 +509,40 @@ describe("CI runs the typechecks of the HIL harness and the hardware check (spec
     }
   });
 });
+
+describe("the three Biome configs select the recommended rules with the preset (spec 302)", () => {
+  const CONFIGS = ["tools/design-stage/biome.json", "console/biome.json", "web/biome.json"];
+
+  function checkPreset(config: unknown): string[] {
+    const problems: string[] = [];
+    const rules = (config as { linter?: { rules?: Record<string, unknown> } }).linter?.rules ?? {};
+    if (rules.preset !== "recommended") problems.push('linter.rules.preset is not "recommended"');
+    if (Object.hasOwn(rules, "recommended")) problems.push("linter.rules has the deprecated key recommended");
+    return problems;
+  }
+
+  const withRules = (rules: Record<string, unknown>): unknown => ({ linter: { enabled: true, rules } });
+
+  it("has the recommended preset in each of the three configs", () => {
+    for (const path of CONFIGS) {
+      const config: unknown = JSON.parse(readFileSync(join(root, path), "utf8"));
+      expect(checkPreset(config), path).toEqual([]);
+    }
+  });
+
+  it("fails for each way the recommended rules can be lost or the old field kept", () => {
+    const override = { a11y: { useSemanticElements: "off" } };
+    expect(checkPreset(withRules({ preset: "recommended", ...override }))).toEqual([]);
+    const variants: [string, unknown][] = [
+      ["config as on main", withRules({ recommended: true })],
+      ["preset none, as biome migrate writes", withRules({ preset: "none" })],
+      ["preset all", withRules({ preset: "all" })],
+      ["no preset key", withRules(override)],
+      ["no linter key", {}],
+      ["recommended beside the preset", withRules({ preset: "recommended", recommended: true })],
+    ];
+    for (const [label, config] of variants) {
+      expect(checkPreset(config).length, label).toBeGreaterThan(0);
+    }
+  });
+});
