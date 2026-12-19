@@ -1,8 +1,10 @@
+import { deepPlacement, TOO_DEEP } from "./config-depth.ts";
 import { canonicalConfig } from "./config.ts";
 import { SimulatorError } from "./errors.ts";
 import { parseFont } from "./font.ts";
 import { type LoadedModule, loadModule } from "./module.ts";
 import {
+  configOf,
   createScene,
   type Environment,
   MAX_ASSET_BYTES,
@@ -73,6 +75,14 @@ function list(v: unknown, path: string): unknown[] {
 
 /** Reads a scene file of the document's "The conformance profile"; an unknown or missing field is an error naming it. */
 export function readScene(json: unknown): ConformanceScene {
+  if (typeof json === "string") {
+    const deep = deepPlacement(json);
+    if (deep !== undefined)
+      throw new SimulatorError(`scene: placements[${deep}].config: ${TOO_DEEP}`, {
+        rule: "scene field",
+        placement: deep,
+      });
+  }
   const value = typeof json === "string" ? (JSON.parse(json) as unknown) : json;
   const o = object(value, "", ["abi", "panel", "start_unix_ms", "utc_offset_s", "ticks", "assets", "placements"]);
   if (o.abi !== "0.1")
@@ -172,6 +182,7 @@ export async function runConformance(
   scene: ConformanceScene,
   files: ConformanceFiles,
 ): Promise<{ tick: number; frame: Uint8Array }[]> {
+  scene.placements.forEach(configOf);
   const loaded = new Map<string, LoadedModule>();
   for (const p of scene.placements) {
     if (loaded.has(p.module)) continue;
