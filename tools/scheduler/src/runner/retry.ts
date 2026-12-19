@@ -16,6 +16,11 @@ export function promptTooLong(judgement: Judgement): boolean {
   return judgement.outcome === "failed" && judgement.reason !== null && judgement.reason.startsWith("Prompt is too long");
 }
 
+/** Spec 325 AC-4: the run spent its cost bound, so the same work under the same bound is not run again. */
+export function costBoundReached(judgement: Judgement): boolean {
+  return judgement.outcome === "bounds" && judgement.reason === "max budget reached";
+}
+
 /**
  * AC-25: cost-capped fallback on 429 only; strong tier is postponed rather than moved to a weaker vendor's model.
  * AC-26: an independent stage with a fallback falls back on 429 regardless of tier and cost.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterFallback, promptTooLong, retryDecision } from "../src/runner/retry.ts";
+import { afterFallback, costBoundReached, promptTooLong, retryDecision } from "../src/runner/retry.ts";
 import type { StageDefinition } from "../src/types.ts";
 
 const base: StageDefinition = {
@@ -68,5 +68,21 @@ describe("promptTooLong (spec 181 AC-6)", () => {
     expect(promptTooLong(j("failed", "the log said: Prompt is too long"))).toBe(false);
     expect(promptTooLong(j("failed", null))).toBe(false);
     expect(promptTooLong(j("ok", "Prompt is too long"))).toBe(false);
+  });
+});
+
+describe("costBoundReached (spec 325 AC-4)", () => {
+  it.each([
+    ["bounds", "max budget reached", true],
+    ["bounds", "max_turns", false],
+    ["bounds", "max turns reached", false],
+    ["bounds", "max budget reached; io: x", false],
+    ["bounds", null, false],
+    ["timeout", "max budget reached", false],
+    ["failed", "max budget reached", false],
+    ["ok", "max budget reached", false],
+    ["ok", null, false],
+  ] as const)("%s with %s is %s", (outcome, reason, expected) => {
+    expect(costBoundReached({ outcome, reason, apiErrorStatus: null, finalText: null })).toBe(expected);
   });
 });
