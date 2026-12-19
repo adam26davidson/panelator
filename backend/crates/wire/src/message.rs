@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::canonical::canonical_json;
+use crate::config_depth::{text_too_deep, too_deep};
 use crate::problem::{Problem, Problems};
 use crate::screen::{
     Geometry, MAX_CONFIG_BYTES, MAX_MESSAGE_BYTES, Panel, ScreenConfig, WidgetRef, check_placements,
@@ -454,6 +455,9 @@ impl BoardScreen {
                 0,
                 MAX_CONFIG_BYTES,
             );
+            if text_too_deep(&p.config) {
+                problems.push(format!("/placements/{i}/config"), too_deep());
+            }
         }
         self.check_push_size(&mut problems);
         problems.finish()

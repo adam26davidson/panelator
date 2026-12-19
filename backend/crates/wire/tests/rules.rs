@@ -338,3 +338,131 @@ fn placement_size_against_manifest() {
     let problems = check_placement_size(p, &fixed).expect_err("not the default");
     assert_eq!(pointers(&problems), ["/width"]);
 }
+
+/// A config of `depth` containers, the root included.
+fn nested(shape: &str, depth: usize) -> String {
+    let mut text = String::new();
+    for level in (0..depth).rev() {
+        let object = level == 0 || shape == "objects" || (shape == "alternating" && level % 2 == 0);
+        text = match (object, text.is_empty()) {
+            (true, true) => "{}".into(),
+            (true, false) => format!("{{\"a\":{text}}}"),
+            (false, _) => format!("[{text}]"),
+        };
+    }
+    text
+}
+
+/// A value built as objects, which no parser has bounded.
+fn built(depth: usize) -> serde_json::Map<String, Value> {
+    let mut v = json!([]);
+    for _ in 2..depth {
+        v = Value::Array(vec![v]);
+    }
+    serde_json::Map::from_iter([("a".to_string(), v)])
+}
+
+#[test]
+fn the_shared_vectors_are_canonicalised_and_the_depth_ones_refused() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../sdk/conformance/config/vectors.json"
+    );
+    let vectors: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("json");
+    let entry = |e: &Value| {
+        (
+            e["name"].as_str().expect("name").to_string(),
+            e["config"].as_str().expect("config").to_string(),
+        )
+    };
+    for case in vectors["cases"].as_array().expect("cases") {
+        let (name, config) = entry(case);
+        let map = serde_json::from_str(&config).expect(&name);
+        assert_eq!(
+            canonical_json(&map).as_deref(),
+            Ok(case["canonical"].as_str().expect("canonical")),
+            "{name}"
+        );
+    }
+    let mut depth = 0;
+    for rejected in vectors["rejected"].as_array().expect("rejected") {
+        let (name, config) = entry(rejected);
+        if name.starts_with("depth-") {
+            let map = serde_json::from_str(&config).expect(&name);
+            let why = canonical_json(&map).expect_err(&name);
+            assert_eq!(why, "config depth is over 64", "{name}");
+            depth += 1;
+        }
+    }
+    assert!(depth >= 3, "{depth}");
+}
+
+#[test]
+fn a_constructed_config_is_bounded_at_its_placement() {
+    let mut s = screen(&[placement("a", 0, 8), placement("b", 16, 8)]);
+    s.placements[1].config = built(64);
+    assert_eq!(s.validate(), Ok(()));
+    assert!(BoardScreen::from_screen_config(&s).is_ok());
+    for depth in [65, 2048] {
+        s.placements[1].config = built(depth);
+        assert!(canonical_json(&built(depth)).is_err());
+        let problems = BoardScreen::from_screen_config(&s).expect_err("refused");
+        assert_eq!(pointers(&problems), ["/placements/1/config"]);
+        assert!(problems[0].message.contains("over 64"));
+    }
+}
+
+#[test]
+fn a_config_text_is_bounded_at_its_placement() {
+    let s = screen(&[placement("a", 0, 8), placement("b", 16, 8)]);
+    let mut board = BoardScreen::from_screen_config(&s).expect("valid");
+    for shape in ["objects", "arrays", "alternating"] {
+        for depth in [1, 63, 64] {
+            board.placements[1].config = nested(shape, depth);
+            assert_eq!(board.validate(), Ok(()), "{shape} {depth}");
+        }
+        for depth in [65, 2048] {
+            board.placements[1].config = nested(shape, depth);
+            let problems = board.validate().expect_err("refused");
+            // The longest of these is over the byte limit too: both problems are reported.
+            assert!(
+                pointers(&problems)
+                    .iter()
+                    .all(|p| *p == "/placements/1/config")
+            );
+            assert!(problems.iter().any(|p| p.message.contains("over 64")));
+        }
+    }
+    let quoted = "[{".repeat(100);
+    board.placements[1].config = format!("{{\"{quoted}\":\"\\\"{quoted}\"}}");
+    assert_eq!(board.validate(), Ok(()));
+    let deep = nested("arrays", 65);
+    board.placements[1].config = format!("{{\"a\":{deep},\"a\":1}}");
+    assert!(board.validate().is_err());
+    // The byte limit and the depth are both reported.
+    board.placements[1].config = nested("arrays", 8000);
+    board.placements[0].id = "A".into();
+    let problems = board.validate().expect_err("refused");
+    assert_eq!(
+        pointers(&problems),
+        [
+            "/placements/0/id",
+            "/placements/1/config",
+            "/placements/1/config"
+        ]
+    );
+}
+
+#[test]
+fn a_config_push_with_a_deep_config_is_a_limit_error() {
+    let mut board = BoardScreen::from_screen_config(&screen(&[placement("a", 0, 8)])).expect("ok");
+    board.placements[0].config = nested("objects", 65);
+    let bytes = encode(&BackendMessage::ConfigPush(ConfigPush { screen: board }));
+    let Err(panelator_wire::DecodeError::Limit(problems)) =
+        panelator_wire::decode_backend_message(&bytes)
+    else {
+        panic!("not a limit error")
+    };
+    assert_eq!(pointers(&problems), ["/screen/placements/0/config"]);
+}

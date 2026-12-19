@@ -85,7 +85,8 @@ function checkSize(size: { width: number; height: number }, max: number, field: 
   }
 }
 
-function configOf(spec: PlacementSpec, index: number): Uint8Array {
+/** @internal The canonical bytes of a placement's config, the error naming it. */
+export function configOf(spec: { config?: Record<string, unknown> }, index: number): Uint8Array {
   try {
     return canonicalConfig(spec.config ?? {});
   } catch (cause) {
@@ -308,13 +309,17 @@ export async function createScene(init: SceneInit): Promise<Scene> {
       );
   }
   const assetNames = assets.map((asset) => ({ asset, name: encodeUtf8(asset.name) }));
+  // Every placement is checked before the first is instantiated, so that a refused scene calls no widget.
+  const configs = placements.map((spec, index) => {
+    checkSize(spec, MAX_LAYER_SIDE, `placements[${index}]`, index);
+    return configOf(spec, index);
+  });
   const runs: Running[] = [];
   let scene: Scene | undefined;
   for (const [index, spec] of placements.entries()) {
-    checkSize(spec, MAX_LAYER_SIDE, `placements[${index}]`, index);
     const name = spec.name ?? `module ${index}`;
     const layer = new Layer(spec.width, spec.height);
-    const config = configOf(spec, index);
+    const config = configs[index] as Uint8Array;
     const random = environment.random(index);
     const holder = { memory: undefined as unknown as WebAssembly.Memory };
     // Read afresh on every call: growing the memory replaces its buffer.

@@ -45,9 +45,10 @@ typedef enum {
   WH_SCREEN_UNCHANGED,
   WH_SCREEN_REFUSE_PANEL,
   WH_SCREEN_REFUSE_PLACEMENTS,
+  WH_SCREEN_REFUSE_CONFIG_DEPTH,
 } wh_screen_decision_t;
 
-/* The reason token of a refusal ("panel" or "placements"), NULL for the others. */
+/* The reason token of a refusal ("panel", "placements" or "config-depth"), NULL for the others. */
 const char* wh_screen_reason(wh_screen_decision_t decision);
 
 /* The screen now running, if one from a push or the store. */
@@ -56,7 +57,12 @@ typedef struct {
   uint8_t sha256[WH_SCREEN_SHA_BYTES];
 } wh_screen_running_t;
 
-/* Refuses a screen laid out for another panel or with more placements than the host runs; otherwise it is unchanged
+/* Whether a placement's config is past the depth bound (pc_config_depth.h), with the first such placement's index in
+ * *index, which may be NULL. */
+bool wh_screen_config_too_deep(const pc_screen_t* screen, size_t* index);
+
+/* Refuses a screen laid out for another panel, with more placements than the host runs or with a config past the depth
+ * bound; otherwise it is unchanged
  * when its SHA-256 is that of the running screen, and applied when not. */
 wh_screen_decision_t wh_screen_decide(const pc_screen_t* screen, uint32_t panel_width, uint32_t panel_height,
                                       const uint8_t sha256[WH_SCREEN_SHA_BYTES], const wh_screen_running_t* running);

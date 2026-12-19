@@ -305,6 +305,50 @@ static void the_board_maps_every_shared_case(void) {
   }
 }
 
+/* The shared depth vectors through the decision: refused before the unchanged answer, and the running scene stays. */
+static void the_decision_refuses_a_deep_config(void) {
+  const pn_blob_t* red = module_named("fill-red");
+  const wh_builtin_t table[] = {{"panelator", "clock", "0.1.0", "fill-red", red->data, red->len}};
+  const pc_screen_t one = clock_screen(32, 16);
+  static wh_screen_scene_t built;
+  wh_screen_build(&one, table, 1, &built);
+  const wh_scene_options_t options = {.init_budget_us = 100000U, .update_budget_us = 100000U};
+  wh_scene_t* scene = wh_scene_create(&built.def, &options);
+  TEST_ASSERT_NOT_NULL(scene);
+  wh_screen_running_t running = {.running = true};
+  memcpy(running.sha256, k_sha_a, sizeof k_sha_a);
+  for (size_t i = 0; i < sizeof k_depth_vectors / sizeof k_depth_vectors[0]; i++) {
+    const depth_vector_t* v = &k_depth_vectors[i];
+    pc_screen_t screen = clock_screen(32, 16);
+    screen.count = 3;
+    screen.placements[1] = screen.placements[0];
+    screen.placements[2] = screen.placements[0];
+    screen.placements[1].config = (pc_text_t){v->text, v->length};
+    screen.placements[2].config = (pc_text_t){v->text, v->length};
+    const wh_screen_decision_t same = v->accepted ? WH_SCREEN_UNCHANGED : WH_SCREEN_REFUSE_CONFIG_DEPTH;
+    const wh_screen_decision_t other = v->accepted ? WH_SCREEN_APPLY : WH_SCREEN_REFUSE_CONFIG_DEPTH;
+    /* A push of the running screen's hash, a new one, and the boot's question with neither. */
+    TEST_ASSERT_EQUAL_INT_MESSAGE(same, wh_screen_decide(&screen, 32, 16, k_sha_a, &running), v->name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(other, wh_screen_decide(&screen, 32, 16, k_sha_b, &running), v->name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(other, wh_screen_decide(&screen, 32, 16, NULL, NULL), v->name);
+    size_t index = 99;
+    TEST_ASSERT_EQUAL_INT_MESSAGE(!v->accepted, wh_screen_config_too_deep(&screen, &index), v->name);
+    TEST_ASSERT_EQUAL_size_t_MESSAGE(v->accepted ? 99U : 1U, index, v->name);
+    static wh_screen_scene_t next;
+    wh_screen_build(&screen, table, 1, &next);
+    TEST_ASSERT_EQUAL_PTR(v->text, next.def.placements[1].config);
+    TEST_ASSERT_EQUAL_size_t(v->length, next.def.placements[1].config_len);
+  }
+  TEST_ASSERT_EQUAL_STRING("config-depth", wh_screen_reason(WH_SCREEN_REFUSE_CONFIG_DEPTH));
+  pc_fb_t fb;
+  TEST_ASSERT_TRUE(pc_fb_alloc(&fb, 32, 16));
+  wh_scene_step(scene, 0);
+  wh_scene_compose(scene, &fb);
+  TEST_ASSERT_EQUAL_UINT8(255, pc_fb_get(&fb, 31, 15).r);
+  pc_fb_free(&fb);
+  wh_scene_destroy(scene);
+}
+
 int main(void) {
   if (!wh_start(host_platform())) {
     return 1;
@@ -316,6 +360,7 @@ int main(void) {
   RUN_TEST(a_missing_widget_draws_nothing);
   RUN_TEST(only_the_exact_version_matches);
   RUN_TEST(the_decisions);
+  RUN_TEST(the_decision_refuses_a_deep_config);
   RUN_TEST(the_board_maps_every_shared_case);
   const int failed = UNITY_END();
   wh_stop();

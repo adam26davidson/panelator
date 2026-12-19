@@ -130,8 +130,13 @@ typedef struct {
 
 typedef struct wh_scene wh_scene_t;
 
+/* Whether a placement's config is past the depth bound (pc_config_depth.h), with the first such placement's index in
+ * *index, which may be NULL. It reads at most WH_MAX_PLACEMENTS placements and calls nothing of a module. */
+bool wh_scene_config_too_deep(const wh_scene_def_t* def, size_t* index);
+
 /* Loads every module, gives each placement a layer and calls pn_init in table order. A module that is refused or
- * fails leaves its placement in error. NULL when the scene itself cannot be built (too many placements, no memory). */
+ * fails leaves its placement in error. NULL when the scene itself cannot be built (too many placements, a config past the depth bound,
+ * before any module is loaded, or no memory). */
 wh_scene_t* wh_scene_create(const wh_scene_def_t* def, const wh_scene_options_t* options);
 void wh_scene_destroy(wh_scene_t* scene);
 /* Calls every due placement, in ascending z, ties in table order. */

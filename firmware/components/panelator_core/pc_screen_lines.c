@@ -3,6 +3,8 @@
 #include <inttypes.h>
 #include <stdio.h>
 
+#include "pc_config_depth.h"
+
 static int finish(char* buf, size_t size, int written) {
   if (written < 0 || (size_t)written >= size) {
     if (size > 0U) {
@@ -30,6 +32,12 @@ int pc_format_hello(char* buf, size_t size, uint32_t bytes, const char* version,
   return finish(
       buf, size,
       snprintf(buf, size, "panelator hello bytes=%" PRIu32 " version=%s w=%" PRIu32 " h=%" PRIu32, bytes, version, width, height));
+}
+
+int pc_format_config_depth(char* buf, size_t size, const char* scene, uint32_t index) {
+  return finish(
+      buf, size,
+      snprintf(buf, size, "panelator config scene=%s i=%" PRIu32 " error=config-depth max=%u", scene, index, PC_CONFIG_MAX_DEPTH));
 }
 
 int pc_format_screen(char* buf, size_t size, const pc_screen_line_t* line) {

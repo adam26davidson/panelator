@@ -7,18 +7,24 @@ use std::fmt::Write;
 
 use serde_json::{Map, Value};
 
+use crate::config_depth::{MAX_DEPTH, too_deep};
+
 /// The RFC 8785 form of a config object: no whitespace, the members of every object in ascending
 /// order of their names as UTF-16 code units, strings and numbers written as ECMAScript writes them.
 ///
 /// # Errors
-/// If a number is not a finite double, so the document is not a config.
+/// If a number is not a finite double or the config nests more than 64 objects and arrays, so the
+/// document is not a config.
 pub fn canonical_json(config: &Map<String, Value>) -> Result<String, String> {
     let mut out = String::new();
-    object(&mut out, config)?;
+    object(&mut out, config, 1)?;
     Ok(out)
 }
 
-fn object(out: &mut String, map: &Map<String, Value>) -> Result<(), String> {
+fn object(out: &mut String, map: &Map<String, Value>, depth: usize) -> Result<(), String> {
+    if depth > MAX_DEPTH {
+        return Err(too_deep());
+    }
     let mut members: Vec<(&String, &Value)> = map.iter().collect();
     members.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
     out.push('{');
@@ -28,13 +34,13 @@ fn object(out: &mut String, map: &Map<String, Value>) -> Result<(), String> {
         }
         string(out, name);
         out.push(':');
-        value(out, v)?;
+        value(out, v, depth)?;
     }
     out.push('}');
     Ok(())
 }
 
-fn value(out: &mut String, v: &Value) -> Result<(), String> {
+fn value(out: &mut String, v: &Value, depth: usize) -> Result<(), String> {
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -48,16 +54,19 @@ fn value(out: &mut String, v: &Value) -> Result<(), String> {
         }
         Value::String(s) => string(out, s),
         Value::Array(items) => {
+            if depth >= MAX_DEPTH {
+                return Err(too_deep());
+            }
             out.push('[');
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
-                value(out, item)?;
+                value(out, item, depth + 1)?;
             }
             out.push(']');
         }
-        Value::Object(map) => object(out, map)?,
+        Value::Object(map) => object(out, map, depth + 1)?,
     }
     Ok(())
 }

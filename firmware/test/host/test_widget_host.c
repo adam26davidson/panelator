@@ -1,9 +1,11 @@
 /* The widget host with WAMR on Linux (spec 128 AC-14 items 1, 6, 7, 8, 9). */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "golden_generated.h"
 #include "host_platform.h"
+#include "pc_config_depth.h"
 #include "pc_lines.h"
 #include "pn_tables.h"
 #include "unity.h"
@@ -356,12 +358,102 @@ static void the_line_texts(void) {
   TEST_ASSERT_EQUAL_STRING("", line);
 }
 
+/* The shared depth vectors, scanned in a buffer of exactly their length, and by the scene's preflight. */
+static void the_depth_vectors_are_scanned_and_preflighted(void) {
+  size_t refused = 0;
+  for (size_t i = 0; i < sizeof k_depth_vectors / sizeof k_depth_vectors[0]; i++) {
+    const depth_vector_t* v = &k_depth_vectors[i];
+    char* exact = malloc(v->length); /* no terminator: the sanitizer sees a read past the end */
+    TEST_ASSERT_NOT_NULL(exact);
+    memcpy(exact, v->text, v->length);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(!v->accepted, pc_config_too_deep(exact, v->length), v->name);
+    wh_placement_def_t placements[2] = {placement_of("overrun"), placement_of("counter")};
+    placements[1].config = exact;
+    placements[1].config_len = v->length;
+    const wh_scene_def_t def = {.placements = placements, .count = 2};
+    size_t index = 99;
+    TEST_ASSERT_EQUAL_INT_MESSAGE(!v->accepted, wh_scene_config_too_deep(&def, &index), v->name);
+    TEST_ASSERT_EQUAL_size_t_MESSAGE(v->accepted ? 99U : 1U, index, v->name);
+    host_random_calls = 0;
+    wh_scene_t* scene = wh_scene_create(&def, &k_live);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(v->accepted, scene != NULL, v->name);
+    /* The first placement's pn_init draws a random number: none in a refused scene. */
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(v->accepted ? 1U : 0U, host_random_calls, v->name);
+    wh_scene_destroy(scene);
+    refused += v->accepted ? 0U : 1U;
+    free(exact);
+  }
+  TEST_ASSERT_GREATER_OR_EQUAL_size_t(3, refused);
+}
+
+/* depth arrays inside each other, after the prefix; returns the length, with no terminator. */
+static size_t arrays(char* out, const char* prefix, size_t depth) {
+  size_t n = strlen(prefix);
+  // NOLINTNEXTLINE(bugprone-not-null-terminated-result): the scan is given a length and no terminator
+  memcpy(out, prefix, n);
+  memset(out + n, '[', depth);
+  memset(out + n + depth, ']', depth);
+  return n + 2U * depth;
+}
+
+static void the_depth_scan_counts_containers_within_its_length(void) {
+  static char text[8192];
+  const size_t depths[] = {1, 63, 64, 65, 2048};
+  for (size_t i = 0; i < sizeof depths / sizeof depths[0]; i++) {
+    const size_t n = arrays(text, "", depths[i]);
+    TEST_ASSERT_EQUAL_INT(depths[i] > 64U, pc_config_too_deep(text, n));
+  }
+  const size_t n = arrays(text, "", 65);
+  TEST_ASSERT_FALSE(pc_config_too_deep(text, 64)); /* the 65th is past the length */
+  TEST_ASSERT_TRUE(pc_config_too_deep(text, n));
+  TEST_ASSERT_FALSE(pc_config_too_deep(NULL, 0));
+  /* Endings inside a string or an escape. */
+  static const char* const k_cut[] = {"\"", "\"\\", "\"[[", "{\"a\":\"\\\""};
+  for (size_t i = 0; i < sizeof k_cut / sizeof k_cut[0]; i++) {
+    const size_t length = strlen(k_cut[i]);
+    char* exact = malloc(length);
+    TEST_ASSERT_NOT_NULL(exact);
+    memcpy(exact, k_cut[i], length);
+    TEST_ASSERT_FALSE(pc_config_too_deep(exact, length));
+    free(exact);
+  }
+  /* A string's quotes and backslashes end where they should; a value a later member overwrites still counts. */
+  TEST_ASSERT_TRUE(pc_config_too_deep(text, arrays(text, "\"\\\\\" \"\\\"[\"", 65)));
+  size_t length = arrays(text, "{\"a\":", 64);
+  // NOLINTNEXTLINE(bugprone-not-null-terminated-result): the scan is given a length and no terminator
+  memcpy(text + length, ",\"a\":1}", 7);
+  TEST_ASSERT_TRUE(pc_config_too_deep(text, length + 7U));
+}
+
+static void a_refused_scene_is_reported_by_the_conformance_run(void) {
+  static char deep[256];
+  const size_t length = arrays(deep, "", 65);
+  wh_placement_def_t placements[3] = {placement_of("overrun"), placement_of("counter"), placement_of("counter")};
+  for (size_t i = 1; i < 3; i++) {
+    placements[i].config = deep;
+    placements[i].config_len = length;
+  }
+  const uint64_t ticks[] = {0};
+  const wh_scene_table_t table = {
+      .name = "deep", .panel_width = 8, .panel_height = 8, .ticks = ticks, .tick_count = 1, .def = {.placements = placements, .count = 3}};
+  s_count = 0;
+  host_random_calls = 0;
+  wh_conformance_run(&table, 1, collect, NULL);
+  TEST_ASSERT_EQUAL_size_t(2, s_count);
+  TEST_ASSERT_EQUAL_STRING("panelator config scene=deep i=1 error=config-depth max=64", s_lines[0]);
+  TEST_ASSERT_NOT_NULL(strstr(s_lines[1], " frames=0 errors=1 "));
+  TEST_ASSERT_EQUAL_UINT(0, host_random_calls);
+}
+
 int main(void) {
   if (!wh_start(host_platform())) {
     return 1;
   }
   UNITY_BEGIN();
   RUN_TEST(the_suite_gives_the_golden_frames);
+  RUN_TEST(the_depth_vectors_are_scanned_and_preflighted);
+  RUN_TEST(the_depth_scan_counts_containers_within_its_length);
+  RUN_TEST(a_refused_scene_is_reported_by_the_conformance_run);
   RUN_TEST(the_range_rule);
   RUN_TEST(each_rule_refuses_with_its_token);
   RUN_TEST(a_huge_initial_memory_is_refused_by_its_rule);

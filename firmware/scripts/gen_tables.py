@@ -12,17 +12,60 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 
 SCENES = ["spike-clock", "spike-scroll", "spike-image", "spike", "clock-default", "clock-formats", "clock-minimum", "clock-zones"]
 LIMIT = 2**53
+# The most objects and arrays on a path from a config's root object, the root included (docs/widget-abi.md, "Config").
+MAX_DEPTH = 64
+TOO_DEEP = f"config depth is over {MAX_DEPTH}"
+TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}\[\]:,]', re.DOTALL)
 
 
 class NotExpressible(ValueError):
     """A value this generator does not write in canonical form."""
 
 
-def canonical(value):
+class TooDeep(ValueError):
+    """A config past the depth bound."""
+
+
+def deep_placement(text):
+    """The index of the first placement of a scene's text whose config is deeper than the bound, or None.
+
+    Without recursion, and over every member written, also one a repeated name overwrites. No syntax check."""
+    opened = []  # [is an array, an array's index, an object's member name]
+    last = ""
+    for match in TOKEN.finditer(text):
+        token = match.group()
+        top = opened[-1] if opened else None
+        if token[0] == '"':
+            if len(opened) <= 3:  # only the names down to a placement's config are read
+                last = token
+        elif token == ":":
+            if top and not top[0] and len(opened) <= 3:
+                try:
+                    top[2] = json.loads(last)
+                except ValueError:
+                    top[2] = last
+        elif token == ",":
+            if top and top[0]:
+                top[1] += 1
+        elif token in "{[":
+            opened.append([token == "[", 0, ""])
+            # The scene, its list and a placement are around the config.
+            if len(opened) - 3 > MAX_DEPTH:
+                scene, items, placement = opened[:3]
+                if (not scene[0] and scene[2] == "placements" and items[0] and not placement[0]
+                        and placement[2] == "config"):
+                    return items[1]
+        elif opened:
+            opened.pop()
+    return None
+
+
+def canonical(value, depth=0):
     """The canonical form (RFC 8785) of what scenes hold: no number but an integer below 2^53 in magnitude."""
     if value is None:
         return "null"
@@ -41,9 +84,13 @@ def canonical(value):
             raise NotExpressible("a string with an unpaired surrogate") from error
         return json.dumps(value, ensure_ascii=False)
     if isinstance(value, list):
-        return "[" + ",".join(canonical(v) for v in value) + "]"
+        if depth >= MAX_DEPTH:
+            raise TooDeep(TOO_DEEP)
+        return "[" + ",".join(canonical(v, depth + 1) for v in value) + "]"
+    if depth >= MAX_DEPTH:
+        raise TooDeep(TOO_DEEP)
     names = sorted(value, key=lambda k: k.encode("utf-16-be", "surrogatepass"))
-    return "{" + ",".join(canonical(k) + ":" + canonical(value[k]) for k in names) + "}"
+    return "{" + ",".join(canonical(k) + ":" + canonical(value[k], depth + 1) for k in names) + "}"
 
 
 def c_string(text):
@@ -72,7 +119,11 @@ def scene_path(conformance, name, scenes=None):
 
 
 def scene_tables(out, conformance, name, symbol, modules, scenes=None):
-    scene = json.loads(read(scene_path(conformance, name, scenes)))
+    text = read(scene_path(conformance, name, scenes)).decode("utf-8")
+    deep = deep_placement(text)
+    if deep is not None:
+        sys.exit(f"scene {name}, placement {deep}: config: {TOO_DEEP}")
+    scene = json.loads(text)
     assets = []
     for i, asset in enumerate(scene["assets"]):
         data = read(os.path.join(conformance, "assets", asset["file"]))
@@ -87,7 +138,7 @@ def scene_tables(out, conformance, name, symbol, modules, scenes=None):
     for i, p in enumerate(scene["placements"]):
         try:
             config = canonical(p["config"])
-        except NotExpressible as error:
+        except (NotExpressible, TooDeep) as error:
             sys.exit(f"scene {name}, placement {i}: config: {error}")
         if p["module"] not in modules:
             sys.exit(f"scene {name}, placement {i}: no module {p['module']}")
@@ -103,6 +154,28 @@ def scene_tables(out, conformance, name, symbol, modules, scenes=None):
         f"{scene['utc_offset_s']}, k_{symbol}_ticks, {len(scene['ticks'])}U, "
         f"{{k_{symbol}_placements, {len(placements)}U, k_{symbol}_assets, {len(assets)}U}}}}"
     )
+
+
+def depth_vectors(conformance):
+    """The depth entries of the config vectors as a C table: each text, its length and whether it is accepted."""
+    vectors = json.loads(read(os.path.join(conformance, "config", "vectors.json")))
+    rows = []
+    for key, accepted in (("cases", "true"), ("rejected", "false")):
+        for entry in vectors[key]:
+            if entry["name"].startswith("depth-"):
+                text = entry["config"]
+                rows.append(f"    {{{c_string(entry['name'])}, {c_string(text)}, {len(text.encode())}U, {accepted}}},")
+    return [
+        "typedef struct {",
+        "  const char* name;",
+        "  const char* text;",
+        "  size_t length;",
+        "  bool accepted;",
+        "} depth_vector_t;",
+        "__attribute__((unused)) static const depth_vector_t k_depth_vectors[] = {",
+        *rows,
+        "};",
+    ]
 
 
 def main():
@@ -156,7 +229,9 @@ def main():
             for frame in golden["frames"]:
                 lines.append(f'    "panelator frame scene={name} tick={frame["tick"]} sha256={frame["sha256"]}",')
         with open(args.golden, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(["static const char* const k_golden_lines[] = {", *lines, "};", ""]))
+            golden = ["#include <stdbool.h>", "#include <stddef.h>",
+                      "__attribute__((unused)) static const char* const k_golden_lines[] = {", *lines, "};"]
+            handle.write("\n".join([*golden, *depth_vectors(args.conformance), ""]))
 
 
 if __name__ == "__main__":

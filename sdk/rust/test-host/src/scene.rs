@@ -103,7 +103,7 @@ const CONFIG_FAULT: &str = "config: ";
 fn config_field<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<serde_json::Map<String, serde_json::Value>, D::Error> {
-    serde_json::Map::deserialize(d).map_err(|e| D::Error::custom(format!("{CONFIG_FAULT}{e}")))
+    config::deserialize_bounded(d).map_err(|e| D::Error::custom(format!("{CONFIG_FAULT}{e}")))
 }
 
 /// The placements, each error naming `placements[i]` or `placements[i].config`.
@@ -340,22 +340,30 @@ pub fn run(scene: &Scene, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         tick,
         message,
     };
-    let mut instances = vec![];
+    // Every config before the first load, so that a refused scene calls no widget.
+    let mut configs = vec![];
     for (i, p) in scene.placements.iter().enumerate() {
-        let loaded = config::canonical(&p.config)
-            .map_err(|e| format!("config: {e}"))
-            .and_then(|config| {
-                let setup = Setup {
-                    width: p.width,
-                    height: p.height,
-                    config,
-                    seed: p.seed,
-                    assets: Rc::clone(&scene.assets),
-                    fuel,
-                };
-                let bytes = load(&p.module)?;
-                Instance::new(&bytes, setup).map_err(|e| e.to_string())
-            });
+        match config::canonical(&p.config) {
+            Ok(config) => configs.push(config),
+            Err(e) => {
+                let message = format!("placements[{i}].config: {e}");
+                run.error = Some(err(i, "load", 0, message));
+                return run;
+            }
+        }
+    }
+    let mut instances = vec![];
+    for (i, (p, config)) in scene.placements.iter().zip(configs).enumerate() {
+        let setup = Setup {
+            width: p.width,
+            height: p.height,
+            config,
+            seed: p.seed,
+            assets: Rc::clone(&scene.assets),
+            fuel,
+        };
+        let loaded = load(&p.module)
+            .and_then(|bytes| Instance::new(&bytes, setup).map_err(|e| e.to_string()));
         match loaded {
             Ok(inst) => instances.push(inst),
             Err(m) => {

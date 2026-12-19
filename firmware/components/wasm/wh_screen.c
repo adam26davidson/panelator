@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "pc_config_depth.h"
+
 static bool equals(pc_text_t text, const char* s) {
   return text.length == strlen(s) && memcmp(text.text, s, text.length) == 0;
 }
@@ -52,9 +54,23 @@ const char* wh_screen_reason(wh_screen_decision_t decision) {
       return "panel";
     case WH_SCREEN_REFUSE_PLACEMENTS:
       return "placements";
+    case WH_SCREEN_REFUSE_CONFIG_DEPTH:
+      return "config-depth";
     default:
       return NULL;
   }
+}
+
+bool wh_screen_config_too_deep(const pc_screen_t* screen, size_t* index) {
+  for (size_t i = 0; i < screen->count && i < WH_MAX_PLACEMENTS; i++) {
+    if (pc_config_too_deep(screen->placements[i].config.text, screen->placements[i].config.length)) {
+      if (index != NULL) {
+        *index = i;
+      }
+      return true;
+    }
+  }
+  return false;
 }
 
 wh_screen_decision_t wh_screen_decide(const pc_screen_t* screen, uint32_t panel_width, uint32_t panel_height,
@@ -64,6 +80,9 @@ wh_screen_decision_t wh_screen_decide(const pc_screen_t* screen, uint32_t panel_
   }
   if (screen->count > WH_MAX_PLACEMENTS) {
     return WH_SCREEN_REFUSE_PLACEMENTS;
+  }
+  if (wh_screen_config_too_deep(screen, NULL)) {
+    return WH_SCREEN_REFUSE_CONFIG_DEPTH;
   }
   if (running != NULL && running->running && memcmp(running->sha256, sha256, WH_SCREEN_SHA_BYTES) == 0) {
     return WH_SCREEN_UNCHANGED;

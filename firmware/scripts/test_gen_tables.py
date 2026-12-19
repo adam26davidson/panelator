@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gen_tables import NotExpressible, canonical, scene_path  # noqa: E402
+from gen_tables import NotExpressible, TooDeep, canonical, deep_placement, scene_path  # noqa: E402
 
 VECTORS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "sdk", "conformance", "config", "vectors.json")
 
@@ -36,6 +36,84 @@ class Canonical(unittest.TestCase):
             except NotExpressible:
                 continue
             self.assertEqual(got, case["canonical"], case["name"])
+
+
+def nested(shape, depth):
+    """A config of `depth` containers, the root included."""
+    text = ""
+    for level in reversed(range(depth)):
+        if level == 0 or shape == "objects" or (shape == "alternating" and level % 2 == 0):
+            text = '{"a":%s}' % text if text else "{}"
+        else:
+            text = "[%s]" % text
+    return text
+
+
+def scene_text(*configs):
+    placements = ",".join(
+        '{"module":"spike-clock","x":0,"y":0,"width":1,"height":1,"z":0,"opacity":255,"config":%s,"seed":1}' % c
+        for c in configs)
+    return ('{"abi":"0.1","panel":{"width":1,"height":1},"start_unix_ms":0,"utc_offset_s":0,"ticks":[0],'
+            '"assets":[],"placements":[%s]}' % placements)
+
+
+class Depth(unittest.TestCase):
+    shapes = ("objects", "arrays", "alternating")
+
+    def test_every_depth_vector(self):
+        with open(VECTORS, encoding="utf-8") as handle:
+            vectors = json.load(handle)
+        accepted = [c for c in vectors["cases"] if c["name"].startswith("depth-")]
+        refused = [c for c in vectors["rejected"] if c["name"].startswith("depth-")]
+        self.assertGreaterEqual(len(accepted), 3)
+        self.assertGreaterEqual(len(refused), 3)
+        for case in accepted:
+            self.assertIsNone(deep_placement(scene_text(case["config"])), case["name"])
+            self.assertEqual(canonical(json.loads(case["config"])), case["canonical"], case["name"])
+        for case in refused:
+            self.assertEqual(deep_placement(scene_text("{}", case["config"])), 1, case["name"])
+            with self.assertRaises(TooDeep):
+                canonical(json.loads(case["config"]))
+
+    def test_text_and_direct_values(self):
+        for shape in self.shapes:
+            for depth in (1, 63, 64):
+                self.assertIsNone(deep_placement(scene_text(nested(shape, depth))))
+                self.assertEqual(canonical(json.loads(nested(shape, depth))), nested(shape, depth))
+            for depth in (65, 2048):
+                self.assertEqual(deep_placement(scene_text("{}", nested(shape, depth))), 1)
+        value = []
+        for _ in range(2048):
+            value = [value]
+        with self.assertRaises(TooDeep):
+            canonical({"a": value})
+
+    def test_overwritten_escaped_quoted_and_reset(self):
+        deep = nested("arrays", 65)
+        self.assertEqual(deep_placement(scene_text('{"a":%s,"a":1}' % deep)), 0)
+        self.assertEqual(deep_placement(scene_text(deep).replace('"config"', '"c\\u006fnfig"')), 0)
+        quoted = "[{" * 100
+        self.assertIsNone(deep_placement(scene_text('{"%s":"\\"%s"}' % (quoted, quoted))))
+        full = nested("objects", 64)
+        self.assertIsNone(deep_placement(scene_text(full, full)))
+
+    def test_a_scene_fails_cleanly(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        root = os.path.join(here, "..", "..", "sdk", "conformance")
+        for depth in (65, 2048):
+            with tempfile.TemporaryDirectory() as tmp:
+                wasm = os.path.join(tmp, "m.wasm")
+                with open(wasm, "wb") as handle:
+                    handle.write(b"x")
+                with open(os.path.join(tmp, "deep.json"), "w", encoding="utf-8") as handle:
+                    handle.write(scene_text("{}", '{"a":%s,"a":1}' % nested("arrays", depth)))
+                names = ["spike-clock", "spike-scroll", "spike-image", "clock"]
+                args = [sys.executable, "-B", os.path.join(here, "gen_tables.py"), "--conformance", root,
+                        "--scenes", tmp, "--live", "deep", "--out", os.path.join(tmp, "t.c")]
+                args += [a for n in names for a in ("--module", f"{n}={wasm}")]
+                run = subprocess.run(args, capture_output=True, text=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stderr.strip(), "scene deep, placement 1: config: config depth is over 64")
 
 
 class Directories(unittest.TestCase):

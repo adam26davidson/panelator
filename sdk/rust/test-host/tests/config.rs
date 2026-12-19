@@ -140,6 +140,116 @@ fn a_module_reads_the_canonical_bytes() {
     assert_eq!(String::from_utf8(read).unwrap(), r#"{"a":2,"b":1}"#);
 }
 
+/// A config of `depth` containers, the root included.
+fn nested(shape: &str, depth: usize) -> String {
+    let mut text = String::new();
+    for level in (0..depth).rev() {
+        let object = level == 0 || shape == "objects" || (shape == "alternating" && level % 2 == 0);
+        text = match (object, text.is_empty()) {
+            (true, true) => "{}".into(),
+            (true, false) => format!("{{\"a\":{text}}}"),
+            (false, _) => format!("[{text}]"),
+        };
+    }
+    text
+}
+
+fn assert_depth_fault(r: Result<Scene, String>, at: usize) {
+    let e = r.expect_err("refused");
+    assert!(
+        e.contains(&format!("placements[{at}].config: config depth is over 64")),
+        "{e}"
+    );
+}
+
+#[test]
+fn depth_64_is_accepted_and_65_refused_naming_the_placement() {
+    for shape in ["objects", "arrays", "alternating"] {
+        for depth in [1, 63, 64] {
+            let config = nested(shape, depth);
+            parse(&scene(&[&config])).unwrap();
+            assert_eq!(form(&config).unwrap(), config);
+        }
+        for depth in [65, 2048] {
+            let config = nested(shape, depth);
+            assert_depth_fault(parse(&scene(&["{}", &config])), 1);
+        }
+        assert!(form(&nested(shape, 65)).unwrap_err().contains("over 64"));
+    }
+    // Each placement has its own count.
+    let full = nested("objects", 64);
+    parse(&scene(&[&full, &full])).unwrap();
+}
+
+#[test]
+fn an_overwritten_or_escaped_member_does_not_hide_the_depth() {
+    let deep = nested("arrays", 65);
+    let inner = &deep;
+    let twice = format!("{{\"a\":{inner},\"a\":1}}");
+    assert_depth_fault(parse(&scene(&["{}", &twice])), 1);
+    let text = scene(&[&deep]).replace("\"config\"", "\"c\\u006fnfig\"");
+    assert_depth_fault(parse(&text), 0);
+    // `config` written first in the placement.
+    let text = scene(&["{}"]).replace("\"module\"", &format!("\"config\": {deep}, \"module\""));
+    let text = text.replace(", \"config\": {}", "");
+    assert_depth_fault(parse(&text), 0);
+    // Punctuation inside strings is no container.
+    let s = "[".repeat(100);
+    parse(&scene(&[&format!("{{\"{s}\":\"{s}{{\\\"\"}}")])).unwrap();
+}
+
+/// A value built as objects, which no parser has bounded.
+fn built(depth: usize) -> Map<String, Value> {
+    let mut v = Value::Array(vec![]);
+    for _ in 2..depth {
+        v = Value::Array(vec![v]);
+    }
+    Map::from_iter([("a".to_string(), v)])
+}
+
+#[test]
+fn a_built_config_is_bounded_and_a_run_refuses_it_before_any_load() {
+    assert!(canonical(&built(64)).is_ok());
+    for depth in [65, 2048] {
+        assert!(canonical(&built(depth)).unwrap_err().contains("over 64"));
+    }
+    let mut s = parse(&scene(&["{}", "{}"])).unwrap();
+    s.placements[1].config = built(65);
+    let mut loads = 0;
+    let r = run(
+        &s,
+        &mut |_| {
+            loads += 1;
+            Err("not reached".into())
+        },
+        1_000_000,
+    );
+    assert_eq!(loads, 0);
+    let e = r.error.unwrap();
+    assert_eq!(e.placement, 1);
+    assert!(e.message.contains("placements[1].config"), "{e}");
+}
+
+#[test]
+fn the_document_gives_the_depth_bound_and_its_counting_examples() {
+    let doc = read("docs/widget-abi.md");
+    assert!(doc.contains("A config nests at most **64** containers, inclusive."));
+    for (config, depth) in [
+        ("{}", 1),
+        (r#"{"a":0}"#, 1),
+        (r#"{"a":[]}"#, 2),
+        (r#"{"a":{}}"#, 2),
+        (r#"{"a":[{}]}"#, 3),
+    ] {
+        assert!(
+            doc.lines().any(|l| l
+                .split_whitespace()
+                .eq([config, "depth", &depth.to_string()])),
+            "the document gives {config}"
+        );
+    }
+}
+
 #[test]
 fn the_document_gives_the_four_examples() {
     let doc = read("docs/widget-abi.md");
