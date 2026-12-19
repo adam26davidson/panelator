@@ -282,7 +282,26 @@ Code on a sensitive path (`agents/sensitive-paths.txt`) gets the security review
 
 ## Host checks
 
-`firmware/scripts/check-host.sh` needs `cmake`, a C compiler, `clang-format-18` and `clang-tidy-18`. It runs clang-format over every `.c`, `.h`, `.cpp` and `.hpp` (outside `build/`, `third_party/` and `managed_components/`), checks the generators of `test/host/CMakeLists.txt` (every generated file is carried by at most one target, or by one custom target that every other target naming it depends on, so that a parallel build runs each generator once; spec 287), builds `test/host/` with `-Wall -Wextra -Werror` and the address and undefined-behaviour sanitizers, runs clang-tidy over the portable components and their tests, and runs `ctest` (Unity, vendored under `test/host/third_party/unity/`). Logic goes in components that include no ESP-IDF header (`components/panelator_core/`), where this covers it; `main/` stays thin glue.
+`firmware/scripts/check-host.sh` needs `cmake`, a C compiler, `clang-tidy-18`, the Rust toolchain of `rust-toolchain.toml` (it builds the widgets and fixtures), Python 3 with venv support, and `clang-format` at exactly the release in `firmware/clang-format-version.txt`.
+
+Install that release into a virtual environment outside the tracked sources. From the repository root:
+
+```sh
+python3 -m venv "$HOME/.cache/panelator-clang-format"
+"$HOME/.cache/panelator-clang-format/bin/python" -m pip install "clang-format==$(cat firmware/clang-format-version.txt)"
+export PATH="$HOME/.cache/panelator-clang-format/bin:$PATH"
+firmware/scripts/check-host.sh
+```
+
+To format a file on purpose, in a shell with the same `PATH`:
+
+```sh
+firmware/scripts/clang-format.sh -i firmware/main/main.c
+```
+
+Two releases of the same major version, such as two 18.x patch releases, can format one file differently, so a local check could pass and CI fail. `firmware/scripts/clang-format.sh`, which the host check uses, therefore refuses any other release, including a system `clang-format-18`. On that error, run the commands above (they also replace a stale release in the environment) and check that `command -v clang-format` names the environment's binary. The check never downloads anything; installation is always this explicit step. CI installs from the same file. To move to another release, change `firmware/clang-format-version.txt`, reinstall, and let CI's `firmware-host` job validate the firmware's formatting with it.
+
+It runs clang-format over every `.c`, `.h`, `.cpp` and `.hpp` (outside `build/`, `third_party/` and `managed_components/`), checks the generators of `test/host/CMakeLists.txt` (every generated file is carried by at most one target, or by one custom target that every other target naming it depends on, so that a parallel build runs each generator once; spec 287), builds `test/host/` with `-Wall -Wextra -Werror` and the address and undefined-behaviour sanitizers, runs clang-tidy over the portable components and their tests, and runs `ctest` (Unity, vendored under `test/host/third_party/unity/`). Logic goes in components that include no ESP-IDF header (`components/panelator_core/`), where this covers it; `main/` stays thin glue.
 
 ## What the board prints
 
