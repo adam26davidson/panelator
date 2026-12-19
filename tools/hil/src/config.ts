@@ -59,6 +59,8 @@ export interface ProvisioningExpected {
   /** The claim code the stub sends (spec 232 AC-1's pattern) and the board name it sends. */
   claim_code: string;
   claimed_name: string;
+  /** The test account the end-to-end test signs in to (spec 309 AC-5). */
+  account: string;
   /** How long BOOT is held for the short press and for the reset. */
   hold_short_s: number;
   hold_long_s: number;
@@ -95,7 +97,7 @@ export interface BoardConfig {
   port_prefixes: string[];
   /** The spike measurement (spec 191 AC-7, AC-8). */
   spike: { window_s: number };
-  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number; auth: number; reset: number; link: number; frame_dump: number; portal: number; time: number };
+  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number; auth: number; reset: number; link: number; frame_dump: number; portal: number; time: number; backend: number; claim: number };
 }
 
 export function loadConfig(path = new URL("../board.json", import.meta.url)): BoardConfig {

@@ -2,19 +2,19 @@
 // required, and the two requests of AC-5 through the portal interface. The harness leaves without submitting the form.
 import type { Board } from "../board.ts";
 import { causeOf, DIAG_ALLOC_PATTERN, parseDiagAlloc, parseDiagClient, parseDiagHeap, DIAG_HEAP_PATTERN, isDriverLine, STATUS_PATTERN, type ProbeOutcome } from "../lines.ts";
-import { joinPortalHeld, notTried, portalAddress, portalRequests, probeAdapter, realRun, removeLeftovers, type Deps } from "../portal.ts";
+import { joinPortalHeld, notTried, portalAddress, portalRequests, probeAdapter, realRun, removeLeftovers, type Deps, type HeldJoin } from "../portal.ts";
 import { lineIndex } from "./find.ts";
 import type { HilTest, TestOutcome } from "./index.ts";
 import { recordOutcome } from "./network.ts";
-import { checkSecrets, noDump, publishable, reachPortal, Secret, StepFailed } from "./portal-screen.ts";
+import { checkSecrets, noDump, publishable, reachPortal, Secret, StepFailed, type PortalReached } from "./portal-screen.ts";
 import { Failed, results } from "./provisioning.ts";
 
 const QUOTED_LINES = 24;
 
-type Step = "boot" | "hold" | "dump" | "qr" | "not-tried" | "scan" | "join" | "address" | "page" | "redirect" | "client" | "memory" | "secret" | "cleanup";
+export type Step = "boot" | "hold" | "dump" | "qr" | "not-tried" | "scan" | "join" | "address" | "page" | "redirect" | "client" | "memory" | "secret" | "cleanup";
 
 /** A failed step of the test: the message holds the step's name and what failed, never a line quoted whole. */
-class StepError extends Failed {
+export class StepError extends Failed {
   readonly step: Step;
   constructor(step: Step, message: string) {
     super(message);
@@ -22,7 +22,7 @@ class StepError extends Failed {
   }
 }
 
-interface Facts {
+export interface Facts {
   name?: string;
   /** The portal's password, taken out of whatever is published; never part of a message. */
   password?: string;
@@ -128,7 +128,18 @@ function redact(board: Board, lines: string[], password?: string): string[] {
   });
 }
 
-async function body(board: Board, start: number, facts: Facts): Promise<TestOutcome> {
+/** The harness's connection to the board's access point, after the join. */
+export interface Joined {
+  reached: PortalReached;
+  deps: Deps;
+  held: Extract<HeldJoin, { kind: "ok" }>;
+  /** The index from which the board's lines since the join began are read. */
+  joinFrom: number;
+}
+
+/** portal-join's steps (a) to (c), which provision-claim-push shares (spec 309 AC-6 step 3): the leftovers, the boot into
+ * the portal and its QR code, and the join, which is required and stays up. `entered` is told each step as it begins. */
+export async function joinSteps(board: Board, start: number, facts: Facts, entered: (step: string) => void = () => {}): Promise<Joined> {
   const rig = board.relay!;
   const { timeouts_s, expected } = board.config;
   const run = board.commands ?? realRun;
@@ -138,10 +149,11 @@ async function body(board: Board, start: number, facts: Facts): Promise<TestOutc
   const leftovers = await removeLeftovers(deps);
   left.push(...leftovers.left);
   // (b) The boot into the portal and its QR code.
-  const reached = await reachPortal(board, start, false, (known) => Object.assign(facts, known));
+  const reached = await reachPortal(board, start, false, (known) => Object.assign(facts, known), entered);
   const { name, password, upAt, heapAt, diag } = reached;
   Object.assign(facts, { name, upAt, heapAt, diag, from: upAt });
   // (c) The join is required.
+  entered("not-tried");
   const why = await notTried(run, deps.iface, rig.host);
   if (why !== null) {
     facts.join = `join=not-tried reason=${why}`;
@@ -151,7 +163,8 @@ async function body(board: Board, start: number, facts: Facts): Promise<TestOutc
   const joinFrom = board.lines().length;
   // AC-7 (d): the board's side ends at the first status line after the activation's end, so it is marked before the probe.
   let activationEnd: number | undefined;
-  const held = await joinPortalHeld({ ...deps, activationEnded: async () => {
+  entered("scan");
+  const held = await joinPortalHeld({ ...deps, scanned: () => entered("join"), activationEnded: async () => {
     await board.drain();
     activationEnd = board.lines().length;
   } }, name, password);
@@ -177,17 +190,33 @@ async function body(board: Board, start: number, facts: Facts): Promise<TestOutc
     throw new StepError(held.step, "the join failed");
   }
   facts.join = "join=ok";
+  return { reached, deps, held, joinFrom };
+}
+
+/** portal-join's requests (d): the interface's address, GET / and the redirect. Returns the address the requests went from. */
+export async function portalPages(board: Board, deps: Deps, facts: Facts, entered: (step: string) => void = () => {}): Promise<string> {
+  entered("address");
+  const address = await portalAddress(deps);
+  if (address === null) throw new StepError("address", "the portal interface holds no IPv4 address in 192.168.4.0/24, so no request was made");
+  entered("page");
+  const out = await (board.requests ?? portalRequests)({ localAddress: address, seconds: board.config.timeouts_s.portal, redirecting: () => entered("redirect") });
+  facts.page = out.page.status;
+  facts.redirect = out.redirect.status;
+  if (out.page.failed.length > 0) throw new StepError("page", `GET / failed: ${out.page.failed.join(", ")}`);
+  if (out.redirect.failed.length > 0) throw new StepError("redirect", `GET /generate_204 failed: ${out.redirect.failed.join(", ")}`);
+  return address;
+}
+
+async function body(board: Board, start: number, facts: Facts): Promise<TestOutcome> {
+  const { timeouts_s, expected } = board.config;
+  const { left } = facts;
+  const { reached, deps, held, joinFrom } = await joinSteps(board, start, facts);
+  const { password, heapAt, diag } = reached;
   // (d) The two requests, then leaving without submitting the form.
   let failure: StepError | null = null;
   let leftAt = board.lines().length;
   try {
-    const address = await portalAddress(deps);
-    if (address === null) throw new StepError("address", "the portal interface holds no IPv4 address in 192.168.4.0/24, so no request was made");
-    const out = await (board.requests ?? portalRequests)({ localAddress: address, seconds: timeouts_s.portal });
-    facts.page = out.page.status;
-    facts.redirect = out.redirect.status;
-    if (out.page.failed.length > 0) throw new StepError("page", `GET / failed: ${out.page.failed.join(", ")}`);
-    if (out.redirect.failed.length > 0) throw new StepError("redirect", `GET /generate_204 failed: ${out.redirect.failed.join(", ")}`);
+    await portalPages(board, deps, facts);
   } catch (e) {
     failure = e instanceof StepError ? e : new StepError("page", e instanceof Error ? e.message : String(e));
   } finally {

@@ -59,6 +59,8 @@ export interface Deps {
   sleep?: (ms: number) => Promise<void>;
   /** Serial evidence boundary at activation completion, before cleanup or kernel-log commands can wait. */
   activationEnded?: () => Promise<void>;
+  /** Told when `joinPortalHeld` has found the network and begins to activate it. */
+  scanned?: () => void;
 }
 
 /** Why a join is not tried (spec 280 AC-7 a), or null. */
@@ -268,22 +270,31 @@ export interface RequestTarget {
   seconds: number;
   host?: string;
   port?: number;
+  /** Told when the page's request has ended and the redirect's begins, so a caller can time the two apart. */
+  redirecting?: () => void;
 }
 
-/** One GET on a new connection: the response's status and headers and at most BODY_LIMIT bytes of its body. */
-function get(target: Required<RequestTarget>, path: string): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string } | { error: string }> {
+/** A target with its host and port filled in. */
+type Endpoint = Required<Omit<RequestTarget, "redirecting">>;
+
+type Answer = { status: number; headers: Record<string, string | string[] | undefined>; body: string } | { error: string };
+
+/** One GET, or with `form` one urlencoded POST, on a new connection: the response's status and headers and at most
+ * BODY_LIMIT bytes of its body. No proxy, no redirect followed, no retry. */
+function get(target: Endpoint, path: string, form?: string): Promise<Answer> {
   return new Promise((done) => {
     // An agent of its own with no keep-alive, and no proxy: the environment's variables are never read.
     const agent = new Agent({ keepAlive: false });
     let finished = false;
-    const finish = (value: { status: number; headers: Record<string, string | string[] | undefined>; body: string } | { error: string }): void => {
+    const finish = (value: Answer): void => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
       agent.destroy();
       done(value);
     };
-    const req = httpRequest({ host: target.host, port: target.port, path, method: "GET", localAddress: target.localAddress, agent, setHost: true, headers: { Connection: "close" } }, (res) => {
+    const req = httpRequest({ host: target.host, port: target.port, path, method: form === undefined ? "GET" : "POST", localAddress: target.localAddress, agent, setHost: true,
+      headers: { Connection: "close", ...(form === undefined ? {} : { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(form) }) } }, (res) => {
       const chunks: Buffer[] = [];
       let size = 0;
       res.on("data", (c: Buffer) => {
@@ -303,7 +314,7 @@ function get(target: Required<RequestTarget>, path: string): Promise<{ status: n
       req.destroy();
     }, target.seconds * 1000);
     req.on("error", () => finish({ error: "error" }));
-    req.end();
+    req.end(form);
   });
 }
 
@@ -326,7 +337,7 @@ function backendChecks(body: string): string[] {
 /** The two requests of spec 294 AC-5, made through the portal interface's address to the literal address of the board's access
  * point: GET / (the form) and GET /generate_204 (the redirect). No POST, no other request, no redirect followed. */
 export async function portalRequests(target: RequestTarget): Promise<PortalRequests> {
-  const full: Required<RequestTarget> = { host: PORTAL_HOST, port: 80, ...target };
+  const full: Endpoint = { host: PORTAL_HOST, port: 80, ...target };
   if (!isIPv4(full.host) || !isIPv4(full.localAddress)) {
     const refused = { status: null, failed: ["address"] };
     return { page: refused, redirect: { ...refused, failed: ["address"] } };
@@ -343,6 +354,7 @@ export async function portalRequests(target: RequestTarget): Promise<PortalReque
     for (const field of ["ssid", "pass"]) if (!new RegExp(`<input\\b[^>]*\\bname="${field}"`).test(page.body)) f.push(`field-${field}`);
     f.push(...backendChecks(page.body));
   }
+  target.redirecting?.();
   const redirect = await get(full, "/generate_204");
   const redirectOut: RequestOutcome = "error" in redirect ? { status: null, failed: [redirect.error] } : { status: redirect.status, failed: [] };
   if (!("error" in redirect)) {
@@ -350,6 +362,26 @@ export async function portalRequests(target: RequestTarget): Promise<PortalReque
     if (header(redirect.headers, "location") !== `http://${PORTAL_HOST}/`) redirectOut.failed.push("location");
   }
   return { page: pageOut, redirect: redirectOut };
+}
+
+export interface SubmitOutcome {
+  /** The status, or null when no response came. */
+  status: number | null;
+  /** Whether the answered page held a form; false when none came. */
+  form: boolean;
+  /** 200 with the connected page of spec 235 AC-8: it says the board is connected and holds no form. */
+  connected: boolean;
+}
+
+/** The submission of spec 309 AC-7: one POST / of the form to the board's access point. Nothing of the page or of what was
+ * sent is returned. */
+export async function portalSubmit(target: RequestTarget, fields: { ssid: string; pass: string; backend: string }): Promise<SubmitOutcome> {
+  const full: Endpoint = { host: PORTAL_HOST, port: 80, ...target };
+  if (!isIPv4(full.host) || !isIPv4(full.localAddress)) return { status: null, form: false, connected: false };
+  const answer = await get(full, "/", new URLSearchParams({ ssid: fields.ssid, pass: fields.pass, backend: fields.backend }).toString());
+  if ("error" in answer) return { status: null, form: false, connected: false };
+  const form = /<form\b/i.test(answer.body);
+  return { status: answer.status, form, connected: answer.status === 200 && !form && answer.body.includes("The board is connected") };
 }
 
 /** The adapter probe (spec 280 AC-7 b): joins the rig's own network on 2.4 GHz, with no address, and leaves. The rig's
@@ -411,6 +443,7 @@ export async function joinPortalHeld(deps: Deps, name: string, password: string)
   const began = now();
   const seen = await scanFor(deps, name);
   if (seen instanceof StepError) return { kind: "failed", step: "scan", text: seen.message, seen: "not listed", kernel: [], left: [] };
+  deps.scanned?.();
   const held = await connectHeld(deps, { name: PORTAL_CONNECTION, ssid: name, psk: password, probe: false });
   if (held.error === null) return { kind: "ok", left: [], leave: held.leave };
   const kernel = await kernelLines(deps.run, deps.iface, began);
