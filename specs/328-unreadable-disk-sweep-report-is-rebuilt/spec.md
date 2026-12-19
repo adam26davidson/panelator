@@ -1,0 +1,62 @@
+# 328. An unreadable disk sweep report is rebuilt without disabling the sweep or its alarm
+
+Status: written 2026-12-19 for issue #720. Amends [132-unreadable-state-file-is-named-and-reported](../132-unreadable-state-file-is-named-and-reported/spec.md) section 2, AC-2 and AC-5; its implementation is built (issue #274 closed). This spec's implementation carries out the amendments.
+Class: bug. Domain: backend.
+Parent: docs/delivery-system-design.md
+Derives from: [delivery-system design](../../docs/delivery-system-design.md) sections 6.1 (infra health and alarms) and 10 (small bug fixes hang directly off the top design); [064-disk-sweep-and-infra-health](../064-disk-sweep-and-infra-health/spec.md) AC-1 and AC-2 (the process sweeps and alarms without an agent); [132-unreadable-state-file-is-named-and-reported](../132-unreadable-state-file-is-named-and-reported/spec.md) AC-1 to AC-3 (strict, path-naming state reads and tolerant consumers); [114-full-state-volume-does-not-stop-scheduler](../114-full-state-volume-does-not-stop-scheduler/spec.md) AC-4 (alarm progress survives report-write failures in memory).
+
+## 1. Goal
+
+Keep the scheduler's disk sweep and disk-space alarm working when its own previous report cannot be read. An empty, NUL-filled or otherwise unreadable `disk-sweep.json` must not make every tick return before inspecting the volumes, and successful writes must replace that report without a person removing it.
+
+Today `sweepVolumes` awaits `readDiskSweep` before inspecting either checked volume. A `StateFileError` reaches the loop's sweep-error wrapper, so the tick continues but neither cleanup nor the volume alarm runs. Spec 132 deliberately left this as a finding and its prompt asks for manual removal. This is new recovery behaviour, not a correction of a criterion spec 132 already asks for.
+
+*(agent's call)* Recover at the sweep's call site, not in the shared reader. The report is derived measurements and episode bookkeeping, not a claim, a spending reservation or a maintainer pause flag. On a `StateFileError`, log its path and reason and use the same starting point as an absent report: a routine sweep is due now, urgent work still depends on measured free space, and the normal writer replaces the report. Keep any process-local alarm progress. A restart with no readable episode record may alarm again; suppressing an alarm based on unknown history would repeat the defect. This is a local, inexpensive-to-reverse technical choice, not a product or large technical decision.
+
+## 2. Out of scope
+
+- General JSON recovery, stripping NUL prefixes, changing `readJsonFile` or making `readDiskSweep` tolerant for all callers.
+- Valid JSON objects with an invalid disk-report shape: this change handles the existing reader's `StateFileError`, not a new schema-validation contract.
+- Recovery of claims, agent state, AWS state, ledgers or other authoritative records; their existing error and repair rules stay intact.
+- Changing cleanup eligibility, age limits, action levels, free-space floors, measurement bounds, the hourly interval, or the alarm's four parts and retry rules.
+- New UI, schema fields, log kinds, notifications or action kinds; changing the tick's general sweep-failure isolation.
+- Durability changes such as `fsync`, keeping report backups or quarantines, or bypassing filesystem permissions and other persistent read/write faults.
+
+## 3. Acceptance criteria
+
+An *unreadable report* below means the initial `readDiskSweep(paths)` rejects with the existing `StateFileError`. This includes empty or whitespace-only text, leading NUL bytes, malformed JSON, JSON that is not an object, and underlying read errors other than `ENOENT`. Tests use isolated temporary state and temp directories and injected free-space readings, never the running scheduler's files.
+
+- AC-1. **A local, reported fallback.** Given an unreadable previous report, when `sweepVolumes` starts, then it sends one record `{ kind: "state-file-unreadable", file: error.file, error: error.message }` to its existing log dependency for that failed read and continues with no previous report. Given a missing report, then it uses the same fallback without that log record. Given a readable report, then it retains the existing scheduling and report-history behaviour. Given an error from the initial read that is not a `StateFileError`, then it still rejects: the fallback is not a blanket catch around the sweep. Direct `readDiskSweep` calls remain strict and retain spec 132 AC-2's path-naming error.
+
+- AC-2. **Routine cleanup and replacement happen on this tick.** Given an unreadable report, both checked volumes above the sweep floors, an eligible test root older than the stale age and an ineligible fresh root, when the sweep runs with functioning actions and writes, then it performs the due routine sweep on both checked volumes, removes only the eligible root through the existing `sweep_volume` action, and writes a readable report with `last_at` equal to this sweep's time and current volume reports. It neither waits an hour nor needs the previous file unlinked first. Given another eligible root created after that successful sweep, when a later tick runs before the interval has passed and space remains ample, then routine cleanup is not repeated; when the interval has elapsed, then it runs normally. Corruption alone does not produce a disk-full notification, finding or event.
+
+- AC-3. **Low space still sweeps and alarms.** Given an unreadable report and a checked volume below a sweep floor, when the sweep runs, then it requests the normal urgent action, rechecks free space and judges the normal launch floors. Given space is still below a launch floor and no episode is known in process memory, then it attempts the existing four alarm parts in their existing order (notification, log, finding, `infra_alarm`), with current measurements, and records the episode in the replacement report. Given further ticks in the same episode, including a tick after the report is corrupted again, then existing process-local episode progress is retained: completed parts are not repeated and parts awaiting a space-failure retry are retried normally. A process started without readable report history or episode memory may start a new episode; unreadable history cannot suppress a current alarm.
+
+- AC-4. **Failure to replace does not restore the early exit.** Given an unreadable report and report writes that fail with `ENOSPC`, when successive sweeps run using the same process memory, then each still inspects the checked volumes and attempts eligible cleanup and alarm work before the final report-write failure is returned to the existing tick wrapper. The wrapper still records genuine sweep failures in the tick's errors and the rest of the tick runs. Given writes later work, then the next sweep replaces the report without manual removal, without repeating completed alarm parts. The implementation uses the existing temporary-write-and-rename writer; it does not first unlink the unreadable file or delete other state. A persistent read error such as a directory at the report path is logged and does not stop volume inspection or alarm attempts, but a replacement error remains visible; this does not promise to repair a filesystem fault.
+
+- AC-5. **Infra health no longer prescribes unnecessary disk-report removal.** Given the checked-in infra-health definition, when its unreadable-file limit is read, then it says that the scheduler treats an unreadable `disk-sweep.json` as missing, keeps sweeping and alarming and replaces it on a successful write; manual removal is not the normal repair for corrupt report content. A disk report still present in this build's `unreadable_files` remains a finding under the existing one-per-file-per-run rule: investigate a continuing read/write failure if it persists. The manual repair of `aws/cost.json`, the no-removal/restoration rules for `aws/ledger.json` and registered agent state, and the rule that an old service-log record absent from current `unreadable_files` is no finding stay unchanged. Given a successful replacement and an infra-health input built afterward, then `disk_sweep` contains the new report and that file is absent from `unreadable_files`; the earlier `state-file-unreadable` log record alone does not ask for repair.
+
+- AC-6. **Regression coverage reaches the tick.** Given each of an empty, whitespace-only, NUL-filled, truncated and non-object JSON report, when tests call the sweep with ample space, then they demonstrate AC-1 and AC-2. Additional cases cover a wrapped filesystem read error, propagation of an unrelated read error, low space and alarm deduplication after repeated report corruption, and corruption combined with failing writes and their recovery (AC-3 and AC-4). Given an empty and a NUL-filled report in the scheduler tick's isolated world, when the tick runs with writable state and ample injected space, then it removes an eligible stale root, rewrites the report, records the unreadable-file diagnostic, has no sweep error caused by the old report and completes its later work. The direct strict-reader regression remains. Prompt tests pin AC-5's revised disk-report instruction and unchanged authoritative-state limits.
+
+## 4. Interfaces and files
+
+Implementation changes are limited to:
+
+- `tools/scheduler/src/service/sweep.ts`: the initial `sweepVolumes` read catches only `StateFileError`, logs it and uses the missing-report path (AC-1 to AC-4). Public dependency and report types and the strict reader/writer contract stay as they are.
+- `tools/scheduler/test/sweep.test.ts`: parameterized corrupt reports, missing/readable controls, read-error boundary, due scheduling, urgent alarm and memory retention, and report-write failure/recovery cases (AC-1 to AC-4, AC-6). Reuse the existing write-failure helper without changing it.
+- `tools/scheduler/test/loop-6.test.ts`: the actual tick's empty/NUL report recovery and continued work, alongside its existing genuine-sweep-failure isolation test (AC-4, AC-6). No production loop change is required.
+- `agents/standing/infra-health.md`: only the disk-report repair guidance within the unreadable-file limit (AC-5).
+- `tools/scheduler/test/infra-health-input.test.ts`: pin the revised prompt guidance and preserved limits; build the input after replacement and assert the fresh report and absence of a current unreadable entry despite the earlier log record (AC-5).
+
+All of these paths are sensitive under the scheduler and agent-definition rules. No other sensitive implementation paths are needed. Searches across repository tests for spec 132, AC-2/AC-5, the sweep module and its imports, the infra-health definition and manual-repair literals found the strict-reader regression in the sweep tests and the registry/prompt assertions in the infra-health input tests; both files are listed above. The existing unreadable-input acceptance test, direct standing-run tests, AWS/agent reader tests and end-to-end sweep tests assert contracts this spec preserves and need no change.
+
+## 5. Verification
+
+- The implement stage adds the tests in section 4 to the existing suite. Corrupt-report routine recovery and tick recovery fail on the old early exit and pass only when the sweep replaces the file. The low-space and write-failure cases assert actual cleanup/alarm side effects and retry counts, not merely a resolved call.
+- The suite covers log contents, action records, file removal and preservation, report timestamps, alarm notification/finding/event counts, strict-reader rejection, and the next tick's interval behaviour. Filesystem-error tests distinguish a tolerated `StateFileError` from an unrelated exception. Existing tests continue to pin normal missing/readable reports and the tick's handling of genuine sweep failures.
+- The required CI `test` check runs the tests with the implementation. The spec PR is documentation only and uses the repository's `pnpm test:docs`; the implementation stage uses the repository's affected-test command locally and CI runs the whole suite for the non-documentation implementation PR.
+- Review reads the supplied changed-file list and diff, the implementation and tests, the infra-health prompt and required-check conclusions. It checks that the catch is at the report read, process memory is not reset, no unlink or general-reader relaxation is introduced, and section 4 lists every changed sensitive path. Review runs no commands.
+
+## 6. Open decisions
+
+None.
