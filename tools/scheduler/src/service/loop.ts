@@ -33,7 +33,7 @@ import type { IssueData } from "../types.ts";
 import type { BlockCondition } from "../chain/types.ts";
 import { selectEligible } from "../shortlist/select.ts";
 import { listClaims, readClaim, removeClaim, writeClaim, type Claim, type Outage } from "../state/claims.ts";
-import { CEILING_MIN_FAILURES, CEILING_MIN_SPAN_MS, DISK_FULL, forgiveTransientChainErrors, outageBackoffS, OUTAGE_ALARM_MS, OUTAGE_CEILING_MS, PAST_CEILING, failureCause, outageAgeMs, transientCause } from "../chain/transient.ts";
+import { CEILING_MIN_FAILURES, CEILING_MIN_SPAN_MS, DISK_FULL, forgiveTransientChainErrors, HARNESS_AUTH, outageBackoffS, OUTAGE_ALARM_MS, OUTAGE_CEILING_MS, PAST_CEILING, failureCause, outageAgeMs, transientCause } from "../chain/transient.ts";
 import { readLedger, writeLedger } from "../state/ledger.ts";
 import { listBlocked, removeBlocked, writeBlocked, type BlockedRecord } from "../state/blocked.ts";
 import { recordChecks } from "../events/ci.ts";
@@ -407,16 +407,20 @@ export class Scheduler {
     const hours = Math.floor(ageMs / 3600_000);
     // Spec 059 AC-4: a full disk does not clear itself, so it alarms on its first failure, under a kind of its own.
     const disk = cause === DISK_FULL;
+    // Spec 311 AC-1: a harness that could not authenticate is a login to check, not a network to wait out.
+    const auth = cause === HARNESS_AUTH;
     d.serviceLog.write({ kind: "transient-outage-alarm", issue, since, failures: count, cause });
     await appendFindings(d.paths, { issue, stage: stuckStage(claim.state), run_id: "transient-outage", timestamp: now.toISOString() }, [{
-      what: disk ? "disk space blocks the chain" : "network outage blocks the chain", where: `issue #${issue}, stage ${claim.state.stage}`,
+      what: disk ? "disk space blocks the chain" : auth ? "harness login failure blocks the chain" : "network outage blocks the chain", where: `issue #${issue}, stage ${claim.state.stage}`,
       evidence: `${count} transient failures since ${since} (${cause}); last: ${outage.last}`, noticed_how: "scheduler transient error",
       ...(disk ? { stops_pipeline: true } : {}),
     }]);
     await d.notifier.notify({ issue, gate: "infra", label: "", text: disk
       ? `Issue #${issue}: the host's disk space blocks the chain (${cause}); no run is launched until it is freed, and the scheduler keeps retrying. Last error: ${outage.last}`
+      : auth
+      ? `Issue #${issue}: the chain has been blocked for ${hours} h; its last run could not authenticate the Claude harness (${cause}). The scheduler's own check did not find that the login has ended, so it is not paused and keeps retrying. To check the login, run \`claude auth status\` on the laptop as the user the scheduler runs as. Last error: ${outage.last}`
       : `Issue #${issue}: the scheduler has failed on a transient network error for ${hours} h (${cause}); it keeps retrying. Last error: ${outage.last}` });
-    await d.emitEvent?.("infra_alarm", { kind: disk ? "disk_full" : "network_outage", issue, since, failures: count, cause });
+    await d.emitEvent?.("infra_alarm", { kind: disk ? "disk_full" : auth ? "harness_auth_outage" : "network_outage", issue, since, failures: count, cause });
   }
 
   /** C7: the chain's `chain_error` event, written into the claim first so a crash finishes it, then applied by the driver. */
