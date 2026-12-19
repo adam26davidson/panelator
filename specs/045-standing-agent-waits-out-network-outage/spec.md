@@ -179,7 +179,7 @@ transient failures, kept in its state file (AC-2).
   spec 008 AC-3 says: `failures` 1 after a first attempt, the finding and the
   notification after a second. Transient failures between genuine ones
   neither count nor reset `failures`.
-- AC-5. Amended by [050-infra-alarm-kind-and-aws-cap-zero](../050-infra-alarm-kind-and-aws-cap-zero/spec.md) AC-2: the `infra_alarm` payload gains `kind: "network_outage"`. **A long outage raises one alarm.** Given a transient failure whose
+- AC-5. Amended by [311-auth-outage-alarm-names-the-login](../311-auth-outage-alarm-names-the-login/spec.md) AC-2: an alarm raised on the cause `HARNESS_AUTH` names the harness login in its finding and notification and has kind `harness_auth_outage`. Amended by [050-infra-alarm-kind-and-aws-cap-zero](../050-infra-alarm-kind-and-aws-cap-zero/spec.md) AC-2: the `infra_alarm` payload gains `kind: "network_outage"`. **A long outage raises one alarm.** Given a transient failure whose
   outage's `since` is `OUTAGE_ALARM_MS` (two hours, spec 015 AC-8) or more
   before now and `alarmed` false, then the runner sets `alarmed` true, logs
   `{ kind: "standing-outage-alarm", agent, since, failures, cause }`, appends

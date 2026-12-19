@@ -171,7 +171,7 @@ that label.
   included), or `null` with a reason naming no transient cause (`exit 1`),
   and a run with outcome `timeout` or `bounds`, become `stage_failed` as
   today; no `stage-transient` line is written.
-- AC-5. **The outage is bounded.** A stage whose runs keep failing
+- AC-5. Amended by [311-auth-outage-alarm-names-the-login](../311-auth-outage-alarm-names-the-login/spec.md) AC-1: an alarm raised on the cause `HARNESS_AUTH` is `harness login failure blocks the chain` with kind `harness_auth_outage`. **The outage is bounded.** A stage whose runs keep failing
   transiently is bounded by spec 015 AC-13 unchanged: past the 24-hour
   ceiling, with at least three failures spanning 30 minutes, each rejection
   counts as a chain failure prefixed `outage past ceiling: `, and after
