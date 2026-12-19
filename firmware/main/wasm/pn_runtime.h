@@ -9,8 +9,9 @@
 #include "pc_fb.h"
 #include "wh_conformance.h"
 
-/* Starts WAMR, prints the runtime and placement lines, loads the live scene and runs the conformance run and the
- * budget check. True when the content loop is to draw the widgets, false when it draws the pattern. */
+/* Starts WAMR, creates the live scene (widgets builds), then prints one runtime line, the success line or the error
+ * (spec 327), the module, widget and live placement lines, and runs the conformance run, the budget check and the
+ * stored-screen boot. True when the content loop is to draw the widgets, false when it draws the pattern. */
 bool pn_runtime_start(void);
 
 typedef struct {
