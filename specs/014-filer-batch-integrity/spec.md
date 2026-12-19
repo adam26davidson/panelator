@@ -151,7 +151,7 @@ body carries the marker `<!-- panelator-capability:security-advisories -->`.
   default; the client takes the delays as an option), and returns the first
   listing that agrees. Given they still disagree after the last attempt, it
   throws `issue list incomplete: got <n>, server reports <m>` as before.
-- AC-8. **How the chain handles a capability issue.** The issue has no
+- AC-8. Amended by [303-protected-change-answer-on-capability-issue-and-verify](../303-protected-change-answer-on-capability-issue-and-verify/spec.md) AC-1: a capability question the check marked as asking to change a recorded maintainer decision (protected_change) does not take the closing path; its answer resumes the chain as for any other question and is recorded as spec 121 AC-3 says. **How the chain handles a capability issue.** The issue has no
   `Spec:` line, so the chain claims it at the spec stage in `write` mode
   (spec 006 AC-19), which returns the capability question; the question
   check judges it and the issue pauses (spec 006 AC-12 to AC-16). Given the
