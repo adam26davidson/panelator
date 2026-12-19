@@ -114,12 +114,12 @@ spec 022's own test setup (the fake `aws` command of its section 6).
 
 **One shape for `infra_alarm`**
 
-- AC-1. Amended by [059-full-disk-postpones-runs](../059-full-disk-postpones-runs/spec.md) AC-4: the payload's kind is `disk_full` when the outage's cause is `ENOSPC`. **The chain's outage alarm carries `kind`.** Given an outage of a
+- AC-1. Amended by [311-auth-outage-alarm-names-the-login](../311-auth-outage-alarm-names-the-login/spec.md) AC-1: the payload's kind is `harness_auth_outage` when the alarm is raised on the cause `HARNESS_AUTH`. Amended by [059-full-disk-postpones-runs](../059-full-disk-postpones-runs/spec.md) AC-4: the payload's kind is `disk_full` when the outage's cause is `ENOSPC`. **The chain's outage alarm carries `kind`.** Given an outage of a
   claim two hours old with `alarmed` false (spec 015 AC-8), when the loop
   raises the alarm, then the one `infra_alarm` event it emits has payload
   `{ kind: "network_outage", issue, since, failures, cause }`; the log line,
   the finding and the notification are as on `main`.
-- AC-2. **The standing runner's outage alarm carries `kind`.** Given a
+- AC-2. Amended by [311-auth-outage-alarm-names-the-login](../311-auth-outage-alarm-names-the-login/spec.md) AC-2: the payload's kind is `harness_auth_outage` when the alarm is raised on the cause `HARNESS_AUTH`. **The standing runner's outage alarm carries `kind`.** Given a
   standing agent's outage two hours old with `alarmed` false (spec 045 AC-5),
   when the runner raises the alarm, then the one `infra_alarm` event it emits
   has payload `{ kind: "network_outage", agent, since, failures, cause }`; the
