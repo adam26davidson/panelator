@@ -119,7 +119,7 @@ run whose `StageOutcome.judgement` makes `transientRun` (spec 045 AC-1,
 `tools/scheduler/src/chain/transient.ts`) return a label; its *cause* is
 that label.
 
-- AC-1. **A transient run rejects the step and counts nothing.** Given a
+- AC-1. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-3: for a transient run whose cause is `HARNESS_AUTH` the step is rejected instead with an error whose message is `run <run_id> could not authenticate the harness: <reason>` and whose `code` is `HARNESS_AUTH`, with no `status`. **A transient run rejects the step and counts nothing.** Given a
   stage run (any agent stage, a rescue run, a resumed session or a
   conversation turn included) that spawned, whose `hostRefusal` is `null`
   and which is a transient run, then the driver:
