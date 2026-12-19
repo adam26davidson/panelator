@@ -1,7 +1,7 @@
 // portal-join (spec 294 AC-6): after portal-screen, the same boot into the portal and the same QR code, then the join, which is
 // required, and the two requests of AC-5 through the portal interface. The harness leaves without submitting the form.
 import type { Board } from "../board.ts";
-import { causeOf, DIAG_ALLOC_PATTERN, parseDiagAlloc, parseDiagClient, parseDiagHeap, STATUS_PATTERN, type ProbeOutcome } from "../lines.ts";
+import { causeOf, DIAG_ALLOC_PATTERN, parseDiagAlloc, parseDiagClient, parseDiagHeap, DIAG_HEAP_PATTERN, isDriverLine, STATUS_PATTERN, type ProbeOutcome } from "../lines.ts";
 import { joinPortalHeld, notTried, portalAddress, portalRequests, probeAdapter, realRun, removeLeftovers, type Deps } from "../portal.ts";
 import { lineIndex } from "./find.ts";
 import type { HilTest, TestOutcome } from "./index.ts";
@@ -24,6 +24,12 @@ class StepError extends Failed {
 
 interface Facts {
   name?: string;
+  /** The portal's password, taken out of whatever is published; never part of a message. */
+  password?: string;
+  /** The index of the boot's banner: where the window's opening heap line is looked for when the steps failed before reading it. */
+  bannerAt?: number;
+  /** What the harness could not remove; every failure names it. */
+  left: string[];
   join?: string;
   page?: number | null;
   redirect?: number | null;
@@ -51,12 +57,20 @@ const alloc = (lines: readonly string[]): string => {
 function summary(board: Board, f: Facts): string {
   const all = board.lines();
   const parts: string[] = [`portal ssid=${f.name ?? "unknown"}`, f.join ?? "join=not-reached"];
-  if (f.page !== undefined) parts.push(`page=${f.page ?? "none"} redirect=${f.redirect ?? "none"}`);
-  if (f.joinedCount !== undefined) parts.push(`client=joined x${f.joinedCount} client=left x${f.leftCount ?? 0}`);
+  parts.push(`page=${f.page ?? "none"} redirect=${f.redirect ?? "none"}`);
+  let { joinedCount, leftCount } = f;
+  if (joinedCount === undefined && f.upAt !== undefined) {
+    const clients = noDump(all.slice(f.upAt)).map(parseDiagClient).filter((c) => c !== null);
+    joinedCount = clients.filter((c) => c.client === "joined").length;
+    leftCount = clients.length - joinedCount;
+  }
+  if (joinedCount !== undefined) parts.push(`client=joined x${joinedCount} client=left x${leftCount ?? 0}`);
   if (f.upAt !== undefined) {
     parts.push(alloc(noDump(all.slice(f.upAt))));
-    if (f.diag) {
-      const heaps = noDump(all.slice(f.heapAt ?? f.upAt, f.leftAt ?? all.length)).map(parseDiagHeap).filter((h) => h !== null);
+    // The window's opening heap line may come before the portal's up line.
+    const opened = f.heapAt ?? all.findIndex((l, i) => i >= (f.bannerAt ?? f.upAt!) && DIAG_HEAP_PATTERN.test(l));
+    if (f.diag ?? opened >= 0) {
+      const heaps = noDump(all.slice(opened >= 0 ? opened : f.upAt, f.leftAt ?? all.length)).map(parseDiagHeap).filter((h) => h !== null);
       const low = (k: "internal" | "dma" | "largest"): string => (heaps.length ? String(Math.min(...heaps.map((h) => h[k]))) : "none");
       parts.push(`lowest internal=${low("internal")} dma=${low("dma")} largest=${low("largest")}`);
     } else parts.push("diag=off");
@@ -72,17 +86,20 @@ export const portalJoin: HilTest = {
     if (done?.get("portal-screen") !== "pass") return { status: "skip", message: "portal-screen did not pass" };
     if (!board.relay) return { status: "skip", message: "the run has no relay rig" };
     const start = board.lines().length;
-    const facts: Facts = { from: start };
+    const facts: Facts = { from: start, left: [] };
     let outcome: TestOutcome;
     try {
       outcome = await body(board, start, facts);
     } catch (e) {
       const text = e instanceof Error ? e.message : String(e);
-      if (e instanceof Secret) outcome = { status: "fail", message: `secret: ${text}` };
+      const step: Step = e instanceof Secret ? "secret" : e instanceof StepError || e instanceof StepFailed ? e.step : "boot";
+      // Step (g): whatever else failed, what could not be removed is named.
+      const kept = step !== "cleanup" && facts.left.length > 0 ? `\nthe harness could not remove what it created: ${facts.left.join(", ")}` : "";
+      // A failure about a secret quotes no line of the board.
+      if (e instanceof Secret) outcome = { status: "fail", message: `secret: ${text}\n${summary(board, facts)}${kept}` };
       else {
-        const step: Step = e instanceof StepError || e instanceof StepFailed ? e.step : "boot";
         const lines = noDump(board.lines().slice(facts.from)).map(publishable).slice(-QUOTED_LINES);
-        outcome = { status: "fail", message: `${step}: ${text}\n${summary(board, facts)}\nlines: ${redact(board, lines).join(" | ") || "none"}` };
+        outcome = { status: "fail", message: `${step}: ${text}\n${summary(board, facts)}\nlines: ${redact(board, lines, facts.password).join(" | ") || "none"}${kept}` };
       }
     }
     if (board.writeNetwork) {
@@ -94,7 +111,7 @@ export const portalJoin: HilTest = {
       }
     }
     // Whatever a command's error or a driver line said, the rig's network name and passphrase are not published.
-    if (outcome.status !== "skip") outcome = { ...outcome, message: redact(board, [outcome.message ?? ""])[0]! } as TestOutcome;
+    if (outcome.status !== "skip") outcome = { ...outcome, message: redact(board, [outcome.message ?? ""], facts.password)[0]! } as TestOutcome;
     done.set("portal-join", outcome.status);
     recordOutcome(board, "portal-join", outcome.status);
     return outcome;
@@ -102,11 +119,11 @@ export const portalJoin: HilTest = {
 };
 
 /** The lines a failure quotes, with the portal's password and the rig's passphrase and network name taken out of them. */
-function redact(board: Board, lines: string[]): string[] {
+function redact(board: Board, lines: string[], password?: string): string[] {
   const rig = board.relay?.wifi;
   return lines.map((l) => {
     let out = l;
-    for (const s of [...(rig && rig.psk !== "" ? [rig.psk] : []), ...(rig && rig.ssid !== "" ? [rig.ssid] : [])]) out = out.split(s).join("<withheld>");
+    for (const s of [...(password ? [password] : []), ...(rig && rig.psk !== "" ? [rig.psk] : []), ...(rig && rig.ssid !== "" ? [rig.ssid] : [])]) out = out.split(s).join("<withheld>");
     return out;
   });
 }
@@ -116,12 +133,12 @@ async function body(board: Board, start: number, facts: Facts): Promise<TestOutc
   const { timeouts_s, expected } = board.config;
   const run = board.commands ?? realRun;
   const deps: Deps = { run, iface: expected.provisioning.portal_if, seconds: timeouts_s.portal, now: () => board.now(), ...(board.wait ? { sleep: board.wait } : {}) };
-  const left: string[] = [];
+  const { left } = facts;
   // (a) What an interrupted run left behind, of the harness's own names.
   const leftovers = await removeLeftovers(deps);
   left.push(...leftovers.left);
   // (b) The boot into the portal and its QR code.
-  const reached = await reachPortal(board, start, false);
+  const reached = await reachPortal(board, start, false, (known) => Object.assign(facts, known));
   const { name, password, upAt, heapAt, diag } = reached;
   Object.assign(facts, { name, upAt, heapAt, diag, from: upAt });
   // (c) The join is required.
@@ -132,27 +149,32 @@ async function body(board: Board, start: number, facts: Facts): Promise<TestOutc
   }
   await board.drain();
   const joinFrom = board.lines().length;
-  const held = await joinPortalHeld(deps, name, password);
+  // AC-7 (d): the board's side ends at the first status line after the activation's end, so it is marked before the probe.
+  let activationEnd: number | undefined;
+  const held = await joinPortalHeld({ ...deps, activationEnded: async () => {
+    await board.drain();
+    activationEnd = board.lines().length;
+  } }, name, password);
   left.push(...held.left);
   if (held.kind === "failed") {
+    await board.drain();
+    const after = await lineIndex(board, STATUS_PATTERN, activationEnd ?? board.lines().length, board.now() + timeouts_s.status * 1000);
+    await board.drain();
+    const side = noDump(board.lines().slice(joinFrom, after < 0 ? undefined : after));
     const probed = rig.wifi === undefined ? { outcome: { kind: "unlisted" } as ProbeOutcome, left: [] } : await probeAdapter(deps, rig.wifi);
     left.push(...probed.left);
     const probe = probed.outcome;
-    await board.drain();
-    const after = await lineIndex(board, STATUS_PATTERN, board.lines().length, board.now() + timeouts_s.status * 1000);
-    await board.drain();
-    const side = noDump(board.lines().slice(joinFrom, after < 0 ? undefined : after));
     const clients = side.map(parseDiagClient).filter((c) => c !== null);
     const joinedCount = clients.filter((c) => c.client === "joined").length;
-    const driver = side.filter((l) => /^[WE] \(\d+\) wifi:/.test(l));
+    const driver = side.filter(isDriverLine);
     const c = causeOf(held, probe, { diag, clientJoined: joinedCount, driverLines: driver.length });
     const adapter = probe.kind === "joined" ? `adapter=joined chan=${probe.chan}` : probe.kind === "failed" ? `adapter=failed (${probe.text})` : "adapter=unlisted";
     Object.assign(facts, {
       join: `join=failed step=${held.step} (${held.text}; seen ${held.seen || "none"}; kernel: ${held.kernel.join(" | ") || "no lines"})`,
       joinedCount, leftCount: clients.length - joinedCount,
-      extra: `${adapter}; driver lines ${driver.length}; cause=${c.cause}${c.cause === "board" ? ` reason=${c.boardReason}` : ""}: ${c.reason}`,
+      extra: `${adapter}; driver lines ${driver.length}${driver.length ? ` (${driver.slice(0, 3).map(publishable).join(" | ")})` : ""}; cause=${c.cause}${c.cause === "board" ? ` reason=${c.boardReason}` : ""}: ${c.reason}`,
     });
-    throw new StepError(held.step, `the join failed${left.length ? `; the harness could not remove: ${left.join(", ")}` : ""}`);
+    throw new StepError(held.step, "the join failed");
   }
   facts.join = "join=ok";
   // (d) The two requests, then leaving without submitting the form.

@@ -71,16 +71,23 @@ was made and no reading repeated.
 
 ## Spec 294: the run (AC-9)
 
-**Not yet written up.** No `hil` run of a head of this pull request had reported when this was written, so the passing
-run's id and head, `portal-join`'s message, the lowest `internal` and `largest` of the window and the "after" memory
-numbers are still to be added by a later stage run.
+`hil` run 50407808580, head `df3918ea84143c46ee062e7227adaf23c9a8cbbe` of this pull request (#1303): passed, `diag=on`,
+every earlier test passing as before. `portal-join` passed with:
 
-Before, from run 50257844366 on `main` (head `49f4c99f`), `free_heap` less `free_psram`: 16835 bytes in the `frame-rate`
-baseline (6494547 − 6477712) and 12991 bytes at `spike-load`'s lowest (6462623 − 6449632).
+```
+portal ssid=panelator-9ccd; join=ok; page=200 redirect=302; client=joined x1 client=left x1; refused=0; lowest internal=9459 dma=9459 largest=9216
+```
 
-For orientation only, and not the run AC-9 asks for: the closed pull request #1288's last run (50359485657, head
-`461af471`, the same setting and an open hook reading both forms) passed, with `portal-join` reporting `join=ok; page=200
-redirect=302; refused=0; lowest internal=9203 dma=9203 largest=8704`, and the same two differences at 24463 and 23991
-bytes (7628 and 11000 bytes more internal RAM free than before). `portal-screen`'s own attempt in that run reported
-`adapter=joined chan=4; join=ok; board: client=joined x1 client=left x1; driver lines 0; lowest internal=9203 dma=9203
-largest=8704`: the one attempt it makes now succeeds, where on `main` it failed with `cause=board reason=driver`.
+The window's lowest `internal` was 9459 bytes and its lowest `largest` 9216, against 19 and 0 before.
+`portal-screen`'s own attempt in the same run reported `adapter=joined chan=4; join=ok; board: client=joined x1
+client=left x1; driver lines 0; lowest internal=9459 dma=9459 largest=9216`: the one attempt it makes now succeeds,
+where on `main` it failed with `cause=board reason=driver`.
+
+`free_heap` less `free_psram`, in bytes:
+
+| | run 50257844366 (before) | run 50407808580 (after) |
+| --- | --- | --- |
+| `frame-rate` baseline | 16835 (6494547 − 6477712) | 24715 (6494163 − 6469448) |
+| `spike-load` lowest | 12991 (6462623 − 6449632) | 24367 (6462067 − 6437700) |
+
+That is 7880 and 11376 bytes more internal RAM free than before.

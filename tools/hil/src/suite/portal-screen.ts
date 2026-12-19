@@ -151,7 +151,10 @@ export interface PortalReached {
 
 /** Spec 280 AC-6 (a) to (c) and (e): the wait for the `net config=` line of the current boot, the hold, the reset and the boot into
  * the portal, the frame dump with its QR code (the password is registered as a secret) and the check for secrets. `portal-join` shares it. */
-export async function reachPortal(board: Board, start: number, fromResetButton: boolean): Promise<PortalReached> {
+export async function reachPortal(
+  board: Board, start: number, fromResetButton: boolean,
+  known: (facts: { name?: string; password?: string; upAt?: number; bannerAt?: number }) => void = () => {},
+): Promise<PortalReached> {
   const { timeouts_s, expected } = board.config;
   const { provisioning: p } = expected;
   const boot = await inStep("boot", async () => {
@@ -181,6 +184,7 @@ export async function reachPortal(board: Board, start: number, fromResetButton: 
     const up = await expectRead(board, /panelator portal /, parsePortal, (q) => q.state === "up", banner, timeouts_s.reset, "portal state=up line");
     const name = (up.value as { ssid: string }).ssid;
     check(checkBoardName(name), "the portal's ssid is not panelator-<4 hex>");
+    known({ name, upAt: up.at, bannerAt: banner });
     return { banner, identity, screen, missing, up, name };
   });
   const { banner, identity, screen, missing, up, name } = booted;
@@ -201,6 +205,7 @@ export async function reachPortal(board: Board, start: number, fromResetButton: 
     check(m !== null, "the frame's QR code does not decode to WIFI:T:WPA;S:<name>;P:<password>;;");
     const secret = m![2]!;
     board.registerSecret(secret);
+    known({ password: secret });
     check(m![1] === name, "the QR code names another network than the portal's ssid line");
     check(CROCKFORD8.test(secret), "the QR code's password is not 8 symbols of the Crockford alphabet");
     return secret;

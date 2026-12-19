@@ -33,7 +33,8 @@ const good = (req: IncomingMessage, res: ServerResponse): void => {
   if (req.url === "/") res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(PAGE);
   else res.writeHead(302, { Location: "http://192.168.4.1/" }).end();
 };
-const target = (port: number, seconds = 2) => ({ localAddress: "127.0.0.1", host: "127.0.0.1", port, seconds });
+// Another loopback address than the server's, which the kernel would not pick by itself: the server sees it only when bound.
+const target = (port: number, seconds = 2) => ({ localAddress: "127.0.0.2", host: "127.0.0.1", port, seconds });
 
 describe("the two requests (AC-5)", () => {
   it("makes exactly two GETs, to the literal host, and passes", async () => {
@@ -42,6 +43,7 @@ describe("the two requests (AC-5)", () => {
     expect(out).toEqual({ page: { status: 200, failed: [] }, redirect: { status: 302, failed: [] } });
     expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(["GET /", "GET /generate_204"]);
     expect(seen.every((s) => s.host === `127.0.0.1:${port}`)).toBe(true);
+    expect(seen.map((s) => s.local)).toEqual(["127.0.0.2", "127.0.0.2"]);
   });
 
   it("does not read the environment's proxy variables", async () => {

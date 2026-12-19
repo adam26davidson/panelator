@@ -1,6 +1,7 @@
 // portal-join (spec 294 AC-6, AC-7): the required join and the two requests, with the harness's fakes.
 import { describe, expect, it } from "vitest";
 import { LiveBoard, Log, type BoardRelay } from "../src/board.ts";
+import type { Frame } from "../src/frame.ts";
 import type { PortalRequests } from "../src/portal.ts";
 import { portalJoin } from "../src/suite/portal-join.ts";
 import { suite } from "../src/suite/index.ts";
@@ -22,6 +23,9 @@ interface Over {
   relay?: boolean;
   host?: string;
   mutate?: (lines: string[]) => string[];
+  /** The frame the dump is answered with; null answers no dump. */
+  frame?: Frame | null;
+  probe?: string[];
 }
 
 async function scenario(over: Over = {}) {
@@ -30,12 +34,13 @@ async function scenario(over: Over = {}) {
   let lines = [panelLine(), "panelator reset source=button nvs=ok storage=ok", ...portal, `panelator status sha=${SHA} uptime_s=40 resets=0 free_heap=1 free_psram=1 frames=1 late=0 fps=60.00 frame_us_max=1`];
   if (over.mutate) lines = over.mutate(lines);
   const serial = new FakeSerial(clock, [lines]);
-  serial.frame = portalFrame();
+  serial.frame = over.frame === null ? undefined : (over.frame ?? portalFrame());
   const session = await serial.open("p", { reset: true });
   const log = new Log();
   const nm = new FakeNm({ device: true, ...over.nm,
     onPortalUp: () => serial.inject(...(over.during ?? [CLIENT])),
     onPortalDown: () => serial.inject(...(over.after ?? [LEFT])),
+    onProbeUp: () => serial.inject(...(over.probe ?? [])),
   });
   let written = 0;
   const board = new LiveBoard(session, clock, log, SHA, config, "interp", undefined, {
@@ -146,6 +151,56 @@ describe("portal-join (spec 294 AC-6)", () => {
     noLeak(r);
   });
 
+  it("quotes the first three driver lines of the activation, and none of the probe's", async () => {
+    const warn = (n: number) => `W (${n}) wifi:warning-${n}`;
+    const r = await scenario({ nm: { portalError: "activation failed" }, during: [warn(1), warn(2), warn(3), warn(4)], probe: [warn(9)] });
+    expect(msg(r)).toContain(`driver lines 4 (${warn(1)} | ${warn(2)} | ${warn(3)}); cause=board reason=driver`);
+    const quiet = await scenario({ nm: { portalError: "activation failed" }, during: [], probe: [warn(9)] });
+    expect(msg(quiet)).toContain("driver lines 0; cause=board reason=silent");
+  });
+
+  it("fails at hold when the board does not report the held button or the reset", async () => {
+    for (const gone of ["panelator button state=held", "panelator reset source=button"]) {
+      // The scenario itself waits for a reset line, so only the one after the held button is taken out.
+      const r = await scenario({ mutate: (l) => { const held = l.findIndex((x) => x.startsWith("panelator button state=held")); return l.filter((x, i) => !(i >= held && x.startsWith(gone))); } });
+      expect(msg(r)).toMatch(/^hold: /);
+      expect(r.written()).toBe(1);
+    }
+  });
+
+  it("fails at dump when no frame is dumped, still giving the name, the refusals and the lowest heap", async () => {
+    const alloc = "panelator portal-diag alloc refused=1 min=4096 max=4096 caps=00000804";
+    const r = await scenario({ frame: null, mutate: (l) => l.flatMap((x) => (x.startsWith("panelator portal state=up") ? [x, alloc] : [x])) });
+    expect(msg(r)).toMatch(/^dump: /);
+    expect(msg(r)).toContain("portal ssid=panelator-a1b2; join=not-reached");
+    expect(msg(r)).toContain("refused=1 min=4096 max=4096 caps=00000804");
+    expect(msg(r)).toContain("lowest internal=89000 dma=79000 largest=29000");
+    expect(r.written()).toBe(1);
+    noLeak(r);
+  });
+
+  it("fails at qr when the code does not decode or names another network", async () => {
+    const blank = await scenario({ frame: { width: 128, height: 64, data: new Uint8Array(128 * 64 * 3) } });
+    const other = await scenario({ mutate: (l) => l.map((x) => x.replace("ssid=panelator-a1b2", "ssid=panelator-ffff")) });
+    for (const r of [blank, other]) {
+      expect(msg(r)).toMatch(/^qr: /);
+      expect(msg(r)).toContain("portal ssid=panelator-");
+      expect(msg(r)).toContain("refused=0");
+      expect(r.written()).toBe(1);
+      noLeak(r);
+    }
+  });
+
+  it("names what it could not remove after any failure", async () => {
+    const page = await scenario({ nm: { deleteFails: true }, requests: { page: { status: 200, failed: ["form"] }, redirect: { status: 302, failed: [] } } });
+    expect(msg(page)).toMatch(/^page: /);
+    expect(msg(page)).toContain("could not remove what it created: the connection panelator-hil-portal-");
+    const uuid = "123e4567-e89b-12d3-a456-426614174000";
+    const busy = await scenario({ nm: { deleteFails: true, busy: true, existing: [`panelator-hil-portal-${uuid}`] } });
+    expect(msg(busy)).toMatch(/^not-tried: /);
+    expect(msg(busy)).toContain(`the connection panelator-hil-portal-${uuid}`);
+  });
+
   it("fails at scan when the access point is never listed", async () => {
     const r = await scenario({ nm: { portalFrom: Infinity } });
     expect(msg(r)).toMatch(/^scan: /);
@@ -203,8 +258,11 @@ describe("portal-join (spec 294 AC-6)", () => {
 
   it("fails at secret, quoting no line, and at cleanup when the harness could not remove something", async () => {
     const secret = await scenario({ during: [CLIENT, `panelator note ${PORTAL_PASSWORD}`] });
-    expect(msg(secret)).toBe("secret: a line the board printed holds the portal's password");
+    expect(msg(secret)).toMatch(/^secret: a line the board printed holds the portal's password\nportal ssid=panelator-a1b2; join=ok; page=200 redirect=302; /);
+    expect(msg(secret)).toContain("lowest internal=89000 dma=79000 largest=29000");
+    expect(msg(secret)).not.toContain("lines:");
     expect(secret.written()).toBe(1);
+    noLeak(secret);
     const cleanup = await scenario({ nm: { deleteFails: true } });
     expect(msg(cleanup)).toMatch(/^cleanup: the harness could not remove what it created: /);
   });
