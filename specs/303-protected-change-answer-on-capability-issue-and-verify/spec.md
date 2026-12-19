@@ -96,10 +96,20 @@ would drop the decision, the pull request that applies it or the work still to
 do. So the closing path is taken only for the question spec 014 AC-8 was
 written for: the one a capability issue's first stage asks before the chain has
 produced anything. That means the asking stage is `spec`, and the paused
-chain's state holds no pull request (`pr`, `parkedPr`), no answer not yet
+chain's state holds no pull request (`pr`, `parkedPr`) and no answer not yet
 merged (`pendingAnswer`: set from the answer until the pull request that
-records it merges) and no `specProblem` (set when a merged spec failed its gate
-on `main`). Every other question resumes the chain, as spec 006 AC-18 says.
+records it merges). Every other question resumes the chain, as spec 006 AC-18
+says.
+
+`specProblem` is not part of the rule. It is set at the first claim of every
+issue without a `Spec:` line (`specPresentGate`, `selectEligible` and
+`initialChainState` in tools/scheduler/src/), which is every capability issue
+(spec 014 AC-8), and no stage clears it before a merge: it is why the chain
+starts at the spec stage. A rule that read it would resume the very question
+the closing path is for. A decision needs no such condition: when a merged
+spec fails its gate on `main`, `specMerged` in
+tools/scheduler/src/chain/machine.ts keeps `pendingAnswer`, so the spec stage's
+next question there still resumes the chain.
 
 **The scheduler's own question never carries the mark.** The mark is the
 check's judgement that *a stage asked to change a recorded maintainer
@@ -166,8 +176,9 @@ issue for which `isCapabilityIssue` holds (spec 014 AC-6). A
   `capability`, the scheduler takes the closing path of spec 014 AC-8 only
   when all of these hold: the question has no `protected_change: true`; its
   asking stage is `spec`; and the paused chain's state has a null `pr`,
-  `parkedPr`, `pendingAnswer` and `specProblem`. When all hold, the path is
-  taken exactly as today. When any of them fails, then on the maintainer's
+  `parkedPr` and `pendingAnswer`. The state's `specProblem` is not read: it is
+  set on every capability issue from its first claim. When all hold, the path
+  is taken exactly as today. When any of them fails, then on the maintainer's
   answer (by issue comment or Telegram) the scheduler resumes the chain as for
   any answered question on any issue (spec 006 AC-15): the `answered` line is
   written to the questions log with the question as paused (so with
@@ -202,9 +213,7 @@ issue for which `isCapabilityIssue` holds (spec 014 AC-6). A
   - an unmarked question from the review stage on the issue track, with a
     bound issue PR and a null `pendingAnswer`;
   - an unmarked question from the plan stage on the issue track, with a null
-    `pr` and a null `pendingAnswer` (the spec PR has merged);
-  - an unmarked question from the spec stage with a `specProblem` and a null
-    `pr` and `pendingAnswer`.
+    `pr` and a null `pendingAnswer` (the spec PR has merged).
 
   A further test with no free slot, set up as "leaves a resume the record
   holds when no slot is free, and retries it next tick" is, with the marked
@@ -212,6 +221,15 @@ issue for which `isCapabilityIssue` holds (spec 014 AC-6). A
   still there with phase `resuming`. All of these fail on `main` before the
   change (the issue is closed). The existing tests of the closing path keep
   passing unchanged.
+
+  One more loop test pins the closing path for the state a capability issue
+  really pauses in: as "closes a capability-hold issue on the maintainer's
+  answer instead of resuming it (spec 014 AC-8)", but with the paused state's
+  `specProblem` set to the claim's own reason (``issue body has no `Spec:
+  specs/NNN-slug/spec.md` line``), an unmarked question from the spec stage and
+  a null `pr`, `parkedPr` and `pendingAnswer`. It asserts that the issue is
+  closed with the closing comment, `capability_answered` is emitted and nothing
+  is claimed. It passes on `main` before the change and after it.
 - AC-2. **The scheduler's own question pauses without the mark.** Given the
   question check runs for the never-reported question (asking stage
   `verify`) and returns `send` with `protected_change: true`, with or
@@ -279,8 +297,8 @@ issue for which `isCapabilityIssue` holds (spec 014 AC-6). A
 - Spec 014 AC-8 is marked `Amended by
   [303-protected-change-answer-on-capability-issue-and-verify](../303-protected-change-answer-on-capability-issue-and-verify/spec.md)
   AC-1: the closing path is taken only for an unmarked question the spec stage
-  asks while the chain holds no pull request, no answer not yet merged and no
-  spec problem; any other answer resumes the chain.`
+  asks while the chain holds no pull request and no answer not yet merged; any
+  other answer resumes the chain.`
 - Spec 121 AC-2 is marked `Amended by
   [303-protected-change-answer-on-capability-issue-and-verify](../303-protected-change-answer-on-capability-issue-and-verify/spec.md)
   AC-2: the scheduler's own question, asked from verify when a required
@@ -304,8 +322,8 @@ specs/006-no-human-stops/spec.md is not changed.
 - `tools/scheduler/src/service/loop.ts`: `#capabilityAnswer` holds only for
   a capability question on a capability issue whose `protected_change` is
   not `true`, whose `asking_stage` is `spec` and whose `state.pr`,
-  `state.parkedPr`, `state.pendingAnswer` and `state.specProblem` are all
-  null; its three call sites in
+  `state.parkedPr` and `state.pendingAnswer` are all null (`state.specProblem`
+  is not read); its three call sites in
   `#handlePausedLocked` then take the resume path otherwise, slot rule
   included (AC-1).
   `#answerCapability` and `#resume` need no change.
@@ -330,10 +348,12 @@ The tests that pin what this spec changes were searched for (the tests that
 name spec 014 or spec 121, and the tests of the two source files). No
 existing assertion becomes false: the closing-path tests of
 tools/scheduler/test/loop-2.test.ts use unmarked questions from the spec stage
-with no pull request, pending answer or spec problem, no test
+with no pull request or pending answer, no test
 gives a verify asker a marked question, and the recorded end-to-end test of
 spec 121 AC-7 asks from the spec stage. The two test files above gain tests
-and lose none.
+and lose none. Those closing-path tests build their state from
+`initialChainState(7)`, whose `specProblem` is null, which is why AC-1 adds one
+with the claim's own `specProblem`.
 
 No schema changes: schemas/scheduler/question.json already has the optional
 field, and a paused question without it validates. The types in
