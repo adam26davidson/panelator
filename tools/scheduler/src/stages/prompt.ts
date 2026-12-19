@@ -33,6 +33,10 @@ export interface StageInput {
   /** Spec 300 AC-5: a review's changed files (`git diff --name-status`), and the file the runner wrote the diff to. */
   pr_files?: string;
   pr_diff_path?: string;
+  /** Spec 305 AC-1: the plan's list of the paths the spec's section 4 names, as the scope gate reads them. */
+  listed_paths?: string;
+  /** Spec 305 AC-2: the plan's list of the sensitive globs. */
+  sensitive_globs?: string;
   /** Spec 175 AC-3: the accounts this run may `@`-mention. */
   mention_accounts: string;
   result_path: string;
@@ -88,6 +92,8 @@ export function renderPrompt(template: string, input: StageInput): string {
     re_review: input.re_review ?? NONE,
     pr_files: input.pr_files?.trim() ? input.pr_files.replace(/\n+$/, "") : NONE,
     pr_diff_path: input.pr_diff_path ?? NONE,
+    listed_paths: input.listed_paths ?? NONE,
+    sensitive_globs: input.sensitive_globs ?? NONE,
     result_path: input.result_path,
     profile_instructions: input.profile_instructions,
   };

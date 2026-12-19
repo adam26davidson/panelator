@@ -460,6 +460,11 @@ describe("renderPrompt", () => {
     expect(out).toContain('"verdict": "ready"');
     expect(out).toContain("| (none)");
   });
+  it("renders the plan's two lists, (none) when absent (spec 305 AC-3)", () => {
+    expect(renderPrompt("{{listed_paths}}|{{sensitive_globs}}", input)).toBe("(none)|(none)");
+    const lists = { listed_paths: "- `a` (directory)\n- `b.ts` (not in the worktree)", sensitive_globs: "- `agents/`" };
+    expect(renderPrompt("{{listed_paths}}|{{sensitive_globs}}", { ...input, ...lists })).toBe(`${lists.listed_paths}|${lists.sensitive_globs}`);
+  });
   it("renders the spec 006 placeholders, (none) when absent", () => {
     expect(renderPrompt("{{mode}}|{{history}}|{{answer}}", { ...input, mode: "revise", history: "h" })).toBe("revise|h|(none)");
     expect(renderPrompt("{{question}}{{decide_input}}{{spec_problem}}{{answered_questions}}", input)).toBe("(none)".repeat(4));
