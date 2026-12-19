@@ -434,6 +434,48 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(readme).toContain("rewrites the siblings' `after:` references from the slug to the spec's path");
     expect(readme).toContain("requires `issue #<n>` on a spec bullet named by an `after:`");
   });
+  it("plan.md shows section 4's paths and the sensitive globs and says what the plan need not open (spec 305 AC-5 to AC-9)", () => {
+    const t = read("plan").replace(/\s+/g, " ");
+    const order = ["A `files` entry satisfies the plan's file scope only", "{{listed_paths}}", "{{sensitive_globs}}", "Set `domain` to the profile"].map((p) => t.indexOf(p));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    for (const p of ["{{listed_paths}}", "{{sensitive_globs}}"]) expect(t.split(p)).toHaveLength(2);
+    for (const p of [
+      // AC-5
+      "interfaces and files section as the scope gate reads it",
+      "the whole list of sensitive paths",
+      "`dir/` matches everything under `dir`, `*` matches within a segment and `**` across segments",
+      "is covered when it is on the first list or under a directory on it that ends in `/`",
+      "a file that matches a glob and is not covered is the `spec_gap` the paragraph above describes",
+      "all the plan needs for that judgement, so it does not open `agents/sensitive-paths.txt`, the scheduler's scope gate or spec parser, or another spec",
+      // AC-6
+      "the whole spec file as it is on `main`, and the plan does not open that file",
+      // AC-7
+      "Begin with the listed files the tasks will change, opening them together in the first turn",
+      "search for what the change can break (callers, and tests that assert what a criterion changes)",
+      "The byte counts say what opening a file whole costs",
+      "search for the names the criteria use and read those ranges",
+      // AC-8
+      "The rule above and the files the tasks list settle the domain",
+      "whether the design stage runs (the driver reads that from the spec's UI design section)",
+      "which checks a diff runs do not depend on anything the plan can find",
+      "opens nothing under `agents/profiles/`, `tools/scheduler/` or `tools/test-affected/` for the domain's sake",
+      // AC-9
+      "is read wherever it lies, the scheduler's own sources and the stage prompts included",
+      "a spec that cannot be built as written is still a `spec_gap`",
+    ]) expect(t).toContain(p);
+  });
+  it("only plan.md holds the two lists, rendered or (none) (spec 305 AC-3, AC-4)", () => {
+    for (const d of Object.values(loadStageDefinitions(`${agentsDir}/stages`))) {
+      if (d.name !== "plan") expect(d.prompt).not.toMatch(/\{\{(listed_paths|sensitive_globs)\}\}/);
+    }
+    const set = renderPrompt(read("plan"), { ...full, listed_paths: "- `a.ts` (file, 1 bytes)", sensitive_globs: "- `agents/`" });
+    expect(set).toContain("- `a.ts` (file, 1 bytes)");
+    expect(set).toContain("- `agents/`");
+    const unset = renderPrompt(read("plan"), full);
+    expect(unset).toContain("this issue's worktree:\n(none)\n");
+    expect(unset).toContain("the whole list of sensitive paths:\n(none)\n");
+  });
   it("every committed prompt renders with a full StageInput", () => {
     for (const d of Object.values(loadStageDefinitions(`${agentsDir}/stages`))) expect(() => renderPrompt(d.prompt, full)).not.toThrow();
   });
