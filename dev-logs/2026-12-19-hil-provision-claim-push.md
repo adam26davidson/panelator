@@ -2,11 +2,11 @@
 
 ## The first full run: not yet recorded
 
-**No `hil` run of this pull request had happened when this was written**, so AC-12's record is missing: the passing run's id
-and head, the time of each step, the board's lines of each step, and the frame compared (size, `unix_ms`, `offset_s`,
-`sha256`). The implement stage pushes the branch and does not wait for its own push's checks. A later stage run on the pull
-request that finds a passing run of its starting head, or of an earlier head, writes it up here. The run's message holds
-each of those values for a pass.
+**No passing `hil` run of this pull request had reported when this was last written**, so AC-12's record is missing: the
+passing run's id and head, the time of each step, the board's lines of each step, and the frame compared (size, `unix_ms`,
+`offset_s`, `sha256`). No stage waits for the checks of its own push. A later stage run on the pull request that finds a
+passing run of its starting head, or of an earlier head, writes it up here. The run's message holds each of those values
+for a pass.
 
 The rig has no panel: the frame compared will be the frame the firmware composed, read over USB by the frame dump. Nothing
 is checked by eye.
@@ -23,4 +23,19 @@ The board's side (the form, the join, the claim, the push and the frame) is chec
 
 ## Defects found
 
-No run of this pull request has happened, so none is recorded.
+### Run 50500509760 (head `04589ef9c9997e43be8572b275b3818616c5ac84`): `boot-banner` failed, a finding on the runner's host
+
+`boot-banner: no boot banner within 30 s`. Every later test was skipped, `provision-claim-push` among them, and the
+last-good image was flashed back, so this run says nothing about any criterion of spec 309's test.
+
+The image did boot. The run's log holds its banner and, later in the same boot:
+
+```
+panelator identity state=loaded key=b8303ca14fd0341e
+panelator net config=ok host=<host> port=8443 path=/relay-stub up_rate=5 up_size=64 max_down=65536 trust=ca
+```
+
+The harness did not have the banner within its 30 s, which start when it starts the serial reader's container. `boot-banner`
+took 7.1 s in run 50466158295 (`main`) and 7.8 s in run 50439551124. The likely cause is that the reader's container was
+slow to start on the runner's host; the log carries no times that would show it. It is not this spec's code, and no spec
+owns it (AC-10, the rig's state): nothing is changed for it, and a later run of the unchanged check is the one that counts.
