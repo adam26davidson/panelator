@@ -85,10 +85,10 @@ describe('asking session conversation',()=>{
     const before=turnAt(retried);
     expect(before.conversation?.retried).toBe(retried);
     const s=postponedTwice(before);
-    const settled=transition(s,{type:'stage_ok',stage:'review',result:{conversation:'settled',decision:'second'} as never});
+    const settled=transition(s,{type:'stage_ok',stage:'review',security:false,result:{conversation:'settled',decision:'second'} as never});
     expect(settled.state).toMatchObject({stage:before.conversation!.next.stage,decision:'second',conversation:null,resumeSession:null});
     expect(settled.actions).toEqual([{type:'thread_reply',text:'Settled: second; recording it next'},...before.conversation!.actions]);
-    const followUp=transition(s,{type:'stage_ok',stage:'review',result:{conversation:'follow_up',escalation:{...q,follow_up:true,reply_quote:'why not the second?'}} as never});
+    const followUp=transition(s,{type:'stage_ok',stage:'review',security:false,result:{conversation:'follow_up',escalation:{...q,follow_up:true,reply_quote:'why not the second?'}} as never});
     expect(followUp.state).toMatchObject({stage:'paused',conversation:null});
     const failed=transition(s,{type:'stage_failed',stage:'review',reason:'invalid'});
     if(retried){
