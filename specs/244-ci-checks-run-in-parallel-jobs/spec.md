@@ -188,7 +188,7 @@ run instead, so the fix stage still sees the failing command's output.
   comment; the `relay-stub` upload with its `with` as on `main`; and
   `backend/compose-smoke.sh` under its comment.
 
-- AC-7. **The firmware host job.** Given the steps of `firmware-host`, then
+- AC-7. Amended by [318-firmware-format-version-pinned](../318-firmware-format-version-pinned/spec.md) AC-3: the clang-tool setup step installs the shared exact PyPI formatter pin in an isolated environment with PATH precedence while retaining clang-tidy availability and the existing step order and names. **The firmware host job.** Given the steps of `firmware-host`, then
   they are, in order: checkout; `rustup toolchain install` (the host checks
   run `cargo run -p panelator-assemble-fixtures`); the Cargo cache of AC-9;
   the step named `Install the clang tools when missing` with its `run` as on
