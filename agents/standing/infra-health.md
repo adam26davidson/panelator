@@ -120,9 +120,11 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   in the summary.
 - Each entry of `unreadable_files` is a finding, one per file per run, with `what`
   "unreadable state file <file>" (the path relative to the state root), the error as `evidence`,
-  `noticed_how` "infra health input", and the repair: `disk-sweep.json` and `aws/cost.json` are removed by hand (the next
-  sweep and the next cost pull write new ones; until then the sweep or the pull fails on the file every
-  tick); `aws/ledger.json` is never removed, because it holds the open reservations the cap check counts:
+  `noticed_how` "infra health input", and the repair. The scheduler treats an unreadable `disk-sweep.json` as
+  missing: it keeps sweeping and alarming and replaces the file on a successful write, so removing it by hand is
+  not the normal repair for corrupt content; if the file is still unreadable in a later run, investigate a
+  continuing read or write failure. `aws/cost.json` is removed by hand (the next cost pull writes a new one;
+  until then the pull fails on the file every tick); `aws/ledger.json` is never removed, because it holds the open reservations the cap check counts:
   it is restored by hand from the account's resources, and until then every reservation request fails on
   it. For an agent's state file, `agents/<name>.json`, the scheduler skips that agent (not launched, its
   events dropped) until the file reads again; the file is never removed while the agent is registered,

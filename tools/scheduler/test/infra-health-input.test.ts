@@ -10,7 +10,7 @@ import { validate } from "../src/schema/validate.ts";
 import { loadRegistry } from "../src/standing/registry.ts";
 import { EVENT_NAMES } from "../src/standing/events.ts";
 import { registryActionsCheck } from "../src/actions/index.ts";
-import { writeDiskSweep } from "../src/service/sweep.ts";
+import { sweepVolumes, writeDiskSweep } from "../src/service/sweep.ts";
 
 import { awsWorld } from "./helpers/aws.ts";
 import { writeLedger, writeCost } from "../src/aws/book.ts";
@@ -116,6 +116,42 @@ it("carries the AWS account in its input in three states (spec 068 AC-8)", async
   expect(onIn.aws.reservations[0].scale).toMatchObject({ state: "up" });
   expect(on.calls().map((c) => c[0])).toEqual(["sts"]);
   expect(validate("infra-health-input", onIn)).toEqual({ ok: true });
+});
+
+it("pins the prompt's repair of an unreadable disk report beside the unchanged repairs (spec 328 AC-5)", () => {
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  for (const sentence of [
+    "The scheduler treats an unreadable `disk-sweep.json` as missing: it keeps sweeping and alarming and replaces the file on a successful write, so removing it by hand is not the normal repair for corrupt content; if the file is still unreadable in a later run, investigate a continuing read or write failure.",
+    "Each entry of `unreadable_files` is a finding, one per file per run",
+    "`aws/cost.json` is removed by hand",
+    "`aws/ledger.json` is never removed",
+    "it is restored by hand from the account's resources",
+    "the file is never removed while the agent is registered",
+    "A `state-file-unreadable` record in the service log for a file absent from this build's `unreadable_files` is a file already repaired and is no finding.",
+  ]) expect(text).toContain(sentence);
+  expect(text).not.toContain("`disk-sweep.json` and `aws/cost.json` are removed by hand");
+});
+
+it("shows the replaced disk report and no unreadable entry after a sweep, keeping the earlier record (spec 328 AC-5)", async () => {
+  const before = process.env.CLAUDE_CODE_TMPDIR;
+  process.env.CLAUDE_CODE_TMPDIR = mkdtempSync(join(tmpdir(), "infra-sweep-tmp-"));
+  try {
+    const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-rebuilt-")));
+    await ensureStateDirs(paths);
+    writeFileSync(paths.diskSweep, "");
+    const freeSpace = async () => ({ bytes: 20 * 2 ** 30, inodes: 1_000_000 });
+    const service = new ServiceLog(paths.serviceLog);
+    await sweepVolumes({ paths, repoDir: paths.root, agentsDir: "agents", now: () => NOW, gh: { rerunWorkflowRun: async () => {}, cancelWorkflowRun: async () => {} }, freeSpace, log: (r) => service.write(r), notifier: { notify: async () => {} } });
+    const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace }, [], null, new Date(NOW.getTime() + 60_000));
+    expect(input.disk_sweep).toMatchObject({ last_at: NOW.toISOString() });
+    expect(input.disk_sweep?.volumes).toHaveLength(2);
+    expect(input.unreadable_files).toEqual([]);
+    expect(input.service_log).toContainEqual(expect.objectContaining({ kind: "state-file-unreadable", file: paths.diskSweep }));
+    expect(validate("infra-health-input", input)).toEqual({ ok: true });
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_CODE_TMPDIR;
+    else process.env.CLAUDE_CODE_TMPDIR = before;
+  }
 });
 
 it("leaves an unreadable file's part empty, reports it and goes on (spec 132 AC-3)", async () => {
