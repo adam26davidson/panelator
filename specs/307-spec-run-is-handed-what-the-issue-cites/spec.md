@@ -246,7 +246,7 @@ rule: the gates still read the spec from `main` and the list from its file,
 and never a stage's input. The issue's text is already in the prompt, so the
 cited paths add no text from outside that the run does not hold; the paths
 are looked up with `lstat` only, no file is opened, and a token that begins
-with `/` or holds a `..` segment is never looked up. The list of sensitive
+with a slash or holds a dot-dot segment is never looked up. The list of sensitive
 paths at agents/sensitive-paths.txt, the scope gate, the spec parser, the
 spec-result schema, the plan's prompt and AGENTS.md are not changed. This
 spec plans no change to the charter, to a protected maintainer decision, to
@@ -256,8 +256,8 @@ that a sensitive path must be listed in the spec.
 
 The searches for the tests that pin the change (for `spec 305` and its AC-4
 in the test files, for `sensitive_globs` and `listed_paths`, and for the
-tests that read `agents/stages/spec.md`, `prompt.ts` and the stage-input
-schema) found one assertion the change makes false, in the stages test as
+tests that read `agents/stages/spec.md`,
+`tools/scheduler/src/stages/prompt.ts` and the stage-input schema) found one assertion the change makes false, in the stages test as
 named above, and the four test files that gain cases.
 
 ## 5. Verification
