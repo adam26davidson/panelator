@@ -342,6 +342,20 @@ static void test_sweep_time(void) {
   TEST_ASSERT_EQUAL_UINT32(0, pc_panel_sweep_us(&(pc_sweep_t){128, 32, 8, 3, 0}));
 }
 
+static void test_pixel_clock(void) {
+  TEST_ASSERT_EQUAL_UINT32(10000000, pc_panel_pclk_hz(16));
+  TEST_ASSERT_EQUAL_UINT32(16000000, pc_panel_pclk_hz(10));
+  TEST_ASSERT_EQUAL_UINT32(22857142, pc_panel_pclk_hz(7));
+  TEST_ASSERT_EQUAL_UINT32(0, pc_panel_pclk_hz(0));
+}
+
+static void test_refresh_rate(void) {
+  TEST_ASSERT_EQUAL_UINT32(128, pc_panel_refresh_hz(&(pc_sweep_t){128, 32, 8, 4, 10000000}));
+  TEST_ASSERT_EQUAL_UINT32(71, pc_panel_refresh_hz(&(pc_sweep_t){128, 32, 8, 3, 10000000}));
+  TEST_ASSERT_EQUAL_UINT32(293, pc_panel_refresh_hz(&(pc_sweep_t){128, 32, 8, 4, 22857142}));
+  TEST_ASSERT_EQUAL_UINT32(0, pc_panel_refresh_hz(&(pc_sweep_t){128, 32, 8, 4, 0}));
+}
+
 static void test_panel_line(void) {
   char buf[PC_LINE_MAX];
   const pc_panel_line_t line = {
@@ -390,6 +404,8 @@ int main(void) {
   RUN_TEST(test_pattern);
   RUN_TEST(test_pattern_at_any_size);
   RUN_TEST(test_sweep_time);
+  RUN_TEST(test_pixel_clock);
+  RUN_TEST(test_refresh_rate);
   RUN_TEST(test_panel_line);
   RUN_TEST(test_panel_error_line);
   return UNITY_END();
