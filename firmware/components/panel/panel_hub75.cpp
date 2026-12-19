@@ -12,6 +12,7 @@
 #include "freertos/semphr.h"
 #include "panel.h"
 #include "pc_hub75.h"
+#include "soc/lcd_cam_struct.h"
 
 // The present path writes a changed row pair's bit planes itself (pc_hub75.h, spec 191 AC-16) instead of one
 // drawPixelRGB888 call per pixel. It needs two members the library keeps private: the buffer it draws into (fb, the
@@ -116,6 +117,16 @@ HUB75_I2S_CFG::shift_driver library_driver(pc_driver_t driver) {
   }
 }
 
+// The pixel clock the LCD peripheral is set to, read from its register: the library rounds the requested clock to a
+// whole divider. 0 when the other fields are not what pc_panel_pclk_hz assumes: the 160 MHz PLL, no further division
+// of the pixel clock and no fraction.
+uint32_t peripheral_clock_hz() {
+  if (LCD_CAM.lcd_clock.lcd_clk_sel != 3 || LCD_CAM.lcd_clock.lcd_clk_equ_sysclk != 1 || LCD_CAM.lcd_clock.lcd_clkm_div_b != 0) {
+    return 0;
+  }
+  return pc_panel_pclk_hz(LCD_CAM.lcd_clock.lcd_clkm_div_num);
+}
+
 bool allocate(size_t bytes) {
   for (auto& shadow : s_shadow) {
     // Black, as the driver's buffers are after begin().
@@ -168,7 +179,10 @@ extern "C" pc_panel_failure_t panel_start(const pc_panel_config_t* config, const
                 pc_hub75_spread(&s_spread, driver->*member(BrightnessTable{}), driver->getCfg().getPixelColorDepthBits());
 
   info->depth = driver->getCfg().getPixelColorDepthBits();
-  info->refresh_hz = static_cast<uint32_t>(driver->calculated_refresh_rate);
+  info->clock_hz = peripheral_clock_hz();
+  const pc_sweep_t sweep = {pc_panel_fb_width(config), config->scan, info->depth, static_cast<uint32_t>(driver->get_lsbMsbTransitionBit()),
+                            info->clock_hz};
+  info->refresh_hz = pc_panel_refresh_hz(&sweep);
   return {PC_PANEL_OK, ""};
 }
 

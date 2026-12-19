@@ -31,7 +31,7 @@ typedef struct {
   uint32_t chain;  /* panels side by side */
   uint32_t scan;   /* rows per scan group */
   pc_driver_t driver;
-  uint32_t clock_hz;
+  uint32_t clock_hz; /* the clock asked of the library, not the one the peripheral runs at (pc_panel_pclk_hz) */
   bool clkphase;
   uint32_t latch_blanking;
   uint32_t color_depth; /* bits a channel in the driver */
@@ -60,11 +60,19 @@ typedef struct {
 /* The microseconds the DMA chain takes to show one whole frame once; 0 when pclk_hz is 0. */
 uint32_t pc_panel_sweep_us(const pc_sweep_t* sweep);
 
+/* The pixel clock of the S3's LCD peripheral for its whole-number divider of the 160 MHz PLL; 0 for a divider of 0
+ * (spec 312 AC-1). */
+uint32_t pc_panel_pclk_hz(uint32_t divider);
+
+/* Whole frames a second: 1,000,000 over pc_panel_sweep_us, rounded down; 0 when the sweep is 0 (spec 312 AC-2). */
+uint32_t pc_panel_refresh_hz(const pc_sweep_t* sweep);
+
 typedef struct {
   const char* board;
   const pc_panel_config_t* config;
   uint32_t depth;      /* as the driver reports it */
-  uint32_t refresh_hz; /* as the driver calculated it */
+  uint32_t clock_hz;   /* what the peripheral is set to (pc_panel_pclk_hz), not config->clock_hz */
+  uint32_t refresh_hz; /* pc_panel_refresh_hz of the schedule the driver built, at that clock */
   uint32_t brightness; /* as applied */
   int32_t render_core;
   int32_t net_core;

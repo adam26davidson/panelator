@@ -27,13 +27,25 @@ The **Panelator panel** Kconfig menu holds the build configuration. Only `panel_
 | `PANEL_CHAIN` | 1 | panels side by side |
 | `PANEL_SCAN` | 32 | 1/32 scan; must be half the height |
 | `PANEL_DRIVER` | fm6126a | shiftreg, fm6124, fm6126a, icn2038s, mbi5124 or dp3246 |
-| `PANEL_CLOCK_HZ` | 8000000 | pixel clock choice: 8, 10, 16 or 20 MHz |
+| `PANEL_CLOCK_HZ` | 10000000 | requested pixel clock: 10, 16 or 20 MHz (see below) |
 | `PANEL_CLKPHASE` | n | clock edge |
 | `PANEL_LATCH_BLANKING` | 3 | clocks blanked around latch |
 | `PANEL_COLOR_DEPTH` | 8 | driver bits per channel |
-| `PANEL_MIN_REFRESH_HZ` | 60 | requested minimum DMA refresh |
+| `PANEL_MIN_REFRESH_HZ` | 75 | requested minimum DMA refresh |
 | `BOOT_BRIGHTNESS` | 15 | brightness, 0 to 255 |
 | `CONTENT_HZ` | 60 | content frames per second, 1 to 120 |
+
+The clock is a request. The library's S3 backend divides 160 MHz by a whole number, so the board runs:
+
+| Requested | Divider | Really runs at |
+|---|---|---|
+| 10 MHz | 16 | 10 MHz |
+| 16 MHz | 10 | 16 MHz |
+| 20 MHz | 7 | 22,857,142 Hz |
+
+The library repeats the sweeps of the higher bit planes less often until its own figure for the refresh rate reaches the minimum. At the default geometry, colour depth and clock, a minimum from 38 to 71 gives a 71 Hz refresh, whose flips do not fit a 60 Hz content period, 37 or less gives 37 Hz or less, and 72 to 128 gives 128 Hz.
+
+**An existing `firmware/sdkconfig`** keeps its old values: take both new defaults together (`CONFIG_PANELATOR_PANEL_CLOCK_10M=y` and `CONFIG_PANELATOR_PANEL_MIN_REFRESH_HZ=75`), or delete the file. An old minimum of 60 kept beside the 10 MHz clock gives the 71 Hz schedule.
 
 For example, to build for 64×32 chain 1, set `CONFIG_PANELATOR_PANEL_WIDTH=64`, `CONFIG_PANELATOR_PANEL_HEIGHT=32`, `CONFIG_PANELATOR_PANEL_CHAIN=1` and `CONFIG_PANELATOR_PANEL_SCAN=16` in the build's `firmware/sdkconfig`, then use `build.sh`. A fresh build takes defaults from `sdkconfig.defaults`; an existing `sdkconfig` overrides those defaults. Change the HIL `board.json` expectations to match hardware actually attached. Zero dimensions, more than 65,536 framebuffer LEDs, unsupported scan, invalid brightness and content rate are refused by name, not silently misdriven. Other geometries must check their own power budget.
 
@@ -74,6 +86,8 @@ Once after the banner, when the render task actually runs, it prints:
 ```text
 panelator panel board=<name> w=<n> h=<n> chain=<n> scan=<n> driver=<name> clk_hz=<n> depth=<n> refresh_hz=<n> brightness=<n> content_hz=<n> render_core=<n> net_core=<n>
 ```
+
+In this line `clk_hz` is the pixel clock the LCD peripheral is set to, read from its divider register, not the requested one (0 if the clock registers are not set as the firmware assumes). `refresh_hz` is the whole sweeps a second that follow from that clock and the bit schedule the library built (0 when `clk_hz` is 0). It is computed, not measured on the panel.
 
 Width and height describe one panel. Depth and refresh are reported by the driver; `render_core` is measured on the running task. On configuration, allocation or start failure, no render task starts and the line is instead:
 

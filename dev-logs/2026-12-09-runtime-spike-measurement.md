@@ -881,6 +881,8 @@ converts, so while the pacing is behind, a frame costs about the flip's
 latency plus the conversion, close to a whole period, and a lag is worked
 off slowly. A shorter conversion therefore counts twice.
 
+*Note added 2026-12-19 (issue #660, spec 312):* 8 MHz was the requested clock and the 102 Hz above was computed from it. The panel ran at 10 MHz and about 128 Hz.
+
 ### Change 14: the conversion at depth 8 with constant shifts (`f7178df`, `pc_hub75.c`)
 
 The word-pair path looped over the planes with the depth known only at run

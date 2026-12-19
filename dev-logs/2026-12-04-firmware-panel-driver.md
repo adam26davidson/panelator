@@ -56,6 +56,8 @@ panelator status sha=e95a6f64a057ad964ec8ff8802f7877d954791fc uptime_s=5 resets=
 panelator status sha=e95a6f64a057ad964ec8ff8802f7877d954791fc uptime_s=10 resets=0 free_heap=8542163 free_psram=8386156 frames=601 late=0 fps=59.80 frame_us_max=16591
 ```
 
+*Note added 2026-12-19 (issue #660, spec 312):* in the panel line above, `clk_hz=8000000` was the requested clock and `refresh_hz=102` was computed from it. The panel ran at 10 MHz and about 128 Hz.
+
 This documentation commit follows that measured source head; the final-head checks are linked in the PR description. The CI `test` check is also awaited there, not inferred from a local build.
 
 **The run read the console and no one saw the panel.** Only the workflow touched the board; this session did not flash it, reset it or open its serial port. These checks establish that the driver started with the configured values, that the picture handed to it is the pattern (on the host), and that the loop holds its rate (on the board); they do not establish that the LEDs show the pattern. No camera, framebuffer readback or human visual result is claimed.
