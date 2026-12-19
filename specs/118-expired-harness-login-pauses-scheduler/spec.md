@@ -8,7 +8,7 @@ AC-2, AC-4 and AC-5,
 [045-standing-agent-waits-out-network-outage](../045-standing-agent-waits-out-network-outage/spec.md)
 AC-1,
 [092-chain-stage-waits-out-network-outage](../092-chain-stage-waits-out-network-outage/spec.md)
-section 2 and AC-4,
+section 2, AC-1 and AC-4,
 [030-beyond-github](../030-beyond-github/spec.md) AC-1 and AC-4 and
 [069-github-app-key-check-signs-with-the-stored-key](../069-github-app-key-check-signs-with-the-stored-key/spec.md)
 AC-1 (marked as section 4 records).
@@ -388,7 +388,9 @@ message ids replaced.
   AC-7 of spec 015 does not count it.
 - Spec 045 AC-1 is marked `Amended by [118] AC-2`: a failed run whose harness
   login failed (a 401 included) is transient, with the label `HARNESS_AUTH`.
-  Spec 092 AC-1 defines a transient run by `transientRun` and is not marked.
+- Spec 092 AC-1 is marked `Amended by [118] AC-3`: for `HARNESS_AUTH` the
+  step is rejected with `run <run_id> could not authenticate the harness:
+  <reason>` and `code: "HARNESS_AUTH"`, with no `status`.
 - Spec 092 section 2 and AC-4 are marked `Amended by [118] AC-2`: a 4xx, or
   any other failed run, whose harness login failed is transient and not
   `stage_failed`. Every other 4xx stays genuine, so the existing tests of
