@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Board } from "../src/board.ts";
 import { main, type CliDeps } from "../src/cli.ts";
 import { runHil } from "../src/run.ts";
 import { suite, type HilTest } from "../src/suite/index.ts";
@@ -39,6 +40,9 @@ interface Over {
   boot?: (lines: string[]) => string[];
   frameAtStart?: boolean;
   noDump?: boolean;
+  writeFails?: boolean;
+  /** Changes the board the test is given. */
+  board?: (board: Board) => void;
   requests?: { page: string[]; redirect: string[] };
 }
 
@@ -54,12 +58,17 @@ async function scenario(over: Over = {}) {
   }
   const e2e = over.e2e === null ? null : new FakeE2e(r.serial, over.e2e);
   if (e2e) r.deps.e2e = e2e;
+  if (over.writeFails) r.flasher.writeImage = async (_port, image) => {
+    r.flasher.written.push(image);
+    return { ok: false, output: "write output" };
+  };
   const nm = new FakeNm({ device: true, onPortalUp: () => r.serial.inject("panelator portal-diag client=joined aid=1 stations=1"), ...over.nm });
   r.deps.commands = nm.run;
   if (over.relay === false) delete r.deps.network;
   const before: HilTest = { name: "portal-join", async run(board) {
     await board.waitForLine(/panelator panel /, 100);
     board.wait = r.clock.sleep;
+    over.board?.(board);
     results.set(board, new Map([["portal-join", over.join ?? "pass"]]));
     return { status: "pass" };
   } };
@@ -161,6 +170,67 @@ describe("provision-claim-push (spec 309 AC-6)", () => {
     expect(e2e!.log).toContain("cleanup");
     if (e2e!.log.includes("start") && !over.e2e?.backendFails) expect(e2e!.log).toContain("stop");
     if (step === "frame") expect(e2e!.kept).toHaveLength(1);
+  });
+
+  it("takes the two code lines in either order after the authentication", async () => {
+    const { test, message } = await scenario({ e2e: { connectLines: [CONNECT_LINES[0]!, CONNECT_LINES[2]!, CONNECT_LINES[1]!] } });
+    expect(test.status, message).toBe("pass");
+  });
+
+  const CLOSED = "panelator relay state=closed reason=late";
+  it("quotes the lines the board printed while a request that failed was awaited", async () => {
+    const { test, message } = await scenario({ e2e: { claim: { status: 504 }, claimLines: [CLOSED] } });
+    expect(test.status).toBe("fail");
+    expect(message).toMatch(/^claim: .*answered 504/);
+    expect(message).toMatch(new RegExp(`^lines: .*${CLOSED}`, "m"));
+  });
+
+  it("cleans up and reports the first failure when the board's pending lines cannot be read", async () => {
+    let refused = 0;
+    const { r, e2e, message } = await scenario({
+      e2e: { claim: { status: 504 } },
+      board: (board) => {
+        const drain = board.drain.bind(board);
+        board.drain = async () => {
+          const claiming = (board.e2e as FakeE2e).requests.some((q) => q.path === "/api/v0/boards/claim");
+          if (!claiming) return drain();
+          refused++;
+          throw new Error("the serial reader is gone");
+        };
+      },
+    });
+    expect(refused).toBe(1);
+    expect(message).toMatch(/^claim: .*answered 504/);
+    expect(e2e!.log.slice(-2)).toEqual(["stop", "cleanup"]);
+    expect(r.flasher.written).toHaveLength(1);
+  });
+
+  const whole = (message: string): void => {
+    expect(message).toContain("ssid=panelator-a1b2");
+    expect(message).toContain("frame=equal");
+    expect(message).toMatch(/^times: .*rig-ca=\d+ ms.*cleanup=\d+ ms/m);
+    expect(message).toMatch(/^lines: .*setup screen=none/m);
+    expect(message).toContain("backend lines: INFO backend ready");
+  };
+
+  it("keeps the whole evidence when only the clean-up failed", async () => {
+    const { message } = await scenario({ e2e: { stopLeft: ["the container x"] } });
+    expect(message).toMatch(/^cleanup: .*the container x/);
+    whole(message);
+  });
+
+  it("keeps the whole evidence when the write-back fails after a pass", async () => {
+    const { test, message } = await scenario({ writeFails: true });
+    expect(test.status).toBe("fail");
+    expect(message).toMatch(/^cleanup: the network configuration was not written back.*writing the network configuration failed/);
+    whole(message);
+  });
+
+  it("adds a failed write-back to an earlier failure", async () => {
+    const { message } = await scenario({ writeFails: true, e2e: { claim: { status: 409 } } });
+    expect(message).toMatch(/^claim: .*answered 409/);
+    expect(message).toContain("the network configuration was not written back");
+    expect(message).toMatch(/^lines: /m);
   });
 
   it.each([

@@ -2,7 +2,7 @@
 // form's POST (AC-2 to AC-4, AC-7, AC-9).
 import { spawnSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer as createHttp } from "node:http";
 import { createServer as createHttps } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -51,7 +51,8 @@ describe("the rig's CA (AC-2)", () => {
 
     const out = join(home, "server");
     const files = await issueServerCert(realRun, dir, out, "127.0.0.1");
-    for (const f of [files.cert, files.key]) expect(statSync(f).mode & 0o777).toBe(0o600);
+    expect(readdirSync(out)).toEqual(expect.arrayContaining(["server.key", "server.pem"]));
+    for (const f of readdirSync(out)) expect(statSync(join(out, f)).mode & 0o777, f).toBe(0o600);
     const cert = new X509Certificate(readFileSync(files.cert));
     expect(cert.verify(new X509Certificate(readFileSync(committed)).publicKey)).toBe(true);
     expect(cert.checkIP("127.0.0.1")).toBe("127.0.0.1");

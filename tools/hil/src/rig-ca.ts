@@ -1,5 +1,6 @@
 // The rig's CA (spec 309 AC-2): a key kept on the runner's host, its public certificate committed as tools/hil/rig-ca.pem,
 // and the backend's server certificate each run issues from it. The key is never printed or copied.
+import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -67,7 +68,7 @@ export async function issueServerCert(run: Run, caDir: string, outDir: string, h
   await ok(run, ["req", "-new", "-key", key, "-subj", `/CN=${host}`, "-out", csr], "create the server certificate request");
   await ok(
     run,
-    ["x509", "-req", "-in", csr, "-CA", join(caDir, "ca.pem"), "-CAkey", join(caDir, "ca.key"), "-CAserial", join(outDir, "ca.srl"), "-CAcreateserial", "-days", "1", "-sha256", "-extfile", ext, "-out", cert],
+    ["x509", "-req", "-in", csr, "-CA", join(caDir, "ca.pem"), "-CAkey", join(caDir, "ca.key"), "-set_serial", `0x${randomBytes(16).toString("hex")}`, "-days", "1", "-sha256", "-extfile", ext, "-out", cert],
     "issue the server certificate",
   );
   chmodSync(cert, 0o600);
