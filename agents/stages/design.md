@@ -106,8 +106,6 @@ Every question is checked by an independent reviewer before it is sent; anything
 the three kinds comes back to you in `decide` mode.
 Commit your work before you return a question: it is kept, and your resumed run continues from it.
 
-Commit your work before you return a question: it is kept, and your resumed run continues from it.
-
 **Follow-up.** When the maintainer's answer is present but the reply asks for more detail
 or asks something back, do not guess: return `question` holding the follow-up, with
 `"follow_up": true` and `"reply_quote"` set to the words of the reply you are answering,
