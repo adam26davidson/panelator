@@ -296,7 +296,7 @@ AC-11 says.
 
 **Prompts and marks**
 
-- AC-14. Amended by [261-own-repository-read-is-not-first-contact](../261-own-repository-read-is-not-first-contact/spec.md) AC-1: a `404` or `403` on a repository under the maintainer's own account is asked about with a capability question carrying no `request`, and only another owner's repository with a `first_contact` request. **The stages are told.** `agents/stages/plan.md`, `implement.md`,
+- AC-14. Amended by [329-design-stage-is-told-the-app-token-reach](../329-design-stage-is-told-the-app-token-reach/spec.md) AC-1: agents/stages/design.md also carries the current token-reach paragraph. Amended by [261-own-repository-read-is-not-first-contact](../261-own-repository-read-is-not-first-contact/spec.md) AC-1: a `404` or `403` on a repository under the maintainer's own account is asked about with a capability question carrying no `request`, and only another owner's repository with a `first_contact` request. **The stages are told.** `agents/stages/plan.md`, `implement.md`,
   `fix.md`, `review.md` and `spec.md` carry one paragraph: the App's token
   reaches `adam26davidson/panelator` only; a `404` or `403` from `gh` or
   `git` on another repository means ask first, with a `first_contact`
