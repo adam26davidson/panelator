@@ -376,7 +376,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
   nonce, a signature, a claim code, a board name, the portal's password, or
   a network name, password or address entered in the portal.
 
-- AC-15. **Trust, and the configuration's rules** (amending spec 182 AC-1,
+- AC-15. Amended by [309-hil-claim-push-frame](../309-hil-claim-push-frame/spec.md) AC-1: an image built with `PANELATOR_EXTRA_CA_FILE` holds that one CA in its bundle beside the common list. **Trust, and the configuration's rules** (amending spec 182 AC-1,
   AC-2, AC-3 and AC-5). `ca` may be absent from NVS: spec 182 AC-2's check then
   returns the configuration with no CA, not `missing`, and the server's
   chain is verified against ESP-IDF's certificate bundle of common CAs

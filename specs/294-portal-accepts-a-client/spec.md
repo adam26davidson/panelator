@@ -276,7 +276,7 @@ portal-diag heap internal=<n> dma=<n> largest=<n>`) are spec 280's. *D* is
     `portal-screen` and `portal-join` share; `portal-screen` behaves as
     before.
 
-- AC-5. **The two requests.** Once joined, the harness reads the IPv4
+- AC-5. Amended by [309-hil-claim-push-frame](../309-hil-claim-push-frame/spec.md) AC-7: the test `provision-claim-push` also submits the form, with one `POST /`. **The two requests.** Once joined, the harness reads the IPv4
   address the portal interface holds (through `nmcli`), and, given it lies
   in `192.168.4.0/24`, makes two requests with Node's own HTTP client, each
   on a new TCP connection bound to that address, to the literal address
@@ -296,7 +296,7 @@ portal-diag heap internal=<n> dma=<n> largest=<n>`) are spec 280's. *D* is
 
 **The test**
 
-- AC-6. **`portal-join`, after `portal-screen`, the suite's last test**
+- AC-6. Amended by [309-hil-claim-push-frame](../309-hil-claim-push-frame/spec.md) AC-6: `provision-claim-push` follows `portal-join`, which is no longer the suite's last test. **`portal-join`, after `portal-screen`, the suite's last test**
   (amending spec 280 AC-9). It is skipped with a message, doing nothing to
   the board, when `portal-screen` did not pass or the run has no relay rig.
   Otherwise:
@@ -346,7 +346,7 @@ portal-diag heap internal=<n> dma=<n> largest=<n>`) are spec 280's. *D* is
 
 **Tests, the run and the documents**
 
-- AC-7. **Unit tests with the harness's fakes,** run by `pnpm test`: the
+- AC-7. Amended by [309-hil-claim-push-frame](../309-hil-claim-push-frame/spec.md) AC-11: `provision-claim-push` follows `portal-join`, which is no longer last in the suite's order. **Unit tests with the harness's fakes,** run by `pnpm test`: the
   parser of AC-1's line; the join that stays joined and its clean-up after
   each failing step; the two requests against a local server (the bound
   address, the literal host, each check of AC-5 failing in turn, a redirect
