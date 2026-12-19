@@ -1,4 +1,4 @@
-import type { ConsoleState, Metric } from "../src/shared/api/types.ts";
+import type { Blocked, ConsoleState, Metric } from "../src/shared/api/types.ts";
 
 export const NOW = Date.parse("2026-11-22T10:45:00Z");
 
@@ -339,3 +339,74 @@ export const noRunningStage = withStages(
   ["pending", "pending", "pending", "pending", "pending", "pending"],
   null,
 );
+
+const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
+
+/** Spec 314 AC-6: a path of 120 characters without a space. */
+export const LONG_PATH =
+  "tools/scheduler/test/fixtures/console/blocked-pull-requests/snapshots/paths-block-ended-while-all-slots-are-in-use.jsonl";
+
+const checkBlock: Blocked = {
+  issue: 92,
+  title: "Keep the last good widget frame",
+  track: "spec",
+  pr: 192,
+  since: at(180),
+  kind: "main_green",
+  waits_on: "test",
+  blocks: 2,
+};
+const pathsBlock: Blocked = {
+  issue: 95,
+  title: "Record why a block ended",
+  track: "issue",
+  pr: 196,
+  since: at(123),
+  kind: "paths",
+  waits_on: [
+    "tools/scheduler/src/console/state.ts",
+    LONG_PATH,
+    "tools/scheduler/test/console/blocked-records.test.ts",
+  ].join(", "),
+  blocks: 1,
+};
+const boardBlock: Blocked = {
+  issue: 103,
+  title: "Retry Wi-Fi after a timeout",
+  track: "design",
+  pr: 198,
+  since: at(43),
+  kind: "board",
+  waits_on: "test board",
+  blocks: 0,
+};
+
+/** Spec 314: one blocked PR of each kind, oldest first. */
+export const blockedThree: ConsoleState = { ...snapshot, blocked: [checkBlock, pathsBlock, boardBlock] };
+/** Spec 314 AC-5: more than three. */
+export const blockedFive: ConsoleState = {
+  ...snapshot,
+  blocked: [
+    checkBlock,
+    pathsBlock,
+    boardBlock,
+    { ...checkBlock, issue: 108, title: "Show the display preview at actual size", pr: 201, since: at(29), blocks: 1 },
+    { ...checkBlock, issue: 112, title: "Group reminders by issue", pr: 203, since: at(11) },
+  ],
+};
+/** Spec 314 AC-4: nothing running, an ended block, and a waiting one with an empty title. */
+export const blockedEndedIdle: ConsoleState = {
+  ...snapshot,
+  current: [],
+  blocked: [
+    {
+      ...pathsBlock,
+      since: at(1563),
+      waits_on: "tools/scheduler/src/console/state.ts, tools/scheduler/src/state/blocked.ts",
+      ended_at: at(5),
+    },
+    { ...checkBlock, title: "" },
+  ],
+};
+/** Spec 314 AC-2: the list is there and empty. */
+export const blockedNone: ConsoleState = { ...snapshot, blocked: [] };

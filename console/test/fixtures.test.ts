@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { validate } from "../../tools/scheduler/src/schema/validate.ts";
-import { emptySnapshot, fixAfterRedVerify, mergeAfterFix, noRunningStage, snapshot } from "./fixtures.ts";
+import {
+  blockedEndedIdle,
+  blockedFive,
+  blockedNone,
+  blockedThree,
+  emptySnapshot,
+  fixAfterRedVerify,
+  mergeAfterFix,
+  noRunningStage,
+  snapshot,
+} from "./fixtures.ts";
 
 // The app's types follow schemas/scheduler/console-state.json; the fixtures every screen test renders must satisfy it.
 describe("fixture snapshots", () => {
@@ -8,6 +18,10 @@ describe("fixture snapshots", () => {
     expect(validate("console-state", snapshot)).toEqual({ ok: true });
     expect(validate("console-state", emptySnapshot)).toEqual({ ok: true });
     for (const s of [fixAfterRedVerify, mergeAfterFix, noRunningStage])
+      expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+  it("with blocked PRs are valid console-state documents (spec 314)", () => {
+    for (const s of [blockedThree, blockedFive, blockedEndedIdle, blockedNone])
       expect(validate("console-state", s)).toEqual({ ok: true });
   });
 });
