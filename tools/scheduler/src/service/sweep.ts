@@ -11,7 +11,7 @@ import { listWorktrees } from "../runner/worktree.ts";
 import { readAgentState } from "../standing/state.ts";
 import { readClaim } from "../state/claims.ts";
 import { appendFindings } from "../state/findings.ts";
-import { readJsonFile } from "../state/json-file.ts";
+import { readJsonFile, StateFileError } from "../state/json-file.ts";
 import type { StatePaths } from "../state/paths.ts";
 
 /**
@@ -498,7 +498,13 @@ async function runAlarm(ep: AlarmEpisode, d: SweepDeps): Promise<void> {
 export async function sweepVolumes(d: SweepDeps): Promise<void> {
   const now = d.now();
   const read = d.freeSpace ?? statfsFreeSpace;
-  const previous = await readDiskSweep(d.paths);
+  // Spec 328 AC-1: the report is the sweep's own, so an unreadable one is rebuilt as a missing one is; the alarm's
+  // progress is in `memory`, not lost with it.
+  const previous = await readDiskSweep(d.paths).catch((e: unknown) => {
+    if (!(e instanceof StateFileError)) throw e;
+    d.log({ kind: "state-file-unreadable", file: e.file, error: e.message });
+    return null;
+  });
   const due = !previous || now.getTime() - Date.parse(previous.last_at) >= SWEEP_INTERVAL_MS;
   const ctxBase: Omit<ActionContext, "onSweep"> = {
     paths: d.paths, parameters: d.parameters as ParameterStore, log: new ActionLog(d.paths.actionsLog, d.paths),
