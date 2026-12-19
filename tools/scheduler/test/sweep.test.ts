@@ -472,9 +472,97 @@ describe("sweepVolumes", () => {
     put(join(w.tmp, `${PREFIX}old`)); age(join(w.tmp, `${PREFIX}old`), 180);
     space = { ...ample(w), [w.tmp]: { bytes: 20 * 2 ** 30, inodes: 50_000 } };
     await w.step();
-    expect(w.logs.map((l) => l.kind)).toEqual(["disk-sweep-urgent", "disk-sweep"]);
+    expect(w.logs.map((l) => l.kind)).toEqual(["disk-sweep-urgent", "disk-sweep", "disk-sweep-holders"]);
     expect(w.notes).toEqual([]);
     expect(w.events).toEqual([]);
+  });
+
+  const short = (w: { tmp: string; paths: StatePaths }, free: Partial<FreeSpace> = {}): Space => ({ ...ample(w), [w.tmp]: { bytes: 2 ** 30, inodes: 1_000_000, ...free } });
+  const spellLines = (logs: Record<string, unknown>[]) => logs.filter((l) => l.kind === "disk-sweep-holders");
+
+  it("measures a low spell once, when it starts, and again for the next spell (spec 323 AC-5)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    put(join(w.tmp, "claude-1000"));
+    space = short(w);
+    for (let i = 0; i < 3; i++) { await w.step(); w.advance(60_000); }
+    expect(spellLines(w.logs)).toHaveLength(1);
+    expect(Object.keys(spellLines(w.logs)[0])).toEqual(["kind", "path", "free_bytes", "free_inodes", "usage", "holders"]);
+    expect((await readDiskSweep(w.paths))?.volumes[0]).toMatchObject({ low_since: NOW.toISOString(), holders: [{ name: "claude-1000" }], usage: { at: NOW.toISOString() } });
+    expect((await readDiskSweep(w.paths))?.volumes[1]).toMatchObject({ largest: [], files: expect.any(Array) });
+    expect(w.notes).toEqual([]);
+    expect(w.events).toEqual([]);
+    space = ample(w);
+    await w.step();
+    expect((await readDiskSweep(w.paths))?.volumes[0].low_since).toBeUndefined();
+    w.advance(60_000);
+    space = short(w);
+    await w.step();
+    expect(spellLines(w.logs)).toHaveLength(2);
+  });
+
+  it("does not start the spell again when disk-sweep.json cannot be written (spec 323 AC-5)", async () => {
+    const { installEnospc } = await import("./helpers/enospc-fs.mjs");
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    space = short(w);
+    const sw = installEnospc(w.paths.root);
+    try {
+      for (let i = 0; i < 3; i++) { await w.step().catch(() => {}); w.advance(60_000); }
+      expect(await readDiskSweep(w.paths)).toBeNull();
+      expect(spellLines(w.logs)).toHaveLength(1);
+    } finally { sw.restore(); }
+  });
+
+  it("writes no holders line when the alarm is raised on that tick, nor when the urgent sweep lifts the volume (spec 323 AC-5)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    space = short(w, { bytes: 100 * 2 ** 20 });
+    await w.step();
+    expect(w.logs.map((l) => l.kind)).toEqual(["disk-sweep-urgent", "disk-sweep-alarm"]);
+    const lifted = await tickWorld(() => space);
+    let reads = 0;
+    space = short(lifted);
+    const low = space[lifted.tmp];
+    Object.defineProperty(space, lifted.tmp, { get: () => (reads++ === 0 ? low : ample(lifted)[lifted.tmp]) });
+    await lifted.step();
+    expect(lifted.logs.map((l) => l.kind)).toEqual(["disk-sweep-urgent"]);
+    expect((await readDiskSweep(lifted.paths))?.volumes[0].low_since).toBeUndefined();
+  });
+
+  it("says where the bytes are in the alarm's line, event, message and finding, and removes nothing (spec 323 AC-6)", async () => {
+    const MiB = 2 ** 20, GiB = 2 ** 30;
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const on = (bytes: number, used: number): Space => ({ [w.tmp]: { bytes: 20 * GiB, inodes: 1_000_000 }, [w.paths.root]: { bytes, inodes: 1_000_000, used } });
+    space = on(20 * GiB, 100 * GiB);
+    await w.step();
+    const wt = w.worktree(7, false);
+    await writeClaim(w.paths, { issue: 7, state: initialChainState(7), worktree: wt, started_at: NOW.toISOString(), last_activity_at: NOW.toISOString(), run_id: "7-implement-1-x" });
+    const target = cargoTarget(join(wt, "backend"), 600);
+    big(join(target, "debug", "deps", "lib.rlib"), 8 * MiB);
+    big(join(w.paths.runs, "r1", "out.log"), 4 * MiB);
+    space = on(100 * MiB, 101 * GiB);
+    w.advance(60_000);
+    await w.step();
+    const line = w.logs.find((l) => l.kind === "disk-sweep-alarm") as Record<string, any>;
+    expect(Object.keys(line)).toEqual(["kind", "path", "free_bytes", "free_inodes", "removed", "usage", "holders", "largest", "files"]);
+    expect(line.removed).toBe(0);
+    expect(existsSync(target)).toBe(true);
+    const rise = GiB - line.usage.change.walked_bytes;
+    const evidence = JSON.parse(readFileSync(w.paths.findingsQueue, "utf8").trim()).finding.evidence as string;
+    for (const record of [line, w.events[0].payload as Record<string, any>]) {
+      expect(record.largest).toContainEqual(expect.objectContaining({ name: "worktrees/issue-7/backend/target", held: "running" }));
+      expect(record.files).toContainEqual(expect.objectContaining({ name: "runs/r1/out.log" }));
+      expect(record.usage.change).toMatchObject({ since: NOW.toISOString(), elsewhere_bytes: rise });
+    }
+    for (const text of [w.notes[0].text, evidence]) {
+      expect(text).toMatch(/`worktrees\/issue-7\/backend\/target` \(8 MiB, held: running\)/);
+      expect(text).toContain("`runs/r1/out.log` (4 MiB)");
+      expect(text).toContain("Used elsewhere on the volume: ");
+      expect(text).toContain(`elsewhere on the volume +${Math.floor(rise / MiB)} MiB.`);
+      expect(text).toContain(`Change since ${NOW.toISOString()}: free space -`);
+    }
   });
 
   it("judges a volume with no inodes on bytes only, and skips one whose space cannot be read", async () => {

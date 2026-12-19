@@ -391,8 +391,6 @@ export async function measure(volume: string, free: FreeSpace, previous: Usage |
   return measurement;
 }
 
-export const holderText = (h: Holder): string => `${h.name} (${h.cut ? ">=" : ""}${h.inodes} inodes, mtime ${h.mtime})`;
-
 export async function readDiskSweep(paths: StatePaths): Promise<DiskSweep | null> {
   return readJsonFile<DiskSweep>(paths.diskSweep);
 }
@@ -426,9 +424,33 @@ export interface SweepDeps extends ListDeps {
 
 type AlarmPart = "notify" | "log" | "finding" | "alarm";
 /** What one episode's alarm has done, and the values it was built from. */
-interface AlarmEpisode { since: string; done: Set<AlarmPart>; path: string; free_bytes: number; free_inodes: number | null; removed: number; freed: number; numbers: string; held: string; holders: Holder[] }
-export type SweepMemory = Map<string, AlarmEpisode>;
+interface AlarmEpisode { since: string; done: Set<AlarmPart>; path: string; free_bytes: number; free_inodes: number | null; removed: number; freed: number; numbers: string; breakdown: string; measured: Partial<Measurement> }
+/** `low` is the start of the volume's low spell (spec 323 AC-5), null when it has none, absent until this process judged it. */
+export type SweepMemory = Map<string, { episode?: AlarmEpisode; low?: string | null }>;
 export const newSweepMemory = (): SweepMemory => new Map();
+
+const mib = (b: number): number => Math.floor(b / 2 ** 20);
+const signedMib = (b: number): string => `${b < 0 ? "-" : "+"}${mib(Math.abs(b))} MiB`;
+/** A name in a code span: the finding becomes a public issue, and a path such as `node_modules/@scope` must mention nobody. */
+const code = (name: string): string => `\`${name.replace(/[`\p{Cc}]/gu, "?")}\``;
+
+/** Spec 323 AC-6: where the bytes are, as the notification and the finding say it. What the measurement lacks is left out. */
+function breakdownText({ holders = [], largest, files, usage }: Partial<Measurement>): string {
+  const atLeast = (cut?: true) => (cut ? ">=" : "");
+  const text = [`Largest holders: ${holders.map((h) => `${code(h.name)} (${atLeast(h.cut)}${mib(h.bytes)} MiB, ${atLeast(h.cut)}${h.inodes} inodes, mtime ${h.mtime})`).join("; ") || "none found"}.`];
+  if (largest?.length) text.push(`Largest parts: ${largest.map((p) => `${code(p.name)} (${atLeast(p.cut)}${mib(p.bytes)} MiB${p.held ? `, held: ${p.held}` : ""})`).join("; ")}.`);
+  if (files?.length) text.push(`Largest files: ${files.map((f) => `${code(f.name)} (${mib(f.bytes)} MiB)`).join("; ")}.`);
+  if (usage?.elsewhere_bytes !== undefined) text.push(`Used elsewhere on the volume: ${usage.cut ? "at most " : ""}${mib(usage.elsewhere_bytes)} MiB.`);
+  const change = usage?.change;
+  if (change) {
+    const elsewhere = change.elsewhere_bytes === undefined ? "" : `, elsewhere on the volume ${signedMib(change.elsewhere_bytes)}`;
+    text.push(`Change since ${change.since}: free space ${signedMib(change.free_bytes)}, checked directory ${signedMib(change.walked_bytes)}${elsewhere}.`);
+  }
+  return text.join(" ");
+}
+
+/** The measurement's fields of a log line or payload, `usage` first, so a line that is cut still has it. */
+const measuredFields = ({ usage, holders, largest, files }: Partial<Measurement>) => ({ usage, holders, ...(largest ? { largest } : {}), ...(files ? { files } : {}) });
 
 /**
  * The alarm of spec 064 AC-2 as amended by spec 114 AC-4: the notification first, then the log line, the finding and
@@ -440,18 +462,18 @@ async function runAlarm(ep: AlarmEpisode, d: SweepDeps): Promise<void> {
     ["notify", async () => {
       await d.notifier.notify({
         issue: 0, gate: "infra", label: "disk_full",
-        text: `Host volume ${ep.path} is low after the sweep: ${ep.numbers}. The sweep removed ${ep.removed} entries and freed ${ep.freed} inodes. Largest holders: ${ep.held}.`,
+        text: `Host volume ${ep.path} is low after the sweep: ${ep.numbers}. The sweep removed ${ep.removed} entries and freed ${ep.freed} inodes. ${ep.breakdown}`,
       });
     }],
-    ["log", async () => { d.log({ kind: "disk-sweep-alarm", path: ep.path, free_bytes: ep.free_bytes, free_inodes: ep.free_inodes, removed: ep.removed, holders: ep.holders }); }],
+    ["log", async () => { d.log({ kind: "disk-sweep-alarm", path: ep.path, free_bytes: ep.free_bytes, free_inodes: ep.free_inodes, removed: ep.removed, ...measuredFields(ep.measured) }); }],
     ["finding", async () => {
       await appendFindings(d.paths, { issue: 0, stage: "scheduler", run_id: "disk-sweep", timestamp: ep.since }, [{
         what: "host volume low after sweep", where: ep.path,
-        evidence: `${ep.path} has ${ep.numbers} after the sweep removed ${ep.removed} entries (${ep.freed} inodes). Largest holders: ${ep.held}.`,
+        evidence: `${ep.path} has ${ep.numbers} after the sweep removed ${ep.removed} entries (${ep.freed} inodes). ${ep.breakdown}`,
         noticed_how: "scheduler disk sweep", stops_pipeline: true,
       }]);
     }],
-    ["alarm", async () => { await d.emitEvent?.("infra_alarm", { kind: "disk_full", path: ep.path, since: ep.since, free_bytes: ep.free_bytes, free_inodes: ep.free_inodes, removed: ep.removed, holders: ep.holders }); }],
+    ["alarm", async () => { await d.emitEvent?.("infra_alarm", { kind: "disk_full", path: ep.path, since: ep.since, free_bytes: ep.free_bytes, free_inodes: ep.free_inodes, removed: ep.removed, ...measuredFields(ep.measured) }); }],
   ];
   for (const [name, run] of parts) {
     if (ep.done.has(name)) continue;
@@ -466,12 +488,10 @@ async function runAlarm(ep: AlarmEpisode, d: SweepDeps): Promise<void> {
   }
 }
 
-const mib = (b: number): number => Math.floor(b / 2 ** 20);
-
 /**
  * The tick step of spec 064 AC-1 and AC-2: measure each checked volume, remove the stale leftovers (urgently under the
  * sweep floors, hourly otherwise) as `sweep_volume` actions, and alarm once per episode when a volume stays under a
- * launch floor. Throws after all volumes are done when a sweep failed.
+ * launch floor. A volume is measured hourly, when a low spell starts and when the alarm is raised (spec 323 AC-5). Throws after all volumes are done when a sweep failed.
  */
 export async function sweepVolumes(d: SweepDeps): Promise<void> {
   const now = d.now();
@@ -504,13 +524,12 @@ export async function sweepVolumes(d: SweepDeps): Promise<void> {
     }
     let result: SweepResult | null = null;
     let swept = false;
-    let measured = false;
     if (underSweepFloor(free)) {
       d.log({ kind: "disk-sweep-urgent", path, free_bytes: free.bytes, free_inodes: free.inodes });
       const r = await request(path, "urgent", `volume ${path} has ${mib(free.bytes)} MiB and ${free.inodes ?? "unknown"} inodes free, under the sweep floors`).catch((e) => ({ result: null, error: String(e) }));
       result = r.result;
       if (r.error) errors.push(r.error);
-      swept = measured = urgent = true;
+      swept = urgent = true;
       try {
         free = await read(path);
       } catch (e) {
@@ -536,30 +555,36 @@ export async function sweepVolumes(d: SweepDeps): Promise<void> {
       holders: prev?.holders ?? [],
     };
     if (prev?.episode) report.episode = prev.episode;
+    const known = memory.get(path) ?? {};
+    memory.set(path, known);
+    if (!report.episode && known.episode) report.episode = { since: known.episode.since, alarmed: true };
     const over = underLaunchFloor(free);
-    const known = memory.get(path);
-    if (!report.episode && known) report.episode = { since: known.since, alarmed: true };
-    if (over && !report.episode?.alarmed) {
-      report.holders = (await measure(path, free, prev?.usage, d).catch(() => null))?.holders ?? report.holders;
+    const raise = over && !report.episode?.alarmed;
+    // What this process knows wins over a report it could not rewrite; a restarted process takes the report's.
+    const recorded = known.low === undefined ? prev?.low_since ?? null : known.low;
+    known.low = underSweepFloor(free) ? recorded ?? now.toISOString() : null;
+    if (known.low) report.low_since = known.low;
+    if (known.low !== (prev?.low_since ?? null)) changed = true;
+    const spellStarts = recorded === null && known.low !== null;
+    const taken = raise || spellStarts || due ? await measure(path, free, prev?.usage, { ...d, now: () => now }).catch(() => null) : null;
+    const kept: Partial<Measurement> = taken ?? { holders: report.holders, largest: prev?.largest, files: prev?.files, usage: prev?.usage };
+    Object.assign(report, measuredFields(kept));
+    if (spellStarts && !raise && taken) d.log({ kind: "disk-sweep-holders", path, free_bytes: free.bytes, free_inodes: free.inodes, ...measuredFields(taken) });
+    if (raise) {
       const since = now.toISOString();
       report.episode = { since, alarmed: true };
       changed = true;
       const numbers = `${mib(free.bytes)} MiB and ${free.inodes ?? "unknown"} free inodes`;
-      const held = report.holders.map(holderText).join("; ") || "none found";
-      const ep: AlarmEpisode = { since, done: new Set(), path, free_bytes: free.bytes, free_inodes: free.inodes, removed: report.removed, freed: report.freed_inodes, numbers, held, holders: report.holders };
-      memory.set(path, ep);
-      await runAlarm(ep, d);
+      known.episode = { since, done: new Set(), path, free_bytes: free.bytes, free_inodes: free.inodes, removed: report.removed, freed: report.freed_inodes, numbers, breakdown: breakdownText(kept), measured: kept };
+      await runAlarm(known.episode, d);
     } else if (!over && report.episode) {
-      const ep = memory.get(path);
-      if (ep) await runAlarm(ep, d);
-      memory.delete(path);
+      if (known.episode) await runAlarm(known.episode, d);
+      delete known.episode;
       d.log({ kind: "disk-sweep-recovered", path, since: report.episode.since });
       delete report.episode;
       changed = true;
-    } else if (over && known) {
-      await runAlarm(known, d);
-    } else if (swept && !measured && due) {
-      report.holders = (await measure(path, free, prev?.usage, d).catch(() => null))?.holders ?? report.holders;
+    } else if (over && known.episode) {
+      await runAlarm(known.episode, d);
     }
     reports.push(report);
   }
