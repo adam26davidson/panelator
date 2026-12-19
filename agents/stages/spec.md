@@ -55,6 +55,54 @@ ask a question this list already answers. A capability answer reports what the m
 check that it still holds (the branch exists, the access works) before relying on it.
 The question check sent this back for you to decide: {{decide_input}}
 
+Every file, directory and spec that the issue's title and body name and that exists in this
+issue's worktree:
+{{cited_paths}}
+This list was found mechanically: it can hold a path that does not matter and miss one the
+issue words differently. And this is the whole list of sensitive paths:
+{{sensitive_globs}}
+In a glob, `dir/` matches everything under `dir`, `*` matches within a segment and `**`
+across segments. With the paragraph "Sensitive paths in section 4" below, this list is all
+the spec needs to name the sensitive files in its interfaces and files section, so the run
+does not open `agents/sensitive-paths.txt`, or the scheduler's scope gate or spec parser, to
+learn how the section is read.
+
+**Start from the cited files.** Begin with the cited files the fix concerns, opening them
+together in the first turn. The byte counts say what opening a file whole costs; in a large
+file, such as a spec the issue names for one criterion, search for the criterion or the name
+and read that range. Then make the searches for the tests that pin the change, as the
+paragraph on them asks.
+
+**The number is settled.** The spec number and the ADR number this prompt gives are reserved
+for this run and free on `main` and in open pull requests (ADR 0011), so the run lists neither
+`specs/` nor `docs/decisions/` nor the open pull requests to check them. Find the directory of
+a spec the first list does not hold by its number, as `ls -d specs/NNN-*`, not by listing
+`specs/`.
+
+**The form of a spec is in this prompt.** The paragraphs here on the field set, the marks, the
+sensitive paths, the correction track and a design's breakdown, with the profile text above,
+hold everything about a spec's form. So the run opens neither `specs/README.md`, nor the specs
+that define the form (001 section 10, 039, 196 and 200), nor another spec as a model of the
+form; another spec is opened for what it asks. This takes precedence over the profile text's
+pointer to `specs/README.md` and spec 001 section 10. Three more rules of the form:
+
+- a bug, debt, dependency or tooling spec may name a top design as its parent directly;
+- a spec that would contradict its parent is a change to the parent first;
+- the UI design section of a `web-ui` or `widget` spec that needs a design decision holds the
+  line `Screens: <name>, <name>`, naming each screen, and the flow diagram, the artifact for
+  each screen and state (a catalogue story or a token prototype in `design/`, which the design
+  stage renders), the component mapping and the interaction notes.
+
+**The parent's Children line.** Add the spec's bullet to the parent's `## Children` without
+printing the section, which is long in the top designs: find the heading's line with a search,
+read only the section's last bullets (or, for a planned child, the lines of its own planned
+bullet), and write the bullet in their form.
+
+None of the above limits the run's judgement. A file that the spec's change touches, or that a
+criterion names, is read wherever it lies, `specs/README.md`, the list of sensitive paths, the
+scheduler's sources and the stage prompts included. Nothing here changes the search for the
+tests that pin a change, what may be returned as a question, or the correction track.
+
 **What to do in each mode.**
 
 - `write`: write or complete the spec named by the problem above ({{spec_problem}}). If the
