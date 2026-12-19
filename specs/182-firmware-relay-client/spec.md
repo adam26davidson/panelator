@@ -128,7 +128,7 @@ AC-17 on the runner.
   with that key. Host tests cover every rule above, URLs at each length
   limit, and a CA of 3999 bytes (valid) and of 4000 bytes (`invalid` with
   key `ca`). *(agent's call)*
-- AC-3. Amended by [235-firmware-provisioning](../235-firmware-provisioning/spec.md) AC-6 and AC-15: with `missing` or `invalid` the board starts its captive portal instead of no networking, and prints the net line again once the portal has saved a configuration; `config=ok` gains `trust=<ca|bundle>` at its end. **The net line.** Once per boot, when networking is to start (AC-9),
+- AC-3. Amended by [309-hil-claim-push-frame](../309-hil-claim-push-frame/spec.md) AC-14: `up_rate` is the rate in force, 0 given `trust=bundle`. Amended by [235-firmware-provisioning](../235-firmware-provisioning/spec.md) AC-6 and AC-15: with `missing` or `invalid` the board starts its captive portal instead of no networking, and prints the net line again once the portal has saved a configuration; `config=ok` gains `trust=<ca|bundle>` at its end. **The net line.** Once per boot, when networking is to start (AC-9),
   the firmware prints exactly one line, a portable text:
   - `panelator net config=ok host=<host> port=<n> path=<path> up_rate=<n> up_size=<n> max_down=<n>`,
     or
@@ -203,7 +203,7 @@ AC-17 on the runner.
   2^31, and the reset.
 - AC-7. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-5 and AC-6: the first frame of every connection is the hello, the filler's default rate is 0, a received frame is decoded as a backend message, and the receive buffer is PSRAM's with `max_down` 65536 by default. **The traffic: filler up, well-formed CBOR down, never
   interpreted.** While the connection is up:
-  - *Up.* The relay task sends one binary frame every `1/up_rate` seconds
+  - *Up.* Amended by [309-hil-claim-push-frame](../309-hil-claim-push-frame/spec.md) AC-14: given `trust=bundle` no filler is sent, whatever rate was built. The relay task sends one binary frame every `1/up_rate` seconds
     on the deadline grid of spec 123 AC-9's pacing rule (a frame whose
     deadline has passed while a send was blocked is skipped, never sent in
     a burst), each a CBOR definite-length byte string of `up_size` filler

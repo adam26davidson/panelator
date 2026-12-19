@@ -6,11 +6,15 @@ Status: written 2026-12-19 for issue #1222, the planned child
 (delivery-system design section 11). It marks as amended
 [235-firmware-provisioning](../235-firmware-provisioning/spec.md) AC-15 (by
 AC-1 here), [280-hil-portal-screen](../280-hil-portal-screen/spec.md) AC-10
-(by AC-5 here) and
+(by AC-5 here),
 [294-portal-accepts-a-client](../294-portal-accepts-a-client/spec.md) AC-5
-(by AC-7 here), AC-6 (by AC-6 here) and AC-7 (by AC-11 here). The three specs
-are built (issues #444, #1220 and #1221 closed), so the marks are plain and
-this spec's build carries them out.
+(by AC-7 here), AC-6 (by AC-6 here) and AC-7 (by AC-11 here),
+[224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-5 (by
+AC-14 here) and
+[182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-3 and
+AC-7's paragraph "Up" (by AC-14 here). The five specs are built (issues #444,
+#1220, #1221, #440 and #433 closed), so the marks are plain and this spec's
+build carries them out.
 Class: product. Domain: firmware (sensitive paths: section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
@@ -40,7 +44,9 @@ mode, the email login);
 [spec 242](../242-screen-scene-shared-vectors/spec.md) (the screen-to-scene
 vectors); [spec 247](../247-firmware-board-time/spec.md) (the board's clock,
 certificate dates); [spec 182](../182-firmware-relay-client/spec.md) (the
-rig's network file).
+rig's network file, the uplink filler);
+[spec 224](../224-firmware-screen-config/spec.md) (the hello, the filler as a
+build option, the rig's load).
 
 ## 1. Goal
 
@@ -56,6 +62,8 @@ for the same screen and time. The first full run is written up in
 `dev-logs/`. When this is built, milestone 3's proof is done.
 
 The test changes no product behaviour: what this spec adds is test equipment.
+Its one change of firmware source (AC-14) concerns the measurement filler,
+which the default image never sends.
 
 **No panel is attached** (README section 2 of the split,
 hardware/status.yaml). "The board's frame" is the frame the firmware
@@ -75,12 +83,18 @@ section 5:
 - the backend starts before the board is reset (AC-6), and the database
   password is on no command line (AC-4);
 - the six-hourly run is not said to run this test: it flashes nothing
-  (section 2).
+  (section 2);
+- the test image sends its measurement filler only where the stub is the
+  peer: the backend closes a connection on the first such frame, and the
+  claim code goes with the connection (AC-14).
 
 ## 2. Out of scope
 
 - **Fixing what the test finds** in the firmware, the backend or anything
-  else outside this spec's code (AC-10).
+  else outside this spec's code (AC-10). The filler of AC-14 is this spec's.
+- **What the backend does with a frame that is no message.** It closes with
+  1007 (spec 217 AC-11), and a claim code lives as long as its connection
+  (spec 232 AC-7). Both stay: AC-14 changes what the test image sends.
 - **`portal-screen` and `portal-join`.** Their steps, messages and outcomes
   are as they are; `portal-join`'s steps become helpers the new test shares.
 - **Driving the web app's pages.** The test claims and pushes through the
@@ -121,8 +135,8 @@ written again.
   option). Given a value that names no file, a file over 2048 bytes, not
   exactly one certificate, or one that is not a CA, then the script refuses
   it before the build, naming the variable. Unset or empty, the bundle is the
-  common list alone, and the sdkconfig and the image are what they are
-  without this spec; no Kconfig option of this firmware's is added.
+  common list alone, and the sdkconfig is what it is without this spec; no
+  Kconfig option of this firmware's is added.
 
 - AC-2. **The rig's CA** (taken over from spec 246 AC-2).
   - `pnpm -F @panelator/hil run rig-ca` creates, when it is absent,
@@ -249,7 +263,7 @@ written again.
     AC-8: it says the board is connected and holds no form (a refused
     submission is answered 200 with the form again);
   - (b) within `portal` seconds the board prints `portal state=done`, then a
-    net line `config=ok` ending `trust=bundle`.
+    net line `config=ok` with `up_rate=0` (AC-14), ending `trust=bundle`.
 
   A failure says `answer=<status|none>`, whether the page held a form, and
   the portal's state lines since the request, a `join-failed` reason
@@ -283,8 +297,9 @@ written again.
     /api/v0/boards/{board}/screens`) and applies it with its revision (`POST
     /api/v0/boards/{board}/screens/{screen}/apply`). Within `screen_apply`
     seconds the board prints `screen source=push state=applied` and `setup
-    screen=none`, and a status line then says `setup=none` and
-    `screen=config`.
+    screen=none`, and a status line then says `setup=none`,
+    `screen=config` and `tx=0`: since its boot into the portal the board has
+    sent no filler (AC-14).
   - `frame`: two seconds later a frame dump has `setup=none` and the board's
     panel as its size. The harness writes the scene the screen maps to (the
     mapping of spec 242's vectors), with the board's panel, `start_unix_ms`
@@ -299,7 +314,8 @@ written again.
   publishes neither.
 
 - AC-10. **Whose defect a failed step is.** Given a step fails because of
-  this spec's code (AC-1 to AC-9, the workflow), it is corrected here. Given
+  this spec's code (AC-1 to AC-9, AC-14, the workflow), it is corrected here;
+  a connection the backend closes on a filler frame is such a failure. Given
   it fails because of a defect elsewhere, the implementation reports a
   finding with the step, the run's id and its lines, naming the owner below.
   It does not correct that code, does not relax, skip or retry the step to
@@ -353,7 +369,14 @@ written again.
     message, each skip, and the clean-up and the write-back after every
     outcome; `portal-join`'s tests pass with its assertions unchanged but for
     its place;
-  - the options of AC-5 (all, none, some), and the workflow's facts of AC-5.
+  - the options of AC-5 (all, none, some), and the workflow's facts of AC-5;
+  - the filler's rate (AC-14): the firmware's host tests (run by
+    `firmware/scripts/check-host.sh`, not by `pnpm test`), for each trust and
+    the built rates 0, 5 and 100; and, in `pnpm test`, a static test that the
+    firmware's sources read `CONFIG_PANELATOR_RELAY_UP_RATE` in one place, in
+    `relay.c`, and that the value read there is used only as the argument of
+    AC-14's function. The assertions that the workflow sets the
+    rate to 5 and that `board.json` expects 5 stay as they are.
 
   A test fails if any published text of a run, passing or failing (the check
   run's text, `hil-result.json`, the console log it carries), holds a dump's
@@ -383,7 +406,33 @@ written again.
   test with its steps, how to read its message, and where the two frames are
   kept; and it no longer calls `portal-join` the suite's last test.
   `firmware/README.md` gains `PANELATOR_EXTRA_CA_FILE` beside the other
-  variables of `build.sh`, with what a test image then trusts.
+  variables of `build.sh`, with what a test image then trusts. Where either
+  file describes the filler or the rig's rate of 5, it gains AC-14's rule:
+  sent only to a backend verified against a written `ca`, and `up_rate` in
+  the net line is the rate in force.
+
+**The filler goes to the stub only**
+
+- AC-14. **No filler on a connection trusted by the bundle** (amending spec
+  182 AC-3 and AC-7 and spec 224 AC-5) *(agent's call)*. The rate in force is
+  a portable function of the configuration's trust and the built
+  `PANELATOR_RELAY_UP_RATE`: the built rate given `trust=ca`, 0 given
+  `trust=bundle`. The relay task takes it from the configuration it last
+  loaded, so a configuration the portal has just saved counts without a
+  restart. Then:
+  - given `trust=bundle`, whatever rate was built, the board sends no filler
+    on any connection: after the hello it sends only messages and control
+    frames, `tx`, `tx_bytes` and `tx_skipped` do not rise, and its wait for
+    incoming data is the one a built rate of 0 gives;
+  - given `trust=ca`, the filler is what spec 182 AC-7 and spec 224 AC-5 say,
+    at the built rate;
+  - the net line's `up_rate` is the rate in force.
+
+  The `hil` workflow still builds with `PANELATOR_RELAY_UP_RATE=5` and
+  `board.json`'s `relay.up_rate` is still 5 (spec 224 AC-18 (b), unchanged).
+  The harness's network configuration always holds the stub's `ca`, so every
+  earlier test that has a stub as its peer keeps its load and its limits. An
+  image built with rate 0, the default, behaves as before under either trust.
 
 ## 4. Interfaces and files
 
@@ -414,14 +463,28 @@ by a glob of agents/sensitive-paths.txt):
   (each test's place counted from the suite's end);
   `tools/hil/test/portal-publication.test.ts` (AC-11's list of what no
   published text holds); `tools/hil/test/cli.test.ts` (the options);
+  `tools/hil/test/firmware-net.test.ts` (it gains AC-11's static test of the
+  filler's rate);
   and `tools/hil/test/fakes.ts` (the board's lines of the new test).
 - `.github/workflows/hil.yml`: AC-5.
+- `firmware/main/relay.c`: AC-14, the rate in force in place of the built one
+  in the session's loop and in the net line; nothing else of it changes.
+- `firmware/components/panelator_core/pc_net.c` and
+  `firmware/components/panelator_core/include/pc_net.h`: AC-14's function,
+  beside the one that gives the trust.
 
 Other files:
 
+- `firmware/test/host/test_provisioning.c`: AC-14's host tests, beside those
+  of the trust. No assertion of the host tests becomes false: they give the
+  net line's formatter its rate.
+- `firmware/main/Kconfig.projbuild`: a help text for
+  PANELATOR_RELAY_UP_RATE with AC-14's rule; its default and range stay.
 - `firmware/scripts/build.sh` (AC-1); `firmware/README.md`,
   `tools/README.md` (AC-13); a new dev-log under `dev-logs/` (AC-12).
-- `specs/235-firmware-provisioning/spec.md`,
+- `specs/182-firmware-relay-client/spec.md`,
+  `specs/224-firmware-screen-config/spec.md`,
+  `specs/235-firmware-provisioning/spec.md`,
   `specs/280-hil-portal-screen/spec.md` and
   `specs/294-portal-accepts-a-client/spec.md`: the marks only, in this spec's
   PR.
@@ -449,8 +512,11 @@ Commands, outbound calls and listeners (security review's list):
   only. The test image and the last-good image of the rig trust that CA; no
   release is built with the variable.
 
-No file under backend/, web/, widgets/, sdk/ or schemas/ changes, nor any
-firmware source: in firmware/ only the build script and the README do.
+No file under backend/, web/, widgets/, sdk/ or schemas/ changes. In
+firmware/ only the files named above do: the build script, the README, and
+for AC-14 the relay client, the portable function with its header and host
+test, and the option's help text. Any other change of firmware source is a
+defect elsewhere and falls under AC-10.
 
 ## 5. Design notes *(agent's calls)*
 
@@ -489,6 +555,20 @@ firmware source: in firmware/ only the build script and the README do.
   outside party. With the rig's CA added, the board takes the product's path
   (`trust=bundle`, the host checked against the certificate's names), and
   only the test image trusts it.
+- **The filler stops where the trust is the bundle.** The test image is built
+  with a filler rate of 5 (spec 224 AC-18), so 200 ms after its hello the
+  board would send the backend a CBOR byte string. The backend refuses it as
+  `shape` and closes with 1007, and the claim code is void, while a dump of
+  the code's screen alone takes about 2.8 seconds at the console's 115200
+  baud. The claim could never succeed. The trust is what tells the two peers
+  apart without a new setting: the harness writes the stub's `ca`, and the
+  portal's save erases it. Set aside: a rate of 0 for the whole image, which
+  takes away the load the stub's tests and `spike-load` judge under; a second
+  image flashed for this test, which costs a build and a flash and proves a
+  different image from the one the other tests ran; and a backend that
+  ignores such frames, which changes the product's protocol for the sake of
+  the test equipment. An image someone builds with a rate above 0 and points
+  at a backend by a written `ca` still has its connection closed, as today.
 - **The certificate's day.** The board has no clock on its first connection
   and checks no dates (spec 247 AC-9); the backend then sends it the laptop's
   time, so a reconnection checks a certificate that the same clock dated
@@ -507,7 +587,12 @@ firmware source: in firmware/ only the build script and the README do.
 
 ## 6. Verification
 
-- `pnpm test` passes, with the unit tests of AC-11.
+- `pnpm test` passes, with the unit tests of AC-11; the firmware's host
+  tests, AC-14's among them, pass in CI's job `firmware-host`, which the
+  required `test` check needs.
+- On the rig, AC-7 (b)'s `up_rate=0` and AC-9's `tx=0` show that the backend
+  was sent no filler, and the earlier relay tests and `spike-load`, which
+  require `tx` to rise at 5 a second, that the stub still is.
 - `firmware/scripts/build.sh` without the variable builds the sdkconfig it
   builds on `main`; with `tools/hil/rig-ca.pem` it builds an image whose
   bundle holds the rig's CA; each bad value of AC-1 is refused before the

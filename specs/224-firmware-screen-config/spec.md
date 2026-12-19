@@ -196,7 +196,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   seed) do too, none reading outside its buffer. These are the firmware's
   relay round-trip tests of product spec 13.
 
-- AC-5. **The hello.** A portable encoder writes `BoardMessage::hello` as
+- AC-5. Amended by [309-hil-claim-push-frame](../309-hil-claim-push-frame/spec.md) AC-14: the filler of a built rate above 0 is sent only given `trust=ca`. **The hello.** A portable encoder writes `BoardMessage::hello` as
   spec 210 AC-6 fixes the bytes: a map of three members in the order `type`,
   `firmware_version`, `panel` (`width`, then `height`), definite lengths,
   shortest heads. It returns 0, writing nothing, for a version that is not 1
