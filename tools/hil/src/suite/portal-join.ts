@@ -139,7 +139,7 @@ export interface Joined {
 
 /** portal-join's steps (a) to (c), which provision-claim-push shares (spec 309 AC-6 step 3): the leftovers, the boot into
  * the portal and its QR code, and the join, which is required and stays up. `entered` is told each step as it begins. */
-export async function joinSteps(board: Board, start: number, facts: Facts, entered: (step: string) => void = () => {}): Promise<Joined> {
+export async function joinSteps(board: Board, start: number, facts: Facts, entered: (step: string) => void = () => {}, observed?: (step: string, text: string) => void): Promise<Joined> {
   const rig = board.relay!;
   const { timeouts_s, expected } = board.config;
   const run = board.commands ?? realRun;
@@ -149,7 +149,7 @@ export async function joinSteps(board: Board, start: number, facts: Facts, enter
   const leftovers = await removeLeftovers(deps);
   left.push(...leftovers.left);
   // (b) The boot into the portal and its QR code.
-  const reached = await reachPortal(board, start, false, (known) => Object.assign(facts, known), entered);
+  const reached = await reachPortal(board, start, false, (known) => Object.assign(facts, known), entered, observed);
   const { name, password, upAt, heapAt, diag } = reached;
   Object.assign(facts, { name, upAt, heapAt, diag, from: upAt });
   // (c) The join is required.

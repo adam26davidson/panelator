@@ -71,6 +71,32 @@ describe("the rig's CA (AC-2)", () => {
   });
 });
 
+describe("the rig's per-run certificate files (AC-2)", () => {
+  it("are each 0600 from creation under umask 0022, after every command", async () => {
+    const home = temp();
+    const dir = rigCaDir({ HOME: home });
+    const before = process.umask(0o022);
+    try {
+      await ensureRigCa(realRun, dir);
+      const out = join(home, "server");
+      const modes: [string, number][] = [];
+      await issueServerCert(
+        async (cmd, args, options) => {
+          const result = await realRun(cmd, args, options);
+          for (const f of readdirSync(out)) modes.push([f, statSync(join(out, f)).mode & 0o777]);
+          return result;
+        },
+        dir, out, "127.0.0.1",
+      );
+      expect(readdirSync(out).sort()).toEqual(["server.csr", "server.ext", "server.key", "server.pem"]);
+      expect(modes.filter(([, mode]) => mode !== 0o600)).toEqual([]);
+    } finally {
+      process.umask(before);
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the text reader (AC-3)", () => {
   it("reads every Crockford symbol and the hyphen", () => {
     for (const text of ["0123-4567", "89AB-CDEF", "GHJK-MNPQ", "RSTV-WXYZ"]) expect(readSetupText(drawSetupText(text, 128, 64), 9)).toBe(text);

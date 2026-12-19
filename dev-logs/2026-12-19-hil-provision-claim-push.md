@@ -1,112 +1,26 @@
 # 2026-12-19: `provision-claim-push` on the rig (spec 309, issue #1222)
 
-## The full run recorded: run 50542081938
+## The first full run of this pull request: not yet recorded (AC-12 unmet)
 
-`hil` run 50542081938 of pull request #1371, head `a88a2749e71c86d68d27a9bae9ddd3fffc739fd1` (an earlier head, before the
-branch was rebased): passed, all 30 tests, `provision-claim-push` among them (not skipped).
+This pull request had no `hil` run when this was written: the stage that opened it does not wait for the checks of its own
+push. AC-12 takes only a run of this pull request whose test result says `pass`, so **AC-12 is unmet** until a later stage
+on it records one: the run's id, the tested head, every step's time, the `step <name>:` lines of its message (the hold's
+and the reset's among them), and the compared frame's size, `unix_ms`, `offset_s` and `sha256`.
 
-### The time of each step
+The rig has no panel: the frame compared is the one the firmware composed, read over USB by the frame dump. Nothing is
+checked by eye.
 
-| Step | ms | Step | ms |
-| --- | --- | --- | --- |
-| `rig-ca` | 122 | `page` | 27 |
-| `backend` | 3297 | `redirect` | 13 |
-| `boot` | 18434 | `submit` | 11076 |
-| `hold` | 11022 | `connect` | 20 |
-| `dump` | 4726 | `code` | 3702 |
-| `qr` | 138 | `login` | 85 |
-| `not-tried` | 38 | `claim` | 336 |
-| `scan` | 120 | `screen` | 4609 |
-| `join` | 6380 | `frame` | 5820 |
-| `address` | 104 | `secret` | 1 |
-| | | `cleanup` | 270 |
+## History: runs of earlier pull requests (not this one's proof)
 
-### The board's lines
+The code was first built in pull requests #1336 and #1371, both closed by the scheduler. Their runs are history only.
+Since then the harness changed (the per-step lines of the message, the certificate files' modes, what a failure quotes),
+so none of them ran this code.
 
-From the run's published console. Its middle is cut there, and **the lines of this test's hold (`button state=held`,
-`reset source=button`) are in the cut part, so this run does not give them.** The harness now keeps the hold's and the
-boot's lines in the test's passing message (`steps:`), which the cut does not reach; no run that has reported has that
-change yet, so a later stage on this pull request has to quote them from a run that does. `address`, `page` and
-`redirect` make the board print no line. Frame dumps are withheld, and the portal's heap diagnostics are left out here.
-
-`boot`, `hold` (the boot the hold led to):
-
-```
-panelator identity state=created key=1d0db11e0e67e45b
-panelator net config=missing
-```
-
-`dump`, `qr`:
-
-```
-panelator portal state=up ssid=panelator-9ccd
-panelator setup screen=portal
-panelator frame-dump id=1 (withheld)
-```
-
-`scan`, `join`:
-
-```
-panelator portal-diag client=joined aid=1 stations=1
-```
-
-`submit`:
-
-```
-panelator portal state=done
-panelator net config=ok host=<host> port=8443 path=/relay up_rate=0 up_size=64 max_down=65536 trust=bundle
-panelator setup screen=none
-```
-
-`connect`:
-
-```
-panelator relay state=connected attempt=1 ms=827
-panelator auth key=1d0db11e0e67e45b bytes=209
-panelator claim state=code
-panelator setup screen=code
-```
-
-`code`, `login` (the board prints nothing for the login):
-
-```
-panelator frame-dump id=2 (withheld)
-```
-
-`claim`:
-
-```
-panelator claim state=claimed
-panelator setup screen=claimed
-```
-
-`screen`:
-
-```
-panelator setup screen=none
-panelator screen source=push state=applied placements=1 bytes=161 sha256=57d99bb18396200715e0eef8ffa2083a9ac54e0ba20b6ad9a6e584a97440f7cd stored=1
-panelator status sha=a88a2749e71c86d68d27a9bae9ddd3fffc739fd1 uptime_s=41 resets=0 free_heap=6730043 free_psram=6705104 frames=2061 late=39 fps=59.49 frame_us_max=57776 frame_us_avg=1286 widgets_us_max=965 compose_us_max=225 overruns=0 stopped=0 present_us_max=15147 flip_us_max=15614 net=up connects=1 rx=5 rx_bytes=340 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0 screen=config pushes=1 push_refused=0 rx_unknown=0 setup=none msg_refused=0 clock=set unix_s=1797719090 utc_offset_s=0
-```
-
-`frame`:
-
-```
-panelator frame-dump id=3 (withheld)
-```
-
-### The frame compared
-
-The board's frame equalled the test host's (`frame=equal`): 128x64, `unix_ms=1797719092475`, `offset_s=0`, `sha256`
-`6e242af2c85205a8a7b76920c4b7ae23bbd24844d2e867d12495d047949efc13`.
-
-The rig has no panel: this is the frame the firmware composed, read over USB by the frame dump. Nothing is checked by eye.
-
-## Earlier runs of this code
-
-Run 50534669330, head `2812d79899dfa1856a181ee5cd56e5b2e39d2e54`, passed all 30 tests, `provision-claim-push` among them
-(frame 128x64, `unix_ms=1797713667849`, `offset_s=0`, `sha256`
-`02a8aac62b8c890cc3fdf60cd23e83ac4f71655e2a754cb29d7386b61ab62849`). It is a run of pull request #1336, the earlier pull
-request of this branch, which the scheduler closed; its commits were then applied to a newer `main` for pull request #1371.
+- #1371: runs 50542081938 (head `a88a2749e71c86d68d27a9bae9ddd3fffc739fd1`, all 30 tests passed,
+  `provision-claim-push` not skipped), 50548845663 (head `01a79190c17faece7fd816c4fd2dcae2b947e355`) and 50551666107 (head
+  `b09d269e9ccd8e45bb5abce1010f8850d3811198`); the last two concluded `success`, and their test results were not read here.
+- #1336: runs 50501898163, 50503639251, 50513050917, 50525929293 and 50534669330 passed, each with
+  `provision-claim-push` passing. The three failed runs are under "Defects found".
 
 ## Checked on the runner's host without the board
 
@@ -116,12 +30,8 @@ request of this branch, which the scheduler closed; its commits were then applie
   no board, and nothing was left behind.
 - `panelator-test-host run` drew a 128x64 frame of `tools/hil/screens/clock.json` with the `clock.wasm` of the firmware build.
 
-The board's side (the form, the join, the claim, the push and the frame) is checked by the `hil` run only.
-
-Of #1336, runs 50501898163 (head `41231311500f7a07c64f02fd8fdf9a87d86c97f3`), 50503639251, 50513050917 (head
-`770020c54f2ceb550bff73fe010931f7cd40b552`), 50525929293 (head `283f26eaba6763406865f85121812e420b8ddf8f`) and 50534669330
-passed, each with `provision-claim-push` passing. The three failed runs are below; the review's findings on the harness and `build.sh` came from
-reading the code, not from a run.
+The board's side (the form, the join, the claim, the push and the frame) is checked by the `hil` run only. These checks
+were made in #1336's work, not repeated for this pull request.
 
 ## Defects found
 

@@ -158,6 +158,8 @@ export async function reachPortal(
   board: Board, start: number, fromResetButton: boolean,
   known: (facts: { name?: string; password?: string; upAt?: number; bannerAt?: number }) => void = () => {},
   entered?: (step: string) => void,
+  /** Told each step's evidence as it is read: a line of the board's, or what stands for a frame dump (spec 309 AC-6). */
+  observed: (step: string, text: string) => void = () => {},
 ): Promise<PortalReached> {
   const { timeouts_s, expected } = board.config;
   const { provisioning: p } = expected;
@@ -168,7 +170,9 @@ export async function reachPortal(
     const prerequisite = fromResetButton ? resetButtonBoot.get(board) : undefined;
     if (prerequisite) check(prerequisite.ready, prerequisite.error ?? "no net config=ok line of reset-button's write-back boot");
     const currentBoot = board.lines().findLastIndex((l) => /panelator boot /.test(l));
-    return expectRead(board, /panelator net /, parseNet, (n) => n.config === "ok", Math.max(currentBoot, 0), timeouts_s.reset, "net config=ok line of the current boot after the write-back");
+    const found = await expectRead(board, /panelator net /, parseNet, (n) => n.config === "ok", Math.max(currentBoot, 0), timeouts_s.reset, "net config=ok line of the current boot after the write-back");
+    observed("boot", board.lines()[found.at]!);
+    return found;
   }, entered);
   const ready = boot;
   // (b) the hold, the reset and the portal's lines.
@@ -176,16 +180,23 @@ export async function reachPortal(
     const mark = board.lines().length;
     await board.holdBoot!(p.hold_long_s * 1000);
     const long = await expectRead(board, /panelator button /, parseButton, (b) => b.state === "held", mark, timeouts_s.reset, "button state=held line");
+    observed("hold", board.lines()[long.at]!);
     const reset = await expectRead(board, /panelator reset /, parseReset, (r) => r.source === "button" && r.nvs === "ok" && r.storage === "ok", long.at + 1, timeouts_s.reset, "reset source=button nvs=ok storage=ok line");
+    observed("hold", board.lines()[reset.at]!);
     return { long, reset };
   }, entered);
   const { long, reset } = held;
   const booted = await inStep("boot", async () => {
     const banner = await bootAfter(board, reset.at + 1, timeouts_s.reset);
+    observed("boot", board.lines()[banner]!);
     const identity = await expectRead(board, /panelator identity /, parseIdentity, (i) => i.state === "created", banner, timeouts_s.reset, "identity state=created line");
+    observed("boot", board.lines()[identity.at]!);
     const screen = await expectRead(board, /panelator screen /, parseScreen, (s) => s.source === "boot" && s.state === "none", banner, timeouts_s.reset, "screen source=boot state=none line");
+    observed("boot", board.lines()[screen.at]!);
     const missing = await expectRead(board, /panelator net /, parseNet, (n) => n.config === "missing", banner, timeouts_s.reset, "net config=missing line");
+    observed("boot", board.lines()[missing.at]!);
     const up = await expectRead(board, /panelator portal /, parsePortal, (q) => q.state === "up", banner, timeouts_s.reset, "portal state=up line");
+    observed("boot", board.lines()[up.at]!);
     const name = (up.value as { ssid: string }).ssid;
     check(checkBoardName(name), "the portal's ssid is not panelator-<4 hex>");
     known({ name, upAt: up.at, bannerAt: banner });
@@ -201,6 +212,7 @@ export async function reachPortal(
     for (let again = 0; again < 2 && d.header.setup !== "portal"; again++) d = await readFrame(board, timeouts_s.frame_dump);
     check(d.header.setup === "portal", `the frame dump says setup=${d.header.setup}, not portal`);
     check(d.header.width === panel!.w && d.header.height === panel!.h, `the frame dump is ${d.header.width}x${d.header.height}, not the panel's ${panel!.w}x${panel!.h}`);
+    observed("dump", `frame dump setup=${d.header.setup} ${d.header.width}x${d.header.height} (payload not kept)`);
     return d;
   }, entered);
   const password = await inStep("qr", () => {

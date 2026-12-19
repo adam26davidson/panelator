@@ -32,6 +32,10 @@ interface Run_ {
   step: string;
   began: number;
   times: Map<string, number>;
+  /** The board's lines each step was judged by, kept as the steps run: the console's cut cannot take them (AC-12). */
+  evidence: [step: string, text: string][];
+  /** The compared frame's metadata, once the comparison is done: a later failure keeps it. */
+  frame?: string;
   facts: Facts;
   password?: string;
   code?: string;
@@ -48,6 +52,12 @@ const enter = (board: Board, t: Run_, step: string): void => {
   t.step = step;
   t.began = board.now();
 };
+const note = (t: Run_, step: string, text: string): void => {
+  t.evidence.push([step, text]);
+};
+/** One line for each step entered, saying `none` where it read nothing of the board's. */
+const evidenceOf = (t: Run_, safe: (text: string) => boolean): string[] =>
+  [...t.times.keys()].filter((s) => s !== "").map((step) => `step ${step}: ${t.evidence.filter(([s, text]) => s === step && safe(text)).map(([, text]) => publishable(text)).join(" | ") || "none"}`);
 const took = (t: Run_): string => [...t.times].filter(([name]) => name !== "").map(([name, ms]) => `${name}=${ms} ms`).join(" ");
 
 /** The first line from `from` on that `read` accepts, by a deadline in board.now() time. */
@@ -66,7 +76,7 @@ function sessionCookie(headers: Record<string, string | string[] | undefined>): 
 }
 
 /** AC-7: the form sent on the connection that is up, the connected page, then the board's two lines. */
-async function submit(board: Board, e2e: EndToEnd, address: string): Promise<number> {
+async function submit(board: Board, e2e: EndToEnd, address: string, t: Run_): Promise<number> {
   const rig = board.relay!;
   const seconds = board.config.timeouts_s.portal;
   const from = board.lines().length;
@@ -74,6 +84,7 @@ async function submit(board: Board, e2e: EndToEnd, address: string): Promise<num
   const deadline = board.now() + seconds * 1000;
   const done = await lineIndex(board, /^panelator portal state=done/, from, deadline);
   const saved = answer.connected && done >= 0 ? await lineIndex(board, NET_SAVED, done, deadline) : -1;
+  for (const at of [done, saved]) if (at >= 0) note(t, "submit", board.lines()[at]!);
   if (answer.connected && done >= 0 && saved >= 0) return done;
   const since = board.lines().slice(from, done < 0 ? undefined : done);
   const states = board.lines().slice(from).filter((l) => parsePortal(l) !== null);
@@ -85,7 +96,7 @@ async function submit(board: Board, e2e: EndToEnd, address: string): Promise<num
   throw new Error(`${why}; ${facts.join(" ")}`);
 }
 
-async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promise<string> {
+async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promise<void> {
   const relay = board.relay!;
   const { timeouts_s, expected } = board.config;
   const { provisioning: p, panel } = expected;
@@ -100,14 +111,17 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
 
   // portal-join's steps, its two requests included.
   const step = (name: string): void => enter(board, t, name);
-  const joined = await joinSteps(board, start, t.facts, step);
+  const joined = await joinSteps(board, start, t.facts, step, (at, text) => note(t, at, text));
   t.leave = joined.held.leave;
   const { reached, deps } = joined;
   t.password = reached.password;
+  await board.drain();
+  const client = board.lines().slice(joined.joinFrom).find((l) => parseDiagClient(l)?.client === "joined");
+  if (client !== undefined) note(t, "join", client);
   const address = await portalPages(board, deps, t.facts, step, true);
 
   enter(board, t, "submit");
-  const done = await submit(board, e2e, address);
+  const done = await submit(board, e2e, address, t);
   const doneAt = board.arrivedAt(done);
   t.left.push(...(await t.leave()));
   t.leave = undefined;
@@ -116,9 +130,14 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
   const by = doneAt + timeouts_s.backend * 1000;
   // A code line of before this boot's authentication does not count. The board prints the two code lines from different
   // tasks, so in either order.
-  const auth = await lineBy(board, /panelator auth /, parseAuth, (a) => "key" in a && a.key === reached.key, done, by, "auth key line with this boot's identity key");
-  await lineBy(board, /panelator claim /, parseClaim, (c) => c === "code", auth + 1, by, "claim state=code line");
-  await lineBy(board, SETUP_PATTERN, parseSetup, (s) => s === "code", auth + 1, by, "setup screen=code line");
+  const seen = async (found: Promise<number>): Promise<number> => {
+    const at = await found;
+    note(t, t.step, board.lines()[at]!);
+    return at;
+  };
+  const auth = await seen(lineBy(board, /panelator auth /, parseAuth, (a) => "key" in a && a.key === reached.key, done, by, "auth key line with this boot's identity key"));
+  await seen(lineBy(board, /panelator claim /, parseClaim, (c) => c === "code", auth + 1, by, "claim state=code line"));
+  await seen(lineBy(board, SETUP_PATTERN, parseSetup, (s) => s === "code", auth + 1, by, "setup screen=code line"));
 
   enter(board, t, "code");
   let dump = await readFrame(board, timeouts_s.frame_dump);
@@ -127,6 +146,7 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
   const code = readSetupText(dump.frame, 9);
   t.code = code;
   board.registerSecret(code);
+  note(t, "code", `frame dump setup=code ${dump.frame.width}x${dump.frame.height} (payload not kept)`);
   check(CODE.test(code), "the text on the frame is not XXXX-XXXX of the Crockford alphabet");
   check(difference(dump.frame, drawSetupText(code, dump.frame.width, dump.frame.height)) === null, "the code frame is not the frame drawn for its text");
 
@@ -148,8 +168,8 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
   const answer = claimed.body as { id?: unknown; name?: unknown } | null;
   check(typeof answer?.id === "string" && answer.name === p.claimed_name, "the claim's answer is not the claimed board with that name");
   const id = encodeURIComponent(answer!.id as string);
-  await lineBy(board, /panelator claim /, parseClaim, (c) => c === "claimed", claimFrom, claimBy, "claim state=claimed line");
-  await lineBy(board, SETUP_PATTERN, parseSetup, (s) => s === "claimed", claimFrom, claimBy, "setup screen=claimed line");
+  await seen(lineBy(board, /panelator claim /, parseClaim, (c) => c === "claimed", claimFrom, claimBy, "claim state=claimed line"));
+  await seen(lineBy(board, SETUP_PATTERN, parseSetup, (s) => s === "claimed", claimFrom, claimBy, "setup screen=claimed line"));
   const listed = await backend.api("GET", "/api/v0/boards", { cookie });
   success(listed.status, "GET /api/v0/boards");
   const boards = (listed.body as { boards?: { name?: unknown }[] } | null)?.boards ?? [];
@@ -164,10 +184,12 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
   const applyFrom = board.lines().length;
   const applyBy = board.now() + timeouts_s.screen_apply * 1000;
   success((await backend.api("POST", `/api/v0/boards/${id}/screens/${encodeURIComponent(screen.id)}/apply`, { body: { revision: screen.revision }, cookie })).status, "POST .../apply");
-  const applied = await lineBy(board, /panelator screen /, parseScreen, (s) => s.source === "push" && s.state === "applied", applyFrom, applyBy, "screen source=push state=applied line");
-  const none = await lineBy(board, SETUP_PATTERN, parseSetup, (s) => s === "none", applyFrom, applyBy, "setup screen=none line");
+  const applied = await seen(lineBy(board, /panelator screen /, parseScreen, (s) => s.source === "push" && s.state === "applied", applyFrom, applyBy, "screen source=push state=applied line"));
+  const none = await seen(lineBy(board, SETUP_PATTERN, parseSetup, (s) => s === "none", applyFrom, applyBy, "setup screen=none line"));
   // The board prints the two lines in either order; the status line must come after both.
-  await statusWhere(board, Math.max(applied, none), (s) => s.setup === "none" && s.screen === "config" && s.tx === 0, "setup=none screen=config tx=0");
+  const after = Math.max(applied, none);
+  const status = await statusWhere(board, after, (s) => s.setup === "none" && s.screen === "config" && s.tx === 0, "setup=none screen=config tx=0");
+  note(t, "screen", board.lines()[status]!);
 
   enter(board, t, "frame");
   await board.waitForLine(/^never$/, 2000);
@@ -178,21 +200,20 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
   const manifest = JSON.parse(readFileSync(CLOCK_MANIFEST, "utf8")) as { namespace: string; name: string; version: string };
   const { scene, missing } = sceneFor(config, [{ ...manifest, module: expected.screens.module }], { unix_ms: header.unix_ms, offset_s: header.offset_s });
   check(missing.length === 0, `no module for the placement(s) ${missing.join(", ")}`);
+  note(t, "frame", `frame dump setup=none ${header.width}x${header.height} (payload not kept)`);
   const golden = await e2e.hostFrame(scene);
   const diff = difference(shown.frame, golden);
   if (diff !== null) {
     e2e.keepFrames(shown.frame, golden);
     throw new Error(`the board's frame differs from the test host's: first at ${diff.x},${diff.y} board ${diff.a} host ${diff.b}; ${diff.count} pixel(s) differ; unix_ms=${header.unix_ms} offset_s=${header.offset_s}`);
   }
-  const frame = `size=${header.width}x${header.height} unix_ms=${header.unix_ms} offset_s=${header.offset_s} frame sha256 ${createHash("sha256").update(shown.frame.data).digest("hex")} frame=equal`;
+  t.frame = `size=${header.width}x${header.height} unix_ms=${header.unix_ms} offset_s=${header.offset_s} frame sha256 ${createHash("sha256").update(shown.frame.data).digest("hex")} frame=equal`;
 
   enter(board, t, "secret");
   // Whatever the board printed while the host drew its frame is read before the lines are judged.
   await board.drain();
   checkSecrets(board, start, reached.password);
   if (noDump(board.lines().slice(start)).some((l) => l.includes(code))) throw new Secret("a line the board printed holds the claim code");
-  // The console log is cut in its middle, so the lines of the hold and the boot it led to are kept in the result (AC-12).
-  return `${frame}\nsteps: ${reached.evidence.join(" | ")}`;
 }
 
 /** What no message holds: each value the test knows, every address but the access point's, and MAC addresses. */
@@ -213,11 +234,10 @@ export const provisionClaimPush: HilTest = {
     const e2e = board.e2e;
     if (!e2e) return { status: "skip", message: "the run was given no --backend, --test-host and --modules" };
     const start = board.lines().length;
-    const t: Run_ = { step: "", began: board.now(), times: new Map(), facts: { from: start, left: [] }, startLines: [], left: [] };
-    let passed: string | null = null;
+    const t: Run_ = { step: "", began: board.now(), times: new Map(), evidence: [], facts: { from: start, left: [] }, startLines: [], left: [] };
     let failure: { step: string; text: string; secret: boolean } | null = null;
     try {
-      passed = await body(board, e2e, start, t);
+      await body(board, e2e, start, t);
     } catch (e) {
       if (e instanceof BackendError) {
         t.startLines = e.lines;
@@ -228,8 +248,9 @@ export const provisionClaimPush: HilTest = {
       // What the board printed while the harness awaited something else, which often explains the failure.
       try {
         await board.drain();
-      } catch {
+      } catch (drain) {
         // The lines read so far are reported, and the clean-up goes on.
+        failure.text += `\nthe board's pending lines could not be read: ${drain instanceof Error ? drain.message : String(drain)}`;
       }
     }
     enter(board, t, "cleanup");
@@ -246,14 +267,15 @@ export const provisionClaimPush: HilTest = {
     if (t.backend) await attempt("the backend and its database", t.backend.stop);
     await attempt("the certificate directory", () => e2e.cleanup());
     t.left.push(...t.facts.left);
-    enter(board, t, "");
-
-    const name = `ssid=${t.facts.name ?? "unknown"}`;
+    const name = `ssid=${t.facts.name ?? "unknown (not learned)"}`;
     const kept = t.left.length > 0 ? `the harness could not remove what it created: ${t.left.join(", ")}` : "";
     if (failure === null && kept !== "") failure = { step: "cleanup", text: kept, secret: false };
     else if (failure !== null && kept !== "") failure.text += `\n${kept}`;
     // Taken before the write-back, whose reset starts another boot's lines.
-    const boardLines = noDump(board.lines().slice(start)).map(publishable).slice(-QUOTED_LINES).join(" | ") || "none";
+    // A failure about a secret quotes only the lines that hold none.
+    const held = [t.password, t.code, t.token, board.relay.wifi?.psk, board.relay.wifi?.ssid].filter((s): s is string => !!s);
+    const safe = failure?.secret ? (l: string): boolean => !held.some((s) => l.includes(s)) : (): boolean => true;
+    const boardLines = noDump(board.lines().slice(start)).filter(safe).map(publishable).slice(-QUOTED_LINES).join(" | ") || "none";
     if (board.writeNetwork) {
       try {
         await board.writeNetwork();
@@ -263,13 +285,14 @@ export const provisionClaimPush: HilTest = {
         else failure.text += `\n${text}`;
       }
     }
-    const parts = [`${name}${passed === null ? "" : `; ${passed}`}`, `times: ${took(t)}`];
+    // The write-back is part of the clean-up, and of its time.
+    enter(board, t, "");
+    const parts = [`${name}${t.frame === undefined ? "" : `; ${t.frame}`}`, `times: ${took(t)}`, ...evidenceOf(t, safe)];
     if (failure !== null) {
       parts.unshift(`${failure.step}: ${failure.text}`);
       // A failed join's own evidence (spec 294 AC-6), as portal-join reports it.
       if (t.facts.join?.startsWith("join=") && t.facts.join !== "join=ok") parts.push(t.facts.join, ...(t.facts.extra ? [t.facts.extra] : []));
-      // A failure about a secret quotes no line.
-      if (!failure.secret) parts.push(`lines: ${boardLines}`, `backend lines: ${lines.slice(-BACKEND_LINES).join(" | ") || "none"}`);
+      parts.push(`lines: ${boardLines}`, `backend lines: ${lines.slice(-BACKEND_LINES).join(" | ") || "none"}`);
     }
     const outcome: TestOutcome = { status: failure === null ? "pass" : "fail", message: clean(board, t, parts.join("\n")) };
     done.set(NAME, outcome.status);

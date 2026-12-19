@@ -62,8 +62,9 @@ export async function issueServerCert(run: Run, caDir: string, outDir: string, h
   const csr = join(outDir, "server.csr");
   const ext = join(outDir, "server.ext");
   const cert = join(outDir, "server.pem");
+  // Each file openssl writes is made first, empty and 0600, whatever the caller's umask: openssl keeps an existing file's mode.
+  for (const file of [key, csr, cert]) writeFileSync(file, "", { mode: 0o600 });
   await ok(run, [...P256, "-out", key], "create the server key");
-  chmodSync(key, 0o600);
   writeFileSync(ext, `subjectAltName=IP:${host}\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n`, { mode: 0o600 });
   await ok(run, ["req", "-new", "-key", key, "-subj", `/CN=${host}`, "-out", csr], "create the server certificate request");
   await ok(
@@ -71,8 +72,6 @@ export async function issueServerCert(run: Run, caDir: string, outDir: string, h
     ["x509", "-req", "-in", csr, "-CA", join(caDir, "ca.pem"), "-CAkey", join(caDir, "ca.key"), "-set_serial", `0x${randomBytes(16).toString("hex")}`, "-days", "1", "-sha256", "-extfile", ext, "-out", cert],
     "issue the server certificate",
   );
-  chmodSync(cert, 0o600);
-  chmodSync(csr, 0o600);
   return { cert, key };
 }
 
