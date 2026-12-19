@@ -2272,6 +2272,10 @@ describe("an incomplete request is sent back for completion (spec 067)", () => {
     const r = transition(at("question-check", { question: qCapability, askingStage: "verify", pr: pr3 }), { type: "stage_ok", stage: "question-check", result: { verdict: "incomplete", reasoning: reason } });
     expect(r.state.stage).toBe("fix");
     expect(r.state.rescueRun).toBe(true);
+    expect(r.state.history.at(-1)).toBe(`fix: incomplete: ${reason}`);
+    expect(r.state.incompleteRequests).toBe(0);
+    expect(r.actions).toEqual([{ type: "run_stage", stage: "fix", attempt: 1, fixInput: expect.stringContaining(`incomplete: ${reason}`) }]);
+    expect(r.actions[0]).toMatchObject({ fixInput: expect.stringContaining(qCapability.question) });
   });
 
   it("the ledger writes the count only once non-zero and the bounds text prints it", () => {
