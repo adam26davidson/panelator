@@ -164,7 +164,7 @@ only, as in spec 059. The *stale leftovers* of a volume at an age are:
   worktree list --porcelain` names under `paths.worktrees` that no longer
   exists on disk (pruned with `git worktree prune`, no action needed).
 
-- AC-1. **The routine sweep.** Given a tick at least `SWEEP_INTERVAL_MS` after
+- AC-1. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-4: the report of each volume also holds `largest`, `files`, `usage` and `low_since`. **The routine sweep.** Given a tick at least `SWEEP_INTERVAL_MS` after
   the last sweep recorded in `disk-sweep.json` (or the first tick after
   start), when the loop reaches the step after `pruneUsage`, then for each
   checked volume it lists the stale leftovers at the stale age and, given at
@@ -178,7 +178,7 @@ only, as in spec 059. The *stale leftovers* of a volume at an age are:
   then it is logged as spec 059's `host-space-unknown` and skipped. A failure
   of the sweep is pushed to the tick's `errors` and never stops the tick, as
   the children scan's is.
-- AC-2. Amended by [114-full-state-volume-does-not-stop-scheduler](../114-full-state-volume-does-not-stop-scheduler/spec.md) AC-4: the alarm's notification is sent first, each part of the alarm stands alone, and the episode is held in memory when `disk-sweep.json` cannot be written. **The urgent sweep and its alarm.** Given a tick on which a checked
+- AC-2. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-6: the holders carry bytes and are ranked by the resource that is short, the alarm also carries the largest parts and files of the state directory and what the rest of the volume uses, and a low spell is measured when it starts. Amended by [114-full-state-volume-does-not-stop-scheduler](../114-full-state-volume-does-not-stop-scheduler/spec.md) AC-4: the alarm's notification is sent first, each part of the alarm stands alone, and the episode is held in memory when `disk-sweep.json` cannot be written. **The urgent sweep and its alarm.** Given a tick on which a checked
   volume is under a sweep floor, then whatever the time of the last sweep the
   loop requests `sweep_volume { path, age: "urgent" }` for that volume, logs
   `{ kind: "disk-sweep-urgent", path, free_bytes, free_inodes }`, re-reads the
@@ -205,7 +205,7 @@ only, as in spec 059. The *stale leftovers* of a volume at an age are:
   check keeps refusing launches as it does today. Given a volume under a
   sweep floor but above the launch floors after the urgent sweep, then
   nothing is sent: the sweep logs its line and the next tick measures again.
-- AC-3. **`sweep_volume` is a level-1 action.** `agents/actions.yaml` gains
+- AC-3. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-8: the leftovers it removes include the Cargo build output of a kept worktree with no run in it. **`sweep_volume` is a level-1 action.** `agents/actions.yaml` gains
   `sweep_volume` (level 1, "Remove stale leftovers the system created on a
   checked volume: leaked test roots and orphaned worktrees"), with a handler
   in `KINDS` so `registryActionsCheck` passes. Its `check` refuses (reason)
@@ -227,7 +227,7 @@ only, as in spec 059. The *stale leftovers* of a volume at an age are:
   agent's name when infra health does (AC-5). The audit input of spec 008
   groups it by kind like any other, so a `sweep_volume` that goes wrong
   repeatedly is moved to level 2 by the action audit's finding.
-- AC-4. **The sweep deletes nothing else.** Given a fixture temp directory
+- AC-4. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-8: the closed list also has the Cargo build output of a kept worktree with no run in it. **The sweep deletes nothing else.** Given a fixture temp directory
   holding a stale test root, a fresh test root (`mtime` now), a directory
   `claude-1000/` with entries, a directory `node-compile-cache/`, an unrelated
   file, and a state root with a worktree `issue-7` registered with git and
@@ -241,7 +241,7 @@ only, as in spec 059. The *stale leftovers* of a volume at an age are:
   minutes old, then it goes too; given it is 10 minutes old, it stays. A
   grep of `tools/scheduler/src` shows `fs.rm` with `recursive` on a temp-dir
   path only in `actions/sweep-volume.ts`.
-- AC-5. Amended by [220-yanked-crate-warns-in-pr-checks](../220-yanked-crate-warns-in-pr-checks/spec.md) AC-6: a failed `yanked` check on `main` is not re-run and is a finding at once. Amended by [164-wake-detection-covers-the-tick](../164-wake-detection-covers-the-tick/spec.md) AC-6: the service log lines infra health reads include `resumed` and `tick-overran`, and its prompt says how a silence reads. Amended by [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md) AC-8: the definition gains credentials `aws-sso` and the action `aws_scale`, the input gains `aws`, and the prompt handles the `aws_forecast_over_cap` alarm. Amended by [162-infra-health-counts-unclean-restarts](../162-infra-health-counts-unclean-restarts/spec.md) AC-3: the input also carries the service log's `started` lines and the `restarts` counts. Amended by [181-infra-health-input-summarises-ticks](../181-infra-health-input-summarises-ticks/spec.md) AC-1: the service log's tick summaries are summarised, the ticks that say something kept in full and each group capped, and the pause limit reads the agents' failed_runs. **Infra health is a standing agent** (spec 030 AC-15, taken over).
+- AC-5. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-7: on a `disk_full` alarm the agent judges by the resource that is short, by the change since the last measurement and by each worktree's `held`. Amended by [220-yanked-crate-warns-in-pr-checks](../220-yanked-crate-warns-in-pr-checks/spec.md) AC-6: a failed `yanked` check on `main` is not re-run and is a finding at once. Amended by [164-wake-detection-covers-the-tick](../164-wake-detection-covers-the-tick/spec.md) AC-6: the service log lines infra health reads include `resumed` and `tick-overran`, and its prompt says how a silence reads. Amended by [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md) AC-8: the definition gains credentials `aws-sso` and the action `aws_scale`, the input gains `aws`, and the prompt handles the `aws_forecast_over_cap` alarm. Amended by [162-infra-health-counts-unclean-restarts](../162-infra-health-counts-unclean-restarts/spec.md) AC-3: the input also carries the service log's `started` lines and the `restarts` counts. Amended by [181-infra-health-input-summarises-ticks](../181-infra-health-input-summarises-ticks/spec.md) AC-1: the service log's tick summaries are summarised, the ticks that say something kept in full and each group capped, and the pause limit reads the agents' failed_runs. **Infra health is a standing agent** (spec 030 AC-15, taken over).
   `agents/standing/infra-health.md`: standard tier (`model:
   claude-sonnet-5-5`, as the standard-tier stages), Claude, `worktree: none`,
   `profile: none`, `permission: no-prompt`, schedule `6h`, events
