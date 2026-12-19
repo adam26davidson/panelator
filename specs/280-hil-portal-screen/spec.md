@@ -382,7 +382,7 @@ reused, not written again.
   password, the rig file's `psk` or a MAC address. The suite's order is
   spec 235's six tests, then `portal-screen`, last.
 
-- AC-10. **The workflow.** The `hil` workflow's build job runs
+- AC-10. Amended by [309-hil-claim-push-frame](../309-hil-claim-push-frame/spec.md) AC-5: the build job also passes the rig's CA file and uploads the end-to-end artifact, which the board job downloads and passes to the harness. **The workflow.** The `hil` workflow's build job runs
   `firmware/scripts/build.sh` with `PANELATOR_FRAME_DUMP=1` and
   `PANELATOR_PORTAL_DIAG=1`, and passes neither a CA file nor any new
   artifact; the board job is unchanged. A test of

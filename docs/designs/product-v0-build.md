@@ -267,24 +267,7 @@ changed through the backend's API.
 - `specs/249-editor-preview-in-board-timezone/spec.md` (issue #1091)
 - `specs/280-hil-portal-screen/spec.md` (issue #1220)
 - `specs/294-portal-accepts-a-client/spec.md` (issue #1221)
-- planned: hil-claim-push-frame
-  title: End-to-end on the rig: submit the portal's form, claim, push a screen with the clock, and compare the board's frame with the reference host's
-  brief: Part 3 (README section 4), and milestone 3's proof (product spec 13). From spec 246 as section 1 of
-    `specs/246-hil-provision-claim-push/README.md` names it, take over unchanged what the first two children did not: the build variable
-    `PANELATOR_EXTRA_CA_FILE` (AC-1) and the rig's CA with its command and per-run server certificate
-    (AC-2); the text reader, the backend runner, the new options of `cli.ts run` with the backend, test
-    host and clock module artifact, and the remaining entries of `tools/hil/board.json` (AC-4 c, f, g, h);
-    the test `provision-claim-push` (AC-5), which now starts from `portal-join`'s steps and goes on to the
-    form's submission (AC-7), the claim (AC-8) and the screen and its frame (AC-9); the unit tests, with
-    the rule that no published text holds a dump's data, the portal's password, a login link or the
-    database password (AC-10); the first full run written up in
-    `dev-logs/<date>-hil-provision-claim-push.md` (AC-11); and the documents (AC-12). The frame compared is
-    the frame dump's, the firmware's composed frame; no criterion asks for a check of light from a panel
-    (README section 2). A step that fails because of a defect outside this child's code is a finding with its
-    lines, and the spec says which earlier child or spec owns it. The spec lists every sensitive path
-    (`tools/hil/`, `.github/workflows/hil.yml`).
-  after: specs/294-portal-accepts-a-client/spec.md
-  class: class:product
+- `specs/309-hil-claim-push-frame/spec.md` (issue #1222)
 - planned: abi-fonts-and-host-animations
   title: Widget ABI 0.2: Unifont, truffle-shuffle and the host's scroll and fade
   brief: Milestone 4 (product spec 3.2, 3.3). Add to the ABI document, the Rust SDK, the Rust test host
@@ -295,7 +278,7 @@ changed through the backend's API.
     version rises. The spec states what a scrolled line and a Unifont line cost against the 5500 µs budget
     on the test host's counts. The device and the browser are `firmware-fonts-and-host-animations` and
     `simulator-fonts-animations-storage-and-logs`.
-  after: hil-claim-push-frame
+  after: specs/309-hil-claim-push-frame/spec.md
   class: class:product
 - planned: abi-widget-storage-and-logs
   title: Widget ABI: the per-placement key-value store and the log import
@@ -328,7 +311,7 @@ changed through the backend's API.
     app an API to read them and to follow them live; this is the backend's first live channel to the
     browser, and later children reuse it. A widget error stays until the next apply clears it. The board's
     side is `firmware-widget-storage-logs-and-overruns`, the screens are `web-widget-logs-and-errors`.
-  after: hil-claim-push-frame
+  after: specs/309-hil-claim-push-frame/spec.md
   class: class:product
 - planned: firmware-widget-storage-logs-and-overruns
   title: Firmware: the key-value store, widget logs, and a widget disabled after repeated overruns
@@ -373,7 +356,7 @@ changed through the backend's API.
     the assets an applied screen names before its config push and again on reconnect when the board lacks
     them, and tells the board which to drop. Delete-account and a released claim remove the board's assets.
     The budget ladder's transcoding stop is `backend-shared-budget`.
-  after: hil-claim-push-frame
+  after: specs/309-hil-claim-push-frame/spec.md
   class: class:product
 - planned: firmware-assets
   title: Firmware: assets received over the relay, kept in LittleFS and blitted by name
