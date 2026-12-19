@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closeSync, existsSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { randomBytes } from "node:crypto";
@@ -608,6 +608,160 @@ describe("sweepVolumes", () => {
     await w.step();
     expect(w.logs).toEqual([{ kind: "host-space-unknown", path: w.paths.root, error: "no such volume" }]);
     expect(w.notes).toEqual([]);
+  });
+  const corrupt: [string, string][] = [
+    ["empty", ""], ["whitespace-only", " \n\t"], ["NUL-filled", "\u0000".repeat(64)], ["truncated", '{"last_at":'], ["non-object", "[1]"],
+  ];
+  const unreadable = (logs: Record<string, unknown>[]) => logs.filter((l) => l.kind === "state-file-unreadable");
+  const readError = async (paths: StatePaths): Promise<StateFileError> => readDiskSweep(paths).then(() => { throw new Error("readable"); }, (e) => e as StateFileError);
+  const root = (w: { tmp: string }, name: string, min?: number): string => {
+    const path = put(join(w.tmp, `${PREFIX}${name}`));
+    if (min !== undefined) age(path, min);
+    return path;
+  };
+
+  it.each(corrupt)("rebuilds a %s report on this tick and keeps the hourly interval (spec 328 AC-1, AC-2)", async (_name, text) => {
+    let space: Space = {};
+    const w = await tickWorld(() => space); space = ample(w);
+    const old = root(w, "old", 180), fresh = root(w, "fresh");
+    const standing = put(join(w.paths.worktrees, "standing-x")); age(standing, 600);
+    writeFileSync(w.paths.diskSweep, text);
+    const error = await readError(w.paths);
+    await w.step();
+    expect(unreadable(w.logs)).toEqual([{ kind: "state-file-unreadable", file: w.paths.diskSweep, error: error.message }]);
+    expect(w.logs.map((l) => l.kind)).toEqual(["state-file-unreadable", "disk-sweep", "disk-sweep"]);
+    const rows = await readJsonLines<{ status: string; kind: string; args: unknown }>(w.paths.actionsLog);
+    expect(rows.map((r) => [r.kind, r.status, r.args])).toEqual([w.tmp, w.paths.root].map((path) => ["sweep_volume", "applied", { path, age: "stale" }]));
+    expect([existsSync(old), existsSync(standing), existsSync(fresh)]).toEqual([false, false, true]);
+    const report = await readDiskSweep(w.paths);
+    expect(report?.last_at).toBe(NOW.toISOString());
+    expect(report?.volumes.map((v) => [v.path, v.free_bytes, v.free_inodes, v.removed])).toEqual([[w.tmp, 20 * 2 ** 30, 1_000_000, 1], [w.paths.root, 20 * 2 ** 30, 1_000_000, 1]]);
+    expect([w.notes, w.events, existsSync(w.paths.findingsQueue)]).toEqual([[], [], false]);
+    const later = root(w, "later", 180);
+    w.advance(60_000);
+    await w.step();
+    expect(existsSync(later)).toBe(true);
+    w.advance(3600_000);
+    await w.step();
+    expect(existsSync(later)).toBe(false);
+    expect(unreadable(w.logs)).toHaveLength(1);
+  });
+
+  it("logs nothing about a missing or readable report (spec 328 AC-1)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space); space = ample(w);
+    await w.step();
+    w.advance(60_000);
+    await w.step();
+    expect(w.logs).toEqual([]);
+    expect((await readDiskSweep(w.paths))?.last_at).toBe(NOW.toISOString());
+  });
+
+  it("still rejects an initial read error that is not a StateFileError (spec 328 AC-1)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space); space = ample(w);
+    const old = root(w, "old", 180);
+    Object.defineProperty(w.paths, "diskSweep", { get: () => { throw new TypeError("unrelated"); } });
+    await expect(w.step()).rejects.toThrow(new TypeError("unrelated"));
+    expect(existsSync(old)).toBe(true);
+    expect(w.logs).toEqual([]);
+  });
+
+  it("sweeps and alarms past a directory at the report path, and keeps the replacement error visible (spec 328 AC-4)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    space = { ...ample(w), [w.tmp]: { bytes: 20 * 2 ** 30, inodes: 500 } };
+    const old = root(w, "old", 180);
+    mkdirSync(w.paths.diskSweep);
+    const error = await readError(w.paths);
+    expect(error).toBeInstanceOf(StateFileError);
+    await expect(w.step()).rejects.toMatchObject({ code: expect.stringMatching(/^(EISDIR|ENOTEMPTY|EEXIST)$/) });
+    expect(unreadable(w.logs)).toEqual([{ kind: "state-file-unreadable", file: w.paths.diskSweep, error: error.message }]);
+    expect(existsSync(old)).toBe(false);
+    expect([w.notes.length, w.events.length]).toEqual([1, 1]);
+    expect(statSync(w.paths.diskSweep).isDirectory()).toBe(true);
+  });
+
+  it("sweeps urgently, alarms in order with current numbers, and does not repeat the alarm when the report is corrupted again (spec 328 AC-3)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const low: FreeSpace = { bytes: 20 * 2 ** 30, inodes: 500 };
+    let reads = 0;
+    space = { ...ample(w), [w.tmp]: low };
+    // The second read, after the urgent action, gives another number: it is the one judged and reported.
+    Object.defineProperty(space, w.tmp, { get: () => (reads++ === 0 ? low : { ...low, inodes: 600 }) });
+    const old = root(w, "old", 20);
+    const order: string[] = [];
+    let failEmit = true;
+    w.hook.notify = async () => { order.push("notify"); };
+    w.hook.emit = async () => {
+      order.push("alarm");
+      if (failEmit) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+    };
+    const push = w.logs.push.bind(w.logs);
+    w.logs.push = (...r) => {
+      if (r[0]!.kind === "disk-sweep-alarm") order.push(`log:${existsSync(w.paths.findingsQueue)}`);
+      return push(...r);
+    };
+    const queue = () => readFileSync(w.paths.findingsQueue, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    writeFileSync(w.paths.diskSweep, "");
+    await w.step();
+    expect(existsSync(old)).toBe(false);
+    expect(reads).toBe(2);
+    expect(order).toEqual(["notify", "log:false", "alarm"]);
+    expect(w.notes[0].text).toContain("600 free inodes");
+    expect(queue()).toHaveLength(1);
+    expect(queue()[0].finding.evidence).toContain("600 free inodes");
+    expect(w.logs.find((l) => l.kind === "disk-sweep-alarm")).toMatchObject({ path: w.tmp, free_inodes: 600 });
+    expect((await readDiskSweep(w.paths))?.volumes[0].episode).toEqual({ since: NOW.toISOString(), alarmed: true });
+
+    failEmit = false;
+    for (let i = 0; i < 2; i++) {
+      writeFileSync(w.paths.diskSweep, "\u0000".repeat(8));
+      w.advance(60_000);
+      await w.step();
+    }
+    expect(order).toEqual(["notify", "log:false", "alarm", "alarm"]);
+    expect(queue()).toHaveLength(1);
+    expect(w.events).toHaveLength(1);
+    expect(w.events[0].payload).toMatchObject({ kind: "disk_full", path: w.tmp, since: NOW.toISOString(), free_inodes: 600 });
+    expect((await readDiskSweep(w.paths))?.volumes[0].episode).toEqual({ since: NOW.toISOString(), alarmed: true });
+  });
+
+  it("keeps sweeping and alarming while the report cannot be replaced, then replaces it (spec 328 AC-4)", async () => {
+    const { installEnospc } = await import("./helpers/enospc-fs.mjs");
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    let inspected = 0;
+    const low: FreeSpace = { bytes: 20 * 2 ** 30, inodes: 500 };
+    space = { ...ample(w), [w.tmp]: low };
+    Object.defineProperty(space, w.tmp, { get: () => { inspected++; return low; } });
+    const corrupted = "\u0000".repeat(16);
+    writeFileSync(w.paths.diskSweep, corrupted);
+    const sw = installEnospc(w.paths.diskSweep + ".tmp");
+    w.hook.emit = async () => { if (sw.on) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" }); };
+    try {
+      for (let i = 0; i < 2; i++) {
+        const old = root(w, `old${i}`, 20);
+        const seen = inspected;
+        await expect(w.step()).rejects.toThrow("ENOSPC");
+        expect(inspected).toBeGreaterThan(seen);
+        expect(existsSync(old)).toBe(false);
+        expect(w.notes).toHaveLength(1);
+        expect(readFileSync(w.paths.diskSweep, "utf8")).toBe(corrupted);
+        w.advance(60_000);
+      }
+      expect(w.events).toEqual([]);
+      sw.on = false;
+      await w.step();
+      w.advance(60_000);
+      await w.step();
+    } finally { sw.restore(); }
+    expect((await readDiskSweep(w.paths))?.volumes[0].episode).toEqual({ since: NOW.toISOString(), alarmed: true });
+    expect(w.notes).toHaveLength(1);
+    expect(w.logs.filter((l) => l.kind === "disk-sweep-alarm")).toHaveLength(1);
+    expect(w.events).toHaveLength(1);
+    expect(readFileSync(w.paths.findingsQueue, "utf8").trim().split("\n")).toHaveLength(1);
   });
 });
 
