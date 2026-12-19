@@ -131,7 +131,7 @@ no test and are shown by the dev-log of AC-8.
   any `aws` call and before reserving, saying that a custom domain is not
   supported and naming this spec. `tools/README.md` loses its two domain
   sentences.
-- AC-3. Amended by [320-console-deploy-client-id-precedence](../320-console-deploy-client-id-precedence/spec.md) AC-1: an explicit `--client-id` takes precedence over the console block's `github_client_id`. Amended by [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md) AC-4: the reservation a failed first create releases is the console's parts this invocation reserved. **A failed deploy says why and leaves nothing behind.**
+- AC-3. Amended by [322-console-deploy-releases-before-launch](../322-console-deploy-releases-before-launch/spec.md) AC-1: an error before `cloudformation deploy` starts also releases the parts this invocation reserved. Amended by [320-console-deploy-client-id-precedence](../320-console-deploy-client-id-precedence/spec.md) AC-1: an explicit `--client-id` takes precedence over the console block's `github_client_id`. Amended by [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md) AC-4: the reservation a failed first create releases is the console's parts this invocation reserved. **A failed deploy says why and leaves nothing behind.**
   - Given `aws cloudformation deploy` fails, then `console deploy` reads the
     stack's events (`describe-stack-events`) and prints, for each event of
     this attempt whose status ends `_FAILED`, the resource type, the logical
