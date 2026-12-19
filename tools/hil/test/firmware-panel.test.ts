@@ -1,4 +1,4 @@
-// Static checks on the firmware's sources (spec 123 AC-1, AC-2, AC-4, AC-8).
+// Static checks on the firmware's sources (spec 123 AC-1, AC-2, AC-4, AC-8; spec 312 AC-2, AC-4).
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -84,5 +84,32 @@ describe("core 1 runs only rendering (spec 183 AC-2)", () => {
     expect(source.match(/->flipDMABuffer\(\)/g)).toHaveLength(1);
     expect(source.slice(source.indexOf("void panel_present_task("))).toMatch(/->flipDMABuffer\(\)/);
     expect(filesMatching(/(->|\.)flipDMABuffer\(/)).toEqual(["firmware/components/panel/panel_hub75.cpp"]);
+  });
+});
+
+describe("the panel's clock choice and minimum refresh (spec 312 AC-4)", () => {
+  const kconfig = read("firmware/components/panel/Kconfig");
+  /** The lines of the entry that starts at the line `head`, up to the next entry. */
+  const entry = (head: string) => {
+    const start = kconfig.indexOf(`    ${head}\n`);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const rest = kconfig.slice(start + head.length + 5);
+    const end = rest.search(/^ {4}(config|choice) /m);
+    return rest.slice(0, end < 0 ? rest.length : end);
+  };
+
+  it("offers no 8 MHz clock", () => {
+    expect(kconfig).not.toMatch(/PANELATOR_PANEL_CLOCK_8M|8000000/);
+  });
+
+  it("defaults to the 10 MHz choice and its value", () => {
+    const start = kconfig.indexOf("choice PANELATOR_PANEL_CLOCK\n");
+    const choice = kconfig.slice(start, kconfig.indexOf("endchoice", start));
+    expect(choice).toMatch(/^\s+default PANELATOR_PANEL_CLOCK_10M$/m);
+    expect(entry("config PANELATOR_PANEL_CLOCK_HZ")).toMatch(/^\s+default 10000000 if PANELATOR_PANEL_CLOCK_10M$/m);
+  });
+
+  it("asks for a minimum refresh of 75 Hz", () => {
+    expect(entry("config PANELATOR_PANEL_MIN_REFRESH_HZ").match(/^\s+default .*$/gm)?.map((l) => l.trim())).toEqual(["default 75"]);
   });
 });

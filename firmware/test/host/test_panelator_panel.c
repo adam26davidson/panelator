@@ -22,11 +22,11 @@ static const pc_panel_config_t k_v0 = {
     .chain = 1,
     .scan = 32,
     .driver = PC_DRIVER_FM6126A,
-    .clock_hz = 8000000,
+    .clock_hz = 10000000,
     .clkphase = false,
     .latch_blanking = 3,
     .color_depth = 8,
-    .min_refresh_hz = 60,
+    .min_refresh_hz = 75,
     .boot_brightness = 15,
     .content_hz = 60,
 };
@@ -356,6 +356,14 @@ static void test_refresh_rate(void) {
   TEST_ASSERT_EQUAL_UINT32(0, pc_panel_refresh_hz(&(pc_sweep_t){128, 32, 8, 4, 0}));
 }
 
+static void test_default_minimum_refresh(void) {
+  /* The default minimum makes the library stop at transition bit 4, not 3 (spec 312 AC-4). */
+  pc_sweep_t sweep = {pc_panel_fb_width(&k_v0), k_v0.scan, k_v0.color_depth, 3, k_v0.clock_hz};
+  TEST_ASSERT_TRUE(k_v0.min_refresh_hz > pc_panel_refresh_hz(&sweep));
+  sweep.transition_bit = 4;
+  TEST_ASSERT_TRUE(k_v0.min_refresh_hz <= pc_panel_refresh_hz(&sweep));
+}
+
 static void test_panel_line(void) {
   char buf[PC_LINE_MAX];
   const pc_panel_line_t line = {
@@ -406,6 +414,7 @@ int main(void) {
   RUN_TEST(test_sweep_time);
   RUN_TEST(test_pixel_clock);
   RUN_TEST(test_refresh_rate);
+  RUN_TEST(test_default_minimum_refresh);
   RUN_TEST(test_panel_line);
   RUN_TEST(test_panel_error_line);
   return UNITY_END();

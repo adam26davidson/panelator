@@ -42,21 +42,18 @@ menu "Panelator panel"
 
     choice PANELATOR_PANEL_CLOCK
         prompt "Pixel clock"
-        default PANELATOR_PANEL_CLOCK_8M
+        default PANELATOR_PANEL_CLOCK_10M
 
-        config PANELATOR_PANEL_CLOCK_8M
-            bool "8 MHz"
         config PANELATOR_PANEL_CLOCK_10M
             bool "10 MHz"
         config PANELATOR_PANEL_CLOCK_16M
             bool "16 MHz"
         config PANELATOR_PANEL_CLOCK_20M
-            bool "20 MHz"
+            bool "20 MHz (the S3 runs it at about 22.9 MHz)"
     endchoice
 
     config PANELATOR_PANEL_CLOCK_HZ
         int
-        default 8000000 if PANELATOR_PANEL_CLOCK_8M
         default 10000000 if PANELATOR_PANEL_CLOCK_10M
         default 16000000 if PANELATOR_PANEL_CLOCK_16M
         default 20000000 if PANELATOR_PANEL_CLOCK_20M
@@ -78,7 +75,11 @@ menu "Panelator panel"
     config PANELATOR_PANEL_MIN_REFRESH_HZ
         int "The refresh rate the driver must reach"
         range 1 1000
-        default 60
+        default 75
+        help
+            The library lowers the repeated sweeps until this rate is reached. At the default geometry, colour depth and
+            clock a value from 38 to 71 gives a 71 Hz refresh, whose flips do not fit a 60 Hz content period, a value of
+            37 or less gives 37 Hz or less, and a value from 72 to 128 gives 128 Hz.
 
     config PANELATOR_BOOT_BRIGHTNESS
         int "Brightness at boot (0 to 255)"
