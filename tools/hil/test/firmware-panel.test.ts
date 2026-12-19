@@ -87,6 +87,15 @@ describe("core 1 runs only rendering (spec 183 AC-2)", () => {
   });
 });
 
+describe("the panel line's refresh rate is the real sweep's (spec 312 AC-2)", () => {
+  const source = read("firmware/components/panel/panel_hub75.cpp");
+
+  it("does not use the library's figure from the requested clock", () => {
+    expect(source).not.toContain("calculated_refresh_rate");
+    expect(source).toMatch(/\bpc_panel_refresh_hz\(/);
+  });
+});
+
 describe("the panel's clock choice and minimum refresh (spec 312 AC-4)", () => {
   const kconfig = read("firmware/components/panel/Kconfig");
   /** The lines of the entry that starts at the line `head`, up to the next entry. */

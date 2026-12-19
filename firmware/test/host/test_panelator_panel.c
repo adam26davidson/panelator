@@ -370,13 +370,14 @@ static void test_panel_line(void) {
       .board = "devkit_carrier_a1",
       .config = &k_v0,
       .depth = 8,
-      .refresh_hz = 102,
+      .clock_hz = 10000000,
+      .refresh_hz = 128,
       .brightness = 15,
       .render_core = 1,
       .net_core = 0,
   };
   const char* want =
-      "panelator panel board=devkit_carrier_a1 w=128 h=64 chain=1 scan=32 driver=fm6126a clk_hz=8000000 depth=8 refresh_hz=102 "
+      "panelator panel board=devkit_carrier_a1 w=128 h=64 chain=1 scan=32 driver=fm6126a clk_hz=10000000 depth=8 refresh_hz=128 "
       "brightness=15 content_hz=60 render_core=1 net_core=0";
   TEST_ASSERT_EQUAL_INT((int)strlen(want), pc_format_panel(buf, sizeof buf, &line));
   TEST_ASSERT_EQUAL_STRING(want, buf);
@@ -384,6 +385,14 @@ static void test_panel_line(void) {
   TEST_ASSERT_EQUAL_STRING("", buf);
   TEST_ASSERT_EQUAL_INT(-1, pc_format_panel(buf, sizeof buf, NULL));
   TEST_ASSERT_EQUAL_INT(-1, pc_format_panel(NULL, sizeof buf, &line));
+  /* clk_hz is the reported clock, not the configured one (spec 312 AC-3). */
+  pc_panel_config_t fast = k_v0;
+  fast.clock_hz = 20000000;
+  pc_panel_line_t other = line;
+  other.config = &fast;
+  other.clock_hz = 22857142;
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_panel(buf, sizeof buf, &other));
+  TEST_ASSERT_NOT_NULL(strstr(buf, " clk_hz=22857142 "));
 }
 
 static void test_panel_error_line(void) {

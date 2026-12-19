@@ -89,12 +89,12 @@ int pc_format_panel(char* buf, size_t size, const pc_panel_line_t* line) {
     return -1;
   }
   const pc_panel_config_t* config = line->config;
-  int n = snprintf(
-      buf, size,
-      "panelator panel board=%s w=%" PRIu32 " h=%" PRIu32 " chain=%" PRIu32 " scan=%" PRIu32 " driver=%s clk_hz=%" PRIu32 " depth=%" PRIu32
-      " refresh_hz=%" PRIu32 " brightness=%" PRIu32 " content_hz=%" PRIu32 " render_core=%" PRId32 " net_core=%" PRId32,
-      line->board, config->width, config->height, config->chain, config->scan, pc_driver_name(config->driver), config->clock_hz,
-      line->depth, line->refresh_hz, line->brightness, config->content_hz, line->render_core, line->net_core);
+  int n = snprintf(buf, size,
+                   "panelator panel board=%s w=%" PRIu32 " h=%" PRIu32 " chain=%" PRIu32 " scan=%" PRIu32 " driver=%s clk_hz=%" PRIu32
+                   " depth=%" PRIu32 " refresh_hz=%" PRIu32 " brightness=%" PRIu32 " content_hz=%" PRIu32 " render_core=%" PRId32
+                   " net_core=%" PRId32,
+                   line->board, config->width, config->height, config->chain, config->scan, pc_driver_name(config->driver), line->clock_hz,
+                   line->depth, line->refresh_hz, line->brightness, config->content_hz, line->render_core, line->net_core);
   return finish(buf, size, n);
 }
 

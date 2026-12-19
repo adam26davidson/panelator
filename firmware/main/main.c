@@ -275,6 +275,7 @@ static bool start_panel(void) {
               .board = BOARD_NAME,
               .config = &config,
               .depth = info.depth,
+              .clock_hz = info.clock_hz,
               .refresh_hz = info.refresh_hz,
               .brightness = config.boot_brightness,
               .net_core = NET_CORE,

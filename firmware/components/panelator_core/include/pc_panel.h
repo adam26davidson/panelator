@@ -71,7 +71,8 @@ typedef struct {
   const char* board;
   const pc_panel_config_t* config;
   uint32_t depth;      /* as the driver reports it */
-  uint32_t refresh_hz; /* as the driver calculated it */
+  uint32_t clock_hz;   /* what the peripheral is set to (pc_panel_pclk_hz), not config->clock_hz */
+  uint32_t refresh_hz; /* pc_panel_refresh_hz of the schedule the driver built, at that clock */
   uint32_t brightness; /* as applied */
   int32_t render_core;
   int32_t net_core;
