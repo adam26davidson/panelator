@@ -1115,7 +1115,8 @@ function chainError(state: ChainState, error: string): Step {
 }
 
 export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAULT_BOUNDS):Step {
- if(state.conversation&&(event.type==='stage_ok'||event.type==='stage_failed')){
+ // Spec 313 AC-2: a postponed turn is no failed turn; the ordinary rule waits, and the state keeps the conversation.
+ if(state.conversation&&(event.type==='stage_ok'||(event.type==='stage_failed'&&!event.postpone))){
   const c=state.conversation;
   const result=event.type==='stage_ok'?event.result as unknown as {conversation?:string;decision?:string;escalation?:Question}:null;
   if(result?.escalation&&isFollowUp(state,result.escalation))return pause({...state,conversation:null},ownQuestion(result.escalation),c.asking);
@@ -1232,6 +1233,9 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       break;
     case "waiting":
       if (event.type === "start" && state.resumeStage) {
+        // Spec 313 AC-3: a postponed turn runs again as the first try did; the work-mode entries below would change the
+        // state it is judged in (a rescue fix, the spec stage's answer and mode).
+        if (state.conversation) return { state: { ...state, stage: state.resumeStage, resumeStage: null }, actions: [{ type: "run_stage", stage: state.resumeStage, attempt: state.attempt, conversation: true }] };
         if (state.resumeStage === "spec") return toSpec(state, state.specMode ?? "write", { attempt: state.attempt });
         if (state.resumeStage === "design") return toDesign(state, { attempt: state.attempt });
         const extra = state.resumeStage === "fix" && state.pendingFixInput ? { fixInput: state.pendingFixInput }

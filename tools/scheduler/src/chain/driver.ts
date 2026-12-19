@@ -1379,6 +1379,8 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       return {type:'stage_failed',stage,reason:'conversation: worktree changed'};
     }
     await rejectTransient(out);
+    // Spec 313 AC-1: a limit is no failed turn; the asking session stays for the turn after the reset.
+    if(rateLimited(out.judgement))return postponed(out.reason??out.outcome);
     state.resumeSession=null;
     return out.outcome==='ok'?{type:'stage_ok',stage,result:out.result} as ChainEvent:{type:'stage_failed',stage,reason:out.reason??out.outcome};
   }

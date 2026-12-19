@@ -571,6 +571,80 @@ describe("driver: quota (spec 013)", () => {
     }, 60_000);
   });
 
+  describe("a conversation turn that meets a limit (spec 313 AC-1, AC-3)", () => {
+    const UNTIL = "2026-10-29T07:10:00.000Z";
+    const DECIDED = { conversation: "settled", decision: "Use the second.", findings: [] };
+    const question = (kind: Question["kind"]): Question => ({ kind, question: "Which layout?", options: [{ label: "second", cost: "none" }], recommendation: "second" });
+    const STAGES = [
+      { stage: "plan" as const, model: "claude-fable-5-2", kind: "product" as const },
+      { stage: "implement" as const, model: "claude-sonnet-5-5", kind: "technical" as const },
+    ];
+    type Harnessed = "fake" | "pi";
+
+    /** A claim in the turn that follows the answer of `stage`'s question, with the question in the log. */
+    async function turn(stage: "plan" | "implement", model: string, kind: Question["kind"], answers: unknown[], session: { harness: Harnessed } | null = { harness: "fake" }, retried = false) {
+      const w = await world({ [model]: answers }, "2026-10-29T02:58:53Z");
+      await appendQuestionLog(w.paths, { issue: 7, at: "2026-10-29T02:00:00Z", event: "answered", asking_stage: stage, question_comment_id: 1, question: question(kind), answer: "why not the second?" });
+      const resumeSession = { harness: "fake" as const, model, session_id: "asking-session", worktree: w.claim.worktree };
+      const paused = { ...w.claim.state, stage: "paused" as const, plan: plan as never, question: question(kind), askingStage: stage, resumeSession };
+      const state = transition(paused, { type: "answered", answer: "why not the second?", questionId: 1 }).state;
+      const S = session === null ? null : { ...resumeSession, harness: session.harness };
+      const c: Claim = { ...w.claim, state: { ...state, resumeSession: S, conversation: { ...state.conversation!, retried } } };
+      await writeClaim(w.paths, c);
+      return { ...w, c, S };
+    }
+    const prompts = (w: Awaited<ReturnType<typeof turn>>, stage: string) =>
+      readdirSync(w.paths.runs).filter((d) => d.startsWith(`7-${stage}-`)).sort().map((d) => readFileSync(join(w.paths.runs, d, "prompt.md"), "utf8"));
+    const toWaiting = (paths: ReturnType<typeof statePaths>) =>
+      readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown> }))
+        .find((e) => e.kind === "chain.transition" && e.payload.to === "waiting")?.payload;
+
+    for (const { stage, model, kind } of STAGES) {
+      it(`postpones the ${stage} turn to the reset and runs it again in the asking session`, async () => {
+        const w = await turn(stage, model, kind, [SESSION, DECIDED]);
+        expect(w.c.state.conversation).toBeTruthy();
+        let r = await step(w.deps, w.c);
+        expect(w.adapter.ran).toEqual([`${stage}:${model}`]);
+        expect(r.status).toBe("waiting");
+        expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: stage, postponedUntil: UNTIL, conversation: { retried: false } });
+        expect(r.claim.state.resumeSession).toEqual(w.S);
+        expect((await readClaim(w.paths, 7))!.state.resumeSession).toEqual(w.S);
+        expect(toWaiting(w.paths)).toMatchObject({ quota: true });
+
+        w.setNow("2026-10-29T05:00:00Z");
+        r = await step(w.deps, r.claim);
+        expect(w.adapter.ran).toHaveLength(1);
+
+        w.setNow("2026-10-29T07:11:00Z");
+        for (let i = 0; i < 3 && w.adapter.ran.length < 2; i++) r = await step(w.deps, r.claim);
+        expect(w.adapter.ran).toEqual([`${stage}:${model}`, `${stage}:${model}`]);
+        expect(w.adapter.resumes).toEqual(["asking-session", "asking-session"]);
+        const last = prompts(w, stage).at(-1)!;
+        expect(last).toContain("why not the second?");
+        expect(last).toContain("This is a conversation turn");
+        expect(last).not.toContain("stopped by a usage limit");
+        expect(r.claim.state).toMatchObject({ decision: "Use the second.", resumeSession: null });
+        expect(r.claim.state.conversation ?? null).toBeNull();
+      }, 60_000);
+    }
+
+    for (const [name, session] of [["without a session", null], ["with another harness's session", { harness: "pi" as const }]] as const) {
+      it(`postpones a fresh retried turn ${name} instead of settling it`, async () => {
+        const w = await turn("plan", "claude-fable-5-2", "product", [SESSION, DECIDED], session, true);
+        let r = await step(w.deps, w.c);
+        expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: UNTIL, conversation: { retried: true } });
+        expect(r.claim.state.resumeSession).toEqual(w.S);
+        w.setNow("2026-10-29T07:11:00Z");
+        for (let i = 0; i < 3 && w.adapter.ran.length < 2; i++) r = await step(w.deps, r.claim);
+        expect(w.adapter.resumes).toEqual([undefined, undefined]);
+        const last = prompts(w, "plan").at(-1)!;
+        expect(last).toContain("Which layout?");
+        expect(last).toContain("why not the second?");
+        expect(r.claim.state).toMatchObject({ decision: "Use the second." });
+      }, 60_000);
+    }
+  });
+
   describe("an answered resume that meets a limit (issue #467)", () => {
     const SETTLED = { conversation: "settled", decision: "The maintainer replied done.", findings: [] };
     const CAP: Question = { kind: "capability", question: "Can you renew the SSO login?", options: [{ label: "done", cost: "a login" }], recommendation: "done" };
