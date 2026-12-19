@@ -9,6 +9,7 @@
 
 pub mod api;
 mod canonical;
+mod config_depth;
 pub mod emit;
 pub mod fixtures;
 mod manifest;

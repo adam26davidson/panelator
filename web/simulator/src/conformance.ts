@@ -1,5 +1,5 @@
-import { deepPlacement, TOO_DEEP } from "./config-depth.ts";
 import { canonicalConfig } from "./config.ts";
+import { deepPlacement, TOO_DEEP } from "./config-depth.ts";
 import { SimulatorError } from "./errors.ts";
 import { parseFont } from "./font.ts";
 import { type LoadedModule, loadModule } from "./module.ts";
