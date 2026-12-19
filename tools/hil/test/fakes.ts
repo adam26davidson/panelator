@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import type { Frame } from "../src/frame.ts";
-import type { PortalRequests, Run } from "../src/portal.ts";
+import type { PortalRequests, RequestTarget, Run } from "../src/portal.ts";
 import { dumpLines } from "./dump-lines.ts";
 import type { ExtraImage, Flasher, ToolResult } from "../src/flasher.ts";
 import type { NvsGenerator } from "../src/net-config.ts";
@@ -420,7 +420,10 @@ export function makeBuild(): string {
 }
 
 /** The two requests of portal-join, answered as a healthy portal answers them (spec 294 AC-5). */
-export const okRequests = async (): Promise<PortalRequests> => ({ page: { status: 200, failed: [] }, redirect: { status: 302, failed: [] } });
+export const okRequests = async (target?: RequestTarget): Promise<PortalRequests> => {
+  target?.redirecting?.();
+  return { page: { status: 200, failed: [] }, redirect: { status: 302, failed: [] } };
+};
 
 export interface Rig {
   clock: FakeClock;

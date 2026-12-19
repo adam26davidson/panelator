@@ -1,5 +1,6 @@
 // The board as a test sees it: the lines read so far, and a wait for the next matching line.
 import type { BoardConfig, Mode } from "./config.ts";
+import type { EndToEnd } from "./e2e.ts";
 import { LinkSampler, type LinkProbe, type LinkSample } from "./link.ts";
 import { repeatsWithheld, withheldLine } from "./frame.ts";
 import { maskMacs } from "./portal.ts";
@@ -39,6 +40,8 @@ export interface Board {
   /** The two requests of portal-join (spec 294 AC-5); the real ones when absent. */
   requests?: (target: RequestTarget) => Promise<PortalRequests>;
   wait?: (ms: number) => Promise<void>;
+  /** What the end-to-end test reaches outside the board; absent when the run was given no artifacts (spec 309 AC-5). */
+  e2e?: EndToEnd;
   /** The commit under test. */
   commit: string;
   config: BoardConfig;
@@ -106,6 +109,7 @@ export class LiveBoard implements Board {
   commands?: Run;
   requests?: (target: RequestTarget) => Promise<PortalRequests>;
   wait?: (ms: number) => Promise<void>;
+  e2e?: EndToEnd;
   readonly writeLine: ((line: string) => Promise<void>) | undefined;
 
   constructor(session: SerialSession, clock: Clock, log: Log, commit: string, config: BoardConfig, mode: Mode = "interp", reopen?: () => Promise<void>, extra: { holdBoot?: (ms: number) => Promise<void>; writeNetwork?: () => Promise<void>; writeLine?: (line: string) => Promise<void>; probe?: LinkProbe } = {}) {

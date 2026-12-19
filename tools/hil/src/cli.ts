@@ -8,6 +8,7 @@ import { Log } from "./board.ts";
 import { hostKind, realHostProbe, ssProbe, type HostKind, type LinkProbe } from "./link.ts";
 import { forRun, loadConfig } from "./config.ts";
 import { dockerHardware } from "./docker.ts";
+import { realEndToEnd, type Artifacts, type EndToEnd } from "./e2e.ts";
 import { cacheDir, readLastGood } from "./last-good.ts";
 import { realClock, type Clock } from "./lock.ts";
 import { findPort } from "./port.ts";
@@ -32,6 +33,8 @@ export interface CliDeps {
   hostKind?: (host: string) => HostKind;
   /** The rig over the binary of --relay-stub. */
   relayRig?: (binary: string) => RelayRig;
+  /** The end-to-end test's reach over the artifacts of --backend, --test-host and --modules; the real one when absent. */
+  endToEnd?: (artifacts: Artifacts) => EndToEnd;
   out: (line: string) => void;
   listPorts?: () => string[];
   portExists?: (path: string) => boolean;
@@ -50,6 +53,9 @@ const OPTIONS = {
   result: { type: "string", default: "hil-result.json" },
   state: { type: "string", default: "check-run.json" },
   "relay-stub": { type: "string" },
+  backend: { type: "string" },
+  "test-host": { type: "string" },
+  modules: { type: "string" },
   url: { type: "string" },
   ca: { type: "string" },
 } as const;
@@ -156,6 +162,14 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     deps.out(`--scene must match [a-z0-9][a-z0-9-]*, got ${values.scene}`);
     return 2;
   }
+  // All three or none (spec 309 AC-5): a run given some would skip milestone 3's proof quietly.
+  const artifactOptions = ["backend", "test-host", "modules"] as const;
+  const absent = artifactOptions.filter((o) => !values[o]);
+  if (command === "run" && absent.length > 0 && absent.length < artifactOptions.length) {
+    deps.out(`--backend, --test-host and --modules go together; missing: ${absent.map((o) => `--${o}`).join(", ")}`);
+    return 2;
+  }
+  const artifacts: Artifacts | null = absent.length === 0 ? { backend: resolve(values.backend!), testHost: resolve(values["test-host"]!), modules: resolve(values.modules!) } : null;
   let config;
   try {
     config = forRun(loadConfig(), {
@@ -195,6 +209,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
           ports,
           isAlive: deps.isAlive,
           ...(deps.commands ? { commands: deps.commands } : {}),
+          ...(artifacts ? { e2e: deps.endToEnd ? deps.endToEnd(artifacts) : realEndToEnd(artifacts, { env, cache: cacheDir(env) }) } : {}),
           ...(deps.nvs ? { network: { env, relay: relayRig(deps, values["relay-stub"]), nvs: deps.nvs, probe: deps.linkProbe ?? ssProbe(), hostKind: deps.hostKind ?? ((h: string) => hostKind(h, realHostProbe)) } } : {}),
           writeResult: (r) => {
             const errors = schemaErrors(r);
@@ -290,7 +305,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     return 0;
   }
 
-  deps.out("usage: cli.ts start|run|complete-failed|restore|net-config [--relay-stub B] [--url U] [--ca F] [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot] [--scene S] [--budget-us N]");
+  deps.out("usage: cli.ts start|run|complete-failed|restore|net-config [--relay-stub B] [--backend B --test-host B --modules D] [--url U] [--ca F] [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot] [--scene S] [--budget-us N]");
   return 2;
 }
 

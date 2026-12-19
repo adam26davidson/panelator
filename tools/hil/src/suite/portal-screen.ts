@@ -127,7 +127,8 @@ export class StepFailed extends Failed {
   }
 }
 
-async function inStep<T>(step: StepFailed["step"], fn: () => Promise<T> | T): Promise<T> {
+async function inStep<T>(step: StepFailed["step"], fn: () => Promise<T> | T, entered?: (step: string) => void): Promise<T> {
+  entered?.(step);
   try {
     return await fn();
   } catch (e) {
@@ -144,6 +145,8 @@ export interface PortalReached {
   /** The index of the window's opening heap line, or -1 when the image prints none (`diag=off`). */
   heapAt: number;
   diag: boolean;
+  /** The identity key this boot created. */
+  key: string;
   /** The board's lines of the steps, addresses and MAC addresses masked. */
   evidence: string[];
   header: { setup: string; width: number; height: number };
@@ -154,6 +157,7 @@ export interface PortalReached {
 export async function reachPortal(
   board: Board, start: number, fromResetButton: boolean,
   known: (facts: { name?: string; password?: string; upAt?: number; bannerAt?: number }) => void = () => {},
+  entered?: (step: string) => void,
 ): Promise<PortalReached> {
   const { timeouts_s, expected } = board.config;
   const { provisioning: p } = expected;
@@ -165,7 +169,7 @@ export async function reachPortal(
     if (prerequisite) check(prerequisite.ready, prerequisite.error ?? "no net config=ok line of reset-button's write-back boot");
     const currentBoot = board.lines().findLastIndex((l) => /panelator boot /.test(l));
     return expectRead(board, /panelator net /, parseNet, (n) => n.config === "ok", Math.max(currentBoot, 0), timeouts_s.reset, "net config=ok line of the current boot after the write-back");
-  });
+  }, entered);
   const ready = boot;
   // (b) the hold, the reset and the portal's lines.
   const held = await inStep("hold", async () => {
@@ -174,7 +178,7 @@ export async function reachPortal(
     const long = await expectRead(board, /panelator button /, parseButton, (b) => b.state === "held", mark, timeouts_s.reset, "button state=held line");
     const reset = await expectRead(board, /panelator reset /, parseReset, (r) => r.source === "button" && r.nvs === "ok" && r.storage === "ok", long.at + 1, timeouts_s.reset, "reset source=button nvs=ok storage=ok line");
     return { long, reset };
-  });
+  }, entered);
   const { long, reset } = held;
   const booted = await inStep("boot", async () => {
     const banner = await bootAfter(board, reset.at + 1, timeouts_s.reset);
@@ -186,7 +190,7 @@ export async function reachPortal(
     check(checkBoardName(name), "the portal's ssid is not panelator-<4 hex>");
     known({ name, upAt: up.at, bannerAt: banner });
     return { banner, identity, screen, missing, up, name };
-  });
+  }, entered);
   const { banner, identity, screen, missing, up, name } = booted;
   // (c) the frame dump and its QR code.
   const dump = await inStep("dump", async () => {
@@ -198,7 +202,7 @@ export async function reachPortal(
     check(d.header.setup === "portal", `the frame dump says setup=${d.header.setup}, not portal`);
     check(d.header.width === panel!.w && d.header.height === panel!.h, `the frame dump is ${d.header.width}x${d.header.height}, not the panel's ${panel!.w}x${panel!.h}`);
     return d;
-  });
+  }, entered);
   const password = await inStep("qr", () => {
     const text = readQr(dump.frame);
     const m = text === null ? null : QR.exec(text);
@@ -209,7 +213,7 @@ export async function reachPortal(
     check(m![1] === name, "the QR code names another network than the portal's ssid line");
     check(CROCKFORD8.test(secret), "the QR code's password is not 8 symbols of the Crockford alphabet");
     return secret;
-  });
+  }, entered);
   // (d) the diagnostic lines.
   const after = await lineIndex(board, DIAG_HEAP_PATTERN, up.at + 1, board.now() + timeouts_s.status * 1000);
   // The window opens when the portal's scan returns, so its first heap line may come before the portal's up line (spec 294).
@@ -217,7 +221,7 @@ export async function reachPortal(
   // (e) no secret in what has been printed.
   await inStep("secret", () => checkSecrets(board, start, password));
   const evidence = [ready.at, long.at, reset.at, banner, identity.at, screen.at, missing.at, up.at].map((at) => publishable(board.lines()[at]!));
-  return { name, password, upAt: up.at, heapAt, diag: heapAt >= 0, evidence, header: dump.header };
+  return { name, password, upAt: up.at, heapAt, diag: heapAt >= 0, key: (identity.value as { key: string }).key, evidence, header: dump.header };
 }
 
 async function body(board: Board, start: number): Promise<TestOutcome> {

@@ -47,7 +47,6 @@
 #define CONTROL_MAX 125U
 #define MAX_DOWN ((size_t)CONFIG_PANELATOR_RELAY_MAX_DOWN)
 #define RX_SIZE (MAX_DOWN + CONTROL_MAX)
-#define UP_RATE ((uint32_t)CONFIG_PANELATOR_RELAY_UP_RATE)
 #define UP_SIZE ((uint32_t)CONFIG_PANELATOR_RELAY_UP_SIZE)
 #define FILLER 0x5a
 /* The auth frame: a map and two base64url texts of 87 and 86 characters. */
@@ -87,6 +86,8 @@ static size_t s_tx_len;
 static char s_line[PC_LINE_MAX];
 static pc_backend_msg_t s_msg;
 static pc_net_trust_t s_trust;
+/* The filler's rate in force, from the trust of the configuration last loaded (spec 309 AC-14). */
+static uint32_t s_up_rate;
 /* The message waiting to be stored once the render task has applied it (spec 224 AC-9). */
 static uint8_t* s_pending;
 static size_t s_pending_len;
@@ -577,7 +578,7 @@ static ended_t session(const link_t* link) {
     return (ended_t){PC_RELAY_PEER_LOST, 0U};
   }
   const uint32_t losses = net_wifi_losses();
-  const pc_pace_grid_t grid = {.t0_us = now_us(), .hz = UP_RATE > 0U ? UP_RATE : 1U};
+  const pc_pace_grid_t grid = {.t0_us = now_us(), .hz = s_up_rate > 0U ? s_up_rate : 1U};
   uint64_t frame = 1;
   uint64_t heard_us = grid.t0_us;
   bool pinged = false;
@@ -587,7 +588,7 @@ static ended_t session(const link_t* link) {
     if (!net_wifi_up() || net_wifi_losses() != losses) {
       return (ended_t){PC_RELAY_WIFI, 0U};
     }
-    if (UP_RATE > 0U && now_us() >= pc_pace_deadline(grid, frame) && !send_up(link, grid, &frame)) {
+    if (s_up_rate > 0U && now_us() >= pc_pace_deadline(grid, frame) && !send_up(link, grid, &frame)) {
       return (ended_t){PC_RELAY_PEER_LOST, 0U};
     }
     const pc_live_t live = pc_liveness((now_us() - heard_us) / 1000U, pinged);
@@ -601,7 +602,7 @@ static ended_t session(const link_t* link) {
       pinged = true;
     }
     int wait_ms = POLL_MAX_MS;
-    if (UP_RATE > 0U) {
+    if (s_up_rate > 0U) {
       const uint64_t due = pc_pace_deadline(grid, frame);
       const uint64_t now = now_us();
       const uint64_t until_ms = due > now ? (due - now) / 1000U : 0U;
@@ -724,6 +725,7 @@ static pc_net_config_result_t load_config(void) {
   pc_net_config_result_t config = net_config_load(&s_config);
   const pc_net_values_t values = {s_config.ssid, s_config.pass, s_config.url_text, s_config.ca};
   s_trust = pc_net_trust(&values);
+  s_up_rate = pc_net_up_rate(s_trust, (uint32_t)CONFIG_PANELATOR_RELAY_UP_RATE);
   mbedtls_x509_crt_free(&s_ca);
   mbedtls_x509_crt_init(&s_ca);
   if (config.status == PC_NET_CONFIG_OK && s_trust == PC_NET_TRUST_CA &&
@@ -735,7 +737,7 @@ static pc_net_config_result_t load_config(void) {
 
 static void print_net(pc_net_config_result_t config) {
   const pc_net_line_t line = {
-      .config = config, .url = &s_config.url, .trust = s_trust, .up_rate = UP_RATE, .up_size = UP_SIZE, .max_down = (uint32_t)MAX_DOWN};
+      .config = config, .url = &s_config.url, .trust = s_trust, .up_rate = s_up_rate, .up_size = UP_SIZE, .max_down = (uint32_t)MAX_DOWN};
   print(pc_format_net(s_line, sizeof s_line, &line));
 }
 
