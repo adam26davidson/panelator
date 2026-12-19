@@ -764,7 +764,13 @@ function stageOk(state: ChainState, event: StageOk): Step {
         const worded = event.result.question;
         const sent = worded ? { ...ownQuestion(question), question: worded.question, options: worded.options, recommendation: worded.recommendation } : ownQuestion(question);
         // Spec 121 AC-2: the check's own field, never one inside its wording.
-        return pause(state, event.result.protected_change === true ? { ...sent, protected_change: true } : sent, askingStage);
+        const marked = event.result.protected_change === true;
+        // Spec 303 AC-2: the scheduler's own question, asked from verify, is not a stage's request to change a recorded
+        // decision, so its mark is not taken.
+        if (marked && askingStage === "verify") {
+          return pause(note(state, "the question check marked the scheduler's own question as a protected change; the mark is not taken, since the question asks for an action and its answer only starts verify's window again"), sent, askingStage);
+        }
+        return pause(state, marked ? { ...sent, protected_change: true } : sent, askingStage);
       }
       return decideYourself({ ...state, attempt: state.askingAttempt ?? 1 }, askingStage, event.result.reasoning);
     }
@@ -1006,8 +1012,10 @@ function answered(state: ChainState, event: Extract<ChainEvent, { type: "answere
   const ids = [...state.answerQuestionIds, id];
   const answer = state.answer === null ? reply : `${state.answer}\n\n${reply}`;
   // Spec 121 AC-3: the answer to a question the check marked as asking to change a recorded maintainer decision is a
-  // decision whatever its kind, and routes as a product answer does.
-  const routed = question.protected_change === true ? "product" : question.kind;
+  // decision whatever its kind, and routes as a product answer does. Spec 303 AC-3: never for a question asked from
+  // verify, whose answer only starts verify's window again.
+  const marked = asking !== "verify" && question.protected_change === true;
+  const routed = marked ? "product" : question.kind;
   // TI1: a product or technical answer must be recorded, and so must a follow-up's answer while the decision it
   // completes is unrecorded. The kind that routes is the strongest of the answers still to record, not of answers
   // already recorded: a later capability answer on a spec PR is not a decision to record.
@@ -1028,7 +1036,7 @@ function answered(state: ChainState, event: Extract<ChainEvent, { type: "answere
     ...state, answer, answerQuestionId: id, answerQuestionIds: ids, answerKind: strongest(state.answerKind, routed), recordIds, recordKind,
     pendingAnswer, question: null, decideInput: null, decidedQuestion: null,
   };
-  const s = question.protected_change === true
+  const s = marked
     ? note(next, `question #${id} asked to change a protected statement: its answer is recorded in the document that holds the statement, and the spec PR that records it may edit a top design in full`)
     : next;
   if (asking === "spec") return resume(s, "spec", {}, s.specMode === "decide" ? "write" : undefined);

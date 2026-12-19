@@ -2984,3 +2984,44 @@ describe("spec 293: a firmware PR behind main's HIL workflow is rebased, not blo
     expect(transition(from, behind({ conflicts: true }))).toEqual(transition(from, behind()));
   });
 });
+
+describe("chain: the scheduler's own verify question never carries the mark (spec 303)", () => {
+  const OWN_MARK = "the question check marked the scheduler's own question as a protected change; the mark is not taken, since the question asks for an action and its answer only starts verify's window again";
+  const sends = (extra: { protected_change?: boolean; question?: Question } = {}) => ({ type: "stage_ok" as const, stage: "question-check" as const, result: { verdict: "send" as const, reasoning: "r", ...extra } });
+  const asked = () => at("question-check", { question: qCapability, askingStage: "verify", pr: pr3 });
+  const worded: Question = { kind: "product", question: "Fixed?", options: [{ label: "fixed, re-check", cost: "none" }], recommendation: "fixed, re-check" };
+
+  it("pauses without protected_change and records that the mark was not taken (AC-2)", () => {
+    for (const question of [undefined, worded]) {
+      const r = transition(asked(), sends({ protected_change: true, question }));
+      const sent = { ...(question ?? qCapability), kind: "capability" };
+      expect(r.actions).toEqual([{ type: "pause", question: sent, asking: "verify" }]);
+      expect((r.actions[0] as { question: Question }).question).not.toHaveProperty("protected_change");
+      expect(r.state.question).toEqual(sent);
+      expect(r.state.question).not.toHaveProperty("protected_change");
+      expect(r.state.history.at(-1)).toBe(OWN_MARK);
+    }
+  });
+  it("adds no history entry on send without the field or with false (AC-2)", () => {
+    for (const extra of [{}, { protected_change: false }]) {
+      const r = transition(asked(), sends(extra));
+      expect(r.state.stage).toBe("paused");
+      expect(r.state.history).toEqual([]);
+    }
+  });
+  const paused = (over: Partial<ChainState> = {}) => at("paused", { question: { ...qCapability, protected_change: true }, askingStage: "verify", pr: pr3, pendingSince: AT, checksRerun: true, ...over });
+
+  it("answers a marked verify question as a capability answer: verify again, nothing recorded (AC-3)", () => {
+    const r = transition(paused(), answered("re-check now"));
+    expect(r.actions).toEqual([{ type: "verify" }]);
+    expect(r.state).toMatchObject({ stage: "verify", track: "issue", pr: pr3, parkedPr: null, recordIds: [], recordKind: null, answerKind: "capability", pendingAnswer: null });
+    expect(r.state.history.join("\n")).not.toContain("asked to change a protected statement");
+  });
+  it("keeps an earlier answer's product kind on a spec PR (AC-3)", () => {
+    const pendingAnswer = { ids: [4], kind: "product" as const, text: "Question #4: yes" };
+    const r = transition(paused({ track: "spec", answer: "Question #4: yes", answerKind: "product", answerQuestionIds: [4], pendingAnswer }), answered("re-check now"));
+    expect(r.actions).toEqual([{ type: "verify" }]);
+    expect(r.state).toMatchObject({ track: "spec", answerKind: "product", recordIds: [] });
+    expect(r.state.pendingAnswer).toEqual(pendingAnswer);
+  });
+});

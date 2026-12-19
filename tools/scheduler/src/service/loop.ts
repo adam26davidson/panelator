@@ -545,9 +545,16 @@ export class Scheduler {
    */
   /** Open bot issues raised by the findings filer for a missing App permission (spec 014 AC-8), refreshed each tick. */
   #capabilityIssues = new Set<number>();
-  /** Only a capability question on a capability issue takes the closing path; any other question there resumes as usual. */
+  /**
+   * Spec 303 AC-1: the closing path is only for the question a capability issue's first stage asks before the chain has
+   * produced anything: an unmarked capability question from the spec stage with no pull request and no answer not yet
+   * merged. Any other answer resumes the chain. `state.specProblem` is not read: every capability issue has one from
+   * its first claim.
+   */
   #capabilityAnswer(rec: PausedRecord): boolean {
-    return this.#capabilityIssues.has(rec.issue) && rec.question.kind === "capability";
+    const { pr, parkedPr, pendingAnswer } = rec.state;
+    return this.#capabilityIssues.has(rec.issue) && rec.question.kind === "capability" && rec.question.protected_change !== true
+      && rec.asking_stage === "spec" && !pr && !parkedPr && !pendingAnswer;
   }
 
   /**
