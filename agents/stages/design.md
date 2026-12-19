@@ -162,8 +162,8 @@ Write the JSON result to {{result_path}}, in exactly one of these shapes:
 renders (its desktop, mobile and tablet PNGs, and those of each state). In a question, `kind` names which of
 the three kinds it is, `options` gives each sensible choice with its cost, and `recommendation` says which
 you would pick and why. Kind `other` is not a question for the maintainer and is treated as "decide it
-yourself". The `question` object may also carry `follow_up` with `reply_quote`, and `new_blocker`, as this
-prompt describes; no other fields.
+yourself". The `question` object may also carry `follow_up` with `reply_quote`, `new_blocker`, and
+`request`, as this prompt describes; no other fields.
 
 **A request for a credential, funds or a first contact.** A capability question for one of
 these carries a `request` object (spec 030 AC-6) beside its `kind` and `question`. The
