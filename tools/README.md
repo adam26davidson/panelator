@@ -31,7 +31,7 @@ A strong-tier Claude stage that is not independent runs as follows (specs 013, 2
 - A session or weekly limit on Claude: the stage's approved OpenAI peer.
 - A session window the plan finds full (`quota.plan_windows`): the same peer.
 
-A stage with no peer that is not limited, a rescue and a standing agent have no OpenAI route: under a session or weekly limit, or a full window, they wait (a rescue still takes the Claude fallback model under a model limit). A full window's wait lasts to the window's end, or to the reset of a limited peer when that is sooner. An independent stage takes its own `fallback` (spec 006 AC-26). Each move is a `quota-fallback` line in the service log, with `cause: "window"` when the plan made it.
+A stage with no peer that is not limited, a rescue and a standing agent have no OpenAI route: under a session or weekly limit, or a full window, they wait (a rescue and a standing agent still take the Claude fallback model under a model limit). A full window's wait lasts to the window's end, or to the reset of a limited peer when that is sooner. An independent stage takes its own `fallback` (spec 006 AC-26). Each move is a `quota-fallback` line in the service log, with `cause: "window"` when the plan made it.
 
 ## The design stage
 
