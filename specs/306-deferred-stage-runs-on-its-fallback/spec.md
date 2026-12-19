@@ -98,7 +98,7 @@ the issue names.
   run that a limit cut, and the judging of a fallback run. This spec reuses
   them unchanged. What it adds beside them: a launch that a model limit
   moved to another Claude model is still subject to the plan (AC-1), and a
-  run the plan moved is postponed by the same route (AC-5).
+  run the plan moved and a limit cut is decided again at the next tick (AC-5).
 - A fallback for a rescue or for a standing agent. A rescue passes no
   fallback to the launch decision (ADR 0003, amendment of 2026-11-17) and no
   standing agent names one, so both still wait (AC-3).
@@ -198,18 +198,18 @@ window.
   the standing runner receives such a decision, then it logs the same line
   with `agent` in place of `issue` and `stage`, and runs the agent on that
   model. Given a chain stage's routed run meets its own model's limit, then
-  it is postponed as a fallback run under a known session limit is: to now
-  when the session route, read from the book that holds the new limit,
-  names a model other than the one just run (an Astra stage cut on Astra,
-  with Sol free, runs on Sol at the next tick), under the conditions the
-  driver sets for that today (the stage names a fallback and no session was
-  being resumed). Otherwise it is postponed as today, by the backoff of
-  `waitAfterLimit` when no limit on the request's own model is in the book.
-  In both cases the next launch is decided by AC-1 or AC-3 again, or runs
-  on Claude when the plan no longer defers. A standing agent's postponement
-  is unchanged: none names a peer the plan's route could change to. A
-  `quota-fallback` line for a launch that a limit moved, and the plan did
-  not, keeps its fields and gains none.
+  the claim is postponed to now, whatever other limits the book holds, so the
+  next tick's launch decision reads the book that has the new limit and
+  decides: AC-1 (an Astra stage cut on Astra, with Sol free, runs on Sol),
+  AC-3's wait, the wait of a limit that blocks the request's model with no
+  route, or a run on Claude when the plan no longer defers. The claim is not
+  postponed by `waitAfterLimit` on the request's own model: with a model
+  limit on Fable in the book, that is Fable's reset, days away, while Opus
+  may run from the window's end. No attempt is spent, as for any quota
+  postponement. A run that a known limit moved is postponed as today. A
+  standing agent's postponement is unchanged: none names a peer the plan's
+  route could change to. A `quota-fallback` line for a launch that a limit
+  moved, and the plan did not, keeps its fields and gains none.
 
 - AC-6. **Everything else about the launch decision is as it was.** Given
   `quota.plan_windows` false, a standard-tier request, a decided harness
@@ -248,16 +248,15 @@ The implementation may change only:
 - `tools/scheduler/src/quota/book.ts`: `decide`, `modelLimitFallback` or a
   helper beside it so that one function gives the route for a known
   session limit and for a deferral (AC-1 to AC-3); the optional `cause` and
-  `defer` fields on the `run` decision's note; an export of the session
-  route for the driver (AC-5); an optional field on
+  `defer` fields on the `run` decision's note; an optional field on
   `LaunchRequest` by which the driver says the session route may not be
   used (AC-4; its name is the implementation's). `planLaunch` still records
   the event for every `wait` and none for a `run`.
 - `tools/scheduler/src/chain/driver.ts`: the launch step of
   `runAgentStageBody` passes AC-4's field when the claim's
   fallbackWrongKind is set and the fields of AC-5 to the `quota-fallback`
-  line; and, for a first run that the plan moved, `deferFallback` takes the
-  next model from the session route (AC-5). Nothing else after the launch
+  line; and, for a first run that the plan moved, `deferFallback` postpones
+  to now when the run recorded a limit (AC-5). Nothing else after the launch
   step changes.
 - `tools/scheduler/src/standing/run.ts`: the fields of AC-5 on its
   `quota-fallback` line.
@@ -276,8 +275,11 @@ The implementation may change only:
   a second test keeps the wait for a stage without one. It gains the
   `quota-fallback` line of AC-5, the absence of a quota.deferred event
   and of a `waiting` claim for a routed launch, AC-4's wait, and AC-5's
-  postponement of a routed Astra run that meets Astra's limit (to now with
-  Sol free; by the backoff with Sol limited too).
+  postponement to now of a routed run that meets its peer's limit: an Astra
+  run with Sol free, whose next launch runs on Sol; with Sol limited too,
+  whose next launch waits as AC-3 says; and a spec run under a Fable model
+  limit, routed to Sol and cut on Sol, which does not wait for Fable's
+  reset.
 - `tools/scheduler/test/standing.test.ts`: AC-3, a strong standing agent
   that the plan defers still waits; and AC-5's line, where the test can give
   an agent a usable fallback (an independent one, since a standing
@@ -309,9 +311,9 @@ under them are listed above one by one, and no directory is.
   rescue-shaped request or one without a fallback is routed; if a limited
   peer makes the wait end at the window's end when the peer's reset is
   earlier; if a launch that a model limit moved to Opus waits while the
-  peer is free; if a routed Astra run cut by its limit waits for the backoff
-  while Sol is free; and if `fallbackWrongKind` leads to a run on the
-  fallback.
+  peer is free; if a routed run cut by its peer's limit is postponed to any
+  time but now (the backoff, or Fable's reset under a Fable limit); and if
+  `fallbackWrongKind` leads to a run on the fallback.
 - After deploy, from the event store and the service log of the first full
   week (the issue's measures):
   - `quota_hours` per merged issue is below 2 (6.07 for the week of
