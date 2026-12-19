@@ -215,7 +215,7 @@ if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
       const {execSync}=await import('node:child_process');
       const consoleDir=join(repoRoot,'console');
       const credentialsPath=cfg.console?.credentials_path??expandHome('~/.config/panelator/console.json');
-      await deployConsole({ctx:awsContext,maintainer:cfg.maintainer,clientId:cfg.console?.github_client_id??flag('--client-id')??'',credentialsPath,
+      await deployConsole({ctx:awsContext,maintainer:cfg.maintainer,clientId:flag('--client-id')??cfg.console?.github_client_id??'',credentialsPath,
         templatePath:join(consoleDir,'infra','stack.yaml'),print:l=>console.log(l),
         build:async()=>{
           execSync('pnpm -F @panelator/console build',{cwd:repoRoot,stdio:'inherit'});

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -736,6 +736,41 @@ describe("console destroy (spec 051 AC-7) and the refused domain", () => {
     expect(r.stderr).toContain("a custom domain is not supported (spec 129");
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(join(state, "aws", "ledger.json"))).toBe(false);
+  }, 30_000);
+});
+
+describe("console deploy --client-id precedence (spec 320)", () => {
+  // Runs the real CLI branch up to `cloudformation deploy`, which the fake `aws` records and fails, so nothing is built or uploaded.
+  const deploy = async (block: { github_client_id?: string } | null, flags: string[]) => {
+    const w = await awsWorld();
+    const bin = join(w.dir, "bin");
+    mkdirSync(bin);
+    symlinkSync(fakeAwsCommand, join(bin, "aws"));
+    writeFileSync(join(w.dir, "fixtures", "fail-deploy"), "");
+    writeFileSync(w.ctx.paths.parameters, JSON.stringify({ aws_cap_usd: { value: 100, mode: "locked", set_by: "maintainer", at: "2026-11-10T12:00:00Z" } }));
+    const config = join(w.dir, "config.json");
+    writeFileSync(config, JSON.stringify({ repo: "o/r", maintainer: "m", state_dir: join(w.dir, "state"), app: { id: 1, installation_id: 1, private_key_path: join(w.dir, "key.pem"), bot_login: "bot[bot]" }, credentials: { dir: join(w.dir, "credentials") }, aws: { profile: "p", account_id: "123456789012", region: "us-east-2" }, ...(block ? { console: { url: "https://console.example", credentials_path: join(w.dir, "console.json"), ...block } } : {}) }));
+    const before = readFileSync(config, "utf8");
+    const r = spawnSync(process.execPath, ["tools/scheduler/bin/scheduler.ts", "console", "deploy", ...flags, "--config", config], { encoding: "utf8", timeout: 25_000, env: { ...process.env, HOME: w.dir, PATH: `${bin}:${process.env.PATH}`, FAKE_AWS_DIR: join(w.dir, "fixtures") } });
+    return { w, r, config, before };
+  };
+
+  it.each<[string, { github_client_id?: string } | null, string[], string]>([
+    ["both sources: the flag wins", { github_client_id: "old-id" }, ["--client-id", "new-id"], "new-id"],
+    ["configuration only", { github_client_id: "old-id" }, [], "old-id"],
+    ["flag only, without a console block", null, ["--client-id", "new-id"], "new-id"],
+    ["flag only, with a console block without an id", {}, ["--client-id", "new-id"], "new-id"],
+    ["neither source", null, [], ""],
+  ])("%s", async (_name, block, flags, expected) => {
+    const { w, r, config, before } = await deploy(block, flags);
+    expect(r.stderr).toContain("cloudformation deploy failed");
+    expect(r.status).toBe(1);
+    const deploys = w.calls().filter((c) => c[0] === "cloudformation" && c[1] === "deploy");
+    expect(deploys).toHaveLength(1);
+    expect(deploys[0]!.filter((a) => a.startsWith("GithubClientId="))).toEqual([`GithubClientId=${expected}`]);
+    expect(w.calls().filter((c) => ["lambda", "s3", "cloudfront"].includes(c[0]!))).toEqual([]);
+    expect(readFileSync(config, "utf8")).toBe(before);
+    w.cleanup();
   }, 30_000);
 });
 
