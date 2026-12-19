@@ -4,7 +4,7 @@ import { agentsDir } from "../src/config.ts";
 import { readSensitiveGlobs } from "../src/profiles/resolve.ts";
 import { validate } from "../src/schema/validate.ts";
 import { writeClaim } from "../src/state/claims.ts";
-import { approve, at, impl, inputOf, plan, setup, spec, steps } from "./helpers/driver-harness.ts";
+import { approve, at, ghRoutes, impl, inputOf, plan, setup, spec, steps } from "./helpers/driver-harness.ts";
 import { withTopDesign } from "./helpers/repo-pair.ts";
 
 // Spec 305 AC-1, AC-2, AC-4: only the plan run is handed section 4's paths and the sensitive globs.
@@ -33,6 +33,7 @@ describe("driver: the plan run is handed the listed paths and the sensitive glob
       expect(other).not.toHaveProperty("listed_paths");
       expect(other).not.toHaveProperty("sensitive_globs");
     }
+    for (const stage of ["7-plan-", "7-implement-", "7-review-"]) expect(inputOf(w.paths, stage)).not.toHaveProperty("cited_paths");
   }, 60_000);
 
   it("leaves listed_paths out when section 4 names no path (AC-3)", async () => {
@@ -40,6 +41,31 @@ describe("driver: the plan run is handed the listed paths and the sensitive glob
     await steps(w.deps, w.claim, 2);
     const input = inputOf(w.paths, "7-plan-");
     expect(input).not.toHaveProperty("listed_paths");
+    expect(input.sensitive_globs).toBe(GLOBS);
+  }, 60_000);
+});
+
+// Spec 307 AC-1 to AC-4: the spec run is handed what its issue cites and the sensitive globs.
+describe("driver: the spec run is handed the cited paths and the sensitive globs (spec 307)", () => {
+  const specRun = async (issueBody: string) => {
+    const w = await setup(() => ({ spec: [{}] }), (sha) => ghRoutes(sha, { issueBody }));
+    const claim = at(w.claim, { stage: "spec", track: "spec", specMode: "write" });
+    await writeClaim(w.paths, claim);
+    await step(w.deps, claim);
+    return inputOf(w.paths, "7-spec-");
+  };
+
+  it("gives the spec run both texts and no listed_paths", async () => {
+    const input = await specRun("Fix a.txt:1, as spec 010 asks; not gone/b.ts.");
+    expect(input.cited_paths).toBe(`- \`a.txt\` (file, 2 bytes, cited at 1)\n- \`specs/010-thing/spec.md\` (file, ${Buffer.byteLength(spec)} bytes)`);
+    expect(input.sensitive_globs).toBe(GLOBS);
+    expect(input).not.toHaveProperty("listed_paths");
+    expect(validate("stage-input", input).ok).toBe(true);
+  }, 60_000);
+
+  it("leaves cited_paths out when the issue cites no path that exists (AC-3)", async () => {
+    const input = await specRun("A small fix in gone/b.ts.");
+    expect(input).not.toHaveProperty("cited_paths");
     expect(input.sensitive_globs).toBe(GLOBS);
   }, 60_000);
 });
