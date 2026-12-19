@@ -210,6 +210,9 @@ add_test(NAME gen_tables COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/te
 # The AOT compile script refuses a module whose declared memory limits break the rule, before wamrc (spec 130 AC-6).
 add_test(NAME compile_aot COMMAND ${CMAKE_CURRENT_LIST_DIR}/test_compile_aot.sh ${FIRMWARE}/scripts/wasm/compile-aot.sh ${FIXTURES})
 
+# build-wamrc.sh stops when its edit of WAMR's compiler is incomplete (spec 321).
+add_test(NAME build_wamrc COMMAND ${CMAKE_CURRENT_LIST_DIR}/test_build_wamrc.sh ${FIRMWARE}/scripts/build-wamrc.sh)
+
 add_executable(test_screen_fallback test_screen_fallback.c)
 target_link_libraries(test_screen_fallback PRIVATE widget_host panelator_core unity)
 target_compile_definitions(test_screen_fallback PRIVATE _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
