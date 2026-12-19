@@ -3,8 +3,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { claudeAdapter } from "../src/adapters/claude.ts";
 import { fakeAdapter } from "../src/adapters/fake.ts";
+import { piAdapter } from "../src/adapters/pi.ts";
 import { agentsDir } from "../src/config.ts";
+import { validate } from "../src/schema/validate.ts";
 import { runStage, type RunnerContext, type StageRequest } from "../src/runner/run.ts";
 import { loadRegistry } from "../src/standing/registry.ts";
 import { EVENT_NAMES } from "../src/standing/events.ts";
@@ -15,22 +18,59 @@ import { META_OVERVIEW_MAX_BYTES, META_PROMPT_MAX_BYTES, buildMetaOverview, prep
 /** A generated canonical meta input the size of 2026-12-15's (spec 325 AC-6.2); `scale` multiplies its history. */
 const HISTORY_SENTINEL = "SENTINEL-only-in-a-historical-body";
 
+const day = (i: number) => new Date(Date.UTC(2026, 6, 1) + i * 3_600_000).toISOString();
+const many = <T>(n: number, f: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => f(i));
+
+/** A historical plan as `planWithFates` returns it, holding a whole reflection plan. */
+const completePlan = (i: number, body: string, title = `Plan ${i}`) => ({
+  agent: "delivery-reflection", plan_key: `k${i}`, at: day(i), plan_issue: 1000 + i, title,
+  plan: {
+    title, summary: body, observations: [{ what: "slow", evidence: body }],
+    items: [{ title: `Item ${i}`, body, class: "class:tooling", kind: "bottleneck" }],
+    metrics_note: "note", open_questions_note: "none", deferred: [{ title: "later", why: "evidence" }],
+  },
+  filed: [{ issue: i + 1, state: "open" }], pointed_at: [], deferred: [{ title: "later", why: "evidence" }],
+});
+
+/** Every field `buildReflectionInput` gives the meta-reflection. */
+const META_FIELDS = [
+  "period", "agent", "parameters", "agents", "metrics", "events_summary", "issues", "open_questions", "previous_plans",
+  "open_bot_issues", "findings_pending", "metric_definitions", "snapshots", "all_plans", "question_outcomes",
+];
+
+/** A generated canonical meta input the size of 2026-12-15's (spec 325 AC-6.2); `scale` multiplies its history. */
 function bigMetaInput(scale = 1): Record<string, unknown> {
-  const day = (i: number) => new Date(Date.UTC(2026, 6, 1) + i * 3_600_000).toISOString();
-  const many = <T>(n: number, f: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => f(i));
-  const metric = (i: number) => ({ name: `metric_${i}`, goal: "speed", rationale: "why ".repeat(200), status: "active", buckets: many(14, (b) => ({ bucket: day(b * 168).slice(0, 10), value: b % 3 ? b : null, n: b })) });
+  const metric = (i: number) => ({
+    name: `metric_${i}`, goal: "speed", unit: "hours", direction: "lower", introduced: "2026-07-01", description: `Metric ${i}`,
+    rationale: "why ".repeat(200), status: "active",
+    buckets: many(14, (b) => ({ bucket: day(b * 168).slice(0, 10), value: b % 3 ? b : null, n: b })),
+  });
   return {
-    period: { from: day(0), to: day(168) }, agent: "meta-reflection", parameters: {},
+    period: { from: day(0), to: day(168) }, agent: "meta-reflection", parameters: { "schedule.meta-reflection": "7d" },
+    agents: { "meta-reflection": { last_run: null, next_run: day(168), paused: false, failures: 0 } },
     metrics: { from: day(0), to: day(168), computed_at: day(168), metrics: many(22, metric) },
+    events_summary: { by_kind: { merge: 3 }, by_week: { "2026-06-29": { merge: 3 } } },
+    issues: many(109 * scale, (i) => ({ issue: i + 1, total_cost_usd: 1, runs: [{ outcome: "ok" }], note: HISTORY_SENTINEL + "t".repeat(5600) })),
     open_questions: [{ issue: 9, stage: "spec", sent_at: day(1), question: "Which direction? ".repeat(100) }],
-    previous_plans: [{ agent: "meta-reflection", at: day(160), plan_issue: 772, title: "Last", plan: { items: [] }, filed: [], pointed_at: [], deferred: [] }],
+    previous_plans: [{ ...completePlan(772, "short"), agent: "meta-reflection" }],
+    open_bot_issues: many(190, (i) => ({ number: i + 1, title: `Issue ${i} ${"title ".repeat(60)}`, labels: ["class:tooling"], age_days: i, pointed_by: [] })),
+    findings_pending: { queued: 2, triage_by_outcome: { filed: 1 } },
     metric_definitions: many(22, (i) => ({ file: `agents/metrics/metric_${i}.yaml`, text: "query: x\n".repeat(200) })),
     snapshots: many(40 * scale, (i) => ({ at: day(i), agent: "delivery-reflection", report: { note: HISTORY_SENTINEL, pad: "s".repeat(14_000) } })),
-    all_plans: many(33 * scale, (i) => ({ agent: "delivery-reflection", at: day(i), plan_key: `k${i}`, plan_issue: 1000 + i, title: `Plan ${i} ${"long ".repeat(80)}`, plan: { items: [{ body: HISTORY_SENTINEL + "p".repeat(20_000) }] }, filed: [{ issue: i, state: "open" }], pointed_at: [], deferred: [] })),
-    issues: many(109 * scale, (i) => ({ issue: i + 1, total_cost_usd: 1, runs: [{ outcome: "ok" }], note: HISTORY_SENTINEL + "t".repeat(5600) })),
-    open_bot_issues: many(190, (i) => ({ number: i + 1, title: `Issue ${i} ${"title ".repeat(60)}`, labels: ["class:tooling"], age_days: i, pointed_by: [] })),
+    all_plans: many(33 * scale, (i) => completePlan(i, HISTORY_SENTINEL + "p".repeat(8000), `Plan ${i} ${"long ".repeat(80)}`)),
+    question_outcomes: [{ month: "2026-12", sent: 1, answered: 0, decide_yourself: 0, median_hours_to_answer: null }],
   };
 }
+
+/** The tenfold history of AC-6.2, with one record too large for any preview. */
+function largerMetaInput(): Record<string, unknown> {
+  const input = bigMetaInput(10);
+  const [previous] = input.previous_plans as Record<string, unknown>[];
+  input.previous_plans = [{ ...previous!, at: day(200), filed: [{ issue: 1, state: "open", note: HISTORY_SENTINEL + "x".repeat(200_000) }] }, previous];
+  return input;
+}
+
+const expectCanonical = (input: unknown) => expect(validate("reflection-input", input)).toEqual({ ok: true });
 
 const temp = () => mkdtempSync(join(tmpdir(), "meta-input-"));
 /** The canonical object rebuilt from the evidence files alone. */
@@ -46,20 +86,26 @@ async function prepare(input: Record<string, unknown>, dir = temp()) {
 describe("meta overview evidence (spec 325 AC-1)", () => {
   it("recovers every field, element, long string, null and order exactly, and changes nothing", async () => {
     const prose = "长い説明 — émoji 🚦 \n".repeat(2000);
-    const input = {
-      period: { from: "2026-12-01T00:00:00.000Z", to: "2026-12-08T00:00:00.000Z" }, agent: "meta-reflection",
-      parameters: { a: null }, metrics: { metrics: [{ name: "m", status: "retired", buckets: [{ bucket: "2026-11-30", value: null, n: 0 }] }] },
-      open_questions: [], issues: [null, { issue: 2 }],
+    const full = bigMetaInput();
+    const [metric] = (full.metrics as { metrics: Record<string, unknown>[] }).metrics;
+    const [issue] = full.issues as Record<string, unknown>[];
+    const input: Record<string, unknown> = {
+      ...full,
+      parameters: { a: null },
+      metrics: { ...(full.metrics as object), metrics: [{ ...metric!, status: "retired", buckets: [{ bucket: "2026-11-30", value: null, n: 0 }] }] },
+      open_questions: [], issues: [issue, { issue: 2, total_cost_usd: 0, eligible_at: null }],
       snapshots: [{ at: "2026-12-01", report: 1 }, { at: "2026-12-01", report: 2 }],
-      all_plans: [{ at: "2026-07-01", plan: { items: [{ body: prose }] } }],
+      all_plans: [completePlan(0, prose)],
     };
+    expectCanonical(input);
+    expect(Object.keys(input)).toEqual(META_FIELDS);
     const before = structuredClone(input);
     const { dir, overview } = await prepare(input);
     expect(rebuild(overview)).toEqual(input);
     expect(input).toEqual(before);
     expect(overview.manifest.map((m) => m.field)).toEqual(Object.keys(input));
     for (const m of overview.manifest) expect(m.type === "value" ? m.path : m.directory).toBe(join(dir, "evidence", m.type === "value" ? `${m.field}.json` : m.field));
-    expect(readFileSync(join(dir, "evidence", "snapshots", "1.json"), "utf8")).toBe(JSON.stringify(input.snapshots[1], null, 2));
+    expect(readFileSync(join(dir, "evidence", "snapshots", "1.json"), "utf8")).toBe(JSON.stringify((input.snapshots as unknown[])[1], null, 2));
     expect(overview.previews.open_questions).toMatchObject({ total: 0, shown: 0, complete: true, entries: [] });
     expect(overview).toMatchObject({ format: "meta-reflection-overview-v1", agent: "meta-reflection", period: input.period, canonical_input_path: join(dir, "input.json") });
     expect((await prepare(input, dir)).text).toBe(JSON.stringify(overview));
@@ -86,8 +132,12 @@ describe("meta overview evidence (spec 325 AC-1)", () => {
     expect(overview.timelines).toEqual({ qualifying_issues: 2, runs: 3, run_outcomes: { failed: 1, ok: 2 }, total_cost_usd: 3.5 });
   });
 
-  it.each([["shaped like December 15", 1], ["with ten times the history", 10]])("bounds an input %s and keeps all of it", async (_name, scale) => {
-    const input = bigMetaInput(scale);
+  it.each([
+    ["shaped like December 15", 1, () => bigMetaInput()], ["with ten times the history", 10, largerMetaInput],
+  ])("bounds an input %s and keeps all of it", async (_name, scale, generate) => {
+    const input = generate();
+    expectCanonical(input);
+    expect(Object.keys(input)).toEqual(META_FIELDS);
     expect(Buffer.byteLength(JSON.stringify(input))).toBeGreaterThan(2_000_000);
     const { text, overview } = await prepare(input);
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(META_OVERVIEW_MAX_BYTES);
@@ -121,7 +171,7 @@ describe("meta overview evidence (spec 325 AC-1)", () => {
 
 describe("the runner's meta presentation (spec 325 AC-1, AC-2, AC-6.3)", () => {
   const def = loadRegistry(join(agentsDir, "standing"), EVENT_NAMES, registryActionsCheck(join(agentsDir, "actions.yaml")))["meta-reflection"]!;
-  async function world() {
+  async function world(input: Record<string, unknown> = bigMetaInput()) {
     const root = temp(), paths = statePaths(join(root, "state"));
     await ensureStateDirs(paths);
     const fake = fakeAdapter({ events: [], scriptPath: join(import.meta.dirname, "fixtures", "stage-script.ts"), eventsFile: join(import.meta.dirname, "fixtures", "streams", "claude-success.jsonl") });
@@ -132,7 +182,7 @@ describe("the runner's meta presentation (spec 325 AC-1, AC-2, AC-6.3)", () => {
       return command;
     } };
     const ctx: RunnerContext = { paths, adapter, systemdScope: false, binDir: join(root, "bin") };
-    const standingInput = { agent: "meta-reflection", events: { events: [{ event: "PENDING-EVENT" }], input: bigMetaInput() }, since: null, parameters: { secret: "PARAMETER-STORE" } };
+    const standingInput = { agent: "meta-reflection", events: { events: [{ event: "PENDING-EVENT" }], input }, since: null, parameters: { secret: "PARAMETER-STORE" } };
     const req: StageRequest = { def, input: {} as StageRequest["input"], standingInput, issue: 0, attempt: 1, worktree: root, profile: null, runId: "standing-meta-reflection-1-1-fallback" };
     return { paths, ctx, req, launches, standingInput };
   }
@@ -154,6 +204,35 @@ describe("the runner's meta presentation (spec 325 AC-1, AC-2, AC-6.3)", () => {
       expect(launch.input).toEqual(standingInput);
     }
   }, 120_000);
+
+  it.each([["shaped like December 15", () => bigMetaInput()], ["with ten times the history and an oversized record", largerMetaInput]])(
+    "bounds the rendered prompt of an input %s", async (_name, generate) => {
+      const input = generate();
+      expectCanonical(input);
+      const { paths, ctx, req, launches, standingInput } = await world(input);
+      await runStage(ctx, req);
+      const prompt = launches[0]!.prompt;
+      expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(META_PROMPT_MAX_BYTES);
+      expect(prompt).not.toContain(HISTORY_SENTINEL);
+      expect(launches[0]!.input).toEqual(standingInput);
+      const overview = JSON.parse(prompt.split("\n").find((l) => l.startsWith('{"format"'))!) as MetaOverview;
+      expect(overview.canonical_input_path).toBe(join(paths.runs, req.runId!, "input.json"));
+      expect(rebuild(overview)).toEqual(input);
+    }, 120_000);
+
+  it.each([
+    ["claude", claudeAdapter, "claude-success.jsonl", "Read,Glob,Grep"],
+    ["pi", piAdapter, "pi-success.jsonl", "read,grep,find"],
+  ])("launches a profile-less meta run on %s with its read-only tools alone", async (harness, adapter, stream, tools) => {
+    const { ctx, req } = await world();
+    // The real adapter's command, run against a stand-in executable that records its arguments.
+    const bin = ctx.binDir, argvFile = join(bin, "argv");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, harness), `#!/bin/sh\nprintf '%s\\0' "$@" > '${argvFile}'\ncat > /dev/null\ncat '${join(import.meta.dirname, "fixtures", "streams", stream)}'\n`, { mode: 0o755 });
+    await runStage({ ...ctx, adapter }, { ...req, def: { ...def, harness: adapter.harness as "claude" | "pi" } });
+    const argv = readFileSync(argvFile, "utf8").split("\0");
+    expect(argv.flatMap((a, i) => (a === "--tools" ? [argv[i + 1]] : []))).toEqual([tools]);
+  }, 60_000);
 
   it("keeps a repair reply short, without evidence", async () => {
     const { paths, ctx, req, launches } = await world();
