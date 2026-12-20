@@ -226,6 +226,12 @@ export class GitHubClient {
     };
   }
 
+  /** Spec 341 AC-6: whether the issue is open, in one read; unlike `issue`, no timeline. An unreadable issue throws. */
+  async isIssueOpen(n: number): Promise<boolean> {
+    const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}", { ...this.base, issue_number: n });
+    return (data as Rec).state !== "closed";
+  }
+
   async issueLabels(issue: number): Promise<string[]> {
     const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}", { ...this.base, issue_number: issue });
     return (data.labels as unknown[]).map((l) => (typeof l === "string" ? l : String(rec(l).name)));
