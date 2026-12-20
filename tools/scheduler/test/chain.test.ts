@@ -32,6 +32,9 @@ function at(stage: ChainState["stage"], over: Partial<ChainState> = {}): ChainSt
 }
 const types = (actions: Action[]) => actions.map((a) => a.type);
 
+/** Spec 334 AC-1's guidance, written out here so the test does not follow the code. */
+const CONFLICT_GUIDANCE_334 = "The scheduler's attempt to bring origin/main in stopped on this conflict and pushed nothing. Resolving it means pushing a new head that contains origin/main: merge origin/main into this branch, resolve the conflicts in the merge commit, and push with a plain `git push`. Do not rebase, whether or not the branch already holds a merge of main: a rebased head does not build on the pull request's head, so a plain push of it is rejected, and a force-push is forbidden. Returning the head you started from does not end the conflict: the conflict fix runs again.";
+
 describe('asking session conversation',()=>{
  it('resumes plan before recording a product answer and records only after settled',()=>{
   const s=at('paused',{question:qProduct,askingStage:'plan',resumeSession:{harness:'claude',model:'m',session_id:'session',worktree:'/tmp/w'}});
@@ -1709,9 +1712,11 @@ describe("chain: a fix must resolve a pending rebase conflict (spec 024)", () =>
     expect(end.state.stage).toBe("abandoned");
     expect(end.actions.find((a) => a.type === "comment")).toMatchObject({ text: expect.stringContaining("Merge conflict in a.ts") });
   });
-  it("the fix input says what resolving means and warns off rebasing past a merge (AC-3)", () => {
-    expect(pending().pendingFixInput).toMatch(/new head/);
-    expect(pending().pendingFixInput).toMatch(/merge origin\/main/i);
+  it("the fix input asks for a merge of origin/main on every branch and forbids a rebase (spec 334 AC-1)", () => {
+    const r = transition(at("review", { plan, pr: pr3 }), conflict);
+    const fixInput = `origin/main conflicts with this branch:\n${conflict.detail}\n\n${CONFLICT_GUIDANCE_334}`;
+    expect(r.state.pendingFixInput).toBe(fixInput);
+    expect(r.actions).toContainEqual({ type: "run_stage", stage: "fix", attempt: 1, fixInput });
   });
   it("an unchanged head with a conflict pending spends a conflict round, not a fix, and the conflict fix runs again, told the real state (AC-3, 2026-11-22)", () => {
     const r = transition(pending(), fixOk(pr3.head_sha));
@@ -1721,6 +1726,7 @@ describe("chain: a fix must resolve a pending rebase conflict (spec 024)", () =>
     expect(r.state.pendingFixInput).toMatch(/does not end/);
     expect(r.state.pendingFixInput).not.toMatch(/scheduler checks/);
     expect(r.state.pendingFixInput).toContain("Merge conflict in a.ts");
+    expect(r.actions).toContainEqual(expect.objectContaining({ fixInput: expect.stringContaining(CONFLICT_GUIDANCE_334) }));
     expect(r.state.history.join("\n")).toMatch(/fix attempt 1: conflict still pending: .*unchanged/);
   });
   it("unchanged heads never touch the fix bound; at MAX_CONFLICT_ROUNDS the chain escalates as the fix loop does (AC-3, 2026-11-22)", () => {
@@ -2479,6 +2485,7 @@ describe("chain: review round 1 on the escalation bounds (2026-11-22)", () => {
     for (let i = 1; i < MAX_CONFLICT_ROUNDS; i++) {
       const r = transition(s, { type: "stage_failed", stage: "fix", reason: "timeout" });
       expect(r.actions).toEqual([{ type: "run_stage", stage: "fix", attempt: 1, fixInput: expect.stringContaining("Merge conflict in a.ts") }]);
+      expect(r.state.pendingFixInput).toContain(CONFLICT_GUIDANCE_334);
       expect(r.state).toMatchObject({ stage: "fix", rescues: 0, conflictRounds: i, conflictPending: true, fixes: MAX_FIXES });
       s = r.state;
     }
