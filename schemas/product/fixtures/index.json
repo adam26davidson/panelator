@@ -27,6 +27,31 @@
     },
     {
       "expect": "accept",
+      "file": "api-board-live-event-reports.json",
+      "schema": "api-board-live-event.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-board-live-event-widget-errors.json",
+      "schema": "api-board-live-event.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-board-live-event-widget-logs.json",
+      "schema": "api-board-live-event.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-board-reports-empty.json",
+      "schema": "api-board-reports.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-board-reports.json",
+      "schema": "api-board-reports.schema.json"
+    },
+    {
+      "expect": "accept",
       "file": "api-board-timezone.json",
       "schema": "api-board-timezone.schema.json"
     },
@@ -359,6 +384,78 @@
       "expect": "reject",
       "file": "time-unix-ms-text.cbor",
       "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "widget-error-load.cbor",
+      "expect": "accept",
+      "file": "widget-error-load.cbor",
+      "schema": "board-message.schema.json",
+      "value": "widget-error-load.json"
+    },
+    {
+      "expect": "accept",
+      "file": "widget-error-load.json",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "encoding": "widget-error-overruns.cbor",
+      "expect": "accept",
+      "file": "widget-error-overruns.cbor",
+      "schema": "board-message.schema.json",
+      "value": "widget-error-overruns.json"
+    },
+    {
+      "expect": "accept",
+      "file": "widget-error-overruns.json",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "widget-error-unknown-error.cbor",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "error": "shape",
+      "expect": "reject",
+      "file": "widget-error-without-screen.cbor",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "widget-logs-17-lines.cbor",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "widget-logs-long-text.cbor",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "widget-logs-no-lines.cbor",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "widget-logs-unknown-level.cbor",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "encoding": "widget-logs.cbor",
+      "expect": "accept",
+      "file": "widget-logs.cbor",
+      "schema": "board-message.schema.json",
+      "value": "widget-logs.json"
+    },
+    {
+      "expect": "accept",
+      "file": "widget-logs.json",
+      "schema": "board-message.schema.json"
     },
     {
       "error": "validate",

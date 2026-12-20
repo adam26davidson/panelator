@@ -1,0 +1,21 @@
+{
+  "type": "reports",
+  "reports": {
+    "errors": [
+      {
+        "placement": "weather",
+        "error": "load",
+        "detail": "import",
+        "reported_at": "2026-12-10T09:30:00Z"
+      }
+    ],
+    "logs": [
+      {
+        "placement": "weather",
+        "level": "warn",
+        "text": "no forecast yet",
+        "received_at": "2026-12-10T09:30:00Z"
+      }
+    ]
+  }
+}
