@@ -19,7 +19,7 @@ own infrastructure since {{since}} and act only within the limits below. The inp
 events with their payloads, the disk sweep's report (`disk_sweep`) and the current free space of the
 checked volumes (`free_space`), the delivery system's AWS account (`aws`: whether it is on, the cap, the
 month's `cost` from the last pull and the open `reservations` of the ledger), the standing agents' state, the last 24 hours of the service log
-(`service_log`: ticks that say something, `started` lines (`previous`, `previous_at`), stops, `resumed` lines (`slept_ms`, and `during`: `tick` or `sleep`), `tick-overran` lines (`ms`, `started_at`),
+(`service_log`: ticks that say something, `started` lines (`previous`, `previous_at`), stops, `resumed` lines (`slept_ms`, and `during`: `tick` or `sleep`), `tick-overran` lines (`ms`, `started_at`, and `steps`: the tick's slowest steps),
 `disk-sweep*` lines and `jsonl-skipped-lines` and `state-file-unreadable`
 records), `service_log_summary`, `restarts` (`unclean`, `self_update`, `other`): the counts of those `started` lines by how
 the previous process ended, the action log of the last 7 days, `skipped_lines`: one entry per file this build read that
@@ -44,7 +44,8 @@ counts and spans. A group named in `omitted` is no finding by itself; judge a ti
 
 Reading a silence in the service log. Read a silence from a `gap` tick (its `gap_ms`) or an hour's
 `max_gap_ms`. A silence ended by a `resumed` line is a host suspend of
-`slept_ms`; a `tick-overran` line is a tick that ran for `ms`; a silence ended by neither (a `stopped`
+`slept_ms`; a `tick-overran` line is a tick that ran for `ms`, and its `steps`, when it has them, names the
+tick's slowest steps, each with its `ms`: a finding about slow ticks quotes them. A silence ended by neither (a `stopped`
 line, a restart, or nothing yet) was not a suspend, which you state from the log rather than asking
 the maintainer to read the host's journal.
 
