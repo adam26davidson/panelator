@@ -429,9 +429,9 @@ the implementation PR gets the security review. No other path here is.
   `backend/compose.yaml`, `backend/compose-smoke.sh`, `backend/README.md`;
   `deny.toml` only if a new dependency's licence needs an entry.
 - `schemas/product/`: regenerated (AC-4, AC-20).
-- `tools/schema-types/src/generate.ts`: the four schemas. Its test,
-  `tools/schema-types/test/schema-types.test.ts`, compares that list with the
-  directory and needs no change.
+- `tools/schema-types/src/generate.ts`: the four schemas.
+  `tools/schema-types/test/schema-types.test.ts`: its count of `api-` schema
+  files rises by those of the four that have that prefix.
 - `web/src/shared/api/wire.gen.ts` and `web/src/shared/api/index.ts` (AC-20).
   Nothing a person sees in the web app changes.
 - `firmware/scripts/gen_fixture_tables.py` and
