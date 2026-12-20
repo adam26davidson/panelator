@@ -37,7 +37,6 @@ interface Run_ {
   /** The compared frame's metadata, once the comparison is done: a later failure keeps it. */
   frame?: string;
   facts: Facts;
-  password?: string;
   code?: string;
   token?: string;
   backend?: Backend;
@@ -114,7 +113,6 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
   const joined = await joinSteps(board, start, t.facts, step, (at, text) => note(t, at, text));
   t.leave = joined.held.leave;
   const { reached, deps } = joined;
-  t.password = reached.password;
   await board.drain();
   const client = board.lines().slice(joined.joinFrom).find((l) => parseDiagClient(l)?.client === "joined");
   if (client !== undefined) note(t, "join", client);
@@ -219,7 +217,7 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
 /** What no message holds: each value the test knows, every address but the access point's, and MAC addresses. */
 function clean(board: Board, t: Run_, text: string): string {
   const rig = board.relay!;
-  const secrets = [t.password, t.code, t.token, rig.wifi?.psk, rig.wifi?.ssid, rig.host, board.config.expected.provisioning.account];
+  const secrets = [t.facts.password, t.code, t.token, rig.wifi?.psk, rig.wifi?.ssid, rig.host, board.config.expected.provisioning.account];
   let out = text;
   for (const s of secrets) if (s) out = out.split(s).join("<withheld>");
   return maskMacs(out).replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, (a) => (a === "192.168.4.1" ? a : "<ip>"));
@@ -245,6 +243,8 @@ export const provisionClaimPush: HilTest = {
       }
       const step = e instanceof Secret ? "secret" : e instanceof StepError || e instanceof StepFailed ? e.step : t.step;
       failure = { step, text: e instanceof Error ? e.message : String(e), secret: e instanceof Secret };
+      // The shared portal steps check for secrets too: that failure has its own step and time as the last check's has.
+      if (step === "secret" && t.step !== step) enter(board, t, step);
       // What the board printed while the harness awaited something else, which often explains the failure.
       try {
         await board.drain();
@@ -273,7 +273,7 @@ export const provisionClaimPush: HilTest = {
     else if (failure !== null && kept !== "") failure.text += `\n${kept}`;
     // Taken before the write-back, whose reset starts another boot's lines.
     // A failure about a secret quotes only the lines that hold none.
-    const held = [t.password, t.code, t.token, board.relay.wifi?.psk, board.relay.wifi?.ssid].filter((s): s is string => !!s);
+    const held = [t.facts.password, t.code, t.token, board.relay.wifi?.psk, board.relay.wifi?.ssid].filter((s): s is string => !!s);
     const safe = failure?.secret ? (l: string): boolean => !held.some((s) => l.includes(s)) : (): boolean => true;
     const boardLines = noDump(board.lines().slice(start)).filter(safe).map(publishable).slice(-QUOTED_LINES).join(" | ") || "none";
     if (board.writeNetwork) {

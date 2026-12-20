@@ -192,6 +192,29 @@ describe("provision-claim-push (spec 309 AC-6)", () => {
     expect(message).toMatch(/^step boot: .*panelator boot .*identity state=created.*portal state=up/m);
   });
 
+  it("publishes a failed start's lines and the container it could not remove", async () => {
+    const { message } = await scenario({ e2e: { backendError: { lines: ["INFO migrating"], left: ["the container 9f8e7d6c5b4a"] } } });
+    expect(message).toMatch(/^backend: could not remove what an interrupted run left\n.*the container 9f8e7d6c5b4a/);
+    expect(message).toMatch(/^backend lines: INFO migrating$/m);
+  });
+
+  it("fails at `secret`, timed and unquoted, when the password was printed before its QR code was read", async () => {
+    const { test, message } = await scenario({
+      boot: (lines) => lines.flatMap((l) => (l.startsWith("panelator portal state=up") ? [`panelator note ${PORTAL_PASSWORD}`, l] : [l])),
+    });
+    expect(test.status).toBe("fail");
+    expect(message).toMatch(/^secret: .*portal's password/);
+    expect(message).toMatch(/^times: .* secret=\d+ ms cleanup=\d+ ms$/m);
+    expect(message).toMatch(/^lines: .*portal state=up/m);
+    expect(message).not.toContain("panelator note");
+  });
+
+  it("scrubs a retained step line of secrets registered after it was selected", async () => {
+    const { test, message } = await scenario({ e2e: { submitLines: [`panelator portal state=done ${TOKEN} ${COOKIE_VALUE}`, savedLine()] } });
+    expect(test.status, message).toBe("pass");
+    expect(message).toMatch(/^step submit: panelator portal state=done <withheld> <secret> \| /m);
+  });
+
   it("takes the two code lines in either order after the authentication", async () => {
     const { test, message } = await scenario({ e2e: { connectLines: [CONNECT_LINES[0]!, CONNECT_LINES[2]!, CONNECT_LINES[1]!] } });
     expect(test.status, message).toBe("pass");
