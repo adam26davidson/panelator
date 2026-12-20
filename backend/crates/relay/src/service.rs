@@ -451,7 +451,7 @@ impl Relay {
 
     /// Closes every connection with status 1001 and waits, briefly, for them to end.
     pub async fn shutdown(&self) {
-        let _ = self.inner.stop.send(true);
+        self.inner.stop.send_replace(true);
         let all = u32::try_from(self.inner.cfg.max_boards).unwrap_or(u32::MAX);
         let wait = self.inner.cfg.close_grace + Duration::from_millis(500);
         let _ = timeout(wait, self.inner.slots.acquire_many(all)).await;

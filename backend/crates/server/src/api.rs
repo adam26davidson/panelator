@@ -29,6 +29,7 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use crate::catalogue::Catalogue;
+use crate::live;
 use crate::tz;
 
 /// The largest request body, in bytes.
@@ -143,7 +144,7 @@ fn json<T: Serialize>(status: StatusCode, value: &T) -> Response {
     (status, axum::Json(value)).into_response()
 }
 
-fn stamp(t: OffsetDateTime) -> String {
+pub(crate) fn stamp(t: OffsetDateTime) -> String {
     t.to_offset(time::UtcOffset::UTC)
         .format(&Rfc3339)
         .unwrap_or_default()
@@ -447,6 +448,38 @@ async fn factory_reset(
     Ok(json(StatusCode::OK, &FactoryResetResult { sent }))
 }
 
+/// `GET /api/v0/boards/{board}/reports` (spec 348 AC-7).
+async fn reports(
+    State(st): State<AppState>,
+    SignedIn(account): SignedIn,
+    Path(board): Path<String>,
+) -> ApiResult<Response> {
+    let row = st.store.board(account, id(&board)?).await?;
+    let reports = st.relay.reports(&row.public_key);
+    Ok(json(StatusCode::OK, &live::reports_body(reports)))
+}
+
+/// `GET /api/v0/boards/{board}/live` (spec 348 AC-8, AC-9).
+async fn follow(
+    State(st): State<AppState>,
+    SignedIn(account): SignedIn,
+    Path(board): Path<String>,
+) -> ApiResult<Response> {
+    let board = id(&board)?;
+    let row = st.store.board(account, board).await?;
+    let follower = st.relay.follow(&row.public_key).map_err(|_| {
+        Failure::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_requests",
+            "too many live streams are open on this board",
+        )
+    })?;
+    // A release that committed since the first read may have run before the follower was
+    // registered and so not ended it: the board is read again.
+    st.store.board(account, board).await?;
+    Ok(live::stream(follower))
+}
+
 /// `GET /api/v0/boards/{board}/timezone` (spec 233 AC-6).
 async fn get_timezone(
     State(st): State<AppState>,
@@ -711,6 +744,8 @@ where
             axum::routing::post(apply),
         )
         .route("/api/v0/boards/{board}/applied", get(applied))
+        .route("/api/v0/boards/{board}/reports", get(reports))
+        .route("/api/v0/boards/{board}/live", get(follow))
         .route(
             "/api/v0/boards/{board}/timezone",
             get(get_timezone).put(put_timezone),
