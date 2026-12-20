@@ -2,12 +2,12 @@
 import {readBoard} from '../src/firmware/board.ts';
 import {readReleases} from '../src/firmware/releases.ts';
 import {startTelegram,telegramCheck} from '../src/service/telegram-start.ts';
-import {startFailureExit,unhandledRejectionHandler,waitForStateSpace} from '../src/service/start-gate.ts';
+import {startFailureExit,unhandledRejectionHandler,waitForGithub,waitForStateSpace} from '../src/service/start-gate.ts';
 import {telegramCredentials} from '../src/telegram/credentials.ts';
 import {TelegramClient} from '../src/telegram/client.ts';
-import {appendFindings} from '../src/state/findings.ts';
+import {appendFindings,onFindingsQueued} from '../src/state/findings.ts';
 import {TelegramPoller} from '../src/telegram/poller.ts';
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { adapterFor } from "../src/adapters/index.ts";
@@ -19,7 +19,7 @@ import { fastForwardMain, fetchOrigin } from "../src/service/git.ts";
 import { SleepInhibitor } from "../src/service/inhibit.ts";
 import { ServiceLog } from "../src/service/log.ts";
 import { Scheduler } from "../src/service/loop.ts";
-import { logStart, probeHost } from "../src/service/host.ts";
+import { HostMonitor, logStart, probeHost } from "../src/service/host.ts";
 import { probeHarness } from "../src/service/harness-probe.ts";
 import { claudeLoginExpiry } from "../src/credentials/check.ts";
 import { statfsFreeSpace } from "../src/runner/host-space.ts";
@@ -314,9 +314,56 @@ if (branch !== "main") fail("service checkout must be on main");
 const origin = execFileSync("git", ["-C", repoRoot, "remote", "get-url", "origin"], { encoding: "utf8" }).trim();
 if (!origin.startsWith("https://")) fail(`origin must be an https URL (stages cannot push over SSH); got ${origin}`);
 
-const app = createAppClient(cfg.app, privateKey);
-const token = await app.refreshTokenFile(paths);
-const botLogin = await app.botLogin();
+// Spec 351 AC-2: set while the service waits for GitHub, so that a stop cancels the requests then outstanding.
+let startupSignal: AbortSignal | undefined;
+const app = createAppClient(cfg.app, privateKey, (input, init) =>
+  fetch(input, startupSignal ? { ...init, signal: init?.signal ? AbortSignal.any([init.signal, startupSignal]) : startupSignal } : init));
+// Spec 100, 118: the real probes (GitHub's hosts over the global fetch, statfs; one small harness run for a login that failed).
+const hostProbe = async () => {
+  const result = await probeHost({ paths, fetch: globalThis.fetch, freeSpace: statfsFreeSpace, log: (rec) => serviceLog.write(rec), signal: startupSignal });
+  startupSignal?.throwIfAborted();
+  return result;
+};
+const harnessProbe = async () => {
+  const signal = startupSignal;
+  const result = await probeHarness({ adapter: adapterFor("claude"), log: (rec) => serviceLog.write(rec),
+    spawn: signal ? (((command: string, args: string[], options: object) => spawn(command, args, { ...options, signal, killSignal: "SIGKILL" })) as typeof spawn) : undefined });
+  signal?.throwIfAborted();
+  return result;
+};
+// Spec 351: the service waits for GitHub in the pause the running service uses, and goes on with the same monitor.
+let host: HostMonitor | undefined;
+let token: Awaited<ReturnType<typeof app.refreshTokenFile>>;
+let botLogin: string;
+if (servicePath) {
+  // AC-5: a finding raised while waiting reaches its subscribers before the scheduler exists.
+  onFindingsQueued(paths, (count, offset, exclude) => emit(paths, registry, "finding_queued", { count, offset }, new Date(), exclude));
+  host = new HostMonitor({ paths, now: () => new Date(), write: (rec) => serviceLog.write(rec), notifier,
+    emitEvent: (event, payload, exclude) => emit(paths, registry, event, payload, new Date(), exclude),
+    probe: hostProbe, probeHarness: harnessProbe, renewSteps: () => catalogue["claude-login"]?.renew_steps });
+  const abort = new AbortController();
+  const stop = () => abort.abort();
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+  startupSignal = abort.signal;
+  try {
+    // AC-3: the notice's channel does not wait for the poller; startTelegram below says when Telegram is off.
+    attachedTelegram = await startTelegram(cfg, credStore, () => {}).catch(() => null);
+    ({ token, botLogin } = await waitForGithub({ monitor: host, token: () => app.refreshTokenFile(paths), botLogin: () => app.botLogin(), notifier, write: (rec) => serviceLog.write(rec), signal: abort.signal }));
+  } catch (e) {
+    if (abort.signal.aborted) process.exit(0);
+    throw e;
+  } finally {
+    process.off("SIGTERM", stop);
+    process.off("SIGINT", stop);
+    startupSignal = undefined;
+    // The running service attaches the channel once its poller is up (spec 099 AC-6).
+    attachedTelegram = null;
+  }
+} else {
+  token = await app.refreshTokenFile(paths);
+  botLogin = await app.botLogin();
+}
 const scope = await checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }).catch((e): ScopeResult => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }));
 if (scope.status === "failed") serviceLog.write({ kind: "contact-scope", reason: scope.reason });
 if (has("--check-auth")) {
@@ -367,7 +414,7 @@ if(cfg.console){
   consoleDep={pusher,view:consoleView};
 }else serviceLog.write({kind:'console',status:'off'});
 // Spec 162 AC-1: after the state-space gate and every configuration check, so only a process that runs as the service counts.
-if(servicePath)await logStart(paths,new Date(),rec=>serviceLog.write(rec));
+if(servicePath)await logStart(paths,new Date(),rec=>serviceLog.write(rec),host);
 const scheduler: Scheduler = new Scheduler({
   cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
   stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
@@ -377,10 +424,8 @@ const scheduler: Scheduler = new Scheduler({
   refreshToken: () => app.refreshTokenFile(paths).then(() => {}),
   log: (rec) => serviceLog.write(rec), fetchOrigin: () => fetchOrigin(repoRoot),
   aws: awsContext, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck,
-  // Spec 100: the real host probe (GitHub's hosts over the global fetch, statfs); the scheduler builds its host monitor around it.
-  probeHost: () => probeHost({ paths, fetch: globalThis.fetch, freeSpace: statfsFreeSpace, log: (rec) => serviceLog.write(rec) }),
-  // Spec 118: the real harness probe, run by the monitor only for a login that failed.
-  probeHarness: () => probeHarness({ adapter: adapterFor("claude"), log: (rec) => serviceLog.write(rec) }),
+  // Spec 100: the scheduler goes on with the service's host monitor; without one it builds its own around the probes.
+  host, probeHost: hostProbe, probeHarness: harnessProbe,
   fastForward: () => fastForwardMain(repoRoot), sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   monotonic: () => Number(process.hrtime.bigint() / 1_000_000n),
   // Called on every idle tick while a restart is pending; only the first call acts.
