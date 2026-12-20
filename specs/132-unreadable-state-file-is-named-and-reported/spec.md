@@ -232,7 +232,7 @@ array or number.
   where they build the input by hand.
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 
-`tools/scheduler/`, `agents/` and `schemas/` are sensitive paths; the
+`tools/scheduler/` and `agents/` are sensitive paths; the
 security review applies to the implementation PR (spec 006 AC-9). The change
 puts file paths into error text, reads three state files more tolerantly in
 one agent input, writes one new kind of service-log record, adds one field

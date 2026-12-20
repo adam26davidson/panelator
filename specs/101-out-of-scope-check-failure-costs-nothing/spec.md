@@ -312,7 +312,7 @@ record, not a new one.
   marks of section 4 (this PR).
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 
-`tools/scheduler/`, `agents/` and `schemas/` are sensitive paths; the security
+`tools/scheduler/` and `agents/` are sensitive paths; the security
 review applies to the implementation PR (spec 006 AC-9). The change spends an
 existing permission (`actions: write`) on an existing kind of call, returns
 counters inside a bound that already exists (`MAX_BLOCKS`), and changes
