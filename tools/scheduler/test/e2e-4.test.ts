@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
 import { chainWorld, type ChainWorld } from "./helpers/e2e-routes.ts";
-import { specOf, repoFiles, FAIL, PLAN, APPROVE, ask, SEND, agents, expectSettled, inputsOf, runsOf, patchesOf, rev, asksAfterPushing, kinds, recordWorlds } from "./helpers/e2e-chain.ts";
+import { specOf, repoFiles, FAIL, PLAN, APPROVE, ESCALATE, ask, SEND, agents, expectSettled, inputsOf, runsOf, patchesOf, rev, asksAfterPushing, kinds, recordWorlds } from "./helpers/e2e-chain.ts";
 
 // Leaves this file's worlds for e2e-event-kinds.test.ts (spec 026 AC-2).
 recordWorlds("e2e-4");
@@ -256,4 +256,37 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
       expect(w.mergeRequests).toEqual([9]);
     }, 120_000);
   });
+});
+
+describe("end to end: a review escalation that needs a spec change (spec 353 AC-11)", () => {
+  it("keeps the implementation PR: the spec is revised and merged, then the same PR is planned, fixed, reviewed and merged", async () => {
+    let w!: ChainWorld;
+    const a = agents(() => w);
+    const heads: string[] = [];
+    const note = (run: StageRun) => { heads.push(rev(run)); return PLAN; };
+    w = await chainWorld({
+      files: repoFiles(),
+      results: {
+        plan: [PLAN, note], implement: [a.implement(9)],
+        review: [ESCALATE(ask("other", "AC-1 asks for what the board disproved"), ["AC-1"]), APPROVE, APPROVE],
+        spec: [a.spec(12, { "specs/010-thing/spec.md": specOf().replace("Do a thing.", "Do a thing the board can do.") })],
+        fix: [a.fix({ "a.txt": "pr 9, revised\n" })],
+      },
+    });
+    await w.tick();
+    await expectSettled(w);
+
+    expect(w.adapter.ran).toEqual(["plan", "implement", "review", "spec", "review", "plan", "fix", "review"]);
+    expect(w.mergeRequests).toEqual([12, 9]);
+    expect([...w.prs.keys()].sort((x, y) => x - y)).toEqual([9, 12]);
+    expect(w.prs.get(9)).toMatchObject({ merged: true });
+    expect(w.writes().filter((c) => c.startsWith("PATCH /repos/o/r/pulls"))).toEqual([]);
+    // The claim is taken once and its label goes once, at the end.
+    expect(w.labelLog.filter((l) => l.includes("in-progress") && l.startsWith("-"))).toHaveLength(1);
+    expect(runsOf(w, "spec")[0].input.mode).toBe("revise");
+    expect(inputsOf(w, "plan")[1].spec_change).toContain("AC-1 asks for what the board disproved");
+    expect(inputsOf(w, "fix")[0].fix_input).toContain("plan updated");
+    expect(inputsOf(w, "review")[2].re_review).toBeUndefined();
+    expect(heads).toHaveLength(1);
+  }, 120_000);
 });
