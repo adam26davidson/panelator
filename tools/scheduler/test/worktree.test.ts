@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { linkProfileSkills } from "../src/runner/skills.ts";
-import { checkoutBranch, commitsPatch, deleteLocalBranch, onlyRebased, diffFilesAgainstBase, discardUncommitted, ensureWorktree, rebaseOntoMain, removeWorktree, resetToBase, resolveChildrenAppends, syncToRemote, uncommittedPatch } from "../src/runner/worktree.ts";
+import { checkoutBranch, commitsPatch, deleteLocalBranch, onlyRebased, diffFilesAgainstBase, discardUncommitted, ensureWorktree, keptOn, rebaseOntoMain, removeWorktree, resetToBase, resolveChildrenAppends, syncToRemote, uncommittedPatch } from "../src/runner/worktree.ts";
 import { git, repoPair } from "./helpers/repo-pair.ts";
 
 describe("worktrees (AC-16)", () => {
@@ -167,6 +167,37 @@ describe("syncToRemote (R1)", () => {
     expect(await syncToRemote(w.path, "origin/issue-7")).toEqual({ moved: true, dropped: local });
     expect(git(w.path, "rev-parse", "HEAD").trim()).toBe(remote2);
     expect(existsSync(join(w.path, "l.txt"))).toBe(false);
+  });
+});
+
+describe("keptOn (spec 355)", () => {
+  it("names the remote head only when HEAD is a strict descendant of it, and moves nothing", async () => {
+    const { repo, worktrees } = repoPair();
+    const w = await ensureWorktree(repo, worktrees, 7);
+    const headOf = () => git(w.path, "rev-parse", "HEAD").trim();
+    const commit = (file: string) => {
+      writeFileSync(join(w.path, file), `${file}\n`);
+      git(w.path, "add", file);
+      git(w.path, "commit", "-q", "-m", file);
+      return headOf();
+    };
+    // No remote counterpart.
+    expect(await keptOn(w.path, "origin/issue-7")).toBeNull();
+    git(w.path, "push", "-q", "-u", "origin", "issue-7");
+    const base = headOf();
+    // Level.
+    expect(await keptOn(w.path, "origin/issue-7")).toBeNull();
+    // Ahead.
+    const local = commit("l.txt");
+    expect(await keptOn(w.path, "origin/issue-7")).toBe(base);
+    expect(headOf()).toBe(local);
+    // Remote ahead.
+    git(w.path, "push", "-q", "origin", "issue-7");
+    git(w.path, "reset", "-q", "--hard", base);
+    expect(await keptOn(w.path, "origin/issue-7")).toBeNull();
+    // Diverged.
+    commit("d.txt");
+    expect(await keptOn(w.path, "origin/issue-7")).toBeNull();
   });
 });
 
