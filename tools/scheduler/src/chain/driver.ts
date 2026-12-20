@@ -61,7 +61,7 @@ import type {
   AgentStageName, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
 import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, addDroppedWork, branchOf, heldOn, initialChainState, ledgerOf, transition } from "./machine.ts";
-import { HARNESS_AUTH, transientRun } from "./transient.ts";
+import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replySuffix, replyToRead } from "./reply-as-it-stands.ts";
 import type { CommentAsItStands } from "../github/types.ts";
@@ -1351,6 +1351,16 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     throw Object.assign(new Error(`host refused every shell command in run ${r.runId}`), { code: DISK_FULL });
   };
   /**
+   * Spec 092 AC-3, spec 344 AC-5: an implement run with no PR bound keeps the commits of a step that moved HEAD. Reads
+   * and writes `claim.state`: the worktree's preparation may have replaced the state object (issue #1384).
+   */
+  const keepCommits = async (reason: string): Promise<void> => {
+    if (stage !== "implement" || claim.state.pr !== null || (await worktreeHead(claim.worktree)) === start || !(await commitsPatch(claim.worktree, "origin/main")).trim()) return;
+    const head = await holdWork(deps, claim, stage, reason);
+    const branch = `issue-${claim.issue}`;
+    claim.state.heldWork = [...claim.state.heldWork.filter((h) => h.branch !== branch), { branch, head, carried: reason }];
+  };
+  /**
    * Spec 092 AC-1 to AC-3 (and spec 118 AC-3 for a login that failed): a run whose harness could not reach the model API is no result of the work: undo, keep an implement
    * run's commits, log, and reject the step as a transient error (spec 015 AC-5's path).
    * Spec 165 AC-1: the run holds only when it moved HEAD from where it started; otherwise `heldWork` already says how
@@ -1361,17 +1371,25 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     if (cause === null) return;
     await undoRebase();
     const reason = r.reason ?? r.outcome;
-    if (stage === "implement" && state.pr === null && (await worktreeHead(claim.worktree)) !== start && (await commitsPatch(claim.worktree, "origin/main")).trim()) {
-      const head = await holdWork(deps, claim, stage, reason);
-      const branch = `issue-${claim.issue}`;
-      state.heldWork = [...state.heldWork.filter((h) => h.branch !== branch), { branch, head, carried: reason }];
-    }
+    await keepCommits(reason);
     deps.log({ kind: "stage-transient", issue: claim.issue, stage, attempt, run_id: r.runId, cause });
     await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
     // Spec 118 AC-3: no `status`, since a 4xx on the error would make `transientCause` call it genuine.
-    if (cause === HARNESS_AUTH) throw Object.assign(new Error(`run ${r.runId} could not authenticate the harness: ${reason}`), { code: HARNESS_AUTH });
+    // Spec 344 AC-6: the loop reads `neverStarted` from the rejection, whatever its cause.
+    const mark = r.neverStarted ? { neverStarted: true as const } : {};
+    if (cause === HARNESS_AUTH) throw Object.assign(new Error(`run ${r.runId} could not authenticate the harness: ${reason}`), { code: HARNESS_AUTH, ...mark });
     const status = r.judgement.apiErrorStatus;
-    throw Object.assign(new Error(`run ${r.runId} could not reach the model API: ${reason}`), status !== null && status >= 500 && status <= 599 ? { status } : {});
+    throw Object.assign(new Error(`run ${r.runId} could not reach the model API: ${reason}`), status !== null && status >= 500 && status <= 599 ? { status } : {}, mark);
+  };
+  /** Spec 344 AC-6: a run with no child process says nothing about the work: undo, log, reject. */
+  const rejectUnstarted = async (r: StageOutcome): Promise<void> => {
+    if (!r.neverStarted) return;
+    await undoRebase();
+    const reason = r.reason ?? r.outcome;
+    await keepCommits(reason);
+    deps.log({ kind: "stage-not-started", issue: claim.issue, stage, attempt, run_id: r.runId, reason });
+    await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
+    throw Object.assign(new Error(`run ${r.runId} did not start: ${reason}`), { code: HARNESS_START, neverStarted: true as const });
   };
   /**
    * Spec 260 AC-5: a chain run on Claude cut by a session limit keeps its session for the run after the reset; a run that
@@ -1388,7 +1406,10 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     : state.rescueRun ? await exec(deps.cfg.rescue_model, harnessForModel(deps.cfg.rescue_model), "rescue") : await exec(resumedModel ?? undefined);
   deps.log({ kind: "stage", issue: claim.issue, stage, attempt, outcome: out.outcome, reason: out.reason, run_id: out.runId, rescue: state.rescueRun || undefined, ...(firstRun ? { fallback: firstRun.model } : {}) });
   await rejectHostRefused(out);
-  if (!state.conversation) await rejectTransient(out);
+  if (!state.conversation) {
+    await rejectTransient(out);
+    await rejectUnstarted(out);
+  }
   if (out.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: out.runId, key: out.limit.key, scope: out.limit.scope, resets_at: out.limit.resets_at, source: out.limit.source });
   if(state.conversation){
     if((await worktreeHead(claim.worktree))!==start||(await uncommittedPatch(claim.worktree))!==beforePatch||(await gitOut(claim.worktree,'diff','--cached','--binary'))!==beforeIndex){
@@ -1400,6 +1421,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       return {type:'stage_failed',stage,reason:'conversation: worktree changed'};
     }
     await rejectTransient(out);
+    await rejectUnstarted(out);
     // Spec 313 AC-1: a limit is no failed turn; the asking session stays for the turn after the reset.
     if(rateLimited(out.judgement))return postponed(out.reason??out.outcome);
     state.resumeSession=null;
@@ -1415,16 +1437,22 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     const retryDef: StageDefinition = state.rescueRun ? { ...def, tier: "strong", independent: false, fallback: undefined } : def;
     // One retry per tick. If a fallback also hits quota, let the next tick
     // launch the next available model instead of waiting for Fable to reset.
+    /** Spec 344 AC-4, AC-5: the postponement of a run that met a limit. */
+    const limited = async (at?: string): Promise<ChainEvent> => {
+      const reason = out.reason ?? out.outcome;
+      await keepCommits(reason);
+      return postponed(reason, at);
+    };
     const deferFallback = async (): Promise<ChainEvent> => {
       // Spec 306 AC-5: no limit on the request's own model need stand behind a run the plan moved, so the next tick's
       // launch decision reads the book with the new limit and decides.
-      if (planMoved && out.limit) return postponed(out.reason ?? out.outcome, deps.now().toISOString());
+      if (planMoved && out.limit) return limited(deps.now().toISOString());
       if (out.limit && retryDef.fallback && !state.conversation && !resumeBefore) {
         const next = modelLimitFallback(await readBook(deps.paths), retryDef, quota, deps.now());
-        if (next && next !== out.usage.model) return postponed(out.reason ?? out.outcome, deps.now().toISOString());
+        if (next && next !== out.usage.model) return limited(deps.now().toISOString());
       }
       keepCut(out);
-      return postponed(out.reason ?? out.outcome);
+      return limited();
     };
     if (firstRun) {
       // Already on the fallback: only afterFallback judges it (AC-26).
@@ -1432,21 +1460,23 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     } else {
       const toModel = modelLimitFallback(await readBook(deps.paths), { ...retryDef, harness: primaryHarness, model: primaryModel }, quota, deps.now());
       const retry = retryDecision(retryDef, out.judgement, out.usage.cost_usd ?? 0, deps.cfg.retry_cost_limit_usd, toModel);
-      if (retry.kind === "postpone") { keepCut(out); return postponed(out.reason ?? out.outcome); }
+      if (retry.kind === "postpone") { keepCut(out); return limited(); }
       if (retry.kind === "relaunch") {
         if (state.fallbackWrongKind) {
           deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, reason: "fallback returned a conversation turn before; waiting for the primary" });
-          return postponed(out.reason ?? out.outcome);
+          return limited();
         }
-        // Spec 190 AC-1: over the cost cap there is no in-run retry; the next tick's launch decision moves the stage.
-        const until = deps.now().toISOString();
-        deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, until, reason: `run cost ${out.usage.cost_usd ?? 0} is over retry_cost_limit_usd ${deps.cfg.retry_cost_limit_usd}; relaunching on ${retry.model} at the next tick` });
-        return postponed(out.reason ?? out.outcome, until);
+        // Spec 190 AC-1, spec 344 AC-4: over the cost cap there is no in-run retry; the next tick's launch decision moves the
+        // stage. A limit the book does not hold (it could not be written) gives the tick nothing to read, so it waits.
+        const covered = blocking(await readBook(deps.paths), primaryHarness, primaryModel, deps.now());
+        const until = covered ? deps.now().toISOString() : await waitAfterLimit(deps.paths, primaryHarness, primaryModel, deps.now());
+        deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, until, reason: `run cost ${out.usage.cost_usd ?? 0} is over retry_cost_limit_usd ${deps.cfg.retry_cost_limit_usd}; ${covered ? `relaunching on ${retry.model} at the next tick` : "waiting, since the quota book holds no limit"}` });
+        return limited(until);
       }
       if (retry.kind === "fallback" && state.fallbackWrongKind) {
         // Issue #467: a fallback already returned a conversation turn for this stage; it is not run again before the reset.
         deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, reason: "fallback returned a conversation turn before; waiting for the primary" });
-        return postponed(out.reason ?? out.outcome);
+        return limited();
       }
       if (retry.kind === "fallback") {
         if (retry.model === toModel) deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: toModel, key: out.limit?.key });
@@ -1455,6 +1485,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
         deps.log({ kind: "stage", issue: claim.issue, stage, attempt, outcome: out.outcome, reason: out.reason, run_id: out.runId, rescue: state.rescueRun || undefined, fallback: retry.model });
         await rejectHostRefused(out);
         await rejectTransient(out);
+        await rejectUnstarted(out);
         if (out.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: out.runId, key: out.limit.key, scope: out.limit.scope, resets_at: out.limit.resets_at, source: out.limit.source });
         // Only afterFallback judges the fallback run (AC-26).
         if (out.outcome !== "ok" && afterFallback(retryDef, out.judgement).kind === "postpone") return deferFallback();
@@ -2324,7 +2355,9 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   const before = claim.state;
   const next = transition(before, event, { designRevisions: deps.cfg.bounds.design_revisions, boardBricks: deps.cfg.bounds.board_bricks });
   // Tm3: a transition that went through is progress: the count of consecutive chain errors starts again.
-  const state = next.state.chainFailures === null ? next.state : { ...next.state, chainFailures: null };
+  // Spec 344 AC-4: a quota postponement is no progress either way; the count stays as it was.
+  const quotaWait = event.type === "stage_failed" && event.postpone === true && event.quota === true;
+  const state = quotaWait || next.state.chainFailures === null ? next.state : { ...next.state, chainFailures: null };
   const actions = next.actions;
   // Spec 015 AC-10: the recorded run is the event's now.
   const { stageRun: _applied, ...rest } = claim;

@@ -336,7 +336,9 @@ export class Scheduler {
     const { outage, ...claim } = read;
     if (outage) d.serviceLog.write({ kind: "transient-outage-over", issue, since: outage.since, failures: outage.count });
     const before = claim.state.chainFailures;
-    if (error === null && before === null) {
+    // Spec 344 AC-4: a drive that returned waiting with its count still set was postponed on a quota limit (a step clears
+    // the count on every other transition), so the count is kept.
+    if (error === null && (before === null || claim.state.stage === "waiting")) {
       if (outage) await writeClaim(d.paths, claim);
       return;
     }

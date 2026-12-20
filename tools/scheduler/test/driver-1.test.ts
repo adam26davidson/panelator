@@ -21,6 +21,7 @@ import type { Route } from "./helpers/mock-github.ts";
 import { ParameterStore } from "../src/parameters/store.ts";
 import { loadParameterDefinitions } from "../src/parameters/definitions.ts";
 import { observeRun } from "../src/quota/book.ts";
+import { piAdapter } from "../src/adapters/pi.ts";
 import { validate } from "../src/schema/validate.ts";
 import { git, repoPair, withTopDesign } from "./helpers/repo-pair.ts";
 import { script, events, spec, type Scripted, type RouteOver, ghRoutes, setup, plan, settled, outside, approve, conflicting, steps, Q, at, writes, inputOf, commitIn, head, branchIn, ledgerFile, logEvents, onSpec7, prBehindMain, mergeMainResolved, strayBranch, deletingRoutes, strayComment, watchMerges } from "./helpers/driver-harness.ts";
@@ -820,6 +821,86 @@ describe("driver: quota (spec 013)", () => {
       await expect(step(refused.deps, claim2)).rejects.toMatchObject({ code: "ENOSPC" });
       expect(refused.adapter.resumes).toEqual([undefined]);
       expect((await readClaim(refused.paths, 7))?.state.resumeSession).toEqual(asking(refused.claim.worktree, "pi"));
+    }, 60_000);
+  });
+
+  describe("a limit never fails a stage (spec 344 AC-3 to AC-5)", () => {
+    const CHATGPT = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
+    const spent = { attempt: 2, rescues: 1, specRescues: 1, replans: 1, specRevisions: 1, chainFailures: { count: 2, last: "boom" } };
+    const NOW = "2026-10-29T02:58:53Z";
+    const RESET = "2026-10-29T07:10:00.000Z";
+
+    it.each([
+      ["no fallback", "claude-sonnet-5-5", { rescueRun: false }, true, RESET],
+      ["over the cost cap", "claude-sonnet-5-5", { rescueRun: false }, false, new Date(NOW).toISOString()],
+      ["a rescue", "claude-fable-5-2", { rescueRun: true }, false, RESET],
+    ])("postpones a limited primary run and spends nothing: %s", async (_name, model, patch, noFallback, until) => {
+      const w = await world({ [model]: [SESSION] }, NOW);
+      if (noFallback) delete w.deps.stages.implement.fallback;
+      w.deps.cfg = { ...w.deps.cfg, retry_cost_limit_usd: 0.1, rescue_model: "claude-fable-5-2" };
+      const c = at(w.claim, { stage: "implement", ...spent, ...patch });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.adapter.ran).toEqual([`implement:${model}`]);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "implement", postponedUntil: until, history: c.state.history, ...spent, ...patch });
+    }, 60_000);
+
+    it("waits 15 minutes over the cost cap when the book holds no covering limit", async () => {
+      const w = await world({ "claude-sonnet-5-5": [SESSION] }, NOW);
+      w.deps.cfg = { ...w.deps.cfg, retry_cost_limit_usd: 0.1 };
+      w.deps.adapterFor = () => ({ ...w.adapter, quotaHarness: "fake" as const });
+      const c = at(w.claim, { stage: "implement" });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T03:13:53.000Z" });
+    }, 60_000);
+
+    it("postpones when the in-run fallback meets ChatGPT's limit, records pi:openai once and keeps the commits", async () => {
+      const w = await world({ "claude-sonnet-5-5": [SESSION], "openai/gpt-6.1-sol": [CHATGPT] }, NOW);
+      const build = w.adapter.buildCommand;
+      let commits = 0;
+      w.adapter.buildCommand = (run) => { if (commits++ === 0) commitIn(run.worktree, { "a.txt": "partial\n" }, "partial"); return build(run); };
+      const pi = { ...w.adapter, quotaHarness: "pi" as const, judge: (...args: Parameters<Adapter["judge"]>) => ({ ...w.adapter.judge(...args), ...piAdapter.judge([{ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: CHATGPT } }, { type: "agent_end" }], 0, false) }) };
+      w.deps.adapterFor = (harness) => harness === "pi" ? pi : w.adapter;
+      const c = at(w.claim, { stage: "implement", ...spent });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.adapter.ran).toEqual(["implement:claude-sonnet-5-5", "implement:openai/gpt-6.1-sol"]);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: RESET, ...spent });
+      const kept = head(w.claim.worktree);
+      expect((await readClaim(w.paths, 7))!.state.heldWork).toEqual([{ branch: "issue-7", head: kept, carried: CHATGPT }]);
+      expect(w.logs.filter((l) => l.kind === "held-work")).toHaveLength(1);
+      expect(w.logs.filter((l) => l.kind === "quota-limit" && l.key === "pi:openai")).toHaveLength(1);
+      const events = readdirSync(w.paths.events).flatMap((f) => readFileSync(join(w.paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; payload: { key?: string } }));
+      expect(events.filter((e) => e.kind === "quota.limit" && e.payload.key === "pi:openai")).toHaveLength(1);
+      // After the reset the next run starts from the held head.
+      w.setNow("2026-10-29T07:11:00Z");
+      let next = r;
+      for (let i = 0; i < 2; i++) next = await step(w.deps, next.claim);
+      expect(w.adapter.ran).toHaveLength(3);
+      expect(w.logs.filter((l) => l.kind === "recovered-commits")).toEqual([]);
+    }, 60_000);
+
+    it("postpones a fallback the launch decision chose, and keeps no hold without commits", async () => {
+      const w = await world({ "openai/gpt-6.1-sol": [CHATGPT] }, NOW);
+      await observeRun(w.paths, { run_id: "x", issue: 9, stage: "implement", attempt: 1, outcome: "failed", harness: "claude", model: "claude-sonnet-5-5", cost_usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: NOW, ended_at: NOW, events_path: "" },
+        { outcome: "failed", reason: SESSION, apiErrorStatus: 429, finalText: null }, new Date(NOW));
+      const c = at(w.claim, { stage: "implement", ...spent });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.adapter.ran).toEqual(["implement:openai/gpt-6.1-sol"]);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: RESET, heldWork: [], ...spent });
+    }, 60_000);
+
+    it("launches an Astra stage under a Fable limit on Opus, not Sol, once ChatGPT is limited", async () => {
+      const w = await world({ "claude-fable-5-2": [FABLE], "openai/gpt-6.3-astra": [CHATGPT], "claude-opus-5-5": [plan] }, "2026-10-29T07:15:00Z");
+      const c = at(w.claim, { stage: "plan" });
+      await writeClaim(w.paths, c);
+      const waiting = await step(w.deps, c);
+      expect(waiting.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T07:15:00.000Z" });
+      const done = await step(w.deps, at(waiting.claim, { stage: "plan", postponedUntil: null }));
+      expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:openai/gpt-6.3-astra", "plan:claude-opus-5-5"]);
+      expect(done.claim.state.stage).toBe("implement");
     }, 60_000);
   });
 

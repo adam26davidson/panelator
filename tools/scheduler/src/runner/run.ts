@@ -18,6 +18,7 @@ import { writeShims } from "../credentials/shims.ts";
 import { validate } from "../schema/validate.ts";
 import { type CredentialEntry } from "../credentials/catalogue.ts";
 import { spawnBounded, type SpawnResult } from "./process.ts";
+import { rateLimited } from "./retry.ts";
 import { linkProfileSkills } from "./skills.ts";
 import { noteRunStarted, observeRun, type Limit } from "../quota/book.ts";
 import { record } from "../events/store.ts";
@@ -76,6 +77,8 @@ export interface StageOutcome {
   result: unknown | null;
   resultErrors: string[];
   judgement: Judgement;
+  /** Spec 344 AC-6: the process could not be spawned, so there was no child. */
+  neverStarted: boolean;
   /** Spec 053: the adapter's judgement was not ok before the result file was read (a bound, a timeout, a harness failure). */
   stopped: boolean;
   usage: UsageRecord;
@@ -324,7 +327,9 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   };
   await writeFile(join(dir, "outcome.json"), JSON.stringify(persisted, null, 2));
 
-  if(req.resume&&(judgement.outcome==='failed'||judgement.outcome==='ok')){
+  // Spec 344 AC-4, AC-6: a chain's resume that met a limit or never started is not a lost session: the driver judges it.
+  const unjudged = req.def.kind !== 'standing' && (spawned === null || rateLimited(judgement));
+  if(req.resume&&!unjudged&&(judgement.outcome==='failed'||judgement.outcome==='ok')){
     const turn=events.some(e=>['assistant','message_start','message_end'].includes(String(rec(e).type)));
     const init=events.some(e=>rec(e).type==='system'&&rec(e).subtype==='init'||['agent_start','message_start'].includes(String(rec(e).type)));
     const stderr=await readFile(join(dir,'stderr.log'),'utf8').catch(()=>'');
@@ -335,7 +340,7 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
       return runStage(ctx,{...req,resume:undefined,replyPrompt:undefined,runId:runId+'-fresh',resumeFallback:fallback,resumedSessionId:req.resume.sessionId});
     }
   }
-  return { sessionId:stageRun.sessionId,runId, outcome: judgement.outcome, reason, result, resultErrors, judgement, stopped, usage, findings, eventsPath, malformed, ioErrors: ioMessages, limit, hostRefusal };
+  return { sessionId:stageRun.sessionId,runId, outcome: judgement.outcome, reason, result, resultErrors, judgement, neverStarted: spawned === null, stopped, usage, findings, eventsPath, malformed, ioErrors: ioMessages, limit, hostRefusal };
 }
 
 /**

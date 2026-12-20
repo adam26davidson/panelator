@@ -319,6 +319,16 @@ describe("runStage", () => {
     expect(out.reason).toBe("result: invalid");
     expect(out.findings.queued).toBe(1);
   });
+  it("does not run a chain's resume again when it never started (spec 344 AC-6)", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    let calls = 0;
+    ctx.adapter = { ...ctx.adapter, buildCommand: () => { calls++; return { argv: ["/nonexistent-panelator-bin"], env: {} }; } };
+    req.resume = { sessionId: "old-session", harness: "fake", model: "m" };
+    req.input.answer = "done";
+    const out = await runStage(ctx, req);
+    expect([calls, out.neverStarted]).toEqual([1, true]);
+  });
   it("records a spawn failure as failed and still writes the usage record (AC-24)", async () => {
     const { paths, ctx, req } = setup({ result: goodPlan });
     await ensureStateDirs(paths);
@@ -330,6 +340,7 @@ describe("runStage", () => {
     expect(out.result).toBeNull();
     expect(existsSync(join(paths.runs, out.runId, "usage.json"))).toBe(true);
     const outcome = JSON.parse(readFileSync(join(paths.runs, out.runId, "outcome.json"), "utf8"));
+    expect(out.neverStarted).toBe(true);
     expect(typeof outcome.spawnError).toBe("string");
     expect(outcome.spawnError.length).toBeGreaterThan(0);
   });
