@@ -150,3 +150,30 @@ describe("end to end: one issue through the whole chain with the fake adapter an
     expect(ticks).toHaveLength(1);
   }, 120_000);
 });
+
+describe("end to end: a refused merge (spec 352)", () => {
+  it("waits on the unchanged head, then re-verifies on a changed mergeable_state and merges with no second review", async () => {
+    let w!: ChainWorld;
+    const a = agents(() => w);
+    w = await chainWorld({ files: repoFiles(), results: { plan: [PLAN], implement: [a.implement(9)], review: [APPROVE] } });
+    let offset = 0;
+    w.deps.now = () => new Date(Date.now() + offset);
+    w.refuseMerges(1, "blocked");
+    await w.tick();
+    offset += 61_000;
+    await w.tick();
+    expect(w.mergeRequests).toEqual([9]);
+    expect((await listClaims(w.paths))[0]!.state).toMatchObject({ stage: "verify", refusal: { phase: "waiting", count: 1 } });
+    w.setMergeableState("clean");
+    offset += 61_000;
+    // Spec 346: one driver step a tick: the poll, the verify it permits, the merge.
+    await w.tick();
+    await w.tick();
+    await w.tick();
+    expect(w.mergeRequests).toEqual([9, 9]);
+    expect(w.adapter.ran).toEqual(["plan", "implement", "review"]);
+    const events = readdirSync(w.paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => readFileSync(join(w.paths.events, f), "utf8").trim().split("\n")).map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown> });
+    expect(events.filter((e) => e.kind === "merge.refused").map((e) => e.payload)).toEqual([expect.objectContaining({ pr: 9, source: "merge_api", mergeable_state: "blocked", message: "Required status check is expected." })]);
+    await expectSettled(w);
+  }, 120_000);
+});

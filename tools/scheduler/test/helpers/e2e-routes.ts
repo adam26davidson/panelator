@@ -214,6 +214,9 @@ export async function chainWorld(opts: {
   const prs = new Map<number, MockPr>();
   const addedByPr = new Map<number, string[]>();
   const mergeRequests: number[] = [];
+  /** Spec 352: the `mergeable_state` GitHub reports, and how many merge PUTs it still refuses. */
+  let mergeableState = "clean";
+  let refusals = 0;
   let issueTitle = "Thing";
   let issueBody = opts.issueBody ?? "Spec: specs/010-thing/spec.md";
   let issueOpen = true;
@@ -312,7 +315,7 @@ export async function chainWorld(opts: {
       method: "GET", path: /^\/repos\/o\/r\/pulls\/(\d+)$/, reply: (m) => {
         const pr = prs.get(Number(m[1]));
         if (!pr) return { status: 404, body: { message: "Not Found" } };
-        return { body: { number: pr.number, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref: pr.head, sha: headOf(pr) }, html_url: "u", body: pr.body, mergeable: true, mergeable_state: "clean", merged: pr.merged, state: pr.state } };
+        return { body: { number: pr.number, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref: pr.head, sha: headOf(pr) }, html_url: "u", body: pr.body, mergeable: true, mergeable_state: mergeableState, merged: pr.merged, state: pr.state } };
       },
     },
     {
@@ -330,6 +333,7 @@ export async function chainWorld(opts: {
       method: "PUT", path: /^\/repos\/o\/r\/pulls\/(\d+)\/merge$/, reply: (m, b) => {
         const pr = prs.get(Number(m[1]))!;
         mergeRequests.push(pr.number);
+        if (refusals > 0) { refusals--; return { status: 405, body: { message: "Required status check is expected." } }; }
         const sha = headOf(pr);
         if (pr.state !== "open" || (b as { sha?: string }).sha !== sha) return { status: 409, body: { message: "head moved or PR closed" } };
         git(side, "fetch", "-q", "origin");
@@ -393,6 +397,10 @@ export async function chainWorld(opts: {
   return {
     harnessProbes,deps,scheduler,pair, paths, cfg, gh, filed, adapter, notifications, clears, logs, labels, labelLog, comments, prComments, prs, addedByPr, mergeRequests,
     rerequested, rerunFailedJobs,
+    /** Spec 352: refuse the next `n` merge PUTs, reporting `state` as the PR's `mergeable_state`. */
+    refuseMerges(n: number, state: string) { refusals = n; mergeableState = state; },
+    /** Spec 352: what `mergeable_state` is from now on. */
+    setMergeableState(state: string) { mergeableState = state; },
     /** Spec 060: what each commit's `test` check reports from now on. */
     setChecks(fn: (sha: string) => { status: string; conclusion: string | null }) { checkFor = fn; },
     /** Spec 060: a commit on origin's main (as a merge of another PR would be) touching `files`; the new head. */

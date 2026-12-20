@@ -211,6 +211,30 @@ describe("reflection input (spec 028 AC-5)", () => {
     expect(t.reviews[1]).toMatchObject({ verdict: "changes_requested", findings: 2, re_review: true, repeated: 1, introduced: 0, late: 1, unclassified: 0, earlier_unsettled: 1 });
   });
 
+  it("gives a timeline its merge refusals in order and each review's PR and head (spec 352 AC-7)", async () => {
+    const paths = await world();
+    const refusal = { pr: 9, head_sha: "h", main_sha: "m", mergeable: false, mergeable_state: "dirty", message: null, source: "precheck" };
+    const second = { ...refusal, mergeable: true, message: "Base branch was modified", source: "merge_api" };
+    await record(paths, "merge.refused", "2026-11-04T02:00:00.000Z", second, { issue: 7 });
+    await record(paths, "merge.refused", "2026-11-04T01:00:00.000Z", refusal, { issue: 7 });
+    await recordBackfillEvent(paths, { kind: "review.result", at: "2026-11-04T01:00:00.000Z", issue: 7, payload: { verdict: "approve", findings: 0, security: false } });
+    await record(paths, "review.result", "2026-11-04T03:00:00.000Z", { pr: 9, head_sha: "h", verdict: "approve", findings: 0, criteria_failed: [], independent: true, reviewer_model: "m", security: false }, { issue: 7 });
+    const { openIndex } = await import("../src/events/index.ts");
+    const db = openIndex(paths, { readOnly: true });
+    const t = timeline(db, 7);
+    const none = timeline(db, 8);
+    db.close();
+    expect(t.merge_refusals).toEqual([{ at: "2026-11-04T01:00:00.000Z", ...refusal }, { at: "2026-11-04T02:00:00.000Z", ...second }]);
+    expect(t.reviews.map((r) => [r.pr, r.head_sha])).toEqual([[null, null], [9, "h"]]);
+    expect(t.total_cost_usd).toBe(0);
+    expect(none.merge_refusals).toEqual([]);
+    // An issue with nothing but a refusal in the period is listed; one refused before the period is not.
+    await record(paths, "merge.refused", "2026-11-04T05:00:00.000Z", refusal, { issue: 21 });
+    await record(paths, "merge.refused", "2026-09-01T00:00:00.000Z", refusal, { issue: 22 });
+    const input = await buildReflectionInput(deps(paths), registry()["delivery-reflection"]!, "run-1", FROM, mkdtempSync(join(tmpdir(), "root-")));
+    expect((input.issues as { issue: number }[]).map((i) => i.issue)).toEqual([7, 21]);
+  });
+
   it("lists an open question although nothing else is pending, and drops an answered one", async () => {
     const paths = await world();
     await appendQuestionLog(paths, { issue: 9, at: "2026-11-05T00:00:00.000Z", event: "sent", asking_stage: "spec", question_comment_id: 55 }, "Should we ship X?");

@@ -148,6 +148,104 @@
         "conflictRound": {
           "type": "boolean"
         },
+        "approvals": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "pr",
+                "head_sha",
+                "normal",
+                "security"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "pr": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "head_sha": {
+                  "type": "string"
+                },
+                "normal": {
+                  "type": "boolean"
+                },
+                "security": {
+                  "type": "boolean"
+                }
+              }
+            }
+          ]
+        },
+        "refusal": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "phase",
+                "pr",
+                "head_sha",
+                "main_sha",
+                "mergeable_state",
+                "detail",
+                "count",
+                "since",
+                "next_poll_at"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "recovering",
+                    "waiting",
+                    "retry"
+                  ]
+                },
+                "pr": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "head_sha": {
+                  "type": "string"
+                },
+                "main_sha": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "mergeable_state": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "since": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "next_poll_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          ]
+        },
         "timeoutRetries": {
           "type": "integer",
           "minimum": 0

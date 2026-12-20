@@ -60,12 +60,12 @@ import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, addDroppedWork, branchOf, heldOn, initialChainState, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
+import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replySuffix, replyToRead } from "./reply-as-it-stands.ts";
 import type { CommentAsItStands } from "../github/types.ts";
-import type { Action, ChainEvent, ChainState } from "./types.ts";
+import type { Action, ChainEvent, ChainState, Refusal } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
 import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, type FindingCounts } from "./review-record.ts";
 
@@ -930,6 +930,31 @@ async function syncWorktree(deps: DriverDeps, claim: Claim): Promise<void> {
   await settleHeldOnPr(deps, claim, branch);
 }
 
+/** Spec 352 AC-5: after a sync, the PR branch's remote head when it is not the bound one; otherwise null. */
+async function movedHead(claim: Claim): Promise<string | null> {
+  const pr = claim.state.pr;
+  const remote = `origin/${branchOf(claim.state)}`;
+  if (!pr || !(await refExists(claim.worktree, remote))) return null;
+  const head = (await gitOut(claim.worktree, "rev-parse", remote)).trim();
+  return head === pr.head_sha ? null : head;
+}
+
+/**
+ * Spec 352 AC-5: after a sync, binds verify, review and the recovery rebase to the PR's head. Returns a moved remote head,
+ * which the caller reports first. The sync keeps a local branch that is ahead of the remote (held work, or the commits an
+ * external rewind removed), and that tree is not the PR's: its commits are saved as a patch and the tree is reset.
+ */
+async function toBoundHead(deps: DriverDeps, claim: Claim): Promise<string | null> {
+  const moved = await movedHead(claim);
+  const remote = `origin/${branchOf(claim.state)}`;
+  if (moved || !claim.state.pr || !(await refExists(claim.worktree, remote))) return moved;
+  const local = await worktreeHead(claim.worktree);
+  if (local === claim.state.pr.head_sha) return null;
+  await gitOut(claim.worktree, "reset", "-q", "--hard", remote);
+  await recordDropped(deps, claim, local, remote);
+  return null;
+}
+
 /** Saves the work of a head the worktree was just reset off (the commits `remoteBranch` does not hold) and logs it. */
 async function recordDropped(deps: DriverDeps, claim: Claim, dropped: string, remoteBranch: string): Promise<void> {
   // Spec 015 AC-3: the remote head rebased (the driver's own rebase, never pushed) carries no work of its own.
@@ -1265,6 +1290,10 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   if (stage === "plan" && !state.conversation && !state.resumeSession) await pushHeldForPlan(deps, claim);
   // The preparation may have replaced the state object (a hold kept, advanced, dropped or pushed; issue #1384).
   state = claim.state;
+  // Spec 352 AC-5: a moved head is verified before it is reviewed.
+  // A resumed review keeps the tree it was prepared with.
+  const moved = stage === "review" && !state.conversation ? await (state.resumeSession ? movedHead(claim) : toBoundHead(deps, claim)) : null;
+  if (moved) return { type: "head_moved", head_sha: moved };
   // Spec 015 AC-1: the head before the driver's own rebase, to go back to when the run ends without a result.
   let beforeRebase: string | null = null;
   // The head the failed check ran on, when this fix's rebase moved it (spec 149 AC-1); the out-of-scope block's base comes from it.
@@ -1876,11 +1905,14 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   const pr = claim.state.pr;
   if (!pr) throw new Error(`verify without a PR (issue ${claim.issue})`);
   const fw = deps.cfg.firmware;
+  // R1: judge sensitivity on the pushed head (after head_moved the local copy is stale). Spec 352 AC-5: a head the sync
+  // finds moved is bound before any check is read.
+  await syncWorktree(deps, claim);
+  const moved = await toBoundHead(deps, claim);
+  if (moved) return { type: "head_moved", head_sha: moved };
   // Spec 070 AC-2: the HIL check is the board gate's to judge, never one of the generic checks.
   const summary = await deps.gh.checks(pr.head_sha, deps.cfg.required_checks, fw?.hil_check);
   await recordChecks(deps.paths, deps.now(), { sha: pr.head_sha, pr: pr.number }, summary);
-  // R1: judge sensitivity on the pushed head (after head_moved the local copy is stale).
-  await syncWorktree(deps, claim);
   const files = await diffFilesAgainstBase(claim.worktree);
   const sensitive = isSensitive(files, readSensitiveGlobs(deps.agentsDir)).length > 0;
   const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns }) : null;
@@ -1934,7 +1966,9 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     const at = deps.now();
     const since = claim.state.pendingSince;
     const downtime_ms = since ? deps.host?.downtimeMs(since, at.getTime()) ?? 0 : 0;
-    return { type: "checks", status: "pending", sensitive, at: at.toISOString(), pending, downtime_ms, ...(conflicts ? { conflicts } : {}) };
+    const began = claim.state.refusal?.since;
+    const refusal_downtime_ms = began ? deps.host?.downtimeMs(began, at.getTime()) ?? 0 : undefined;
+    return { type: "checks", status: "pending", sensitive, at: at.toISOString(), pending, downtime_ms, refusal_downtime_ms, ...(conflicts ? { conflicts } : {}) };
   }
   return { type: "checks", status: "green", sensitive, at: deps.now().toISOString() };
 }
@@ -1971,6 +2005,38 @@ export async function issueMergeClass(deps: Pick<DriverDeps, "gh" | "cfg" | "rep
 }
 const mergeClass = (deps: DriverDeps, claim: Claim) => issueMergeClass(deps, claim.issue);
 
+/** Spec 352 AC-6: records a refused merge, with a fresh origin/main, before the recovery runs. `message` is null without a PUT. */
+async function refused(deps: DriverDeps, claim: Claim, info: PullRequestInfo, message: string | null): Promise<ChainEvent> {
+  const pr = claim.state.pr!;
+  await deps.fetchOrigin();
+  const main_sha = await originMain(deps);
+  await record(deps.paths, "merge.refused", deps.now(), {
+    pr: pr.number, head_sha: pr.head_sha, main_sha, mergeable: info.mergeable, mergeable_state: info.mergeable_state,
+    message, source: message === null ? "precheck" : "merge_api",
+  }, { issue: claim.issue });
+  return { type: "merge_result", status: "not_mergeable", detail: message ?? info.mergeable_state, main_sha, mergeable_state: info.mergeable_state };
+}
+
+/**
+ * Spec 352 AC-2, AC-3: the step of a refused merge, taken before any ordinary verify: the rebase, or one poll of the wait.
+ * Null when the next poll is not yet due.
+ */
+async function refusalEvent(deps: DriverDeps, claim: Claim, refusal: Refusal): Promise<ChainEvent | null> {
+  if (refusal.phase === "recovering") {
+    const r = await rebasePush(deps, claim);
+    if ("moved_head" in r) return { type: "head_moved", head_sha: r.moved_head };
+    return "conflict" in r ? { type: "rebase_conflict", detail: r.conflict } : { type: "refusal_rebased", ...r, at: deps.now().toISOString() };
+  }
+  const at = deps.now();
+  if (refusal.next_poll_at && new Date(refusal.next_poll_at) > at) return null;
+  const info = await deps.gh.pullRequest(refusal.pr);
+  await deps.fetchOrigin();
+  return {
+    type: "refusal_poll", head_sha: info.head_sha, main_sha: await originMain(deps), mergeable_state: info.mergeable_state, merged: info.merged,
+    at: at.toISOString(), downtime_ms: refusal.since ? deps.host?.downtimeMs(refusal.since, at.getTime()) ?? 0 : 0,
+  };
+}
+
 async function mergeEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`merge without a PR (issue ${claim.issue})`);
@@ -1979,9 +2045,9 @@ async function mergeEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
   if (!info.merged) {
     // C2: merge only the commit that verify and review ran on; a moved head goes back to verify.
     if (info.head_sha !== pr.head_sha) return { type: "head_moved", head_sha: info.head_sha };
-    if (info.mergeable === false) return { type: "merge_result", status: "not_mergeable", detail: info.mergeable_state };
+    if (info.mergeable === false) return refused(deps, claim, info, null);
     const r = await deps.gh.mergePullRequest(pr.number, pr.head_sha);
-    if (!r.merged) return { type: "merge_result", status: "not_mergeable", detail: r.message };
+    if (!r.merged) return refused(deps, claim, info, r.message);
   }
   await deps.emitEvent?.('merge',{issue:claim.issue,pr:pr.number,sha:pr.head_sha});
   // AC-4: a spec PR is not a feature or debt merge; the chain goes on after the gates on main.
@@ -2119,29 +2185,26 @@ async function blockIssue(deps: DriverDeps, claim: Claim, a: Extract<Action, { t
  * saved as a patch and dropped) and rebased onto origin/main; a moved head is pushed with a lease and becomes the PR's head. A conflict goes to the machine as spec 024's `rebase_conflict`.
  * Spec 097 AC-2: verify applies it too, to a PR that conflicts with main; a pushed head starts a new pending window.
  */
-async function rebasePush(deps: DriverDeps, claim: Claim): Promise<void> {
+async function rebasePush(deps: DriverDeps, claim: Claim): Promise<{ conflict: string } | { moved_head: string } | { before: string; after: string; main_sha: string }> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`rebase_push without a PR (issue ${claim.issue})`);
   await syncWorktree(deps, claim);
-  const branch = branchOf(claim.state);
-  // Spec 355 AC-7: commits no gate has seen are saved and left out; the head under judgement is the PR's.
-  const remote = heldOn(claim.state, branch) ? null : await keptOn(claim.worktree, `origin/${branch}`);
-  if (remote !== null) {
-    const dropped = await worktreeHead(claim.worktree);
-    await gitOut(claim.worktree, "reset", "-q", "--hard", remote);
-    await recordDropped(deps, claim, dropped, `origin/${branch}`);
-  }
+  // Spec 355 AC-7: commits no gate has seen are saved and left out (held work stays, spec 011); the head under judgement
+  // is the PR's. Spec 352 AC-5: a moved remote head is reported first.
+  const moved = heldOn(claim.state, branchOf(claim.state)) ? await movedHead(claim) : await toBoundHead(deps, claim);
+  if (moved) return { moved_head: moved };
   const before = await worktreeHead(claim.worktree);
+  const main_sha = await originMain(deps);
   const rebase = await rebaseOntoMain(claim.worktree, "origin/main", botIdentity(deps));
   if (!rebase.ok) {
     deps.log({ kind: "rebase-conflict-on-resume", issue: claim.issue, detail: rebase.conflict });
-    claim.pendingEvent = { type: "rebase_conflict", detail: rebase.conflict };
-    return;
+    return { conflict: rebase.conflict };
   }
   if (rebase.resolved) deps.log({ kind: "rebase-children-resolved", issue: claim.issue, stage: claim.state.stage, paths: rebase.resolved });
-  if (!rebase.moved) return;
-  await pushRebased(deps, claim, before);
+  if (!rebase.moved) return { before, after: before, main_sha };
+  const after = await pushRebased(deps, claim, before);
   claim.state.pendingSince = null;
+  return { before, after, main_sha };
 }
 
 /** Pushes the worktree's rebased head to the PR's branch with a lease on `lease`, the head origin holds, and records it as the PR's head (spec 060 AC-8, spec 149 AC-1). */
@@ -2152,6 +2215,8 @@ async function pushRebased(deps: DriverDeps, claim: Claim, lease: string, stage?
   const branch = branchOf(claim.state);
   await gitOut(claim.worktree, "push", `--force-with-lease=${branch}:${lease}`, "origin", `HEAD:refs/heads/${branch}`);
   claim.state.pr = { ...pr, head_sha: after };
+  // Spec 352 AC-5: a session that waits to be resumed judged the old head.
+  if (after !== pr.head_sha) claim.state.resumeSession = null;
   deps.log({ kind: "rebase-pushed", issue: claim.issue, ...(stage ? { stage } : {}), from: lease, to: after });
   return after;
 }
@@ -2361,9 +2426,15 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
       case "rerun_check":
         await rerunCheck(deps, claim, a.id);
         break;
-      case "rebase_push":
-        await rebasePush(deps, claim);
+      case "rebase_push": {
+        const r = await rebasePush(deps, claim);
+        if ("conflict" in r) claim.pendingEvent = { type: "rebase_conflict", detail: r.conflict };
+        // Spec 352 AC-5: every sender leaves the chain in verify, so the moved head is bound in the state here, saved with it.
+        else if ("moved_head" in r) claim.state = transition(claim.state, { type: "head_moved", head_sha: r.moved_head }).state;
+        // Spec 352 AC-4, AC-5: a pushed rebase is a new head; the old one's approvals and refusal clock end before the next step is chosen.
+        else claim.state = keyed(claim.state);
         break;
+      }
       case "rerun_hil":
         await rerunHil(deps, claim, a.head);
         break;
@@ -2451,6 +2522,10 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
       event = { type: "start" };
     } else if (AGENT_STAGES.includes(stage as AgentStageName)) {
       const ev = await runAgentStage(deps, claim, stage as AgentStageName);
+      if (ev === null) return { claim, status: "waiting" };
+      event = ev;
+    } else if (stage === "verify" && claim.state.refusal && claim.state.refusal.phase !== "retry") {
+      const ev = await refusalEvent(deps, claim, claim.state.refusal);
       if (ev === null) return { claim, status: "waiting" };
       event = ev;
     } else if (stage === "verify") event = await verifyEvent(deps, claim);

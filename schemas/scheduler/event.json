@@ -22,6 +22,7 @@
             "issue.claimed",
             "issue.released",
             "merge",
+            "merge.refused",
             "pr.opened",
             "ci.check",
             "review.result",
@@ -218,6 +219,78 @@
           "cls",
           "at"
         ]
+      },
+      "merge.refused": {
+        "type": "object",
+        "required": [
+          "pr",
+          "head_sha",
+          "main_sha",
+          "mergeable",
+          "mergeable_state",
+          "message",
+          "source"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "pr": {
+            "type": "integer"
+          },
+          "head_sha": {
+            "type": "string"
+          },
+          "main_sha": {
+            "type": "string"
+          },
+          "mergeable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "mergeable_state": {
+            "type": "string"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "enum": [
+              "precheck",
+              "merge_api"
+            ]
+          }
+        },
+        "if": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "const": "precheck"
+            }
+          },
+          "required": [
+            "source"
+          ]
+        },
+        "then": {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "null"
+            }
+          }
+        },
+        "else": {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          }
+        }
       },
       "pr.opened": {
         "type": "object",
@@ -977,6 +1050,30 @@
             "$ref": "#/$defs/payloads/merge"
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "merge.refused"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/merge.refused"
+          }
+        },
+        "required": [
+          "issue"
+        ],
         "type": "object"
       }
     },

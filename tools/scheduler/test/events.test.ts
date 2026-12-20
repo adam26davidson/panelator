@@ -31,6 +31,20 @@ describe("recordEvent (spec 026 AC-1)", () => {
     expect(existsSync(join(p.events, "2026-10.jsonl"))).toBe(true);
   });
 
+  it("takes a merge.refused payload from either source and rejects a malformed one (spec 352 AC-6)", async () => {
+    const p = await fresh();
+    const precheck = { pr: 9, head_sha: "h", main_sha: "m", mergeable: false, mergeable_state: "dirty", message: null, source: "precheck" };
+    const api = { ...precheck, mergeable: null, message: "Base branch was modified", source: "merge_api" };
+    const refused = (payload: unknown, over: Record<string, unknown> = {}) => recordEvent(p, ev({ kind: "merge.refused", issue: 7, payload, ...over }));
+    expect((await refused(precheck)).payload).toEqual(precheck);
+    expect((await refused(api)).payload).toEqual(api);
+    const { main_sha: _m, ...missing } = api;
+    for (const bad of [missing, { ...api, extra: 1 }, { ...api, message: null }, { ...precheck, message: "x" }, { ...api, source: "other" }, { ...api, mergeable: "no" }]) {
+      await expect(refused(bad)).rejects.toThrow(/invalid merge.refused event/);
+    }
+    await expect(refused(api, { issue: undefined })).rejects.toThrow(/invalid merge.refused event/);
+  });
+
   it("throws and writes nothing for an unknown kind or a payload that fails its schema", async () => {
     const p = await fresh();
     await expect(recordEvent(p, ev({ kind: "nope" }))).rejects.toThrow(/unknown event kind/);

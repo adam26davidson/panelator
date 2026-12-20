@@ -246,10 +246,12 @@ describe("driveChain", () => {
   it("goes back to verify with the new head instead of merging when the PR head moved after review (C2)", async () => {
     const moved = "f".repeat(40);
     const { deps, claim, gh, paths, sha } = await setup(() => ({}), (sha) => ghRoutes(sha, { prHead: moved }));
-    const atMerge: Claim = { ...claim, state: { ...claim.state, stage: "merge", pr: { number: 9, head_sha: sha } } };
+    const atMerge: Claim = { ...claim, state: { ...claim.state, stage: "merge", pr: { number: 9, head_sha: sha }, approvals: { pr: 9, head_sha: sha, normal: true, security: false } } };
     await writeClaim(paths, atMerge);
     const r = await step(deps, atMerge);
     expect(r.claim.state.stage).toBe("verify");
+    // Spec 352 AC-5: approvals of the old head do not carry over.
+    expect(r.claim.state.approvals).toBeNull();
     expect(r.claim.state.pr).toEqual({ number: 9, head_sha: moved });
     expect(gh.calls.find((c) => c.method === "PUT")).toBeUndefined();
   }, 60_000);
@@ -1432,6 +1434,24 @@ describe("driver: a check failing outside the PR's scope (spec 060)", () => {
     expect(pushed).not.toBe(head);
     expect(moved.claim.state.pr?.head_sha).toBe(pushed);
     expect(git(pair.origin, "merge-base", "--is-ancestor", git(pair.origin, "rev-parse", "main").trim(), "spec-7")).toBe("");
+  }, 60_000);
+
+  it("rebase_push binds a head pushed meanwhile in the saved state and drops the old head's approvals (spec 352 AC-5)", async () => {
+    const { deps, claim, pair } = await setup(() => ({}), (sha) => routesFor(sha, () => [{ id: 41, name: "test", status: "completed", conclusion: "success" }]), onSpec7);
+    const head = git(claim.worktree, "rev-parse", "HEAD").trim();
+    git(pair.repo, "fetch", "-q", "origin", "spec-7");
+    git(pair.repo, "checkout", "-q", "--detach", "origin/spec-7");
+    commitIn(pair.repo, { "external.txt": "external\n" }, "external");
+    git(pair.repo, "push", "-q", "origin", "HEAD:spec-7");
+    git(pair.repo, "checkout", "-q", "main");
+    const pushed = git(pair.origin, "rev-parse", "spec-7").trim();
+    expect(pushed).not.toBe(head);
+    const c = unblocked(claim, head);
+    const r = await step(deps, { ...c, state: { ...c.state, approvals: { pr: 9, head_sha: head, normal: true, security: true } } });
+    expect(r.claim.pendingEvent).toBeUndefined();
+    expect(r.claim.state).toMatchObject({ stage: "verify", pr: { number: 9, head_sha: pushed }, approvals: null, refusal: null });
+    expect((await readClaim(deps.paths, 7))!.state).toEqual(r.claim.state);
+    expect(git(pair.origin, "rev-parse", "spec-7").trim()).toBe(pushed);
   }, 60_000);
 
   it("a conflict on resume goes to the fix as spec 024's rebase_conflict (AC-8)", async () => {
