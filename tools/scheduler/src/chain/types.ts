@@ -198,6 +198,8 @@ export type Action =
   | { type: "delete_branch"; branch: string }
   /** Spec 031 AC-9: comments on the issue, then closes it. */
   | { type: "close_issue"; comment: string }
+  /** Spec 341: after an implementation merge, close the issue if the merge did not. */
+  | { type: "ensure_closed" }
   | { type: "finding"; stage: AgentStageName; finding: Finding }
   | { type: "pause"; question: Question; asking: AskingStage }
   | { type: "rerun_checks"; sha: string }
