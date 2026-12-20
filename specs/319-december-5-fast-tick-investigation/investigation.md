@@ -180,16 +180,20 @@ tick or outside a measured tick.
 | One pending chain, one active chain | steady | 2 | 1 | 0 | 0 | 0 | 3 |
 | Two pending chains | start-up | 4 | 2 | 0 | 0 | 0 | 6 |
 | Two pending chains | steady | 4 | 2 | 0 | 0 | 0 | 6 |
-| One pending chain, spare slot, one ineligible listed issue | start-up | 2 | 1 | 1 | 1 | 1 | 6 |
-| One pending chain, spare slot, one ineligible listed issue | steady | 2 | 1 | 1 | 1 | 1 | 6 |
+| One pending chain, spare slot, one ineligible listed issue | start-up | 2 | 1 | 1 | 1 | 0 | 5 |
+| One pending chain, spare slot, one ineligible listed issue | steady | 2 | 1 | 1 | 1 | 0 | 5 |
 
 Each pending claim costs one check-runs read and two reads of its issue
 (labels, then last activity) per tick. The start-up tick of the first fixture
 also reads the active chain's issue twice, because that chain is not yet
 running in the new process.
 
-The shortlist listing (issues, the GraphQL total and one timeline per listed
-issue) is read only when something needs it: here, a slot that no held claim
+Since spec 343 (dated 2026-12-20) the listing reads no timeline per issue:
+the shortlist reads one only for an issue whose label events decide something,
+so the two spare-slot rows above show none. The December 5 evidence, from
+before that change, stands as written.
+
+The shortlist listing (issues and the GraphQL total) is read only when something needs it: here, a slot that no held claim
 fills. With both slots held it is not read, so it is not a cost every tick
 incurs. It grows with the number of open issues and pages.
 

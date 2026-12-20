@@ -31,7 +31,6 @@ const ISSUE = "GET /repos/o/r/issues/{n}";
 const CHECKS = "GET /repos/o/r/commits/{sha}/check-runs";
 const LIST = "GET /repos/o/r/issues";
 const GRAPHQL = "POST /graphql";
-const TIMELINE = "GET /repos/o/r/issues/{n}/timeline";
 
 const group = (c: { method: string; url: string }) =>
   `${c.method} ${c.url.split("?")[0]!.replace(/\/issues\/\d+/, "/issues/{n}").replace(/\/commits\/[0-9a-f]{40}\//, "/commits/{sha}/")}`;
@@ -196,8 +195,8 @@ const SCENARIOS: { name: string; scenario: Scenario; startup: Counts; steady: Co
   {
     name: "one pending chain, a spare slot and one ineligible listed issue",
     scenario: { pending: [3], companion: false, listed: [issue(8, ["class:product"])] },
-    startup: { [ISSUE]: 2, [CHECKS]: 1, [LIST]: 1, [GRAPHQL]: 1, [TIMELINE]: 1 },
-    steady: { [ISSUE]: 2, [CHECKS]: 1, [LIST]: 1, [GRAPHQL]: 1, [TIMELINE]: 1 },
+    startup: { [ISSUE]: 2, [CHECKS]: 1, [LIST]: 1, [GRAPHQL]: 1 },
+    steady: { [ISSUE]: 2, [CHECKS]: 1, [LIST]: 1, [GRAPHQL]: 1 },
   },
 ];
 
