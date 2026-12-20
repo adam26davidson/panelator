@@ -1,4 +1,5 @@
 //! Spec 349 AC-9, AC-11 and AC-13.
+#![allow(clippy::needless_pass_by_value)] // Test helpers take what the call sites build.
 
 use std::io::Cursor;
 use std::sync::{Arc, mpsc};
