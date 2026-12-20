@@ -101,7 +101,7 @@ text for the other hosts and this section is what the document must say.
 
 **The document and the module**
 
-- AC-1. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-11: the document also has a heading "The manifest", and "Not in 0.1" no longer names the manifest file or placements of another size than the declared one. **The document.** Given `docs/widget-abi.md`, then it states, each
+- AC-1. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-1: the import table has nineteen functions and a column `Since`, the list is "Not in 0.2", and the union of imports is taken over the modules of the suite's scenes. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-11: the document also has a heading "The manifest", and "Not in 0.1" no longer names the manifest file or placements of another size than the declared one. **The document.** Given `docs/widget-abi.md`, then it states, each
   under its own heading: the version (AC-2); the module's form and limits
   (AC-3); the exports (AC-4); the imports as one table with module name,
   function name, parameter types, result type and meaning (AC-6 to AC-10);
@@ -115,7 +115,7 @@ text for the other hosts and this section is what the document must say.
   same signatures (a test in the host reads the document's table and the
   SDK's source and fails on any difference), and the union of the imports of
   the three spike modules is exactly that list.
-- AC-2. **Version.** The ABI version is `major.minor`, here `0.1`. A change
+- AC-2. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-1 and AC-8: the version is 0.2, and a host serves a module the version it states. **Version.** The ABI version is `major.minor`, here `0.1`. A change
   that makes a conforming module or host stop conforming bumps the major
   (product spec 3.4); an addition bumps the minor. A module states the
   version it was built for through `pn_abi_version` (AC-4) as
@@ -168,7 +168,7 @@ text for the other hosts and this section is what the document must say.
 **The imports** (import module `panelator`; every parameter and result is
 `i32` unless shown; a colour is `0xRRGGBBAA` in one `i32`)
 
-- AC-6. **The layer and the shape calls.** Each placement owns a layer of
+- AC-6. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-4: draw calls write and clip to the layer's content, which a widget may make larger than the layer. **The layer and the shape calls.** Each placement owns a layer of
   its own width and height, one RGBA pixel of 8 bits a channel per LED,
   every pixel `0x00000000` when the placement starts. Nothing but the
   placement's own calls changes it, and it keeps its content between calls.
@@ -194,7 +194,7 @@ text for the other hosts and this section is what the document must say.
   and with coordinates near `i32::MAX` (no overflow, no panic, bounded
   time: a call's cost is bounded by the layer's size, not by its
   arguments).
-- AC-7. **Text with a host font.** `draw_text(font, x, y, ptr, len, color)
+- AC-7. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-2 and AC-3: fonts 3 and 4 are Unifont and truffle-shuffle. **Text with a host font.** `draw_text(font, x, y, ptr, len, color)
   -> i32` draws the UTF-8 string of `len` bytes at `ptr` in the module's
   memory with its first cell's top-left at `(x, y)`, on one line, setting
   only the pixels the glyphs have set (the rest of each cell is untouched),
@@ -241,7 +241,7 @@ text for the other hosts and this section is what the document must say.
 
 **The test host and the conformance material**
 
-- AC-11. Amended by [274-scene-asset-size-bounds](../274-scene-asset-size-bounds/spec.md) AC-1: a host refuses a scene with an asset whose `width`, `height` or `frames` is outside the bounds of the document's "Assets", naming the asset. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-12: a placement's `module` is any module's name, the built-in clock's as well as a spike module's. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-4: a panel is 1 to 16384 a side and a placement 1 to 4096, and a host refuses a scene outside them. **Scenes, stepping and composition.** A scene is a JSON file under
+- AC-11. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-7 and AC-10: composition uses the layer's scroll position and fade level, and a scene's `abi` is `"0.1"` or `"0.2"`. Amended by [274-scene-asset-size-bounds](../274-scene-asset-size-bounds/spec.md) AC-1: a host refuses a scene with an asset whose `width`, `height` or `frames` is outside the bounds of the document's "Assets", naming the asset. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-12: a placement's `module` is any module's name, the built-in clock's as well as a spike module's. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-4: a panel is 1 to 16384 a side and a placement 1 to 4096, and a host refuses a scene outside them. **Scenes, stepping and composition.** A scene is a JSON file under
   `sdk/conformance/scenes/` with: `abi` (`"0.1"`); `panel` (`width`,
   `height`: any size, product spec 2); `start_unix_ms`; `utc_offset_s`;
   `ticks`, the ascending list of ticks to capture; `assets` (each `name`,
@@ -268,7 +268,7 @@ text for the other hosts and this section is what the document must say.
   per run), ends the run with an error naming the placement, the export and
   the tick; no frame is written for that tick or later. Given the same
   scene and modules, then two runs produce byte-identical output.
-- AC-12. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-12: the directory also holds the clock's four scenes and their golden frames. **The conformance directory.** `sdk/conformance/` holds
+- AC-12. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-2, AC-3 and AC-12: the directory also holds the two fonts with their licences and three more scenes. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-12: the directory also holds the clock's four scenes and their golden frames. **The conformance directory.** `sdk/conformance/` holds
   `README.md` (what each part is, how another host uses it, how frames are
   regenerated); `fonts/spleen-5x8.bdf` and `fonts/spleen-8x16.bdf`,
   unmodified from one named upstream Spleen release, with its licence file
@@ -283,7 +283,7 @@ text for the other hosts and this section is what the document must say.
   read PNG compares against. A host test fails when a PNG's pixels and its
   hash disagree, when a golden file exists for a tick the scene does not
   capture, or when one is missing.
-- AC-13. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-10: the script also builds the clock to `target/widgets/clock.wasm`. **Building the modules.** `rust-toolchain.toml` at the repository
+- AC-13. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-11: the script also builds `conf-text` and `conf-motion`. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-10: the script also builds the clock to `target/widgets/clock.wasm`. **Building the modules.** `rust-toolchain.toml` at the repository
   root pins one stable Rust release by full version with the components
   `rustfmt` and `clippy` and the target `wasm32-unknown-unknown` (given the
   file already exists when this is implemented, then it is kept and the
@@ -294,7 +294,7 @@ text for the other hosts and this section is what the document must say.
   checks and is at most 64 KiB. Modules are not committed: the frames are
   the contract, and a module built by another toolchain build must still
   produce them (ADR 0017).
-- AC-14. **The host's commands.** `panelator-test-host run <scene>
+- AC-14. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-13: the host also has the command `cost`. **The host's commands.** `panelator-test-host run <scene>
   --modules <dir> --out <dir>` writes `tick-<n>.png` and `frames.json` in
   AC-12's form for that scene. `panelator-test-host check <scene> --modules
   <dir> --golden <dir>` runs the scene and exits 0 when every captured frame
@@ -317,7 +317,7 @@ text for the other hosts and this section is what the document must say.
 
 **The SDK and the widgets**
 
-- AC-16. **The SDK.** `panelator-widget` is `no_std`, depends on no crate
+- AC-16. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-9: the SDK also offers the two fonts, the content size, the scroll and the fade, and a widget states its ABI version. **The SDK.** `panelator-widget` is `no_std`, depends on no crate
   that needs an allocator, and is the only crate here that contains
   `unsafe`. It offers: a `Color` type (RGBA, with constants for transparent,
   black and white); `layer::size()`; `draw::{fill, pixel, line, rect,

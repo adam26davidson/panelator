@@ -272,18 +272,7 @@ changed through the backend's API.
 - `specs/309-hil-claim-push-frame/spec.md` (issue #1222)
 - `specs/312-panel-line-reports-the-real-clock/spec.md` (issue #660; a correction to the panel line and clock options of spec 123: the line reports the clock and refresh rate the panel really runs at, no new part of this design)
 - `specs/326-firmware-build-fresh-sdkconfig/spec.md` (issue #706; a build-correctness fix to the firmware entry point: both modes discard generated sdkconfig before reconfiguration so local builds use the current defaults and run overrides, without clearing unrelated caches)
-- planned: abi-fonts-and-host-animations
-  title: Widget ABI 0.2: Unifont, truffle-shuffle and the host's scroll and fade
-  brief: Milestone 4 (product spec 3.2, 3.3). Add to the ABI document, the Rust SDK, the Rust test host
-    and `sdk/conformance/` the two host fonts the ABI lacks (Unifont and truffle-shuffle, each with a fixed
-    id, its glyph source and its licence beside it) and the host animations: a widget asks the host to
-    scroll or fade its layer's content, and the compositor moves it every frame with no widget call. The
-    document fixes their exact pixels per tick, new scenes and golden frames check them, and the minor
-    version rises. The spec states what a scrolled line and a Unifont line cost against the 5500 µs budget
-    on the test host's counts. The device and the browser are `firmware-fonts-and-host-animations` and
-    `simulator-fonts-animations-storage-and-logs`.
-  after: specs/309-hil-claim-push-frame/spec.md
-  class: class:product
+- `specs/347-abi-fonts-and-host-animations/spec.md` (issue #905)
 - planned: abi-widget-storage-and-logs
   title: Widget ABI: the per-placement key-value store and the log import
   brief: Milestone 4 (product spec 3.3). Add to the ABI document, the Rust SDK, the test host and the
@@ -293,7 +282,7 @@ changed through the backend's API.
     field of product spec 10 is checked against the store's cap. Scenes cover a full store, an oversized
     value and a log flood. The hosts are `firmware-widget-storage-logs-and-overruns` and
     `simulator-fonts-animations-storage-and-logs`.
-  after: abi-fonts-and-host-animations
+  after: specs/347-abi-fonts-and-host-animations/spec.md
   class: class:product
 - planned: firmware-fonts-and-host-animations
   title: Firmware: the three host fonts and the compositor's scroll and fade
@@ -304,7 +293,7 @@ changed through the backend's API.
     a scrolled full-panel layer under `spike-load`'s conditions, write the numbers to `dev-logs/` and add
     them to `sdk/widget-budget.md`; a call that cannot fit the budget is made faster here, the budget is not
     raised.
-  after: abi-fonts-and-host-animations
+  after: specs/347-abi-fonts-and-host-animations/spec.md
   class: class:product
 - planned: backend-widget-reports
   title: Backend: a board's widget log lines and widget errors reach the web app
