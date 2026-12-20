@@ -60,7 +60,8 @@ main that moved make the push of spec 149 AC-1 fail on every attempt.
 
 Before a conflict is called gone on a head that is ahead of the PR, the driver
 pushes that head, plainly, and judges it as the result of the fix run that made
-it. The driver's other pushes take their lease on the head origin holds, and
+it. Until a judgement binds, the head is judged again at every check, whether
+or not the push has already arrived. The driver's other pushes take their lease on the head origin holds, and
 `rebase_push` works from the PR's head, as spec 060 AC-8 says.
 
 ### Why push the kept commits, and not drop them or run an agent *(agent's call)*
@@ -84,6 +85,12 @@ pushed the commits and then raised `conflict_gone` would carry commits no gate
 has seen to verify. Judging them as the fix result they were meant to be gives
 the chain the state it would have had if the run's push had arrived.
 
+The push comes before the judgement, so the judgement can fail with the commits
+already on origin: GitHub may still report the old head, for one. The worktree
+is then level with `origin/B`, but the claim still records the old head. So the
+driver decides what is unjudged from the head the claim records
+(`state.pr.head_sha`), not only from origin *(agent's call)*.
+
 ## 2. Out of scope
 
 - Why the fix runs' pushes on #420 did not arrive. It is not established, and
@@ -106,8 +113,10 @@ the chain the state it would have had if the run's push had arrived.
 "Given" states use the fake harness, a mocked GitHub API whose PR head follows
 the branch in the bare origin, and the repo-pair setup of the driver tests.
 "No held work, resumed session or conversation" holds in AC-1 to AC-6. `R` is
-the commit of `origin/B` after the preparation's fetch and `K` the worktree's
-head, a strict descendant of `R`. *Owed work* is what makes `conflictGone` run a
+the commit of `origin/B` after the preparation's fetch, `P` the head the claim
+records (`state.pr.head_sha`) and `K` the worktree's head. `K` is *unjudged*
+when it is a strict descendant of `R` or of `P`. In AC-1 to AC-4, `P` is `R`
+and `K` is a strict descendant of it, unless a criterion says otherwise. *Owed work* is what makes `conflictGone` run a
 fix: `recordAnswer`, a non-empty `recordIds`, `answer` or `decideInput`.
 
 - AC-1. **A resolution that was never pushed is pushed, and no agent runs.**
@@ -125,14 +134,18 @@ fix: `recordAnswer`, a non-empty `recordIds`, `answer` or `decideInput`.
 
 - AC-2. **The pushed head passes the checks of a fix result.** Given AC-1's
   push, then the result is judged by the same code as a fix run's
-  (`codeEvent`), with `R` as the run's start. Given the kept commits change a
+  (`codeEvent`), with `P` as the run's start. Given the kept commits change a
   file outside the plan's scope, then the transition is the existing one for a
   fix that violates the scope: the stage is `fix`, `scopeViolations` is 1 and
   the fix input names the file. Given the result does not bind (the PR is
   closed, or GitHub does not yet report `K`), then it is the existing
-  `result: pr mismatch`, a conflict round, and the next check finds the worktree
-  level with `origin/B` and follows spec 024 AC-4 as it stands.
-
+  `result: pr mismatch` and a conflict round, `state.pr.head_sha` stays `P`,
+  and AC-9 applies at the next check. Given the judgement fails for any other
+  reason (an ADR number the branch adds is held elsewhere), then the step does
+  not return that failure: the fix run starts on `K`, with the reason put
+  before its fix input, and its result passes `codeEvent` like any other. Only
+  a run can repair such a head, so judging it again without one would spend
+  every conflict round.
 - AC-3. **Owed work still runs.** Given AC-1's claim with owed work, then the
   driver pushes and logs as in AC-1, sets the claim's `state.pr.head_sha` to
   `K`, logs `conflict-gone` with head `K` and raises `conflict_gone`, so the
@@ -148,8 +161,9 @@ fix: `recordAnswer`, a non-empty `recordIds`, `answer` or `decideInput`.
 - AC-5. **Nothing else about the check changes.** Given `conflictPending` and a
   kept head `K` that still conflicts with `origin/main`, then the driver pushes
   nothing and the fix run starts on `K`. Given `conflictPending`, no conflict
-  any more, and a worktree that is level with `origin/B` or a `B` that has no
-  counterpart on origin, then the driver pushes nothing, and spec 024 AC-4
+  any more, and a `K` that is not unjudged (for one, a worktree level
+  with `origin/B` at `P`, or a `B` with no counterpart on origin and a `K` that
+  does not descend from `P`), then the driver pushes nothing, and spec 024 AC-4
   applies: the rebase is reset, `conflict-gone` is logged and `conflict_gone` is
   raised.
 
@@ -179,7 +193,8 @@ fix: `recordAnswer`, a non-empty `recordIds`, `answer` or `decideInput`.
   merge again.
 
 - AC-8. **The loop of #420 ends.** Given a claim in stage `fix` with
-  `conflictPending`, `conflictRounds` 0 and a worktree level with `origin/B`,
+  `conflictPending`, `conflictRounds` 0 and a worktree level with `origin/B`
+  at `P`,
   and a conflict fix run that merges
   `origin/main`, resolves the conflict, commits, does not push, and returns its
   head, when the chain takes that step and the next one, then exactly one agent
@@ -187,12 +202,22 @@ fix: `recordAnswer`, a non-empty `recordIds`, `answer` or `decideInput`.
   pushed the merge, the stage is `verify`, `conflictRounds` is 2, and the bare
   origin's `B` is the merge commit and contains `origin/main`.
 
+- AC-9. **A head already pushed but not judged is still judged.** Given
+  `conflictPending`, no conflict any more, a worktree level with `origin/B` at
+  `K`, and `P` a strict ancestor of `K`, then the driver pushes nothing, logs no
+  `kept-commits-pushed`, and does what AC-2 says (with no owed work) or AC-3
+  says (with owed work, apart from the push). One case is tested end to end: a
+  PR read that still reports `R` after the driver's push, with kept commits that
+  change a file outside the plan's scope. The first step fails with `result: pr
+  mismatch`; the second, with the read caught up, raises the scope violation of
+  AC-2; neither runs an agent, and the chain does not reach `verify`.
+
 ## 4. Marks on other specs
 
 - **Spec 024 AC-4**: "Otherwise any rebase it made is reset, `conflict-gone` is
-  logged, no agent runs, and the event `conflict_gone` is raised." On a worktree
-  ahead of the PR's head the driver first pushes that head, and with no owed
-  work judges it as a fix result instead.
+  logged, no agent runs, and the event `conflict_gone` is raised." On an
+  unjudged head the driver first pushes what origin does not hold, and with no
+  owed work judges the head as a fix result instead.
 - **Spec 149 AC-1**: the lease "on `<before>`". With kept commits `before` is
   not what origin holds; the lease is on the PR's remote head.
 
@@ -205,12 +230,13 @@ Spec 060 AC-8 takes no mark: AC-7 makes the driver do what it already says
   `keptOn(worktree, remoteBranch): Promise<string | null>`, that returns the
   remote head when `HEAD` is a strict descendant of it, and null when the two
   are level, the remote is ahead, they have diverged, or the branch has no
-  remote counterpart (AC-1, AC-5 to AC-7). `syncToRemote` keeps its signature
+  remote counterpart (AC-1, AC-5 to AC-7). The ancestor test it uses is
+  available to the driver for `P` (AC-9). `syncToRemote` keeps its signature
   and its results; its comment says which caller pushes or drops the commits it
   keeps.
 - `tools/scheduler/src/chain/driver.ts`: the conflict check in
-  `runAgentStageBody` (AC-1 to AC-5), which reads the issue and the spec text
-  before it calls `codeEvent` with `R` as `start`. In the AC-1 path the driver
+  `runAgentStageBody` (AC-1 to AC-5, AC-9), which reads the issue and the spec
+  text before it calls `codeEvent` with `P` as `start`. In the AC-1 path the driver
   does not write `K` into `claim.state.pr` itself: the machine compares the
   result's head with it, and an equal head is an unresolved conflict. The rebase
   before a fix, its `checkedHead`, and `pushRebased`, which takes the lease head
@@ -218,7 +244,7 @@ Spec 060 AC-8 takes no mark: AC-7 makes the driver do what it already says
 - `tools/scheduler/src/chain/machine.ts`: the owed-work condition of
   `conflictGone` becomes an exported function that the driver calls too, so the
   two cannot differ (AC-3). No transition changes.
-- `tools/scheduler/test/driver-kept-commits.test.ts`: new, for AC-1 to AC-8.
+- `tools/scheduler/test/driver-kept-commits.test.ts`: new, for AC-1 to AC-9.
 - `tools/scheduler/test/worktree.test.ts`: the new helper's cases.
 - `tools/scheduler/test/helpers/driver-harness.ts`: only if the new tests need a
   shared setup.
@@ -237,7 +263,8 @@ commits, and the `rebase_push` tests start on the PR's head.
 **Sensitive paths.** Everything under tools/scheduler/ is sensitive, so the
 implementation PR gets the security review. The change adds one push, a plain
 one to the chain's own PR branch, of commits the chain itself made there. It
-removes no gate: AC-2 puts those commits through the fix result's checks, and
+removes no gate: AC-2 and AC-9 put those commits through the fix result's checks
+before the chain reaches verify, and
 verify, review and the security review judge the pushed head as any other.
 
 ## 6. Verification
