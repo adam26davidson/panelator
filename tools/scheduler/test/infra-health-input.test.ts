@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentsDir } from "../src/config.ts";
+import { record } from "../src/events/store.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { buildInfraHealthInput } from "../src/standing/infra-health-input.ts";
 import { writeAgentState } from "../src/standing/state.ts";
@@ -497,4 +498,45 @@ it("tells infra health what a harness_auth_outage alarm is (spec 311 AC-5)", () 
   expect(definition).toContain(
     "- An `infra_alarm` of kind `harness_auth_outage`: the outage alarm of one chain (`issue`) or one standing agent (`agent`) whose runs could not authenticate the Claude harness while the scheduler's harness probe did not confirm that the login has ended, so nothing is paused. The maintainer has been told and a finding is filed. An outage that continues past that alarm is a finding, not an action.",
   );
+});
+
+it("carries the last 24 hours' tick gaps and idle windows (spec 342 AC-8)", async () => {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-gaps-")));
+  await ensureStateDirs(paths);
+  const at = (h: number) => new Date(NOW.getTime() - h * 3600_000).toISOString();
+  const sample = (h: number) => record(paths, "slots.sample", at(h), { active: 0, slots: 4, chains: 0, standing: 0 });
+  const build = () => buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+  const empty = await build();
+  expect(empty.tick_gaps).toEqual({ threshold_minutes: 15, total: { count: 0, minutes: 0 }, gaps: [], omitted: 0 });
+  expect(empty.idle_windows).toEqual({ threshold_minutes: 60, total: { count: 0, minutes: 0 }, windows: [], omitted: 0 });
+  await record(paths, "issue.claimed", at(40), {}, { issue: 7 });
+  for (const h of [40, 30, 23, 1]) await sample(h);
+  const input = await build();
+  // The gap that ended 30 hours ago is outside the range.
+  expect(input.tick_gaps?.gaps.map((g) => [g.from, g.to])).toEqual([[at(30), at(23)], [at(23), at(1)]]);
+  expect(input.idle_windows?.windows.map((w) => [w.from, w.to, w.open])).toEqual([[at(1), NOW.toISOString(), true]]);
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+  expect(validate("infra-health-input", { ...input, tick_gaps: null, idle_windows: null })).toEqual({ ok: true });
+  const { tick_gaps, ...withoutGaps } = input;
+  expect(validate("infra-health-input", withoutGaps)).toMatchObject({ ok: false });
+  const { idle_windows, ...withoutWindows } = input;
+  expect(validate("infra-health-input", withoutWindows)).toMatchObject({ ok: false });
+  expect(validate("infra-health-input", { ...input, tick_gaps: { ...tick_gaps, extra: 1 } })).toMatchObject({ ok: false });
+});
+
+it("builds with null tick gaps and idle windows, and logs why, when the event index cannot be opened (spec 342 AC-8)", async () => {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-noindex-")));
+  await ensureStateDirs(paths);
+  rmSync(paths.events, { recursive: true, force: true });
+  writeFileSync(paths.events, "not a directory");
+  const logs: Record<string, unknown>[] = [];
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }), log: (r) => logs.push(r) }, [], null, NOW);
+  expect(input).toMatchObject({ tick_gaps: null, idle_windows: null, free_space: expect.any(Array), service_log: [] });
+  expect(logs.filter((l) => l.kind === "error")).toEqual([{ kind: "error", error: expect.stringMatching(/^tick gaps: ./) }]);
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+});
+
+it("names the tick gaps and idle windows and how to read them, and no new finding (spec 342 AC-9)", () => {
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  for (const phrase of ["It also holds `tick_gaps` and `idle_windows` for the last 24 hours", "`cause`, where null means none was recorded", "`restarted.previous` `unclean`", "`waiting` with `quota` true waited for a usage limit", "`verify` waited for CI or the board", "`runs` names a long run in flight", "every slot was taken", "Read a silence's cause from the gap's `cause` where it has one", "A whole field that is null could not be computed", "Neither a gap nor an idle window is a finding by itself"]) expect(text).toContain(phrase);
 });

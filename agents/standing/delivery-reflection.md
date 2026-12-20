@@ -25,6 +25,13 @@ about speed, delivery, quality, spend and autonomy? Which one change would remov
 bottleneck without lowering the bar (the review criteria and the tests are not to be weakened)?
 A timeline's `transitions` name the failed check and step (`failed_checks`, `failed_step`), and its
 `blocks` give each block's cause, its blocked hours and its slot wait, so a plan item about a block names them.
+The input's `tick_gaps` lists the stretches of the period in which no tick ran, with the claims held
+and the recorded `cause`, where null means none was recorded; `restarted.previous` `unclean` means the
+process ended with no recorded stop (a crash, a kill or a power loss). `idle_windows` lists those in which
+the scheduler ticked but no chain moved. A claim in `waiting` with `quota` true waited for a usage limit;
+one in `verify` waited for CI or the board; `runs` names a long run in flight; `samples.full` equal to
+`count` means every slot was taken. A plan item about lost time names the gap or window with its minutes,
+its issues and its cause, or says no cause was recorded.
 Each finding becomes a plan item. Read the charter, the designs, the specs, the metric
 definitions under agents/metrics/ and the code as you need.
 

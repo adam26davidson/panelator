@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -46,6 +46,33 @@ describe("reflection input (spec 028 AC-5)", () => {
     const input = await buildReflectionInput(deps(paths), def, "run-1", FROM, root);
     expect((input.issues as { issue: number }[]).map((i) => i.issue)).toEqual(Array.from({ length: 70 }, (_, i) => i + 1));
     expect(validate("reflection-input", input)).toEqual({ ok: true });
+  });
+
+  it.each(["delivery-reflection", "charter-reflection", "meta-reflection"])("gives %s the period's tick gaps and idle windows, and the schema requires both (spec 342 AC-7)", async (agent) => {
+    const paths = await world();
+    const sample = (when: string) => record(paths, "slots.sample", when, { active: 0, slots: 4, chains: 1, standing: 0 });
+    await record(paths, "issue.claimed", "2026-11-04T00:00:00.000Z", {}, { issue: 7 });
+    await sample("2026-11-02T00:00:00.000Z");
+    await sample("2026-11-02T06:00:00.000Z");
+    await sample("2026-11-04T00:00:00.000Z");
+    await sample("2026-11-05T00:00:00.000Z");
+    const input = await buildReflectionInput(deps(paths), registry()[agent]!, "r", FROM, mkdtempSync(join(tmpdir(), "root-")));
+    // The gap that ended before the period is not listed; the history before it serves the metrics only.
+    expect(input.tick_gaps).toMatchObject({ total: { count: 2 }, gaps: [{ from: "2026-11-02T06:00:00.000Z", to: "2026-11-04T00:00:00.000Z", claims_to: [7] }, { from: "2026-11-04T00:00:00.000Z", to: "2026-11-05T00:00:00.000Z" }] });
+    expect(input.idle_windows).toMatchObject({ threshold_minutes: 60, windows: [{ from: "2026-11-05T00:00:00.000Z", to: NOW.toISOString(), open: true }] });
+    expect((input.events_summary as { by_kind: Record<string, number> }).by_kind["slots.sample"]).toBe(2);
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
+    for (const field of ["tick_gaps", "idle_windows"] as const) {
+      const { [field]: value, ...without } = input;
+      expect(validate("reflection-input", without), field).toMatchObject({ ok: false });
+      expect(validate("reflection-input", { ...input, [field]: null }), field).toMatchObject({ ok: false });
+      expect(validate("reflection-input", { ...input, [field]: { ...(value as object), extra: 1 } }), field).toMatchObject({ ok: false });
+    }
+  });
+
+  it("tells the delivery reflection how to read the tick gaps and idle windows (spec 342 AC-9)", () => {
+    const text = readFileSync(join(agentsDir, "standing", "delivery-reflection.md"), "utf8").replace(/\s+/g, " ");
+    for (const phrase of ["`tick_gaps` lists the stretches of the period in which no tick ran", "`cause`, where null means none was recorded", "`restarted.previous` `unclean`", "`idle_windows` lists those in which the scheduler ticked but no chain moved", "`waiting` with `quota` true waited for a usage limit", "`verify` waited for CI or the board", "`runs` names a long run in flight", "every slot was taken", "or says no cause was recorded"]) expect(text).toContain(phrase);
   });
 
   describe("findings_pending.queued (spec 197)", () => {
