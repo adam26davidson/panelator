@@ -2,7 +2,7 @@
 //! a store of the test's own behind `BoardStore`, no database.
 #![allow(clippy::single_match_else, reason = "the cases read as a table")]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -13,10 +13,11 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use panelator_relay::reports::{Change, Follower, Next, Reports};
 use panelator_relay::service::{
-    BoardKey, BoardStore, BoxFuture, CLOSE_BAD_SIGNATURE, CLOSE_REPLACED, Relay, RelayConfig,
+    Applied, AssetFrames, BoardKey, BoardStore, BoxFuture, CLOSE_BAD_SIGNATURE, CLOSE_REPLACED, Relay, RelayConfig,
     StoreError, Welcome, Zone, signed_bytes, verify_auth,
 };
 use panelator_wire::{
+    AssetOutcome, AssetResult, HeldAsset,
     Auth, BackendMessage, BoardMessage, Hello, LogLevel, LogLine, Panel, ScreenConfig, Time,
     WidgetError, WidgetErrorKind, WidgetLogs, base64url, decode_backend_message, encode,
 };
@@ -59,6 +60,7 @@ fn hello(width: u16, height: u16) -> Hello {
     Hello {
         firmware_version: "0.4.1".into(),
         panel: Panel { width, height },
+        assets: None,
     }
 }
 
@@ -146,6 +148,14 @@ fn auth_frame(key: &[u8], signature: &[u8]) -> Vec<u8> {
 struct TestStore {
     hellos: Mutex<Vec<(BoardKey, Hello)>>,
     applied: Mutex<Option<ScreenConfig>>,
+    /// The frames of the applied screen.
+    frames: Mutex<Vec<AssetFrames>>,
+    /// The bytes of frames, by name.
+    files: Mutex<HashMap<String, Vec<u8>>>,
+    reads: Mutex<Vec<(String, u64, usize)>>,
+    /// When set, each read of frames waits for a permit.
+    read_gate: Option<Arc<Semaphore>>,
+    fail_reads: AtomicBool,
     /// The name every board of this store has; unclaimed when `None`.
     name: Mutex<Option<String>>,
     released: Mutex<HashSet<BoardKey>>,
@@ -184,6 +194,13 @@ fn kolkata() -> Zone {
 }
 
 impl TestStore {
+    fn read_applied(&self) -> Option<Applied> {
+        let config = self.applied.lock().unwrap().clone()?;
+        Some(Applied {
+            config,
+            frames: self.frames.lock().unwrap().clone(),
+        })
+    }
     fn set(&self, config: Option<ScreenConfig>) {
         *self.applied.lock().unwrap() = config;
     }
@@ -218,7 +235,7 @@ impl BoardStore for TestStore {
             let welcome = Welcome::Board {
                 id: "board-1".into(),
                 name: self.name.lock().unwrap().clone(),
-                applied: self.applied.lock().unwrap().clone(),
+                applied: self.read_applied(),
                 zone: self.current_zone(),
             };
             if let Some(gate) = &self.hello_gate {
@@ -252,7 +269,7 @@ impl BoardStore for TestStore {
     fn applied<'a>(
         &'a self,
         _key: &'a BoardKey,
-    ) -> BoxFuture<'a, Result<Option<ScreenConfig>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<Applied>, StoreError>> {
         Box::pin(async move {
             if let Some(gate) = &self.gate {
                 gate.acquire().await.unwrap().forget();
@@ -260,7 +277,29 @@ impl BoardStore for TestStore {
             if self.fail_applied_once.swap(false, Ordering::SeqCst) {
                 return Err(StoreError("the pool timed out".into()));
             }
-            Ok(self.applied.lock().unwrap().clone())
+            Ok(self.read_applied())
+        })
+    }
+
+    fn read_frames<'a>(
+        &'a self,
+        _key: &'a BoardKey,
+        name: &'a str,
+        offset: u64,
+        len: usize,
+    ) -> BoxFuture<'a, Result<Vec<u8>, StoreError>> {
+        Box::pin(async move {
+            self.reads.lock().unwrap().push((name.to_owned(), offset, len));
+            if let Some(gate) = &self.read_gate {
+                gate.acquire().await.unwrap().forget();
+            }
+            if self.fail_reads.load(Ordering::SeqCst) {
+                return Err(StoreError("the storage is down".into()));
+            }
+            let files = self.files.lock().unwrap();
+            let file = files.get(name).ok_or_else(|| StoreError("no file".into()))?;
+            let from = usize::try_from(offset).unwrap();
+            Ok(file[from..from + len].to_vec())
         })
     }
 }
@@ -1636,4 +1675,244 @@ async fn a_stop_ends_a_follower_at_once() {
     relay.shutdown().await;
     let ended = timeout(Duration::from_secs(5), waiting).await.unwrap();
     assert_eq!(ended.unwrap(), None);
+}
+
+// Assets (spec 349 AC-16 to AC-18).
+
+fn frames_of(name: &str, bytes: u32) -> AssetFrames {
+    // One frame of `bytes / 3` pixels, no side over 4096.
+    let pixels = bytes / 3;
+    let height = (1..=4096)
+        .find(|h| pixels.is_multiple_of(*h) && pixels / h <= 4096)
+        .unwrap();
+    AssetFrames {
+        name: name.into(),
+        width: u16::try_from(pixels / height).unwrap(),
+        height: u16::try_from(height).unwrap(),
+        frames: 1,
+        bytes,
+        sha256: [9; 32],
+    }
+}
+
+/// Applies `config_at(x)` naming the frames of `assets`, whose bytes are their first letter.
+fn apply_with(store: &TestStore, x: u16, assets: &[(&str, u32)]) {
+    let mut files = store.files.lock().unwrap();
+    let frames = assets
+        .iter()
+        .map(|&(name, bytes)| {
+            files.insert(name.into(), vec![name.as_bytes()[0]; bytes as usize]);
+            frames_of(name, bytes)
+        })
+        .collect();
+    *store.frames.lock().unwrap() = frames;
+    store.set(Some(config_at(x)));
+}
+
+fn claimed_store() -> TestStore {
+    let store = TestStore::default();
+    store.claim("kitchen");
+    store
+}
+
+/// Connects a board whose hello lists `held`, and reads its `claimed`.
+async fn holding(addr: SocketAddr, client: &Client, held: Option<&[(&str, u32)]>) -> Ws {
+    let mut ws = connect(addr).await;
+    let mut h = hello(64, 32);
+    h.assets = held.map(|held| {
+        held.iter()
+            .map(|&(name, bytes)| HeldAsset {
+                name: name.into(),
+                bytes,
+            })
+            .collect()
+    });
+    send(&mut ws, encode(&BoardMessage::Hello(h))).await;
+    let nonce = challenge(&mut ws).await;
+    send(&mut ws, client.auth(&nonce)).await;
+    assert!(matches!(message(&mut ws).await, BackendMessage::Claimed(_)));
+    ws
+}
+
+async fn message(ws: &mut Ws) -> BackendMessage {
+    decode_backend_message(&binary(ws).await).unwrap()
+}
+
+/// A short word for a frame.
+fn word(message: &BackendMessage) -> String {
+    match message {
+        BackendMessage::ConfigPush(p) => format!("push {}", p.screen.placements[0].x),
+        BackendMessage::Time(_) => "time".into(),
+        BackendMessage::AssetBegin(b) => format!("begin {}", b.name),
+        BackendMessage::AssetChunk(c) => format!("chunk {}", c.offset),
+        BackendMessage::AssetDrop(d) => format!("drop {}", d.names.join(",")),
+        other => format!("{other:?}"),
+    }
+}
+
+/// The words of the frames up to and including `last`.
+async fn until(ws: &mut Ws, last: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    while words.last().is_none_or(|w| w != last) {
+        words.push(word(&message(ws).await));
+    }
+    words
+}
+
+async fn quiet(ws: &mut Ws) {
+    let got = next(ws, Duration::from_millis(200)).await;
+    assert!(got.is_none(), "{got:?}");
+}
+
+#[tokio::test]
+async fn missing_assets_go_before_the_push_and_held_ones_do_not() {
+    let store = Arc::new(claimed_store());
+    apply_with(&store, 1, &[("b", 19998), ("a", 3)]);
+    let (relay, addr) = start(store.clone(), fast()).await;
+    let client = Client::generate();
+    let mut ws = holding(addr, &client, Some(&[("old", 5)])).await;
+    assert_eq!(
+        until(&mut ws, "drop old").await,
+        [
+            "time",
+            "begin b",
+            "chunk 0",
+            "chunk 16384",
+            "begin a",
+            "chunk 0",
+            "push 1",
+            "drop old"
+        ]
+    );
+    // All held now: the push alone.
+    assert!(relay.notify_applied(&client.public));
+    assert_eq!(until(&mut ws, "push 1").await, ["push 1"]);
+    quiet(&mut ws).await;
+
+    let mut ws = holding(addr, &client, Some(&[("b", 19998), ("a", 3)])).await;
+    assert_eq!(until(&mut ws, "time").await, ["push 1", "time"]);
+}
+
+#[tokio::test]
+async fn a_full_board_drops_first() {
+    let store = Arc::new(claimed_store());
+    apply_with(&store, 1, &[("new", 999_999)]);
+    let (_relay, addr) = start(store, fast()).await;
+    let held = [("old", 2_600_000)];
+    let mut ws = holding(addr, &Client::generate(), Some(&held)).await;
+    let words = until(&mut ws, "push 1").await;
+    assert_eq!(words[..3], ["time", "drop old", "begin new"]);
+    quiet(&mut ws).await;
+}
+
+#[tokio::test]
+async fn no_asset_message_without_the_list_or_without_a_push() {
+    let store = Arc::new(claimed_store());
+    apply_with(&store, 1, &[("a", 3)]);
+    let (_relay, addr) = start(store, fast()).await;
+    let client = Client::generate();
+    let mut ws = holding(addr, &client, None).await;
+    assert_eq!(until(&mut ws, "time").await, ["push 1", "time"]);
+    quiet(&mut ws).await;
+
+    // Another panel than the screen's.
+    let mut ws = connect(addr).await;
+    let mut h = hello(128, 64);
+    h.assets = Some(vec![HeldAsset {
+        name: "old".into(),
+        bytes: 1,
+    }]);
+    send(&mut ws, encode(&BoardMessage::Hello(h))).await;
+    let nonce = challenge(&mut ws).await;
+    send(&mut ws, client.auth(&nonce)).await;
+    let _ = message(&mut ws).await;
+    assert_eq!(until(&mut ws, "time").await, ["time"]);
+    quiet(&mut ws).await;
+}
+
+#[tokio::test]
+async fn an_asset_not_stored_goes_again() {
+    let store = Arc::new(claimed_store());
+    apply_with(&store, 1, &[("a", 3)]);
+    let (relay, addr) = start(store, fast()).await;
+    let client = Client::generate();
+    let mut ws = holding(addr, &client, Some(&[])).await;
+    until(&mut ws, "push 1").await;
+    let result = |name: &str, result| {
+        encode(&BoardMessage::AssetResult(AssetResult {
+            name: name.into(),
+            result,
+        }))
+    };
+    send(&mut ws, result("never-sent", AssetOutcome::Failed)).await;
+    send(&mut ws, result("a", AssetOutcome::NoSpace)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(relay.notify_applied(&client.public));
+    assert_eq!(
+        until(&mut ws, "push 1").await,
+        ["begin a", "chunk 0", "push 1"]
+    );
+    send(&mut ws, result("a", AssetOutcome::Stored)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(relay.notify_applied(&client.public));
+    assert_eq!(until(&mut ws, "push 1").await, ["push 1"]);
+}
+
+/// A connection stopped inside the second read of the 600000-byte asset `big`.
+async fn stopped_mid_asset() -> (Arc<TestStore>, Arc<Semaphore>, Relay, Client, Ws) {
+    let gate = Arc::new(Semaphore::new(1));
+    let store = Arc::new(TestStore {
+        read_gate: Some(gate.clone()),
+        ..claimed_store()
+    });
+    apply_with(&store, 1, &[("big", 600_000)]);
+    let (relay, addr) = start(store.clone(), fast()).await;
+    let client = Client::generate();
+    let mut ws = holding(addr, &client, Some(&[])).await;
+    until(&mut ws, "chunk 245760").await;
+    quiet(&mut ws).await;
+    (store, gate, relay, client, ws)
+}
+
+#[tokio::test]
+async fn a_newer_apply_that_names_the_asset_finishes_it_and_time_goes_between() {
+    let (store, gate, relay, client, mut ws) = stopped_mid_asset().await;
+    apply_with(&store, 2, &[("big", 600_000), ("a", 3)]);
+    assert!(relay.notify_applied(&client.public));
+    assert!(relay.notify_timezone(&client.public));
+    gate.add_permits(100);
+    let words = until(&mut ws, "push 2").await;
+    assert_eq!(words[..2], ["time", "chunk 262144"]);
+    assert_eq!(words.iter().filter(|w| *w == "begin big").count(), 0);
+    assert_eq!(words[words.len() - 3..], ["begin a", "chunk 0", "push 2"]);
+    let reads = store.reads.lock().unwrap();
+    assert!(reads.iter().all(|r| r.2 <= 262_144), "{reads:?}");
+}
+
+#[tokio::test]
+async fn a_newer_apply_that_does_not_name_the_asset_abandons_it() {
+    let (store, gate, relay, client, mut ws) = stopped_mid_asset().await;
+    apply_with(&store, 2, &[("a", 3)]);
+    assert!(relay.notify_applied(&client.public));
+    gate.add_permits(100);
+    assert_eq!(
+        until(&mut ws, "push 2").await,
+        ["begin a", "chunk 0", "push 2"]
+    );
+    quiet(&mut ws).await;
+}
+
+#[tokio::test]
+async fn a_failed_read_goes_on_or_closes() {
+    let (store, gate, _relay, _client, mut ws) = stopped_mid_asset().await;
+    store.fail_reads.store(true, Ordering::SeqCst);
+    gate.add_permits(100);
+    assert_eq!(close_code(&mut ws).await, 1011);
+
+    // The screen no longer names the asset whose read fails.
+    let (store, gate, _relay, _client, mut ws) = stopped_mid_asset().await;
+    apply_with(&store, 2, &[]);
+    store.files.lock().unwrap().remove("big");
+    gate.add_permits(100);
+    assert_eq!(until(&mut ws, "push 2").await, ["push 2"]);
 }

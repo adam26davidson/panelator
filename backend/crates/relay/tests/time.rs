@@ -22,6 +22,7 @@ fn hello() -> Vec<u8> {
             width: 64,
             height: 32,
         },
+        assets: None,
     }))
 }
 
