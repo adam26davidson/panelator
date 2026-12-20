@@ -176,6 +176,37 @@ describe("the index (AC-3)", () => {
   };
   const count = (db: ReturnType<typeof openIndex>) => (db.prepare("SELECT count(*) AS c FROM events").get() as { c: number }).c;
 
+  const indexes = (db: ReturnType<typeof openIndex>) => (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'events' AND sql IS NOT NULL ORDER BY name").all() as { name: string }[]).map((r) => r.name);
+  const ALL_INDEXES = ["events_issue", "events_kind_at", "events_kind_issue_at"];
+
+  it("indexes a new file by kind, issue and time (spec 343 AC-5)", async () => {
+    const p = await fresh();
+    const db = openIndex(p);
+    expect(indexes(db)).toEqual(ALL_INDEXES);
+    expect((db.prepare("PRAGMA index_info(events_kind_issue_at)").all() as { name: string }[]).map((r) => r.name)).toEqual(["kind", "issue", "at"]);
+    db.close();
+  });
+
+  it("adds the index to an older file without reloading an event (spec 343 AC-5)", async () => {
+    const p = await fresh();
+    await seed(p);
+    let db = openIndex(p);
+    const state = () => ({
+      rows: db.prepare("SELECT rowid, * FROM events ORDER BY rowid").all(),
+      meta: db.prepare("SELECT key, value FROM meta ORDER BY key").all(),
+    });
+    // A marker a reload would lose: it is in the index file only.
+    db.prepare("INSERT INTO events(id, at, kind) VALUES ('only-in-index', '2026-09-01T00:00:00.000Z', 'slots.sample')").run();
+    db.exec("DROP INDEX events_kind_issue_at");
+    const before = state();
+    db.close();
+    db = openIndex(p);
+    expect(indexes(db)).toEqual(ALL_INDEXES);
+    expect(state()).toEqual(before);
+    expect(before.meta).toContainEqual({ key: "schema_version", value: "1" });
+    db.close();
+  });
+
   it("loads incrementally and a torn last line is loaded once completed", async () => {
     const p = await fresh();
     await seed(p);
