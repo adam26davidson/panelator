@@ -47,7 +47,9 @@ export async function setup(rs: Route[], slots = 1, drive?: Drive, specFile = sp
   await ensureStateDirs(paths);
   // fallback after the caller's routes (first match wins): a tick that loads the registry may list check runs
   const mainChecks: Route = { method: "GET", path: /^\/repos\/o\/r\/commits\/[^/]+\/check-runs$/, reply: () => ({ body: { total_count: 1, check_runs: [{ id: 1, name: "test", status: "completed", conclusion: "success" }] } }) };
-  const gh = mockGitHub([...rs, mainChecks]);
+  // Spec 345 AC-6: the merged PR of a commit `updateMain` moved main to; its labels say what `updateMain` asked for.
+  const commitPulls: Route = { method: "GET", path: /^\/repos\/o\/r\/commits\/([^/]+)\/pulls$/, reply: (m) => ({ body: m[1]!.startsWith("unknown") ? [] : [{ number: 900, merged_at: "2026-10-12T11:00:00Z", head: { ref: "issue-900" }, body: "", labels: m[1]!.startsWith("urgent") ? [{ name: cfg.labels.stops_pipeline }] : [] }] }) };
+  const gh = mockGitHub([...rs, mainChecks, commitPulls]);
   const notifications: Notification[] = [];
   const started: number[] = [];
   let now = new Date("2026-10-12T12:00:00Z");
@@ -78,6 +80,19 @@ export async function setup(rs: Route[], slots = 1, drive?: Drive, specFile = sp
   const watch = (scheduler: Scheduler) => { const w = watchTickErrors(scheduler); onTestFinished(() => w.check()); return scheduler; };
   return { s, deps, gh, notifications, setProbe: (c: string | null) => { probeCause = c; }, setHarness: (c: string | null) => { harnessCause = c; }, harnessProbes, allowErrors: watcher.allow, watch, started, paths, pair, setNow: (d: Date) => { now = d; }, setMono: (m: number) => { mono = m; } };
 }
+
+/**
+ * Spec 345: every fast-forward from here moves main over one commit of `paths`, merged by a PR that is ordinary, stops
+ * the pipeline (`urgent`), or does not exist (`unknown`).
+ */
+export function updateMain(deps: SchedulerDeps, kind: "ordinary" | "urgent" | "unknown" = "ordinary", paths = ["tools/scheduler/src/x.ts"]) {
+  let n = 0;
+  deps.fastForward = async () => {
+    const sha = `${kind}-${++n}`;
+    return { moved: true, changedPaths: paths, before: "before", after: sha, commits: [{ sha, changedPaths: paths }] };
+  };
+}
+export const noUpdate = (deps: SchedulerDeps) => { deps.fastForward = async () => ({ moved: false, changedPaths: [] }); };
 
 export function claimedPayloads(paths: ReturnType<typeof statePaths>, issue: number): unknown[] {
   const db = openIndex(paths);

@@ -1,6 +1,6 @@
 import type { Octokit } from "octokit";
 import type { IssueData, LabelEvent } from "../types.ts";
-import type { CheckRun, CheckSummary, HilCheckRun, WorkflowRun, Release, IssueComment, CommentAsItStands, IssueState, PullRequestInfo, ClosedPullRequest } from "./types.ts";
+import type { CheckRun, CheckSummary, HilCheckRun, WorkflowRun, Release, IssueComment, CommentAsItStands, IssueState, PullRequestInfo, ClosedPullRequest, CommitPullRequest } from "./types.ts";
 import { cleanJobLog } from "./job-log.ts";
 
 type Rec = Record<string, unknown>;
@@ -255,6 +255,15 @@ export class GitHubClient {
   async closedPullRequests(base: string): Promise<ClosedPullRequest[]> {
     const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "closed", base, sort: "updated", direction: "desc", per_page: 100 });
     return data.map((p) => ({ number: p.number, head_ref: p.head.ref, body: String(p.body ?? ""), merged_at: p.merged_at ? String(p.merged_at) : null }));
+  }
+
+  /** Spec 345 AC-6: every pull request associated with a commit, all pages. */
+  async commitPullRequests(sha: string): Promise<CommitPullRequest[]> {
+    const raw = (await this.octokit.paginate("GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls", { ...this.base, commit_sha: sha, per_page: 100 })) as Rec[];
+    return raw.map((p) => ({
+      number: Number(p.number), merged: Boolean(p.merged_at), head_ref: String(rec(p.head).ref ?? ""), body: String(p.body ?? ""),
+      labels: ((p.labels as unknown[] | undefined) ?? []).map((l) => (typeof l === "string" ? l : String(rec(l).name))),
+    }));
   }
 
   /** `required` empty means every check run on the sha must succeed; a required name not yet reported is pending. */

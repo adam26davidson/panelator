@@ -1,14 +1,14 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { recordStart } from "../src/service/host.ts";
-import { outageSetup, serviceRecords, settled } from "./helpers/loop-harness.ts";
+import { outageSetup, serviceRecords, settled, updateMain } from "./helpers/loop-harness.ts";
 
 describe("Scheduler.run records its stop (spec 162 AC-2)", () => {
   const hostFile = (paths: { host: string }) => JSON.parse(readFileSync(paths.host, "utf8"));
   /** A process that merged a scheduler change: the pending restart stops the loop, as bin/scheduler.ts does. */
   const restarting = async () => {
     const t = await outageSetup(async (_d, c) => c);
-    t.deps.fastForward = async () => ({ moved: true, changedPaths: ["tools/scheduler/src/x.ts"] });
+    updateMain(t.deps, "urgent");
     t.deps.requestRestart = () => t.s.stop("restart");
     t.deps.sleep = async () => {};
     return t;
