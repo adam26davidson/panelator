@@ -1,11 +1,17 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { step } from "../src/chain/driver.ts";
+import { specChangeFixText } from "../src/chain/machine.ts";
+import type { ChainState } from "../src/chain/types.ts";
 import { agentsDir } from "../src/config.ts";
 import { readSensitiveGlobs } from "../src/profiles/resolve.ts";
 import { validate } from "../src/schema/validate.ts";
-import { writeClaim } from "../src/state/claims.ts";
-import { approve, at, ghRoutes, impl, inputOf, plan, setup, spec, steps } from "./helpers/driver-harness.ts";
-import { withTopDesign } from "./helpers/repo-pair.ts";
+import { readClaim, writeClaim } from "../src/state/claims.ts";
+import { approve, at, commitIn, conflicting, ghRoutes, head, impl, inputOf, plan, prBehindMain, Q, setup, spec, steps } from "./helpers/driver-harness.ts";
+import { git, withTopDesign } from "./helpers/repo-pair.ts";
 
 // Spec 305 AC-1, AC-2, AC-4: only the plan run is handed section 4's paths and the sensitive globs.
 const GLOBS = readSensitiveGlobs(agentsDir).map((g) => `- \`${g}\``).join("\n");
@@ -68,4 +74,141 @@ describe("driver: the spec run is handed the cited paths and the sensitive globs
     expect(input).not.toHaveProperty("cited_paths");
     expect(input.sensitive_globs).toBe(GLOBS);
   }, 60_000);
+});
+
+// Spec 353 AC-2, AC-5 to AC-7: the driver's part of the spec-change route.
+const owed = (planned: boolean): NonNullable<ChainState["specChange"]> => ({ pr: 9, head_sha: "a".repeat(40), units: ["AC-1"], objection: "AC-1 states a margin the board disproved", planned });
+
+/** The kept PR: issue-7 pushed with one commit, main moved on since; `held` adds an unpushed commit, as a fix that asked a question leaves it. */
+async function keptPr(results: Record<string, unknown[]>, over: { held?: boolean; leave?: boolean; conflict?: boolean } = {}) {
+  let pushed = "", held = "";
+  const w = await setup(() => results, undefined, (pair, wt) => {
+    if (over.conflict) {
+      conflicting(pair, wt);
+      git(wt, "push", "-q", "-u", "origin", "issue-7");
+    } else prBehindMain(pair, wt);
+    pushed = head(wt);
+    if (over.held) held = commitIn(wt, { "held.txt": "held\n" }, "held work");
+    // The spec stage leaves the worktree on its own branch.
+    if (over.leave) git(wt, "checkout", "-q", "-b", "spec-7", "origin/main");
+  });
+  const logs: Record<string, unknown>[] = [];
+  w.deps.log = (l) => { logs.push(l); };
+  const claim = async (patch: Partial<ChainState>) => {
+    const c = at(w.claim, { plan: plan as never, pr: { number: 9, head_sha: pushed }, specRevisions: 1, ...patch });
+    await writeClaim(w.paths, c);
+    return c;
+  };
+  const onOrigin = () => git(w.pair.origin, "rev-parse", "refs/heads/issue-7").trim();
+  const containsMain = () => git(w.claim.worktree, "merge-base", "HEAD", "origin/main").trim() === git(w.claim.worktree, "rev-parse", "origin/main").trim();
+  return { ...w, pushed, held, logs, claim, onOrigin, containsMain };
+}
+
+describe("driver: the plan run of an owed spec change (spec 353 AC-5)", () => {
+  it("starts at the PR's head rebased onto origin/main and is handed the kept PR", async () => {
+    const w = await keptPr({ plan: [plan] });
+    const r = await step(w.deps, await w.claim({ stage: "plan", specChange: owed(false) }));
+    expect(w.adapter.heads).toEqual(["issue-7"]);
+    expect(w.containsMain()).toBe(true);
+    const input = inputOf(w.paths, "7-plan-");
+    for (const part of ["#9", w.pushed, owed(false).objection, '"id": "T1"', "A\tfeature.txt", "git diff --name-status origin/main...HEAD"]) expect(input.spec_change).toContain(part);
+    expect(input.spec_change).not.toContain("main.txt");
+    expect(validate("stage-input", input).ok).toBe(true);
+    expect(r.claim.state).toMatchObject({ stage: "fix", specChange: { planned: true } });
+  }, 60_000);
+
+  it("is not handed to an ordinary plan run", async () => {
+    const w = await keptPr({ plan: [plan] });
+    await step(w.deps, await w.claim({ stage: "plan", pr: null }));
+    expect(inputOf(w.paths, "7-plan-")).not.toHaveProperty("spec_change");
+  }, 60_000);
+
+  it("postpones when the diff cannot be read", async () => {
+    const w = await keptPr({ plan: [plan] });
+    const claim = await w.claim({ stage: "plan", specChange: owed(false) });
+    // A `git` that refuses `--name-status`, ahead of the real one on the PATH.
+    const bin = mkdtempSync(join(tmpdir(), "git-shim-"));
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = "--name-status" ] && { echo boom >&2; exit 128; }; done\nexec ${real} "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}${delimiter}${path}`;
+    try {
+      const r = await step(w.deps, claim);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan" });
+    } finally {
+      process.env.PATH = path;
+    }
+    expect(w.adapter.ran).toHaveLength(0);
+  }, 60_000);
+
+  for (const leave of [false, true]) {
+    it(`pushes a fix's held work first (worktree on ${leave ? "the spec branch" : "the issue branch"})`, async () => {
+      const w = await keptPr({ plan: [plan] }, { held: true, leave });
+      const r = await step(w.deps, await w.claim({ stage: "plan", specChange: owed(false), heldWork: [{ branch: "issue-7", head: w.held }] }));
+      expect(w.onOrigin()).toBe(w.held);
+      expect(r.claim.state).toMatchObject({ stage: "fix", pr: { number: 9, head_sha: w.held }, heldWork: [] });
+      expect((await readClaim(w.paths, 7))!.state.heldWork).toEqual([]);
+      expect(w.logs).toContainEqual({ kind: "held-work-pushed", issue: 7, branch: "issue-7", head: w.held });
+      expect(w.containsMain()).toBe(true);
+      const input = inputOf(w.paths, "7-plan-");
+      expect(input).not.toHaveProperty("held_work");
+      for (const part of [w.held, "A\theld.txt", "A\tfeature.txt"]) expect(input.spec_change).toContain(part);
+    }, 60_000);
+  }
+
+  it("leaves the hold when the push is refused", async () => {
+    const w = await keptPr({ plan: [plan] }, { held: true, leave: true });
+    writeFileSync(join(w.pair.origin, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(w.pair.origin, "hooks", "pre-receive"), 0o755);
+    const hold = [{ branch: "issue-7", head: w.held }];
+    await expect(step(w.deps, await w.claim({ stage: "plan", specChange: owed(false), heldWork: hold }))).rejects.toThrow();
+    expect(w.onOrigin()).toBe(w.pushed);
+    expect((await readClaim(w.paths, 7))!.state.heldWork).toEqual(hold);
+    expect(w.adapter.ran).toHaveLength(0);
+  }, 60_000);
+
+  it("holds nothing when the plan asks a question (AC-7)", async () => {
+    const w = await keptPr({ plan: [{ escalation: Q, findings: [] }] });
+    const r = await step(w.deps, await w.claim({ stage: "plan", specChange: owed(false) }));
+    expect(r.claim.state).toMatchObject({ stage: "question-check", heldWork: [], pr: { number: 9 } });
+    expect(w.logs.filter((l) => l.kind === "held-work")).toEqual([]);
+  }, 60_000);
+});
+
+describe("driver: the fix input of a planned spec change (spec 353 AC-6)", () => {
+  it("a conflict fix is handed the conflict and then the owed change", async () => {
+    const w = await keptPr({ fix: [] }, { conflict: true });
+    const pendingFixInput = "origin/main conflicts with this branch: a.txt";
+    await step(w.deps, await w.claim({ stage: "fix", conflictPending: true, conflictRound: true, pendingFixInput, specChange: owed(true) }));
+    const text = inputOf(w.paths, "7-fix-").fix_input!;
+    expect(text).toContain(pendingFixInput);
+    expect(text).toContain(specChangeFixText(owed(true)));
+    expect(text.indexOf(pendingFixInput)).toBeLessThan(text.indexOf(specChangeFixText(owed(true))));
+  }, 60_000);
+
+  it("holds the text once when it is already the input", async () => {
+    const w = await keptPr({ fix: [] });
+    await step(w.deps, await w.claim({ stage: "fix", pendingFixInput: specChangeFixText(owed(true)), specChange: owed(true) }));
+    expect(inputOf(w.paths, "7-fix-").fix_input!.split(owed(true).objection)).toHaveLength(2);
+  }, 60_000);
+});
+
+describe("driver: whether the spec is the issue's own (spec 353 AC-2, AC-3)", () => {
+  const result = { verdict: "escalate", findings_on_pr: [], declined_to_judge: [], escalation: { ...Q, kind: "other" }, spec_change: ["AC-1"] };
+  for (const [name, body, own] of [
+    ["an issue with a Spec: line", "Spec: specs/010-thing/spec.md", true],
+    ["a correction", "Spec: specs/010-thing/spec.md\nTrack: correction", false],
+    ["no Spec: line", "A small thing.", false],
+  ] as const) {
+    it(name, async () => {
+      const w = await setup(() => ({ review: [result] }), (sha) => ghRoutes(sha, { issueBody: body }));
+      const c = at(w.claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: w.sha } });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(r.claim.state.specChange !== null).toBe(own);
+      expect(r.claim.state.stage).toBe(own ? "spec" : "fix");
+    }, 60_000);
+  }
 });
