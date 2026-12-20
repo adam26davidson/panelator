@@ -3341,8 +3341,8 @@ describe("spec 352: a refused merge keeps approvals of the unchanged head", () =
 
   it.each(["verify", "review"] as const)("a head seen to move in %s is bound, verified, and loses the evidence (AC-5)", (stage) => {
     const n = "c".repeat(40);
-    const moved = transition(at(stage, { plan, pr: pr3, securityPass: true, approvals: approved().approvals }), { type: "head_moved", head_sha: n });
+    const moved = transition(at(stage, { plan, pr: pr3, securityPass: true, approvals: approved().approvals, resumeSession: { harness: "claude", model: "m", session_id: "s", worktree: "/w" } }), { type: "head_moved", head_sha: n });
     expect(moved.actions).toEqual([{ type: "verify" }]);
-    expect(moved.state).toMatchObject({ stage: "verify", securityPass: false, approvals: null, refusal: null, pr: { number: 3, head_sha: n } });
+    expect(moved.state).toMatchObject({ stage: "verify", securityPass: false, approvals: null, refusal: null, resumeSession: null, pr: { number: 3, head_sha: n } });
   });
 });

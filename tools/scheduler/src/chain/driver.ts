@@ -2116,6 +2116,8 @@ async function pushRebased(deps: DriverDeps, claim: Claim, before: string, stage
   const branch = branchOf(claim.state);
   await gitOut(claim.worktree, "push", `--force-with-lease=${branch}:${before}`, "origin", `HEAD:refs/heads/${branch}`);
   claim.state.pr = { ...pr, head_sha: after };
+  // Spec 352 AC-5: a session that waits to be resumed judged the old head.
+  if (after !== before) claim.state.resumeSession = null;
   deps.log({ kind: "rebase-pushed", issue: claim.issue, ...(stage ? { stage } : {}), from: before, to: after });
   return after;
 }

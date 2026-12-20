@@ -822,7 +822,7 @@ function refusalRebased(state: ChainState, event: Extract<ChainEvent, { type: "r
   if (event.after !== r.head_sha) {
     // A new head: verify and fresh reviews. The scheduler's own rebase spends a conflict round, as before.
     const rounds = state.conflictRounds + (event.before !== event.after ? 1 : 0);
-    const s: ChainState = { ...state, conflictRounds: rounds, pr: { ...state.pr!, head_sha: event.after }, approvals: null, refusal: null };
+    const s: ChainState = { ...state, conflictRounds: rounds, pr: { ...state.pr!, head_sha: event.after }, approvals: null, refusal: null, resumeSession: null };
     if (rounds >= MAX_CONFLICT_ROUNDS) return escalate(s, "fix", `conflict round limit reached (${rounds} conflict rounds): PR not mergeable`, `PR not mergeable:\n${r.detail}`);
     return { state: s, actions: [{ type: "verify" }] };
   }
@@ -851,8 +851,9 @@ function refusalPoll(state: ChainState, event: Extract<ChainEvent, { type: "refu
   return { state: { ...state, refusal: { ...r, next_poll_at } }, actions: [{ type: "wait", seconds: PENDING_WAIT_S }] };
 }
 
+/** Spec 352 AC-5: nothing judged on the old head carries over: no approval, and no waiting session that a review of the new head would resume. */
 function headMoved(state: ChainState, head_sha: string): Step {
-  return { state: { ...state, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false, pendingSince: null, securityPass: false, approvals: null, refusal: null, pr: { ...state.pr!, head_sha } }, actions: [{ type: "verify" }] };
+  return { state: { ...state, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false, pendingSince: null, securityPass: false, approvals: null, refusal: null, resumeSession: null, pr: { ...state.pr!, head_sha } }, actions: [{ type: "verify" }] };
 }
 
 /** The name and entry of the latest failed-check history entry (spec 056 AC-2), or nulls. */

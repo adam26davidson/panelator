@@ -13,7 +13,8 @@ import { git, type repoPair, withTopDesign } from "./helpers/repo-pair.ts";
 /** What GitHub says about PR #9, and what the merge PUT does; a test changes it between steps. */
 interface World { mergeable: boolean; mergeableState: string; refuse: "body" | "http" | null; merged: boolean; puts: string[]; /** The required check has only started. */ pending?: boolean }
 
-async function chain(file = "feature.txt", reviews = 1) {
+/** `reviews`: that many approvals, or the scripted results in order (`undefined`: the run ends without one). */
+async function chain(file = "feature.txt", reviews: number | unknown[] = 1) {
   const world: World = { mergeable: true, mergeableState: "blocked", refuse: "body", merged: false, puts: [] };
   let pair!: ReturnType<typeof repoPair>;
   const originHead = () => git(pair.origin, "rev-parse", "issue-7").trim();
@@ -22,7 +23,7 @@ async function chain(file = "feature.txt", reviews = 1) {
       commitIn(run.worktree, { [file]: "work\n" }, "work");
       git(run.worktree, "push", "-q", "-u", "origin", "issue-7");
       return impl(git(run.worktree, "rev-parse", "HEAD").trim());
-    }], review: Array(reviews).fill(approve) }),
+    }], review: typeof reviews === "number" ? Array(reviews).fill(approve) : reviews }),
     (sha) => [
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: { number: 9, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref: "issue-7", sha: originHead() }, html_url: "u", body: "", mergeable: world.mergeable, mergeable_state: world.mergeableState, merged: world.merged, state: world.merged ? "closed" : "open" } }) },
       { method: "PUT", path: /^\/repos\/o\/r\/pulls\/9\/merge$/, reply: (_m, b) => {
@@ -262,4 +263,45 @@ describe("driver: a refused merge on an unchanged head (spec 352)", () => {
     c = (await step(t.deps, c)).claim;
     expect(git(c.worktree, "rev-parse", "HEAD").trim()).toBe(n);
   }, 120_000);
+
+  it.each([["security", "backend/x/auth/y.txt", [approve, undefined, approve, approve]], ["normal", "feature.txt", [undefined, approve]]] as const)(
+    "a %s review cut by a session limit is not resumed on a head pushed before the reset (AC-5)", async (pass, file, reviews) => {
+      const t = await chain(file, [...reviews]);
+      t.world.refuse = null;
+      delete t.deps.stages.review.fallback;
+      const runs: { profile: string | undefined; resume: StageRun["resume"]; prompt: string }[] = [];
+      let cutting = false;
+      const adapter = {
+        ...t.adapter, quotaHarness: "claude" as const,
+        buildCommand: (run: StageRun) => {
+          if (run.stage === "review") runs.push({ profile: run.profile?.name, resume: run.resume, prompt: run.prompt });
+          cutting = run.stage === "review" && runs.length === reviews.indexOf(undefined as never) + 1;
+          return t.adapter.buildCommand(run);
+        },
+        judge: (...a: Parameters<typeof t.adapter.judge>) => cutting
+          ? { outcome: "failed" as const, reason: "You've hit your session limit · resets 8:10am (Europe/Berlin)", apiErrorStatus: 429, finalText: null } : t.adapter.judge(...a),
+      };
+      t.deps.adapterFor = () => adapter;
+      let c = await drive(t.deps, t.claim);
+      expect(c.state).toMatchObject({ stage: "waiting", resumeStage: "review", securityPass: pass === "security", resumeSession: { harness: "fake", cut_run_id: expect.any(String) } });
+      const cut = runs.length;
+
+      const pushed = external(t, t.originHead(), { [file]: "pushed by hand\n" });
+      t.later(25 * 3_600_000);
+      while (c.state.pr?.head_sha !== pushed) c = (await step(t.deps, c)).claim;
+      expect(c.state).toMatchObject({ stage: "verify", approvals: null, securityPass: false, resumeSession: null });
+      expect((await readClaim(t.paths, 7))!.state.resumeSession).toBeNull();
+      expect(runs).toHaveLength(cut);
+
+      c = await drive(t.deps, c);
+      expect(c.state.stage).toBe("done");
+      const fresh = runs.slice(cut);
+      expect(fresh.map((r) => r.resume)).toEqual(fresh.map(() => undefined));
+      expect(fresh.map((r) => r.profile === "security")).toEqual(pass === "security" ? [false, true] : [false]);
+      for (const r of fresh) {
+        expect(r.prompt).toContain("You are the review stage of the panelator pipeline");
+        expect(r.prompt).not.toContain("Continue review in work mode");
+      }
+      expect(t.world.puts).toEqual([pushed]);
+    }, 120_000);
 });
