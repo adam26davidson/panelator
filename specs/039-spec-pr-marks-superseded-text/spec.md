@@ -193,7 +193,7 @@ from the repository root (`specs/<dir>/spec.md`).
   `(maintainer answer, question #<id>)` is changed; nothing under `docs/`
   changes; and `pnpm test`
   from the repository root passes, including the recorded end-to-end chain
-  tests of `tools/scheduler/test/e2e.test.ts` without change.
+  tests of the `tools/scheduler/test/e2e-*.test.ts` files without change.
 
 ## 4. Amendments to earlier specs
 

@@ -60,7 +60,7 @@ those seven declare their errors.
 - Any change to `tools/scheduler/src/`. `loop.ts` keeps catching step
   failures into `errors`. That the service survives a failing step is the
   behaviour under test, not the flaw.
-- The other harnesses: `test/e2e.test.ts` and its
+- The other harnesses: the `test/e2e-*.test.ts` files and their
   `test/helpers/e2e-routes.ts`, which already answer the check-run
   listing, and the scheduler's other test files. A later spec may reuse
   the helper of AC-1 there.

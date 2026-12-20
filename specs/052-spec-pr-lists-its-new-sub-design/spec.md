@@ -179,7 +179,7 @@ is no top. A parent that is itself a top design has no top.
   `docs/charter.md` are unchanged; no text marked
   `(maintainer answer, question #<id>)` changes; nothing under `docs/`
   changes; and `pnpm test` from the repository root passes, including the
-  recorded end-to-end chain tests of `tools/scheduler/test/e2e.test.ts`
+  recorded end-to-end chain tests of the `tools/scheduler/test/e2e-*.test.ts` files
   without change.
 
 ## 4. Amendments to earlier specs
