@@ -110,6 +110,8 @@ driver decides what is unjudged from the head the claim records
 
 ## 3. Acceptance criteria
 
+> Amended by [353-spec-change-escalation-keeps-the-pr](../353-spec-change-escalation-keeps-the-pr/spec.md) AC-6, applying once 353 is built: owed work also includes a spec change whose plan has been updated.
+
 "Given" states use the fake harness, a mocked GitHub API whose PR head follows
 the branch in the bare origin, and the repo-pair setup of the driver tests.
 "No held work, resumed session or conversation" holds in AC-1 to AC-6. `R` is

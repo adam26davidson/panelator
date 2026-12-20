@@ -106,7 +106,7 @@ paths of its diff since; it needs one more `git diff` with no context lines.
   no rule on what a finding is (it still cites a criterion or rule and gives a
   concrete scenario; style preferences are still not findings).
 
-- AC-2. **A re-review says whether each earlier finding is settled.** Given
+- AC-2. Amended by [353-spec-change-escalation-keeps-the-pr](../353-spec-change-escalation-keeps-the-pr/spec.md) AC-1: the fields sentence also names `spec_change` as the eighth field. **A re-review says whether each earlier finding is settled.** Given
   `agents/stages/review.md`, when it is rendered, then in a paragraph of its
   own after the re-review paragraph of spec 228 AC-6 it says: when a record is
   present and its earlier findings are not empty, the result's

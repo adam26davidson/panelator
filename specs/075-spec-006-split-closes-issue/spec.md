@@ -104,7 +104,7 @@ checked by reading them and by `pnpm test` where it says so.
   AC-1:` followed by one clause stating that a split of spec 031 AC-9 closes
   the issue `done` instead of the bound hit, and a period. The rest of AC-4 is
   unchanged word for word.
-- AC-2. **What applies to the chain table.** Given spec 006 section 4's table,
+- AC-2. Amended by [353-spec-change-escalation-keeps-the-pr](../353-spec-change-escalation-keeps-the-pr/spec.md) AC-8: a split also closes a parked issue PR, its commits saved as a patch, before the issue is closed. **What applies to the chain table.** Given spec 006 section 4's table,
   then a row "merge, spec track | merged, spec-present fails on `origin/main`,
   a split (spec 031 AC-9) | delete `spec-<issue>`; comment naming the design;
   issue closed; claim label removed; `done`" applies before the row "merge,
