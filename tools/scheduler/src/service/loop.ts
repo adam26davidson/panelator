@@ -1,5 +1,6 @@
 import {TelegramAnswers} from '../telegram/answers.ts';
 import {questionMessage,reminderText} from '../telegram/questions.ts';
+import { setImmediate } from "node:timers/promises";
 import { applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
 import { CLAIM_LABEL, ENDED, HISTORY_ENTRY_MAX, NEEDS_DECISION_LABEL, initialChainState, ledgerOf, stuckOf as stuckStage, transition } from "../chain/machine.ts";
 import {emit} from '../standing/events.ts';
@@ -1197,7 +1198,12 @@ export class Scheduler {
         await d.host!.markSeen().catch((e) => d.log({ kind: "error", error: `host seen: ${(e as Error).message}` }));
         const hostSummary = d.host!.summary();
         // Spec 051 AC-3: the console's snapshot, after the tick's work; a failure is logged by the pusher and never waits on anything.
-        if (d.console) void d.console.pusher.tick().catch(() => {});
+        if (d.console) {
+          void d.console.pusher.tick().catch(() => {});
+          // Spec 343 AC-7: a due push queues its snapshot build as a microtask, which holds the process. One turn of the
+          // event loop runs it while the step timer is still on; the push's requests are not waited for.
+          await setImmediate();
+        }
         // Spec 070 AC-7, AC-11: after the tick's reads, so a change they made is told now.
         if (d.cfg.firmware) {
           info.board = await boardTick({ paths: d.paths, repo: d.cfg.repo, now: d.now, notifier: d.notifier, log: (rec) => d.serviceLog.write(rec) })

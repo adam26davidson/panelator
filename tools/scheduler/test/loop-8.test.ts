@@ -306,6 +306,23 @@ describe("Scheduler.run: a slow tick names its slow steps (spec 343 AC-7)", () =
     expect(lines(h)).toEqual([{ ...overrun, steps: [{ step: "start", ms: 2 * MIN }] }]);
   }, 30_000);
 
+  it("counts the snapshot build of a due console push in the end of the tick", async () => {
+    const { h, pass } = await world();
+    const { ConsolePusher } = await import("../src/console/push.ts");
+    const puts: string[] = [];
+    const pusher = new ConsolePusher({
+      cfg: { url: "https://c.example", credentials_path: "/none", github_client_id: "", push_min_s: 30, long_poll_s: 25 },
+      // A console that never answers: the tick must not wait for it.
+      fetch: (url) => { puts.push(url); return new Promise<Response>(() => {}); }, readKey: async () => "k", now: () => new Date("2026-10-12T12:00:00Z"), log: () => {},
+      build: async () => { pass(2 * MIN); return { generated_at: "x" }; },
+    });
+    h.deps.console = { pusher, view: { issues: new Map(), next: [] } };
+    expect(h.deps.cfg.firmware).toBeUndefined();
+    await h.s.run();
+    expect(lines(h)).toEqual([{ ...overrun, steps: [{ step: "end", ms: 2 * MIN }] }]);
+    await vi.waitFor(() => expect(puts).toEqual(["https://c.example/state"]));
+  }, 30_000);
+
   it("counts the listing apart from the step that asked for it", async () => {
     const { h, pass } = await world();
     const list = h.deps.gh.listOpenIssues.bind(h.deps.gh);
