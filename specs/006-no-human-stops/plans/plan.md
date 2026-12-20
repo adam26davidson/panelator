@@ -349,7 +349,7 @@ In `test/spec.test.ts`: `parseSpec("Status: x\nParent: docs/a.md\n...").parent =
     - `instructions.md`: "Any finding blocks merge until the maintainer looks" becomes "Any finding sends the change back to the fix loop".
   - **Fixtures and helpers.**
     - Add `Parent: docs/top.md` to `good-backend.md` and `good-webui.md`.
-    - Wherever tests build a repo or `readSpec` from those fixtures (`test/shortlist.test.ts`, `test/loop.test.ts`, `test/e2e.test.ts`, `test/driver.test.ts`), add `docs/top.md` with `## Children` listing the fixture's spec path. Make one helper, `withTopDesign(files, specPath)` in `test/helpers/repo-pair.ts`, and use it in all four.
+    - Wherever tests build a repo or `readSpec` from those fixtures (`test/shortlist.test.ts`, `test/loop.test.ts`, `test/e2e-1.test.ts`, `test/driver.test.ts`), add `docs/top.md` with `## Children` listing the fixture's spec path. Make one helper, `withTopDesign(files, specPath)` in `test/helpers/repo-pair.ts`, and use it in all four.
 
 - [ ] **Step 4: Run** the tests, then `pnpm test` and `pnpm -F @panelator/scheduler typecheck`. Expected: PASS and clean.
 
@@ -808,11 +808,11 @@ it("every event in every stage: valid pairs never throw, invalid pairs throw the
 ### Task 10: Recorded end-to-end chains
 
 **Files:**
-- Modify: `tools/scheduler/test/e2e.test.ts`
-- Possibly create: `tools/scheduler/test/helpers/e2e-routes.ts` (shared mock routes, if `e2e.test.ts` becomes repetitive)
+- Modify: `tools/scheduler/test/e2e-2.test.ts`, `tools/scheduler/test/e2e-3.test.ts`
+- Possibly create: `tools/scheduler/test/helpers/e2e-routes.ts` (shared mock routes, if `e2e-2.test.ts` and `e2e-3.test.ts` become repetitive)
 
 **Interfaces:**
-- Consumes: everything above; the e2e harness already in `e2e.test.ts` (`scripted`, `repoPair`, `mockGitHub`, `Scheduler`).
+- Consumes: everything above; the e2e harness already in `e2e-1.test.ts` (`scripted`, `repoPair`, `mockGitHub`, `Scheduler`).
 
 Ten chains (AC-28). Each drives `Scheduler.tick()` until the chain ends, then asserts the ordered `labelLog`, the `comments`, and the stage list in the adapter's `ran`:
 
@@ -830,7 +830,7 @@ Ten chains (AC-28). Each drives `Scheduler.tick()` until the chain ends, then as
 | spec PR touching the charter (AC-22) | spec stage in `write` mode returns `revised` with a diff touching `docs/charter.md`; every fix keeps it | one fix with the violation; rescue fix; abandoned; no PUT to `/pulls/*/merge`; `docs/charter.md` on the mock remote's `main` unchanged |
 
 - [ ] **Step 1: Write the ten tests**, one `it` each, named after the table rows with `(spec 006 AC-28)`.
-- [ ] **Step 2: Run** `pnpm vitest run tools/scheduler/test/e2e.test.ts`. Expected: the new tests PASS. They are acceptance tests over finished code; a failure here is a bug in Tasks 4 to 9, so fix it in the owning module with a unit test first.
+- [ ] **Step 2: Run** `pnpm vitest run tools/scheduler/test/e2e-2.test.ts tools/scheduler/test/e2e-3.test.ts`. Expected: the new tests PASS. They are acceptance tests over finished code; a failure here is a bug in Tasks 4 to 9, so fix it in the owning module with a unit test first.
 - [ ] **Step 3: Run** `pnpm test` and `pnpm -F @panelator/scheduler typecheck`. Expected: PASS and clean.
 - [ ] **Step 4: Commit** `scheduler: recorded end-to-end chains for every escalation outcome (spec 006 AC-15, AC-22, AC-28)`.
 
