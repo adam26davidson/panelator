@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM asset_trash WHERE key = $1 AND due_at > now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7d9c8d4a85d4eb21ef866ed7afa1735bc8268da94c07749b6f4211845a488baa"
+}

@@ -2,7 +2,7 @@
 //! bullet): AC-2's constraints, AC-4, the revision rule and the two writers of AC-16, the screen
 //! limit, apply's transaction and AC-18 after an edit and after a delete.
 
-use panelator_screens::{BoardKey, HelloOutcome, MAX_SCREENS, Store, StoreError};
+use panelator_screens::{Applied, BoardKey, HelloOutcome, MAX_SCREENS, Store, StoreError};
 use panelator_wire::{Panel, ScreenConfig};
 use serde_json::json;
 use sqlx::PgPool;
@@ -243,7 +243,7 @@ async fn apply_copies_and_survives_edit_and_delete(pool: PgPool) {
     assert_eq!(applied.applied_at, at);
     assert_eq!(applied.config, config(1));
     assert_eq!(
-        store.applied_by_key(&key(b'k')).await.expect("by key"),
+        store.applied_by_key(&key(b'k')).await.expect("by key").map(|a| a.config),
         Some(config(1))
     );
     assert_eq!(
@@ -254,7 +254,10 @@ async fn apply_copies_and_survives_edit_and_delete(pool: PgPool) {
         HelloOutcome::Board {
             id: b,
             name: Some("kitchen".into()),
-            applied: Some(config(1)),
+            applied: Some(Applied {
+                config: config(1),
+                frames: Vec::new(),
+            }),
             timezone: "UTC".into(),
         }
     );

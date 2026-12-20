@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO boards (id, public_key, firmware_version, width, height)\n               SELECT $1, $2, $3, $4, $5\n               WHERE NOT EXISTS (SELECT 1 FROM released_keys WHERE public_key = $2)\n               ON CONFLICT (public_key) DO UPDATE\n                 SET firmware_version = EXCLUDED.firmware_version,\n                     width = EXCLUDED.width, height = EXCLUDED.height, last_hello_at = now()\n               RETURNING id, name, timezone, applied_config AS \"applied_config: Json<ScreenConfig>\"",
+  "query": "INSERT INTO boards (id, public_key, firmware_version, width, height)\n               SELECT $1, $2, $3, $4, $5\n               WHERE NOT EXISTS (SELECT 1 FROM released_keys WHERE public_key = $2)\n               ON CONFLICT (public_key) DO UPDATE\n                 SET firmware_version = EXCLUDED.firmware_version,\n                     width = EXCLUDED.width, height = EXCLUDED.height, last_hello_at = now()\n               RETURNING id, name, timezone,\n                   COALESCE(applied_resolved, applied_config) AS \"applied: Json<ScreenConfig>\"",
   "describe": {
     "columns": [
       {
@@ -38,14 +38,9 @@
       },
       {
         "ordinal": 3,
-        "name": "applied_config: Json<ScreenConfig>",
+        "name": "applied: Json<ScreenConfig>",
         "type_info": "Jsonb",
-        "origin": {
-          "Table": {
-            "table": "boards",
-            "name": "applied_config"
-          }
-        }
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -61,8 +56,8 @@
       false,
       true,
       false,
-      true
+      null
     ]
   },
-  "hash": "1f7f4d0a63c462a213d1894f9e00abeaa92c41b450ee46c26c3a077f8a676821"
+  "hash": "6a238561523733857e6c696efa52d7f6476b70662e6b1ab988a444b229b2af14"
 }
