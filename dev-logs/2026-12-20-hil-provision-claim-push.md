@@ -1,4 +1,4 @@
-# 2026-12-19: `provision-claim-push` on the rig (spec 309, issue #1222)
+# 2026-12-20: `provision-claim-push` on the rig (spec 309, issue #1222)
 
 ## The first full run of this pull request (#1390)
 
@@ -138,6 +138,24 @@ The board's side (the form, the join, the claim, the push and the frame) is chec
 were made in #1336's work, not repeated for this pull request.
 
 ## Defects found
+
+### Run 50560015675 (head `fab0542c1fdb3e0b0c1d9e9dbb61272f4b611416`): an interrupt watchdog reset during the button's wipe, a finding for spec 235
+
+A run of this pull request (#1390). `portal-screen: no reset source=button nvs=ok storage=ok line within 60 s`; `portal-join`
+and `provision-claim-push` were skipped after it, and every earlier test passed.
+
+The board printed `button state=held` and `setup screen=reset`, and came back with a new identity and no network
+configuration, so the wipe had begun. The boot after it, and its status line, say what ended it:
+
+```
+panelator boot sha=fab0542c1fdb3e0b0c1d9e9dbb61272f4b611416 idf=v5.5.6 flash_mb=16 psram_mb=8 reset=int_wdt
+panelator identity state=created key=a83f80db2a8f4820
+panelator net config=missing
+```
+
+`wipe_all` (`firmware/main/provisioning/wipe.c`) prints the reset line after its erasures, and the watchdog fired before it.
+Why the watchdog fired is not known: the run's log is cut before that boot. This pull request changes neither the button
+nor the wipe. The owner is spec 235 (AC-12 and AC-13, the reset); nothing is corrected here and no step is relaxed.
 
 ### Run 50500509760 (head `04589ef9c9997e43be8572b275b3818616c5ac84`): `boot-banner` failed, a finding on the runner's host
 
