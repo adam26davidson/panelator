@@ -9,9 +9,10 @@ these types and checked against them.
 | `screen` | `ScreenConfig`, `Panel`, `Placement`, `WidgetRef`: the screen config the web app edits and the backend stores; `check_placement_size` (a placement's size against its widget's manifest). |
 | `manifest` | `WidgetManifest` and its parts: the widget manifest of product spec 10. |
 | `version` | Versions: semantic versioning's core with an optional pre-release. |
-| `message` | `BoardMessage` (`hello`, and from spec 232 `auth`), `BackendMessage` (`config_push`, and from spec 232 `challenge`, `claim_code`, `claimed` and `factory_reset`, and from spec 233 `time`: `unix_ms`, a zone name `timezone` and that zone's POSIX TZ rule `rule`, limits `MAX_UNIX_MS`, `MAX_TIMEZONE_BYTES`, `MAX_TZ_RULE_BYTES`; the key, signature and nonce are canonical base64url text, `board_name_problems` is the rule of a board name), `BoardScreen`, `BoardPlacement`; `encode`, `decode_board_message`, `decode_backend_message` and `DecodeError`: the relay messages and their CBOR form. |
+| `message` | `BoardMessage` (`hello`, from spec 232 `auth`, and from spec 348 `widget_logs` and `widget_error`), `BackendMessage` (`config_push`, and from spec 232 `challenge`, `claim_code`, `claimed` and `factory_reset`, and from spec 233 `time`: `unix_ms`, a zone name `timezone` and that zone's POSIX TZ rule `rule`, limits `MAX_UNIX_MS`, `MAX_TIMEZONE_BYTES`, `MAX_TZ_RULE_BYTES`; the key, signature and nonce are canonical base64url text, `board_name_problems` is the rule of a board name), `BoardScreen`, `BoardPlacement`; `encode`, `decode_board_message`, `decode_backend_message` and `DecodeError`: the relay messages and their CBOR form. |
+| `report` | The board's reports (spec 348 AC-1): `WidgetLogs` (1 to `MAX_LOG_LINES` `LogLine`s: `placement`, `level`, `text` of at most `MAX_LOG_TEXT_BYTES` bytes) and `WidgetError` (`placement`, `error`: `overruns`, `trap`, `load` or `missing`, and `detail` of at most `MAX_ERROR_DETAIL_BYTES` printable bytes), each naming its screen by the SHA-256 of the config push frame; `LogLevel` and `WidgetErrorKind`. Their problems never quote a text or a detail. |
 | `canonical` | `canonical_json`: a config's RFC 8785 form, the bytes a widget reads through `config_read`. |
-| `api` | The bodies of the backend's HTTP API (spec 217 AC-13): `BoardList`, `Board`, `BoardApplied`, `ScreenList`, `ScreenSummary`, `Screen`, `ScreenWrite`, `ApplyRequest`, `ApplyResult`, `AppliedScreen`, `WidgetList`, `ApiError`, and (spec 231) `EmailLoginRequest`, `EmailVerifyRequest`, `LoginMethods`, `LoginKind` and `Account`, and (spec 232) `ClaimRequest` and `FactoryResetResult`, and (spec 233) `BoardTimezone`, `TimezoneResult`, `TimezoneList` and `TimezoneZone`. Ids and times are strings (a UUID, RFC 3339 in UTC), so the crate needs no other dependency. |
+| `api` | The bodies of the backend's HTTP API (spec 217 AC-13): `BoardList`, `Board`, `BoardApplied`, `ScreenList`, `ScreenSummary`, `Screen`, `ScreenWrite`, `ApplyRequest`, `ApplyResult`, `AppliedScreen`, `WidgetList`, `ApiError`, and (spec 231) `EmailLoginRequest`, `EmailVerifyRequest`, `LoginMethods`, `LoginKind` and `Account`, and (spec 232) `ClaimRequest` and `FactoryResetResult`, and (spec 233) `BoardTimezone`, `TimezoneResult`, `TimezoneList` and `TimezoneZone`, and (spec 348) `BoardReports`, `WidgetErrorReport`, `WidgetLogLine` and `BoardLiveEvent` (tagged by `type`: `reports`, `widget_logs`, `widget_errors`). Ids and times are strings (a UUID, RFC 3339 in UTC), so the crate needs no other dependency. |
 | `problem` | `Problem`: one validation failure, a JSON Pointer and a message. |
 | `fixtures`, `emit` | The fixtures as Rust values, and every file of `schemas/product/` built in memory. |
 
@@ -40,7 +41,7 @@ fails when the TypeScript differs from what the schemas generate or a fixture do
 - `tests/round_trip.rs`: every entry of the fixture index decodes, re-encodes and is refused as the index
   says (the relay round trips of product spec 13).
 - `tests/committed.rs`: the committed output is what Rust emits.
-- `tests/rules.rs`, `tests/messages.rs` and the unit tests in `src/`: the rules, the CBOR form and the
+- `tests/rules.rs`, `tests/messages.rs`, `tests/reports.rs` and the unit tests in `src/`: the rules, the CBOR form and the
   RFC 8785 form.
 
 ## Image assets (spec 349)

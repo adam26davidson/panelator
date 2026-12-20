@@ -37,7 +37,8 @@ accepted), both as canonical base64url text. **What is signed:** the ASCII text
 In each failure the store is not touched but the last two. Otherwise the hello is recorded under
 the key, making an unclaimed board when the key is new, and the board is connected until the
 connection ends. A second connection of a key that passes `auth` closes the earlier with 4001; a
-second `hello` or `auth` closes with 1007.
+second `hello` or `auth` closes with 1007. A report (below) in the place of the hello or the
+`auth` closes with 1008.
 
 **What the board is sent next**, as its first frames: an unclaimed board one `claim_code`; a claimed
 one `claimed` with its name, then its applied screen's `config_push` when it has one. A claim code
@@ -75,6 +76,37 @@ names a board by its id.
   connection under the same key closes the earlier one with 4001 once its `auth` verifies.
   `Relay::shutdown()` closes every connection with 1001.
 - No log line holds a config's content.
+
+### The board's reports (spec 348)
+
+A connected board may send `widget_logs` (1 to 16 log lines of placements) and `widget_error` (a
+widget disabled after overruns, a trap, a failed load or a widget the firmware lacks). Each names
+its screen by the SHA-256 of the config push frame. A report names no board: it is filed under the
+key its connection proved.
+
+**What is dropped** (logged at debug with the board's id and the reason, the connection left open):
+a report on a connection that is no longer the key's; of a board that is unclaimed or released; while
+the board has no current screen (before the connection's first push, and from an apply's announcement
+until its push is sent); naming another screen than the one last sent; and a line or error of a
+placement that screen lacks. A report that does not decode closes with 1007.
+
+**What is kept**, in memory only (a restart begins with none; no file or database row):
+
+- the newest 200 lines of a board, each for one hour after its arrival. A line past its hour is in no
+  answer, and `Relay::sweep_reports`, which the server calls each minute, takes it out of memory. An
+  apply or a disconnection removes no line;
+- at most one error for each placement. The same error and detail again keeps the earlier time and
+  announces nothing. All are removed when an apply is announced (`Relay::notify_applied`, connected or
+  not), and any of another screen when a push is sent. Nothing else removes one.
+
+`Relay::release` removes a board's lines and errors and ends its followers, connected or not.
+`Relay::reports(key)` gives the errors (by placement id) and the lines (oldest first), times in
+milliseconds since the Unix epoch. `Relay::follow(key)` gives a `Follower`, or refuses when 16 are
+open on the board: `next()` yields the whole state first and then each change, `Next::Idle` after
+`RelayConfig::stream_keep_alive` (15 s) without one, and `None` once `stream_lifetime` (5 minutes)
+has passed, the board is released or the relay shuts down. At most 64 changes wait for a follower;
+one more drops them and it is given the whole state again. No log line holds a line's text or an
+error's detail.
 
 Tests: `tests/relay_service.rs`, on loopback with a real WebSocket client and a store of the test's
 own.

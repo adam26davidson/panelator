@@ -90,6 +90,8 @@ ids are lower-case hyphenated UUIDs; times are RFC 3339 in UTC. The body types a
 | `POST /api/v0/boards/claim` | `ClaimRequest` `{ code, name }` | 201 `Board`; 422 `invalid` (pointers `/code`, `/name`), 404 `not_found` (no connected board shows the code), 409 `name_taken` (another board of the account has the name; the code stays valid), 429 `too_many_requests` (10 codes answered `not_found` in an hour; nothing is looked up) |
 | `POST /api/v0/boards/{board}/factory-reset` | none | 200 `FactoryResetResult` `{ sent }` (`true` when handed to an open connection, `false` when the board gets it on its next connection); 404 |
 | `GET /api/v0/boards/{board}` (and every route below it) | | 200 `Board`: `id`, `name`, `firmware_version`, `panel`, `connected`, `last_hello_at`, `applied` (`null` or `{ screen_id, applied_at }`) |
+| `GET /api/v0/boards/{board}/reports` | | 200 `BoardReports` `{ errors: [{ placement, error, detail, reported_at }], logs: [{ placement, level, text, received_at }] }`: the errors by placement id, the lines oldest first; both empty when there are none, also for a board that is away; 404, 400 |
+| `GET /api/v0/boards/{board}/live` | | 200 `text/event-stream` of `BoardLiveEvent` (below); 404, 400, 429 `too_many_requests` (16 streams are open on the board) |
 | `GET /api/v0/boards/{board}/screens` | | 200 `ScreenList` of `ScreenSummary` (`id`, `name`, `revision`, `updated_at`, `applied`), ordered by name |
 | `POST /api/v0/boards/{board}/screens` | `ScreenWrite` `{ name, config }` | 201 `Screen` at revision 1 |
 | `GET /api/v0/boards/{board}/screens/{screen}` | | 200 `Screen`: `id`, `board_id`, `name`, `revision`, `config`, `created_at`, `updated_at` |
@@ -163,7 +165,7 @@ for `invalid` and `revision` (the current one) for `stale`:
 | `in_use` | 409 | the applied screen names the image |
 | `busy` | 503 | other images were being decoded for 30 seconds; nothing was changed |
 | `invalid_token` | 401 | the login link's token is unknown, used or expired |
-| `too_many_requests` | 429 | too many login links were asked for |
+| `too_many_requests` | 429 | too many login links were asked for, too many claim codes were not found, or 16 live streams are open on the board |
 
 **Browsers.** A request under `/api/` with an `Origin` that is neither one of `--allowed-origin` nor
 its own (`Origin`'s host and port equal to `Host`) is answered 403 and changes nothing. A relay
@@ -192,6 +194,29 @@ reference replaced by its frames (`ImageFrames`); `GET .../applied` returns the 
 500000000 pixels over a gif's frames. A board: 32 uploads of 67108864 bytes together. Frames: 3000000
 bytes an asset, and 3500000 bytes and 32 distinct frames for the applied screen. At most two
 decodes or transcodes run at once, one an account; a request waiting 30 seconds answers `busy`.
+
+## A board's reports (spec 348)
+
+A board's widget log lines and widget errors are held in memory only (the relay crate's README says
+what is kept and for how long): nothing of them is in the database, and a restart begins with none.
+`GET .../reports` reads them. `GET .../live` follows them (ADR 0034): the response has
+`Content-Type: text/event-stream` and `Cache-Control: no-store`, begins with `retry: 1000`, and each
+event is unnamed, has no id and carries one JSON `BoardLiveEvent` as its data, tagged by `type`:
+
+| `type` | Field | When |
+|---|---|---|
+| `reports` | `reports`, a `BoardReports` | first on every stream, and in place of what a slow client missed |
+| `widget_logs` | `lines`, the lines just added | after lines are accepted |
+| `widget_errors` | `errors`, all the board's errors now | after an error is added or replaced, or errors are removed |
+
+No change is missing or given twice between the state and the events after it. A line that expires
+is not announced. A comment is sent after every 15 seconds without an event.
+
+**A stream's bounds.** It ends, its response completing, 5 minutes after it opened (the next request
+checks the session and the owner again), at once when the board is released, and at once when the
+backend stops. At most 16 are open on a board. At most 64 events wait for a slow client; one more
+drops them, and the next event is `reports`; a slow client delays neither the board nor another
+stream. A proxy in front of the backend must not buffer `text/event-stream`.
 
 ## The relay endpoint
 

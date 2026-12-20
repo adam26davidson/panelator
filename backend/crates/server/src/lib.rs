@@ -11,6 +11,7 @@ mod board_store;
 pub mod catalogue;
 pub mod health;
 pub mod listener;
+mod live;
 pub mod login;
 pub mod tz;
 
@@ -35,6 +36,9 @@ pub use board_store::RelayStore;
 
 /// How often the sign-in records are swept (spec 231 AC-15).
 pub const SWEEP_EVERY: Duration = Duration::from_secs(3600);
+
+/// How often the boards' expired log lines are taken out of memory (spec 348 AC-4).
+pub const REPORT_SWEEP_EVERY: Duration = Duration::from_secs(60);
 
 /// How long `serve` waits for the database to accept connections.
 pub const DATABASE_WAIT: Duration = Duration::from_secs(30);
@@ -320,6 +324,16 @@ async fn serve(args: ServeArgs) -> ExitCode {
         clock.clone(),
         SWEEP_EVERY,
     ));
+    let reports = tokio::spawn({
+        let relay = relay.clone();
+        async move {
+            let mut every = tokio::time::interval(REPORT_SWEEP_EVERY);
+            loop {
+                every.tick().await;
+                relay.sweep_reports();
+            }
+        }
+    });
     let state = api::AppState {
         store,
         relay: relay.clone(),
@@ -328,6 +342,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         allowed_origins: Arc::new(allowed),
         clock,
         claim_misses: Arc::default(),
+        opening: None,
     };
     let server = match listener::Server::bind(args.listen, tls, api::router(state, &auth)).await {
         Ok(s) => s,
@@ -347,6 +362,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
     );
     let result = server.run(stop_signal(), relay).await;
     sweeper.abort();
+    reports.abort();
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

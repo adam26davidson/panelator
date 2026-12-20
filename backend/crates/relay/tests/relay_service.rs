@@ -3,6 +3,7 @@
 #![allow(clippy::single_match_else, reason = "the cases read as a table")]
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,13 +11,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use panelator_relay::reports::{Change, Follower, Next, Reports};
 use panelator_relay::service::{
     Applied, AssetFrames, BoardKey, BoardStore, BoxFuture, CLOSE_BAD_SIGNATURE, CLOSE_REPLACED,
     Relay, RelayConfig, StoreError, Welcome, Zone, signed_bytes, verify_auth,
 };
 use panelator_wire::{
-    AssetOutcome, AssetResult, Auth, BackendMessage, BoardMessage, HeldAsset, Hello, Panel,
-    ScreenConfig, Time, base64url, decode_backend_message, encode,
+    AssetOutcome, AssetResult, Auth, BackendMessage, BoardMessage, HeldAsset, Hello, LogLevel,
+    LogLine, Panel, ScreenConfig, Time, WidgetError, WidgetErrorKind, WidgetLogs, base64url,
+    decode_backend_message, encode,
 };
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
@@ -315,6 +318,7 @@ fn fast() -> RelayConfig {
         idle_timeout: Duration::from_secs(60),
         close_grace: Duration::from_millis(500),
         time_interval: Duration::from_secs(3600),
+        ..RelayConfig::default()
     }
 }
 
@@ -1479,4 +1483,460 @@ async fn a_failed_read_goes_on_or_closes() {
     store.files.lock().unwrap().remove("big");
     gate.add_permits(100);
     assert_eq!(until(&mut ws, "push 2").await, ["push 2"]);
+}
+
+// The board's reports (spec 348 AC-3 to AC-6, AC-8, AC-9).
+
+fn digest_of(frame: &[u8]) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, frame);
+    let mut hex = String::new();
+    for b in digest.as_ref() {
+        write!(hex, "{b:02x}").unwrap();
+    }
+    hex
+}
+
+#[test]
+fn the_report_fixtures_name_the_screen_of_the_push_fixture() {
+    assert_eq!(
+        panelator_wire::fixtures::FIXTURE_SCREEN_DIGEST,
+        digest_of(&fixture("config-push-three-placements.cbor"))
+    );
+}
+
+fn logs_frame(screen: &str, lines: &[(&str, &str)]) -> Vec<u8> {
+    encode(&BoardMessage::WidgetLogs(WidgetLogs {
+        screen: screen.into(),
+        lines: lines
+            .iter()
+            .map(|(placement, text)| LogLine {
+                placement: (*placement).into(),
+                level: LogLevel::Info,
+                text: (*text).into(),
+            })
+            .collect(),
+    }))
+}
+
+fn error_frame(screen: &str, placement: &str, error: WidgetErrorKind) -> Vec<u8> {
+    encode(&BoardMessage::WidgetError(WidgetError {
+        screen: screen.into(),
+        placement: placement.into(),
+        error,
+        detail: String::new(),
+    }))
+}
+
+/// The digest of the push that follows, and the `time` after it when `timed`.
+async fn pushed(ws: &mut Ws, timed: bool) -> String {
+    let frame = binary(ws).await;
+    assert!(matches!(
+        decode_backend_message(&frame),
+        Ok(BackendMessage::ConfigPush(_))
+    ));
+    if timed {
+        let _ = time_of(ws).await;
+    }
+    digest_of(&frame)
+}
+
+/// The digest of the screen a claimed board is sent on connecting.
+async fn connected(addr: SocketAddr, client: &Client) -> (Ws, String) {
+    let mut ws = handshake(addr, client).await;
+    let _claimed = binary(&mut ws).await;
+    let digest = pushed(&mut ws, true).await;
+    (ws, digest)
+}
+
+fn running_store() -> Arc<TestStore> {
+    let store = Arc::new(TestStore::default());
+    store.claim("kitchen");
+    store.set(Some(config_at(0)));
+    store
+}
+
+async fn change(follower: &mut Follower) -> Change {
+    match timeout(Duration::from_secs(10), follower.next()).await {
+        Ok(Some(Next::Change(change))) => change,
+        other => panic!("expected a change, got {other:?}"),
+    }
+}
+
+async fn following(relay: &Relay, key: &BoardKey) -> Follower {
+    let mut follower = relay.follow(key).unwrap();
+    assert!(matches!(change(&mut follower).await, Change::Reports(_)));
+    follower
+}
+
+#[tokio::test]
+async fn reports_count_from_the_push_that_follows_the_assets() {
+    let (store, gate, relay, client, mut ws) = stopped_mid_asset().await;
+    let mut follower = following(&relay, &client.public).await;
+    apply_with(&store, 2, &[("big", 600_000)]);
+    assert!(relay.notify_applied(&client.public));
+    gate.add_permits(100);
+    let digest = loop {
+        let frame = binary(&mut ws).await;
+        if let BackendMessage::ConfigPush(push) = decode_backend_message(&frame).unwrap() {
+            assert_eq!(push.screen.placements[0].x, 2);
+            break digest_of(&frame);
+        }
+        // While the assets go the board has no current screen: a report is dropped.
+        send(&mut ws, logs_frame(&"0".repeat(64), &[("p", "early")])).await;
+    };
+    only_marker(&mut ws, &mut follower, &digest, "after the push").await;
+}
+
+/// Sends a line that is accepted and waits for it: it must be the next change, so whatever was sent
+/// before it on this connection was dropped.
+async fn only_marker(ws: &mut Ws, follower: &mut Follower, screen: &str, text: &str) {
+    send(ws, logs_frame(screen, &[("p", text)])).await;
+    match change(follower).await {
+        Change::Lines(lines) => {
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert_eq!(lines[0].text, text);
+        }
+        other => panic!("expected the marker, got {other:?}"),
+    }
+}
+
+fn texts(relay: &Relay, key: &BoardKey) -> Vec<String> {
+    relay
+        .reports(key)
+        .logs
+        .into_iter()
+        .map(|l| l.text)
+        .collect()
+}
+
+fn kinds(relay: &Relay, key: &BoardKey) -> Vec<WidgetErrorKind> {
+    relay.reports(key).errors.iter().map(|e| e.error).collect()
+}
+
+/// Sends an error and waits for the change it makes.
+async fn errored(ws: &mut Ws, follower: &mut Follower, screen: &str, error: WidgetErrorKind) {
+    send(ws, error_frame(screen, "p", error)).await;
+    match change(follower).await {
+        Change::Errors(errors) => assert_eq!(errors[0].error, error),
+        other => panic!("expected errors, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_report_of_another_screen_or_placement_is_dropped_and_the_connection_stays() {
+    let client = Client::generate();
+    let (relay, addr) = start(running_store(), fast()).await;
+    let (mut ws, screen) = connected(addr, &client).await;
+    let mut follower = following(&relay, &client.public).await;
+    let stale = "0".repeat(64);
+    send(&mut ws, logs_frame(&stale, &[("p", "stale")])).await;
+    send(&mut ws, error_frame(&stale, "p", WidgetErrorKind::Trap)).await;
+    send(&mut ws, logs_frame(&screen, &[("q", "unknown")])).await;
+    send(&mut ws, error_frame(&screen, "q", WidgetErrorKind::Trap)).await;
+    only_marker(&mut ws, &mut follower, &screen, "first").await;
+    // A batch with one line of an unknown placement keeps the others.
+    send(
+        &mut ws,
+        logs_frame(&screen, &[("p", "a"), ("q", "b"), ("p", "c")]),
+    )
+    .await;
+    assert!(matches!(change(&mut follower).await, Change::Lines(l) if l.len() == 2));
+    assert_eq!(texts(&relay, &client.public), ["first", "a", "c"]);
+    assert!(kinds(&relay, &client.public).is_empty());
+    assert!(relay.is_connected(&client.public));
+}
+
+#[tokio::test]
+async fn an_unclaimed_board_s_reports_are_dropped_until_it_is_claimed() {
+    let store = Arc::new(TestStore::default());
+    store.set(Some(config_at(0)));
+    let client = Client::generate();
+    let (relay, addr) = start(store, fast()).await;
+    let mut ws = handshake(addr, &client).await;
+    let _code = binary(&mut ws).await;
+    let screen = pushed(&mut ws, true).await;
+    let mut follower = following(&relay, &client.public).await;
+    send(&mut ws, logs_frame(&screen, &[("p", "unclaimed")])).await;
+    // A frame of an unknown type is counted, which shows the report before it was read.
+    let unknown = b"\xa1\x64type\x69telemetry".to_vec();
+    send(&mut ws, unknown).await;
+    timeout(Duration::from_secs(10), async {
+        while relay.unknown_frames() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(texts(&relay, &client.public).is_empty());
+    assert!(relay.claimed(&client.public, "kitchen"));
+    only_marker(&mut ws, &mut follower, &screen, "claimed").await;
+}
+
+#[tokio::test]
+async fn no_report_is_kept_without_a_current_screen() {
+    let gate = Arc::new(Semaphore::new(0));
+    let store = Arc::new(TestStore {
+        gate: Some(gate.clone()),
+        ..TestStore::default()
+    });
+    store.claim("kitchen");
+    store.set(Some(config_at(0)));
+    let client = Client::generate();
+    let (relay, addr) = start(store, fast()).await;
+    let (mut ws, screen) = connected(addr, &client).await;
+    let mut follower = following(&relay, &client.public).await;
+    // An apply is announced and its push waits at the store: the old screen is no longer current,
+    // though the board has not yet been sent another.
+    assert!(relay.notify_applied(&client.public));
+    send(&mut ws, logs_frame(&screen, &[("p", "between")])).await;
+    send(&mut ws, error_frame(&screen, "p", WidgetErrorKind::Trap)).await;
+    send(&mut ws, b"\xa1\x64type\x69telemetry".to_vec()).await;
+    timeout(Duration::from_secs(10), async {
+        while relay.unknown_frames() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    gate.add_permits(1);
+    let again = pushed(&mut ws, false).await;
+    assert_eq!(again, screen);
+    only_marker(&mut ws, &mut follower, &screen, "after").await;
+    assert_eq!(texts(&relay, &client.public), ["after"]);
+    assert!(kinds(&relay, &client.public).is_empty());
+}
+
+#[tokio::test]
+async fn a_board_never_sent_a_screen_has_none_current() {
+    let store = Arc::new(TestStore::default());
+    store.claim("kitchen");
+    let client = Client::generate();
+    let (relay, addr) = start(store, fast()).await;
+    let mut ws = handshake(addr, &client).await;
+    let _claimed = binary(&mut ws).await;
+    let _ = time_of(&mut ws).await;
+    send(&mut ws, logs_frame(&"0".repeat(64), &[("p", "none")])).await;
+    send(&mut ws, b"\xa1\x64type\x69telemetry".to_vec()).await;
+    timeout(Duration::from_secs(10), async {
+        while relay.unknown_frames() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(texts(&relay, &client.public).is_empty());
+}
+
+#[tokio::test]
+async fn a_replaced_connection_s_report_is_not_kept() {
+    let client = Client::generate();
+    let (relay, addr) = start(running_store(), fast()).await;
+    let (mut first, screen) = connected(addr, &client).await;
+    let (mut second, _) = connected(addr, &client).await;
+    let _ = first
+        .send(Message::Binary(Bytes::from(logs_frame(
+            &screen,
+            &[("p", "old")],
+        ))))
+        .await;
+    assert_eq!(close_code(&mut first).await, CLOSE_REPLACED);
+    let mut follower = following(&relay, &client.public).await;
+    only_marker(&mut second, &mut follower, &screen, "new").await;
+    assert_eq!(texts(&relay, &client.public), ["new"]);
+}
+
+#[tokio::test]
+async fn a_report_out_of_place_or_undecodable_closes() {
+    let client = Client::generate();
+    let (relay, addr) = start(running_store(), fast()).await;
+    let report = logs_frame(&"0".repeat(64), &[("p", "t")]);
+    let mut ws = connect(addr).await;
+    send(&mut ws, report.clone()).await;
+    assert_eq!(close_code(&mut ws).await, 1008);
+    let mut ws = connect(addr).await;
+    send(&mut ws, hello_frame(64, 32)).await;
+    let _ = challenge(&mut ws).await;
+    send(
+        &mut ws,
+        error_frame(&"0".repeat(64), "p", WidgetErrorKind::Load),
+    )
+    .await;
+    assert_eq!(close_code(&mut ws).await, 1008);
+    let (mut ws, screen) = connected(addr, &client).await;
+    send(&mut ws, logs_frame(&screen, &[])).await;
+    assert_eq!(close_code(&mut ws).await, 1007);
+    assert!(texts(&relay, &client.public).is_empty());
+}
+
+#[tokio::test]
+async fn the_201st_line_removes_the_oldest_and_a_line_is_gone_after_its_hour() {
+    let now = Arc::new(AtomicU64::new(1_000_000));
+    let client = Client::generate();
+    let (relay, addr) = start_clocked(running_store(), fast(), now.clone()).await;
+    let (mut ws, screen) = connected(addr, &client).await;
+    let mut follower = following(&relay, &client.public).await;
+    let all: Vec<String> = (0..201).map(|i| i.to_string()).collect();
+    for batch in all.chunks(16) {
+        let lines: Vec<(&str, &str)> = batch.iter().map(|t| ("p", t.as_str())).collect();
+        send(&mut ws, logs_frame(&screen, &lines)).await;
+        let _ = change(&mut follower).await;
+    }
+    assert_eq!(texts(&relay, &client.public), all[1..]);
+    assert_eq!(
+        relay.reports(&client.public).logs[0].received_at_ms,
+        1_000_000
+    );
+    now.store(1_000_000 + 1_800_000, Ordering::SeqCst);
+    only_marker(&mut ws, &mut follower, &screen, "later").await;
+    now.store(1_000_000 + 3_599_999, Ordering::SeqCst);
+    assert_eq!(texts(&relay, &client.public).len(), 200);
+    now.store(1_000_000 + 3_600_000, Ordering::SeqCst);
+    assert_eq!(texts(&relay, &client.public), ["later"]);
+    // Neither an apply nor a disconnection removes a line.
+    let _ = relay.notify_applied(&client.public);
+    drop(ws);
+    assert_eq!(texts(&relay, &client.public), ["later"]);
+}
+
+#[tokio::test]
+async fn an_error_is_one_per_placement_until_the_next_apply() {
+    let now = Arc::new(AtomicU64::new(5000));
+    let store = running_store();
+    let client = Client::generate();
+    let key = client.public;
+    let (relay, addr) = start_clocked(store.clone(), fast(), now.clone()).await;
+    let (mut ws, screen) = connected(addr, &client).await;
+    let mut follower = following(&relay, &key).await;
+    errored(&mut ws, &mut follower, &screen, WidgetErrorKind::Trap).await;
+    // A repeat keeps the earlier time and announces nothing.
+    now.store(6000, Ordering::SeqCst);
+    send(&mut ws, error_frame(&screen, "p", WidgetErrorKind::Trap)).await;
+    only_marker(&mut ws, &mut follower, &screen, "repeat").await;
+    assert_eq!(relay.reports(&key).errors[0].reported_at_ms, 5000);
+    errored(&mut ws, &mut follower, &screen, WidgetErrorKind::Load).await;
+    assert_eq!(kinds(&relay, &key), [WidgetErrorKind::Load]);
+    assert_eq!(relay.reports(&key).errors[0].reported_at_ms, 6000);
+    // It survives a reconnection with the same screen.
+    drop(ws);
+    let (mut ws, same) = connected(addr, &client).await;
+    assert_eq!(same, screen);
+    assert_eq!(kinds(&relay, &key), [WidgetErrorKind::Load]);
+    // An apply of the connected board removes it before it returns.
+    store.set(Some(config_at(1)));
+    assert!(relay.notify_applied(&key));
+    assert!(kinds(&relay, &key).is_empty());
+    assert!(matches!(change(&mut follower).await, Change::Errors(e) if e.is_empty()));
+    let next_screen = pushed(&mut ws, false).await;
+    assert_ne!(next_screen, screen);
+    send(&mut ws, error_frame(&screen, "p", WidgetErrorKind::Trap)).await;
+    only_marker(&mut ws, &mut follower, &next_screen, "old screen").await;
+    assert!(kinds(&relay, &key).is_empty());
+    // A push with another digest, with no apply announced, removes it too.
+    errored(&mut ws, &mut follower, &next_screen, WidgetErrorKind::Trap).await;
+    drop(ws);
+    store.set(Some(config_at(2)));
+    let (ws, _) = connected(addr, &client).await;
+    assert!(matches!(change(&mut follower).await, Change::Errors(e) if e.is_empty()));
+    drop(ws);
+}
+
+#[tokio::test]
+async fn an_apply_and_a_release_reach_a_board_that_is_away() {
+    let client = Client::generate();
+    let key = client.public;
+    let (relay, addr) = start(running_store(), fast()).await;
+    let (mut ws, screen) = connected(addr, &client).await;
+    let mut follower = following(&relay, &key).await;
+    errored(&mut ws, &mut follower, &screen, WidgetErrorKind::Missing).await;
+    only_marker(&mut ws, &mut follower, &screen, "kept").await;
+    drop(ws);
+    timeout(Duration::from_secs(10), async {
+        while relay.is_connected(&key) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(kinds(&relay, &key), [WidgetErrorKind::Missing]);
+    assert!(!relay.notify_applied(&key));
+    assert!(kinds(&relay, &key).is_empty());
+    assert_eq!(texts(&relay, &key), ["kept"]);
+    assert!(!relay.release(&key));
+    assert!(texts(&relay, &key).is_empty());
+    assert_eq!(follower.next().await, None);
+}
+
+#[tokio::test]
+async fn a_release_removes_a_connected_board_s_reports_and_keeps_nothing_after() {
+    let client = Client::generate();
+    let key = client.public;
+    let (relay, addr) = start(running_store(), fast()).await;
+    let (mut ws, screen) = connected(addr, &client).await;
+    let mut follower = following(&relay, &key).await;
+    errored(&mut ws, &mut follower, &screen, WidgetErrorKind::Trap).await;
+    only_marker(&mut ws, &mut follower, &screen, "gone").await;
+    assert!(relay.release(&key));
+    assert_eq!(relay.reports(&key), Reports::default());
+    assert_eq!(follower.next().await, None);
+    let _ = ws
+        .send(Message::Binary(Bytes::from(logs_frame(
+            &screen,
+            &[("p", "late")],
+        ))))
+        .await;
+    // The connection ends, whether or not the late line was read first.
+    timeout(Duration::from_secs(10), async {
+        while relay.is_connected(&key) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(relay.reports(&key), Reports::default());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_follower_is_idle_every_15_seconds_and_ends_after_5_minutes() {
+    let relay = Relay::new(running_store(), RelayConfig::default());
+    let key = [7; 65];
+    let opened = tokio::time::Instant::now();
+    let mut follower = relay.follow(&key).unwrap();
+    assert!(matches!(
+        follower.next().await,
+        Some(Next::Change(Change::Reports(_)))
+    ));
+    for n in 1..20 {
+        assert_eq!(follower.next().await, Some(Next::Idle));
+        assert_eq!(opened.elapsed(), Duration::from_secs(15 * n));
+    }
+    let last = follower.next().await;
+    assert!(matches!(last, None | Some(Next::Idle)));
+    assert_eq!(follower.next().await, None);
+    assert_eq!(opened.elapsed(), Duration::from_secs(300));
+}
+
+#[tokio::test(start_paused = true)]
+async fn sixteen_followers_and_no_more() {
+    let relay = Relay::new(running_store(), RelayConfig::default());
+    let key = [8; 65];
+    let mut open: Vec<Follower> = (0..16).map(|_| relay.follow(&key).unwrap()).collect();
+    assert!(relay.follow(&key).is_err());
+    assert!(relay.follow(&[9; 65]).is_ok());
+    drop(open.pop());
+    open.push(relay.follow(&key).unwrap());
+    // One past its time no longer counts, read or not.
+    tokio::time::advance(Duration::from_secs(300)).await;
+    assert!(relay.follow(&key).is_ok());
+    assert_eq!(open[0].next().await, None);
+}
+
+#[tokio::test]
+async fn a_stop_ends_a_follower_at_once() {
+    let relay = Relay::new(running_store(), fast());
+    let mut follower = following(&relay, &[10; 65]).await;
+    let waiting = tokio::spawn(async move { follower.next().await });
+    tokio::task::yield_now().await;
+    relay.shutdown().await;
+    let ended = timeout(Duration::from_secs(5), waiting).await.unwrap();
+    assert_eq!(ended.unwrap(), None);
 }

@@ -368,6 +368,27 @@ these paths" is a check the review makes on the list it is handed, and is writte
 `git diff` for it to run. Where a check is not a test, say which stage carries it out. This
 holds in every mode in which you write or change a verification section.
 
+**The result a verification step states.** When you write or change a verification step that
+states a command's result (an exit, a count, a list of hits, which tests fail), check that the
+result follows on the tree the implementation will leave, not only on the tree you have.
+Account for:
+
+- the spec PR's own additions, including its parent's `## Children` bullet;
+- the tests, fixtures and helpers the spec itself requires, including literals and regular
+  expressions that name identifiers being removed;
+- every acceptance criterion together, including a later criterion or assertion that changes
+  which pre-change tests fail.
+
+An absence grep paired with an absence test is limited to the relevant source directories, not
+the tests that assert the absence. Give each count and expected hit list an explicit scope, so
+that line wrapping and extra descriptive mentions cannot silently change the promised result.
+Check a claimed pre-change failing or passing set against every assertion in the tests, not
+inferred from the test names. You can run an applicable command on the tree you have, but you
+must not claim it ran on a future tree. Where the additions are not there yet, check the planned
+additions and criteria by reading and reasoning, and make the expected result and its scope
+agree with them; finishing a spec does not demand an implementation. This supplements the rules
+above on who carries out a verification and replaces none of them.
+
 **Sensitive paths in section 4.** The scope gate admits a changed file that matches
 `agents/sensitive-paths.txt` only when the interfaces and files section of the spec on `main`
 names it, or a directory above it, as a backticked repo-relative path. Two forms count: a file,

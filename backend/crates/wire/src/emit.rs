@@ -6,9 +6,9 @@ use serde::Serialize;
 
 use crate::api::{
     Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Asset, AssetList, Board,
-    BoardList, BoardTimezone, ClaimRequest, EmailLoginRequest, EmailVerifyRequest,
-    FactoryResetResult, LoginMethods, ScreenList, ScreenWrite, TimezoneList, TimezoneResult,
-    WidgetList,
+    BoardList, BoardLiveEvent, BoardReports, BoardTimezone, ClaimRequest, EmailLoginRequest,
+    EmailVerifyRequest, FactoryResetResult, LoginMethods, ScreenList, ScreenWrite, TimezoneList,
+    TimezoneResult, WidgetList,
 };
 use crate::fixtures::{self, Expect};
 use crate::{BackendMessage, BoardMessage, ImageAsset, ImageFrames, ScreenConfig, WidgetManifest};
@@ -58,6 +58,10 @@ pub const API_BOARD_TIMEZONE_SCHEMA: &str = "api-board-timezone.schema.json";
 pub const API_TIMEZONE_RESULT_SCHEMA: &str = "api-timezone-result.schema.json";
 /// The schema of the list of zones.
 pub const API_TIMEZONE_LIST_SCHEMA: &str = "api-timezone-list.schema.json";
+/// The schema of a board's reports.
+pub const API_BOARD_REPORTS_SCHEMA: &str = "api-board-reports.schema.json";
+/// The schema of one event of a board's live stream.
+pub const API_BOARD_LIVE_EVENT_SCHEMA: &str = "api-board-live-event.schema.json";
 /// The schema of a failure.
 pub const API_ERROR_SCHEMA: &str = "api-error.schema.json";
 
@@ -125,6 +129,8 @@ pub fn files() -> Vec<File> {
         schema::<AssetList>(API_ASSET_LIST_SCHEMA),
         schema::<ImageAsset>(IMAGE_ASSET_SCHEMA),
         schema::<ImageFrames>(IMAGE_FRAMES_SCHEMA),
+        schema::<BoardReports>(API_BOARD_REPORTS_SCHEMA),
+        schema::<BoardLiveEvent>(API_BOARD_LIVE_EVENT_SCHEMA),
     ];
     let all = fixtures::all();
     let index: Vec<serde_json::Value> = all

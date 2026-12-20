@@ -44,6 +44,8 @@ fn json_round_trip(schema: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
                 BoardMessage::Hello(hello) => hello.validate(),
                 BoardMessage::Auth(auth) => auth.validate(),
                 BoardMessage::AssetResult(m) => m.validate(),
+                BoardMessage::WidgetLogs(m) => m.validate(),
+                BoardMessage::WidgetError(m) => m.validate(),
             }
             .map_err(|_| "validate".to_string())?;
             Ok(pretty(&v))
@@ -134,9 +136,9 @@ fn round_trip() {
 fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
     use panelator_wire::api::{
         Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Asset, AssetList, Board,
-        BoardList, BoardTimezone, ClaimRequest, EmailLoginRequest, EmailVerifyRequest,
-        FactoryResetResult, LoginMethods, Screen, ScreenList, ScreenWrite, TimezoneList,
-        TimezoneResult, WidgetList,
+        BoardList, BoardLiveEvent, BoardReports, BoardTimezone, ClaimRequest, EmailLoginRequest,
+        EmailVerifyRequest, FactoryResetResult, LoginMethods, Screen, ScreenList, ScreenWrite,
+        TimezoneList, TimezoneResult, WidgetList,
     };
     fn go<T: serde::de::DeserializeOwned + serde::Serialize>(
         text: &str,
@@ -166,6 +168,8 @@ fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
         "api-factory-reset-result.schema.json" => go::<FactoryResetResult>(text),
         "api-asset.schema.json" => go::<Asset>(text),
         "api-asset-list.schema.json" => go::<AssetList>(text),
+        "api-board-reports.schema.json" => go::<BoardReports>(text),
+        "api-board-live-event.schema.json" => go::<BoardLiveEvent>(text),
         other => Err(format!("unknown schema {other}")),
     }
 }

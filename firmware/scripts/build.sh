@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the firmware with idf.py inside the one container image of idf-image.txt. The only way firmware is built.
-# PANELATOR_COMMIT (40 hex) names the commit the image is built from; unset, CMake asks git.
+# PANELATOR_COMMIT (40 hex) names the commit the image is built from. Unset or empty, HEAD is read here on the host,
+# because a linked worktree's git directory lies outside the mount; where the host cannot tell, CMake asks git.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -121,6 +122,10 @@ fi
 env_args=(-e HOME=/tmp/idf-home -e IDF_TARGET=esp32s3 -e "PANELATOR_WASM_MODE=$mode")
 if [ -n "${PANELATOR_COMMIT:-}" ]; then
   env_args+=(-e "PANELATOR_COMMIT=$PANELATOR_COMMIT")
+# Only this checkout's own .git: git would otherwise answer for a repository that merely contains the sources.
+elif [ -e "$root/.git" ] && head="$(git -C "$root" rev-parse --verify HEAD 2>/dev/null)"; then
+  env_args+=(-e "PANELATOR_COMMIT=$head")
+  git -C "$root" diff --quiet HEAD -- 2>/dev/null || env_args+=(-e PANELATOR_COMMIT_DIRTY=1)
 fi
 
 # Reconfigure every time so a different PANELATOR_COMMIT always reaches the image.

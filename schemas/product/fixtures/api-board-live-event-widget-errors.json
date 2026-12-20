@@ -1,0 +1,11 @@
+{
+  "type": "widget_errors",
+  "errors": [
+    {
+      "placement": "weather",
+      "error": "load",
+      "detail": "import",
+      "reported_at": "2026-12-10T09:30:00Z"
+    }
+  ]
+}

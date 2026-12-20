@@ -246,12 +246,16 @@ what decides that a sensitive diff gets the security review.
 
 ## 5. Verification
 
+> Amended by [354-verification-results-match-the-completed-tree](../354-verification-results-match-the-completed-tree/spec.md) AC-5: the source-reversion experiment puts test (i) in the failing set because it needs the later stop's conflict output.
+
 - `pnpm test` from the repository root passes and
   `pnpm -F @panelator/scheduler typecheck` is clean.
 - Checked by hand once while implementing, not committed: with the source
   changes in `worktree.ts` reverted and the tests kept, tests (a), (b), (c),
-  (h) and (j) and the driver test fail, and (d) to (g) and (i) pass. The
-  latter pin behaviour that is unchanged.
+  (h), (i), (j) and the driver test fail, and only (d) through (g) pass, pinning
+  behaviour that is unchanged. Test (i) fails because AC-2 requires git's
+  output from every stop: without the change only the first stop is reported,
+  so the later conflicting path is missing.
 - After the change lands, at two slots: the `chain.transition` events with
   event `rebase_conflict` whose fix input names only a design's `## Children`
   fall to zero. The service log shows `rebase-children-resolved` records in

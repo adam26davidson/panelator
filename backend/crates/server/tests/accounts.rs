@@ -64,6 +64,8 @@ async fn every_route_needs_a_session_and_changes_nothing_without_one(pool: PgPoo
             Some(apply),
         ),
         ("GET", format!("/api/v0/boards/{b}/applied"), None),
+        ("GET", format!("/api/v0/boards/{b}/reports"), None),
+        ("GET", format!("/api/v0/boards/{b}/live"), None),
         ("GET", "/api/v0/widgets".into(), None),
         (
             "DELETE",

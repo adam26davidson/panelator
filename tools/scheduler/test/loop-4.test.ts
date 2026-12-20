@@ -1,3 +1,4 @@
+import { downtimeBetween } from "../src/service/host.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -285,6 +286,30 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       // The test's poll interval is short, so the 30 s gap is a `stopped` interval too; the union counts once.
       expect(state.downtime).toContainEqual({ from: since, to: t.deps.now().toISOString(), reason: "restart" });
       expect(logs(t.paths, "downtime")).toContainEqual(expect.objectContaining({ reason: "restart", ms: (2 * 3600 + 55 * 60) * 1000 }));
+    }, 60_000);
+
+    it("a restart gap measured partly as a startup pause keeps the union and resumes the claim once (spec 351 AC-6)", async () => {
+      let calls = 0;
+      const t = await outageSetup(async (_d, c) => { calls++; return c; });
+      const now = t.deps.now().getTime();
+      const before = (s: number) => new Date(now - s * 1000).toISOString();
+      const c0 = await t.claim();
+      await writeClaim(t.paths, { ...c0, last_activity_at: before(3 * 3600) });
+      // The restart fence, then the last tick, then the pause the startup gate measured and closed.
+      const gap = { from: before(2 * 3600 + 56 * 60), to: before(0) };
+      const host = { from: before(2 * 3600 + 54 * 60), to: before(5), reason: "host" };
+      writeFileSync(t.paths.host, JSON.stringify({ paused: null, last_seen_at: before(2 * 3600 + 55 * 60), downtime: [host], restart_pending_since: gap.from }));
+      const tick = await t.s.tick();
+      await settled(t.s);
+      expect(tick.released).toEqual([]);
+      expect(calls).toBe(1);
+      const state = hostFile(t.paths);
+      expect(state.restart_pending_since).toBeUndefined();
+      expect(state.downtime).toEqual([host,
+        { from: gap.from, to: host.from, reason: "restart" }, { from: host.to, to: gap.to, reason: "restart" },
+        { from: before(2 * 3600 + 55 * 60), to: host.from, reason: "stopped" }, { from: host.to, to: gap.to, reason: "stopped" },
+      ]);
+      expect(downtimeBetween(state.downtime, before(10 * 3600), gap.to)).toBe(Date.parse(gap.to) - Date.parse(gap.from));
     }, 60_000);
 
     it("without the pending-restart interval the same idle claim is released (spec 104 AC-2, control)", async () => {

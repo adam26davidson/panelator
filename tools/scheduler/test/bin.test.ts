@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -346,6 +347,118 @@ describe("bin/scheduler.ts on a full state volume (spec 114 AC-6, AC-7)", () => 
     const gate = at("await waitForStateSpace(");
     expect(gate).toBeGreaterThan(at("registryActionsCheck(join(agentsRoot"));
     expect(gate).toBeGreaterThan(at("await telegramCredentials("));
-    for (const later of ["await initializeAgents(", "await actionLog.markStalePending(", "app.refreshTokenFile(", "await startTelegram("]) expect(gate, later).toBeLessThan(at(later));
+    for (const later of ["await initializeAgents(", "await actionLog.markStalePending(", "app.refreshTokenFile(", "await waitForGithub(", "await startTelegram("]) expect(gate, later).toBeLessThan(at(later));
   });
+});
+
+describe("bin/scheduler.ts starting while GitHub is unreachable (spec 351)", () => {
+  const helpers = join(dirname(fileURLToPath(import.meta.url)), "helpers");
+
+  function service(mode: string, extra: string[] = [], pausedFor?: number) {
+    const root = mkdtempSync(join(tmpdir(), "bin-gate-"));
+    const stateDir = join(root, "state");
+    mkdirSync(stateDir);
+    writeFileSync(join(root, "mode"), mode);
+    // A checkout on main with an https origin, and no other effect from git.
+    writeFileSync(join(root, "git"), '#!/bin/sh\ncase "$*" in *symbolic-ref*) echo main;; *"remote get-url"*) echo https://github.com/o/r.git;; esac\n', { mode: 0o755 });
+    // Nothing the service might start after `started` is the host's own.
+    for (const name of ["claude", "systemctl", "systemd-run", "systemd-inhibit"]) writeFileSync(join(root, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(join(root, "key.pem"), generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }));
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({
+      repo: "o/r", maintainer: "m", state_dir: stateDir,
+      app: { id: 1, installation_id: 1, private_key_path: join(root, "key.pem"), bot_login: "bot[bot]" },
+      credentials: { dir: join(root, "credentials") }, telegram: { credentials_path: join(root, "telegram.json") },
+      systemd: { scope: false, inhibit: false },
+    }));
+    const since = new Date(Date.now() - 3600_000).toISOString();
+    if (pausedFor !== undefined) writeFileSync(join(stateDir, "host.json"), JSON.stringify({ paused: { since, cause: "EAI_AGAIN", probes: 3, next_probe_at: new Date(Date.now() + pausedFor).toISOString(), notified: false }, last_seen_at: null, downtime: [], started_at: since }));
+    const child = spawn(process.execPath, ["--import", join(helpers, "github-preload.mjs"), bin, "--config", config, ...extra], { env: { ...process.env, HOME: root, PATH: `${root}:${process.env.PATH}`, PANELATOR_NET_DIR: root }, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (c) => { stderr += c; });
+    const exit = new Promise<{ code: number | null; signal: string | null }>((resolve) => child.on("close", (code, signal) => resolve({ code, signal })));
+    const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+    const records = (): Record<string, any>[] => read(join(stateDir, "log", "service.jsonl")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const kinds = () => records().map((r) => r.kind);
+    const requests = () => read(join(root, "requests")).split("\n").filter(Boolean);
+    const until = async (what: () => boolean) => {
+      const end = Date.now() + 20_000;
+      while (!what()) {
+        if (child.exitCode !== null || Date.now() > end) throw new Error(`not reached; exit ${child.exitCode}; ${stderr}; ${JSON.stringify(records())}`);
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    };
+    const state = () => JSON.parse(read(join(stateDir, "host.json")));
+    return { root, child, exit, records, kinds, requests, until, state, since, stderr: () => stderr, setMode: (m: string) => writeFileSync(join(root, "mode"), m) };
+  }
+
+  const stopped = async (s: ReturnType<typeof service>, signal: "SIGTERM" | "SIGINT") => {
+    const at = Date.now();
+    s.child.kill(signal);
+    expect(await s.exit).toEqual({ code: 0, signal: null });
+    expect(Date.now() - at).toBeLessThan(5_000);
+    expect(s.kinds()).not.toContain("started");
+    expect(s.kinds()).not.toContain("host-resumed");
+  };
+
+  it.each([["SIGTERM", []], ["SIGINT", ["--once"]]] as const)("waits visibly and exits 0 on %s during the backoff, keeping the pause", async (signal, extra) => {
+    const s = service("down", [...extra]);
+    try {
+      await s.until(() => s.kinds().includes("start-waiting"));
+      expect(s.records().find((r) => r.kind === "start-waiting")).toMatchObject({ operation: "host-probe", cause: "EAI_AGAIN", probes: 1 });
+      expect(s.kinds()).not.toContain("tick");
+      expect(s.requests()).toEqual(["HEAD github.com/"]);
+      await stopped(s, signal);
+      expect(s.state()).toMatchObject({ paused: { cause: "EAI_AGAIN" }, downtime: [] });
+    } finally { s.child.kill("SIGKILL"); }
+  }, 30_000);
+
+  it("exits 0 on a stop while a request is outstanding", async () => {
+    const s = service("hang");
+    try {
+      await s.until(() => s.requests().length > 0);
+      await stopped(s, "SIGTERM");
+    } finally { s.child.kill("SIGKILL"); }
+  }, 30_000);
+
+  it("resumes when GitHub answers: bootstrap, scope check, then one `started` with its predecessor", async () => {
+    const s = service("down", [], 8_000);
+    try {
+      await s.until(() => s.kinds().includes("start-waiting"));
+      expect(s.kinds()).not.toContain("started");
+      s.setMode("up");
+      await s.until(() => s.kinds().includes("started"));
+      const kinds = s.kinds();
+      expect(kinds.filter((k) => k === "started")).toHaveLength(1);
+      expect(kinds.indexOf("host-resumed")).toBeLessThan(kinds.indexOf("started"));
+      expect(s.records().filter((r) => r.kind === "contact-scope")).toEqual([]);
+      expect(s.records().find((r) => r.kind === "started")).toMatchObject({ previous: "unclean" });
+      const sent = s.requests();
+      const at = (request: string) => sent.indexOf(request);
+      const token = at("POST api.github.com/app/installations/1/access_tokens");
+      expect(token).toBeGreaterThan(-1);
+      expect(at("GET api.github.com/app")).toBeGreaterThan(token);
+      expect(at("GET api.github.com/app/installations")).toBeGreaterThan(at("GET api.github.com/app"));
+      expect(s.state().downtime).toContainEqual(expect.objectContaining({ reason: "host", from: s.since }));
+      expect(s.state().started_at).toBeDefined();
+    } finally { s.child.kill("SIGKILL"); }
+  }, 40_000);
+
+  it("a refused token is logged as a start failure and ends the process as before", async () => {
+    const s = service("deny");
+    try {
+      expect(await s.exit).toEqual({ code: 1, signal: null });
+      expect(s.records().filter((r) => r.kind === "start-failed")).toEqual([expect.objectContaining({ operation: "token", cause: "HTTP 401" })]);
+      expect(s.kinds()).not.toContain("started");
+      expect(s.kinds()).not.toContain("host-paused");
+    } finally { s.child.kill("SIGKILL"); }
+  }, 30_000);
+
+  it("--check-auth has no startup wait and adds no record", async () => {
+    const s = service("deny", ["--check-auth"]);
+    try {
+      expect((await s.exit).code).toBe(1);
+      for (const kind of ["start-waiting", "start-failed", "started", "host-paused"]) expect(s.kinds()).not.toContain(kind);
+    } finally { s.child.kill("SIGKILL"); }
+  }, 60_000);
 });

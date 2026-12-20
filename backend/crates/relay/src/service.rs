@@ -38,6 +38,9 @@ use tokio::sync::{Notify, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep_until, timeout};
 
+use crate::reports::{Record, Screen};
+use crate::sha256::sha256_hex;
+
 /// The largest frame or message a board may send, in bytes (AC-11 b).
 pub const MAX_FRAME: usize = 65536;
 
@@ -239,6 +242,12 @@ pub struct RelayConfig {
     pub close_grace: Duration,
     /// Between a connection's `time` frames (3600 s, spec 233 AC-11).
     pub time_interval: Duration,
+    /// How long a log line is kept (1 hour, spec 348 AC-4).
+    pub report_retention: Duration,
+    /// How long a follower of a board's reports stays open (5 minutes, spec 348 AC-9).
+    pub stream_lifetime: Duration,
+    /// Without an event, after which a follower is told it is idle (15 s, spec 348 AC-8).
+    pub stream_keep_alive: Duration,
 }
 
 impl Default for RelayConfig {
@@ -251,6 +260,9 @@ impl Default for RelayConfig {
             idle_timeout: Duration::from_secs(30),
             close_grace: Duration::from_secs(1),
             time_interval: Duration::from_secs(3600),
+            report_retention: Duration::from_secs(3600),
+            stream_lifetime: Duration::from_secs(300),
+            stream_keep_alive: Duration::from_secs(15),
         }
     }
 }
@@ -285,10 +297,15 @@ struct Entry {
     ctl: mpsc::Sender<Ctl>,
     /// The claim code this connection holds while its board is unclaimed.
     code: Option<String>,
+    claimed: bool,
+    released_board: bool,
+    /// The screen of the config push last sent on this connection; `None` before the first and
+    /// from an apply's announcement until its push is sent.
+    current: Option<Screen>,
 }
 
 #[derive(Default)]
-struct Boards {
+pub(crate) struct Boards {
     connected: HashMap<BoardKey, Entry>,
     /// The codes valid now, kept in memory only (spec 232 AC-7).
     codes: HashMap<String, BoardKey>,
@@ -300,6 +317,8 @@ struct Boards {
     releases: HashMap<BoardKey, u64>,
     /// The same for timezone changes (spec 233 AC-10 d).
     timezones: HashMap<BoardKey, u64>,
+    /// What each board's widgets reported, and who follows it (spec 348); in memory only.
+    pub(crate) reports: HashMap<BoardKey, Record>,
 }
 
 struct Inner {
@@ -352,7 +371,23 @@ impl Relay {
             .with_state(self.clone())
     }
 
-    fn boards(&self) -> std::sync::MutexGuard<'_, Boards> {
+    pub(crate) fn config(&self) -> RelayConfig {
+        self.inner.cfg
+    }
+
+    pub(crate) fn now_ms(&self) -> u64 {
+        (self.inner.clock)()
+    }
+
+    pub(crate) fn fresh_id(&self) -> u64 {
+        self.inner.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub(crate) fn stopping(&self) -> watch::Receiver<bool> {
+        self.inner.stop.subscribe()
+    }
+
+    pub(crate) fn boards(&self) -> std::sync::MutexGuard<'_, Boards> {
         self.inner
             .boards
             .lock()
@@ -372,13 +407,18 @@ impl Relay {
     }
 
     /// Asks for a push of the board's applied screen, read from the store when it is sent, and says
-    /// whether an open connection that passed the challenge took it (AC-17).
+    /// whether an open connection that passed the challenge took it (AC-17). The board's widget
+    /// errors are removed, connected or not (spec 348 AC-5).
     #[must_use]
     pub fn notify_applied(&self, key: &BoardKey) -> bool {
         let mut boards = self.boards();
         *boards.applies.entry(*key).or_default() += 1;
-        match boards.connected.get(key) {
+        if let Some(record) = boards.reports.get_mut(key) {
+            record.clear_errors(None);
+        }
+        match boards.connected.get_mut(key) {
             Some(entry) => {
+                entry.current = None;
                 entry.push.request();
                 true
             }
@@ -419,6 +459,9 @@ impl Relay {
             return false;
         };
         boards.codes.remove(&code);
+        if let Some(entry) = boards.connected.get_mut(key) {
+            entry.claimed = true;
+        }
         boards
             .connected
             .get(key)
@@ -427,15 +470,21 @@ impl Relay {
 
     /// Sends `factory_reset` to the connection of `key` and closes it with 1000; says whether a
     /// connection took it. A release for a key not yet registered is counted, so a handshake in
-    /// flight sends `factory_reset` instead of `claimed`.
+    /// flight sends `factory_reset` instead of `claimed`. The board's reports are removed and its
+    /// followers ended, connected or not (spec 348 AC-6).
     #[must_use]
     pub fn release(&self, key: &BoardKey) -> bool {
         let frame = Bytes::from(encode(&BackendMessage::FactoryReset));
         let mut boards = self.boards();
         *boards.releases.entry(*key).or_default() += 1;
+        if let Some(record) = boards.reports.remove(key) {
+            record.end_followers();
+        }
         let Some(entry) = boards.connected.get_mut(key) else {
             return false;
         };
+        entry.released_board = true;
+        entry.current = None;
         if let Some(code) = entry.code.take() {
             boards.codes.remove(&code);
         }
@@ -455,10 +504,67 @@ impl Relay {
 
     /// Closes every connection with status 1001 and waits, briefly, for them to end.
     pub async fn shutdown(&self) {
-        let _ = self.inner.stop.send(true);
+        self.inner.stop.send_replace(true);
         let all = u32::try_from(self.inner.cfg.max_boards).unwrap_or(u32::MAX);
         let wait = self.inner.cfg.close_grace + Duration::from_millis(500);
         let _ = timeout(wait, self.inner.slots.acquire_many(all)).await;
+    }
+
+    /// Files a report that the connection `id` of `key` delivered, when it is that key's current
+    /// one, the board is claimed and not released, and the report is of the screen last sent and of
+    /// a placement of it (spec 348 AC-3); anything else is dropped. `board` is for the log.
+    fn accept(&self, key: &BoardKey, id: u64, board: &str, report: BoardMessage) {
+        let dropped = |reason: &str| tracing::debug!(board, reason, "dropped a report");
+        let mut guard = self.boards();
+        let now = self.now_ms();
+        let boards = &mut *guard;
+        let Some(entry) = boards.connected.get(key).filter(|e| e.id == id) else {
+            return dropped("not the board's connection");
+        };
+        if entry.released_board || !entry.claimed {
+            return dropped("the board is not claimed");
+        }
+        let Some(screen) = &entry.current else {
+            return dropped("the board has no current screen");
+        };
+        match report {
+            BoardMessage::WidgetLogs(logs) if logs.screen == screen.digest => {
+                let record = boards.reports.entry(*key).or_default();
+                if record.add_lines(screen, logs, now) > 0 {
+                    dropped("the screen has no such placement");
+                }
+            }
+            BoardMessage::WidgetError(error) if error.screen == screen.digest => {
+                if screen.has(&error.placement) {
+                    boards
+                        .reports
+                        .entry(*key)
+                        .or_default()
+                        .add_error(error, now);
+                } else {
+                    dropped("the screen has no such placement");
+                }
+            }
+            _ => dropped("another screen"),
+        }
+    }
+
+    /// Makes the screen of the push `frame`, about to be written, the current one of the connection
+    /// `id`, unless a newer apply already waits; errors of another screen are removed.
+    fn pushing(&self, key: &BoardKey, id: u64, push: &Push, frame: &[u8], placements: Vec<String>) {
+        let mut boards = self.boards();
+        let boards = &mut *boards;
+        let Some(entry) = boards.connected.get_mut(key).filter(|e| e.id == id) else {
+            return;
+        };
+        if push.wanted.load(Ordering::SeqCst) || entry.released_board {
+            return;
+        }
+        let digest = sha256_hex(frame);
+        if let Some(record) = boards.reports.get_mut(key) {
+            record.clear_errors(Some(&digest));
+        }
+        entry.current = Some(Screen { digest, placements });
     }
 
     /// A code of 8 uniform Crockford symbols that no other valid code equals.
@@ -567,7 +673,12 @@ async fn next_frame<T>(
 fn decode_hello(bytes: &[u8]) -> Result<Hello, u16> {
     match decode_board_message(bytes) {
         Ok(BoardMessage::Hello(hello)) => Ok(hello),
-        Ok(BoardMessage::Auth(_) | BoardMessage::AssetResult(_)) => Err(1008),
+        Ok(
+            BoardMessage::Auth(_)
+            | BoardMessage::AssetResult(_)
+            | BoardMessage::WidgetLogs(_)
+            | BoardMessage::WidgetError(_),
+        ) => Err(1008),
         Err(e) => {
             tracing::debug!("first frame refused: {}", e.kind());
             Err(1007)
@@ -578,7 +689,12 @@ fn decode_hello(bytes: &[u8]) -> Result<Hello, u16> {
 fn decode_auth(bytes: &[u8]) -> Result<Auth, u16> {
     match decode_board_message(bytes) {
         Ok(BoardMessage::Auth(auth)) => Ok(auth),
-        Ok(BoardMessage::Hello(_) | BoardMessage::AssetResult(_))
+        Ok(
+            BoardMessage::Hello(_)
+            | BoardMessage::AssetResult(_)
+            | BoardMessage::WidgetLogs(_)
+            | BoardMessage::WidgetError(_),
+        )
         | Err(DecodeError::UnknownType(_)) => Err(1008),
         Err(e) => {
             tracing::debug!("auth frame refused: {}", e.kind());
@@ -661,6 +777,8 @@ struct Job {
     current: Option<Sending>,
     queue: VecDeque<AssetFrames>,
     push: Bytes,
+    /// The ids of the pushed screen's placements.
+    placements: Vec<String>,
     drop_after: Vec<String>,
 }
 
@@ -675,6 +793,7 @@ enum Halt {
 struct Writer {
     relay: Relay,
     key: BoardKey,
+    id: u64,
     board: String,
     panel: Panel,
     sink: SplitSink<WebSocket, Message>,
@@ -730,6 +849,12 @@ impl Writer {
             current: None,
             queue: VecDeque::new(),
             push,
+            placements: applied
+                .config
+                .placements
+                .iter()
+                .map(|p| p.id.clone())
+                .collect(),
             drop_after: Vec::new(),
         };
         if self.knows_assets {
@@ -813,6 +938,8 @@ impl Writer {
                 read_at: 0,
             });
         } else {
+            self.relay
+                .pushing(&self.key, self.id, &self.push, &job.push, job.placements);
             self.send(job.push).await?;
             return self.send_drop(job.drop_after).await;
         }
@@ -1057,7 +1184,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
             zone,
         } => (id, name, applied, zone),
     };
-    let id = relay.inner.next_id.fetch_add(1, Ordering::Relaxed);
+    let id = relay.fresh_id();
     let push = Arc::new(Push::default());
     let time = Arc::new(Push::default());
     let replaced = Arc::new(Notify::new());
@@ -1089,6 +1216,9 @@ async fn run(relay: Relay, mut socket: WebSocket) {
                     released: released.clone(),
                     ctl: ctl_tx.clone(),
                     code,
+                    claimed: name.is_some(),
+                    released_board: false,
+                    current: None,
                 },
             );
             if let Some(earlier) = earlier {
@@ -1123,6 +1253,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
         Writer {
             relay: relay.clone(),
             key,
+            id,
             board: board.clone(),
             panel: hello.panel.clone(),
             sink,
@@ -1144,7 +1275,11 @@ async fn run(relay: Relay, mut socket: WebSocket) {
     );
     let code = read_loop(
         &relay,
-        &board,
+        &Sender {
+            key: &key,
+            id,
+            board: &board,
+        },
         stream,
         &ctl_tx,
         &results,
@@ -1217,10 +1352,17 @@ fn take_result(board: &str, results: &SharedResults, name: &str, result: AssetOu
     );
 }
 
+/// The connection a frame came from.
+struct Sender<'a> {
+    key: &'a BoardKey,
+    id: u64,
+    board: &'a str,
+}
+
 /// Reads until the connection ends; returns the close status to send, if any.
 async fn read_loop(
     relay: &Relay,
-    board: &str,
+    from: &Sender<'_>,
     mut stream: SplitStream<WebSocket>,
     ctl: &mpsc::Sender<Ctl>,
     results: &SharedResults,
@@ -1244,11 +1386,18 @@ async fn read_loop(
                         // connection.
                         match decode_board_message(&b) {
                             Ok(BoardMessage::AssetResult(answer)) => {
-                                take_result(board, results, &answer.name, answer.result);
+                                take_result(from.board, results, &answer.name, answer.result);
                             }
+                            Ok(
+                                report @ (BoardMessage::WidgetLogs(_)
+                                | BoardMessage::WidgetError(_)),
+                            ) => relay.accept(from.key, from.id, from.board, report),
                             Err(DecodeError::UnknownType(kind)) => {
                                 relay.inner.unknown_frames.fetch_add(1, Ordering::Relaxed);
-                                tracing::debug!(board, "ignored a frame of the unknown type {kind:?}");
+                                tracing::debug!(
+                                    board = from.board,
+                                    "ignored a frame of the unknown type {kind:?}"
+                                );
                             }
                             _ => return Some(1007),
                         }

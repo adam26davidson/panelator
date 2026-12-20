@@ -16,6 +16,7 @@ pub mod fixtures;
 mod manifest;
 mod message;
 mod problem;
+mod report;
 mod screen;
 mod version;
 
@@ -33,6 +34,10 @@ pub use message::{
     decode_board_message, encode, is_zone_name, timezone_problems,
 };
 pub use problem::Problem;
+pub use report::{
+    LogLevel, LogLine, MAX_ERROR_DETAIL_BYTES, MAX_LOG_LINES, MAX_LOG_TEXT_BYTES, WidgetError,
+    WidgetErrorKind, WidgetLogs,
+};
 pub use screen::{
     MAX_MESSAGE_BYTES, MAX_PLACEMENTS, Panel, Placement, ScreenConfig, WidgetRef,
     check_placement_size,

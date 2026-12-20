@@ -13,6 +13,7 @@ use crate::asset::{
 use crate::canonical::canonical_json;
 use crate::config_depth::{text_too_deep, too_deep};
 use crate::problem::{Problem, Problems};
+use crate::report::{WidgetError, WidgetLogs, decode_widget_error, decode_widget_logs};
 use crate::screen::{
     Geometry, MAX_CONFIG_BYTES, MAX_MESSAGE_BYTES, Panel, ScreenConfig, WidgetRef, check_placements,
 };
@@ -27,6 +28,10 @@ pub enum BoardMessage {
     Auth(Auth),
     /// What the board did with an asset (spec 349 AC-3).
     AssetResult(AssetResult),
+    /// Log lines of the running screen's widgets (spec 348 AC-1).
+    WidgetLogs(WidgetLogs),
+    /// A widget of the running screen has failed.
+    WidgetError(WidgetError),
 }
 
 /// The base64url alphabet of RFC 4648 section 5.
@@ -621,7 +626,7 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-fn shape(field: &str, message: impl Into<String>) -> DecodeError {
+pub(crate) fn shape(field: &str, message: impl Into<String>) -> DecodeError {
     DecodeError::Shape {
         field: if field.is_empty() {
             "/".into()
@@ -645,13 +650,13 @@ fn item(bytes: &[u8]) -> Result<Cbor, DecodeError> {
 }
 
 /// The members of a map, taken one by one; a member left over is an unknown field.
-struct Fields<'a> {
+pub(crate) struct Fields<'a> {
     at: String,
     members: Vec<(&'a str, &'a Cbor)>,
 }
 
 impl<'a> Fields<'a> {
-    fn of(at: &str, value: &'a Cbor) -> Result<Self, DecodeError> {
+    pub(crate) fn of(at: &str, value: &'a Cbor) -> Result<Self, DecodeError> {
         let Cbor::Map(entries) = value else {
             return Err(shape(at, "must be a map"));
         };
@@ -675,7 +680,7 @@ impl<'a> Fields<'a> {
         format!("{}/{name}", self.at)
     }
 
-    fn take(&mut self, name: &str) -> Result<(String, &'a Cbor), DecodeError> {
+    pub(crate) fn take(&mut self, name: &str) -> Result<(String, &'a Cbor), DecodeError> {
         let path = self.path(name);
         match self.members.iter().position(|(n, _)| *n == name) {
             Some(i) => Ok((path, self.members.remove(i).1)),
@@ -683,7 +688,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn finish(self) -> Result<(), DecodeError> {
+    pub(crate) fn finish(self) -> Result<(), DecodeError> {
         match self.members.first() {
             None => Ok(()),
             Some((name, _)) => Err(shape(&self.path(name), "unknown field")),
@@ -702,7 +707,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn text(&mut self, name: &str) -> Result<String, DecodeError> {
+    pub(crate) fn text(&mut self, name: &str) -> Result<String, DecodeError> {
         let (at, value) = self.take(name)?;
         match value {
             Cbor::Text(text) => Ok(text.clone()),
@@ -867,6 +872,8 @@ pub fn decode_board_message(bytes: &[u8]) -> Result<BoardMessage, DecodeError> {
             answer.validate().map_err(DecodeError::Limit)?;
             Ok(BoardMessage::AssetResult(answer))
         }
+        "widget_logs" => decode_widget_logs(f),
+        "widget_error" => decode_widget_error(f),
         _ => Err(DecodeError::UnknownType(name)),
     }
 }
