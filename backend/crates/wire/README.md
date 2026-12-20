@@ -22,7 +22,7 @@ after reading the shape, so a value that breaks a limit is a `limit` error.
 
 ## `schemas/product/` is generated
 
-The binary `panelator-emit-schemas` writes the schemas of the four wire types and of the fourteen API bodies and `fixtures/` (with `index.json`) to
+The binary `panelator-emit-schemas` writes the schemas of the wire types and of the API bodies and `fixtures/` (with `index.json`) to
 `schemas/product/` and removes any other file there. Never edit that directory by hand: change the types
 or `src/fixtures.rs` and run, from any directory,
 
@@ -42,3 +42,9 @@ fails when the TypeScript differs from what the schemas generate or a fixture do
 - `tests/committed.rs`: the committed output is what Rust emits.
 - `tests/rules.rs`, `tests/messages.rs` and the unit tests in `src/`: the rules, the CBOR form and the
   RFC 8785 form.
+
+## Image assets (spec 349)
+
+`ImageAsset` is what a stored config holds and `ImageFrames` what a widget reads in its place. The
+asset messages (`asset_result`, `asset_begin`, `asset_chunk`, `asset_drop`, and a hello's `assets`)
+and the limits are in `src/asset.rs`, whose module documentation states what a board does with them.

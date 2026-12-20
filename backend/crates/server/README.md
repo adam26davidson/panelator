@@ -31,6 +31,16 @@ counts as unset.
 | `--mail-from <address>` | `PANELATOR_MAIL_FROM` | the sender of the login mail; required with `--smtp-url` |
 | `--google-client-id <id>`, `--google-client-secret <s>` | `PANELATOR_GOOGLE_CLIENT_ID`, `PANELATOR_GOOGLE_CLIENT_SECRET` | both or neither; Google login is on when both are set |
 | `--github-client-id <id>`, `--github-client-secret <s>` | `PANELATOR_GITHUB_CLIENT_ID`, `PANELATOR_GITHUB_CLIENT_SECRET` | both or neither; GitHub login is on when both are set |
+| `--asset-dir <dir>` | `PANELATOR_ASSET_DIR` | store uploads and frames as files under this directory |
+| `--asset-s3-bucket <name>` | `PANELATOR_ASSET_S3_BUCKET` | store them in an S3 bucket instead |
+| `--asset-s3-region <region>` | `PANELATOR_ASSET_S3_REGION` | required with the bucket |
+| `--asset-s3-endpoint <url>` | `PANELATOR_ASSET_S3_ENDPOINT` | another S3 server; optional |
+
+S3 credentials come from AWS's standard environment variables or the instance's role and are never
+printed or logged. Both a directory and a bucket, a bucket without a region, a region or endpoint
+without a bucket, and a directory that cannot be created or written exit 2 naming the option. With
+neither, `serve` starts with one warning, and an upload, a frames request and the apply of a screen
+that names an image answer `unavailable`.
 
 At start it connects to the database (waiting up to 30 seconds), runs the migrations, loads the
 catalogue, binds, and prints one line on stdout:
@@ -149,6 +159,9 @@ for `invalid` and `revision` (the current one) for `stale`:
 | `invalid` | 422 | the write's or the apply's check failed |
 | `unavailable` | 503 | the store cannot be reached; nothing was changed; or the login mail could not be sent |
 | `unauthenticated` | 401 | the request carries no accepted session |
+| `library_full` | 409 | the board holds 32 uploads, or their files would pass 67108864 bytes |
+| `in_use` | 409 | the applied screen names the image |
+| `busy` | 503 | other images were being decoded for 30 seconds; nothing was changed |
 | `invalid_token` | 401 | the login link's token is unknown, used or expired |
 | `too_many_requests` | 429 | too many login links were asked for |
 
@@ -156,6 +169,29 @@ for `invalid` and `revision` (the current one) for `stale`:
 its own (`Origin`'s host and port equal to `Host`) is answered 403 and changes nothing. A relay
 upgrade with any `Origin` is refused the same way unless the origin is allowed; a board sends none.
 An allowed origin's preflight and responses carry the CORS headers for it, never `*`.
+
+## Images (spec 349)
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /api/v0/boards/{board}/assets?name=<name>` | the file, `image/png`, `image/jpeg` or `image/gif` | 201 `Asset`; 422 `invalid` (the name at `/name`, 1 to 64 characters; or the file), 413, 415, 409 `library_full`, 503 `unavailable` or `busy` |
+| `GET /api/v0/boards/{board}/assets` | | 200 `AssetList` `{ assets, budget }` |
+| `DELETE /api/v0/boards/{board}/assets/{asset}` | | 204; 409 `in_use` when the applied screen names it |
+| `GET /api/v0/boards/{board}/assets/{asset}/frames?width=&height=&fit=&still=` | | 200 the RGB frames as `application/octet-stream`; 422 `invalid` for a size outside 1 to 4096 or over 3000000 bytes, 503 |
+
+An upload is the one body that is not JSON and may be larger than 1 MiB; the origin rule, the session
+and the board's owner are checked before any of it is read.
+
+**The image property.** A property at the top level of a manifest's `config_schema` with
+`"x-picker": "image-asset"` holds `{ "asset": "<id>", "fit": "contain" | "cover" | "stretch" }` or
+`null`. A write checks its form only. An apply also checks that the board has the asset and that the
+frames at the placement's size fit, makes the missing ones, and sends the board the config with each
+reference replaced by its frames (`ImageFrames`); `GET .../applied` returns the config as written.
+
+**Limits.** An upload: 10485760 bytes, 8192 pixels a side, 25000000 pixels, 512 gif frames,
+500000000 pixels over a gif's frames. A board: 32 uploads of 67108864 bytes together. Frames: 3000000
+bytes an asset, and 3500000 bytes and 32 distinct frames for the applied screen. At most two
+decodes or transcodes run at once, one an account; a request waiting 30 seconds answers `busy`.
 
 ## The relay endpoint
 
@@ -193,6 +229,6 @@ whose last hello is over 30 days old, and released keys whose reset was sent ove
 
 `tests/api.rs` (the routes against a database and a WebSocket client playing the board),
 `tests/accounts.rs` (the session, the account routes and the milestone path), `tests/boards.rs`
-(claiming, ownership, factory reset and delete-account) and
+(claiming, ownership, factory reset and delete-account), `tests/assets.rs` (images) and
 `tests/binary.rs` (the process: the listening line, start failures, TLS, the signalled stop and
 `health`) need `DATABASE_URL`; `backend/check.sh` provides one.

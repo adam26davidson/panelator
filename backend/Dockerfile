@@ -28,7 +28,9 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin panelator
+ && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin panelator \
+ && mkdir -p /var/lib/panelator/assets \
+ && chown 10001 /var/lib/panelator/assets
 COPY --from=build /out/panelator-backend /usr/local/bin/panelator-backend
 COPY --from=build /out/manifests /usr/share/panelator/manifests
 ENV PANELATOR_MANIFESTS=/usr/share/panelator/manifests \

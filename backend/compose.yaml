@@ -10,8 +10,12 @@
 # (mail the sign-in link; unset, the link is written to the log: `docker compose logs backend`),
 # PANELATOR_GOOGLE_CLIENT_ID, PANELATOR_GOOGLE_CLIENT_SECRET, PANELATOR_GITHUB_CLIENT_ID and
 # PANELATOR_GITHUB_CLIENT_SECRET (Google and GitHub login are on when both of a pair are set).
-# Boards belong to no account yet: every account sees every board, and anyone who can reach the
-# address can create an account and connect as any board; do not publish it where others can.
+# Images (spec 349) are kept in the volume panelator's assets-data, PANELATOR_ASSET_DIR's default.
+# For an S3 bucket instead, set PANELATOR_ASSET_DIR to the empty string and
+# PANELATOR_ASSET_S3_BUCKET, PANELATOR_ASSET_S3_REGION and, for another server,
+# PANELATOR_ASSET_S3_ENDPOINT.
+# Anyone who can reach the address can create an account and claim any board whose code they can
+# see; do not publish it where others can.
 name: panelator
 
 services:
@@ -53,6 +57,13 @@ services:
       PANELATOR_GOOGLE_CLIENT_SECRET: ${PANELATOR_GOOGLE_CLIENT_SECRET:-}
       PANELATOR_GITHUB_CLIENT_ID: ${PANELATOR_GITHUB_CLIENT_ID:-}
       PANELATOR_GITHUB_CLIENT_SECRET: ${PANELATOR_GITHUB_CLIENT_SECRET:-}
+      # No colon: an empty value turns the directory off.
+      PANELATOR_ASSET_DIR: ${PANELATOR_ASSET_DIR-/var/lib/panelator/assets}
+      PANELATOR_ASSET_S3_BUCKET: ${PANELATOR_ASSET_S3_BUCKET:-}
+      PANELATOR_ASSET_S3_REGION: ${PANELATOR_ASSET_S3_REGION:-}
+      PANELATOR_ASSET_S3_ENDPOINT: ${PANELATOR_ASSET_S3_ENDPOINT:-}
+    volumes:
+      - assets-data:/var/lib/panelator/assets
     ports:
       - ${PANELATOR_PUBLISH:-127.0.0.1:8080}:8080
     healthcheck:
@@ -65,3 +76,4 @@ services:
 
 volumes:
   postgres-data:
+  assets-data:
