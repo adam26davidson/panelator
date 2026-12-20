@@ -136,6 +136,13 @@ describe("action loaders reject malformed actions.yaml (spec 161)",()=>{
   const path=await write({k:entry});
   expect(()=>loadActionLevels(path)).toThrow(new Error(`${path}: k: invalid action definition`));
  });
+ it.each([
+  ['a number',5],['a boolean',true],['a list',['x']],['a mapping',{a:'b'}],
+  ['two lines split by LF','a\nb'],['two lines split by CR','a\rb'],['two lines split by CRLF','a\r\nb'],['ended by a newline','A kind.\n'],
+ ])('spec 008 AC-8 rejects a description that is %s',async(_,description)=>{
+  const path=await write({k:{level:1,description}});
+  expect(()=>loadActionLevels(path)).toThrow(new Error(`${path}: k: invalid action definition`));
+ });
  it('AC-4 rejects an extra key',async()=>{
   const path=await write({k:{...valid,extra:1}});
   expect(()=>loadActionLevels(path)).toThrow(new Error(`${path}: k: invalid action definition`));
