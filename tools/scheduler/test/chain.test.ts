@@ -1763,7 +1763,7 @@ describe("chain: a fix must resolve a pending rebase conflict (spec 024)", () =>
   });
   it("a new head with a conflict pending is an ordinary fix", () => {
     const r = transition(pending(), fixOk("c".repeat(40)));
-    expect(r.state).toMatchObject({ stage: "verify", fixes: 0, conflictRounds: 0, conflictPending: false, pendingFixInput: null, pr: { head_sha: "c".repeat(40) } });
+    expect(r.state).toMatchObject({ stage: "verify", fixes: 0, conflictRounds: 1, conflictPending: false, pendingFixInput: null, pr: { head_sha: "c".repeat(40) } });
   });
   it("an escalation from a fix with a conflict pending is still a question, not an unchanged head", () => {
     const r = transition(pending(), { type: "stage_ok", stage: "fix", result: { escalation: q } as never, head: pr3.head_sha });
@@ -1772,7 +1772,7 @@ describe("chain: a fix must resolve a pending rebase conflict (spec 024)", () =>
   it("conflict_gone ends the conflict with no agent run: a conflict round, not a fix, is spent and verify runs (AC-4)", () => {
     const r = transition(pending(), { type: "conflict_gone" });
     expect(r.actions).toEqual([{ type: "verify" }]);
-    expect(r.state).toMatchObject({ stage: "verify", fixes: 0, conflictRounds: 0, conflictPending: false, pendingFixInput: null, rescueRun: false });
+    expect(r.state).toMatchObject({ stage: "verify", fixes: 0, conflictRounds: 1, conflictPending: false, pendingFixInput: null, rescueRun: false });
     expect(r.state.history.at(-1)).toMatch(/conflict is gone/);
   });
   it("conflict_gone clears a rescue flag without giving the rescue back (AC-4)", () => {
