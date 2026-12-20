@@ -8,7 +8,7 @@ import { writeBlocked } from "../src/state/blocked.ts";
 import { listClaims, readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { writePaused } from "../src/state/paused.ts";
 import { commitIn, ghRoutes } from "./helpers/driver-harness.ts";
-import { dns, grantLog, issue, prClaim, readyClaim, record, rmClaim, routes, serviceRecords, settled, setup, type Harness } from "./helpers/loop-harness.ts";
+import { dns, grantLog, issue, prClaim, readyClaim, record, rmClaim, routes, serviceRecords, settled, setup, type Drive, type Harness } from "./helpers/loop-harness.ts";
 import type { Route } from "./helpers/mock-github.ts";
 import { git } from "./helpers/repo-pair.ts";
 
@@ -33,7 +33,9 @@ async function world(slots: number, opts: { extra?: Route[]; listed?: unknown[] 
     },
   };
   const log = grantLog();
-  const h = await setup([checkRuns, ...(opts.extra ?? []), ...routes(opts.listed ?? [])], slots, log.drive);
+  // like the driver, the stub asks before its first step, which is how a pending restart learns that a writer is running
+  const drive: Drive = async (d, claim, isStopping) => (isStopping(claim) ? claim : log.drive!(d, claim, isStopping));
+  const h = await setup([checkRuns, ...(opts.extra ?? []), ...routes(opts.listed ?? [])], slots, drive);
   h.deps.cfg.required_checks = ["test"];
   // a network failure of one head's check read, thrown past Octokit's own retries
   const read = h.deps.gh.checks.bind(h.deps.gh);
@@ -318,6 +320,57 @@ describe("failures and fences of the slot-free step (spec 346 AC-5, AC-6)", () =
     if (fence === "host paused") w.deps.freeSpace = async () => ({ bytes: 0, inodes: 0 });
     await w.s.tick();
     expect(w.reads(c.sha)).toBe(0);
+  }, 60_000);
+
+  it("steps a verify claim in a serving drain and steps nothing in the full drain (spec 345)", async () => {
+    const w = await world(1);
+    await readyClaim(w, 1);
+    const c = await w.verify(3);
+    const start = w.deps.now().getTime();
+    w.deps.fastForward = async () => ({ moved: true, changedPaths: ["tools/scheduler/src/service/loop.ts"], after: "ordinary-1", commits: [{ sha: "c1", changedPaths: ["tools/scheduler/src/service/loop.ts"] }] });
+    w.deps.gh.commitPullRequests = async () => [{ number: 5, head_ref: "issue-5", body: "", merged: true, labels: [] }] as Awaited<ReturnType<typeof w.deps.gh.commitPullRequests>>;
+    w.deps.gh.issueLabels = async () => ["in-progress"];
+    await w.s.tick();
+    await settled(w.s, 1);
+    w.deps.fastForward = async () => ({ moved: false, changedPaths: [] });
+    // claim 1's implement run is a writer, so past the deadline the drain serves the ready steps
+    w.setNow(new Date(start + 6 * 3_600_000));
+    // a new pending window, so the jump does not also reach the six-hour check bound
+    const claim = (await readClaim(w.paths, 3))!;
+    await writeClaim(w.paths, { ...claim, state: { ...claim.state, pendingSince: w.deps.now().toISOString() } });
+    const t = await w.s.tick();
+    expect(t.restart?.phase).toBe("serving-drain");
+    expect(w.reads(c.sha)).toBe(2);
+    expect(await w.stage(3)).toBe("verify");
+    w.checks.set(c.sha, "success");
+    await w.s.tick();
+    expect(await w.stage(3)).toBe("review");
+    expect(serviceRecords(w.paths).filter((r) => r.kind === "restart-handoff")).toEqual([]);
+    await rmClaim(w, 1);
+    await w.log.release("chain:1", w.s);
+    const after = await w.s.tick();
+    expect(after.restartPending).toBe(true);
+    expect(w.reads(c.sha)).toBe(3);
+  }, 60_000);
+
+  it("hands off a claim the serving drain fences after its step (spec 345 AC-8)", async () => {
+    const w = await world(1);
+    await readyClaim(w, 1);
+    await w.verify(3);
+    const claim = (await readClaim(w.paths, 3))!;
+    const start = w.deps.now().getTime();
+    w.deps.fastForward = async () => ({ moved: true, changedPaths: ["tools/scheduler/src/service/loop.ts"], after: "ordinary-1", commits: [{ sha: "c1", changedPaths: ["tools/scheduler/src/service/loop.ts"] }] });
+    w.deps.gh.commitPullRequests = async () => [{ number: 5, head_ref: "issue-5", body: "", merged: true, labels: [] }] as Awaited<ReturnType<typeof w.deps.gh.commitPullRequests>>;
+    w.deps.gh.issueLabels = async () => ["in-progress"];
+    await w.s.tick();
+    await settled(w.s, 1);
+    w.deps.fastForward = async () => ({ moved: false, changedPaths: [] });
+    await writeClaim(w.paths, { ...claim, pendingEvent: { type: "rebase_conflict", detail: "a.txt" } } as Claim);
+    w.setNow(new Date(start + 6 * 3_600_000));
+    await w.s.tick();
+    expect(await w.stage(3)).toBe("fix");
+    expect(serviceRecords(w.paths).filter((r) => r.kind === "restart-handoff")).toEqual([expect.objectContaining({ issue: 3, stage: "fix", phase: "serving-drain" })]);
+    expect(w.log.grants).toEqual(["chain:1"]);
   }, 60_000);
 
   it("starts no second step after a stop during the first", async () => {

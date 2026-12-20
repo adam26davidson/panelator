@@ -61,7 +61,8 @@ import type { StatePaths } from "../state/paths.ts";
 import { awsTick, type AwsTickField } from "../aws/cost.ts";
 import type { ConsolePusher } from "../console/push.ts";
 import type { AwsContext } from "../aws/context.ts";
-import { schedulerChanged } from "./git.ts";
+import { schedulerChanged, type FastForward } from "./git.ts";
+import { classifyUpdate, RestartPolicy, writingStep, type RestartSnapshot } from "./restart.ts";
 import { fileDesignChildren } from "../children/scan.ts";
 import { loadDesignTree } from "../gates/design-tree.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
@@ -81,7 +82,7 @@ export interface SchedulerDeps extends DriverDeps {
   /** Spec 099 AC-3: the index reader of the hourly `credential_expiry` step. */
   credentials?: { store: CredentialStore; catalogue: Record<string, CredentialEntry>; warnDays: number };
   inhibitor: SleepInhibitor;
-  fastForward: () => Promise<{ moved: boolean; changedPaths: string[] }>;
+  fastForward: () => Promise<FastForward>;
   sleep: (ms: number) => Promise<void>;
   monotonic: () => number;
   requestRestart: () => void;
@@ -133,7 +134,10 @@ export interface TickInfo {
   /** Standing agents started this tick (spec 016). */
   standing: string[];
   errors: string[];
+  /** The full admission stop (spec 345 AC-9), not a merely queued update. */
   restartPending: boolean;
+  /** Spec 345 AC-9: the batch of a pending self-update; absent while there is none. */
+  restart?: RestartSnapshot;
   /** Spec 022 AC-10: the AWS step's figures, or why AWS is off. */
   aws?: AwsTickField;
   /** Spec 070 AC-10, AC-11: the board and the release channels; absent while firmware handling is off. */
@@ -147,7 +151,7 @@ export interface TickInfo {
  */
 export const MAX_CHAIN_FAILURES = 3;
 
-type DriveFn = (deps: DriverDeps, claim: Claim, isStopping: () => boolean) => Promise<Claim>;
+type DriveFn = (deps: DriverDeps, claim: Claim, isStopping: (current: Claim) => boolean) => Promise<Claim>;
 
 /** A claim whose next step applies a resume's answer or finishes an abandonment: only the driver finishes it, never liveness. */
 const carriesPending = (c: Claim): boolean => c.pendingEvent !== undefined || Boolean(c.pendingActions?.length);
@@ -201,7 +205,13 @@ export class Scheduler {
   #ticking = false;
   /** Spec 343 AC-7: the slowest steps of the last tick that ran, for `tick-overran`. */
   #slowSteps: StepTime[] = [];
-  #restartPending = false;
+  #restart: RestartPolicy;
+  /** Spec 345 AC-5: the chains now in a step a serving drain would not have started. */
+  #writers = new Set<number>();
+  /** The drives and wakes that have ended and are only waiting for the restart mark to be saved. */
+  #finishing = new Set<number | string>();
+  #restartMark: Promise<void> = Promise.resolve();
+  #restartRequested = false;
   #firstTick = true;
   /** Spec 016: the kind of the last running slot granted; a standing agent goes first after a start. */
   #lastGrant: "standing" | "chain" = "chain";
@@ -223,6 +233,14 @@ export class Scheduler {
 
   constructor(deps: SchedulerDeps, opts: { driveChain?: DriveFn } = {}) {
     this.#deps = deps;
+    this.#restart = new RestartPolicy({
+      now: () => deps.now(),
+      write: (rec) => deps.serviceLog.write(rec),
+      // Spec 104 AC-1, spec 345 AC-7: from here the next process counts the interval as downtime.
+      onRestrict: () => {
+        this.#restartMark = deps.host!.markRestartPending().catch((e) => deps.log({ kind: "error", error: `host restart pending: ${(e as Error).message}` }));
+      },
+    });
     this.#skipReports = throttleSkipReports((rec) => deps.serviceLog.write(rec), () => deps.now());
     this.telegramAnswers=new TelegramAnswers(deps,()=>this.wake());
     if(deps.registry) {
@@ -246,6 +264,20 @@ export class Scheduler {
     this.#stopping = true;
     this.#stopReason = reason;
     this.wake();
+  }
+
+  /** Spec 345 AC-3 to AC-5: lets the pending update move on, given the clock and what runs now. */
+  #advanceRestart(): void {
+    const chains = [...this.#active.keys()].some((i) => !this.#finishing.has(i));
+    const wakes = [...this.#activeStanding.keys()].some((n) => !this.#finishing.has(n));
+    this.#restart.advance({ active: chains || wakes, writers: this.#writers.size > 0 || wakes });
+  }
+
+  /** Once per process, in the full drain with nothing running; a stop takes precedence over it. */
+  #requestRestart(): void {
+    if (this.#restartRequested || this.#stopping || this.#ticking || !this.#restart.draining || this.active > 0) return;
+    this.#restartRequested = true;
+    this.#deps.requestRestart();
   }
 
   /** `slots.sample` (spec 012 AC-2): once per tick and on each change of occupancy within it. */
@@ -321,29 +353,48 @@ export class Scheduler {
 
   #start(claim: Claim): void {
     if (this.#active.has(claim.issue)) return;
+    this.#advanceRestart();
+    // Spec 345 AC-5: the full drain starts nothing; the claim is on disk for the next process.
+    if (this.#restart.draining) return;
     const d = this.#deps;
     d.inhibitor.acquire(`issue ${claim.issue}`);
-    // Spec 170: a pending restart stops the drive like a stop does, at its next stage boundary. The driver also asks
-    // before the first step, so only a later check is a hand-off (AC-3).
+    // Spec 170, spec 345 AC-4: the drive stops at a stage boundary the pending restart fences. The driver also asks
+    // before the first step, so only a later refusal is a hand-off (spec 170 AC-3).
     let checks = 0;
-    let handoff = false;
-    const isStopping = () => {
-      if (checks++ > 0 && this.#restartPending && !this.#stopping) handoff = true;
-      return this.#stopping || this.#restartPending;
+    let handoff: string | null = null;
+    const isStopping = (current: Claim) => {
+      // The step before this boundary is over.
+      this.#writers.delete(claim.issue);
+      this.#advanceRestart();
+      const first = checks++ === 0;
+      if (this.#stopping) return true;
+      if (!this.#restart.admits(current)) {
+        if (!first) handoff = this.#restart.phase;
+        return true;
+      }
+      if (writingStep(current)) this.#writers.add(claim.issue);
+      return false;
     };
+    // In the active set before the drive asks for its first step.
+    this.#active.set(claim.issue, Promise.resolve());
     const run = this.#drive(d, claim, isStopping)
       .then((returned) => {
-        if (handoff) d.serviceLog.write({ kind: "restart-handoff", issue: claim.issue, stage: returned.state.stage });
+        if (handoff) d.serviceLog.write({ kind: "restart-handoff", issue: claim.issue, stage: returned.state.stage, phase: handoff });
       });
     const p = this.#settle(claim, run)
-      .finally(() => {
+      .finally(async () => {
+        this.#writers.delete(claim.issue);
+        this.#finishing.add(claim.issue);
+        this.#advanceRestart();
+        await this.#restartMark;
+        this.#finishing.delete(claim.issue);
         this.#active.delete(claim.issue);
         this.#sampleLater();
         if(d.telegram&&this.#answerAwaitsSlot)this.wake();
         if (this.active === 0) {
           d.inhibitor.release();
           // Mid-tick, the tick's own finally requests the restart once it is done.
-          if (this.#restartPending && !this.#ticking) d.requestRestart();
+          this.#requestRestart();
         }
       });
     this.#active.set(claim.issue, p);
@@ -385,18 +436,24 @@ export class Scheduler {
         startable.push(listedClaim);
         continue;
       }
-      if (this.#stopping || this.#restartPending || d.host!.paused) break;
+      this.#advanceRestart();
+      if (this.#stopping || this.#restart.draining || d.host!.paused) break;
       const claim = await readClaim(d.paths, listedClaim.issue);
-      if (!claim || this.#active.has(claim.issue) || !slotFreeStage(claim) || inOutage(claim, d.now())) continue;
+      if (!claim || this.#active.has(claim.issue) || !slotFreeStage(claim) || inOutage(claim, d.now()) || !this.#restart.admits(claim)) continue;
       // The stop may have come during the read.
       if (this.#stopping) break;
       d.inhibitor.acquire(`issue ${claim.issue}`);
       stepped = true;
-      let returned = false;
-      await this.#settle(claim, step(d, claim).then(() => { returned = true; }));
+      let status: string | null = null;
+      await this.#settle(claim, step(d, claim).then((r) => { status = r.status; }));
       const after = await readClaim(d.paths, claim.issue);
       if (!after) removed.add(claim.issue);
-      else if (returned && !slotFreeStage(after) && !inOutage(after, d.now()) && !postponed(after, d.now())) startable.push(after);
+      else if (status !== null && !slotFreeStage(after) && !inOutage(after, d.now()) && !postponed(after, d.now())) {
+        // Spec 345 AC-8: a drain that fences the chain's next step hands it off, as at a drive's stage boundary.
+        this.#advanceRestart();
+        if (status === "continue" && !this.#stopping && !this.#restart.admits(after)) d.serviceLog.write({ kind: "restart-handoff", issue: after.issue, stage: after.state.stage, phase: this.#restart.phase });
+        startable.push(after);
+      }
     }
     if (stepped && this.active === 0) d.inhibitor.release();
     return { startable, removed };
@@ -533,7 +590,8 @@ export class Scheduler {
   async #liveness(claim: Claim, errors: string[]): Promise<boolean> {
     const d = this.#deps;
     const labels = await d.gh.issueLabels(claim.issue).catch((e) => { errors.push(`labels ${claim.issue}: ${(e as Error).message}`); return null; });
-    if (labels === null) return false;
+    // Spec 345 AC-7: a drain that began during a read drops and expires nothing.
+    if (labels === null || this.#restart.restricted) return false;
     if (!labels.includes(CLAIM_LABEL)) {
       d.log({ kind: "stale-claim", issue: claim.issue });
       await savePatch(d.paths, claim.issue, await uncommittedPatch(claim.worktree).catch(() => ""));
@@ -551,7 +609,7 @@ export class Scheduler {
     const downtimeMs = d.host!.downtimeMs(last, now.getTime());
     const g = livenessGate(last, claim.run_id !== null, now, d.cfg.liveness_hours, downtimeMs);
     // Spec 023: a waiting claim is not stalled, before or after its reset: each tick starts it or it is queued for a slot, and starting it leaves `waiting`.
-    if (g.ok || !expirable(claim) || claim.state.stage === "waiting") return false;
+    if (g.ok || !expirable(claim) || claim.state.stage === "waiting" || this.#restart.restricted) return false;
     await this.#expire(claim, last, downtimeMs, now);
     return true;
   }
@@ -738,7 +796,7 @@ export class Scheduler {
     const d = this.#deps;
     for (const rec of await listBlocked(d.paths)) {
       // Spec 346: a chain a step of this tick blocked waits for a later tick.
-      if (this.#active.has(rec.issue) || removed.has(rec.issue) || this.#stopping) continue;
+      if (this.#active.has(rec.issue) || removed.has(rec.issue) || this.#stopping || this.#restart.draining) continue;
       try {
         const existing = await readClaim(d.paths, rec.issue);
         // A crash between the resume's claim write and the record's removal: the resume is complete.
@@ -767,7 +825,8 @@ export class Scheduler {
         }
         // Spec 229 AC-4: the claim follows when a slot is free.
         const heldNow = new Set([...(await listClaims(d.paths)).map((c) => c.issue), ...this.#active.keys()]).size + this.#activeStanding.size;
-        if (heldNow >= slots) continue;
+        this.#advanceRestart();
+        if (heldNow >= slots || this.#restart.draining) continue;
         const head = execFileSync("git", ["rev-parse", "origin/main"], { cwd: d.repoDir, encoding: "utf8" }).trim();
         const by = cur.ended?.by;
         const now = d.now().toISOString();
@@ -884,10 +943,10 @@ export class Scheduler {
   }
 
   async tick(): Promise<TickInfo> {
-    if (this.#ticking) return { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: ["tick already in progress"], restartPending: this.#restartPending };
+    if (this.#ticking) return { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: ["tick already in progress"], restartPending: this.#restart.draining };
     this.#ticking = true;
     const d = this.#deps;
-    const info: TickInfo = { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: [], restartPending: this.#restartPending };
+    const info: TickInfo = { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: [], restartPending: this.#restart.draining };
     const steps = new TickSteps(d.monotonic);
     try {
       // Spec 114 AC-2: the host state is read first, then the state volume's room, before anything that writes.
@@ -918,22 +977,23 @@ export class Scheduler {
       steps.enter("fetch");
       let mainMoved = false;
       let fresh = false;
+      let update: FastForward | null = null;
       try {
         await d.fetchOrigin();
         const ff = await d.fastForward();
         fresh = true;
         mainMoved = ff.moved;
-        if (ff.moved && schedulerChanged(ff.changedPaths)) {
-          this.#restartPending = true;
-          info.restartPending = true;
-          // Spec 104 AC-1: from here no claim is resumed, so the next process counts this interval as downtime.
-          await host.markRestartPending().catch((e) => d.log({ kind: "error", error: `host restart pending: ${(e as Error).message}` }));
-        }
+        if (ff.moved && schedulerChanged(ff.changedPaths)) update = ff;
       } catch (e) {
         info.errors.push(`freshness: ${(e as Error).message}`);
         // Spec 100 AC-2: a transient freshness failure with a failing host probe pauses the scheduler before any claim is read.
         const cause = transientCause(e);
         if (cause !== null && (await host.onTransient(cause, (e as Error).message))) return await this.#pausedTick(info, steps, true);
+      }
+      // Spec 345 AC-2, AC-6: the update joins the batch at once, and its urgency is then read; a drain needs no reading.
+      if (update) {
+        this.#restart.observe(update.after ?? null);
+        if (!this.#restart.draining) this.#restart.promote(await classifyUpdate(update.commits, { gh: d.gh, label: d.cfg.labels.stops_pipeline }));
       }
       steps.enter("children");
       // Spec 031 AC-3: the first tick after start and every move of main; a failure waits for the next move, never stops the tick.
@@ -1001,15 +1061,19 @@ export class Scheduler {
         const claim = await readClaim(d.paths, rec.issue);
         if (claim && !this.#active.has(rec.issue) && claim.pendingEvent?.type !== "unblocked") await removeClaim(d.paths, rec.issue);
       }
-      // Spec 104 AC-3: with a restart pending no claim is resumed (below), so none is judged stalled; the next process
-      // counts the interval as downtime (AC-2).
-      if (!this.#restartPending) for (const claim of await listClaims(d.paths)) {
+      // Spec 104 AC-3, spec 345 AC-7: in either drain a claim may be held back from resuming, so none is judged stalled;
+      // the next process counts the interval as downtime (spec 104 AC-2). Batching restricts nothing.
+      this.#advanceRestart();
+      await this.#restartMark;
+      for (const claim of await listClaims(d.paths)) {
+        if (this.#restart.restricted) break;
         if (this.#active.has(claim.issue) || pausedIssues.has(claim.issue) || carriesPending(claim)) continue;
         if (await this.#liveness(claim, info.errors)) info.released.push(claim.issue);
       }
-      // A pending self-update stops resuming and claiming, like a stop, so the restart is not held up by new chains;
-      // active chains stop at their next stage boundary (spec 170).
-      if (this.#stopping || this.#restartPending) return info;
+      // The full drain stops resuming and claiming, like a stop, so the restart is not held up by new chains; active
+      // chains stop at their next stage boundary (spec 170, spec 345 AC-5).
+      this.#advanceRestart();
+      if (this.#stopping || this.#restart.draining) return info;
       this.#answerAwaitsSlot = false;
 
       // Claims a step may run on, in listing order; chain errors are handed out first, whatever the slots.
@@ -1032,6 +1096,8 @@ export class Scheduler {
         }
         // Spec 015 AC-5: a claim in a transient outage waits for its retry time, like a postponed one (and holds its slot).
         if (inOutage(claim, d.now())) continue;
+        // Spec 345 AC-4: a claim the serving drain holds back takes no running slot from the ones behind it.
+        if (!this.#restart.admits(claim)) continue;
         if (!postponed(claim, d.now())) (claim.pendingEvent?.type === "answered" ? answeredClaims : listedClaims).push(claim);
       }
 
@@ -1064,7 +1130,7 @@ export class Scheduler {
         const open = new Set(issues!.map((i) => i.number));
         this.#capabilityIssues = new Set(issues!.filter((i) => isCapabilityIssue(i, d.botLogin)).map((i) => i.number));
         for (const rec of paused) {
-          if (this.#active.has(rec.issue) || this.#stopping) continue;
+          if (this.#active.has(rec.issue) || this.#stopping || this.#restart.draining) continue;
           try {
             await this.#handlePaused(rec, open.has(rec.issue), this.active < slots, info);
           } catch (e) {
@@ -1135,10 +1201,20 @@ export class Scheduler {
         for (let next = dueStanding.shift(); next; next = dueStanding.shift()) {
           const { def, state } = next;
           if (state.running && (await Promise.all(runningUnits(state.running.run_id).map((u) => d.unitActive(u)))).some(Boolean)) continue;
+          this.#advanceRestart();
+          if (!this.#restart.admitsNew) return false;
           d.inhibitor.acquire(`standing ${def.name}`);
           const p = (d.runStanding ?? runStandingAgent)({ ...d, parameters: d.parameters! }, def, state)
             .catch((e) => d.log({ kind: "standing-error", agent: def.name, error: String(e) }))
-            .finally(() => { this.#activeStanding.delete(def.name); this.#sampleLater(); if (this.active === 0) { d.inhibitor.release(); if (this.#restartPending && !this.#ticking) d.requestRestart(); } });
+            .finally(async () => {
+              this.#finishing.add(def.name);
+              this.#advanceRestart();
+              await this.#restartMark;
+              this.#finishing.delete(def.name);
+              this.#activeStanding.delete(def.name);
+              this.#sampleLater();
+              if (this.active === 0) { d.inhibitor.release(); this.#requestRestart(); }
+            });
           this.#activeStanding.set(def.name, p);
           this.#sampleLater();
           info.standing.push(def.name);
@@ -1194,11 +1270,15 @@ export class Scheduler {
       };
       const grantChain = async (): Promise<boolean> => {
         steps.enter("claim");
-        const claim = startable.shift();
-        if (claim) {
+        // The drain may have begun since the claims were listed.
+        for (let claim = startable.shift(); claim; claim = startable.shift()) {
+          this.#advanceRestart();
+          if (!this.#restart.admits(claim)) continue;
           this.#start(claim);
           return true;
         }
+        this.#advanceRestart();
+        if (!this.#restart.admitsNew) return false;
         if (held + this.#activeStanding.size >= slots) return false;
         for (let issue = (await shortlist()).shift(); issue; issue = ranked!.shift()) {
           // Re-checked per issue: a claim that failed after its claim file was written still holds its slot.
@@ -1221,6 +1301,9 @@ export class Scheduler {
                 d.serviceLog.write({ kind: "chain-errors-forgiven", issue: issue.number, forgiven: f.forgiven });
               }
             }
+            // Spec 345 AC-4: the reads above may have outlasted the batch.
+            this.#advanceRestart();
+            if (!this.#restart.admitsNew) return false;
             const state = initialChainState(issue.number, specProblems.get(issue.number) ?? null, ledger, designProblems.get(issue.number) ?? null);
             const c: Claim = {
               issue: issue.number, state, worktree: wt.path,
@@ -1255,6 +1338,12 @@ export class Scheduler {
       return info;
     } finally {
       steps.enter("end");
+      // Spec 345 AC-3: idleness and the clock are judged again once the tick's grants are done.
+      this.#advanceRestart();
+      await this.#restartMark;
+      info.restartPending = this.#restart.draining;
+      const batch = this.#restart.snapshot();
+      if (batch) info.restart = batch;
       this.#ticking = false;
       try {
         // Spec 013 AC-10: the quota book's limits and what waits on them, when there are any.
@@ -1278,7 +1367,7 @@ export class Scheduler {
         steps.end();
         this.#slowSteps = steps.slowest();
       }
-      if (this.#restartPending && this.active === 0) d.requestRestart();
+      this.#requestRestart();
     }
   }
 

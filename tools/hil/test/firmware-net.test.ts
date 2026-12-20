@@ -87,3 +87,17 @@ describe("networking is on core 0 and trusts the configured CA only (AC-4, AC-5,
     expect(code.filter((f) => /global_ca_store|skip_common_name|VERIFY_(NONE|OPTIONAL)/.test(read(f)))).toEqual([]);
   });
 });
+
+describe("the filler's rate is read once, for the trust's rule (spec 309 AC-14)", () => {
+  const sources = () => files().filter((f) => /\.(c|h|cpp)$/.test(f));
+  const symbol = "CONFIG_PANELATOR_RELAY_UP_RATE";
+
+  it("is named by relay.c alone, once", () => {
+    expect(sources().filter((f) => read(f).includes(symbol))).toEqual(["firmware/main/relay.c"]);
+    expect(read("firmware/main/relay.c").split(symbol)).toHaveLength(2);
+  });
+
+  it("is used only as the argument of pc_net_up_rate", () => {
+    expect(read("firmware/main/relay.c")).toContain(`s_up_rate = pc_net_up_rate(s_trust, (uint32_t)${symbol});`);
+  });
+});

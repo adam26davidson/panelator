@@ -88,6 +88,27 @@ describe("the two requests (AC-5)", () => {
     expect(seen.map((s) => s.path)).toEqual(["/", "/generate_204"]);
   });
 
+  it("asks for no redirect after a failed page when told to stop there, and for both otherwise", async () => {
+    const { port, seen } = await serve((req, res) => (req.url === "/" ? res.writeHead(500).end() : good(req, res)));
+    const stopped = await portalRequests({ ...target(port), stopAtPageFailure: true });
+    expect(stopped.page.failed).toContain("status");
+    expect(stopped.redirect).toEqual({ status: null, failed: [] });
+    expect(seen.map((s) => s.path)).toEqual(["/"]);
+    await portalRequests(target(port));
+    expect(seen.map((s) => s.path)).toEqual(["/", "/", "/generate_204"]);
+  });
+
+  it("asks for no redirect after a page with no form when told to stop there", async () => {
+    const headers = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" };
+    const { port, seen } = await serve((req, res) => (req.url === "/" ? res.writeHead(200, headers).end("<html>nothing</html>") : good(req, res)));
+    let redirected = 0;
+    const out = await portalRequests({ ...target(port), stopAtPageFailure: true, redirecting: () => redirected++ });
+    expect(out.page.failed).toContain("form");
+    expect(out.redirect).toEqual({ status: null, failed: [] });
+    expect(seen.map((s) => s.path)).toEqual(["/"]);
+    expect(redirected).toBe(0);
+  });
+
   it("fails a body over the limit, a timeout and a refused connection", async () => {
     const big = await serve((req, res) => (req.url === "/" ? res.writeHead(200).end("x".repeat(20000)) : good(req, res)));
     expect((await portalRequests(target(big.port))).page).toEqual({ status: null, failed: ["body-limit"] });

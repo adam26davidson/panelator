@@ -39,9 +39,35 @@ describe("fastForwardMain (AC-17)", () => {
     expect(await fastForwardMain(pair.repo)).toEqual({ moved: false, changedPaths: [] });
     await fetchOrigin(pair.repo);
     const r = await fastForwardMain(pair.repo);
-    expect(r).toEqual({ moved: true, changedPaths: ["tools/scheduler/src/x.ts"] });
+    const after = git(pair.repo, "rev-parse", "HEAD").trim();
+    const before = git(pair.repo, "rev-parse", "HEAD~1").trim();
+    expect(r).toEqual({ moved: true, changedPaths: ["tools/scheduler/src/x.ts"], before, after, commits: [{ sha: after, changedPaths: ["tools/scheduler/src/x.ts"] }] });
     expect(schedulerChanged(r.changedPaths)).toBe(true);
     expect(schedulerChanged(["web/a.ts"])).toBe(false);
+  });
+  it("lists every newly reachable commit with its own paths, and both sides of a rename (spec 345 AC-1, AC-6)", async () => {
+    const pair = repoPair({ "tools/scheduler/src/old.ts": "export const a = 1;\n" });
+    const other = join(pair.root, "other");
+    git(pair.root, "clone", "-q", pair.origin, other);
+    mkdirSync(join(other, "docs"), { recursive: true });
+    git(other, "mv", "tools/scheduler/src/old.ts", "docs/moved.ts");
+    git(other, "commit", "-q", "-m", "one");
+    writeFileSync(join(other, "docs", "n.md"), "n\n");
+    git(other, "add", "-A");
+    git(other, "commit", "-q", "-m", "two");
+    git(other, "push", "-q", "origin", "main");
+    await fetchOrigin(pair.repo);
+    const r = await fastForwardMain(pair.repo);
+    expect(r.commits?.map((c) => c.changedPaths.sort())).toEqual([["docs/n.md"], ["docs/moved.ts", "tools/scheduler/src/old.ts"]]);
+    expect(r.changedPaths).toContain("tools/scheduler/src/old.ts");
+    expect(schedulerChanged(r.changedPaths)).toBe(true);
+  });
+  it("excludes only the scheduler's test subtree (spec 345 AC-1)", () => {
+    expect(schedulerChanged(["tools/scheduler/test/a.test.ts", "tools/scheduler/test/fixtures/x.json"])).toBe(false);
+    expect(schedulerChanged(["tools/scheduler/test/a.test.ts", "web/a.ts"])).toBe(false);
+    expect(schedulerChanged(["tools/scheduler/test/a.test.ts", "tools/scheduler/src/a.ts"])).toBe(true);
+    for (const p of ["tools/scheduler/new-thing", "tools/scheduler/package.json", "tools/scheduler/src/a.test.ts", "tools/scheduler/testing.ts", "agents/x/test/y.md"]) expect(schedulerChanged([p])).toBe(true);
+    expect(schedulerChanged(["schemas/a.json", "tools/hil/src/a.ts"])).toBe(false);
   });
   it("counts agents/ changes as scheduler changes, so stage and profile edits restart it (I6)", () => {
     expect(schedulerChanged(["agents/stages/review.yaml"])).toBe(true);

@@ -24,6 +24,15 @@ export interface ClosedPullRequest {
   merged_at: string | null;
 }
 
+/** Spec 345 AC-6: a pull request GitHub associates with a commit. */
+export interface CommitPullRequest {
+  number: number;
+  merged: boolean;
+  head_ref: string;
+  body: string;
+  labels: string[];
+}
+
 export interface CheckRun {
   name: string;
   id: number;
