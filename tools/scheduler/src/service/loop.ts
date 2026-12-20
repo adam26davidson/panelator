@@ -149,6 +149,11 @@ type DriveFn = (deps: DriverDeps, claim: Claim, isStopping: () => boolean) => Pr
 
 /** A claim whose next step applies a resume's answer or finishes an abandonment: only the driver finishes it, never liveness. */
 const carriesPending = (c: Claim): boolean => c.pendingEvent !== undefined || Boolean(c.pendingActions?.length);
+/** Spec 341 AC-5: how a report of pending work that keeps failing names it. */
+const pendingWork = (c: Claim): { what: string; where: string } => {
+  if (c.pendingEvent) return { what: `the ${c.pendingEvent.type} event`, where: `pending ${c.pendingEvent.type} event` };
+  return c.state.stage === "done" ? { what: "the end of a merged chain", where: "pending done actions" } : { what: "an abandonment", where: "pending abandonment actions" };
+};
 /** `liveness_expired` is valid only in a stage the chain is still working in. */
 const expirable = (c: Claim): boolean => !carriesPending(c) && !ENDED.includes(c.state.stage);
 
@@ -340,11 +345,11 @@ export class Scheduler {
     await writeClaim(d.paths, { ...claim, state });
     await writeLedger(d.paths, issue, ledgerOf(state));
     if (chainFailures?.count === MAX_CHAIN_FAILURES && carriesPending(claim)) {
-      const text = `Issue #${issue}: the scheduler failed ${MAX_CHAIN_FAILURES} times in a row finishing work it must not drop (${claim.pendingEvent ? `the ${claim.pendingEvent.type} event` : "an abandonment"}); it keeps retrying. Last error: ${error}`;
+      const text = `Issue #${issue}: the scheduler failed ${MAX_CHAIN_FAILURES} times in a row finishing work it must not drop (${pendingWork(claim).what}); it keeps retrying. Last error: ${error}`;
       d.serviceLog.write({ kind: "pending-work-failing", issue, failures: chainFailures.count, error });
       // CM3: a problem the system must be able to resolve: a finding, as well as the notification.
       await appendFindings(d.paths, { issue, stage: stuckStage(claim.state), run_id: "chain-error", timestamp: d.now().toISOString() }, [{
-        what: `pending work keeps failing: ${failureCause(chainFailures.last, null)}`, where: `issue #${issue}, ${claim.pendingEvent ? `pending ${claim.pendingEvent.type} event` : "pending abandonment actions"}`,
+        what: `pending work keeps failing: ${failureCause(chainFailures.last, null)}`, where: `issue #${issue}, ${pendingWork(claim).where}`,
         evidence: chainFailures.last, noticed_how: "scheduler chain error",
       }]);
       await d.notifier.notify({ issue, gate: "chain_error", label: "", text });
@@ -396,13 +401,12 @@ export class Scheduler {
       }]);
       if (carriesPending(claim)) {
         // C7, CM3: a claim carrying work it must not drop is never released; it is reported once, as #countFailure does.
-        const what = claim.pendingEvent ? `the ${claim.pendingEvent.type} event` : "an abandonment";
         d.serviceLog.write({ kind: "pending-work-failing", issue, failures: count, error: last });
         await appendFindings(d.paths, { issue, stage: stuckStage(claim.state), run_id: "chain-error", timestamp: now.toISOString() }, [{
-          what: `pending work keeps failing: ${failureCause(last, cause)}`, where: `issue #${issue}, ${claim.pendingEvent ? `pending ${claim.pendingEvent.type} event` : "pending abandonment actions"}`,
+          what: `pending work keeps failing: ${failureCause(last, cause)}`, where: `issue #${issue}, ${pendingWork(claim).where}`,
           evidence: last, noticed_how: "scheduler chain error",
         }]);
-        await d.notifier.notify({ issue, gate: "chain_error", label: "", text: `Issue #${issue}: a network outage past its 24-hour ceiling keeps the scheduler from finishing work it must not drop (${what}); it keeps retrying. Last error: ${outage.last}` });
+        await d.notifier.notify({ issue, gate: "chain_error", label: "", text: `Issue #${issue}: a network outage past its 24-hour ceiling keeps the scheduler from finishing work it must not drop (${pendingWork(claim).what}); it keeps retrying. Last error: ${outage.last}` });
       }
       return;
     }
