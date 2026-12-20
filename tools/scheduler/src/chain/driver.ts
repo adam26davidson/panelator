@@ -2328,7 +2328,8 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
       case "rebase_push": {
         const r = await rebasePush(deps, claim);
         if ("conflict" in r) claim.pendingEvent = { type: "rebase_conflict", detail: r.conflict };
-        else if ("moved_head" in r) claim.pendingEvent = { type: "head_moved", head_sha: r.moved_head };
+        // Spec 352 AC-5: every sender leaves the chain in verify, so the moved head is bound in the state here, saved with it.
+        else if ("moved_head" in r) claim.state = transition(claim.state, { type: "head_moved", head_sha: r.moved_head }).state;
         break;
       }
       case "rerun_hil":

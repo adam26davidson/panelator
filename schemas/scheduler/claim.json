@@ -743,12 +743,6 @@
         },
         {
           "type": "object",
-          "required": ["type", "head_sha"],
-          "additionalProperties": false,
-          "properties": { "type": { "const": "head_moved" }, "head_sha": { "type": "string" } }
-        },
-        {
-          "type": "object",
           "required": [
             "type",
             "error"
