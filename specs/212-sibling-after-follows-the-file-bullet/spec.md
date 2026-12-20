@@ -62,6 +62,8 @@ sibling by path (section 4 gives the reasons).
 
 ## 2. Out of scope
 
+> Amended by [359-waited-on-design-specs-record-their-issues](../359-waited-on-design-specs-record-their-issues/spec.md) AC-1: the nested numberless-spec case is now checked recursively; the scan fallback stays unchanged.
+
 - Accepting a slug in `after:` for a file sibling, in the check, the scan or
   the report. Section 4 says why the path stays the one form.
 - The children scan (`tools/scheduler/src/children/scan.ts`). Its handling of
@@ -103,7 +105,7 @@ sibling by path (section 4 gives the reasons).
   file sibling's slug, then the reference names the planned sibling and this
   criterion adds no error (spec 031 AC-2 already reports the planned bullet
   that was not replaced).
-- AC-2. **A spec bullet that a sibling waits on records its issue.** Given
+- AC-2. Amended by [359-waited-on-design-specs-record-their-issues](../359-waited-on-design-specs-record-their-issues/spec.md) AC-1: spec bullets recursively beneath a waited-on design also require their recorded issues, while design bullets themselves still need no number. **A spec bullet that a sibling waits on records its issue.** Given
   `D` lists `` - `specs/106-a/spec.md` `` with no `issue #<n>` in its text and
   a planned child `b` with `after: specs/106-a/spec.md`, then the check
   returns the error
@@ -138,7 +140,7 @@ sibling by path (section 4 gives the reasons).
   siblings' `after:` references from the slug to the spec's path and that the
   design-tree check requires `issue #<n>` on a spec bullet named by an
   `after:`.
-- AC-5. **Everything else is unchanged.** The other errors of
+- AC-5. Amended by [359-waited-on-design-specs-record-their-issues](../359-waited-on-design-specs-record-their-issues/spec.md) AC-3: the formerly accepted nested numberless-spec fixture now expects recursive diagnostics. **Everything else is unchanged.** The other errors of
   `checkDesignTree`, and `designTreeReport`, the parser and the children
   scan, are as before: given the existing cases of `design-tree.test.ts`,
   `spec.test.ts` and `children.test.ts`, they pass unchanged, except a case
@@ -209,6 +211,8 @@ implementation PR.
 No other file is changed by the implementation.
 
 ## 6. Verification
+
+> Amended by [359-waited-on-design-specs-record-their-issues](../359-waited-on-design-specs-record-their-issues/spec.md) AC-3: a numberless design bullet is accepted only when its waited-on subtree satisfies the recursive spec-bullet check.
 
 - `pnpm test` passes and `pnpm -F @panelator/scheduler typecheck` is clean,
   including in `design-tree.test.ts`:
