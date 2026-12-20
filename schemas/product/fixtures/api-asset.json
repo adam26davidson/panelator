@@ -1,0 +1,12 @@
+{
+  "id": "6f1c1c2e-5a0b-4f0e-9d52-0c7a4f7f2b11",
+  "name": "Rain loop",
+  "width": 320,
+  "height": 160,
+  "frames": 3,
+  "delays_ms": [
+    100
+  ],
+  "created_at": "2026-01-02T03:04:05Z",
+  "applied": true
+}

@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use panelator_wire::{MAX_MESSAGE_BYTES, MAX_PLACEMENTS};
+use panelator_wire::{BOARD_ASSET_BYTES, MAX_MESSAGE_BYTES, MAX_PLACEMENTS};
 
 fn read(relative: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
@@ -57,5 +57,24 @@ fn relay_max_down_range_top_equals_the_wires() {
     assert_eq!(
         found, MAX_MESSAGE_BYTES,
         "{file}: the range top is {found}, the wire's MAX_MESSAGE_BYTES is {MAX_MESSAGE_BYTES}"
+    );
+}
+
+#[test]
+fn a_boards_assets_fit_its_storage_partition() {
+    let file = "../../../firmware/partitions.csv";
+    let text = read(file);
+    let size = text
+        .lines()
+        .map(|l| l.split(',').map(str::trim).collect::<Vec<_>>())
+        .find(|columns| columns.first() == Some(&"storage"))
+        .and_then(|columns| {
+            let megabytes: u32 = columns.get(4)?.strip_suffix('M')?.parse().ok()?;
+            Some(megabytes * 1024 * 1024)
+        })
+        .unwrap_or_else(|| panic!("{file}: no storage row with a size in M"));
+    assert!(
+        BOARD_ASSET_BYTES + 524_288 <= size,
+        "{file}: the storage partition of {size} bytes does not hold {BOARD_ASSET_BYTES} and 524288"
     );
 }

@@ -22,6 +22,16 @@
     },
     {
       "expect": "accept",
+      "file": "api-asset-list.json",
+      "schema": "api-asset-list.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "api-asset.json",
+      "schema": "api-asset.schema.json"
+    },
+    {
+      "expect": "accept",
       "file": "api-board-list.json",
       "schema": "api-board-list.schema.json"
     },
@@ -134,6 +144,72 @@
       "expect": "accept",
       "file": "api-widget-list.json",
       "schema": "api-widget-list.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "asset-begin-bytes.cbor",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "asset-begin.cbor",
+      "expect": "accept",
+      "file": "asset-begin.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "asset-begin.json"
+    },
+    {
+      "expect": "accept",
+      "file": "asset-begin.json",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "error": "shape",
+      "expect": "reject",
+      "file": "asset-chunk-text.cbor",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "asset-chunk.cbor",
+      "expect": "accept",
+      "file": "asset-chunk.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "asset-chunk.json"
+    },
+    {
+      "expect": "accept",
+      "file": "asset-chunk.json",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "asset-drop-empty.cbor",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "asset-drop.cbor",
+      "expect": "accept",
+      "file": "asset-drop.cbor",
+      "schema": "backend-message.schema.json",
+      "value": "asset-drop.json"
+    },
+    {
+      "expect": "accept",
+      "file": "asset-drop.json",
+      "schema": "backend-message.schema.json"
+    },
+    {
+      "encoding": "asset-result.cbor",
+      "expect": "accept",
+      "file": "asset-result.cbor",
+      "schema": "board-message.schema.json",
+      "value": "asset-result.json"
+    },
+    {
+      "expect": "accept",
+      "file": "asset-result.json",
+      "schema": "board-message.schema.json"
     },
     {
       "error": "limit",
@@ -281,6 +357,36 @@
       "schema": "backend-message.schema.json"
     },
     {
+      "encoding": "hello-assets-empty.cbor",
+      "expect": "accept",
+      "file": "hello-assets-empty.cbor",
+      "schema": "board-message.schema.json",
+      "value": "hello-assets-empty.json"
+    },
+    {
+      "expect": "accept",
+      "file": "hello-assets-empty.json",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "error": "limit",
+      "expect": "reject",
+      "file": "hello-assets-twice.cbor",
+      "schema": "board-message.schema.json"
+    },
+    {
+      "encoding": "hello-assets.cbor",
+      "expect": "accept",
+      "file": "hello-assets.cbor",
+      "schema": "board-message.schema.json",
+      "value": "hello-assets.json"
+    },
+    {
+      "expect": "accept",
+      "file": "hello-assets.json",
+      "schema": "board-message.schema.json"
+    },
+    {
       "error": "shape",
       "expect": "reject",
       "file": "hello-without-panel.cbor",
@@ -297,6 +403,16 @@
       "expect": "accept",
       "file": "hello.json",
       "schema": "board-message.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "image-asset.json",
+      "schema": "image-asset.schema.json"
+    },
+    {
+      "expect": "accept",
+      "file": "image-frames.json",
+      "schema": "image-frames.schema.json"
     },
     {
       "error": "validate",

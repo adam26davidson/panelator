@@ -6,10 +6,13 @@ use ciborium::Value as Cbor;
 use serde_json::{Value, json};
 
 use crate::emit::{
-    BACKEND_MESSAGE_SCHEMA, BOARD_MESSAGE_SCHEMA, SCREEN_CONFIG_SCHEMA, WIDGET_MANIFEST_SCHEMA,
-    pretty,
+    API_ASSET_LIST_SCHEMA, API_ASSET_SCHEMA, BACKEND_MESSAGE_SCHEMA, BOARD_MESSAGE_SCHEMA,
+    IMAGE_ASSET_SCHEMA, IMAGE_FRAMES_SCHEMA, SCREEN_CONFIG_SCHEMA, WIDGET_MANIFEST_SCHEMA, pretty,
 };
+use crate::api::{Asset, AssetBudget, AssetList};
 use crate::{
+    AssetBegin, AssetChunk, AssetDrop, AssetOutcome, AssetResult, BOARD_ASSET_BYTES, Fit,
+    HeldAsset, ImageAsset, ImageFrames, MAX_ASSET_BYTES, frames_name,
     Auth, BackendMessage, BoardMessage, BoardPlacement, BoardScreen, Challenge, ClaimCode, Claimed,
     ConfigPush, Hello, LogLevel, LogLine, Panel, ScreenConfig, Time, WidgetError, WidgetErrorKind,
     WidgetLogs, WidgetManifest, WidgetRef, base64url, encode,
@@ -229,7 +232,144 @@ fn hello() -> BoardMessage {
             width: 128,
             height: 64,
         },
+        assets: None,
     })
+}
+
+/// The asset of the asset fixtures.
+const ASSET_ID: &str = "6f1c1c2e-5a0b-4f0e-9d52-0c7a4f7f2b11";
+
+fn asset_name() -> String {
+    frames_name(ASSET_ID, 64, 32, Fit::Cover)
+}
+
+fn hello_holding(assets: Vec<HeldAsset>) -> BoardMessage {
+    let BoardMessage::Hello(mut h) = hello() else {
+        unreachable!("a hello")
+    };
+    h.assets = Some(assets);
+    BoardMessage::Hello(h)
+}
+
+fn pair<M>(stem: &str, schema: &'static str, message: &M) -> [Fixture; 2]
+where
+    M: crate::RelayMessage,
+{
+    message_pair(stem, schema, pretty(message), encode(message))
+}
+
+/// The fixtures of spec 349 AC-4 and AC-20.
+#[allow(clippy::too_many_lines)] // One list of fixed values.
+fn asset_fixtures() -> Vec<Fixture> {
+    let held = HeldAsset {
+        name: asset_name(),
+        bytes: 6144,
+    };
+    let with_entries = hello_holding(vec![held.clone()]);
+    let empty = hello_holding(Vec::new());
+    let result = BoardMessage::AssetResult(AssetResult {
+        name: asset_name(),
+        result: AssetOutcome::NoSpace,
+    });
+    let begin = BackendMessage::AssetBegin(AssetBegin {
+        name: asset_name(),
+        width: 64,
+        height: 32,
+        frames: 2,
+        bytes: 12288,
+        sha256: base64url(&fixture_nonce()),
+    });
+    let chunk = BackendMessage::AssetChunk(AssetChunk {
+        offset: 16384,
+        data: vec![0, 1, 2, 250, 251, 252, 253],
+    });
+    let drop = BackendMessage::AssetDrop(AssetDrop {
+        names: vec![asset_name(), "old".into()],
+    });
+
+    let mut out = Vec::new();
+    out.extend(pair("hello-assets", BOARD_MESSAGE_SCHEMA, &with_entries));
+    out.extend(pair("hello-assets-empty", BOARD_MESSAGE_SCHEMA, &empty));
+    out.extend(pair("asset-result", BOARD_MESSAGE_SCHEMA, &result));
+    out.extend(pair("asset-begin", BACKEND_MESSAGE_SCHEMA, &begin));
+    out.extend(pair("asset-chunk", BACKEND_MESSAGE_SCHEMA, &chunk));
+    out.extend(pair("asset-drop", BACKEND_MESSAGE_SCHEMA, &drop));
+
+    let mut bad = cbor_value(&begin);
+    set_member(&mut bad, "bytes", Some(Cbor::from(12289)));
+    out.push(reject(
+        "asset-begin-bytes.cbor",
+        BACKEND_MESSAGE_SCHEMA,
+        "limit",
+        cbor_bytes(&bad),
+    ));
+    let mut bad = cbor_value(&chunk);
+    set_member(&mut bad, "data", Some(Cbor::Text("AAEC".into())));
+    out.push(reject(
+        "asset-chunk-text.cbor",
+        BACKEND_MESSAGE_SCHEMA,
+        "shape",
+        cbor_bytes(&bad),
+    ));
+    let mut bad = cbor_value(&drop);
+    set_member(&mut bad, "names", Some(Cbor::Array(Vec::new())));
+    out.push(reject(
+        "asset-drop-empty.cbor",
+        BACKEND_MESSAGE_SCHEMA,
+        "limit",
+        cbor_bytes(&bad),
+    ));
+    let twice = hello_holding(vec![held.clone(), held]);
+    out.push(reject(
+        "hello-assets-twice.cbor",
+        BOARD_MESSAGE_SCHEMA,
+        "limit",
+        encode(&twice),
+    ));
+
+    let asset = Asset {
+        id: ASSET_ID.into(),
+        name: "Rain loop".into(),
+        width: 320,
+        height: 160,
+        frames: 3,
+        delays_ms: vec![100],
+        created_at: "2026-01-02T03:04:05Z".into(),
+        applied: true,
+    };
+    out.push(accept_json("api-asset.json", API_ASSET_SCHEMA, pretty(&asset)));
+    out.push(accept_json(
+        "api-asset-list.json",
+        API_ASSET_LIST_SCHEMA,
+        pretty(&AssetList {
+            assets: vec![asset],
+            budget: AssetBudget {
+                asset_bytes: MAX_ASSET_BYTES,
+                board_bytes: BOARD_ASSET_BYTES,
+                used_bytes: 18432,
+            },
+        }),
+    ));
+    out.push(accept_json(
+        "image-asset.json",
+        IMAGE_ASSET_SCHEMA,
+        pretty(&ImageAsset {
+            asset: ASSET_ID.into(),
+            fit: Some(Fit::Cover),
+        }),
+    ));
+    out.push(accept_json(
+        "image-frames.json",
+        IMAGE_FRAMES_SCHEMA,
+        pretty(&ImageFrames {
+            name: asset_name(),
+            width: 64,
+            height: 32,
+            frames: 3,
+            delays_ms: vec![100, 200],
+        }),
+    ));
+    out
 }
 
 fn push(screen: BoardScreen) -> BackendMessage {
@@ -392,6 +532,7 @@ pub fn all() -> Vec<Fixture> {
     out.extend(report_fixtures());
     out.extend(identity_fixtures());
     out.extend(api_fixtures());
+    out.extend(asset_fixtures());
     out.sort_by(|a, b| a.file.cmp(&b.file));
     out
 }

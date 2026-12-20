@@ -59,6 +59,9 @@ def rows(fixtures):
             continue
         if entry["schema"] == BOARD and entry["file"].startswith(REPORT_PREFIXES):
             continue
+        # firmware-assets removes this exclusion when its decoder is built.
+        if entry["file"].startswith(("asset-", "hello-assets")):
+            continue
         result.append(entry)
     return result
 

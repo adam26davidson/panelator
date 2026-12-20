@@ -40,6 +40,28 @@ class Tables(unittest.TestCase):
             self.assertIn("fx_push_count = 1", out)
             self.assertIn("fx_hello_count = 0", out)
 
+    def test_asset_fixtures_are_left_out(self):
+        files = (("asset-chunk.cbor", "backend-message"), ("asset-result.cbor", "board-message"),
+                 ("hello-assets.cbor", "board-message"), ("hello.cbor", "board-message"),
+                 ("config-push.cbor", "backend-message"))
+        with tempfile.TemporaryDirectory() as d:
+            entries = []
+            for name, schema in files:
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(b"\xa0")
+                entry = {"file": name, "schema": schema + ".schema.json", "expect": "reject", "error": "shape"}
+                if name == "hello.cbor":
+                    entry = {"file": name, "schema": entry["schema"], "expect": "accept", "value": "hello.json"}
+                    with open(os.path.join(d, "hello.json"), "w") as f:
+                        json.dump({"type": "hello", "firmware_version": "1", "panel": {"width": 64, "height": 32}}, f)
+                entries.append(entry)
+            with open(os.path.join(d, "index.json"), "w") as f:
+                json.dump({"fixtures": entries}, f)
+            out = generate(d)
+        self.assertNotIn("asset", out)
+        self.assertIn("fx_push_count = 1", out)
+        self.assertIn("fx_hello_count = 1", out)
+
     def test_time_fixtures_are_rows_of_their_own_table(self):
         entries = []
         with tempfile.TemporaryDirectory() as d:

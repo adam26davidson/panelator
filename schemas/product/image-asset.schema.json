@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImageAsset",
+  "description": "An image as a stored screen config names it.",
+  "type": "object",
+  "properties": {
+    "asset": {
+      "description": "The upload's id: a UUID in its hyphenated lower-case form.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "fit": {
+      "description": "How it is fitted; absent means `contain`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Fit"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "asset"
+  ],
+  "$defs": {
+    "Fit": {
+      "description": "How a picture is fitted to a placement.",
+      "oneOf": [
+        {
+          "description": "The whole picture, centred, the rest black.",
+          "type": "string",
+          "const": "contain"
+        },
+        {
+          "description": "The centred part of the picture that fills the size.",
+          "type": "string",
+          "const": "cover"
+        },
+        {
+          "description": "The picture stretched to the size.",
+          "type": "string",
+          "const": "stretch"
+        }
+      ]
+    }
+  }
+}

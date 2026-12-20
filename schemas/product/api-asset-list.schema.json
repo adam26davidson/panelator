@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AssetList",
+  "description": "`GET /api/v0/boards/{board}/assets`: the board's uploads and its budget.",
+  "type": "object",
+  "properties": {
+    "assets": {
+      "description": "The assets, by name, then by creation.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Asset"
+      }
+    },
+    "budget": {
+      "description": "The board's budget.",
+      "$ref": "#/$defs/AssetBudget"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "assets",
+    "budget"
+  ],
+  "$defs": {
+    "Asset": {
+      "description": "An upload (spec 349 AC-20).",
+      "type": "object",
+      "properties": {
+        "applied": {
+          "description": "Whether the applied screen names it.",
+          "type": "boolean"
+        },
+        "created_at": {
+          "description": "When it was uploaded, RFC 3339 in UTC.",
+          "type": "string"
+        },
+        "delays_ms": {
+          "description": "Empty for one frame; otherwise frame `i` shows for `delays_ms[i mod length]` milliseconds.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint16",
+            "maximum": 60000,
+            "minimum": 20
+          },
+          "maxItems": 512
+        },
+        "frames": {
+          "description": "How many frames it has: 1 for a still image.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 512,
+          "minimum": 1
+        },
+        "height": {
+          "description": "The height of the picture.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 8192,
+          "minimum": 1
+        },
+        "id": {
+          "description": "The asset's id, a UUID.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name its owner gave it, 1 to 64 characters.",
+          "type": "string"
+        },
+        "width": {
+          "description": "The width of the picture, after a JPEG's orientation.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 8192,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "width",
+        "height",
+        "frames",
+        "delays_ms",
+        "created_at",
+        "applied"
+      ]
+    },
+    "AssetBudget": {
+      "description": "The limits of a board's frames and how much of them is used.",
+      "type": "object",
+      "properties": {
+        "asset_bytes": {
+          "description": "The most bytes of one asset's frames.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "board_bytes": {
+          "description": "The most bytes of a board's applied frames together.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "used_bytes": {
+          "description": "The bytes of the applied frames now.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "asset_bytes",
+        "board_bytes",
+        "used_bytes"
+      ]
+    }
+  }
+}

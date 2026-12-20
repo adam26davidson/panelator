@@ -14,6 +14,7 @@ fn hello() -> BoardMessage {
             width: 64,
             height: 32,
         },
+        assets: None,
     })
 }
 
@@ -146,6 +147,7 @@ fn error_kinds() {
         &BoardMessage::Hello(Hello {
             firmware_version: version.into(),
             panel: Panel { width, height: 1 },
+            assets: None,
         }),
     )) {
         Err(DecodeError::Limit(problems)) => {

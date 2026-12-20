@@ -149,6 +149,54 @@ pub struct WidgetList {
     pub widgets: Vec<WidgetManifest>,
 }
 
+/// An upload (spec 349 AC-20).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Asset {
+    /// The asset's id, a UUID.
+    pub id: String,
+    /// The name its owner gave it, 1 to 64 characters.
+    pub name: String,
+    /// The width of the picture, after a JPEG's orientation.
+    #[schemars(range(min = 1, max = 8192))]
+    pub width: u16,
+    /// The height of the picture.
+    #[schemars(range(min = 1, max = 8192))]
+    pub height: u16,
+    /// How many frames it has: 1 for a still image.
+    #[schemars(range(min = 1, max = 512))]
+    pub frames: u16,
+    /// Empty for one frame; otherwise frame `i` shows for `delays_ms[i mod length]` milliseconds.
+    #[schemars(length(max = 512), inner(range(min = 20, max = 60000)))]
+    pub delays_ms: Vec<u16>,
+    /// When it was uploaded, RFC 3339 in UTC.
+    pub created_at: String,
+    /// Whether the applied screen names it.
+    pub applied: bool,
+}
+
+/// `GET /api/v0/boards/{board}/assets`: the board's uploads and its budget.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetList {
+    /// The assets, by name, then by creation.
+    pub assets: Vec<Asset>,
+    /// The board's budget.
+    pub budget: AssetBudget,
+}
+
+/// The limits of a board's frames and how much of them is used.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetBudget {
+    /// The most bytes of one asset's frames.
+    pub asset_bytes: u32,
+    /// The most bytes of a board's applied frames together.
+    pub board_bytes: u32,
+    /// The bytes of the applied frames now.
+    pub used_bytes: u32,
+}
+
 /// `POST /api/v0/auth/email`: the address a sign-in link is asked for (spec 231 AC-5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -358,7 +406,8 @@ pub enum BoardLiveEvent {
 pub struct ApiError {
     /// The code: `bad_request`, `forbidden_origin`, `not_found`, `method_not_allowed`, `stale`,
     /// `name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid`,
-    /// `unavailable`, `unauthenticated`, `invalid_token` or `too_many_requests`.
+    /// `unavailable`, `unauthenticated`, `invalid_token`, `too_many_requests`, `library_full`,
+    /// `in_use` or `busy`.
     pub error: String,
     /// What went wrong, for a person.
     pub message: String,
