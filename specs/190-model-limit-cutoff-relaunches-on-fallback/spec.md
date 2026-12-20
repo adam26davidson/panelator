@@ -123,7 +123,7 @@ retry.
   until the blocking limit's reset, as before, and no `quota-fallback` is
   logged. Given the run's cost at or below `retry_cost_limit_usd`, then
   the in-run retry of spec 013 AC-9 runs, as before.
-- AC-5. **The decision is one function.** `retryDecision` in
+- AC-5. Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-4: a limited standard-tier run gives `postpone` without a fallback and `relaunch` above the cap, where it gave `none`. **The decision is one function.** `retryDecision` in
   `runner/retry.ts` returns a new kind `{ kind: "relaunch", model }` for
   a strong-tier, non-independent stage whose 429 is covered by the
   model-limit fallback (`modelLimitFallback` argument non-null) and whose
