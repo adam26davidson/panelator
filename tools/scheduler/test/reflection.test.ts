@@ -217,7 +217,7 @@ describe("reflection input (spec 028 AC-5)", () => {
     const second = { ...refusal, mergeable: true, message: "Base branch was modified", source: "merge_api" };
     await record(paths, "merge.refused", "2026-11-04T02:00:00.000Z", second, { issue: 7 });
     await record(paths, "merge.refused", "2026-11-04T01:00:00.000Z", refusal, { issue: 7 });
-    await record(paths, "review.result", "2026-11-04T01:00:00.000Z", { verdict: "approve", findings: 0, criteria_failed: [], independent: true, reviewer_model: "m", security: false }, { issue: 7 });
+    await recordBackfillEvent(paths, { kind: "review.result", at: "2026-11-04T01:00:00.000Z", issue: 7, payload: { verdict: "approve", findings: 0, security: false } });
     await record(paths, "review.result", "2026-11-04T03:00:00.000Z", { pr: 9, head_sha: "h", verdict: "approve", findings: 0, criteria_failed: [], independent: true, reviewer_model: "m", security: false }, { issue: 7 });
     const { openIndex } = await import("../src/events/index.ts");
     const db = openIndex(paths, { readOnly: true });
