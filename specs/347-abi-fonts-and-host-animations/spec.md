@@ -158,18 +158,24 @@ draw calls write (AC-4).
   accepted and 257 by 256 is refused.
 - AC-5. **The scroll.** `layer_scroll(vx, vy)` sets the speed in pixels a
   second (60 ticks), each clamped to -4096 to 4096. Positive is right and
-  down. At tick `t` the content's position on each axis, with side `c`, is
+  down. The two axes are independent: each has its own speed `v`, position
+  `P` and tick `T`. At tick `t` the content's position on an axis, with side
+  `c`, is
 
   ```
   n = (abs(v) * (t - T)) / 60
   p = (P + sign(v) * n) mod c        the result in 0 to c - 1
   ```
 
-  where `T` is the tick of the call that set the speed (0 in `pn_init`) and
-  `P` the position at `T` under the speed before it. The layer's pixel
+  where `T` is the tick of the call that last changed that axis's speed (0 in
+  `pn_init`) and `P` the position at `T` under the speed before it. The layer's
+  pixel
   `(i, j)` shows the content's pixel `((i - px) mod cw, (j - py) mod ch)`, so
-  the content wraps at its edges. A call with the (clamped) speed already in
-  force changes nothing. `(0, 0)` stops the content where it is. Drawing does
+  the content wraps at its edges. On an axis whose (clamped) speed is the one
+  already in force, a call changes nothing: `T` and `P` stay, also when the
+  other axis changes. Given `layer_scroll(30, 7)` in `pn_init` and
+  `layer_scroll(-30, 7)` at tick 10, then at tick 18 the content has moved 1
+  pixel right and 2 down. `(0, 0)` stops the content where it is. Drawing does
   not move it. The intermediates are 64-bit. Given `vx = -30` set in
   `pn_init`, then the content has moved 0 pixels at ticks 0 and 1, 1 at tick
   2 and 30 at tick 60, and a widget that repeats the call in every update
@@ -239,7 +245,9 @@ draw calls write (AC-4).
   | `conf-fade` | over `spike-image`: a fade out in 45 ticks and back in 30 from tick 60; a fade in from level 0 at opacity 128; a fade of a scrolling layer | 0, 1, 22, 44, 45, 59, 60, 61, 75, 89, 90 |
 
   The eleven scenes are in the golden test's list. The frames of the eight
-  existing scenes do not change.
+  existing scenes do not change. The document's list under "The conformance
+  profile" names the three new scenes and the modules `conf-text` and
+  `conf-motion` beside the existing ones, eleven scenes in all.
 - AC-13. **The cost, counted.** `panelator-test-host cost <scene> --modules
   <dir>` runs a scene and prints, for each placement, the calls of
   `pn_update`, and the largest fuel, number of glyphs and number of glyph
@@ -284,7 +292,8 @@ pixel. The table takes 0.2.
 
 ## 5. Interfaces and files
 
-- `docs/widget-abi.md`: AC-1 to AC-8, AC-10 and section 4's advice.
+- `docs/widget-abi.md`: AC-1 to AC-8, AC-10, AC-11 and AC-12 (the suite's
+  scenes and modules) and section 4's advice.
 - `sdk/conformance/fonts/`: AC-2 and AC-3.
 - `sdk/conformance/scenes/` and `sdk/conformance/golden/`: the three scenes
   of AC-12. `sdk/conformance/README.md`: the fonts, the scenes, the `cost`
@@ -326,12 +335,19 @@ widgets/.
 
 ## 6. Verification
 
-- `pnpm test` runs the tests named here in CI's required `test` check.
+- Three commands run the tests named here, each behind CI's required `test`
+  check: `sdk/rust/check.sh` the test host's and the SDK's (the golden tests,
+  the unit tests, the tests of the files and the `cost` test),
+  `backend/check.sh` the test `conformance_scene_configs`, and `pnpm test`
+  `web/simulator/src/abi.test.ts` and `tools/hil/test/firmware-wasm.test.ts`
+  (AC-10). `pnpm test` runs no Rust test.
 - Golden tests: the three new scenes (AC-12), and the eight existing ones
   with unchanged files (AC-7).
 - Unit tests of the test host, with small WAT modules: the bounds and the
   reset of AC-4; AC-5 at both signs, at the clamp, across a wrap, across a
-  change of speed and with a repeated call; AC-6's five values, the clamps,
+  change of speed, with a repeated call, and with a change of one axis at a
+  tick where the other has a remainder (AC-5's `(30, 7)` to `(-30, 7)`);
+  AC-6's five values, the clamps,
   `ticks <= 0`, a fade begun during another and a repeated call; AC-7's call
   count over 600 ticks; both refusals of AC-8.
 - Tests of the files: the hashes, the glyph counts and the widths of AC-2 and
