@@ -29,6 +29,8 @@ export const DEFAULT_BOUNDS: Bounds = { designRevisions: 2 };
 /** C7: releases for repeated chain errors; the next one abandons the issue. */
 export const MAX_CHAIN_ERRORS = 1;
 export const VERIFY_PENDING_MAX_H = 6;
+/** Spec 352 AC-4: recoveries from a refused merge that do not move the head, before the chain escalates. */
+export const MAX_UNMOVED_REFUSALS = 2;
 /** History (AC-7): each entry capped in length, the last entries kept. */
 export const HISTORY_ENTRY_MAX = 4000;
 export const HISTORY_MAX_ENTRIES = 20;
@@ -103,7 +105,7 @@ export function initialChainState(issue: number, specProblem: string | null = nu
     rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, askingAttempt: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
     pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false,
     chainFailures: null, chainErrors: 0, heldWork: [], checkRerun: null, unchangedWithoutVerdict: false, blocked: null, reserved: { spec: null, adr: null },
-    closedWork: [], droppedWork: [], correctionRefused: false,
+    closedWork: [], droppedWork: [], correctionRefused: false, approvals: null, refusal: null,
     ...(ledger ? seedFromLedger(ledger, issue, specProblem, designProblem) : {}),
   };
 }
@@ -205,6 +207,8 @@ function run(state: ChainState, stage: AgentStageName, extra: Partial<Extract<Ac
   const attempt = patch.attempt ?? 1;
   // Spec 169 AC-3: only the timeout rerun's patch carries the count; every other start of a run begins at 0.
   const next: ChainState = { ...state, ...patch, stage, attempt, resumeStage: null, timeoutRetries: patch.timeoutRetries ?? 0 };
+  // Spec 352 AC-4, AC-5: a fix ends the refusal episode and its approvals, whatever head it returns.
+  if (stage === "fix") Object.assign(next, { approvals: null, refusal: null });
   // Maintainer direction 2026-11-22: while a rescue is in effect on this branch, every fix round is a rescue run (the rescue model).
   if (stage === "fix" && rescueActive(next)) next.rescueRun = true;
   return { state: next, actions: [{ type: "run_stage", stage, attempt, ...extra }] };
@@ -693,6 +697,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
     }
     case "review": {
       const r = event.result;
+      if (r.verdict !== "approve" || (r.findings_on_pr.length > 0 && (state.sensitive || event.sensitive === true))) state = { ...state, approvals: null };
       if (r.verdict === "escalate") {
         // Section 4: the follow-up row comes first (T-minor 2); then kind other is a bound hit with a rescue fix (AC-8).
         if (r.escalation && isFollowUp(state, r.escalation)) return ask(state, "review", r.escalation);
@@ -707,9 +712,10 @@ function stageOk(state: ChainState, event: StageOk): Step {
       // AC-9: findings from either review on a sensitive diff go through the fix loop; the next round runs both reviews again.
       if (sensitive && r.findings_on_pr.length > 0) return toFix(note({ ...s, securityPass: false }, text), text);
       if (r.verdict !== "approve") return toFix(note({ ...s, securityPass: false }, text), text);
+      const approved = withApproval(s, s.securityPass || event.security ? "security" : "normal");
       // C5: on a sensitive diff the normal review's approval is followed by the security review; both must approve.
-      if (sensitive && !s.securityPass && !event.security) return run({ ...s, securityPass: true }, "review", { profile: "security" });
-      return { state: { ...s, stage: "merge", securityPass: false }, actions: [{ type: "merge" }] };
+      if (sensitive && !s.securityPass && !event.security) return run({ ...approved, securityPass: true }, "review", { profile: "security" });
+      return { state: { ...approved, stage: "merge", securityPass: false }, actions: [{ type: "merge" }] };
     }
     case "spec": {
       const r = event.result;
@@ -779,17 +785,68 @@ function stageOk(state: ChainState, event: StageOk): Step {
 }
 
 /**
- * Maintainer direction 2026-11-22: a PR GitHub will not merge is mostly one that main moved under after its approval. It is
- * rebased and pushed, then verified again (spec 097's route): a real conflict comes back as `rebase_conflict` and spends the
- * conflict budget, never a fix. Each time counts one conflict round, so a PR that stays unmergeable reaches the cap and escalates.
+ * Maintainer direction 2026-11-22, spec 352: a PR GitHub will not merge is mostly one that main moved under after its
+ * approval. The next step rebases it (`refusal_rebased` or `rebase_conflict`), and that outcome decides the route: nothing
+ * is counted against the conflict budget, and no approval is dropped, before it is known.
  */
-function notMergeable(state: ChainState, detail: string): Step {
-  const s = note({ ...state, conflictRounds: state.conflictRounds + 1 }, `merge: PR not mergeable:\n${detail}`);
-  if (s.conflictRounds >= MAX_CONFLICT_ROUNDS) return escalate(s, "fix", `conflict round limit reached (${s.conflictRounds} conflict rounds): PR not mergeable`, `PR not mergeable:\n${detail}`);
+function notMergeable(state: ChainState, event: Extract<ChainEvent, { type: "merge_result" }>): Step {
+  const detail = event.detail ?? "";
+  const pr = state.pr;
+  const prior = state.refusal && state.refusal.pr === pr?.number && state.refusal.head_sha === pr?.head_sha ? state.refusal : null;
+  const s = note(state, `merge: PR not mergeable:\n${detail}`);
   return {
-    state: { ...s, stage: "verify", attempt: 1, pendingSince: null, checkRerun: null, unchangedWithoutVerdict: false, securityPass: false },
-    actions: [{ type: "rebase_push" }, { type: "verify" }],
+    state: {
+      ...s, stage: "verify", attempt: 1, pendingSince: null, checkRerun: null, unchangedWithoutVerdict: false, securityPass: false,
+      refusal: {
+        phase: "recovering", pr: pr?.number ?? 0, head_sha: pr?.head_sha ?? "", main_sha: event.main_sha ?? null,
+        mergeable_state: event.mergeable_state ?? detail, detail, count: prior?.count ?? 0, since: prior?.since ?? null, next_poll_at: null,
+      },
+    },
+    actions: [{ type: "verify" }],
   };
+}
+
+/** Spec 352 AC-4: the refusals that rebasing cannot clear go to the stuck-fix ladder. */
+function refusalStuck(state: ChainState, why: string): Step {
+  const r = state.refusal!;
+  const input = `GitHub refuses to merge PR #${r.pr} at head ${r.head_sha}, and rebasing onto origin/main (${r.main_sha ?? "unknown"}) does not move it.\nmergeable_state: ${r.mergeable_state}\nRefusal: ${r.detail}\nFind what keeps the PR from merging and fix it if the cause is in this repository; otherwise change nothing and say so.`;
+  return escalate({ ...state, approvals: null, refusal: null }, "fix", `merge refused: ${why}: ${r.detail}`, input);
+}
+
+/** Spec 352 AC-2: the rebase outcome, not the refusal, decides the route. */
+function refusalRebased(state: ChainState, event: Extract<ChainEvent, { type: "refusal_rebased" }>): Step {
+  const r = state.refusal!;
+  if (event.after !== r.head_sha) {
+    // A new head: verify and fresh reviews. The scheduler's own rebase spends a conflict round, as before.
+    const rounds = state.conflictRounds + (event.before !== event.after ? 1 : 0);
+    const s: ChainState = { ...state, conflictRounds: rounds, pr: { ...state.pr!, head_sha: event.after }, approvals: null, refusal: null };
+    if (rounds >= MAX_CONFLICT_ROUNDS) return escalate(s, "fix", `conflict round limit reached (${rounds} conflict rounds): PR not mergeable`, `PR not mergeable:\n${r.detail}`);
+    return { state: s, actions: [{ type: "verify" }] };
+  }
+  const refusal = {
+    ...r, phase: "waiting" as const, main_sha: event.main_sha, count: r.count + 1, since: r.since ?? event.at,
+    next_poll_at: new Date(Date.parse(event.at) + PENDING_WAIT_S * 1000).toISOString(),
+  };
+  if (refusal.count >= MAX_UNMOVED_REFUSALS) return refusalStuck({ ...state, refusal }, `${refusal.count} times with the head unchanged`);
+  return { state: { ...state, refusal }, actions: [{ type: "wait", seconds: PENDING_WAIT_S }] };
+}
+
+/** Spec 352 AC-3, AC-4: the wait ends on a changed head, main or mergeable_state, or at the time bound. */
+function refusalPoll(state: ChainState, event: Extract<ChainEvent, { type: "refusal_poll" }>): Step {
+  const r = state.refusal!;
+  if (event.merged) return { state: { ...state, stage: "merge" }, actions: [{ type: "merge" }] };
+  if (event.head_sha !== r.head_sha) return headMoved(state, event.head_sha);
+  if (event.main_sha !== r.main_sha) return { state: { ...state, refusal: { ...r, phase: "recovering", main_sha: event.main_sha, next_poll_at: null } }, actions: [{ type: "verify" }] };
+  if (event.mergeable_state !== r.mergeable_state) return { state: { ...state, refusal: { ...r, phase: "retry", mergeable_state: event.mergeable_state, next_poll_at: null } }, actions: [{ type: "verify" }] };
+  if (Date.parse(event.at) - Date.parse(r.since!) - (event.downtime_ms ?? 0) >= VERIFY_PENDING_MAX_H * 3_600_000) {
+    return refusalStuck(state, `nothing changed for ${VERIFY_PENDING_MAX_H} hours`);
+  }
+  const next_poll_at = new Date(Date.parse(event.at) + PENDING_WAIT_S * 1000).toISOString();
+  return { state: { ...state, refusal: { ...r, next_poll_at } }, actions: [{ type: "wait", seconds: PENDING_WAIT_S }] };
+}
+
+function headMoved(state: ChainState, head_sha: string): Step {
+  return { state: { ...state, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false, pendingSince: null, approvals: null, refusal: null, pr: { ...state.pr!, head_sha } }, actions: [{ type: "verify" }] };
 }
 
 /** The name and entry of the latest failed-check history entry (spec 056 AC-2), or nulls. */
@@ -934,7 +991,22 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
     }
     return toFix(note(moved, checkFailureEntry(log)), `A required check failed:\n${log}`);
   }
+  // Spec 352 AC-1: after a refused merge, approvals of this head that cover it are not asked for again.
+  if (moved.refusal && approvalsCover(moved)) return { state: { ...moved, stage: "merge" }, actions: [{ type: "merge" }] };
   return run(moved, "review", reviewProfile(moved));
+}
+
+/** Spec 352 AC-1: adds a completed, successful review of the active head to its evidence. */
+function withApproval(state: ChainState, which: "normal" | "security"): ChainState {
+  const pr = state.pr;
+  if (!pr) return state;
+  const prior = state.approvals?.pr === pr.number && state.approvals.head_sha === pr.head_sha ? state.approvals : null;
+  return { ...state, approvals: { pr: pr.number, head_sha: pr.head_sha, normal: prior?.normal ?? false, security: prior?.security ?? false, [which]: true } };
+}
+
+function approvalsCover(s: ChainState): boolean {
+  const a = s.approvals;
+  return !!a && a.pr === s.pr?.number && a.head_sha === s.pr.head_sha && a.normal && (!s.sensitive || a.security);
 }
 
 type PostMergeGate = NonNullable<Extract<ChainEvent, { type: "merge_result" }>["specGate"]>;
@@ -1115,7 +1187,20 @@ function chainError(state: ChainState, error: string): Step {
   return releaseClaim({ ...s, chainErrors: s.chainErrors + 1 }, "after repeated scheduler errors", text, "chain_error", "chain error", [finding]);
 }
 
+/** Spec 352 AC-5: approvals and a refusal episode never outlive the PR and head they were made on. */
+function keyed(state: ChainState): ChainState {
+  const off = (e: { pr: number; head_sha: string } | null | undefined) => !!e && (e.pr !== state.pr?.number || e.head_sha !== state.pr.head_sha);
+  return off(state.approvals) || off(state.refusal)
+    ? { ...state, approvals: off(state.approvals) ? null : state.approvals, refusal: off(state.refusal) ? null : state.refusal }
+    : state;
+}
+
 export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAULT_BOUNDS):Step {
+ const step=routed(state,event,bounds);
+ return {...step,state:keyed(step.state)};
+}
+
+function routed(state:ChainState,event:ChainEvent,bounds:Bounds):Step {
  // Spec 313 AC-2: a postponed turn is no failed turn; the ordinary rule waits, and the state keeps the conversation.
  if(state.conversation&&(event.type==='stage_ok'||(event.type==='stage_failed'&&!event.postpone))){
   const c=state.conversation;
@@ -1153,6 +1238,8 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
   }
   if (event.type === "rebase_conflict") {
     if (!["plan", "implement", "review", "fix", "verify", "merge"].includes(state.stage)) invalid(state, event);
+    // Spec 352 AC-2: a refused merge whose rebase conflicts spends the refusal's conflict round too, as it always has.
+    if (state.refusal?.phase === "recovering") state = { ...state, conflictRounds: state.conflictRounds + 1, approvals: null, refusal: null };
     // Spec 024 AC-5: the entry the escalation record explains itself with; the fix input alone is overwritten by the next.
     const noted = note(state, `origin/main conflicted before ${state.stage}, on head ${state.pr?.head_sha ?? "(no PR)"}:\n${event.detail}`);
     // Spec 097 AC-2: raised from verify, the pending window ends; the fix's head gets a new one.
@@ -1246,6 +1333,8 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       break;
     case "verify":
       if (event.type === "checks") return verifyChecks(state, event, bounds);
+      if (event.type === "refusal_rebased" && state.refusal?.phase === "recovering") return refusalRebased(state, event);
+      if (event.type === "refusal_poll" && state.refusal?.phase === "waiting") return refusalPoll(state, event);
       break;
     case "merge":
       if (event.type === "merge_result") {
@@ -1257,9 +1346,9 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
           if (state.track === "design") return designMerged(merged, gate, bounds);
           return { state: { ...merged, stage: "done", pendingAnswer: null, heldWork: [] }, actions: [{ type: "ensure_closed" }, { type: "label", add: [], remove: [CLAIM_LABEL] }, { type: "done" }] };
         }
-        return notMergeable(state, event.detail ?? "");
+        return notMergeable(state, event);
       }
-      if (event.type === "head_moved") return { state: { ...state, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false, pr: { ...state.pr!, head_sha: event.head_sha } }, actions: [{ type: "verify" }] };
+      if (event.type === "head_moved") return headMoved(state, event.head_sha);
       break;
     case "paused":
       if (event.type === "answered") return answered(state, event);

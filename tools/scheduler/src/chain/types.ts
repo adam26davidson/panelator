@@ -16,7 +16,31 @@ export type BlockCondition =
   /** Spec 070 AC-5: the test board is bricked or absent. */
   | { kind: "board"; main_sha: string };
 
+/** Spec 352 AC-1: the reviews that approved one head of one PR. */
+export interface Approvals { pr: number; head_sha: string; normal: boolean; security: boolean }
+
+/**
+ * Spec 352: one episode of merge refusals on a PR's head. `recovering`: the next step rebases; `waiting`: it polls for a
+ * changed observation; `retry`: verify, and a merge attempt, are under way. `count` is the recoveries that did not move
+ * the head, and `since` the first of them.
+ */
+export interface Refusal {
+  phase: "recovering" | "waiting" | "retry";
+  pr: number;
+  head_sha: string;
+  /** The observation a changed one is compared with. */
+  main_sha: string | null;
+  mergeable_state: string;
+  detail: string;
+  count: number;
+  since: string | null;
+  next_poll_at: string | null;
+}
+
 export interface ChainState {
+  /** Spec 352: absent in a claim written before it. */
+  approvals?: Approvals | null;
+  refusal?: Refusal | null;
   resumeSession?:import('../state/paused.ts').AskingSession|null;
   conversation?: {asking:Exclude<AskingStage,'verify'>;retried:boolean;next:ChainState;actions:Action[]}|null;
   decision?:string|null;
@@ -169,8 +193,12 @@ export type ChainEvent =
       /** Spec 100 AC-7: on a pending result, the downtime (scheduler not running or paused) between `pendingSince` and `at`, which the six-hour bound does not count. */
       downtime_ms?: number }
   /** `specGate`: on the spec and design tracks, spec-present and the UI-design gate run again on origin/main after the merge (AC-4). */
-  | { type: "merge_result"; status: "merged" | "not_mergeable"; detail?: string; specGate?: { ok: true } | { ok: false; gate: "spec-present" | "ui-design"; reason: string; /** Spec 031 AC-9: the spec directory holds a README.md on main. */ specDirReadme?: boolean; /** Spec 031 AC-9: the merged diff changed a design under docs/designs/ listing at least two children; its path is in `design`. */ designTouched?: boolean; design?: string } }
+  | { type: "merge_result"; status: "merged" | "not_mergeable"; detail?: string; /** Spec 352: the observation a refusal was made on. */ main_sha?: string; mergeable_state?: string; specGate?: { ok: true } | { ok: false; gate: "spec-present" | "ui-design"; reason: string; /** Spec 031 AC-9: the spec directory holds a README.md on main. */ specDirReadme?: boolean; /** Spec 031 AC-9: the merged diff changed a design under docs/designs/ listing at least two children; its path is in `design`. */ designTouched?: boolean; design?: string } }
   | { type: "rebase_conflict"; detail: string }
+  /** Spec 352 AC-2: what the rebase after a refused merge did: the worktree's head before and after, and the origin/main used. */
+  | { type: "refusal_rebased"; before: string; after: string; main_sha: string; at: string }
+  /** Spec 352 AC-3: one poll of a chain waiting on a refused merge; `downtime_ms` as for `checks`, since the episode began. */
+  | { type: "refusal_poll"; head_sha: string; main_sha: string; mergeable_state: string; merged: boolean; at: string; downtime_ms?: number }
   /** Spec 024: before a conflict-pending fix runs, the driver found origin/main no longer conflicts with the head. Valid only in that fix. */
   | { type: "conflict_gone" }
   /** The PR head moved after verify and review; valid only in stage merge, which goes back to verify. */
