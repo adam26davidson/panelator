@@ -5,11 +5,14 @@ bottleneck). Amends
 [001-scheduler-core](../001-scheduler-core/spec.md) AC-25 (what follows a
 standard-tier run's limit, AC-4 here);
 [013-quota-planning](../013-quota-planning/spec.md) section 2 and AC-2 (the
-OpenAI limit message and its key, AC-2 and AC-3 here);
-[015-chain-keeps-its-work](../015-chain-keeps-its-work/spec.md) AC-8 and
-AC-13 (the alarm and the ceiling for a run that did not start, AC-7 here);
+OpenAI limit message and its key, AC-2 and AC-3 here) and AC-5 (the wait of a
+limited standard-tier stage, AC-4 here);
+[015-chain-keeps-its-work](../015-chain-keeps-its-work/spec.md) AC-4 (the
+cause `HARNESS_START`, AC-6 here), AC-8 and AC-13 (the alarm and the ceiling
+for a run that did not start, AC-7 here);
 [092-chain-stage-waits-out-network-outage](../092-chain-stage-waits-out-network-outage/spec.md)
-AC-4 (a run that did not start is not a failed stage, AC-6 here); and
+AC-4 (a run that did not start is not a failed stage, AC-6 here) and AC-5 (the
+ceiling does not apply to it, AC-7 here); and
 [190-model-limit-cutoff-relaunches-on-fallback](../190-model-limit-cutoff-relaunches-on-fallback/spec.md)
 AC-5 (`retryDecision` for a standard-tier stage, AC-4 here). All five are
 built (issues #24, #29, #35, #189 and #400 are closed, and spec 001 is the
@@ -192,9 +195,11 @@ a reason.
 
   The check comes after the host-refused and the transient checks, on a
   first run and on a fallback run. So a spawn error that names a transient
-  cause, such as `ENOSPC`, keeps that cause and its handling. The loop then
-  waits as spec 015 AC-5 says (60 s, doubling to 30 minutes), and the same
-  attempt runs again.
+  cause, such as `ENOSPC`, keeps that cause, with its label and its alarm.
+  Whatever the cause, the rejection's error carries a mark that its run never
+  started, set from the outcome's field and not from any message, which AC-7
+  reads. The loop then waits as spec 015 AC-5 says (60 s, doubling to 30
+  minutes), and the same attempt runs again.
 
 - AC-7. **Such an outage is reported, and never counted.** Given a claim
   whose runs keep failing to start, then:
@@ -203,11 +208,14 @@ a reason.
     the chain`, its notification says for how long the chain's runs have not
     started, gives the last error and names no network, and its
     `infra_alarm` has kind `harness_start_outage`;
-  - the 24-hour ceiling of spec 015 AC-13 does not apply to a failure with
-    this cause: it adds nothing to `chainFailures`, the ledger or
-    `outage.past_ceiling`, so it never leads to a `chain_error` release or
-    to abandonment, and the claim keeps retrying every 30 minutes. A failure
-    with any other cause in the same outage is judged by AC-13 as before.
+  - the 24-hour ceiling of spec 015 AC-13 does not apply to the failure of a
+    run that never started, whatever its cause (`ENOSPC` and every other
+    transient cause included): it adds nothing to `chainFailures`, the ledger
+    or `outage.past_ceiling`, and leaves what `outage.past_ceiling` and
+    `outage.ceiling` already record. So it never leads to a `chain_error`
+    release or to abandonment, and the claim keeps retrying at spec 015
+    AC-5's backoff. A failure of anything that did start, in the same outage,
+    is judged by AC-13 as before.
 
   *(agent's call: the ceiling turns an endless deterministic failure into
   abandonment, which the issue rules out for a run that says nothing about
@@ -242,7 +250,8 @@ The implementation may change only:
 - `tools/scheduler/src/runner/run.ts`: the outcome's field for a run that
   never started (AC-6).
 - `tools/scheduler/src/chain/driver.ts`: the standard tier's postponements
-  (AC-4), the hold (AC-5), the check for a run that never started (AC-6).
+  (AC-4), the hold (AC-5), the check for a run that never started and the
+  mark on its rejection (AC-6).
 - `tools/scheduler/src/chain/transient.ts`: the label `HARNESS_START`
   (AC-6).
 - `tools/scheduler/src/service/loop.ts`: the alarm's texts and kind, and the
@@ -300,9 +309,11 @@ Tests that `pnpm test` runs, so CI's required `test` check carries them:
   neither abandoned nor its PR closed, and merges once a later run approves;
   an implement run that never starts twice and then succeeds shows `attempt`
   1, no rescue and one outage that ended.
-- A loop test of an outage with cause `HARNESS_START` older than 24 hours:
-  no chain failure, no release, one alarm; and the same claim with a network
-  cause still counts past the ceiling.
+- Loop tests of an outage of runs that never started, older than 24 hours,
+  with the host probe passing, one with cause `HARNESS_START` and one with
+  cause `ENOSPC`: however many failures past the ceiling, no chain failure,
+  no release, one alarm; and the same claim with a network failure of a run
+  that did start still counts past the ceiling.
 
 The implement stage runs these test files while it works, then
 `pnpm test:affected` once, and reports the mode it chose. The review judges

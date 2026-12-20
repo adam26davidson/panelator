@@ -146,7 +146,7 @@ claim is the record of its consecutive transient failures.
 
 ### Transient infrastructure failures (#29)
 
-- AC-4. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-2: the code `HARNESS_AUTH` is a transient cause too. Amended by [059-full-disk-postpones-runs](../059-full-disk-postpones-runs/spec.md) AC-1: the code `ENOSPC` and the message "No space left on device" are transient causes too. **Classification.** `transientCause(error)` returns a short label
+- AC-4. Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-6: the code `HARNESS_START` is a transient cause too. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-2: the code `HARNESS_AUTH` is a transient cause too. Amended by [059-full-disk-postpones-runs](../059-full-disk-postpones-runs/spec.md) AC-1: the code `ENOSPC` and the message "No space left on device" are transient causes too. **Classification.** `transientCause(error)` returns a short label
   for a transient error (the code, `HTTP <status>` or the matched git
   message) and `null` for a genuine one, looking through `cause` up to five
   levels deep. Tests cover each class with a mocked error: Node's DNS error
@@ -229,7 +229,7 @@ claim is the record of its consecutive transient failures.
   - the same chain with a genuine error thrown three times: `chain_error`
     and a release, as today, with implement run once and its recorded
     result re-checked twice.
-- AC-13. Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-7: a failure with the cause `HARNESS_START` is never counted past the ceiling. Amended by [341-done-chain-closes-its-issue](../341-done-chain-closes-its-issue/spec.md) AC-4 and AC-5: the remaining actions of a chain that ends `done` are also work the claim must not drop, and the finding and the notification name them. Amended by [100-host-outage-pauses-scheduler](../100-host-outage-pauses-scheduler/spec.md) AC-2 and AC-8: a failure the host probe refuses is not recorded on the outage, the outage's age is its active age, and the finding names the passing probe. **An outage has a ceiling.** Given an outage whose `since` is 24
+- AC-13. Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-7: a failure of a run that never started is never counted past the ceiling, whatever its cause. Amended by [341-done-chain-closes-its-issue](../341-done-chain-closes-its-issue/spec.md) AC-4 and AC-5: the remaining actions of a chain that ends `done` are also work the claim must not drop, and the finding and the notification name them. Amended by [100-host-outage-pauses-scheduler](../100-host-outage-pauses-scheduler/spec.md) AC-2 and AC-8: a failure the host probe refuses is not recorded on the outage, the outage's age is its active age, and the finding names the passing probe. **An outage has a ceiling.** Given an outage whose `since` is 24
   hours or more (`OUTAGE_CEILING_MS`) before a transient failure, then the
   failure is recorded in `outage.past_ceiling: { since, failures }`. The
   outage's age is wall-clock time and counts a laptop asleep, so failures
