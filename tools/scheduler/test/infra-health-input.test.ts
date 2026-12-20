@@ -500,6 +500,13 @@ it("tells infra health what a harness_auth_outage alarm is (spec 311 AC-5)", () 
   );
 });
 
+it("tells infra health what a harness_start_outage alarm is (spec 344 AC-8)", () => {
+  const definition = readFileSync(join(agentsDir, "standing", "infra-health.md"), "utf8").replace(/\s+/g, " ");
+  expect(definition).toContain(
+    "- An `infra_alarm` of kind `harness_start_outage`: the outage alarm of one chain (`issue`) whose runs could not be started. The maintainer has been told and a finding is filed. An outage that continues past that alarm is a finding, not an action.",
+  );
+});
+
 it("carries the last 24 hours' tick gaps and idle windows (spec 342 AC-8)", async () => {
   const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-gaps-")));
   await ensureStateDirs(paths);
