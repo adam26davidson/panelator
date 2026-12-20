@@ -116,7 +116,9 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
    const blocked=blockedUntil!==undefined||!!waitsFor?.length;
    if(waitsFor?.length)row.blocked_by=waitsFor;
    if(blockedUntil!==undefined)row.blocked_until=blockedUntil;
-   const existing=(await openBotIssues()).find(i=>i.author===d.botLogin&&findingMarkerOf(dec.ref).test(i.body));
+   // Only an issue no row for this ref names is taken over, left by a batch that stopped before its row. A recorded one
+   // belongs to an earlier, finished decision, and an abandoned issue's ref is decided again (spec 333 AC-1 to AC-6).
+   const existing=(await openBotIssues()).find(i=>i.author===d.botLogin&&findingMarkerOf(dec.ref).test(i.body)&&!triage.some(t=>t.ref===dec.ref&&t.issue===i.number));
    if(existing) {
     // A crash between the create and the comment: the issue carries `blocked` but not what it waits for (spec 066 AC-5, spec 135).
     if(dec.issue?.blocked_by!==undefined||dec.issue?.blocked_until!==undefined) {
