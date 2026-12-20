@@ -259,7 +259,7 @@ signed-in request* carries a session cookie that AC-11 accepts.
   `backend/crates/server/README.md` says so beside `--allowed-origin` and
   the session cookie.
 
-- AC-12. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-9: a signed-in account reads and changes only the boards it owns, and the warning says anyone who reaches the address can create an account and claim a board whose code they can see. **The API behind a session.** Given a request to any path under
+- AC-12. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-8: on the upload route the session and the board's owner are checked after the origin rule and before the body is read, so a request without a session is answered 401, not 413. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-9: a signed-in account reads and changes only the boards it owns, and the warning says anyone who reaches the address can create an account and claim a board whose code they can see. **The API behind a session.** Given a request to any path under
   `/api/v0/` other than those under `/api/v0/auth/`, when it is not a
   signed-in request, then it is answered `unauthenticated` 401 and nothing
   is read or changed; the origin rule, 415 and 413 of spec 217 AC-7 come
@@ -296,7 +296,7 @@ signed-in request* carries a session cookie that AC-11 accepts.
   is held to delete-account by it, or adds its own deletion to the same
   transaction and a test of it.
 
-- AC-15. **Minimal retention.** Every hour, and once at start, the backend
+- AC-15. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-7: the sweep also deletes the stored files due for deletion. **Minimal retention.** Every hour, and once at start, the backend
   deletes sessions past `expires_at`, login links made over one hour ago and
   attempts past `expires_at`. Nothing else about a sign-in is kept: no log
   line holds an address (except AC-6's), a token, a state, a code or a

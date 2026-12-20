@@ -198,7 +198,7 @@ connection has passed AC-5 and is open. *A signed-in request* is spec 231's.
   given a key already connected, when a second connection with it passes
   this criterion, then the earlier connection is closed with 4001.
 
-- AC-6. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-9: after these frames the board is also sent `time`. **What a board is sent after its key.** Given a board passes AC-5,
+- AC-6. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-16: the assets the board lacks come before the config push. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-9: after these frames the board is also sent `time`. **What a board is sent after its key.** Given a board passes AC-5,
   then, as its first frames after the challenge:
   - unclaimed: one `claim_code` with a code of AC-7;
   - claimed: one `claimed` with the board's name, then the config push of
@@ -246,7 +246,7 @@ connection has passed AC-5 and is open. *A signed-in request* is spec 231's.
   claim any board whose code they can see; `backend/crates/server/README.md`
   says the same.
 
-- AC-10. **Factory reset from the web.** Given a signed-in
+- AC-10. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-19: the board's uploads and transcoded frames are removed too. **Factory reset from the web.** Given a signed-in
   `POST /api/v0/boards/{board}/factory-reset` (no body) for a board the
   account owns, then in one transaction the board's key is put in
   `released_keys` (`released_at` now) and the board's row is deleted, with
@@ -265,7 +265,7 @@ connection has passed AC-5 and is open. *A signed-in request* is spec 231's.
   key is never claimed twice without a release in between: a claimed
   board is sent no code.
 
-- AC-12. **Delete-account releases the account's boards.** Given a
+- AC-12. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-19: the boards' uploads and transcoded frames are removed too. **Delete-account releases the account's boards.** Given a
   signed-in `DELETE /api/v0/account` (spec 231 AC-14), then in the same
   transaction every board of the account is released as in AC-10 (keys into
   `released_keys`, rows deleted with their screens and applied screens),
