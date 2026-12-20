@@ -139,6 +139,42 @@ were made in #1336's work, not repeated for this pull request.
 
 ## Defects found
 
+### Run 50564827325 (head `a91b938e6c947fa66f84007ab1749ce8d5610927`): `submit` got no answer, a finding for spec 235 (AC-8)
+
+A run of this pull request (#1390). `provision-claim-push: submit: the answer is not the connected page; answer=none done=yes
+client=left x2`. The harness had waited 45 s for the answer. Its step times:
+
+`rig-ca` 27 ms, `backend` 2371, `boot` 17916, `hold` 11018, `dump` 4724, `qr` 75, `not-tried` 25, `scan` 57, `join` 6312,
+`address` 30, `page` 182, `redirect` 509, `submit` 45041, `cleanup` 4418.
+
+The board took the form, joined the rig's network and saved. The run's console log holds, in this order:
+
+```
+panelator wifi state=up ip=<ip> rssi=-52
+panelator portal-diag client=left aid=1 stations=0
+panelator portal-diag client=left aid=1 stations=0
+panelator portal-diag client=joined aid=1 stations=1
+panelator setup screen=none
+panelator portal state=done
+panelator net config=ok host=<host> port=8443 path=/relay up_rate=0 up_size=64 max_down=65536 trust=bundle
+```
+
+It then connected, authenticated and showed a claim code. The laptop's own log (`wpa_supplicant`, local time):
+
+| Time | Event |
+| --- | --- |
+| 02:56:29 | joined the access point, channel 1 (2412 MHz) |
+| 02:56:31 | `STARTED-CHANNEL-SWITCH freq=2427`, `CHANNEL-SWITCH freq=2427` |
+| 02:56:32 | `BEACON-LOSS`, `DISCONNECTED reason=4 locally_generated=1` |
+| 02:56:39 | joined again on 2427 MHz (channel 4) |
+| 02:56:40 | `BEACON-LOSS`, `DISCONNECTED reason=4 locally_generated=1` |
+
+The laptop followed the announced move and lost the access point's beacons a second later. It was back only shortly before the
+board stopped the access point, 3 seconds after answering (spec 235 AC-8), and the answer did not reach it. Why the beacons
+were lost after the switch is not known from these logs. It is the lost client of spec 309 section 5, and the owner is spec 235
+(AC-8). By AC-10 nothing is corrected here, and the step is not relaxed, retried or skipped. AC-7 (a) is not met in that run.
+Earlier heads of this pull request passed `submit` in runs 50557245359, 50560901823 and 50563918646, so this happens now and then.
+
 ### Run 50560015675 (head `fab0542c1fdb3e0b0c1d9e9dbb61272f4b611416`): an interrupt watchdog reset during the button's wipe, a finding for spec 235
 
 A run of this pull request (#1390). `portal-screen: no reset source=button nvs=ok storage=ok line within 60 s`; `portal-join`
