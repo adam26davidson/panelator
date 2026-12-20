@@ -1,7 +1,7 @@
 import { fixBound, fixLoopGate, MAX_CONFLICT_ROUNDS, readyGate, type ScopeResult } from "../gates/index.ts";
 import type { Finding, AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, SpecMode } from "../types.ts";
 import { checkRequest } from "./question.ts";
-import type { Action, BlockCondition, ChainEvent, ChainStage, ChainState, ClosedWork, DroppedWork } from "./types.ts";
+import type { Action, BlockCondition, ChainEvent, ChainStage, ChainState, ClosedWork, DroppedWork, Refusal } from "./types.ts";
 
 export const CLAIM_LABEL = "in-progress";
 export const ABANDONED_LABEL = "abandoned";
@@ -697,7 +697,9 @@ function stageOk(state: ChainState, event: StageOk): Step {
     }
     case "review": {
       const r = event.result;
-      if (r.verdict !== "approve" || (r.findings_on_pr.length > 0 && (state.sensitive || event.sensitive === true))) state = { ...state, approvals: null };
+      // Spec 352 AC-5: a result with findings leaves no reusable evidence, whether or not it routes to a fix.
+      const clean = r.verdict === "approve" && r.findings_on_pr.length === 0;
+      if (!clean) state = { ...state, approvals: null };
       if (r.verdict === "escalate") {
         // Section 4: the follow-up row comes first (T-minor 2); then kind other is a bound hit with a rescue fix (AC-8).
         if (r.escalation && isFollowUp(state, r.escalation)) return ask(state, "review", r.escalation);
@@ -712,7 +714,8 @@ function stageOk(state: ChainState, event: StageOk): Step {
       // AC-9: findings from either review on a sensitive diff go through the fix loop; the next round runs both reviews again.
       if (sensitive && r.findings_on_pr.length > 0) return toFix(note({ ...s, securityPass: false }, text), text);
       if (r.verdict !== "approve") return toFix(note({ ...s, securityPass: false }, text), text);
-      const approved = withApproval(s, s.securityPass || event.security ? "security" : "normal");
+      // Spec 352 AC-1: the evidence is of the review that ran; `securityPass` only routes and proves no security review.
+      const approved = clean ? withApproval(s, event.security ? "security" : "normal") : s;
       // C5: on a sensitive diff the normal review's approval is followed by the security review; both must approve.
       if (sensitive && !s.securityPass && !event.security) return run({ ...approved, securityPass: true }, "review", { profile: "security" });
       return { state: { ...approved, stage: "merge", securityPass: false }, actions: [{ type: "merge" }] };
@@ -831,22 +834,25 @@ function refusalRebased(state: ChainState, event: Extract<ChainEvent, { type: "r
   return { state: { ...state, refusal }, actions: [{ type: "wait", seconds: PENDING_WAIT_S }] };
 }
 
-/** Spec 352 AC-3, AC-4: the wait ends on a changed head, main or mergeable_state, or at the time bound. */
+/** Spec 352 AC-4: the episode's running time, from its first unmoved recovery, has reached the ceiling. */
+function pastRefusalCeiling(r: Refusal, at: string, downtime_ms = 0): boolean {
+  return r.since !== null && Date.parse(at) - Date.parse(r.since) - downtime_ms >= VERIFY_PENDING_MAX_H * 3_600_000;
+}
+
+/** Spec 352 AC-3, AC-4: the wait ends on a changed head, at the time bound, or on a changed main or mergeable_state. */
 function refusalPoll(state: ChainState, event: Extract<ChainEvent, { type: "refusal_poll" }>): Step {
   const r = state.refusal!;
   if (event.merged) return { state: { ...state, stage: "merge" }, actions: [{ type: "merge" }] };
   if (event.head_sha !== r.head_sha) return headMoved(state, event.head_sha);
+  if (pastRefusalCeiling(r, event.at, event.downtime_ms)) return refusalStuck(state, `still not merged after ${VERIFY_PENDING_MAX_H} hours`);
   if (event.main_sha !== r.main_sha) return { state: { ...state, refusal: { ...r, phase: "recovering", main_sha: event.main_sha, next_poll_at: null } }, actions: [{ type: "verify" }] };
   if (event.mergeable_state !== r.mergeable_state) return { state: { ...state, refusal: { ...r, phase: "retry", mergeable_state: event.mergeable_state, next_poll_at: null } }, actions: [{ type: "verify" }] };
-  if (Date.parse(event.at) - Date.parse(r.since!) - (event.downtime_ms ?? 0) >= VERIFY_PENDING_MAX_H * 3_600_000) {
-    return refusalStuck(state, `nothing changed for ${VERIFY_PENDING_MAX_H} hours`);
-  }
   const next_poll_at = new Date(Date.parse(event.at) + PENDING_WAIT_S * 1000).toISOString();
   return { state: { ...state, refusal: { ...r, next_poll_at } }, actions: [{ type: "wait", seconds: PENDING_WAIT_S }] };
 }
 
 function headMoved(state: ChainState, head_sha: string): Step {
-  return { state: { ...state, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false, pendingSince: null, approvals: null, refusal: null, pr: { ...state.pr!, head_sha } }, actions: [{ type: "verify" }] };
+  return { state: { ...state, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false, pendingSince: null, securityPass: false, approvals: null, refusal: null, pr: { ...state.pr!, head_sha } }, actions: [{ type: "verify" }] };
 }
 
 /** The name and entry of the latest failed-check history entry (spec 056 AC-2), or nulls. */
@@ -945,6 +951,10 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
   }
   if (event.firmware) return firmwareBlock(checked, event.firmware, bounds);
   if (event.status === "pending") {
+    // Spec 352 AC-4: an authorized retry stays inside its refusal episode's ceiling; no new pending window replaces it.
+    if (checked.refusal && pastRefusalCeiling(checked.refusal, event.at, event.refusal_downtime_ms)) {
+      return refusalStuck({ ...checked, pendingSince: null }, `still not merged after ${VERIFY_PENDING_MAX_H} hours`);
+    }
     const since = checked.pendingSince ?? event.at;
     // Spec 097 AC-1: GitHub runs no workflow on a PR that conflicts with main, so its checks are not waited on. The branch is
     // rebased and pushed (spec 060's rebase_push); a conflict comes back as spec 024's rebase_conflict, else verify polls again.
@@ -1236,6 +1246,8 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
     const text = "Claim released: no run in flight and no activity for the liveness window. Uncommitted work was saved as a patch in the scheduler state directory.";
     return releaseClaim(state, "by liveness", text, null, "liveness expired");
   }
+  // Spec 352 AC-5: a review never starts on a head other than the bound one.
+  if (event.type === "head_moved" && state.stage === "review") return headMoved(state, event.head_sha);
   if (event.type === "rebase_conflict") {
     if (!["plan", "implement", "review", "fix", "verify", "merge"].includes(state.stage)) invalid(state, event);
     // Spec 352 AC-2: a refused merge whose rebase conflicts spends the refusal's conflict round too, as it always has.
@@ -1333,6 +1345,8 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       break;
     case "verify":
       if (event.type === "checks") return verifyChecks(state, event, bounds);
+      // Spec 352 AC-5: synchronization saw another head; it is bound, and verified, before anything else.
+      if (event.type === "head_moved") return headMoved(state, event.head_sha);
       if (event.type === "refusal_rebased" && state.refusal?.phase === "recovering") return refusalRebased(state, event);
       if (event.type === "refusal_poll" && state.refusal?.phase === "waiting") return refusalPoll(state, event);
       break;

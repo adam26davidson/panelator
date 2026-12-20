@@ -592,8 +592,8 @@ describe("chain: merge, rebase, liveness, postpone", () => {
     expect(r.state.pr).toEqual({ number: 3, head_sha: "e".repeat(40) });
     expect(r.actions).toEqual([{ type: "verify" }]);
   });
-  it("head_moved outside the merge stage is invalid (C2)", () => {
-    expect(() => transition(at("review", { pr: pr3 }), { type: "head_moved", head_sha: "e".repeat(40) })).toThrow(/invalid/);
+  it("head_moved outside verify, review and merge is invalid (C2, spec 352 AC-5)", () => {
+    expect(() => transition(at("implement", { pr: pr3 }), { type: "head_moved", head_sha: "e".repeat(40) })).toThrow(/invalid/);
   });
   it("liveness expiry releases with a patch and a comment (AC-15)", () => {
     const r = transition(at("implement"), { type: "liveness_expired" });
@@ -1384,8 +1384,9 @@ describe("chain: every event in every stage (AC-27)", () => {
       case "stage_ok":
       case "stage_failed": return e.stage === stage;
       case "checks": return stage === "verify";
-      case "merge_result":
-      case "head_moved": return stage === "merge";
+      case "merge_result": return stage === "merge";
+      // Spec 352 AC-5: a sync in verify or before a review can see it too.
+      case "head_moved": return ["verify", "review", "merge"].includes(stage);
       case "rebase_conflict": return ["plan", "implement", "review", "fix", "verify", "merge"].includes(stage);
       // Needs `conflictPending`, which no fixture here sets; spec 024's tests cover the valid case.
       case "conflict_gone": return false;
@@ -3308,5 +3309,40 @@ describe("spec 352: a refused merge keeps approvals of the unchanged head", () =
   it("a conflict in the recovery spends the refusal's round and drops the evidence (AC-2)", () => {
     const c = run_(approved(), refused(), { type: "rebase_conflict", detail: "CONFLICT a.ts" });
     expect(c).toMatchObject({ stage: "fix", conflictRounds: 1, conflictPending: true, approvals: null, refusal: null });
+  });
+
+  it("records security evidence only from a security run, never from the routing flag (AC-1)", () => {
+    const first = run_(at("verify", { plan, pr: pr3 }), green(false), { type: "stage_ok", stage: "review", result: approve, security: false, sensitive: true });
+    expect(first).toMatchObject({ stage: "review", securityPass: true });
+    // The diff no longer reads as sensitive, so the second pass runs as a normal review.
+    expect(run_(first, reviewed(false))).toMatchObject({ stage: "merge", approvals: { normal: true, security: false } });
+  });
+
+  it("an approval with findings on a non-sensitive diff still merges, but is not reused (AC-5)", () => {
+    const merging = run_(at("verify", { plan, pr: pr3 }), green(false), reviewed(false, { ...changes, verdict: "approve" }));
+    expect(merging).toMatchObject({ stage: "merge", approvals: null });
+    const retry = run_(merging, refused(), rebased(), poll({ mergeable_state: "clean" }));
+    expect(transition(retry, green(false)).actions).toEqual([{ type: "run_stage", stage: "review", attempt: 1 }]);
+  });
+
+  it("an authorized retry keeps the episode's ceiling while its checks are pending (AC-4)", () => {
+    const retry = run_(waiting(), poll({ mergeable_state: "clean", at: plusH(5) }));
+    const pending = (h: number, refusal_downtime_ms = 0): ChainEvent => ({ type: "checks", status: "pending", sensitive: false, at: plusH(h), refusal_downtime_ms, conflicts: true });
+    expect(run_(retry, pending(5.5))).toMatchObject({ stage: "verify", refusal: { phase: "retry", since: AT } });
+    expect(run_(retry, pending(6, 3_600_000))).toMatchObject({ stage: "verify" });
+    const stuck = transition(run_(retry, pending(5.5)), pending(6));
+    expect(stuck.state).toMatchObject({ stage: "fix", rescues: 1, approvals: null, refusal: null, pendingSince: null });
+    expect(types(stuck.actions)).toEqual(["run_stage"]);
+  });
+
+  it("at the ceiling a changed main or mergeable_state authorizes nothing more (AC-4)", () => {
+    for (const change of [{ main_sha: "m2" }, { mergeable_state: "clean" }]) expect(run_(waiting(), poll({ ...change, at: plusH(6) }))).toMatchObject({ stage: "fix", rescues: 1 });
+  });
+
+  it.each(["verify", "review"] as const)("a head seen to move in %s is bound, verified, and loses the evidence (AC-5)", (stage) => {
+    const n = "c".repeat(40);
+    const moved = transition(at(stage, { plan, pr: pr3, securityPass: true, approvals: approved().approvals }), { type: "head_moved", head_sha: n });
+    expect(moved.actions).toEqual([{ type: "verify" }]);
+    expect(moved.state).toMatchObject({ stage: "verify", securityPass: false, approvals: null, refusal: null, pr: { number: 3, head_sha: n } });
   });
 });

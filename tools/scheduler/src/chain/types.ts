@@ -191,7 +191,9 @@ export type ChainEvent =
       /** Spec 293 AC-3: the branch was cut before main gained the HIL workflow; verify rebases it and goes again. */
       firmwareBehind?: { path: string; main_sha: string };
       /** Spec 100 AC-7: on a pending result, the downtime (scheduler not running or paused) between `pendingSince` and `at`, which the six-hour bound does not count. */
-      downtime_ms?: number }
+      downtime_ms?: number;
+      /** Spec 352 AC-4: the same since the refusal episode's `since`. */
+      refusal_downtime_ms?: number }
   /** `specGate`: on the spec and design tracks, spec-present and the UI-design gate run again on origin/main after the merge (AC-4). */
   | { type: "merge_result"; status: "merged" | "not_mergeable"; detail?: string; /** Spec 352: the observation a refusal was made on. */ main_sha?: string; mergeable_state?: string; specGate?: { ok: true } | { ok: false; gate: "spec-present" | "ui-design"; reason: string; /** Spec 031 AC-9: the spec directory holds a README.md on main. */ specDirReadme?: boolean; /** Spec 031 AC-9: the merged diff changed a design under docs/designs/ listing at least two children; its path is in `design`. */ designTouched?: boolean; design?: string } }
   | { type: "rebase_conflict"; detail: string }
@@ -201,7 +203,7 @@ export type ChainEvent =
   | { type: "refusal_poll"; head_sha: string; main_sha: string; mergeable_state: string; merged: boolean; at: string; downtime_ms?: number }
   /** Spec 024: before a conflict-pending fix runs, the driver found origin/main no longer conflicts with the head. Valid only in that fix. */
   | { type: "conflict_gone" }
-  /** The PR head moved after verify and review; valid only in stage merge, which goes back to verify. */
+  /** The PR head moved; valid in stages verify, review and merge (spec 352 AC-5), which go (back) to verify. */
   | { type: "head_moved"; head_sha: string }
   /** Spec 060 AC-8: the loop found the block's condition true on origin/main. */
   | { type: "unblocked"; main_sha: string; by?: "age" }

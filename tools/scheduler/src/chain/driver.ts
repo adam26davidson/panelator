@@ -924,6 +924,15 @@ async function syncWorktree(deps: DriverDeps, claim: Claim): Promise<void> {
   await settleHeldOnPr(deps, claim, branch);
 }
 
+/** Spec 352 AC-5: after a sync, the PR branch's remote head when it is not the bound one; otherwise null. */
+async function movedHead(claim: Claim): Promise<string | null> {
+  const pr = claim.state.pr;
+  const remote = `origin/${branchOf(claim.state)}`;
+  if (!pr || !(await refExists(claim.worktree, remote))) return null;
+  const head = (await gitOut(claim.worktree, "rev-parse", remote)).trim();
+  return head === pr.head_sha ? null : head;
+}
+
 /** Spec 205: a path list from `from` to `to`: one backticked path per line, at most 50, then `and <k> more`. */
 async function pathList(worktree: string, from: string, to: string): Promise<string> {
   const paths = (await gitOut(worktree, "-c", "core.quotePath=false", "diff", "--name-only", from, to)).split("\n").filter(Boolean);
@@ -1188,6 +1197,9 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // Spec 205 AC-1: a resumed step fetches and fast-forwards a branch with no work of its own, and notes how its tree stands.
   const resumeTree = state.conversation || state.resumeSession ? await prepareResumedTree(deps, claim, stage) : undefined;
   if(!state.conversation&&!state.resumeSession)await syncWorktree(deps, claim);
+  // Spec 352 AC-5: a moved head is verified before it is reviewed.
+  const moved = stage === "review" && !state.conversation ? await movedHead(claim) : null;
+  if (moved) return { type: "head_moved", head_sha: moved };
   // Spec 015 AC-1: the head before the driver's own rebase, to go back to when the run ends without a result.
   let beforeRebase: string | null = null;
   // The head the failed check ran on, when this fix's rebase moved it (spec 149 AC-1); the out-of-scope block's base comes from it.
@@ -1778,11 +1790,14 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   const pr = claim.state.pr;
   if (!pr) throw new Error(`verify without a PR (issue ${claim.issue})`);
   const fw = deps.cfg.firmware;
+  // R1: judge sensitivity on the pushed head (after head_moved the local copy is stale). Spec 352 AC-5: a head the sync
+  // finds moved is bound before any check is read.
+  await syncWorktree(deps, claim);
+  const moved = await movedHead(claim);
+  if (moved) return { type: "head_moved", head_sha: moved };
   // Spec 070 AC-2: the HIL check is the board gate's to judge, never one of the generic checks.
   const summary = await deps.gh.checks(pr.head_sha, deps.cfg.required_checks, fw?.hil_check);
   await recordChecks(deps.paths, deps.now(), { sha: pr.head_sha, pr: pr.number }, summary);
-  // R1: judge sensitivity on the pushed head (after head_moved the local copy is stale).
-  await syncWorktree(deps, claim);
   const files = await diffFilesAgainstBase(claim.worktree);
   const sensitive = isSensitive(files, readSensitiveGlobs(deps.agentsDir)).length > 0;
   const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns }) : null;
@@ -1836,7 +1851,9 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     const at = deps.now();
     const since = claim.state.pendingSince;
     const downtime_ms = since ? deps.host?.downtimeMs(since, at.getTime()) ?? 0 : 0;
-    return { type: "checks", status: "pending", sensitive, at: at.toISOString(), pending, downtime_ms, ...(conflicts ? { conflicts } : {}) };
+    const began = claim.state.refusal?.since;
+    const refusal_downtime_ms = began ? deps.host?.downtimeMs(began, at.getTime()) ?? 0 : undefined;
+    return { type: "checks", status: "pending", sensitive, at: at.toISOString(), pending, downtime_ms, refusal_downtime_ms, ...(conflicts ? { conflicts } : {}) };
   }
   return { type: "checks", status: "green", sensitive, at: deps.now().toISOString() };
 }

@@ -146,4 +146,32 @@ describe("driver: a refused merge on an unchanged head (spec 352)", () => {
     u.later(7 * 3_600_000);
     expect((await step(u.deps, d)).claim.state).toMatchObject({ stage: "fix", rescues: 1 });
   }, 120_000);
+
+  it("a head pushed during a retry is bound before verify, and going back to the approved head revives nothing (AC-5)", async () => {
+    const t = await chain("feature.txt", 3);
+    let c = await drive(t.deps, t.claim);
+    const head = t.originHead();
+    t.world.mergeableState = "clean";
+    t.world.refuse = null;
+    t.later();
+    c = (await step(t.deps, c)).claim;
+    expect(c.state.refusal).toMatchObject({ phase: "retry" });
+
+    git(t.pair.repo, "fetch", "-q", "origin", "issue-7");
+    git(t.pair.repo, "checkout", "-q", "--detach", "origin/issue-7");
+    writeFileSync(join(t.pair.repo, "feature.txt"), "pushed by hand\n");
+    git(t.pair.repo, "commit", "-q", "-am", "external");
+    git(t.pair.repo, "push", "-q", "origin", "HEAD:issue-7");
+    git(t.pair.repo, "checkout", "-q", "main");
+    const pushed = t.originHead();
+
+    c = (await step(t.deps, c)).claim;
+    expect(c.state).toMatchObject({ stage: "verify", approvals: null, refusal: null, pr: { head_sha: pushed } });
+    git(t.pair.repo, "push", "-q", "-f", "origin", `${head}:refs/heads/issue-7`);
+    const reviewsBefore = t.adapter.ran.filter((r) => r.startsWith("review")).length;
+    c = await drive(t.deps, c);
+    expect(c.state.stage).toBe("done");
+    expect(t.adapter.ran.filter((r) => r.startsWith("review")).length).toBeGreaterThan(reviewsBefore);
+    expect(t.world.puts).toEqual([head, head]);
+  }, 120_000);
 });
