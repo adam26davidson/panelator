@@ -341,7 +341,7 @@ spec only changes when one happens.
   AC-7: the marks of section 4.
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 
-`tools/scheduler/` and `schemas/` are sensitive paths; the security review
+`tools/scheduler/` is a sensitive path; the security review
 applies to the implementation PR (spec 006 AC-9). The change makes an
 existing bound apply to a route that escaped it and lowers how often one
 read is made. It adds no route that spends less than today, and it does not

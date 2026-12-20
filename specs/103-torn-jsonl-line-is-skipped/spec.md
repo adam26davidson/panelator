@@ -315,7 +315,7 @@ stripped. *The report* is the service-log record of AC-2.
   `jsonl-torn-line.test.ts` (AC-7).
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 
-`tools/scheduler/`, `agents/` and `schemas/` are sensitive paths; the
+`tools/scheduler/` and `agents/` are sensitive paths; the
 security review applies to the implementation PR (spec 006 AC-9). The change
 reads the scheduler's own state files more tolerantly, writes one new kind of
 service-log record, adds one field to an agent input and one limit to an
