@@ -683,6 +683,7 @@ fn report_fixtures() -> Vec<Fixture> {
     out
 }
 
+#[allow(clippy::too_many_lines)] // one value per fixture, written out
 fn api_fixtures() -> Vec<Fixture> {
     use crate::api::{
         Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardApplied,

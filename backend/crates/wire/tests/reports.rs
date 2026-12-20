@@ -73,7 +73,7 @@ fn each_limit_at_both_ends() {
     // A placement id.
     for (id, expected) in [
         (String::new(), limit),
-        ("a".repeat(1), ok),
+        ("a".into(), ok),
         ("a".repeat(32), ok),
         ("a".repeat(33), limit),
         ("-a".into(), limit),
