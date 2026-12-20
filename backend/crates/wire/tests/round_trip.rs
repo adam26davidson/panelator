@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use panelator_wire::{
-    BackendMessage, BoardMessage, ScreenConfig, WidgetManifest, decode_backend_message,
+    BackendMessage, BoardMessage, ImageAsset, ImageFrames, ScreenConfig, WidgetManifest, decode_backend_message,
     decode_board_message, encode,
 };
 use serde_json::Value;
@@ -43,6 +43,7 @@ fn json_round_trip(schema: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
             match &v {
                 BoardMessage::Hello(hello) => hello.validate(),
                 BoardMessage::Auth(auth) => auth.validate(),
+                BoardMessage::AssetResult(m) => m.validate(),
             }
             .map_err(|_| "validate".to_string())?;
             Ok(pretty(&v))
@@ -57,8 +58,21 @@ fn json_round_trip(schema: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
                 BackendMessage::Claimed(m) => m.validate(),
                 BackendMessage::FactoryReset => Ok(()),
                 BackendMessage::Time(m) => m.validate(),
+                BackendMessage::AssetBegin(m) => m.validate(),
+                BackendMessage::AssetChunk(m) => m.validate(),
+                BackendMessage::AssetDrop(m) => m.validate(),
             }
             .map_err(|_| "validate".to_string())?;
+            Ok(pretty(&v))
+        }
+        "image-asset.schema.json" => {
+            let v: ImageAsset = serde_json::from_str(text).map_err(|e| format!("parse: {e}"))?;
+            v.validate().map_err(|_| "validate".to_string())?;
+            Ok(pretty(&v))
+        }
+        "image-frames.schema.json" => {
+            let v: ImageFrames = serde_json::from_str(text).map_err(|e| format!("parse: {e}"))?;
+            v.validate().map_err(|_| "validate".to_string())?;
             Ok(pretty(&v))
         }
         other if other.starts_with("api-") => api_round_trip(other, text),
@@ -119,8 +133,8 @@ fn round_trip() {
 /// Parses and serialises a fixture of an API body (spec 217 AC-13).
 fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
     use panelator_wire::api::{
-        Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList,
-        BoardTimezone, ClaimRequest, EmailLoginRequest, EmailVerifyRequest, FactoryResetResult,
+        Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Asset, AssetList, Board,
+        BoardList, BoardTimezone, ClaimRequest, EmailLoginRequest, EmailVerifyRequest, FactoryResetResult,
         LoginMethods, Screen, ScreenList, ScreenWrite, TimezoneList, TimezoneResult, WidgetList,
     };
     fn go<T: serde::de::DeserializeOwned + serde::Serialize>(
@@ -149,6 +163,8 @@ fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
         "api-timezone-result.schema.json" => go::<TimezoneResult>(text),
         "api-timezone-list.schema.json" => go::<TimezoneList>(text),
         "api-factory-reset-result.schema.json" => go::<FactoryResetResult>(text),
+        "api-asset.schema.json" => go::<Asset>(text),
+        "api-asset-list.schema.json" => go::<AssetList>(text),
         other => Err(format!("unknown schema {other}")),
     }
 }

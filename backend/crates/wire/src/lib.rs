@@ -8,6 +8,7 @@
 //! schema cannot state, so a value that passes `validate` validates against its schema.
 
 pub mod api;
+mod asset;
 mod canonical;
 mod config_depth;
 pub mod emit;
@@ -18,6 +19,11 @@ mod problem;
 mod screen;
 mod version;
 
+pub use asset::{
+    ASSET_CHUNK_BYTES, AssetBegin, AssetChunk, AssetDrop, AssetOutcome, AssetResult,
+    BOARD_ASSET_BYTES, Fit, HeldAsset, ImageAsset, ImageFrames, MAX_ASSET_BYTES, MAX_ASSET_FRAMES,
+    MAX_HELD_ASSETS, MAX_SCREEN_ASSETS, frames_name, is_asset_name, shortest_delays,
+};
 pub use canonical::canonical_json;
 pub use manifest::{EventDeclaration, FeedDeclaration, Size, SizeConstraints, WidgetManifest};
 pub use message::{

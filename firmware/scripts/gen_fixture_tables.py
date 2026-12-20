@@ -54,6 +54,10 @@ def rows(fixtures):
     for entry in sorted(fixtures["entries"], key=lambda e: e["file"]):
         if entry["schema"] not in (BACKEND, BOARD) or not entry["file"].endswith(".cbor"):
             continue
+        # The firmware has no decoder for the asset messages of spec 349 yet; firmware-assets
+        # removes this rule.
+        if entry["file"].startswith(("asset-", "hello-assets")):
+            continue
         result.append(entry)
     return result
 

@@ -1,0 +1,14 @@
+{
+  "type": "hello",
+  "firmware_version": "0.2.0-dev+g1a2b3c4",
+  "panel": {
+    "width": 128,
+    "height": 64
+  },
+  "assets": [
+    {
+      "name": "6f1c1c2e-5a0b-4f0e-9d52-0c7a4f7f2b11-64x32-cover",
+      "bytes": 6144
+    }
+  ]
+}

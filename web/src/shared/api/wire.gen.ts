@@ -1,10 +1,21 @@
 // Generated from schemas/product/ by tools/schema-types: do not edit. Regenerate with `pnpm -F @panelator/schema-types generate`.
 
 /**
+ * What a board did with an asset.
+ */
+export type AssetOutcome = "stored" | "no_space" | "corrupt" | "failed";
+/**
  * A message from a board to the backend.
  */
 export type BoardMessage =
   | {
+      /**
+       * The assets the board holds, at most 64 with distinct names (spec 349 AC-3). Absent for a
+       * board that knows no assets, which is sent no asset message.
+       *
+       * @maxItems 64
+       */
+      assets?: HeldAsset[];
       /**
        * The firmware's version: 1 to 64 bytes, each 0x20 to 0x7e.
        */
@@ -23,6 +34,14 @@ export type BoardMessage =
        */
       signature: string;
       type: "auth";
+    }
+  | {
+      /**
+       * The asset's name.
+       */
+      name: string;
+      result: AssetOutcome;
+      type: "asset_result";
     };
 /**
  * A message from the backend to a board.
@@ -70,11 +89,63 @@ export type BackendMessage =
        * Milliseconds since 1970-01-01T00:00:00Z, leap seconds not counted: 0 to 2^53 - 1.
        */
       unix_ms: number;
+    }
+  | {
+      /**
+       * `width * height * 3 * frames`, at most 3000000.
+       */
+      bytes: number;
+      /**
+       * How many frames, 1 to 512.
+       */
+      frames: number;
+      /**
+       * The height of a frame, 1 to 4096.
+       */
+      height: number;
+      /**
+       * The asset's name; a name the board holds is replaced.
+       */
+      name: string;
+      /**
+       * The SHA-256 of all the frames' bytes, as canonical base64url (43 characters).
+       */
+      sha256: string;
+      type: "asset_begin";
+      /**
+       * The width of a frame, 1 to 4096.
+       */
+      width: number;
+    }
+  | {
+      /**
+       * 1 to 16384 bytes: a CBOR byte string in a message, canonical base64url in JSON.
+       */
+      data: string;
+      /**
+       * Where these bytes start in the asset.
+       */
+      offset: number;
+      type: "asset_chunk";
+    }
+  | {
+      /**
+       * 1 to 64 distinct names.
+       *
+       * @minItems 1
+       * @maxItems 64
+       */
+      names: [string, ...string[]];
+      type: "asset_drop";
     };
 /**
  * How an account can sign in (spec 231 AC-13).
  */
 export type LoginKind = "email" | "google" | "github";
+/**
+ * How a picture is fitted to a placement.
+ */
+export type Fit = "contain" | "cover" | "stretch";
 
 /**
  * A screen: the panel it is laid out for and its placements, in order.
@@ -252,6 +323,19 @@ export interface WidgetManifest {
    * The widget's version.
    */
   version: string;
+}
+/**
+ * An asset a board holds, as its hello lists it.
+ */
+export interface HeldAsset {
+  /**
+   * The bytes of its frames, 1 to 3000000.
+   */
+  bytes: number;
+  /**
+   * The asset's name.
+   */
+  name: string;
 }
 /**
  * A placement as the board runs it.
@@ -498,7 +582,8 @@ export interface ApiError {
   /**
    * The code: `bad_request`, `forbidden_origin`, `not_found`, `method_not_allowed`, `stale`,
    * `name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid`,
-   * `unavailable`, `unauthenticated`, `invalid_token` or `too_many_requests`.
+   * `unavailable`, `unauthenticated`, `invalid_token`, `too_many_requests`, `library_full`,
+   * `in_use` or `busy`.
    */
   error: string;
   /**
@@ -639,4 +724,111 @@ export interface TimezoneList {
    * The zones.
    */
   zones: TimezoneZone[];
+}
+/**
+ * An upload (spec 349 AC-20).
+ */
+export interface Asset {
+  /**
+   * Whether the applied screen names it.
+   */
+  applied: boolean;
+  /**
+   * When it was uploaded, RFC 3339 in UTC.
+   */
+  created_at: string;
+  /**
+   * Empty for one frame; otherwise frame `i` shows for `delays_ms[i mod length]` milliseconds.
+   *
+   * @maxItems 512
+   */
+  delays_ms: number[];
+  /**
+   * How many frames it has: 1 for a still image.
+   */
+  frames: number;
+  /**
+   * The height of the picture.
+   */
+  height: number;
+  /**
+   * The asset's id, a UUID.
+   */
+  id: string;
+  /**
+   * The name its owner gave it, 1 to 64 characters.
+   */
+  name: string;
+  /**
+   * The width of the picture, after a JPEG's orientation.
+   */
+  width: number;
+}
+/**
+ * The limits of a board's frames and how much of them is used.
+ */
+export interface AssetBudget {
+  /**
+   * The most bytes of one asset's frames.
+   */
+  asset_bytes: number;
+  /**
+   * The most bytes of a board's applied frames together.
+   */
+  board_bytes: number;
+  /**
+   * The bytes of the applied frames now.
+   */
+  used_bytes: number;
+}
+/**
+ * `GET /api/v0/boards/{board}/assets`: the board's uploads and its budget.
+ */
+export interface AssetList {
+  /**
+   * The assets, by name, then by creation.
+   */
+  assets: Asset[];
+  budget: AssetBudget;
+}
+/**
+ * An image as a stored screen config names it.
+ */
+export interface ImageAsset {
+  /**
+   * The upload's id: a UUID in its hyphenated lower-case form.
+   */
+  asset: string;
+  /**
+   * How it is fitted; absent means `contain`.
+   */
+  fit?: Fit | null;
+}
+/**
+ * What the board's config holds in place of an [`ImageAsset`].
+ */
+export interface ImageFrames {
+  /**
+   * Empty for one frame; otherwise frame `i` shows for `delays_ms[i mod length]` milliseconds,
+   * each 20 to 60000, in the shortest such list.
+   *
+   * @maxItems 512
+   */
+  delays_ms: number[];
+  /**
+   * How many frames there are, 1 to 512.
+   */
+  frames: number;
+  /**
+   * The height of a frame in LEDs, 1 to 4096.
+   */
+  height: number;
+  /**
+   * The name of the stored frames.
+   */
+  name: string;
+  /**
+   * The width of a frame in LEDs, 1 to 4096.
+   */
+  width: number;
 }

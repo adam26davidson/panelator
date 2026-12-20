@@ -7,6 +7,14 @@
       "description": "The first message of a connection.",
       "type": "object",
       "properties": {
+        "assets": {
+          "description": "The assets the board holds, at most 64 with distinct names (spec 349 AC-3). Absent for a\nboard that knows no assets, which is sent no asset message.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HeldAsset"
+          },
+          "maxItems": 64
+        },
         "firmware_version": {
           "description": "The firmware's version: 1 to 64 bytes, each 0x20 to 0x7e.",
           "type": "string",
@@ -59,9 +67,82 @@
         "public_key",
         "signature"
       ]
+    },
+    {
+      "description": "What the board did with an asset (spec 349 AC-3).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The asset's name.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "result": {
+          "description": "What the board did with it.",
+          "$ref": "#/$defs/AssetOutcome"
+        },
+        "type": {
+          "type": "string",
+          "const": "asset_result"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "name",
+        "result"
+      ]
     }
   ],
   "$defs": {
+    "AssetOutcome": {
+      "description": "What a board did with an asset.",
+      "oneOf": [
+        {
+          "description": "The asset is held.",
+          "type": "string",
+          "const": "stored"
+        },
+        {
+          "description": "There is no room for it.",
+          "type": "string",
+          "const": "no_space"
+        },
+        {
+          "description": "Its size or hash is wrong.",
+          "type": "string",
+          "const": "corrupt"
+        },
+        {
+          "description": "It could not be stored for another reason.",
+          "type": "string",
+          "const": "failed"
+        }
+      ]
+    },
+    "HeldAsset": {
+      "description": "An asset a board holds, as its hello lists it.",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "description": "The bytes of its frames, 1 to 3000000.",
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 3000000,
+          "minimum": 1
+        },
+        "name": {
+          "description": "The asset's name.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "bytes"
+      ]
+    },
     "Panel": {
       "description": "A panel's geometry in LEDs.",
       "type": "object",

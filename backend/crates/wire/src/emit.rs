@@ -1,16 +1,18 @@
 //! Builds every file of `schemas/product/` in memory (spec 210 AC-8, AC-9; spec 217 AC-13): the
-//! schemas of the four wire types and of the fourteen API bodies, the fixtures and their index.
+//! schemas of the wire types and of the API bodies, the fixtures and their index.
 
 use schemars::{JsonSchema, schema_for};
 use serde::Serialize;
 
 use crate::api::{
-    Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList, BoardTimezone,
-    ClaimRequest, EmailLoginRequest, EmailVerifyRequest, FactoryResetResult, LoginMethods,
+    Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Asset, AssetList, Board,
+    BoardList, BoardTimezone, ClaimRequest, EmailLoginRequest, EmailVerifyRequest, FactoryResetResult, LoginMethods,
     ScreenList, ScreenWrite, TimezoneList, TimezoneResult, WidgetList,
 };
 use crate::fixtures::{self, Expect};
-use crate::{BackendMessage, BoardMessage, ScreenConfig, WidgetManifest};
+use crate::{
+    BackendMessage, BoardMessage, ImageAsset, ImageFrames, ScreenConfig, WidgetManifest,
+};
 
 /// The schema of the screen config.
 pub const SCREEN_CONFIG_SCHEMA: &str = "screen-config.schema.json";
@@ -59,6 +61,15 @@ pub const API_TIMEZONE_RESULT_SCHEMA: &str = "api-timezone-result.schema.json";
 pub const API_TIMEZONE_LIST_SCHEMA: &str = "api-timezone-list.schema.json";
 /// The schema of a failure.
 pub const API_ERROR_SCHEMA: &str = "api-error.schema.json";
+
+/// The schema of an upload.
+pub const API_ASSET_SCHEMA: &str = "api-asset.schema.json";
+/// The schema of a board's uploads.
+pub const API_ASSET_LIST_SCHEMA: &str = "api-asset-list.schema.json";
+/// The schema of an image reference in a stored config.
+pub const IMAGE_ASSET_SCHEMA: &str = "image-asset.schema.json";
+/// The schema of the frames a widget reads.
+pub const IMAGE_FRAMES_SCHEMA: &str = "image-frames.schema.json";
 
 /// One file of `schemas/product/`: its path relative to that directory, with `/` between
 /// components, and its bytes.
@@ -111,6 +122,10 @@ pub fn files() -> Vec<File> {
         schema::<BoardTimezone>(API_BOARD_TIMEZONE_SCHEMA),
         schema::<TimezoneResult>(API_TIMEZONE_RESULT_SCHEMA),
         schema::<TimezoneList>(API_TIMEZONE_LIST_SCHEMA),
+        schema::<Asset>(API_ASSET_SCHEMA),
+        schema::<AssetList>(API_ASSET_LIST_SCHEMA),
+        schema::<ImageAsset>(IMAGE_ASSET_SCHEMA),
+        schema::<ImageFrames>(IMAGE_FRAMES_SCHEMA),
     ];
     let all = fixtures::all();
     let index: Vec<serde_json::Value> = all

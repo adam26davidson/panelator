@@ -7,6 +7,9 @@ use ciborium::Value as Cbor;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::asset::{
+    AssetBegin, AssetChunk, AssetDrop, AssetOutcome, AssetResult, HeldAsset, check_held,
+};
 use crate::canonical::canonical_json;
 use crate::config_depth::{text_too_deep, too_deep};
 use crate::problem::{Problem, Problems};
@@ -22,6 +25,8 @@ pub enum BoardMessage {
     Hello(Hello),
     /// The answer to a challenge: the board's key and a signature over the nonce (spec 232 AC-1).
     Auth(Auth),
+    /// What the board did with an asset (spec 349 AC-3).
+    AssetResult(AssetResult),
 }
 
 /// The base64url alphabet of RFC 4648 section 5.
@@ -153,6 +158,11 @@ pub struct Hello {
     pub firmware_version: String,
     /// The panel the board drives.
     pub panel: Panel,
+    /// The assets the board holds, at most 64 with distinct names (spec 349 AC-3). Absent for a
+    /// board that knows no assets, which is sent no asset message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<HeldAsset>", length(max = 64))]
+    pub assets: Option<Vec<HeldAsset>>,
 }
 
 impl Hello {
@@ -171,6 +181,9 @@ impl Hello {
             );
         }
         self.panel.check("/panel", &mut problems);
+        if let Some(assets) = &self.assets {
+            check_held(assets, &mut problems);
+        }
         problems.finish()
     }
 }
@@ -191,6 +204,12 @@ pub enum BackendMessage {
     FactoryReset,
     /// The backend's time and the board's timezone (spec 233 AC-1).
     Time(Time),
+    /// The start of an asset (spec 349 AC-3).
+    AssetBegin(AssetBegin),
+    /// The next bytes of the asset begun.
+    AssetChunk(AssetChunk),
+    /// Assets the board is to remove.
+    AssetDrop(AssetDrop),
 }
 
 /// The longest zone name a `time` carries, in bytes.
@@ -671,6 +690,18 @@ impl<'a> Fields<'a> {
         }
     }
 
+    fn optional(&mut self, name: &str) -> Option<(String, &'a Cbor)> {
+        self.take(name).ok()
+    }
+
+    fn bytes(&mut self, name: &str) -> Result<Vec<u8>, DecodeError> {
+        let (at, value) = self.take(name)?;
+        match value {
+            Cbor::Bytes(bytes) => Ok(bytes.clone()),
+            _ => Err(shape(&at, "must be a byte string")),
+        }
+    }
+
     fn text(&mut self, name: &str) -> Result<String, DecodeError> {
         let (at, value) = self.take(name)?;
         match value {
@@ -730,6 +761,51 @@ fn placement(at: &str, value: &Cbor) -> Result<BoardPlacement, DecodeError> {
     Ok(placement)
 }
 
+fn held_assets(at: &str, value: &Cbor) -> Result<Vec<HeldAsset>, DecodeError> {
+    let Cbor::Array(items) = value else {
+        return Err(shape(at, "must be an array"));
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let mut f = Fields::of(&format!("{at}/{i}"), item)?;
+            let asset = HeldAsset {
+                name: f.text("name")?,
+                bytes: f.int("bytes", "an integer from 0 to 4294967295")?,
+            };
+            f.finish()?;
+            Ok(asset)
+        })
+        .collect()
+}
+
+fn outcome(at: &str, text: &str) -> Result<AssetOutcome, DecodeError> {
+    [
+        AssetOutcome::Stored,
+        AssetOutcome::NoSpace,
+        AssetOutcome::Corrupt,
+        AssetOutcome::Failed,
+    ]
+    .into_iter()
+    .find(|o| o.as_str() == text)
+    .ok_or_else(|| shape(at, "must be stored, no_space, corrupt or failed"))
+}
+
+fn names(at: &str, value: &Cbor) -> Result<Vec<String>, DecodeError> {
+    let Cbor::Array(items) = value else {
+        return Err(shape(at, "must be an array"));
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| match item {
+            Cbor::Text(name) => Ok(name.clone()),
+            _ => Err(shape(&format!("{at}/{i}"), "must be text")),
+        })
+        .collect()
+}
+
 fn board_screen(at: &str, value: &Cbor) -> Result<BoardScreen, DecodeError> {
     let mut f = Fields::of(at, value)?;
     let (panel_at, panel_value) = f.take("panel")?;
@@ -760,9 +836,15 @@ pub fn decode_board_message(bytes: &[u8]) -> Result<BoardMessage, DecodeError> {
         "hello" => {
             let firmware_version = f.text("firmware_version")?;
             let (panel_at, panel_value) = f.take("panel")?;
+            let panel = panel(&panel_at, panel_value)?;
+            let assets = f
+                .optional("assets")
+                .map(|(at, value)| held_assets(&at, value))
+                .transpose()?;
             let hello = Hello {
                 firmware_version,
-                panel: panel(&panel_at, panel_value)?,
+                panel,
+                assets,
             };
             f.finish()?;
             hello.validate().map_err(DecodeError::Limit)?;
@@ -776,6 +858,14 @@ pub fn decode_board_message(bytes: &[u8]) -> Result<BoardMessage, DecodeError> {
             f.finish()?;
             auth.validate().map_err(DecodeError::Limit)?;
             Ok(BoardMessage::Auth(auth))
+        }
+        "asset_result" => {
+            let name = f.text("name")?;
+            let result = outcome("/result", &f.text("result")?)?;
+            let answer = AssetResult { name, result };
+            f.finish()?;
+            answer.validate().map_err(DecodeError::Limit)?;
+            Ok(BoardMessage::AssetResult(answer))
         }
         _ => Err(DecodeError::UnknownType(name)),
     }
@@ -842,6 +932,38 @@ pub fn decode_backend_message(bytes: &[u8]) -> Result<BackendMessage, DecodeErro
             f.finish()?;
             time.validate().map_err(DecodeError::Limit)?;
             Ok(BackendMessage::Time(time))
+        }
+        "asset_begin" => {
+            const U16: &str = "an integer from 0 to 65535";
+            let begin = AssetBegin {
+                name: f.text("name")?,
+                width: f.int("width", U16)?,
+                height: f.int("height", U16)?,
+                frames: f.int("frames", U16)?,
+                bytes: f.int("bytes", "an integer from 0 to 4294967295")?,
+                sha256: f.text("sha256")?,
+            };
+            f.finish()?;
+            begin.validate().map_err(DecodeError::Limit)?;
+            Ok(BackendMessage::AssetBegin(begin))
+        }
+        "asset_chunk" => {
+            let chunk = AssetChunk {
+                offset: f.int("offset", "an integer from 0 to 4294967295")?,
+                data: f.bytes("data")?,
+            };
+            f.finish()?;
+            chunk.validate().map_err(DecodeError::Limit)?;
+            Ok(BackendMessage::AssetChunk(chunk))
+        }
+        "asset_drop" => {
+            let (at, value) = f.take("names")?;
+            let drop = AssetDrop {
+                names: names(&at, value)?,
+            };
+            f.finish()?;
+            drop.validate().map_err(DecodeError::Limit)?;
+            Ok(BackendMessage::AssetDrop(drop))
         }
         _ => Err(DecodeError::UnknownType(name)),
     }

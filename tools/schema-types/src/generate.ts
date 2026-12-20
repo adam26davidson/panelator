@@ -44,6 +44,10 @@ export const schemaFiles = {
   BoardTimezone: "api-board-timezone.schema.json",
   TimezoneResult: "api-timezone-result.schema.json",
   TimezoneList: "api-timezone-list.schema.json",
+  Asset: "api-asset.schema.json",
+  AssetList: "api-asset-list.schema.json",
+  ImageAsset: "image-asset.schema.json",
+  ImageFrames: "image-frames.schema.json",
 } as const;
 
 type Schema = Record<string, unknown>;

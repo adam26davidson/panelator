@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Asset",
+  "description": "An upload (spec 349 AC-20).",
+  "type": "object",
+  "properties": {
+    "applied": {
+      "description": "Whether the applied screen names it.",
+      "type": "boolean"
+    },
+    "created_at": {
+      "description": "When it was uploaded, RFC 3339 in UTC.",
+      "type": "string"
+    },
+    "delays_ms": {
+      "description": "Empty for one frame; otherwise frame `i` shows for `delays_ms[i mod length]` milliseconds.",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "format": "uint16",
+        "maximum": 60000,
+        "minimum": 20
+      },
+      "maxItems": 512
+    },
+    "frames": {
+      "description": "How many frames it has: 1 for a still image.",
+      "type": "integer",
+      "format": "uint16",
+      "maximum": 512,
+      "minimum": 1
+    },
+    "height": {
+      "description": "The height of the picture.",
+      "type": "integer",
+      "format": "uint16",
+      "maximum": 8192,
+      "minimum": 1
+    },
+    "id": {
+      "description": "The asset's id, a UUID.",
+      "type": "string"
+    },
+    "name": {
+      "description": "The name its owner gave it, 1 to 64 characters.",
+      "type": "string"
+    },
+    "width": {
+      "description": "The width of the picture, after a JPEG's orientation.",
+      "type": "integer",
+      "format": "uint16",
+      "maximum": 8192,
+      "minimum": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "width",
+    "height",
+    "frames",
+    "delays_ms",
+    "created_at",
+    "applied"
+  ]
+}

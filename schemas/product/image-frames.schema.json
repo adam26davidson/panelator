@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImageFrames",
+  "description": "What the board's config holds in place of an [`ImageAsset`].",
+  "type": "object",
+  "properties": {
+    "delays_ms": {
+      "description": "Empty for one frame; otherwise frame `i` shows for `delays_ms[i mod length]` milliseconds,\neach 20 to 60000, in the shortest such list.",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "format": "uint16",
+        "maximum": 60000,
+        "minimum": 20
+      },
+      "maxItems": 512
+    },
+    "frames": {
+      "description": "How many frames there are, 1 to 512.",
+      "type": "integer",
+      "format": "uint16",
+      "maximum": 512,
+      "minimum": 1
+    },
+    "height": {
+      "description": "The height of a frame in LEDs, 1 to 4096.",
+      "type": "integer",
+      "format": "uint16",
+      "maximum": 4096,
+      "minimum": 1
+    },
+    "name": {
+      "description": "The name of the stored frames.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "width": {
+      "description": "The width of a frame in LEDs, 1 to 4096.",
+      "type": "integer",
+      "format": "uint16",
+      "maximum": 4096,
+      "minimum": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "width",
+    "height",
+    "frames",
+    "delays_ms"
+  ]
+}
