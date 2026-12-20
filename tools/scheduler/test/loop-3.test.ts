@@ -247,6 +247,43 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     expect(await t.claim()).toBeTruthy();
   }, 60_000);
 
+  const unstarted = (code: string) => Object.assign(new Error(`run r did not start: spawn: spawn ${code}`), { code, neverStarted: true });
+
+  it.each([
+    ["HARNESS_START", "a harness that does not start blocks the chain", "harness_start_outage"],
+    ["ENOSPC", "disk space blocks the chain", "disk_full"],
+  ])("never counts runs that never started (%s) past the ceiling, and alarms once (spec 344 AC-7)", async (code, what, kind) => {
+    let error: Error = unstarted(code);
+    const t = await outageSetup(async () => { throw error; });
+    const c0 = await t.claim();
+    const since = new Date(t.deps.now().getTime() - 25 * 3600_000).toISOString();
+    const recorded = { past_ceiling: { since, failures: 2 }, ceiling: true };
+    await writeClaim(t.paths, { ...c0, outage: { since, count: 40, last: "x", retry_at: since, alarmed: false, ...recorded } });
+    for (let i = 0; i < 6; i++) {
+      expect((await t.s.tick()).released).toEqual([]);
+      await settled(t.s);
+      const c = await t.claim();
+      expect(c.state.chainFailures).toBeNull();
+      expect(c.outage).toMatchObject({ count: 41 + i, ...recorded });
+      t.advance(1800);
+    }
+    expect(existsSync(join(t.paths.escalations, "7.json"))).toBe(false);
+    const { findings, notifications, events } = alarmOf(t);
+    expect(findings.map((f) => f.finding.what)).toEqual([what]);
+    expect(notifications).toHaveLength(1);
+    if (code === "HARNESS_START") {
+      expect(notifications[0].text).toContain("runs have not started for 25 h");
+      expect(notifications[0].text).toContain("spawn: spawn HARNESS_START");
+      expect(notifications[0].text).not.toContain("network");
+    }
+    expect(events).toEqual([{ event: "infra_alarm", payload: expect.objectContaining({ kind }) }]);
+    // A run that did start and failed, in the same outage, is judged by the ceiling as before.
+    error = dns();
+    await t.s.tick();
+    await settled(t.s);
+    expect((await t.claim()).state.chainFailures?.count).toBe(1);
+  }, 60_000);
+
   describe("alerts reach the chat (spec 102 AC-3, AC-4)", () => {
     it("flushes once per tick, paused or not, and a flush that rejects is logged, not the tick's", async () => {
       const t = await outageSetup(async (_d, c) => c);

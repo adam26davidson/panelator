@@ -33,7 +33,7 @@ import type { IssueData } from "../types.ts";
 import type { BlockCondition } from "../chain/types.ts";
 import { selectEligible } from "../shortlist/select.ts";
 import { listClaims, readClaim, removeClaim, writeClaim, type Claim, type Outage } from "../state/claims.ts";
-import { CEILING_MIN_FAILURES, CEILING_MIN_SPAN_MS, DISK_FULL, forgiveTransientChainErrors, HARNESS_AUTH, outageBackoffS, OUTAGE_ALARM_MS, OUTAGE_CEILING_MS, PAST_CEILING, failureCause, outageAgeMs, transientCause } from "../chain/transient.ts";
+import { CEILING_MIN_FAILURES, CEILING_MIN_SPAN_MS, DISK_FULL, forgiveTransientChainErrors, HARNESS_AUTH, HARNESS_START, outageBackoffS, OUTAGE_ALARM_MS, OUTAGE_CEILING_MS, PAST_CEILING, failureCause, outageAgeMs, transientCause } from "../chain/transient.ts";
 import { readLedger, writeLedger } from "../state/ledger.ts";
 import { listBlocked, removeBlocked, writeBlocked, type BlockedRecord } from "../state/blocked.ts";
 import { recordChecks } from "../events/ci.ts";
@@ -301,7 +301,8 @@ export class Scheduler {
         const message = String((e as Error)?.message ?? e);
         // Spec 015 AC-5: the network's failure is not the chain's; it postpones the chain and counts toward no bound.
         const cause = transientCause(e);
-        if (cause !== null) return this.#countTransient(claim.issue, cause, message);
+        // Spec 344 AC-7: the driver marks the rejection of a step whose run never started.
+        if (cause !== null) return this.#countTransient(claim.issue, cause, message, (e as { neverStarted?: unknown } | null)?.neverStarted === true);
         d.log({ kind: "error", issue: claim.issue, error: message });
         await this.#countFailure(claim.issue, message);
       })
@@ -363,7 +364,7 @@ export class Scheduler {
    * try, and counts as active for liveness; the chain-failure count is left as it is. The first failure of an outage is
    * logged; one that finds the outage two hours old raises the alarm, once.
    */
-  async #countTransient(issue: number, cause: string, error: string): Promise<void> {
+  async #countTransient(issue: number, cause: string, error: string, neverStarted: boolean): Promise<void> {
     const d = this.#deps;
     // Spec 100 AC-2: when the host cannot work the scheduler pauses and nothing is recorded: the claim keeps whatever outage it had.
     if (await d.host!.onTransient(cause, error)) return;
@@ -380,7 +381,8 @@ export class Scheduler {
     const outage: Outage = {
       since, count, last: error.slice(0, HISTORY_ENTRY_MAX), retry_at: new Date(now.getTime() + outageBackoffS(count) * 1000).toISOString(), alarmed: Boolean(prev?.alarmed) || alarm,
     };
-    if (ageMs >= OUTAGE_CEILING_MS) {
+    // Spec 344 AC-7: a run that never started says nothing about the work, so the ceiling does not apply to it.
+    if (ageMs >= OUTAGE_CEILING_MS && !neverStarted) {
       // AC-13: past the ceiling the failure counts as genuine, toward MAX_CHAIN_FAILURES and the chain_error release, once
       // enough failures past it show the outage is real and not a laptop that slept through the day.
       const past = { since: prev?.past_ceiling?.since ?? now.toISOString(), failures: (prev?.past_ceiling?.failures ?? 0) + 1 };
@@ -412,16 +414,19 @@ export class Scheduler {
       }
       return;
     }
-    await writeClaim(d.paths, { ...claim, outage, last_activity_at: now.toISOString() });
+    // What an earlier failure recorded past the ceiling is kept.
+    const kept = { ...(prev?.past_ceiling ? { past_ceiling: prev.past_ceiling } : {}), ...(prev?.ceiling ? { ceiling: prev.ceiling } : {}) };
+    await writeClaim(d.paths, { ...claim, outage: { ...outage, ...kept }, last_activity_at: now.toISOString() });
     if (!alarm) return;
     const hours = Math.floor(ageMs / 3600_000);
     // Spec 059 AC-4: a full disk does not clear itself, so it alarms on its first failure, under a kind of its own.
     const disk = cause === DISK_FULL;
     // Spec 311 AC-1: a harness that could not authenticate is a login to check, not a network to wait out.
     const auth = cause === HARNESS_AUTH;
+    const unstarted = cause === HARNESS_START;
     d.serviceLog.write({ kind: "transient-outage-alarm", issue, since, failures: count, cause });
     await appendFindings(d.paths, { issue, stage: stuckStage(claim.state), run_id: "transient-outage", timestamp: now.toISOString() }, [{
-      what: disk ? "disk space blocks the chain" : auth ? "harness login failure blocks the chain" : "network outage blocks the chain", where: `issue #${issue}, stage ${claim.state.stage}`,
+      what: disk ? "disk space blocks the chain" : auth ? "harness login failure blocks the chain" : unstarted ? "a harness that does not start blocks the chain" : "network outage blocks the chain", where: `issue #${issue}, stage ${claim.state.stage}`,
       evidence: `${count} transient failures since ${since} (${cause}); last: ${outage.last}`, noticed_how: "scheduler transient error",
       ...(disk ? { stops_pipeline: true } : {}),
     }]);
@@ -429,8 +434,10 @@ export class Scheduler {
       ? `Issue #${issue}: the host's disk space blocks the chain (${cause}); no run is launched until it is freed, and the scheduler keeps retrying. Last error: ${outage.last}`
       : auth
       ? `Issue #${issue}: the chain has been blocked for ${hours} h; its last run could not authenticate the Claude harness (${cause}). The scheduler's own check did not find that the login has ended, so it is not paused and keeps retrying. To check the login, run \`claude auth status\` on the laptop as the user the scheduler runs as. Last error: ${outage.last}`
+      : unstarted
+      ? `Issue #${issue}: the chain's runs have not started for ${hours} h (${cause}); the scheduler keeps retrying and counts none of them. Last error: ${outage.last}`
       : `Issue #${issue}: the scheduler has failed on a transient network error for ${hours} h (${cause}); it keeps retrying. Last error: ${outage.last}` });
-    await d.emitEvent?.("infra_alarm", { kind: disk ? "disk_full" : auth ? "harness_auth_outage" : "network_outage", issue, since, failures: count, cause });
+    await d.emitEvent?.("infra_alarm", { kind: disk ? "disk_full" : auth ? "harness_auth_outage" : unstarted ? "harness_start_outage" : "network_outage", issue, since, failures: count, cause });
   }
 
   /** C7: the chain's `chain_error` event, written into the claim first so a crash finishes it, then applied by the driver. */
