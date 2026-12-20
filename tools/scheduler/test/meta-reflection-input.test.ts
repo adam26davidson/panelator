@@ -35,8 +35,10 @@ const completePlan = (i: number, body: string, title = `Plan ${i}`) => ({
 /** Every field `buildReflectionInput` gives the meta-reflection. */
 const META_FIELDS = [
   "period", "agent", "parameters", "agents", "metrics", "events_summary", "issues", "open_questions", "previous_plans",
-  "open_bot_issues", "findings_pending", "metric_definitions", "snapshots", "all_plans", "question_outcomes",
+  "open_bot_issues", "findings_pending", "tick_gaps", "idle_windows", "metric_definitions", "snapshots", "all_plans", "question_outcomes",
 ];
+
+const claimEntry = (i: number) => ({ issue: i + 1, stage: "waiting", since: "2026-12-01T00:00:00.000Z", quota: true });
 
 /** A generated canonical meta input the size of 2026-12-15's (spec 325 AC-6.2); `scale` multiplies its history. */
 function bigMetaInput(scale = 1): Record<string, unknown> {
@@ -55,6 +57,8 @@ function bigMetaInput(scale = 1): Record<string, unknown> {
     previous_plans: [{ ...completePlan(772, "short"), agent: "meta-reflection" }],
     open_bot_issues: many(190, (i) => ({ number: i + 1, title: `Issue ${i} ${"title ".repeat(60)}`, labels: ["class:tooling"], age_days: i, pointed_by: [] })),
     findings_pending: { queued: 2, triage_by_outcome: { filed: 1 } },
+    tick_gaps: { threshold_minutes: 15, total: { count: 20, minutes: 400 }, omitted: 0, gaps: many(20, (i) => ({ from: day(i), to: day(i + 1), minutes: 20, chains_from: 4, chains_to: 0, claims: many(4, claimEntry), claims_to: [1, 2, 3, 4], cause: null, downtime: [], restarted: null })) },
+    idle_windows: { threshold_minutes: 60, total: { count: 20, minutes: 1200 }, omitted: 0, windows: many(20, (i) => ({ from: day(i), to: day(i + 1), minutes: 60, open: false, claims: many(4, claimEntry), runs: [], samples: { count: 80, full: 0 } })) },
     metric_definitions: many(22, (i) => ({ file: `agents/metrics/metric_${i}.yaml`, text: "query: x\n".repeat(200) })),
     snapshots: many(40 * scale, (i) => ({ at: day(i), agent: "delivery-reflection", report: { note: HISTORY_SENTINEL, pad: "s".repeat(14_000) } })),
     all_plans: many(33 * scale, (i) => completePlan(i, HISTORY_SENTINEL + "p".repeat(8000), `Plan ${i} ${"long ".repeat(80)}`)),
