@@ -4,11 +4,13 @@ Status: written 2026-12-20 from the delivery-system design for issue #805 (a
 `bottleneck` item of delivery reflection plan #804); specs derived from that
 design need no maintainer approval (design section 11). Amends
 [028-reflection-agents](../028-reflection-agents/spec.md) AC-5 (the fields of
-the reflection input) and
+the reflection input),
 [064-disk-sweep-and-infra-health](../064-disk-sweep-and-infra-health/spec.md)
-AC-5 (the fields of the infra health input), each of which carries a mark
-(section 4). Both are built, so the marks are plain and this spec's build
-carries out the amended behaviour.
+AC-5 (the fields of the infra health input) and
+[096-stale-claim-drop-records-issue-released](../096-stale-claim-drop-records-issue-released/spec.md)
+AC-1 and AC-2 (which claim the stale drop counts as open), each of which
+carries a mark (section 4). All are built, so the marks are plain and this
+spec's build carries out the amended behaviour.
 Class: tooling. Domain: automation.
 Parent: docs/delivery-system-design.md
 Derives from: [delivery-system design](../../docs/delivery-system-design.md)
@@ -74,6 +76,14 @@ file stays and it resumes with no new `issue.claimed` (263 such releases in
 the live events). Read as a release, it would hide the quota waits the issue
 asks to see.
 
+*(agent's call)* The stale drop records the release a postponed claim lacks.
+When a person removes `in-progress` from such a claim, `claimOpen` today reads
+the `postponed` release as the latest event and records nothing (spec 096),
+so the claim would read as held from then on, in every gap and idle window.
+AC-10 closes it in the store, where every reader sees it. The live events of
+2026-10-01 to 2026-12-20 hold no claim ended this way, so no history needs
+repair.
+
 *(agent's call)* The causes come from `host.json` and from two kinds of
 service-log line. The issue names the downtime log and the wakes of spec 164.
 The wakes are in the downtime log as `sleep`; a tick that overran is only in
@@ -93,6 +103,8 @@ in a prompt. The totals count every entry, so nothing is lost silently.
 
 - A new event kind, a new metric, or a change to `scheduler_idle_hours` or
   `slots.sample`.
+- A claim whose file a crash removed before its release was recorded. It
+  reads as held until the issue is next released.
 - The cause of any stall, and preventing one. This spec makes stalls readable.
 - A window shorter than an hour, or a gap shorter than 15 minutes, as a listed
   entry. Gaps of 10 to 15 minutes are in the total only (AC-1).
@@ -233,12 +245,26 @@ constants of `tools/scheduler/src/events/tick-gaps.ts`: `GAP_MINUTES` (15),
     be computed; and neither a gap nor an idle window is a finding by itself.
     Every limit and every other paragraph of that prompt is unchanged.
 
+- AC-10. **A stale drop ends a postponed claim.** Given a claim file whose
+  issue no longer carries `in-progress`, and the issue's latest `issue.claimed`
+  or `issue.released` event, leaving out releases with reason `postponed`, is
+  `issue.claimed`, when the tick drops the claim as stale, then it records
+  `issue.released` with reason `stopped`, as spec 096 AC-1 does, also when a
+  `postponed` release is the latest event. Given that latest counted event is a
+  release, or there is none, then nothing is recorded. This is the rule of a
+  *held* claim above, so the issue is not held after the drop.
+
 ## 4. Marks
 
 - Spec 028 AC-5 gains, before its existing marks,
   `Amended by [342-reflection-sees-tick-gaps](../342-reflection-sees-tick-gaps/spec.md) AC-7: the input also carries tick_gaps and idle_windows, the stretches of the period in which no tick ran or no chain moved.`
 - Spec 064 AC-5 gains, before its existing marks,
   `Amended by [342-reflection-sees-tick-gaps](../342-reflection-sees-tick-gaps/spec.md) AC-8: the input also carries tick_gaps and idle_windows for the last 24 hours, and the prompt says how to read them.`
+
+- Spec 096 AC-1 gains
+  `Amended by [342-reflection-sees-tick-gaps](../342-reflection-sees-tick-gaps/spec.md) AC-10: a release with reason postponed does not close the open claim.`
+- Spec 096 AC-2 gains
+  `Amended by [342-reflection-sees-tick-gaps](../342-reflection-sees-tick-gaps/spec.md) AC-10: an issue.released with reason postponed is not the release that leaves no claim open.`
 
 Spec 181 is not marked: it bounds and describes the service-log part of the
 input, which stays as it is. Spec 325 is not marked: its overview already
@@ -252,6 +278,8 @@ covers any field of the canonical input.
   `readRecentJsonLines`. Both builders call it; neither holds a rule of its
   own. It parses the payloads of the samples it reports on, not of every
   sample in the range: a week holds some tens of thousands.
+- `tools/scheduler/src/events/claimed.ts`: `claimOpen` leaves out releases
+  with reason `postponed` (AC-10).
 - `tools/scheduler/src/reflection/input.ts`: the two fields (AC-7).
 - `tools/scheduler/src/standing/infra-health-input.ts`: the two fields and the
   null case (AC-8).
@@ -278,6 +306,8 @@ covers any field of the canonical input.
     below 4 in all samples on 12-09.
 - Tests:
   - `tools/scheduler/test/tick-gaps.test.ts` (new): AC-1 to AC-6;
+  - `tools/scheduler/test/loop-1.test.ts`: AC-10, beside the stale-claim tests of
+    spec 096;
   - `tools/scheduler/test/reflection.test.ts`: AC-7, and the delivery prompt of
     AC-9;
   - `tools/scheduler/test/infra-health-input.test.ts`: AC-8, and the infra
@@ -285,14 +315,16 @@ covers any field of the canonical input.
   - `tools/scheduler/test/meta-reflection-input.test.ts`: `META_FIELDS` and
     the generated meta input gain the two fields, which the schema now
     requires, so that its existing cases still validate and stay in bounds.
-- `specs/028-reflection-agents/spec.md` and
-  `specs/064-disk-sweep-and-infra-health/spec.md`: the marks of section 4,
+- `specs/028-reflection-agents/spec.md`,
+  `specs/064-disk-sweep-and-infra-health/spec.md` and
+  `specs/096-stale-claim-drop-records-issue-released/spec.md`: the marks of section 4,
   written by the spec PR, as is this spec's line in the parent design.
 
 The scheduler's sources and the agents' definitions are sensitive paths
 (process-spec section 5), so the implementation PR gets the security review.
-The change only reads state the scheduler already holds and gives no agent a
-tool, an action or a credential. The new fields hold issue numbers, stage
+The change reads state the scheduler already holds, adds one case in which an
+existing release is recorded (AC-10), and gives no agent a tool, an action or a
+credential. The new fields hold issue numbers, stage
 names, run ids, times and counts, and one error message about `host.json`.
 
 ## 6. Verification
@@ -309,6 +341,12 @@ names, run ids, times and counts, and one error message about `host.json`.
     claim, one with a run in flight, one cut by a gap, one cut at `from`, an
     open one, and one a millisecond under an hour (AC-4); 25 gaps and 25
     windows (AC-5);
+  - `loop-1.test.ts`: a stale claim whose events are `issue.claimed` then
+    `issue.released` `postponed` gains one `issue.released` `stopped`; one
+    whose `postponed` release is followed by a `done` release gains none; the
+    existing stale-claim tests of spec 096 pass unchanged (AC-10). In
+    `tick-gaps.test.ts`, the events of the first case hold no claim after the
+    `stopped` release, so an hour after it is no idle window;
   - `reflection.test.ts`: the input of each of the three reflection agents has
     both fields and validates, an input without one of them does not, and the
     delivery prompt names both fields, `cause` and `quota`;
