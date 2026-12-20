@@ -135,14 +135,15 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
    else issue.class=resolved;
    // Spec creation belongs to the chain; an input cannot smuggle a Spec line into intake.
    // Nor can it carry the capability issue's marker (spec 014 AC-6).
-   let body=strip(issue.body.replace(/^\s*Spec:.*$/gm,'').replace(/^\s*Track:.*$/gm,''));
+   const dropTrackLines=(t:string)=>t.replace(/^\s*Spec:.*$/gm,'').replace(/^\s*Track:.*$/gm,'');
+   let body=strip(dropTrackLines(issue.body));
    // Spec 200 AC-4: a file decision may put the issue on the correction track, when its spec passes spec-present on main.
    const corrects=dec.issue?.corrects!==undefined&&['file','merge_into'].includes(dec.outcome)?dec.issue.corrects:undefined;
    const notCorrection=corrects===undefined?null:d.readMain?correctionTargetReason(corrects,d.readMain):'main not readable';
    if(corrects!==undefined&&notCorrection!==null)row.reason+=` (corrects ignored: ${notCorrection})`;
    const track=corrects!==undefined&&notCorrection===null?`\n\n${correctionLines(corrects)}`:'';
    if(dec.outcome==='escalate')body=`Possible design flaw\n\n${body}\n\nQuestion for the spec stage:\n${JSON.stringify(dec.question,null,2)}`;
-   const title=strip(issue.title),text=strip(`${body}\n\nFiler verification: ${dec.reason}`)+track+`\n\n${marker}`,labels=[issue.class,'validated',...(blocked?[BLOCKED_LABEL]:[]),...(issue.stops_pipeline?[d.stopsPipelineLabel]:[])];
+   const title=strip(issue.title),text=strip(`${body}\n\nFiler verification: ${dropTrackLines(dec.reason)}`)+track+`\n\n${marker}`,labels=[issue.class,'validated',...(blocked?[BLOCKED_LABEL]:[]),...(issue.stops_pipeline?[d.stopsPipelineLabel]:[])];
    const number=created(await createIssueRecorded(d.gh,d.paths,{title,body:text,labels,by:d.botLogin,class:issue.class,marker}),title,text,labels);
    if(track)d.log?.({kind:'track',issue:number,track:'correction',by:'filer'});
    if(blocked)await d.gh.comment(number,blockComment(waitsFor,blockedUntil));
