@@ -106,7 +106,7 @@ run is rare enough beside the rest of the chain that this is accepted.
 follows the remote branch, and the repo-pair setup of the driver tests, as
 in spec 015.
 
-- AC-1. **The driver pushes its moved rebase before a fix run.** Given a
+- AC-1. Amended by [355-kept-commits-reach-the-pull-request](../355-kept-commits-reach-the-pull-request/spec.md) AC-6: when the worktree holds commits ahead of the PR's remote head, the lease and the record's `from` are that remote head, not `before`. **The driver pushes its moved rebase before a fix run.** Given a
   claim in stage `fix` with a PR bound on branch `B` (`branchOf(state)`:
   `issue-<n>`, `spec-<n>` or `design-<n>`), no conflict pending, no held work
   on `B`, no resumed session and no conversation, whose remote head is
