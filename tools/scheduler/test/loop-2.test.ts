@@ -160,7 +160,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     let hold: () => void = () => {};
     const drive: Drive = async (_d, claim) => { await new Promise<void>((r) => { hold = r; }); return claim; };
     const { s, gh, paths, pair, deps } = await setup(capabilityRoutes(), 1, drive);
-    await writeClaim(paths, { issue: 3, state: { ...initialChainState(3), stage: "verify" }, worktree: join(pair.worktrees, "issue-3"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await writeClaim(paths, { issue: 3, state: { ...initialChainState(3), stage: "implement" }, worktree: join(pair.worktrees, "issue-3"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     await s.tick();
     await writePaused(paths, capRecord({ ...capQ, protected_change: true }, "spec"));
     await s.tick();
@@ -347,7 +347,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     let hold: () => void = () => {};
     const drive: Drive = async (_d, claim) => { await new Promise<void>((r) => { hold = r; }); return claim; };
     const { s, paths, pair, deps } = await setup(rs, 1, drive);
-    await writeClaim(paths, { issue: 3, state: { ...initialChainState(3), stage: "verify" }, worktree: join(pair.worktrees, "issue-3"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await writeClaim(paths, { issue: 3, state: { ...initialChainState(3), stage: "implement" }, worktree: join(pair.worktrees, "issue-3"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     // Issue 3's chain runs first; an answer resumes ahead of a claim that has not started (spec 016 AC-1).
     await s.tick();
     await writePaused(paths, record());

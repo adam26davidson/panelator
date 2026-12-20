@@ -309,7 +309,7 @@ describe("Scheduler.tick", () => {
 
   it("resumes a claim found on disk after a restart (AC-31)", async () => {
     const { s, deps, paths, pair, started } = await setup(routes([]));
-    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "implement" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     await s.tick();
     for (let w = 0; w < 800 && (started.length === 0 || s.active > 0); w++) await new Promise((r) => setTimeout(r, 25));
     expect(started).toEqual([7]);
@@ -329,7 +329,7 @@ describe("Scheduler.tick", () => {
     let calls = 0;
     const { s, deps, paths, pair, gh } = await setup(routes([]), 1, async () => { calls++; throw new Error("boom"); });
     deps.log = (rec) => { if (rec.kind === "error") errors.push(rec); };
-    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "implement" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     for (let i = 1; i <= 3; i++) {
       const t = await s.tick();
       expect(t.released).toEqual([]);
@@ -351,13 +351,13 @@ describe("Scheduler.tick", () => {
     expect(readFileSync(paths.findingsQueue, "utf8")).toContain("chain released after repeated scheduler errors");
     const ledger = JSON.parse(readFileSync(join(paths.escalations, "7.json"), "utf8"));
     expect(ledger).toMatchObject({ chainErrors: 1, chainFailures: null });
-    expect(ledger.history.at(-1)).toBe("chain error in verify (counted): boom");
+    expect(ledger.history.at(-1)).toBe("chain error in implement (counted): boom");
   }, 30_000);
 
   it("keeps the failure count across a restart: a new Scheduler reads it from the claim (C7)", async () => {
     let calls = 0;
     const { deps, paths, pair, watch } = await setup(routes([]), 1, async () => { calls++; throw new Error("boom"); });
-    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "implement" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     for (let i = 0; i < 2; i++) {
       const s = watch(new Scheduler(deps, { driveChain: async () => { calls++; throw new Error(`boom ${i}`); } }));
       await s.tick();
@@ -481,7 +481,7 @@ describe("Scheduler.tick", () => {
       await new Promise<void>((r) => { finish = r; });
       return claim;
     });
-    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "implement" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     await s.tick();
     deps.fastForward = async () => ({ moved: true, changedPaths: ["agents/stages/plan.md"] });
     await s.tick();

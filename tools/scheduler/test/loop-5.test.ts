@@ -32,7 +32,7 @@ describe("Scheduler.tick: a postponed chain holds its slot (spec 009)", () => {
     const { st, drive } = holdingDrive();
     const shortlist: unknown[] = [];
     const h = await setup(routes(shortlist), 2, drive);
-    await writeClaim(h.paths, { issue: 3, state: { ...initialChainState(3), stage: "verify" }, worktree: join(h.pair.worktrees, "issue-3"), started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null });
+    await writeClaim(h.paths, { issue: 3, state: { ...initialChainState(3), stage: "implement" }, worktree: join(h.pair.worktrees, "issue-3"), started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null });
     await h.s.tick();
     await writeWaiting(h, 7, FUTURE);
     shortlist.push(issue(1), issue(2));
@@ -141,7 +141,7 @@ describe("Scheduler.tick: a waiting claim is not stalled (spec 023)", () => {
   it("keeps a claim queued behind a full slot past the window, and starts it when the slot frees (AC-3, the #17 incident)", async () => {
     const { st, drive } = holdingDrive();
     const h = await setup(routes([issue(1)]), 1, drive);
-    await writeClaim(h.paths, { issue: 3, state: { ...initialChainState(3), stage: "verify" }, worktree: join(h.pair.worktrees, "issue-3"), started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null });
+    await writeClaim(h.paths, { issue: 3, state: { ...initialChainState(3), stage: "implement" }, worktree: join(h.pair.worktrees, "issue-3"), started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null });
     await h.s.tick();
     expect(st.started).toEqual([3]);
     await waitingClaim(h, 7, "2026-10-12T12:05:00Z", "2026-10-12T12:00:00Z");

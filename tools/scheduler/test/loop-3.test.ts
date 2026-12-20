@@ -110,7 +110,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     expect((await t.claim()).outage).toMatchObject({ count: 12, alarmed: true });
     const { findings, notifications, events, logs } = alarmOf(t);
     expect(findings).toHaveLength(1);
-    expect(findings[0].finding).toMatchObject({ what: "harness login failure blocks the chain", where: "issue #7, stage verify", noticed_how: "scheduler transient error" });
+    expect(findings[0].finding).toMatchObject({ what: "harness login failure blocks the chain", where: "issue #7, stage implement", noticed_how: "scheduler transient error" });
     expect(findings[0].finding.evidence).toContain("(HARNESS_AUTH)");
     expect(findings[0].finding).not.toHaveProperty("stops_pipeline");
     expect(notifications).toEqual([expect.objectContaining({ issue: 7, gate: "infra", label: "", text: "Issue #7: the chain has been blocked for 2 h; its last run could not authenticate the Claude harness (HARNESS_AUTH). The scheduler's own check did not find that the login has ended, so it is not paused and keeps retrying. To check the login, run `claude auth status` on the laptop as the user the scheduler runs as. Last error: the Claude harness could not authenticate" })]);
@@ -216,7 +216,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     expect(serviceRecords(t.paths).filter((r) => r.kind === "chain-error")).toHaveLength(1);
     const ledger = JSON.parse(readFileSync(join(t.paths.escalations, "7.json"), "utf8"));
     expect(ledger.chainErrors).toBe(1);
-    expect(ledger.history.at(-1)).toBe(`chain error in verify (counted): ${LAST}`);
+    expect(ledger.history.at(-1)).toBe(`chain error in implement (counted): ${LAST}`);
     // Claimed again: the release past the ceiling is not forgiven, so the next one abandons the issue.
     open = true;
     const reclaim = await t.s.tick();
