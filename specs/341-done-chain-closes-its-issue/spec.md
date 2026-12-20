@@ -2,9 +2,15 @@
 
 Status: written 2026-12-20 from the delivery-system design for issue #792;
 specs derived from that design need no maintainer approval (design section 11).
-Amends, with a mark, one built spec:
+Amends, each with a mark, four built specs:
 [001-scheduler-core](../001-scheduler-core/spec.md) section 5 (the row
-"merge | merged", which leaves the closing to the pull request alone).
+"merge | merged", which leaves the closing to the pull request alone);
+[006-no-human-stops](../006-no-human-stops/spec.md) AC-7, paragraph "Repeated
+chain errors" (which claims are never released for them);
+[015-chain-keeps-its-work](../015-chain-keeps-its-work/spec.md) AC-13 (the
+same, for an outage past its ceiling);
+[093-scheduler-failure-findings-name-their-cause](../093-scheduler-failure-findings-name-their-cause/spec.md)
+AC-2 (the finding about pending work that keeps failing).
 Not a correction of a landed spec (spec 200): no landed criterion has the
 scheduler check or close the issue.
 Class: bug. Domain: backend.
@@ -123,8 +129,9 @@ claim is released with a chain error although its PR merged.
   disk in stage `done` with that action and those after it. The next step
   applies them without another transition: no second `merge` event, no second
   `merges.jsonl` line, no second merge request. Such a claim is never
-  released by liveness or by the count of chain failures, the rule that
-  already holds for a claim carrying pending actions.
+  released by liveness or by the count of chain failures, including failures
+  counted past an outage's ceiling. That is the rule spec 006 AC-7 and
+  spec 015 AC-13 have for a pending event and an abandonment.
 - AC-5. **The message about work that keeps failing names the right work.**
   Given a claim in stage `done` with pending actions, when the scheduler
   reports that its pending work keeps failing (after
@@ -190,14 +197,19 @@ the comment or the finding.
 
 Every file above lies under the sensitive path tools/scheduler/, so the
 implementation PR gets the security review. It changes no gate, bound, label
-rule or merge condition: the new step runs only after the merge. It does not
+rule or merge condition: the new step runs only after the merge, and the one
+release it ends is that of a claim whose chain is already `done` (AC-4). It does not
 touch what decides that a diff is sensitive, the security review's criteria
 or the list of sensitive paths (security criterion 5), and it plans no change
 to the charter or to a protected maintainer decision.
 
-The spec PR adds this file, the mark on
-[001-scheduler-core](../001-scheduler-core/spec.md) section 5, and the line
-under the parent's Children section.
+The spec PR adds this file, the line under the parent's Children section, and
+the marks on [001-scheduler-core](../001-scheduler-core/spec.md) section 5,
+[006-no-human-stops](../006-no-human-stops/spec.md) AC-7 ("Repeated chain
+errors"), [015-chain-keeps-its-work](../015-chain-keeps-its-work/spec.md) AC-13
+and
+[093-scheduler-failure-findings-name-their-cause](../093-scheduler-failure-findings-name-their-cause/spec.md)
+AC-2.
 
 ## 5. Verification
 

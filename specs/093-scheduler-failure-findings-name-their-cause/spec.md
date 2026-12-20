@@ -130,7 +130,7 @@ past ceiling: ` prefix and would otherwise make every such outage one cause.
   Given an outage counted past the ceiling whose label is `EAI_AGAIN`, then
   the `what` is `standing agent X failed twice: EAI_AGAIN` and the evidence
   still starts `outage past ceiling: ` (spec 045 AC-6).
-- AC-2. **The pending-work finding names its cause.** Given a claim carrying
+- AC-2. Amended by [341-done-chain-closes-its-issue](../341-done-chain-closes-its-issue/spec.md) AC-5: the remaining actions of a chain that ends `done` are reported in the same way, and the finding's `where` and the notification name them. **The pending-work finding names its cause.** Given a claim carrying
   a pending event or abandonment whose failures reach the count at which the
   scheduler appends the `pending work keeps failing` finding (spec 015 AC-7,
   `#countFailure` in `service/loop.ts`), then the finding's `what` is
