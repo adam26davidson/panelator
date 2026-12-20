@@ -208,10 +208,10 @@ under the parent's Children section.
 - The review checks by reading that `ensure_closed` comes before the label
   removal, so the issue is never both open and without `in-progress` while
   its chain is ending.
-- The issue's own three checks already hold. #433 is closed with
+- Of the issue's own checks, the first two already hold: #433 is closed with
   `issue.released` and reason `done`, and #436 lost `blocked`, was claimed and
-  is closed. The product merge count of the week of 2026-12-14 was not low
-  because of #433, which closed on 2026-12-09, so nothing here rests on it.
+  is closed. The third, the product merge count of the week of 2026-12-14, no
+  longer depends on #433, and nothing here rests on it.
 - After the change, an issue claimed again after `issue.released` with reason
   `done` shows in the event store. Up to 2026-12-20 the November and December
   files hold one such case, #512. This is observed, not tested.
