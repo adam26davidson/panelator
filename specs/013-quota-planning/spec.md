@@ -58,6 +58,8 @@ book's state is visible in the service log and on the command line.
 
 ## 2. Out of scope
 
+> Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-3: ChatGPT's subscription limit, met by a pi run, is recorded under one key for every model on that subscription.
+
 - Standing agents starving behind claims (issue #23) and slot counting
   (spec 009, other specs in flight). This spec does not change how many
   runs start in a tick, only whether a given run may start and on which
@@ -104,7 +106,7 @@ directory, written under the state lock.
   `weekly limit` gives scope `weekly`, key `claude`. No recorded wait is
   longer than one `quota.session_window` for a session limit, or 7 days for
   any limit.
-- AC-2. Given `You've reached your Fable limit. Switch to another model,
+- AC-2. Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-3: ChatGPT's subscription usage limit is key `pi:openai`, scope `unknown`, source `backoff`. Given `You've reached your Fable limit. Switch to another model,
   ...`, then the limit is key `claude:fable`, scope `model`, source
   `backoff`. Given `You've hit your Opus limit · resets 9pm (UTC)`, then key
   `claude:opus`, scope `model`, source `stated`; `Claude Fable limit` also
