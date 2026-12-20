@@ -79,6 +79,13 @@ export function parseReset(text: string, zone: string, now: Date): Date | null {
   return zonedInstant(today.y, today.m, today.d + 1, hour, minute, zone);
 }
 
+/** Spec 344 AC-2: ChatGPT's subscription limit, as a sentence or as the error's code. */
+const CHATGPT_LIMIT = /subscription[ _]sharing[\s\S]*usage[ _]limit/i;
+
+export function chatgptLimit(message: string | null): boolean {
+  return message !== null && CHATGPT_LIMIT.test(message);
+}
+
 /** AC-1 to AC-3. `harness` and `model` name the run that hit the limit, for an unrecognised message's key. */
 export function parseLimit(reason: string | null, harness: string, model: string, now: Date): ParsedLimit {
   const text = reason ?? "";
@@ -86,6 +93,8 @@ export function parseLimit(reason: string | null, harness: string, model: string
   const reset = /resets\s+([^()·]+?)\s*\(([^)]+)\)/i.exec(text);
   const resetsAt = reset ? parseReset(reset[1], reset[2].trim(), now) : null;
   const unknown: ParsedLimit = { key: `${harness}:${model}`, scope: "unknown", resetsAt };
+  // Spec 344 AC-3: the limit is the subscription's, so its key names the provider and covers each of its models.
+  if (harness === "pi" && chatgptLimit(text)) return { key: `pi:${model.split("/")[0]}`, scope: "unknown", resetsAt: null };
   if (!named || harness !== "claude") return unknown;
   const words = named[1].toLowerCase().split(/\s+/);
   const family = words.find((w) => FAMILIES.includes(w));
@@ -99,6 +108,8 @@ export function parseLimit(reason: string | null, harness: string, model: string
 export function keyCovers(key: string, harness: string, model: string): boolean {
   if (key === harness) return true;
   if (key === `${harness}:${model}`) return true;
+  // Spec 344 AC-3: `pi:<provider>` (no slash, unlike `pi:<provider>/<model>`).
+  if (harness === "pi" && key.startsWith("pi:") && !key.includes("/")) return model.startsWith(`${key.slice(3)}/`);
   if (harness === "claude" && key.startsWith("claude:")) return model.includes(`-${key.slice(7)}-`) || model.endsWith(`-${key.slice(7)}`);
   return false;
 }

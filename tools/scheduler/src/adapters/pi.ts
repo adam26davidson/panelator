@@ -1,3 +1,4 @@
+import { chatgptLimit } from "../quota/parse.ts";
 import type { AgentStageName } from "../types.ts";
 import type { Adapter, Command, Judgement, StageRun, Usage } from "./types.ts";
 
@@ -43,8 +44,8 @@ function buildCommand(run: PiStageRun): Command {
   if (tools.length) argv.push("--tools", tools.join(","));
   if (run.profile) argv.push("--skill", run.profile.skillsDir);
   for (const e of run.extensions ?? []) argv.push("-e", e);
-  argv.push(run.prompt);
-  return { argv, env: { CI: "true" } };
+  // Spec 344 AC-1: the prompt goes on stdin, since Linux refuses an argument of 128 KiB or more.
+  return { argv, stdin: run.prompt, env: { CI: "true" } };
 }
 
 function lastAssistant(events: unknown[]): Rec | null {
@@ -67,7 +68,8 @@ function judge(events: unknown[], exitCode: number | null, timedOut: boolean): J
   const finalText = textOf(last);
   const errorMessage = last && typeof last.errorMessage === "string" ? last.errorMessage : null;
   const statusMatch = errorMessage ? /\((\d{3})\)/.exec(errorMessage) : null;
-  const apiErrorStatus = statusMatch ? Number(statusMatch[1]) : null;
+  // Spec 344 AC-2: ChatGPT's subscription limit names no status; it is a 429 whatever number the message holds.
+  const apiErrorStatus = chatgptLimit(errorMessage) ? 429 : statusMatch ? Number(statusMatch[1]) : null;
   if (timedOut) return { outcome: "timeout", reason: "stage timeout", apiErrorStatus, finalText };
   const bounds = events.map(rec).find((e) => e.type === "scheduler_bounds");
   if (bounds) return { outcome: "bounds", reason: String(bounds.reason), apiErrorStatus, finalText };

@@ -81,6 +81,46 @@ const ok = { outcome: "ok" as const, reason: null, apiErrorStatus: null, finalTe
 const limited = (reason: string) => ({ outcome: "failed" as const, reason, apiErrorStatus: 429, finalText: null });
 const strong = { what: "issue:1", stage: "review", tier: "strong" as const, harness: "claude" as const, model: "claude-fable-5-2" };
 
+describe("ChatGPT's subscription limit (spec 344 AC-2, AC-3)", () => {
+  const MSG = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
+  const astra = { harness: "pi" as const, model: "openai/gpt-6.3-astra", outcome: "failed" as const, cost_usd: 0 };
+
+  it("is keyed by the provider, with no stated reset, only for pi and only for this message", () => {
+    const now = at("2026-12-19T17:00:00Z");
+    expect(parseLimit(MSG, "pi", astra.model, now)).toEqual({ key: "pi:openai", scope: "unknown", resetsAt: null });
+    expect(parseLimit("subscription_sharing_usage_limit", "pi", astra.model, now).key).toBe("pi:openai");
+    expect(parseLimit("429 slow down", "pi", astra.model, now).key).toBe(`pi:${astra.model}`);
+  });
+
+  it("covers each openai/ model on pi and nothing else", () => {
+    expect(keyCovers("pi:openai", "pi", "openai/gpt-6.3-astra")).toBe(true);
+    expect(keyCovers("pi:openai", "pi", "openai/gpt-6.1-sol")).toBe(true);
+    expect(keyCovers("pi:openai", "pi", "openaix/m")).toBe(false);
+    expect(keyCovers("pi:openai", "pi", "other/openai")).toBe(false);
+    expect(keyCovers("pi:openai", "claude", "openai/gpt-6.1-sol")).toBe(false);
+    expect(keyCovers("pi:openai/gpt-6.1-sol", "pi", "openai/gpt-6.3-astra")).toBe(false);
+  });
+
+  it("backs off from 15 minutes to 4 hours across models, and an ok run of either clears it", async () => {
+    const paths = setup();
+    await ensureStateDirs(paths);
+    let now = at("2026-12-19T17:00:00Z");
+    const minutes: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const model = i % 2 ? "openai/gpt-6.1-sol" : astra.model;
+      const l = (await observeRun(paths, usage({ ...astra, model }), limited(MSG), now))!;
+      expect(l).toMatchObject({ key: "pi:openai", scope: "unknown", source: "backoff" });
+      minutes.push((Date.parse(l.resets_at) - now.getTime()) / 60_000);
+      expect(blocking(await readBook(paths), "pi", "openai/gpt-6.1-sol", now)?.key).toBe("pi:openai");
+      now = at(l.resets_at);
+    }
+    expect(minutes).toEqual([15, 30, 60, 120, 240, 240]);
+    await observeRun(paths, usage({ harness: "pi", model: "openai/gpt-6.1-sol" }), ok, now);
+    const book = await readBook(paths);
+    expect([book.limits["pi:openai"], book.backoff["pi:openai"]]).toEqual([undefined, undefined]);
+  });
+});
+
 describe("the quota book", () => {
   it("records a stated limit and blocks every Claude model until it (AC-4, AC-6)", async () => {
     const paths = setup(); await ensureStateDirs(paths);

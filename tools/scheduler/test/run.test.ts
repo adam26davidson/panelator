@@ -6,6 +6,7 @@ import { fakeAdapter } from "../src/adapters/fake.ts";
 import { piAdapter } from "../src/adapters/pi.ts";
 import { claudeTimeoutDiagnosis } from "../src/adapters/claude.ts";
 import { validate } from "../src/schema/validate.ts";
+import { spawnBounded } from "../src/runner/process.ts";
 import { lastJsonObject, runStage, type RunnerContext, type StageRequest } from "../src/runner/run.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import type { StageDefinition } from "../src/types.ts";
@@ -412,6 +413,21 @@ describe("a read-only stage on pi delivers its result in the final text (final r
     const out = await runStage(ctx, req);
     expect(out.outcome).toBe("failed");
     expect(out.resultErrors).toEqual(["result file missing"]);
+  });
+});
+
+describe("the pi prompt on stdin (spec 344 AC-1)", () => {
+  it("gives a stand-in pi on the PATH every byte of a prompt over 128 KiB", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-stdin-"));
+    writeFileSync(join(dir, "pi"), "#!/usr/bin/env node\nprocess.stdin.pipe(process.stdout);\n");
+    chmodSync(join(dir, "pi"), 0o755);
+    const prompt = "@-é".repeat(60_000);
+    expect(Buffer.byteLength(prompt)).toBeGreaterThan(128 * 1024);
+    const cmd = piAdapter.buildCommand({ runId: "r", stage: "review", attempt: 1, issue: 7, prompt, model: "openai/gpt-6.1-sol", bounds: planDef.bounds, worktree: dir, sessionId: "s", resultPath: join(dir, "result.json"), profile: null });
+    const chunks: Buffer[] = [];
+    const out = await spawnBounded({ argv: cmd.argv, stdin: cmd.stdin, env: { ...cmd.env, PATH: `${dir}:${process.env.PATH}` }, cwd: dir, timeoutMs: 30_000, onStdoutChunk: (c) => chunks.push(c) });
+    expect(out.exitCode).toBe(0);
+    expect(Buffer.concat(chunks).equals(Buffer.from(prompt))).toBe(true);
   });
 });
 
