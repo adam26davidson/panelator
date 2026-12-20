@@ -169,7 +169,47 @@ describe("checkDesignTree: planned children (spec 031 AC-2)", () => {
     t.set("docs/designs/s.md", `Parent: ${D}\n## Children\n- \`specs/106-a/spec.md\`\n- \`specs/107-c/spec.md\`\n`);
     t.set("specs/106-a/spec.md", "Parent: docs/designs/s.md\n");
     t.set("specs/107-c/spec.md", "Parent: docs/designs/s.md\n");
+    const sub = (a: string, c: string) =>
+      `Parent: ${D}\n## Children\n- \`specs/106-a/spec.md\`${a}\n- \`specs/107-c/spec.md\`${c}\n`;
+    const reach = (spec: string, owner: string, waiter = "b", ref = "docs/designs/s.md") =>
+      `${D}: planned child ${waiter}: after: ${ref} reaches ${spec} in ${owner} whose bullet records no issue, so the scheduler cannot tell when it is done; add \`(issue #<n>)\` to that bullet`;
+    expect(checkDesignTree(t, { classes })).toEqual([
+      reach("specs/106-a/spec.md", "docs/designs/s.md"),
+      reach("specs/107-c/spec.md", "docs/designs/s.md"),
+    ]);
+    t.set("docs/designs/s.md", sub(" (issue #5)", " (row E, issue #38)"));
     expect(checkDesignTree(t, { classes })).toEqual([]);
+    // Spec 359: nested designs, no local after:, design-bullet issues do not excuse spec bullets.
+    const nested = (extra = "") => {
+      const n = withDesign("- `docs/designs/s.md` (issue #9)\n" + planned("b", "  after: docs/designs/s.md\n") + extra);
+      n.delete("specs/010-a/spec.md");
+      n.set("docs/designs/s.md", `Parent: ${D}\n## Children\n- \`specs/106-a/spec.md\` (issue #1)\n- \`docs/designs/t.md\` (issue #2)\n- \`specs/108-e/spec.md\`\n`);
+      n.set("docs/designs/t.md", `Parent: docs/designs/s.md\n## Children\n- \`docs/designs/u.md\` (issue #3)\n- \`specs/109-f/spec.md\`\n${planned("p")}`);
+      n.set("docs/designs/u.md", `Parent: docs/designs/t.md\n## Children\n- \`specs/110-g/spec.md\`\n- \`specs/111-h/spec.md\` (issue #4)\n`);
+      for (const [x, d] of [["106-a", "s"], ["108-e", "s"], ["109-f", "t"], ["110-g", "u"], ["111-h", "u"]]) n.set(`specs/${x}/spec.md`, `Parent: docs/designs/${d}.md\n`);
+      return n;
+    };
+    expect(checkDesignTree(nested(), { classes })).toEqual([
+      reach("specs/110-g/spec.md", "docs/designs/u.md"),
+      reach("specs/109-f/spec.md", "docs/designs/t.md"),
+      reach("specs/108-e/spec.md", "docs/designs/s.md"),
+    ]);
+    // two waiting siblings each get diagnostics
+    expect(checkDesignTree(nested(planned("c", "  after: docs/designs/s.md\n")), { classes }).filter((e) => e.includes("planned child c:"))).toHaveLength(3);
+    // removing the wait restores acceptance
+    const free = nested();
+    free.set(D, (free.get(D) ?? "").replace("  after: docs/designs/s.md\n", ""));
+    expect(checkDesignTree(free, { classes })).toEqual([]);
+    // a design-file cycle terminates; a missing design keeps only its structural error
+    const cyc = nested();
+    cyc.set("docs/designs/u.md", (cyc.get("docs/designs/u.md") ?? "") + "- `docs/designs/s.md`\n");
+    const cycErrs = checkDesignTree(cyc, { classes });
+    expect(cycErrs.filter((e) => e.includes("reaches"))).toHaveLength(3);
+    const gone = nested();
+    gone.delete("docs/designs/u.md");
+    const goneErrs = checkDesignTree(gone, { classes });
+    expect(goneErrs.filter((e) => e.includes("reaches"))).toHaveLength(2);
+    expect(goneErrs.some((e) => /child docs\/designs\/u.md does not exist/.test(e))).toBe(true);
     expect(
       withSpecs("- `specs/106-a/spec.md`\n" + planned("b", "  after: specs/106-a/spec.md\n") + planned("c", "  after: specs/106-a/spec.md\n"), specs),
     ).toEqual([err("b"), err("c")]);
