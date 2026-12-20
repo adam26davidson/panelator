@@ -169,7 +169,7 @@ this spec is backfilled. Nothing reads the store yet except the index and the
   resulting `events/` files, the two not yet produced named in one constant in
   that test, which spec 028 empties; and the chains' own assertions still pass
   unchanged.
-- AC-3. **The index is derived and rebuildable.** `events/index.sqlite` is a
+- AC-3. Amended by [343-tick-cost-does-not-grow-with-open-issues](../343-tick-cost-does-not-grow-with-open-issues/spec.md) AC-5: a third index, on `(kind, issue, at)`, is created if absent on every open. **The index is derived and rebuildable.** `events/index.sqlite` is a
   `node:sqlite` database with one table `events(id TEXT PRIMARY KEY, at TEXT,
   kind TEXT, issue INTEGER, run_id TEXT, agent TEXT, payload TEXT)` with
   indexes on `(kind, at)` and `(issue)`, and a `meta` table holding the

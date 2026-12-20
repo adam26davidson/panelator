@@ -69,7 +69,7 @@ exactly as `listOpenIssues()` does (the same pagination, settle delays and
 `/repos/{owner}/{repo}/issues/{n}/timeline` for any issue, and returns the
 same issues as before, filtered as before, each with `labelEvents: []`.
 
-AC-2. **The shortlist's listing is unchanged.** Given the same repository,
+AC-2. Superseded by [343-tick-cost-does-not-grow-with-open-issues](../343-tick-cost-does-not-grow-with-open-issues/spec.md) AC-1: **The shortlist's listing is unchanged.** Given the same repository,
 when `listOpenIssues()` is called, then it still makes one timeline request
 per open issue and attaches the label events, as the existing
 "paginates fully, drops pull requests, and attaches label events" test in

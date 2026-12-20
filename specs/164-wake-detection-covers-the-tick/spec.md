@@ -101,7 +101,7 @@ from there to the check after the sleep returns.
   and `during: "sleep"`, each with its own `slept_ms`; given a span whose
   wall advance less monotonic advance is at most `interval`, then that check
   writes nothing and calls neither `recordSleep` nor the token refresh.
-- AC-4. Amended by [336-liveness-counts-a-suspend-in-its-tick](../336-liveness-counts-a-suspend-in-its-tick/spec.md) AC-5: the `resumed` line of a suspend found by a liveness check inside the tick precedes `tick-overran`. **A tick that runs past the interval is logged with its running
+- AC-4. Amended by [343-tick-cost-does-not-grow-with-open-issues](../343-tick-cost-does-not-grow-with-open-issues/spec.md) AC-7: the `tick-overran` line also carries `steps`, the tick's slowest steps. Amended by [336-liveness-counts-a-suspend-in-its-tick](../336-liveness-counts-a-suspend-in-its-tick/spec.md) AC-5: the `resumed` line of a suspend found by a liveness check inside the tick precedes `tick-overran`. **A tick that runs past the interval is logged with its running
   time.** Given `run()`, when a `tick()` call returns (or rejects) after the
   monotonic clock advanced by more than `interval` since the call, then the
   service log gains `{ kind: "tick-overran", ms, started_at }`, where `ms` is
