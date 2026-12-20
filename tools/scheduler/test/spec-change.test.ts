@@ -1,7 +1,7 @@
 // Spec 353: a review escalation whose fix changes the issue's own spec keeps the implementation PR.
 import { describe, expect, it } from "vitest";
 import {
-  initialChainState, MAX_REPLANS, MAX_RESCUES, MAX_SPEC_ANSWERS, MAX_SPEC_RESCUES, MAX_SPEC_REVISIONS, normalizeChainState, prFixBound, specChangeFixText, transition,
+  initialChainState, MAX_REPLANS, MAX_RESCUES, MAX_SPEC_ANSWERS, MAX_SPEC_RESCUES, MAX_SPEC_REVISIONS, normalizeChainState, owesFixWork, prFixBound, specChangeFixText, transition,
 } from "../src/chain/machine.ts";
 import type { ChainEvent, ChainState } from "../src/chain/types.ts";
 import type { PlanResult, Question, ReviewResult, SpecResult } from "../src/types.ts";
@@ -193,6 +193,12 @@ describe("AC-6: the fix applies the spec and the plan to the same PR", () => {
       expect(violated.specChange).toBeNull();
       expect(run(violated, fixOk("e".repeat(40))).stage).toBe("verify");
     });
+  });
+
+  it("only a planned change of the issue track is owed fix work (spec 355 reads it too)", () => {
+    expect(owesFixWork(fixing())).toBe(true);
+    expect(owesFixWork(fixing({ specChange: owed(false) }))).toBe(false);
+    expect(owesFixWork(fixing({ track: "spec", pr: S, parkedPr: P }))).toBe(false);
   });
 
   it("a fix of the spec PR leaves the owed change alone", () => {

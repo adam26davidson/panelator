@@ -605,6 +605,13 @@ function toConflictFix(state: ChainState, fixInput: string, patch: Partial<Chain
   return run(state, "fix", { fixInput }, { ...patch, pendingFixInput: fixInput, conflictRound: true });
 }
 
+/** Spec 024 AC-4: whether a fix still owes work that runs even with no conflict left (spec 355 AC-3 reads it too). */
+export function owesFixWork(s: ChainState): boolean {
+  // Spec 353 AC-6: a planned spec change is owed work too; an unplanned one still needs its plan.
+  const plannedChange = s.track === "issue" && s.specChange?.planned === true;
+  return s.recordAnswer || s.recordIds.length > 0 || s.answer !== null || s.decideInput !== null || plannedChange;
+}
+
 /**
  * Spec 024 AC-4 as amended 2026-11-22: no agent is told about a conflict that is gone. The round is spent as a conflict
  * round (not a fix), which is what bounds a conflict that keeps coming and going, on either path. Work the fix still owes
@@ -613,15 +620,14 @@ function toConflictFix(state: ChainState, fixInput: string, patch: Partial<Chain
 function conflictGone(state: ChainState): Step {
   const text = `The rebase conflict is gone: origin/main no longer conflicts with head ${state.pr?.head_sha ?? "(no PR)"}.`;
   const s = note({ ...state, conflictPending: false, conflictRounds: state.conflictRounds + 1 }, `${text} No fix ran for it.`);
-  // Spec 353 AC-6: a planned spec change is owed work too; an unplanned one still needs its plan.
-  const specChange = s.track === "issue" ? s.specChange : null;
-  if (s.recordAnswer || s.recordIds.length > 0 || s.answer !== null || s.decideInput !== null || specChange?.planned) {
+  if (owesFixWork(s)) {
     const input = `${text} Do the work below; there is no conflict to resolve.`;
     // The round is already counted: this run's success spends no fix (it is part of the conflict round).
     return run(s, "fix", { fixInput: input }, { pendingFixInput: input, conflictRound: true });
   }
   const cleared: ChainState = { ...s, rescueRun: false, rescueFirstRun: false, conflictRound: false, pendingFixInput: null };
-  if (specChange) return run(cleared, "plan");
+  // Spec 353 AC-6: an unplanned spec change needs its plan before the PR is verified.
+  if (s.track === "issue" && s.specChange) return run(cleared, "plan");
   return { state: { ...cleared, stage: "verify" }, actions: [{ type: "verify" }] };
 }
 
