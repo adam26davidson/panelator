@@ -103,7 +103,9 @@ fn a_jpegs_orientation_is_applied() {
 
 fn one(data: &[u8], width: u16, height: u16, fit: Fit) -> Vec<u8> {
     let target = Target { width, height, fit };
-    let out = transcode(data, &[target], false).expect("transcodes").remove(0);
+    let out = transcode(data, &[target], false)
+        .expect("transcodes")
+        .remove(0);
     assert_eq!(out, transcode(data, &[target], false).expect("again")[0]);
     out
 }

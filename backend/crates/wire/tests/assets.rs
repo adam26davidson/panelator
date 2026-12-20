@@ -31,7 +31,10 @@ fn chunk_in_json_is_base64url() {
     let message = chunk(vec![1, 2, 3, 4]);
     let json = serde_json::to_string(&message).unwrap();
     assert_eq!(json, r#"{"type":"asset_chunk","offset":0,"data":"AQIDBA"}"#);
-    assert_eq!(serde_json::from_str::<BackendMessage>(&json).unwrap(), message);
+    assert_eq!(
+        serde_json::from_str::<BackendMessage>(&json).unwrap(),
+        message
+    );
 }
 
 fn kind(message: &BackendMessage) -> &'static str {

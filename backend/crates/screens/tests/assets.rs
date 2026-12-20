@@ -135,13 +135,26 @@ async fn an_asset_in_use_stays_and_a_deleted_one_is_listed(pool: PgPool) {
     let rows = store.assets(b).await.expect("assets");
     assert_eq!(rows.iter().filter(|a| a.applied).count(), 1);
     assert_eq!(
-        store.frames_by_key(&key(1), &frames(used, "f1").name).await.expect("by key"),
+        store
+            .frames_by_key(&key(1), &frames(used, "f1").name)
+            .await
+            .expect("by key"),
         Some(frames(used, "f1"))
     );
-    let sent = store.applied_by_key(&key(1)).await.expect("applied").expect("one");
+    let sent = store
+        .applied_by_key(&key(1))
+        .await
+        .expect("applied")
+        .expect("one");
     assert_eq!(sent.frames, [frames(used, "f1")]);
-    assert!(matches!(store.delete_asset(b, used).await, Err(StoreError::InUse)));
-    assert!(matches!(store.delete_asset(other, spare).await, Err(StoreError::NotFound)));
+    assert!(matches!(
+        store.delete_asset(b, used).await,
+        Err(StoreError::InUse)
+    ));
+    assert!(matches!(
+        store.delete_asset(other, spare).await,
+        Err(StoreError::NotFound)
+    ));
     store.delete_asset(b, spare).await.expect("delete");
     assert_eq!(store.due_keys().await.expect("due"), ["spare"]);
 
@@ -179,7 +192,10 @@ async fn a_released_board_and_a_deleted_account_list_their_files(pool: PgPool) {
     store.release(ACCOUNT, first).await.expect("release");
     assert_eq!(store.due_keys().await.expect("due"), ["a1", "f1"]);
     store.delete_account(ACCOUNT).await.expect("delete");
-    assert_eq!(store.due_keys().await.expect("due"), ["a1", "a2", "f1", "f2"]);
+    assert_eq!(
+        store.due_keys().await.expect("due"),
+        ["a1", "a2", "f1", "f2"]
+    );
 }
 
 #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
@@ -202,6 +218,9 @@ async fn two_uploads_cannot_both_pass_a_limit(pool: PgPool) {
         let (x, y) = tokio::join!(store.add_asset(&x), store.add_asset(&y));
         assert_eq!(u8::from(x.is_ok()) + u8::from(y.is_ok()), 1);
         let refused = x.err().or(y.err());
-        assert!(matches!(refused, Some(StoreError::LibraryFull)), "{refused:?}");
+        assert!(
+            matches!(refused, Some(StoreError::LibraryFull)),
+            "{refused:?}"
+        );
     }
 }

@@ -57,6 +57,10 @@ fn backend() -> Command {
         "PANELATOR_GOOGLE_CLIENT_SECRET",
         "PANELATOR_GITHUB_CLIENT_ID",
         "PANELATOR_GITHUB_CLIENT_SECRET",
+        "PANELATOR_ASSET_DIR",
+        "PANELATOR_ASSET_S3_BUCKET",
+        "PANELATOR_ASSET_S3_REGION",
+        "PANELATOR_ASSET_S3_ENDPOINT",
     ] {
         c.env_remove(var);
     }
@@ -167,6 +171,7 @@ async fn listens_and_stops_on_a_signal() {
             width: 8,
             height: 8,
         },
+        assets: None,
     });
     ws.send(Message::Binary(encode(&hello).into()))
         .await
@@ -487,4 +492,31 @@ async fn with_no_login_option_it_starts_and_warns_that_links_go_to_the_log(pool:
         link_line.contains("http://localhost:0/login/email#token="),
         "{link_line}"
     );
+}
+
+#[test]
+fn asset_options_that_do_not_go_together_exit_2() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let inside = file.path().join("assets");
+    let cases: [(&[&str], &str); 5] = [
+        (
+            &["--asset-dir", "/tmp/a", "--asset-s3-bucket", "b"],
+            "--asset-dir",
+        ),
+        (&["--asset-s3-bucket", "b"], "--asset-s3-region"),
+        (&["--asset-s3-region", "r"], "--asset-s3-region"),
+        (&["--asset-s3-endpoint", "http://x"], "--asset-s3-endpoint"),
+        (&["--asset-dir", inside.to_str().unwrap()], "--asset-dir"),
+    ];
+    for (args, named) in cases {
+        let out = backend()
+            .arg("serve")
+            .args(args)
+            .env("DATABASE_URL", "postgres://nobody@127.0.0.1:1/none")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(text.contains(named), "{args:?}: {text}");
+    }
 }

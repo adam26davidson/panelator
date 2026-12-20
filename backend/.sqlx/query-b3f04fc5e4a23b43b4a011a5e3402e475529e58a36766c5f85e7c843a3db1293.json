@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, width, height, frames, delays_ms AS \"delays_ms: Json<Vec<u16>>\",\n                      key, created_at,\n                      EXISTS (SELECT 1 FROM applied_frames f\n                              WHERE f.board_id = a.board_id AND f.asset_id = a.id) AS \"applied!\"\n               FROM assets a WHERE board_id = $1 ORDER BY name, created_at, id",
+  "query": "SELECT id, name, width, height, frames, delays_ms AS \"delays_ms: Json<Vec<u16>>\",\n                      key, file_bytes, created_at,\n                      EXISTS (SELECT 1 FROM applied_frames f\n                              WHERE f.board_id = a.board_id AND f.asset_id = a.id) AS \"applied!\"\n               FROM assets a WHERE board_id = $1 ORDER BY name, created_at, id",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,17 @@
       },
       {
         "ordinal": 7,
+        "name": "file_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assets",
+            "name": "file_bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "applied!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -112,8 +123,9 @@
       false,
       false,
       false,
+      false,
       null
     ]
   },
-  "hash": "a0e66934e7054eb2f9813267673dfd13446c2e9b740a45ba934fb98993888b32"
+  "hash": "b3f04fc5e4a23b43b4a011a5e3402e475529e58a36766c5f85e7c843a3db1293"
 }

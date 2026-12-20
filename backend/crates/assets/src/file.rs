@@ -39,10 +39,7 @@ impl FileStore {
     /// The path of `key`, which must not leave the directory.
     fn path(&self, key: &str) -> Result<PathBuf, StoreError> {
         let safe = key.split('/').all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
         });
         if safe {
             Ok(self.root.join(key))

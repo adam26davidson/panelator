@@ -51,6 +51,8 @@ pub struct AssetRow {
     pub delays_ms: Vec<u16>,
     /// Where its file is.
     pub key: String,
+    /// The size of its file.
+    pub file_bytes: u64,
     /// When it was uploaded.
     pub created_at: OffsetDateTime,
     /// Whether the applied screen names it.
@@ -136,7 +138,9 @@ async fn keep(db: &mut PgConnection, key: &str) -> Result<()> {
     if done.rows_affected() == 1 {
         Ok(())
     } else {
-        Err(StoreError::Other("the file's key is no longer listed".into()))
+        Err(StoreError::Other(
+            "the file's key is no longer listed".into(),
+        ))
     }
 }
 
@@ -252,10 +256,13 @@ impl Store {
     /// [`StoreError::NotFound`], [`StoreError::LibraryFull`], or the database's failure.
     pub async fn add_asset(&self, asset: &NewAsset) -> Result<AssetRow> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query_scalar!("SELECT id FROM boards WHERE id = $1 FOR UPDATE", asset.board)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(StoreError::NotFound)?;
+        sqlx::query_scalar!(
+            "SELECT id FROM boards WHERE id = $1 FOR UPDATE",
+            asset.board
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(StoreError::NotFound)?;
         let held = sqlx::query!(
             r#"SELECT count(*) AS "count!", COALESCE(sum(file_bytes), 0)::bigint AS "bytes!"
                FROM assets WHERE board_id = $1"#,
@@ -294,6 +301,7 @@ impl Store {
             frames: asset.frames,
             delays_ms: asset.delays_ms.clone(),
             key: asset.key.clone(),
+            file_bytes: asset.file_bytes,
             created_at,
             applied: false,
         })
@@ -306,7 +314,7 @@ impl Store {
     pub async fn assets(&self, board: Uuid) -> Result<Vec<AssetRow>> {
         let rows = sqlx::query!(
             r#"SELECT id, name, width, height, frames, delays_ms AS "delays_ms: Json<Vec<u16>>",
-                      key, created_at,
+                      key, file_bytes, created_at,
                       EXISTS (SELECT 1 FROM applied_frames f
                               WHERE f.board_id = a.board_id AND f.asset_id = a.id) AS "applied!"
                FROM assets a WHERE board_id = $1 ORDER BY name, created_at, id"#,
@@ -324,6 +332,7 @@ impl Store {
                 frames: side(r.frames),
                 delays_ms: r.delays_ms.0,
                 key: r.key,
+                file_bytes: u64::try_from(r.file_bytes).unwrap_or(0),
                 created_at: r.created_at,
                 applied: r.applied,
             })

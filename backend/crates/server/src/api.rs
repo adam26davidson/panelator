@@ -28,6 +28,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
+use crate::assets::{self, Apply, Assets};
 use crate::catalogue::Catalogue;
 use crate::tz;
 
@@ -43,6 +44,8 @@ pub struct AppState {
     pub relay: Relay,
     /// The catalogue.
     pub catalogue: Arc<Catalogue>,
+    /// Uploads and their files.
+    pub assets: Arc<Assets>,
     /// The web origins allowed besides a request's own.
     pub allowed_origins: Arc<Vec<String>>,
     /// The clock the claim limit reads; a test controls it.
@@ -59,16 +62,16 @@ const CLAIM_MISSES_PER_HOUR: usize = 10;
 pub struct Failure(StatusCode, ApiError);
 
 impl Failure {
-    fn new(status: StatusCode, code: &str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(status: StatusCode, code: &str, message: impl Into<String>) -> Self {
         Self(status, ApiError::new(code, message))
     }
-    fn bad_request(message: impl Into<String>) -> Self {
+    pub(crate) fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
     }
     fn not_found(message: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", message)
     }
-    fn invalid(problems: Vec<Problem>) -> Self {
+    pub(crate) fn invalid(problems: Vec<Problem>) -> Self {
         let n = problems.len();
         let mut e = ApiError::new(
             "invalid",
@@ -113,6 +116,18 @@ impl From<StoreError> for Failure {
                     panelator_screens::MAX_SCREENS
                 ),
             ),
+            StoreError::LibraryFull => {
+                Self::new(StatusCode::CONFLICT, "library_full", e.to_string())
+            }
+            StoreError::InUse => Self::new(StatusCode::CONFLICT, "in_use", e.to_string()),
+            StoreError::AssetMissing => {
+                Self::invalid(vec![Problem::new("/config/placements", e.to_string())])
+            }
+            StoreError::FramesGone => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                e.to_string(),
+            ),
             StoreError::PanelChanged => Self::invalid(vec![Problem::new(
                 "/config/panel",
                 "the board's panel changed since the screen was checked",
@@ -137,13 +152,13 @@ impl From<StoreError> for Failure {
     }
 }
 
-type ApiResult<T> = Result<T, Failure>;
+pub(crate) type ApiResult<T> = Result<T, Failure>;
 
-fn json<T: Serialize>(status: StatusCode, value: &T) -> Response {
+pub(crate) fn json<T: Serialize>(status: StatusCode, value: &T) -> Response {
     (status, axum::Json(value)).into_response()
 }
 
-fn stamp(t: OffsetDateTime) -> String {
+pub(crate) fn stamp(t: OffsetDateTime) -> String {
     t.to_offset(time::UtcOffset::UTC)
         .format(&Rfc3339)
         .unwrap_or_default()
@@ -151,7 +166,7 @@ fn stamp(t: OffsetDateTime) -> String {
 
 /// The path parameters, with axum's rejection (a segment whose percent-decoding is not UTF-8, for
 /// one) answered as `bad_request` in the API's error body (AC-13).
-struct Path<T>(T);
+pub(crate) struct Path<T>(pub(crate) T);
 
 impl<T, S> FromRequestParts<S> for Path<T>
 where
@@ -168,7 +183,7 @@ where
     }
 }
 
-fn id(text: &str) -> ApiResult<Uuid> {
+pub(crate) fn id(text: &str) -> ApiResult<Uuid> {
     Uuid::parse_str(text).map_err(|_| Failure::bad_request(format!("{text:?} is not a UUID")))
 }
 
@@ -330,13 +345,28 @@ async fn apply(
         return Err(StoreError::Stale(current.revision).into());
     }
     let problems = st.catalogue.check(None, &current.config, &row.panel);
-    if !problems.is_empty() {
-        return Err(Failure::invalid(problems));
-    }
-    let at = st
-        .store
-        .apply(board, screen, request.revision, &row.panel)
-        .await?;
+    let images = st.catalogue.images(&current.config);
+    let at = if images.is_empty() {
+        if !problems.is_empty() {
+            return Err(Failure::invalid(problems));
+        }
+        st.store
+            .apply(board, screen, request.revision, &row.panel)
+            .await?
+    } else {
+        let apply = Apply {
+            account,
+            board,
+            screen,
+            revision: request.revision,
+            panel: &row.panel,
+        };
+        st.assets
+            .apply(&apply, &current.config, &images, problems)
+            .await?
+    };
+    // The frames the screen no longer names.
+    st.assets.delete_due().await;
     let pushed = st.relay.notify_applied(&row.public_key);
     tracing::info!(board = %row.id, %screen, revision = request.revision, pushed, "screen applied");
     Ok(json(
@@ -440,6 +470,7 @@ async fn factory_reset(
     let board = id(&board)?;
     let key = st.store.release(account, board).await?;
     let sent = st.relay.release(&key);
+    st.assets.delete_due().await;
     if sent && let Err(e) = st.store.reset_sent(&key).await {
         tracing::warn!(%board, "recording a reset failed: {e}");
     }
@@ -604,6 +635,18 @@ fn is_json(headers: &HeaderMap) -> bool {
 #[derive(Clone, Copy)]
 pub struct Tls(pub bool);
 
+/// Whether the request is an upload (spec 349 AC-8), whose body its handler reads and checks.
+fn is_upload(req: &Request) -> bool {
+    let mut parts = req.uri().path().split('/').skip(1);
+    req.method() == Method::POST
+        && parts.next() == Some("api")
+        && parts.next() == Some("v0")
+        && parts.next() == Some("boards")
+        && parts.next().is_some_and(|board| !board.is_empty())
+        && parts.next() == Some("assets")
+        && parts.next().is_none()
+}
+
 /// AC-7: the origin rule, CORS for the allowed origins, 415 and 413.
 async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response {
     let relay = req.uri().path() == "/relay" || req.uri().path().starts_with("/relay/");
@@ -650,7 +693,7 @@ async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response
         return response;
     }
     let cors_origin = origin.as_ref().filter(|_| allowed_cors);
-    let req = if !relay && has_body(req.headers()) {
+    let req = if !relay && !is_upload(&req) && has_body(req.headers()) {
         if !is_json(req.headers()) {
             return with_cors(
                 Failure::new(
@@ -711,6 +754,18 @@ where
             axum::routing::post(apply),
         )
         .route("/api/v0/boards/{board}/applied", get(applied))
+        .route(
+            "/api/v0/boards/{board}/assets",
+            get(assets::list).post(assets::upload),
+        )
+        .route(
+            "/api/v0/boards/{board}/assets/{asset}",
+            axum::routing::delete(assets::delete),
+        )
+        .route(
+            "/api/v0/boards/{board}/assets/{asset}/frames",
+            get(assets::frames),
+        )
         .route(
             "/api/v0/boards/{board}/timezone",
             get(get_timezone).put(put_timezone),

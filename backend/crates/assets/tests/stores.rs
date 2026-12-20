@@ -2,6 +2,7 @@
 //! that keeps objects in memory and refuses a request that is not signed.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -48,7 +49,10 @@ async fn serve(
                 StatusCode::PARTIAL_CONTENT,
                 [
                     (header::ETAG, "\"e\"".to_owned()),
-                    (header::LAST_MODIFIED, "Thu, 01 Jan 2026 00:00:00 GMT".to_owned()),
+                    (
+                        header::LAST_MODIFIED,
+                        "Thu, 01 Jan 2026 00:00:00 GMT".to_owned(),
+                    ),
                     (
                         header::CONTENT_RANGE,
                         format!("bytes {from}-{to}/{}", object.len()),
@@ -69,7 +73,7 @@ async fn serve(
             for part in body.split("<Key>").skip(1) {
                 let key = part.split("</Key>").next().unwrap();
                 objects.remove(key);
-                answer += &format!("<Deleted><Key>{key}</Key></Deleted>");
+                write!(answer, "<Deleted><Key>{key}</Key></Deleted>").unwrap();
             }
             (answer + "</DeleteResult>").into_response()
         }

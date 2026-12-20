@@ -5,15 +5,16 @@
 use ciborium::Value as Cbor;
 use serde_json::{Value, json};
 
+use crate::api::{Asset, AssetBudget, AssetList};
 use crate::emit::{
     API_ASSET_LIST_SCHEMA, API_ASSET_SCHEMA, BACKEND_MESSAGE_SCHEMA, BOARD_MESSAGE_SCHEMA,
     IMAGE_ASSET_SCHEMA, IMAGE_FRAMES_SCHEMA, SCREEN_CONFIG_SCHEMA, WIDGET_MANIFEST_SCHEMA, pretty,
 };
-use crate::api::{Asset, AssetBudget, AssetList};
 use crate::{
-    AssetBegin, AssetChunk, AssetDrop, AssetOutcome, AssetResult, Auth, BOARD_ASSET_BYTES, Fit,
-    HeldAsset, ImageAsset, ImageFrames, MAX_ASSET_BYTES, frames_name, BackendMessage, BoardMessage, BoardPlacement, BoardScreen, Challenge, ClaimCode, Claimed,
-    ConfigPush, Hello, Panel, ScreenConfig, Time, WidgetManifest, WidgetRef, base64url, encode,
+    AssetBegin, AssetChunk, AssetDrop, AssetOutcome, AssetResult, Auth, BOARD_ASSET_BYTES,
+    BackendMessage, BoardMessage, BoardPlacement, BoardScreen, Challenge, ClaimCode, Claimed,
+    ConfigPush, Fit, HeldAsset, Hello, ImageAsset, ImageFrames, MAX_ASSET_BYTES, Panel,
+    ScreenConfig, Time, WidgetManifest, WidgetRef, base64url, encode, frames_name,
 };
 
 /// The public key of the fixtures' test board: 65 bytes, base64url. Its private half is a test
@@ -330,7 +331,11 @@ fn asset_fixtures() -> Vec<Fixture> {
         created_at: "2026-01-02T03:04:05Z".into(),
         applied: true,
     };
-    out.push(accept_json("api-asset.json", API_ASSET_SCHEMA, pretty(&asset)));
+    out.push(accept_json(
+        "api-asset.json",
+        API_ASSET_SCHEMA,
+        pretty(&asset),
+    ));
     out.push(accept_json(
         "api-asset-list.json",
         API_ASSET_LIST_SCHEMA,

@@ -243,7 +243,11 @@ async fn apply_copies_and_survives_edit_and_delete(pool: PgPool) {
     assert_eq!(applied.applied_at, at);
     assert_eq!(applied.config, config(1));
     assert_eq!(
-        store.applied_by_key(&key(b'k')).await.expect("by key").map(|a| a.config),
+        store
+            .applied_by_key(&key(b'k'))
+            .await
+            .expect("by key")
+            .map(|a| a.config),
         Some(config(1))
     );
     assert_eq!(

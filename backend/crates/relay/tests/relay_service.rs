@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use panelator_relay::service::{
-    Applied, AssetFrames, BoardKey, BoardStore, BoxFuture, CLOSE_BAD_SIGNATURE, CLOSE_REPLACED, Relay, RelayConfig,
-    StoreError, Welcome, Zone, signed_bytes, verify_auth,
+    Applied, AssetFrames, BoardKey, BoardStore, BoxFuture, CLOSE_BAD_SIGNATURE, CLOSE_REPLACED,
+    Relay, RelayConfig, StoreError, Welcome, Zone, signed_bytes, verify_auth,
 };
 use panelator_wire::{
     AssetOutcome, AssetResult, Auth, BackendMessage, BoardMessage, HeldAsset, Hello, Panel,
@@ -286,7 +286,10 @@ impl BoardStore for TestStore {
         len: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>, StoreError>> {
         Box::pin(async move {
-            self.reads.lock().unwrap().push((name.to_owned(), offset, len));
+            self.reads
+                .lock()
+                .unwrap()
+                .push((name.to_owned(), offset, len));
             if let Some(gate) = &self.read_gate {
                 gate.acquire().await.unwrap().forget();
             }
@@ -294,7 +297,9 @@ impl BoardStore for TestStore {
                 return Err(StoreError("the storage is down".into()));
             }
             let files = self.files.lock().unwrap();
-            let file = files.get(name).ok_or_else(|| StoreError("no file".into()))?;
+            let file = files
+                .get(name)
+                .ok_or_else(|| StoreError("no file".into()))?;
             let from = usize::try_from(offset).unwrap();
             Ok(file[from..from + len].to_vec())
         })

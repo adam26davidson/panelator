@@ -189,9 +189,9 @@ pub(crate) fn frames(
             }
             let decoder =
                 PngDecoder::with_limits(Cursor::new(data), limits()).map_err(|e| match e {
-                    image::ImageError::Limits(_) => Invalid(format!(
-                        "a side must be at most {MAX_SIDE} pixels"
-                    )),
+                    image::ImageError::Limits(_) => {
+                        Invalid(format!("a side must be at most {MAX_SIDE} pixels"))
+                    }
                     _ => truncated(),
                 })?;
             each(&still(decoder)?, 0);

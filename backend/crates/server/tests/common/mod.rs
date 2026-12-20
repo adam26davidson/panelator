@@ -11,18 +11,21 @@ use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
+use panelator_assets::{AssetStore, FileStore};
 use panelator_auth::{Auth, AuthConfig, MailError, Mailer, Providers};
 use panelator_backend::RelayStore;
 use panelator_backend::accounts::ServerStore;
 use panelator_backend::api::{AppState, router};
+use panelator_backend::assets::Assets;
 use panelator_backend::catalogue::Catalogue;
 use panelator_backend::listener::Server;
 use panelator_relay::service::{BoardKey, Relay, RelayConfig, signed_bytes};
 use panelator_screens::Store;
 use panelator_wire::{
-    Auth as WireAuth, BackendMessage, BoardMessage, Hello, Panel, base64url,
+    Auth as WireAuth, BackendMessage, BoardMessage, HeldAsset, Hello, Panel, base64url,
     decode_backend_message, decode_base64url, encode,
 };
+use panelator_workers::Workers;
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use serde_json::Value;
@@ -105,6 +108,9 @@ pub struct Backend {
     pub store: Store,
     pub clock: TestClock,
     pub mailer: CaptureMailer,
+    pub assets: Arc<Assets>,
+    /// The directory of the asset store, when the backend has the default one.
+    pub asset_dir: Option<tempfile::TempDir>,
     /// The default session cookie, `panelator_session=<token>`.
     pub cookie: String,
     stop: Option<oneshot::Sender<()>>,
@@ -147,18 +153,33 @@ impl Backend {
 }
 
 pub async fn start_with(pool: PgPool, catalogue: Option<&Path>, allowed: &[&str]) -> Backend {
+    let dir = tempfile::tempdir().unwrap();
+    let files: Arc<dyn AssetStore> = Arc::new(FileStore::new(dir.path()).unwrap());
+    let mut backend = start_storing(pool, catalogue, allowed, Some(files)).await;
+    backend.asset_dir = Some(dir);
+    backend
+}
+
+/// A backend with the given asset store, or none.
+pub async fn start_storing(
+    pool: PgPool,
+    catalogue: Option<&Path>,
+    allowed: &[&str],
+    files: Option<Arc<dyn AssetStore>>,
+) -> Backend {
     let store = Store::from_pool(pool);
+    let assets = Arc::new(Assets::new(store.clone(), files, Workers::default()));
     let clock = TestClock(Arc::new(Mutex::new(OffsetDateTime::now_utc())));
     let mailer = CaptureMailer::default();
     let relay = Relay::new(
-        Arc::new(RelayStore(store.clone())),
+        Arc::new(RelayStore(store.clone(), assets.clone())),
         RelayConfig {
             close_grace: Duration::from_millis(300),
             ..RelayConfig::default()
         },
     );
     let auth = Auth::new(
-        ServerStore(store.clone(), relay.clone()),
+        ServerStore(store.clone(), relay.clone(), assets.clone()),
         mailer.clone(),
         AuthConfig {
             public_url: "http://backend.test".into(),
@@ -180,6 +201,7 @@ pub async fn start_with(pool: PgPool, catalogue: Option<&Path>, allowed: &[&str]
         store: store.clone(),
         relay: relay.clone(),
         catalogue: Arc::new(catalogue),
+        assets: assets.clone(),
         allowed_origins: Arc::new(allowed.iter().map(|s| (*s).to_owned()).collect()),
         clock: {
             let c = clock.clone();
@@ -210,6 +232,8 @@ pub async fn start_with(pool: PgPool, catalogue: Option<&Path>, allowed: &[&str]
         store,
         clock,
         mailer,
+        assets,
+        asset_dir: None,
         cookie: String::new(),
         stop: Some(tx),
         done: Some(done),
@@ -227,7 +251,9 @@ pub async fn start(pool: PgPool) -> (Backend, tempfile::TempDir) {
 pub struct Answer {
     pub status: u16,
     pub headers: hyper::HeaderMap,
+    /// The body parsed as JSON; null when empty or binary.
     pub body: Value,
+    pub bytes: Bytes,
 }
 
 /// One request with the backend's default session unless `headers` names a `cookie`.
@@ -287,7 +313,10 @@ pub async fn request_as(
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let body = if bytes.is_empty() {
+    let binary = headers
+        .get(hyper::header::CONTENT_TYPE)
+        .is_some_and(|v| v == "application/octet-stream");
+    let body = if bytes.is_empty() || binary {
         Value::Null
     } else {
         serde_json::from_slice(&bytes)
@@ -297,6 +326,7 @@ pub async fn request_as(
         status,
         headers,
         body,
+        bytes,
     }
 }
 
@@ -376,6 +406,17 @@ pub async fn next_message(ws: &mut Ws, wait: Duration) -> Option<BackendMessage>
 /// Connects, says hello, answers the challenge; the connection is `player`'s once the backend
 /// counts it as connected (or, for a released key, is about to be sent `factory_reset`).
 pub async fn connect_as(addr: SocketAddr, player: &Player, width: u16, height: u16) -> Ws {
+    connect_holding(addr, player, width, height, None).await
+}
+
+/// [`connect_as`] for a board whose hello lists `assets`.
+pub async fn connect_holding(
+    addr: SocketAddr,
+    player: &Player,
+    width: u16,
+    height: u16,
+    assets: Option<Vec<HeldAsset>>,
+) -> Ws {
     let mut ws = connect_async(format!("ws://{addr}/relay"))
         .await
         .expect("connect")
@@ -383,6 +424,7 @@ pub async fn connect_as(addr: SocketAddr, player: &Player, width: u16, height: u
     let hello = BoardMessage::Hello(Hello {
         firmware_version: "0.4.1".into(),
         panel: Panel { width, height },
+        assets,
     });
     ws.send(Message::Binary(encode(&hello).into()))
         .await
