@@ -118,7 +118,7 @@ count is the sum over those methods. The bot's login is `bot`.
 - AC-3. **No lookup, no listing.** Given a result deciding only `discard`
   (and, for abandoned records, only `retry`, `close` or `defer`), when it is
   applied, then no listing is made, as today.
-- AC-4. **The marker check reads the cache.** Given the mock's
+- AC-4. Amended by [333-filer-reuses-only-unrecorded-issues](../333-filer-reuses-only-unrecorded-issues/spec.md) AC-4: the issue is reused only when no triage row for the ref names it. **The marker check reads the cache.** Given the mock's
   `listOpenIssuesByAuthor` returns an issue authored by `bot` whose body
   carries `<!-- panelator-finding:old-run:1 -->`, and a result deciding
   `file` for ref `1` under a new run id, when it is applied, then
