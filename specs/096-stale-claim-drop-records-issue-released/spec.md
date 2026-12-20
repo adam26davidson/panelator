@@ -100,7 +100,7 @@ means: among the events of that issue whose kind is `issue.claimed` or
 `rowid`), the latest is `issue.claimed`. An issue with no event of either kind
 holds no open claim.
 
-- AC-1. **A stale claim's drop records its release when its claim was
+- AC-1. Amended by [342-reflection-sees-tick-gaps](../342-reflection-sees-tick-gaps/spec.md) AC-10: a release with reason postponed does not close the open claim. **A stale claim's drop records its release when its claim was
   recorded.** Given a claim file for an issue whose GitHub labels no longer
   include `in-progress`, and the store holds an open `issue.claimed` for that
   issue, when a tick's liveness step drops the claim as stale, then after the
@@ -117,7 +117,7 @@ holds no open claim.
   is still dropped, the error is pushed onto the tick's `errors` as
   `stale-claim <issue>: <message>`, and the release is recorded as if the
   claim were open, since a recorded claim is the common case.
-- AC-2. **A stale claim whose claim was never recorded records nothing.**
+- AC-2. Amended by [342-reflection-sees-tick-gaps](../342-reflection-sees-tick-gaps/spec.md) AC-10: an issue.released with reason postponed is not the release that leaves no claim open. **A stale claim whose claim was never recorded records nothing.**
   Given a claim file for an issue whose GitHub labels no longer include
   `in-progress`, and the store holds no open `issue.claimed` for the issue
   (either no `issue.claimed` at all, as after a labelling failure in the
