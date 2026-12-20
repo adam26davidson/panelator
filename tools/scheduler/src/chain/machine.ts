@@ -562,8 +562,8 @@ function scopeOf(state: ChainState, event: { stage: string; scope?: ScopeResult 
 
 const violationList = (violations: string[]) => violations.map((v) => `- ${v}`).join("\n");
 
-/** Spec 024 AC-3: told what ending a conflict takes, since a rebase over a merge of main raises the conflicts it resolved. */
-const CONFLICT_GUIDANCE = "Resolving this means pushing a new head that contains origin/main. If this branch already holds a merge of main, merge origin/main into it rather than rebasing: a rebase would linearise past that merge and raise the conflicts it resolved again. Returning the head you started from does not end the conflict: the conflict fix runs again.";
+/** Spec 334 AC-1: every conflict fix merges origin/main, since only a head that builds on the PR's head takes a plain push. */
+const CONFLICT_GUIDANCE = "The scheduler's attempt to bring origin/main in stopped on this conflict and pushed nothing. Resolving it means pushing a new head that contains origin/main: merge origin/main into this branch, resolve the conflicts in the merge commit, and push with a plain `git push`. Do not rebase, whether or not the branch already holds a merge of main: a rebased head does not build on the pull request's head, so a plain push of it is rejected, and a force-push is forbidden. Returning the head you started from does not end the conflict: the conflict fix runs again.";
 
 /**
  * Spec 024 AC-3 as amended 2026-11-22: a fix that returns the head it started from did not resolve the conflict. It spends
