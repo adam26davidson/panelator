@@ -179,7 +179,8 @@ describe("Telegram attaches when connected (spec 043)", () => {
     const driverLog: Record<string, unknown>[] = [];
     deps.log = (r) => { driverLog.push(r as Record<string, unknown>); };
     const server = await fakeTelegram(); const logs: Record<string, unknown>[] = []; let hooked = 0;
-    server.fail("getMe", 500, 1000);
+    // Keep the outage active until it is cleared below, regardless of retry count or how long the pause takes.
+    server.fail("getMe", 500, Infinity);
     const p1 = await poller(s, server, logs, () => hooked++);
     p1.start();
     try {
