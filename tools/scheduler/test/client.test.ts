@@ -50,16 +50,13 @@ describe("listOpenIssues (process-spec 6.4)", () => {
     reply: (_m, _b, url) => { const page = Number(url.searchParams.get("page") ?? "1"); return { body: pages[page - 1] ?? [], headers: pageLink(url, page, pages.length) }; },
   });
   const total = (n: number): Route => ({ method: "POST", path: /^\/graphql$/, reply: () => ({ body: { data: { repository: { issues: { totalCount: n } } } } }) });
-  it("paginates fully, drops pull requests, and attaches label events", async () => {
+  it("paginates fully, drops pull requests, and reads no timeline (spec 343 AC-1)", async () => {
     const { c, gh } = client([issuesRoute([[issue(1), { ...issue(2), pull_request: { url: "x" } }], [issue(3)]]), total(2), timeline(1), timeline(3)]);
     const list = await c.listOpenIssues();
     expect(list.map((i) => i.number)).toEqual([1, 3]);
     expect(list[0]).toMatchObject({ author: "panelator-pipeline[bot]", labels: ["validated"], createdAt: "2026-10-01T00:00:00Z" });
-    expect(list[0].labelEvents).toEqual([
-      { label: "validated", actor: "adam26davidson", action: "labeled", at: "2026-10-01T01:00:00Z" },
-      { label: "validated", actor: "adam26davidson", action: "unlabeled", at: "2026-10-01T03:00:00Z" },
-      { label: "validated", actor: "panelator-pipeline[bot]", action: "labeled", at: "2026-10-01T04:00:00Z" },
-    ]);
+    expect(list.map((i) => i.labelEvents)).toEqual([[], []]);
+    expect(gh.calls.some((x) => x.url.includes("/timeline"))).toBe(false);
     expect(gh.calls.filter((x) => x.url.startsWith("/repos/o/r/issues?"))).toHaveLength(2);
   });
   it("carries the assignees' logins, and [] when there are none (spec 168 AC-5)", async () => {
@@ -124,6 +121,15 @@ describe("listIssues (spec 031 AC-3)", () => {
     expect(listing).toHaveLength(2);
     expect(listing[0]!.url).toContain("state=all");
     expect(JSON.stringify(gh.calls.find((x) => x.url === "/graphql")?.body)).toContain("OPEN,CLOSED");
+  });
+  it("attaches label events by default", async () => {
+    const { c } = client([issuesRoute([[issue(1)]]), total(1), timeline(1)]);
+    const list = await c.listIssues({ state: "all" });
+    expect(list[0]!.labelEvents).toEqual([
+      { label: "validated", actor: "adam26davidson", action: "labeled", at: "2026-10-01T01:00:00Z" },
+      { label: "validated", actor: "adam26davidson", action: "unlabeled", at: "2026-10-01T03:00:00Z" },
+      { label: "validated", actor: "panelator-pipeline[bot]", action: "labeled", at: "2026-10-01T04:00:00Z" },
+    ]);
   });
   it("skips the timeline calls with labelEvents: false", async () => {
     const { c, gh } = client([issuesRoute([[issue(1)]]), total(1)]);
