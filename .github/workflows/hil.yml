@@ -27,10 +27,12 @@ on:
         description: "The per-call budget in microseconds; empty keeps the firmware's default (a soak run ignores it)"
         type: string
         default: ""
-# One run per pull request (or per commit): only a superseded head of the same PR loses its queued run. One run at a
-# time on the board is kept by the single runner labelled panelator-hil and the harness's lock (spec 106 section 4).
+# A pull request's runs share one group per pull request, so only a superseded head of the same PR loses its queued
+# run. push and schedule runs share one group per commit. Each workflow_dispatch run has a group of its own (the run
+# id is added), so dispatches on one commit never cancel each other (spec 358). One run at a time on the board is
+# kept by the single runner labelled panelator-hil and the harness's lock (spec 106 section 4).
 concurrency:
-  group: hil-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  group: hil-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 jobs:
   build:
