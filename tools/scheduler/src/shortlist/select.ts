@@ -39,23 +39,33 @@ export interface Selection {
   designProblems: Map<number, string>;
 }
 
+/** What `selectEligible` does with an issue before any gate: drop it silently, drop it with a decision, or run the gates. */
+export type PreGate = "skip" | "gates" | Decision;
+
+/** The checks before the authority gate; the loop asks them too, to choose whose label events to read (spec 343 AC-3). */
+export function preGate(issue: IssueData, ctx: SelectContext): PreGate {
+  if (ctx.claimed.has(issue.number)) return "skip";
+  if (issue.labels.includes(CLAIM_LABEL) || issue.labels.includes(BLOCKED) || issue.labels.includes(ABANDONED_LABEL) || issue.labels.some((l) => l.startsWith(SKIP_PREFIX))) return "skip";
+
+  // Spec 168 AC-1: an assigned issue is a person's until the last assignee is removed.
+  if (issue.assignees?.length) return { issue: issue.number, gate: "assigned", result: ignore(`assigned to ${issue.assignees.map((a) => `@${a}`).join(", ")}`) };
+
+  const hold = ctx.firmwareHold;
+  if (hold && (hold.issues.has(issue.number) || specNamesFirmware(specText(issue, ctx) ?? "", hold.paths))) return "skip";
+  return "gates";
+}
+
 export function selectEligible(issues: IssueData[], ctx: SelectContext): Selection {
   const eligible: IssueData[] = [];
   const decisions: Decision[] = [];
   const specProblems = new Map<number, string>();
   const designProblems = new Map<number, string>();
   for (const issue of issues) {
-    if (ctx.claimed.has(issue.number)) continue;
-    if (issue.labels.includes(CLAIM_LABEL) || issue.labels.includes(BLOCKED) || issue.labels.includes(ABANDONED_LABEL) || issue.labels.some((l) => l.startsWith(SKIP_PREFIX))) continue;
-
-    // Spec 168 AC-1: an assigned issue is a person's until the last assignee is removed.
-    if (issue.assignees?.length) {
-      decisions.push({ issue: issue.number, gate: "assigned", result: ignore(`assigned to ${issue.assignees.map((a) => `@${a}`).join(", ")}`) });
+    const pre = preGate(issue, ctx);
+    if (pre !== "gates") {
+      if (pre !== "skip") decisions.push(pre);
       continue;
     }
-
-    const hold = ctx.firmwareHold;
-    if (hold && (hold.issues.has(issue.number) || specNamesFirmware(specText(issue, ctx) ?? "", hold.paths))) continue;
 
     const steps: [string, () => GateResult][] = [
       ["authority", () => authorityGate(issue, ctx.appBot, ctx.maintainer, VALIDATED_LABEL)],
