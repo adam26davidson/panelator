@@ -59,6 +59,24 @@ export async function writeAgentState(paths:StatePaths,name:string,state:AgentSt
  if(!/^[a-z][a-z0-9-]*$/.test(name))throw new Error('invalid agent name');
  await withStateLock(join(paths.agents,`${name}.json`),()=>writeUnlocked(paths,name,state));
 }
+/**
+ * Spec 337: a change of an agent's schedule from `oldDuration` to `newDuration` moves `next_run` to the earlier of
+ * itself and the new candidate. A missing or unreadable state is left alone (AC-6).
+ */
+export async function applyScheduleChange(paths:StatePaths,name:string,oldDuration:string,newDuration:string,now:Date):Promise<void> {
+ if(!/^[a-z][a-z0-9-]*$/.test(name))throw new Error('invalid agent name');
+ await withStateLock(join(paths.agents,`${name}.json`),async()=>{
+  const state=await scanState(paths,name,()=>{});
+  if(!state)return;
+  const length=parseDuration(newDuration);
+  let candidate:number;
+  if(state.last_run)candidate=Date.parse(state.last_run.at)+length;
+  else if(length<=parseDuration(oldDuration))candidate=now.getTime();
+  else return;
+  if(state.next_run!==null&&Date.parse(state.next_run)<=candidate)return;
+  await writeUnlocked(paths,name,{...state,next_run:new Date(candidate).toISOString()});
+ });
+}
 async function writeUnlocked(paths:StatePaths,name:string,state:AgentState):Promise<void> {
  const v=validate('agent-state',state);if(!v.ok)throw new Error(`invalid agent state ${name}: ${v.errors.join('; ')}`);
  const p=join(paths.agents,`${name}.json`);await writeFile(p+'.tmp',JSON.stringify(state,null,2));await rename(p+'.tmp',p);
