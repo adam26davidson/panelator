@@ -38,8 +38,33 @@ export type BoardMessage =
        *
        * @minItems 1
        * @maxItems 16
+       *
+       * Items: One line a widget wrote.
        */
-      lines: [LogLine, ...LogLine[]];
+      lines: [
+        {
+          level: LogLevel;
+          /**
+           * The placement's id.
+           */
+          placement: string;
+          /**
+           * The line: 0 to 256 bytes of UTF-8.
+           */
+          text: string;
+        },
+        ...{
+          level: LogLevel;
+          /**
+           * The placement's id.
+           */
+          placement: string;
+          /**
+           * The line: 0 to 256 bytes of UTF-8.
+           */
+          text: string;
+        }[],
+      ];
       /**
        * The SHA-256 of the config push frame of the running screen, 64 lower-case hex digits.
        */
@@ -313,20 +338,6 @@ export interface WidgetManifest {
    * The widget's version.
    */
   version: string;
-}
-/**
- * One line a widget wrote.
- */
-export interface LogLine {
-  level: LogLevel;
-  /**
-   * The placement's id.
-   */
-  placement: string;
-  /**
-   * The line: 0 to 256 bytes of UTF-8.
-   */
-  text: string;
 }
 /**
  * A placement as the board runs it.

@@ -68,7 +68,30 @@
           "description": "1 to 16 lines, oldest first.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/LogLine"
+            "description": "One line a widget wrote.",
+            "type": "object",
+            "properties": {
+              "level": {
+                "description": "The line's level.",
+                "$ref": "#/$defs/LogLevel"
+              },
+              "placement": {
+                "description": "The placement's id.",
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+              },
+              "text": {
+                "description": "The line: 0 to 256 bytes of UTF-8.",
+                "type": "string",
+                "maxLength": 256
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "placement",
+              "level",
+              "text"
+            ]
           },
           "maxItems": 16,
           "minItems": 1
@@ -153,32 +176,6 @@
           "type": "string",
           "const": "error"
         }
-      ]
-    },
-    "LogLine": {
-      "description": "One line a widget wrote.",
-      "type": "object",
-      "properties": {
-        "level": {
-          "description": "The line's level.",
-          "$ref": "#/$defs/LogLevel"
-        },
-        "placement": {
-          "description": "The placement's id.",
-          "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
-        },
-        "text": {
-          "description": "The line: 0 to 256 bytes of UTF-8.",
-          "type": "string",
-          "maxLength": 256
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "placement",
-        "level",
-        "text"
       ]
     },
     "Panel": {
