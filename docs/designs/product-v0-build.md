@@ -346,7 +346,7 @@ changed through the backend's API.
   title: Firmware: assets received over the relay, kept in LittleFS and blitted by name
   brief: Milestone 4 (product spec 5.3, 3, 4). A hand-written decoder for asset push tested against the
     fixtures of `backend-assets`; assets received in chunks, checked against their declared size and hash,
-    stored in LittleFS under the board's asset budget, and removed when no stored screen names them.
+    stored in LittleFS under the board's asset budget, and removed when the backend's drop names them.
     `draw_image` blits a stored asset's frame; a missing asset draws nothing, as the ABI says. An asset
     larger than the free space is refused with a report and the screen still applies. After a reboot with no
     backend the image widgets still draw (the offline rule). HIL tests push an asset, reboot offline and

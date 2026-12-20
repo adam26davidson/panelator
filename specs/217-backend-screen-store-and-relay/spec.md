@@ -122,7 +122,7 @@ sent.
   crates is named `relay`, `auth`, `sandbox` or `provisioning`. All three
   inherit the workspace's package fields, lints and dependency versions.
 
-- AC-2. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-5: `boards` also has `timezone`, `UTC` until set. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-3: boards gain their key, their account and `claimed_at`, the name is set at the claim and unique within the account, the milestone-2 rows are deleted, and released keys are kept in `released_keys`. **The tables.** Given an empty database, when the store's
+- AC-2. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-7: the store also holds the uploads, the applied frames, the board's resolved applied config and the keys to delete. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-5: `boards` also has `timezone`, `UTC` until set. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-3: boards gain their key, their account and `claimed_at`, the name is set at the claim and unique within the account, the milestone-2 rows are deleted, and released keys are kept in `released_keys`. **The tables.** Given an empty database, when the store's
   migrations (`backend/crates/screens/migrations/`, embedded in the binary
   with `sqlx::migrate!`) have run, then it holds:
   - `boards`: an id (UUID), `name` (unique, the name of AC-8),
@@ -399,7 +399,7 @@ sent.
   problems; in both the applied screen is unchanged and nothing is sent.
   Applying the same revision again is allowed and pushes again.
 
-- AC-18. **The applied screen.** `GET /api/v0/boards/{board}/applied`
+- AC-18. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-15: the route returns the config as written, while the board is sent the resolved one. **The applied screen.** `GET /api/v0/boards/{board}/applied`
   returns an `AppliedScreen`: `{ "screen_id": <id or null>, "applied_at",
   "config" }`, the config as it was applied, or `not_found` when the board
   has none. Given a screen is edited after it was applied, then this still

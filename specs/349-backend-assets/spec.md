@@ -6,16 +6,17 @@ maintainer approval (delivery-system design section 11). It marks as amended
 [spec 210](../210-screen-config-and-type-sharing/spec.md) AC-6 (the message
 enums and the hello gain assets; AC-3 here);
 [spec 217](../217-backend-screen-store-and-relay/spec.md) AC-1 (two more
-crates; AC-5 here), AC-5 (the storage options; AC-6 here), AC-7 (an upload's
+crates; AC-5 here), AC-2 (more is stored; AC-7 here), AC-5 (the storage options; AC-6 here), AC-7 (an upload's
 type and size; AC-8 here), AC-10 (assets and the resolved config; AC-16
 here), AC-11 (a board's result, and a push that waits for its assets; AC-17
 and AC-18 here), AC-13 (more codes and types; AC-20 here), AC-16 (an image
 reference is checked; AC-14 here), AC-17 (apply resolves the images; AC-15
-here) and AC-21 (a volume for assets; AC-21 here);
+here), AC-18 (the config read back is not the one pushed; AC-15 here) and AC-21 (a volume for assets; AC-21 here);
 [spec 224](../224-firmware-screen-config/spec.md) AC-4 (the host tests leave
 the new fixtures out; AC-4 here);
-[spec 231](../231-backend-accounts-and-login/spec.md) AC-15 (the sweep also
-deletes stored files; AC-7 here);
+[spec 231](../231-backend-accounts-and-login/spec.md) AC-12 (an upload's session
+check comes before its body; AC-8 here) and AC-15 (the sweep also deletes
+stored files; AC-7 here);
 [spec 232](../232-board-identity-and-claiming/spec.md) AC-6 (assets before
 the push; AC-16 here), AC-10 and AC-12 (a released board's assets go; AC-19
 here); and [spec 233](../233-backend-board-time/spec.md) AC-9 (`time` comes
