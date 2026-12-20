@@ -114,7 +114,7 @@ AC-4.
   maintainer login is the existing top-level `maintainer`. Given the block
   is absent, then the console is off, logged once at start, and every
   behaviour of earlier specs is unchanged (the recorded chains in
-  `tools/scheduler/test/e2e.test.ts` pass unchanged). A test asserts the key
+  the `tools/scheduler/test/e2e-*.test.ts` files pass unchanged). A test asserts the key
   appears in no log line, run record or stage environment.
 - AC-2. Amended by [282-notices-that-ask-nothing-are-records](../282-notices-that-ask-nothing-are-records/spec.md) AC-2: the snapshot also carries `blocked`, the issues whose PR waits for main. Amended by [219-console-snapshot-fits-one-item](../219-console-snapshot-fits-one-item/spec.md) AC-1 and AC-2: `questions` carries every unanswered question and the 50 answered last, and the snapshot is cut to 300000 bytes, oldest answered questions, actions and changes first, carrying `trimmed` when it was. Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) AC-1: a stage before the running one is `pending`, `failed` or `done` as the claim's `chain.transition` events and runs say, so a verify that did not pass reads `failed` and a stage that has not run since the work before it reads `pending`. Amended by [129-console-deploy](../129-console-deploy/spec.md) section 5: the snapshot also carries `repo`, the repository the scheduler serves. **The snapshot.** `buildConsoleState(ctx)` in
   `tools/scheduler/src/console/state.ts` returns `console-state`
@@ -409,7 +409,7 @@ AC-4.
   source, push and debounce, poll and apply of each kind, refusal, the same
   id twice applied once, mode change not in the action log, key never
   logged, deploy refused with AWS off and at cap 0), `config.test.ts`,
-  `loop.test.ts`, recorded runs in `e2e.test.ts`, and
+  `loop.test.ts`, recorded runs in the `e2e-*.test.ts` files, and
   `console-package.test.ts`: three tests that each run one script of the
   console package (`pnpm -F @panelator/console test`, `typecheck`, `lint`)
   from the repository root, with Vitest's own environment variables and

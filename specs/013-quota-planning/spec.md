@@ -253,7 +253,7 @@ directory, written under the state lock.
 - Tests: `test/quota.test.ts` (AC-1 to AC-3, AC-8, AC-9 decisions),
   `test/driver.test.ts` (AC-4 to AC-6, AC-8 deferral, AC-9 chain and the
   weekly limit), `test/loop.test.ts`
-  (AC-5 liveness), `test/e2e.test.ts` (AC-7, including an agent already
+  (AC-5 liveness), `test/e2e-8.test.ts` (AC-7, including an agent already
   blocked when due and the filer not fed by its own findings, and AC-10
   through the real
   runner; replaces the test that counted a rate-limited standing run as a

@@ -258,7 +258,7 @@ field is set and cleared as AC-1 to AC-4 say.
   entry) and AC-6 (`delete_branch` with the `issue-<n>` hold second in the
   list, or the only one, and with no hold); the existing spec 011 tests
   change only in the shape of `heldWork`.
-- `tools/scheduler/test/e2e.test.ts`: the two chains of AC-8.
+- `tools/scheduler/test/e2e-4.test.ts`: the two chains of AC-8.
 - `tools/scheduler/test/state.test.ts`, `paused.test.ts` and
   `schema.test.ts`: AC-7 (absent, `null` and the old single object
   normalize; the schema accepts the array and rejects `null` and a bare

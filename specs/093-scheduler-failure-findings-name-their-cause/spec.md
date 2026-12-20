@@ -203,7 +203,7 @@ past ceiling: ` prefix and would otherwise make every such outage one cause.
     last queue record's `what` is `standing agent findings-filer failed
     twice` becomes `standing agent findings-filer failed twice: result:
     invalid` (AC-1's first example).
-  - `tools/scheduler/test/e2e.test.ts`: `FAILED_TWICE` stays the prefix, and
+  - `tools/scheduler/test/e2e-8.test.ts`: `FAILED_TWICE` stays the prefix, and
     the `toEqual([FAILED_TWICE])` assertion on the queue's `what` values
     becomes an assertion that there is one record whose `what` starts with
     `FAILED_TWICE + ": "` and ends with the scripted failure's cause; the
