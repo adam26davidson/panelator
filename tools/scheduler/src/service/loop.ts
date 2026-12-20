@@ -6,7 +6,7 @@ import {emit} from '../standing/events.ts';
 import { quotaSummary } from "../quota/book.ts";
 import { appendFindings, onFindingsQueued } from "../state/findings.ts";
 import { livenessReleases } from "../events/liveness.ts";
-import { livenessGate } from "../gates/index.ts";
+import { livenessGate, VALIDATED_LABEL } from "../gates/index.ts";
 import { ensureWorktree, uncommittedPatch } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { boardHeld, readBoard } from "../firmware/board.ts";
@@ -31,7 +31,7 @@ import {correctResumedCosts} from '../events/cost-corrections.ts';
 import { rankIssues, rankLabels, classifyWork, classOf } from "../shortlist/rank.ts";
 import type { IssueData } from "../types.ts";
 import type { BlockCondition } from "../chain/types.ts";
-import { selectEligible } from "../shortlist/select.ts";
+import { preGate, selectEligible, type SelectContext } from "../shortlist/select.ts";
 import { listClaims, readClaim, removeClaim, writeClaim, type Claim, type Outage } from "../state/claims.ts";
 import { CEILING_MIN_FAILURES, CEILING_MIN_SPAN_MS, DISK_FULL, forgiveTransientChainErrors, HARNESS_AUTH, outageBackoffS, OUTAGE_ALARM_MS, OUTAGE_CEILING_MS, PAST_CEILING, failureCause, outageAgeMs, transientCause } from "../chain/transient.ts";
 import { readLedger, writeLedger } from "../state/ledger.ts";
@@ -250,15 +250,44 @@ export class Scheduler {
     this.#sampling = this.#sampling.then(() => this.#sample()).catch((e) => this.#deps.log({ kind: "error", error: `slots.sample: ${(e as Error).message}` }));
   }
 
-  /** `issue.eligible` once per period of eligibility; the marks live outside `events/` (spec 012 AC-1). */
-  async #recordEligible(ranked: IssueData[], eligible: IssueData[], claimed: Set<number>, classify: (i: IssueData) => "system" | "product"): Promise<void> {
+  /**
+   * Spec 343 AC-3, AC-4: fills the issue's label events, once a tick (`read` holds the issues already read). A failure
+   * is reported in the tick's errors and answers false.
+   */
+  async #readLabelEvents(issue: IssueData, read: Set<number>, errors: string[]): Promise<boolean> {
+    if (read.has(issue.number)) return true;
+    try {
+      issue.labelEvents = await this.#deps.gh.labelEvents(issue.number);
+    } catch (e) {
+      errors.push(`label events ${issue.number}: ${(e as Error).message}`);
+      return false;
+    }
+    read.add(issue.number);
+    return true;
+  }
+
+  /** Spec 343 AC-3: the events the authority gate decides on: another author's validated issue that reaches it. */
+  async #readForAuthority(issues: IssueData[], ctx: SelectContext, read: Set<number>, errors: string[]): Promise<boolean> {
+    for (const issue of issues) {
+      if (issue.author === ctx.appBot || !issue.labels.includes(VALIDATED_LABEL) || preGate(issue, ctx) !== "gates") continue;
+      if (!(await this.#readLabelEvents(issue, read, errors))) return false;
+    }
+    return true;
+  }
+
+  /**
+   * `issue.eligible` once per period of eligibility; the marks live outside `events/` (spec 012 AC-1). Every event's
+   * `validated_at` is read before the first is recorded, so a failed read (false) records nothing (spec 343 AC-4).
+   */
+  async #recordEligible(ranked: IssueData[], eligible: IssueData[], claimed: Set<number>, classify: (i: IssueData) => "system" | "product", read: Set<number>, errors: string[]): Promise<boolean> {
     const d = this.#deps;
     let marks: number[] = [];
     try { marks = JSON.parse(await readFile(d.paths.eligibleMarks, "utf8")); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
     const live = new Set(eligible.map((i) => i.number));
     const next = marks.filter((n) => live.has(n) && !claimed.has(n));
-    for (const [rank, issue] of ranked.entries()) {
-      if (next.includes(issue.number) || claimed.has(issue.number)) continue;
+    const fresh = [...ranked.entries()].filter(([, i]) => !next.includes(i.number) && !claimed.has(i.number));
+    for (const [, issue] of fresh) if (!(await this.#readLabelEvents(issue, read, errors))) return false;
+    for (const [rank, issue] of fresh) {
       const validated = issue.labelEvents.find((e) => e.label === "validated" && e.action === "labeled");
       const rankedBy = Object.entries(d.cfg.reflection_ranking.agents).filter(([, a]) => issue.labels.includes(a.label)).map(([n]) => n);
       await record(d.paths, "issue.eligible", d.now(), {
@@ -268,6 +297,7 @@ export class Scheduler {
     }
     await writeFile(d.paths.eligibleMarks + ".tmp", JSON.stringify(next));
     await rename(d.paths.eligibleMarks + ".tmp", d.paths.eligibleMarks);
+    return true;
   }
 
   /** A claim closes the wait: the next period of eligibility records again. */
@@ -1057,15 +1087,17 @@ export class Scheduler {
           }
         }
         if (d.cfg.firmware) ctx.firmwareHold = await firmwareHold(d.paths, d.gh, d.cfg.firmware.paths, [d.cfg.app.bot_login, d.cfg.maintainer]);
+        const read = new Set<number>();
+        if (!(await this.#readForAuthority(issues!, ctx, read, info.errors))) return (ranked = []);
         const sel = selectEligible(issues!, ctx);
         specProblems = sel.specProblems;
         designProblems = sel.designProblems;
         info.eligible = sel.eligible.length;
         const share = d.parameters ? Number((await d.parameters.read('system_work_share')).value) : 0.75;
-        ranked = rankIssues(sel.eligible, rankLabels(d.cfg), await recentMerges(d.paths, d.now(), 14, this.#skipReports), share, (i) => classifyWork(i, ctx.readSpec));
-        if (d.console) d.console.view.next = ranked.slice(0, 3).map((i) => i.number);
-        await this.#recordEligible(ranked, sel.eligible, claimed, (i) => classifyWork(i, ctx.readSpec));
-        return ranked;
+        const order = rankIssues(sel.eligible, rankLabels(d.cfg), await recentMerges(d.paths, d.now(), 14, this.#skipReports), share, (i) => classifyWork(i, ctx.readSpec));
+        if (!(await this.#recordEligible(order, sel.eligible, claimed, (i) => classifyWork(i, ctx.readSpec), read, info.errors))) return (ranked = []);
+        if (d.console) d.console.view.next = order.slice(0, 3).map((i) => i.number);
+        return (ranked = order);
       };
       const grantChain = async (): Promise<boolean> => {
         const claim = startable.shift();
