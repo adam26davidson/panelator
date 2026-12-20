@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialChainState, ledgerOf } from "../src/chain/machine.ts";
+import { initialChainState, ledgerOf, normalizeChainState } from "../src/chain/machine.ts";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -250,6 +250,18 @@ describe("spec 006 schemas", () => {
     expect(withRequest({ type: "funds", extra: 1 })).toBe(false);
     expect(withRequest({ name: "n" })).toBe(false);
     expect(validate("question", q).ok).toBe(true);
+  });
+
+  it("claim accepts approvals and a refusal episode, and an old claim without them (spec 352 AC-8)", () => {
+    const claim = (state: unknown) => validate("claim", { issue: 7, state, worktree: "/w", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null }).ok;
+    const approvals = { pr: 9, head_sha: sha, normal: true, security: false };
+    const refusal = { phase: "waiting", pr: 9, head_sha: sha, main_sha: sha, mergeable_state: "blocked", detail: "d", count: 1, since: "2026-10-12T00:00:00Z", next_poll_at: null };
+    expect(claim({ ...initialChainState(7), approvals, refusal })).toBe(true);
+    const { approvals: _a, refusal: _r, ...old } = initialChainState(7);
+    expect(claim(old)).toBe(true);
+    expect(normalizeChainState(old)).toMatchObject({ approvals: null, refusal: null });
+    expect(claim({ ...initialChainState(7), refusal: { ...refusal, phase: "other" } })).toBe(false);
+    expect(claim({ ...initialChainState(7), approvals: { pr: 9 } })).toBe(false);
   });
 
   it("claim and ledger accept incompleteRequests (spec 067 AC-2)", () => {

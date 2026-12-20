@@ -246,10 +246,12 @@ describe("driveChain", () => {
   it("goes back to verify with the new head instead of merging when the PR head moved after review (C2)", async () => {
     const moved = "f".repeat(40);
     const { deps, claim, gh, paths, sha } = await setup(() => ({}), (sha) => ghRoutes(sha, { prHead: moved }));
-    const atMerge: Claim = { ...claim, state: { ...claim.state, stage: "merge", pr: { number: 9, head_sha: sha } } };
+    const atMerge: Claim = { ...claim, state: { ...claim.state, stage: "merge", pr: { number: 9, head_sha: sha }, approvals: { pr: 9, head_sha: sha, normal: true, security: false } } };
     await writeClaim(paths, atMerge);
     const r = await step(deps, atMerge);
     expect(r.claim.state.stage).toBe("verify");
+    // Spec 352 AC-5: approvals of the old head do not carry over.
+    expect(r.claim.state.approvals).toBeNull();
     expect(r.claim.state.pr).toEqual({ number: 9, head_sha: moved });
     expect(gh.calls.find((c) => c.method === "PUT")).toBeUndefined();
   }, 60_000);

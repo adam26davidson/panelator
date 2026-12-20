@@ -1,0 +1,149 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { StageRun } from "../src/adapters/types.ts";
+import { driveChain, step, type DriverDeps } from "../src/chain/driver.ts";
+import { openIndex } from "../src/events/index.ts";
+import { readClaim, type Claim } from "../src/state/claims.ts";
+import { approve, commitIn, ghRoutes, impl, setup, spec } from "./helpers/driver-harness.ts";
+import { git, type repoPair, withTopDesign } from "./helpers/repo-pair.ts";
+
+// Spec 352: a refused merge against a real repo pair and a mocked GitHub.
+
+/** What GitHub says about PR #9, and what the merge PUT does; a test changes it between steps. */
+interface World { mergeable: boolean; mergeableState: string; refuse: "body" | "http" | null; merged: boolean; puts: string[] }
+
+async function chain(file = "feature.txt", reviews = 1) {
+  const world: World = { mergeable: true, mergeableState: "blocked", refuse: "body", merged: false, puts: [] };
+  let pair!: ReturnType<typeof repoPair>;
+  const originHead = () => git(pair.origin, "rev-parse", "issue-7").trim();
+  const w = await setup(
+    () => ({ plan: [{ verdict: "ready", domain: "backend", tasks: [{ id: "T1", description: "d", files: [file] }] }], implement: [(run: StageRun) => {
+      commitIn(run.worktree, { [file]: "work\n" }, "work");
+      git(run.worktree, "push", "-q", "-u", "origin", "issue-7");
+      return impl(git(run.worktree, "rev-parse", "HEAD").trim());
+    }], review: Array(reviews).fill(approve) }),
+    (sha) => [
+      { method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: { number: 9, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref: "issue-7", sha: originHead() }, html_url: "u", body: "", mergeable: world.mergeable, mergeable_state: world.mergeableState, merged: world.merged, state: world.merged ? "closed" : "open" } }) },
+      { method: "PUT", path: /^\/repos\/o\/r\/pulls\/9\/merge$/, reply: (_m, b) => {
+        world.puts.push((b as { sha: string }).sha);
+        if (world.refuse === "http") return { status: 405, body: { message: "Required status check is expected." } };
+        return { body: world.refuse === "body" ? { merged: false, message: "Base branch was modified" } : { merged: true, message: "ok" } };
+      } },
+      ...ghRoutes(sha),
+    ],
+    (p) => { pair = p; },
+    // A sensitive file passes the scope gate only when the spec lists it.
+    withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec.replace("- `schemas/thing.json`", `- \`${file}\``) }, "specs/010-thing/spec.md"),
+  );
+  let offset = 0;
+  w.deps.now = () => new Date(Date.now() + offset);
+  const later = (ms = 61_000) => { offset += ms; };
+  return { ...w, world, later, originHead };
+}
+
+const drive = (deps: DriverDeps, claim: Claim) => driveChain(deps, claim, () => false);
+const refusals = (deps: DriverDeps) => {
+  const db = openIndex(deps.paths, { readOnly: true });
+  try { return (db.prepare("SELECT issue, payload FROM events WHERE kind = 'merge.refused' ORDER BY at, rowid").all() as { issue: number; payload: string }[]).map((r) => ({ issue: r.issue, ...JSON.parse(r.payload) })); } finally { db.close(); }
+};
+function moveMain(pair: ReturnType<typeof repoPair>, file = "other.txt"): void {
+  writeFileSync(join(pair.repo, file), "main moved\n");
+  git(pair.repo, "add", "-A");
+  git(pair.repo, "commit", "-q", "-m", "main moves");
+  git(pair.repo, "push", "-q", "origin", "main");
+}
+
+describe("driver: a refused merge on an unchanged head (spec 352)", () => {
+  it.each([["a plain", "feature.txt", 1, "body"], ["a sensitive", "backend/x/auth/y.txt", 2, "http"]] as const)(
+    "%s PR waits without a review or a second PUT, keeps its approvals over a restart, and merges on a changed state", async (_name, file, reviews, refuse) => {
+      const t = await chain(file, reviews);
+      t.world.refuse = refuse;
+      let c = await drive(t.deps, t.claim);
+      const head = t.originHead();
+      expect(c.state).toMatchObject({ stage: "verify", conflictRounds: 0, refusal: { phase: "waiting", count: 1 }, approvals: { head_sha: head, normal: true, security: reviews === 2 } });
+      const ran = [...t.adapter.ran];
+      expect(ran.filter((r) => r.startsWith("review"))).toHaveLength(reviews);
+      expect(refusals(t.deps)).toEqual([{
+        issue: 7, pr: 9, head_sha: head, main_sha: git(t.pair.origin, "rev-parse", "main").trim(), mergeable: true, mergeable_state: "blocked", source: "merge_api",
+        message: refuse === "http" ? "Required status check is expected." : "Base branch was modified",
+      }]);
+      expect(c.state.history.join("\n")).toContain("merge: PR not mergeable");
+
+      // An early step reads nothing; a due one finds nothing changed (the nullable `mergeable` alone does not count).
+      const calls = t.gh.calls.length;
+      expect((await step(t.deps, c)).status).toBe("waiting");
+      expect(t.gh.calls.length).toBe(calls);
+      t.later();
+      c = (await readClaim(t.paths, 7))!;
+      c = await drive(t.deps, c);
+      expect(c.state.refusal).toMatchObject({ phase: "waiting", count: 1 });
+      expect(t.world.puts).toHaveLength(1);
+      expect(refusals(t.deps)).toHaveLength(1);
+
+      t.world.mergeableState = "clean";
+      t.world.refuse = null;
+      t.later();
+      c = await drive(t.deps, c);
+      expect(c.state.stage).toBe("done");
+      expect(t.world.puts).toEqual([head, head]);
+      expect(t.adapter.ran).toEqual(ran);
+    }, 120_000);
+
+  it("a second refusal with the head unchanged goes to the fix; a precheck refusal makes no PUT", async () => {
+    const t = await chain();
+    let c = await drive(t.deps, t.claim);
+    t.world.mergeable = false;
+    t.world.mergeableState = "dirty";
+    t.later();
+    for (let i = 0; i < 6 && c.state.stage !== "fix"; i++) c = (await step(t.deps, c)).claim;
+    expect(c.state).toMatchObject({ stage: "fix", rescues: 1, approvals: null, refusal: null });
+    expect(c.state.pendingFixInput).toContain("mergeable_state: dirty");
+    expect(t.world.puts).toHaveLength(1);
+    expect(refusals(t.deps)[1]).toMatchObject({ source: "precheck", message: null, mergeable: false, mergeable_state: "dirty" });
+  }, 120_000);
+
+  it("a moved main rebases the PR, and the new head is verified and reviewed again", async () => {
+    const t = await chain("feature.txt", 2);
+    let c = await drive(t.deps, t.claim);
+    const head = t.originHead();
+    moveMain(t.pair);
+    t.world.refuse = null;
+    t.later();
+    c = await drive(t.deps, c);
+    const after = t.originHead();
+    expect(after).not.toBe(head);
+    expect(c.state).toMatchObject({ stage: "done", conflictRounds: 1 });
+    expect(t.adapter.ran.filter((r) => r.startsWith("review"))).toHaveLength(2);
+    expect(t.world.puts).toEqual([head, after]);
+  }, 120_000);
+
+  it("a conflicting main goes to the conflict fix", async () => {
+    const t = await chain();
+    let c = await drive(t.deps, t.claim);
+    moveMain(t.pair, "feature.txt");
+    t.later();
+    for (let i = 0; i < 2; i++) c = (await step(t.deps, c)).claim;
+    expect(c.state).toMatchObject({ stage: "fix", conflictPending: true, conflictRounds: 1, approvals: null, refusal: null });
+  }, 120_000);
+
+  it("ends the wait after six hours of running time, and finishes a PR merged meanwhile with no PUT", async () => {
+    const t = await chain();
+    const c = await drive(t.deps, t.claim);
+    t.later(7 * 3_600_000);
+    t.deps.host = { downtimeMs: () => 2 * 3_600_000 } as unknown as DriverDeps["host"];
+    expect((await step(t.deps, c)).claim.state).toMatchObject({ stage: "verify", refusal: { phase: "waiting" } });
+    t.deps.host = undefined;
+    const fresh = (await readClaim(t.paths, 7))!;
+    t.later();
+    t.world.merged = true;
+    const done = await drive(t.deps, fresh);
+    expect(done.state.stage).toBe("done");
+    expect(t.world.puts).toHaveLength(1);
+
+    const u = await chain();
+    const d = await drive(u.deps, u.claim);
+    u.later(7 * 3_600_000);
+    expect((await step(u.deps, d)).claim.state).toMatchObject({ stage: "fix", rescues: 1 });
+  }, 120_000);
+});

@@ -117,6 +117,18 @@ describe("claims", () => {
     }
     await writeClaim(p, (await readClaim(p, 7))!);
   });
+  it("round-trips approvals and a refusal wait (spec 352 AC-8)", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    const state = {
+      ...initialChainState(7), stage: "verify" as const, pr: { number: 9, head_sha: "a".repeat(40) },
+      approvals: { pr: 9, head_sha: "a".repeat(40), normal: true, security: true },
+      refusal: { phase: "waiting" as const, pr: 9, head_sha: "a".repeat(40), main_sha: "b".repeat(40), mergeable_state: "blocked", detail: "d", count: 1, since: "2026-10-12T00:00:00Z", next_poll_at: "2026-10-12T00:01:00Z" },
+    };
+    await writeClaim(p, { issue: 7, state, worktree: "/w/7", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null });
+    expect((await readClaim(p, 7))!.state).toEqual(state);
+  });
+
   it("round-trips a heldWork entry with a carried reason, and one without it stays a question hold (spec 053 AC-7)", async () => {
     const p = fresh();
     await ensureStateDirs(p);
