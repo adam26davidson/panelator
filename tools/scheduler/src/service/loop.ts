@@ -195,6 +195,8 @@ export class Scheduler {
   #serializeQuestions<T>(fn:()=>Promise<T>):Promise<T>{const p=this.#questionOperation.then(fn);this.#questionOperation=p.catch(()=>{});return p;}
   #wakeRequested=false;
   #wakeSleep:(()=>void)|null=null;
+  /** Spec 164, spec 336: the clock readings the last wake check set; null outside run(). */
+  #references: { wall: number; mono: number } | null = null;
   telegramAnswers:TelegramAnswers;
   wake():void{this.#wakeRequested=true;this.#wakeSleep?.();}
   handleTelegramUpdate(u:import('../telegram/client.ts').TelegramUpdate){return this.#serializeQuestions(()=>this.telegramAnswers.handle(u));}
@@ -450,7 +452,8 @@ export class Scheduler {
     }
     const ghActivity = await d.gh.issueActivityAt(claim.issue).catch(() => claim.last_activity_at);
     const last = ghActivity > claim.last_activity_at ? ghActivity : claim.last_activity_at;
-    const now = d.now();
+    // Spec 336: a suspend since the last check is recorded first, and the claim is judged as of that reading.
+    const now = new Date(await this.#checkWake("tick", "liveness"));
     const downtimeMs = d.host!.downtimeMs(last, now.getTime());
     const g = livenessGate(last, claim.run_id !== null, now, d.cfg.liveness_hours, downtimeMs);
     // Spec 023: a waiting claim is not stalled, before or after its reset: each tick starts it or it is queued for a slot, and starting it leaves `waiting`.
@@ -1136,35 +1139,45 @@ export class Scheduler {
     }
   }
 
+  /**
+   * Spec 164: compares the clocks with the references and reports a suspend; returns the wall reading.
+   * At a span's end ("tick", "sleep") the references move, to start the next span. The liveness check
+   * (spec 336) moves them only when it reports, so that the check after the tick still measures the whole tick.
+   */
+  async #checkWake(during: "tick" | "sleep", at: "span-end" | "liveness" = "span-end"): Promise<number> {
+    const d = this.#deps;
+    const last = this.#references;
+    if (!last) return d.now().getTime();
+    const wall = d.now().getTime();
+    const mono = d.monotonic();
+    const sleptMs = wall - last.wall - (mono - last.mono);
+    const suspended = sleptMs > d.cfg.poll_interval_s * 1000;
+    // The references move before any await.
+    if (suspended || at === "span-end") this.#references = { wall, mono };
+    if (!suspended) return wall;
+    d.serviceLog.write({ kind: "resumed", slept_ms: sleptMs, during });
+    await d.host!.recordSleep(sleptMs).catch((e) => d.log({ kind: "error", error: `host sleep: ${(e as Error).message}` }));
+    await this.#refreshToken();
+    return wall;
+  }
+
   async run(): Promise<void> {
     const d = this.#deps;
     const intervalMs = d.cfg.poll_interval_s * 1000;
-    let lastWall = d.now().getTime();
-    let lastMono = d.monotonic();
-    // Spec 164: a check ends one span (the tick or the sleep) and starts the next; the references move before any await.
-    const check = async (during: "tick" | "sleep"): Promise<void> => {
-      const wall = d.now().getTime();
-      const mono = d.monotonic();
-      const sleptMs = wall - lastWall - (mono - lastMono);
-      lastWall = wall;
-      lastMono = mono;
-      if (sleptMs <= intervalMs) return;
-      d.serviceLog.write({ kind: "resumed", slept_ms: sleptMs, during });
-      await d.host!.recordSleep(sleptMs).catch((e) => d.log({ kind: "error", error: `host sleep: ${(e as Error).message}` }));
-      await this.#refreshToken();
-    };
+    this.#references = { wall: d.now().getTime(), mono: d.monotonic() };
     while (!this.#stopping) {
       const startedAt = d.now();
       const monoStart = d.monotonic();
       await this.tick().catch((e) => d.log({ kind: "error", error: (e as Error).message }));
       const ranMs = d.monotonic() - monoStart;
       if (ranMs > intervalMs) d.serviceLog.write({ kind: "tick-overran", ms: ranMs, started_at: startedAt.toISOString() });
-      await check("tick");
+      await this.#checkWake("tick");
       if(!this.#wakeRequested)await Promise.race([d.sleep(intervalMs),new Promise<void>(r=>{this.#wakeSleep=r;})]);
       this.#wakeSleep=null;
       this.#wakeRequested=false;
-      await check("sleep");
+      await this.#checkWake("sleep");
     }
+    this.#references = null;
     await Promise.allSettled([...this.#active.values(),...this.#activeStanding.values()]);
     d.inhibitor.release();
     // Spec 162 AC-2: a failed save leaves the next start reading `unclean`, which overstates rather than hides an end.
