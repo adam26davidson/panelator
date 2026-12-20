@@ -1,4 +1,6 @@
 import type {StatePaths} from '../state/paths.ts';
+import {openIndex} from '../events/index.ts';
+import {readTickGaps,type TickGaps} from '../events/tick-gaps.ts';
 import {StateFileError} from '../state/json-file.ts';
 import {readJsonLines,readRecentJsonLines,type SkippedLines} from '../state/jsonl.ts';
 import type {LogEntry} from '../actions/log.ts';
@@ -113,6 +115,17 @@ function countRestarts(log:{kind?:unknown;previous?:unknown}[]) {
  for(const r of log)if(r.kind==='started')restarts[r.previous==='unclean'?'unclean':r.previous==='restart'?'self_update':'other']++;
  return restarts;
 }
+/** Spec 342 AC-8: the last 24 hours' tick gaps and idle windows; both null when the event index cannot be read. */
+async function gapsInput(paths:StatePaths,now:Date,log?:(rec:Record<string,unknown>)=>void):Promise<{[K in keyof TickGaps]:TickGaps[K]|null}> {
+ try{
+  const db=openIndex(paths,{readOnly:true,...(log?{log}:{})});
+  try{return await readTickGaps(paths,db,{from:new Date(now.getTime()-DAY_MS).toISOString(),to:now.toISOString()});}
+  finally{db.close();}
+ }catch(e){
+  log?.({kind:'error',error:`tick gaps: ${(e as Error).message}`});
+  return {tick_gaps:null,idle_windows:null};
+ }
+}
 export async function buildInfraHealthInput(d:{paths:StatePaths;pollIntervalS:number;freeSpace?:(path:string)=>Promise<FreeSpace>;log?:(rec:Record<string,unknown>)=>void;aws?:AwsContext},events:StandingEvent[],since:string|null,now:Date) {
  const read=d.freeSpace??statfsFreeSpace;
  const free_space:{path:string;free_bytes:number|null;free_inodes:number|null;error?:string}[]=[];
@@ -126,5 +139,5 @@ export async function buildInfraHealthInput(d:{paths:StatePaths;pollIntervalS:nu
  const window=(await readRecentJsonLines<LogLine>(d.paths.serviceLog,new Date(day).toISOString(),{log:d.log,onSkipped})).filter(r=>LOG_KINDS(r.kind));
  const actions=(await readJsonLines<LogEntry>(d.paths.actionsLog,{log:d.log,onSkipped})).filter(r=>Date.parse(r.at)>=week);
  const unreadable_files:UnreadableFile[]=[],report=reporter(unreadable_files,d.log),tryRead=tolerant(report);
- return {since,events,disk_sweep:await tryRead(()=>readDiskSweep(d.paths),null),free_space,agents:await listAgentStates(d.paths,(_agent,e)=>report(e)),...summariseLog(window,d.pollIntervalS),restarts:countRestarts(window),actions,aws:await awsInput(d.aws,tryRead),skipped_lines,unreadable_files};
+ return {since,events,disk_sweep:await tryRead(()=>readDiskSweep(d.paths),null),free_space,agents:await listAgentStates(d.paths,(_agent,e)=>report(e)),...summariseLog(window,d.pollIntervalS),restarts:countRestarts(window),actions,aws:await awsInput(d.aws,tryRead),skipped_lines,unreadable_files,...await gapsInput(d.paths,now,d.log)};
 }
