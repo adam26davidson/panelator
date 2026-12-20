@@ -29,7 +29,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use tokio::net::TcpStream;
-use tokio::sync::oneshot;
+use tokio::sync::{Barrier, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
@@ -157,6 +157,17 @@ pub async fn start_configured(
     allowed: &[&str],
     cfg: RelayConfig,
 ) -> Backend {
+    start_gated(pool, catalogue, allowed, cfg, None).await
+}
+
+/// [`start_configured`] with each `live` stream held as it opens ([`AppState::opening`]).
+pub async fn start_gated(
+    pool: PgPool,
+    catalogue: Option<&Path>,
+    allowed: &[&str],
+    cfg: RelayConfig,
+    opening: Option<Arc<Barrier>>,
+) -> Backend {
     let store = Store::from_pool(pool);
     let clock = TestClock(Arc::new(Mutex::new(OffsetDateTime::now_utc())));
     let mailer = CaptureMailer::default();
@@ -196,6 +207,7 @@ pub async fn start_configured(
             Arc::new(move || *c.0.lock().unwrap())
         },
         claim_misses: Arc::default(),
+        opening,
     };
     let server = Server::bind("127.0.0.1:0".parse().unwrap(), None, router(state, &auth))
         .await

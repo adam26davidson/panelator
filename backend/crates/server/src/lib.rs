@@ -268,6 +268,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         allowed_origins: Arc::new(allowed),
         clock,
         claim_misses: Arc::default(),
+        opening: None,
     };
     let server = match listener::Server::bind(args.listen, tls, api::router(state, &auth)).await {
         Ok(s) => s,

@@ -26,6 +26,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use tokio::sync::Barrier;
 use uuid::Uuid;
 
 use crate::catalogue::Catalogue;
@@ -50,6 +51,9 @@ pub struct AppState {
     pub clock: Clock,
     /// When each account's claims were answered `not_found`, in memory (spec 232 AC-8).
     pub claim_misses: Arc<Mutex<HashMap<Uuid, VecDeque<OffsetDateTime>>>>,
+    /// Only a test sets it: a `live` stream, its follower registered and nothing of it yet sent,
+    /// waits on it twice, so the test can act between the two.
+    pub opening: Option<Arc<Barrier>>,
 }
 
 /// Claims answered `not_found` that an account may have in an hour.
@@ -474,6 +478,10 @@ async fn follow(
             "too many live streams are open on this board",
         )
     })?;
+    if let Some(opening) = &st.opening {
+        opening.wait().await;
+        opening.wait().await;
+    }
     // A release that committed since the first read may have run before the follower was
     // registered and so not ended it: the board is read again.
     st.store.board(account, board).await?;

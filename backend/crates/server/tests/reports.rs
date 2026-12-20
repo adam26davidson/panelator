@@ -17,6 +17,7 @@ use panelator_wire::{
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::net::TcpSocket;
+use tokio::sync::Barrier;
 use tokio_tungstenite::tungstenite::Message;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -198,40 +199,33 @@ async fn a_report_reaches_the_reads_and_an_open_stream_until_an_apply(pool: PgPo
 
 #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
 async fn a_report_accepted_while_a_stream_opens_is_seen_exactly_once(pool: PgPool) {
-    let (backend, _dir) = start(pool).await;
+    let dir = manifests_dir();
+    let opening = Arc::new(Barrier::new(2));
+    let cfg = RelayConfig::default();
+    let backend = start_gated(pool, Some(dir.path()), &[], cfg, Some(opening.clone())).await;
     let a = backend.addr;
     let mut r = running(&backend, "kitchen").await;
     let live = r.live();
-    let sending = tokio::spawn(async move {
-        // Fewer than the 64 events that may wait, so no stream is ever sent the state twice.
-        for i in 0..60 {
-            r.log(&[&i.to_string()]).await;
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-        r
-    });
-    let mut streams = Vec::new();
-    for _ in 0..8 {
-        streams.push(Sse::open(a, &live).await);
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let _r = sending.await.unwrap();
-    let all: Vec<String> = (0..60).map(|i| i.to_string()).collect();
-    for mut stream in streams {
-        let mut seen = Vec::new();
-        while seen.last().map(String::as_str) != Some("59") {
-            let event = stream.event().await.unwrap();
-            match event["type"].as_str().unwrap() {
-                "reports" => {
-                    assert!(seen.is_empty(), "a second state");
-                    seen = texts(&event["reports"]["logs"]);
-                }
-                "widget_logs" => seen.extend(texts(&event["lines"])),
-                other => panic!("{other}"),
-            }
-        }
-        assert_eq!(seen, all);
-    }
+    let open = tokio::spawn(async move { Sse::open(a, &live).await });
+    let step = || async {
+        tokio::time::timeout(Duration::from_secs(20), opening.wait())
+            .await
+            .expect("the stream is opening");
+    };
+    // The follower is registered and the stream has sent nothing: a report is accepted now.
+    step().await;
+    r.log(&["during"]).await;
+    reports_until(a, &r.reports(), |body| texts(&body["logs"]) == ["during"]).await;
+    step().await;
+    let mut stream = open.await.unwrap();
+    let first = stream.event().await.unwrap();
+    assert_eq!(first["type"], "reports");
+    assert_eq!(texts(&first["reports"]["logs"]), ["during"]);
+    // The next event is the next report: the first one is not given again.
+    r.log(&["after"]).await;
+    let event = stream.event().await.unwrap();
+    assert_eq!(event["type"], "widget_logs");
+    assert_eq!(texts(&event["lines"]), ["after"]);
     backend.stop().await;
 }
 
@@ -275,17 +269,27 @@ async fn only_the_owner_reads_and_an_allowed_origin_has_its_headers(pool: PgPool
 async fn a_stream_ends_by_age_with_a_comment_while_quiet(pool: PgPool) {
     let dir = manifests_dir();
     let cfg = RelayConfig {
-        stream_lifetime: Duration::from_secs(2),
-        stream_keep_alive: Duration::from_millis(100),
+        stream_lifetime: Duration::from_secs(40),
+        stream_keep_alive: Duration::from_secs(15),
         ..RelayConfig::default()
     };
     let backend = start_configured(pool, Some(dir.path()), &[], cfg).await;
     let r = running(&backend, "kitchen").await;
     let mut stream = Sse::open(backend.addr, &r.live()).await;
     assert!(stream.event().await.is_some());
-    let comment = stream.block().await.unwrap();
-    assert!(comment[0].starts_with(':'), "{comment:?}");
-    while stream.block().await.is_some() {}
+    // From here the clock is the test's: it moves only as far as the test says, or, with
+    // everything idle, to the next timer. A slow machine changes neither.
+    tokio::time::pause();
+    let paused = tokio::time::Instant::now();
+    for seconds in [15, 30] {
+        tokio::time::advance(Duration::from_secs(seconds).saturating_sub(paused.elapsed())).await;
+        let comment = stream.block().await.unwrap();
+        assert!(comment[0].starts_with(':'), "{comment:?}");
+        assert!(paused.elapsed() < Duration::from_secs(40));
+    }
+    tokio::time::advance(Duration::from_secs(40).saturating_sub(paused.elapsed())).await;
+    assert_eq!(stream.block().await, None);
+    tokio::time::resume();
     backend.stop().await;
 }
 

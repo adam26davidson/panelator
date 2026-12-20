@@ -65,6 +65,7 @@ fn each_limit_at_both_ends() {
     // A detail.
     let full = "~".repeat(MAX_ERROR_DETAIL_BYTES);
     assert_eq!(kind(&error("a", "")), ok);
+    assert_eq!(kind(&error("a", " ")), ok);
     assert_eq!(kind(&error("a", &full)), ok);
     assert_eq!(kind(&error("a", &format!("{full} "))), limit);
     for detail in ["\x1f", "\x7f", "é"] {
