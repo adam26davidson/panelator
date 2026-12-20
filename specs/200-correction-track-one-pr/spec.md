@@ -145,7 +145,7 @@ review rule is missing.
   verdict, the rule of AC-2, and that a new spec is written whenever the rule
   does not hold or it is unsure.
 
-- AC-4. **The filer may file a correction.** The issue object of a `file`
+- AC-4. Amended by [357-filer-removes-track-lines-from-reason](../357-filer-removes-track-lines-from-reason/spec.md) AC-1: the `Spec:` and `Track:` lines are removed from the decision's reason as from its body, so the filed issue carries only the filer's own two lines. **The filer may file a correction.** The issue object of a `file`
   decision may carry `corrects`, a spec path
   (`schemas/scheduler/filer-result.json`). `filer/apply.ts` removes every
   `Spec:` line and every `Track:` line from the decision's body, as it removes
