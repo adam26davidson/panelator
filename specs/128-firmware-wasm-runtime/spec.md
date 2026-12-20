@@ -157,7 +157,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   with a token naming the rule (`version`, `import`, `export`, `start`,
   `memory`, `declaration`, `load`), and no export other than the four
   declarations has been called.
-- AC-5. **The sixteen imports.** The host registers exactly the functions of
+- AC-5. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-10: the static test compares the rows whose `Since` is at most the board's version. **The sixteen imports.** The host registers exactly the functions of
   the document's import table and implements each as the document says: the
   layer of RGBA, 8 bits a channel, transparent black at start, retained
   between calls; fill, pixel, line, rectangle and circle setting exactly
