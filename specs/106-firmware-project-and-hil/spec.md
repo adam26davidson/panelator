@@ -170,7 +170,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
 
 **The HIL workflow** (spec 070 section 8)
 
-- AC-8. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-18: the `build` job sets `PANELATOR_RELAY_UP_RATE` to 5. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-5: `workflow_dispatch` gains the inputs `scene` and `budget_us`. Amended by [182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-18: the `pull_request` and `push` paths gain `backend/crates/relay/**` and `backend/Cargo.lock`, the `build` job also builds the relay stub and uploads it as `relay-stub-<sha>`, and the `board` job passes it to the harness. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: `workflow_dispatch` gains the input `mode`, and the `build` job gains a Rust toolchain step and the `wamrc` cache step. **The workflow file.** `.github/workflows/hil.yml` exists with:
+- AC-8. Amended by [358-hil-dispatches-do-not-cancel-each-other](../358-hil-dispatches-do-not-cancel-each-other/spec.md) AC-1: a `workflow_dispatch` run's concurrency group also ends in `-<run id>`, so dispatches on one commit never cancel each other. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-18: the `build` job sets `PANELATOR_RELAY_UP_RATE` to 5. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-5: `workflow_dispatch` gains the inputs `scene` and `budget_us`. Amended by [182-firmware-relay-client](../182-firmware-relay-client/spec.md) AC-18: the `pull_request` and `push` paths gain `backend/crates/relay/**` and `backend/Cargo.lock`, the `build` job also builds the relay stub and uploads it as `relay-stub-<sha>`, and the `board` job passes it to the harness. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-13: `workflow_dispatch` gains the input `mode`, and the `build` job gains a Rust toolchain step and the `wamrc` cache step. **The workflow file.** `.github/workflows/hil.yml` exists with:
   triggers `pull_request` and `push` to `main`, both with `paths` holding
   `firmware/**` (spec 070's `firmware.paths` default) and, beyond the
   contract, `tools/hil/**` and the workflow file itself; `schedule` every six
@@ -330,7 +330,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
 Section 8 lets the firmware's specs tighten its contract, not loosen it. Two
 points of it cannot be built as written; both are marked on section 8.
 
-- **The concurrency group.** Section 8 asks for "one workflow concurrency
+- **The concurrency group.** Amended by [358-hil-dispatches-do-not-cancel-each-other](../358-hil-dispatches-do-not-cancel-each-other/spec.md) AC-1: each dispatch has a group of its own, since every dispatch is a run someone waits for. Section 8 asks for "one workflow concurrency
   group" so that a soak read and a flash never interleave. A GitHub
   concurrency group keeps one run and one pending run: a third run entering
   the group cancels the pending one. With one group for the board, a firmware
