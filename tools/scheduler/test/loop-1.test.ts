@@ -15,7 +15,7 @@ import { writeLedger } from "../src/state/ledger.ts";
 import { pageLink } from "./helpers/mock-github.ts";
 import { git } from "./helpers/repo-pair.ts";
 import { ghRoutes, impl, plan, scriptedAdapter } from "./helpers/driver-harness.ts";
-import { issue, routes, setup, claimedPayloads, staleRows, settled, serviceRecords, waitFor } from "./helpers/loop-harness.ts";
+import { issue, routes, setup, claimedPayloads, staleRows, settled, serviceRecords, waitFor, updateMain } from "./helpers/loop-harness.ts";
 
 /**
  * Spec 170: a claim in plan under the real driveChain, so the callback under test is the one the service loop passes.
@@ -317,7 +317,7 @@ describe("Scheduler.tick", () => {
 
   it("flags a restart when tools/scheduler changed on main (AC-17)", async () => {
     const { s, deps, started } = await setup(routes([]));
-    deps.fastForward = async () => ({ moved: true, changedPaths: ["tools/scheduler/src/x.ts"] });
+    updateMain(deps, "urgent");
     const t = await s.tick();
     expect(t.restartPending).toBe(true);
     expect(started).toEqual([-1]);
@@ -434,7 +434,7 @@ describe("Scheduler.tick", () => {
 
   it("claims nothing once a restart is pending and requests the restart from the idle tick (review fix 2, AC-17)", async () => {
     const { s, deps, gh, started } = await setup(routes([issue(1)]));
-    deps.fastForward = async () => ({ moved: true, changedPaths: ["tools/scheduler/src/x.ts"] });
+    updateMain(deps, "urgent");
     const t = await s.tick();
     expect(t.restartPending).toBe(true);
     expect(t.claimed).toEqual([]);
@@ -444,7 +444,7 @@ describe("Scheduler.tick", () => {
 
   it("stops a drive at the next stage boundary once a restart is pending, requests the restart once, and the next process takes the chain up there (spec 170 AC-1, AC-2, AC-3, AC-5)", async () => {
     const h = await heldPlanRun();
-    h.deps.fastForward = async () => ({ moved: true, changedPaths: ["tools/scheduler/src/x.ts"] });
+    updateMain(h.deps, "urgent");
     const t = await h.s.tick();
     expect(t.restartPending).toBe(true);
     expect(h.started).toEqual([]);
@@ -453,7 +453,7 @@ describe("Scheduler.tick", () => {
     expect(h.stages()).toEqual(["plan"]);
     expect((await listClaims(h.paths))[0].state.stage).toBe("implement");
     expect(h.started).toEqual([-1]);
-    expect(h.handoffs()).toEqual([expect.objectContaining({ kind: "restart-handoff", issue: 7, stage: "implement" })]);
+    expect(h.handoffs()).toEqual([expect.objectContaining({ kind: "restart-handoff", issue: 7, stage: "implement", phase: "draining" })]);
 
     h.deps.fastForward = async () => ({ moved: false, changedPaths: [] });
     const next = h.watch(new Scheduler(h.deps, { driveChain }));
@@ -477,13 +477,13 @@ describe("Scheduler.tick", () => {
   it("writes no hand-off line for a drive that returns on a wait while a restart is pending (spec 170 AC-3, AC-6)", async () => {
     let finish = () => {};
     const { s, deps, paths, pair, started } = await setup(routes([]), 1, async (_d, claim, isStopping) => {
-      isStopping();
+      isStopping(claim);
       await new Promise<void>((r) => { finish = r; });
       return claim;
     });
     await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     await s.tick();
-    deps.fastForward = async () => ({ moved: true, changedPaths: ["agents/stages/plan.md"] });
+    updateMain(deps, "urgent", ["agents/stages/plan.md"]);
     await s.tick();
     finish();
     await settled(s);

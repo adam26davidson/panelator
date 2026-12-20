@@ -26,8 +26,9 @@ export type DowntimeReason = "host" | "sleep" | "stopped" | "restart";
 export interface Downtime { from: string; to: string; reason: DowntimeReason }
 export interface Paused { since: string; cause: string; probes: number; next_probe_at: string; notified: boolean }
 /**
- * Spec 104: `restart_pending_since` is when this process's pending self-restart began; while it is pending the scheduler
- * resumes no claim, so the next process records the interval as `restart` downtime.
+ * Spec 104, spec 345 AC-7: `restart_pending_since` is when this process's pending self-restart first restricted what may
+ * start (the serving drain or the full drain, not the batching before them), so the next process records the interval from
+ * then as `restart` downtime.
  */
 export interface HostState {
   paused: Paused | null;
@@ -188,6 +189,15 @@ export class HostMonitor {
       this.#d.write({ kind: "error", error: `host state: ${(e as Error).message}` });
       return emptyState();
     }));
+  }
+
+  /**
+   * The state to change and save at once: read after the await, so that a change saved in the meantime is kept
+   * (a restart mark set between two stages lands while a tick is saving).
+   */
+  async #current(): Promise<HostState> {
+    const loaded = await this.#state();
+    return this.#s ?? loaded;
   }
 
   /**
@@ -373,14 +383,14 @@ export class HostMonitor {
 
   /** AC-6: a sleep the loop detected. */
   async recordSleep(sleptMs: number): Promise<void> {
-    const s = await this.#state();
+    const s = await this.#current();
     const now = this.#d.now();
     await this.#save(withDowntime(s, { from: new Date(now.getTime() - sleptMs).toISOString(), to: now.toISOString(), reason: "sleep" }, now.getTime()));
   }
 
-  /** Spec 104 AC-1: the moment a self-restart became pending, kept for the next process; a later call keeps the first. */
+  /** Spec 104 AC-1: the moment a self-restart first restricted admissions, kept for the next process; a later call keeps the first. */
   async markRestartPending(): Promise<void> {
-    const s = await this.#state();
+    const s = await this.#current();
     if (s.restart_pending_since) return;
     await this.#save({ ...s, restart_pending_since: this.#d.now().toISOString() });
   }
@@ -417,7 +427,7 @@ export class HostMonitor {
 
   /** AC-6: written at the end of every tick. */
   async markSeen(): Promise<void> {
-    const s = await this.#state();
+    const s = await this.#current();
     await this.#save({ ...s, last_seen_at: this.#d.now().toISOString() });
   }
 
