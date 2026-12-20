@@ -10,8 +10,35 @@ export const TOP_DESIGNS = ["docs/product-spec.md", "docs/delivery-system-design
 
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 
+/** Spec 359 AC-1: every spec bullet beneath a waited-on sub-design records its issue; bounded per reference. */
+function checkWaitedOnSubtree(waiter: string, slug: string, ref: string, files: Map<string, string>): string[] {
+  const errors: string[] = [];
+  const visited = new Set<string>();
+  const reported = new Set<string>();
+  const walk = (design: string): void => {
+    if (visited.has(design)) return;
+    visited.add(design);
+    const text = files.get(design);
+    if (text === undefined) return;
+    for (const c of parseChildEntries(text) ?? []) {
+      if (c.kind !== "file" || c.path === undefined) continue;
+      if (childSlugOfPath(c.path) !== null) {
+        const key = `${design}\0${c.path}`;
+        if (c.issue === undefined && !reported.has(key)) {
+          reported.add(key);
+          errors.push(
+            `${waiter}: planned child ${slug}: after: ${ref} reaches ${c.path} in ${design} whose bullet records no issue, so the scheduler cannot tell when it is done; add \`(issue #<n>)\` to that bullet`,
+          );
+        }
+      } else if (/^docs\/designs\/[^/]+\.md$/.test(c.path)) walk(c.path);
+    }
+  };
+  walk(ref);
+  return errors;
+}
+
 /** Spec 031 AC-2: the checks on the planned children of one design; each reason names the design and the slug. */
-function checkPlanned(path: string, entries: ChildEntry[], classes: string[] | undefined): string[] {
+function checkPlanned(path: string, entries: ChildEntry[], classes: string[] | undefined, allFiles: Map<string, string>): string[] {
   const errors: string[] = [];
   const planned = entries.filter((e) => e.kind === "planned");
   const fileSlugs = new Set(entries.filter((e) => e.kind === "file").map((e) => childSlugOfPath(e.path!)).filter((s) => s !== null));
@@ -46,6 +73,7 @@ function checkPlanned(path: string, entries: ChildEntry[], classes: string[] | u
             `${at}: after: ${ref} names a spec whose bullet records no issue, so the scheduler cannot tell when it is done; add \`(issue #<n>)\` to that bullet`,
           );
         }
+        if (/^docs\/designs\/[^/]+\.md$/.test(ref)) errors.push(...checkWaitedOnSubtree(path, e.slug ?? "", ref, allFiles));
       } else if (specPathsBySlug.has(ref)) {
         const paths = specPathsBySlug.get(ref)!.map((p) => `\`${p}\``).join(" or ");
         errors.push(`${at}: after: ${ref} names the planned bullet that ${paths} replaced; write that path`);
@@ -94,7 +122,7 @@ export function checkDesignTree(files: Map<string, string>, opts: { classes?: st
 
     const children = parseChildren(text) ?? [];
     const entries = parseChildEntries(text) ?? [];
-    errors.push(...checkPlanned(path, entries, opts.classes));
+    errors.push(...checkPlanned(path, entries, opts.classes, files));
     for (const child of children) {
       if (!files.has(child)) errors.push(`${path}: child ${child} does not exist`);
       else if (parentOf.get(child) !== path) {
