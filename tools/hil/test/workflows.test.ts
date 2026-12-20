@@ -1,6 +1,6 @@
 // Static facts about the workflows and the image file (spec 106 AC-1, AC-7, AC-8).
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -520,10 +520,10 @@ describe("hil.yml (AC-8)", () => {
     expect(wf.jobs.build.env.PANELATOR_WIDGET_BUDGET_US).toBe("${{ inputs.budget_us }}");
     // The rig keeps milestone 1's load while the default image sends no filler (spec 224 AC-18).
     expect(String(wf.jobs.build.env.PANELATOR_RELAY_UP_RATE)).toBe("5");
-    // The test image prints a frame on request and the portal's diagnostic lines, and takes no CA file (spec 280 AC-10).
+    // The test image prints a frame on request and the portal's diagnostic lines (spec 280 AC-10), and trusts the rig's CA (spec 309 AC-5).
     expect(String(wf.jobs.build.env.PANELATOR_FRAME_DUMP)).toBe("1");
     expect(String(wf.jobs.build.env.PANELATOR_PORTAL_DIAG)).toBe("1");
-    expect(JSON.stringify(wf)).not.toContain("PANELATOR_EXTRA_CA_FILE");
+    expect(wf.jobs.build.env.PANELATOR_EXTRA_CA_FILE).toBe("tools/hil/rig-ca.pem");
     expect(JSON.parse(readFileSync(join(root, "tools/hil/board.json"), "utf8")).expected.relay.up_rate).toBe(5);
     // No input is written into a run: line.
     for (const job of Object.values<any>(wf.jobs)) for (const step of job.steps) expect(step.run ?? "").not.toMatch(/\$\{\{\s*inputs\./);
@@ -650,5 +650,87 @@ describe("the self-hosted runner's reused checkout", () => {
       expect(last.if, name).toBe("always()");
       expect(last["continue-on-error"], name).toBe(true);
     }
+  });
+});
+
+describe("hil.yml's artifacts for the end-to-end test (spec 309 AC-5)", () => {
+  const wf = yaml(".github/workflows/hil.yml");
+  const name = "e2e-${{ github.event.pull_request.head.sha || github.sha }}";
+  const steps: any[] = wf.jobs.build.steps;
+
+  it("builds the backend and the test host locked and offline, and uploads them with the embedded clock module", () => {
+    const build = steps.find((s) => s.name === "Build the backend and the test host");
+    expect(build.run).toContain("cd backend && SQLX_OFFLINE=true cargo build --release --locked -p panelator-backend");
+    expect(build.run).toContain("cargo build --release --locked -p panelator-test-host");
+    expect(build.run).toContain("target/firmware/modules/clock.wasm e2e/");
+    expect(steps.indexOf(build)).toBeGreaterThan(steps.findIndex((s) => s.run === "firmware/scripts/build.sh"));
+    expect(steps.find((s) => s.with?.name === name).with.path).toBe("e2e/");
+  });
+
+  it("downloads it after a build that succeeded and gives the harness all three options", () => {
+    const down = wf.jobs.board.steps.find((s: any) => s.with?.name === name);
+    expect(down.uses).toBe("actions/download-artifact@v4");
+    expect(down.if).toBe("${{ needs.build.result == 'success' }}");
+    const run: string = wf.jobs.board.steps.find((s: any) => s.run?.includes("cli.ts run")).run;
+    expect(run).toContain("chmod +x relay-stub/panelator-relay-stub e2e/panelator-backend e2e/panelator-test-host");
+    expect(run).toContain("args+=(--backend e2e/panelator-backend --test-host e2e/panelator-test-host --modules e2e)");
+  });
+
+  it("keeps the board job's limit and permissions and names no secret and no rig file", () => {
+    expect(wf.jobs.board["timeout-minutes"]).toBe(20);
+    expect(wf.jobs.board.permissions).toEqual({ checks: "write", contents: "read", actions: "read" });
+    const text = read(".github/workflows/hil.yml");
+    expect(text).not.toMatch(/secrets\./);
+    expect(text).not.toMatch(/PANELATOR_HIL_NET|net\.json/);
+  });
+});
+
+describe("build.sh refuses a bad PANELATOR_EXTRA_CA_FILE before any build (spec 309 AC-1)", () => {
+  const pem = read("tools/hil/rig-ca.pem");
+  // A certificate that is no CA, made here (the committed server fixture is one), whose subject reads like the extension.
+  const leafDir = mkdtempSync(join(tmpdir(), "extra-ca-leaf-"));
+  spawnSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", join(leafDir, "key"), "-out", join(leafDir, "leaf.pem"), "-subj", "/CN=CA:TRUE", "-days", "1", "-addext", "basicConstraints=critical,CA:FALSE"]);
+  const leaf = readFileSync(join(leafDir, "leaf.pem"), "utf8");
+  rmSync(leafDir, { recursive: true, force: true });
+  const attempt = (content: string | null) => {
+    const dir = mkdtempSync(join(tmpdir(), "extra-ca-"));
+    const file = join(dir, "ca.pem");
+    if (content !== null) writeFileSync(file, content);
+    // The script is stopped at its first build step, so an accepted value is seen to get that far.
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    for (const tool of ["docker", "cargo"]) writeFileSync(join(bin, tool), "#!/bin/sh\nexit 97\n", { mode: 0o755 });
+    mkdirSync(join(dir, "firmware/scripts"), { recursive: true });
+    mkdirSync(join(dir, "sdk/rust"), { recursive: true });
+    copyFileSync(join(root, "firmware/scripts/build.sh"), join(dir, "firmware/scripts/build.sh"));
+    writeFileSync(join(dir, "firmware/idf-image.txt"), "image\n");
+    writeFileSync(join(dir, "sdk/rust/build-widgets.sh"), "#!/bin/sh\nexit 97\n", { mode: 0o755 });
+    const r = spawnSync("bash", [join(dir, "firmware/scripts/build.sh")], { env: { PATH: `${bin}:${process.env.PATH}`, PANELATOR_EXTRA_CA_FILE: file }, encoding: "utf8" });
+    const extra = join(dir, "firmware/build/sdkconfig.run");
+    const out = { status: r.status, stderr: r.stderr, sdkconfig: existsSync(extra) ? readFileSync(extra, "utf8") : "" };
+    rmSync(dir, { recursive: true, force: true });
+    return out;
+  };
+
+  it.each([
+    ["no file", null, "name a file"],
+    ["over 2048 bytes", pem + "#".repeat(2048), "at most 2048 bytes"],
+    ["no certificate", "junk\n", "exactly one PEM certificate"],
+    ["two certificates", pem + pem, "exactly one PEM certificate"],
+    ["a certificate that is no CA, though its subject says CA:TRUE", leaf, "basicConstraints CA:TRUE"],
+  ])("%s", (_name, content, why) => {
+    const r = attempt(content);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("PANELATOR_EXTRA_CA_FILE");
+    expect(r.stderr).toContain(why);
+    expect(r.sdkconfig).toBe("");
+  });
+
+  it("gives ESP-IDF the rig's CA beside its common list", () => {
+    const r = attempt(pem);
+    expect(r.status).toBe(97);
+    expect(r.sdkconfig).toContain("CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y");
+    expect(r.sdkconfig).toContain('CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="/work/firmware/build/extra-ca.pem"');
+    expect(r.sdkconfig).not.toContain("CERTIFICATE_BUNDLE_DEFAULT");
   });
 });

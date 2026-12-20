@@ -114,6 +114,10 @@ pc_net_trust_t pc_net_trust(const pc_net_values_t* values) {
   return values->ca == NULL ? PC_NET_TRUST_BUNDLE : PC_NET_TRUST_CA;
 }
 
+uint32_t pc_net_up_rate(pc_net_trust_t trust, uint32_t built) {
+  return trust == PC_NET_TRUST_CA ? built : 0U;
+}
+
 uint32_t pc_backoff_ceiling_ms(uint32_t n) {
   uint32_t ceiling = PC_BACKOFF_FIRST_MS;
   for (uint32_t i = 1; i < n && ceiling < PC_BACKOFF_MAX_MS; i++) {
