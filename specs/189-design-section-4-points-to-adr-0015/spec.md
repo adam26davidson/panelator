@@ -177,11 +177,17 @@ This spec plans no change to:
 - `git diff origin/main --stat` lists only `docs/delivery-system-design.md`.
   `git diff origin/main --numstat` shows 0 deleted lines (AC-3).
 - Reading checks, where `D` stands for `docs/delivery-system-design.md`:
-  - AC-1: `grep -n "0015-host-outage-pauses-scheduler" D` prints a line
-    between the line holding "not something a prompt can change." and the
-    `## 5.` heading, and also prints the existing `## Children` entry for
-    spec 100.
-  - AC-1: `grep -c "only an issue's own failures spend its" D` prints 1.
+  - AC-1: by reading, the review finds the link to
+    `decisions/0015-host-outage-pauses-scheduler.md` in `D` after the
+    "Bounds still apply" paragraph and before the `## 5.` heading. No filename
+    search is expected to find spec 100's entry: spec 100's `## Children`
+    bullet mentions ADR 0015 but does not contain
+    `0015-host-outage-pauses-scheduler`.
+  - AC-1: by reading, the review finds the sentence's "only an issue's own
+    failures spend its bounds" once within section 4, treating whitespace and
+    line wrapping as immaterial. The count is not taken over the whole of `D`,
+    because this spec's own `## Children` bullet repeats the phrase outside
+    section 4.
   - AC-2: `grep -c "author's call: this pointer; the direction it points to" D`
     prints 1.
   - AC-3: `grep -c "not something a prompt can change.$" D` prints 1, and

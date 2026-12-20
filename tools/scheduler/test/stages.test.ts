@@ -756,3 +756,121 @@ describe("the request paragraph names the type and the shapes (spec 146 AC-2)", 
     expect(checkRequest(wrapped as never)).toBeNull();
   });
 });
+
+describe("verification results account for the completed tree (spec 354)", () => {
+  const flat = (t: string) => t.replace(/\s+/g, " ");
+  const file = (p: string) => readFileSync(join(agentsDir, "..", p), "utf8");
+  // The list items of one section of a spec, without its amendment mark.
+  const bullets = (slug: string, from: string, to: string) => {
+    const t = file(`specs/${slug}/spec.md`);
+    const start = t.indexOf(from);
+    const end = t.indexOf(to);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return t.slice(start, end).split(/\n(?= *- )/).slice(1).map(flat);
+  };
+
+  it("spec.md has the spec stage check a stated result on the tree the implementation leaves (AC-1)", () => {
+    const spec = flat(file("agents/stages/spec.md"));
+    const at = ["**Who carries out a verification.**", "**The result a verification step states.**", "**Sensitive paths in section 4.**"].map((h) => spec.indexOf(h));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    const para = spec.slice(at[1], at[2]);
+    for (const p of [
+      "follows on the tree the implementation will leave",
+      "the spec PR's own additions, including its parent's `## Children` bullet",
+      "tests, fixtures and helpers the spec itself requires, including literals and regular expressions that name identifiers being removed",
+      "every acceptance criterion together",
+      "a later criterion or assertion that changes which pre-change tests fail",
+      "limited to the relevant source directories, not the tests that assert the absence",
+      "an explicit scope",
+      "line wrapping and extra descriptive mentions",
+      "against every assertion in the tests, not inferred from the test names",
+      "must not claim it ran on a future tree",
+      "by reading and reasoning",
+      "does not demand an implementation",
+      "supplements the rules above on who carries out a verification",
+    ]) expect(para).toContain(p);
+    expect(para).not.toContain("{{");
+  });
+
+  it("the spec review criteria check the same by reading, as criterion 12 (AC-2)", () => {
+    const raw = file("agents/profiles/spec/review-criteria.md");
+    const start = raw.search(/^12\. /m);
+    expect(start).toBeGreaterThan(raw.search(/^11\. /m));
+    const rest = raw.slice(start + 3);
+    const next = rest.search(/^\d+\. /m);
+    const crit = flat(next < 0 ? rest : rest.slice(0, next));
+    for (const p of [
+      "consistent with the completed implementation tree",
+      "the spec's own `## Children` bullet",
+      "tests, fixtures and helpers it requires",
+      "all its acceptance criteria together",
+      "an absence search limited to source directories",
+      "counts and hit lists with an explicit scope",
+      "the assertions behind claimed pre-change test outcomes",
+      "predicted empty result that includes the absence test's own pattern",
+      "a count inflated by a `## Children` entry",
+      "a passing set contradicted by a required assertion",
+      "by reading the head, the diff and the specified additions and tests",
+      "needs no shell",
+      "not as proof",
+    ]) expect(crit).toContain(p);
+  });
+
+  it("spec 187 searches only source and bin for the removed names (AC-3)", () => {
+    const list = bullets("187-one-schema-registry-from-the-directory", "## 6. Verification", "## 7.");
+    const hits = list.filter((b) => b.includes("extraAjv"));
+    expect(hits).toHaveLength(1);
+    for (const p of [
+      "Reading check (review)",
+      "`validateSchema`, `SPEC_099_SCHEMAS` or `extraAjv`",
+      "`tools/scheduler/src/` or `tools/scheduler/bin/`",
+      "`tools/scheduler/test/` is excluded",
+      "the absence test's own regex names those identifiers",
+      "`tools/scheduler/test/schema.test.ts`",
+      "CI",
+    ]) expect(hits[0]).toContain(p);
+    for (const b of list) {
+      expect(b).not.toContain("prints nothing");
+      expect(b).not.toContain("grep");
+    }
+  });
+
+  it("spec 189 reads section 4 and predicts no global count or Children hit (AC-4)", () => {
+    const list = bullets("189-design-section-4-points-to-adr-0015", "## 5. Verification", "## 6.");
+    const ac1 = list.filter((b) => b.trimStart().startsWith("- AC-1:"));
+    expect(ac1).toHaveLength(2);
+    const [link, once] = ac1 as [string, string];
+    for (const p of [
+      "by reading",
+      "`decisions/0015-host-outage-pauses-scheduler.md`",
+      "after the \"Bounds still apply\" paragraph and before the `## 5.` heading",
+      "spec 100's `## Children` bullet mentions ADR 0015 but does not contain `0015-host-outage-pauses-scheduler`",
+    ]) expect(link).toContain(p);
+    for (const p of [
+      "by reading",
+      "once within section 4",
+      "whitespace and line wrapping",
+      "spec's own `## Children` bullet repeats the phrase outside section 4",
+    ]) expect(once).toContain(p);
+    for (const b of ac1) {
+      expect(b).not.toContain("grep");
+      expect(b).not.toContain("prints");
+      expect(b).not.toContain("also");
+    }
+  });
+
+  it("spec 201 puts test (i) among the failures of the reverted source (AC-5)", () => {
+    const list = bullets("201-children-appends-merge-during-rebase", "## 5. Verification", "## 6.");
+    const hits = list.filter((b) => b.includes("reverted"));
+    expect(hits).toHaveLength(1);
+    for (const p of [
+      "while implementing",
+      "tests (a), (b), (c), (h), (i), (j) and the driver test fail, and only (d) through (g) pass",
+      "AC-2 requires git's output from every stop",
+      "only the first stop",
+      "later conflicting path is missing",
+    ]) expect(hits[0]).toContain(p);
+  });
+});
