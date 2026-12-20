@@ -49,6 +49,9 @@ export interface Status {
   clock?: "unset" | "set";
   unix_s?: number;
   utc_offset_s?: number;
+  /** The relay task's longest send and longest receive step since the line before (spec 356 AC-3), read by name; absent in an older image's line. */
+  relay_send_us_max?: number;
+  relay_read_us_max?: number;
 }
 
 export type SetupScreen = "none" | "portal" | "code" | "claimed" | "reset";
@@ -106,7 +109,7 @@ export function parseStatus(line: string): Status | null {
   if (screen) runtime.screen = screen[1] as NonNullable<Status["screen"]>;
   const setup = / setup=(none|portal|code|claimed|reset)(?=\s|$)/.exec(text);
   if (setup) runtime.setup = setup[1] as SetupScreen;
-  for (const field of ["pushes", "push_refused", "rx_unknown", "msg_refused"] as const) {
+  for (const field of ["pushes", "push_refused", "rx_unknown", "msg_refused", "relay_send_us_max", "relay_read_us_max"] as const) {
     const found = new RegExp(`\\s${field}=(\\d+)(?=\\s|$)`).exec(text);
     if (found) runtime[field] = Number(found[1]);
   }

@@ -183,6 +183,41 @@ describe("the five tests (AC-14, AC-15)", () => {
     expect(outcomes["relay-reconnect"]).toMatchObject(failing(message));
   });
 
+  it("parses the relay's longest send and read, and a line without them", () => {
+    expect(parseStatus(netStatus(SHA, 5, { relay_send_us_max: 0, relay_read_us_max: 4294967295 }))).toMatchObject({ relay_send_us_max: 0, relay_read_us_max: 4294967295 });
+    const older = parseStatus(netStatus(SHA, 5, { relay_send_us_max: null, relay_read_us_max: null }));
+    expect(older).toMatchObject({ net: "up", tx: 25 });
+    expect(older).not.toHaveProperty("relay_send_us_max");
+    expect(older).not.toHaveProperty("relay_read_us_max");
+  });
+
+  const held = "a read held the relay task for 200000 us, less than 200000 allowed";
+
+  it("relay-traffic fails when a read held the loop for one up slot", async () => {
+    const out = (await run(boot(traffic({ relay_read_us_max: 200_000 }))))["relay-traffic"];
+    expect(out).toMatchObject(failing(held));
+  });
+
+  it("relay-traffic passes with a read just under one up slot, and judges the window's second line only", async () => {
+    expect((await run(boot(traffic({ relay_read_us_max: 199_999 }))))["relay-traffic"]).toEqual({ status: "pass" });
+    const lines = [netStatus(SHA, 20), netStatus(SHA, 25, { relay_read_us_max: 900_000 }), netStatus(SHA, 30)];
+    expect((await run(boot({ traffic: lines })))["relay-traffic"]).toEqual({ status: "pass" });
+  });
+
+  it.each(["relay_send_us_max", "relay_read_us_max"] as const)("relay-traffic fails when %s is missing from a line of the window", async (field) => {
+    for (const at of [1, 2]) {
+      const lines = [20, 25, 30].map((up, i) => netStatus(SHA, up, i === at ? { [field]: null } : {}));
+      const out = (await run(boot({ traffic: lines })))["relay-traffic"];
+      expect(out).toMatchObject(failing(`the window's status lines lack ${field}: panelator status`));
+    }
+  });
+
+  it("quotes the longest send and read of both lines in a failure by tx", async () => {
+    const lines = [netStatus(SHA, 20), netStatus(SHA, 25, { relay_send_us_max: 11, relay_read_us_max: 12 }), netStatus(SHA, 30, { tx: 126, relay_send_us_max: 13, relay_read_us_max: 14 })];
+    const out = (await run(boot({ traffic: lines })))["relay-traffic"];
+    expect(out).toMatchObject({ status: "fail", message: expect.stringMatching(/^tx rose by 1, .*relay_send_us_max=11 relay_read_us_max=12 \| .*relay_send_us_max=13 relay_read_us_max=14\n/) });
+  });
+
   it("judges no rendering without frame-rate's window, and says so", async () => {
     // No panel line, so frame-rate had no window. The other tests are left out: with nothing to find they would read on.
     const lines = boot().filter((l) => !l.startsWith("panelator panel "));
@@ -478,6 +513,16 @@ describe("a degraded link (spec 276 AC-4, AC-5, AC-9)", () => {
     const lines = boot(tr(s1, s2, gap(1000), stat(30, 566, 138, { rx_malformed: 1 }), ...slowWindow(35, 666, 163)));
     const out = ok(await run(lines, new FakeRelay(), {}, suite, { probe: slow }));
     expect(out).toMatchObject(failing("rx_malformed rose by 1"));
+    expect(out).not.toHaveProperty("cause");
+  });
+
+  it.each([
+    ["alone", 600, 150],
+    ["beside rate faults", 566, 138],
+  ])("fails with no cause when a read held the loop, %s, in a degraded span", async (_name, rx, tx) => {
+    const lines = boot(tr(s1, s2, gap(1000), netStatus(SHA, 30, { rx, tx, relay_read_us_max: 250_000 }), ...slowWindow(35, 700, 180)));
+    const out = ok(await run(lines, new FakeRelay(), {}, suite, { probe: slow }));
+    expect(out).toMatchObject(failing("a read held the relay task for 250000 us"));
     expect(out).not.toHaveProperty("cause");
   });
 

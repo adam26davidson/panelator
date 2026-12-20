@@ -62,7 +62,7 @@ add_custom_command(OUTPUT ${FONTS_C}
   DEPENDS ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf VERBATIM)
 add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${CORE}/pc_fb.c ${CORE}/pc_pacing.c
   ${CORE}/pc_pattern.c ${CORE}/pc_compose.c ${CORE}/pc_sha256.c ${CORE}/pc_lines.c ${CORE}/pc_net.c
-  ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_config_depth.c ${CORE}/pc_net_lines.c ${CORE}/pc_clock.c ${CORE}/pc_tz.c ${CORE}/pc_time_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
+  ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_config_depth.c ${CORE}/pc_net_lines.c ${CORE}/pc_clock.c ${CORE}/pc_tz.c ${CORE}/pc_read_ahead.c ${CORE}/pc_time_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
   ${CORE}/wasm/pc_text.c ${FONTS_C})
 target_include_directories(panelator_core PUBLIC ${CORE}/include ${CORE}/wasm)
 # The portal's portable parts (spec 235 AC-7, AC-8).
@@ -133,6 +133,11 @@ add_executable(test_network test_network.c)
 target_link_libraries(test_network PRIVATE panelator_core unity)
 target_compile_options(test_network PRIVATE ${OURS})
 add_test(NAME network COMMAND test_network)
+
+add_executable(test_read_ahead test_read_ahead.c)
+target_link_libraries(test_read_ahead PRIVATE panelator_core unity)
+target_compile_options(test_read_ahead PRIVATE ${OURS})
+add_test(NAME read_ahead COMMAND test_read_ahead)
 
 # The fixtures of schemas/product/, as C tables (spec 224 AC-4), and the tz vectors (spec 247 AC-5). One custom target
 # makes the file and one library holds it, so that a parallel build runs the generator once (spec 247 AC-2).

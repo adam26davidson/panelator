@@ -1,5 +1,6 @@
 #include "relay.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,7 @@
 #include "pc_net.h"
 #include "pc_net_lines.h"
 #include "pc_pacing.h"
+#include "pc_read_ahead.h"
 #include "pc_screen_lines.h"
 #include "pc_sha256.h"
 #include "pc_store.h"
@@ -51,6 +53,10 @@
 #define FILLER 0x5a
 /* The auth frame: a map and two base64url texts of 87 and 86 characters. */
 #define AUTH_FRAME_MAX 256U
+/* What one look reads ahead: a filler message and its header. What does not fit stays in mbedTLS. */
+#define AHEAD_SIZE 1536U
+/* ESP-IDF's TLS transport logs an error under this tag for each read that finds only part of a record. */
+#define TLS_LOG_TAG "transport_base"
 
 #define CLOSE_PROTOCOL 1002U
 #define CLOSE_UNSUPPORTED 1003U
@@ -72,6 +78,8 @@ typedef struct {
   uint64_t push_refused;
   uint64_t rx_unknown;
   uint64_t msg_refused;
+  uint64_t send_us_max; /* the longest since the last status line (spec 356 AC-3) */
+  uint64_t read_us_max;
 } counters_t;
 
 static counters_t s_counters;
@@ -88,6 +96,10 @@ static pc_backend_msg_t s_msg;
 static pc_net_trust_t s_trust;
 /* The filler's rate in force, from the trust of the configuration last loaded (spec 309 AC-14). */
 static uint32_t s_up_rate;
+static pc_read_ahead_t s_ahead;
+static uint8_t* s_ahead_buf;
+static pc_ws_head_t s_head; /* of the frame being read */
+static uint64_t s_step_us;  /* when the socket was last found readable, 0 when it was not */
 /* The message waiting to be stored once the render task has applied it (spec 224 AC-9). */
 static uint8_t* s_pending;
 static size_t s_pending_len;
@@ -95,6 +107,7 @@ static uint8_t s_pending_sha[WH_SCREEN_SHA_BYTES];
 
 typedef struct {
   esp_transport_handle_t ssl;
+  esp_transport_handle_t ahead; /* the read-ahead between them (spec 356 AC-1) */
   esp_transport_handle_t ws;
 } link_t;
 
@@ -169,10 +182,108 @@ static esp_err_t trust_anchors(void* conf) {
   return ESP_OK;
 }
 
+/* The TLS transport as pc_read_ahead reaches it. */
+static int tls_wait(void* ctx, int wait_ms) {
+  const int ready = esp_transport_poll_read((esp_transport_handle_t)ctx, wait_ms);
+  if (ready > 0) {
+    s_step_us = now_us();
+  }
+  return ready;
+}
+
+/* One TLS read with the socket non-blocking: mbedTLS keeps its place in a partial record and asks for more, which the
+ * transport returns as 0. The socket is blocking again before anything else uses it. */
+static int tls_read_now(void* ctx, uint8_t* buf, size_t len) {
+  esp_transport_handle_t ssl = (esp_transport_handle_t)ctx;
+  const int socket = esp_transport_get_socket(ssl);
+  const int flags = fcntl(socket, F_GETFL, 0);
+  if (flags < 0 || fcntl(socket, F_SETFL, flags | O_NONBLOCK) < 0) {
+    return ERR_TCP_TRANSPORT_CONNECTION_FAILED;
+  }
+  const int n = esp_transport_read(ssl, (char*)buf, (int)len, 0);
+  if (fcntl(socket, F_SETFL, flags) < 0) {
+    return ERR_TCP_TRANSPORT_CONNECTION_FAILED; /* a socket left non-blocking would cut sends short */
+  }
+  return n;
+}
+
+static int tls_read(void* ctx, uint8_t* buf, size_t len, int limit_ms) {
+  return esp_transport_read((esp_transport_handle_t)ctx, (char*)buf, (int)len, limit_ms);
+}
+
+static esp_transport_handle_t tls_of(esp_transport_handle_t ahead) {
+  return ((const link_t*)esp_transport_get_context_data(ahead))->ssl;
+}
+
+static int ahead_connect(esp_transport_handle_t t, const char* host, int port, int timeout_ms) {
+  return esp_transport_connect(tls_of(t), host, port, timeout_ms);
+}
+
+/* The WebSocket transport reads a data frame's header and its payload in one call, both with the step's limit. A read
+ * of the payload must not wait for the next record: with none of it here yet it answers 0, and the transport takes it
+ * in a later call. A header and a control frame's payload are read in one piece, so those reads may wait. */
+static int ahead_read(esp_transport_handle_t t, char* buffer, int len, int timeout_ms) {
+  const link_t* link = (const link_t*)esp_transport_get_context_data(t);
+  uint8_t* const to = (uint8_t*)buffer;
+  const bool into_message = (uintptr_t)to >= (uintptr_t)s_rx && (uintptr_t)to < (uintptr_t)s_rx + RX_SIZE;
+  const bool mask = into_message && pc_ws_head_mask_due(&s_head);
+  if (into_message && !mask && esp_transport_ws_get_read_opcode(link->ws) < WS_TRANSPORT_OPCODES_CLOSE) {
+    const pc_look_t look = pc_read_ahead_look(&s_ahead, 0);
+    if (look != PC_LOOK_READABLE) {
+      return look == PC_LOOK_NOTHING ? 0 : ERR_TCP_TRANSPORT_CONNECTION_FAILED;
+    }
+  }
+  const int n = pc_read_ahead_read(&s_ahead, to, (size_t)len, timeout_ms);
+  if (n > 0 && mask) {
+    pc_ws_head_mask_took(&s_head, (size_t)n);
+  } else if (n > 0 && !into_message) {
+    pc_ws_head_note(&s_head, to, (size_t)n);
+  }
+  return n;
+}
+
+static int ahead_write(esp_transport_handle_t t, const char* buffer, int len, int timeout_ms) {
+  return esp_transport_write(tls_of(t), buffer, len, timeout_ms);
+}
+
+static int ahead_close(esp_transport_handle_t t) {
+  return esp_transport_close(tls_of(t));
+}
+
+static int ahead_poll_read(esp_transport_handle_t t, int timeout_ms) {
+  (void)t;
+  return (int)pc_read_ahead_look(&s_ahead, timeout_ms);
+}
+
+static int ahead_poll_write(esp_transport_handle_t t, int timeout_ms) {
+  return esp_transport_poll_write(tls_of(t), timeout_ms);
+}
+
+static int ahead_destroy(esp_transport_handle_t t) {
+  (void)t; /* it owns nothing: the TLS transport is the link's, the buffer the task's */
+  return 0;
+}
+
+/* The read-ahead transport over link->ssl, with nothing held; false when it cannot be made. */
+static bool ahead_open(link_t* link) {
+  link->ahead = esp_transport_init();
+  if (link->ahead == NULL) {
+    return false;
+  }
+  const pc_read_ahead_io_t io = {tls_wait, tls_read_now, tls_read};
+  pc_read_ahead_init(&s_ahead, io, link->ssl, s_ahead_buf, AHEAD_SIZE);
+  return esp_transport_set_func(link->ahead, ahead_connect, ahead_read, ahead_write, ahead_close, ahead_poll_read, ahead_poll_write,
+                                ahead_destroy) == ESP_OK &&
+         esp_transport_set_context_data(link->ahead, link) == ESP_OK;
+}
+
 static void link_close(link_t* link) {
   if (link->ws != NULL) {
     (void)esp_transport_close(link->ws); /* nothing to do about a failed close */
     (void)esp_transport_destroy(link->ws);
+  }
+  if (link->ahead != NULL) {
+    (void)esp_transport_destroy(link->ahead);
   }
   if (link->ssl != NULL) {
     (void)esp_transport_destroy(link->ssl);
@@ -180,11 +291,11 @@ static void link_close(link_t* link) {
   *link = (link_t){0};
 }
 
-/* Which step of a failed connect the transport's errors point at. */
-static pc_failed_step_t failed_step(esp_transport_handle_t ws) {
+/* Which step of a failed connect the transport's errors point at. The TLS transport's: the read-ahead keeps none. */
+static pc_failed_step_t failed_step(esp_transport_handle_t ssl) {
   int code = 0;
   int flags = 0;
-  const esp_err_t last = esp_tls_get_and_clear_last_error(esp_transport_get_error_handle(ws), &code, &flags);
+  const esp_err_t last = esp_tls_get_and_clear_last_error(esp_transport_get_error_handle(ssl), &code, &flags);
   switch (last) {
     case ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME:
       return PC_FAILED_RESOLVE;
@@ -214,7 +325,7 @@ static pc_failed_step_t failed_step(esp_transport_handle_t ws) {
 static bool link_open(link_t* link, pc_relay_error_t* error) {
   *error = PC_RELAY_ERR_TCP; /* what a lack of memory is reported as */
   link->ssl = esp_transport_ssl_init();
-  link->ws = link->ssl != NULL ? esp_transport_ws_init(link->ssl) : NULL;
+  link->ws = link->ssl != NULL && ahead_open(link) ? esp_transport_ws_init(link->ahead) : NULL;
   if (link->ws == NULL) {
     return false;
   }
@@ -230,7 +341,7 @@ static bool link_open(link_t* link, pc_relay_error_t* error) {
     return true;
   }
   const pc_failed_attempt_t failed = {
-      .step = failed_step(link->ws),
+      .step = failed_step(link->ssl),
       .wifi_down = !net_wifi_up() || net_wifi_losses() != losses,
       .elapsed_ms = (uint32_t)((now_us() - start) / 1000U),
       .timeout_ms = STEP_TIMEOUT_MS,
@@ -239,9 +350,20 @@ static bool link_open(link_t* link, pc_relay_error_t* error) {
   return false;
 }
 
+static void note_longest(uint64_t* longest, uint64_t since_us) {
+  const uint64_t took = now_us() - since_us;
+  portENTER_CRITICAL(&s_lock);
+  if (took > *longest) {
+    *longest = took;
+  }
+  portEXIT_CRITICAL(&s_lock);
+}
+
 static bool send_frame(const link_t* link, ws_transport_opcodes_t opcode, uint8_t* payload, size_t length) {
+  const uint64_t started = now_us();
   const int sent = esp_transport_ws_send_raw(link->ws, (ws_transport_opcodes_t)(opcode | WS_TRANSPORT_OPCODES_FIN), (const char*)payload,
                                              (int)length, STEP_TIMEOUT_MS);
+  note_longest(&s_counters.send_us_max, started);
   return sent == (int)length;
 }
 
@@ -457,7 +579,7 @@ static bool count_message(const link_t* link, size_t length) {
 static ended_t read_failed(const link_t* link, uint64_t started_us) {
   int code = 0;
   int flags = 0;
-  const esp_err_t last = esp_tls_get_and_clear_last_error(esp_transport_get_error_handle(link->ws), &code, &flags);
+  const esp_err_t last = esp_tls_get_and_clear_last_error(esp_transport_get_error_handle(link->ssl), &code, &flags);
   if (last != ESP_OK || code != 0) {
     return (ended_t){PC_RELAY_PEER_LOST, 0U};
   }
@@ -491,12 +613,16 @@ static received_t on_control(const link_t* link, uint32_t opcode, uint8_t* paylo
   return RECEIVED;
 }
 
-/* One read of the transport: a control frame, or the next piece of a data frame. */
-static received_t receive(const link_t* link, inbound_t* in, ended_t* ended) {
+/* One read of the transport: a control frame, or the next piece of a data frame. `started` is when the receive step
+ * began. */
+static received_t receive(const link_t* link, inbound_t* in, ended_t* ended, uint64_t started) {
   const bool new_frame = in->remaining == 0U;
   uint8_t* const at = s_rx + in->have;
-  const uint64_t started = now_us();
+  if (new_frame) {
+    s_head = (pc_ws_head_t){0};
+  }
   const int n = esp_transport_read(link->ws, (char*)at, (int)(RX_SIZE - in->have), STEP_TIMEOUT_MS);
+  note_longest(&s_counters.read_us_max, started);
   if (n < 0) {
     *ended = read_failed(link, started);
     return ENDED;
@@ -527,8 +653,7 @@ static received_t receive(const link_t* link, inbound_t* in, ended_t* ended) {
     in->open = true;
     in->remaining = (size_t)payload;
   } else if (n == 0) {
-    *ended = (ended_t){PC_RELAY_TIMEOUT, 0U};
-    return ENDED;
+    return RECEIVED_NOTHING; /* the rest has not arrived: liveness alone ends a stalled message */
   }
   in->have += (size_t)n;
   in->remaining -= (size_t)n <= in->remaining ? (size_t)n : in->remaining;
@@ -573,7 +698,7 @@ static bool send_hello(const link_t* link) {
 }
 
 /* Carries the traffic until the connection ends. */
-static ended_t session(const link_t* link) {
+static ended_t carry(const link_t* link) {
   if (!send_hello(link)) {
     return (ended_t){PC_RELAY_PEER_LOST, 0U};
   }
@@ -608,13 +733,15 @@ static ended_t session(const link_t* link) {
       const uint64_t until_ms = due > now ? (due - now) / 1000U : 0U;
       wait_ms = until_ms < POLL_MIN_MS ? POLL_MIN_MS : until_ms > POLL_MAX_MS ? POLL_MAX_MS : (int)until_ms;
     }
+    /* The only wait for data. */
+    s_step_us = 0;
     const int readable = esp_transport_poll_read(link->ws, wait_ms);
     if (readable < 0) {
       return (ended_t){PC_RELAY_PEER_LOST, 0U};
     }
     if (readable > 0) {
       ended_t ended = {PC_RELAY_PEER_LOST, 0U};
-      const received_t got = receive(link, &in, &ended);
+      const received_t got = receive(link, &in, &ended, s_step_us != 0U ? s_step_us : now_us());
       if (got == ENDED) {
         return ended;
       }
@@ -622,8 +749,19 @@ static ended_t session(const link_t* link) {
         heard_us = now_us();
         pinged = false;
       }
+    } else if (s_step_us != 0U) {
+      note_longest(&s_counters.read_us_max, s_step_us); /* readable, and no whole record yet */
     }
   }
+}
+
+/* A record that is only partly there is no error: the TLS transport's log of it is silenced for the session. */
+static ended_t session(const link_t* link) {
+  const esp_log_level_t level = esp_log_level_get(TLS_LOG_TAG);
+  esp_log_level_set(TLS_LOG_TAG, ESP_LOG_NONE);
+  const ended_t ended = carry(link);
+  esp_log_level_set(TLS_LOG_TAG, level);
+  return ended;
 }
 
 static void set_connected(bool connected) {
@@ -751,7 +889,8 @@ static bool allocate_buffers(void) {
   const size_t head_len = pc_cbor_bytes_head(UP_SIZE, head);
   s_tx_len = head_len + UP_SIZE;
   s_tx = heap_caps_malloc(s_tx_len, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (s_rx == NULL || s_tx == NULL) {
+  s_ahead_buf = heap_caps_malloc(AHEAD_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (s_rx == NULL || s_tx == NULL || s_ahead_buf == NULL) {
     ESP_LOGE(TAG, "no memory for the relay's buffers");
     return false;
   }
@@ -803,6 +942,8 @@ bool relay_start(void) {
 void relay_status(pc_status_t* status) {
   portENTER_CRITICAL(&s_lock);
   const counters_t counters = s_counters;
+  s_counters.send_us_max = 0;
+  s_counters.read_us_max = 0;
   portEXIT_CRITICAL(&s_lock);
   status->net = !counters.configured ? "off" : !net_wifi_up() ? "down" : counters.connected ? "up" : "wifi";
   status->connects = counters.connects;
@@ -817,4 +958,6 @@ void relay_status(pc_status_t* status) {
   status->push_refused = counters.push_refused;
   status->rx_unknown = counters.rx_unknown;
   status->msg_refused = counters.msg_refused;
+  status->relay_send_us_max = counters.send_us_max;
+  status->relay_read_us_max = counters.read_us_max;
 }

@@ -58,7 +58,8 @@ static void test_status_exact(void) {
                      " frame_us_avg=900 widgets_us_max=700 compose_us_max=800 overruns=2 stopped=1"
                      " present_us_max=640 flip_us_max=15600"
                      " net=off connects=0 rx=0 rx_bytes=0 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0"
-                     " screen=live pushes=0 push_refused=0 rx_unknown=0 setup=none msg_refused=0 clock=unset unix_s=0 utc_offset_s=0";
+                     " screen=live pushes=0 push_refused=0 rx_unknown=0 setup=none msg_refused=0 clock=unset unix_s=0 utc_offset_s=0"
+                     " relay_send_us_max=0 relay_read_us_max=0";
   TEST_ASSERT_EQUAL_STRING(want, buf);
   TEST_ASSERT_EQUAL_INT((int)strlen(want), n);
 }
@@ -137,13 +138,25 @@ static void test_maximal_values_fit(void) {
                    .msg_refused = UINT64_MAX,
                    .clock_set = true,
                    .unix_s = UINT64_MAX,
-                   .utc_offset_s = INT32_MIN};
+                   .utc_offset_s = INT32_MIN,
+                   .relay_send_us_max = UINT64_MAX,
+                   .relay_read_us_max = (uint64_t)UINT32_MAX + 1U};
   int n = pc_format_status(buf, sizeof buf, &s);
   TEST_ASSERT_GREATER_THAN_INT(0, n);
   TEST_ASSERT_LESS_THAN_INT((int)PC_LINE_MAX, n);
   /* Nothing is cut off the end. */
-  const char* last = " setup=claimed msg_refused=18446744073709551615 clock=set unix_s=18446744073709551615 utc_offset_s=-2147483648";
+  const char* last =
+      " setup=claimed msg_refused=18446744073709551615 clock=set unix_s=18446744073709551615 utc_offset_s=-2147483648"
+      " relay_send_us_max=4294967295 relay_read_us_max=4294967295";
   TEST_ASSERT_EQUAL_STRING(last, buf + n - (int)strlen(last));
+}
+
+/* The relay's two times at the limit of what is printed (spec 356 AC-3). */
+static void test_relay_times_are_capped(void) {
+  char buf[PC_LINE_MAX];
+  pc_status_t s = {.sha = SHA40, .relay_send_us_max = UINT32_MAX - 1U, .relay_read_us_max = UINT32_MAX};
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_status(buf, sizeof buf, &s));
+  TEST_ASSERT_NOT_NULL(strstr(buf, " relay_send_us_max=4294967294 relay_read_us_max=4294967295"));
 }
 
 static void test_tight_buffers_never_overflow(void) {
@@ -301,6 +314,7 @@ int main(void) {
   RUN_TEST(test_status_fps_rounds);
   RUN_TEST(test_status_unreadable_count);
   RUN_TEST(test_maximal_values_fit);
+  RUN_TEST(test_relay_times_are_capped);
   RUN_TEST(test_tight_buffers_never_overflow);
   RUN_TEST(test_reset_rule_table);
   RUN_TEST(test_every_reason_is_covered_by_the_rule);

@@ -13,7 +13,7 @@ extern "C" {
 #endif
 
 /* A line is never longer than this, terminator included (the longest commit is 40 hex + "-dirty"). */
-#define PC_LINE_MAX 848U
+#define PC_LINE_MAX 912U
 
 /* The reset reasons, in the component's own numbering (the glue maps esp_reset_reason_t). */
 typedef enum {
@@ -88,6 +88,10 @@ typedef struct {
   bool clock_set;       /* spec 247 AC-10: the board's clock has been set by a time message */
   uint64_t unix_s;      /* the clock's time in whole seconds */
   int32_t utc_offset_s; /* time_utc_offset_s at that time */
+  /* The longest send of one WebSocket frame and the longest receive step since the previous status line, 0 when there
+     was none (spec 356 AC-3). Printed as at most UINT32_MAX. */
+  uint64_t relay_send_us_max;
+  uint64_t relay_read_us_max;
 } pc_status_t;
 
 /* Both write one line without a newline into buf (size bytes, terminator included) and return its
