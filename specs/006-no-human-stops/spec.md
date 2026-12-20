@@ -101,10 +101,10 @@ AC-10 second sentence, AC-13)
   - the worktree is put on a fresh `issue-<issue>` branch from `origin/main`;
   - the stage counters (fixes, failures, scope violations) reset to zero;
   - plan runs again, with the history as input.
-- AC-3. **A third bound triggers a spec revision.** Given a re-plan has run,
+- AC-3. Amended by [353-spec-change-escalation-keeps-the-pr](../353-spec-change-escalation-keeps-the-pr/spec.md) AC-3: a spec revision that a review's `spec_change` has already spent is not run again here, and the issue is abandoned instead. **A third bound triggers a spec revision.** Given a re-plan has run,
   when a bound from AC-1 is hit again, then the spec stage runs in `revise`
   mode with the history as input.
-- AC-4. Amended by [075-spec-006-split-closes-issue](../075-spec-006-split-closes-issue/spec.md) AC-1: when spec-present fails after a split of spec 031 AC-9, the issue is closed `done` instead of the bound hit. Amended by [152-spec-006-ui-design-gate-runs-design-stage](../152-spec-006-ui-design-gate-runs-design-stage/spec.md) AC-1: when the UI-design gate fails after the merge, the design stage of spec 029 AC-1 runs with the claim kept, instead of `needs-design-stage` and a release. **A merged spec PR is checked again, then the work goes on.** Given
+- AC-4. Amended by [353-spec-change-escalation-keeps-the-pr](../353-spec-change-escalation-keeps-the-pr/spec.md) AC-5: a parked issue PR with an owed spec change returns at plan, not at a fix. Amended by [075-spec-006-split-closes-issue](../075-spec-006-split-closes-issue/spec.md) AC-1: when spec-present fails after a split of spec 031 AC-9, the issue is closed `done` instead of the bound hit. Amended by [152-spec-006-ui-design-gate-runs-design-stage](../152-spec-006-ui-design-gate-runs-design-stage/spec.md) AC-1: when the UI-design gate fails after the merge, the design stage of spec 029 AC-1 runs with the claim kept, instead of `needs-design-stage` and a release. **A merged spec PR is checked again, then the work goes on.** Given
   the spec stage returns `revised` with a PR, then that PR goes through the
   scope check of AC-22, verify, review and merge. Review uses the `spec`
   profile; when the diff touches a sensitive path, the `security` review
@@ -124,7 +124,7 @@ AC-10 second sentence, AC-13)
   the issue is abandoned. Given the UI-design gate fails, then the issue
   receives `needs-design-stage` as in AC-20 and the claim is released; the
   escalation ledger is kept.
-- AC-5. Amended by [113-retried-chain-starts-from-closed-pr](../113-retried-chain-starts-from-closed-pr/spec.md) AC-1: each PR the abandonment closes is recorded (number, branch, head, patch) in the state and the fresh ledger for a retried chain, and the comment names it. **After a revision, the next bound ends in abandonment.** Given a spec
+- AC-5. Amended by [353-spec-change-escalation-keeps-the-pr](../353-spec-change-escalation-keeps-the-pr/spec.md) AC-3: after a spec revision that a review's `spec_change` spent, an unused rescue and an unused re-plan still come before abandonment. Amended by [113-retried-chain-starts-from-closed-pr](../113-retried-chain-starts-from-closed-pr/spec.md) AC-1: each PR the abandonment closes is recorded (number, branch, head, patch) in the state and the fresh ledger for a retried chain, and the comment names it. **After a revision, the next bound ends in abandonment.** Given a spec
   revision has merged for the issue, when a bound from AC-1 is hit again,
   then:
   - the issue's PR (and a parked issue PR, AC-18) is closed, its branch saved
@@ -205,7 +205,7 @@ AC-10 second sentence, AC-13)
 
 **Review escalation and security** (replaces AC-11)
 
-- AC-8. **An escalation must say why.** Given a review result with verdict
+- AC-8. Amended by [353-spec-change-escalation-keeps-the-pr](../353-spec-change-escalation-keeps-the-pr/spec.md) AC-2: kind `other` with `spec_change` on an implementation PR parks the PR and runs the spec stage in `revise` mode while the issue's spec revision is unspent, instead of a bound hit. **An escalation must say why.** Given a review result with verdict
   `escalate`, then it validates only if it carries an `escalation` object:
   - `kind`: `product`, `technical`, `capability` or `other`;
   - `question`;
@@ -425,7 +425,7 @@ AC-10 second sentence, AC-13)
   check never reported"), with verify as the asking stage, through the
   question check. Its only option is the one agents cannot take: the
   maintainer fixes the cause outside the repository.
-- AC-18. Amended by [121-protected-statement-answer-is-recorded](../121-protected-statement-answer-is-recorded/spec.md) AC-3: the answer to a question the check marked as asking to change a recorded maintainer decision is a decision whatever the question's kind, capability included, and is recorded as a product answer is. **Answers are recorded before the chain continues.** Every recorded
+- AC-18. Amended by [353-spec-change-escalation-keeps-the-pr](../353-spec-change-escalation-keeps-the-pr/spec.md) AC-7: while a spec change is owed, an answer from plan also parks the issue PR, and the parked PR returns at plan before its fix. Amended by [121-protected-statement-answer-is-recorded](../121-protected-statement-answer-is-recorded/spec.md) AC-3: the answer to a question the check marked as asking to change a recorded maintainer decision is a decision whatever the question's kind, capability included, and is recorded as a product answer is. **Answers are recorded before the chain continues.** Every recorded
   answer is marked where it is written with
   `(maintainer answer, question #<question comment id>)`. Given the
   maintainer's answer to a `product` question, then it is written into
@@ -621,6 +621,8 @@ AC-10 second sentence, AC-13)
   - a spec PR that touches the charter, never merged (AC-22).
 
 ## 4. Chain changes
+
+> Amended by [353-spec-change-escalation-keeps-the-pr](../353-spec-change-escalation-keeps-the-pr/spec.md) AC-2 to AC-8: a row "review | `escalate`, kind `other`, with `spec_change`, issue track, spec revision unspent" parks the issue PR and enters spec (`revise`) before the kind `other` row, and with that spec change owed a merged spec or design PR restores the parked PR at plan, whose `ready` enters fix.
 
 > Amended by [352-unchanged-head-merge-refusals](../352-unchanged-head-merge-refusals/spec.md) AC-2 to AC-4: the merge / not mergeable row uses a separate bounded wait retaining approvals when the clean rebase leaves the head unchanged, while moving rebases and real conflicts keep their existing route and conflict budget.
 
