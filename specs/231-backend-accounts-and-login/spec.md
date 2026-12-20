@@ -296,7 +296,7 @@ signed-in request* carries a session cookie that AC-11 accepts.
   is held to delete-account by it, or adds its own deletion to the same
   transaction and a test of it.
 
-- AC-15. **Minimal retention.** Every hour, and once at start, the backend
+- AC-15. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-7: the sweep also deletes the stored files due for deletion. **Minimal retention.** Every hour, and once at start, the backend
   deletes sessions past `expires_at`, login links made over one hour ago and
   attempts past `expires_at`. Nothing else about a sign-in is kept: no log
   line holds an address (except AC-6's), a token, a state, a code or a

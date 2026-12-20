@@ -349,19 +349,7 @@ changed through the backend's API.
     the owner can do. Its UI design covers the panel and the error states at the three viewports.
   after: backend-widget-reports, simulator-fonts-animations-storage-and-logs
   class: class:product
-- planned: backend-assets
-  title: Backend: uploaded images and gifs transcoded to raw frames, stored, and pushed to the board
-  brief: Milestone 4 (product spec 5.3, 4, 5.6). An upload API for images and gifs owned by a board; the
-    workers crate decodes them with the `image` crate and transcodes to raw RGB frame sequences at the size
-    of the placement that uses them (again when the placement is resized), with frame timing kept for gifs.
-    A 3 MB cap per transcoded asset and a per-board asset budget, both enforced and reported through the
-    API. Storage behind one interface with a filesystem store for tests and self-hosters and an S3 store for
-    the hosted instance. The asset push family in the wire crate with schemas and fixtures; the relay sends
-    the assets an applied screen names before its config push and again on reconnect when the board lacks
-    them, and tells the board which to drop. Delete-account and a released claim remove the board's assets.
-    The budget ladder's transcoding stop is `backend-shared-budget`.
-  after: specs/309-hil-claim-push-frame/spec.md
-  class: class:product
+- `specs/349-backend-assets/spec.md` (issue #912)
 - planned: firmware-assets
   title: Firmware: assets received over the relay, kept in LittleFS and blitted by name
   brief: Milestone 4 (product spec 5.3, 3, 4). A hand-written decoder for asset push tested against the
@@ -371,7 +359,7 @@ changed through the backend's API.
     larger than the free space is refused with a report and the screen still applies. After a reboot with no
     backend the image widgets still draw (the offline rule). HIL tests push an asset, reboot offline and
     compare the frame.
-  after: backend-assets
+  after: specs/349-backend-assets/spec.md
   class: class:product
 - planned: web-assets-and-pickers
   title: Web app: the asset library with its budget, and the image, font and colour pickers
@@ -382,7 +370,7 @@ changed through the backend's API.
     draws the same transcoded frames the board gets, fetched from the backend. Its UI design covers the
     library and the three pickers at the three viewports. The transit and calendar pickers are
     `web-feed-pickers-and-integrations`.
-  after: backend-assets
+  after: specs/349-backend-assets/spec.md
   class: class:product
 - planned: builtin-text-widget
   title: Built-in widget: plain text
