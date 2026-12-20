@@ -1,5 +1,9 @@
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { initialChainState } from "../src/chain/machine.ts";
 import { Scheduler } from "../src/service/loop.ts";
+import { listClaims, writeClaim } from "../src/state/claims.ts";
+import { git } from "./helpers/repo-pair.ts";
 import { routes, setup, serviceRecords, type Harness } from "./helpers/loop-harness.ts";
 
 const MIN = 60_000;
@@ -143,4 +147,127 @@ describe("Scheduler.run: the 2026-11-19 silence (spec 164 AC-5)", () => {
     expect(lines(t.h)).toEqual([{ kind: "tick-overran", ms: 12_985_000, started_at: "2026-11-19T10:51:47.000Z" }]);
     expect(atSecondSleep).toEqual(["tick", "tick", "tick-overran"]);
   }, 30_000);
+});
+
+/** Spec 336: one real tick under run(), judging a claim with no run that was last active `idle` before it starts. */
+async function judged(idle = HOUR, sleeps: Step[] = [{}]) {
+  const t = await loop([], sleeps);
+  const { h } = t;
+  h.deps.cfg.liveness_hours = 2;
+  const worktree = join(h.pair.worktrees, "issue-7");
+  git(h.pair.repo, "worktree", "add", "-q", "-B", "issue-7", worktree, "origin/main");
+  const start = h.deps.now().getTime();
+  await writeClaim(h.paths, { issue: 7, state: { ...initialChainState(7), stage: "implement" }, worktree, started_at: new Date(start - idle).toISOString(), last_activity_at: new Date(start - idle).toISOString(), run_id: null });
+  const ticks: Awaited<ReturnType<typeof h.s.tick>>[] = [];
+  h.s.tick = async () => {
+    const info = await Scheduler.prototype.tick.call(h.s);
+    ticks.push(info);
+    return info;
+  };
+  return { ...t, ticks };
+}
+
+/** Moves the clocks by `step` while the first call of the named method is awaited. */
+function during<T extends object>(t: { move: (s?: Step) => void }, target: T, name: keyof T, step: Step) {
+  const original = (target[name] as (...a: unknown[]) => Promise<unknown>).bind(target);
+  let first = true;
+  target[name] = (async (...args: unknown[]) => {
+    const out = await original(...args);
+    if (first) { first = false; t.move(step); }
+    return out;
+  }) as T[keyof T];
+}
+
+const SUSPEND: Step = { wall: 3 * HOUR, mono: 2_000 };
+const SLEPT = 3 * HOUR - 2_000;
+const serviceKinds = (h: Harness) => records(h, "resumed", "tick-overran", "liveness-released", "tick").map((r) => r.kind as string);
+const released = (h: Harness) => records(h, "liveness-released");
+
+async function expectKept(t: Awaited<ReturnType<typeof judged>>) {
+  expect(t.ticks.map((i) => i.errors)).toEqual([[]]);
+  expect(t.ticks[0]!.released).toEqual([]);
+  expect((await listClaims(t.h.paths)).map((c) => c.issue)).toEqual([7]);
+  expect(released(t.h)).toEqual([]);
+}
+
+describe("Scheduler liveness: a suspend inside the judging tick (spec 336)", () => {
+  for (const [name, target] of [["AC-1: earlier in the tick (fetchOrigin)", "fetchOrigin"], ["AC-2: in the claim's own GitHub reads (issueActivityAt)", "issueActivityAt"]] as const) {
+    it(`counts a suspend before judging the claim, ${name}`, async () => {
+      const t = await judged();
+      if (target === "fetchOrigin") during(t, t.h.deps, "fetchOrigin", SUSPEND);
+      else during(t, t.h.deps.gh, "issueActivityAt", SUSPEND);
+      await t.h.s.run();
+      await expectKept(t);
+      expect(lines(t.h)).toEqual([{ kind: "resumed", slept_ms: SLEPT, during: "tick" }]);
+      expect(serviceKinds(t.h)).toEqual(["resumed", "tick"]);
+      expect(t.recordSleep.mock.calls).toEqual([[SLEPT]]);
+      expect(t.refreshes).toHaveLength(1);
+    }, 30_000);
+  }
+
+  it("judges as of the check's reading, leaving a suspend during the token refresh to the next check (AC-3)", async () => {
+    const t = await judged();
+    during(t, t.h.deps, "fetchOrigin", SUSPEND);
+    during(t, t.h.deps, "refreshToken", { wall: 3 * HOUR });
+    await t.h.s.run();
+    await expectKept(t);
+    expect(lines(t.h)).toEqual([
+      { kind: "resumed", slept_ms: SLEPT, during: "tick" },
+      { kind: "resumed", slept_ms: 3 * HOUR, during: "tick" },
+    ]);
+    expect(serviceKinds(t.h)).toEqual(["resumed", "tick", "resumed"]);
+    expect(t.recordSleep.mock.calls).toEqual([[SLEPT], [3 * HOUR]]);
+    expect(t.refreshes).toHaveLength(2);
+  }, 30_000);
+
+  it("reports suspends before and after the liveness step separately (AC-4)", async () => {
+    const t = await judged();
+    during(t, t.h.deps, "fetchOrigin", { wall: HOUR });
+    during(t, t.h.deps.host!, "markSeen", { wall: 2 * HOUR });
+    await t.h.s.run();
+    await expectKept(t);
+    expect(serviceKinds(t.h)).toEqual(["resumed", "tick", "resumed"]);
+    expect(lines(t.h)).toEqual([
+      { kind: "resumed", slept_ms: HOUR, during: "tick" },
+      { kind: "resumed", slept_ms: 2 * HOUR, during: "tick" },
+    ]);
+  }, 30_000);
+
+  it("leaves the references alone when it finds nothing, so the whole tick is measured (AC-4)", async () => {
+    const t = await judged();
+    during(t, t.h.deps, "fetchOrigin", { wall: 40_000 });
+    during(t, t.h.deps.host!, "markSeen", { wall: 40_000 });
+    await t.h.s.run();
+    await expectKept(t);
+    expect(serviceKinds(t.h)).toEqual(["tick", "resumed"]);
+    expect(lines(t.h)).toEqual([{ kind: "resumed", slept_ms: 80_000, during: "tick" }]);
+    expect(t.recordSleep.mock.calls).toEqual([[80_000]]);
+    expect(t.refreshes).toHaveLength(1);
+  }, 30_000);
+
+  it("logs the whole tick's overrun after the liveness check's resumed line (AC-5)", async () => {
+    const t = await judged();
+    during(t, t.h.deps, "fetchOrigin", { wall: HOUR + 2 * MIN, mono: 2 * MIN });
+    await t.h.s.run();
+    await expectKept(t);
+    expect(serviceKinds(t.h)).toEqual(["resumed", "tick", "tick-overran"]);
+    expect(lines(t.h)).toEqual([
+      { kind: "resumed", slept_ms: HOUR, during: "tick" },
+      { kind: "tick-overran", ms: 2 * MIN, started_at: "2026-10-12T12:00:00.000Z" },
+    ]);
+  }, 30_000);
+
+  for (const slept of [HOUR, 0]) {
+    it(`releases a claim idle for three running hours after a suspend of ${slept} ms (AC-6, AC-3)`, async () => {
+      const t = await judged(3 * HOUR);
+      during(t, t.h.deps, "fetchOrigin", { wall: slept });
+      // Only a tick with a suspend refreshes; what passes then is not in the line.
+      during(t, t.h.deps, "refreshToken", { wall: 3 * HOUR });
+      await t.h.s.run();
+      expect(t.ticks.map((i) => i.errors)).toEqual([[]]);
+      expect(t.ticks[0]!.released).toEqual([7]);
+      expect(await listClaims(t.h.paths)).toEqual([]);
+      expect(released(t.h)).toEqual([expect.objectContaining({ issue: 7, idle_ms: 3 * HOUR, downtime_ms: slept })]);
+    }, 30_000);
+  }
 });
