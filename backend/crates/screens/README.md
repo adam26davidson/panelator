@@ -79,3 +79,10 @@ that cannot cascade adds its own deletion to `delete_account`'s transaction and 
 
 `Store::sweep` (hourly, and at start) deletes sessions past `expires_at`, login links made over an
 hour ago and attempts past `expires_at` (AC-15).
+
+## Assets (spec 349)
+
+Uploads (`assets`), the applied screen's frames (`applied_frames`), the resolved applied config and
+the files to delete (`asset_trash`). A key is listed an hour ahead before its file is written and
+taken off in the transaction that records it; a trigger lists the file of every deleted row, cascades
+included. The server deletes the due files. Every writer locks the board's row first.

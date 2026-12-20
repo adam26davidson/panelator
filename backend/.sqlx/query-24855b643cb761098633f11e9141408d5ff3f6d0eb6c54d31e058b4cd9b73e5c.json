@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE applied_frames SET position = $3 WHERE board_id = $1 AND name = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "24855b643cb761098633f11e9141408d5ff3f6d0eb6c54d31e058b4cd9b73e5c"
+}

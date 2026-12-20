@@ -34,12 +34,11 @@ async fn account(pool: &PgPool, n: u128) -> Uuid {
 #[sqlx::test(migrations = false)]
 async fn a_board_before_and_after_the_migration_reads_utc(pool: PgPool) {
     let all = MIGRATOR.migrations.to_vec();
-    let (last, earlier) = all.split_last().expect("migrations");
-    assert!(
-        last.description.contains("board timezone"),
-        "{}",
-        last.description
-    );
+    let at = all
+        .iter()
+        .position(|m| m.description.contains("board timezone"))
+        .expect("the timezone migration");
+    let earlier = &all[..at];
     let before = sqlx::migrate::Migrator {
         migrations: Cow::Owned(earlier.to_vec()),
         ..sqlx::migrate::Migrator::DEFAULT

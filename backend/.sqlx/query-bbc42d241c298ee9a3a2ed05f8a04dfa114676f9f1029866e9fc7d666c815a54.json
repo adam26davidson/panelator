@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM unnest($2::uuid[]) AS named(id)\n           WHERE NOT EXISTS (SELECT 1 FROM assets WHERE assets.id = named.id AND board_id = $1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "bbc42d241c298ee9a3a2ed05f8a04dfa114676f9f1029866e9fc7d666c815a54"
+}
