@@ -418,3 +418,19 @@ describe("isIssueOpen (spec 341 AC-6)", () => {
     await expect(c.isIssueOpen(7)).rejects.toThrow(/Not Found/);
   });
 });
+
+describe("commitPullRequests (spec 345 AC-6)", () => {
+  const route = (reply: Route["reply"]): Route => ({ method: "GET", path: /^\/repos\/o\/r\/commits\/abc\/pulls$/, reply });
+  it("reads every page and maps the number, merge, head branch, body and labels", async () => {
+    const pages = [[{ number: 1, merged_at: "2026-10-12T00:00:00Z", head: { ref: "issue-3" }, body: null, labels: [{ name: "stops-pipeline" }] }], [{ number: 2, merged_at: null, head: { ref: "x" }, body: "Closes #4", labels: [] }]];
+    const { c } = client([route((_m, _b, url) => { const page = Number(url.searchParams.get("page") ?? 1); return { body: pages[page - 1], headers: pageLink(url, page, 2) }; })]);
+    expect(await c.commitPullRequests("abc")).toEqual([
+      { number: 1, merged: true, head_ref: "issue-3", body: "", labels: ["stops-pipeline"] },
+      { number: 2, merged: false, head_ref: "x", body: "Closes #4", labels: [] },
+    ]);
+  });
+  it("propagates a failed read", async () => {
+    const { c } = client([route(() => ({ status: 404, body: { message: "Not Found" } }))]);
+    await expect(c.commitPullRequests("abc")).rejects.toThrow("Not Found");
+  });
+});
