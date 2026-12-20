@@ -1,5 +1,5 @@
 // A fake of what provision-claim-push reaches outside the board (spec 309), with the board's lines each call brings about.
-import type { Backend, ApiResponse } from "../src/backend-runner.ts";
+import { BackendError, type Backend, type ApiResponse } from "../src/backend-runner.ts";
 import type { EndToEnd } from "../src/e2e.ts";
 import type { Frame } from "../src/frame.ts";
 import type { SubmitOutcome } from "../src/portal.ts";
@@ -16,6 +16,8 @@ export const clockFrame = (): Frame => ({ width: 128, height: 64, data: new Uint
 export interface E2eFakeOptions {
   rigCa?: string;
   backendFails?: boolean;
+  /** The runner's own failure, with the backend's lines and what it could not remove. */
+  backendError?: { lines: string[]; left: string[] };
   submit?: SubmitOutcome;
   submitLines?: string[];
   connectLines?: string[];
@@ -63,6 +65,7 @@ export class FakeE2e implements EndToEnd {
   async startBackend(_rig: { host: string; port: number }, _seconds: number, register: (s: string) => void): Promise<Backend> {
     this.log.push("start");
     register(DB_PASSWORD);
+    if (this.o.backendError) throw new BackendError("could not remove what an interrupted run left", this.o.backendError.lines, this.o.backendError.left);
     if (this.o.backendFails) throw new Error("the backend exited before its listening event");
     return {
       api: async (method, path, options = {}) => this.answer(method, path, options),

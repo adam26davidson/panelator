@@ -7,9 +7,10 @@ import { createServer as createHttp } from "node:http";
 import { createServer as createHttps } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BackendError, POSTGRES_LABEL, realApi, startBackend, type BackendDeps, type BackendOptions, type Proc } from "../src/backend-runner.ts";
+import { BackendError, POSTGRES_LABEL, realApi, startBackend, type Backend, type BackendDeps, type BackendOptions, type Proc } from "../src/backend-runner.ts";
+import { realEndToEnd } from "../src/e2e.ts";
 import { hostFrame } from "../src/host-frame.ts";
 import { decodePng, difference, encodePng } from "../src/png.ts";
 import { portalSubmit, realRun, type Run } from "../src/portal.ts";
@@ -94,6 +95,39 @@ describe("the rig's per-run certificate files (AC-2)", () => {
       process.umask(before);
       rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the certificate directory (AC-2, AC-11)", () => {
+  it.each<[string, boolean, boolean]>([
+    ["a start that succeeds", false, true],
+    ["a server certificate that cannot be issued", true, true],
+    ["a backend that fails to start", false, false],
+  ])("is removed after %s", async (_name, certFails, listens) => {
+    const home = temp();
+    await ensureRigCa(realRun, rigCaDir({ HOME: home }));
+    const binary = join(home, "backend");
+    writeFileSync(binary, listens ? "#!/bin/sh\necho '{\"event\":\"listening\"}'\nexec sleep 30\n" : "#!/bin/sh\nexit 2\n", { mode: 0o700 });
+    let dir = "";
+    // openssl is the real one; docker is answered.
+    const run: Run = async (cmd, args, options) => {
+      if (cmd === "docker") return { code: 0, stderr: "", stdout: args[0] === "port" ? "127.0.0.1:49152\n" : args[0] === "run" ? "abc123\n" : "" };
+      const out = args[args.indexOf("-out") + 1]!;
+      if (out.endsWith("server.key")) dir = dirname(out);
+      if (certFails && args[0] === "x509") return { code: 1, stdout: "", stderr: "" };
+      return realRun(cmd, args, options);
+    };
+    const e2e = realEndToEnd({ backend: binary, testHost: "/h", modules: "/m" }, { env: { HOME: home }, cache: home, run });
+    const started = e2e.startBackend({ host: "127.0.0.1", port: 8443 }, 30, () => {});
+    let backend: Backend | undefined;
+    if (certFails) await expect(started).rejects.toThrow("issue the server certificate");
+    else if (!listens) await expect(started).rejects.toThrow("exited before");
+    else backend = await started;
+    expect(existsSync(join(dir, "server.key"))).toBe(true);
+    expect(await backend?.stop()).toEqual(backend ? [] : undefined);
+    expect(e2e.cleanup()).toEqual([]);
+    expect(existsSync(dir)).toBe(false);
+    rmSync(home, { recursive: true, force: true });
   });
 });
 
@@ -260,8 +294,19 @@ describe("the backend runner (AC-4)", () => {
   it("kills a backend that ignores the signal and names a container it could not remove", async () => {
     const f = fake({ ignoresTerm: true, rm: { code: 1, stderr: "device busy" } });
     const backend = await startBackend(f.run, f.options, f.deps);
-    expect(await backend.stop()).toEqual(["the container pg-test"]);
+    expect(await backend.stop()).toEqual(["the container abc123 (pg-test)"]);
     expect(f.signals).toEqual(["SIGTERM", "SIGKILL"]);
+  });
+
+  it("asks for the ID by the name when `docker run` was cut off", async () => {
+    const f = fake({ rm: { code: 1, stderr: "device busy" } });
+    const run: Run = async (cmd, args, options) => {
+      if (args[0] === "run") throw new Error("timed out");
+      if (args.includes("name=^pg-test$")) return { code: 0, stdout: "def456\n", stderr: "" };
+      return f.run(cmd, args, options);
+    };
+    const error = (await startBackend(run, f.options, f.deps).catch((e: unknown) => e)) as BackendError;
+    expect(error.left).toEqual(["the container def456 (pg-test)"]);
   });
 
   it("names each container an interrupted run left that it could not remove, having tried them all", async () => {

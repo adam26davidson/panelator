@@ -174,6 +174,20 @@ export async function startBackend(run: Run, options: BackendOptions, deps: Back
   const logLines = (): string[] => stderr.filter((l) => !SENSITIVE.test(l) && !l.includes(password));
   let backend: Proc | undefined;
   let created = false;
+  /** The ID `docker run -d` printed; a container that stays is named by it. */
+  let containerId = "";
+  const idOf = (stdout: string): string => stdout.split("\n").map((l) => l.trim()).findLast((l) => /^[0-9a-f]+$/.test(l)) ?? "";
+  const own = async (): Promise<string> => {
+    // A `docker run` that was cut off printed none: it is asked for by the name.
+    if (containerId === "") {
+      try {
+        containerId = idOf((await run("docker", ["ps", "-a", "-q", "--no-trunc", "--filter", `name=^${name}$`], { timeoutMs: 60_000 })).stdout);
+      } catch {
+        // The name is all there is to report.
+      }
+    }
+    return containerId === "" ? `the container ${name}` : `the container ${containerId} (${name})`;
+  };
   let stopping: Promise<string[]> | undefined;
   const tearDown = async (): Promise<string[]> => {
     const left: string[] = [];
@@ -192,9 +206,9 @@ export async function startBackend(run: Run, options: BackendOptions, deps: Back
     if (created) {
       try {
         const r = await run("docker", ["rm", "-f", "-v", name], { timeoutMs: 60_000 });
-        if (r.code !== 0 && !/no such container/i.test(r.stderr)) left.push(`the container ${name}`);
+        if (r.code !== 0 && !/no such container/i.test(r.stderr)) left.push(await own());
       } catch {
-        left.push(`the container ${name}`);
+        left.push(await own());
       }
     }
     return left;
@@ -224,6 +238,7 @@ export async function startBackend(run: Run, options: BackendOptions, deps: Back
       ],
       { env: { POSTGRES_PASSWORD: password }, timeoutMs: remaining() },
     );
+    containerId = idOf(started.stdout);
     if (started.code !== 0) throw new Error(`docker could not start Postgres (exit ${started.code ?? "none"}): ${started.stderr.split(password).join("<db-password>").trim().split("\n").at(-1)}`);
     let port = "";
     while (port === "") {

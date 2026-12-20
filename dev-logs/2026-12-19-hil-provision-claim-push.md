@@ -1,20 +1,124 @@
 # 2026-12-19: `provision-claim-push` on the rig (spec 309, issue #1222)
 
-## The first full run of this pull request: not yet recorded (AC-12 unmet)
+## The first full run of this pull request (#1390)
 
-This pull request had no `hil` run when this was written: the stage that opened it does not wait for the checks of its own
-push. AC-12 takes only a run of this pull request whose test result says `pass`, so **AC-12 is unmet** until a later stage
-on it records one: the run's id, the tested head, every step's time, the `step <name>:` lines of its message (the hold's
-and the reset's among them), and the compared frame's size, `unix_ms`, `offset_s` and `sha256`.
+Run 50557245359, on this pull request's head `fcb48cdc3ead98eb3d369fd953414f5dfdd0c636`: `hil: pass`, all 30 tests passed,
+and the result says `provision-claim-push` is `pass`, not `skip`. Everything here is from that test's message in the run's
+`hil-result` artifact. Commits made after that head are not covered by it; the pull request's `hil` check on its final head
+judges them.
 
-The rig has no panel: the frame compared is the one the firmware composed, read over USB by the frame dump. Nothing is
-checked by eye.
+The frame compared: size 128x64, `unix_ms` 1797726351613, `offset_s` 0, `sha256`
+`2976cd7aacd8a033016b4459e4d551cce2e6c6ec8f4917b05198736f14a96f1e`, equal to the test host's. The rig has no panel: the frame is the one the firmware composed, read over USB by
+the frame dump. Nothing is checked by eye.
+
+### Time of each step
+
+| Step | ms |
+| --- | --- |
+| `rig-ca` | 31 |
+| `backend` | 1852 |
+| `boot` | 18609 |
+| `hold` | 11019 |
+| `dump` | 4725 |
+| `qr` | 46 |
+| `not-tried` | 24 |
+| `scan` | 59 |
+| `join` | 2166 |
+| `address` | 32 |
+| `page` | 28 |
+| `redirect` | 19 |
+| `submit` | 6790 |
+| `connect` | 252 |
+| `code` | 3866 |
+| `login` | 22 |
+| `claim` | 160 |
+| `screen` | 3077 |
+| `frame` | 5809 |
+| `secret` | 1 |
+| `cleanup` | 7209 |
+
+### The board's lines of each step
+
+As the message retained them; `<ip>` is where it withheld an address.
+
+`boot`:
+
+```
+panelator net config=ok host=<ip> port=8443 path=/relay-stub up_rate=5 up_size=64 max_down=65536 trust=ca
+panelator boot sha=fcb48cdc3ead98eb3d369fd953414f5dfdd0c636 idf=v5.5.6 flash_mb=16 psram_mb=8 reset=sw
+panelator identity state=created key=dc0b427ea15de07f
+panelator screen source=boot state=none
+panelator net config=missing
+panelator portal state=up ssid=panelator-9ccd
+```
+
+`hold`:
+
+```
+panelator button state=held
+panelator reset source=button nvs=ok storage=ok
+```
+
+`dump`:
+
+```
+frame dump setup=portal 128x64 (payload not kept)
+```
+
+`join`:
+
+```
+panelator portal-diag client=joined aid=1 stations=1
+```
+
+`submit`:
+
+```
+panelator portal state=done
+panelator net config=ok host=<ip> port=8443 path=/relay up_rate=0 up_size=64 max_down=65536 trust=bundle
+```
+
+`connect`:
+
+```
+panelator auth key=dc0b427ea15de07f bytes=209
+panelator claim state=code
+panelator setup screen=code
+```
+
+`code`:
+
+```
+frame dump setup=code 128x64 (payload not kept)
+```
+
+`claim`:
+
+```
+panelator claim state=claimed
+panelator setup screen=claimed
+```
+
+`screen`:
+
+```
+panelator screen source=push state=applied placements=1 bytes=161 sha256=57d99bb18396200715e0eef8ffa2083a9ac54e0ba20b6ad9a6e584a97440f7cd stored=1
+panelator setup screen=none
+panelator status sha=fcb48cdc3ead98eb3d369fd953414f5dfdd0c636 uptime_s=31 resets=0 free_heap=6730099 free_psram=6705160 frames=1455 late=39 fps=59.72 frame_us_max=58629 frame_us_avg=1399 widgets_us_max=988 compose_us_max=224 overruns=0 stopped=0 present_us_max=15803 flip_us_max=15606 net=up connects=1 rx=5 rx_bytes=340 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0 screen=config pushes=1 push_refused=0 rx_unknown=0 setup=none msg_refused=0 clock=set unix_s=1797726350 utc_offset_s=0
+```
+
+`frame`:
+
+```
+frame dump setup=none 128x64 (payload not kept)
+```
+
+Steps that read no line of the board: `rig-ca`, `backend`, `qr`, `not-tried`, `scan`, `address`, `page`, `redirect`, `login`, `secret`, `cleanup`.
 
 ## History: runs of earlier pull requests (not this one's proof)
 
 The code was first built in pull requests #1336 and #1371, both closed by the scheduler. Their runs are history only.
-Since then the harness changed (the per-step lines of the message, the certificate files' modes, what a failure quotes),
-so none of them ran this code.
+Since then the harness changed (the per-step lines of the message, the certificate files' modes, what a failure quotes).
 
 - #1371: runs 50542081938 (head `a88a2749e71c86d68d27a9bae9ddd3fffc739fd1`, all 30 tests passed,
   `provision-claim-push` not skipped), 50548845663 (head `01a79190c17faece7fd816c4fd2dcae2b947e355`) and 50551666107 (head
