@@ -165,8 +165,9 @@ aws:
   pull_interval_h: 24           # default, minimum 6
 ```
 
-- The identity (`sts get-caller-identity`) is checked at start and before each pull; another account or a failure turns
-  AWS off with one `aws-access` notification.
+- The service checks the identity (`sts get-caller-identity`) at start and before each pull; another account or a
+  failure turns AWS off with one `aws-access` notification. The notification is the service's: a `panelator-scheduler`
+  command that finds AWS off only prints the reason (a refused reservation is still an `aws-funds` notification).
 - Once per `pull_interval_h` the tick pulls the month-to-date cost (`ce get-cost-and-usage`, about one cent) into
   `aws/cost.json` and an `aws.cost` event, and judges the forecast against `aws_cap_usd`. While the cap is 0 only the
   identity is checked.
