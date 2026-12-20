@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Octokit } from "octokit";
 import { claudeAdapter, claudeHostRefusal } from "../../src/adapters/claude.ts";
+import { piAdapter } from "../../src/adapters/pi.ts";
 import type { FreeSpace } from "../../src/runner/host-space.ts";
 import type { Adapter, StageRun } from "../../src/adapters/types.ts";
 import { agentsDir, defaultConfigPath, loadConfig } from "../../src/config.ts";
@@ -62,6 +63,11 @@ export const MERGE_MAIN_FIX = (file: string) => (run: StageRun) => {
 };
 /** A scripted run the vendor rate-limited: the fake harness exits 2 and `judge` reports a 429. */
 export const RATE_LIMITED = Symbol("rate-limited");
+/** A scripted run whose process cannot be spawned (spec 344 AC-6). */
+export const NEVER_STARTS = Symbol("never-starts");
+/** A scripted run that meets ChatGPT's usage limit: the fake harness replays the recorded stream and exits 5, and the pi adapter judges it. */
+export const CHATGPT_LIMITED = Symbol("chatgpt-limited");
+const chatgptEvents = join(import.meta.dirname, "..", "fixtures", "streams", "pi-subscription-limit.jsonl");
 /** A scripted run whose harness could not reach the API (spec 045): the fake harness exits 3 and `judge` reports the live reason with no status. */
 export const NETWORK_DOWN = Symbol("network-down");
 /** Spec 118: a run whose harness login has ended: the fake harness replays the recorded stream and exits 4, and the Claude adapter judges it. */
@@ -103,11 +109,12 @@ export function scripted(results: Record<string, Scripted[]>): Adapter & { ran: 
       const next = results[run.stage]?.shift();
       const r = typeof next === "function" ? (next as (run: StageRun) => unknown)(run) : next;
       const refused = r === HOST_REFUSED;
-      const argv = [process.execPath, script, refused ? refusedEvents : r === AUTH_FAILED ? authEvents : events, run.resultPath, r === AUTH_FAILED ? "4" : r === RATE_LIMITED ? "2" : r === NETWORK_DOWN ? "3" : r === undefined ? "1" : "0", "0"];
-      if (r !== undefined && r !== RATE_LIMITED && r !== NETWORK_DOWN && r !== AUTH_FAILED) argv.push(JSON.stringify(refused ? refusedResult : r));
+      if (r === NEVER_STARTS) return { argv: ["/nonexistent-panelator-bin"], env: {} };
+      const argv = [process.execPath, script, r === CHATGPT_LIMITED ? chatgptEvents : refused ? refusedEvents : r === AUTH_FAILED ? authEvents : events, run.resultPath, r === CHATGPT_LIMITED ? "5" : r === AUTH_FAILED ? "4" : r === RATE_LIMITED ? "2" : r === NETWORK_DOWN ? "3" : r === undefined ? "1" : "0", "0"];
+      if (r !== undefined && r !== RATE_LIMITED && r !== NETWORK_DOWN && r !== AUTH_FAILED && r !== CHATGPT_LIMITED) argv.push(JSON.stringify(refused ? refusedResult : r));
       return { argv, env: {} };
     },
-    judge: (e, exit, t) => exit === 4 ? claudeAdapter.judge(e, exit, t) : t ? { outcome: "timeout", reason: "t", apiErrorStatus: null, finalText: null } : exit === 0 ? { outcome: "ok", reason: null, apiErrorStatus: null, finalText: "x" } : exit === 2 ? { outcome: "failed", reason: "429", apiErrorStatus: 429, finalText: null } : exit === 3 ? { outcome: "failed", reason: UNREACHABLE_REASON, apiErrorStatus: null, finalText: null } : { outcome: "failed", reason: "exit", apiErrorStatus: null, finalText: null },
+    judge: (e, exit, t) => exit === 5 ? piAdapter.judge(e, 0, false) : exit === 4 ? claudeAdapter.judge(e, exit, t) : t ? { outcome: "timeout", reason: "t", apiErrorStatus: null, finalText: null } : exit === 0 ? { outcome: "ok", reason: null, apiErrorStatus: null, finalText: "x" } : exit === 2 ? { outcome: "failed", reason: "429", apiErrorStatus: 429, finalText: null } : exit === 3 ? { outcome: "failed", reason: UNREACHABLE_REASON, apiErrorStatus: null, finalText: null } : { outcome: "failed", reason: "exit", apiErrorStatus: null, finalText: null },
     hostRefusal: claudeHostRefusal,
     usage: () => ({ cost_usd: 0.1, input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0 }),
   };
