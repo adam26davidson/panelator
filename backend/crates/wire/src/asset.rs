@@ -288,7 +288,10 @@ impl AssetResult {
     }
 }
 
-/// The start of an asset: its name, size and digest. Its chunks follow in order from offset 0.
+/// The start of an asset: its name, size and digest. The chunks after it are this asset's, in order
+/// from offset 0 with no gap, and the asset is complete when `bytes` have arrived. A new begin, a
+/// drop that names it, or the end of the connection discards an incomplete asset. The board sends
+/// one `asset_result` for each asset completed or refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -404,7 +407,8 @@ impl AssetChunk {
     }
 }
 
-/// The assets the board is to remove.
+/// The assets the board is to remove: it removes what a drop names. A name it already holds is
+/// replaced by a new begin of that name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
