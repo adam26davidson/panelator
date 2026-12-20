@@ -26,4 +26,7 @@ allow = [
   "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "0BSD",
   "MIT-0", # borrow-or-share, through jsonschema (the backend's catalogue, spec 217): MIT without the attribution clause
 ]
+# webpki-root-certs: Mozilla's root certificates, which reqwest's verifier (through object_store, the backend's S3
+# asset store, spec 349) takes on Android and wasm only; the data's licence asks no more than its text with the data.
+exceptions = [{ allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" }]
 confidence-threshold = 0.9

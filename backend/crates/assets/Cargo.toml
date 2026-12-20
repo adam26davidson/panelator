@@ -1,0 +1,25 @@
+[package]
+name = "panelator-assets"
+description = "Where uploaded images and their frames are stored: a directory or an S3 bucket."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+async-trait = "0.1.89"
+# Without its `aws` feature: that one takes aws-lc-rs, and this workspace uses ring.
+object_store = { version = "0.14.3", default-features = false, features = ["aws-base", "reqwest", "ring"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true, features = ["fs"] }
+
+[dev-dependencies]
+axum = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true
