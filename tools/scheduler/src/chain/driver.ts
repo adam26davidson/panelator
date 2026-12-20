@@ -28,7 +28,7 @@ import { OUTSIDE_CONVERSATION, runStage, type StageOutcome } from "../runner/run
 import { checkHostSpace, type FreeSpace } from "../runner/host-space.ts";
 import { DISK_FULL } from "./transient.ts";
 import {
-  checkoutBranch, commitsPatch, deleteLocalBranch, diffFilesAgainstBase, discardUncommitted, onlyRebased, rebaseOntoMain, removeWorktree, syncToRemote, uncommittedPatch,
+  checkoutBranch, commitsPatch, deleteLocalBranch, diffFilesAgainstBase, discardUncommitted, keptOn, onlyRebased, rebaseOntoMain, removeWorktree, syncToRemote, uncommittedPatch,
 } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { specPathFromIssueBody, trackFromIssueBody, withSpecPath } from "../spec/link.ts";
@@ -60,7 +60,7 @@ import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, transition } from "./machine.ts";
+import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, transition } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replySuffix, replyToRead } from "./reply-as-it-stands.ts";
@@ -913,12 +913,7 @@ async function syncWorktree(deps: DriverDeps, claim: Claim): Promise<void> {
     if (sync.dropped === null) {
       deps.log({ kind: "worktree-synced", issue: claim.issue, pr: claim.state.pr.number, dropped: null, patch: null });
     } else {
-      // Spec 015 AC-3: the remote head rebased (the driver's own rebase, never pushed) carries no work of its own.
-      const rebased = await onlyRebased(claim.worktree, sync.dropped, remoteBranch, "origin/main");
-      // The dropped head is still in the object store after the reset; a head already on main carries no work of its own.
-      const own = !rebased && !(await isAncestor(claim.worktree, sync.dropped, "origin/main"));
-      const saved = own ? await savePatch(deps.paths, claim.issue, await commitsPatch(claim.worktree, remoteBranch, sync.dropped), deps.now(), "dropped") : null;
-      deps.log({ kind: "worktree-synced", issue: claim.issue, pr: claim.state.pr.number, dropped: sync.dropped, patch: saved, rebased });
+      await recordDropped(deps, claim, sync.dropped, remoteBranch);
     }
   }
   await settleHeldOnPr(deps, claim, branch);
@@ -944,10 +939,19 @@ async function toBoundHead(deps: DriverDeps, claim: Claim): Promise<string | nul
   if (moved || !claim.state.pr || !(await refExists(claim.worktree, remote))) return moved;
   const local = await worktreeHead(claim.worktree);
   if (local === claim.state.pr.head_sha) return null;
-  const patch = await savePatch(deps.paths, claim.issue, await commitsPatch(claim.worktree, remote, local), deps.now(), "dropped");
   await gitOut(claim.worktree, "reset", "-q", "--hard", remote);
-  deps.log({ kind: "worktree-synced", issue: claim.issue, pr: claim.state.pr.number, dropped: local, patch });
+  await recordDropped(deps, claim, local, remote);
   return null;
+}
+
+/** Saves the work of a head the worktree was just reset off (the commits `remoteBranch` does not hold) and logs it. */
+async function recordDropped(deps: DriverDeps, claim: Claim, dropped: string, remoteBranch: string): Promise<void> {
+  // Spec 015 AC-3: the remote head rebased (the driver's own rebase, never pushed) carries no work of its own.
+  const rebased = await onlyRebased(claim.worktree, dropped, remoteBranch, "origin/main");
+  // The dropped head is still in the object store after the reset; a head already on main carries no work of its own.
+  const own = !rebased && !(await isAncestor(claim.worktree, dropped, "origin/main"));
+  const saved = own ? await savePatch(deps.paths, claim.issue, await commitsPatch(claim.worktree, remoteBranch, dropped), deps.now(), "dropped") : null;
+  deps.log({ kind: "worktree-synced", issue: claim.issue, pr: claim.state.pr!.number, dropped, patch: saved, rebased });
 }
 
 /** Spec 205: a path list from `from` to `to`: one backticked path per line, at most 50, then `and <k> more`. */
@@ -1118,6 +1122,38 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   }
 }
 
+/**
+ * Spec 024 AC-4, spec 355: a pending conflict is gone on the worktree's head `head`. A head that is ahead of the PR's
+ * (`remote`, what origin holds) or of the claim's recorded head is unjudged: what origin lacks is pushed, plainly, and
+ * with no owed work the head is judged as the result of the fix run that made it. Returns the step's event, or the reason
+ * the head failed a check that only a run can repair.
+ */
+async function checkConflictGone(
+  deps: DriverDeps, claim: Claim, head: string, remote: string | null, sensitiveGlobs: string[],
+): Promise<{ event: ChainEvent } | { reason: string }> {
+  const gone = (): { event: ChainEvent } => {
+    deps.log({ kind: "conflict-gone", issue: claim.issue, head });
+    return { event: { type: "conflict_gone" } };
+  };
+  const pr = claim.state.pr!;
+  if (remote === null && (pr.head_sha === head || !(await isAncestor(claim.worktree, pr.head_sha, head)))) return gone();
+  if (remote !== null) {
+    const branch = branchOf(claim.state);
+    await gitOut(claim.worktree, "push", "origin", `HEAD:refs/heads/${branch}`);
+    deps.log({ kind: "kept-commits-pushed", issue: claim.issue, stage: "fix", branch, from: remote, to: head });
+  }
+  if (owesFixWork(claim.state)) {
+    claim.state.pr = { ...pr, head_sha: head };
+    return gone();
+  }
+  const issue = await fetchIssue(deps, claim.issue);
+  const specText = specOnMain(deps.repoDir, specPathFromIssueBody(issue.body));
+  // The claim keeps the old head: the machine reads a result equal to it as a conflict left unresolved.
+  const event = await codeEvent(deps, claim, "fix", { head_sha: head, addressed: [] } as unknown as FixOutcome, issue.body, specText, sensitiveGlobs, pr.head_sha);
+  if (event.type === "stage_failed" && event.reason !== "result: pr mismatch") return { reason: event.reason };
+  return { event };
+}
+
 async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentStageName, decided: { what: string | null }): Promise<ChainEvent | null> {
   const state = claim.state;
   // I2: never start a second run while the last one's scope is still alive.
@@ -1222,12 +1258,16 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   let beforeRebase: string | null = null;
   // The head the failed check ran on, when this fix's rebase moved it (spec 149 AC-1); the out-of-scope block's base comes from it.
   let checkedHead: string | null = null;
+  // Spec 355 AC-2: why the kept commits failed their check; the fix run that has to repair them is told first.
+  let keptReason: string | null = null;
   // The spec stage and the question check work from origin/main and are never rebased (spec section 4).
   // Spec 011: held work on the PR's branch is not rebased: the rewritten commits would be unpushed and diverged, and
   // the next preparation would drop them. The resumed stage pushes it; a later stage rebases.
   const heldOnPr = heldOn(claim.state, branchOf(claim.state)) !== null;
   if (!state.conversation&&!state.resumeSession&&stage !== "spec" && stage !== "design" && stage !== "question-check" && state.pr !== null && !heldOnPr && (!state.conflictPending || stage === "fix")) {
     const before = await worktreeHead(claim.worktree);
+    // Spec 355: the PR's head on origin when the worktree holds commits on top of it, read before the rebase moves HEAD.
+    const remote = stage === "fix" ? await keptOn(claim.worktree, `origin/${branchOf(claim.state)}`) : null;
     const rebase = await rebaseOntoMain(claim.worktree, "origin/main", botIdentity(deps));
     // Spec 201 AC-4: Children appends the rebase resolved are recorded; the rebase is otherwise any clean one that moved.
     if (rebase.ok && rebase.resolved) deps.log({ kind: "rebase-children-resolved", issue: claim.issue, stage, paths: rebase.resolved });
@@ -1236,16 +1276,18 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       // (a pushed merge of main, a main that moved) runs no agent, and this check leaves no unpushed rebase behind.
       if (rebase.ok) {
         if (rebase.moved) await gitOut(claim.worktree, "reset", "-q", "--hard", before);
-        deps.log({ kind: "conflict-gone", issue: claim.issue, head: before });
-        return { type: "conflict_gone" };
+        const checked = await checkConflictGone(deps, claim, before, remote, sensitiveGlobs);
+        if ("event" in checked) return checked.event;
+        keptReason = checked.reason;
       }
     } else {
       if (!rebase.ok) return { type: "rebase_conflict", detail: rebase.conflict };
       if (rebase.moved) {
         if (stage === "fix") {
           // Spec 149 AC-1: a fix starts on a pushed rebase, so its own plain push fast-forwards and no rebase is left to undo.
-          checkedHead = before;
-          try { await pushRebased(deps, claim, before, stage); } catch (e) {
+          // Spec 355 AC-6: the lease, and the head the failed check ran on, are the head origin holds.
+          checkedHead = remote ?? before;
+          try { await pushRebased(deps, claim, checkedHead, stage); } catch (e) {
             await gitOut(claim.worktree, "reset", "-q", "--hard", before);
             throw e;
           }
@@ -1313,6 +1355,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   const checkAnswers = stage === "question-check" ? await issueAnswers(deps, claim.issue) : undefined;
   const answered = stage === "review" ? await answeredQuestions(deps, claim.issue, claim.worktree) : checkAnswers?.answered;
   const input = await buildInput(deps, claim, issue.title, issue.body, specText, ci, answered, checkAnswers?.reported);
+  if (keptReason !== null) input.fix_input = `The head of the worktree failed its check: ${keptReason}\n\n${input.fix_input ?? ""}`;
   // Spec 305 AC-1, AC-4: the plan alone gets the listed paths, from the spec text the scope gate is given.
   if (stage === "plan") input.listed_paths = listedPathsText(specText, claim.worktree);
   // Spec 307 AC-1, AC-4: the spec run alone gets what its issue cites.
@@ -2084,15 +2127,17 @@ async function blockIssue(deps: DriverDeps, claim: Claim, a: Extract<Action, { t
 }
 
 /**
- * Spec 060 AC-8: after a block, the worktree is put at the PR's remote head and rebased onto origin/main; a moved head is
- * pushed with a lease and becomes the PR's head. A conflict goes to the machine as spec 024's `rebase_conflict`.
+ * Spec 060 AC-8: after a block, the worktree is put at the PR's remote head (spec 355 AC-7: commits kept ahead of it are
+ * saved as a patch and dropped) and rebased onto origin/main; a moved head is pushed with a lease and becomes the PR's head. A conflict goes to the machine as spec 024's `rebase_conflict`.
  * Spec 097 AC-2: verify applies it too, to a PR that conflicts with main; a pushed head starts a new pending window.
  */
 async function rebasePush(deps: DriverDeps, claim: Claim): Promise<{ conflict: string } | { moved_head: string } | { before: string; after: string; main_sha: string }> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`rebase_push without a PR (issue ${claim.issue})`);
   await syncWorktree(deps, claim);
-  const moved = await toBoundHead(deps, claim);
+  // Spec 355 AC-7: commits no gate has seen are saved and left out (held work stays, spec 011); the head under judgement
+  // is the PR's. Spec 352 AC-5: a moved remote head is reported first.
+  const moved = heldOn(claim.state, branchOf(claim.state)) ? await movedHead(claim) : await toBoundHead(deps, claim);
   if (moved) return { moved_head: moved };
   const before = await worktreeHead(claim.worktree);
   const main_sha = await originMain(deps);
@@ -2108,17 +2153,17 @@ async function rebasePush(deps: DriverDeps, claim: Claim): Promise<{ conflict: s
   return { before, after, main_sha };
 }
 
-/** Pushes the worktree's rebased head to the PR's branch with a lease on `before` and records it as the PR's head (spec 060 AC-8, spec 149 AC-1). */
-async function pushRebased(deps: DriverDeps, claim: Claim, before: string, stage?: AgentStageName): Promise<string> {
+/** Pushes the worktree's rebased head to the PR's branch with a lease on `lease`, the head origin holds, and records it as the PR's head (spec 060 AC-8, spec 149 AC-1). */
+async function pushRebased(deps: DriverDeps, claim: Claim, lease: string, stage?: AgentStageName): Promise<string> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`rebase push without a PR (issue ${claim.issue})`);
   const after = await worktreeHead(claim.worktree);
   const branch = branchOf(claim.state);
-  await gitOut(claim.worktree, "push", `--force-with-lease=${branch}:${before}`, "origin", `HEAD:refs/heads/${branch}`);
+  await gitOut(claim.worktree, "push", `--force-with-lease=${branch}:${lease}`, "origin", `HEAD:refs/heads/${branch}`);
   claim.state.pr = { ...pr, head_sha: after };
   // Spec 352 AC-5: a session that waits to be resumed judged the old head.
-  if (after !== before) claim.state.resumeSession = null;
-  deps.log({ kind: "rebase-pushed", issue: claim.issue, ...(stage ? { stage } : {}), from: before, to: after });
+  if (after !== pr.head_sha) claim.state.resumeSession = null;
+  deps.log({ kind: "rebase-pushed", issue: claim.issue, ...(stage ? { stage } : {}), from: lease, to: after });
   return after;
 }
 

@@ -300,9 +300,11 @@ async function isAncestor(cwd: string, ancestor: string, descendant: string): Pr
 /**
  * R1: put the worktree on the branch's remote head when GitHub is ahead of it, so every diff the
  * scheduler judges (sensitivity, scope) is of the commit the PR actually holds. Local commits that
- * are not on the remote yet are kept when they build on it (the stage pushes them); when the two
- * have diverged the remote wins and the old local head is reported (it stays in the reflog).
- * A branch with no remote counterpart yet is left alone.
+ * are not on the remote yet are kept when they build on it; when the two have diverged the remote
+ * wins and the old local head is reported (it stays in the reflog). A branch with no remote
+ * counterpart yet is left alone.
+ * Spec 355: who deals with the kept commits (`keptOn`): the conflict check before a fix pushes them,
+ * `rebase_push` saves and drops them, and otherwise the stage's own push carries them.
  */
 export async function syncToRemote(worktree: string, remoteBranch: string): Promise<{ moved: boolean; dropped: string | null }> {
   const head = (await git(worktree, "rev-parse", "HEAD")).stdout.trim();
@@ -316,6 +318,22 @@ export async function syncToRemote(worktree: string, remoteBranch: string): Prom
   const fastForward = await isAncestor(worktree, head, remote);
   await git(worktree, "reset", "-q", "--hard", remote);
   return { moved: true, dropped: fastForward ? null : head };
+}
+
+/**
+ * Spec 355: the remote head when HEAD is a strict descendant of it (the worktree holds commits the branch on origin does
+ * not); null when the two are level, the remote is ahead, they have diverged, or the branch has no remote counterpart.
+ * Moves nothing.
+ */
+export async function keptOn(worktree: string, remoteBranch: string): Promise<string | null> {
+  const head = (await git(worktree, "rev-parse", "HEAD")).stdout.trim();
+  let remote: string;
+  try {
+    remote = (await git(worktree, "rev-parse", "--verify", "--quiet", `${remoteBranch}^{commit}`)).stdout.trim();
+  } catch {
+    return null;
+  }
+  return remote !== head && (await isAncestor(worktree, remote, head)) ? remote : null;
 }
 
 /**
