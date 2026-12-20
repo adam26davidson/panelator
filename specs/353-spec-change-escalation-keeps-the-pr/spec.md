@@ -8,6 +8,9 @@ its parent design needs no approval of its own (delivery-system design section
 11). It marks these units:
 [006-no-human-stops](../006-no-human-stops/spec.md) AC-3, AC-4, AC-5, AC-8,
 AC-18 and section 4;
+[011-asking-stage-keeps-its-work](../011-asking-stage-keeps-its-work/spec.md)
+AC-1, AC-2 and AC-7;
+[040-held-work-per-branch](../040-held-work-per-branch/spec.md) AC-1;
 [024-rebase-respects-merged-main](../024-rebase-respects-merged-main/spec.md)
 AC-4;
 [075-spec-006-split-closes-issue](../075-spec-006-split-closes-issue/spec.md)
@@ -16,7 +19,7 @@ AC-2;
 AC-2; and
 [355-kept-commits-reach-the-pull-request](../355-kept-commits-reach-the-pull-request/spec.md)
 section 3. Spec 355 is not yet built, so its mark applies once this spec is
-built; the other four are built.
+built; the other six are built.
 Class: tooling. Domain: backend.
 Parent: docs/delivery-system-design.md
 Derives from: [delivery-system design](../../docs/delivery-system-design.md)
@@ -170,6 +173,19 @@ decide the implementation details, and the choices below are those.
   (`git diff --name-status origin/main...HEAD` in the worktree). A diff that
   cannot be read postpones the run, as spec 300 AC-5 does for a review. Every
   other plan run has no `spec_change` in its input and renders it as `(none)`.
+
+  **A fix's held work.** A product question of the owed fix holds `issue-<N>`
+  (spec 011 AC-1), and the chain can be back at plan with that hold. A plan run
+  cannot push, so the driver does it first. Given that plan run is prepared with
+  the hold in place, then after the sync, and before the rebase and the input,
+  the driver pushes the worktree's head to `issue-<N>` with a plain push (no
+  force, no lease) when it is ahead of origin, sets `P`'s recorded head to the
+  worktree's head, removes the hold and logs `{ kind: "held-work-pushed",
+  issue, branch, head }`. The run then starts as said above, and its `held_work`
+  does not name that work, which `spec_change` covers as part of `P`. A refused
+  push is the step's error and leaves the hold. A hold the sync drops as lost
+  (spec 011 AC-2) is handled as today. No gate is skipped: a fix follows the
+  plan (AC-6), and its result is judged on the whole diff before verify.
   `agents/stages/plan.md` shows `{{spec_change}}` and says that when it is
   present:
   - the result is a whole plan that replaces the earlier one, changed only where
@@ -208,7 +224,8 @@ decide the implementation details, and the choices below are those.
   `P` is parked, `pr` is null and `specChange.planned` is false, so AC-5 applies
   after that spec PR merges. The same bounds count these entries as today.
   Given the plan run asks a question with `P` bound, then no work is held for it,
-  as for a review: the PR is the work.
+  as for a review: the PR is the work. A hold that the owed fix's question set
+  is carried until AC-5 pushes its work.
 
 - AC-8. **Where the route ends without finishing, nothing is left behind.**
   - Given a re-plan (the second bound hit after the PR is back), then `P` is
@@ -257,6 +274,12 @@ decide the implementation details, and the choices below are those.
   rescue and the re-plan. The route can spend it earlier (AC-3 here).
 - **Spec 006 AC-4 and AC-18**: a parked PR returns at a fix. With an owed spec
   change it returns at plan (AC-5, AC-7 here).
+- **Spec 011 AC-1 and spec 040 AC-1**: a plan question holds the chain's
+  branch; with `P` bound and a spec change owed it holds nothing (AC-7 here).
+- **Spec 011 AC-2 and AC-7**: held work on a PR's branch is left unpushed for
+  the resumed stage, and is cleared only when bound or discarded. Before the
+  plan run of an owed spec change the driver pushes it and clears the hold
+  (AC-5 here).
 - **Spec 006 AC-8 and section 4's table**: kind `other` is always a bound hit
   (AC-2 here).
 - **Spec 024 AC-4**: a conflict that is gone leads to `verify` or to the owed fix;
@@ -294,7 +317,8 @@ decide the implementation details, and the choices below are those.
     follow AC-7 and AC-8; `initialChainState` defaults the field to null. The
     counters in `FRESH` do not include it, so a merged spec PR keeps it.
 - `tools/scheduler/src/chain/driver.ts`: `ownSpec` on the review event, the
-  `spec_change` text of the plan input, and the text of AC-6 in the fix input.
+  `spec_change` text of the plan input, the push of a fix's held work before
+  that plan run, and the text of AC-6 in the fix input.
 - `tools/scheduler/src/stages/prompt.ts`: the input field and its placeholder.
 - Tests:
   - `tools/scheduler/test/spec-change.test.ts`, new: the machine's transitions;
@@ -312,7 +336,7 @@ decide the implementation details, and the choices below are those.
 
 agents/ and tools/scheduler/ are sensitive paths, so the implementation PR gets
 the security review. The searches for spec 006 AC-3, AC-4, AC-5, AC-8 and AC-18,
-spec 024 AC-4, spec 075 AC-2 and spec 234 AC-2 found no assertion that this spec
+spec 011 AC-1, AC-2 and AC-7, spec 040 AC-1, spec 024 AC-4, spec 075 AC-2 and spec 234 AC-2 found no assertion that this spec
 makes false: the existing tests carry no `spec_change` and no owed spec change,
 and the tests of the fields sentence match words that stay.
 
@@ -342,7 +366,9 @@ Run by `pnpm test`, and so by CI's required `test` check:
   of the prompts, and `{{spec_change}}` present and absent.
 - `tools/scheduler/test/driver-plan-input.test.ts`: a plan run with an owed spec
   change starts at the PR's head and gets the text; an ordinary one does not; a
-  conflict fix with `planned` true gets both texts; a review event carries
+  conflict fix with `planned` true gets both texts; with a fix's hold on
+  `issue-<N>`, its commits are on origin before the plan run, the hold is gone
+  and the rebase runs, and a refused push leaves the hold; a review event carries
   `ownSpec` false on the correction track.
 - `tools/scheduler/test/driver-review-record.test.ts`: AC-10, with the claim
   holding the spec PR's record.

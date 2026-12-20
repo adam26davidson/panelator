@@ -105,7 +105,7 @@ an entry exists. `branch` and `head` mean what spec 011 AC-1 says. The
 *chain's branch* is `branchOf(state)` (`issue-<n>`, `spec-<n>` or
 `design-<n>`).
 
-- AC-1. **A question holds the chain's branch and leaves the others.**
+- AC-1. Amended by [353-spec-change-escalation-keeps-the-pr](../353-spec-change-escalation-keeps-the-pr/spec.md) AC-7: a plan run that asks while the implementation pull request of an owed spec change is bound holds nothing. **A question holds the chain's branch and leaves the others.**
   Given a chain on the spec track in `record` mode holding work on
   `issue-<n>`, when the spec result carries a `question` (of any kind,
   including `other`, which goes straight to decide mode) and the driver's
