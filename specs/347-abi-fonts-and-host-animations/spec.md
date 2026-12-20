@@ -1,4 +1,4 @@
-# 347. Widget ABI 0.2: Unifont, truffle-shuffle and the host's scroll and fade
+# 347. Widget ABI 0.2: Unifont, Unscii-8 and the host's scroll and fade
 
 Status: written 2026-12-20 for issue #905 from the v0 build design; specs
 derived from it need no maintainer approval (delivery-system design section
@@ -7,7 +7,9 @@ AC-1, AC-2, AC-6, AC-7, AC-11, AC-12, AC-13, AC-14 and AC-16,
 [115-simulator-engine](../115-simulator-engine/spec.md) AC-13 and
 [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-5, which
 carry marks. The three are built (issues #430, #435 and #431 closed), so the
-marks are plain and this spec's build carries out the amended text.
+marks are plain and this spec's build carries out the amended text. The
+issue's title and text name truffle-shuffle; the maintainer's answer recorded
+in AC-3 replaces it, and product spec 3.3 says so from this PR on.
 Class: product. Domain: widget.
 Parent: docs/designs/product-v0-build.md
 Derives from: [product spec](../../docs/product-spec.md) 3.2 (host
@@ -68,7 +70,7 @@ draw calls write (AC-4).
   | `panelator` | `layer_fade` | `level: i32, ticks: i32` | | 0.2 |
 
   "Not in 0.1" becomes "Not in 0.2" and no longer names host animations,
-  Unifont or truffle-shuffle. The three-way test of spec 107 AC-1 covers the
+  Unifont or truffle-shuffle; uploaded fonts stay in the list. The three-way test of spec 107 AC-1 covers the
   nineteen functions and compares the `Since` column with the host's table.
   The union of the imports of the modules the suite's scenes use is the whole
   list.
@@ -93,12 +95,56 @@ draw calls write (AC-4).
   nothing is drawn and the advance is 16. *(agent's call: the file stays
   compressed because it is 9.4 MB of text otherwise, and the compressed form
   is itself the release's file.)*
-- AC-3. **truffle-shuffle is font 4.** Not written yet: its glyph source and
-  its licence are the subject of the question in section 8.
+- AC-3. **Unscii-8 is font 4.** The product spec's third font was
+  truffle-shuffle. It is not used: its licence forbids redistributing it as a
+  font, which a host font in a public ABI, SDK and firmware does. An openly
+  licensed bitmap font of a similar role, a compact display font beside
+  Unifont, replaces it, with its source and licence recorded next to it
+  (maintainer answer, question #7885949179).
+  The font is Unscii-8, version 2.1, by Viznut
+  (<https://github.com/viznut/unscii>, commit
+  `257b4dfeb50651510fe8b9cf4f151a148a4490e4`) *(agent's call)*. Two files of
+  that commit are committed unmodified: `fontfiles/unscii-8.hex` as
+  `sdk/conformance/fonts/unscii-8.hex` (73,409 bytes, SHA-256
+  `03094f7fbab7085cf6a6b624cee61e47e71ce5d0c2f308c2f4436afdc17f776c`) and
+  its `README.md`, which holds the licence statement, as
+  `sdk/conformance/fonts/LICENSE-unscii` (SHA-256
+  `687095d7e32c466192a81c9b52ddeeaf99036fa2bc9ae4f818f1cb8b96096b3c`). A test
+  checks both hashes, and `sdk/conformance/README.md` names the source, the
+  commit and the licence.
+
+  *The licence.* The statement reads "You can consider it Public Domain (or
+  CC-0) except for the files derived from or containing parts of Roman
+  Czyborra's Unifont project (unifont.hex, hex2bdf.pl, unscii-16-full.*)
+  which fall under GPL". The release's Makefile builds `unscii-8.hex` from
+  the author's own sources alone. None of the excepted files is used, so the
+  font is read in its hex form and is not converted with `hex2bdf.pl`.
+
+  *The format*, which the document states: a line for each glyph,
+  `<code point>:<bits>`, both in hex. Sixteen digits are a glyph 8 wide and
+  thirty-two one 16 wide; either has eight rows, top to bottom, the most
+  significant bit leftmost. The glyph's top-left is at the pen and `y`, the
+  cell height is 8 and the advance is the glyph's width. A code point with no
+  glyph, and a byte that is not well-formed, advances 8.
+
+  The file has 3,191 glyphs: all of ASCII, Latin-1 and Latin Extended-A, box
+  drawing and blocks, and part of Greek, Cyrillic, the arrows and the
+  symbols; no kana and no Han. Given `panelator 60 Hz`, then `text_width` in
+  font 4 is 120 and `font_height` is 8. Given `Grüße, 東京 12:34`, then the two
+  Han characters draw nothing and the width is 120.
+
+  *Why this one.* Its letters have strokes two pixels wide in an 8 by 8 cell,
+  so it is bolder than Spleen 5x8 and half the height of Unifont, which is
+  what the set lacked. Its 25,536 bytes of bitmap are small in flash.
+  Weighed against it: Galmuri (OFL 1.1; its small sizes have thin strokes and
+  its BDF files are 2 MB or more), Cozette and creep (MIT) and scientifica
+  (OFL 1.1), which are terminal text fonts close to Spleen's role, and
+  Unscii's `fantasy` variant, whose letters are harder to read.
 
 **Host animations**
 
-- AC-4. **The content.** A layer's content is at first as large as the layer.
+- AC-4. **The content.** A layer's content is at first as large as the layer,
+  at position (0, 0) with speed (0, 0).
   `layer_content(width, height)` returns 0 and gives the layer a content of
   that size, every pixel `0x00000000`, at position (0, 0) with speed (0, 0),
   also when the size is the one it had. It returns -1 and changes nothing
@@ -157,7 +203,7 @@ draw calls write (AC-4).
   it. So a rebuilt clock still states 0.1. The crate offers
   `layer::set_content_size(w, h)` (a `Result`), `layer::scroll(vx, vy)`,
   `layer::fade(level: u8, ticks: u32)`, `Font::Unifont`,
-  `Font::TruffleShuffle` and `Font::from_id(i32) -> Option<Font>`. Each
+  `Font::Unscii8` and `Font::from_id(i32) -> Option<Font>`. Each
   item's documentation says that it needs `Abi::V0_2`, and the README shows a
   line wider than its layer that scrolls with no further call.
 - AC-10. **The other two hosts are left alone.** A scene's `abi` is `"0.1"`
@@ -187,8 +233,8 @@ draw calls write (AC-4).
 
   | Scene | What it shows | Captured ticks |
   |---|---|---|
-  | `conf-fonts` | one 128 by 16 row for each: Unifont with Latin, kana and Han; Unifont with a control character, a lone combining mark and an emoji; truffle-shuffle; Spleen 8x16 with the first row's text | 0 |
-  | `conf-scroll` | a Unifont line wider than its layer moving left at 30 a second; a content taller than its layer moving up at 7; a layer-sized content moving on both axes, reversed at tick 60 | 0, 1, 2, 3, 59, 60, 61, 90, 119, 600 |
+  | `conf-fonts` | one 128 by 16 row for each: Unifont with Latin, kana and Han; Unifont with a control character, a lone combining mark and an emoji; Unscii-8 with letters, digits, an arrow and box drawing; Spleen 8x16 with the first row's text. Each string is at most 120 pixels wide, so that the line at its advance shows | 0 |
+  | `conf-scroll` | the Unifont line `Grüße, 東京 12:34`, wider than its layer, moving left at 30 a second; a content taller than its layer moving up at 7; a layer-sized content moving on both axes, reversed at tick 60 | 0, 1, 2, 3, 59, 60, 61, 90, 119, 600 |
   | `conf-fade` | over `spike-image`: a fade out in 45 ticks and back in 30 from tick 60; a fade in from level 0 at opacity 128; a fade of a scrolling layer | 0, 1, 22, 44, 45, 59, 60, 61, 75, 89, 90 |
 
   The eleven scenes are in the golden test's list. The frames of the eight
@@ -196,9 +242,10 @@ draw calls write (AC-4).
 - AC-13. **The cost, counted.** `panelator-test-host cost <scene> --modules
   <dir>` runs a scene and prints, for each placement, the calls of
   `pn_update`, and the largest fuel, number of glyphs and number of glyph
-  cell pixels (`BBX` width times height, summed) of one call. A test requires
-  for `conf-scroll`'s Unifont line that no call after `pn_init` draws a glyph
-  or a pixel, and the cell counts of section 4's table for its strings.
+  cell pixels (each glyph's width times height, summed) of one call of
+  `pn_init` or `pn_update`. A test requires
+  for `conf-scroll`'s Unifont line that no call after `pn_init` draws a glyph,
+  and the cell counts of section 4's table for its strings.
 - AC-14. **Unifont is parsed once.** The test host reads Unifont at most once
   in a process, and only when a module first uses font 3, so the other tests
   do not pay for 57,086 glyphs per instance.
@@ -215,6 +262,7 @@ pixel. The table takes 0.2.
 |---|---|---|---|
 | `panelator 60 Hz` in Spleen 8x16 | 120 | 1,920 | 0.4 ms |
 | the same in Unifont | 120 | 1,920 | 0.4 ms |
+| the same in Unscii-8 | 120 | 960 | 0.2 ms |
 | `Grüße, 東京 12:34` in Unifont | 136 | 2,176 | 0.4 ms |
 | `東京駅 上り 3番線` in Unifont | 136 | 2,176 | 0.4 ms |
 | the widest 16-pixel-high content (2048 pixels) full of Unifont | 2,048 | 32,768 | 6.6 ms |
@@ -242,8 +290,8 @@ pixel. The table takes 0.2.
   command and the number of scenes the regeneration command writes.
 - `sdk/rust/test-host/`: the version, the import table with `Since`, the
   fonts, the content, the animations, the composition, `cost`, and the tests.
-  Its `Cargo.toml` gains `flate2` (already in `Cargo.lock` through `png`).
-  Existing assertions that change:
+  `sdk/rust/test-host/Cargo.toml` gains `flate2` (already in `Cargo.lock`
+  through `png`). Existing assertions that change:
   `sdk/rust/test-host/tests/golden.rs` (sixteen imports, the scene and module
   lists, every module at version 1, the list of font files),
   `sdk/rust/test-host/tests/load.rs` (0.2 as the refused minor),
@@ -256,6 +304,10 @@ pixel. The table takes 0.2.
   reads every scene and gains the new placements' expected text (AC-12).
 - `web/simulator/src/abi.test.ts`: the rows up to the engine's version
   (AC-10).
+- `docs/design-tree.md` (sensitive path): the decision of entry R3.Q3 names
+  Unscii-8 in place of truffle-shuffle, with the mark
+  `(maintainer answer, question #7885949179)`. The entry is a recorded
+  maintainer decision, and that answer is what changes it (AC-3).
 - `tools/hil/test/firmware-wasm.test.ts` (sensitive path): the rows up to the
   board's version (AC-10).
 
@@ -272,11 +324,13 @@ widgets/.
   change of speed and with a repeated call; AC-6's five values, the clamps,
   `ticks <= 0`, a fade begun during another and a repeated call; AC-7's call
   count over 600 ticks; both refusals of AC-8.
-- Tests of the files: the hashes, the glyph count and the two widths of
-  AC-2, the scenes' `abi` against their modules (AC-10), and the counts of
+- Tests of the files: the hashes, the glyph counts and the widths of AC-2 and
+  AC-3, the scenes' `abi` against their modules (AC-10), and the counts of
   AC-13.
 - The review reads the list of changed files and finds no golden file of an
   existing scene in it and none of the four lists AC-10 names.
+- The review reads `sdk/conformance/fonts/LICENSE-unscii` and finds the
+  statement AC-3 quotes, and the entry R3.Q3 as section 5 says.
 - The implement stage opens the new PNGs and describes in the pull request
   what each shows.
 
@@ -301,5 +355,4 @@ positions and colours are binding.
 
 ## 8. Open decisions
 
-- AC-3 waits for the maintainer: where truffle-shuffle's glyph source is and
-  under which licence panelator may publish it.
+None.

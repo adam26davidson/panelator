@@ -194,7 +194,7 @@ text for the other hosts and this section is what the document must say.
   and with coordinates near `i32::MAX` (no overflow, no panic, bounded
   time: a call's cost is bounded by the layer's size, not by its
   arguments).
-- AC-7. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-2 and AC-3: fonts 3 and 4 are Unifont and truffle-shuffle. **Text with a host font.** `draw_text(font, x, y, ptr, len, color)
+- AC-7. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-2 and AC-3: fonts 3 and 4 are Unifont and Unscii-8. **Text with a host font.** `draw_text(font, x, y, ptr, len, color)
   -> i32` draws the UTF-8 string of `len` bytes at `ptr` in the module's
   memory with its first cell's top-left at `(x, y)`, on one line, setting
   only the pixels the glyphs have set (the rest of each cell is untouched),

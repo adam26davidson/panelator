@@ -290,9 +290,9 @@ changed through the backend's API.
 - planned: firmware-fonts-and-host-animations
   title: Firmware: the three host fonts and the compositor's scroll and fade
   brief: Milestone 4 (product spec 3.2, 3.3). The device runtime implements what
-    `abi-fonts-and-host-animations` added: the Unifont and truffle-shuffle glyphs in the image (in flash,
-    not in heap) and the scroll and fade the compositor applies to a layer each frame. The conformance
-    scenes of that ABI version pass on the board through the HIL suite. Measure a text call in each font and
+    `abi-fonts-and-host-animations` added: the Unifont and Unscii-8 glyphs in the image (in flash, not in
+    heap; spec 347 AC-3 says why Unscii-8 replaces truffle-shuffle) and the scroll and fade the compositor
+    applies to a layer each frame. The conformance scenes of that ABI version pass on the board through the HIL suite. Measure a text call in each font and
     a scrolled full-panel layer under `spike-load`'s conditions, write the numbers to `dev-logs/` and add
     them to `sdk/widget-budget.md`; a call that cannot fit the budget is made faster here, the budget is not
     raised.
