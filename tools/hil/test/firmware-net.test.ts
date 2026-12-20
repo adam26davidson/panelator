@@ -79,6 +79,12 @@ describe("networking is on core 0 and trusts the configured CA only (AC-4, AC-5,
     expect(portal).toContain("config.open_fn = on_open;");
   });
 
+  // Spec 356 AC-2: the WebSocket reads through the read-ahead, never the TLS transport itself, which waits for a whole record.
+  it("puts the read-ahead transport between the TLS and the WebSocket transport", () => {
+    const relay = read("firmware/main/relay.c");
+    expect([...relay.matchAll(/esp_transport_ws_init\(([^)]*)\)/g)].map((m) => m[1])).toEqual(["link->ahead"]);
+  });
+
   it("opens the connection in relay.c only, with the bundle only for an absent CA, no global store or skipped check", () => {
     const code = files().filter((f) => /\.(c|cpp|h)$/.test(f));
     expect(code.filter((f) => /esp_transport_(connect|ssl_init|ws_init)\b/.test(read(f)))).toEqual(["firmware/main/relay.c"]);
