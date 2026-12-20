@@ -155,6 +155,11 @@ type DriveFn = (deps: DriverDeps, claim: Claim, isStopping: (current: Claim) => 
 
 /** A claim whose next step applies a resume's answer or finishes an abandonment: only the driver finishes it, never liveness. */
 const carriesPending = (c: Claim): boolean => c.pendingEvent !== undefined || Boolean(c.pendingActions?.length);
+/** Spec 346: the stages whose step launches no agent, so it needs no running slot. */
+const slotFreeStage = (c: Claim): boolean => c.state.stage === "verify" || c.state.stage === "merge";
+/** Spec 015 AC-5: a claim in a transient outage waits for its retry time. */
+const inOutage = (c: Claim, now: Date): boolean => Boolean(c.outage) && new Date(c.outage!.retry_at) > now;
+const postponed = (c: Claim, now: Date): boolean => c.state.stage === "waiting" && Boolean(c.state.postponedUntil) && new Date(c.state.postponedUntil!) > now;
 /** Spec 341 AC-5: how a report of pending work that keeps failing names it. */
 const pendingWork = (c: Claim): { what: string; where: string } => {
   if (c.pendingEvent) return { what: `the ${c.pendingEvent.type} event`, where: `pending ${c.pendingEvent.type} event` };
@@ -372,21 +377,11 @@ export class Scheduler {
     };
     // In the active set before the drive asks for its first step.
     this.#active.set(claim.issue, Promise.resolve());
-    const p = this.#drive(d, claim, isStopping)
+    const run = this.#drive(d, claim, isStopping)
       .then((returned) => {
         if (handoff) d.serviceLog.write({ kind: "restart-handoff", issue: claim.issue, stage: returned.state.stage, phase: handoff });
-        return this.#countFailure(claim.issue, null, claim.outage);
-      })
-      .catch(async (e) => {
-        const message = String((e as Error)?.message ?? e);
-        // Spec 015 AC-5: the network's failure is not the chain's; it postpones the chain and counts toward no bound.
-        const cause = transientCause(e);
-        // Spec 344 AC-7: the driver marks the rejection of a step whose run never started.
-        if (cause !== null) return this.#countTransient(claim.issue, cause, message, (e as { neverStarted?: unknown } | null)?.neverStarted === true);
-        d.log({ kind: "error", issue: claim.issue, error: message });
-        await this.#countFailure(claim.issue, message);
-      })
-      .catch((e) => d.log({ kind: "error", issue: claim.issue, error: `failure count: ${(e as Error).message}` }))
+      });
+    const p = this.#settle(claim, run)
       .finally(async () => {
         this.#writers.delete(claim.issue);
         this.#finishing.add(claim.issue);
@@ -404,6 +399,64 @@ export class Scheduler {
       });
     this.#active.set(claim.issue, p);
     this.#sampleLater();
+  }
+
+  /**
+   * The accounting of a drive or of a single step (spec 346 AC-5): a return resets the chain failures and ends an outage;
+   * a throw is a transient outage or a counted chain failure. Never rejects.
+   */
+  #settle(claim: Claim, run: Promise<void>): Promise<void> {
+    const d = this.#deps;
+    return run
+      .then(() => this.#countFailure(claim.issue, null, claim.outage))
+      .catch(async (e) => {
+        const message = String((e as Error)?.message ?? e);
+        // Spec 015 AC-5: the network's failure is not the chain's; it postpones the chain and counts toward no bound.
+        const cause = transientCause(e);
+        // Spec 344 AC-7: the driver marks the rejection of a step whose run never started.
+        if (cause !== null) return this.#countTransient(claim.issue, cause, message, (e as { neverStarted?: unknown } | null)?.neverStarted === true);
+        d.log({ kind: "error", issue: claim.issue, error: message });
+        await this.#countFailure(claim.issue, message);
+      })
+      .catch((e) => d.log({ kind: "error", issue: claim.issue, error: `failure count: ${(e as Error).message}` }));
+  }
+
+  /**
+   * Spec 346: verify and merge launch no agent, so each such claim gets one driver step a tick, whatever the running
+   * slots, one claim after another. It takes no slot and no turn. Returns the claims that may take a running slot, in
+   * listing order (a stepped one only when the step moved it to another stage), and the issues whose claim a step removed.
+   */
+  async #stepSlotFree(listed: Claim[]): Promise<{ startable: Claim[]; removed: Set<number> }> {
+    const d = this.#deps;
+    const startable: Claim[] = [];
+    const removed = new Set<number>();
+    let stepped = false;
+    for (const listedClaim of listed) {
+      if (!slotFreeStage(listedClaim)) {
+        startable.push(listedClaim);
+        continue;
+      }
+      this.#advanceRestart();
+      if (this.#stopping || this.#restart.draining || d.host!.paused) break;
+      const claim = await readClaim(d.paths, listedClaim.issue);
+      if (!claim || this.#active.has(claim.issue) || !slotFreeStage(claim) || inOutage(claim, d.now()) || !this.#restart.admits(claim)) continue;
+      // The stop may have come during the read.
+      if (this.#stopping) break;
+      d.inhibitor.acquire(`issue ${claim.issue}`);
+      stepped = true;
+      let status: string | null = null;
+      await this.#settle(claim, step(d, claim).then((r) => { status = r.status; }));
+      const after = await readClaim(d.paths, claim.issue);
+      if (!after) removed.add(claim.issue);
+      else if (status !== null && !slotFreeStage(after) && !inOutage(after, d.now()) && !postponed(after, d.now())) {
+        // Spec 345 AC-8: a drain that fences the chain's next step hands it off, as at a drive's stage boundary.
+        this.#advanceRestart();
+        if (status === "continue" && !this.#stopping && !this.#restart.admits(after)) d.serviceLog.write({ kind: "restart-handoff", issue: after.issue, stage: after.state.stage, phase: this.#restart.phase });
+        startable.push(after);
+      }
+    }
+    if (stepped && this.active === 0) d.inhibitor.release();
+    return { startable, removed };
   }
 
   /**
@@ -739,10 +792,11 @@ export class Scheduler {
    * records `block.ended` and writes `ended` when it first holds. A record that has ended becomes a claim again, with an
    * `unblocked` event for the chain's first step, when a slot is free (a blocked chain holds none).
    */
-  async #handleBlocked(slots: number, open: Set<number> | null, info: TickInfo): Promise<void> {
+  async #handleBlocked(slots: number, open: Set<number> | null, removed: Set<number>, info: TickInfo): Promise<void> {
     const d = this.#deps;
     for (const rec of await listBlocked(d.paths)) {
-      if (this.#active.has(rec.issue) || this.#stopping || this.#restart.draining) continue;
+      // Spec 346: a chain a step of this tick blocked waits for a later tick.
+      if (this.#active.has(rec.issue) || removed.has(rec.issue) || this.#stopping || this.#restart.draining) continue;
       try {
         const existing = await readClaim(d.paths, rec.issue);
         // A crash between the resume's claim write and the record's removal: the resume is complete.
@@ -1022,8 +1076,8 @@ export class Scheduler {
       if (this.#stopping || this.#restart.draining) return info;
       this.#answerAwaitsSlot = false;
 
-      // Claims that may start, in listing order; chain errors are handed out first, whatever the slots.
-      const startable: Claim[] = [];
+      // Claims a step may run on, in listing order; chain errors are handed out first, whatever the slots.
+      const listedClaims: Claim[] = [];
       // A claim carrying an answered event is a resume a crash interrupted after the paused record went (spec 016 AC-1).
       const answeredClaims: Claim[] = [];
       for (const claim of await listClaims(d.paths)) {
@@ -1041,11 +1095,16 @@ export class Scheduler {
           continue;
         }
         // Spec 015 AC-5: a claim in a transient outage waits for its retry time, like a postponed one (and holds its slot).
-        if (claim.outage && new Date(claim.outage.retry_at) > d.now()) continue;
+        if (inOutage(claim, d.now())) continue;
         // Spec 345 AC-4: a claim the serving drain holds back takes no running slot from the ones behind it.
         if (!this.#restart.admits(claim)) continue;
-        if (!(claim.state.stage === "waiting" && claim.state.postponedUntil && new Date(claim.state.postponedUntil) > d.now())) (claim.pendingEvent?.type === "answered" ? answeredClaims : startable).push(claim);
+        if (!postponed(claim, d.now())) (claim.pendingEvent?.type === "answered" ? answeredClaims : listedClaims).push(claim);
       }
+
+      // Spec 346: the verify and merge claims take their step here, before any running slot is granted.
+      const { startable, removed } = await this.#stepSlotFree(listedClaims);
+      // A stop or a host pause that came during a step grants nothing more.
+      if (this.#stopping || d.host!.paused) return info;
 
       let issues: Awaited<ReturnType<typeof d.gh.listOpenIssues>> | null = null;
       let listed = false;
@@ -1088,7 +1147,7 @@ export class Scheduler {
       // Spec 060 AC-7: after answered resumes, before standing agents and new claims.
       if (fresh && (await listBlocked(d.paths)).length) {
         const open = await openIssues();
-        await this.#handleBlocked(slots, open ? new Set(open.map((i) => i.number)) : null, info);
+        await this.#handleBlocked(slots, open ? new Set(open.map((i) => i.number)) : null, removed, info);
       }
 
       steps.enter("claims");
@@ -1224,6 +1283,8 @@ export class Scheduler {
         for (let issue = (await shortlist()).shift(); issue; issue = ranked!.shift()) {
           // Re-checked per issue: a claim that failed after its claim file was written still holds its slot.
           if (this.#stopping || held + this.#activeStanding.size >= slots) return false;
+          // Spec 346: an issue whose claim a step of this tick ended, paused or blocked is not claimed in the same tick.
+          if (removed.has(issue.number)) continue;
           try {
             // Claim file before the label: a failure in between leaves a claim without in-progress, which the
             // next tick's stale-claim check drops (GitHub wins), never an in-progress label with no claim file.

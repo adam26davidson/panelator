@@ -72,7 +72,7 @@ describe("batching with a stub drive", () => {
   it("requests the restart when the last drive ends between ticks, once, and never while a drive runs before the deadline (AC-3)", async () => {
     const g = gated();
     const h = await setup(routes([]), 1, g.drive);
-    await claimAt(h, 7, { stage: "verify" });
+    await claimAt(h, 7, { stage: "review" });
     updateMain(h.deps);
     await h.s.tick();
     noUpdate(h.deps);
@@ -87,7 +87,7 @@ describe("batching with a stub drive", () => {
   it("restarts from a tick in which the last drive ends, and grants nothing after it (AC-3)", async () => {
     const g = gated();
     const h = await setup(routes([]), 2, g.drive);
-    await claimAt(h, 7, { stage: "verify" });
+    await claimAt(h, 7, { stage: "review" });
     updateMain(h.deps);
     await h.s.tick();
     noUpdate(h.deps);
@@ -97,7 +97,7 @@ describe("batching with a stub drive", () => {
     h.deps.fetchOrigin = async () => { g.release(7); await settled(h.s); await fetch(); };
     const tick = await h.s.tick();
     expect(tick.restart).toMatchObject({ phase: "draining", reason: "idle" });
-    expect(g.ran).toEqual(["7:verify"]);
+    expect(g.ran).toEqual(["7:review"]);
     expect(h.started).toEqual([-1]);
   }, 60_000);
 
@@ -123,7 +123,7 @@ describe("batching with a stub drive", () => {
     at(h, 30 * HOUR);
     // Ahead of the ready claim in listing order, and fenced: the one free slot goes past it.
     await claimAt(h, 5, { stage: "plan" });
-    await claimAt(h, 8, { stage: "merge" });
+    await claimAt(h, 8, { stage: "review" });
     // Older than the liveness window: a serving drain judges no claim stalled and marks when it began (AC-7).
     await claimAt(h, 6, { stage: "fix" }, { last_activity_at: new Date(START).toISOString() });
     const tick = await h.s.tick();
@@ -131,14 +131,14 @@ describe("batching with a stub drive", () => {
     expect(JSON.parse(readFileSync(h.paths.host, "utf8")).restart_pending_since).toBe(h.deps.now().toISOString());
     expect(tick.restart).toMatchObject({ phase: "serving-drain", reason: "deadline" });
     expect(tick.restartPending).toBe(false);
-    expect(g.ran).toEqual(["7:implement", "8:merge"]);
+    expect(g.ran).toEqual(["7:implement", "8:review"]);
     g.release(7);
     await waitFor({ "full drain": () => phases(h).at(-1) === "phase:draining:deadline" });
     expect(h.started).toEqual([]);
     expect((await h.s.tick()).restartPending).toBe(true);
     g.release(8);
     await waitFor({ "restart requested": () => h.started.length === 1 });
-    expect(g.ran).toEqual(["7:implement", "8:merge"]);
+    expect(g.ran).toEqual(["7:implement", "8:review"]);
   }, 60_000);
 
   it("treats a held standing wake as a writer and starts no other wake or claim (AC-4, AC-5)", async () => {
@@ -151,11 +151,11 @@ describe("batching with a stub drive", () => {
     noUpdate(h.deps);
     expect(log.grants).toEqual(["standing"]);
     at(h, 6 * HOUR);
-    await claimAt(h, 8, { stage: "merge" });
+    await claimAt(h, 8, { stage: "review" });
     const tick = await h.s.tick();
     expect(tick.restart?.phase).toBe("serving-drain");
     expect(tick.standing).toEqual([]);
-    expect(g.ran).toEqual(["8:merge"]);
+    expect(g.ran).toEqual(["8:review"]);
     g.release(8);
     await settled(h.s, 1);
     expect(h.started).toEqual([]);
