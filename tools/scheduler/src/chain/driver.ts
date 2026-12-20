@@ -581,16 +581,17 @@ async function buildInput(
   const s = claim.state;
   const pr = s.pr ? { number: s.pr.number, head_sha: s.pr.head_sha, url: `https://github.com/${deps.cfg.repo}/pull/${s.pr.number}` } : undefined;
   let fixInput = s.pendingFixInput === null ? undefined : s.conflictPending ? `${CONFLICT_FIX_LINE}\n${s.pendingFixInput}` : s.pendingFixInput;
+  // Spec 353 AC-6: while a planned spec change is owed, every fix of the issue PR is told of it, after the input of the moment.
+  if (s.stage === "fix" && s.track === "issue" && s.specChange?.planned) {
+    const owed = specChangeFixText(s.specChange);
+    if (!fixInput?.includes(owed)) fixInput = fixInput === undefined ? owed : `${fixInput}\n\n${owed}`;
+  }
+  // Spec 006 AC-10: judged on the whole input, since the owed text carries the review's findings.
   if (fixInput?.includes(ROOT)) fixInput = `${CHARTER_REVERT_LINE}\n${fixInput}`;
   if (fixInput !== undefined && s.stage === "fix" && (s.track === "spec" || s.track === "design") && fixInput.includes("A required check failed:")) {
     fixInput = `${fixInput}\n\n${OUT_OF_SCOPE_PARAGRAPH}`;
     if (s.blocked?.agedPaths?.length) fixInput = `${fixInput}\n\n${AGED_PATHS_PARAGRAPH(s.blocked.agedPaths)}`;
     if (s.unchangedWithoutVerdict) fixInput = `${UNCHANGED_WITHOUT_VERDICT_PARAGRAPH}\n\n${fixInput}`;
-  }
-  // Spec 353 AC-6: while a planned spec change is owed, every fix of the issue PR is told of it, after the input of the moment.
-  if (s.stage === "fix" && s.track === "issue" && s.specChange?.planned) {
-    const owed = specChangeFixText(s.specChange);
-    if (!fixInput?.includes(owed)) fixInput = fixInput === undefined ? owed : `${fixInput}\n\n${owed}`;
   }
   // The question a resumed stage answers: on the state while it is asked, from the log's answered entry once it is answered (AC-15).
   let question = s.question;

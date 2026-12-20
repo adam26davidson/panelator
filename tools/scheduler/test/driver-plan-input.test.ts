@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { step } from "../src/chain/driver.ts";
+import { CHARTER_REVERT_LINE, step } from "../src/chain/driver.ts";
 import { specChangeFixText } from "../src/chain/machine.ts";
 import type { ChainState } from "../src/chain/types.ts";
 import { agentsDir } from "../src/config.ts";
@@ -186,6 +186,13 @@ describe("driver: the fix input of a planned spec change (spec 353 AC-6)", () =>
     expect(text).toContain(pendingFixInput);
     expect(text).toContain(specChangeFixText(owed(true)));
     expect(text.indexOf(pendingFixInput)).toBeLessThan(text.indexOf(specChangeFixText(owed(true))));
+  }, 60_000);
+
+  it("a conflict fix whose owed objection names the charter is told to revert it (spec 006 AC-10)", async () => {
+    const w = await keptPr({ fix: [] }, { conflict: true });
+    const change = { ...owed(true), objection: "docs/charter.md:12 is changed by this pull request" };
+    await step(w.deps, await w.claim({ stage: "fix", conflictPending: true, conflictRound: true, pendingFixInput: "origin/main conflicts with this branch: a.txt", specChange: change }));
+    expect(inputOf(w.paths, "7-fix-").fix_input!.split("\n")[0]).toBe(CHARTER_REVERT_LINE);
   }, 60_000);
 
   it("holds the text once when it is already the input", async () => {
