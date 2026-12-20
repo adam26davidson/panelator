@@ -50,7 +50,7 @@ export const KINDS:Record<string,ActionKind>={set_parameter:setParameterKind,pau
 export function loadActionLevels(path:string):Record<string,1|2> {
  const file=parse(readFileSync(path,'utf8')) as Record<string,{level:1|2;description:string}>;
  if(!file||typeof file!=='object'||Array.isArray(file))throw new Error(`${path}: expected action map`);
- for(const [name,d] of Object.entries(file))if(!d||![1,2].includes(d.level)||!d.description||Object.keys(d).some(k=>!['level','description'].includes(k)))throw new Error(`${path}: ${name}: invalid action definition`);
+ for(const [name,d] of Object.entries(file))if(!d||![1,2].includes(d.level)||typeof d.description!=='string'||!d.description||/[\r\n]/.test(d.description)||Object.keys(d).some(k=>!['level','description'].includes(k)))throw new Error(`${path}: ${name}: invalid action definition`);
  return Object.fromEntries(Object.entries(file).map(([k,v])=>[k,v.level]));
 }
 export function registryActionsCheck(path:string):string[] {
