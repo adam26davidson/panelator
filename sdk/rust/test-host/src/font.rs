@@ -1,7 +1,10 @@
-//! The host fonts of ABI 0.1: Spleen 5x8 (font 1) and Spleen 8x16 (font 2), read from the BDF
-//! files of `sdk/conformance/fonts/` (embedded at build time).
+//! The host fonts: Spleen 5x8 (font 1) and Spleen 8x16 (font 2) of ABI 0.1, and of 0.2 Unifont
+//! (font 3, a gzipped BDF) and Unscii-8 (font 4, a hex file), read from the files of
+//! `sdk/conformance/fonts/` (embedded at build time).
 
 use std::collections::HashMap;
+use std::io::Read;
+use std::sync::OnceLock;
 
 /// One glyph: its advance, its box and its bitmap rows (each row padded to whole bytes).
 #[derive(Clone, Debug)]
@@ -104,6 +107,59 @@ impl Font {
         })
     }
 
+    /// Parses a hex file, a line `<code point>:<bits>` for each glyph, both in hex: 16 digits are a
+    /// glyph 8 wide and 32 one 16 wide, each with eight rows. The cell is 8 high with the glyph's
+    /// top-left at the pen, and a missing glyph advances 8. A line that is not well-formed is
+    /// skipped, so its code point has no glyph.
+    #[must_use]
+    pub fn parse_hex(hex: &str) -> Font {
+        let mut glyphs = HashMap::new();
+        for line in hex.lines() {
+            let Some((code, bits)) = line.split_once(':') else {
+                continue;
+            };
+            let bits = bits.trim();
+            let width = match bits.len() {
+                16 => 8,
+                32 => 16,
+                _ => continue,
+            };
+            let (Ok(code), Ok(bytes)) = (u32::from_str_radix(code.trim(), 16), decode_hex(bits))
+            else {
+                continue;
+            };
+            let rows = bytes.chunks(width as usize / 8).map(<[u8]>::to_vec).collect();
+            glyphs.insert(
+                code,
+                Glyph {
+                    advance: width,
+                    width,
+                    height: 8,
+                    x_off: 0,
+                    y_off: 0,
+                    rows,
+                },
+            );
+        }
+        Font {
+            height: 8,
+            box_width: 8,
+            ascent: 8,
+            glyphs,
+        }
+    }
+
+    /// The number of glyphs.
+    #[must_use]
+    pub fn glyph_count(&self) -> usize {
+        self.glyphs.len()
+    }
+
+    /// The code points that have a glyph.
+    pub fn code_points(&self) -> impl Iterator<Item = u32> + '_ {
+        self.glyphs.keys().copied()
+    }
+
     /// The glyph of a code point.
     #[must_use]
     pub fn glyph(&self, c: char) -> Option<&Glyph> {
@@ -128,7 +184,45 @@ fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-/// The two fonts of ABI 0.1, by id.
+/// The bytes of the gzipped Unifont BDF.
+pub const UNIFONT_GZ: &[u8] = include_bytes!("../../../conformance/fonts/unifont-18.0.02.bdf.gz");
+/// The text of the Unscii-8 hex file.
+pub const UNSCII_HEX: &str = include_str!("../../../conformance/fonts/unscii-8.hex");
+
+static UNIFONT: OnceLock<Font> = OnceLock::new();
+static UNSCII: OnceLock<Font> = OnceLock::new();
+static UNIFONT_PARSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Unifont, read from its file the first time any caller asks, and at most once in the process.
+///
+/// # Panics
+/// If the embedded file does not decompress or parse (a build error of the repository).
+#[must_use]
+pub fn unifont() -> &'static Font {
+    UNIFONT.get_or_init(|| {
+        UNIFONT_PARSES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(UNIFONT_GZ)
+            .read_to_string(&mut text)
+            .expect("unifont-18.0.02.bdf.gz");
+        Font::parse(&text).expect("unifont-18.0.02.bdf")
+    })
+}
+
+/// How many times this process has parsed Unifont: 0 or 1.
+#[must_use]
+pub fn unifont_parses() -> usize {
+    UNIFONT_PARSES.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Unscii-8.
+#[must_use]
+pub fn unscii8() -> &'static Font {
+    UNSCII.get_or_init(|| Font::parse_hex(UNSCII_HEX))
+}
+
+/// The fonts by id: the two Spleen fonts of ABI 0.1 held here, Unifont and Unscii-8 of 0.2 shared
+/// in the process and read on first use.
 #[derive(Clone, Debug)]
 pub struct Fonts {
     spleen_5x8: Font,
@@ -150,12 +244,14 @@ impl Fonts {
         }
     }
 
-    /// A font by its ABI id (1 or 2).
+    /// A font by its ABI id (1 to 4); 3 and 4 read their file when first asked for.
     #[must_use]
     pub fn get(&self, id: i32) -> Option<&Font> {
         match id {
             1 => Some(&self.spleen_5x8),
             2 => Some(&self.spleen_8x16),
+            3 => Some(unifont()),
+            4 => Some(unscii8()),
             _ => None,
         }
     }
@@ -205,4 +301,16 @@ pub fn draw_text(font: &Font, x: i32, y: i32, bytes: &[u8], mut set: impl FnMut(
         }
     }
     i32::try_from(pen - i64::from(x)).unwrap_or(i32::MAX)
+}
+
+/// The glyphs `bytes` draws in `font` and the sum of their cell pixels (width times height).
+#[must_use]
+pub fn glyph_cost(font: &Font, bytes: &[u8]) -> (u64, u64) {
+    steps(bytes)
+        .filter_map(|s| s.and_then(|c| font.glyph(c)))
+        .fold((0, 0), |(n, cells), g| {
+            let area = u64::try_from(g.width.max(0)).unwrap_or(0)
+                * u64::try_from(g.height.max(0)).unwrap_or(0);
+            (n + 1, cells + area)
+        })
 }

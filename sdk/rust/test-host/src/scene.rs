@@ -140,6 +140,8 @@ fn placement_list<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Placement>, D::
 /// A parsed scene with its assets read.
 #[derive(Debug)]
 pub struct Scene {
+    /// The lowest ABI version a host needs to run the scene, `0.1` or `0.2`.
+    pub abi: String,
     /// The scene's name (its file name without `.json`).
     pub name: String,
     /// Panel width.
@@ -182,9 +184,9 @@ impl Scene {
     /// A message naming the field at fault.
     pub fn from_json(name: &str, text: &str, assets_dir: &Path) -> Result<Scene, String> {
         let s: SceneFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        if s.abi != "0.1" {
+        if s.abi != "0.1" && s.abi != "0.2" {
             return Err(format!(
-                "abi: the scene is for ABI {}, this host runs 0.1",
+                "abi: the scene is for ABI {}, this host runs 0.2",
                 s.abi
             ));
         }
@@ -233,6 +235,7 @@ impl Scene {
             );
         }
         Ok(Scene {
+            abi: s.abi,
             name: name.to_string(),
             width: s.panel.width,
             height: s.panel.height,
@@ -272,6 +275,17 @@ impl fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
+/// One call of `pn_init` or `pn_update` of a run, with what it used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallRecord {
+    /// The placement's index in the scene.
+    pub placement: usize,
+    /// `None` for `pn_init`, else the tick of the update.
+    pub tick: Option<u64>,
+    /// Fuel, glyphs and glyph cell pixels of the call.
+    pub cost: crate::host::CallCost,
+}
+
 /// The frames captured before a run ended, and the error that ended it, if any.
 #[derive(Debug)]
 pub struct Run {
@@ -279,6 +293,8 @@ pub struct Run {
     pub frames: Vec<(u64, Frame)>,
     /// The error, naming placement, export and tick.
     pub error: Option<RunError>,
+    /// Every call of `pn_init` and `pn_update`, in the order made.
+    pub calls: Vec<CallRecord>,
 }
 
 /// The clock of the conformance profile at `tick`.
@@ -332,6 +348,7 @@ pub fn run(scene: &Scene, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
     let mut run = Run {
         frames: vec![],
         error: None,
+        calls: vec![],
     };
     let err = |placement: usize, export: &str, tick: u64, message: String| RunError {
         placement,
@@ -375,7 +392,13 @@ pub fn run(scene: &Scene, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
     let mut order: Vec<usize> = (0..instances.len()).collect();
     order.sort_by_key(|&i| scene.placements[i].z);
     for (i, inst) in instances.iter_mut().enumerate() {
-        if let Err(m) = inst.init(time_at(scene.start_unix_ms, 0), scene.utc_offset_s) {
+        let result = inst.init(time_at(scene.start_unix_ms, 0), scene.utc_offset_s);
+        run.calls.push(CallRecord {
+            placement: i,
+            tick: None,
+            cost: inst.last_call(),
+        });
+        if let Err(m) = result {
             run.error = Some(err(i, "pn_init", 0, m));
             return run;
         }
@@ -383,23 +406,32 @@ pub fn run(scene: &Scene, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
     let last = scene.ticks.last().copied().unwrap_or(0);
     for tick in 0..=last {
         for &i in &order {
-            if update_due(instances[i].info.update_hz, tick)
-                && let Err(m) = instances[i].update(
+            if update_due(instances[i].info.update_hz, tick) {
+                let result = instances[i].update(
                     tick,
                     time_at(scene.start_unix_ms, tick),
                     scene.utc_offset_s,
-                )
-            {
-                run.error = Some(err(i, "pn_update", tick, m));
-                return run;
+                );
+                run.calls.push(CallRecord {
+                    placement: i,
+                    tick: Some(tick),
+                    cost: instances[i].last_call(),
+                });
+                if let Err(m) = result {
+                    run.error = Some(err(i, "pn_update", tick, m));
+                    return run;
+                }
             }
         }
         if scene.ticks.binary_search(&tick).is_ok() {
+            // The window and the level of this tick, whether or not an update was due.
+            let views: Vec<_> = order.iter().map(|&i| instances[i].view(tick)).collect();
             let layers: Vec<_> = order
                 .iter()
-                .map(|&i| {
+                .zip(&views)
+                .map(|(&i, (layer, level))| {
                     let p = &scene.placements[i];
-                    (instances[i].layer(), p.x, p.y, p.opacity)
+                    (layer, p.x, p.y, (p.opacity * level + 127) / 255)
                 })
                 .collect();
             run.frames

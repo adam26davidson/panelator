@@ -27,7 +27,7 @@ fn a_conforming_module_loads_and_reports_its_declarations() {
 fn a_different_major_or_a_greater_minor_fails_naming_both_versions() {
     for (v, text) in [
         (0x0001_0000, "1.0"),
-        (0x0000_0002, "0.2"),
+        (0x0000_0003, "0.3"),
         (0x0002_0001, "2.1"),
     ] {
         let e = err(&Wat {
@@ -35,7 +35,7 @@ fn a_different_major_or_a_greater_minor_fails_naming_both_versions() {
             ..Wat::default()
         });
         assert!(
-            e.contains("abi version") && e.contains(text) && e.contains("0.1"),
+            e.contains("abi version") && e.contains(text) && e.contains("0.2"),
             "{e}"
         );
     }
