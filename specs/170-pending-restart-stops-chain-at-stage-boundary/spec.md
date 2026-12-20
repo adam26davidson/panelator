@@ -23,6 +23,8 @@ while it lasts).
 
 ## 1. Goal
 
+> Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-2: observing an ordinary update queues a serving batch rather than immediately setting the full-stop pending flag.
+
 When a merge changes `tools/scheduler/` or `agents/`, the tick sets a
 pending restart, and from then on it resumes and claims nothing. The restart
 itself is requested only once no chain or standing agent is active. A chain
@@ -47,6 +49,8 @@ up at its next stage.
 
 ## 2. Out of scope
 
+> Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-4: existing claims may continue verify, review and merge during selective drain before the full admission stop, with the downtime boundary specified in AC-7.
+
 - Claiming or resuming anything while a restart is pending. The tick's early
   return stays as it is; that rule is right (the issue says so).
 - Interrupting a stage that is running. The wait is still the length of the
@@ -60,7 +64,7 @@ up at its next stage.
 
 ## 3. Acceptance criteria
 
-- AC-1. **A drive stops at the next stage boundary.** Given a chain drive
+- AC-1. Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-4: the callback also inspects the current claim to fence non-serving steps during selective drain, while full drain retains the stop at every next boundary. **A drive stops at the next stage boundary.** Given a chain drive
   running a stage, when a tick sets the pending restart while that stage is
   in flight, then the stage finishes, its transition is applied and the claim
   is written as today, and the drive returns before starting the next stage:
@@ -77,7 +81,7 @@ up at its next stage.
   the tick's end when one is (the existing two call sites, unchanged). Test:
   in AC-1's test, `requestRestart` is called exactly once after the drive
   returns, with no further stage run in between.
-- AC-3. **The hand-off is logged.** Given a drive returned because of the
+- AC-3. Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-8: log selective as well as full restart handoffs and include the phase. **The hand-off is logged.** Given a drive returned because of the
   pending restart (its callback returned true for the restart, not for a
   stop, after a step whose status was `continue`), then the service log gets
   one line `{ kind: "restart-handoff", issue, stage }`, where `stage` is the
@@ -85,7 +89,7 @@ up at its next stage.
   (a pending check, a question, a postponement), writes no such line. Test:
   AC-1's test finds exactly one such line with the next stage's name; AC-4's
   control test finds none.
-- AC-4. **Without a pending restart nothing changes.** Given no restart is
+- AC-4. Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-4: the unchanged-drive control excludes selective drain as well as full drain, while ordinary batching continues all steps. **Without a pending restart nothing changes.** Given no restart is
   pending, when a stage finishes with status `continue`, then the same drive
   goes on into the next stage, as today. Test (control): AC-1's set-up with
   `fastForward` reporting no change runs the next stage's run in the same

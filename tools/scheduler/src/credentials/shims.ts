@@ -28,13 +28,28 @@ export async function runThroughShim(entry: CredentialEntry, argv: string[], opt
   const dir = await writeShims(opts.runDir, [entry], opts);
   const env = { ...process.env, PATH: `${dir ? dir + ":" : ""}${process.env.PATH ?? ""}` };
   return new Promise((resolve) => {
-    const child = spawn(argv[0]!, argv.slice(1), { env, stdio: ["ignore", "pipe", "pipe"] });
+    // Its own process group: the shim execs cred-exec, whose child holds the pipes too, so the timeout has to kill them all.
+    const child = spawn(argv[0]!, argv.slice(1), { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     const tail = (text: string) => (opts.redact ? opts.redact(text) : text).trim().slice(-500);
     let output = "";
     child.stdout.on("data", (d) => (output += d));
     child.stderr.on("data", (d) => (output += d));
-    const timer = setTimeout(() => child.kill("SIGKILL"), opts.timeoutMs ?? 600_000);
-    child.on("error", (e) => { clearTimeout(timer); resolve({ code: null, output: tail(e.message) }); });
-    child.on("close", (code) => { clearTimeout(timer); resolve({ code, output: tail(output) }); });
+    let settled = false;
+    const finish = (code: number | null, text: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ code, output: tail(text) });
+    };
+    const timer = setTimeout(() => {
+      // pid is undefined after a failed spawn, which "error" reports; ESRCH means the group has already gone.
+      if (child.pid !== undefined) try { process.kill(-child.pid, "SIGKILL"); } catch {}
+      // Do not wait for "close": a process that left the group could hold the pipes open.
+      child.stdout.destroy();
+      child.stderr.destroy();
+      finish(null, output);
+    }, opts.timeoutMs ?? 600_000);
+    child.on("error", (e) => finish(null, e.message));
+    child.on("close", (code) => finish(code, output));
   });
 }

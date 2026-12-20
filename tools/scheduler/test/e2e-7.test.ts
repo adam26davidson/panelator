@@ -11,7 +11,7 @@ import type { BlockedRecord } from "../src/state/blocked.ts";
 import { writeLedger } from "../src/state/ledger.ts";
 import { listClaims, removeClaim, writeClaim } from "../src/state/claims.ts";
 import { openIndex } from "../src/events/index.ts";
-import { OUT_OF_SCOPE, UNCHANGED_WITH_FINDING, MERGE_MAIN_FIX, chainWorld, NETWORK_DOWN, type ChainWorld } from "./helpers/e2e-routes.ts";
+import { OUT_OF_SCOPE, UNCHANGED_WITH_FINDING, MERGE_MAIN_FIX, chainWorld, NETWORK_DOWN, NEVER_STARTS, CHATGPT_LIMITED, type ChainWorld } from "./helpers/e2e-routes.ts";
 import { git } from "./helpers/repo-pair.ts";
 import { recordDowntime } from "../src/service/host.ts";
 import { AGED_PATHS_PARAGRAPH } from "../src/chain/driver.ts";
@@ -638,4 +638,62 @@ describe("end to end: a block ends while both slots are held, and the claim foll
     expect(existsSync(join(w.paths.blocked, "7.json"))).toBe(false);
     expect(w.adapter.ran.slice(0, 3)).toEqual(["spec", "fix", "review"]);
   }, 120_000);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Spec 344 section 5: a run that met a limit or never started costs the chain nothing.
+
+describe("end to end: a limited or unstarted run costs the chain nothing (spec 344)", () => {
+  it("a security review limited twice with rescue, re-plan and spec revision spent keeps its PR and merges once approved", async () => {
+    let w!: ChainWorld;
+    const a = agents(() => w);
+    const plan = { ...PLAN, tasks: [{ id: "T1", description: "d", files: ["a.txt", "agents/x.md"] }] };
+    w = await chainWorld({
+      files: repoFiles({ spec: specOf(["agents/x.md"]) }),
+      results: { plan: [plan], implement: [a.implement(9, { "a.txt": "pr 9\n", "agents/x.md": "x\n" })], review: [APPROVE, CHATGPT_LIMITED, CHATGPT_LIMITED, APPROVE] },
+    });
+    const fake = w.deps.adapterFor("claude");
+    w.deps.adapterFor = (harness) => (harness === "pi" ? { ...fake, quotaHarness: "pi" } : fake);
+    w.deps.stages.review = { ...w.deps.stages.review, model: "openai/gpt-6.1-sol", harness: "pi", fallback: undefined };
+    let offset = 0;
+    w.deps.now = () => new Date(Date.now() + offset);
+    await w.tick();
+    const spent = { rescues: 1, specRescues: 1, replans: 1, specRevisions: 1 };
+    const waiting = (await listClaims(w.paths))[0];
+    expect(waiting.state).toMatchObject({ stage: "waiting", resumeStage: "review" });
+    await writeClaim(w.paths, { ...waiting, state: { ...waiting.state, ...spent } });
+    offset += 16 * 60_000;
+    await w.tick();
+    const again = (await listClaims(w.paths))[0];
+    expect(again.state).toMatchObject({ stage: "waiting", resumeStage: "review", attempt: waiting.state.attempt, history: waiting.state.history, ...spent });
+    expect(w.mergeRequests).toEqual([]);
+    expect(w.prs.get(9)?.state).toBe("open");
+    offset += 31 * 60_000;
+    await w.tick();
+    await expectSettled(w);
+    expect(runsOf(w, "review").map((r) => r.profile)).toEqual(["backend", "security", "security", "security"]);
+    expect(w.mergeRequests).toEqual([9]);
+  }, 180_000);
+
+  it("an implement run that never starts twice then succeeds spends no attempt or rescue and is one outage", async () => {
+    let w!: ChainWorld;
+    const a = agents(() => w);
+    w = await chainWorld({ files: repoFiles(), results: { plan: [PLAN], implement: [NEVER_STARTS, NEVER_STARTS, a.implement(9)], review: [APPROVE] } });
+    let offset = 0;
+    w.deps.now = () => new Date(Date.now() + offset);
+    await w.tick();
+    offset += 61_000;
+    await w.tick();
+    const claim = (await listClaims(w.paths))[0];
+    expect(claim.state).toMatchObject({ stage: "implement", attempt: 1, rescues: 0 });
+    offset += 121_000;
+    await w.tick();
+    await expectSettled(w);
+    expect(w.adapter.ran).toEqual(["plan", "implement", "implement", "implement", "review"]);
+    expect(kinds(w, "stage-not-started")).toHaveLength(2);
+    expect(kinds(w, "stage").filter((r) => r.stage === "implement").map((r) => r.attempt)).toEqual([1, 1, 1]);
+    expect(serviceRecords(w).filter((r) => r.kind === "transient-outage")).toHaveLength(1);
+    expect(serviceRecords(w).filter((r) => r.kind === "transient-outage-over")).toHaveLength(1);
+    expect(w.mergeRequests).toEqual([9]);
+  }, 180_000);
 });

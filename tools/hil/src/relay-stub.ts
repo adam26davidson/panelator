@@ -25,6 +25,11 @@ export interface StubOptions {
   claimCode?: string;
   claimedName?: string;
   factoryReset?: boolean;
+  /** Send each board one `time` message (spec 247 AC-11), with these values; the three others need `time`. */
+  time?: boolean;
+  timeStartMs?: number;
+  timeZone?: string;
+  timeRule?: string;
 }
 
 export interface Stub {
@@ -63,6 +68,10 @@ export const serveArgs = (o: StubOptions): string[] => [
   ...(o.claimCode === undefined ? [] : ["--claim-code", o.claimCode]),
   ...(o.claimedName === undefined ? [] : ["--claimed-name", o.claimedName]),
   ...(o.factoryReset ? ["--factory-reset"] : []),
+  ...(o.time ? ["--time"] : []),
+  ...(o.timeStartMs === undefined ? [] : ["--time-start-ms", String(o.timeStartMs)]),
+  ...(o.timeZone === undefined ? [] : ["--time-zone", o.timeZone]),
+  ...(o.timeRule === undefined ? [] : ["--time-rule", o.timeRule]),
 ];
 
 class Process implements Stub {

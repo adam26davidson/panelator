@@ -1,12 +1,13 @@
 import {TelegramAnswers} from '../telegram/answers.ts';
 import {questionMessage,reminderText} from '../telegram/questions.ts';
+import { setImmediate } from "node:timers/promises";
 import { applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
 import { CLAIM_LABEL, ENDED, HISTORY_ENTRY_MAX, NEEDS_DECISION_LABEL, initialChainState, ledgerOf, stuckOf as stuckStage, transition } from "../chain/machine.ts";
 import {emit} from '../standing/events.ts';
 import { quotaSummary } from "../quota/book.ts";
 import { appendFindings, onFindingsQueued } from "../state/findings.ts";
 import { livenessReleases } from "../events/liveness.ts";
-import { livenessGate } from "../gates/index.ts";
+import { livenessGate, VALIDATED_LABEL } from "../gates/index.ts";
 import { ensureWorktree, uncommittedPatch } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { boardHeld, readBoard } from "../firmware/board.ts";
@@ -15,7 +16,7 @@ import type { FirmwareTick } from "../firmware/promote.ts";
 import {eventsWake,initializeAgents,readAgentState,runningUnits,type OnUnreadable} from '../standing/state.ts';
 import { StateFileError } from "../state/json-file.ts";
 import {parseDuration} from '../standing/registry.ts';
-import {runStandingAgent} from '../standing/run.ts';
+import {runStandingAgent,type StandingDeps} from '../standing/run.ts';
 import type {MetricDefinition} from '../metrics/definitions.ts';
 import {CAPABILITY_CLOSED_MARKER,hasCapabilityClosedComment,isCapabilityIssue} from '../filer/input.ts';
 import type {StandingDefinition} from '../types.ts';
@@ -31,9 +32,9 @@ import {correctResumedCosts} from '../events/cost-corrections.ts';
 import { rankIssues, rankLabels, classifyWork, classOf } from "../shortlist/rank.ts";
 import type { IssueData } from "../types.ts";
 import type { BlockCondition } from "../chain/types.ts";
-import { selectEligible } from "../shortlist/select.ts";
+import { preGate, selectEligible, type SelectContext } from "../shortlist/select.ts";
 import { listClaims, readClaim, removeClaim, writeClaim, type Claim, type Outage } from "../state/claims.ts";
-import { CEILING_MIN_FAILURES, CEILING_MIN_SPAN_MS, DISK_FULL, forgiveTransientChainErrors, outageBackoffS, OUTAGE_ALARM_MS, OUTAGE_CEILING_MS, PAST_CEILING, failureCause, outageAgeMs, transientCause } from "../chain/transient.ts";
+import { CEILING_MIN_FAILURES, CEILING_MIN_SPAN_MS, DISK_FULL, forgiveTransientChainErrors, HARNESS_AUTH, HARNESS_START, outageBackoffS, OUTAGE_ALARM_MS, OUTAGE_CEILING_MS, PAST_CEILING, failureCause, outageAgeMs, transientCause } from "../chain/transient.ts";
 import { readLedger, writeLedger } from "../state/ledger.ts";
 import { listBlocked, removeBlocked, writeBlocked, type BlockedRecord } from "../state/blocked.ts";
 import { recordChecks } from "../events/ci.ts";
@@ -51,6 +52,7 @@ import type { CredentialStore } from "../credentials/store.ts";
 import { statfsFreeSpace, STATE_WRITE_FLOOR_BYTES, STATE_WRITE_FLOOR_INODES, underWriteFloor, type FreeSpace } from "../runner/host-space.ts";
 import { newSweepMemory, sweepVolumes } from "./sweep.ts";
 import { HostMonitor } from "./host.ts";
+import { TickSteps, type StepTime } from "./tick-steps.ts";
 import { readToken } from "../state/token.ts";
 import type { SleepInhibitor } from "./inhibit.ts";
 import type { ServiceLog } from "./log.ts";
@@ -59,7 +61,8 @@ import type { StatePaths } from "../state/paths.ts";
 import { awsTick, type AwsTickField } from "../aws/cost.ts";
 import type { ConsolePusher } from "../console/push.ts";
 import type { AwsContext } from "../aws/context.ts";
-import { schedulerChanged } from "./git.ts";
+import { schedulerChanged, type FastForward } from "./git.ts";
+import { classifyUpdate, RestartPolicy, writingStep, type RestartSnapshot } from "./restart.ts";
 import { fileDesignChildren } from "../children/scan.ts";
 import { loadDesignTree } from "../gates/design-tree.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
@@ -79,7 +82,7 @@ export interface SchedulerDeps extends DriverDeps {
   /** Spec 099 AC-3: the index reader of the hourly `credential_expiry` step. */
   credentials?: { store: CredentialStore; catalogue: Record<string, CredentialEntry>; warnDays: number };
   inhibitor: SleepInhibitor;
-  fastForward: () => Promise<{ moved: boolean; changedPaths: string[] }>;
+  fastForward: () => Promise<FastForward>;
   sleep: (ms: number) => Promise<void>;
   monotonic: () => number;
   requestRestart: () => void;
@@ -91,6 +94,8 @@ export interface SchedulerDeps extends DriverDeps {
   aws?: AwsContext;
   /** Spec 051 AC-3: the maintainer console's pusher and the view the tick fills for the snapshot (titles, classes, next picks); absent means the console is off. */
   console?: { pusher: ConsolePusher; view: { issues: Map<number, { title: string; class: string }>; next: number[] } };
+  /** Spec 324 AC-3: the console's check, handed to the standing run for the charter reflection's input. */
+  consoleCheck?: StandingDeps["consoleCheck"];
   /** Spec 100: the host probe the default monitor uses (null when the host can work, else the cause); test seam, bin supplies a monitor with the real probe. */
   probeHost?: () => Promise<string | null>;
   /** Spec 118 AC-4: the harness probe of the default monitor (null when a run can authenticate); test seam, passing when unset. */
@@ -129,7 +134,10 @@ export interface TickInfo {
   /** Standing agents started this tick (spec 016). */
   standing: string[];
   errors: string[];
+  /** The full admission stop (spec 345 AC-9), not a merely queued update. */
   restartPending: boolean;
+  /** Spec 345 AC-9: the batch of a pending self-update; absent while there is none. */
+  restart?: RestartSnapshot;
   /** Spec 022 AC-10: the AWS step's figures, or why AWS is off. */
   aws?: AwsTickField;
   /** Spec 070 AC-10, AC-11: the board and the release channels; absent while firmware handling is off. */
@@ -143,10 +151,20 @@ export interface TickInfo {
  */
 export const MAX_CHAIN_FAILURES = 3;
 
-type DriveFn = (deps: DriverDeps, claim: Claim, isStopping: () => boolean) => Promise<Claim>;
+type DriveFn = (deps: DriverDeps, claim: Claim, isStopping: (current: Claim) => boolean) => Promise<Claim>;
 
 /** A claim whose next step applies a resume's answer or finishes an abandonment: only the driver finishes it, never liveness. */
 const carriesPending = (c: Claim): boolean => c.pendingEvent !== undefined || Boolean(c.pendingActions?.length);
+/** Spec 346: the stages whose step launches no agent, so it needs no running slot. */
+const slotFreeStage = (c: Claim): boolean => c.state.stage === "verify" || c.state.stage === "merge";
+/** Spec 015 AC-5: a claim in a transient outage waits for its retry time. */
+const inOutage = (c: Claim, now: Date): boolean => Boolean(c.outage) && new Date(c.outage!.retry_at) > now;
+const postponed = (c: Claim, now: Date): boolean => c.state.stage === "waiting" && Boolean(c.state.postponedUntil) && new Date(c.state.postponedUntil!) > now;
+/** Spec 341 AC-5: how a report of pending work that keeps failing names it. */
+const pendingWork = (c: Claim): { what: string; where: string } => {
+  if (c.pendingEvent) return { what: `the ${c.pendingEvent.type} event`, where: `pending ${c.pendingEvent.type} event` };
+  return c.state.stage === "done" ? { what: "the end of a merged chain", where: "pending done actions" } : { what: "an abandonment", where: "pending abandonment actions" };
+};
 /** `liveness_expired` is valid only in a stage the chain is still working in. */
 const expirable = (c: Claim): boolean => !carriesPending(c) && !ENDED.includes(c.state.stage);
 
@@ -185,7 +203,15 @@ export class Scheduler {
   #answerAwaitsSlot = false;
   #stopReason = "";
   #ticking = false;
-  #restartPending = false;
+  /** Spec 343 AC-7: the slowest steps of the last tick that ran, for `tick-overran`. */
+  #slowSteps: StepTime[] = [];
+  #restart: RestartPolicy;
+  /** Spec 345 AC-5: the chains now in a step a serving drain would not have started. */
+  #writers = new Set<number>();
+  /** The drives and wakes that have ended and are only waiting for the restart mark to be saved. */
+  #finishing = new Set<number | string>();
+  #restartMark: Promise<void> = Promise.resolve();
+  #restartRequested = false;
   #firstTick = true;
   /** Spec 016: the kind of the last running slot granted; a standing agent goes first after a start. */
   #lastGrant: "standing" | "chain" = "chain";
@@ -193,6 +219,8 @@ export class Scheduler {
   #serializeQuestions<T>(fn:()=>Promise<T>):Promise<T>{const p=this.#questionOperation.then(fn);this.#questionOperation=p.catch(()=>{});return p;}
   #wakeRequested=false;
   #wakeSleep:(()=>void)|null=null;
+  /** Spec 164, spec 336: the clock readings the last wake check set; null outside run(). */
+  #references: { wall: number; mono: number } | null = null;
   telegramAnswers:TelegramAnswers;
   wake():void{this.#wakeRequested=true;this.#wakeSleep?.();}
   handleTelegramUpdate(u:import('../telegram/client.ts').TelegramUpdate){return this.#serializeQuestions(()=>this.telegramAnswers.handle(u));}
@@ -205,6 +233,14 @@ export class Scheduler {
 
   constructor(deps: SchedulerDeps, opts: { driveChain?: DriveFn } = {}) {
     this.#deps = deps;
+    this.#restart = new RestartPolicy({
+      now: () => deps.now(),
+      write: (rec) => deps.serviceLog.write(rec),
+      // Spec 104 AC-1, spec 345 AC-7: from here the next process counts the interval as downtime.
+      onRestrict: () => {
+        this.#restartMark = deps.host!.markRestartPending().catch((e) => deps.log({ kind: "error", error: `host restart pending: ${(e as Error).message}` }));
+      },
+    });
     this.#skipReports = throttleSkipReports((rec) => deps.serviceLog.write(rec), () => deps.now());
     this.telegramAnswers=new TelegramAnswers(deps,()=>this.wake());
     if(deps.registry) {
@@ -230,6 +266,20 @@ export class Scheduler {
     this.wake();
   }
 
+  /** Spec 345 AC-3 to AC-5: lets the pending update move on, given the clock and what runs now. */
+  #advanceRestart(): void {
+    const chains = [...this.#active.keys()].some((i) => !this.#finishing.has(i));
+    const wakes = [...this.#activeStanding.keys()].some((n) => !this.#finishing.has(n));
+    this.#restart.advance({ active: chains || wakes, writers: this.#writers.size > 0 || wakes });
+  }
+
+  /** Once per process, in the full drain with nothing running; a stop takes precedence over it. */
+  #requestRestart(): void {
+    if (this.#restartRequested || this.#stopping || this.#ticking || !this.#restart.draining || this.active > 0) return;
+    this.#restartRequested = true;
+    this.#deps.requestRestart();
+  }
+
   /** `slots.sample` (spec 012 AC-2): once per tick and on each change of occupancy within it. */
   async #sample(): Promise<void> {
     const d = this.#deps;
@@ -241,15 +291,44 @@ export class Scheduler {
     this.#sampling = this.#sampling.then(() => this.#sample()).catch((e) => this.#deps.log({ kind: "error", error: `slots.sample: ${(e as Error).message}` }));
   }
 
-  /** `issue.eligible` once per period of eligibility; the marks live outside `events/` (spec 012 AC-1). */
-  async #recordEligible(ranked: IssueData[], eligible: IssueData[], claimed: Set<number>, classify: (i: IssueData) => "system" | "product"): Promise<void> {
+  /**
+   * Spec 343 AC-3, AC-4: fills the issue's label events, once a tick (`read` holds the issues already read). A failure
+   * is reported in the tick's errors and answers false.
+   */
+  async #readLabelEvents(issue: IssueData, read: Set<number>, errors: string[]): Promise<boolean> {
+    if (read.has(issue.number)) return true;
+    try {
+      issue.labelEvents = await this.#deps.gh.labelEvents(issue.number);
+    } catch (e) {
+      errors.push(`label events ${issue.number}: ${(e as Error).message}`);
+      return false;
+    }
+    read.add(issue.number);
+    return true;
+  }
+
+  /** Spec 343 AC-3: the events the authority gate decides on: another author's validated issue that reaches it. */
+  async #readForAuthority(issues: IssueData[], ctx: SelectContext, read: Set<number>, errors: string[]): Promise<boolean> {
+    for (const issue of issues) {
+      if (issue.author === ctx.appBot || !issue.labels.includes(VALIDATED_LABEL) || preGate(issue, ctx) !== "gates") continue;
+      if (!(await this.#readLabelEvents(issue, read, errors))) return false;
+    }
+    return true;
+  }
+
+  /**
+   * `issue.eligible` once per period of eligibility; the marks live outside `events/` (spec 012 AC-1). Every event's
+   * `validated_at` is read before the first is recorded, so a failed read (false) records nothing (spec 343 AC-4).
+   */
+  async #recordEligible(ranked: IssueData[], eligible: IssueData[], claimed: Set<number>, classify: (i: IssueData) => "system" | "product", read: Set<number>, errors: string[]): Promise<boolean> {
     const d = this.#deps;
     let marks: number[] = [];
     try { marks = JSON.parse(await readFile(d.paths.eligibleMarks, "utf8")); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
     const live = new Set(eligible.map((i) => i.number));
     const next = marks.filter((n) => live.has(n) && !claimed.has(n));
-    for (const [rank, issue] of ranked.entries()) {
-      if (next.includes(issue.number) || claimed.has(issue.number)) continue;
+    const fresh = [...ranked.entries()].filter(([, i]) => !next.includes(i.number) && !claimed.has(i.number));
+    for (const [, issue] of fresh) if (!(await this.#readLabelEvents(issue, read, errors))) return false;
+    for (const [rank, issue] of fresh) {
       const validated = issue.labelEvents.find((e) => e.label === "validated" && e.action === "labeled");
       const rankedBy = Object.entries(d.cfg.reflection_ranking.agents).filter(([, a]) => issue.labels.includes(a.label)).map(([n]) => n);
       await record(d.paths, "issue.eligible", d.now(), {
@@ -259,6 +338,7 @@ export class Scheduler {
     }
     await writeFile(d.paths.eligibleMarks + ".tmp", JSON.stringify(next));
     await rename(d.paths.eligibleMarks + ".tmp", d.paths.eligibleMarks);
+    return true;
   }
 
   /** A claim closes the wait: the next period of eligibility records again. */
@@ -273,42 +353,110 @@ export class Scheduler {
 
   #start(claim: Claim): void {
     if (this.#active.has(claim.issue)) return;
+    this.#advanceRestart();
+    // Spec 345 AC-5: the full drain starts nothing; the claim is on disk for the next process.
+    if (this.#restart.draining) return;
     const d = this.#deps;
     d.inhibitor.acquire(`issue ${claim.issue}`);
-    // Spec 170: a pending restart stops the drive like a stop does, at its next stage boundary. The driver also asks
-    // before the first step, so only a later check is a hand-off (AC-3).
+    // Spec 170, spec 345 AC-4: the drive stops at a stage boundary the pending restart fences. The driver also asks
+    // before the first step, so only a later refusal is a hand-off (spec 170 AC-3).
     let checks = 0;
-    let handoff = false;
-    const isStopping = () => {
-      if (checks++ > 0 && this.#restartPending && !this.#stopping) handoff = true;
-      return this.#stopping || this.#restartPending;
+    let handoff: string | null = null;
+    const isStopping = (current: Claim) => {
+      // The step before this boundary is over.
+      this.#writers.delete(claim.issue);
+      this.#advanceRestart();
+      const first = checks++ === 0;
+      if (this.#stopping) return true;
+      if (!this.#restart.admits(current)) {
+        if (!first) handoff = this.#restart.phase;
+        return true;
+      }
+      if (writingStep(current)) this.#writers.add(claim.issue);
+      return false;
     };
-    const p = this.#drive(d, claim, isStopping)
+    // In the active set before the drive asks for its first step.
+    this.#active.set(claim.issue, Promise.resolve());
+    const run = this.#drive(d, claim, isStopping)
       .then((returned) => {
-        if (handoff) d.serviceLog.write({ kind: "restart-handoff", issue: claim.issue, stage: returned.state.stage });
-        return this.#countFailure(claim.issue, null, claim.outage);
-      })
-      .catch(async (e) => {
-        const message = String((e as Error)?.message ?? e);
-        // Spec 015 AC-5: the network's failure is not the chain's; it postpones the chain and counts toward no bound.
-        const cause = transientCause(e);
-        if (cause !== null) return this.#countTransient(claim.issue, cause, message);
-        d.log({ kind: "error", issue: claim.issue, error: message });
-        await this.#countFailure(claim.issue, message);
-      })
-      .catch((e) => d.log({ kind: "error", issue: claim.issue, error: `failure count: ${(e as Error).message}` }))
-      .finally(() => {
+        if (handoff) d.serviceLog.write({ kind: "restart-handoff", issue: claim.issue, stage: returned.state.stage, phase: handoff });
+      });
+    const p = this.#settle(claim, run)
+      .finally(async () => {
+        this.#writers.delete(claim.issue);
+        this.#finishing.add(claim.issue);
+        this.#advanceRestart();
+        await this.#restartMark;
+        this.#finishing.delete(claim.issue);
         this.#active.delete(claim.issue);
         this.#sampleLater();
         if(d.telegram&&this.#answerAwaitsSlot)this.wake();
         if (this.active === 0) {
           d.inhibitor.release();
           // Mid-tick, the tick's own finally requests the restart once it is done.
-          if (this.#restartPending && !this.#ticking) d.requestRestart();
+          this.#requestRestart();
         }
       });
     this.#active.set(claim.issue, p);
     this.#sampleLater();
+  }
+
+  /**
+   * The accounting of a drive or of a single step (spec 346 AC-5): a return resets the chain failures and ends an outage;
+   * a throw is a transient outage or a counted chain failure. Never rejects.
+   */
+  #settle(claim: Claim, run: Promise<void>): Promise<void> {
+    const d = this.#deps;
+    return run
+      .then(() => this.#countFailure(claim.issue, null, claim.outage))
+      .catch(async (e) => {
+        const message = String((e as Error)?.message ?? e);
+        // Spec 015 AC-5: the network's failure is not the chain's; it postpones the chain and counts toward no bound.
+        const cause = transientCause(e);
+        // Spec 344 AC-7: the driver marks the rejection of a step whose run never started.
+        if (cause !== null) return this.#countTransient(claim.issue, cause, message, (e as { neverStarted?: unknown } | null)?.neverStarted === true);
+        d.log({ kind: "error", issue: claim.issue, error: message });
+        await this.#countFailure(claim.issue, message);
+      })
+      .catch((e) => d.log({ kind: "error", issue: claim.issue, error: `failure count: ${(e as Error).message}` }));
+  }
+
+  /**
+   * Spec 346: verify and merge launch no agent, so each such claim gets one driver step a tick, whatever the running
+   * slots, one claim after another. It takes no slot and no turn. Returns the claims that may take a running slot, in
+   * listing order (a stepped one only when the step moved it to another stage), and the issues whose claim a step removed.
+   */
+  async #stepSlotFree(listed: Claim[]): Promise<{ startable: Claim[]; removed: Set<number> }> {
+    const d = this.#deps;
+    const startable: Claim[] = [];
+    const removed = new Set<number>();
+    let stepped = false;
+    for (const listedClaim of listed) {
+      if (!slotFreeStage(listedClaim)) {
+        startable.push(listedClaim);
+        continue;
+      }
+      this.#advanceRestart();
+      if (this.#stopping || this.#restart.draining || d.host!.paused) break;
+      const claim = await readClaim(d.paths, listedClaim.issue);
+      if (!claim || this.#active.has(claim.issue) || !slotFreeStage(claim) || inOutage(claim, d.now()) || !this.#restart.admits(claim)) continue;
+      // The stop may have come during the read.
+      if (this.#stopping) break;
+      d.inhibitor.acquire(`issue ${claim.issue}`);
+      stepped = true;
+      let status: string | null = null;
+      await this.#settle(claim, step(d, claim).then((r) => { status = r.status; }));
+      const after = await readClaim(d.paths, claim.issue);
+      if (!after) removed.add(claim.issue);
+      else if (status !== null && !slotFreeStage(after) && !inOutage(after, d.now()) && !postponed(after, d.now())) {
+        // Spec 345 AC-8: a drain that fences the chain's next step hands it off, as at a drive's stage boundary.
+        this.#advanceRestart();
+        if (status === "continue" && !this.#stopping && !this.#restart.admits(after)) d.serviceLog.write({ kind: "restart-handoff", issue: after.issue, stage: after.state.stage, phase: this.#restart.phase });
+        startable.push(after);
+      }
+    }
+    if (stepped && this.active === 0) d.inhibitor.release();
+    return { startable, removed };
   }
 
   /**
@@ -327,7 +475,9 @@ export class Scheduler {
     const { outage, ...claim } = read;
     if (outage) d.serviceLog.write({ kind: "transient-outage-over", issue, since: outage.since, failures: outage.count });
     const before = claim.state.chainFailures;
-    if (error === null && before === null) {
+    // Spec 344 AC-4: a drive that returned waiting with its count still set was postponed on a quota limit (a step clears
+    // the count on every other transition), so the count is kept.
+    if (error === null && (before === null || claim.state.stage === "waiting")) {
       if (outage) await writeClaim(d.paths, claim);
       return;
     }
@@ -336,11 +486,11 @@ export class Scheduler {
     await writeClaim(d.paths, { ...claim, state });
     await writeLedger(d.paths, issue, ledgerOf(state));
     if (chainFailures?.count === MAX_CHAIN_FAILURES && carriesPending(claim)) {
-      const text = `Issue #${issue}: the scheduler failed ${MAX_CHAIN_FAILURES} times in a row finishing work it must not drop (${claim.pendingEvent ? `the ${claim.pendingEvent.type} event` : "an abandonment"}); it keeps retrying. Last error: ${error}`;
+      const text = `Issue #${issue}: the scheduler failed ${MAX_CHAIN_FAILURES} times in a row finishing work it must not drop (${pendingWork(claim).what}); it keeps retrying. Last error: ${error}`;
       d.serviceLog.write({ kind: "pending-work-failing", issue, failures: chainFailures.count, error });
       // CM3: a problem the system must be able to resolve: a finding, as well as the notification.
       await appendFindings(d.paths, { issue, stage: stuckStage(claim.state), run_id: "chain-error", timestamp: d.now().toISOString() }, [{
-        what: `pending work keeps failing: ${failureCause(chainFailures.last, null)}`, where: `issue #${issue}, ${claim.pendingEvent ? `pending ${claim.pendingEvent.type} event` : "pending abandonment actions"}`,
+        what: `pending work keeps failing: ${failureCause(chainFailures.last, null)}`, where: `issue #${issue}, ${pendingWork(claim).where}`,
         evidence: chainFailures.last, noticed_how: "scheduler chain error",
       }]);
       await d.notifier.notify({ issue, gate: "chain_error", label: "", text });
@@ -352,7 +502,7 @@ export class Scheduler {
    * try, and counts as active for liveness; the chain-failure count is left as it is. The first failure of an outage is
    * logged; one that finds the outage two hours old raises the alarm, once.
    */
-  async #countTransient(issue: number, cause: string, error: string): Promise<void> {
+  async #countTransient(issue: number, cause: string, error: string, neverStarted: boolean): Promise<void> {
     const d = this.#deps;
     // Spec 100 AC-2: when the host cannot work the scheduler pauses and nothing is recorded: the claim keeps whatever outage it had.
     if (await d.host!.onTransient(cause, error)) return;
@@ -369,7 +519,8 @@ export class Scheduler {
     const outage: Outage = {
       since, count, last: error.slice(0, HISTORY_ENTRY_MAX), retry_at: new Date(now.getTime() + outageBackoffS(count) * 1000).toISOString(), alarmed: Boolean(prev?.alarmed) || alarm,
     };
-    if (ageMs >= OUTAGE_CEILING_MS) {
+    // Spec 344 AC-7: a run that never started says nothing about the work, so the ceiling does not apply to it.
+    if (ageMs >= OUTAGE_CEILING_MS && !neverStarted) {
       // AC-13: past the ceiling the failure counts as genuine, toward MAX_CHAIN_FAILURES and the chain_error release, once
       // enough failures past it show the outage is real and not a laptop that slept through the day.
       const past = { since: prev?.past_ceiling?.since ?? now.toISOString(), failures: (prev?.past_ceiling?.failures ?? 0) + 1 };
@@ -392,31 +543,39 @@ export class Scheduler {
       }]);
       if (carriesPending(claim)) {
         // C7, CM3: a claim carrying work it must not drop is never released; it is reported once, as #countFailure does.
-        const what = claim.pendingEvent ? `the ${claim.pendingEvent.type} event` : "an abandonment";
         d.serviceLog.write({ kind: "pending-work-failing", issue, failures: count, error: last });
         await appendFindings(d.paths, { issue, stage: stuckStage(claim.state), run_id: "chain-error", timestamp: now.toISOString() }, [{
-          what: `pending work keeps failing: ${failureCause(last, cause)}`, where: `issue #${issue}, ${claim.pendingEvent ? `pending ${claim.pendingEvent.type} event` : "pending abandonment actions"}`,
+          what: `pending work keeps failing: ${failureCause(last, cause)}`, where: `issue #${issue}, ${pendingWork(claim).where}`,
           evidence: last, noticed_how: "scheduler chain error",
         }]);
-        await d.notifier.notify({ issue, gate: "chain_error", label: "", text: `Issue #${issue}: a network outage past its 24-hour ceiling keeps the scheduler from finishing work it must not drop (${what}); it keeps retrying. Last error: ${outage.last}` });
+        await d.notifier.notify({ issue, gate: "chain_error", label: "", text: `Issue #${issue}: a network outage past its 24-hour ceiling keeps the scheduler from finishing work it must not drop (${pendingWork(claim).what}); it keeps retrying. Last error: ${outage.last}` });
       }
       return;
     }
-    await writeClaim(d.paths, { ...claim, outage, last_activity_at: now.toISOString() });
+    // What an earlier failure recorded past the ceiling is kept.
+    const kept = { ...(prev?.past_ceiling ? { past_ceiling: prev.past_ceiling } : {}), ...(prev?.ceiling ? { ceiling: prev.ceiling } : {}) };
+    await writeClaim(d.paths, { ...claim, outage: { ...outage, ...kept }, last_activity_at: now.toISOString() });
     if (!alarm) return;
     const hours = Math.floor(ageMs / 3600_000);
     // Spec 059 AC-4: a full disk does not clear itself, so it alarms on its first failure, under a kind of its own.
     const disk = cause === DISK_FULL;
+    // Spec 311 AC-1: a harness that could not authenticate is a login to check, not a network to wait out.
+    const auth = cause === HARNESS_AUTH;
+    const unstarted = cause === HARNESS_START;
     d.serviceLog.write({ kind: "transient-outage-alarm", issue, since, failures: count, cause });
     await appendFindings(d.paths, { issue, stage: stuckStage(claim.state), run_id: "transient-outage", timestamp: now.toISOString() }, [{
-      what: disk ? "disk space blocks the chain" : "network outage blocks the chain", where: `issue #${issue}, stage ${claim.state.stage}`,
+      what: disk ? "disk space blocks the chain" : auth ? "harness login failure blocks the chain" : unstarted ? "a harness that does not start blocks the chain" : "network outage blocks the chain", where: `issue #${issue}, stage ${claim.state.stage}`,
       evidence: `${count} transient failures since ${since} (${cause}); last: ${outage.last}`, noticed_how: "scheduler transient error",
       ...(disk ? { stops_pipeline: true } : {}),
     }]);
     await d.notifier.notify({ issue, gate: "infra", label: "", text: disk
       ? `Issue #${issue}: the host's disk space blocks the chain (${cause}); no run is launched until it is freed, and the scheduler keeps retrying. Last error: ${outage.last}`
+      : auth
+      ? `Issue #${issue}: the chain has been blocked for ${hours} h; its last run could not authenticate the Claude harness (${cause}). The scheduler's own check did not find that the login has ended, so it is not paused and keeps retrying. To check the login, run \`claude auth status\` on the laptop as the user the scheduler runs as. Last error: ${outage.last}`
+      : unstarted
+      ? `Issue #${issue}: the chain's runs have not started for ${hours} h (${cause}); the scheduler keeps retrying and counts none of them. Last error: ${outage.last}`
       : `Issue #${issue}: the scheduler has failed on a transient network error for ${hours} h (${cause}); it keeps retrying. Last error: ${outage.last}` });
-    await d.emitEvent?.("infra_alarm", { kind: disk ? "disk_full" : "network_outage", issue, since, failures: count, cause });
+    await d.emitEvent?.("infra_alarm", { kind: disk ? "disk_full" : auth ? "harness_auth_outage" : unstarted ? "harness_start_outage" : "network_outage", issue, since, failures: count, cause });
   }
 
   /** C7: the chain's `chain_error` event, written into the claim first so a crash finishes it, then applied by the driver. */
@@ -431,7 +590,8 @@ export class Scheduler {
   async #liveness(claim: Claim, errors: string[]): Promise<boolean> {
     const d = this.#deps;
     const labels = await d.gh.issueLabels(claim.issue).catch((e) => { errors.push(`labels ${claim.issue}: ${(e as Error).message}`); return null; });
-    if (labels === null) return false;
+    // Spec 345 AC-7: a drain that began during a read drops and expires nothing.
+    if (labels === null || this.#restart.restricted) return false;
     if (!labels.includes(CLAIM_LABEL)) {
       d.log({ kind: "stale-claim", issue: claim.issue });
       await savePatch(d.paths, claim.issue, await uncommittedPatch(claim.worktree).catch(() => ""));
@@ -444,11 +604,12 @@ export class Scheduler {
     }
     const ghActivity = await d.gh.issueActivityAt(claim.issue).catch(() => claim.last_activity_at);
     const last = ghActivity > claim.last_activity_at ? ghActivity : claim.last_activity_at;
-    const now = d.now();
+    // Spec 336: a suspend since the last check is recorded first, and the claim is judged as of that reading.
+    const now = new Date(await this.#checkWake("tick", "liveness"));
     const downtimeMs = d.host!.downtimeMs(last, now.getTime());
     const g = livenessGate(last, claim.run_id !== null, now, d.cfg.liveness_hours, downtimeMs);
     // Spec 023: a waiting claim is not stalled, before or after its reset: each tick starts it or it is queued for a slot, and starting it leaves `waiting`.
-    if (g.ok || !expirable(claim) || claim.state.stage === "waiting") return false;
+    if (g.ok || !expirable(claim) || claim.state.stage === "waiting" || this.#restart.restricted) return false;
     await this.#expire(claim, last, downtimeMs, now);
     return true;
   }
@@ -539,15 +700,18 @@ export class Scheduler {
     return false;
   }
 
-  /**
-   * AC-15 from the record marked `resuming`; each step is guarded, so a resume a crash interrupted is finished here
-   * with one claim and one `answered` line. The chain's first step applies the `answered` event.
-   */
   /** Open bot issues raised by the findings filer for a missing App permission (spec 014 AC-8), refreshed each tick. */
   #capabilityIssues = new Set<number>();
-  /** Only a capability question on a capability issue takes the closing path; any other question there resumes as usual. */
+  /**
+   * Spec 303 AC-1: the closing path is only for the question a capability issue's first stage asks before the chain has
+   * produced anything: an unmarked capability question from the spec stage with no pull request and no answer not yet
+   * merged. Any other answer resumes the chain. `state.specProblem` is not read: every capability issue has one from
+   * its first claim.
+   */
   #capabilityAnswer(rec: PausedRecord): boolean {
-    return this.#capabilityIssues.has(rec.issue) && rec.question.kind === "capability";
+    const { pr, parkedPr, pendingAnswer } = rec.state;
+    return this.#capabilityIssues.has(rec.issue) && rec.question.kind === "capability" && rec.question.protected_change !== true
+      && rec.asking_stage === "spec" && !pr && !parkedPr && !pendingAnswer;
   }
 
   /**
@@ -582,6 +746,10 @@ export class Scheduler {
     d.serviceLog.write({ kind: "capability-answered", issue: rec.issue, question_id: questionId });
   }
 
+  /**
+   * AC-15 from the record marked `resuming`; each step is guarded, so a resume a crash interrupted is finished here
+   * with one claim and one `answered` line. The chain's first step applies the `answered` event.
+   */
   async #resume(rec: PausedRecord, info: TickInfo): Promise<void> {
     const d = this.#deps;
     if (rec.question_comment_id === null || rec.answer === null || rec.reply_comment_id === null) throw new Error("resuming record without its question or reply");
@@ -624,10 +792,11 @@ export class Scheduler {
    * records `block.ended` and writes `ended` when it first holds. A record that has ended becomes a claim again, with an
    * `unblocked` event for the chain's first step, when a slot is free (a blocked chain holds none).
    */
-  async #handleBlocked(slots: number, open: Set<number> | null, info: TickInfo): Promise<void> {
+  async #handleBlocked(slots: number, open: Set<number> | null, removed: Set<number>, info: TickInfo): Promise<void> {
     const d = this.#deps;
     for (const rec of await listBlocked(d.paths)) {
-      if (this.#active.has(rec.issue) || this.#stopping) continue;
+      // Spec 346: a chain a step of this tick blocked waits for a later tick.
+      if (this.#active.has(rec.issue) || removed.has(rec.issue) || this.#stopping || this.#restart.draining) continue;
       try {
         const existing = await readClaim(d.paths, rec.issue);
         // A crash between the resume's claim write and the record's removal: the resume is complete.
@@ -656,7 +825,8 @@ export class Scheduler {
         }
         // Spec 229 AC-4: the claim follows when a slot is free.
         const heldNow = new Set([...(await listClaims(d.paths)).map((c) => c.issue), ...this.#active.keys()]).size + this.#activeStanding.size;
-        if (heldNow >= slots) continue;
+        this.#advanceRestart();
+        if (heldNow >= slots || this.#restart.draining) continue;
         const head = execFileSync("git", ["rev-parse", "origin/main"], { cwd: d.repoDir, encoding: "utf8" }).trim();
         const by = cur.ended?.by;
         const now = d.now().toISOString();
@@ -736,8 +906,9 @@ export class Scheduler {
   }
 
   /** Spec 100 AC-3: what a paused tick does: the notice if due, the usage prune and the volume sweep; nothing else. */
-  async #pausedTick(info: TickInfo, flushed = false): Promise<TickInfo> {
+  async #pausedTick(info: TickInfo, steps: TickSteps, flushed = false): Promise<TickInfo> {
     const d = this.#deps;
+    steps.enter("host-paused");
     await d.host!.noticeIfDue().catch((e) => info.errors.push(`host notice: ${(e as Error).message}`));
     if (!flushed) await this.#flushNotices();
     await pruneUsage(d.paths, d.now()).catch((e) => info.errors.push(`prune: ${(e as Error).message}`));
@@ -772,10 +943,11 @@ export class Scheduler {
   }
 
   async tick(): Promise<TickInfo> {
-    if (this.#ticking) return { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: ["tick already in progress"], restartPending: this.#restartPending };
+    if (this.#ticking) return { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: ["tick already in progress"], restartPending: this.#restart.draining };
     this.#ticking = true;
     const d = this.#deps;
-    const info: TickInfo = { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: [], restartPending: this.#restartPending };
+    const info: TickInfo = { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: [], restartPending: this.#restart.draining };
+    const steps = new TickSteps(d.monotonic);
     try {
       // Spec 114 AC-2: the host state is read first, then the state volume's room, before anything that writes.
       const host = d.host!;
@@ -790,7 +962,7 @@ export class Scheduler {
       }
       if (stateFree && underWriteFloor(stateFree)) {
         if (!host.paused) await host.pauseFor("ENOSPC", `state volume under the write floor: ${d.paths.root} has ${Math.floor(stateFree.bytes / 2 ** 20)} MiB free and ${stateFree.inodes ?? "unknown"} free inodes (floor ${STATE_WRITE_FLOOR_BYTES / 2 ** 20} MiB, ${STATE_WRITE_FLOOR_INODES} inodes)`);
-        return await this.#pausedTick(info);
+        return await this.#pausedTick(info, steps);
       }
       const slots = d.parameters ? Number((await d.parameters.read('slots')).value) : d.cfg.slots;
       if(!existsSync(d.paths.eventsBackfilled))await backfillEvents(d.paths,rec=>d.serviceLog.write(rec));
@@ -798,29 +970,32 @@ export class Scheduler {
       await this.#sample();
       if(d.registry && d.parameters)await this.#initializeAgents();
       // Spec 100 AC-3, AC-4: a paused host waits; the tick that finds the probe passing goes on with its ordinary work.
-      if (host.paused && !(await host.probeIfDue())) return await this.#pausedTick(info);
+      if (host.paused && !(await host.probeIfDue())) return await this.#pausedTick(info, steps);
       await this.#flushNotices();
       const token = await readToken(d.paths).catch(() => null);
       if (token && new Date(token.expires_at).getTime() - d.now().getTime() < TOKEN_REFRESH_MARGIN_MS) await this.#refreshToken();
+      steps.enter("fetch");
       let mainMoved = false;
       let fresh = false;
+      let update: FastForward | null = null;
       try {
         await d.fetchOrigin();
         const ff = await d.fastForward();
         fresh = true;
         mainMoved = ff.moved;
-        if (ff.moved && schedulerChanged(ff.changedPaths)) {
-          this.#restartPending = true;
-          info.restartPending = true;
-          // Spec 104 AC-1: from here no claim is resumed, so the next process counts this interval as downtime.
-          await host.markRestartPending().catch((e) => d.log({ kind: "error", error: `host restart pending: ${(e as Error).message}` }));
-        }
+        if (ff.moved && schedulerChanged(ff.changedPaths)) update = ff;
       } catch (e) {
         info.errors.push(`freshness: ${(e as Error).message}`);
         // Spec 100 AC-2: a transient freshness failure with a failing host probe pauses the scheduler before any claim is read.
         const cause = transientCause(e);
-        if (cause !== null && (await host.onTransient(cause, (e as Error).message))) return await this.#pausedTick(info, true);
+        if (cause !== null && (await host.onTransient(cause, (e as Error).message))) return await this.#pausedTick(info, steps, true);
       }
+      // Spec 345 AC-2, AC-6: the update joins the batch at once, and its urgency is then read; a drain needs no reading.
+      if (update) {
+        this.#restart.observe(update.after ?? null);
+        if (!this.#restart.draining) this.#restart.promote(await classifyUpdate(update.commits, { gh: d.gh, label: d.cfg.labels.stops_pipeline }));
+      }
+      steps.enter("children");
       // Spec 031 AC-3: the first tick after start and every move of main; a failure waits for the next move, never stops the tick.
       if (fresh && (this.#firstTick || mainMoved)) {
         this.#firstTick = false;
@@ -841,6 +1016,7 @@ export class Scheduler {
           d.serviceLog.write({ kind: "children-scan-failed", error });
         }
       }
+      steps.enter("merges");
       // Spec 253 AC-5: merges made outside a chain, on a new head of origin/main; never stops the tick.
       if (fresh) await watchMerges({
         paths: d.paths, gh: d.gh, now: d.now, botLogin: d.botLogin, log: (rec) => d.serviceLog.write(rec),
@@ -852,10 +1028,12 @@ export class Scheduler {
         const sha=execFileSync('git',['rev-parse','origin/main'],{cwd:d.repoDir,encoding:'utf8'}).trim();
         await watchMainChecks(d.gh,d.paths,d.registry,sha,mainWatchedChecks(d.cfg),d.now());
       }catch(e){info.errors.push(`main checks: ${(e as Error).message}`);}
+      steps.enter("sweep");
       await pruneUsage(d.paths, d.now()).catch((e) => info.errors.push(`prune: ${(e as Error).message}`));
       // Spec 064 AC-1, AC-2: the scheduler's own sweep of the temp and state volumes; a failure never stops the tick.
       await this.#sweep(info);
 
+      steps.enter("credentials");
       // Spec 072 AC-3: at most hourly, the first time on the first tick; a failure is logged and never stops the tick.
       if (d.plainFiles && (this.#plainFilesCheckedAt === null || d.now().getTime() - this.#plainFilesCheckedAt >= 3_600_000)) {
         const first = this.#plainFilesCheckedAt === null;
@@ -874,6 +1052,7 @@ export class Scheduler {
         }
       }
 
+      steps.enter("claims");
       if(d.telegram)await this.#serializeQuestions(async()=>this.telegramAnswers.auditLateIssueReplies((await listClaims(d.paths)).map(c=>c.issue))).catch(()=>d.log({kind:'telegram-issue-audit-failed'}));
       // Step 2 owns the claims of paused issues (a crash mid-pause or mid-resume); a claim carrying pending work is the driver's.
       const pausedIssues = new Set((await listPaused(d.paths)).map((r) => r.issue));
@@ -882,19 +1061,23 @@ export class Scheduler {
         const claim = await readClaim(d.paths, rec.issue);
         if (claim && !this.#active.has(rec.issue) && claim.pendingEvent?.type !== "unblocked") await removeClaim(d.paths, rec.issue);
       }
-      // Spec 104 AC-3: with a restart pending no claim is resumed (below), so none is judged stalled; the next process
-      // counts the interval as downtime (AC-2).
-      if (!this.#restartPending) for (const claim of await listClaims(d.paths)) {
+      // Spec 104 AC-3, spec 345 AC-7: in either drain a claim may be held back from resuming, so none is judged stalled;
+      // the next process counts the interval as downtime (spec 104 AC-2). Batching restricts nothing.
+      this.#advanceRestart();
+      await this.#restartMark;
+      for (const claim of await listClaims(d.paths)) {
+        if (this.#restart.restricted) break;
         if (this.#active.has(claim.issue) || pausedIssues.has(claim.issue) || carriesPending(claim)) continue;
         if (await this.#liveness(claim, info.errors)) info.released.push(claim.issue);
       }
-      // A pending self-update stops resuming and claiming, like a stop, so the restart is not held up by new chains;
-      // active chains stop at their next stage boundary (spec 170).
-      if (this.#stopping || this.#restartPending) return info;
+      // The full drain stops resuming and claiming, like a stop, so the restart is not held up by new chains; active
+      // chains stop at their next stage boundary (spec 170, spec 345 AC-5).
+      this.#advanceRestart();
+      if (this.#stopping || this.#restart.draining) return info;
       this.#answerAwaitsSlot = false;
 
-      // Claims that may start, in listing order; chain errors are handed out first, whatever the slots.
-      const startable: Claim[] = [];
+      // Claims a step may run on, in listing order; chain errors are handed out first, whatever the slots.
+      const listedClaims: Claim[] = [];
       // A claim carrying an answered event is a resume a crash interrupted after the paused record went (spec 016 AC-1).
       const answeredClaims: Claim[] = [];
       for (const claim of await listClaims(d.paths)) {
@@ -912,31 +1095,42 @@ export class Scheduler {
           continue;
         }
         // Spec 015 AC-5: a claim in a transient outage waits for its retry time, like a postponed one (and holds its slot).
-        if (claim.outage && new Date(claim.outage.retry_at) > d.now()) continue;
-        if (!(claim.state.stage === "waiting" && claim.state.postponedUntil && new Date(claim.state.postponedUntil) > d.now())) (claim.pendingEvent?.type === "answered" ? answeredClaims : startable).push(claim);
+        if (inOutage(claim, d.now())) continue;
+        // Spec 345 AC-4: a claim the serving drain holds back takes no running slot from the ones behind it.
+        if (!this.#restart.admits(claim)) continue;
+        if (!postponed(claim, d.now())) (claim.pendingEvent?.type === "answered" ? answeredClaims : listedClaims).push(claim);
       }
+
+      // Spec 346: the verify and merge claims take their step here, before any running slot is granted.
+      const { startable, removed } = await this.#stepSlotFree(listedClaims);
+      // A stop or a host pause that came during a step grants nothing more.
+      if (this.#stopping || d.host!.paused) return info;
 
       let issues: Awaited<ReturnType<typeof d.gh.listOpenIssues>> | null = null;
       let listed = false;
       const openIssues = async () => {
         if (listed) return issues;
         listed = true;
+        const caller = steps.enter("listing");
         try {
           issues = await d.gh.listOpenIssues();
           if (d.console) d.console.view.issues = new Map(issues.map((i) => [i.number, { title: i.title, class: i.labels.find((l) => l.startsWith("class:"))?.slice(6) ?? "" }]));
         } catch (e) {
           info.errors.push((e as Error).message);
+        } finally {
+          steps.enter(caller);
         }
         return issues;
       };
 
+      steps.enter("paused");
       // Spec 016 AC-1 to AC-3 (spec 006 AC-15): an answered question takes a free running slot before anything else.
       const paused = await listPaused(d.paths);
       if (paused.length && (await openIssues())) {
         const open = new Set(issues!.map((i) => i.number));
         this.#capabilityIssues = new Set(issues!.filter((i) => isCapabilityIssue(i, d.botLogin)).map((i) => i.number));
         for (const rec of paused) {
-          if (this.#active.has(rec.issue) || this.#stopping) continue;
+          if (this.#active.has(rec.issue) || this.#stopping || this.#restart.draining) continue;
           try {
             await this.#handlePaused(rec, open.has(rec.issue), this.active < slots, info);
           } catch (e) {
@@ -945,15 +1139,18 @@ export class Scheduler {
         }
       }
 
+      steps.enter("claim");
       // Like an answered paused issue, outside the turns below.
       for (const claim of answeredClaims) { if (this.active < slots && !this.#stopping) this.#start(claim); else this.#answerAwaitsSlot = true; }
 
+      steps.enter("blocked");
       // Spec 060 AC-7: after answered resumes, before standing agents and new claims.
       if (fresh && (await listBlocked(d.paths)).length) {
         const open = await openIssues();
-        await this.#handleBlocked(slots, open ? new Set(open.map((i) => i.number)) : null, info);
+        await this.#handleBlocked(slots, open ? new Set(open.map((i) => i.number)) : null, removed, info);
       }
 
+      steps.enter("claims");
       // Spec 009: every claim on disk of an issue not paused holds a slot against new claims, and so does a chain
       // still running in this process after a pause removed its claim file.
       const stillPaused = new Set((await listPaused(d.paths)).map((r) => r.issue));
@@ -961,15 +1158,18 @@ export class Scheduler {
       let held = new Set([...(await listClaims(d.paths)).filter((c) => !stillPaused.has(c.issue) && !blockedIssues.includes(c.issue)).map((c) => c.issue), ...this.#active.keys()]).size;
       info.held = held;
 
+      steps.enter("aws");
       // Spec 022: the identity, the due pull and the forecast, after the resumes and before the standing agents; a failure never stops the tick.
       if (d.aws) info.aws = await awsTick({ ...d.aws, emitEvent: d.emitEvent }).catch((e) => { info.errors.push(`aws: ${(e as Error).message}`); return { off: (e as Error).message }; });
 
+      steps.enter("firmware");
       // Spec 070 AC-8 to AC-10: the releases, the HIL results and promotion; a failure never stops the tick.
       if (d.cfg.firmware) {
         const firmware = await releaseTick({ cfg: d.cfg.firmware, paths: d.paths, gh: d.gh, repoDir: d.repoDir, now: d.now, log: (rec) => d.serviceLog.write(rec), fetchOrigin: d.fetchOrigin, parameters: d.parameters, telegram: d.telegram ?? null }, info.errors);
         if (firmware) info.firmware = firmware;
       }
 
+      steps.enter("standing");
       const dueStanding: { def: StandingDefinition; state: NonNullable<Awaited<ReturnType<typeof readAgentState>>> }[] = [];
       if (d.registry && d.parameters) {
         // Spec 178 AC-2: each read has its own catch; a file torn since the tick's start skips its agent too.
@@ -997,13 +1197,24 @@ export class Scheduler {
         }
       }
       const grantStanding = async (): Promise<boolean> => {
+        steps.enter("standing");
         for (let next = dueStanding.shift(); next; next = dueStanding.shift()) {
           const { def, state } = next;
           if (state.running && (await Promise.all(runningUnits(state.running.run_id).map((u) => d.unitActive(u)))).some(Boolean)) continue;
+          this.#advanceRestart();
+          if (!this.#restart.admitsNew) return false;
           d.inhibitor.acquire(`standing ${def.name}`);
           const p = (d.runStanding ?? runStandingAgent)({ ...d, parameters: d.parameters! }, def, state)
             .catch((e) => d.log({ kind: "standing-error", agent: def.name, error: String(e) }))
-            .finally(() => { this.#activeStanding.delete(def.name); this.#sampleLater(); if (this.active === 0) { d.inhibitor.release(); if (this.#restartPending && !this.#ticking) d.requestRestart(); } });
+            .finally(async () => {
+              this.#finishing.add(def.name);
+              this.#advanceRestart();
+              await this.#restartMark;
+              this.#finishing.delete(def.name);
+              this.#activeStanding.delete(def.name);
+              this.#sampleLater();
+              if (this.active === 0) { d.inhibitor.release(); this.#requestRestart(); }
+            });
           this.#activeStanding.set(def.name, p);
           this.#sampleLater();
           info.standing.push(def.name);
@@ -1016,8 +1227,7 @@ export class Scheduler {
       let ranked: Awaited<ReturnType<typeof d.gh.listOpenIssues>> | null = null;
       let specProblems = new Map<number, string>();
       let designProblems = new Map<number, string>();
-      const shortlist = async () => {
-        if (ranked) return ranked;
+      const computeShortlist = async () => {
         if (!(await openIssues())) return (ranked = []);
         // AC-13: the shortlist treats an issue with a paused record as claimed.
         const claimed = new Set([...(await listClaims(d.paths)).map((c) => c.issue), ...(await listPaused(d.paths)).map((r) => r.issue), ...(await listBlocked(d.paths)).map((r) => r.issue)]);
@@ -1036,27 +1246,45 @@ export class Scheduler {
             info.errors.push(`relabel ${issue.number}: ${(e as Error).message}`);
           }
         }
-        if (d.cfg.firmware) ctx.firmwareHold = await firmwareHold(d.paths, d.gh, d.cfg.firmware.paths);
+        if (d.cfg.firmware) ctx.firmwareHold = await firmwareHold(d.paths, d.gh, d.cfg.firmware.paths, [d.cfg.app.bot_login, d.cfg.maintainer]);
+        const read = new Set<number>();
+        if (!(await this.#readForAuthority(issues!, ctx, read, info.errors))) return (ranked = []);
         const sel = selectEligible(issues!, ctx);
         specProblems = sel.specProblems;
         designProblems = sel.designProblems;
         info.eligible = sel.eligible.length;
         const share = d.parameters ? Number((await d.parameters.read('system_work_share')).value) : 0.75;
-        ranked = rankIssues(sel.eligible, rankLabels(d.cfg), await recentMerges(d.paths, d.now(), 14, this.#skipReports), share, (i) => classifyWork(i, ctx.readSpec));
-        if (d.console) d.console.view.next = ranked.slice(0, 3).map((i) => i.number);
-        await this.#recordEligible(ranked, sel.eligible, claimed, (i) => classifyWork(i, ctx.readSpec));
-        return ranked;
+        const order = rankIssues(sel.eligible, rankLabels(d.cfg), await recentMerges(d.paths, d.now(), 14, this.#skipReports), share, (i) => classifyWork(i, ctx.readSpec));
+        if (!(await this.#recordEligible(order, sel.eligible, claimed, (i) => classifyWork(i, ctx.readSpec), read, info.errors))) return (ranked = []);
+        if (d.console) d.console.view.next = order.slice(0, 3).map((i) => i.number);
+        return (ranked = order);
+      };
+      const shortlist = async () => {
+        if (ranked) return ranked;
+        const caller = steps.enter("shortlist");
+        try {
+          return await computeShortlist();
+        } finally {
+          steps.enter(caller);
+        }
       };
       const grantChain = async (): Promise<boolean> => {
-        const claim = startable.shift();
-        if (claim) {
+        steps.enter("claim");
+        // The drain may have begun since the claims were listed.
+        for (let claim = startable.shift(); claim; claim = startable.shift()) {
+          this.#advanceRestart();
+          if (!this.#restart.admits(claim)) continue;
           this.#start(claim);
           return true;
         }
+        this.#advanceRestart();
+        if (!this.#restart.admitsNew) return false;
         if (held + this.#activeStanding.size >= slots) return false;
         for (let issue = (await shortlist()).shift(); issue; issue = ranked!.shift()) {
           // Re-checked per issue: a claim that failed after its claim file was written still holds its slot.
           if (this.#stopping || held + this.#activeStanding.size >= slots) return false;
+          // Spec 346: an issue whose claim a step of this tick ended, paused or blocked is not claimed in the same tick.
+          if (removed.has(issue.number)) continue;
           try {
             // Claim file before the label: a failure in between leaves a claim without in-progress, which the
             // next tick's stale-claim check drops (GitHub wins), never an in-progress label with no claim file.
@@ -1073,6 +1301,9 @@ export class Scheduler {
                 d.serviceLog.write({ kind: "chain-errors-forgiven", issue: issue.number, forgiven: f.forgiven });
               }
             }
+            // Spec 345 AC-4: the reads above may have outlasted the batch.
+            this.#advanceRestart();
+            if (!this.#restart.admitsNew) return false;
             const state = initialChainState(issue.number, specProblems.get(issue.number) ?? null, ledger, designProblems.get(issue.number) ?? null);
             const c: Claim = {
               issue: issue.number, state, worktree: wt.path,
@@ -1106,52 +1337,80 @@ export class Scheduler {
       }
       return info;
     } finally {
+      steps.enter("end");
+      // Spec 345 AC-3: idleness and the clock are judged again once the tick's grants are done.
+      this.#advanceRestart();
+      await this.#restartMark;
+      info.restartPending = this.#restart.draining;
+      const batch = this.#restart.snapshot();
+      if (batch) info.restart = batch;
       this.#ticking = false;
-      // Spec 013 AC-10: the quota book's limits and what waits on them, when there are any.
-      const quota = await quotaSummary(d.paths, d.now()).catch(() => null);
-      await d.host!.markSeen().catch((e) => d.log({ kind: "error", error: `host seen: ${(e as Error).message}` }));
-      const hostSummary = d.host!.summary();
-      // Spec 051 AC-3: the console's snapshot, after the tick's work; a failure is logged by the pusher and never waits on anything.
-      if (d.console) void d.console.pusher.tick().catch(() => {});
-      // Spec 070 AC-7, AC-11: after the tick's reads, so a change they made is told now.
-      if (d.cfg.firmware) {
-        info.board = await boardTick({ paths: d.paths, repo: d.cfg.repo, now: d.now, telegram: d.telegram ?? null, log: (rec) => d.serviceLog.write(rec) })
-          .catch((e: Error) => { info.errors.push(`board: ${e.message}`); return undefined; });
+      try {
+        // Spec 013 AC-10: the quota book's limits and what waits on them, when there are any.
+        const quota = await quotaSummary(d.paths, d.now()).catch(() => null);
+        await d.host!.markSeen().catch((e) => d.log({ kind: "error", error: `host seen: ${(e as Error).message}` }));
+        const hostSummary = d.host!.summary();
+        // Spec 051 AC-3: the console's snapshot, after the tick's work; a failure is logged by the pusher and never waits on anything.
+        if (d.console) {
+          void d.console.pusher.tick().catch(() => {});
+          // Spec 343 AC-7: a due push queues its snapshot build as a microtask, which holds the process. One turn of the
+          // event loop runs it while the step timer is still on; the push's requests are not waited for.
+          await setImmediate();
+        }
+        // Spec 070 AC-7, AC-11: after the tick's reads, so a change they made is told now.
+        if (d.cfg.firmware) {
+          info.board = await boardTick({ paths: d.paths, repo: d.cfg.repo, now: d.now, notifier: d.notifier, log: (rec) => d.serviceLog.write(rec) })
+            .catch((e: Error) => { info.errors.push(`board: ${e.message}`); return undefined; });
+        }
+        d.serviceLog.tick({ ...info, active: [...this.#active.keys()], ...(quota ? { quota } : {}), ...(hostSummary ? { host: hostSummary } : {}) });
+      } finally {
+        steps.end();
+        this.#slowSteps = steps.slowest();
       }
-      d.serviceLog.tick({ ...info, active: [...this.#active.keys()], ...(quota ? { quota } : {}), ...(hostSummary ? { host: hostSummary } : {}) });
-      if (this.#restartPending && this.active === 0) d.requestRestart();
+      this.#requestRestart();
     }
+  }
+
+  /**
+   * Spec 164: compares the clocks with the references and reports a suspend; returns the wall reading.
+   * At a span's end ("tick", "sleep") the references move, to start the next span. The liveness check
+   * (spec 336) moves them only when it reports, so that the check after the tick still measures the whole tick.
+   */
+  async #checkWake(during: "tick" | "sleep", at: "span-end" | "liveness" = "span-end"): Promise<number> {
+    const d = this.#deps;
+    const last = this.#references;
+    if (!last) return d.now().getTime();
+    const wall = d.now().getTime();
+    const mono = d.monotonic();
+    const sleptMs = wall - last.wall - (mono - last.mono);
+    const suspended = sleptMs > d.cfg.poll_interval_s * 1000;
+    // The references move before any await.
+    if (suspended || at === "span-end") this.#references = { wall, mono };
+    if (!suspended) return wall;
+    d.serviceLog.write({ kind: "resumed", slept_ms: sleptMs, during });
+    await d.host!.recordSleep(sleptMs).catch((e) => d.log({ kind: "error", error: `host sleep: ${(e as Error).message}` }));
+    await this.#refreshToken();
+    return wall;
   }
 
   async run(): Promise<void> {
     const d = this.#deps;
     const intervalMs = d.cfg.poll_interval_s * 1000;
-    let lastWall = d.now().getTime();
-    let lastMono = d.monotonic();
-    // Spec 164: a check ends one span (the tick or the sleep) and starts the next; the references move before any await.
-    const check = async (during: "tick" | "sleep"): Promise<void> => {
-      const wall = d.now().getTime();
-      const mono = d.monotonic();
-      const sleptMs = wall - lastWall - (mono - lastMono);
-      lastWall = wall;
-      lastMono = mono;
-      if (sleptMs <= intervalMs) return;
-      d.serviceLog.write({ kind: "resumed", slept_ms: sleptMs, during });
-      await d.host!.recordSleep(sleptMs).catch((e) => d.log({ kind: "error", error: `host sleep: ${(e as Error).message}` }));
-      await this.#refreshToken();
-    };
+    this.#references = { wall: d.now().getTime(), mono: d.monotonic() };
     while (!this.#stopping) {
       const startedAt = d.now();
       const monoStart = d.monotonic();
+      this.#slowSteps = [];
       await this.tick().catch((e) => d.log({ kind: "error", error: (e as Error).message }));
       const ranMs = d.monotonic() - monoStart;
-      if (ranMs > intervalMs) d.serviceLog.write({ kind: "tick-overran", ms: ranMs, started_at: startedAt.toISOString() });
-      await check("tick");
+      if (ranMs > intervalMs) d.serviceLog.write({ kind: "tick-overran", ms: ranMs, started_at: startedAt.toISOString(), ...(this.#slowSteps.length ? { steps: this.#slowSteps } : {}) });
+      await this.#checkWake("tick");
       if(!this.#wakeRequested)await Promise.race([d.sleep(intervalMs),new Promise<void>(r=>{this.#wakeSleep=r;})]);
       this.#wakeSleep=null;
       this.#wakeRequested=false;
-      await check("sleep");
+      await this.#checkWake("sleep");
     }
+    this.#references = null;
     await Promise.allSettled([...this.#active.values(),...this.#activeStanding.values()]);
     d.inhibitor.release();
     // Spec 162 AC-2: a failed save leaves the next start reading `unclean`, which overstates rather than hides an end.

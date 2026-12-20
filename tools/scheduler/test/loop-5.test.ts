@@ -6,7 +6,7 @@ import { initialChainState } from "../src/chain/machine.ts";
 import { listPaused, writePaused } from "../src/state/paused.ts";
 import type { Claim } from "../src/state/claims.ts";
 import { git } from "./helpers/repo-pair.ts";
-import { issue, routes, setup, ME, BOT_LOGIN, comment, pausedState, record, waiting, firstStep, settled, labelCalls, type Harness, FUTURE, PAST, writeWaiting, rmClaim, holdingDrive, grantLog, readyClaim, withStanding, answeredRoutes } from "./helpers/loop-harness.ts";
+import { issue, routes, setup, ME, BOT_LOGIN, comment, pausedState, record, waiting, firstStep, settled, labelCalls, type Harness, FUTURE, PAST, writeWaiting, rmClaim, holdingDrive, grantLog, readyClaim, prClaim, withStanding, answeredRoutes } from "./helpers/loop-harness.ts";
 
 describe("Scheduler.tick: a postponed chain holds its slot (spec 009)", () => {
   it("claims nothing while a waiting claim holds the only slot, and starts the chain once postponedUntil passes (AC-1)", async () => {
@@ -32,7 +32,7 @@ describe("Scheduler.tick: a postponed chain holds its slot (spec 009)", () => {
     const { st, drive } = holdingDrive();
     const shortlist: unknown[] = [];
     const h = await setup(routes(shortlist), 2, drive);
-    await writeClaim(h.paths, { issue: 3, state: { ...initialChainState(3), stage: "verify" }, worktree: join(h.pair.worktrees, "issue-3"), started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null });
+    await writeClaim(h.paths, { issue: 3, state: { ...initialChainState(3), stage: "implement" }, worktree: join(h.pair.worktrees, "issue-3"), started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null });
     await h.s.tick();
     await writeWaiting(h, 7, FUTURE);
     shortlist.push(issue(1), issue(2));
@@ -141,7 +141,7 @@ describe("Scheduler.tick: a waiting claim is not stalled (spec 023)", () => {
   it("keeps a claim queued behind a full slot past the window, and starts it when the slot frees (AC-3, the #17 incident)", async () => {
     const { st, drive } = holdingDrive();
     const h = await setup(routes([issue(1)]), 1, drive);
-    await writeClaim(h.paths, { issue: 3, state: { ...initialChainState(3), stage: "verify" }, worktree: join(h.pair.worktrees, "issue-3"), started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null });
+    await writeClaim(h.paths, { issue: 3, state: { ...initialChainState(3), stage: "implement" }, worktree: join(h.pair.worktrees, "issue-3"), started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null });
     await h.s.tick();
     expect(st.started).toEqual([3]);
     await waitingClaim(h, 7, "2026-10-12T12:05:00Z", "2026-10-12T12:00:00Z");
@@ -353,4 +353,24 @@ describe("Scheduler.tick: fair slot scheduling (spec 016)", () => {
     await log2.release("standing", h2.s);
     await log2.release("chain:1", h2.s);
   }, 30_000);
+
+  it("a verify claim's step counts no grant and keeps its held place (spec 346 AC-4)", async () => {
+    const log = grantLog();
+    const pending = { method: "GET", path: /^\/repos\/o\/r\/commits\/[0-9a-f]+\/check-runs$/, reply: () => ({ body: { total_count: 1, check_runs: [{ id: 1, name: "test", status: "in_progress", conclusion: null }] } }) };
+    const h = await setup([pending, ...routes([issue(1)])], 1, log.drive);
+    await withStanding(h, log);
+    await prClaim(h, 3);
+    await readyClaim(h, 5);
+    // the pass steps the verify claim before each grant; the turns stay standing, chain, standing, chain
+    for (let i = 0; i < 4; i++) {
+      const t = await h.s.tick();
+      await settled(h.s, 1);
+      expect(t.held).toBe(2);
+      expect(t.claimed).toEqual([]);
+      await log.release(log.grants[log.grants.length - 1]!, h.s);
+    }
+    expect(log.grants).toEqual(["standing", "chain:5", "standing", "chain:5"]);
+    expect((await readClaim(h.paths, 3))?.state.stage).toBe("verify");
+    expect(labelCalls(h.gh, 1)).toEqual([]);
+  }, 60_000);
 });

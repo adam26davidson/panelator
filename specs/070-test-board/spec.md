@@ -88,6 +88,8 @@ today.
 
 ## 2. Out of scope
 
+> Amended by [285-board-alert-through-the-notifier](../285-board-alert-through-the-notifier/spec.md) AC-1: the board's message of AC-7 goes through the Notifier and no longer over the Telegram channel directly; the promotion message of AC-10 is still sent directly.
+
 - **The firmware side** (ADR 0013): the HIL workflow under
   `.github/workflows/`, the serial harness that flashes the board, the HIL
   suite (product-spec 13: provision, claim, push a screen, see the frame),
@@ -124,7 +126,7 @@ the one test board, with its state in `board.json` (AC-4).
 
 **Configuration**
 
-- AC-1. **Firmware handling is configured, and off without its block.**
+- AC-1. Amended by [291-firmware-paths-match-the-hil-workflow](../291-firmware-paths-match-the-hil-workflow/spec.md) AC-1: the `firmware` block of `agents/scheduler.yaml` carries the five path globs of the HIL workflow's triggers as `paths`, not the default, and a test keeps the two lists equal. **Firmware handling is configured, and off without its block.**
   The scheduler configuration gains an optional `firmware` block: `paths`
   (globs, default `["firmware/**"]`), `hil_check` (check run name, default
   `hil`), `hil_workflow` (workflow file name under `.github/workflows/`,
@@ -164,7 +166,7 @@ the one test board, with its state in `board.json` (AC-4).
   read of the HIL check is a `ci.check` event (spec 026 AC-2) and each HIL
   result read is one `hil.result` event whose payload is the result without
   `log`.
-- AC-3. Amended by [125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md) AC-1 and AC-2: the condition carries source: "gate", and such a block is not resumed by age. **A firmware PR without the HIL workflow waits for `main` to gain
+- AC-3. Amended by [293-firmware-pr-behind-main-rebases-for-the-hil-workflow](../293-firmware-pr-behind-main-rebases-for-the-hil-workflow/spec.md) AC-3: a head that lacks the workflow while `main` has it and the branch was cut before `main` gained it is rebased onto `main` and verified again, not blocked. Amended by [125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md) AC-1 and AC-2: the condition carries source: "gate", and such a block is not resumed by age. **A firmware PR without the HIL workflow waits for `main` to gain
   one.** Given firmware on and a chain reaching verify with a firmware PR
   whose head has no file `.github/workflows/<firmware.hil_workflow>`, then
   the chain blocks (spec 060 AC-4) with condition `{ kind: "paths", paths:
@@ -178,7 +180,7 @@ the one test board, with its state in `board.json` (AC-4).
 
 **The board** (design section 5, section 3 item 3)
 
-- AC-4. **The board has a state that only the maintainer clears from
+- AC-4. Amended by [295-board-follows-hil-results-in-completion-order](../295-board-follows-hil-results-in-completion-order/spec.md) AC-1: `board.json` carries `as_of`, the time of the observation its status rests on, and a result whose run completed no later than it leaves the board unchanged, while one that shows the present status moves only `as_of`. **The board has a state that only the maintainer clears from
   bricked.** `board.json` in the state directory validates against
   `schemas/scheduler/board-state.json`: `{ status: "ok" | "absent" |
   "bricked" | "unknown", since, reason, check_run_id, pr, confirmed_at,
@@ -194,7 +196,7 @@ the one test board, with its state in `board.json` (AC-4).
   `bricked` result, a `pass` result, an `absent` result, and a request of
   every kind in `agents/actions.yaml` by a standing agent leave `bricked` in
   place.
-- AC-5. **A bricked or absent board pauses firmware work.** Given a chain at
+- AC-5. Amended by [297-outside-pr-holds-no-issue-and-no-number](../297-outside-pr-holds-no-issue-and-no-number/spec.md) AC-2: an open firmware PR keeps its issue off the shortlist only when the App or the maintainer opened it from a branch of this repository. Amended by [295-board-follows-hil-results-in-completion-order](../295-board-follows-hil-results-in-completion-order/spec.md) AC-4 and AC-5: a `bricked` or `absent` result that is too old to change the board does not block the chain and has its run re-run, and a `bricked` result counts in `board_bricks` only when applying it changed the board from `ok` or `unknown` to `bricked`. **A bricked or absent board pauses firmware work.** Given a chain at
   verify whose HIL result is `bricked` or `absent`, or whose firmware PR
   reaches verify while `board.json` is `bricked` or `absent`, then the chain
   blocks (spec 060 AC-4) with condition `{ kind: "board", main_sha }`, its
@@ -226,7 +228,7 @@ the one test board, with its state in `board.json` (AC-4).
   standing agents) before verify. The re-run's result is read as AC-2 says;
   a second `bricked` result counts as AC-5 says. `schemas/scheduler/blocked.json`
   gains the `board` condition (`{ kind: "board", main_sha }`).
-- AC-7. **The maintainer is told, once per change, with the steps.** Given
+- AC-7. Amended by [285-board-alert-through-the-notifier](../285-board-alert-through-the-notifier/spec.md) AC-1 and AC-3: the message and its reminder are one notification each through the Notifier (gate `firmware`, label `board-<status>`), which sends or queues it, writes the service-log line and records the contact event; nothing is sent over the channel directly and no `board-alert` line is written. **The maintainer is told, once per change, with the steps.** Given
   `board.json` changes to `bricked` or `absent`, then the scheduler sends one
   message over the Telegram channel of spec 007 (`sendReply` with no reply
   target) when the channel is configured, and in every case writes the same
@@ -259,7 +261,7 @@ the one test board, with its state in `board.json` (AC-4).
   `hil: null`, is never promoted, and is named once in the service log as
   `{ kind: "firmware-release-off-main", tag }`. A release recorded as stable
   when first seen (published as stable by hand) is recorded, never edited.
-- AC-9. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-5: a soak's `resets` is the largest count read for the release's image over the soak, a result's `before` read included, and null when any of them is unknown. **HIL results on the board are followed per build.** In the same
+- AC-9. Amended by [290-hil-results-survive-main-advancing](../290-hil-results-survive-main-advancing/spec.md) AC-1: the release poll also reads checks on every main-branch push, schedule and dispatch head exposed by the configured HIL workflow's available run history. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-5: a soak's `resets` is the largest count read for the release's image over the soak, a result's `before` read included, and null when any of them is unknown. **HIL results on the board are followed per build.** In the same
   step, for `origin/main`'s head and each beta release's `sha`, the tick
   lists the HIL check runs on that commit (all of them, not only the
   latest), reads each completed one not yet read, applies it to the board
@@ -287,7 +289,7 @@ the one test board, with its state in `board.json` (AC-4).
   HIL result has been read and asserts `hil` and `soak` are set from it.
   *(agent's call: derived, not accumulated, so the order of publication
   and result cannot lose a result; review of the first implementation.)*
-- AC-10. **Promotion is automatic under these criteria, and only these.**
+- AC-10. Amended by [296-stable-release-supersedes-older-betas](../296-stable-release-supersedes-older-betas/spec.md) AC-1: criterion 5 `latest` is also false when a stable release, however it became stable, descends from this one. Amended by [296-stable-release-supersedes-older-betas](../296-stable-release-supersedes-older-betas/spec.md) AC-2: at every tick a beta release that a stable release descends from is recorded `superseded`, also when that release was published as stable by hand. Amended by [296-stable-release-supersedes-older-betas](../296-stable-release-supersedes-older-betas/spec.md) AC-3: the scheduler promotes, and tries a failed release edit again, only at a tick whose read step of AC-8 and AC-9 ran and did not fail. **Promotion is automatic under these criteria, and only these.**
   Given `firmware.promotion_enabled` is true and a beta release for which
   all of the following hold at a tick, then the scheduler promotes it: it
   edits the release through the App to clear the prerelease flag, then
@@ -349,6 +351,8 @@ the one test board, with its state in `board.json` (AC-4).
   and the args above, and that `board` and `firmware` added none.
 
 ## 4. Design notes (agent's calls)
+
+> Amended by [285-board-alert-through-the-notifier](../285-board-alert-through-the-notifier/spec.md) AC-1: the last sentence of "A brick blocks; it is not a question" no longer applies; the Notifier reaches Telegram and the board's message goes through it.
 
 - **The channel is the release's prerelease flag.** Product-spec 3 and
   R3.Q11 want stable and beta channels and signed builds; the backend that
@@ -455,6 +459,8 @@ No file outside `tools/scheduler/`, `agents/`, `schemas/scheduler/`,
 under `.github/` is added or changed.
 
 ## 6. Verification
+
+> Amended by [285-board-alert-through-the-notifier](../285-board-alert-through-the-notifier/spec.md) AC-1: the bricked run's "one Telegram message and one service-log alert" is one notification through the Notifier, with gate `firmware` and label `board-bricked`.
 
 - `pnpm test` passes and `pnpm -F @panelator/scheduler typecheck` is clean,
   including recorded end-to-end runs (fake adapter, mocked GitHub) for:

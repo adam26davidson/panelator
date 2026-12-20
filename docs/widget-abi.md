@@ -74,7 +74,11 @@ wrong signature fails the load, naming it.
 | `pn_update` | `(tick: i64)` | called when an update is due with the current tick; it may draw |
 
 The four declarations are constant, take no host state and call no import. A host calls them once,
-after instantiation and before `pn_init`. The widget's manifest states them again and says which
+after instantiation and before `pn_init`, in the order of the table: `pn_abi_version`,
+`pn_update_hz`, `pn_width`, `pn_height`. The order is the same on every instance a host calls them
+on. A declaration can write the module's own memory and globals, which no host checks, so the state
+in which `pn_init` starts may depend on the order. A host that fails the load at one declaration
+(its call fails or its value is refused) need not call the ones after it. The widget's manifest states them again and says which
 other sizes a placement may have (see "The manifest"); a placement's actual size is its layer's.
 
 ## Imports
@@ -254,6 +258,28 @@ A config's text, the bytes a module reads, and their count:
 {"a":1,"a":2}                       {"a":2}                          7 bytes
 ```
 
+**Depth.** A config nests at most **64** containers, inclusive. Its depth is the largest number of
+objects and arrays on a path that starts with the config's root object: the root is depth 1, each
+object or array inside it adds 1, and scalar values and member names add nothing. An empty
+container counts:
+
+```
+{}             depth 1
+{"a":0}        depth 1
+{"a":[]}       depth 2
+{"a":{}}       depth 2
+{"a":[{}]}     depth 3
+```
+
+The scene, the placement and a wire message around the config are not counted, siblings do not add
+to each other, and a brace or bracket inside a string (a member name too, escaped or not) is not a
+container. In JSON text the bound holds for every member value as written, including one that a
+repeated member name later overwrites: last-member-wins does not erase a depth fault. For a config
+already built as an object it holds for the object's and array's actual paths. A host that is given
+a scene with a config deeper than 64 refuses the scene before it calls any of its widgets, naming
+the placement and its config, the depth rule and the bound 64. It does not truncate the config and
+accepts no larger limit of its own. A config of depth 64 is accepted, subject to the other limits.
+
 ## Time, timezone and random
 
 `time_unix_ms` is the current time in milliseconds since the Unix epoch, UTC.
@@ -261,6 +287,11 @@ A config's text, the bytes a module reads, and their count:
 of UTC. `random_u32` returns 32 random bits. A widget takes local time as
 `time_unix_ms / 1000 + time_utc_offset_s`. In the conformance profile all three are fixed by the
 scene (below) so that frames repeat.
+
+**Before a device knows the time.** A device learns the time from its backend. Until it first does,
+`time_unix_ms` counts from 0 at boot (1970-01-01T00:00:00Z), and `time_utc_offset_s` is the offset of
+the board's stored timezone at that time (0 when it has none). The simulator and the test host
+always know the time.
 
 ## Stepping and composition
 

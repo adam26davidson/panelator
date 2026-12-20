@@ -109,7 +109,7 @@ sent.
 
 **The store**
 
-- AC-1. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-1: a third crate, `backend/crates/auth/`, gives the server its login routes and session check and reaches the store through a trait, the store keeping every SQL statement and migration. **Crates by domain.** Given the backend workspace, then it has two
+- AC-1. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-5: two more crates, `backend/crates/workers/` for decoding and transcoding and `backend/crates/assets/` for stored files. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-1: a third crate, `backend/crates/auth/`, gives the server its login routes and session check and reaches the store through a trait, the store keeping every SQL statement and migration. **Crates by domain.** Given the backend workspace, then it has two
   new members. `backend/crates/screens/` (`panelator-screens`) is a library
   that owns every SQL statement and migration and depends on no HTTP or
   WebSocket crate. `backend/crates/server/` (`panelator-backend`) is a
@@ -122,7 +122,7 @@ sent.
   crates is named `relay`, `auth`, `sandbox` or `provisioning`. All three
   inherit the workspace's package fields, lints and dependency versions.
 
-- AC-2. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-5: `boards` also has `timezone`, `UTC` until set. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-3: boards gain their key, their account and `claimed_at`, the name is set at the claim and unique within the account, the milestone-2 rows are deleted, and released keys are kept in `released_keys`. **The tables.** Given an empty database, when the store's
+- AC-2. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-7: the store also holds the uploads, the applied frames, the board's resolved applied config and the keys to delete. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-5: `boards` also has `timezone`, `UTC` until set. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-3: boards gain their key, their account and `claimed_at`, the name is set at the claim and unique within the account, the milestone-2 rows are deleted, and released keys are kept in `released_keys`. **The tables.** Given an empty database, when the store's
   migrations (`backend/crates/screens/migrations/`, embedded in the binary
   with `sqlx::migrate!`) have run, then it holds:
   - `boards`: an id (UUID), `name` (unique, the name of AC-8),
@@ -159,7 +159,7 @@ sent.
 
 **The process**
 
-- AC-5. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-4: `serve` also takes the public and web URLs, the mail sender and the two OAuth clients, with the same exit status 2 for an invalid one. **`panelator-backend serve`.** Its options, each also read from the
+- AC-5. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-6: `serve` also takes where assets are stored, a directory or an S3 bucket, with exit status 2 for an invalid choice. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-4: `serve` also takes the public and web URLs, the mail sender and the two OAuth clients, with the same exit status 2 for an invalid one. **`panelator-backend serve`.** Its options, each also read from the
   environment variable named, the command line winning:
 
   | Option | Variable | Meaning, range and default |
@@ -210,7 +210,7 @@ sent.
   board; `backend/crates/server/README.md` says the same and that the
   backend is not exposed to the internet before those children.
 
-- AC-7. **Browsers.** Given a request to a path under `/api/` or to the
+- AC-7. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-8: the upload route takes an image body of at most 10485760 bytes, read after the session check. **Browsers.** Given a request to a path under `/api/` or to the
   relay endpoint that carries an `Origin` header, when the origin is neither
   one of `--allowed-origin` nor the request's own (`Origin`'s host and port
   equal to the `Host` header), then it is answered 403 `forbidden_origin`
@@ -249,7 +249,7 @@ sent.
   frame never buffered beyond that size; the store is not touched in
   either case.
 
-- AC-10. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-9: the board is also sent `time` after the push, or alone when no push is sent. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-6: a claimed board is sent `claimed` before the push, and an unclaimed one a claim code and no push. **Config push when a board connects.** Given a board whose hello
+- AC-10. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-16: the assets the board lacks are sent before the push, and the push carries the resolved config. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-9: the board is also sent `time` after the push, or alone when no push is sent. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-6: a claimed board is sent `claimed` before the push, and an unclaimed one a claim code and no push. **Config push when a board connects.** Given a board whose hello
   was recorded and which has an applied screen whose panel equals the
   hello's panel, then the backend sends it one binary frame: the encoding
   (`panelator_wire::encode`) of `BackendMessage::config_push` carrying
@@ -261,7 +261,7 @@ sent.
   no longer converts (it cannot happen for one AC-17 stored) is logged as an
   error and not sent; the connection stays.
 
-- AC-11. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-5: a second `auth` also closes with 1007, and (d) applies to the board's key, not a name. **A connection after its hello.** (a) Given a binary frame that
+- AC-11. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-17: a push waits for the assets it needs, and by AC-18 there an `asset_result` is accepted after the handshake. Amended by [348-backend-widget-reports](../348-backend-widget-reports/spec.md) AC-3: a connected board may also send `widget_logs` and `widget_error`, which are read and never close the connection unless they fail to decode. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-5: a second `auth` also closes with 1007, and (d) applies to the board's key, not a name. **A connection after its hello.** (a) Given a binary frame that
   decodes to a second `hello`, or one that fails as `malformed`,
   `trailing-bytes`, `shape` or `limit`, then the connection is closed with
   status 1007; given `unknown-type`, then the frame is counted, logged at
@@ -293,7 +293,7 @@ sent.
 
 **The HTTP API**
 
-- AC-13. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-13: the API types gain `BoardTimezone`, `TimezoneResult`, `TimezoneList` and `TimezoneZone` with their schemas. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-14: the API types gain `ClaimRequest` and `FactoryResetResult` with their schemas. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-16: the codes gain `unauthenticated` 401, `invalid_token` 401 and `too_many_requests` 429, and the API types gain `EmailLoginRequest`, `EmailVerifyRequest`, `LoginMethods` and `Account` with their schemas. **Conventions, and the types are shared.** Every path is under
+- AC-13. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-20: the codes gain `library_full` 409, `in_use` 409 and `busy` 503, and the API types gain `Asset`, `AssetList` and `AssetBudget`, with schemas for `ImageAsset` and `ImageFrames` too. Amended by [348-backend-widget-reports](../348-backend-widget-reports/spec.md) AC-10: the API types gain `BoardReports`, `WidgetErrorReport`, `WidgetLogLine` and `BoardLiveEvent` with the schemas of the two that are whole bodies. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-13: the API types gain `BoardTimezone`, `TimezoneResult`, `TimezoneList` and `TimezoneZone` with their schemas. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-14: the API types gain `ClaimRequest` and `FactoryResetResult` with their schemas. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-16: the codes gain `unauthenticated` 401, `invalid_token` 401 and `too_many_requests` 429, and the API types gain `EmailLoginRequest`, `EmailVerifyRequest`, `LoginMethods` and `Account` with their schemas. **Conventions, and the types are shared.** Every path is under
   `/api/v0/`; bodies are JSON (UTF-8); ids are UUIDs in their hyphenated
   lower-case form; times are RFC 3339 in UTC. A failure's body is
   `{ "error": "<code>", "message": "<text>" }` with `problems` (a list of
@@ -353,7 +353,7 @@ sent.
   the manifests ordered by namespace, name and version. The catalogue never
   changes while the process runs.
 
-- AC-16. **Reading and writing a screen.**
+- AC-16. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-14: a write also checks the shape of an image reference. **Reading and writing a screen.**
   - `GET /api/v0/boards/{board}/screens` returns `{ "screens": [...] }`
     ordered by name, each a `ScreenSummary`: `id`, `name`, `revision`,
     `updated_at` and `applied` (whether it is the board's
@@ -385,7 +385,7 @@ sent.
   the board's applied screen and sends nothing to a board: a saved screen
   is a draft until it is applied (product spec 7.3).
 
-- AC-17. **Apply.** `POST /api/v0/boards/{board}/screens/{screen}/apply`
+- AC-17. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-15: an apply also checks and resolves the images the screen names, and transcodes what is missing. **Apply.** `POST /api/v0/boards/{board}/screens/{screen}/apply`
   with an `ApplyRequest` (`{ "revision" }`): given `revision` is the
   screen's, then the backend checks the stored config again by AC-16's
   rules against the board's panel and the catalogue as they are now, and in
@@ -399,7 +399,7 @@ sent.
   problems; in both the applied screen is unchanged and nothing is sent.
   Applying the same revision again is allowed and pushes again.
 
-- AC-18. **The applied screen.** `GET /api/v0/boards/{board}/applied`
+- AC-18. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-15: the route returns the config as written, while the board is sent the resolved one. **The applied screen.** `GET /api/v0/boards/{board}/applied`
   returns an `AppliedScreen`: `{ "screen_id": <id or null>, "applied_at",
   "config" }`, the config as it was applied, or `not_found` when the board
   has none. Given a screen is edited after it was applied, then this still
@@ -432,7 +432,7 @@ sent.
   they are. It adds no secret, no permission and no trigger, and any
   third-party action it adds is pinned by commit SHA.
 
-- AC-21. **The image and the Compose file.** `backend/Dockerfile`, built
+- AC-21. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-21: the Compose file also has a volume for assets and passes the storage options through. **The image and the Compose file.** `backend/Dockerfile`, built
   with the repository root as its context, builds `panelator-backend` in
   release mode with `--locked` and `SQLX_OFFLINE=true` on the toolchain
   `rust-toolchain.toml` pins, and produces an image that holds the binary,

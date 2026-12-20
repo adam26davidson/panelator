@@ -1,0 +1,24 @@
+name: review_rework_per_merge
+goal: quality
+description: Fix rounds a review asked for plus rescues that ran, per merged issue
+unit: cycles
+direction: lower
+introduced: 2026-12-20
+replaces: rework_per_merge
+rationale: >-
+  Quality asks whether first attempts are good enough. A fix the review asked for, or a stage that
+  needed the strongest model to succeed, is a direct sign that one was not. Per issue merged in the
+  week, over its whole history, the metric counts each transition from review to fix that follows a
+  review requesting changes, plus each rescue run that did paid work and succeeded. It leaves out
+  rebase conflicts between concurrent pull requests, failed checks, postponements, chain errors, and
+  rescues that did not run or did not succeed: a conflict, a check failing for a reason outside the
+  pull request, a login outage or a usage limit says nothing about the quality of the work. It drives
+  the question whether the implement prompts, the specs or the review criteria need to change.
+query: |-
+  WITH m AS (SELECT issue, date(at, 'weekday 0', '-6 days') AS bucket FROM events WHERE kind = 'merge' AND json_extract(payload, '$.pr_type') IS NULL AND at >= :from AND at < :to),
+  t AS (SELECT issue, (SELECT json_extract(r.payload, '$.verdict') FROM events r WHERE r.kind = 'review.result' AND r.issue = e.issue AND r.at <= e.at ORDER BY r.at DESC, r.rowid DESC LIMIT 1) AS verdict
+        FROM events e WHERE kind = 'chain.transition' AND json_extract(payload, '$.from') = 'review' AND json_extract(payload, '$.to') = 'fix' AND json_extract(payload, '$.event') = 'stage_ok'),
+  fx AS (SELECT issue, count(*) AS k FROM t WHERE verdict = 'changes_requested' GROUP BY issue),
+  rs AS (SELECT issue, count(*) AS k FROM events r WHERE kind = 'run.ended' AND instr(run_id, '-rescue') > 0 AND json_extract(payload, '$.outcome') = 'ok'
+           AND coalesce((SELECT json_extract(c.payload, '$.cost_usd') FROM events c WHERE c.kind = 'run.cost_corrected' AND c.run_id = r.run_id ORDER BY c.at DESC, c.rowid DESC LIMIT 1), json_extract(r.payload, '$.cost_usd'), 0) > 0 GROUP BY issue)
+  SELECT m.bucket AS bucket, avg(coalesce(fx.k, 0) + coalesce(rs.k, 0)) AS value, count(*) AS n FROM m LEFT JOIN fx ON fx.issue = m.issue LEFT JOIN rs ON rs.issue = m.issue GROUP BY m.bucket

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "board_time.h"
 #include "console.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -22,6 +23,7 @@
 #include "panel.h"
 #include "pc_cbor.h"
 #include "pc_cbor_msg.h"
+#include "pc_net.h"
 #include "pc_net_lines.h"
 #include "pc_pacing.h"
 #include "pc_screen_lines.h"
@@ -45,7 +47,6 @@
 #define CONTROL_MAX 125U
 #define MAX_DOWN ((size_t)CONFIG_PANELATOR_RELAY_MAX_DOWN)
 #define RX_SIZE (MAX_DOWN + CONTROL_MAX)
-#define UP_RATE ((uint32_t)CONFIG_PANELATOR_RELAY_UP_RATE)
 #define UP_SIZE ((uint32_t)CONFIG_PANELATOR_RELAY_UP_SIZE)
 #define FILLER 0x5a
 /* The auth frame: a map and two base64url texts of 87 and 86 characters. */
@@ -85,6 +86,8 @@ static size_t s_tx_len;
 static char s_line[PC_LINE_MAX];
 static pc_backend_msg_t s_msg;
 static pc_net_trust_t s_trust;
+/* The filler's rate in force, from the trust of the configuration last loaded (spec 309 AC-14). */
+static uint32_t s_up_rate;
 /* The message waiting to be stored once the render task has applied it (spec 224 AC-9). */
 static uint8_t* s_pending;
 static size_t s_pending_len;
@@ -118,9 +121,25 @@ static void print(int length) {
   }
 }
 
+/* Once the board's clock is set, every certificate the verification is given must be within its dates, both ends
+ * included (spec 247 AC-9). MBEDTLS_HAVE_TIME_DATE stays off: before the clock is set there is no time to check against. */
+static void check_dates(const mbedtls_x509_crt* certificate, uint32_t* flags) {
+  if (!board_time_is_set()) {
+    return;
+  }
+  const mbedtls_x509_time* from = &certificate->valid_from;
+  const mbedtls_x509_time* to = &certificate->valid_to;
+  const int32_t not_before[6] = {from->year, from->mon, from->day, from->hour, from->min, from->sec};
+  const int32_t not_after[6] = {to->year, to->mon, to->day, to->hour, to->min, to->sec};
+  if (!pc_cert_dates_hold(not_before, not_after, (int64_t)(board_time_now_ms() / 1000U))) {
+    *flags |= MBEDTLS_X509_BADCERT_EXPIRED;
+  }
+}
+
 /* The host must be among the subject alternative names: without them mbedTLS would fall back to the common name. */
 static int require_names(void* arg, mbedtls_x509_crt* certificate, int depth, uint32_t* flags) {
   (void)arg;
+  check_dates(certificate, flags);
   if (depth == 0 && !mbedtls_x509_crt_has_ext_type(certificate, MBEDTLS_X509_EXT_SUBJECT_ALT_NAME)) {
     *flags |= MBEDTLS_X509_BADCERT_CN_MISMATCH;
   }
@@ -283,8 +302,12 @@ static void on_config_push(size_t length) {
   bool stored = false;
   const wh_screen_running_t running = pn_screen_running(&stored);
   const wh_screen_decision_t decision = wh_screen_decide(&s_msg.screen, pc_panel_fb_width(&panel), panel.height, sha, &running);
-  if (decision == WH_SCREEN_REFUSE_PANEL || decision == WH_SCREEN_REFUSE_PLACEMENTS) {
+  if (decision == WH_SCREEN_REFUSE_PANEL || decision == WH_SCREEN_REFUSE_PLACEMENTS || decision == WH_SCREEN_REFUSE_CONFIG_DEPTH) {
     refuse(wh_screen_reason(decision));
+    size_t deep = 0;
+    if (decision == WH_SCREEN_REFUSE_CONFIG_DEPTH && wh_screen_config_too_deep(&s_msg.screen, &deep)) {
+      print(pc_format_config_depth(s_line, sizeof s_line, "screen", (uint32_t)deep));
+    }
     return;
   }
   if (decision == WH_SCREEN_UNCHANGED) {
@@ -403,6 +426,9 @@ static bool on_message(const link_t* link, size_t length) {
       setup_set_code(NULL);
       setup_set_claimed(s_msg.name);
       print(pc_format_claim(s_line, sizeof s_line, true));
+      break;
+    case PC_BACKEND_TIME:
+      board_time_take(&s_msg, s_line, sizeof s_line);
       break;
     case PC_BACKEND_FACTORY_RESET:
       (void)wipe_all(PC_RESET_RELAY);
@@ -552,7 +578,7 @@ static ended_t session(const link_t* link) {
     return (ended_t){PC_RELAY_PEER_LOST, 0U};
   }
   const uint32_t losses = net_wifi_losses();
-  const pc_pace_grid_t grid = {.t0_us = now_us(), .hz = UP_RATE > 0U ? UP_RATE : 1U};
+  const pc_pace_grid_t grid = {.t0_us = now_us(), .hz = s_up_rate > 0U ? s_up_rate : 1U};
   uint64_t frame = 1;
   uint64_t heard_us = grid.t0_us;
   bool pinged = false;
@@ -562,7 +588,7 @@ static ended_t session(const link_t* link) {
     if (!net_wifi_up() || net_wifi_losses() != losses) {
       return (ended_t){PC_RELAY_WIFI, 0U};
     }
-    if (UP_RATE > 0U && now_us() >= pc_pace_deadline(grid, frame) && !send_up(link, grid, &frame)) {
+    if (s_up_rate > 0U && now_us() >= pc_pace_deadline(grid, frame) && !send_up(link, grid, &frame)) {
       return (ended_t){PC_RELAY_PEER_LOST, 0U};
     }
     const pc_live_t live = pc_liveness((now_us() - heard_us) / 1000U, pinged);
@@ -576,7 +602,7 @@ static ended_t session(const link_t* link) {
       pinged = true;
     }
     int wait_ms = POLL_MAX_MS;
-    if (UP_RATE > 0U) {
+    if (s_up_rate > 0U) {
       const uint64_t due = pc_pace_deadline(grid, frame);
       const uint64_t now = now_us();
       const uint64_t until_ms = due > now ? (due - now) / 1000U : 0U;
@@ -699,6 +725,7 @@ static pc_net_config_result_t load_config(void) {
   pc_net_config_result_t config = net_config_load(&s_config);
   const pc_net_values_t values = {s_config.ssid, s_config.pass, s_config.url_text, s_config.ca};
   s_trust = pc_net_trust(&values);
+  s_up_rate = pc_net_up_rate(s_trust, (uint32_t)CONFIG_PANELATOR_RELAY_UP_RATE);
   mbedtls_x509_crt_free(&s_ca);
   mbedtls_x509_crt_init(&s_ca);
   if (config.status == PC_NET_CONFIG_OK && s_trust == PC_NET_TRUST_CA &&
@@ -710,7 +737,7 @@ static pc_net_config_result_t load_config(void) {
 
 static void print_net(pc_net_config_result_t config) {
   const pc_net_line_t line = {
-      .config = config, .url = &s_config.url, .trust = s_trust, .up_rate = UP_RATE, .up_size = UP_SIZE, .max_down = (uint32_t)MAX_DOWN};
+      .config = config, .url = &s_config.url, .trust = s_trust, .up_rate = s_up_rate, .up_size = UP_SIZE, .max_down = (uint32_t)MAX_DOWN};
   print(pc_format_net(s_line, sizeof s_line, &line));
 }
 

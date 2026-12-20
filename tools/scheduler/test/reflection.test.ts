@@ -14,6 +14,7 @@ import { loadRegistry } from "../src/standing/registry.ts";
 import { EVENT_NAMES } from "../src/standing/events.ts";
 import { KINDS } from "../src/actions/index.ts";
 import { git } from "./helpers/repo-pair.ts";
+import type { CheckResult } from "../src/reflection/input.ts";
 import type { IssueData } from "../src/types.ts";
 
 const NOW = new Date("2026-11-10T12:00:00.000Z");
@@ -45,6 +46,33 @@ describe("reflection input (spec 028 AC-5)", () => {
     const input = await buildReflectionInput(deps(paths), def, "run-1", FROM, root);
     expect((input.issues as { issue: number }[]).map((i) => i.issue)).toEqual(Array.from({ length: 70 }, (_, i) => i + 1));
     expect(validate("reflection-input", input)).toEqual({ ok: true });
+  });
+
+  it.each(["delivery-reflection", "charter-reflection", "meta-reflection"])("gives %s the period's tick gaps and idle windows, and the schema requires both (spec 342 AC-7)", async (agent) => {
+    const paths = await world();
+    const sample = (when: string) => record(paths, "slots.sample", when, { active: 0, slots: 4, chains: 1, standing: 0 });
+    await record(paths, "issue.claimed", "2026-11-04T00:00:00.000Z", {}, { issue: 7 });
+    await sample("2026-11-02T00:00:00.000Z");
+    await sample("2026-11-02T06:00:00.000Z");
+    await sample("2026-11-04T00:00:00.000Z");
+    await sample("2026-11-05T00:00:00.000Z");
+    const input = await buildReflectionInput(deps(paths), registry()[agent]!, "r", FROM, mkdtempSync(join(tmpdir(), "root-")));
+    // The gap that ended before the period is not listed; the history before it serves the metrics only.
+    expect(input.tick_gaps).toMatchObject({ total: { count: 2 }, gaps: [{ from: "2026-11-02T06:00:00.000Z", to: "2026-11-04T00:00:00.000Z", claims_to: [7] }, { from: "2026-11-04T00:00:00.000Z", to: "2026-11-05T00:00:00.000Z" }] });
+    expect(input.idle_windows).toMatchObject({ threshold_minutes: 60, windows: [{ from: "2026-11-05T00:00:00.000Z", to: NOW.toISOString(), open: true }] });
+    expect((input.events_summary as { by_kind: Record<string, number> }).by_kind["slots.sample"]).toBe(2);
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
+    for (const field of ["tick_gaps", "idle_windows"] as const) {
+      const { [field]: value, ...without } = input;
+      expect(validate("reflection-input", without), field).toMatchObject({ ok: false });
+      expect(validate("reflection-input", { ...input, [field]: null }), field).toMatchObject({ ok: false });
+      expect(validate("reflection-input", { ...input, [field]: { ...(value as object), extra: 1 } }), field).toMatchObject({ ok: false });
+    }
+  });
+
+  it("tells the delivery reflection how to read the tick gaps and idle windows (spec 342 AC-9)", () => {
+    const text = readFileSync(join(agentsDir, "standing", "delivery-reflection.md"), "utf8").replace(/\s+/g, " ");
+    for (const phrase of ["`tick_gaps` lists the stretches of the period in which no tick ran", "`cause`, where null means none was recorded", "`restarted.previous` `unclean`", "`idle_windows` lists those in which the scheduler ticked but no chain moved", "`waiting` with `quota` true waited for a usage limit", "`verify` waited for CI or the board", "`runs` names a long run in flight", "every slot was taken", "or says no cause was recorded"]) expect(text).toContain(phrase);
   });
 
   describe("findings_pending.queued (spec 197)", () => {
@@ -1032,5 +1060,123 @@ describe("the reflection writers neutralise model text (spec 076 AC-2, spec 028 
     own(w.issues.get(out.filed[0]!)!.body, itemMarker(KEY, 0));
     expect(w.issues.get(out.filed[0]!)!.title).not.toContain("panelator-");
     own(w.issues.get(5)!.comments[0]!.body, commentMarker(KEY, 1));
+  });
+});
+
+describe("the charter input's console (spec 324 AC-2 to AC-4)", () => {
+  const URL_ = "https://c.example";
+  const DONE = "2026-11-10T12:03:00.000Z";
+  const passing = async (): Promise<CheckResult> => ({ ok: true, lines: ["ok  GET /: 200"] });
+  function repo() {
+    const root = mkdtempSync(join(tmpdir(), "console-root-"));
+    git(root, "init", "-q");
+    mkdirSync(join(root, "console"));
+    const commit = (path: string, text: string) => { writeFileSync(join(root, path), text); git(root, "add", "-A"); git(root, "commit", "-qm", path); return git(root, "rev-parse", "HEAD").trim(); };
+    const first = commit("console/a.txt", "a");
+    return { root, first, commit, tree: git(root, "rev-parse", "HEAD:console").trim() };
+  }
+  async function build(root: string, o: { console?: ReflectionDeps["console"]; record?: string; agent?: string } = {}) {
+    const paths = await world();
+    if (o.record !== undefined) writeFileSync(paths.consoleDeploy, o.record);
+    const logs: Record<string, unknown>[] = [];
+    // The check ends three minutes after the run's start.
+    let at = NOW;
+    const c = o.console;
+    const check = c?.check;
+    const input = await buildReflectionInput(deps(paths, {
+      now: () => at, log: (r) => logs.push(r),
+      ...(c ? { console: { ...c, ...(check ? { check: async () => { at = new Date(DONE); return check(); } } : {}) } } : {}),
+    }), registry()[o.agent ?? "charter-reflection"]!, "r", FROM, root);
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
+    return { input, logs };
+  }
+  const record = (commit: string, console_tree: string) => JSON.stringify({ commit, console_tree, deployed_at: "2026-11-01T00:00:00.000Z" });
+  const cfg = (check?: () => Promise<CheckResult>, clientId = "cid") => ({ url: URL_, clientId, ...(check ? { check } : {}) });
+
+  it("is not behind with main's console tree, also after a commit outside console/, and is behind after one under it", async () => {
+    const r = repo();
+    let calls = 0;
+    const c = cfg(async () => { calls++; return passing(); });
+    const rec = record(r.first, r.tree);
+    const same = await build(r.root, { console: c, record: rec });
+    expect(same.input.console).toEqual({ url: URL_, deployed_commit: r.first, main_commit: r.first, behind_main: false, last_check_at: DONE, last_check_ok: true });
+    expect(same.input.console_available).toBe(true);
+    expect(same.logs).toEqual([]);
+    expect(calls).toBe(1);
+    const unrelated = r.commit("other.txt", "o");
+    expect((await build(r.root, { console: c, record: rec })).input.console).toMatchObject({ deployed_commit: r.first, main_commit: unrelated, behind_main: false });
+    const changed = r.commit("console/a.txt", "b");
+    expect((await build(r.root, { console: c, record: rec })).input.console).toMatchObject({ deployed_commit: r.first, main_commit: changed, behind_main: true });
+  });
+
+  it("gives null for no record and a malformed one, the console still available", async () => {
+    const r = repo();
+    for (const rec of [undefined, "{", JSON.stringify({ commit: r.first })]) {
+      const { input } = await build(r.root, { console: cfg(passing), record: rec });
+      expect(input.console).toMatchObject({ deployed_commit: null, main_commit: r.first, behind_main: null });
+      expect(input.console_available).toBe(true);
+    }
+  });
+
+  it("gives null for what git cannot say", async () => {
+    const none = await build(mkdtempSync(join(tmpdir(), "no-repo-")), { console: cfg(passing), record: record("a".repeat(40), "b".repeat(40)) });
+    expect(none.input.console).toMatchObject({ deployed_commit: "a".repeat(40), main_commit: null, behind_main: null });
+    const r = repo();
+    git(r.root, "rm", "-qr", "console");
+    git(r.root, "commit", "-qm", "gone");
+    const head = git(r.root, "rev-parse", "HEAD").trim();
+    expect((await build(r.root, { console: cfg(passing), record: record(r.first, r.tree) })).input.console).toMatchObject({ main_commit: head, behind_main: null });
+  });
+
+  it("is not available after a failed check or one that throws, and logs the failed lines only", async () => {
+    const r = repo();
+    const failed = await build(r.root, { console: cfg(async () => ({ ok: false, lines: ["ok  GET /: 200", "failed  PUT /state: 500"] })) });
+    expect(failed.input.console).toMatchObject({ last_check_at: DONE, last_check_ok: false });
+    expect(failed.input.console_available).toBe(false);
+    expect(failed.logs).toEqual([{ kind: "console", status: "check-failed", lines: ["failed  PUT /state: 500"] }]);
+    expect(JSON.stringify(failed.input)).not.toContain("PUT /state");
+    const thrown = await build(r.root, { console: cfg(async () => { throw new Error("boom"); }) });
+    expect(thrown.input.console).toMatchObject({ last_check_at: DONE, last_check_ok: false });
+    expect(thrown.input.console_available).toBe(false);
+    expect(thrown.logs).toEqual([{ kind: "console", status: "check-failed", lines: ["boom"] }]);
+  });
+
+  it("is not available without a client id, a URL, a check or a console block", async () => {
+    const r = repo();
+    let calls = 0;
+    const counted = async () => { calls++; return passing(); };
+    const noId = await build(r.root, { console: cfg(counted, "") });
+    expect(noId.input.console).toMatchObject({ last_check_ok: true });
+    expect(noId.input.console_available).toBe(false);
+    expect(calls).toBe(1);
+    expect((await build(r.root, { console: { url: "", clientId: "cid", check: passing } })).input.console_available).toBe(false);
+    const unchecked = await build(r.root, { console: cfg() });
+    expect(unchecked.input.console).toMatchObject({ url: URL_, last_check_at: null, last_check_ok: null });
+    expect(unchecked.input.console_available).toBe(false);
+    const off = await build(r.root);
+    expect(off.input.console).toBeNull();
+    expect(off.input.console_available).toBe(false);
+  });
+
+  it("gives the other reflections neither field and runs no check", async () => {
+    const r = repo();
+    for (const agent of ["delivery-reflection", "meta-reflection"]) {
+      let calls = 0;
+      const { input } = await build(r.root, { agent, console: cfg(async () => { calls++; return passing(); }) });
+      expect(input).not.toHaveProperty("console");
+      expect(input).not.toHaveProperty("console_available");
+      expect(calls).toBe(0);
+    }
+  });
+
+  it("the schema refuses a console with a missing or an extra field", async () => {
+    const r = repo();
+    const { input } = await build(r.root, { console: cfg(passing) });
+    const c = input.console as Record<string, unknown>;
+    for (const field of Object.keys(c)) {
+      const { [field]: _, ...rest } = c;
+      expect(validate("reflection-input", { ...input, console: rest }).ok, field).toBe(false);
+    }
+    expect(validate("reflection-input", { ...input, console: { ...c, extra: 1 } }).ok).toBe(false);
   });
 });

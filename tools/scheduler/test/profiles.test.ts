@@ -146,6 +146,17 @@ describe("profiles", () => {
     expect(g).toContain("agents/");
     expect(g).toContain(".github/");
   });
+  it("the README's two profile sentences match agents/profiles (spec 301 AC-2)", () => {
+    const text = readFileSync(join(repoRoot, "tools", "README.md"), "utf8").replace(/\s+/g, " ");
+    const names = (sentence: string) => [...sentence.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+    const shipped = /The shipped profiles are[^.]*\./.exec(text);
+    expect(shipped).not.toBeNull();
+    expect(names(shipped![0])).toEqual(listProfiles(agentsDir));
+    const implementation = /The implementation profiles are[^.]*\./.exec(text);
+    expect(implementation).not.toBeNull();
+    expect(names(implementation![0])).toEqual(implementationProfiles(agentsDir));
+    expect(text).not.toContain("has no owner until the firmware profile spec");
+  });
 });
 
 describe("the charter and the maintainer's recorded decisions are protected (AC-10)", () => {

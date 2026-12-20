@@ -8,8 +8,8 @@ import {buildFilerInput,pendingCount,readJsonLines,type FilerDeps,type FilerInpu
 import {openIndex} from '../src/events/index.ts';
 import {supersessions,resolveSuperseded} from '../src/filer/blocked.ts';
 import {applyFilerResult,resolveClass,type Decision} from '../src/filer/apply.ts';
-// A pass-through, so a test can crash the triage log between two writes (spec 019 AC-2).
-vi.mock('node:fs/promises',async(orig)=>{const m=await orig<typeof import('node:fs/promises')>();return {...m,appendFile:vi.fn(m.appendFile)};});
+// A pass-through, so a test can crash the triage log between two writes (spec 019 AC-2) and count its reads (spec 333 AC-6).
+vi.mock('node:fs/promises',async(orig)=>{const m=await orig<typeof import('node:fs/promises')>();return {...m,appendFile:vi.fn(m.appendFile),readFile:vi.fn(m.readFile)};});
 const finding={what:'A verified bug',where:'file.ts',evidence:'reproduced',noticed_how:'test'};
 const issue={title:'Bug',body:'Verified details\nSpec: no-smuggled-spec',class:'class:bug'};
 async function setup(){
@@ -778,5 +778,87 @@ describe('218 AC-2, AC-3: a filing follows the record; a rewrite re-points befor
   await applyFilerResult(d,'run',{...input,records:[],abandoned:[abandonedRec(94)]},{summary:'s',decisions:[{ref:'issue:94',outcome:'rewrite',reason:'b',issue:blockedIssue()}]});
   const c=gh.comment.mock.invocationCallOrder[gh.comment.mock.calls.findIndex(x=>(x as unknown[])[0]===140)],k=gh.closeIssue.mock.invocationCallOrder[gh.closeIssue.mock.calls.findIndex(x=>(x as unknown[])[0]===94)];
   expect(c).toBeLessThan(k);
+ });
+});
+
+describe('333: only an issue no triage row records is taken over',()=>{
+ const q={kind:'technical' as const,question:'Is the new design wrong too?',options:[{label:'a',cost:'b'}],recommendation:'a'};
+ const marked=(number:number,run:string,ref='issue:7')=>bot(number,[],`Earlier\n\n<!-- panelator-finding:${run}:${ref} -->`);
+ const logged=(ref:string,outcome:string,extra:Partial<TriageEntry>={})=>JSON.stringify({ref,outcome,reason:'r',run_id:'old-run',at:'2026-10-01T00:00:00Z',...extra})+'\n';
+ const escalated=logged('issue:7','escalate',{issue:20});
+ const rewritten={title:'Rewritten title',body:'Rewritten body',class:'class:bug'};
+ const rewrite=(i:NonNullable<Decision['issue']>=rewritten):Decision=>({ref:'issue:7',outcome:'rewrite',reason:'better',issue:i});
+ /** Applies one batch and returns the effects, the rows and how often the triage log was read while applying. */
+ const apply=async(decision:Decision,open:unknown[],log='',prepare?:(x:Awaited<ReturnType<typeof setup>>)=>void)=>{
+  const x=await setup();if(log)await appendFile(x.paths.findingsTriage,log);
+  x.gh.listOpenIssuesByAuthor.mockResolvedValue(open as never);prepare?.(x);
+  const input:FilerInput=decision.ref.startsWith('issue:')?{...x.input,records:[],abandoned:[abandonedRec(7)]}:x.input;
+  vi.mocked(readFile).mockClear();
+  await applyFilerResult(x.d,'new-run',input,{summary:'s',decisions:[decision]});
+  const reads=vi.mocked(readFile).mock.calls.filter(c=>c[0]===x.paths.findingsTriage).length;
+  expect(listings(x.gh)).toBe(1);expect(reads).toBe(1);
+  return {...x,rows:await readJsonLines<TriageEntry>(x.paths.findingsTriage)};
+ };
+ const untouched=(gh:Awaited<ReturnType<typeof setup>>['gh'],n:number)=>{
+  for(const f of [gh.comment,gh.removeLabel,gh.addLabels,gh.closeIssue])expect(calls(f).map(c=>c[0])).not.toContain(n);
+ };
+ it.each([
+  ['the latest row',escalated],
+  ['an earlier row',escalated+logged('issue:7','defer')],
+ ])('AC-1: a rewrite after an escalation files its own issue (recorded by %s)',async(_,log)=>{
+  const {gh,rows}=await apply(rewrite(),[marked(20,'old-run')],log);
+  expect(gh.createIssue).toHaveBeenCalledTimes(1);
+  const [title,body,labels]=gh.createIssue.mock.calls[0];
+  expect(title).toBe('Rewritten title');expect(body).toContain('Rewritten body');expect(body.endsWith('<!-- panelator-finding:new-run:issue:7 -->')).toBe(true);expect(labels).toContain('class:bug');
+  expect(gh.closeIssue).toHaveBeenCalledWith(7,expect.stringMatching(/^Superseded by #42:/));
+  expect(rows.at(-1)).toMatchObject({ref:'issue:7',outcome:'rewrite',issue:42});
+  untouched(gh,20);
+ });
+ it('AC-2: the block and the re-point follow the new issue',async()=>{
+  const {gh,rows}=await apply(rewrite({...rewritten,blocked_by:[94]}),[marked(20,'old-run'),bot(140,['blocked'])],escalated,x=>{
+   x.gh.listIssues.mockResolvedValue([dep(94,'open'),dep(7,'open')]);
+   x.gh.listComments.mockImplementation((async(n:number)=>n===140?[botComment('<!-- panelator-blocked-by:7 -->')]:[]) as never);
+  });
+  expect(gh.createIssue.mock.calls[0]?.[2]).toContain('blocked');
+  expect(gh.comment).toHaveBeenCalledWith(42,'Blocked until #94 are done.\n\n<!-- panelator-blocked-by:94 -->');
+  expect(gh.comment).toHaveBeenCalledWith(140,'Blocked until #42 are done (#7 was superseded by #42).\n\n<!-- panelator-blocked-by:42 -->');
+  expect(rows.at(-1)!.blocked_by).toEqual([94]);
+  untouched(gh,20);
+ });
+ it('AC-3: a second escalation files its own question',async()=>{
+  const {gh,rows}=await apply({ref:'issue:7',outcome:'escalate',reason:'flaw',issue:rewritten,question:q},[marked(20,'old-run')],escalated);
+  expect(gh.createIssue).toHaveBeenCalledTimes(1);
+  const body=gh.createIssue.mock.calls[0][1];
+  expect(body.startsWith('Possible design flaw')).toBe(true);expect(body).toContain(q.question);
+  expect(rows.at(-1)).toMatchObject({ref:'issue:7',outcome:'escalate',issue:42});
+  untouched(gh,20);
+ });
+ const crashed:[string,string,Decision][]=[
+  ['file','1',{ref:'1',outcome:'file',reason:'r',issue}],
+  ['escalate','1',{ref:'1',outcome:'escalate',reason:'r',issue,question:q}],
+  ['escalate','issue:7',{ref:'issue:7',outcome:'escalate',reason:'r',issue,question:q}],
+  ['rewrite','issue:7',rewrite()],
+ ];
+ describe.each(crashed)('AC-4: a crashed %s of %s files nothing twice',(_,ref,decision)=>{
+  // A record's ref is decided again only after a failed row.
+  const own=(n?:number)=>logged(ref,'file',{failed:true,...(n===undefined?{}:{issue:n})});
+  it.each([
+   ['an empty log',''],
+   ['other refs\' rows, one naming the issue',logged('2','file',{issue:9})+logged('issue:8','escalate',{issue:20})],
+   ['its own rows naming no issue',own()],
+   ['its own rows naming another issue',own(19)],
+  ])('with %s',async(_case,log)=>{
+   const {gh,rows}=await apply(decision,[marked(9,'crashed-run',ref)],log);
+   expect(gh.createIssue).not.toHaveBeenCalled();expect(rows.at(-1)).toMatchObject({ref,issue:9});
+  });
+ });
+ it.each([
+  ['after',[marked(20,'old-run'),marked(41,'crashed-run')]],
+  ['before',[marked(41,'crashed-run'),marked(20,'old-run')]],
+ ])('AC-5: the unrecorded issue is taken over when listed %s the recorded one',async(_,open)=>{
+  const {gh,rows}=await apply(rewrite(),open,escalated);
+  expect(gh.createIssue).not.toHaveBeenCalled();
+  expect(gh.closeIssue).toHaveBeenCalledWith(7,expect.stringMatching(/^Superseded by #41:/));
+  expect(rows.at(-1)).toMatchObject({ref:'issue:7',outcome:'rewrite',issue:41});
  });
 });

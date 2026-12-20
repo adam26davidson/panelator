@@ -26,8 +26,8 @@ async function fixtureState() {
 const range = { from: new Date(expected.from), to: new Date(expected.to) };
 
 describe("the seed set (AC-5, AC-6)", () => {
-  it("loads the twenty-two definitions of the repository", () => {
-    expect(Object.keys(seeds).sort()).toEqual(["chain_hours", "cost_per_merged_issue_usd", "eligible_to_claimed_days", "issue_to_merge_days", "maintainer_wait_hours", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "postponed_hours", "questions_decide_yourself", "questions_per_week", "quota_hours", "rework_per_merge", "scheduler_idle_hours", "stage_minutes_fix", "stage_minutes_implement", "stage_minutes_plan", "stage_minutes_review", "stage_minutes_spec", "stage_minutes_verify"]);
+  it("loads the twenty-three definitions of the repository", () => {
+    expect(Object.keys(seeds).sort()).toEqual(["chain_hours", "cost_per_merged_issue_usd", "eligible_to_claimed_days", "issue_to_merge_days", "maintainer_wait_hours", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "postponed_hours", "questions_decide_yourself", "questions_per_week", "quota_hours", "review_rework_per_merge", "rework_per_merge", "scheduler_idle_hours", "stage_minutes_fix", "stage_minutes_implement", "stage_minutes_plan", "stage_minutes_review", "stage_minutes_spec", "stage_minutes_verify"]);
     expect(new Set(Object.values(seeds).map((d) => d.goal))).toEqual(new Set(["speed", "delivery", "quality", "spend", "autonomy"]));
   });
 
@@ -44,13 +44,13 @@ describe("the seed set (AC-5, AC-6)", () => {
         else expect(b.value, `${m.name} ${b.bucket}`).toBeCloseTo(want[i]!.value!, 6);
       });
     }
-    expect(report.metrics).toHaveLength(22);
+    expect(report.metrics).toHaveLength(23);
     db.close();
   });
 
   it("every definition reading merge events counts only the completing ones (spec 253 AC-7)", () => {
     const reading = Object.values(seeds).filter((d) => d.query.includes("kind = 'merge'"));
-    expect(reading).toHaveLength(17);
+    expect(reading).toHaveLength(18);
     for (const d of reading) expect(d.query, d.name).toContain("'$.pr_type') IS NULL");
   });
 
@@ -70,6 +70,44 @@ describe("the seed set (AC-5, AC-6)", () => {
     const db = openIndex(p, { readOnly: true });
     const report = computeMetrics(db, seeds, { from: new Date("2026-11-09T00:00:00.000Z"), to: new Date("2026-11-16T00:00:00.000Z"), names: ["rework_per_merge"] });
     expect(report.metrics[0]!.buckets).toEqual([{ bucket: "2026-11-09", value: 1, n: 2 }]);
+    db.close();
+  });
+
+  it("counts the fix rounds a review asked for and the paid rescues that succeeded (spec 338 AC-2 to AC-4)", async () => {
+    const p = statePaths(mkdtempSync(join(tmpdir(), "review-rework-")));
+    await ensureStateDirs(p);
+    const at = (day: string, minute: number) => `2026-11-${day}T00:${String(minute).padStart(2, "0")}:00.000Z`;
+    const tr = (minute: number, from: string, to: string, event: string, rescue = false) =>
+      record(p, "chain.transition", at("10", minute), { from, to, event, attempt: 1, fixes: 0, track: "issue", rescue }, { issue: 401 });
+    const review = (minute: number, verdict: string) => record(p, "review.result", at("10", minute), { pr: 501, head_sha: "a".repeat(40), verdict, findings: 1, criteria_failed: [], independent: true, reviewer_model: "claude-fable-5-2", security: false }, { issue: 401 });
+    const ended = (day: string, id: string, stage: string, outcome: string, cost: number | null) =>
+      record(p, "run.ended", at(day, 30), { run_id: id, issue: 401, stage, attempt: 1, outcome, harness: "claude", model: "claude-opus-5-5", cost_usd: cost, input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 1, wall_seconds: 1, started_at: at(day, 29), ended_at: at(day, 30), events_path: "runs/x/events.jsonl" }, { issue: 401, run_id: id });
+    const correct = (day: string, id: string, cost: number) => record(p, "run.cost_corrected", at(day, 40), { run_id: id, recorded_cost_usd: 0.5, cost_usd: cost }, { issue: 401, run_id: id });
+
+    await review(1, "changes_requested"); await tr(2, "review", "fix", "stage_ok");
+    await tr(3, "fix", "verify", "stage_ok"); await tr(4, "verify", "fix", "checks");
+    await tr(5, "fix", "waiting", "stage_failed"); await tr(6, "waiting", "fix", "start");
+    await tr(7, "fix", "verify", "stage_ok"); await tr(8, "verify", "review", "stage_ok"); await tr(9, "review", "fix", "rebase_conflict");
+    await review(10, "escalate"); await tr(11, "review", "fix", "stage_ok");
+    await tr(12, "plan", "released", "chain_error", true);
+
+    // Runs from before the reporting range count: the whole history of a merged issue does.
+    await ended("01", "401-implement-1-rescue", "implement", "ok", 0.4);
+    await ended("10", "401-fix-1-rescue-fallback", "fix", "ok", 0.2);
+    await ended("10", "401-fix-2-rescue", "fix", "failed", 0);
+    await ended("10", "401-fix-3-rescue", "fix", "failed", 0.3);
+    await ended("10", "401-fix-4-rescue", "fix", "ok", null);
+    await ended("10", "401-fix-5-rescue", "fix", "ok", 0.5);
+    await correct("10", "401-fix-5-rescue", 0.7); await correct("11", "401-fix-5-rescue", 0);
+    await ended("10", "401-fix-6", "fix", "ok", 0.5);
+
+    const merge = (issue: number, extra: Record<string, unknown> = {}) =>
+      record(p, "merge", at("11", issue % 60), { issue, pr: issue + 100, cls: "debt", work: "system", at: at("11", issue % 60), ...extra }, { issue });
+    await merge(401); await merge(402); await merge(403, { pr_type: "spec" });
+
+    const db = openIndex(p, { readOnly: true });
+    const report = computeMetrics(db, seeds, { from: new Date("2026-11-09T00:00:00.000Z"), to: new Date("2026-11-16T00:00:00.000Z"), names: ["review_rework_per_merge"] });
+    expect(report.metrics[0]!.buckets).toEqual([{ bucket: "2026-11-09", value: 1.5, n: 2 }]);
     db.close();
   });
 
@@ -188,6 +226,19 @@ describe("the report's statuses (AC-7, AC-9)", () => {
     const all = computeMetrics(db, defs(), { from: new Date("2026-10-05"), to: today, today, includeRetired: true });
     expect(all.metrics.find((m) => m.name === "gone")!.status).toBe("retired");
     db.close();
+  });
+});
+
+describe("review_rework_per_merge replaces rework_per_merge (spec 338 AC-1)", () => {
+  it("marks the repository's old metric replaced and the new one active", async () => {
+    const p = await fixtureState();
+    const db = openIndex(p, { readOnly: true });
+    const today = new Date(Date.parse(`${seeds.review_rework_per_merge!.introduced}T00:00:00Z`) + 8 * 86_400_000);
+    const report = computeMetrics(db, seeds, { from: range.from, to: range.to, today, names: ["rework_per_merge", "review_rework_per_merge"] });
+    db.close();
+    expect(report.metrics.find((m) => m.name === "rework_per_merge")).toMatchObject({ status: "replaced", replaced_by: "review_rework_per_merge", overlap_days_left: 20 });
+    expect(report.metrics.find((m) => m.name === "review_rework_per_merge")!.status).toBe("active");
+    expect(seeds.rework_per_merge!.retired).toBeUndefined();
   });
 });
 
@@ -353,7 +404,7 @@ describe("the commands (AC-6)", () => {
   it("prints the report as JSON, records one snapshot with --snapshot, and queries read-only", async () => {
     const { p, runOther } = await cli([]);
     const report = JSON.parse(runOther(["metrics", "--json", "--snapshot", "--weeks", "52"]));
-    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(22);
+    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(23);
     expect(validate("metrics-report", report)).toEqual({ ok: true });
     const rows = runOther(["events", "query", "SELECT count(*) AS c FROM events WHERE kind = 'metrics.snapshot'"]).trim().split("\n").map((l) => JSON.parse(l));
     expect(rows).toEqual([{ c: 2 }]); // the fixture's own snapshot and this one
@@ -363,4 +414,19 @@ describe("the commands (AC-6)", () => {
     expect(() => runOther(["events", "query", "SELECT 1; SELECT 2"])).toThrow();
     expect(readdirSync(p.events).filter((f) => f.endsWith(".jsonl")).length).toBeGreaterThan(0);
   }, 60_000);
+});
+
+describe("the event index serves an issue's events of one kind (spec 343 AC-6)", () => {
+  const NAMES = ["stage_minutes_plan", "stage_minutes_implement", "stage_minutes_verify", "stage_minutes_review", "stage_minutes_fix", "stage_minutes_spec", "postponed_hours", "quota_hours"];
+  it.each(NAMES)("%s searches events_kind_issue_at by kind and issue", async (name) => {
+    const p = statePaths(mkdtempSync(join(tmpdir(), "metrics-plan-")));
+    await ensureStateDirs(p);
+    const db = openIndex(p, { readOnly: true });
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${seeds[name]!.query}`).all({ from: "0000", to: "9999" }) as { detail: string }[]).map((r) => r.detail);
+    db.close();
+    const byIssue = plan.filter((d) => /^SEARCH [ex] .*issue=\?/.test(d));
+    expect(byIssue.length).toBeGreaterThan(0);
+    for (const d of byIssue) expect(d).toContain("events_kind_issue_at (kind=? AND issue=?");
+    expect(plan.filter((d) => d.includes("events_issue"))).toEqual([]);
+  });
 });

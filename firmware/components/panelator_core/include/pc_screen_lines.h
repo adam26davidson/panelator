@@ -40,6 +40,9 @@ int pc_format_storage(char* buf, size_t size, pc_storage_state_t state, uint64_t
 int pc_format_widget(char* buf, size_t size, const char* ns, const char* name, const char* version, const char* module);
 int pc_format_hello(char* buf, size_t size, uint32_t bytes, const char* version, uint32_t width, uint32_t height);
 int pc_format_screen(char* buf, size_t size, const pc_screen_line_t* line);
+/* "panelator config scene=<scene> i=<index> error=config-depth max=64": a placement's config is past the depth bound. A
+ * pushed or stored screen's scene is "screen". */
+int pc_format_config_depth(char* buf, size_t size, const char* scene, uint32_t index);
 
 #ifdef __cplusplus
 }

@@ -17,6 +17,8 @@ export interface SerialSession {
    * absent where the session cannot.
    */
   holdBoot?(ms: number): Promise<void>;
+  /** Writes one line to the board's console (spec 246 AC-4 a); absent where the session cannot. */
+  write?(line: string): Promise<void>;
   close(): Promise<void>;
 }
 

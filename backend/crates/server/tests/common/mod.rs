@@ -29,7 +29,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use tokio::net::TcpStream;
-use tokio::sync::oneshot;
+use tokio::sync::{Barrier, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
@@ -147,6 +147,27 @@ impl Backend {
 }
 
 pub async fn start_with(pool: PgPool, catalogue: Option<&Path>, allowed: &[&str]) -> Backend {
+    start_configured(pool, catalogue, allowed, RelayConfig::default()).await
+}
+
+/// [`start_with`] with the relay's intervals given.
+pub async fn start_configured(
+    pool: PgPool,
+    catalogue: Option<&Path>,
+    allowed: &[&str],
+    cfg: RelayConfig,
+) -> Backend {
+    start_gated(pool, catalogue, allowed, cfg, None).await
+}
+
+/// [`start_configured`] with each `live` stream held as it opens ([`AppState::opening`]).
+pub async fn start_gated(
+    pool: PgPool,
+    catalogue: Option<&Path>,
+    allowed: &[&str],
+    cfg: RelayConfig,
+    opening: Option<Arc<Barrier>>,
+) -> Backend {
     let store = Store::from_pool(pool);
     let clock = TestClock(Arc::new(Mutex::new(OffsetDateTime::now_utc())));
     let mailer = CaptureMailer::default();
@@ -154,7 +175,7 @@ pub async fn start_with(pool: PgPool, catalogue: Option<&Path>, allowed: &[&str]
         Arc::new(RelayStore(store.clone())),
         RelayConfig {
             close_grace: Duration::from_millis(300),
-            ..RelayConfig::default()
+            ..cfg
         },
     );
     let auth = Auth::new(
@@ -186,6 +207,7 @@ pub async fn start_with(pool: PgPool, catalogue: Option<&Path>, allowed: &[&str]
             Arc::new(move || *c.0.lock().unwrap())
         },
         claim_misses: Arc::default(),
+        opening,
     };
     let server = Server::bind("127.0.0.1:0".parse().unwrap(), None, router(state, &auth))
         .await
@@ -508,4 +530,86 @@ pub async fn board_id(addr: SocketAddr, name: &str) -> String {
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+/// An open `live` stream (spec 348 AC-8), read field by field.
+pub struct Sse {
+    pub status: u16,
+    pub headers: hyper::HeaderMap,
+    body: hyper::body::Incoming,
+    buffer: String,
+    // Keeps the connection.
+    _sender: hyper::client::conn::http1::SendRequest<Full<Bytes>>,
+}
+
+/// One block of a stream: its lines, up to the blank line.
+pub type Block = Vec<String>;
+
+impl Sse {
+    /// Opens `path` with the default session and `headers` over `tcp`.
+    pub async fn open_over(
+        tcp: TcpStream,
+        addr: SocketAddr,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> Self {
+        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
+            .await
+            .unwrap();
+        tokio::spawn(conn);
+        let cookie = COOKIES.lock().unwrap().get(&addr).cloned().unwrap();
+        let mut req = hyper::Request::builder()
+            .method("GET")
+            .uri(path)
+            .header("host", addr.to_string())
+            .header("cookie", cookie);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let response = sender
+            .send_request(req.body(Full::new(Bytes::new())).unwrap())
+            .await
+            .unwrap();
+        Self {
+            status: response.status().as_u16(),
+            headers: response.headers().clone(),
+            body: response.into_body(),
+            buffer: String::new(),
+            _sender: sender,
+        }
+    }
+
+    pub async fn open(addr: SocketAddr, path: &str) -> Self {
+        Self::open_over(TcpStream::connect(addr).await.unwrap(), addr, path, &[]).await
+    }
+
+    /// The next block; `None` when the response completes. Fails after a generous wait, and when
+    /// the response ends without completing.
+    pub async fn block(&mut self) -> Option<Block> {
+        loop {
+            if let Some((block, rest)) = self.buffer.split_once("\n\n") {
+                let block = block.lines().map(str::to_owned).collect();
+                rest.to_owned().clone_into(&mut self.buffer);
+                return Some(block);
+            }
+            let frame = tokio::time::timeout(Duration::from_secs(20), self.body.frame())
+                .await
+                .expect("the stream went quiet")?;
+            let data = frame.expect("the response completes normally");
+            if let Some(data) = data.data_ref() {
+                self.buffer
+                    .push_str(std::str::from_utf8(data).expect("UTF-8"));
+            }
+        }
+    }
+
+    /// The next event's data, comments skipped.
+    pub async fn event(&mut self) -> Option<Value> {
+        loop {
+            let block = self.block().await?;
+            if let Some(data) = block.iter().find_map(|l| l.strip_prefix("data: ")) {
+                return Some(serde_json::from_str(data).expect("JSON"));
+            }
+        }
+    }
 }

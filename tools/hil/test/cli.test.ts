@@ -1,11 +1,14 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main, type CliDeps } from "../src/cli.ts";
 import { schemaErrors, type HilResult } from "../src/result.ts";
-import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile } from "./fakes.ts";
+import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile, FakeNm, okRequests, portalFrame, PORTAL_PASSWORD, NET } from "./fakes.ts";
 import { storeLastGood } from "../src/last-good.ts";
+
+// The cli has no seam for the portal-join requests: the real ones would open sockets to 192.168.4.1.
+vi.mock("../src/portal.ts", async (orig) => ({ ...(await orig<typeof import("../src/portal.ts")>()), portalRequests: (await import("./fakes.ts")).okRequests }));
 
 interface Req { method: string; url: string; body: any; auth: string | null }
 
@@ -14,6 +17,7 @@ function setup(scripts: string[][], env: Record<string, string> = {}) {
   const clock = new FakeClock();
   const flasher = new FakeFlasher();
   const serial = new FakeSerial(clock, scripts);
+  serial.frame = portalFrame();
   const reqs: Req[] = [];
   const out: string[] = [];
   const sleeps: number[] = [];
@@ -37,13 +41,46 @@ function setup(scripts: string[][], env: Record<string, string> = {}) {
       GITHUB_REF: "refs/pull/1/merge", PANELATOR_HIL_CACHE: join(dir, "cache"), PANELATOR_HIL_NET: netFile(), ...env,
     },
     fetch: fakeFetch, hardware: { flasher, serial }, clock, out: (l) => out.push(l), nvs: new FakeNvs(), relayRig: () => new FakeRelay(),
-    listPorts: () => ["usb-1a86_USB_Serial-if00-port0"], portExists: () => true, isAlive: () => true,
+    commands: new FakeNm({ device: true, onPortalUp: () => serial.inject("panelator portal-diag client=joined aid=1 stations=1") }).run, listPorts: () => ["usb-1a86_USB_Serial-if00-port0"], portExists: () => true, isAlive: () => true,
   };
   const flags = ["--sha", SHA, "--result", join(dir, "hil-result.json"), "--state", join(dir, "check-run.json")];
   return { dir, deps, flasher, serial, reqs, out, flags, sleeps, patches, clock };
 }
 
+// The time tests compare the board's clock with the host's: freeze the host's date so a slow machine cannot drift it from the fake board's (spec 247 AC-12).
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date());
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+// The full suite runs two QR decodes now (portal-screen and portal-join): allow a loaded machine more than the default.
+vi.setConfig({ testTimeout: 30_000 });
+
 describe("the check run (AC-10)", () => {
+  it.each(["before-decode", "during-join", "join-fails"])("withholds secrets in the actual file, console, summary and check text (%s)", async (when) => {
+    const lines = bootLines(SHA);
+    const mac = "aa:bb:cc:dd:ee:ff";
+    if (when === "before-decode") {
+      const at = lines.findLastIndex((l) => l.startsWith("panelator portal state=up"));
+      lines.splice(at + 1, 0, `panelator note ${PORTAL_PASSWORD} ${NET.psk} ${mac}`);
+    }
+    const t = setup([lines]);
+    const nm = new FakeNm({ device: true,
+      ...(when === "join-fails" ? { portalError: `activation failed ${NET.ssid} ${mac}` } : {}),
+      ...(when === "during-join" ? { onPortalUp: () => t.serial.inject(`panelator note ${PORTAL_PASSWORD} ${NET.psk} ${mac}`) } : {}),
+    });
+    t.deps.commands = nm.run;
+    await main(["start", ...t.flags], t.deps);
+    expect(await main(["run", ...t.flags, "--build-dir", makeBuild(), "--relay-stub", "stub"], t.deps)).toBe(1);
+    const file = readFileSync(join(t.dir, "hil-result.json"), "utf8");
+    const published = JSON.stringify({ file, out: t.out, checks: t.reqs });
+    for (const bad of [PORTAL_PASSWORD, NET.psk, NET.ssid, mac, "data="]) expect(published).not.toContain(bad);
+    expect(t.reqs.at(-1)!.body.output.text).toBe(file);
+  });
+
   it("creates it in_progress, then completes it success with exactly the result JSON on a pass", async () => {
     const t = setup([bootLines(SHA)]);
     expect(await main(["start", ...t.flags], t.deps)).toBe(0);

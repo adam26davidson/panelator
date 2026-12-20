@@ -20,6 +20,8 @@ after which the tick resumes and claims nothing).
 
 ## 1. Goal
 
+> Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-7: restart downtime starts at the first admission fence, not during the preceding batch that still serves normally.
+
 A claim that is waiting (on its checks, an outage's retry, a slot) is moved
 on only when a tick resumes it, and resuming it is what writes its activity.
 With a self-restart pending, the tick resumes nothing, while another chain
@@ -36,6 +38,8 @@ downtime: the interval in which the scheduler works no inactive claim.
 
 ## 2. Out of scope
 
+> Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-7: selective drain also suppresses liveness and is conservatively discounted as restart downtime while some claims still make progress.
+
 Shortening the pending interval itself (stopping a chain drive at the next
 stage boundary when a restart is pending) is #370's. Active chains keep
 running as today.
@@ -50,12 +54,12 @@ the file and start from an empty host state, as for any schema growth.
 
 ## 3. Acceptance criteria
 
-- AC-1. **The moment is kept.** When the tick sets the pending restart, the
+- AC-1. Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-7: the recorded moment is entry to selective or full admission drain, never ordinary batch detection. **The moment is kept.** When the tick sets the pending restart, the
   host monitor's `markRestartPending()` writes `restart_pending_since` (now)
   into `host.json`; a later call keeps the first value. A failed write is
   logged as an `error` line and does not stop the tick. Test: the field
   holds the first tick's time after a second tick an hour later.
-- AC-2. **The next process records it as downtime.** On the first tick of a
+- AC-2. Amended by [351-github-outage-during-scheduler-start](../351-github-outage-during-scheduler-start/spec.md) AC-6: measured host-pause time is subtracted before appending and logging the remaining restart fragments. **The next process records it as downtime.** On the first tick of a
   process, `startupGap` turns a `restart_pending_since` into a downtime
   interval `{ from: restart_pending_since, to: now, reason: "restart" }`
   with a `{ kind: "downtime", from, to, ms, reason: "restart" }` log line,
@@ -66,7 +70,7 @@ the file and start from an empty host state, as for any schema growth.
   2 h 55 min pending restart before a 30 s gap, is resumed and not released;
   the same claim without the field is released (control); the unit test
   checks the interval, the log line and the cleared field.
-- AC-3. **No liveness expiry while pending.** While a restart is pending,
+- AC-3. Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-7: skip liveness during either drain but continue it throughout normal batching. **No liveness expiry while pending.** While a restart is pending,
   the tick does not run the liveness loop (neither expiry nor the stale-claim
   drop); the claims are judged by the next process, with AC-2's interval.
   Test: a claim in `verify` last active 3 h ago, on the tick that sets the

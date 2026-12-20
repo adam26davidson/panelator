@@ -11,7 +11,8 @@ use crate::emit::{
 };
 use crate::{
     Auth, BackendMessage, BoardMessage, BoardPlacement, BoardScreen, Challenge, ClaimCode, Claimed,
-    ConfigPush, Hello, Panel, ScreenConfig, Time, WidgetManifest, WidgetRef, base64url, encode,
+    ConfigPush, Hello, LogLevel, LogLine, Panel, ScreenConfig, Time, WidgetError, WidgetErrorKind,
+    WidgetLogs, WidgetManifest, WidgetRef, base64url, encode,
 };
 
 /// The public key of the fixtures' test board: 65 bytes, base64url. Its private half is a test
@@ -22,6 +23,11 @@ pub const FIXTURE_PUBLIC_KEY: &str =
 /// `panelator-relay-auth-v1`, `0x00` and the nonce of [`fixture_nonce`] (spec 232 AC-5).
 pub const FIXTURE_SIGNATURE: &str =
     "6gGeugAX99JTuhK95LCw7chnNJlMT_vt9RBfQgf_kFMtNM2NvAaDybDr0gom-UMhM9wFPrlQ-i0c10UedwgI8Q";
+
+/// The `screen` of the report fixtures: the SHA-256 of `config-push-three-placements.cbor`, which
+/// this crate cannot compute; a test of the relay crate holds the two equal.
+pub const FIXTURE_SCREEN_DIGEST: &str =
+    "ee5a25cdc8de8841d2e7ecf8f9e2d1a053a1319f2150480567a6f61f22141f6e";
 
 /// The nonce of the `challenge` fixture: the bytes 0 to 31.
 ///
@@ -383,6 +389,7 @@ pub fn all() -> Vec<Fixture> {
         encode(&push(seventeen())),
     ));
     out.extend(rejected_json());
+    out.extend(report_fixtures());
     out.extend(identity_fixtures());
     out.extend(api_fixtures());
     out.sort_by(|a, b| a.file.cmp(&b.file));
@@ -583,21 +590,116 @@ fn rejected_json() -> Vec<Fixture> {
 
 /// One accepted JSON fixture of each API body (spec 217 AC-13).
 #[allow(clippy::too_many_lines)] // one value per fixture, written out
+fn line(placement: &str, level: LogLevel, text: &str) -> LogLine {
+    LogLine {
+        placement: placement.into(),
+        level,
+        text: text.into(),
+    }
+}
+
+fn widget_error(placement: &str, error: WidgetErrorKind, detail: &str) -> BoardMessage {
+    BoardMessage::WidgetError(WidgetError {
+        screen: FIXTURE_SCREEN_DIGEST.into(),
+        placement: placement.into(),
+        error,
+        detail: detail.into(),
+    })
+}
+
+/// The fixtures of spec 348 AC-2.
+fn report_fixtures() -> Vec<Fixture> {
+    let logs = |lines: Vec<LogLine>| {
+        BoardMessage::WidgetLogs(WidgetLogs {
+            screen: FIXTURE_SCREEN_DIGEST.into(),
+            lines,
+        })
+    };
+    let four = logs(vec![
+        line("backdrop", LogLevel::Debug, "frame 1 drawn"),
+        line("weather", LogLevel::Info, "Z\u{fc}rich: 4 \u{b0}C"),
+        line("weather", LogLevel::Warn, "no forecast yet"),
+        line("backdrop", LogLevel::Error, ""),
+    ]);
+    let mut out = Vec::new();
+    for (stem, message) in [
+        ("widget-logs", four.clone()),
+        (
+            "widget-error-overruns",
+            widget_error("weather", WidgetErrorKind::Overruns, ""),
+        ),
+        (
+            "widget-error-load",
+            widget_error("clock-2", WidgetErrorKind::Load, "import"),
+        ),
+    ] {
+        out.extend(message_pair(
+            stem,
+            BOARD_MESSAGE_SCHEMA,
+            pretty(&message),
+            encode(&message),
+        ));
+    }
+    let limit = |file: &str, bytes: Vec<u8>| reject(file, BOARD_MESSAGE_SCHEMA, "limit", bytes);
+    let one = line("weather", LogLevel::Info, "tick");
+    out.push(limit(
+        "widget-logs-no-lines.cbor",
+        encode(&logs(Vec::new())),
+    ));
+    out.push(limit(
+        "widget-logs-17-lines.cbor",
+        encode(&logs(vec![one.clone(); 17])),
+    ));
+    out.push(limit(
+        "widget-logs-long-text.cbor",
+        encode(&logs(vec![line(
+            "weather",
+            LogLevel::Info,
+            &"x".repeat(257),
+        )])),
+    ));
+    let text = |name: &str| Some(Cbor::Text(name.into()));
+    let mut level = cbor_value(&logs(vec![one]));
+    let Cbor::Array(lines) = member(&mut level, "lines") else {
+        panic!("lines")
+    };
+    set_member(&mut lines[0], "level", text("fatal"));
+    out.push(limit("widget-logs-unknown-level.cbor", cbor_bytes(&level)));
+    let error = widget_error("weather", WidgetErrorKind::Trap, "");
+    let mut unknown = cbor_value(&error);
+    set_member(&mut unknown, "error", text("crashed"));
+    out.push(limit(
+        "widget-error-unknown-error.cbor",
+        cbor_bytes(&unknown),
+    ));
+    let mut no_screen = cbor_value(&error);
+    set_member(&mut no_screen, "screen", None);
+    out.push(reject(
+        "widget-error-without-screen.cbor",
+        BOARD_MESSAGE_SCHEMA,
+        "shape",
+        cbor_bytes(&no_screen),
+    ));
+    out
+}
+
+#[allow(clippy::too_many_lines)] // one value per fixture, written out
 fn api_fixtures() -> Vec<Fixture> {
     use crate::api::{
         Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardApplied,
-        BoardList, BoardTimezone, ClaimRequest, EmailLoginRequest, EmailVerifyRequest,
-        FactoryResetResult, LoginKind, LoginMethods, Screen, ScreenList, ScreenSummary,
-        ScreenWrite, TimezoneList, TimezoneResult, TimezoneZone, WidgetList,
+        BoardList, BoardLiveEvent, BoardReports, BoardTimezone, ClaimRequest, EmailLoginRequest,
+        EmailVerifyRequest, FactoryResetResult, LoginKind, LoginMethods, Screen, ScreenList,
+        ScreenSummary, ScreenWrite, TimezoneList, TimezoneResult, TimezoneZone, WidgetErrorReport,
+        WidgetList, WidgetLogLine,
     };
     use crate::emit::{
         API_ACCOUNT_SCHEMA, API_APPLIED_SCREEN_SCHEMA, API_APPLY_REQUEST_SCHEMA,
-        API_APPLY_RESULT_SCHEMA, API_BOARD_LIST_SCHEMA, API_BOARD_SCHEMA,
-        API_BOARD_TIMEZONE_SCHEMA, API_CLAIM_REQUEST_SCHEMA, API_EMAIL_LOGIN_REQUEST_SCHEMA,
-        API_EMAIL_VERIFY_REQUEST_SCHEMA, API_ERROR_SCHEMA, API_FACTORY_RESET_RESULT_SCHEMA,
-        API_LOGIN_METHODS_SCHEMA, API_SCREEN_LIST_SCHEMA, API_SCREEN_SCHEMA,
-        API_SCREEN_WRITE_SCHEMA, API_TIMEZONE_LIST_SCHEMA, API_TIMEZONE_RESULT_SCHEMA,
-        API_WIDGET_LIST_SCHEMA,
+        API_APPLY_RESULT_SCHEMA, API_BOARD_LIST_SCHEMA, API_BOARD_LIVE_EVENT_SCHEMA,
+        API_BOARD_REPORTS_SCHEMA, API_BOARD_SCHEMA, API_BOARD_TIMEZONE_SCHEMA,
+        API_CLAIM_REQUEST_SCHEMA, API_EMAIL_LOGIN_REQUEST_SCHEMA, API_EMAIL_VERIFY_REQUEST_SCHEMA,
+        API_ERROR_SCHEMA, API_FACTORY_RESET_RESULT_SCHEMA, API_LOGIN_METHODS_SCHEMA,
+        API_SCREEN_LIST_SCHEMA, API_SCREEN_SCHEMA, API_SCREEN_WRITE_SCHEMA,
+        API_TIMEZONE_LIST_SCHEMA, API_TIMEZONE_RESULT_SCHEMA, API_WIDGET_LIST_SCHEMA,
     };
     const BOARD_ID: &str = "0b7c6f1e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
     const SCREEN_ID: &str = "5f4e3d2c-1b0a-4f9e-8d7c-6b5a49382716";
@@ -640,7 +742,56 @@ fn api_fixtures() -> Vec<Fixture> {
         "/config/placements/0/widget",
         "example/digital-clock 1.0.0 is not in the catalogue",
     )]);
+    let failed = WidgetErrorReport {
+        placement: "weather".into(),
+        error: WidgetErrorKind::Load,
+        detail: "import".into(),
+        reported_at: AT.into(),
+    };
+    let written = WidgetLogLine {
+        placement: "weather".into(),
+        level: LogLevel::Warn,
+        text: "no forecast yet".into(),
+        received_at: AT.into(),
+    };
+    let reports = BoardReports {
+        errors: vec![failed.clone()],
+        logs: vec![written.clone()],
+    };
+    let none = BoardReports {
+        errors: Vec::new(),
+        logs: Vec::new(),
+    };
+    let event = |file: &str, event: BoardLiveEvent| {
+        accept_json(file, API_BOARD_LIVE_EVENT_SCHEMA, pretty(&event))
+    };
     vec![
+        accept_json(
+            "api-board-reports.json",
+            API_BOARD_REPORTS_SCHEMA,
+            pretty(&reports),
+        ),
+        accept_json(
+            "api-board-reports-empty.json",
+            API_BOARD_REPORTS_SCHEMA,
+            pretty(&none),
+        ),
+        event(
+            "api-board-live-event-reports.json",
+            BoardLiveEvent::Reports { reports },
+        ),
+        event(
+            "api-board-live-event-widget-logs.json",
+            BoardLiveEvent::WidgetLogs {
+                lines: vec![written],
+            },
+        ),
+        event(
+            "api-board-live-event-widget-errors.json",
+            BoardLiveEvent::WidgetErrors {
+                errors: vec![failed],
+            },
+        ),
         accept_json(
             "api-board-list.json",
             API_BOARD_LIST_SCHEMA,

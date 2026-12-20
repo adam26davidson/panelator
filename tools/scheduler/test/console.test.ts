@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ActionLog } from "../src/actions/log.ts";
 import { loadConfig } from "../src/config.ts";
 import { ANSWERED_QUESTIONS_KEPT, buildConsoleState, fitSnapshot, SNAPSHOT_MAX_BYTES } from "../src/console/state.ts";
@@ -562,13 +562,35 @@ import { awsCli } from "../src/aws/cli.ts";
 import { awsWorld, fakeAwsCommand } from "./helpers/aws.ts";
 import { scaleProblem } from "../src/aws/scale.ts";
 import { checkConsole } from "../src/console/check.ts";
+import { consoleSource, readDeployRecord } from "../src/console/source.ts";
+import { git } from "./helpers/repo-pair.ts";
 
+// The real ledger, except where a spec 322 case asks a call to throw.
+const ledgerFault = vi.hoisted(() => ({ reserve: null as string | null, release: null as ((id: string) => boolean) | null, released: [] as string[] }));
+vi.mock("../src/aws/ledger.ts", async (original) => {
+  const real = await original<typeof import("../src/aws/ledger.ts")>();
+  return {
+    ...real,
+    reserveSpend: async (...[ctx, req]: Parameters<typeof real.reserveSpend>) => {
+      if (req.what === ledgerFault.reserve) throw new Error("the ledger cannot be written");
+      return real.reserveSpend(ctx, req);
+    },
+    releaseSpend: async (...[ctx, id]: Parameters<typeof real.releaseSpend>) => {
+      ledgerFault.released.push(id);
+      if (ledgerFault.release?.(id)) throw new Error("the ledger is locked");
+      return real.releaseSpend(ctx, id);
+    },
+  };
+});
+
+const SOURCE = { commit: "a".repeat(40), console_tree: "b".repeat(40) };
 const stackJson = { Stacks: [{ Outputs: [{ OutputKey: "BucketName", OutputValue: "bkt" }, { OutputKey: "DistributionId", OutputValue: "DIST1" }, { OutputKey: "FunctionName", OutputValue: "fn" }, { OutputKey: "ConsoleUrl", OutputValue: "https://d.example" }] }] };
 
 describe("console deploy (spec 051 AC-7)", () => {
   const opts = (w: Awaited<ReturnType<typeof awsWorld>>, printed: string[] = []) => ({
     ctx: w.ctx, maintainer: "me", clientId: "cid", credentialsPath: join(w.dir, "cred", "console.json"), templatePath: "console/infra/stack.yaml",
     build: async () => ({ appDir: "/tmp/app", lambdaZip: "/tmp/lambda.zip" }), print: (l: string) => printed.push(l),
+    source: async (): Promise<{ commit: string; console_tree: string } | null> => SOURCE,
   });
   const stack = (w: Awaited<ReturnType<typeof awsWorld>>) => writeFileSync(join(w.dir, "fixtures", "stack.json"), JSON.stringify(stackJson));
   const ledger = (w: Awaited<ReturnType<typeof awsWorld>>) => JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8")).reservations as { id: string; what: string; expected_monthly_usd: number; released_at: string | null; scale?: { kind: string; id: string; state: string; up: { expected_monthly_usd: number }; down: { expected_monthly_usd: number } } }[];
@@ -610,6 +632,63 @@ describe("console deploy (spec 051 AC-7)", () => {
     await deployConsole(o);
     expect(ledger(w)).toHaveLength(3);
     expect((JSON.parse(readFileSync(o.credentialsPath, "utf8")) as { api_key: string }).api_key).toBe(key);
+  });
+
+  const record = (w: Awaited<ReturnType<typeof awsWorld>>) => (existsSync(w.ctx.paths.consoleDeploy) ? JSON.parse(readFileSync(w.ctx.paths.consoleDeploy, "utf8")) : null);
+
+  it("records the source it deployed, read before the launch (spec 324 AC-1)", async () => {
+    const w = await awsWorld({ cap: 100 });
+    stack(w);
+    let launchedWhenRead: boolean | null = null;
+    await deployConsole({ ...opts(w), source: async () => { launchedWhenRead = w.calls().some((c) => c[1] === "deploy"); return SOURCE; } });
+    expect(launchedWhenRead).toBe(false);
+    expect(record(w)).toEqual({ ...SOURCE, deployed_at: w.ctx.now().toISOString() });
+  });
+
+  it("removes the earlier record and says why when the source is unknown (spec 324 AC-1)", async () => {
+    const w = await awsWorld({ cap: 100 });
+    stack(w);
+    await deployConsole(opts(w));
+    const printed: string[] = [];
+    await deployConsole({ ...opts(w, printed), source: async () => null });
+    expect(record(w)).toBeNull();
+    expect(printed).toEqual([expect.stringMatching(/deployed commit is not recorded.*uncommitted changes under console\/.*no git commit/), "https://d.example"]);
+  });
+
+  it("leaves no record when a step after cloudformation deploy fails (spec 324 AC-1)", async () => {
+    const w = await awsWorld({ cap: 100 });
+    stack(w);
+    await deployConsole(opts(w));
+    await expect(deployConsole({ ...opts(w), build: async () => { throw new Error("build failed"); } })).rejects.toThrow("build failed");
+    expect(record(w)).toBeNull();
+  });
+
+  it("keeps the earlier record when a deploy stops before or at cloudformation deploy (spec 324 AC-1)", async () => {
+    const w = await awsWorld({ cap: 100 });
+    stack(w);
+    await deployConsole(opts(w));
+    const before = record(w);
+    const other = async () => ({ commit: "c".repeat(40), console_tree: "d".repeat(40) });
+    const wrapper = join(w.dir, "aws-fails-deploy");
+    writeFileSync(wrapper, `#!/bin/sh\nif [ "$1" = cloudformation ] && [ "$2" = deploy ]; then echo "the deploy failed" >&2; exit 255; fi\nexec "${fakeAwsCommand}" "$@"\n`, { mode: 0o755 });
+    const cli = awsCli(w.ctx.config!, { command: wrapper, env: { ...process.env, FAKE_AWS_DIR: join(w.dir, "fixtures") } });
+    await expect(deployConsole({ ...opts(w), source: other, ctx: { ...w.ctx, cli } })).rejects.toThrow();
+    expect(record(w)).toEqual(before);
+    writeFileSync(join(w.dir, "fixtures", "fail-cf"), "");
+    await expect(deployConsole({ ...opts(w), source: other })).rejects.toThrow();
+    expect(record(w)).toEqual(before);
+  });
+
+  it("destroy removes the record, the stack present or already absent (spec 324 AC-1)", async () => {
+    const w = await awsWorld({ cap: 100 });
+    stack(w);
+    await deployConsole(opts(w));
+    await destroyConsole(w.ctx);
+    expect(record(w)).toBeNull();
+    await deployConsole(opts(w));
+    rmSync(join(w.dir, "fixtures", "stack.json"));
+    await destroyConsole(w.ctx);
+    expect(record(w)).toBeNull();
   });
 
   it("destroy deletes the stack and releases the reservation", async () => {
@@ -706,7 +785,8 @@ describe("console destroy (spec 051 AC-7) and the refused domain", () => {
   const w0 = async () => {
     const w = await awsWorld({ cap: 100 });
     writeFileSync(join(w.dir, "fixtures", "stack.json"), JSON.stringify(stackJson));
-    await deployConsole({ ctx: w.ctx, maintainer: "me", clientId: "c", credentialsPath: join(w.dir, "cred", "console.json"), templatePath: "t.yaml", build: async () => ({ appDir: "/tmp/app", lambdaZip: "/tmp/l.zip" }), print: () => {} });
+    await deployConsole({ ctx: w.ctx, maintainer: "me", clientId: "c", credentialsPath: join(w.dir, "cred", "console.json"), templatePath: "t.yaml", build: async () => ({ appDir: "/tmp/app", lambdaZip: "/tmp/l.zip" }), print: () => {}, source: async () => SOURCE });
+    expect(existsSync(w.ctx.paths.consoleDeploy)).toBe(true);
     return w;
   };
   const open = (w: Awaited<ReturnType<typeof awsWorld>>) => (JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8")).reservations as { released_at: string | null }[]).filter((r) => r.released_at === null).length;
@@ -736,6 +816,41 @@ describe("console destroy (spec 051 AC-7) and the refused domain", () => {
     expect(r.stderr).toContain("a custom domain is not supported (spec 129");
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(join(state, "aws", "ledger.json"))).toBe(false);
+  }, 30_000);
+});
+
+describe("console deploy --client-id precedence (spec 320)", () => {
+  // Runs the real CLI branch up to `cloudformation deploy`, which the fake `aws` records and fails, so nothing is built or uploaded.
+  const deploy = async (block: { github_client_id?: string } | null, flags: string[]) => {
+    const w = await awsWorld();
+    const bin = join(w.dir, "bin");
+    mkdirSync(bin);
+    symlinkSync(fakeAwsCommand, join(bin, "aws"));
+    writeFileSync(join(w.dir, "fixtures", "fail-deploy"), "");
+    writeFileSync(w.ctx.paths.parameters, JSON.stringify({ aws_cap_usd: { value: 100, mode: "locked", set_by: "maintainer", at: "2026-11-10T12:00:00Z" } }));
+    const config = join(w.dir, "config.json");
+    writeFileSync(config, JSON.stringify({ repo: "o/r", maintainer: "m", state_dir: join(w.dir, "state"), app: { id: 1, installation_id: 1, private_key_path: join(w.dir, "key.pem"), bot_login: "bot[bot]" }, credentials: { dir: join(w.dir, "credentials") }, aws: { profile: "p", account_id: "123456789012", region: "us-east-2" }, ...(block ? { console: { url: "https://console.example", credentials_path: join(w.dir, "console.json"), ...block } } : {}) }));
+    const before = readFileSync(config, "utf8");
+    const r = spawnSync(process.execPath, ["tools/scheduler/bin/scheduler.ts", "console", "deploy", ...flags, "--config", config], { encoding: "utf8", timeout: 25_000, env: { ...process.env, HOME: w.dir, PATH: `${bin}:${process.env.PATH}`, FAKE_AWS_DIR: join(w.dir, "fixtures") } });
+    return { w, r, config, before };
+  };
+
+  it.each<[string, { github_client_id?: string } | null, string[], string]>([
+    ["both sources: the flag wins", { github_client_id: "old-id" }, ["--client-id", "new-id"], "new-id"],
+    ["configuration only", { github_client_id: "old-id" }, [], "old-id"],
+    ["flag only, without a console block", null, ["--client-id", "new-id"], "new-id"],
+    ["flag only, with a console block without an id", {}, ["--client-id", "new-id"], "new-id"],
+    ["neither source", null, [], ""],
+  ])("%s", async (_name, block, flags, expected) => {
+    const { w, r, config, before } = await deploy(block, flags);
+    expect(r.stderr).toContain("cloudformation deploy failed");
+    expect(r.status).toBe(1);
+    const deploys = w.calls().filter((c) => c[0] === "cloudformation" && c[1] === "deploy");
+    expect(deploys).toHaveLength(1);
+    expect(deploys[0]!.filter((a) => a.startsWith("GithubClientId="))).toEqual([`GithubClientId=${expected}`]);
+    expect(w.calls().filter((c) => ["lambda", "s3", "cloudfront"].includes(c[0]!))).toEqual([]);
+    expect(readFileSync(config, "utf8")).toBe(before);
+    w.cleanup();
   }, 30_000);
 });
 
@@ -1015,7 +1130,7 @@ describe("a failed console deploy (spec 129 AC-3)", () => {
     const w = await awsWorld({ cap: 100 });
     const printed: string[] = [];
     const fixture = (name: string, text = "") => writeFileSync(join(w.dir, "fixtures", name), text);
-    const deploy = (clientId = "") => deployConsole({ ctx: w.ctx, maintainer: "me", clientId, credentialsPath: join(w.dir, "cred", "console.json"), templatePath: "t.yaml", build: async () => ({ appDir: "/tmp/app", lambdaZip: "/tmp/l.zip" }), print: (l) => printed.push(l) });
+    const deploy = (clientId = "") => deployConsole({ ctx: w.ctx, maintainer: "me", clientId, credentialsPath: join(w.dir, "cred", "console.json"), templatePath: "t.yaml", build: async () => ({ appDir: "/tmp/app", lambdaZip: "/tmp/l.zip" }), print: (l) => printed.push(l), source: async () => SOURCE });
     const open = () => (existsSync(w.ctx.paths.awsLedger) ? (JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8")).reservations as { released_at: string | null }[]).filter((r) => r.released_at === null).length : 0);
     const commands = () => w.calls().map((c) => c.slice(0, 2).join(" "));
     return { w, printed, fixture, deploy, open, commands };
@@ -1079,6 +1194,101 @@ describe("a failed console deploy (spec 129 AC-3)", () => {
     expect(t.commands().filter((c) => c.startsWith("cloudformation"))).toEqual([]);
     expect(t.commands()).toContain("ssm describe-parameters");
     expect(t.commands().filter((c) => c.startsWith("ssm get-"))).toEqual([]);
+  });
+
+  describe("that stops before the launch (spec 322)", () => {
+    afterEach(() => Object.assign(ledgerFault, { reserve: null, release: null, released: [] }));
+    const denied = "An error occurred (AccessDenied): User is not authorized to perform: cloudformation:DescribeStacks";
+    type World = Awaited<ReturnType<typeof world>>;
+    type Row = { id: string; what: string; released_at: string | null };
+    const openRows = (t: World) => (JSON.parse(readFileSync(t.w.ctx.paths.awsLedger, "utf8")).reservations as Row[]).filter((r) => r.released_at === null);
+    const openWhats = (t: World) => openRows(t).map((r) => r.what);
+    const parts = CONSOLE_PARTS.map((p) => p.what);
+    const seed = (t: World, what: string) => writeFile(t.w.ctx.paths.awsLedger, JSON.stringify({ reservations: [{ id: "BEFORE", what, expected_monthly_usd: 0.8, why: "the console is the maintainer's interface", by: "console deploy", at: "2026-11-01T00:00:00Z", released_at: null }] }));
+    const refused = (t: World) => t.fixture("fail-cf", denied);
+    const failedDelete = (t: World) => {
+      t.fixture("stack.json", stackWith("ROLLBACK_COMPLETE"));
+      t.fixture("fail-delete");
+    };
+
+    it.each<[string, (t: World) => void, RegExp]>([
+      ["describe-stacks is refused", refused, /not authorized to perform: cloudformation:DescribeStacks/],
+      ["delete-stack fails", failedDelete, /delete-stack failed/],
+      ["the wait for the deletion fails", (t) => {
+        t.fixture("stack.json", stackWith("ROLLBACK_COMPLETE"));
+        t.fixture("fail-wait");
+      }, /wait failed/],
+      ["the credentials file is not JSON", (t) => {
+        mkdirSync(join(t.w.dir, "cred"));
+        writeFileSync(join(t.w.dir, "cred", "console.json"), "not json");
+      }, /JSON/],
+      ["reserving a later part throws", () => { ledgerFault.reserve = parts[2]; }, /the ledger cannot be written/],
+    ])("releases what it reserved when %s", async (_n, arrange, reason) => {
+      const t = await world();
+      arrange(t);
+      await expect(t.deploy()).rejects.toThrow(reason);
+      expect(openWhats(t)).toEqual([]);
+      expect(t.commands()).not.toContain("cloudformation deploy");
+    });
+
+    it("releases only what it reserved, leaving a part that was open", async () => {
+      const t = await world();
+      await seed(t, parts[0]);
+      refused(t);
+      await expect(t.deploy()).rejects.toThrow(/DescribeStacks/);
+      expect(openWhats(t)).toEqual([parts[0]]);
+    });
+
+    it.each([["a refused describe-stacks", refused], ["a failed delete", failedDelete]])("keeps the earlier reservation through %s", async (_n, arrange) => {
+      const t = await world();
+      await seed(t, EARLIER_CONSOLE_WHAT);
+      arrange(t);
+      await expect(t.deploy()).rejects.toThrow();
+      expect(openWhats(t)).toEqual([EARLIER_CONSOLE_WHAT]);
+    });
+
+    it("keeps the parts and launches nothing when the earlier reservation cannot be released", async () => {
+      const t = await world();
+      await seed(t, EARLIER_CONSOLE_WHAT);
+      ledgerFault.release = (id) => id === "BEFORE";
+      await expect(t.deploy()).rejects.toThrow(/the ledger is locked/);
+      expect(openWhats(t)).toEqual([EARLIER_CONSOLE_WHAT, ...parts]);
+      expect(t.commands()).not.toContain("cloudformation deploy");
+    });
+
+    it("tries every release and throws the refusal when the releases throw", async () => {
+      const t = await world();
+      refused(t);
+      ledgerFault.release = () => true;
+      await expect(t.deploy()).rejects.toThrow(/DescribeStacks/);
+      expect(ledgerFault.released).toEqual(openRows(t).map((r) => r.id));
+      expect(t.printed).toHaveLength(3);
+      for (const [i, what] of parts.entries()) {
+        expect(t.printed[i]).toContain(what);
+        expect(t.printed[i]).toContain("the ledger is locked");
+      }
+    });
+
+    it.each([["no stack", null], ["a ROLLBACK_COMPLETE stack", "ROLLBACK_COMPLETE"]])("leaves nothing open when the next first create fails and leaves %s", async (_n, after) => {
+      const t = await world();
+      refused(t);
+      await expect(t.deploy()).rejects.toThrow(/DescribeStacks/);
+      rmSync(join(t.w.dir, "fixtures", "fail-cf"));
+      t.fixture("fail-deploy");
+      if (after) t.fixture("stack-after.json", stackWith(after));
+      await expect(t.deploy()).rejects.toThrow(/cloudformation deploy failed/);
+      expect(openWhats(t)).toEqual([]);
+    });
+
+    it("leaves each part open once when the next deploy succeeds", async () => {
+      const t = await world();
+      refused(t);
+      await expect(t.deploy()).rejects.toThrow(/DescribeStacks/);
+      rmSync(join(t.w.dir, "fixtures", "fail-cf"));
+      t.fixture("stack.json", stackWith("CREATE_COMPLETE"));
+      await t.deploy();
+      expect(openWhats(t)).toEqual(parts);
+    });
   });
 });
 
@@ -1195,5 +1405,51 @@ describe("buildConsoleState: blocked (spec 282 AC-2)", () => {
     const big = { ...s, actions: Array.from({ length: 50 }, (_, i) => ({ id: i, pad: "x".repeat(100) })) };
     const cut = fitSnapshot(big, 2000);
     expect(cut.blocked).toEqual(s.blocked);
+  });
+});
+
+describe("consoleSource and the deploy record (spec 324 AC-1, AC-2)", () => {
+  const repo = () => {
+    const dir = mkdtempSync(join(tmpdir(), "console-source-"));
+    git(dir, "init", "-q");
+    mkdirSync(join(dir, "console"));
+    writeFileSync(join(dir, "console", "a.txt"), "a\n");
+    writeFileSync(join(dir, "other.txt"), "o\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "one");
+    return dir;
+  };
+  const head = (dir: string) => ({ commit: git(dir, "rev-parse", "HEAD").trim(), console_tree: git(dir, "rev-parse", "HEAD:console").trim() });
+
+  it("gives the commit and console tree of a clean checkout, also with a change outside console/", async () => {
+    const dir = repo();
+    expect(await consoleSource(dir)).toEqual(head(dir));
+    writeFileSync(join(dir, "other.txt"), "changed\n");
+    writeFileSync(join(dir, "new.txt"), "new\n");
+    expect(await consoleSource(dir)).toEqual(head(dir));
+  });
+
+  it("is null with a modified or an untracked file under console/, and outside a repository", async () => {
+    const modified = repo();
+    writeFileSync(join(modified, "console", "a.txt"), "changed\n");
+    expect(await consoleSource(modified)).toBeNull();
+    const untracked = repo();
+    git(untracked, "config", "status.showUntrackedFiles", "no");
+    writeFileSync(join(untracked, "console", "b.txt"), "b\n");
+    expect(await consoleSource(untracked)).toBeNull();
+    expect(await consoleSource(mkdtempSync(join(tmpdir(), "no-repo-")))).toBeNull();
+  });
+
+  it("reads a record, and gives null for a missing or a malformed one", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "console-record-"));
+    const path = join(dir, "deploy.json");
+    expect(await readDeployRecord(path)).toBeNull();
+    for (const bad of ["{", "null", "[]", JSON.stringify({ commit: "abc", console_tree: "def", deployed_at: "x" }), JSON.stringify({ commit: "a".repeat(40) })]) {
+      writeFileSync(path, bad);
+      expect(await readDeployRecord(path), bad).toBeNull();
+    }
+    const record = { commit: "a".repeat(40), console_tree: "b".repeat(40), deployed_at: "2026-11-01T00:00:00.000Z" };
+    writeFileSync(path, JSON.stringify(record));
+    expect(await readDeployRecord(path)).toEqual(record);
   });
 });

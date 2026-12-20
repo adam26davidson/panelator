@@ -19,6 +19,7 @@ use crate::cbor::is_well_formed;
 use crate::challenge::{ChallengeConfig, key_sha256, new_challenge};
 use crate::events::{Event, EventSink, Reason};
 use crate::push::Push;
+use crate::push::TimeConfig;
 use crate::server::Timings;
 use crate::traffic::{Counters, Slot, generate};
 
@@ -48,6 +49,8 @@ pub struct Context {
     pub push: Option<Push>,
     /// The challenge mode, when asked for (spec 235 AC-18).
     pub challenge: Option<ChallengeConfig>,
+    /// The `time` message sent after the frames that follow the hello (spec 247 AC-11).
+    pub time: Option<TimeConfig>,
 }
 
 enum Ctl {
@@ -149,6 +152,22 @@ fn send_push(conn: u64, push: Option<&Push>, events: &EventSink, ctl_tx: &mpsc::
     }
 }
 
+/// Sends the `time` message, when asked for, and reports it.
+fn send_time(conn: u64, time: Option<&TimeConfig>, events: &EventSink, ctl_tx: &mpsc::Sender<Ctl>) {
+    if let Some(time) = time {
+        let frame = time.frame();
+        if ctl_tx.try_send(Ctl::Send(frame.bytes.clone())).is_ok() {
+            events.emit(&Event::Time {
+                conn,
+                unix_ms: frame.unix_ms,
+                timezone: time.timezone.clone(),
+                rule: time.rule.clone(),
+                bytes: frame.bytes.len(),
+            });
+        }
+    }
+}
+
 /// How a board's answer to the challenge ended.
 enum Answer {
     /// Valid; the connection goes on.
@@ -202,10 +221,11 @@ fn check_auth(
 /// socket with unread data resets the connection, and the reset can discard the close frame before the peer has
 /// read it. A short wait: a peer that does not echo must not hold the stub.
 ///
-/// `errored`: the library's stream ended on a read error (a frame over its limits), after which it reads
-/// nothing more; the same holds when such a frame arrives during the wait. The socket is then held for the
-/// rest of the wait, so that the peer can read the close frame before the unread data it sent makes the
-/// dropped socket reset.
+/// `errored`: the library's stream ended on a read error that is not the transport ending (a frame over its
+/// limits, a text frame that is not UTF-8, another protocol violation), after which it reads nothing more; the
+/// same holds when such an error comes during the wait. The socket is then held for the rest of the wait, so
+/// that the peer can read the close frame before the unread data it sent makes the dropped socket reset. A read
+/// error that is the transport ending (`PeerLost`) ends the wait at once.
 async fn drain_after_close(stream: &mut SplitStream<WebSocket>, wait: Duration, errored: bool) {
     let _ = timeout(wait, async {
         let mut hold = errored;
@@ -214,7 +234,7 @@ async fn drain_after_close(stream: &mut SplitStream<WebSocket>, wait: Duration, 
                 Some(Ok(Message::Close(_))) => return,
                 Some(Ok(_)) => {}
                 Some(Err(e)) => {
-                    hold |= classify(&e) == Reason::TooBig;
+                    hold |= classify(&e) != Reason::PeerLost;
                     break;
                 }
                 None => break,
@@ -246,6 +266,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
         mut shutdown,
         push,
         challenge,
+        time,
     } = ctx;
     events.emit(&Event::Connected { conn, peer });
     let counters = Arc::new(Counters::default());
@@ -263,7 +284,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
             counters.clone(),
         ))
     };
-    let mut generator = if push.is_some() || challenge.is_some() {
+    let mut generator = if push.is_some() || challenge.is_some() || time.is_some() {
         None
     } else {
         Some(start_filler())
@@ -303,6 +324,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
                             match check_auth(conn, &b, &nonce, cfg, &events, &ctl_tx) {
                                 Answer::Continue => {
                                     send_push(conn, push.as_ref(), &events, &ctl_tx);
+                                    send_time(conn, time.as_ref(), &events, &ctl_tx);
                                     generator = Some(start_filler());
                                 }
                                 Answer::Reset => {
@@ -332,6 +354,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
                             if !challenged {
                                 if hello {
                                     send_push(conn, push.as_ref(), &events, &ctl_tx);
+                                    send_time(conn, time.as_ref(), &events, &ctl_tx);
                                 }
                                 if generator.is_none() {
                                     generator = Some(start_filler());

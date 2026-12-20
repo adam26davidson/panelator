@@ -14,6 +14,8 @@ pub struct Wat {
     pub init: String,
     pub update: String,
     pub extra: String,
+    /// Instructions each declaration runs before its constant, in the table's order.
+    pub declare: [String; 4],
 }
 
 impl Default for Wat {
@@ -29,21 +31,29 @@ impl Default for Wat {
             init: String::new(),
             update: String::new(),
             extra: String::new(),
+            declare: Default::default(),
         }
     }
 }
 
 impl Wat {
     pub fn text(&self) -> String {
+        let [d1, d2, d3, d4] = self.declare.each_ref().map(|d| {
+            if d.is_empty() {
+                String::new()
+            } else {
+                format!("{d} ")
+            }
+        });
         format!(
             r#"(module
   {imports}
   {memory}
   {data}
-  (func (export "pn_abi_version") (result i32) (i32.const {version}))
-  (func (export "pn_update_hz") (result i32) (i32.const {hz}))
-  (func (export "pn_width") (result i32) (i32.const {width}))
-  (func (export "pn_height") (result i32) (i32.const {height}))
+  (func (export "pn_abi_version") (result i32) {dversion}(i32.const {version}))
+  (func (export "pn_update_hz") (result i32) {dhz}(i32.const {hz}))
+  (func (export "pn_width") (result i32) {dwidth}(i32.const {width}))
+  (func (export "pn_height") (result i32) {dheight}(i32.const {height}))
   (func (export "pn_init") {init})
   (func (export "pn_update") (param i64) {update})
   {extra}
@@ -51,6 +61,10 @@ impl Wat {
             imports = self.imports,
             memory = self.memory,
             data = self.data,
+            dversion = d1,
+            dhz = d2,
+            dwidth = d3,
+            dheight = d4,
             version = self.version,
             hz = self.hz,
             width = self.width,

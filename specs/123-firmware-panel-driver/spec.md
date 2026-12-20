@@ -112,7 +112,7 @@ spec 106's static firmware tests are, and run in `pnpm test`.
 **The panel configuration** (product spec 2; the design's "Geometry is
 configuration")
 
-- AC-2. **Every panel value is configuration, read in one place.** The
+- AC-2. Amended by [312-panel-line-reports-the-real-clock](../312-panel-line-reports-the-real-clock/spec.md) AC-4: the pixel clock offers 10, 16 and 20 MHz and defaults to 10000000, and the minimum refresh rate defaults to 75. **Every panel value is configuration, read in one place.** The
   component `firmware/components/panel/` has a Kconfig menu, "Panelator
   panel", whose defaults are v0's panel and the predecessor's working
   settings (section 4):
@@ -153,7 +153,7 @@ configuration")
 
 **The driver** (product spec 3)
 
-- AC-4. **The library, pinned, behind one glue file.** The library is
+- AC-4. Amended by [312-panel-line-reports-the-real-clock](../312-panel-line-reports-the-real-clock/spec.md) AC-2: `info` holds the clock the peripheral is set to and the refresh rate computed from it, not the rate the library calculated. **The library, pinned, behind one glue file.** The library is
   `mrfaptastic/ESP32-HUB75-MatrixPanel-DMA` at release 3.1.3, the library the
   predecessor ran, fetched by the ESP-IDF component manager from the `panel`
   component's `idf_component.yml`, pinned by the full commit hash of that
@@ -186,7 +186,7 @@ configuration")
   default, 15 of 255, is the value the predecessor booted at so that a board
   powered from USB alone stays safe (section 4). `panel_set_brightness` is
   the one function that changes it, for the children that add control.
-- AC-6. **The panel line.** Given the panel started and the render task
+- AC-6. Amended by [312-panel-line-reports-the-real-clock](../312-panel-line-reports-the-real-clock/spec.md) AC-3: `clk_hz` and `refresh_hz` are the clock and refresh rate the panel really runs at. **The panel line.** Given the panel started and the render task
   runs, then the firmware prints, once per boot, after the banner, exactly
   one line
   `panelator panel board=<name> w=<n> h=<n> chain=<n> scan=<n> driver=<name> clk_hz=<n> depth=<n> refresh_hz=<n> brightness=<n> content_hz=<n> render_core=<n> net_core=<n>`,
@@ -328,6 +328,8 @@ configuration")
   the console and that no one saw the panel (section 7).
 
 ## 4. What the predecessor gives
+
+> Amended by [312-panel-line-reports-the-real-clock](../312-panel-line-reports-the-real-clock/spec.md) AC-4: the defaults request 10 MHz and at least 75 Hz, which drive the panel as the requests for 8 MHz and 60 Hz did.
 
 The pipeline asked on this issue where to read the predecessor's values
 (question #7096795056). The maintainer answered on 2026-11-25:

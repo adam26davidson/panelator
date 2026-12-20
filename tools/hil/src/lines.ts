@@ -45,6 +45,10 @@ export interface Status {
   /** The setup screen and the refused messages (spec 235 AC-10), read by name; absent in an older image's line. */
   setup?: SetupScreen;
   msg_refused?: number;
+  /** The board's clock (spec 247 AC-10), read by name; absent in an older image's line. */
+  clock?: "unset" | "set";
+  unix_s?: number;
+  utc_offset_s?: number;
 }
 
 export type SetupScreen = "none" | "portal" | "code" | "claimed" | "reset";
@@ -105,6 +109,12 @@ export function parseStatus(line: string): Status | null {
   for (const field of ["pushes", "push_refused", "rx_unknown", "msg_refused"] as const) {
     const found = new RegExp(`\\s${field}=(\\d+)(?=\\s|$)`).exec(text);
     if (found) runtime[field] = Number(found[1]);
+  }
+  const clock = / clock=(unset|set) unix_s=(\d+) utc_offset_s=(-?\d+)(?=\s|$)/.exec(text);
+  if (clock) {
+    runtime.clock = clock[1] as NonNullable<Status["clock"]>;
+    runtime.unix_s = Number(clock[2]);
+    runtime.utc_offset_s = Number(clock[3]);
   }
   const n = NET_FIELDS.exec(text);
   if (!n) return runtime;
@@ -406,7 +416,7 @@ export const RESET_PATTERN = /panelator reset /;
 export type IdentityLine = { state: "created" | "loaded" | "replaced"; key: string } | { state: "failed" };
 export type AuthLine = { key: string; bytes: number } | { state: "no-key" };
 export interface MessageLine {
-  type: "challenge" | "claim_code" | "claimed" | "factory_reset";
+  type: "challenge" | "claim_code" | "claimed" | "factory_reset" | "time";
   reason: string;
 }
 export type PortalLine =
@@ -425,7 +435,7 @@ const IDENTITY = /^panelator identity state=(created|loaded|replaced) key=([0-9a
 const IDENTITY_FAILED = /^panelator identity state=failed(?:\s.*)?$/;
 const AUTH = /^panelator auth key=([0-9a-f]{16}) bytes=(\d+)(?:\s.*)?$/;
 const AUTH_NO_KEY = /^panelator auth state=no-key(?:\s.*)?$/;
-const MESSAGE = /^panelator message type=(challenge|claim_code|claimed|factory_reset) state=refused reason=(\S+)(?:\s.*)?$/;
+const MESSAGE = /^panelator message type=(challenge|claim_code|claimed|factory_reset|time) state=refused reason=(\S+)(?:\s.*)?$/;
 const CLAIM = /^panelator claim state=(code|claimed)(?:\s.*)?$/;
 const PORTAL_UP = /^panelator portal state=up ssid=(\S+)(?:\s.*)?$/;
 const PORTAL_FAILED = /^panelator portal state=failed step=(wifi|ap|dns|http)(?:\s.*)?$/;
@@ -484,4 +494,106 @@ export function parseButton(line: string): ButtonLine | null {
 export function parseReset(line: string): ResetLine | null {
   const m = match(RESET, line);
   return m ? { source: m[1] as ResetLine["source"], nvs: m[2] as ResetLine["nvs"], storage: m[3] as ResetLine["storage"] } : null;
+}
+
+export interface DiagHeapLine {
+  internal: number;
+  dma: number;
+  largest: number;
+}
+export interface DiagClientLine {
+  client: "joined" | "left";
+  aid: number;
+  stations: number;
+}
+export const DIAG_HEAP_PATTERN = /panelator portal-diag heap /;
+export const DIAG_ALLOC_PATTERN = /panelator portal-diag alloc /;
+export const DIAG_CLIENT_PATTERN = /panelator portal-diag client=/;
+const DIAG_HEAP = /^panelator portal-diag heap internal=(\d+) dma=(\d+) largest=(\d+)$/;
+const DIAG_ALLOC = /^panelator portal-diag alloc refused=(\d+) min=(\d+) max=(\d+) caps=([0-9a-f]{8})$/;
+const DIAG_CLIENT = /^panelator portal-diag client=(joined|left) aid=(\d+) stations=(\d+)$/;
+/** The WiFi driver's own warning and error lines, which a portal-diag image lets through (spec 280 AC-3 c). */
+const DRIVER_LINE = /^[WE] \(\d+\) wifi:/;
+
+/** The memory line of spec 280 AC-3 (a). */
+export function parseDiagHeap(line: string): DiagHeapLine | null {
+  const m = DIAG_HEAP.exec(line);
+  return m ? { internal: Number(m[1]), dma: Number(m[2]), largest: Number(m[3]) } : null;
+}
+
+export interface DiagAllocLine {
+  refused: number;
+  min: number;
+  max: number;
+  caps: number;
+}
+
+/** The refused-allocation line of spec 294 AC-1. */
+export function parseDiagAlloc(line: string): DiagAllocLine | null {
+  const m = DIAG_ALLOC.exec(line);
+  return m ? { refused: Number(m[1]), min: Number(m[2]), max: Number(m[3]), caps: parseInt(m[4]!, 16) } : null;
+}
+
+/** The client line of spec 280 AC-3 (b). */
+export function parseDiagClient(line: string): DiagClientLine | null {
+  const m = DIAG_CLIENT.exec(line);
+  return m ? { client: m[1] as "joined" | "left", aid: Number(m[2]), stations: Number(m[3]) } : null;
+}
+
+/** Whether the line is a warning or an error of the WiFi driver. */
+export const isDriverLine = (line: string): boolean => DRIVER_LINE.test(line);
+
+export type ProbeOutcome = { kind: "joined"; chan: number } | { kind: "failed"; text: string } | { kind: "unlisted" };
+export type BoardReason = "saw-client" | "driver" | "silent" | "no-diag";
+export type Cause =
+  | { cause: "open"; reason: string }
+  | { cause: "adapter"; reason: string }
+  | { cause: "board"; boardReason: BoardReason; reason: string };
+
+/** The cause of a failed join (spec 280 AC-8), the rows in this order: `open`, `adapter`, `board`. */
+export function causeOf(join: { step: "scan" | "join" }, probe: ProbeOutcome, board: { diag: boolean; clientJoined: number; driverLines: number }): Cause {
+  if (join.step === "scan" || probe.kind === "unlisted") {
+    return {
+      cause: "open",
+      reason: join.step === "scan"
+        ? "the board's access point was not listed, so no client ever tried it and neither the adapter nor the board can be judged"
+        : "the rig's network has no 2.4 GHz side to probe, so the adapter is not judged and the board stays possible",
+    };
+  }
+  if (probe.kind === "failed") return { cause: "adapter", reason: "the adapter authenticated to no access point on 2.4 GHz, so the board is not yet judged" };
+  const chan = probe.chan;
+  const heard = `the adapter is heard on 2.4 GHz (channel ${chan}) and the board's access point did not take it`;
+  if (!board.diag) return { cause: "board", boardReason: "no-diag", reason: `${heard}; the image has no diagnostic lines` };
+  if (board.clientJoined > 0) return { cause: "board", boardReason: "saw-client", reason: `${heard}; the access point associated the client and a later step failed` };
+  if (board.driverLines > 0) return { cause: "board", boardReason: "driver", reason: `${heard}; the driver warned while the client tried` };
+  return { cause: "board", boardReason: "silent", reason: `${heard}; the access point printed nothing while the client tried` };
+}
+
+// The board's time (spec 247 AC-7, AC-8).
+export const TIME_PATTERN = /panelator time /;
+export const TZ_PATTERN = /panelator tz /;
+
+export interface TimeLine {
+  unix_ms: number;
+  zone: string;
+  first: boolean;
+}
+export interface TzLine {
+  source: "relay" | "boot";
+  state: "stored" | "unchanged" | "store-failed" | "refused" | "loaded" | "none" | "failed";
+  zone: string;
+  utc_offset_s: number;
+}
+
+const TIME = /^panelator time unix_ms=(\d+) zone=(\S+) first=([01])(?:\s.*)?$/;
+const TZ = /^panelator tz source=(relay|boot) state=(stored|unchanged|store-failed|refused|loaded|none|failed) zone=(\S+) utc_offset_s=(-?\d+)(?:\s.*)?$/;
+
+export function parseTime(line: string): TimeLine | null {
+  const m = match(TIME, line);
+  return m ? { unix_ms: Number(m[1]), zone: m[2]!, first: m[3] === "1" } : null;
+}
+
+export function parseTz(line: string): TzLine | null {
+  const m = match(TZ, line);
+  return m ? { source: m[1] as TzLine["source"], state: m[2] as TzLine["state"], zone: m[3]!, utc_offset_s: Number(m[4]) } : null;
 }

@@ -22,11 +22,11 @@ static const pc_panel_config_t k_v0 = {
     .chain = 1,
     .scan = 32,
     .driver = PC_DRIVER_FM6126A,
-    .clock_hz = 8000000,
+    .clock_hz = 10000000,
     .clkphase = false,
     .latch_blanking = 3,
     .color_depth = 8,
-    .min_refresh_hz = 60,
+    .min_refresh_hz = 75,
     .boot_brightness = 15,
     .content_hz = 60,
 };
@@ -342,19 +342,42 @@ static void test_sweep_time(void) {
   TEST_ASSERT_EQUAL_UINT32(0, pc_panel_sweep_us(&(pc_sweep_t){128, 32, 8, 3, 0}));
 }
 
+static void test_pixel_clock(void) {
+  TEST_ASSERT_EQUAL_UINT32(10000000, pc_panel_pclk_hz(16));
+  TEST_ASSERT_EQUAL_UINT32(16000000, pc_panel_pclk_hz(10));
+  TEST_ASSERT_EQUAL_UINT32(22857142, pc_panel_pclk_hz(7));
+  TEST_ASSERT_EQUAL_UINT32(0, pc_panel_pclk_hz(0));
+}
+
+static void test_refresh_rate(void) {
+  TEST_ASSERT_EQUAL_UINT32(128, pc_panel_refresh_hz(&(pc_sweep_t){128, 32, 8, 4, 10000000}));
+  TEST_ASSERT_EQUAL_UINT32(71, pc_panel_refresh_hz(&(pc_sweep_t){128, 32, 8, 3, 10000000}));
+  TEST_ASSERT_EQUAL_UINT32(293, pc_panel_refresh_hz(&(pc_sweep_t){128, 32, 8, 4, 22857142}));
+  TEST_ASSERT_EQUAL_UINT32(0, pc_panel_refresh_hz(&(pc_sweep_t){128, 32, 8, 4, 0}));
+}
+
+static void test_default_minimum_refresh(void) {
+  /* The default minimum makes the library stop at transition bit 4, not 3 (spec 312 AC-4). */
+  pc_sweep_t sweep = {pc_panel_fb_width(&k_v0), k_v0.scan, k_v0.color_depth, 3, k_v0.clock_hz};
+  TEST_ASSERT_TRUE(k_v0.min_refresh_hz > pc_panel_refresh_hz(&sweep));
+  sweep.transition_bit = 4;
+  TEST_ASSERT_TRUE(k_v0.min_refresh_hz <= pc_panel_refresh_hz(&sweep));
+}
+
 static void test_panel_line(void) {
   char buf[PC_LINE_MAX];
   const pc_panel_line_t line = {
       .board = "devkit_carrier_a1",
       .config = &k_v0,
       .depth = 8,
-      .refresh_hz = 102,
+      .clock_hz = 10000000,
+      .refresh_hz = 128,
       .brightness = 15,
       .render_core = 1,
       .net_core = 0,
   };
   const char* want =
-      "panelator panel board=devkit_carrier_a1 w=128 h=64 chain=1 scan=32 driver=fm6126a clk_hz=8000000 depth=8 refresh_hz=102 "
+      "panelator panel board=devkit_carrier_a1 w=128 h=64 chain=1 scan=32 driver=fm6126a clk_hz=10000000 depth=8 refresh_hz=128 "
       "brightness=15 content_hz=60 render_core=1 net_core=0";
   TEST_ASSERT_EQUAL_INT((int)strlen(want), pc_format_panel(buf, sizeof buf, &line));
   TEST_ASSERT_EQUAL_STRING(want, buf);
@@ -362,6 +385,14 @@ static void test_panel_line(void) {
   TEST_ASSERT_EQUAL_STRING("", buf);
   TEST_ASSERT_EQUAL_INT(-1, pc_format_panel(buf, sizeof buf, NULL));
   TEST_ASSERT_EQUAL_INT(-1, pc_format_panel(NULL, sizeof buf, &line));
+  /* clk_hz is the reported clock, not the configured one (spec 312 AC-3). */
+  pc_panel_config_t fast = k_v0;
+  fast.clock_hz = 20000000;
+  pc_panel_line_t other = line;
+  other.config = &fast;
+  other.clock_hz = 22857142;
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_panel(buf, sizeof buf, &other));
+  TEST_ASSERT_NOT_NULL(strstr(buf, " clk_hz=22857142 "));
 }
 
 static void test_panel_error_line(void) {
@@ -390,6 +421,9 @@ int main(void) {
   RUN_TEST(test_pattern);
   RUN_TEST(test_pattern_at_any_size);
   RUN_TEST(test_sweep_time);
+  RUN_TEST(test_pixel_clock);
+  RUN_TEST(test_refresh_rate);
+  RUN_TEST(test_default_minimum_refresh);
   RUN_TEST(test_panel_line);
   RUN_TEST(test_panel_error_line);
   return UNITY_END();

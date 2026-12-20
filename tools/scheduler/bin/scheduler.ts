@@ -2,12 +2,12 @@
 import {readBoard} from '../src/firmware/board.ts';
 import {readReleases} from '../src/firmware/releases.ts';
 import {startTelegram,telegramCheck} from '../src/service/telegram-start.ts';
-import {startFailureExit,unhandledRejectionHandler,waitForStateSpace} from '../src/service/start-gate.ts';
+import {startFailureExit,unhandledRejectionHandler,waitForGithub,waitForStateSpace,withSendDeadline} from '../src/service/start-gate.ts';
 import {telegramCredentials} from '../src/telegram/credentials.ts';
 import {TelegramClient} from '../src/telegram/client.ts';
-import {appendFindings} from '../src/state/findings.ts';
+import {appendFindings,onFindingsQueued} from '../src/state/findings.ts';
 import {TelegramPoller} from '../src/telegram/poller.ts';
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { adapterFor } from "../src/adapters/index.ts";
@@ -19,7 +19,7 @@ import { fastForwardMain, fetchOrigin } from "../src/service/git.ts";
 import { SleepInhibitor } from "../src/service/inhibit.ts";
 import { ServiceLog } from "../src/service/log.ts";
 import { Scheduler } from "../src/service/loop.ts";
-import { logStart, probeHost } from "../src/service/host.ts";
+import { HostMonitor, logStart, probeHost } from "../src/service/host.ts";
 import { probeHarness } from "../src/service/harness-probe.ts";
 import { claudeLoginExpiry } from "../src/credentials/check.ts";
 import { statfsFreeSpace } from "../src/runner/host-space.ts";
@@ -125,6 +125,8 @@ const awsForCheck={config:cfg.aws,cli:(profile:string)=>awsCli({profile,region:c
 const awsContext:AwsContext={config:cfg.aws,paths,cli:cfg.aws?awsCli(cfg.aws):undefined,parameters,
  notifier,notifyHours:cfg.notify_rate_limit_hours,
  now:()=>new Date(),log:rec=>serviceLog.write(rec),emitEvent:(event,payload)=>emit(paths,registry,event,payload,new Date()),state:newAwsState()};
+// Specs 173 and 339: a command reports the identity on the terminal only; `awsContext` itself is the service's.
+const quietAwsContext=commandContext(awsContext);
 
 // Local administration works without service auth or the main-only checkout requirement.
 if(args[0]==='events'&&args[1]==='backfill') {
@@ -210,18 +212,20 @@ if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
   try {
     // Spec 129 AC-2: refused before any `aws` call and before reserving, rather than deploying without the domain.
     if(args[1]==='deploy'&&args.some(a=>/^--(domain|hosted-zone)(=|$)/.test(a)))throw new Error('a custom domain is not supported (spec 129, specs/129-console-deploy/spec.md); deploy without --domain and --hosted-zone');
-    if(args[1]==='destroy')await destroyConsole(awsContext);
+    if(args[1]==='destroy')await destroyConsole(quietAwsContext);
     else {
       const {execSync}=await import('node:child_process');
       const consoleDir=join(repoRoot,'console');
+      const {consoleSource}=await import('../src/console/source.ts');
       const credentialsPath=cfg.console?.credentials_path??expandHome('~/.config/panelator/console.json');
-      await deployConsole({ctx:awsContext,maintainer:cfg.maintainer,clientId:cfg.console?.github_client_id??flag('--client-id')??'',credentialsPath,
+      await deployConsole({ctx:quietAwsContext,maintainer:cfg.maintainer,clientId:flag('--client-id')??cfg.console?.github_client_id??'',credentialsPath,
         templatePath:join(consoleDir,'infra','stack.yaml'),print:l=>console.log(l),
         build:async()=>{
           execSync('pnpm -F @panelator/console build',{cwd:repoRoot,stdio:'inherit'});
           execSync('pnpm -F @panelator/console build:api',{cwd:repoRoot,stdio:'inherit'});
           return {appDir:join(consoleDir,'dist'),lambdaZip:join(consoleDir,'dist-api','lambda.zip')};
-        }});
+        },
+        source:()=>consoleSource(repoRoot)});
     }
     process.exit(0);
   } catch(e) {console.error(`panelator-scheduler: ${(e as Error).message}`);process.exit(1);}
@@ -229,8 +233,7 @@ if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
 if(args[0]==='aws-check'||args[0]==='aws') {
   // Spec 022 AC-3, AC-10: the setup check, the book, and a forced pull; no GitHub and no service auth.
   try {
-    const ctx=commandContext(awsContext); // Spec 173: report the identity here only.
-    const out=args[0]==='aws-check'?await awsCheck(ctx):args[1]==='pull'?await awsPull(ctx):await awsStatus(ctx,has('--json'));
+    const out=args[0]==='aws-check'?await awsCheck(quietAwsContext):args[1]==='pull'?await awsPull(quietAwsContext):await awsStatus(quietAwsContext,has('--json'));
     for(const line of out.lines)console.log(line);
     process.exit(out.exitCode);
   }catch(e){console.error((e as Error).message);process.exit(1);}
@@ -238,7 +241,7 @@ if(args[0]==='aws-check'||args[0]==='aws') {
 if(['param','agent','action','cred','contacts','board','firmware'].includes(args[0])) {
   let client:GitHubClient|undefined;
   const remote=async()=>client??=new GitHubClient(createAppClient(cfg.app,await appPrivateKey(cfg,credStore)).octokit,cfg.repo);
-  const ctx={paths,parameters,log:actionLog,levels,now:()=>new Date(),aws:awsContext,gh:{rerunWorkflowRun:async(id:number)=>(await remote()).rerunWorkflowRun(id),cancelWorkflowRun:async(id:number)=>(await remote()).cancelWorkflowRun(id)},
+  const ctx={paths,parameters,log:actionLog,levels,now:()=>new Date(),aws:quietAwsContext,gh:{rerunWorkflowRun:async(id:number)=>(await remote()).rerunWorkflowRun(id),cancelWorkflowRun:async(id:number)=>(await remote()).cancelWorkflowRun(id)},
    credentials:{store:credStore,catalogue,probe:{store:credStore,app:cfg.app,now:()=>new Date(),aws:awsForCheck,console:cfg.console,shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")}},configPaths:{'github-app-key':cfg.app.private_key_path,'telegram-bot':cfg.telegram!.credentials_path}}};
   try {
     const [command,verb,name,value]=args;
@@ -311,9 +314,57 @@ if (branch !== "main") fail("service checkout must be on main");
 const origin = execFileSync("git", ["-C", repoRoot, "remote", "get-url", "origin"], { encoding: "utf8" }).trim();
 if (!origin.startsWith("https://")) fail(`origin must be an https URL (stages cannot push over SSH); got ${origin}`);
 
-const app = createAppClient(cfg.app, privateKey);
-const token = await app.refreshTokenFile(paths);
-const botLogin = await app.botLogin();
+// Spec 351 AC-2: set while the service waits for GitHub, so that a stop cancels the requests then outstanding.
+let startupSignal: AbortSignal | undefined;
+const app = createAppClient(cfg.app, privateKey, (input, init) =>
+  fetch(input, startupSignal ? { ...init, signal: init?.signal ? AbortSignal.any([init.signal, startupSignal]) : startupSignal } : init));
+// Spec 100, 118: the real probes (GitHub's hosts over the global fetch, statfs; one small harness run for a login that failed).
+const hostProbe = async () => {
+  const result = await probeHost({ paths, fetch: globalThis.fetch, freeSpace: statfsFreeSpace, log: (rec) => serviceLog.write(rec), signal: startupSignal });
+  startupSignal?.throwIfAborted();
+  return result;
+};
+const harnessProbe = async () => {
+  const signal = startupSignal;
+  const result = await probeHarness({ adapter: adapterFor("claude"), log: (rec) => serviceLog.write(rec),
+    spawn: signal ? (((command: string, args: string[], options: object) => spawn(command, args, { ...options, signal, killSignal: "SIGKILL" })) as typeof spawn) : undefined });
+  signal?.throwIfAborted();
+  return result;
+};
+// Spec 351: the service waits for GitHub in the pause the running service uses, and goes on with the same monitor.
+let host: HostMonitor | undefined;
+let token: Awaited<ReturnType<typeof app.refreshTokenFile>>;
+let botLogin: string;
+if (servicePath) {
+  // AC-5: a finding raised while waiting reaches its subscribers before the scheduler exists.
+  onFindingsQueued(paths, (count, offset, exclude) => emit(paths, registry, "finding_queued", { count, offset }, new Date(), exclude));
+  host = new HostMonitor({ paths, now: () => new Date(), write: (rec) => serviceLog.write(rec), notifier,
+    emitEvent: (event, payload, exclude) => emit(paths, registry, event, payload, new Date(), exclude),
+    probe: hostProbe, probeHarness: harnessProbe, renewSteps: () => catalogue["claude-login"]?.renew_steps });
+  const abort = new AbortController();
+  const stop = () => abort.abort();
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+  startupSignal = abort.signal;
+  try {
+    // AC-3: the notice's channel does not wait for the poller; startTelegram below says when Telegram is off.
+    const channel = await startTelegram(cfg, credStore, () => {}).catch(() => null);
+    attachedTelegram = channel && withSendDeadline(channel);
+    ({ token, botLogin } = await waitForGithub({ monitor: host, token: () => app.refreshTokenFile(paths), botLogin: () => app.botLogin(), notifier, write: (rec) => serviceLog.write(rec), signal: abort.signal }));
+  } catch (e) {
+    if (abort.signal.aborted) process.exit(0);
+    throw e;
+  } finally {
+    process.off("SIGTERM", stop);
+    process.off("SIGINT", stop);
+    startupSignal = undefined;
+    // The running service attaches the channel once its poller is up (spec 099 AC-6).
+    attachedTelegram = null;
+  }
+} else {
+  token = await app.refreshTokenFile(paths);
+  botLogin = await app.botLogin();
+}
 const scope = await checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }).catch((e): ScopeResult => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }));
 if (scope.status === "failed") serviceLog.write({ kind: "contact-scope", reason: scope.reason });
 if (has("--check-auth")) {
@@ -342,19 +393,29 @@ const consoleView={issues:new Map<number,{title:string;class:string}>(),next:[] 
 let consolePoller:import('../src/console/poll.ts').ConsolePoller|null=null;
 let consoleWatch:{close():void}|null=null;
 let consoleDep:{pusher:import('../src/console/push.ts').ConsolePusher;view:typeof consoleView}|undefined;
+let consoleCheck:(()=>Promise<{ok:boolean;lines:string[]}>)|undefined;
 let telegramPollerRef:TelegramPoller|null=null;
 if(cfg.console){
   const {ConsolePusher}=await import('../src/console/push.ts');
   const {buildConsoleState}=await import('../src/console/state.ts');
-  const pusher=new ConsolePusher({cfg:cfg.console,fetch:globalThis.fetch,now:()=>new Date(),log:rec=>serviceLog.write(rec),
-    build:()=>buildConsoleState({cfg,paths,parameters,log:actionLog,registry,metrics,now:()=>new Date(),issues:()=>consoleView.issues,upNext:()=>consoleView.next,telegramUsername:()=>telegramPollerRef?.username??null})});
+  const consoleCfg=cfg.console;
+  const snapshot=()=>buildConsoleState({cfg,paths,parameters,log:actionLog,registry,metrics,now:()=>new Date(),issues:()=>consoleView.issues,upNext:()=>consoleView.next,telegramUsername:()=>telegramPollerRef?.username??null});
+  const pusher=new ConsolePusher({cfg:consoleCfg,fetch:globalThis.fetch,now:()=>new Date(),log:rec=>serviceLog.write(rec),build:snapshot});
+  // Spec 324 AC-3: the check of `console check`, run while the charter reflection's input is built.
+  const {checkConsole}=await import('../src/console/check.ts');
+  const {readApiKey}=await import('../src/console/push.ts');
+  const {cursor}=await import('../src/console/apply.ts');
+  // A parse error quotes the file, which holds the key: the service's log gets none of it.
+  const readKey=()=>readApiKey(consoleCfg.credentials_path).catch((e:Error)=>{throw e instanceof SyntaxError?new Error('the console credentials file is not JSON'):e;});
+  consoleCheck=()=>checkConsole({url:consoleCfg.url,clientId:consoleCfg.github_client_id,fetch:globalThis.fetch,readKey,build:snapshot,
+    cursor:()=>cursor({paths} as import('../src/actions/index.ts').ActionContext)});
   // AC-3: a question, claim, action or parameter write is seen on its state file and pushed, debounced by the pusher.
   const {watchConsoleSources}=await import('../src/console/watch.ts');
   consoleWatch=watchConsoleSources(paths,()=>pusher.notify(),rec=>serviceLog.write(rec));
   consoleDep={pusher,view:consoleView};
 }else serviceLog.write({kind:'console',status:'off'});
 // Spec 162 AC-1: after the state-space gate and every configuration check, so only a process that runs as the service counts.
-if(servicePath)await logStart(paths,new Date(),rec=>serviceLog.write(rec));
+if(servicePath)await logStart(paths,new Date(),rec=>serviceLog.write(rec),host);
 const scheduler: Scheduler = new Scheduler({
   cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
   stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
@@ -363,11 +424,9 @@ const scheduler: Scheduler = new Scheduler({
   stopUnit: (unit) => systemdStopUnit(unit, { enabled: cfg.systemd.scope }),
   refreshToken: () => app.refreshTokenFile(paths).then(() => {}),
   log: (rec) => serviceLog.write(rec), fetchOrigin: () => fetchOrigin(repoRoot),
-  aws: awsContext, botLogin, serviceLog, inhibitor, console: consoleDep,
-  // Spec 100: the real host probe (GitHub's hosts over the global fetch, statfs); the scheduler builds its host monitor around it.
-  probeHost: () => probeHost({ paths, fetch: globalThis.fetch, freeSpace: statfsFreeSpace, log: (rec) => serviceLog.write(rec) }),
-  // Spec 118: the real harness probe, run by the monitor only for a login that failed.
-  probeHarness: () => probeHarness({ adapter: adapterFor("claude"), log: (rec) => serviceLog.write(rec) }),
+  aws: awsContext, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck,
+  // Spec 100: the scheduler goes on with the service's host monitor; without one it builds its own around the probes.
+  host, probeHost: hostProbe, probeHarness: harnessProbe,
   fastForward: () => fastForwardMain(repoRoot), sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   monotonic: () => Number(process.hrtime.bigint() / 1_000_000n),
   // Called on every idle tick while a restart is pending; only the first call acts.

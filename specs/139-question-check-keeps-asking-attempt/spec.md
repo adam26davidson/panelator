@@ -88,6 +88,8 @@ question.
 
 ## 2. Out of scope
 
+> Amended by [330-conversation-keeps-asking-attempt](../330-conversation-keeps-asking-attempt/spec.md) AC-1: the send verdict and paused state now restore the saved asking attempt; the first bullet's exclusion no longer applies.
+
 - The check's `send` verdict and the paused state. `pause` keeps the
   check's attempt in the paused state, and a conversation turn after an
   answer runs the asking stage with `attempt: state.attempt` (lines 1077 and

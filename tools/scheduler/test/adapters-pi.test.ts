@@ -12,6 +12,13 @@ const run: StageRun = {
 };
 
 describe("piAdapter.buildCommand (AC-19)", () => {
+  it("puts the prompt of every kind of run on stdin (spec 344 AC-1)", () => {
+    for (const r of [run, { ...run, resume: { sessionId: "old" } }, { ...run, conversation: true }, { ...run, stage: "review" as const, profile: null }]) {
+      const cmd = piAdapter.buildCommand(r);
+      expect(cmd.stdin).toBe(r.prompt);
+      expect(cmd.argv).not.toContain(r.prompt);
+    }
+  });
   it('uses --session, not the interactive resume picker, and removes write tools',()=>{
     const {argv}=piAdapter.buildCommand({...run,resume:{sessionId:'old-session'},conversation:true});
     expect(argv).not.toContain('--session-id');expect(argv).not.toContain('--resume');expect(argv[argv.indexOf('--session')+1]).toBe('old-session');expect(argv[argv.indexOf('--tools')+1]).toBe('read');
@@ -26,7 +33,9 @@ describe("piAdapter.buildCommand (AC-19)", () => {
     expect(argv.slice(argv.indexOf("--tools"), argv.indexOf("--tools") + 2)).toEqual(["--tools", "read,bash,edit,write"]);
     expect(argv.slice(argv.indexOf("--skill"), argv.indexOf("--skill") + 2)).toEqual(["--skill", "/a/skills"]);
     expect(argv.slice(argv.indexOf("--thinking"), argv.indexOf("--thinking") + 2)).toEqual(["--thinking", "medium"]);
-    expect(argv[argv.length - 1]).toContain("/tmp/r.json");
+    // Spec 344 AC-1: the prompt is on stdin and in no argument.
+    expect(piAdapter.buildCommand(run).stdin).toBe(run.prompt);
+    expect(argv.some((a) => a.includes(run.prompt))).toBe(false);
     expect(env.CI).toBe("true");
   });
   it("drops edit, write and bash from the profile tools for plan and review (I5)", () => {
@@ -91,6 +100,28 @@ describe("piAdapter.judge (AC-20)", () => {
   it("failed with apiErrorStatus 429 on a rate-limit error (AC-26)", async () => {
     expect(piAdapter.judge(await fx("pi-429.jsonl"), 0, false)).toMatchObject({ outcome: "failed", apiErrorStatus: 429 });
     expect(piAdapter.judge(await fx("pi-429.jsonl"), 0, false)).not.toHaveProperty("apiRetries");
+  });
+  const LIMIT = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
+  const errored = (errorMessage: string, stopReason = "error", text = "") => [
+    { type: "message_end", message: { role: "assistant", stopReason, errorMessage, content: text ? [{ type: "text", text }] : [] } },
+    { type: "agent_end" },
+  ];
+  it("judges ChatGPT's subscription limit as a 429, from the recorded message (spec 344 AC-2)", async () => {
+    expect(piAdapter.judge(await fx("pi-subscription-limit.jsonl"), 0, false)).toMatchObject({ outcome: "failed", reason: LIMIT, apiErrorStatus: 429 });
+  });
+  it("matches the code form and wins over another bracketed number, and leaves other messages alone", () => {
+    expect(piAdapter.judge(errored("subscription_sharing_usage_limit_reached (400)"), 0, false)).toMatchObject({ apiErrorStatus: 429 });
+    expect(piAdapter.judge(errored("Usage limit of Subscription Sharing"), 0, false)).toMatchObject({ apiErrorStatus: null });
+    expect(piAdapter.judge(errored("bad request (400)"), 0, false)).toMatchObject({ apiErrorStatus: 400 });
+    expect(piAdapter.judge(errored("subscription_sharing_usage_limiter_unavailable (503)"), 0, false)).toMatchObject({ apiErrorStatus: 503 });
+  });
+  it("keeps the limit message beside another reason when the stream is cut before agent_end (spec 344 AC-3)", async () => {
+    const cut = (await fx("pi-subscription-limit.jsonl")).slice(0, 2);
+    expect(piAdapter.judge(cut, 1, false)).toMatchObject({ outcome: "failed", reason: "no agent_end event", apiErrorStatus: 429, limitMessage: LIMIT });
+  });
+  it("never reads the model's own text", () => {
+    const events = [{ type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: LIMIT }] } }, { type: "agent_end" }];
+    expect(piAdapter.judge(events, 0, false)).toMatchObject({ outcome: "ok", apiErrorStatus: null });
   });
   it("failed without agent_end", async () => {
     const ev = (await fx("pi-success.jsonl")).slice(0, 5);

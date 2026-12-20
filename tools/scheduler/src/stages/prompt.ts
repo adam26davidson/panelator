@@ -24,23 +24,37 @@ export interface StageInput {
   answered_questions?: string;
   reported_actions?: string;
   held_work?: string;
+  /** Spec 284 AC-4: the answers the maintainer gave to earlier questions on this issue that the chain does not hold as its answer. */
+  earlier_answers?: string;
   /** Spec 205 AC-2, AC-3: on a resumed step, how the worktree stands against the `origin/main` that moved while it waited. */
   resume_tree?: string;
   /** Spec 228 AC-4: the earlier review's record and the diff since its head, for a re-review. */
   re_review?: string;
+  /** Spec 300 AC-5: a review's changed files (`git diff --name-status`), and the file the runner wrote the diff to. */
+  pr_files?: string;
+  pr_diff_path?: string;
+  /** Spec 305 AC-1: the plan's list of the paths the spec's section 4 names, as the scope gate reads them. */
+  listed_paths?: string;
+  /** Spec 305 AC-2, spec 307 AC-2: the plan's and the spec's list of the sensitive globs. */
+  sensitive_globs?: string;
+  /** Spec 307 AC-1: the spec's list of the paths and specs its issue cites that exist. */
+  cited_paths?: string;
   /** Spec 175 AC-3: the accounts this run may `@`-mention. */
   mention_accounts: string;
   result_path: string;
   profile_instructions: string;
 }
 
-export function renderReplyPrompt(input:{answer:string;mode:string;result_path:string;conversation?:boolean;stage:string;resume_tree?:string}):string {
+/** Spec 300 AC-7: the line a resumed review holds about this run's diff file; nothing without a path. */
+const diffNote = (path?: string): string[] => path ? [`The pull request's diff against its merge base with \`main\`, at its current head, is the file ${path}.`] : [];
+
+export function renderReplyPrompt(input:{answer:string;mode:string;result_path:string;conversation?:boolean;stage:string;resume_tree?:string;pr_diff_path?:string}):string {
  // Spec 205 AC-4: the tree note is its own paragraph after the answer; without it the prompt is unchanged.
- return [input.answer,...(input.resume_tree?[input.resume_tree]:[]),`Continue ${input.stage} in ${input.mode} mode.`,input.conversation?'This is a conversation turn: read only; change nothing in the worktree. Answer using what you learned before asking. Return a follow-up escalation only when the reply asks a question or requests detail (follow_up: true, reply_quote copied exactly, at least 15 characters); otherwise return {"conversation":"settled","decision":"the decision in the maintainer’s terms, with its reasons","findings":[]}.':'Continue your work with the answer, following the stage result schema.',`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
+ return [input.answer,...(input.resume_tree?[input.resume_tree]:[]),...diffNote(input.pr_diff_path),`Continue ${input.stage} in ${input.mode} mode.`,input.conversation?'This is a conversation turn: read only; change nothing in the worktree. Answer using what you learned before asking. Return a follow-up escalation only when the reply asks a question or requests detail (follow_up: true, reply_quote copied exactly, at least 15 characters); otherwise return {"conversation":"settled","decision":"the decision in the maintainer’s terms, with its reasons","findings":[]}.':'Continue your work with the answer, following the stage result schema.',`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
 }
 /** Spec 260 AC-6: the prompt of a session a usage limit stopped, resumed after the reset; it carries no answer and no conversation instruction. */
-export function renderCutResumePrompt(input:{stage:string;mode:string;result_path:string;resume_tree?:string}):string {
- return ['The earlier run of this stage was stopped by a usage limit that has now reset. This session continues from where it stopped.',...(input.resume_tree?[input.resume_tree]:[]),`Continue ${input.stage} in ${input.mode} mode.`,`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
+export function renderCutResumePrompt(input:{stage:string;mode:string;result_path:string;resume_tree?:string;pr_diff_path?:string}):string {
+ return ['The earlier run of this stage was stopped by a usage limit that has now reset. This session continues from where it stopped.',...(input.resume_tree?[input.resume_tree]:[]),...diffNote(input.pr_diff_path),`Continue ${input.stage} in ${input.mode} mode.`,`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
 }
 const NONE = "(none)";
 
@@ -76,7 +90,13 @@ export function renderPrompt(template: string, input: StageInput): string {
     answered_questions: input.answered_questions ?? NONE,
     reported_actions: input.reported_actions ?? NONE,
     held_work: input.held_work ?? NONE,
+    earlier_answers: input.earlier_answers ?? NONE,
     re_review: input.re_review ?? NONE,
+    pr_files: input.pr_files?.trim() ? input.pr_files.replace(/\n+$/, "") : NONE,
+    pr_diff_path: input.pr_diff_path ?? NONE,
+    listed_paths: input.listed_paths ?? NONE,
+    sensitive_globs: input.sensitive_globs ?? NONE,
+    cited_paths: input.cited_paths ?? NONE,
     result_path: input.result_path,
     profile_instructions: input.profile_instructions,
   };

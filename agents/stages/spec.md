@@ -46,8 +46,62 @@ The problem to resolve: {{spec_problem}}
 History of earlier attempts: {{history}}
 The question, if any: {{question}}
 The maintainer's answer, if any: {{answer}}
-Work of an earlier run of this issue (before your question, or of a chain that was abandoned and retried), if any: {{held_work}}
+Answers the maintainer gave to earlier questions on this issue, if any: {{earlier_answers}}
+Work of an earlier run of this issue (before your question, of an attempt whose branch the scheduler dropped, or of a chain that was abandoned and retried), if any: {{held_work}}
+Answers listed above under "earlier questions" were given to an earlier run or an earlier chain of this
+issue. They are not the answer to a question of this run, and nothing is recorded from them (a product or
+technical answer among them is on `main` with its mark, or is given above as the maintainer's answer). Do not
+ask a question this list already answers. A capability answer reports what the maintainer did on its date, so
+check that it still holds (the branch exists, the access works) before relying on it.
 The question check sent this back for you to decide: {{decide_input}}
+
+Every file, directory and spec that the issue's title and body name and that exists in this
+issue's worktree:
+{{cited_paths}}
+This list was found mechanically: it can hold a path that does not matter and miss one the
+issue words differently. And this is the whole list of sensitive paths:
+{{sensitive_globs}}
+In a glob, `dir/` matches everything under `dir`, `*` matches within a segment and `**`
+across segments. With the paragraph "Sensitive paths in section 4" below, this list is all
+the spec needs to name the sensitive files in its interfaces and files section, so the run
+does not open `agents/sensitive-paths.txt`, or the scheduler's scope gate or spec parser, to
+learn how the section is read.
+
+**Start from the cited files.** Begin with the cited files the fix concerns, opening them
+together in the first turn. The byte counts say what opening a file whole costs; in a large
+file, such as a spec the issue names for one criterion, search for the criterion or the name
+and read that range. Then make the searches for the tests that pin the change, as the
+paragraph on them asks.
+
+**The number is settled.** The spec number and the ADR number this prompt gives are reserved
+for this run and free on `main` and in open pull requests (ADR 0011), so the run lists neither
+`specs/` nor `docs/decisions/` nor the open pull requests to check them. Find the directory of
+a spec the first list does not hold by its number, as `ls -d specs/NNN-*`, not by listing
+`specs/`.
+
+**The form of a spec is in this prompt.** The paragraphs here on the field set, the marks, the
+sensitive paths, the correction track and a design's breakdown, with the profile text above,
+hold everything about a spec's form. So the run opens neither `specs/README.md`, nor the specs
+that define the form (001 section 10, 039, 196 and 200), nor another spec as a model of the
+form; another spec is opened for what it asks. This takes precedence over the profile text's
+pointer to `specs/README.md` and spec 001 section 10. Three more rules of the form:
+
+- a bug, debt, dependency or tooling spec may name a top design as its parent directly;
+- a spec that would contradict its parent is a change to the parent first;
+- the UI design section of a `web-ui` or `widget` spec that needs a design decision holds the
+  line `Screens: <name>, <name>`, naming each screen, and the flow diagram, the artifact for
+  each screen and state (a catalogue story or a token prototype in `design/`, which the design
+  stage renders), the component mapping and the interaction notes.
+
+**The parent's Children line.** Add the spec's bullet to the parent's `## Children` without
+printing the section, which is long in the top designs: find the heading's line with a search,
+read only the section's last bullets (or, for a planned child, the lines of its own planned
+bullet), and write the bullet in their form.
+
+None of the above limits the run's judgement. A file that the spec's change touches, or that a
+criterion names, is read wherever it lies, `specs/README.md`, the list of sensitive paths, the
+scheduler's sources and the stage prompts included. Nothing here changes the search for the
+tests that pin a change, what may be returned as a question, or the correction track.
 
 **What to do in each mode.**
 
@@ -292,6 +346,49 @@ no flow, artifact list or component mapping, and the spec gets no `design/` and 
 spec with any acceptance criterion that needs a design decision names its screens and gets the
 design stage.
 
+**Who carries out a verification.** The plan, review and question-check stages have no shell:
+they have Read, Glob and Grep, and write nothing but their result file. Only the spec, design,
+implement and fix stages can run a command. So the verification section gives the review no
+command to run (no `git`, `pnpm`, `gh`, build or script) and no check that only a command's
+output settles. Write a check that needs a command as one of these:
+
+- a test that `pnpm test` runs, so that CI's required `test` check carries it;
+- a step of a CI workflow;
+- a command for the implement stage, named there as the implement stage's, when it can be run
+  only once or only before the change (that a new test fails on `main`, for example). The
+  implement stage reports its output in the pull request's description, and the review reads
+  that report as a claim, not as evidence. So no acceptance criterion rests on such a report
+  alone: what it asks is also held by a test or is something the review can judge by reading.
+
+A check given to the review is one it does by reading. What it can read: the worktree at the
+pull request's head; the list of the files the pull request changes and the pull request's
+whole diff against its merge base with `main`, both handed to it by the scheduler; the pull
+request's description; and the conclusion of each required check. So "the diff changes only
+these paths" is a check the review makes on the list it is handed, and is written without a
+`git diff` for it to run. Where a check is not a test, say which stage carries it out. This
+holds in every mode in which you write or change a verification section.
+
+**The result a verification step states.** When you write or change a verification step that
+states a command's result (an exit, a count, a list of hits, which tests fail), check that the
+result follows on the tree the implementation will leave, not only on the tree you have.
+Account for:
+
+- the spec PR's own additions, including its parent's `## Children` bullet;
+- the tests, fixtures and helpers the spec itself requires, including literals and regular
+  expressions that name identifiers being removed;
+- every acceptance criterion together, including a later criterion or assertion that changes
+  which pre-change tests fail.
+
+An absence grep paired with an absence test is limited to the relevant source directories, not
+the tests that assert the absence. Give each count and expected hit list an explicit scope, so
+that line wrapping and extra descriptive mentions cannot silently change the promised result.
+Check a claimed pre-change failing or passing set against every assertion in the tests, not
+inferred from the test names. You can run an applicable command on the tree you have, but you
+must not claim it ran on a future tree. Where the additions are not there yet, check the planned
+additions and criteria by reading and reasoning, and make the expected result and its scope
+agree with them; finishing a spec does not demand an implementation. This supplements the rules
+above on who carries out a verification and replaces none of them.
+
 **Sensitive paths in section 4.** The scope gate admits a changed file that matches
 `agents/sensitive-paths.txt` only when the interfaces and files section of the spec on `main`
 names it, or a directory above it, as a backticked repo-relative path. Two forms count: a file,
@@ -326,8 +423,8 @@ Write the JSON result to {{result_path}}, in exactly one of these shapes:
 then it names the new path and the scheduler rewrites the line; never edit the issue body. In a question, `kind` names
 which of the three kinds it is, `options` gives each sensible choice with its cost, and
 `recommendation` says which you would pick and why. Kind `other` is not a question for the
-maintainer and is treated as "decide it yourself". The `question` object may also carry
-`follow_up` with `reply_quote`, and `new_blocker`, as this prompt describes; no other fields.
+maintainer and is treated as "decide it yourself". The `question` object may also carry `follow_up`
+with `reply_quote`, `new_blocker`, and `request`, as this prompt describes; no other fields.
 
 **A request for a credential, funds or a first contact.** A capability question for one of
 these carries a `request` object (spec 030 AC-6) beside its `kind` and `question`. The

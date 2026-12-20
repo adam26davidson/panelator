@@ -62,11 +62,11 @@ add_custom_command(OUTPUT ${FONTS_C}
   DEPENDS ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf VERBATIM)
 add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${CORE}/pc_fb.c ${CORE}/pc_pacing.c
   ${CORE}/pc_pattern.c ${CORE}/pc_compose.c ${CORE}/pc_sha256.c ${CORE}/pc_lines.c ${CORE}/pc_net.c
-  ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_net_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
+  ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_config_depth.c ${CORE}/pc_net_lines.c ${CORE}/pc_clock.c ${CORE}/pc_tz.c ${CORE}/pc_time_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
   ${CORE}/wasm/pc_text.c ${FONTS_C})
 target_include_directories(panelator_core PUBLIC ${CORE}/include ${CORE}/wasm)
 # The portal's portable parts (spec 235 AC-7, AC-8).
-target_sources(panelator_core PRIVATE ${CORE}/provisioning/pc_dns.c ${CORE}/provisioning/pc_form.c ${CORE}/provisioning/pc_page.c)
+target_sources(panelator_core PRIVATE ${CORE}/provisioning/pc_ap_addr.c ${CORE}/provisioning/pc_dns.c ${CORE}/provisioning/pc_form.c ${CORE}/provisioning/pc_page.c)
 target_include_directories(panelator_core PUBLIC ${CORE}/provisioning)
 # The setup screens and the button, and the vendored QR code library (not ours to hold to our warnings).
 target_sources(panelator_core PRIVATE ${CORE}/pc_setup.c ${CORE}/pc_button.c ${CORE}/third_party/qrcodegen/qrcodegen.c)
@@ -103,9 +103,16 @@ endforeach()
 set(TABLES_C ${CMAKE_BINARY_DIR}/pn_tables_generated.c)
 set(GOLDEN_H ${CMAKE_BINARY_DIR}/golden_generated.h)
 add_custom_command(OUTPUT ${TABLES_C} ${GOLDEN_H}
-  COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_tables.py --conformance ${ROOT}/sdk/conformance --live spike
+  COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/gen_tables.py --conformance ${ROOT}/sdk/conformance --live spike
           --widget clock=${ROOT}/widgets/clock/manifest.json --out ${TABLES_C} --golden ${GOLDEN_H} ${MODULE_ARGS}
-  DEPENDS ${FIRMWARE}/scripts/gen_tables.py ${ROOT}/widgets/clock/manifest.json ${MODULE_FILES} VERBATIM)
+  DEPENDS ${FIRMWARE}/scripts/gen_tables.py ${ROOT}/widgets/clock/manifest.json ${ROOT}/sdk/conformance/config/vectors.json
+          ${MODULE_FILES} VERBATIM)
+add_custom_target(gen_pn_tables DEPENDS ${TABLES_C} ${GOLDEN_H})
+add_library(pn_tables STATIC ${TABLES_C})
+add_dependencies(pn_tables gen_pn_tables)
+target_include_directories(pn_tables PUBLIC ${CMAKE_BINARY_DIR})
+target_link_libraries(pn_tables PUBLIC widget_host)
+target_compile_options(pn_tables PRIVATE ${OURS})
 
 add_executable(test_panelator_core test_panelator_core.c)
 target_link_libraries(test_panelator_core PRIVATE panelator_core unity)
@@ -127,32 +134,44 @@ target_link_libraries(test_network PRIVATE panelator_core unity)
 target_compile_options(test_network PRIVATE ${OURS})
 add_test(NAME network COMMAND test_network)
 
-# The fixtures of schemas/product/, as C tables (spec 224 AC-4).
+# The fixtures of schemas/product/, as C tables (spec 224 AC-4), and the tz vectors (spec 247 AC-5). One custom target
+# makes the file and one library holds it, so that a parallel build runs the generator once (spec 247 AC-2).
 set(FIXTURE_DIR ${ROOT}/schemas/product/fixtures)
 file(GLOB FIXTURE_FILES ${FIXTURE_DIR}/*)
 set(SCENE_VECTORS ${ROOT}/sdk/conformance/screen-scene/vectors.json)
+set(TZ_VECTORS ${CMAKE_CURRENT_LIST_DIR}/fixtures/tz-offsets.json)
 set(FIXTURE_TABLES_C ${CMAKE_BINARY_DIR}/fixture_tables_generated.c)
 add_custom_command(OUTPUT ${FIXTURE_TABLES_C}
-  COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_fixture_tables.py --fixtures ${FIXTURE_DIR} --vectors ${SCENE_VECTORS}
-          --out ${FIXTURE_TABLES_C}
-  DEPENDS ${FIRMWARE}/scripts/gen_fixture_tables.py ${FIXTURE_FILES} ${SCENE_VECTORS} VERBATIM)
-add_executable(test_messages test_messages.c ${FIXTURE_TABLES_C})
-target_include_directories(test_messages PRIVATE ${CMAKE_CURRENT_LIST_DIR})
-target_link_libraries(test_messages PRIVATE panelator_core unity)
+  COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/gen_fixture_tables.py --fixtures ${FIXTURE_DIR} --vectors ${SCENE_VECTORS}
+          --tz-vectors ${TZ_VECTORS} --out ${FIXTURE_TABLES_C}
+  DEPENDS ${FIRMWARE}/scripts/gen_fixture_tables.py ${FIXTURE_FILES} ${SCENE_VECTORS} ${TZ_VECTORS} VERBATIM)
+add_custom_target(gen_fixture_tables_c DEPENDS ${FIXTURE_TABLES_C})
+add_library(fixture_tables STATIC ${FIXTURE_TABLES_C})
+add_dependencies(fixture_tables gen_fixture_tables_c)
+target_include_directories(fixture_tables PUBLIC ${CMAKE_CURRENT_LIST_DIR})
+target_compile_options(fixture_tables PRIVATE ${OURS})
+
+add_executable(test_messages test_messages.c)
+target_link_libraries(test_messages PRIVATE fixture_tables panelator_core unity)
 target_compile_options(test_messages PRIVATE ${OURS})
 add_test(NAME messages COMMAND test_messages)
 
-add_executable(test_codec test_codec.c ${FIXTURE_TABLES_C})
-target_include_directories(test_codec PRIVATE ${CMAKE_CURRENT_LIST_DIR})
-target_link_libraries(test_codec PRIVATE panelator_core unity)
+add_executable(test_codec test_codec.c)
+target_link_libraries(test_codec PRIVATE fixture_tables panelator_core unity)
 target_compile_options(test_codec PRIVATE ${OURS})
 add_test(NAME codec COMMAND test_codec)
+
+add_executable(test_time test_time.c)
+target_link_libraries(test_time PRIVATE fixture_tables panelator_core unity)
+target_compile_options(test_time PRIVATE ${OURS})
+add_test(NAME time COMMAND test_time)
 
 add_executable(test_provisioning test_provisioning.c)
 target_link_libraries(test_provisioning PRIVATE panelator_core unity)
 target_compile_options(test_provisioning PRIVATE ${OURS})
 add_test(NAME provisioning COMMAND test_provisioning)
 add_test(NAME gen_fixture_tables COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_gen_fixture_tables.py)
+add_test(NAME check_generator_targets COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_check_generator_targets.py)
 
 add_executable(test_screen_store test_screen_store.c)
 target_link_libraries(test_screen_store PRIVATE panelator_core unity)
@@ -170,17 +189,19 @@ target_link_libraries(test_drawing PRIVATE panelator_core unity)
 target_compile_options(test_drawing PRIVATE ${OURS})
 add_test(NAME drawing COMMAND test_drawing)
 
-add_executable(test_widget_host test_widget_host.c host_platform.c ${TABLES_C})
+add_executable(test_widget_host test_widget_host.c host_platform.c)
 target_compile_definitions(test_widget_host PRIVATE _POSIX_C_SOURCE=200809L)
 target_include_directories(test_widget_host PRIVATE ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_LIST_DIR})
-target_link_libraries(test_widget_host PRIVATE widget_host unity)
+target_link_libraries(test_widget_host PRIVATE pn_tables widget_host unity)
+add_dependencies(test_widget_host gen_pn_tables)
 target_compile_options(test_widget_host PRIVATE ${OURS})
 add_test(NAME widget_host COMMAND test_widget_host)
 
-add_executable(test_screen_scene test_screen_scene.c host_platform.c ${TABLES_C} ${FIXTURE_TABLES_C})
+add_executable(test_screen_scene test_screen_scene.c host_platform.c)
 target_compile_definitions(test_screen_scene PRIVATE _POSIX_C_SOURCE=200809L)
 target_include_directories(test_screen_scene PRIVATE ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_LIST_DIR})
-target_link_libraries(test_screen_scene PRIVATE widget_host unity)
+target_link_libraries(test_screen_scene PRIVATE pn_tables fixture_tables widget_host unity)
+add_dependencies(test_screen_scene gen_pn_tables)
 target_compile_options(test_screen_scene PRIVATE ${OURS})
 add_test(NAME screen_scene COMMAND test_screen_scene)
 
@@ -189,8 +210,23 @@ add_test(NAME gen_tables COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/te
 # The AOT compile script refuses a module whose declared memory limits break the rule, before wamrc (spec 130 AC-6).
 add_test(NAME compile_aot COMMAND ${CMAKE_CURRENT_LIST_DIR}/test_compile_aot.sh ${FIRMWARE}/scripts/wasm/compile-aot.sh ${FIXTURES})
 
+# build-wamrc.sh stops when its edit of WAMR's compiler is incomplete (spec 321).
+add_test(NAME build_wamrc COMMAND ${CMAKE_CURRENT_LIST_DIR}/test_build_wamrc.sh ${FIRMWARE}/scripts/build-wamrc.sh)
+
 add_executable(test_screen_fallback test_screen_fallback.c)
 target_link_libraries(test_screen_fallback PRIVATE widget_host panelator_core unity)
 target_compile_definitions(test_screen_fallback PRIVATE _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
 target_compile_options(test_screen_fallback PRIVATE ${OURS})
 add_test(NAME screen_fallback COMMAND test_screen_fallback)
+
+# The start-up of the device's runtime (spec 327), its production source over stubbed dependencies: with the widgets and
+# with the pattern.
+foreach(content widgets pattern)
+  set(t test_runtime_start_${content})
+  add_executable(${t} test_runtime_start.c runtime_stubs/runtime_stubs.c ${FIRMWARE}/main/wasm/pn_runtime.c)
+  target_include_directories(${t} PRIVATE runtime_stubs ${FIRMWARE}/main/wasm ${WH}/include)
+  target_link_libraries(${t} PRIVATE panelator_core unity)
+  target_compile_options(${t} PRIVATE ${OURS})
+  add_test(NAME runtime_start_${content} COMMAND ${t})
+endforeach()
+target_compile_definitions(test_runtime_start_widgets PRIVATE CONFIG_PANELATOR_CONTENT_WIDGETS=1)

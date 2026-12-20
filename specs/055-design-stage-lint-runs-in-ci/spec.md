@@ -102,7 +102,7 @@ leave the package's `knip.json` as a file knip never reads.
   `test` and `typecheck` are unchanged. Given the implementation PR, when
   `pnpm -F @panelator/design-stage lint` runs from the repository root or
   from `tools/design-stage/`, then it exits 0.
-- AC-2. **Biome is clean.** Given the package's files, when
+- AC-2. Amended by [302-biome-configs-use-preset](../302-biome-configs-use-preset/spec.md) AC-1: `biome.json` keeps the recommended rules, selected by `linter.rules.preset: "recommended"` in place of the deprecated `linter.rules.recommended: true`. **Biome is clean.** Given the package's files, when
   `biome check .` runs in `tools/design-stage/`, then it reports no error:
   the formatting of the five files of section 1 and the import order of
   `.storybook/main.ts` are fixed in those files, and the

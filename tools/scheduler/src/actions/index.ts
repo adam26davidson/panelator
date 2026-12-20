@@ -32,13 +32,13 @@ import type {CheckContext,CheckResult} from '../credentials/check.ts';
 export interface ActionContext {
  paths:StatePaths; parameters:ParameterStore; log:ActionLog; levels:Record<string,1|2>; gh:Pick<GitHubClient,'rerunWorkflowRun'|'cancelWorkflowRun'>;
  now:()=>Date; actor?:string; reversing?:boolean;
- /** Spec 064: `sweep_volume` needs the repository, the service log, the issues running in this process and a way to report what it removed. */
  /** Spec 069 AC-11: the `cred_*` kinds' store and probe context; the secret and the check result travel here, never through `args`. */
  credentials?:{store:CredentialStore;catalogue:Record<string,CredentialEntry>;probe:CheckContext;secret?:()=>Promise<string>;onResult?:(name:string,result:CheckResult)=>void;shim?:ShimOptions;onRenewFailure?:(name:string,reason:string)=>void;configPaths:{'github-app-key':string;'telegram-bot':string}};
  /** Spec 068 AC-7: the one AwsContext the scheduler builds, for `aws_scale`. */
  aws?:AwsContext;
  /** Spec 070 AC-12: the release edit and the notice's channel; absent while firmware handling is off. */
  firmware?:{gh:Pick<GitHubClient,'setReleasePrerelease'>;telegram?:{sendReply(text:string):Promise<number>}|null};
+ /** Spec 064: `sweep_volume` needs the repository, the service log, the issues running in this process and a way to report what it removed. */
  repoDir?:string; serviceLog?:(rec:Record<string,unknown>)=>void; activeIssues?:()=>number[]; onSweep?:(r:SweepResult)=>void;
 }
 export interface ActionKind {
@@ -50,7 +50,7 @@ export const KINDS:Record<string,ActionKind>={set_parameter:setParameterKind,pau
 export function loadActionLevels(path:string):Record<string,1|2> {
  const file=parse(readFileSync(path,'utf8')) as Record<string,{level:1|2;description:string}>;
  if(!file||typeof file!=='object'||Array.isArray(file))throw new Error(`${path}: expected action map`);
- for(const [name,d] of Object.entries(file))if(!d||![1,2].includes(d.level)||!d.description||Object.keys(d).some(k=>!['level','description'].includes(k)))throw new Error(`${path}: ${name}: invalid action definition`);
+ for(const [name,d] of Object.entries(file))if(!d||![1,2].includes(d.level)||typeof d.description!=='string'||!d.description||/[\r\n]/.test(d.description)||Object.keys(d).some(k=>!['level','description'].includes(k)))throw new Error(`${path}: ${name}: invalid action definition`);
  return Object.fromEntries(Object.entries(file).map(([k,v])=>[k,v.level]));
 }
 export function registryActionsCheck(path:string):string[] {

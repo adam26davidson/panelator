@@ -121,7 +121,7 @@ export const serviceRecords = (w: ChainWorld) => readFileSync(w.paths.serviceLog
 // ---------------------------------------------------------------------------------------------------------------
 // Spec 026 AC-2 across files: e2e-event-kinds.test.ts checks that the recorded chains of all the e2e files together
 // produce every event kind. Each e2e file leaves the state paths of its worlds in the run's temp root
-// (helpers/test-tmpdir.ts), and vitest.config.ts runs the check after every other file has finished.
+// (helpers/test-tmpdir.ts), and vitest.config.ts runs the check after every other file of tools/ has finished; in a whole run the web checks run after it.
 
 /** The e2e files whose worlds the event-kind check reads; the check fails when one of them left no record. */
 export { E2E_FILES } from "./e2e-files.ts";

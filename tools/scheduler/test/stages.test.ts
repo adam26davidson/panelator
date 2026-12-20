@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { agentsDir } from "../src/config.ts";
 import { loadStageDefinitions, parseStageDefinition } from "../src/stages/definition.ts";
 import { implementationProfiles, resolveProfile } from "../src/profiles/resolve.ts";
-import { renderReplyPrompt,renderPrompt } from "../src/stages/prompt.ts";
+import { renderCutResumePrompt,renderReplyPrompt,renderPrompt } from "../src/stages/prompt.ts";
 import { validate } from "../src/schema/validate.ts";
 import { checkRequest } from "../src/chain/question.ts";
 
@@ -121,6 +121,7 @@ describe("the design stage (spec 029)", () => {
   it("tells the agent to render with the package's command, never hand-make a PNG, and open a Refs PR", () => {
     const t = defs.design.prompt.replace(/\s+/g, " ");
     expect(t).toContain("pnpm -F @panelator/design-stage render");
+    expect(t).toContain("pnpm -F @panelator/design-stage typecheck");
     expect(t).toMatch(/Never draw, paste or edit a PNG/);
     expect(t).toContain("body starts with `Refs #<issue>`");
     expect(t).toContain("design-<issue>");
@@ -265,12 +266,40 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(t).toContain("A second incomplete request is a failed run");
   });
 
+  it.each([["plan", "escalation"], ["implement", "escalation"], ["fix", "escalation"], ["review", "escalation"], ["spec", "question"], ["design", "question"]])("%s.md permits request in the closed field list (spec 332 AC-1)", (n, object) => {
+    const t = read(n).replace(/\s+/g, " ");
+    const sentences = t.match(new RegExp(`The \`${object}\` object may also carry.*?no other fields\\.`, "g"));
+    expect(sentences).toHaveLength(1);
+    const expected = `The \`${object}\` object may also carry \`follow_up\` with \`reply_quote\`, \`new_blocker\`, and \`request\`, as this prompt describes; no other fields.`;
+    expect(sentences![0]).toBe(expected);
+    expect(t).toContain(`${expected} **A request for a credential, funds or a first contact.**`);
+  });
+
   it("question-check.md lists reported actions apart and sends a follow-up when the blocker still stands (spec 062 AC-2)", () => {
     const t = read("question-check").replace(/\s+/g, " ");
     expect(t).toContain("{{reported_actions}}");
     expect(t).toContain("already settles the question, return `decide_yourself` and cite it");
     for (const p of ["is not a decision", "still stands", "who carries it out"]) expect(t).toContain(p);
   });
+  it("question-check.md says both answer lists reach rewrite predecessors, with provenance and no broader authority (spec 331 AC-4)", () => {
+    const t = read("question-check").replace(/\s+/g, " ");
+    const answered = t.slice(t.indexOf("The product and technical answers"), t.indexOf("{{answered_questions}}"));
+    const reported = t.slice(t.indexOf("Capability answers on this issue"), t.indexOf("{{reported_actions}}"));
+    for (const section of [answered, reported]) {
+      expect(section).toContain("on this issue, and on the predecessors it replaced by scheduler-recorded rewrites");
+      expect(section).toContain("where it was asked");
+      expect(section).toContain("not any broader authority");
+    }
+    expect(answered).toContain("(asked on #<source>; rewritten as #<successor>, then as #<next>)");
+    expect(answered).toContain("judge whether that answer actually settles this question");
+    expect(reported).toContain("rewrite path");
+    expect(t).toContain("already settles the question, return `decide_yourself` and cite it");
+    expect(t).toContain("it settles a later question only if that action was carried out");
+    expect(t).toContain("still stands after its answer, and your own investigation does not show the blocker gone, return `send`");
+    expect(t).toContain("Word that `send` as a follow-up on the earlier answer");
+    expect(t).toContain("is always `send`");
+  });
+
   for (const n of ["plan", "review", "question-check"]) {
     it(`${n}.md says how to return the result without a write tool (T1)`, () => {
       expect(read(n)).toMatch(/If you have no tool that can write files, give the result instead as the last thing in your\s+final message/);
@@ -410,6 +439,26 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     ]) expect(para).toContain(p);
     expect(para).not.toContain("{{");
   });
+  it("spec.md says who carries out a verification and gives the review no command to run (spec 308 AC-3)", () => {
+    const spec = read("spec").replace(/\s+/g, " ");
+    const heading = "**Who carries out a verification.**";
+    const at = ["**The spec's field set.**", heading, "**Sensitive paths in section 4.**"].map((h) => spec.indexOf(h));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(spec.split(heading).length - 1).toBe(1);
+    const para = spec.slice(at[1], at[2]);
+    for (const p of [
+      "The plan, review and question-check stages have no shell",
+      "Only the spec, design, implement and fix stages can run a command",
+      "gives the review no command to run",
+      "a test that `pnpm test` runs",
+      "a step of a CI workflow",
+      "as a claim, not as evidence",
+      "A check given to the review is one it does by reading",
+      "say which stage carries it out",
+    ]) expect(para).toContain(p);
+    expect(para).not.toContain("{{");
+  });
   it("spec.md, the spec review criteria and specs/README.md state when a UI-domain spec says `Screens: none` (spec 273 AC-8)", () => {
     const flat = (t: string) => t.replace(/\s+/g, " ");
     const criteriaRaw = readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8");
@@ -432,6 +481,89 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     const readme = flat(readFileSync(`${agentsDir}/../specs/README.md`, "utf8"));
     expect(readme).toContain("rewrites the siblings' `after:` references from the slug to the spec's path");
     expect(readme).toContain("requires `issue #<n>` on a spec bullet named by an `after:`");
+  });
+  it("plan.md shows section 4's paths and the sensitive globs and says what the plan need not open (spec 305 AC-5 to AC-9)", () => {
+    const t = read("plan").replace(/\s+/g, " ");
+    const order = ["A `files` entry satisfies the plan's file scope only", "{{listed_paths}}", "{{sensitive_globs}}", "Set `domain` to the profile"].map((p) => t.indexOf(p));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    for (const p of ["{{listed_paths}}", "{{sensitive_globs}}"]) expect(t.split(p)).toHaveLength(2);
+    for (const p of [
+      // AC-5
+      "interfaces and files section as the scope gate reads it",
+      "the whole list of sensitive paths",
+      "`dir/` matches everything under `dir`, `*` matches within a segment and `**` across segments",
+      "is covered when it is on the first list or under a directory on it that ends in `/`",
+      "a file that matches a glob and is not covered is the `spec_gap` the paragraph above describes",
+      "all the plan needs for that judgement, so it does not open `agents/sensitive-paths.txt`, the scheduler's scope gate or spec parser, or another spec",
+      // AC-6
+      "the whole spec file as it is on `main`, and the plan does not open that file",
+      // AC-7
+      "Begin with the listed files the tasks will change, opening them together in the first turn",
+      "search for what the change can break (callers, and tests that assert what a criterion changes)",
+      "The byte counts say what opening a file whole costs",
+      "search for the names the criteria use and read those ranges",
+      // AC-8
+      "The rule above and the files the tasks list settle the domain",
+      "whether the design stage runs (the driver reads that from the spec's UI design section)",
+      "which checks a diff runs do not depend on anything the plan can find",
+      "opens nothing under `agents/profiles/`, `tools/scheduler/` or `tools/test-affected/` for the domain's sake",
+      // AC-9
+      "is read wherever it lies, the scheduler's own sources and the stage prompts included",
+      "a spec that cannot be built as written is still a `spec_gap`",
+    ]) expect(t).toContain(p);
+  });
+  it("only the plan's and the spec's prompts hold the lists they are handed, rendered or (none) (spec 305 AC-3, spec 307 AC-2, AC-4)", () => {
+    const holders = { listed_paths: ["plan"], sensitive_globs: ["plan", "spec"], cited_paths: ["spec"] };
+    for (const [key, stages] of Object.entries(holders)) {
+      expect(Object.values(loadStageDefinitions(`${agentsDir}/stages`)).filter((d) => d.prompt.includes(`{{${key}}}`)).map((d) => d.name).sort()).toEqual(stages);
+    }
+    const set = renderPrompt(read("plan"), { ...full, listed_paths: "- `a.ts` (file, 1 bytes)", sensitive_globs: "- `agents/`" });
+    expect(set).toContain("- `a.ts` (file, 1 bytes)");
+    expect(set).toContain("- `agents/`");
+    const unset = renderPrompt(read("plan"), full);
+    expect(unset).toContain("this issue's worktree:\n(none)\n");
+    expect(unset).toContain("the whole list of sensitive paths:\n(none)\n");
+  });
+  it("spec.md shows the cited paths and the sensitive globs and says what the spec run need not open (spec 307 AC-5 to AC-10)", () => {
+    const t = read("spec").replace(/\s+/g, " ");
+    const order = ["{{cited_paths}}", "{{sensitive_globs}}", "**What to do in each mode.**"].map((p) => t.indexOf(p));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    for (const p of ["{{cited_paths}}", "{{sensitive_globs}}"]) expect(t.split(p)).toHaveLength(2);
+    for (const p of [
+      // AC-5
+      "Every file, directory and spec that the issue's title and body name and that exists in this issue's worktree: {{cited_paths}}",
+      "found mechanically: it can hold a path that does not matter and miss one the issue words differently",
+      "the whole list of sensitive paths: {{sensitive_globs}}",
+      "`dir/` matches everything under `dir`, `*` matches within a segment and `**` across segments",
+      "this list is all the spec needs to name the sensitive files in its interfaces and files section",
+      "does not open `agents/sensitive-paths.txt`, or the scheduler's scope gate or spec parser",
+      // AC-6
+      "Begin with the cited files the fix concerns, opening them together in the first turn",
+      "The byte counts say what opening a file whole costs",
+      "search for the criterion or the name and read that range",
+      "Then make the searches for the tests that pin the change",
+      // AC-7
+      "reserved for this run and free on `main` and in open pull requests (ADR 0011)",
+      "lists neither `specs/` nor `docs/decisions/` nor the open pull requests to check them",
+      "by its number, as `ls -d specs/NNN-*`, not by listing `specs/`",
+      // AC-8
+      "with the profile text above, hold everything about a spec's form",
+      "opens neither `specs/README.md`, nor the specs that define the form (001 section 10, 039, 196 and 200), nor another spec as a model",
+      "another spec is opened for what it asks",
+      "takes precedence over the profile text's pointer to `specs/README.md` and spec 001 section 10",
+      "a bug, debt, dependency or tooling spec may name a top design as its parent directly",
+      "a spec that would contradict its parent is a change to the parent first",
+      "`Screens: <name>, <name>`, naming each screen, and the flow diagram, the artifact for each screen and state (a catalogue story or a token prototype in `design/`, which the design stage renders), the component mapping and the interaction notes",
+      // AC-9
+      "without printing the section",
+      "find the heading's line with a search, read only the section's last bullets (or, for a planned child, the lines of its own planned bullet)",
+      "write the bullet in their form",
+      // AC-10
+      "is read wherever it lies, `specs/README.md`, the list of sensitive paths, the scheduler's sources and the stage prompts included",
+      "Nothing here changes the search for the tests that pin a change, what may be returned as a question, or the correction track",
+    ]) expect(t).toContain(p);
   });
   it("every committed prompt renders with a full StageInput", () => {
     for (const d of Object.values(loadStageDefinitions(`${agentsDir}/stages`))) expect(() => renderPrompt(d.prompt, full)).not.toThrow();
@@ -458,6 +590,15 @@ describe("renderPrompt", () => {
     const out = renderPrompt("{{plan}} | {{ci}}", { ...input, plan: { verdict: "ready", domain: "backend", tasks: [] } });
     expect(out).toContain('"verdict": "ready"');
     expect(out).toContain("| (none)");
+  });
+  it("renders the plan's two lists, (none) when absent (spec 305 AC-3)", () => {
+    expect(renderPrompt("{{listed_paths}}|{{sensitive_globs}}", input)).toBe("(none)|(none)");
+    const lists = { listed_paths: "- `a` (directory)\n- `b.ts` (not in the worktree)", sensitive_globs: "- `agents/`" };
+    expect(renderPrompt("{{listed_paths}}|{{sensitive_globs}}", { ...input, ...lists })).toBe(`${lists.listed_paths}|${lists.sensitive_globs}`);
+  });
+  it("renders the spec run's cited paths, (none) when absent (spec 307 AC-3)", () => {
+    expect(renderPrompt("{{cited_paths}}", input)).toBe("(none)");
+    expect(renderPrompt("{{cited_paths}}", { ...input, cited_paths: "- `a` (directory)" })).toBe("- `a` (directory)");
   });
   it("renders the spec 006 placeholders, (none) when absent", () => {
     expect(renderPrompt("{{mode}}|{{history}}|{{answer}}", { ...input, mode: "revise", history: "h" })).toBe("revise|h|(none)");
@@ -497,10 +638,36 @@ describe("renderPrompt", () => {
       expect(renderPrompt(t, { ...input, held_work: undefined }), n).toContain(n === "implement" ? "or a chain that was abandoned and retried), if any: (none)" : n === "fix" ? "before your question, if any: (none)" : "or of a chain that was abandoned and retried), if any: (none)");
     }
     // Spec 053 AC-6: the implement line covers an earlier attempt, and the stage is told to commit after each task.
-    expect(read("implement")).toMatch(/earlier run of this issue \(before your question, an attempt that stopped before it finished, or a chain that was abandoned and retried\)/);
+    expect(read("implement")).toMatch(/earlier run of this issue \(before your question, an attempt that stopped before it finished, an attempt whose branch the scheduler dropped, or a chain that was abandoned and retried\)/);
     expect(read("implement")).toMatch(/Commit after each task[^]*only committed work is carried to the next\s+attempt/);
     for (const n of ["implement", "fix", "spec"]) expect(read(n), n).toMatch(/Commit your work before you (escalate|return a question)/);
     expect(read("implement")).toMatch(/push to it and report its number/);
+  });
+  it.each(["spec", "design"])("%s.md holds 'Commit your work before you return a question' exactly once (spec 304 AC-2)", (n) => {
+    const sentence = "Commit your work before you return a question: it is kept, and your resumed run continues from it.";
+    const read = (name: string) => readFileSync(join(agentsDir, "stages", `${name}.md`), "utf8");
+    expect(read(n).split(sentence).length - 1, n).toBe(1);
+  });
+  it("spec 284 AC-3: the held_work line of the four stages names an attempt whose branch the scheduler dropped", () => {
+    const read = (n: string) => readFileSync(join(agentsDir, "stages", `${n}.md`), "utf8");
+    for (const n of ["spec", "design", "plan", "implement"]) expect(read(n), n).toContain("an attempt whose branch the scheduler dropped");
+    expect(read("fix")).not.toContain("the scheduler dropped");
+  });
+  it("spec 284 AC-4: earlier_answers renders (none) when absent, its text when present, directly after the answer line of the four stages", () => {
+    const read = (n: string) => readFileSync(join(agentsDir, "stages", `${n}.md`), "utf8");
+    expect(renderPrompt("{{earlier_answers}}", input)).toBe("(none)");
+    expect(renderPrompt("{{earlier_answers}}", { ...input, earlier_answers: "#5 (capability, answered x): Question: q Answer: a" })).toBe("#5 (capability, answered x): Question: q Answer: a");
+    for (const n of ["spec", "design", "plan", "implement"]) {
+      const t = read(n);
+      expect(t, n).toContain("The maintainer's answer, if any: {{answer}}\nAnswers the maintainer gave to earlier questions on this issue, if any: {{earlier_answers}}\n");
+      expect(t.match(/\{\{earlier_answers\}\}/g), n).toHaveLength(1);
+      expect(t, n).toMatch(/nothing is recorded from them[^]*do not\s+ask a question this list already answers[^]*capability answer reports what the maintainer did on its date/i);
+      expect(renderPrompt(t, { ...input, earlier_answers: "EARLIER-TEXT" }), n).toContain("EARLIER-TEXT");
+      expect(renderPrompt(t, { ...input, earlier_answers: undefined }), n).toContain("Answers the maintainer gave to earlier questions on this issue, if any: (none)");
+    }
+    for (const n of ["fix", "review", "verify", "question-check"]) {
+      try { expect(read(n), n).not.toContain("{{earlier_answers}}"); } catch (e) { if ((e as { code?: string }).code === "ENOENT") continue; throw e; }
+    }
   });
   it("throws on an unknown placeholder", () => {
     expect(() => renderPrompt("{{nope}}", input)).toThrow(/unknown placeholder/);
@@ -531,6 +698,39 @@ describe("{{pr_body}} (spec 080)", () => {
   });
 });
 
+describe("the pull request's diff (spec 300)", () => {
+  const base = { mention_accounts: "`@m`", issue: { number: 1, title: "t", body: "b" }, spec: "S", result_path: "/r", profile_instructions: "p" };
+  const render = (over: Partial<Parameters<typeof renderPrompt>[1]>) => renderPrompt("<{{pr_files}}|{{pr_diff_path}}>", { ...base, ...over });
+  const line = "The pull request's diff against its merge base with `main`, at its current head, is the file /runs/x/pr.diff.";
+  it("renders the list and the path, and (none) without them (AC-5)", () => {
+    expect(render({})).toBe("<(none)|(none)>");
+    expect(render({ pr_files: "", pr_diff_path: "/d" })).toBe("<(none)|/d>");
+    expect(render({ pr_files: "A\ta.txt\nD\t{{spec}}\n", pr_diff_path: "/d" })).toBe("<A\ta.txt\nD\t{{spec}}|/d>");
+  });
+  it("review.md holds both placeholders between the description and the CI summary (AC-6)", () => {
+    const t = readFileSync(join(agentsDir, "stages", "review.md"), "utf8");
+    for (const name of ["{{pr_files}}", "{{pr_diff_path}}"]) {
+      expect(t.split(name)).toHaveLength(2);
+      expect(t.indexOf(name)).toBeGreaterThan(t.indexOf("{{pr_body}}"));
+      expect(t.indexOf(name)).toBeLessThan(t.indexOf("CI summary (each"));
+    }
+  });
+  it("adds one line to the reply and cut-resume prompts only when a path is given (AC-7)", () => {
+    for (const resume_tree of [undefined, "TREE"]) {
+      for (const conversation of [false, true]) {
+        const reply = { answer: "A", mode: "work", result_path: "/r", conversation, stage: "review", resume_tree };
+        const without = renderReplyPrompt(reply);
+        expect(without).not.toContain("merge base");
+        expect(renderReplyPrompt({ ...reply, pr_diff_path: "/runs/x/pr.diff" })).toBe(without.replace("Continue review", `${line}\n\nContinue review`));
+      }
+      const cut = { stage: "review", mode: "work", result_path: "/r", resume_tree };
+      const without = renderCutResumePrompt(cut);
+      expect(without).not.toContain("merge base");
+      expect(renderCutResumePrompt({ ...cut, pr_diff_path: "/runs/x/pr.diff" })).toBe(without.replace("Continue review", `${line}\n\nContinue review`));
+    }
+  });
+});
+
 describe("the request paragraph names the type and the shapes (spec 146 AC-2)", () => {
   const range = (n: string): string => {
     const lines = readFileSync(join(agentsDir, "stages", `${n}.md`), "utf8").split("\n");
@@ -554,5 +754,123 @@ describe("the request paragraph names the type and the shapes (spec 146 AC-2)", 
     const wrapped = { kind: "capability", question: "q", options: [{ label: "a", cost: "b" }], recommendation: "r", request: example };
     expect(validate("question", wrapped)).toEqual({ ok: true });
     expect(checkRequest(wrapped as never)).toBeNull();
+  });
+});
+
+describe("verification results account for the completed tree (spec 354)", () => {
+  const flat = (t: string) => t.replace(/\s+/g, " ");
+  const file = (p: string) => readFileSync(join(agentsDir, "..", p), "utf8");
+  // The list items of one section of a spec, without its amendment mark.
+  const bullets = (slug: string, from: string, to: string) => {
+    const t = file(`specs/${slug}/spec.md`);
+    const start = t.indexOf(from);
+    const end = t.indexOf(to);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return t.slice(start, end).split(/\n(?= *- )/).slice(1).map(flat);
+  };
+
+  it("spec.md has the spec stage check a stated result on the tree the implementation leaves (AC-1)", () => {
+    const spec = flat(file("agents/stages/spec.md"));
+    const at = ["**Who carries out a verification.**", "**The result a verification step states.**", "**Sensitive paths in section 4.**"].map((h) => spec.indexOf(h));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    const para = spec.slice(at[1], at[2]);
+    for (const p of [
+      "follows on the tree the implementation will leave",
+      "the spec PR's own additions, including its parent's `## Children` bullet",
+      "tests, fixtures and helpers the spec itself requires, including literals and regular expressions that name identifiers being removed",
+      "every acceptance criterion together",
+      "a later criterion or assertion that changes which pre-change tests fail",
+      "limited to the relevant source directories, not the tests that assert the absence",
+      "an explicit scope",
+      "line wrapping and extra descriptive mentions",
+      "against every assertion in the tests, not inferred from the test names",
+      "must not claim it ran on a future tree",
+      "by reading and reasoning",
+      "does not demand an implementation",
+      "supplements the rules above on who carries out a verification",
+    ]) expect(para).toContain(p);
+    expect(para).not.toContain("{{");
+  });
+
+  it("the spec review criteria check the same by reading, as criterion 12 (AC-2)", () => {
+    const raw = file("agents/profiles/spec/review-criteria.md");
+    const start = raw.search(/^12\. /m);
+    expect(start).toBeGreaterThan(raw.search(/^11\. /m));
+    const rest = raw.slice(start + 3);
+    const next = rest.search(/^\d+\. /m);
+    const crit = flat(next < 0 ? rest : rest.slice(0, next));
+    for (const p of [
+      "consistent with the completed implementation tree",
+      "the spec's own `## Children` bullet",
+      "tests, fixtures and helpers it requires",
+      "all its acceptance criteria together",
+      "an absence search limited to source directories",
+      "counts and hit lists with an explicit scope",
+      "the assertions behind claimed pre-change test outcomes",
+      "predicted empty result that includes the absence test's own pattern",
+      "a count inflated by a `## Children` entry",
+      "a passing set contradicted by a required assertion",
+      "by reading the head, the diff and the specified additions and tests",
+      "needs no shell",
+      "not as proof",
+    ]) expect(crit).toContain(p);
+  });
+
+  it("spec 187 searches only source and bin for the removed names (AC-3)", () => {
+    const list = bullets("187-one-schema-registry-from-the-directory", "## 6. Verification", "## 7.");
+    const hits = list.filter((b) => b.includes("extraAjv"));
+    expect(hits).toHaveLength(1);
+    for (const p of [
+      "Reading check (review)",
+      "`validateSchema`, `SPEC_099_SCHEMAS` or `extraAjv`",
+      "`tools/scheduler/src/` or `tools/scheduler/bin/`",
+      "`tools/scheduler/test/` is excluded",
+      "the absence test's own regex names those identifiers",
+      "`tools/scheduler/test/schema.test.ts`",
+      "CI",
+    ]) expect(hits[0]).toContain(p);
+    for (const b of list) {
+      expect(b).not.toContain("prints nothing");
+      expect(b).not.toContain("grep");
+    }
+  });
+
+  it("spec 189 reads section 4 and predicts no global count or Children hit (AC-4)", () => {
+    const list = bullets("189-design-section-4-points-to-adr-0015", "## 5. Verification", "## 6.");
+    const ac1 = list.filter((b) => b.trimStart().startsWith("- AC-1:"));
+    expect(ac1).toHaveLength(2);
+    const [link, once] = ac1 as [string, string];
+    for (const p of [
+      "by reading",
+      "`decisions/0015-host-outage-pauses-scheduler.md`",
+      "after the \"Bounds still apply\" paragraph and before the `## 5.` heading",
+      "spec 100's `## Children` bullet mentions ADR 0015 but does not contain `0015-host-outage-pauses-scheduler`",
+    ]) expect(link).toContain(p);
+    for (const p of [
+      "by reading",
+      "once within section 4",
+      "whitespace and line wrapping",
+      "spec's own `## Children` bullet repeats the phrase outside section 4",
+    ]) expect(once).toContain(p);
+    for (const b of ac1) {
+      expect(b).not.toContain("grep");
+      expect(b).not.toContain("prints");
+      expect(b).not.toContain("also");
+    }
+  });
+
+  it("spec 201 puts test (i) among the failures of the reverted source (AC-5)", () => {
+    const list = bullets("201-children-appends-merge-during-rebase", "## 5. Verification", "## 6.");
+    const hits = list.filter((b) => b.includes("reverted"));
+    expect(hits).toHaveLength(1);
+    for (const p of [
+      "while implementing",
+      "tests (a), (b), (c), (h), (i), (j) and the driver test fail, and only (d) through (g) pass",
+      "AC-2 requires git's output from every stop",
+      "only the first stop",
+      "later conflicting path is missing",
+    ]) expect(hits[0]).toContain(p);
   });
 });

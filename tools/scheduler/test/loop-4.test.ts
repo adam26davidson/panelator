@@ -1,8 +1,9 @@
+import { downtimeBetween } from "../src/service/host.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { writeClaim } from "../src/state/claims.ts";
-import { routes, setup, settled, dns, serviceRecords, outageSetup } from "./helpers/loop-harness.ts";
+import { routes, setup, settled, dns, serviceRecords, outageSetup, noUpdate, updateMain } from "./helpers/loop-harness.ts";
 
 describe("Scheduler.tick plain files (spec 072)", () => {
   it("checks on the first tick, not at +30 minutes, again at +1 hour, and survives a failing check", async () => {
@@ -214,7 +215,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       const c0 = await t.claim();
       // The #254 case: the claim went to verify, then nothing polled it for longer than the liveness window.
       await writeClaim(t.paths, { ...c0, last_activity_at: new Date(now - 3 * 3600_000).toISOString() });
-      t.deps.fastForward = async () => ({ moved: true, changedPaths: ["tools/scheduler/src/x.ts"] });
+      updateMain(t.deps, "urgent");
       const first = await t.s.tick();
       await settled(t.s);
       expect(first.restartPending).toBe(true);
@@ -231,6 +232,40 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       expect(logs(t.paths, "stale-claim")).toEqual([]);
       // A later tick keeps the first moment.
       expect(hostFile(t.paths).restart_pending_since).toBe(since);
+    }, 60_000);
+
+    /** A claim whose check wait is older than the liveness window, for spec 345 AC-7's controls. */
+    const agedClaim = async (drive: Parameters<typeof outageSetup>[0]) => {
+      const t = await outageSetup(drive);
+      const c0 = await t.claim();
+      await writeClaim(t.paths, { ...c0, last_activity_at: new Date(t.deps.now().getTime() - 3 * 3600_000).toISOString() });
+      return t;
+    };
+
+    it("a batched update restricts nothing: no downtime mark, and an idle claim is judged as usual (spec 345 AC-7)", async () => {
+      const t = await agedClaim(async (_d, c) => c);
+      updateMain(t.deps);
+      const tick = await t.s.tick();
+      await settled(t.s);
+      expect(tick.released).toEqual([7]);
+      expect(tick.restartPending).toBe(false);
+      expect(tick.restart).toMatchObject({ phase: "batching", reason: null });
+      expect(hostFile(t.paths).restart_pending_since).toBeUndefined();
+    }, 60_000);
+
+    it("marks the downtime when the drain begins, not when the batch did (spec 345 AC-7)", async () => {
+      const t = await outageSetup(async (_d, c) => c);
+      updateMain(t.deps);
+      await t.s.tick();
+      await settled(t.s);
+      noUpdate(t.deps);
+      expect(hostFile(t.paths).restart_pending_since).toBeUndefined();
+      t.advance(5 * 3600);
+      const tick = await t.s.tick();
+      expect(tick.restart).toMatchObject({ phase: "draining", reason: "idle" });
+      expect(tick.released).toEqual([]);
+      expect(hostFile(t.paths).restart_pending_since).toBe(t.deps.now().toISOString());
+      expect(t.started).toEqual([-1]);
     }, 60_000);
 
     it("the next process counts the previous one's pending restart as downtime, so the waiting claim is resumed, not released (spec 104 AC-2)", async () => {
@@ -251,6 +286,30 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
       // The test's poll interval is short, so the 30 s gap is a `stopped` interval too; the union counts once.
       expect(state.downtime).toContainEqual({ from: since, to: t.deps.now().toISOString(), reason: "restart" });
       expect(logs(t.paths, "downtime")).toContainEqual(expect.objectContaining({ reason: "restart", ms: (2 * 3600 + 55 * 60) * 1000 }));
+    }, 60_000);
+
+    it("a restart gap measured partly as a startup pause keeps the union and resumes the claim once (spec 351 AC-6)", async () => {
+      let calls = 0;
+      const t = await outageSetup(async (_d, c) => { calls++; return c; });
+      const now = t.deps.now().getTime();
+      const before = (s: number) => new Date(now - s * 1000).toISOString();
+      const c0 = await t.claim();
+      await writeClaim(t.paths, { ...c0, last_activity_at: before(3 * 3600) });
+      // The restart fence, then the last tick, then the pause the startup gate measured and closed.
+      const gap = { from: before(2 * 3600 + 56 * 60), to: before(0) };
+      const host = { from: before(2 * 3600 + 54 * 60), to: before(5), reason: "host" };
+      writeFileSync(t.paths.host, JSON.stringify({ paused: null, last_seen_at: before(2 * 3600 + 55 * 60), downtime: [host], restart_pending_since: gap.from }));
+      const tick = await t.s.tick();
+      await settled(t.s);
+      expect(tick.released).toEqual([]);
+      expect(calls).toBe(1);
+      const state = hostFile(t.paths);
+      expect(state.restart_pending_since).toBeUndefined();
+      expect(state.downtime).toEqual([host,
+        { from: gap.from, to: host.from, reason: "restart" }, { from: host.to, to: gap.to, reason: "restart" },
+        { from: before(2 * 3600 + 55 * 60), to: host.from, reason: "stopped" }, { from: host.to, to: gap.to, reason: "stopped" },
+      ]);
+      expect(downtimeBetween(state.downtime, before(10 * 3600), gap.to)).toBe(Date.parse(gap.to) - Date.parse(gap.from));
     }, 60_000);
 
     it("without the pending-restart interval the same idle claim is released (spec 104 AC-2, control)", async () => {

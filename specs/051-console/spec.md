@@ -114,7 +114,7 @@ AC-4.
   maintainer login is the existing top-level `maintainer`. Given the block
   is absent, then the console is off, logged once at start, and every
   behaviour of earlier specs is unchanged (the recorded chains in
-  `tools/scheduler/test/e2e.test.ts` pass unchanged). A test asserts the key
+  the `tools/scheduler/test/e2e-*.test.ts` files pass unchanged). A test asserts the key
   appears in no log line, run record or stage environment.
 - AC-2. Amended by [282-notices-that-ask-nothing-are-records](../282-notices-that-ask-nothing-are-records/spec.md) AC-2: the snapshot also carries `blocked`, the issues whose PR waits for main. Amended by [219-console-snapshot-fits-one-item](../219-console-snapshot-fits-one-item/spec.md) AC-1 and AC-2: `questions` carries every unanswered question and the 50 answered last, and the snapshot is cut to 300000 bytes, oldest answered questions, actions and changes first, carrying `trimmed` when it was. Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) AC-1: a stage before the running one is `pending`, `failed` or `done` as the claim's `chain.transition` events and runs say, so a verify that did not pass reads `failed` and a stage that has not run since the work before it reads `pending`. Amended by [129-console-deploy](../129-console-deploy/spec.md) section 5: the snapshot also carries `repo`, the repository the scheduler serves. **The snapshot.** `buildConsoleState(ctx)` in
   `tools/scheduler/src/console/state.ts` returns `console-state`
@@ -221,7 +221,7 @@ AC-4.
   against its SHA-256 hash, a stack parameter. Handlers are plain functions
   in `console/api/` tested with an in-memory table; the Lambda entry points
   wrap them.
-- AC-7. Amended by [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md) AC-1 to AC-6: the deploy reserves the console as three parts, the API and table parts with their scale descriptors and the distribution's attached after the launch, refuses while a part is scaled down, and destroy releases every part. Amended by [129-console-deploy](../129-console-deploy/spec.md) AC-2 and AC-3: the stack has no domain, hosted zone or certificate, and a deploy that fails reports the failed resources, releases a reservation it made when the first create failed, and a `ROLLBACK_COMPLETE` stack is cleared before the next deploy. **Deployed by the scheduler, inside the cap.**
+- AC-7. Amended by [324-reflection-sees-the-deployed-console](../324-reflection-sees-the-deployed-console/spec.md) AC-1: a deploy that completes records the commit it deployed in the state directory, and destroy removes the record. Amended by [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md) AC-1 to AC-6: the deploy reserves the console as three parts, the API and table parts with their scale descriptors and the distribution's attached after the launch, refuses while a part is scaled down, and destroy releases every part. Amended by [129-console-deploy](../129-console-deploy/spec.md) AC-2 and AC-3: the stack has no domain, hosted zone or certificate, and a deploy that fails reports the failed resources, releases a reservation it made when the first create failed, and a `ROLLBACK_COMPLETE` stack is cleared before the next deploy. **Deployed by the scheduler, inside the cap.**
   `console/infra/stack.yaml` is one CloudFormation stack (S3 bucket,
   CloudFront distribution, HTTP API, Lambda functions, the table, their IAM
   role, and with a domain the Route 53 records and ACM certificate).
@@ -246,7 +246,7 @@ AC-4.
 
 **The screens**
 
-- AC-8. Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) AC-4: the stage the large card names as current is the one whose status is `running`, never a failed stage before it, and with none running the card names the claim's `stage` alone. **Home (direction A).** Given a signed-in maintainer on any
+- AC-8. Amended by [314-home-lists-blocked-prs](../314-home-lists-blocked-prs/spec.md) AC-1: Home also lists the blocked pull requests, after the running claims and before the stat tiles, when there are any. Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) AC-4: the stage the large card names as current is the one whose status is `running`, never a failed stage before it, and with none running the card names the claim's `stage` alone. **Home (direction A).** Given a signed-in maintainer on any
   viewport, then Home shows: a banner with the count of open questions
   linking to Questions, absent when there are none; one large card for the
   oldest entry of `current` (issue, title, the stage progress with the
@@ -409,7 +409,7 @@ AC-4.
   source, push and debounce, poll and apply of each kind, refusal, the same
   id twice applied once, mode change not in the action log, key never
   logged, deploy refused with AWS off and at cap 0), `config.test.ts`,
-  `loop.test.ts`, recorded runs in `e2e.test.ts`, and
+  `loop.test.ts`, recorded runs in the `e2e-*.test.ts` files, and
   `console-package.test.ts`: three tests that each run one script of the
   console package (`pnpm -F @panelator/console test`, `typecheck`, `lint`)
   from the repository root, with Vitest's own environment variables and
@@ -469,6 +469,7 @@ says.
 
 > Amended by [215-console-colours-come-from-tokens](../215-console-colours-come-from-tokens/spec.md) AC-1: `design/console-kit.tsx` and `design/tokens.html` are also edited by spec 215's build, which adds three colour tokens to the token set and replaces the kit's literal colours with tokens, changing no render.
 > Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) section 6: every screen also has the state "no snapshot yet", and Home's stage progress has stories with a failed or pending stage before the running one; both are designed in `specs/221-console-running-stage-and-first-snapshot/design/`.
+> Amended by [314-home-lists-blocked-prs](../314-home-lists-blocked-prs/spec.md) section 6: Home also has states with blocked pull requests, designed in `specs/314-home-lists-blocked-prs/design/`.
 
 Screens: home, questions, history, actions, agents, parameters
 

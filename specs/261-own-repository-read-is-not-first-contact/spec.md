@@ -114,7 +114,7 @@ to the party's repository").
 
 ## 3. Acceptance criteria
 
-- AC-1. **The five stages tell an own repository from an outside party's.**
+- AC-1. Amended by [329-design-stage-is-told-the-app-token-reach](../329-design-stage-is-told-the-app-token-reach/spec.md) AC-1: agents/stages/design.md carries the same ownership-aware paragraph as the other five asking stages. **The five stages tell an own repository from an outside party's.**
   Given `agents/stages/plan.md`, `implement.md`, `fix.md`, `review.md` and
   `spec.md`, when each is read after the change, then its paragraph opening
   `**Reach of the App's token.**` reads, apart from line breaks:
@@ -164,7 +164,7 @@ to the party's repository").
   > offers no grant of the App's access to that repository.
 
   The rest of that paragraph, and of the file, is unchanged.
-- AC-3. **A test pins both.** Given `tools/scheduler/test/contacts.test.ts`,
+- AC-3. Amended by [329-design-stage-is-told-the-app-token-reach](../329-design-stage-is-told-the-app-token-reach/spec.md) AC-2: both token-reach prompt tests include design alongside the existing five stages. **A test pins both.** Given `tools/scheduler/test/contacts.test.ts`,
   when `pnpm test` runs, then the test `stage prompts (spec 099 AC-14)`, or a
   test beside it titled with this spec's number, reads each of the five
   files of AC-1 and `agents/stages/question-check.md`, replaces every run of

@@ -7,7 +7,8 @@ import {statePaths,ensureStateDirs} from '../src/state/paths.ts';
 import {ParameterStore} from '../src/parameters/store.ts';
 import {loadParameterDefinitions} from '../src/parameters/definitions.ts';
 import {ActionLog} from '../src/actions/log.ts';
-import {readAgentState,writeAgentState} from '../src/standing/state.ts';
+import {readAgentState,writeAgentState,type AgentState} from '../src/standing/state.ts';
+import type {StandingDefinition} from '../src/types.ts';
 import {readJsonLines} from '../src/filer/input.ts';
 import {readdirSync,readFileSync,existsSync,writeFileSync} from 'node:fs';
 import {buildAuditInput} from '../src/standing/audit-input.ts';
@@ -136,6 +137,13 @@ describe("action loaders reject malformed actions.yaml (spec 161)",()=>{
   const path=await write({k:entry});
   expect(()=>loadActionLevels(path)).toThrow(new Error(`${path}: k: invalid action definition`));
  });
+ it.each([
+  ['a number',5],['a boolean',true],['a list',['x']],['a mapping',{a:'b'}],
+  ['two lines split by LF','a\nb'],['two lines split by CR','a\rb'],['two lines split by CRLF','a\r\nb'],['ended by a newline','A kind.\n'],
+ ])('spec 008 AC-8 rejects a description that is %s',async(_,description)=>{
+  const path=await write({k:{level:1,description}});
+  expect(()=>loadActionLevels(path)).toThrow(new Error(`${path}: k: invalid action definition`));
+ });
  it('AC-4 rejects an extra key',async()=>{
   const path=await write({k:{...valid,extra:1}});
   expect(()=>loadActionLevels(path)).toThrow(new Error(`${path}: k: invalid action definition`));
@@ -168,5 +176,89 @@ describe("action loaders reject malformed actions.yaml (spec 161)",()=>{
  it('AC-10 returns exactly the kinds in code',async()=>{
   const path=await write(everyKind());
   expect(registryActionsCheck(path).sort()).toEqual(Object.keys(KINDS).sort());
+ });
+});
+
+describe('a schedule change moves next_run (spec 337)',()=>{
+ const NOW=new Date('2026-12-20T00:00:00.000Z'),DAY=86400000;
+ const at=(days:number)=>new Date(NOW.getTime()+days*DAY).toISOString();
+ const idle={pending_events:[],paused:false,paused_by:null,failures:0};
+ const ran=(days:number,outcome='ok')=>({at:at(days),run_id:'r',outcome});
+ const world=async(schedule='30d')=>{
+  const paths=statePaths(await mkdtemp(join(tmpdir(),'actions-')));await ensureStateDirs(paths);
+  const def=(name:string)=>({name,trigger:{schedule}}) as unknown as StandingDefinition;
+  const parameters=new ParameterStore(paths,loadParameterDefinitions('agents/parameters.yaml',{slots:1},{audit:def('audit'),other:def('other')}));
+  const log=new ActionLog(paths.actionsLog,paths);
+  const ctx:ActionContext={paths,parameters,log,levels:loadActionLevels('agents/actions.yaml'),now:()=>NOW,gh:{rerunWorkflowRun:async()=>{},cancelWorkflowRun:async()=>{}}};
+  const act=(kind:string,args:Record<string,unknown>,maintainer=true)=>applyAction(ctx,{agent:maintainer?'maintainer':'test',run_id:'run',kind,args,why:'An independently verified operational change'},maintainer?'maintainer':[kind]);
+  const set=(value:unknown,maintainer=true,name='schedule.audit')=>act('set_parameter',{name,value},maintainer);
+  const seed=(s:Partial<AgentState>,name='audit')=>writeAgentState(paths,name,{last_run:null,next_run:null,...idle,...s});
+  const next=async()=>(await readAgentState(paths,'audit'))!.next_run;
+  return {paths,parameters,act,set,seed,next};
+ };
+ it.each([
+  ['the maintainer, after an ok run',true,'ok',at(29),at(6)],
+  ['an allowed agent, after a failed run',false,'failed',at(29),at(6)],
+  ['an earlier next_run stays',true,'ok',at(2),at(2)],
+  ['a null next_run takes the candidate',true,'ok',null,at(6)],
+ ] as const)('AC-1 an agent that has run: %s',async(_,maintainer,outcome,before,after)=>{
+  const w=await world();await w.seed({last_run:ran(-1,outcome),next_run:before});
+  expect((await w.set('7d',maintainer)).status).toBe('applied');
+  expect(await w.next()).toBe(after);
+ });
+ it('AC-1 writes a candidate in the past as it is',async()=>{
+  const w=await world();await w.seed({last_run:ran(-10),next_run:at(20)});
+  await w.set('7d');expect(await w.next()).toBe(at(-3));
+ });
+ it.each([
+  ['shortened','30d','7d',at(20),at(0)],
+  ['shortened with a null next_run','30d','7d',null,at(0)],
+  ['shortened with an earlier next_run','30d','7d',at(-1),at(-1)],
+  ['set to the same value','7d','7d',at(20),at(0)],
+  ['lengthened','7d','14d',at(5),at(5)],
+  ['lengthened with a null next_run','7d','14d',null,null],
+ ] as const)('AC-2 an agent that has never run: %s',async(_,old,value,before,after)=>{
+  const w=await world(old);await w.seed({next_run:before});
+  expect((await w.set(value)).status).toBe('applied');
+  expect(await w.next()).toBe(after);
+ });
+ it('AC-3 a lengthened schedule leaves next_run',async()=>{
+  const w=await world('7d');await w.seed({last_run:ran(-1),next_run:at(6)});
+  await w.set('14d');expect(await w.next()).toBe(at(6));
+ });
+ it('AC-4 undo restores the parameter and does not push next_run back',async()=>{
+  const w=await world();await w.seed({last_run:ran(-1),next_run:at(29)});
+  const a=await w.set('7d');
+  expect((await w.act('undo',{action_id:a.id})).status).toBe('applied');
+  expect((await w.parameters.read('schedule.audit')).value).toBe('30d');
+  expect(await w.next()).toBe(at(6));
+ });
+ it('AC-5 refusals, other parameters and mode changes leave every state; an applied change moves only next_run',async()=>{
+  const w=await world();
+  const state:Partial<AgentState>={last_run:ran(-1),next_run:at(29),pending_events:[{event:'merge',payload:{n:1},at:at(-1)}],paused:true,paused_by:'maintainer',failures:1,summary:'s'};
+  await w.seed(state);await w.seed(state,'other');
+  const raw=(name:string)=>readFileSync(join(w.paths.agents,`${name}.json`),'utf8');
+  const audit=raw('audit'),other=raw('other');
+  expect((await w.set('31d')).status).toBe('refused');
+  expect((await w.set(0.5,true,'system_work_share')).status).toBe('applied');
+  await w.parameters.setParameterMode('schedule.audit','locked','maintainer');
+  expect((await w.set('7d',false)).status).toBe('refused');
+  expect(raw('audit')).toBe(audit);expect(raw('other')).toBe(other);
+  expect((await w.set('7d')).status).toBe('applied');
+  expect(await readAgentState(w.paths,'audit')).toEqual({...JSON.parse(audit),next_run:at(6)});
+  expect(raw('other')).toBe(other);
+ });
+ it('AC-6 a missing state file is not created',async()=>{
+  const w=await world();
+  expect((await w.set('7d')).status).toBe('applied');
+  expect((await w.parameters.read('schedule.audit')).value).toBe('7d');
+  expect(existsSync(join(w.paths.agents,'audit.json'))).toBe(false);
+ });
+ it('AC-6 an unreadable state file is left untouched',async()=>{
+  const w=await world(),file=join(w.paths.agents,'audit.json'),nuls='\u0000'.repeat(64);
+  writeFileSync(file,nuls);
+  expect((await w.set('7d')).status).toBe('applied');
+  expect((await w.parameters.read('schedule.audit')).value).toBe('7d');
+  expect(readFileSync(file,'utf8')).toBe(nuls);
  });
 });

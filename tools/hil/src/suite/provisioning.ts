@@ -36,14 +36,14 @@ const stateOf = (board: Board): State => {
 };
 const stubs = new WeakMap<Board, Stub[]>();
 
-class Failed extends Error {}
-const check = (ok: boolean, message: string): void => {
+export class Failed extends Error {}
+export const check = (ok: boolean, message: string): void => {
   if (!ok) throw new Failed(message);
 };
 
 const PROVISIONING_LINE = /panelator (identity|auth|message|claim|portal|setup|button|reset|screen|net|relay|status) /;
 
-function failure(board: Board, message: string): TestOutcome {
+export function failure(board: Board, message: string): TestOutcome {
   const lines = board.lines().filter((l) => PROVISIONING_LINE.test(l) && !STATUS_PATTERN.test(l)).slice(-QUOTED_LINES);
   const status = board.lines().filter((l) => STATUS_PATTERN.test(l)).slice(-1);
   const events = (stubs.get(board) ?? []).flatMap((s) => s.events()).slice(-QUOTED_EVENTS).map((e) => JSON.stringify(e));
@@ -57,7 +57,7 @@ async function expectLine(board: Board, pattern: RegExp, from: number, seconds: 
 }
 
 /** The first line from `from` on that `read` accepts, waiting `seconds` for it. */
-async function expectRead<T>(board: Board, pattern: RegExp, read: (line: string) => T | null, ok: (value: T) => boolean, from: number, seconds: number, what: string): Promise<{ at: number; value: T }> {
+export async function expectRead<T>(board: Board, pattern: RegExp, read: (line: string) => T | null, ok: (value: T) => boolean, from: number, seconds: number, what: string): Promise<{ at: number; value: T }> {
   const deadline = board.now() + seconds * 1000;
   for (let start = from; ; ) {
     const at = await lineIndex(board, pattern, start, deadline);
@@ -114,7 +114,7 @@ async function statuses(board: Board, from: number, count: number): Promise<{ at
 }
 
 /** The first of the next three status lines from `from` on for which `ok` holds. */
-async function statusWhere(board: Board, from: number, ok: (s: Status) => boolean, what: string): Promise<number> {
+export async function statusWhere(board: Board, from: number, ok: (s: Status) => boolean, what: string): Promise<number> {
   const seen: string[] = [];
   for (let next = from; seen.length < 3; ) {
     const at = await lineIndex(board, STATUS_PATTERN, next, board.now() + board.config.timeouts_s.status * 1000);
@@ -129,9 +129,12 @@ async function statusWhere(board: Board, from: number, ok: (s: Status) => boolea
 }
 
 /** The boot that starts at the first banner from `from` on; its first line. */
-const bootAfter = (board: Board, from: number, seconds: number): Promise<number> => expectLine(board, /panelator boot /, from, seconds, "boot banner");
+export const bootAfter = (board: Board, from: number, seconds: number): Promise<number> => expectLine(board, /panelator boot /, from, seconds, "boot banner");
 
-const results = new WeakMap<Board, Map<string, TestOutcome["status"]>>();
+/** The exact reset-button write-back boot is consumed before any time test can replace its serial session. */
+export const resetButtonBoot = new WeakMap<Board, { wipedFrom: number; ready: boolean; error?: string }>();
+
+export const results = new WeakMap<Board, Map<string, TestOutcome["status"]>>();
 const test = (name: string, starts: string, last: boolean, body: (board: Board, relay: BoardRelay) => Promise<TestOutcome>): HilTest => ({
   name,
   async run(board) {
@@ -149,8 +152,20 @@ const test = (name: string, starts: string, last: boolean, body: (board: Board, 
       }
     }
     if (last && board.relay && board.writeNetwork) {
+      const boot = { wipedFrom: board.lines().findLastIndex((l) => /panelator boot /.test(l)), ready: false } as { wipedFrom: number; ready: boolean; error?: string };
+      resetButtonBoot.set(board, boot);
       try {
+        const from = board.lines().length;
         await board.writeNetwork();
+        // This is a prerequisite for portal-screen, not an additional pass/skip condition on reset-button or time-set.
+        try {
+          const banner = await bootAfter(board, from, board.config.timeouts_s.reset);
+          const net = await expectRead(board, /panelator net /, parseNet, () => true, banner, board.config.timeouts_s.reset, "net config line after reset-button's write-back");
+          boot.ready = net.value.config === "ok";
+          if (!boot.ready) boot.error = "reset-button's write-back boot did not read config=ok";
+        } catch (e) {
+          boot.error = e instanceof Error ? e.message : String(e);
+        }
       } catch (e) {
         const message = `the network configuration was not written back, the board is left unprovisioned: ${e instanceof Error ? e.message : String(e)}`;
         outcome = outcome.status === "fail" ? { ...outcome, message: `${outcome.message}\n${message}` } : { status: "fail", message };

@@ -24,6 +24,15 @@ export interface ClosedPullRequest {
   merged_at: string | null;
 }
 
+/** Spec 345 AC-6: a pull request GitHub associates with a commit. */
+export interface CommitPullRequest {
+  number: number;
+  merged: boolean;
+  head_ref: string;
+  body: string;
+  labels: string[];
+}
+
 export interface CheckRun {
   name: string;
   id: number;
@@ -41,6 +50,18 @@ export interface HilCheckRun {
   completed_at: string | null;
   html_url: string | null;
   output_text: string | null;
+}
+
+/** Spec 290: one run of the HIL workflow, as the run listing shows it. */
+export interface WorkflowRun {
+  id: number;
+  head_sha: string;
+  head_branch: string | null;
+  event: string;
+  status: string;
+  run_attempt: number;
+  run_started_at: string;
+  updated_at: string;
 }
 
 export interface Release {

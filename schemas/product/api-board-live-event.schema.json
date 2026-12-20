@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BoardLiveEvent",
+  "description": "The data of one event of `GET /api/v0/boards/{board}/live` (spec 348 AC-8, ADR 0034).",
+  "oneOf": [
+    {
+      "description": "The whole state: first on every stream, and in place of what a slow client missed.",
+      "type": "object",
+      "properties": {
+        "reports": {
+          "description": "What the board's widgets reported.",
+          "$ref": "#/$defs/BoardReports"
+        },
+        "type": {
+          "type": "string",
+          "const": "reports"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "reports"
+      ]
+    },
+    {
+      "description": "Lines just added.",
+      "type": "object",
+      "properties": {
+        "lines": {
+          "description": "The lines, oldest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WidgetLogLine"
+          }
+        },
+        "type": {
+          "type": "string",
+          "const": "widget_logs"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "lines"
+      ]
+    },
+    {
+      "description": "The board's errors changed.",
+      "type": "object",
+      "properties": {
+        "errors": {
+          "description": "All of the board's errors now, ordered by placement id in byte order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WidgetErrorReport"
+          }
+        },
+        "type": {
+          "type": "string",
+          "const": "widget_errors"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "errors"
+      ]
+    }
+  ],
+  "$defs": {
+    "BoardReports": {
+      "description": "`GET /api/v0/boards/{board}/reports`: what a board's widgets reported (spec 348 AC-7). Kept in\nthe backend's memory only.",
+      "type": "object",
+      "properties": {
+        "errors": {
+          "description": "The widgets that are not running, ordered by placement id in byte order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WidgetErrorReport"
+          }
+        },
+        "logs": {
+          "description": "The recent log lines, oldest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WidgetLogLine"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "errors",
+        "logs"
+      ]
+    },
+    "LogLevel": {
+      "description": "How much a log line matters.",
+      "oneOf": [
+        {
+          "description": "For the widget's author.",
+          "type": "string",
+          "const": "debug"
+        },
+        {
+          "description": "What happened.",
+          "type": "string",
+          "const": "info"
+        },
+        {
+          "description": "Something is not as it should be.",
+          "type": "string",
+          "const": "warn"
+        },
+        {
+          "description": "Something failed.",
+          "type": "string",
+          "const": "error"
+        }
+      ]
+    },
+    "WidgetErrorKind": {
+      "description": "Why a widget is not running.",
+      "oneOf": [
+        {
+          "description": "It used more time than its budget and was stopped, after repeated overruns or in its start.",
+          "type": "string",
+          "const": "overruns"
+        },
+        {
+          "description": "Its code trapped.",
+          "type": "string",
+          "const": "trap"
+        },
+        {
+          "description": "Its module could not be loaded or started.",
+          "type": "string",
+          "const": "load"
+        },
+        {
+          "description": "The board's firmware does not hold that widget and version.",
+          "type": "string",
+          "const": "missing"
+        }
+      ]
+    },
+    "WidgetErrorReport": {
+      "description": "A widget of a board that has failed, until the next apply.",
+      "type": "object",
+      "properties": {
+        "detail": {
+          "description": "The firmware's own word for the cause, empty when there is none.",
+          "type": "string"
+        },
+        "error": {
+          "description": "What failed.",
+          "$ref": "#/$defs/WidgetErrorKind"
+        },
+        "placement": {
+          "description": "The placement's id.",
+          "type": "string"
+        },
+        "reported_at": {
+          "description": "When the backend received it, RFC 3339 in UTC.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "placement",
+        "error",
+        "detail",
+        "reported_at"
+      ]
+    },
+    "WidgetLogLine": {
+      "description": "One log line of a board's widget.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "description": "The line's level.",
+          "$ref": "#/$defs/LogLevel"
+        },
+        "placement": {
+          "description": "The placement's id.",
+          "type": "string"
+        },
+        "received_at": {
+          "description": "When the backend received it, RFC 3339 in UTC.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The line.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "placement",
+        "level",
+        "text",
+        "received_at"
+      ]
+    }
+  }
+}

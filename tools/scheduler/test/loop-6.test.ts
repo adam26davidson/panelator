@@ -1,7 +1,7 @@
 import { TelegramClient } from '../src/telegram/client.ts';
 import { telegramChannel } from '../src/telegram/channel.ts';
 import { fakeTelegram } from './helpers/fake-telegram.ts';
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
@@ -179,7 +179,8 @@ describe("Telegram attaches when connected (spec 043)", () => {
     const driverLog: Record<string, unknown>[] = [];
     deps.log = (r) => { driverLog.push(r as Record<string, unknown>); };
     const server = await fakeTelegram(); const logs: Record<string, unknown>[] = []; let hooked = 0;
-    server.fail("getMe", 500, 1000);
+    // Keep the outage active until it is cleared below, regardless of retry count or how long the pause takes.
+    server.fail("getMe", 500, Infinity);
     const p1 = await poller(s, server, logs, () => hooked++);
     p1.start();
     try {
@@ -590,6 +591,48 @@ describe("Scheduler.tick: the disk sweep step (spec 064)", () => {
       if (before === undefined) delete process.env.CLAUDE_CODE_TMPDIR;
       else process.env.CLAUDE_CODE_TMPDIR = before;
       rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it.each([["empty", ""], ["NUL-filled", "\u0000".repeat(64)]])("rebuilds a %s report in the tick and goes on (spec 328 AC-4, AC-6)", async (_name, text) => {
+    const before = process.env.CLAUDE_CODE_TMPDIR;
+    const tmp = mkdtempSync(join(tmpdir(), "loop-sweep-"));
+    mkdirSync(join(tmp, "panelator-test-old"));
+    try {
+      process.env.CLAUDE_CODE_TMPDIR = tmp;
+      const { s, deps, paths } = await setup(routes([issue(1)]));
+      deps.freeSpace = async () => ({ bytes: 20 * 2 ** 30, inodes: 1_000_000 });
+      const old = new Date(deps.now().getTime() - 3 * 3600_000);
+      utimesSync(join(tmp, "panelator-test-old"), old, old);
+      writeFileSync(paths.diskSweep, text);
+      const t = await s.tick();
+      expect(t.errors).toEqual([]);
+      expect(t.eligible).toBe(1);
+      expect(existsSync(join(tmp, "panelator-test-old"))).toBe(false);
+      const report = JSON.parse(readFileSync(paths.diskSweep, "utf8"));
+      expect(report.last_at).toBe(deps.now().toISOString());
+      expect(report.volumes[0]).toMatchObject({ path: tmp, removed: 1 });
+      expect(serviceRecords(paths).filter((r) => r.kind === "state-file-unreadable")).toEqual([expect.objectContaining({ file: paths.diskSweep, error: expect.stringContaining(`${paths.diskSweep}: `) })]);
+    } finally {
+      if (before === undefined) delete process.env.CLAUDE_CODE_TMPDIR;
+      else process.env.CLAUDE_CODE_TMPDIR = before;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("does not sweep the root that holds the run's fixtures (spec 292)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "panelator-test-"));
+    try {
+      const { s, deps, paths } = await setup(routes([]));
+      const old = new Date(deps.now().getTime() - 3 * 3600_000);
+      utimesSync(dir, old, old);
+      const t = await s.tick();
+      expect(t.errors).toEqual([]);
+      expect(existsSync(dir)).toBe(true);
+      expect(serviceRecords(paths).filter((r) => r.kind === "disk-sweep")).toEqual([]);
+      expect(JSON.parse(readFileSync(paths.diskSweep, "utf8")).volumes[0]).toMatchObject({ path: process.env.CLAUDE_CODE_TMPDIR, removed: 0 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);
 

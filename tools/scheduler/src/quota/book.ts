@@ -63,7 +63,6 @@ export const BACKOFF_MAX_MS = 4 * 3_600_000;
 export const MAX_WAIT_MS = 7 * 86_400_000;
 const CAPACITY_SAMPLES = 5;
 const COST_SAMPLES = 10;
-const MIN_CAPACITY_SAMPLES = 2;
 /** AC-8: a capacity sample below this many of the stage's estimate says nothing about the stage and is ignored. */
 const SAMPLE_MIN_ESTIMATES = 2;
 const CAPACITY_RULE = 2;
@@ -145,11 +144,8 @@ function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Prom
   });
 }
 
-const median = (xs: number[]): number => {
-  const s = [...xs].sort((a, b) => a - b);
-  const mid = Math.floor(s.length / 2);
-  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
-};
+/** Spec 289 AC-2: a stage's estimate is the highest of its last ten successful costs. */
+const highest = (xs: number[]): number => Math.max(...xs);
 const push = (xs: number[], x: number, keep: number): number[] => [...xs, x].slice(-keep);
 
 /** AC-8: the first read of the book takes the stage estimates from the usage records already on disk. */
@@ -282,10 +278,15 @@ export interface LaunchRequest {
   model: string;
   fallback?: string;
   independent?: boolean;
+  /** Spec 306 AC-4: a launch the window plan defers may not take its session route: it waits for the window's end. */
+  noSessionRoute?: boolean;
 }
+type Defer = { estimate: number; in_flight: number; spent: number; capacity: number };
+/** `cause` and `defer` only on a launch the window plan moved (spec 306 AC-1). */
+type FallbackNote = { kind: "quota-fallback"; from: string; key: string; cause?: "window"; defer?: Defer };
 export type LaunchDecision =
-  | { kind: "run"; model: string; harness: Harness; note?: { kind: "quota-fallback"; from: string; key: string } }
-  | { kind: "wait"; until: string; key: string; scope: LimitScope; reason: string; defer?: { estimate: number; in_flight: number; spent: number; capacity: number } };
+  | { kind: "run"; model: string; harness: Harness; note?: FallbackNote }
+  | { kind: "wait"; until: string; key: string; scope: LimitScope; reason: string; defer?: Defer };
 
 const harnessOf = (model: string): Harness => (model.includes("/") ? "pi" : "claude");
 
@@ -304,44 +305,74 @@ export function modelLimitFallback(book: Book, req: Pick<LaunchRequest, "tier" |
   return !req.independent && peer === STRONG_OPENAI_FALLBACK && !blocking(book, "pi", peer, now) ? peer : null;
 }
 
+/** Where a launch whose model a limit blocks goes, or null when it waits. */
+function limitRoute(book: Book, req: LaunchRequest, params: QuotaParams, now: Date): string | null {
+  const own = req.fallback && (req.tier !== "strong" || req.independent) && !blocking(book, harnessOf(req.fallback), req.fallback, now) ? req.fallback : null;
+  return modelLimitFallback(book, req, params, now) ?? own;
+}
+
+/**
+ * Spec 306: a deferral is a forecast session limit, so its route is `limitRoute` with that limit added to a copy of the
+ * book (the book itself is persisted). Without a route, `resets` are the resets of the non-Claude models it could have
+ * named: `limitRoute` is asked again with each earlier answer limited.
+ */
+function sessionRoute(book: Book, req: LaunchRequest, params: QuotaParams, now: Date, end: string): { to: string | null; resets: string[] } {
+  const limit = (key: string): Limit => ({ key, scope: "session", resets_at: end, source: "stated", reason: "forecast", hit_at: now.toISOString(), run_id: "" });
+  const session = { ...book, limits: { ...book.limits, claude: limit("claude") } };
+  const to = limitRoute(session, req, params, now);
+  if (to) return { to, resets: [] };
+  const probe = { ...session, limits: Object.fromEntries(Object.entries(session.limits).filter(([k]) => k.startsWith("claude"))) };
+  const resets: string[] = [];
+  for (let c = limitRoute(probe, req, params, now); c; c = limitRoute(probe, req, params, now)) {
+    const blk = blocking(book, harnessOf(c), c, now);
+    if (blk) resets.push(blk.resets_at);
+    probe.limits[`${harnessOf(c)}:${c}`] = limit(`${harnessOf(c)}:${c}`);
+  }
+  return { to: null, resets };
+}
+
 function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date): LaunchDecision {
   let model = req.model;
   let harness = req.harness;
-  let note: { kind: "quota-fallback"; from: string; key: string } | undefined;
+  let note: FallbackNote | undefined;
   const blk = blocking(book, harness, model, now);
   if (blk) {
-    const viaLimit = modelLimitFallback(book, req, params, now);
-    const own = req.fallback && (req.tier !== "strong" || req.independent) && !blocking(book, harnessOf(req.fallback), req.fallback, now) ? req.fallback : null;
-    const to = viaLimit ?? own;
+    const to = limitRoute(book, req, params, now);
     if (!to) return { kind: "wait", until: blk.resets_at, key: blk.key, scope: blk.scope, reason: `${model} limited (${blk.key}, ${blk.source}) until ${blk.resets_at}` };
     note = { kind: "quota-fallback", from: model, key: blk.key };
     model = to;
     harness = harnessOf(to);
   }
   // AC-8: a strong-tier Claude stage that would likely be cut off near the end of the window waits for its end,
-  // at most once per stage per window.
+  // at most once per stage per window. Spec 306: unless it has a session route, which it then runs on.
   const w = book.window;
   const estimates = book.costs[`${req.stage}|${model}`];
   const once = `${req.what}|${req.stage}`;
   if (params.planWindows && req.tier === "strong" && harness === "claude" && w && Date.parse(w.end) > now.getTime() && estimates?.length && !w.deferred?.includes(once)) {
-    const estimate = median(estimates);
+    const estimate = highest(estimates);
     const samples = book.capacity.filter((c) => c >= SAMPLE_MIN_ESTIMATES * estimate);
-    if (samples.length >= MIN_CAPACITY_SAMPLES) {
-      const capacity = median(samples);
-      // Spec 260 AC-2: every other Claude run in flight counts at the median cost of its stage and model.
+    // Spec 289 AC-1: one sample is enough, and the lowest one is the capacity.
+    if (samples.length >= 1) {
+      const capacity = Math.min(...samples);
+      // Spec 260 AC-2, spec 289 AC-2: every other Claude run in flight counts at the highest recent cost of its stage and model.
       const own = inFlightKey(req.what, req.stage);
       let inFlight = 0;
       for (const [k, e] of Object.entries(book.in_flight)) {
         if (k === own) continue;
         const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
-        if (c?.length) inFlight += median(c);
+        if (c?.length) inFlight += highest(c);
       }
       if (w.spent_usd + inFlight + estimate > capacity) {
-        w.deferred = [...(w.deferred ?? []), once];
+        const defer = { estimate, in_flight: inFlight, spent: w.spent_usd, capacity };
+        const route = req.noSessionRoute ? { to: null, resets: [] } : sessionRoute(book, req, params, now, w.end);
+        if (route.to) return { kind: "run", model: route.to, harness: harnessOf(route.to), note: { kind: "quota-fallback", from: req.model, key: "claude", cause: "window", defer } };
+        // A limited peer may free up before the window ends; only a wait to the end uses the once-per-window deferral.
+        const until = route.resets.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a), w.end);
+        if (until === w.end) w.deferred = [...(w.deferred ?? []), once];
         return {
-          kind: "wait", until: w.end, key: "claude", scope: "session",
+          kind: "wait", until, key: "claude", scope: "session",
           reason: `deferred to the window's end: spent ${w.spent_usd.toFixed(2)} + in flight ${inFlight.toFixed(2)} + estimate ${estimate.toFixed(2)} > capacity ${capacity.toFixed(2)}`,
-          defer: { estimate, in_flight: inFlight, spent: w.spent_usd, capacity },
+          defer,
         };
       }
     }

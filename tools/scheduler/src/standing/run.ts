@@ -11,7 +11,7 @@ import {entriesFor,type DriverDeps} from '../chain/driver.ts';
 import type {StandingDefinition,StageDefinition} from '../types.ts';
 import type {ParameterStore} from '../parameters/store.ts';
 import {runStage,type StageOutcome} from '../runner/run.ts';
-import {retryDecision,afterFallback,promptTooLong} from '../runner/retry.ts';
+import {retryDecision,afterFallback,promptTooLong,costBoundReached} from '../runner/retry.ts';
 import {modelLimitFallback,planLaunch,quotaParams,readBook,releaseInFlight,waitAfterLimit} from '../quota/book.ts';
 import {removeWorktree} from '../runner/worktree.ts';
 import {resolveProfile} from '../profiles/resolve.ts';
@@ -30,12 +30,12 @@ import {updateAgentState,type AgentState} from './state.ts';
 import {parseDuration} from './registry.ts';
 import {record} from '../events/store.ts';
 import {openIndex} from '../events/index.ts';
-import {buildReflectionInput,periodStart} from '../reflection/input.ts';
+import {buildReflectionInput,periodStart,type CheckResult} from '../reflection/input.ts';
 import {applyReflectionResult,rankingOf,type ReflectionResult} from '../reflection/apply.ts';
 import type {MetricDefinition} from '../metrics/definitions.ts';
 import type {AwsContext} from '../aws/context.ts';
 const exec=promisify(execFile);
-export interface StandingDeps extends DriverDeps {aws?:AwsContext;parameters:ParameterStore;botLogin:string;metrics?:Record<string,MetricDefinition>;registry?:Record<string,StandingDefinition>;/** Whether startTelegram found credentials, including before the channel attaches. */scopeTelegramConfigured?:boolean}
+export interface StandingDeps extends DriverDeps {aws?:AwsContext;parameters:ParameterStore;botLogin:string;metrics?:Record<string,MetricDefinition>;registry?:Record<string,StandingDefinition>;/** Whether startTelegram found credentials, including before the channel attaches. */scopeTelegramConfigured?:boolean;/** Spec 324 AC-3: `console check` against the configured console; absent means no check. */consoleCheck?:()=>Promise<CheckResult>}
 /** The end of the agent's latest successful run: its state record, else its latest `ok` agent.run event (a failed pair of attempts leaves `last_run` failed). */
 function lastSuccess(d:StandingDeps,def:StandingDefinition,state:AgentState):string|null {
  if(state.last_run?.outcome==='ok')return state.last_run.at;
@@ -64,7 +64,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   return;
  }
  const moved=launch.model!==def.model?{model:launch.model,harness:launch.harness}:null;
- if(moved)d.log({kind:'quota-fallback',agent:def.name,from:def.model,to:moved.model,key:launch.note?.key});
+ if(moved)d.log({kind:'quota-fallback',agent:def.name,from:def.model,to:moved.model,key:launch.note?.key,...(launch.note?.cause==='window'?{cause:'window',...launch.note.defer}:{})});
  let postponedUntil:string|null=null;
  const postpone=async(reason:string,at?:string)=>{postponedUntil=at??await waitAfterLimit(d.paths,def.harness,def.model,d.now());throw new Error(`${reason}; postponed until ${postponedUntil}`);};
  const filer:FilerDeps={paths:d.paths,gh:d.gh,botLogin:d.botLogin,now:d.now,classes:[...d.cfg.labels.feature_classes,...d.cfg.labels.debt_classes],stopsPipelineLabel:d.cfg.labels.stops_pipeline,readMain:(path)=>buildSelectContext(d.repoDir,d.cfg,new Set(),d.botLogin).readSpec(path),notify:(text,key)=>d.notifier.notify({issue:0,gate:'standing',label:`${def.name}:${key??text}`,text}).then(()=>{}),log:d.log};
@@ -83,6 +83,8 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
  let transient:string|null=null,judged=false;
  // Spec 181 AC-6: the standing input's size when the harness refused it as too long, which no retry would change.
  let tooLongBytes:number|null=null;
+ // Spec 325 AC-4, AC-5: the run that ended on its cost bound; the same work under the same bound is not run again.
+ let costStop:{runId:string;costUsd:number|null}|null=null;
  try {
   await updateAgentState(d.paths,def.name,s=>{const next={...s,running:{run_id:moved?runId+'-fallback':runId,started_at:now.toISOString()}};delete next.postponed_until;return next;});
   // Spec 059 AC-3: no run is launched into a full volume; the error is classified below like any thrown around the run.
@@ -96,7 +98,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
    await checkHostSpace(d.paths,d.paths.worktrees,{freeSpace:d.freeSpace,log:d.log});
    await exec('git',['worktree','add','--detach',worktree,'origin/main'],{cwd:d.repoDir});created=true;
   }
-  const reflectionInput=reflective?await buildReflectionInput({paths:d.paths,gh:d.gh,botLogin:d.botLogin,parameters:d.parameters,metrics:d.metrics??{},agentsDir:d.agentsDir,reflectionAgents:Object.values(d.registry??{[def.name]:def}).filter(x=>x.output==='reflection-result').map(x=>x.name),now:d.now},def,runId,new Date(reflection!.period_from),worktree):null;
+  const reflectionInput=reflective?await buildReflectionInput({paths:d.paths,gh:d.gh,botLogin:d.botLogin,parameters:d.parameters,metrics:d.metrics??{},agentsDir:d.agentsDir,reflectionAgents:Object.values(d.registry??{[def.name]:def}).filter(x=>x.output==='reflection-result').map(x=>x.name),now:d.now,log:d.log,console:d.cfg.console?{url:d.cfg.console.url,clientId:d.cfg.console.github_client_id,check:d.consoleCheck}:undefined},def,runId,new Date(reflection!.period_from),worktree):null;
   const input=reflectionInput??(def.output==='filer-result'?await buildFilerInput(filer):def.input==='audit-input'?await buildAuditInput(d.paths,state.last_run?.at??null,now,d.log):def.input==='credential-check-input'&&d.checkContext&&d.catalogue?await buildCredentialCheckInput({paths:d.paths,catalogue:d.catalogue,probe:d.checkContext,warnDays:d.cfg.credentials.warn_days,scope:d.scope??(async()=>({status:'failed' as const,reason:'no scope check wired'})),judge:r=>judgeScope(r,{paths:d.paths,repo:d.cfg.repo,telegram:d.telegram??null,telegramConfigured:d.scopeTelegramConfigured??Boolean(d.cfg.telegram),notifier:d.notifier,gh:d.gh,now:d.now,log:d.log}),now},received,state.last_run?.at??null):def.input==='infra-health-input'?await buildInfraHealthInput({paths:d.paths,pollIntervalS:d.cfg.poll_interval_s,freeSpace:d.freeSpace,log:d.log,aws:d.aws},received,state.last_run?.at??null,now):null);
   const parameters=await d.parameters.all();
   const inputCheck=validate(def.input,input??{events:received,since:state.last_run?.at??null,parameters});
@@ -139,7 +141,10 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   }
   // Spec 013 AC-7: a run still rate limited is postponed whatever the tier, never counted as a failure.
   if(!authFailed&&result.judgement.outcome==='failed'&&result.judgement.apiErrorStatus===429)await postpone('rate limited (429)');
-  if(promptTooLong(result.judgement)) {
+  if(costBoundReached(result.judgement)) {
+   costStop={runId:result.runId,costUsd:result.usage.cost_usd??null};
+   d.log({kind:'standing-no-retry',agent:def.name,reason:'max budget reached',run_id:costStop.runId,max_cost_usd:def.bounds.max_cost_usd,cost_usd:costStop.costUsd});
+  } else if(promptTooLong(result.judgement)) {
    tooLongBytes=Buffer.byteLength(JSON.stringify(req.standingInput));
    d.log({kind:'standing-no-retry',agent:def.name,reason:'prompt too long',input_bytes:tooLongBytes});
   } else if(result.judgement.outcome==='failed')transient=transientRun(result.judgement);
@@ -223,9 +228,13 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   const outage:NonNullable<AgentState['outage']>={since,count,last,alarmed:Boolean(prev?.alarmed)||alarm};
   if(alarm) {
    d.log({kind:'standing-outage-alarm',agent:def.name,since,failures:count,cause});
-   await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:at.toISOString()},[{what:`network outage blocks standing agent ${def.name}`,where:`agents/standing/${def.name}.md`,evidence:`${count} transient failures since ${since} (${cause}); last: ${last}`,noticed_how:'standing run transient error'}],{exclude:def.name});
-   await d.notifier.notify({issue:0,gate:'infra',label:`${def.name}:outage`,text:`Standing agent ${def.name} has failed on a transient network error ${count} times since ${since} (${cause}); it keeps retrying. Last error: ${last}`});
-   await d.emitEvent?.('infra_alarm',{kind:'network_outage',agent:def.name,since,failures:count,cause});
+   // Spec 311 AC-2: a harness that could not authenticate is a login to check, not a network to wait out.
+   const auth=cause===HARNESS_AUTH;
+   await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:at.toISOString()},[{what:`${auth?'harness login failure':'network outage'} blocks standing agent ${def.name}`,where:`agents/standing/${def.name}.md`,evidence:`${count} transient failures since ${since} (${cause}); last: ${last}`,noticed_how:'standing run transient error'}],{exclude:def.name});
+   await d.notifier.notify({issue:0,gate:'infra',label:`${def.name}:outage`,text:auth
+    ?`Standing agent ${def.name} has failed ${count} times since ${since}; its last run could not authenticate the Claude harness (${cause}). The scheduler's own check did not find that the login has ended, so it is not paused and keeps retrying. To check the login, run \`claude auth status\` on the laptop as the user the scheduler runs as. Last error: ${last}`
+    :`Standing agent ${def.name} has failed on a transient network error ${count} times since ${since} (${cause}); it keeps retrying. Last error: ${last}`});
+   await d.emitEvent?.('infra_alarm',{kind:auth?'harness_auth_outage':'network_outage',agent:def.name,since,failures:count,cause});
   }
   // AC-6: past the ceiling a failure counts as genuine only once enough of them span enough time.
   if(age>=OUTAGE_CEILING_MS) {
@@ -244,12 +253,15 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
  // Spec 045 AC-4: the next real outcome ends the outage.
  const over=keepOutage?undefined:state.outage;
  if(over)d.log({kind:'standing-outage-over',agent:def.name,since:over.since,failures:over.count});
- if(outcome!=='ok'&&state.failures===0&&tooLongBytes===null){await updateAgentState(d.paths,def.name,current=>{const n={...current,failures:1};if(over)delete n.outage;return n;});return;}
+ if(outcome!=='ok'&&state.failures===0&&tooLongBytes===null&&costStop===null){await updateAgentState(d.paths,def.name,current=>{const n={...current,failures:1};if(over)delete n.outage;return n;});return;}
  const at=d.now().toISOString();
  const next=def.trigger.schedule?new Date(d.now().getTime()+parseDuration(String((await d.parameters.read(`schedule.${def.name}`)).value))).toISOString():null;
  await updateAgentState(d.paths,def.name,current=>{const n={...current,last_run:{at,run_id:runId,outcome},summary:summary||error,next_run:next,failures:0,failed_runs:outcome==='ok'?0:(current.failed_runs??0)+1,pending_events:current.pending_events.filter(e=>!received.some(r=>JSON.stringify(r)===JSON.stringify(e)))};if(over)delete n.outage;if(outcome==='ok')delete n.reflection;return n;});
  if(outcome!=='ok') {
-  const report=tooLongBytes===null
+  const spent=costStop&&`run_id ${costStop.runId}; configured max_cost_usd ${def.bounds.max_cost_usd}; reported cost_usd ${costStop.costUsd??'unknown'}`;
+  const report=costStop!==null
+   ?{what:`standing agent ${def.name} failed without retry: max budget reached`,evidence:`${error}; ${spent}`,noticed_how:'standing run cost bound',text:`Standing agent ${def.name} failed without retry: max budget reached (${spent})`,key:'failed:max budget reached'}
+   :tooLongBytes===null
    ?{what:`standing agent ${def.name} failed twice: ${failureCause(error,transient)}`,evidence:error,noticed_how:'standing run retry exhausted',text:`Standing agent ${def.name} failed twice: ${error}`,key:`failed:${failureCause(error,transient)}`}
    :{what:`standing agent ${def.name} failed without retry: prompt too long`,evidence:`${error}; input_bytes ${tooLongBytes}`,noticed_how:'standing run prompt too long',text:`Standing agent ${def.name} failed without retry: prompt too long (input ${tooLongBytes} bytes): ${error}`,key:'failed:prompt too long'};
   await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:at},[{what:report.what,where:`agents/standing/${def.name}.md`,evidence:report.evidence,noticed_how:report.noticed_how}],{exclude:def.name});

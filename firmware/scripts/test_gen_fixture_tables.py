@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gen_fixture_tables import CaseError, c_text, generate  # noqa: E402
+from gen_fixture_tables import BOARD, CaseError, c_text, generate, rows  # noqa: E402
 
 REAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "schemas", "product", "fixtures")
 
@@ -40,7 +40,7 @@ class Tables(unittest.TestCase):
             self.assertIn("fx_push_count = 1", out)
             self.assertIn("fx_hello_count = 0", out)
 
-    def test_time_fixtures_give_no_row(self):
+    def test_time_fixtures_are_rows_of_their_own_table(self):
         entries = []
         with tempfile.TemporaryDirectory() as d:
             for name, expect in (("time-a.cbor", "accept"), ("time-b.cbor", "reject")):
@@ -52,16 +52,35 @@ class Tables(unittest.TestCase):
                 else:
                     entry["value"] = "time-a.json"
                     entry["encoding"] = name
+                    with open(os.path.join(d, "time-a.json"), "w") as f:
+                        json.dump({"type": "time", "unix_ms": 1798761600000, "timezone": "Asia/Kolkata", "rule": "IST-5:30"}, f)
                 entries.append(entry)
             with open(os.path.join(d, "index.json"), "w") as f:
                 json.dump({"fixtures": entries}, f)
             out = generate(d)
             self.assertIn("fx_push_count = 0", out)
-            self.assertNotIn("time_a", out)
-            self.assertNotIn("time_b", out)
+            self.assertIn("fx_time_count = 2", out)
+            self.assertIn('{"time-a.cbor",bytes_time_a,sizeof(bytes_time_a),1,"",1798761600000ULL,"Asia/Kolkata","IST-5:30"}', out)
+            self.assertIn('{"time-b.cbor",bytes_time_b,sizeof(bytes_time_b),0,"limit",0ULL,"",""}', out)
 
     def test_real_index_with_time_fixtures_generates(self):
-        self.assertNotIn("time_europe_berlin", generate(REAL))
+        out = generate(REAL)
+        self.assertIn("bytes_time_europe_berlin", out)
+        self.assertIn("fx_time_count = 6", out)
+
+    def test_tz_vectors_become_cases(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "index.json"), "w") as f:
+                json.dump({"fixtures": []}, f)
+            tz = os.path.join(d, "tz.json")
+            with open(tz, "w") as f:
+                json.dump({"zones": {"UTC": {"rule": "UTC0", "offsets": [{"unix_s": 0, "offset_s": 0}]}},
+                           "rules": [{"name": "r", "rule": "A-1", "offsets": [{"unix_s": 5, "offset_s": 3600}]}],
+                           "refused": ["EST5EDT"]}, f)
+            out = generate(d, None, tz)
+            self.assertIn("fx_tz_case_count = 2", out)
+            self.assertIn("fx_tz_refused_count = 1", out)
+            self.assertIn("{5LL,3600}", out)
 
 
 VECTORS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "sdk", "conformance", "screen-scene", "vectors.json")
@@ -95,6 +114,24 @@ class SceneCases(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaisesRegex(CaseError, "no-push.*no-such-stem"):
                 generate(REAL, self.write(d, [self.case(name="no-push", screen="no-such-stem")]))
+
+
+class Reports(unittest.TestCase):
+    """The board's reports (spec 348 AC-2) are left out until the firmware has their encoders."""
+
+    def test_a_report_gives_no_row(self):
+        entries = [
+            {"file": "widget-logs.cbor", "schema": BOARD, "expect": "accept", "value": "widget-logs.json"},
+            {"file": "widget-logs-no-lines.cbor", "schema": BOARD, "expect": "reject", "error": "limit"},
+            {"file": "widget-error-load.cbor", "schema": BOARD, "expect": "accept", "value": "widget-error-load.json"},
+            {"file": "widget-error-without-screen.cbor", "schema": BOARD, "expect": "reject", "error": "shape"},
+        ]
+        self.assertEqual(rows({"entries": entries}), [])
+
+    def test_the_real_index_still_gives_one_hello(self):
+        out = generate(REAL)
+        self.assertIn("fx_hello_count = 1;", out)
+        self.assertNotIn("bytes_widget", out)
 
 
 if __name__ == "__main__":

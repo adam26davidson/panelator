@@ -362,7 +362,7 @@ follows an age resume.
   `specs/070-test-board/spec.md`: the marks of section 4.
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 
-`tools/scheduler/` and `schemas/` are sensitive paths; the security review
+`tools/scheduler/` is a sensitive path; the security review
 applies to the implementation PR (spec 006 AC-9). The change adds one way
 for a blocked chain to resume, into the same resume as today, under the
 bound that already exists. It does not change the sensitive-path list, the

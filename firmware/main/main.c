@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "board.h"
+#include "board_time.h"
 #include "button.h"
 #include "console.h"
 #include "esp_flash.h"
@@ -23,6 +24,10 @@
 #include "pc_lines.h"
 #include "pc_screen_lines.h"
 #include "pn_runtime.h"
+#include "portal_diag.h"
+#if CONFIG_PANELATOR_PORTAL_DIAG
+#include "net.h"
+#endif
 #include "provisioning/wipe.h"
 #include "relay.h"
 #include "render.h"
@@ -135,6 +140,9 @@ static int32_t update_reset_count(pc_reset_reason_t reason) {
 }
 
 static void status_task(void* arg) {
+#if CONFIG_PANELATOR_PORTAL_DIAG
+  portal_diag_status_init();
+#endif
   const int32_t resets = (int32_t)(intptr_t)arg;
   char line[PC_LINE_MAX];
   uint64_t window_start_us = 0; /* the first line's window is since boot */
@@ -165,9 +173,15 @@ static void status_task(void* arg) {
     }
     window_start_us = now_us;
     relay_status(&status);
+    board_time_status(&status);
     status.setup = pc_setup_name(render_setup_screen());
     if (pc_format_status(line, sizeof line, &status) > 0) {
       console_line(line);
+#if CONFIG_PANELATOR_PORTAL_DIAG
+      if (net_portal_diag_open()) {
+        portal_diag_heap();
+      }
+#endif
     }
     /* A calls line for each live placement, right after the status line (spec 191 AC-3). */
     for (size_t i = 0; i < pn_runtime_placements(); i++) {
@@ -209,7 +223,11 @@ static void status_task(void* arg) {
       }
     }
 #endif
+#if CONFIG_PANELATOR_PORTAL_DIAG
+    portal_diag_status_wait(STATUS_PERIOD_MS);
+#else
     vTaskDelay(pdMS_TO_TICKS(STATUS_PERIOD_MS));
+#endif
   }
 }
 
@@ -257,6 +275,7 @@ static bool start_panel(void) {
               .board = BOARD_NAME,
               .config = &config,
               .depth = info.depth,
+              .clock_hz = info.clock_hz,
               .refresh_hz = info.refresh_hz,
               .brightness = config.boot_brightness,
               .net_core = NET_CORE,
@@ -270,6 +289,9 @@ static bool start_panel(void) {
 }
 
 void app_main(void) {
+#if CONFIG_PANELATOR_PORTAL_DIAG
+  portal_diag_alloc_start(); /* before anything allocates, so the first alloc line covers the boot (spec 294 AC-1) */
+#endif
   const pc_reset_reason_t reason = map_reset_reason(esp_reset_reason());
 
   uint32_t flash_bytes = 0;
@@ -289,6 +311,8 @@ void app_main(void) {
   }
 
   const int32_t resets = update_reset_count(reason);
+  /* The stored timezone rule, before the content loop draws its first frame (spec 247 AC-8). */
+  board_time_boot(line, sizeof line);
   /* The screen's volume, before the render task starts (spec 224 AC-1); a failure never restarts the board. */
   const storage_info_t volume = storage_mount();
   if (pc_format_storage(line, sizeof line, volume.state, volume.total, volume.used) > 0) {

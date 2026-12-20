@@ -71,6 +71,9 @@ menu "panelator relay"
         int "Filler frames a second up (0 sends none)"
         default 0
         range 0 100
+        help
+          Measurement load, sent only on a connection whose server is verified against a written CA (the rig's relay
+          stub). On a connection trusted by the certificate bundle the rate in force is 0 (spec 309 AC-14).
 
     config PANELATOR_RELAY_UP_SIZE
         int "Filler bytes of an up frame"
@@ -92,5 +95,21 @@ menu "panelator provisioning"
         help
           A public address, never a secret. The portal's page offers it under "Advanced"; with none, the page asks for
           the backend's address. firmware/scripts/build.sh sets it from the environment variable of the same name.
+
+    config PANELATOR_FRAME_DUMP
+        bool "Print the panel's frame on request (spec 280 AC-2)"
+        default n
+        help
+          A task on core 0 reads console lines; "panelator dump-frame" prints the next frame the render task presents. A dump
+          may show the portal's password and the claim code, as the panel does: only for the test image of the HIL
+          rig. firmware/scripts/build.sh sets it from PANELATOR_FRAME_DUMP.
+
+    config PANELATOR_PORTAL_DIAG
+        bool "Print the portal's diagnostic lines (spec 280 AC-3)"
+        default n
+        help
+          While the access point is up in a portal boot: free internal RAM after the status lines, a line for each station
+          that associates or leaves, and the WiFi driver's warnings and errors. Only for the test image of the HIL rig.
+          firmware/scripts/build.sh sets it from PANELATOR_PORTAL_DIAG.
 
 endmenu

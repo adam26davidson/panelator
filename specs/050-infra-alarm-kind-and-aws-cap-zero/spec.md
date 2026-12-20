@@ -109,17 +109,17 @@ is built:
 
 "Given" states are the files on the implementation PR's branch and the test
 worlds of `tools/scheduler/test/loop.test.ts` (the chain outage world) and
-`tools/scheduler/test/e2e.test.ts` (the standing world), or, for AC-4 to AC-8,
+`tools/scheduler/test/e2e-8.test.ts` (the standing world), or, for AC-4 to AC-8,
 spec 022's own test setup (the fake `aws` command of its section 6).
 
 **One shape for `infra_alarm`**
 
-- AC-1. Amended by [059-full-disk-postpones-runs](../059-full-disk-postpones-runs/spec.md) AC-4: the payload's kind is `disk_full` when the outage's cause is `ENOSPC`. **The chain's outage alarm carries `kind`.** Given an outage of a
+- AC-1. Amended by [311-auth-outage-alarm-names-the-login](../311-auth-outage-alarm-names-the-login/spec.md) AC-1: the payload's kind is `harness_auth_outage` when the alarm is raised on the cause `HARNESS_AUTH`. Amended by [059-full-disk-postpones-runs](../059-full-disk-postpones-runs/spec.md) AC-4: the payload's kind is `disk_full` when the outage's cause is `ENOSPC`. **The chain's outage alarm carries `kind`.** Given an outage of a
   claim two hours old with `alarmed` false (spec 015 AC-8), when the loop
   raises the alarm, then the one `infra_alarm` event it emits has payload
   `{ kind: "network_outage", issue, since, failures, cause }`; the log line,
   the finding and the notification are as on `main`.
-- AC-2. **The standing runner's outage alarm carries `kind`.** Given a
+- AC-2. Amended by [311-auth-outage-alarm-names-the-login](../311-auth-outage-alarm-names-the-login/spec.md) AC-2: the payload's kind is `harness_auth_outage` when the alarm is raised on the cause `HARNESS_AUTH`. **The standing runner's outage alarm carries `kind`.** Given a
   standing agent's outage two hours old with `alarmed` false (spec 045 AC-5),
   when the runner raises the alarm, then the one `infra_alarm` event it emits
   has payload `{ kind: "network_outage", agent, since, failures, cause }`; the
@@ -215,7 +215,7 @@ spec 022's own test setup (the fake `aws` command of its section 6).
   (issue #100) changes the two emits of AC-1 and AC-2 and their tests: the
   loop test of spec 015 AC-8 in `test/loop.test.ts` asserts `kind:
   "network_outage"` in the payload, and the spec 045 AC-5 test in
-  `test/e2e.test.ts` expects the payload `{ kind: "network_outage", agent,
+  `test/e2e-8.test.ts` expects the payload `{ kind: "network_outage", agent,
   since, failures, cause }`. AC-3 to AC-9 are built by spec 022's
   implementation (issue #37), which reads them through the marks; if spec
   022's implementation is on `main` when this spec's implementation is
@@ -227,7 +227,7 @@ spec 022's own test setup (the fake `aws` command of its section 6).
 - AC-12. **The suite passes.** Given the change, when `pnpm test` runs from
   the repository root and `pnpm -F @panelator/scheduler typecheck` runs, then
   both pass, including every spec 015 and spec 045 test in
-  `test/loop.test.ts` and `test/e2e.test.ts`.
+  `test/loop.test.ts`, `test/e2e-5.test.ts` and `test/e2e-8.test.ts`.
 
 ## 4. Interfaces and files
 
@@ -254,7 +254,7 @@ The implementation PR of this spec edits:
 - `tools/scheduler/src/standing/run.ts`: the `infra_alarm` emit in the outage
   alarm (line 138 on `main`) passes `{ kind: 'network_outage', agent:
   def.name, since, failures: count, cause }` (AC-2).
-- `tools/scheduler/test/loop.test.ts` and `tools/scheduler/test/e2e.test.ts`:
+- `tools/scheduler/test/loop.test.ts` and `tools/scheduler/test/e2e-8.test.ts`:
   the two assertions of AC-11.
 - When AC-11's condition holds, also `tools/scheduler/src/aws/`,
   `tools/scheduler/bin/scheduler.ts` and `tools/scheduler/test/aws.test.ts`.

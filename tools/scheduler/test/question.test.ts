@@ -147,8 +147,8 @@ describe("applyRequestAnswer (spec 099 AC-5)", () => {
   it("tells the stage it may mention an approved github-mention party (spec 175 AC-4)", async () => {
     const t = await setup("x");
     const ans = async (party: string, channel: string) => applyRequestAnswer(t.deps as never, { issue: 3, question: q({ ...complete.first_contact, party, channel }), question_comment_id: 1 }, "Approve");
-    expect(await ans("github:octo", "github-mention")).toEqual({ answer: "approved (recorded; you may @mention octo on o/r)", outcome: "approved" });
-    expect(await ans("github:acme/core", "github-mention")).toEqual({ answer: "approved (recorded; you may @mention acme/core on o/r)", outcome: "approved" });
+    expect(await ans("github:octo", "github-mention")).toEqual({ answer: "approved (recorded; you may mention octo on o/r)", outcome: "approved" });
+    expect(await ans("github:acme/core", "github-mention")).toEqual({ answer: "approved (recorded; you may mention acme/core on o/r)", outcome: "approved" });
     for (const [party, channel] of [["github:octo", "github"], ["github:bad name", "github-mention"], ["octo", "github-mention"]] as const) {
       expect(await ans(party, channel)).toEqual({ answer: `approved (recorded; no channel can reach ${party} yet: a credential that can is a credential request)`, outcome: "approved" });
     }

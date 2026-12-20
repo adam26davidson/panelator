@@ -40,12 +40,12 @@ describe("the generated TypeScript (AC-12 a)", () => {
   it("is generated from every committed schema of the directory (spec 217 AC-13)", () => {
     const onDisk = readdirSync(productDir).filter((file) => file.endsWith(".schema.json"));
     expect(new Set(Object.values(schemaFiles))).toEqual(new Set(onDisk));
-    expect(onDisk.filter((file) => file.startsWith("api-"))).toHaveLength(19);
+    expect(onDisk.filter((file) => file.startsWith("api-"))).toHaveLength(21);
   });
 
   it("exports a type several schemas hold once, root type or definition", async () => {
     const generated = await generate(readSchemas());
-    for (const name of ["Panel", "Board", "ScreenConfig", "WidgetManifest", "Problem"]) {
+    for (const name of ["Panel", "Board", "BoardReports", "ScreenConfig", "WidgetManifest", "Problem"]) {
       expect(generated.match(new RegExp(`^export (type|interface) ${name}\\b`, "gm"))).toHaveLength(1);
     }
   });

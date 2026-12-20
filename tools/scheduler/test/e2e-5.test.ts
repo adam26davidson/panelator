@@ -36,6 +36,17 @@ describe("end to end: spec and ADR numbers are reserved by the scheduler (spec 0
     expect(w.issueBody).toBe("Do the thing.\n\nSpec: specs/065-x/spec.md");
   }, 120_000);
 
+  it("an open PR from another account adding specs/999-x does not move the number: the spec run is given 065 (spec 297 AC-5)", async () => {
+    let w!: ChainWorld;
+    w = await chainWorld({ files: { ...repoFiles({ spec: null }), ...prev }, issueBody: "Do the thing.", results: { spec: [specAt(() => w, "specs/065-x/spec.md")] } });
+    w.prs.set(40, { number: 40, head: "hand-40", sha: "0".repeat(40), body: "", state: "open", merged: false, author: "stranger", fork: true });
+    w.addedByPr.set(40, ["specs/999-x/spec.md"]);
+    await w.tick();
+    const [run] = runsOf(w, "spec");
+    expect(run.input).toMatchObject({ spec_number: "065", adr_number: "0001" });
+    expect(w.issueBody).toBe("Do the thing.\n\nSpec: specs/065-x/spec.md");
+  }, 120_000);
+
   it("two spec-less issues claimed in one tick with two slots are given 065 and 066, each reserved in its claim, and both free their reservation", async () => {
     let w!: ChainWorld;
     const claimed: Record<number, unknown> = {};

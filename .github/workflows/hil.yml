@@ -47,6 +47,11 @@ jobs:
       PANELATOR_WIDGET_BUDGET_US: ${{ inputs.budget_us }}
       # The rig keeps judging rendering under milestone 1's load: the default image sends no filler (spec 224 AC-18).
       PANELATOR_RELAY_UP_RATE: "5"
+      # The test image prints a frame on request and the portal's diagnostic lines (spec 280 AC-10).
+      PANELATOR_FRAME_DUMP: "1"
+      PANELATOR_PORTAL_DIAG: "1"
+      # It also trusts the rig's CA besides the common bundle (spec 309 AC-5).
+      PANELATOR_EXTRA_CA_FILE: tools/hil/rig-ca.pem
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,6 +72,23 @@ jobs:
         with:
           name: relay-stub-${{ github.event.pull_request.head.sha || github.sha }}
           path: backend/target/release/panelator-relay-stub
+          if-no-files-found: error
+      # The backend and the reference host the end-to-end test runs on the laptop, from the commit under test, and the
+      # clock module the firmware build embedded (spec 309 AC-5).
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: target/release
+          key: test-host-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Build the backend and the test host
+        run: |
+          (cd backend && SQLX_OFFLINE=true cargo build --release --locked -p panelator-backend)
+          cargo build --release --locked -p panelator-test-host
+          mkdir e2e
+          cp backend/target/release/panelator-backend target/release/panelator-test-host target/firmware/modules/clock.wasm e2e/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ github.event.pull_request.head.sha || github.sha }}
+          path: e2e/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -134,6 +156,11 @@ jobs:
         with:
           name: relay-stub-${{ github.event.pull_request.head.sha || github.sha }}
           path: relay-stub
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.build.result == 'success' }}
+        with:
+          name: e2e-${{ github.event.pull_request.head.sha || github.sha }}
+          path: e2e
       - name: Run the harness
         run: |
           args=(--sha "$SHA" --check-name "$CHECK_NAME" --mode "$MODE")
@@ -145,8 +172,9 @@ jobs:
           if [ "$SOAK" = true ]; then args+=(--soak); fi
           if [ "$BUILD_RESULT" = success ]; then
             # An artifact keeps no file modes.
-            chmod +x relay-stub/panelator-relay-stub
+            chmod +x relay-stub/panelator-relay-stub e2e/panelator-backend e2e/panelator-test-host
             args+=(--build-dir firmware-build --relay-stub relay-stub/panelator-relay-stub)
+            args+=(--backend e2e/panelator-backend --test-host e2e/panelator-test-host --modules e2e)
           elif [ "$BUILD_RESULT" != skipped ]; then
             args+=(--build-failed)
           fi

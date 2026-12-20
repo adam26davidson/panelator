@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  branchOf, checkFailureEntry, FAILURE_MARKER, HISTORY_ENTRY_MAX, HISTORY_MAX_ENTRIES, initialChainState, ledgerOf, MAX_CHAIN_ERRORS, MAX_DECIDE_RETURNS, MAX_REPLANS, MAX_RESCUES,
+  addDroppedWork, branchOf, checkFailureEntry, FAILURE_MARKER, HISTORY_ENTRY_MAX, HISTORY_MAX_ENTRIES, initialChainState, ledgerOf, MAX_CHAIN_ERRORS, MAX_DECIDE_RETURNS, MAX_REPLANS, MAX_RESCUES,
   MAX_BLOCKS, MAX_SPEC_ANSWERS, MAX_SPEC_RESCUES, MAX_TIMEOUT_RETRIES, MAX_SPEC_REVISIONS, normalizeChainState, prFixBound, transition, VERIFY_PENDING_MAX_H, type LedgerCounts,
 } from "../src/chain/machine.ts";
 import type { Action, ChainEvent, ChainStage, ChainState } from "../src/chain/types.ts";
@@ -32,6 +32,9 @@ function at(stage: ChainState["stage"], over: Partial<ChainState> = {}): ChainSt
 }
 const types = (actions: Action[]) => actions.map((a) => a.type);
 
+/** Spec 334 AC-1's guidance, written out here so the test does not follow the code. */
+const CONFLICT_GUIDANCE_334 = "The scheduler's attempt to bring origin/main in stopped on this conflict and pushed nothing. Resolving it means pushing a new head that contains origin/main: merge origin/main into this branch, resolve the conflicts in the merge commit, and push with a plain `git push`. Do not rebase, whether or not the branch already holds a merge of main: a rebased head does not build on the pull request's head, so a plain push of it is rejected, and a force-push is forbidden. Returning the head you started from does not end the conflict: the conflict fix runs again.";
+
 describe('asking session conversation',()=>{
  it('resumes plan before recording a product answer and records only after settled',()=>{
   const s=at('paused',{question:qProduct,askingStage:'plan',resumeSession:{harness:'claude',model:'m',session_id:'session',worktree:'/tmp/w'}});
@@ -55,6 +58,66 @@ describe('asking session conversation',()=>{
   expect(failed.state).toMatchObject({heldWork:held});expect(failed.state.conversation?.retried).toBe(true);
   const settled=transition(failed.state,{type:'stage_ok',stage:'implement',result:{conversation:'settled',decision:'second'} as never});
   expect(settled.state).toMatchObject({stage:'spec',specMode:'record',heldWork:held});
+ });
+ describe('a postponed turn waits and spends nothing (spec 313 AC-2, AC-3)',()=>{
+  const session={harness:'claude' as const,model:'m',session_id:'s',worktree:'/w'};
+  const until='2026-10-29T07:10:00.000Z';
+  const turnAt=(retried:boolean)=>{
+   const paused=at('paused',{question:q,askingStage:'review',pr:pr3,attempt:2,rescues:1,fixes:1,history:['earlier'],resumeSession:session});
+   const turn=transition(paused,{type:'answered',answer:'why not the second?',questionId:9}).state;
+   return retried?transition(turn,{type:'stage_failed',stage:'review',reason:'invalid'}).state:turn;
+  };
+  const limited={type:'stage_failed' as const,stage:'review' as const,reason:'429',postpone:true,until,quota:true as const};
+  const unread={type:'stage_failed' as const,stage:'review' as const,reason:'pr description: boom',postpone:true};
+  /** Two postponements in a row, each followed by its `start`; returns the turn that runs next. */
+  const postponedTwice=(before:ChainState)=>{
+   let s=before;
+   for(const event of [limited,unread]){
+    const w=transition(s,event);
+    expect(w.actions).toEqual([expect.objectContaining(event===limited?{type:'wait',until}:{type:'wait'})]);
+    if(event===unread)expect(w.actions[0]).not.toHaveProperty('until');
+    expect(w.state).toEqual({...s,stage:'waiting',resumeStage:'review',postponedUntil:null});
+    const back=transition(w.state,{type:'start'});
+    expect(back.actions).toEqual([{type:'run_stage',stage:'review',attempt:before.attempt,conversation:true}]);
+    expect(back.state).toMatchObject({stage:'review',conversation:before.conversation,resumeSession:session,attempt:before.attempt,track:before.track,pr:before.pr,history:before.history});
+    s=back.state;
+   }
+   return s;
+  };
+  for(const retried of [false,true]){
+   it(`keeps the conversation through two postponements (retried ${retried})`,()=>{
+    const before=turnAt(retried);
+    expect(before.conversation?.retried).toBe(retried);
+    expect(before.attempt).toBe(2);
+    const s=postponedTwice(before);
+    const settled=transition(s,{type:'stage_ok',stage:'review',security:false,result:{conversation:'settled',decision:'second'} as never});
+    expect(settled.state).toMatchObject({stage:before.conversation!.next.stage,decision:'second',conversation:null,resumeSession:null});
+    expect(settled.actions).toEqual([{type:'thread_reply',text:'Settled: second; recording it next'},...before.conversation!.actions]);
+    const followUp=transition(s,{type:'stage_ok',stage:'review',security:false,result:{conversation:'follow_up',escalation:{...q,follow_up:true,reply_quote:'why not the second?'}} as never});
+    expect(followUp.state).toMatchObject({stage:'paused',conversation:null});
+    const failed=transition(s,{type:'stage_failed',stage:'review',reason:'invalid'});
+    if(retried){
+     expect(failed.state).toMatchObject({decision:null,conversation:null});
+     expect(failed.actions[0]).toEqual({type:'thread_reply',text:'Settled: continuing with your answer'});
+    }else{
+     expect(failed.state.conversation?.retried).toBe(true);
+     expect(failed.actions.map(a=>a.type)).toEqual(['thread_reply','run_stage']);
+     expect(failed.state.attempt).toBe(2);
+     expect(failed.actions[1]).toEqual({type:'run_stage',stage:'review',attempt:2,conversation:true});
+    }
+   });
+  }
+  it('runs a postponed fix turn again as the first try, with a rescue in effect on the branch (AC-3)',()=>{
+   const paused=at('paused',{question:qProduct,askingStage:'fix',pr:pr3,rescues:1,rescueOn:'issue-1',resumeSession:session});
+   const first=transition(paused,{type:'answered',answer:'why not the second?',questionId:9});
+   expect(first.state).toMatchObject({stage:'fix',rescueRun:false,rescueOn:'issue-1'});
+   const waiting=transition(first.state,{type:'stage_failed',stage:'fix',reason:'429',postpone:true,until,quota:true});
+   const back=transition(waiting.state,{type:'start'});
+   expect(back.actions).toEqual(first.actions);
+   expect(back.state).toEqual({...first.state,postponedUntil:null});
+   const followUp=transition(back.state,{type:'stage_ok',stage:'fix',result:{conversation:'follow_up',escalation:{...qProduct,follow_up:true,reply_quote:'why not the second?'}} as never});
+   expect(followUp.state).toMatchObject({stage:'paused',rescueRun:false,rescueOn:'issue-1'});
+  });
  });
  it('carries held work into a session resume; the resumed stage failing clears it (spec 011 AC-3, AC-7)',()=>{
   const held=[{branch:'issue-1',head:'a'.repeat(40)}];
@@ -83,8 +146,9 @@ describe("chain: happy path", () => {
     expect(r.actions).toEqual([{ type: "merge" }]);
     r = transition(r.state, { type: "merge_result", status: "merged" });
     expect(r.state.stage).toBe("done");
-    expect(r.actions).toContainEqual({ type: "label", add: [], remove: ["in-progress"] });
-    expect(r.actions).toContainEqual({ type: "done" });
+    // Spec 341 AC-1: the issue is checked first, so it is never open and without in-progress while the chain ends.
+    expect(r.actions).toEqual([{ type: "ensure_closed" }, { type: "label", add: [], remove: ["in-progress"] }, { type: "done" }]);
+    expect(r.state.pr).toEqual(pr3);
     expect(r.state.history).toEqual([]);
   });
 });
@@ -1649,9 +1713,11 @@ describe("chain: a fix must resolve a pending rebase conflict (spec 024)", () =>
     expect(end.state.stage).toBe("abandoned");
     expect(end.actions.find((a) => a.type === "comment")).toMatchObject({ text: expect.stringContaining("Merge conflict in a.ts") });
   });
-  it("the fix input says what resolving means and warns off rebasing past a merge (AC-3)", () => {
-    expect(pending().pendingFixInput).toMatch(/new head/);
-    expect(pending().pendingFixInput).toMatch(/merge origin\/main/i);
+  it("the fix input asks for a merge of origin/main on every branch and forbids a rebase (spec 334 AC-1)", () => {
+    const r = transition(at("review", { plan, pr: pr3 }), conflict);
+    const fixInput = `origin/main conflicts with this branch:\n${conflict.detail}\n\n${CONFLICT_GUIDANCE_334}`;
+    expect(r.state.pendingFixInput).toBe(fixInput);
+    expect(r.actions).toContainEqual({ type: "run_stage", stage: "fix", attempt: 1, fixInput });
   });
   it("an unchanged head with a conflict pending spends a conflict round, not a fix, and the conflict fix runs again, told the real state (AC-3, 2026-11-22)", () => {
     const r = transition(pending(), fixOk(pr3.head_sha));
@@ -1661,6 +1727,7 @@ describe("chain: a fix must resolve a pending rebase conflict (spec 024)", () =>
     expect(r.state.pendingFixInput).toMatch(/does not end/);
     expect(r.state.pendingFixInput).not.toMatch(/scheduler checks/);
     expect(r.state.pendingFixInput).toContain("Merge conflict in a.ts");
+    expect(r.actions).toContainEqual(expect.objectContaining({ fixInput: expect.stringContaining(CONFLICT_GUIDANCE_334) }));
     expect(r.state.history.join("\n")).toMatch(/fix attempt 1: conflict still pending: .*unchanged/);
   });
   it("unchanged heads never touch the fix bound; at MAX_CONFLICT_ROUNDS the chain escalates as the fix loop does (AC-3, 2026-11-22)", () => {
@@ -2215,6 +2282,10 @@ describe("an incomplete request is sent back for completion (spec 067)", () => {
     const r = transition(at("question-check", { question: qCapability, askingStage: "verify", pr: pr3 }), { type: "stage_ok", stage: "question-check", result: { verdict: "incomplete", reasoning: reason } });
     expect(r.state.stage).toBe("fix");
     expect(r.state.rescueRun).toBe(true);
+    expect(r.state.history.at(-1)).toBe(`fix: incomplete: ${reason}`);
+    expect(r.state.incompleteRequests).toBe(0);
+    expect(r.actions).toEqual([{ type: "run_stage", stage: "fix", attempt: 1, fixInput: expect.stringContaining(`incomplete: ${reason}`) }]);
+    expect(r.actions[0]).toMatchObject({ fixInput: expect.stringContaining(qCapability.question) });
   });
 
   it("the ledger writes the count only once non-zero and the bounds text prints it", () => {
@@ -2415,6 +2486,7 @@ describe("chain: review round 1 on the escalation bounds (2026-11-22)", () => {
     for (let i = 1; i < MAX_CONFLICT_ROUNDS; i++) {
       const r = transition(s, { type: "stage_failed", stage: "fix", reason: "timeout" });
       expect(r.actions).toEqual([{ type: "run_stage", stage: "fix", attempt: 1, fixInput: expect.stringContaining("Merge conflict in a.ts") }]);
+      expect(r.state.pendingFixInput).toContain(CONFLICT_GUIDANCE_334);
       expect(r.state).toMatchObject({ stage: "fix", rescues: 0, conflictRounds: i, conflictPending: true, fixes: MAX_FIXES });
       s = r.state;
     }
@@ -2601,6 +2673,74 @@ describe("spec 113: a retried chain starts from the closed PR's work", () => {
         if (r.state.stage === "abandoned" || r.state.stage === "released") expect(r.state.heldWork, label).toEqual([]);
       }
     }
+  });
+});
+
+describe("spec 284: dropped work in the state and the ledger", () => {
+  const H1 = "1".repeat(40);
+  const d = (branch: string, head = H1, prs: number[] = [], at = "2026-12-17T00:00:00.000Z") => ({ branch, head, prs, patch: null, at });
+  const driveOn = (s: ChainState, stage: AgentStageName, until: (st: ChainState) => boolean) => {
+    let r = transition(s, { type: "stage_failed", stage, reason: "x" });
+    for (let i = 0; i < 12 && !until(r.state); i++) r = transition(r.state, { type: "stage_failed", stage: r.state.stage as AgentStageName, reason: "x" });
+    return r;
+  };
+
+  it("AC-1: addDroppedWork replaces the same branch and head and keeps three per branch, oldest first", () => {
+    const one = addDroppedWork([], d("spec-1", "a", [4]));
+    expect(addDroppedWork(one, d("spec-1", "a", [5]))).toEqual([d("spec-1", "a", [5])]);
+    let list = one;
+    for (const h of ["b", "c", "e"]) list = addDroppedWork(list, d("spec-1", h));
+    list = addDroppedWork(list, d("design-1", "z"));
+    expect(list.filter((x) => x.branch === "spec-1").map((x) => x.head)).toEqual(["b", "c", "e"]);
+    expect(list.some((x) => x.branch === "design-1")).toBe(true);
+  });
+
+  it("AC-2: the ledger writes droppedWork only when non-empty, and seeding takes it without making a hold", () => {
+    expect(ledgerOf(initialChainState(1))).not.toHaveProperty("droppedWork");
+    const l = ledgerOf({ ...initialChainState(1), droppedWork: [d("spec-1", H1, [3])] });
+    expect(l.droppedWork).toEqual([d("spec-1", H1, [3])]);
+    const seeded = initialChainState(1, "no spec", l);
+    expect(seeded.droppedWork).toEqual(l.droppedWork);
+    expect(seeded.heldWork).toEqual([]);
+    expect(initialChainState(1, "no spec", ledgerOf(initialChainState(1))).droppedWork).toEqual([]);
+    expect(initialChainState(1).droppedWork).toEqual([]);
+  });
+
+  it("AC-2: a merge removes the entries on its branch only", () => {
+    const list = [d("spec-1"), d("issue-1", "b"), d("design-1", "c")];
+    const spec = transition(at("merge", { track: "spec", pr: pr8, droppedWork: list }), { type: "merge_result", status: "merged", specGate: { ok: true } });
+    expect(spec.state.droppedWork).toEqual([d("issue-1", "b"), d("design-1", "c")]);
+    const issue = transition(at("merge", { track: "issue", pr: pr3, droppedWork: list }), { type: "merge_result", status: "merged" });
+    expect(issue.state.droppedWork).toEqual([d("spec-1"), d("design-1", "c")]);
+  });
+
+  it("AC-2: the re-plan and the spec revision remove the entries on issue-<n>, a stop and abandonment keep the list", () => {
+    const list = [d("spec-1"), d("issue-1", "b")];
+    const stuck = { rescues: MAX_RESCUES, pr: pr3, droppedWork: list };
+    const replan = driveOn(at("implement", stuck), "implement", (s) => s.replans > 0);
+    expect(replan.state.replans).toBe(1);
+    expect(replan.state.droppedWork).toEqual([d("spec-1")]);
+    const revise = driveOn(at("implement", { ...stuck, replans: MAX_REPLANS }), "implement", (s) => s.specRevisions > 0);
+    expect(revise.state.specRevisions).toBe(1);
+    expect(revise.state.droppedWork).toEqual([d("spec-1")]);
+    const gone = driveOn(at("implement", { ...stuck, replans: MAX_REPLANS, specRevisions: MAX_SPEC_REVISIONS }), "implement", (s) => s.stage === "abandoned");
+    expect(gone.state.stage).toBe("abandoned");
+    expect(gone.state.droppedWork).toEqual(list);
+  });
+
+  it("AC-2: designToSpecRevise keeps the list", () => {
+    const list = [d("design-1"), d("issue-1", "b")];
+    const r = driveOn(at("design", { track: "design", rescues: MAX_RESCUES, droppedWork: list }), "design", (s) => s.specRevisions > 0);
+    expect(r.state.specRevisions).toBe(1);
+    expect(r.state.droppedWork).toEqual(list);
+  });
+
+  it("AC-5: a state and a conversation's next without droppedWork normalize to []", () => {
+    const { droppedWork: _d, ...old } = initialChainState(1);
+    expect(normalizeChainState(old).droppedWork).toEqual([]);
+    const { droppedWork: _e, ...next } = initialChainState(1) as unknown as Record<string, unknown>;
+    const n = normalizeChainState({ ...old, conversation: { next } });
+    expect(n.conversation!.next.droppedWork).toEqual([]);
   });
 });
 
@@ -2895,5 +3035,179 @@ describe("chain: a stage timeout runs the stage once more before it counts (spec
     expect(normalizeChainState(old).timeoutRetries).toBe(0);
     const claim = { issue: 1, worktree: "/w/1", started_at: AT, last_activity_at: AT, run_id: null };
     expect(validate("claim", { ...claim, state: at("plan", { timeoutRetries: 1 }) })).toEqual({ ok: true });
+  });
+});
+
+describe("spec 293: a firmware PR behind main's HIL workflow is rebased, not blocked", () => {
+  const sha = "9".repeat(40);
+  const behind = (extra: object = {}): ChainEvent => ({ type: "checks", status: "pending", sensitive: false, at: AT, firmwareBehind: { path: ".github/workflows/hil.yml", main_sha: sha }, ...extra } as ChainEvent);
+  const line = `firmware gate: .github/workflows/hil.yml is on origin/main ${sha} and not on this branch, which was cut before main gained it; rebasing onto origin/main`;
+
+  it("AC-3: stays at verify, rebases and verifies again, counting nothing", () => {
+    const from = at("verify", { track: "issue", pr: pr3, checkRerun: "x".repeat(40), unchangedWithoutVerdict: true });
+    const r = transition(from, behind());
+    expect(r.state).toEqual({ ...from, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false, history: [...from.history, line] });
+    expect(r.state.history.at(-1)).toBe(line);
+    expect(r.actions).toEqual([{ type: "rebase_push" }, { type: "verify" }]);
+  });
+
+  it("AC-3: the same when the event also carries conflicts", () => {
+    const from = at("verify", { track: "issue", pr: pr3 });
+    expect(transition(from, behind({ conflicts: true }))).toEqual(transition(from, behind()));
+  });
+});
+
+describe("chain: the scheduler's own verify question never carries the mark (spec 303)", () => {
+  const OWN_MARK = "the question check marked the scheduler's own question as a protected change; the mark is not taken, since the question asks for an action and its answer only starts verify's window again";
+  const sends = (extra: { protected_change?: boolean; question?: Question } = {}) => ({ type: "stage_ok" as const, stage: "question-check" as const, result: { verdict: "send" as const, reasoning: "r", ...extra } });
+  const asked = () => at("question-check", { question: qCapability, askingStage: "verify", pr: pr3 });
+  const worded: Question = { kind: "product", question: "Fixed?", options: [{ label: "fixed, re-check", cost: "none" }], recommendation: "fixed, re-check" };
+
+  it("pauses without protected_change and records that the mark was not taken (AC-2)", () => {
+    for (const question of [undefined, worded]) {
+      const r = transition(asked(), sends({ protected_change: true, question }));
+      const sent = { ...(question ?? qCapability), kind: "capability" };
+      expect(r.actions).toEqual([{ type: "pause", question: sent, asking: "verify" }]);
+      expect((r.actions[0] as { question: Question }).question).not.toHaveProperty("protected_change");
+      expect(r.state.question).toEqual(sent);
+      expect(r.state.question).not.toHaveProperty("protected_change");
+      expect(r.state.history.at(-1)).toBe(OWN_MARK);
+    }
+  });
+  it("adds no history entry on send without the field or with false (AC-2)", () => {
+    for (const extra of [{}, { protected_change: false }]) {
+      const r = transition(asked(), sends(extra));
+      expect(r.state.stage).toBe("paused");
+      expect(r.state.history).toEqual([]);
+    }
+  });
+  const paused = (over: Partial<ChainState> = {}) => at("paused", { question: { ...qCapability, protected_change: true }, askingStage: "verify", pr: pr3, pendingSince: AT, checksRerun: true, ...over });
+
+  it("answers a marked verify question as a capability answer: verify again, nothing recorded (AC-3)", () => {
+    const r = transition(paused(), answered("re-check now"));
+    expect(r.actions).toEqual([{ type: "verify" }]);
+    expect(r.state).toMatchObject({ stage: "verify", track: "issue", pr: pr3, parkedPr: null, recordIds: [], recordKind: null, answerKind: "capability", pendingAnswer: null });
+    expect(r.state.history.join("\n")).not.toContain("asked to change a protected statement");
+  });
+  it("keeps an earlier answer's product kind on a spec PR (AC-3)", () => {
+    const pendingAnswer = { ids: [4], kind: "product" as const, text: "Question #4: yes" };
+    const r = transition(paused({ track: "spec", answer: "Question #4: yes", answerKind: "product", answerQuestionIds: [4], pendingAnswer }), answered("re-check now"));
+    expect(r.actions).toEqual([{ type: "verify" }]);
+    expect(r.state).toMatchObject({ track: "spec", answerKind: "product", recordIds: [] });
+    expect(r.state.pendingAnswer).toEqual(pendingAnswer);
+  });
+});
+
+const ASKERS = ["plan", "implement", "review", "fix", "spec", "design"] as const;
+type Asker = (typeof ASKERS)[number];
+const checkFailed: ChainEvent = { type: "stage_failed", stage: "question-check", reason: "timeout" };
+const askSession = { harness: "claude" as const, model: "m", session_id: "s", worktree: "/w" };
+const heldBefore = [{ branch: "issue-1", head: "a".repeat(40) }];
+
+/** The asking stage's state and the result that carries its question. */
+function asking(stage: Asker, attempt: number, question: Question): { state: ChainState; event: ChainEvent } {
+  const state = at(stage, {
+    attempt, plan: stage === "implement" ? plan : null, pr: stage === "review" || stage === "fix" ? pr3 : null,
+    track: stage === "spec" || stage === "design" ? "spec" : "issue", specMode: stage === "spec" ? "write" : null,
+    heldWork: heldBefore, history: ["earlier"], resumeSession: askSession,
+  });
+  const result = stage === "review" ? { ...approve, verdict: "escalate", escalation: question }
+    : stage === "spec" || stage === "design" ? { verdict: "question", question } : { escalation: question };
+  return { state, event: { type: "stage_ok", stage, result, scope: { ok: true }, security: false, head: HEAD } as unknown as ChainEvent };
+}
+
+/** The question, asked and judged by the check, which completes at `checkAttempt`. */
+function checked(stage: Asker, attempt: number, checkAttempt: number, question: Question): ChainState {
+  const { state, event } = asking(stage, attempt, question);
+  const check = transition(state, event).state;
+  return checkAttempt === 1 ? check : transition(check, checkFailed).state;
+}
+
+describe("a sent question is paused with the asking stage's attempt (spec 330)", () => {
+  for (const stage of ASKERS) {
+    for (const attempt of [1, 2]) {
+      for (const checkAttempt of [1, 2]) {
+        it(`${stage} at attempt ${attempt}, check at attempt ${checkAttempt} (AC-1)`, () => {
+          const check = checked(stage, attempt, checkAttempt, q);
+          expect(check).toMatchObject({ stage: "question-check", askingStage: stage, askingAttempt: attempt, attempt: checkAttempt });
+          const sent = transition(check, checkSays("send"));
+          expect(sent.actions).toEqual([{ type: "pause", question: q, asking: stage }]);
+          expect(sent.state).toEqual({ ...check, stage: "paused", attempt });
+          expect(sent.state.resumeSession).toEqual(askSession);
+        });
+      }
+    }
+  }
+  it("keeps the check's attempt when the asking attempt is missing (AC-1)", () => {
+    const check = at("question-check", { attempt: 2, askingStage: "review", askingAttempt: null, question: q, pr: pr3 });
+    const older = normalizeChainState({ ...check, askingAttempt: undefined } as unknown as ChainState);
+    for (const state of [check, older]) {
+      expect(transition(state, checkSays("send")).state).toMatchObject({ stage: "paused", attempt: 2 });
+    }
+  });
+  it("leaves verify's send and answer route as they were, whatever asking attempt is left over (AC-1)", () => {
+    for (const protected_change of [false, true]) {
+      const check = at("question-check", { attempt: 2, askingStage: "verify", askingAttempt: 1, question: qCapability, pr: pr3, resumeSession: askSession });
+      const sent = transition(check, { type: "stage_ok", stage: "question-check", result: { verdict: "send", reasoning: "r", protected_change } });
+      expect(sent.state).toMatchObject({ stage: "paused", attempt: 2 });
+      expect(sent.state.question).not.toHaveProperty("protected_change");
+      const back = transition(sent.state, answered("re-check now"));
+      expect(back.actions).toEqual([{ type: "verify" }]);
+      expect(back.state).toMatchObject({ stage: "verify", attempt: 1 });
+      expect(back.state.conversation ?? null).toBeNull();
+    }
+  });
+});
+
+describe("a conversation turn keeps the asking stage's attempt (spec 330)", () => {
+  const settle = (stage: Asker) => ({ type: "stage_ok", stage, security: false, result: { conversation: "settled", decision: "second" } }) as unknown as ChainEvent;
+  const invalidTurn = (stage: Asker): ChainEvent => ({ type: "stage_failed", stage, reason: "invalid" });
+  const followUpTurn = (stage: Asker, question: Question) => ({ type: "stage_ok", stage, security: false, result: { conversation: "follow_up", escalation: { ...question, follow_up: true, reply_quote: "why not the second?" } } }) as unknown as ChainEvent;
+  const routes = [
+    { stage: "plan", question: qProduct, deferred: "spec", patch: { specMode: "record" } },
+    { stage: "review", question: q, deferred: "fix", patch: { recordAnswer: true } },
+  ] as const;
+
+  for (const { stage, question, deferred, patch } of routes) {
+    for (const [attempt, checkAttempt] of [[2, 1], [1, 2]]) {
+      it(`${stage} at attempt ${attempt}, check at attempt ${checkAttempt} (AC-2, AC-3)`, () => {
+        const paused = transition(checked(stage, attempt, checkAttempt, question), checkSays("send")).state;
+        const turn = transition(paused, answered("why not the second?", 9));
+        const run = { type: "run_stage", stage, attempt, conversation: true };
+        expect(turn.actions).toEqual([run]);
+        expect(turn.state).toMatchObject({ stage, attempt });
+        const next = turn.state.conversation!.next;
+        expect(next).toMatchObject({ stage: deferred, attempt: 1, ...patch });
+        const deferredActions = turn.state.conversation!.actions;
+        expect(deferredActions).toEqual([expect.objectContaining({ type: "run_stage", stage: deferred, attempt: 1 })]);
+
+        const retry = transition(turn.state, invalidTurn(stage));
+        expect(retry.actions).toEqual([expect.objectContaining({ type: "thread_reply" }), run]);
+        expect(retry.state).toEqual({ ...turn.state, conversation: { ...turn.state.conversation, retried: true } });
+
+        for (const end of [transition(turn.state, settle(stage)), transition(retry.state, settle(stage)), transition(retry.state, invalidTurn(stage))]) {
+          expect(end.state).toMatchObject({ stage: deferred, attempt: 1, conversation: null, ...patch });
+          expect(end.actions.slice(1)).toEqual(deferredActions);
+        }
+      });
+    }
+
+    it(`${stage} keeps attempt 2 through a follow-up and the next answer (AC-3)`, () => {
+      const paused = transition(checked(stage, 2, 1, question), checkSays("send")).state;
+      const turn = transition(paused, answered("why not the second?", 9)).state;
+      const followUp = transition({ ...turn, askingAttempt: 1 }, followUpTurn(stage, question));
+      expect(followUp.state).toMatchObject({ stage: "paused", attempt: 2, askingAttempt: 1, rescues: 0, fixes: 0 });
+      const again = transition(followUp.state, answered("why not the second?", 10));
+      expect(again.actions).toEqual([{ type: "run_stage", stage, attempt: 2, conversation: true }]);
+      expect(again.state).toMatchObject({ stage, attempt: 2 });
+    });
+  }
+
+  it("a direct work-mode resume still starts at attempt 1 (AC-3)", () => {
+    const paused = transition(checked("implement", 2, 1, qCapability), checkSays("send")).state;
+    const back = transition(paused, answered("done, the token is set", 9));
+    expect(back.actions).toEqual([{ type: "run_stage", stage: "implement", attempt: 1 }]);
+    expect(back.state).toMatchObject({ stage: "implement", attempt: 1 });
+    expect(back.state.conversation ?? null).toBeNull();
   });
 });

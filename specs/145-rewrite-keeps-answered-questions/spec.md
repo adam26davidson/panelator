@@ -59,7 +59,7 @@ Every other answer outside the chain's issue is still refused, as it is today.
 - **The filer.** `tools/scheduler/src/filer/apply.ts`'s `rewrite` case and
   the triage row it writes stay as they are. The row already records the
   lineage (section 3).
-- **The question check's answered questions** (`issueAnswers`, `answeredForIssue`,
+- **The question check's answered questions** Amended by [331-question-check-inherits-rewrite-answers](../331-question-check-inherits-rewrite-answers/spec.md) AC-1: C8 also receives eligible answers from scheduler-recorded rewrite predecessors. (`issueAnswers`, `answeredForIssue`,
   C8). Which answers the question check is shown is a separate input with its
   own purpose, and this spec leaves it unchanged. The findings of the spec PR
   report it.

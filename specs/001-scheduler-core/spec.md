@@ -128,7 +128,7 @@ fake harness and a mocked GitHub API unless marked (real).
   conflicts, then the chain goes to fix with the conflict as input.
   (Amended by [spec 024](../024-rebase-respects-merged-main/spec.md) section
   4: a branch that holds main or a merge is not rebased.)
-- AC-17. Given the scheduler's own checkout is behind `origin/main`, when a
+- AC-17. Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-1: test-only scheduler paths no longer queue a restart. Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-2: ordinary relevant updates are batched before the phased handoff of AC-4 and AC-5, with the urgent exception in AC-6. Given the scheduler's own checkout is behind `origin/main`, when a
   poll starts, then it fast-forwards and, if `tools/scheduler/` changed,
   restarts itself after the current stages finish.
 
@@ -161,7 +161,7 @@ fake harness and a mocked GitHub API unless marked (real).
   cache-read and cache-write tokens, turns, tool calls, wall seconds, start
   and end timestamps, issue, stage, attempt, and the path of the raw event
   stream.
-- AC-25. Amended by [009-postponed-chain-holds-slot](../009-postponed-chain-holds-slot/spec.md) section 3: the held claim holds its concurrency slot while the chain waits. Given a Claude stage fails with API error status 429 and cost at or
+- AC-25. Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-4: a standard-tier run that met a limit and gets no retry, or whose fallback run met one, is postponed and fails nothing. Amended by [009-postponed-chain-holds-slot](../009-postponed-chain-holds-slot/spec.md) section 3: the held claim holds its concurrency slot while the chain waits. Given a Claude stage fails with API error status 429 and cost at or
   below `retry_cost_limit`, when the stage definition names a `fallback`,
   then it is retried once on the fallback with a new session; given the
   stage is tagged `tier: strong`, then it is not retried on a weaker model
@@ -238,6 +238,8 @@ Modules in `tools/scheduler/src/`, each with one purpose and its own tests:
 | `service/` | Poll loop, wake-ups, self-update, signals, sleep inhibitor | everything |
 
 ## 5. The chain
+
+> Amended by [341-done-chain-closes-its-issue](../341-done-chain-closes-its-issue/spec.md) AC-1: in the row "merge | merged", the scheduler checks that the issue is closed before it removes the label, and closes it when the PR did not.
 
 One state machine per claimed issue. States and transitions are code; the
 table is the specification.
@@ -475,6 +477,8 @@ Cross-harness fallback: a standard-tier stage may name a pi model as
 `fallback`; a strong-tier stage may not (AC-25).
 
 ## 14. Service
+
+> Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-2: ordinary self-updates use a fixed batch window and phased admission fence, with relevance and urgent exceptions in AC-1 and AC-6.
 
 A systemd user service, `panelator-scheduler.service`, `Restart=on-failure`,
 `WantedBy=default.target`. Each stage runs in a transient scope created with

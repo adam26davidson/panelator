@@ -119,7 +119,7 @@ run whose `StageOutcome.judgement` makes `transientRun` (spec 045 AC-1,
 `tools/scheduler/src/chain/transient.ts`) return a label; its *cause* is
 that label.
 
-- AC-1. **A transient run rejects the step and counts nothing.** Given a
+- AC-1. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-3: for a transient run whose cause is `HARNESS_AUTH` the step is rejected instead with an error whose message is `run <run_id> could not authenticate the harness: <reason>` and whose `code` is `HARNESS_AUTH`, with no `status`. **A transient run rejects the step and counts nothing.** Given a
   stage run (any agent stage, a rescue run, a resumed session or a
   conversation turn included) that spawned, whose `hostRefusal` is `null`
   and which is a transient run, then the driver:
@@ -166,12 +166,12 @@ that label.
   `recovered-commits`, no `stale-branch-dropped`, `HEAD` at the held head.
   Given no commits off `origin/main`, nothing is held and `heldWork` is
   unchanged.
-- AC-4. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-2: a failed run whose harness login failed (a 401 included) is transient, not `stage_failed`. **Genuine runs are unchanged.** A run with outcome `failed` whose
+- AC-4. Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-6: a run whose process never started rejects the step instead of becoming `stage_failed`. Amended by [118-expired-harness-login-pauses-scheduler](../118-expired-harness-login-pauses-scheduler/spec.md) AC-2: a failed run whose harness login failed (a 401 included) is transient, not `stage_failed`. **Genuine runs are unchanged.** A run with outcome `failed` whose
   `apiErrorStatus` is a 4xx (a 401 whose reason names `ECONNRESET`
   included), or `null` with a reason naming no transient cause (`exit 1`),
   and a run with outcome `timeout` or `bounds`, become `stage_failed` as
   today; no `stage-transient` line is written.
-- AC-5. **The outage is bounded.** A stage whose runs keep failing
+- AC-5. Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-7: the ceiling does not apply to a run that never started. Amended by [311-auth-outage-alarm-names-the-login](../311-auth-outage-alarm-names-the-login/spec.md) AC-1: an alarm raised on the cause `HARNESS_AUTH` is `harness login failure blocks the chain` with kind `harness_auth_outage`. **The outage is bounded.** A stage whose runs keep failing
   transiently is bounded by spec 015 AC-13 unchanged: past the 24-hour
   ceiling, with at least three failures spanning 30 minutes, each rejection
   counts as a chain failure prefixed `outage past ceiling: `, and after
@@ -240,7 +240,7 @@ transient run produces none, as spec 059's host-refused run does not.
 - Tests: `tools/scheduler/test/driver.test.ts` (AC-1 to AC-4: the
   rejection, its error's `transientCause`, the undone rebase, the held work,
   the kept `resumeSession`, no fallback, a 429 and the genuine cases
-  unchanged), `tools/scheduler/test/e2e.test.ts` (AC-5's alarm and AC-6).
+  unchanged), `tools/scheduler/test/e2e-7.test.ts` (AC-5's alarm and AC-6).
 - `specs/015-chain-keeps-its-work/spec.md` and
   `specs/045-standing-agent-waits-out-network-outage/spec.md` section 2: the
   marks of section 4.

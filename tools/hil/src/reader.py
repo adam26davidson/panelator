@@ -31,6 +31,11 @@ if mode == "reset":
 def control():
     # spec 235 AC-19: "lines dtr=<0|1> rts=<0|1>" on stdin sets the two control lines, for the BOOT hold.
     for raw in sys.stdin:
+        if raw.startswith("write "):
+            # spec 246 AC-4 a: "write <text>" sends the text and a newline to the board.
+            ser.write(raw[len("write "):].rstrip("\n").encode("utf-8") + b"\n")
+            ser.flush()
+            continue
         parts = raw.split()
         if parts[:1] != ["lines"]:
             continue

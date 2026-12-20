@@ -188,7 +188,7 @@ marks point here.
   spec stage's question with holds on `issue-1` and `spec-1`, each leaving
   `[issue-1]`) and AC-2 (the spec-track rescue already used: abandonment,
   `[]`).
-- `tools/scheduler/test/e2e.test.ts`: the two chains of AC-5, beside spec
+- `tools/scheduler/test/e2e-4.test.ts`: the two chains of AC-5, beside spec
   040 AC-8's describe block.
 
 `tools/scheduler/` is a sensitive path; the security review applies (spec

@@ -17,7 +17,8 @@ pc_panel_config_t panel_config_from_build(void);
 
 typedef struct {
   uint32_t depth;      /* the colour depth the driver runs at */
-  uint32_t refresh_hz; /* the refresh rate it calculated */
+  uint32_t clock_hz;   /* the pixel clock the LCD peripheral is set to; 0 when its registers are not as assumed */
+  uint32_t refresh_hz; /* whole sweeps a second at that clock and the driver's schedule; 0 when clock_hz is 0 */
 } panel_info_t;
 
 /* Starts the panel, double buffered, black, at the configuration's boot brightness. The configuration must have

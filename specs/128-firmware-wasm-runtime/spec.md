@@ -213,7 +213,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   state is `error`, token `budget`. The other placements and the compositor
   are not delayed by more than the budget plus the time ending takes (AC-16
   bounds it on the board).
-- AC-9. Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-6: outside the conformance run the live scene reads the board's clock and the stored rule's offset, and its `start_unix_ms` and `utc_offset_s` apply only in the conformance run. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-10: the content loop draws the live scene only while no screen config is stored or pushed. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-2: the live scene is `firmware/scenes/<name>.json` when that file exists and the suite's otherwise, and a name both hold is refused. **The compiled-in table.** A generator in `firmware/scripts/` turns
+- AC-9. Amended by [316-config-nesting-depth](../316-config-nesting-depth/spec.md) AC-4: scene text and the generator's canonical writer enforce the explicit config-depth bound and name the scene and placement on refusal. Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-6: outside the conformance run the live scene reads the board's clock and the stored rule's offset, and its `start_unix_ms` and `utc_offset_s` apply only in the conformance run. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-10: the content loop draws the live scene only while no screen config is stored or pushed. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-2: the live scene is `firmware/scenes/<name>.json` when that file exists and the suite's otherwise, and a name both hold is refused. **The compiled-in table.** A generator in `firmware/scripts/` turns
   scene files of the suite into C tables at build time: the four scenes
   for AC-10, and the live scene, named by `PANELATOR_LIVE_SCENE` (default
   `spike`: the three widgets "as the board will run them", spec 107 AC-17).
@@ -253,7 +253,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
 
 **On the device** (product spec 3, 3.2)
 
-- AC-11. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-1: the build uses the custom partition table `firmware/partitions.csv`, which replaces the stock large single-app table. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-3 and AC-4: a calls line for each live placement follows each status line, and a module line for each embedded module follows the runtime line. Amended by [183-flip-wait-outside-the-frame](../183-flip-wait-outside-the-frame/spec.md) AC-2: the panel's `present` task, which only waits for the flip, is also on core 1. **The render task runs the widgets.** The Kconfig choice
+- AC-11. Amended by [327-runtime-startup-single-outcome](../327-runtime-startup-single-outcome/spec.md) AC-1 and AC-2: startup prints exactly one runtime outcome, and widget-content success requires live-scene creation before the success line while retaining the diagnostic order. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-1: the build uses the custom partition table `firmware/partitions.csv`, which replaces the stock large single-app table. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-3 and AC-4: a calls line for each live placement follows each status line, and a module line for each embedded module follows the runtime line. Amended by [183-flip-wait-outside-the-frame](../183-flip-wait-outside-the-frame/spec.md) AC-2: the panel's `present` task, which only waits for the flip, is also on core 1. **The render task runs the widgets.** The Kconfig choice
   `PANELATOR_CONTENT` is `widgets` (default) or `pattern` (spec 123's test
   pattern, kept for bringing up a panel). With `widgets`, each frame of
   spec 123 AC-9's loop is: step the live scene at the frame's number
@@ -314,7 +314,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
 
 **Tests**
 
-- AC-14. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: item 7 gains the fixtures listed there, and every fixture that is to load declares a maximum of at most 4 pages. **On the host, in CI.** Under `ctest` with the sanitizers:
+- AC-14. Amended by [286-declarations-called-in-table-order](../286-declarations-called-in-table-order/spec.md) AC-4: item 7 gains the fixture `declaration-order` and the test that the four declarations are called in the order of the export table before `pn_init`. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: item 7 gains the fixtures listed there, and every fixture that is to load declares a maximum of at most 4 pages. **On the host, in CI.** Under `ctest` with the sanitizers:
   1. the four scenes of the suite, run by the widget host with the built
      modules, give for every captured tick the hash in
      `golden/<scene>/frames.json` (31 frames);

@@ -14,14 +14,28 @@ export type Git = (...args: string[]) => Promise<string>;
 export interface RecordContext { pr: number; head_sha: string; profile: string; run_id: string }
 
 /** Spec 228 AC-3: the record a normal review's result leaves, or null when it leaves none (no `criteria`, or no verdict to record). */
-export function buildRecord(result: ReviewResult, ctx: RecordContext): ReviewRecord | null {
+export function buildRecord(result: ReviewResult, ctx: RecordContext, previous?: { record: ReviewRecord; decisions: CriterionDecision[] }): ReviewRecord | null {
   if (!result.criteria) return null;
   if (result.verdict !== "approve" && result.verdict !== "changes_requested") return null;
-  return { ...ctx, verdict: result.verdict, findings_on_pr: result.findings_on_pr ?? [], criteria: result.criteria };
+  const earlier = new Map(previous?.record.criteria.map((c) => [c.criterion, c]));
+  const decisions = new Map(previous?.decisions.map((d) => [d.criterion, d]));
+  // Spec 288 AC-6: only the kept record is canonicalized, never the run's result, event or PR output.
+  const criteria = result.criteria.map((c) => {
+    if (!previous || !c.carried) return c;
+    const was = earlier.get(c.criterion);
+    const decision = decisions.get(c.criterion);
+    if (!was || !decision?.may_carry) throw new Error(`cannot keep refused carry ${c.criterion}`);
+    return { criterion: c.criterion, judged: was.judged, evidence: [...decision.evidence], carried: true };
+  });
+  return { ...ctx, verdict: result.verdict, findings_on_pr: result.findings_on_pr ?? [], criteria };
 }
 
+export type CriterionDecision =
+  | { criterion: string; may_carry: false; reason: string }
+  | { criterion: string; may_carry: true; evidence: string[] };
+
 export type ReReview =
-  | { handed: true; text: string; from_run_id: string; reviewed_head: string; head: string; paths: string[]; diff_chars: number }
+  | { handed: true; text: string; from_run_id: string; reviewed_head: string; head: string; paths: string[]; diff_chars: number; decisions: CriterionDecision[]; criteria: number; may_carry: number }
   | { handed: false; reason: "no record" | "other pr" | "other profile" | "rescue" | "reviewed head missing" | "diff too long" };
 
 export interface HandInput { record: ReviewRecord | undefined; pr: number; head: string; profile: string; rescue: boolean }
@@ -51,30 +65,127 @@ export async function prepareReReview(git: Git, i: HandInput): Promise<ReReview>
   // The paths the diff since touches: the files in that diff, not the whole union.
   const paths = union.length ? lines(await git("diff", "--name-only", "-z", rec.head_sha, i.head, "--", ...union)).sort() : [];
   if (diff.length > MAX_DIFF_CHARS) return { handed: false, reason: "diff too long" };
+  const decisions = decideCriteria(rec, await analyzeEvidence(git, rec, i.head));
   const text = [
     `Reviewed head: ${rec.head_sha} (run ${rec.run_id})`,
     `Current head: ${i.head}`,
     `Earlier verdict: ${rec.verdict}\nEarlier findings: ${JSON.stringify(rec.findings_on_pr)}`,
     `Record (criteria):\n${JSON.stringify(rec.criteria)}`,
+    `Per criterion:\n${decisions.map((d) => `${d.criterion}: ${d.may_carry ? `may carry ${JSON.stringify(d.evidence)}` : `judge again (${d.reason})`}`).join("\n")}`,
     `Paths the diff since touches:\n${paths.length ? paths.join("\n") : "(none)"}`,
     `Diff since the reviewed head:\n${diff.trim() ? diff : "(empty)"}`,
   ].join("\n\n");
-  return { handed: true, text, from_run_id: rec.run_id, reviewed_head: rec.head_sha, head: i.head, paths, diff_chars: diff.length };
+  return { handed: true, text, from_run_id: rec.run_id, reviewed_head: rec.head_sha, head: i.head, paths, diff_chars: diff.length, decisions, criteria: decisions.length, may_carry: decisions.filter((d) => d.may_carry).length };
 }
 
 /** The path an evidence string names: `<path>:<line>` and `<path>:<first>-<last>` lose their line part. */
 const evidencePath = (e: string): string => e.replace(/:\d+(-\d+)?$/, "");
 
+/** Spec 288 AC-1: the same margin around every recorded evidence range. */
+export const EVIDENCE_WINDOW = 3;
+
+interface OldHunk { start: number; count: number; added: number }
+export interface EvidenceChange { touched: boolean; evidence: string }
+
+/** Git quotes unusual paths using C escapes, including octal bytes for non-ASCII UTF-8. */
+function unquotePath(path: string): string {
+  if (!path.startsWith('"')) return path;
+  const bytes: number[] = [];
+  const escapes: Record<string, string> = { a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r" };
+  for (const m of path.slice(1, -1).matchAll(/\\([0-7]{1,3}|.)|([^\\]+)/g)) {
+    if (m[2] !== undefined) bytes.push(...Buffer.from(m[2]));
+    else if (/^[0-7]/.test(m[1]!)) bytes.push(parseInt(m[1]!, 8));
+    else bytes.push(...Buffer.from(escapes[m[1]!] ?? m[1]!));
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+/** Kept separate from spec 234's current-head parser: evidence belongs to the old head. */
+function oldHunks(diff: string): Map<string, OldHunk[]> {
+  const out = new Map<string, OldHunk[]>();
+  let file: string | null = null;
+  let inHunk = false;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) { file = null; inHunk = false; }
+    if (!inHunk && line.startsWith("--- ")) {
+      const p = unquotePath(line.slice(4).replace(/\t$/, ""));
+      file = p === "/dev/null" ? null : p.replace(/^a\//, "");
+      if (file) out.set(file, []);
+    }
+    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (m && file) {
+      inHunk = true;
+      out.get(file)!.push({ start: Number(m[1]), count: m[2] === undefined ? 1 : Number(m[2]), added: m[4] === undefined ? 1 : Number(m[4]) });
+    }
+  }
+  return out;
+}
+
+/** Spec 288 AC-1, AC-2: check all recorded paths, even those outside the PR, and map untouched lines. */
+export async function analyzeEvidence(git: Git, record: ReviewRecord, head: string): Promise<Map<string, EvidenceChange>> {
+  const items = [...new Set(record.criteria.flatMap((c) => c.evidence))].filter((e) => e !== "ci" && e !== "pr-description");
+  const paths = [...new Set(items.map(evidencePath))];
+  const out = new Map<string, EvidenceChange>();
+  if (!paths.length) return out;
+  try {
+    const diff = await git("diff", "-U0", "--no-color", "--no-renames", record.head_sha, head, "--", ...paths);
+    const changed = new Set(lines(await git("diff", "--name-only", "-z", "--no-renames", record.head_sha, head, "--", ...paths)));
+    const hunks = oldHunks(diff);
+    const missing = new Set<string>();
+    for (const path of paths) {
+      try { await git("cat-file", "-e", `${record.head_sha}:${path}`); }
+      catch {
+        // Missing evidence is local to that path; an operational failure is not. Confirm absence before proceeding.
+        if ((await git("ls-tree", "--name-only", "-z", record.head_sha, "--", path)).length) throw new Error("evidence existence check failed");
+        missing.add(path);
+      }
+    }
+    for (const item of items) {
+      const path = evidencePath(item);
+      const m = /:(\d+)(?:-(\d+))?$/.exec(item);
+      const a = Number(m?.[1]), b = Number(m?.[2] ?? m?.[1]);
+      const hs = hunks.get(path) ?? [];
+      const touched = missing.has(path) || (m
+        ? changed.has(path) && (!hs.length || hs.some((h) => h.start <= b + EVIDENCE_WINDOW && h.start + (h.count ? h.count - 1 : 1) >= a - EVIDENCE_WINDOW))
+        : [...changed].some((p) => p === path || p.startsWith(`${path.replace(/\/$/, "")}/`)));
+      const delta = !touched && m ? hs.filter((h) => h.start < a).reduce((n, h) => n + h.added - h.count, 0) : 0;
+      out.set(item, { touched, evidence: m && !touched ? `${path}:${a + delta}${m[2] === undefined ? "" : `-${b + delta}`}` : item });
+    }
+  } catch {
+    // A failed diff must never permit a carry.
+    for (const item of items) out.set(item, { touched: true, evidence: item });
+  }
+  return out;
+}
+
+/** Spec 288 AC-3: one ordered decision shared by the prompt, the refusal, and the next record. */
+export function decideCriteria(record: ReviewRecord, changes: ReadonlyMap<string, EvidenceChange>): CriterionDecision[] {
+  const cited = new Set(record.findings_on_pr.map((f) => f.criterion));
+  return record.criteria.map((c): CriterionDecision => {
+    let reason: string | undefined;
+    if (c.judged === "not_met") reason = "not_met";
+    else if (cited.has(c.criterion)) reason = "earlier finding";
+    else if (c.evidence.includes("pr-description")) reason = "pr-description";
+    else if (c.evidence.includes("ci")) reason = "ci";
+    else {
+      const touched = c.evidence.find((e) => changes.get(e)?.touched !== false);
+      if (touched !== undefined) reason = `${touched} changed`;
+    }
+    return reason !== undefined
+      ? { criterion: c.criterion, may_carry: false, reason }
+      : { criterion: c.criterion, may_carry: true, evidence: c.evidence.map((e) => changes.get(e)!.evidence) };
+  });
+}
+
 /**
  * Spec 228 AC-7: the first way a re-review narrows the judgement, as the reason `review: re-review <what>`, or null.
  * Not applied to a verdict `escalate`.
  */
-export function checkReReview(result: ReviewResult, record: ReviewRecord, paths: string[]): string | null {
+export function checkReReview(result: ReviewResult, record: ReviewRecord, decisions: CriterionDecision[]): string | null {
   if (result.verdict === "escalate") return null;
   const fail = (what: string): string => `review: re-review ${what}`;
   if (!result.criteria) return fail("result has no criteria");
-  const touched = new Set(paths);
-  const cited = new Set(record.findings_on_pr.map((f) => f.criterion));
+  const byCriterion = new Map(decisions.map((d) => [d.criterion, d]));
   const earlier = new Map(record.criteria.map((c) => [c.criterion, c]));
   const now = new Map<string, CriterionEntry>(result.criteria.map((c) => [c.criterion, c]));
   for (const c of record.criteria) if (!now.has(c.criterion)) return fail(`leaves out ${c.criterion}`);
@@ -82,12 +193,9 @@ export function checkReReview(result: ReviewResult, record: ReviewRecord, paths:
     if (!e.carried) continue;
     const was = earlier.get(e.criterion);
     if (!was) return fail(`carries ${e.criterion}, which the record does not name`);
-    if (was.judged === "not_met") return fail(`carries ${e.criterion}, which the record has as not_met`);
-    if (cited.has(e.criterion)) return fail(`carries ${e.criterion}, which a finding of the earlier review cites`);
-    for (const ev of [...e.evidence, ...was.evidence]) {
-      if (ev === "pr-description" || ev === "ci") return fail(`carries ${e.criterion}, whose evidence is ${ev}`);
-      if (touched.has(evidencePath(ev))) return fail(`carries ${e.criterion}, whose evidence ${ev} names a path the diff since touches`);
-    }
+    const decision = byCriterion.get(e.criterion);
+    if (!decision?.may_carry) return fail(`carries ${e.criterion}, ${decision?.reason ?? "no carry decision"}`);
+    if (e.judged !== was.judged) return fail(`carries ${e.criterion}, whose judged differs from the record's ${was.judged}`);
   }
   return null;
 }

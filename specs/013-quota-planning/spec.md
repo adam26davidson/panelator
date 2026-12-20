@@ -58,6 +58,8 @@ book's state is visible in the service log and on the command line.
 
 ## 2. Out of scope
 
+> Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-3: ChatGPT's subscription limit, met by a pi run, is recorded under one key for every model on that subscription.
+
 - Standing agents starving behind claims (issue #23) and slot counting
   (spec 009, other specs in flight). This spec does not change how many
   runs start in a tick, only whether a given run may start and on which
@@ -104,7 +106,7 @@ directory, written under the state lock.
   `weekly limit` gives scope `weekly`, key `claude`. No recorded wait is
   longer than one `quota.session_window` for a session limit, or 7 days for
   any limit.
-- AC-2. Given `You've reached your Fable limit. Switch to another model,
+- AC-2. Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-3: ChatGPT's subscription usage limit is key `pi:openai`, scope `unknown`, source `backoff`. Given `You've reached your Fable limit. Switch to another model,
   ...`, then the limit is key `claude:fable`, scope `model`, source
   `backoff`. Given `You've hit your Opus limit · resets 9pm (UTC)`, then key
   `claude:opus`, scope `model`, source `stated`; `Claude Fable limit` also
@@ -124,7 +126,7 @@ directory, written under the state lock.
 - AC-4. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-8: the limit is also recorded as one `quota.limit` event. Given any run (chain stage or standing agent) ends with API status
   429, then its limit is recorded in the book and one `quota-limit` line is
   written to the service log with key, scope, reset, source and the run id.
-- AC-5. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-5 to AC-7: a stage postponed on a session-scope 429 keeps the cut run's session, and the run after the reset resumes it, or runs fresh when it cannot be resumed. Amended by [190-model-limit-cutoff-relaunches-on-fallback](../190-model-limit-cutoff-relaunches-on-fallback/spec.md) AC-1: a strong-tier stage cut off over `retry_cost_limit_usd` by a model-scope limit that AC-9's fallback covers waits only until the next tick. Given a chain stage hits 429 and is postponed (spec 001 AC-25, spec
+- AC-5. Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-4: a standard-tier stage with a fallback, cut off over `retry_cost_limit_usd` by its own run, waits only until the next tick. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-5 to AC-7: a stage postponed on a session-scope 429 keeps the cut run's session, and the run after the reset resumes it, or runs fresh when it cannot be resumed. Amended by [190-model-limit-cutoff-relaunches-on-fallback](../190-model-limit-cutoff-relaunches-on-fallback/spec.md) AC-1: a strong-tier stage cut off over `retry_cost_limit_usd` by a model-scope limit that AC-9's fallback covers waits only until the next tick. Given a chain stage hits 429 and is postponed (spec 001 AC-25, spec
   006 AC-26/27), then the claim's `postponedUntil` is the reset instant of
   the limit that blocks the stage's model, not the fixed `POSTPONE_WAIT_S`,
   and no run of that stage starts before it. Given a postponed claim whose
@@ -151,7 +153,7 @@ directory, written under the state lock.
 
 **Planning around the window**
 
-- AC-8. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-1 to AC-4: the comparison adds the estimates of every Claude run in flight, a limited window's sample is its spend after every run the limit cut, a window closed without a limit replaces only the lowest sample, and a book written under the old rule drops its samples once. Window and estimates. The book keeps, for the Claude provider, the
+- AC-8. Amended by [306-deferred-stage-runs-on-its-fallback](../306-deferred-stage-runs-on-its-fallback/spec.md) AC-1: a stage the plan would defer runs on the model a known session limit would move it to, and waits for the window's end only when that routing gives none (AC-3 there). Amended by [289-window-plan-keeps-a-margin](../289-window-plan-keeps-a-margin/spec.md) AC-1: the plan uses one eligible sample and the lowest eligible capacity with the maximum-cost estimates of AC-2. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-1 to AC-4: the comparison adds the estimates of every Claude run in flight, a limited window's sample is its spend after every run the limit cut, a window closed without a limit replaces only the lowest sample, and a book written under the old rule drops its samples once. Window and estimates. The book keeps, for the Claude provider, the
   current session window: it starts at the first Claude run started at or
   after the previous window's end and ends `quota.session_window` (default
   5h) later, or at the stated reset of a session limit hit inside it. Each
@@ -253,7 +255,7 @@ directory, written under the state lock.
 - Tests: `test/quota.test.ts` (AC-1 to AC-3, AC-8, AC-9 decisions),
   `test/driver.test.ts` (AC-4 to AC-6, AC-8 deferral, AC-9 chain and the
   weekly limit), `test/loop.test.ts`
-  (AC-5 liveness), `test/e2e.test.ts` (AC-7, including an agent already
+  (AC-5 liveness), `test/e2e-8.test.ts` (AC-7, including an agent already
   blocked when due and the filer not fed by its own findings, and AC-10
   through the real
   runner; replaces the test that counted a rate-limited standing run as a

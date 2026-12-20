@@ -107,7 +107,7 @@ records as chain stages.
   interval after the restart, and its schedule parameter (AC-13) is created.
   Given a removed file, then its state file and schedule parameter are kept
   for 30 days, then pruned, so a re-added agent resumes its history.
-- AC-3. Amended by [239-delivery-reflection-runs-at-most-daily](../239-delivery-reflection-runs-at-most-daily/spec.md) AC-2: an agent whose trigger sets `min_interval` is due on events only once that long has passed since its last run. Amended by [045-standing-agent-waits-out-network-outage](../045-standing-agent-waits-out-network-outage/spec.md) AC-2: an attempt that fails on a transient infrastructure error postpones the agent with backoff and counts toward no failure until its outage passes the ceiling. Amended by [181-infra-health-input-summarises-ticks](../181-infra-health-input-summarises-ticks/spec.md) AC-6: an attempt refused because its prompt is too long is not retried but handled as the second failure, and the state also counts failed runs in failed_runs (AC-7). **A due agent runs in a slot.** The scheduler keeps
+- AC-3. Amended by [325-meta-reflection-bounded-input-and-cost-stop](../325-meta-reflection-bounded-input-and-cost-stop/spec.md) AC-4: a cost-bound standing attempt is settled as failed without an unchanged retry. Amended by [239-delivery-reflection-runs-at-most-daily](../239-delivery-reflection-runs-at-most-daily/spec.md) AC-2: an agent whose trigger sets `min_interval` is due on events only once that long has passed since its last run. Amended by [045-standing-agent-waits-out-network-outage](../045-standing-agent-waits-out-network-outage/spec.md) AC-2: an attempt that fails on a transient infrastructure error postpones the agent with backoff and counts toward no failure until its outage passes the ceiling. Amended by [181-infra-health-input-summarises-ticks](../181-infra-health-input-summarises-ticks/spec.md) AC-6: an attempt refused because its prompt is too long is not retried but handled as the second failure, and the state also counts failed runs in failed_runs (AC-7). **A due agent runs in a slot.** The scheduler keeps
   `agents/<name>.json` in the state directory: `last_run` (time, run id,
   outcome), `next_run`, `pending_events`, `paused` and `paused_by`, and the
   consecutive failure count. Given a tick, then after the resumes of spec 006
@@ -171,7 +171,7 @@ records as chain stages.
 
 **Direct actions** (design section 6.2)
 
-- AC-8. **Actions are kinds defined in code.** `agents/actions.yaml` lists
+- AC-8. Amended by [337-schedule-change-moves-next-run](../337-schedule-change-moves-next-run/spec.md) AC-4: set_parameter on a schedule parameter also recomputes the agent's next_run, which its undo does not push back. **Actions are kinds defined in code.** `agents/actions.yaml` lists
   every action kind with `level` (`1` or `2`) and a one-line description; the
   kinds and their arguments, checks, effects and undos are code in
   `tools/scheduler/src/actions/`, and a kind in the file with no code, or
@@ -253,7 +253,7 @@ records as chain stages.
   command line of AC-17 (and the console, spec E); no agent result, prompt
   or stage definition can name an actor. A test asserts each refusal and
   that no action kind in `agents/actions.yaml` can change a mode.
-- AC-13. **Schedules are parameters.** Given a standing agent whose trigger
+- AC-13. Amended by [337-schedule-change-moves-next-run](../337-schedule-change-moves-next-run/spec.md) AC-1: setting the parameter's value also recomputes the agent's pending next_run, never to a later time. **Schedules are parameters.** Given a standing agent whose trigger
   has `schedule`, then `schedule.<name>` is a `duration` parameter whose
   default is the definition's interval, min `1h`, max `30d`, initial mode
   `auto`, and the agent's `next_run` is computed from the parameter's
@@ -327,7 +327,7 @@ records as chain stages.
   is recorded in the parameter history of AC-11 with `actor: maintainer`, not
   in the action log, since no action kind sets a mode (AC-12; spec 038). The commands run on the laptop as the user the
   service runs as; they are the console's stand-in until spec E.
-- AC-18. Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-4: given corrects naming a spec on main that passes spec-present, the body ends with the Spec: and Track: correction lines before the marker, so the chain starts at plan. Amended by [066-filer-files-blocked-issues](../066-filer-files-blocked-issues/spec.md) AC-3: a decision whose issue carries blocked_by or blocked_until also sets blocked and posts a marker comment saying what the issue waits for. Amended by [063-pipeline-stopping-finding-ranks-first](../063-pipeline-stopping-finding-ranks-first/spec.md) AC-3: a decision with issue.stops_pipeline true also sets the configured stops-pipeline label, on the created issue or on the merge_into target. **A filed issue enters the shortlist.** Given a `file` decision,
+- AC-18. Amended by [333-filer-reuses-only-unrecorded-issues](../333-filer-reuses-only-unrecorded-issues/spec.md) AC-1: an open issue that a triage row for the ref already names is not reused, and the decision files its own issue. Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-4: given corrects naming a spec on main that passes spec-present, the body ends with the Spec: and Track: correction lines before the marker, so the chain starts at plan. Amended by [066-filer-files-blocked-issues](../066-filer-files-blocked-issues/spec.md) AC-3: a decision whose issue carries blocked_by or blocked_until also sets blocked and posts a marker comment saying what the issue waits for. Amended by [063-pipeline-stopping-finding-ranks-first](../063-pipeline-stopping-finding-ranks-first/spec.md) AC-3: a decision with issue.stops_pipeline true also sets the configured stops-pipeline label, on the created issue or on the merge_into target. **A filed issue enters the shortlist.** Given a `file` decision,
   then the scheduler creates the issue as the App with the class label and
   `validated`, and a body that ends with a hidden marker
   `<!-- panelator-finding:<run id>:<ref> -->`, used so a crash does not file

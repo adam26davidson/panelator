@@ -148,3 +148,26 @@ describe("selectTests modes", () => {
     expect(r.checks).toEqual([{ pkg: "@panelator/hil", script: "typecheck" }]);
   });
 });
+
+describe("selectTests projects (spec 278 AC-5, AC-6)", () => {
+  it("the suite's projects file is shared and runs the whole suite", () => {
+    const r = run(["tools/scheduler/test/helpers/suite-projects.ts"]);
+    expect(r.reasons[0]?.rule).toBe("shared");
+    expect(r.mode).toBe("full");
+  });
+  it("a web path alone gives tests and web", () => {
+    expect(run(["web/src/app.tsx"]).projects).toEqual(["tests", "web"]);
+  });
+  it("a related path alone gives tests", () => {
+    const r = run(["tools/schema-types/src/generate.ts"], { related: ["tools/schema-types/test/s1.test.ts"] });
+    expect(r.projects).toEqual(["tests"]);
+  });
+  it("a mix of the two gives tests and web", () => {
+    const r = run(["tools/schema-types/src/generate.ts", "web/src/app.tsx"], { related: ["tools/schema-types/test/s1.test.ts"] });
+    expect(r.projects).toEqual(["tests", "web"]);
+  });
+  it("the modes docs and full give no projects", () => {
+    expect(run(["specs/263-x/spec.md"]).projects).toEqual([]);
+    expect(run(["README.md"]).projects).toEqual([]);
+  });
+});

@@ -63,6 +63,15 @@ uint32_t pc_panel_sweep_us(const pc_sweep_t* sweep) {
   return (uint32_t)((clocks * 1000000U + sweep->pclk_hz - 1U) / sweep->pclk_hz);
 }
 
+uint32_t pc_panel_pclk_hz(uint32_t divider) {
+  return divider == 0U ? 0U : 160000000U / divider;
+}
+
+uint32_t pc_panel_refresh_hz(const pc_sweep_t* sweep) {
+  const uint32_t sweep_us = pc_panel_sweep_us(sweep);
+  return sweep_us == 0U ? 0U : 1000000U / sweep_us;
+}
+
 static int finish(char* buf, size_t size, int written) {
   if (written < 0 || (size_t)written >= size) {
     buf[0] = '\0';
@@ -80,12 +89,12 @@ int pc_format_panel(char* buf, size_t size, const pc_panel_line_t* line) {
     return -1;
   }
   const pc_panel_config_t* config = line->config;
-  int n = snprintf(
-      buf, size,
-      "panelator panel board=%s w=%" PRIu32 " h=%" PRIu32 " chain=%" PRIu32 " scan=%" PRIu32 " driver=%s clk_hz=%" PRIu32 " depth=%" PRIu32
-      " refresh_hz=%" PRIu32 " brightness=%" PRIu32 " content_hz=%" PRIu32 " render_core=%" PRId32 " net_core=%" PRId32,
-      line->board, config->width, config->height, config->chain, config->scan, pc_driver_name(config->driver), config->clock_hz,
-      line->depth, line->refresh_hz, line->brightness, config->content_hz, line->render_core, line->net_core);
+  int n = snprintf(buf, size,
+                   "panelator panel board=%s w=%" PRIu32 " h=%" PRIu32 " chain=%" PRIu32 " scan=%" PRIu32 " driver=%s clk_hz=%" PRIu32
+                   " depth=%" PRIu32 " refresh_hz=%" PRIu32 " brightness=%" PRIu32 " content_hz=%" PRIu32 " render_core=%" PRId32
+                   " net_core=%" PRId32,
+                   line->board, config->width, config->height, config->chain, config->scan, pc_driver_name(config->driver), line->clock_hz,
+                   line->depth, line->refresh_hz, line->brightness, config->content_hz, line->render_core, line->net_core);
   return finish(buf, size, n);
 }
 

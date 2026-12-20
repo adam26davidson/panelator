@@ -116,6 +116,77 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     expect(gh.calls.filter((c) => c.method === "POST" && c.url === "/repos/o/r/issues/7/comments")).toHaveLength(1);
   }, 30_000);
 
+  const capabilityIssue = () => ({ ...waiting(), title: "The GitHub App cannot create draft security advisories", body: "Capability needed\n\n<!-- panelator-capability:security-advisories -->" });
+  const capQ: Question = { kind: "capability", question: "Grant the App security advisories write?", options: [{ label: "grant", cost: "two minutes" }], recommendation: "grant" };
+  const capabilityRoutes = () => {
+    const rs = routes([capabilityIssue()], {}, { 7: [comment(500, BOT_LOGIN, "2026-10-12T08:00:00Z", "q"), comment(501, ME, "2026-10-12T09:00:00Z", "Granted.")] });
+    rs.push({ method: "PATCH", path: /^\/repos\/o\/r\/issues\/7$/, reply: () => ({ body: {} }) });
+    return rs;
+  };
+  const capRecord = (question: Question, askingStage: Claim["state"]["askingStage"], over: Partial<Claim["state"]> = {}) =>
+    record({ question, asking_stage: askingStage!, state: { ...pausedState(), askingStage, question, ...over } });
+  const boundPr = { number: 3, head_sha: "b".repeat(40) };
+  const earlier = { ids: [4], kind: "product" as const, text: "Question #4: yes" };
+  const resumes: [string, Question, Claim["state"]["askingStage"], Partial<Claim["state"]>, boolean][] = [
+    ["a marked question", { ...capQ, protected_change: true }, "spec", {}, true],
+    ["a verify question with a spec PR bound", capQ, "verify", { track: "spec", pr: boundPr }, false],
+    ["a follow-up with an answer still to record", { ...capQ, follow_up: true, reply_quote: "which permission do you mean?" }, "spec", { track: "spec", answer: "Question #4: yes", recordIds: [4], recordKind: "product", pendingAnswer: earlier }, true],
+    ["a fix question on a spec PR that records an answer", capQ, "fix", { track: "spec", pr: boundPr, recordIds: [], pendingAnswer: earlier }, true],
+    ["a review question on the issue PR", capQ, "review", { track: "issue", pr: boundPr, pendingAnswer: null }, true],
+    ["a plan question after the spec PR merged", capQ, "plan", { track: "issue", pr: null, pendingAnswer: null }, true],
+  ];
+
+  it.each(resumes)("resumes a capability issue on the answer to %s (spec 303 AC-1)", async (_name, question, asking, over, realStep) => {
+    // The verify case's real first step needs GitHub routes the harness does not serve; the stub drive is enough here.
+    const { s, gh, paths, deps, started } = await setup(capabilityRoutes(), 1, realStep ? firstStep : undefined);
+    const events: string[] = [];
+    deps.emitEvent = async (event) => { events.push(event); };
+    await writePaused(paths, capRecord(question, asking, over));
+    const t = await s.tick();
+    await settled(s);
+    expect(t.claimed).toEqual([7]);
+    if (!realStep) expect(started).toEqual([7]);
+    expect(gh.calls.filter((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7")).toEqual([]);
+    expect(gh.calls.filter((c) => c.method === "POST" && JSON.stringify(c.body).includes("<!-- panelator-capability-closed -->"))).toEqual([]);
+    expect(events).toContain("maintainer_reply");
+    expect(events).not.toContain("capability_answered");
+    const answeredLog = logLines(paths).filter((e) => e.event === "answered");
+    expect(answeredLog).toEqual([expect.objectContaining({ issue: 7, question })]);
+    expect(answeredLog[0].question.kind).toBe("capability");
+    if (question.protected_change) expect(labelCalls(gh, 7)).toEqual(["+in-progress", "-needs-decision"]);
+  }, 30_000);
+
+  it("holds a marked answer on a capability issue while no slot is free (spec 303 AC-1)", async () => {
+    let hold: () => void = () => {};
+    const drive: Drive = async (_d, claim) => { await new Promise<void>((r) => { hold = r; }); return claim; };
+    const { s, gh, paths, pair, deps } = await setup(capabilityRoutes(), 1, drive);
+    await writeClaim(paths, { issue: 3, state: { ...initialChainState(3), stage: "implement" }, worktree: join(pair.worktrees, "issue-3"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await s.tick();
+    await writePaused(paths, capRecord({ ...capQ, protected_change: true }, "spec"));
+    await s.tick();
+    expect((await listClaims(paths)).map((c) => c.issue)).toEqual([3]);
+    expect(await listPaused(paths)).toEqual([expect.objectContaining({ issue: 7, phase: "resuming" })]);
+    expect(gh.calls.filter((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7")).toEqual([]);
+    expect(gh.calls.filter((c) => c.method === "POST" && JSON.stringify(c.body).includes("<!-- panelator-capability-closed -->"))).toEqual([]);
+    await (await import("node:fs/promises")).unlink(join(paths.claims, "3.json"));
+    hold();
+    await settled(s);
+  }, 30_000);
+
+  it("still closes a capability issue whose state carries the claim's own specProblem (spec 303 AC-1)", async () => {
+    const { s, gh, paths, deps } = await setup(capabilityRoutes(), 1, firstStep);
+    const events: string[] = [];
+    deps.emitEvent = async (event) => { events.push(event); };
+    await writePaused(paths, capRecord(capQ, "spec", { specProblem: "issue body has no `Spec: specs/NNN-slug/spec.md` line", pr: null, parkedPr: null, pendingAnswer: null }));
+    const t = await s.tick();
+    await settled(s);
+    expect(t.claimed).toEqual([]);
+    expect(await listPaused(paths)).toEqual([]);
+    expect(gh.calls.filter((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7")).toEqual([expect.objectContaining({ body: expect.objectContaining({ state: "closed" }) })]);
+    expect(gh.calls.filter((c) => c.method === "POST" && JSON.stringify(c.body).includes("<!-- panelator-capability-closed -->"))).toHaveLength(1);
+    expect(events).toContain("capability_answered");
+  }, 30_000);
+
   it("posts its closing comment when only the maintainer's comment carries the closed marker (spec 153 AC-4)", async () => {
     const capability = { ...waiting(), title: "The GitHub App cannot create draft security advisories", body: "Capability needed\n\n<!-- panelator-capability:security-advisories -->" };
     const rs = routes([capability], {}, { 7: [comment(500, BOT_LOGIN, "2026-10-12T08:00:00Z", "q"), comment(501, ME, "2026-10-12T09:00:00Z", "Granted."), comment(502, ME, "2026-10-12T09:30:00Z", "quoted <!-- panelator-capability-closed -->")] });
@@ -276,7 +347,7 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     let hold: () => void = () => {};
     const drive: Drive = async (_d, claim) => { await new Promise<void>((r) => { hold = r; }); return claim; };
     const { s, paths, pair, deps } = await setup(rs, 1, drive);
-    await writeClaim(paths, { issue: 3, state: { ...initialChainState(3), stage: "verify" }, worktree: join(pair.worktrees, "issue-3"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await writeClaim(paths, { issue: 3, state: { ...initialChainState(3), stage: "implement" }, worktree: join(pair.worktrees, "issue-3"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     // Issue 3's chain runs first; an answer resumes ahead of a claim that has not started (spec 016 AC-1).
     await s.tick();
     await writePaused(paths, record());
@@ -324,6 +395,45 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     ]);
     const findings = readFileSync(paths.findingsQueue, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(findings).toEqual([expect.objectContaining({ issue: 7, finding: expect.objectContaining({ what: "pending work keeps failing: boom", evidence: "boom", noticed_how: "scheduler chain error" }) })]);
+  }, 30_000);
+
+  // Spec 341 AC-4, AC-5: a claim whose merged chain is not yet finished is protected like an abandonment, and named.
+  const doneClaim = (pair: { worktrees: string }) => ({
+    issue: 7, state: { ...initialChainState(7), stage: "done" as const, pr: { number: 9, head_sha: "a".repeat(40) } }, worktree: join(pair.worktrees, "issue-7"),
+    started_at: "2026-10-01T00:00:00Z", last_activity_at: "2026-10-01T00:00:00Z", run_id: null, pendingActions: [{ type: "ensure_closed" as const }, { type: "done" as const }],
+  });
+  const chainErrorReports = (paths: { findingsQueue: string }) => readFileSync(paths.findingsQueue, "utf8").trim().split("\n").map((l) => JSON.parse(l).finding).filter((f) => f.what.startsWith("pending work keeps failing"));
+
+  it("never releases a claim with pending done actions, and names the end of a merged chain", async () => {
+    let calls = 0;
+    const { s, paths, pair, notifications } = await setup(routes([], { 7: ["validated", "class:product"] }), 1, async () => { calls++; throw new Error("boom"); });
+    await writeClaim(paths, doneClaim(pair));
+    for (let i = 0; i < MAX_CHAIN_FAILURES + 2; i++) {
+      const t = await s.tick();
+      expect(t.released).toEqual([]);
+      await settled(s);
+    }
+    expect(calls).toBe(MAX_CHAIN_FAILURES + 2);
+    expect((await listClaims(paths)).map((c) => c.issue)).toEqual([7]);
+    expect(notifications.filter((n) => n.gate === "chain_error")).toEqual([
+      expect.objectContaining({ issue: 7, text: expect.stringContaining("(the end of a merged chain)") }),
+    ]);
+    expect(chainErrorReports(paths)).toEqual([expect.objectContaining({ where: "issue #7, pending done actions" })]);
+  }, 30_000);
+
+  it("never releases a claim with pending done actions past an outage's ceiling", async () => {
+    const dns = () => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("getaddrinfo EAI_AGAIN api.github.com"), { code: "EAI_AGAIN" }) });
+    const { s, paths, pair, deps, notifications } = await setup(routes([], { 7: ["validated", "class:product"] }), 1, async () => { throw dns(); });
+    const ago = (hours: number) => new Date(deps.now().getTime() - hours * 3600_000).toISOString();
+    await writeClaim(paths, { ...doneClaim(pair), outage: { since: ago(25), count: 40, last: "getaddrinfo EAI_AGAIN api.github.com", retry_at: ago(25), alarmed: true, past_ceiling: { since: ago(1), failures: 10 } } });
+    const t = await s.tick();
+    expect(t.released).toEqual([]);
+    await settled(s);
+    expect((await listClaims(paths)).map((c) => c.state.chainFailures?.count)).toEqual([1]);
+    expect(notifications.filter((n) => n.gate === "chain_error")).toEqual([
+      expect.objectContaining({ issue: 7, text: expect.stringContaining("(the end of a merged chain)") }),
+    ]);
+    expect(chainErrorReports(paths)).toEqual([expect.objectContaining({ where: "issue #7, pending done actions" })]);
   }, 30_000);
 
   it("never expires a claim in stage paused or abandoned, whose liveness_expired is invalid", async () => {

@@ -227,7 +227,8 @@ describe("end to end: an implement run stopped before it finished keeps its work
     await expectSettled(w);
     expect(w.adapter.ran).toEqual(["plan", "implement", "implement", "implement", "plan", "implement", "review"]);
     expect(starts).toEqual([main]);
-    expect(inputsOf(w, "implement")[3].held_work).toBeUndefined();
+    // Spec 284 AC-3: the drop ran in this implement's own preparation, after the re-plan, so the entry is recorded and the run is told.
+    expect(inputsOf(w, "implement")[3].held_work).toContain("An earlier run left issue-7 at");
     expect(kinds(w, "stale-branch-dropped")).toMatchObject([{ issue: 7, branch: "issue-7" }]);
     expect(w.mergeRequests).toEqual([9]);
   }, 120_000);
@@ -246,7 +247,7 @@ describe("end to end: an implement run stopped before it finished keeps its work
     expect(starts).toEqual([main]);
     expect(kinds(w, "held-work")).toEqual([]);
     expect(kinds(w, "stale-branch-dropped")).toMatchObject([{ issue: 7, branch: "issue-7" }]);
-    expect(inputsOf(w, "implement")[1].held_work).toBeUndefined();
+    expect(inputsOf(w, "implement")[1].held_work).toContain("An earlier run left issue-7 at");
     expect(w.mergeRequests).toEqual([9]);
   }, 120_000);
 

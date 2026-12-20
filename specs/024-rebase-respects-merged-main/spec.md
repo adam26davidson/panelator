@@ -66,7 +66,7 @@ mocked GitHub API, as in the worktree and driver tests.
   judges mergeability at the merge stage). A conflict returns `{ ok: false,
   conflict }` and the chain goes to fix as AC-16 says. A merge only on main's
   side does not count: a linear branch rebases as before.
-- AC-3. Amended 2026-11-22 by the maintainer's direction ("The merge conflict resolution should really just guard against a very strange scenario where there is a ton of stuff merging before the work in question gets a chance to merge [...] we could have a cap just in case but it could be something like 20."): every conflict round (a conflict fix that returns a new head,
+- AC-3. Amended by [352-unchanged-head-merge-refusals](../352-unchanged-head-merge-refusals/spec.md) AC-2 to AC-4: a refused merge whose clean rebase leaves the head unchanged keeps its approvals and uses a separate bounded wait instead of spending conflict rounds. Amended by [334-conflict-fix-always-merges-main](../334-conflict-fix-always-merges-main/spec.md) AC-1: every conflict's fix input asks for a merge of origin/main and forbids a rebase, whether or not the branch already holds a merge of main. Amended 2026-11-22 by the maintainer's direction ("The merge conflict resolution should really just guard against a very strange scenario where there is a ton of stuff merging before the work in question gets a chance to merge [...] we could have a cap just in case but it could be something like 20."): every conflict round (a conflict fix that returns a new head,
   one that returns the head unchanged, and a conflict found gone, AC-4) adds one
   to the PR's `conflictRounds` and never to `fixes`. The unchanged head is no
   longer a failed fix: the conflict fix runs again with the retry input below,
@@ -98,7 +98,7 @@ mocked GitHub API, as in the worktree and driver tests.
   origin/main, and says that a branch already holding a merge of main takes
   another merge, not a rebase. An unchanged head with no
   conflict pending is an ordinary fix, as a fix may be told to change nothing.
-- AC-4. **No agent is told about a conflict that is gone.** Given a fix about
+- AC-4. Amended by [355-kept-commits-reach-the-pull-request](../355-kept-commits-reach-the-pull-request/spec.md) AC-1 to AC-3: when the worktree's head is ahead of the PR's remote head or of the head the claim records, the driver pushes what origin does not hold and, with no owed work, judges the head as a fix result instead of raising `conflict_gone`. **No agent is told about a conflict that is gone.** Given a fix about
   to run with `conflictPending` and no held work on the PR's branch, then the
   driver runs `rebaseOntoMain` after the sync. A conflict leaves the worktree as
   it was and the fix runs (001 C1). Otherwise any rebase it made is reset, `{

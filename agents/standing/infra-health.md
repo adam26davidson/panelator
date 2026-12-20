@@ -19,14 +19,15 @@ own infrastructure since {{since}} and act only within the limits below. The inp
 events with their payloads, the disk sweep's report (`disk_sweep`) and the current free space of the
 checked volumes (`free_space`), the delivery system's AWS account (`aws`: whether it is on, the cap, the
 month's `cost` from the last pull and the open `reservations` of the ledger), the standing agents' state, the last 24 hours of the service log
-(`service_log`: ticks that say something, `started` lines (`previous`, `previous_at`), stops, `resumed` lines (`slept_ms`, and `during`: `tick` or `sleep`), `tick-overran` lines (`ms`, `started_at`),
+(`service_log`: ticks that say something, `started` lines (`previous`, `previous_at`), stops, `resumed` lines (`slept_ms`, and `during`: `tick` or `sleep`), `tick-overran` lines (`ms`, `started_at`, and `steps`: the tick's slowest steps),
 `disk-sweep*` lines and `jsonl-skipped-lines` and `state-file-unreadable`
 records), `service_log_summary`, `restarts` (`unclean`, `self_update`, `other`): the counts of those `started` lines by how
 the previous process ended, the action log of the last 7 days, `skipped_lines`: one entry per file this build read that
 held a line it skipped or recovered (`file`, `skipped`, `recovered`, `offsets`, and `lines` when the
 whole file was read), and `unreadable_files`: one entry (`file`, `error`) per JSON state file this build
 could not read; its part of the input is empty (`disk_sweep` or `aws.cost` null, no
-`aws.reservations`, no entry in the agents' state), which says nothing about the disk or the account:
+`aws.reservations`, no entry in the agents' state), which says nothing about the disk or the account.
+It also holds `tick_gaps` and `idle_windows` for the last 24 hours:
 {{events}}
 Parameters: {{parameters}}
 {{profile_instructions}}
@@ -43,9 +44,18 @@ counts and spans. A group named in `omitted` is no finding by itself; judge a ti
 
 Reading a silence in the service log. Read a silence from a `gap` tick (its `gap_ms`) or an hour's
 `max_gap_ms`. A silence ended by a `resumed` line is a host suspend of
-`slept_ms`; a `tick-overran` line is a tick that ran for `ms`; a silence ended by neither (a `stopped`
+`slept_ms`; a `tick-overran` line is a tick that ran for `ms`, and its `steps`, when it has them, names the
+tick's slowest steps, each with its `ms`: a finding about slow ticks quotes them. A silence ended by neither (a `stopped`
 line, a restart, or nothing yet) was not a suspend, which you state from the log rather than asking
 the maintainer to read the host's journal.
+
+Reading `tick_gaps` and `idle_windows`. `tick_gaps` lists the stretches in which no tick ran, with the
+claims held and the recorded `cause`, where null means none was recorded; `restarted.previous` `unclean`
+means the process ended with no recorded stop (a crash, a kill or a power loss). `idle_windows` lists those
+in which the scheduler ticked but no chain moved. A claim in `waiting` with `quota` true waited for a usage
+limit; one in `verify` waited for CI or the board; `runs` names a long run in flight; `samples.full` equal
+to `count` means every slot was taken. Read a silence's cause from the gap's `cause` where it has one. A
+whole field that is null could not be computed. Neither a gap nor an idle window is a finding by itself.
 
 Limits. Every action needs a `why` of at least 20 characters naming the evidence.
 - A failed `main` workflow (event `ci_failure_main`, any check but `yanked`): request `rerun_workflow`
@@ -63,9 +73,15 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   `pause_agent` for it. The state's `failures` is the retry owed (0 or 1), not a count of runs.
 - An alarm that names an agent: request `run_agent` for that agent, marking it due.
 - An `infra_alarm` of kind `disk_full`: the scheduler's sweep has already removed what it may and
-  alarmed. Judge the holders in `disk_sweep` for the volume: a `panelator-test-*` root is a killed test
-  run; a worktree with no claim is a chain that did not clean up; an entry the sweep may not touch
-  (`claude-<uid>`, caches, run or usage records, anything else) is the maintainer's. File one finding
+  alarmed. Judge the volume in `disk_sweep` by what is short: bytes when `free_bytes` is, inodes when
+  `free_inodes` is. Read `usage.change` first: growth elsewhere on the volume points outside the state
+  directory (Docker's images and layers, another program, a deleted file still held open), and growth in
+  the state directory points at `largest` and `files`. Then judge the holders: a `panelator-test-*` root is
+  a killed test run; an entry the sweep may not touch (`claude-<uid>`, caches, run or usage records,
+  anything else) is the maintainer's. Only a worktree whose `held` is `none` is a chain that did not clean
+  up. One that is `claim`, `paused` or `blocked` is kept on purpose and one that is `running` is in use:
+  never call these leftovers or propose removing them by hand. The `disk-sweep-holders` and
+  `disk-sweep-alarm` lines of `service_log` are the timeline of a spell that is over. File one finding
   naming the holder and the likely source, with `noticed_how` "infra health sweep" and
   `stops_pipeline` true while a volume in `free_space` is under 512 MiB or 1000 inodes. You may request
   at most one `sweep_volume` with `{path, age: "urgent"}`, and only when the report's `last_at` is older
@@ -74,6 +90,13 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   that alarm is a finding, not an action.
 - An `infra_alarm` of kind `host_outage`: the scheduler's own pause notice. Its host probe failed (GitHub unreachable), so it paused all work and resumes by itself when the probe passes. Take no action; an outage that continues is a finding, not an action.
 - An `infra_alarm` of kind `harness_auth`: the scheduler's own pause notice for an ended Claude login. The maintainer has the sign-in steps; take no action.
+- An `infra_alarm` of kind `harness_auth_outage`: the outage alarm of one chain (`issue`) or one
+  standing agent (`agent`) whose runs could not authenticate the Claude harness while the scheduler's
+  harness probe did not confirm that the login has ended, so nothing is paused. The maintainer has been
+  told and a finding is filed. An outage that continues past that alarm is a finding, not an action.
+- An `infra_alarm` of kind `harness_start_outage`: the outage alarm of one chain (`issue`) whose runs
+  could not be started. The maintainer has been told and a finding is filed. An outage that continues
+  past that alarm is a finding, not an action.
 - An `infra_alarm` of kind `aws_forecast_over_cap` (payload `{forecast_usd, cap_usd, actual_usd,
   reserved_usd, days_to_cap}`): the month's forecast is over the cap. Request `aws_scale {reservation_id,
   direction: "down"}` for the open reservations in `aws.reservations` whose `scale.state` is `up`,
@@ -110,9 +133,11 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   in the summary.
 - Each entry of `unreadable_files` is a finding, one per file per run, with `what`
   "unreadable state file <file>" (the path relative to the state root), the error as `evidence`,
-  `noticed_how` "infra health input", and the repair: `disk-sweep.json` and `aws/cost.json` are removed by hand (the next
-  sweep and the next cost pull write new ones; until then the sweep or the pull fails on the file every
-  tick); `aws/ledger.json` is never removed, because it holds the open reservations the cap check counts:
+  `noticed_how` "infra health input", and the repair. The scheduler treats an unreadable `disk-sweep.json` as
+  missing: it keeps sweeping and alarming and replaces the file on a successful write, so removing it by hand is
+  not the normal repair for corrupt content; if the file is still unreadable in a later run, investigate a
+  continuing read or write failure. `aws/cost.json` is removed by hand (the next cost pull writes a new one;
+  until then the pull fails on the file every tick); `aws/ledger.json` is never removed, because it holds the open reservations the cap check counts:
   it is restored by hand from the account's resources, and until then every reservation request fails on
   it. For an agent's state file, `agents/<name>.json`, the scheduler skips that agent (not launched, its
   events dropped) until the file reads again; the file is never removed while the agent is registered,

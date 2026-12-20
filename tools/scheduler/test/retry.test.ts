@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterFallback, promptTooLong, retryDecision } from "../src/runner/retry.ts";
+import { afterFallback, costBoundReached, promptTooLong, retryDecision } from "../src/runner/retry.ts";
 import type { StageDefinition } from "../src/types.ts";
 
 const base: StageDefinition = {
@@ -13,9 +13,12 @@ describe("retryDecision (AC-25)", () => {
     expect(retryDecision(base, j429, 0.5, 1)).toEqual({ kind: "fallback", model: "openai/gpt-6.1-sol", harness: "pi" });
     expect(retryDecision({ ...base, fallback: "claude-opus-5-5" }, j429, 0.5, 1)).toEqual({ kind: "fallback", model: "claude-opus-5-5", harness: "claude" });
   });
-  it("does nothing above the cost limit, without a fallback, or on other failures", () => {
-    expect(retryDecision(base, j429, 1.5, 1)).toEqual({ kind: "none" });
-    expect(retryDecision({ ...base, fallback: undefined }, j429, 0, 1)).toEqual({ kind: "none" });
+  it("relaunches above the cost limit and postpones without a fallback (spec 344 AC-4)", () => {
+    expect(retryDecision(base, j429, 1.5, 1)).toEqual({ kind: "relaunch", model: "openai/gpt-6.1-sol" });
+    expect(retryDecision(base, j429, 1, 1)).toMatchObject({ kind: "fallback" });
+    expect(retryDecision({ ...base, fallback: undefined }, j429, 0, 1)).toEqual({ kind: "postpone" });
+  });
+  it("does nothing on other failures", () => {
     expect(retryDecision(base, { ...j429, apiErrorStatus: 500 }, 0, 1)).toEqual({ kind: "none" });
     expect(retryDecision(base, { ...j429, outcome: "timeout" }, 0, 1)).toEqual({ kind: "none" });
   });
@@ -49,11 +52,11 @@ describe("independent strong-tier stages (AC-26)", () => {
   it("other failures of an independent stage do not fall back", () => {
     expect(retryDecision(check, { ...j429, apiErrorStatus: 500 }, 0, 1)).toEqual({ kind: "none" });
   });
-  it("afterFallback postpones a strong stage whose fallback run hit 429, and does nothing otherwise", () => {
+  it("afterFallback postpones a stage of either tier whose fallback run hit 429, and does nothing otherwise", () => {
     expect(afterFallback(check, j429)).toEqual({ kind: "postpone" });
     expect(afterFallback(check, { ...j429, apiErrorStatus: 500 })).toEqual({ kind: "none" });
     expect(afterFallback(check, { outcome: "ok", reason: null, apiErrorStatus: null, finalText: "x" })).toEqual({ kind: "none" });
-    expect(afterFallback(base, j429)).toEqual({ kind: "none" });
+    expect(afterFallback(base, { ...j429, outcome: "bounds" })).toEqual({ kind: "none" });
   });
 });
 
@@ -68,5 +71,21 @@ describe("promptTooLong (spec 181 AC-6)", () => {
     expect(promptTooLong(j("failed", "the log said: Prompt is too long"))).toBe(false);
     expect(promptTooLong(j("failed", null))).toBe(false);
     expect(promptTooLong(j("ok", "Prompt is too long"))).toBe(false);
+  });
+});
+
+describe("costBoundReached (spec 325 AC-4)", () => {
+  it.each([
+    ["bounds", "max budget reached", true],
+    ["bounds", "max_turns", false],
+    ["bounds", "max turns reached", false],
+    ["bounds", "max budget reached; io: x", false],
+    ["bounds", null, false],
+    ["timeout", "max budget reached", false],
+    ["failed", "max budget reached", false],
+    ["ok", "max budget reached", false],
+    ["ok", null, false],
+  ] as const)("%s with %s is %s", (outcome, reason, expected) => {
+    expect(costBoundReached({ outcome, reason, apiErrorStatus: null, finalText: null })).toBe(expected);
   });
 });

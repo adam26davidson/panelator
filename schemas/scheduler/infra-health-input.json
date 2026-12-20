@@ -3,6 +3,8 @@
   "$id": "infra-health-input.json",
   "type": "object",
   "properties": {
+    "tick_gaps": { "anyOf": [{ "$ref": "reflection-input.json#/$defs/tick_gaps" }, { "type": "null" }] },
+    "idle_windows": { "anyOf": [{ "$ref": "reflection-input.json#/$defs/idle_windows" }, { "type": "null" }] },
     "since": { "type": ["string", "null"] },
     "events": { "type": "array" },
     "disk_sweep": { "type": ["object", "null"] },
@@ -121,6 +123,6 @@
       }
     }
   },
-  "required": ["since", "events", "disk_sweep", "free_space", "agents", "service_log", "service_log_summary", "restarts", "actions", "aws", "skipped_lines", "unreadable_files"],
+  "required": ["since", "events", "disk_sweep", "free_space", "agents", "service_log", "service_log_summary", "restarts", "actions", "aws", "skipped_lines", "unreadable_files", "tick_gaps", "idle_windows"],
   "additionalProperties": true
 }

@@ -112,7 +112,7 @@ attached after the stack deploys, through one new ledger function.
   `releaseSpend`, nothing is deployed and the command exits non-zero with
   the refusal's reason. Given every part is already held, then nothing is
   reserved (a second deploy keeps the reservations).
-- AC-4. **The earlier reservation is replaced.** Given an open reservation
+- AC-4. Amended by [322-console-deploy-releases-before-launch](../322-console-deploy-releases-before-launch/spec.md) AC-2: the earlier reservation is released only after the stack is read and a `ROLLBACK_COMPLETE` one deleted, just before the launch. **The earlier reservation is replaced.** Given an open reservation
   whose `what` is the earlier layout's `maintainer console (CloudFront,
   Lambda, DynamoDB)` (the constant `EARLIER_CONSOLE_WHAT`, spec 051 AC-7 as
   built), when `console deploy` has reserved all three parts (AC-3), then it

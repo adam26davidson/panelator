@@ -1,8 +1,9 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { defaultConfigPath, loadConfig } from "../src/config.ts";
+import { parse } from "yaml";
+import { defaultConfigPath, loadConfig, repoRoot } from "../src/config.ts";
 
 describe("loadConfig", () => {
   it("reads watched_checks, the empty list when absent, and refuses a non-list or a required name (spec 220 AC-5)", () => {
@@ -183,5 +184,57 @@ describe("loadConfig", () => {
     writeFileSync(p, base + "notify_repeat_hours: 12\n");
     expect(loadConfig(p).notify_repeat_hours).toBe(12);
     expect(loadConfig(p).notify_rate_limit_hours).toBe(4);
+  });
+});
+
+// Spec 291 AC-2: firmware.paths equals the HIL workflow's path filter.
+export function compareHilPaths(configPaths: string[], workflow: unknown): string[] {
+  const out: string[] = [];
+  const on = (workflow as { on?: Record<string, unknown> } | null)?.on;
+  const cfg = new Set(configPaths);
+  for (const trig of ["pull_request", "push"]) {
+    const t = on?.[trig] as { paths?: unknown } | null | undefined;
+    if (t === undefined || t === null || typeof t !== "object") { out.push(`the workflow has no ${trig} trigger`); continue; }
+    if (!Array.isArray(t.paths)) { out.push(`the workflow's on.${trig} has no paths list`); continue; }
+    const wf = new Set(t.paths as string[]);
+    for (const g of wf) if (!cfg.has(g)) out.push(`${g} is missing from firmware.paths of agents/scheduler.yaml (in on.${trig}.paths)`);
+    for (const g of cfg) if (!wf.has(g)) out.push(`${g} is missing from the workflow's on.${trig}.paths (in firmware.paths)`);
+  }
+  return out;
+}
+
+describe("firmware.paths equals the HIL workflow's filter (spec 291 AC-2)", () => {
+  const wfOf = (pr?: string[], push?: string[]) => ({
+    on: { ...(pr ? { pull_request: { paths: pr } } : {}), ...(push ? { push: { paths: push } } : {}) },
+  });
+  const wfFile = (name: string) => parse(readFileSync(join(repoRoot, ".github", "workflows", name), "utf8"));
+  it("holds for the files on disk", () => {
+    const fw = loadConfig(defaultConfigPath).firmware!;
+    expect(compareHilPaths(fw.paths, wfFile(fw.hil_workflow))).toEqual([]);
+  });
+  it("names the glob and the list that lacks it", () => {
+    expect(compareHilPaths(["a/**"], wfOf(["a/**", "b/**"], ["a/**"]))).toEqual([
+      "b/** is missing from firmware.paths of agents/scheduler.yaml (in on.pull_request.paths)",
+    ]);
+    expect(compareHilPaths(["a/**", "c/**"], wfOf(["a/**"], ["a/**", "c/**"]))).toEqual([
+      "c/** is missing from the workflow's on.pull_request.paths (in firmware.paths)",
+    ]);
+  });
+  it("ignores order and duplicates", () => {
+    expect(compareHilPaths(["a", "b"], wfOf(["b", "a", "a"], ["a", "b"]))).toEqual([]);
+  });
+  it("fails without a trigger or without paths", () => {
+    expect(compareHilPaths(["a"], wfOf(undefined, ["a"]))).toHaveLength(1);
+    expect(compareHilPaths(["a"], wfOf(["a"]))).toHaveLength(1);
+    expect(compareHilPaths(["a"], { on: { pull_request: {}, push: { paths: ["a"] } } })).toHaveLength(1);
+    expect(compareHilPaths(["a"], wfOf(["a"], ["a", "b"]))).toHaveLength(1);
+  });
+  it("compares the loader's default when the block has no paths", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cfg-"));
+    const p = join(dir, "s.yaml");
+    writeFileSync(p, "repo: a/b\nmaintainer: a\napp: {bot_login: bot}\nfirmware: {}\n");
+    const fw = loadConfig(p).firmware!;
+    const msgs = compareHilPaths(fw.paths, wfFile("hil.yml")).join("\n");
+    for (const g of ["tools/hil/**", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock"]) expect(msgs).toContain(g);
   });
 });

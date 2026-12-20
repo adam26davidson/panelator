@@ -180,7 +180,10 @@ describe("a tree the driver leaves where it is is named in the run's input (spec
       expect(note).toContain(v.text);
       expect(note).toContain("`b.txt`\n`tools/scheduler/src/aws/a.ts`");
       expect(note).toContain("instead of reporting the file missing");
-      expect(promptOf(w.paths, `7-${stage}-`)).toContain(`Question #1: done\n\n${note}\n\nContinue ${stage} in work mode.`);
+      // Spec 300 AC-7: a resumed review also holds the line naming this run's pr.diff, after the note.
+      const diffPath = inputOf(w.paths, `7-${stage}-`).pr_diff_path;
+      const diffLine = stage === "review" ? `The pull request's diff against its merge base with \`main\`, at its current head, is the file ${diffPath}.\n\n` : "";
+      expect(promptOf(w.paths, `7-${stage}-`)).toContain(`Question #1: done\n\n${note}\n\n${diffLine}Continue ${stage} in work mode.`);
     }, 60_000);
   }
 

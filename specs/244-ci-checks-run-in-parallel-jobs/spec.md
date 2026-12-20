@@ -118,7 +118,7 @@ run instead, so the fix stage still sees the failing command's output.
   pinned by the same commit SHAs). `node-rest` has
   `strategy: { fail-fast: false, matrix: { shard: [1, 2] } }`.
 
-- AC-2. **The two Node jobs.** Given the steps of `node-e2e` and of
+- AC-2. Amended by [299-hil-and-hardware-check-typechecks-run-in-ci](../299-hil-and-hardware-check-typechecks-run-in-ci/spec.md) AC-1: in `node-e2e` two more steps follow the design-stage typecheck, `pnpm -F @panelator/hil typecheck` and `pnpm -F @panelator/hardware-check typecheck`, each with no key but `run` and each exactly once across all jobs, and those two are the job's last steps. **The two Node jobs.** Given the steps of `node-e2e` and of
   `node-rest`, then each begins with these seven steps, in order: checkout;
   `pnpm/action-setup@v4` with no `with.version`; `actions/setup-node@v4`
   with `node-version: 26` and `cache: pnpm`; `pnpm install --frozen-lockfile`;
@@ -139,7 +139,7 @@ run instead, so the fix stage still sees the failing command's output.
   Across all jobs there is exactly one step of each of the three
   typecheck and lint `run`s above.
 
-- AC-3. Amended by [278-web-checks-run-in-their-own-group](../278-web-checks-run-in-their-own-group/spec.md) AC-1: with the variable unset or empty a third project, `web`, runs `web/checks.test.ts` in a group after the other two, and `tools/scheduler/test/helpers/suite-projects.ts` builds the projects of every part. **The suite's parts.** Given `vitest.config.ts` and the
+- AC-3. Amended by [278-web-checks-run-in-their-own-group](../278-web-checks-run-in-their-own-group/spec.md) AC-1: with the variable unset or empty a third project, `web`, runs `web/checks.test.ts` in a group after the other two, no project of any part has a `globalSetup` because the configuration declares it once for all of them, and `tools/scheduler/test/helpers/suite-projects.ts` builds the projects of every part. **The suite's parts.** Given `vitest.config.ts` and the
   environment variable `PANELATOR_TEST_PART`:
   - unset or empty: the configuration is the one on `main` (the projects
     `tests` and `after`, their `include`, `exclude`, `globalSetup` and
@@ -188,7 +188,7 @@ run instead, so the fix stage still sees the failing command's output.
   comment; the `relay-stub` upload with its `with` as on `main`; and
   `backend/compose-smoke.sh` under its comment.
 
-- AC-7. **The firmware host job.** Given the steps of `firmware-host`, then
+- AC-7. Amended by [318-firmware-format-version-pinned](../318-firmware-format-version-pinned/spec.md) AC-3: the clang-tool setup step installs the shared exact PyPI formatter pin in an isolated environment with PATH precedence while retaining clang-tidy availability and the existing step order and names. **The firmware host job.** Given the steps of `firmware-host`, then
   they are, in order: checkout; `rustup toolchain install` (the host checks
   run `cargo run -p panelator-assemble-fixtures`); the Cargo cache of AC-9;
   the step named `Install the clang tools when missing` with its `run` as on

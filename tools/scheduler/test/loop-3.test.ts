@@ -89,6 +89,60 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     expect(t.notifications.filter((n) => n.gate === "chain_error")).toEqual([]);
   }, 60_000);
 
+  const authFailed = () => Object.assign(new Error("the Claude harness could not authenticate"), { code: "HARNESS_AUTH" });
+  const overTwoHours = async (t: Awaited<ReturnType<typeof outageSetup>>) => {
+    for (let i = 0; i < 12; i++) {
+      await t.s.tick();
+      await settled(t.s);
+      t.advance(1800);
+    }
+  };
+  const alarmOf = (t: Awaited<ReturnType<typeof outageSetup>>) => ({
+    findings: readFileSync(t.paths.findingsQueue, "utf8").trim().split("\n").map((l) => JSON.parse(l)),
+    notifications: t.notifications.filter((n) => n.gate === "infra"),
+    events: t.events.filter((e) => e.event === "infra_alarm"),
+    logs: serviceRecords(t.paths).filter((r) => r.kind === "transient-outage-alarm"),
+  });
+
+  it("names the harness login in the one alarm of a claim that could not authenticate for two hours (spec 311 AC-1)", async () => {
+    const t = await outageSetup(async () => { throw authFailed(); });
+    await overTwoHours(t);
+    expect((await t.claim()).outage).toMatchObject({ count: 12, alarmed: true });
+    const { findings, notifications, events, logs } = alarmOf(t);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].finding).toMatchObject({ what: "harness login failure blocks the chain", where: "issue #7, stage implement", noticed_how: "scheduler transient error" });
+    expect(findings[0].finding.evidence).toContain("(HARNESS_AUTH)");
+    expect(findings[0].finding).not.toHaveProperty("stops_pipeline");
+    expect(notifications).toEqual([expect.objectContaining({ issue: 7, gate: "infra", label: "", text: "Issue #7: the chain has been blocked for 2 h; its last run could not authenticate the Claude harness (HARNESS_AUTH). The scheduler's own check did not find that the login has ended, so it is not paused and keeps retrying. To check the login, run `claude auth status` on the laptop as the user the scheduler runs as. Last error: the Claude harness could not authenticate" })]);
+    expect(notifications[0].text).toContain("could not authenticate the Claude harness");
+    expect(notifications[0].text).toContain("claude auth status");
+    expect(notifications[0].text).not.toContain("network");
+    expect(events).toEqual([{ event: "infra_alarm", payload: { kind: "harness_auth_outage", issue: 7, since: "2026-10-12T12:00:00.000Z", failures: 5, cause: "HARNESS_AUTH" } }]);
+    expect(logs).toEqual([expect.objectContaining({ issue: 7, since: "2026-10-12T12:00:00.000Z", failures: 5, cause: "HARNESS_AUTH" })]);
+  }, 60_000);
+
+  it("names the login when an outage begun on EAI_AGAIN is due its alarm on HARNESS_AUTH (spec 311 AC-3)", async () => {
+    let calls = 0;
+    const t = await outageSetup(async () => { throw calls++ === 0 ? dns() : authFailed(); });
+    await overTwoHours(t);
+    const { findings, notifications, events } = alarmOf(t);
+    expect(findings.map((f) => f.finding.what)).toEqual(["harness login failure blocks the chain"]);
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0].text).toContain("could not authenticate the Claude harness");
+    expect(events).toEqual([{ event: "infra_alarm", payload: expect.objectContaining({ kind: "harness_auth_outage", cause: "HARNESS_AUTH" }) }]);
+  }, 60_000);
+
+  it("keeps the network wording when an outage begun on HARNESS_AUTH is due its alarm on EAI_AGAIN (spec 311 AC-3)", async () => {
+    let calls = 0;
+    const t = await outageSetup(async () => { throw calls++ === 0 ? authFailed() : dns(); });
+    await overTwoHours(t);
+    const { findings, notifications, events } = alarmOf(t);
+    expect(findings.map((f) => f.finding.what)).toEqual(["network outage blocks the chain"]);
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0].text).toContain("the scheduler has failed on a transient network error for 2 h (EAI_AGAIN)");
+    expect(events).toEqual([{ event: "infra_alarm", payload: expect.objectContaining({ kind: "network_outage", cause: "EAI_AGAIN" }) }]);
+  }, 60_000);
+
   const diskFull = () => Object.assign(new Error("host space low: /tmp has 100 MiB free and 5000 free inodes (floor 512 MiB, 1000 inodes)"), { code: "ENOSPC" });
 
   it("alarms on the first ENOSPC failure under kind disk_full, and raises nothing more for the same outage (spec 059 AC-4)", async () => {
@@ -162,7 +216,7 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     expect(serviceRecords(t.paths).filter((r) => r.kind === "chain-error")).toHaveLength(1);
     const ledger = JSON.parse(readFileSync(join(t.paths.escalations, "7.json"), "utf8"));
     expect(ledger.chainErrors).toBe(1);
-    expect(ledger.history.at(-1)).toBe(`chain error in verify (counted): ${LAST}`);
+    expect(ledger.history.at(-1)).toBe(`chain error in implement (counted): ${LAST}`);
     // Claimed again: the release past the ceiling is not forgiven, so the next one abandons the issue.
     open = true;
     const reclaim = await t.s.tick();
@@ -191,6 +245,43 @@ describe("Scheduler.tick: transient failures (spec 015)", () => {
     expect(queued[0].what).toBe("pending work keeps failing: EAI_AGAIN");
     expect(queued[0].evidence.startsWith("outage past ceiling: ")).toBe(true);
     expect(await t.claim()).toBeTruthy();
+  }, 60_000);
+
+  const unstarted = (code: string) => Object.assign(new Error(`run r did not start: spawn: spawn ${code}`), { code, neverStarted: true });
+
+  it.each([
+    ["HARNESS_START", "a harness that does not start blocks the chain", "harness_start_outage"],
+    ["ENOSPC", "disk space blocks the chain", "disk_full"],
+  ])("never counts runs that never started (%s) past the ceiling, and alarms once (spec 344 AC-7)", async (code, what, kind) => {
+    let error: Error = unstarted(code);
+    const t = await outageSetup(async () => { throw error; });
+    const c0 = await t.claim();
+    const since = new Date(t.deps.now().getTime() - 25 * 3600_000).toISOString();
+    const recorded = { past_ceiling: { since, failures: 2 }, ceiling: true };
+    await writeClaim(t.paths, { ...c0, outage: { since, count: 40, last: "x", retry_at: since, alarmed: false, ...recorded } });
+    for (let i = 0; i < 6; i++) {
+      expect((await t.s.tick()).released).toEqual([]);
+      await settled(t.s);
+      const c = await t.claim();
+      expect(c.state.chainFailures).toBeNull();
+      expect(c.outage).toMatchObject({ count: 41 + i, ...recorded });
+      t.advance(1800);
+    }
+    expect(existsSync(join(t.paths.escalations, "7.json"))).toBe(false);
+    const { findings, notifications, events } = alarmOf(t);
+    expect(findings.map((f) => f.finding.what)).toEqual([what]);
+    expect(notifications).toHaveLength(1);
+    if (code === "HARNESS_START") {
+      expect(notifications[0].text).toContain("runs have not started for 25 h");
+      expect(notifications[0].text).toContain("spawn: spawn HARNESS_START");
+      expect(notifications[0].text).not.toContain("network");
+    }
+    expect(events).toEqual([{ event: "infra_alarm", payload: expect.objectContaining({ kind }) }]);
+    // A run that did start and failed, in the same outage, is judged by the ceiling as before.
+    error = dns();
+    await t.s.tick();
+    await settled(t.s);
+    expect((await t.claim()).state.chainFailures?.count).toBe(1);
   }, 60_000);
 
   describe("alerts reach the chat (spec 102 AC-3, AC-4)", () => {

@@ -186,7 +186,7 @@ unchanged to the event.
   then the event carries no `timeout` key. The postponed, transient,
   host-refused and harness-auth paths are unchanged and carry no `timeout`.
   The event type in `chain/types.ts` gains `timeout?: true`.
-- AC-6. **Conflict rounds stay off the fix bound.** No change is made, and
+- AC-6. Amended by [352-unchanged-head-merge-refusals](../352-unchanged-head-merge-refusals/spec.md) AC-2 to AC-4: only the refused-merge path with a clean unmoved rebase leaves the conflict budget for a separate bounded wait, and its route and termination tests change accordingly. **Conflict rounds stay off the fix bound.** No change is made, and
   the existing tests still pass. Given a rebase conflict on a PR, the fix that
   resolves it, an unchanged-head or failed conflict fix, `conflict_gone`, the
   owed-work run after it and a PR reported not mergeable each spend a conflict

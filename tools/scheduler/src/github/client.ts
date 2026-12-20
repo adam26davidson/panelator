@@ -1,11 +1,22 @@
 import type { Octokit } from "octokit";
 import type { IssueData, LabelEvent } from "../types.ts";
-import type { CheckRun, CheckSummary, HilCheckRun, Release, IssueComment, CommentAsItStands, IssueState, PullRequestInfo, ClosedPullRequest } from "./types.ts";
+import type { CheckRun, CheckSummary, HilCheckRun, WorkflowRun, Release, IssueComment, CommentAsItStands, IssueState, PullRequestInfo, ClosedPullRequest, CommitPullRequest } from "./types.ts";
 import { cleanJobLog } from "./job-log.ts";
 
 type Rec = Record<string, unknown>;
 const toComment = (c: Rec): IssueComment => ({ id: Number(c.id), author: String(rec(c.user).login ?? ""), at: String(c.created_at), body: String(c.body ?? "") });
 const rec = (x: unknown): Rec => (typeof x === "object" && x !== null ? (x as Rec) : {});
+/** Spec 297: the entries of a list of open pull requests whose author's login is, whole and exactly, one of `authors`. */
+const countedPrs = (prs: Rec[], authors: string[]): Rec[] => prs.filter((pr) => {
+  const login = rec(pr.user).login;
+  return typeof login === "string" && login !== "" && authors.includes(login);
+});
+/** Spec 297 AC-1: the entry's head repository is present and is the base repository (by id). */
+const inRepo = (pr: Rec): boolean => {
+  const head = rec(rec(pr.head).repo).id;
+  const base = rec(rec(pr.base).repo).id;
+  return head !== undefined && head !== null && head === base;
+};
 
 export class GitHubClient {
   readonly octokit: Octokit;
@@ -28,8 +39,12 @@ export class GitHubClient {
   }
 
   /** Full pagination, PRs dropped, count asserted against the GraphQL total (process-spec 6.4). */
+  /**
+   * The open issues without their label events (spec 343 AC-1): a timeline per open issue made every listing take
+   * minutes. The shortlist reads `labelEvents(n)` itself, only for the issues whose events decide something.
+   */
   async listOpenIssues(): Promise<IssueData[]> {
-    return this.listIssues({ state: "open" });
+    return this.listIssues({ state: "open", labelEvents: false });
   }
 
   /** The repository's issues in the given state(s), listed as listOpenIssues does (spec 031 AC-3). `labelEvents: false` skips the timeline call per issue, for callers that do not read it. */
@@ -146,9 +161,9 @@ export class GitHubClient {
     return (data as { number: number }[]).map((p) => p.number);
   }
 
-  /** Spec 065: every open pull request with the files it adds; any read error propagates. */
-  async openPullRequestsAddedFiles(): Promise<{ number: number; added: string[] }[]> {
-    const prs = (await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "open", per_page: 100 })) as Rec[];
+  /** Spec 065, spec 297 AC-1: every open pull request opened by one of `authors` with the files it adds; any read error propagates. */
+  async openPullRequestsAddedFiles(authors: string[]): Promise<{ number: number; added: string[] }[]> {
+    const prs = countedPrs((await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "open", per_page: 100 })) as Rec[], authors);
     const out: { number: number; added: string[] }[] = [];
     for (const pr of prs) {
       const files = (await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", { ...this.base, pull_number: Number(pr.number), per_page: 100 })) as Rec[];
@@ -215,6 +230,12 @@ export class GitHubClient {
     };
   }
 
+  /** Spec 341 AC-6: whether the issue is open, in one read; unlike `issue`, no timeline. An unreadable issue throws. */
+  async isIssueOpen(n: number): Promise<boolean> {
+    const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}", { ...this.base, issue_number: n });
+    return (data as Rec).state !== "closed";
+  }
+
   async issueLabels(issue: number): Promise<string[]> {
     const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}", { ...this.base, issue_number: issue });
     return (data.labels as unknown[]).map((l) => (typeof l === "string" ? l : String(rec(l).name)));
@@ -234,6 +255,15 @@ export class GitHubClient {
   async closedPullRequests(base: string): Promise<ClosedPullRequest[]> {
     const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "closed", base, sort: "updated", direction: "desc", per_page: 100 });
     return data.map((p) => ({ number: p.number, head_ref: p.head.ref, body: String(p.body ?? ""), merged_at: p.merged_at ? String(p.merged_at) : null }));
+  }
+
+  /** Spec 345 AC-6: every pull request associated with a commit, all pages. */
+  async commitPullRequests(sha: string): Promise<CommitPullRequest[]> {
+    const raw = (await this.octokit.paginate("GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls", { ...this.base, commit_sha: sha, per_page: 100 })) as Rec[];
+    return raw.map((p) => ({
+      number: Number(p.number), merged: Boolean(p.merged_at), head_ref: String(rec(p.head).ref ?? ""), body: String(p.body ?? ""),
+      labels: ((p.labels as unknown[] | undefined) ?? []).map((l) => (typeof l === "string" ? l : String(rec(l).name))),
+    }));
   }
 
   /** `required` empty means every check run on the sha must succeed; a required name not yet reported is pending. */
@@ -267,6 +297,27 @@ export class GitHubClient {
     }));
   }
 
+  /** Spec 290 AC-1: every run of the workflow file, all pages, with no search filter; the caller selects locally. A 404 (no such workflow yet) is an empty history. */
+  async workflowRuns(workflow: string): Promise<WorkflowRun[]> {
+    let raw: Rec[];
+    try {
+      raw = (await this.octokit.paginate("GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs", { ...this.base, workflow_id: workflow, per_page: 100 })) as unknown as Rec[];
+    } catch (e) {
+      if ((e as { status?: number }).status === 404) return [];
+      throw e;
+    }
+    const seen = new Map<number, WorkflowRun>();
+    for (const r of raw) {
+      const id = Number(r.id);
+      if (seen.has(id)) continue;
+      seen.set(id, {
+        id, head_sha: String(r.head_sha), head_branch: r.head_branch == null ? null : String(r.head_branch), event: String(r.event), status: String(r.status),
+        run_attempt: Number(r.run_attempt ?? 1), run_started_at: String(r.run_started_at ?? r.created_at ?? ""), updated_at: String(r.updated_at ?? ""),
+      });
+    }
+    return [...seen.values()];
+  }
+
   async listReleases(): Promise<Release[]> {
     const raw = (await this.octokit.paginate("GET /repos/{owner}/{repo}/releases", { ...this.base, per_page: 100 })) as Rec[];
     return raw.map((r) => ({ tag_name: String(r.tag_name), prerelease: Boolean(r.prerelease), draft: Boolean(r.draft), published_at: r.published_at ? String(r.published_at) : null }));
@@ -286,13 +337,13 @@ export class GitHubClient {
     await this.octokit.request("PATCH /repos/{owner}/{repo}/releases/{release_id}", { ...this.base, release_id: data.id, prerelease, request: { retries: 0 } });
   }
 
-  /** Spec 070 AC-5: every open pull request with its head branch and all its files. */
-  async openPullRequestsFiles(): Promise<{ number: number; head_ref: string; files: string[] }[]> {
-    const prs = (await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "open", per_page: 100 })) as Rec[];
-    const out: { number: number; head_ref: string; files: string[] }[] = [];
+  /** Spec 070 AC-5, spec 297 AC-1: every open pull request opened by one of `authors` with its head branch, all its files and whether its head is a branch of this repository. */
+  async openPullRequestsFiles(authors: string[]): Promise<{ number: number; head_ref: string; files: string[]; in_repo: boolean }[]> {
+    const prs = countedPrs((await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "open", per_page: 100 })) as Rec[], authors);
+    const out: { number: number; head_ref: string; files: string[]; in_repo: boolean }[] = [];
     for (const pr of prs) {
       const files = (await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", { ...this.base, pull_number: Number(pr.number), per_page: 100 })) as Rec[];
-      out.push({ number: Number(pr.number), head_ref: String(rec(pr.head).ref ?? ""), files: files.map((f) => String(f.filename)) });
+      out.push({ number: Number(pr.number), head_ref: String(rec(pr.head).ref ?? ""), files: files.map((f) => String(f.filename)), in_repo: inRepo(pr) });
     }
     return out;
   }

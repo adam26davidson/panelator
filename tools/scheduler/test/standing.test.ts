@@ -37,6 +37,14 @@ it('the filer prompt carries the stops_pipeline rule and input name (spec 063 AC
  const text=readFileSync(join(agentsDir,'standing','findings-filer.md'),'utf8');
  expect(text).toContain('issue.stops_pipeline');expect(text).toContain('stops every run or every PR');expect(text).toContain('stops_pipeline_label');
 });
+it('the meta prompt works from the overview and keeps its bounds and questions (spec 325 AC-3)',()=>{
+ const def=loadRegistry(join(agentsDir,'standing'),EVENT_NAMES,registryActionsCheck(join(agentsDir,'actions.yaml')))['meta-reflection']!;
+ expect(def).toMatchObject({model:'claude-fable-5-2',tier:'strong',trigger:{schedule:'30d'},actions:[],bounds:{timeout_min:45,max_turns:80,max_cost_usd:8}});
+ const prompt=def.prompt.replace(/\s+/g,' ');
+ for(const part of ['meta-reflection-overview-v1','`manifest`','read the current metrics and your own previous plan','Do not bulk-read every evidence file','never evidence that the omitted work, questions or data do not exist','state the limitation and defer the item','small actionable plan',
+  'does each metric still track the charter goal','learned the metric','lead to merged changes','gaps, tiny n, missing events','prompt or cadence wrong','Ranking of plan items','## Rationale','Take no direct actions','never post to GitHub'])expect(prompt).toContain(part);
+ expect(def.prompt).not.toContain('{{parameters}}');
+});
 describe('trigger.min_events (spec 028 AC-4)', () => {
   const withTrigger = (t: string) => text.replace('trigger: {schedule: 1d, events: [merge]}', `trigger: ${t}`);
   const load = (s: string) => { const dir = mkdtempSync(join(tmpdir(), 'registry-')); writeFileSync(join(dir, 'test.md'), s); return loadRegistry(dir, ['merge'], []); };
@@ -238,6 +246,11 @@ describe('the reflection agents (spec 028 AC-1 to AC-3)', () => {
     expect(r['charter-reflection']).toMatchObject({ trigger: { schedule: '7d' }, bounds, actions: ['set_parameter', 'pause_agent', 'resume_agent', 'run_agent'] });
     expect(r['meta-reflection']).toMatchObject({ trigger: { schedule: '30d' }, bounds, actions: [] });
   });
+  it('the charter prompt judges the console from the input (spec 324 AC-5)', () => {
+    const body = r['charter-reflection']!.prompt.replace(/\s+/g, ' ');
+    expect(body).not.toContain('does not exist');
+    for (const w of ['console_available', '`console`', '`url`', 'deployed_commit', 'main_commit', 'behind_main', 'last_check_at', 'last_check_ok', 'tests included', 'no client id', 'failed check', 'existing_issue', '`parameters`']) expect(body).toContain(w);
+  });
   it('every prompt renders and forbids posting to GitHub', () => {
     for (const n of ['delivery-reflection', 'charter-reflection', 'meta-reflection']) {
       const out = renderStandingPrompt(r[n]!.prompt, { agent: n, events: '{}', parameters: '{}', profile_instructions: '', since: 'x', result_path: '/r.json' });
@@ -306,6 +319,76 @@ describe('a prompt that is too long is not retried, and failed runs are counted 
  },30000);
 });
 
+describe('a run that reached its cost bound is not retried (spec 325 AC-4, AC-5)',()=>{
+ const AGENT='operator';
+ type End={outcome:'bounds'|'timeout'|'failed'|'ok';reason:string|null};
+ const SPENT:End={outcome:'bounds',reason:'max budget reached'};
+ /** Only `operator` runs; its Nth run is judged `ends[N]` (the script's own judgement when absent). */
+ async function world(results:Scripted[],ends:(End|undefined)[],cost:number|null=14.42){
+  const w=await standingWorld({[AGENT]:results});
+  const logs:Record<string,unknown>[]=[];w.deps.log=r=>{logs.push(r as Record<string,unknown>);};
+  let n=0;
+  w.deps.adapterFor=()=>({...w.adapter,
+   judge:(e:unknown[],exit:number|null,t:boolean)=>{const end=ends[n++];return end?{...end,apiErrorStatus:null,finalText:null}:w.adapter.judge(e,exit,t);},
+   usage:(e:unknown[])=>({...w.adapter.usage(e),cost_usd:cost}),
+  });
+  for(const name of Object.keys(w.registry).filter(n=>n!==AGENT))await writeAgentState(w.paths,name,{...(await readAgentState(w.paths,name))!,paused:true,paused_by:'maintainer'});
+  const state=async()=>(await readAgentState(w.paths,AGENT))!;
+  const tick=async()=>{await w.scheduler.tick();for(let i=0;i<1000&&w.scheduler.active;i++)await new Promise(r=>setTimeout(r,25));};
+  const runs=()=>w.adapter.runs.filter(r=>r.stage===AGENT);
+  const recorded=async()=>(await readJsonLines<{kind:string;run_id:string;payload:{outcome:string;error?:string}}>(join(w.paths.events,'2026-10.jsonl'))).filter(e=>e.kind==='agent.run');
+  const findings=async()=>(await readJsonLines<{finding:Record<string,string>}>(w.paths.findingsQueue)).map(f=>f.finding);
+  const usage=()=>readdirSync(w.paths.usage).map(f=>JSON.parse(readFileSync(join(w.paths.usage,f),'utf8')));
+  return {w,logs,state,tick,runs,recorded,findings,usage};
+ }
+ const event={event:'merge',payload:{},at:'2026-10-01T00:00:00.000Z'};
+ const later={event:'merge',payload:{n:2},at:'2026-10-01T02:00:00.000Z'};
+ const valid={summary:'must not be applied',findings:[{what:'applied',where:'a',evidence:'b',noticed_how:'c'}]};
+ it.each([[0,14.42],[1,14.42],[0,null],[1,null]])('with failures at %i and cost %s: one launch, one finding, one notification',async(failures,cost)=>{
+  let arrive=async()=>{};
+  const t=await world([()=>{void arrive();return valid;},{summary:'never'}],[SPENT],cost);
+  await writeAgentState(t.w.paths,AGENT,{...(await t.state()),failures,failed_runs:2,pending_events:[event]});
+  // An event delivered while the attempt runs (written before the adapter returns) stays pending.
+  const file=join(t.w.paths.agents,`${AGENT}.json`);
+  arrive=async()=>{const s=JSON.parse(readFileSync(file,'utf8'));writeFileSync(file,JSON.stringify({...s,pending_events:[...s.pending_events,later]}));};
+  t.w.setNow(new Date('2026-10-01T02:00:00Z'));
+  await t.tick();
+  expect(t.runs()).toHaveLength(1);
+  const [run]=await t.recorded();
+  expect(run!.payload).toMatchObject({outcome:'failed',error:'max budget reached'});
+  expect(t.usage()).toMatchObject([{outcome:'bounds',cost_usd:cost}]);
+  const state=await t.state();
+  expect(state).toMatchObject({failures:0,failed_runs:3,pending_events:[later],next_run:'2026-10-01T03:00:00.000Z',last_run:{outcome:'failed',at:'2026-10-01T02:00:00.000Z'}});
+  expect(state.running).toBeUndefined();
+  const id=t.usage()[0].run_id;
+  const spent=`run_id ${id}; configured max_cost_usd ${t.w.registry[AGENT]!.bounds.max_cost_usd}; reported cost_usd ${cost??'unknown'}`;
+  expect(t.logs.filter(l=>l.kind==='standing-no-retry')).toEqual([{kind:'standing-no-retry',agent:AGENT,reason:'max budget reached',run_id:id,max_cost_usd:t.w.registry[AGENT]!.bounds.max_cost_usd,cost_usd:cost}]);
+  expect(await t.findings()).toEqual([{what:'standing agent operator failed without retry: max budget reached',where:'agents/standing/operator.md',evidence:`max budget reached; ${spent}`,noticed_how:'standing run cost bound'}]);
+  expect(t.w.notifications).toEqual([expect.objectContaining({issue:0,gate:'standing',label:'operator:failed:max budget reached',text:`Standing agent operator failed without retry: max budget reached (${spent})`})]);
+  // Without a new event, an ordinary tick before the next schedule launches nothing.
+  await writeAgentState(t.w.paths,AGENT,{...state,pending_events:[]});
+  t.w.setNow(new Date('2026-10-01T02:59:00Z'));await t.tick();
+  expect(t.runs()).toHaveLength(1);
+ },30000);
+ it.each<[string,End]>([
+  ['the turn bound',{outcome:'bounds',reason:'max_turns'}],['a timeout',{outcome:'timeout',reason:'max budget reached'}],['another failure',{outcome:'failed',reason:'max budget reached'}],
+ ])('%s is retried as before',async(_name,end)=>{
+  const t=await world([{summary:'x'},{summary:'all well'}],[end]);
+  t.w.setNow(new Date('2026-10-01T02:00:00Z'));await t.tick();
+  expect(await t.state()).toMatchObject({failures:1,last_run:null});
+  expect(t.logs.filter(l=>l.kind==='standing-no-retry')).toEqual([]);
+  await t.tick();
+  expect(t.runs()).toHaveLength(2);
+  expect(await t.state()).toMatchObject({failures:0,failed_runs:0,last_run:{outcome:'ok'}});
+ },30000);
+ it('a successful run reporting a cost over the threshold stays successful',async()=>{
+  const t=await world([{summary:'all well'}],[],999);
+  t.w.setNow(new Date('2026-10-01T02:00:00Z'));await t.tick();
+  expect(await t.state()).toMatchObject({failures:0,failed_runs:0,last_run:{outcome:'ok'}});
+  expect(t.logs.filter(l=>l.kind==='standing-no-retry')).toEqual([]);
+ },30000);
+});
+
 describe('a standing agent leaves no run in flight in the quota book (spec 260 AC-1)',()=>{
  const AGENT='operator';
  async function world(results:Scripted[]){
@@ -339,5 +422,39 @@ describe('a standing agent leaves no run in flight in the quota book (spec 260 A
   const t=await world([{summary:'all well'}]);
   await t.wake();
   expect(t.inFlight()).toEqual({});
+ },30000);
+});
+
+// Spec 306 AC-3, AC-5: a standing agent the window plan defers waits unless its definition gives it a peer.
+describe('a standing agent the window plan defers (spec 306)',()=>{
+ const AGENT='operator',END='2026-10-01T05:00:00.000Z';
+ async function world(results:Scripted[],patch:Record<string,unknown>={}){
+  const w=await standingWorld({[AGENT]:results});
+  const logs:Record<string,unknown>[]=[];w.deps.log=r=>{logs.push(r as Record<string,unknown>);};
+  for(const name of Object.keys(w.registry).filter(n=>n!==AGENT))await writeAgentState(w.paths,name,{...(await readAgentState(w.paths,name))!,paused:true,paused_by:'maintainer'});
+  w.registry[AGENT]={...w.registry[AGENT]!,...patch} as never;
+  const def=w.registry[AGENT]!;
+  w.setNow(new Date('2026-10-01T02:00:00Z'));
+  writeFileSync(w.paths.quota,JSON.stringify({capacity:[22],capacity_rule:2,seeded:true,limits:{},backoff:{},costs:{[`${AGENT}|${def.model}`]:[6]},in_flight:{},window:{start:'2026-10-01T00:00:00.000Z',end:END,spent_usd:17.5,sampled:false}}));
+  const wake=async()=>runStandingAgent({...w.deps,parameters:w.parameters},def,(await readAgentState(w.paths,AGENT))!);
+  const deferred=async()=>(await readJsonLines<{kind:string;payload:Record<string,unknown>}>(join(w.paths.events,'2026-10.jsonl'))).filter(e=>e.kind==='quota.deferred');
+  return {w,logs,def,wake,deferred,state:async()=>(await readAgentState(w.paths,AGENT))!};
+ }
+ it('waits for the window\'s end without a fallback',async()=>{
+  const t=await world([{summary:'never'}]);
+  expect(t.def).toMatchObject({tier:'strong',harness:'claude'});expect(t.def.fallback).toBeUndefined();
+  await t.wake();
+  expect(t.w.adapter.runs).toEqual([]);
+  expect(t.logs.filter(l=>l.kind==='quota-defer')).toHaveLength(1);
+  expect((await t.deferred()).map(e=>e.payload.cause)).toEqual(['window']);
+  expect((await t.state()).postponed_until).toBe(END);
+ },30000);
+ it('runs on an independent agent\'s fallback and logs the move',async()=>{
+  const t=await world([{summary:'all well'}],{independent:true,fallback:'openai/gpt-6.1-sol'});
+  await t.wake();
+  expect(t.logs.filter(l=>l.kind==='quota-fallback')).toEqual([{kind:'quota-fallback',agent:AGENT,from:t.def.model,to:'openai/gpt-6.1-sol',key:'claude',cause:'window',estimate:6,in_flight:0,spent:17.5,capacity:22}]);
+  expect(t.w.adapter.runs.map(r=>r.stage)).toEqual([AGENT]);
+  expect(await t.deferred()).toEqual([]);
+  expect((await t.state()).postponed_until).toBeUndefined();
  },30000);
 });

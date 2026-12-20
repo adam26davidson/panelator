@@ -1,7 +1,9 @@
 import { expect, it } from "vitest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agentsDir } from "../src/config.ts";
+import { record } from "../src/events/store.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { buildInfraHealthInput } from "../src/standing/infra-health-input.ts";
 import { writeAgentState } from "../src/standing/state.ts";
@@ -9,7 +11,7 @@ import { validate } from "../src/schema/validate.ts";
 import { loadRegistry } from "../src/standing/registry.ts";
 import { EVENT_NAMES } from "../src/standing/events.ts";
 import { registryActionsCheck } from "../src/actions/index.ts";
-import { writeDiskSweep } from "../src/service/sweep.ts";
+import { sweepVolumes, writeDiskSweep } from "../src/service/sweep.ts";
 
 import { awsWorld } from "./helpers/aws.ts";
 import { writeLedger, writeCost } from "../src/aws/book.ts";
@@ -117,6 +119,42 @@ it("carries the AWS account in its input in three states (spec 068 AC-8)", async
   expect(validate("infra-health-input", onIn)).toEqual({ ok: true });
 });
 
+it("pins the prompt's repair of an unreadable disk report beside the unchanged repairs (spec 328 AC-5)", () => {
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  for (const sentence of [
+    "The scheduler treats an unreadable `disk-sweep.json` as missing: it keeps sweeping and alarming and replaces the file on a successful write, so removing it by hand is not the normal repair for corrupt content; if the file is still unreadable in a later run, investigate a continuing read or write failure.",
+    "Each entry of `unreadable_files` is a finding, one per file per run",
+    "`aws/cost.json` is removed by hand",
+    "`aws/ledger.json` is never removed",
+    "it is restored by hand from the account's resources",
+    "the file is never removed while the agent is registered",
+    "A `state-file-unreadable` record in the service log for a file absent from this build's `unreadable_files` is a file already repaired and is no finding.",
+  ]) expect(text).toContain(sentence);
+  expect(text).not.toContain("`disk-sweep.json` and `aws/cost.json` are removed by hand");
+});
+
+it("shows the replaced disk report and no unreadable entry after a sweep, keeping the earlier record (spec 328 AC-5)", async () => {
+  const before = process.env.CLAUDE_CODE_TMPDIR;
+  process.env.CLAUDE_CODE_TMPDIR = mkdtempSync(join(tmpdir(), "infra-sweep-tmp-"));
+  try {
+    const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-rebuilt-")));
+    await ensureStateDirs(paths);
+    writeFileSync(paths.diskSweep, "");
+    const freeSpace = async () => ({ bytes: 20 * 2 ** 30, inodes: 1_000_000 });
+    const service = new ServiceLog(paths.serviceLog);
+    await sweepVolumes({ paths, repoDir: paths.root, agentsDir: "agents", now: () => NOW, gh: { rerunWorkflowRun: async () => {}, cancelWorkflowRun: async () => {} }, freeSpace, log: (r) => service.write(r), notifier: { notify: async () => {} } });
+    const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace }, [], null, new Date(NOW.getTime() + 60_000));
+    expect(input.disk_sweep).toMatchObject({ last_at: NOW.toISOString() });
+    expect(input.disk_sweep?.volumes).toHaveLength(2);
+    expect(input.unreadable_files).toEqual([]);
+    expect(input.service_log).toContainEqual(expect.objectContaining({ kind: "state-file-unreadable", file: paths.diskSweep }));
+    expect(validate("infra-health-input", input)).toEqual({ ok: true });
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_CODE_TMPDIR;
+    else process.env.CLAUDE_CODE_TMPDIR = before;
+  }
+});
+
 it("leaves an unreadable file's part empty, reports it and goes on (spec 132 AC-3)", async () => {
   const w = await awsWorld({ start: NOW.toISOString(), cap: 10 });
   const paths = w.ctx.paths;
@@ -165,18 +203,18 @@ it("still throws on an error that is not an unreadable file (spec 132 AC-3)", as
   await expect(buildInfraHealthInput(broken, [], null, NOW)).rejects.toThrow("log failed");
 });
 
-it("keeps the day's resumed and tick-overran lines, and the prompt says how a silence reads (spec 164 AC-6)", async () => {
+it("keeps the day's resumed and tick-overran lines, and the prompt says how a silence reads (spec 164 AC-6, spec 343 AC-8)", async () => {
   const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-silence-")));
   await ensureStateDirs(paths);
   const at = (h: number) => new Date(NOW.getTime() - h * 3600_000).toISOString();
   const resumed = { at: at(2), kind: "resumed", slept_ms: 12960000, during: "tick" };
-  const overran = { at: at(1), kind: "tick-overran", ms: 12985000, started_at: at(5) };
+  const overran = { at: at(1), kind: "tick-overran", ms: 12985000, started_at: at(5), steps: [{ step: "listing", ms: 12000000 }, { step: "shortlist", ms: 900000 }] };
   writeFileSync(paths.serviceLog, [{ ...overran, at: at(30) }, resumed, overran].map((r) => JSON.stringify(r) + "\n").join(""));
   const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
   expect(input.service_log).toEqual([resumed, overran]);
   expect(validate("infra-health-input", input)).toEqual({ ok: true });
   const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
-  for (const words of ["`resumed` lines (`slept_ms`, and `during`", "`tick-overran` lines (`ms`, `started_at`)", "A silence ended by a `resumed` line", "was not a suspend", "rather than asking the maintainer to read the host's journal"]) expect(text).toContain(words);
+  for (const words of ["`resumed` lines (`slept_ms`, and `during`", "`tick-overran` lines (`ms`, `started_at`, and `steps`: the tick's slowest steps)", "names the tick's slowest steps", "a finding about slow ticks quotes them", "A silence ended by a `resumed` line", "was not a suspend", "rather than asking the maintainer to read the host's journal"]) expect(text).toContain(words);
 });
 
 it("counts the day's restarts by how the previous process ended (spec 162 AC-3)", async () => {
@@ -314,6 +352,56 @@ it("keeps the 20 longest gaps (spec 181 AC-2)", async () => {
   expect(input.service_log_summary.omitted).toEqual({ "tick:gap": 264 });
 });
 
+it("tells the agent to judge a full volume by bytes and by held (spec 323 AC-7)", () => {
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  for (const said of [
+    "bytes when `free_bytes` is, inodes when `free_inodes` is",
+    "Read `usage.change` first: growth elsewhere on the volume points outside the state directory (Docker's images and layers, another program, a deleted file still held open), and growth in the state directory points at `largest` and `files`.",
+    "Only a worktree whose `held` is `none` is a chain that did not clean up.",
+    "One that is `claim`, `paused` or `blocked` is kept on purpose and one that is `running` is in use: never call these leftovers or propose removing them by hand.",
+    "The `disk-sweep-holders` and `disk-sweep-alarm` lines of `service_log` are the timeline of a spell that is over.",
+    "at most one `sweep_volume` with `{path, age: \"urgent\"}`",
+  ]) expect(text).toContain(said);
+  expect(text).not.toContain("a worktree with no claim");
+});
+
+const measured = (pad: number) => {
+  const name = (i: number) => `${i}`.padEnd(pad, "n");
+  const five = <T>(of: (name: string) => T): T[] => [0, 1, 2, 3, 4].map((i) => of(name(i)));
+  const mtime = NOW.toISOString(), bytes = 12_345_678_901;
+  return {
+    usage: { at: mtime, free_bytes: bytes, walked_bytes: bytes, used_bytes: bytes, elsewhere_bytes: bytes, cut: true as const, change: { since: mtime, free_bytes: -bytes, walked_bytes: bytes, elsewhere_bytes: -bytes } },
+    holders: five((n) => ({ name: n, inodes: 500_000, bytes, cut: true as const, mtime })),
+    largest: five((n) => ({ name: n, bytes, cut: true as const, mtime, held: "running" as const })),
+    files: five((n) => ({ name: n, bytes, mtime })),
+  };
+};
+
+it("takes a report with the breakdown, and keeps a full-size measurement line whole (spec 323 AC-7)", async () => {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-sweep-lines-")));
+  await ensureStateDirs(paths);
+  const { usage, holders, largest, files } = measured(200);
+  await writeDiskSweep(paths, { last_at: NOW.toISOString(), volumes: [{ path: "/t", free_bytes: 1, free_inodes: 2, removed: 0, freed_inodes: 0, low_since: NOW.toISOString(), usage, holders, largest, files }] });
+  const at = new Date(NOW.getTime() - 3600_000).toISOString();
+  const head = { at, path: "/t", free_bytes: 1, free_inodes: 2 };
+  const whole = [
+    { kind: "disk-sweep-holders", ...head, usage, holders, largest, files },
+    { kind: "disk-sweep-alarm", ...head, removed: 0, usage, holders, largest, files },
+  ];
+  const long = measured(600);
+  const over = { kind: "disk-sweep-holders", ...head, ...long };
+  writeFileSync(paths.serviceLog, [...whole, over].map((r) => JSON.stringify(r) + "\n").join(""));
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+  expect(Buffer.byteLength(JSON.stringify(whole[1]))).toBeGreaterThan(2048);
+  expect(input.service_log.slice(0, 2)).toEqual(whole);
+  const json = JSON.stringify(over);
+  expect(Buffer.byteLength(json)).toBeGreaterThan(8192);
+  expect(input.service_log[2]).toEqual({ at, kind: "disk-sweep-holders", cut: { bytes: Buffer.byteLength(json), head: json.slice(0, 8192) } });
+  expect(input.service_log[2].cut!.head).toContain(`"usage":${JSON.stringify(long.usage)}`);
+  expect(input.disk_sweep?.volumes[0]).toMatchObject({ usage, largest, files, low_since: NOW.toISOString() });
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+});
+
 it("cuts a line longer than 2 KiB (spec 181 AC-2)", async () => {
   const long = { at: iso(START + 200_000), kind: "tick", errors: ["z".repeat(5000)] };
   const stopped = { at: iso(START + 300_000), kind: "stopped", reason: "r".repeat(3000) };
@@ -403,4 +491,59 @@ it("shows a torn action-log line still there in this build and an earlier one (s
   const current = second.skipped_lines.filter((s) => s.file === paths.actionsLog);
   expect(current).toHaveLength(1);
   expect(current[0].offsets).toEqual(earlier[0].offsets);
+});
+
+it("tells infra health what a harness_auth_outage alarm is (spec 311 AC-5)", () => {
+  const definition = readFileSync(join(agentsDir, "standing", "infra-health.md"), "utf8").replace(/\s+/g, " ");
+  expect(definition).toContain(
+    "- An `infra_alarm` of kind `harness_auth_outage`: the outage alarm of one chain (`issue`) or one standing agent (`agent`) whose runs could not authenticate the Claude harness while the scheduler's harness probe did not confirm that the login has ended, so nothing is paused. The maintainer has been told and a finding is filed. An outage that continues past that alarm is a finding, not an action.",
+  );
+});
+
+it("tells infra health what a harness_start_outage alarm is (spec 344 AC-8)", () => {
+  const definition = readFileSync(join(agentsDir, "standing", "infra-health.md"), "utf8").replace(/\s+/g, " ");
+  expect(definition).toContain(
+    "- An `infra_alarm` of kind `harness_start_outage`: the outage alarm of one chain (`issue`) whose runs could not be started. The maintainer has been told and a finding is filed. An outage that continues past that alarm is a finding, not an action.",
+  );
+});
+
+it("carries the last 24 hours' tick gaps and idle windows (spec 342 AC-8)", async () => {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-gaps-")));
+  await ensureStateDirs(paths);
+  const at = (h: number) => new Date(NOW.getTime() - h * 3600_000).toISOString();
+  const sample = (h: number) => record(paths, "slots.sample", at(h), { active: 0, slots: 4, chains: 0, standing: 0 });
+  const build = () => buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
+  const empty = await build();
+  expect(empty.tick_gaps).toEqual({ threshold_minutes: 15, total: { count: 0, minutes: 0 }, gaps: [], omitted: 0 });
+  expect(empty.idle_windows).toEqual({ threshold_minutes: 60, total: { count: 0, minutes: 0 }, windows: [], omitted: 0 });
+  await record(paths, "issue.claimed", at(40), {}, { issue: 7 });
+  for (const h of [40, 30, 23, 1]) await sample(h);
+  const input = await build();
+  // The gap that ended 30 hours ago is outside the range.
+  expect(input.tick_gaps?.gaps.map((g) => [g.from, g.to])).toEqual([[at(30), at(23)], [at(23), at(1)]]);
+  expect(input.idle_windows?.windows.map((w) => [w.from, w.to, w.open])).toEqual([[at(1), NOW.toISOString(), true]]);
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+  expect(validate("infra-health-input", { ...input, tick_gaps: null, idle_windows: null })).toEqual({ ok: true });
+  const { tick_gaps, ...withoutGaps } = input;
+  expect(validate("infra-health-input", withoutGaps)).toMatchObject({ ok: false });
+  const { idle_windows, ...withoutWindows } = input;
+  expect(validate("infra-health-input", withoutWindows)).toMatchObject({ ok: false });
+  expect(validate("infra-health-input", { ...input, tick_gaps: { ...tick_gaps, extra: 1 } })).toMatchObject({ ok: false });
+});
+
+it("builds with null tick gaps and idle windows, and logs why, when the event index cannot be opened (spec 342 AC-8)", async () => {
+  const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-noindex-")));
+  await ensureStateDirs(paths);
+  rmSync(paths.events, { recursive: true, force: true });
+  writeFileSync(paths.events, "not a directory");
+  const logs: Record<string, unknown>[] = [];
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }), log: (r) => logs.push(r) }, [], null, NOW);
+  expect(input).toMatchObject({ tick_gaps: null, idle_windows: null, free_space: expect.any(Array), service_log: [] });
+  expect(logs.filter((l) => l.kind === "error")).toEqual([{ kind: "error", error: expect.stringMatching(/^tick gaps: ./) }]);
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+});
+
+it("names the tick gaps and idle windows and how to read them, and no new finding (spec 342 AC-9)", () => {
+  const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
+  for (const phrase of ["It also holds `tick_gaps` and `idle_windows` for the last 24 hours", "`cause`, where null means none was recorded", "`restarted.previous` `unclean`", "`waiting` with `quota` true waited for a usage limit", "`verify` waited for CI or the board", "`runs` names a long run in flight", "every slot was taken", "Read a silence's cause from the gap's `cause` where it has one", "A whole field that is null could not be computed", "Neither a gap nor an idle window is a finding by itself"]) expect(text).toContain(phrase);
 });

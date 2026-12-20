@@ -37,7 +37,8 @@ accepted), both as canonical base64url text. **What is signed:** the ASCII text
 In each failure the store is not touched but the last two. Otherwise the hello is recorded under
 the key, making an unclaimed board when the key is new, and the board is connected until the
 connection ends. A second connection of a key that passes `auth` closes the earlier with 4001; a
-second `hello` or `auth` closes with 1007.
+second `hello` or `auth` closes with 1007. A report (below) in the place of the hello or the
+`auth` closes with 1008.
 
 **What the board is sent next**, as its first frames: an unclaimed board one `claim_code`; a claimed
 one `claimed` with its name, then its applied screen's `config_push` when it has one. A claim code
@@ -75,6 +76,37 @@ names a board by its id.
   connection under the same key closes the earlier one with 4001 once its `auth` verifies.
   `Relay::shutdown()` closes every connection with 1001.
 - No log line holds a config's content.
+
+### The board's reports (spec 348)
+
+A connected board may send `widget_logs` (1 to 16 log lines of placements) and `widget_error` (a
+widget disabled after overruns, a trap, a failed load or a widget the firmware lacks). Each names
+its screen by the SHA-256 of the config push frame. A report names no board: it is filed under the
+key its connection proved.
+
+**What is dropped** (logged at debug with the board's id and the reason, the connection left open):
+a report on a connection that is no longer the key's; of a board that is unclaimed or released; while
+the board has no current screen (before the connection's first push, and from an apply's announcement
+until its push is sent); naming another screen than the one last sent; and a line or error of a
+placement that screen lacks. A report that does not decode closes with 1007.
+
+**What is kept**, in memory only (a restart begins with none; no file or database row):
+
+- the newest 200 lines of a board, each for one hour after its arrival. A line past its hour is in no
+  answer, and `Relay::sweep_reports`, which the server calls each minute, takes it out of memory. An
+  apply or a disconnection removes no line;
+- at most one error for each placement. The same error and detail again keeps the earlier time and
+  announces nothing. All are removed when an apply is announced (`Relay::notify_applied`, connected or
+  not), and any of another screen when a push is sent. Nothing else removes one.
+
+`Relay::release` removes a board's lines and errors and ends its followers, connected or not.
+`Relay::reports(key)` gives the errors (by placement id) and the lines (oldest first), times in
+milliseconds since the Unix epoch. `Relay::follow(key)` gives a `Follower`, or refuses when 16 are
+open on the board: `next()` yields the whole state first and then each change, `Next::Idle` after
+`RelayConfig::stream_keep_alive` (15 s) without one, and `None` once `stream_lifetime` (5 minutes)
+has passed, the board is released or the relay shuts down. At most 64 changes wait for a follower;
+one more drops them and it is given the whole state again. No log line holds a line's text or an
+error's detail.
 
 Tests: `tests/relay_service.rs`, on loopback with a real WebSocket client and a store of the test's
 own.
@@ -127,6 +159,10 @@ prints the option on stderr and exits with status 2 without listening.
 | `--claim-code <code>` | with `--challenge`: send this claim code (`XXXX-XXXX`, Crockford alphabet) after a valid `auth` | none | `PANELATOR_STUB_CLAIM_CODE` |
 | `--claimed-name <name>` | with `--challenge`: send `claimed` with this name (1 to 32 printable ASCII bytes) after a valid `auth` | none | `PANELATOR_STUB_CLAIMED_NAME` |
 | `--factory-reset` | with `--challenge`: send `factory_reset` after a valid `auth` and close the connection | off | `PANELATOR_STUB_FACTORY_RESET` |
+| `--time` | send each board one `time` message after the frames that follow its hello (spec 247 AC-11) | off | `PANELATOR_STUB_TIME` |
+| `--time-start-ms <n>` | with `--time`: the `unix_ms` at the stub's start, 0 to 9007199254740991; it runs on with the stub's monotonic time | the host's clock | `PANELATOR_STUB_TIME_START_MS` |
+| `--time-zone <name>` | with `--time`: the zone name sent (1 to 64 bytes of `A-Za-z0-9/_+-`) | `UTC` | `PANELATOR_STUB_TIME_ZONE` |
+| `--time-rule <rule>` | with `--time`: the POSIX TZ rule sent (1 to 64 bytes, each 0x21 to 0x7e) | `UTC0` | `PANELATOR_STUB_TIME_RULE` |
 | `--log-level <l>` | trace, debug, info, warn, error | info | `PANELATOR_STUB_LOG_LEVEL` |
 
 `--push-screen` is read once at start, validated, converted with `BoardScreen::from_screen_config` and encoded by
@@ -135,6 +171,8 @@ without listening. With it the downlink filler of a connection starts only after
 frame, so that the push is the first frame the board gets after its hello. The stub stores nothing.
 
 With `--challenge` the stub sends a `challenge` (32 random bytes) after each board's hello and checks the board's `auth` with the relay's own `verify_auth`; the board has 10 seconds to answer. After a valid `auth` it sends the one message that `--claim-code`, `--claimed-name` or `--factory-reset` asks for (at most one of the three; each needs `--challenge`, else the stub exits 2 without listening). A board whose `auth` is invalid or late is closed. The stub stores no key and claims nothing.
+
+With `--time` the stub, once it has sent the frames it sends after a hello (the `--push-screen` push, or with `--challenge` the frames after a valid `auth`; `--factory-reset` sends no `time`) and before any filler, sends one `time` encoded by `panelator_wire::encode`. Its `unix_ms` is the start time plus the stub's monotonic time since it started (or the host's clock), read when the frame is written. The zone and rule are checked by the wire crate's `validate`; a value it refuses, or one of the three options without `--time`, names the problem on stderr and exits 2 without listening. The stub keeps no tz database and sends the zone and rule it was given; it is test equipment for the rig and stores nothing.
 
 TLS 1.2 and 1.3 only, ALPN `http/1.1`; there is no plaintext mode. The endpoint is `GET /relay-stub`;
 another path is 404, a request without an upgrade is 4xx, and a connection beyond `--max-connections` is
@@ -186,6 +224,7 @@ until the peer's close, the end of the TCP connection or one second (`close_wait
   decoded with `decode_board_message` as a hello (with or without `--push-screen`; any other first frame prints
   nothing).
 - `push`: `conn`, `bytes`, `sha256`: the screen of `--push-screen` was sent after a hello.
+- `time` (only with `--time`): `conn`, `unix_ms`, `timezone`, `rule`, `bytes`: the `time` message was sent after a hello.
 - `auth` (only with `--challenge`): `conn`, `key_sha256` (SHA-256 of the board's 65-byte public key, 64 hex digits), `valid` (whether the signature verified over the nonce).
 - `sent` (only with `--challenge`): `conn`, `type` (`claim_code`, `claimed` or `factory_reset`), after the message was sent.
 - `stats` (one per open connection every `--stats-interval`): `conn`, `sent`, `sent_bytes`, `skipped`,

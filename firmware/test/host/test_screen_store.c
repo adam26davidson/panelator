@@ -176,6 +176,15 @@ static void test_lines(void) {
   l.reason = "memory";
   pc_format_screen(buf, sizeof buf, &l);
   TEST_ASSERT_EQUAL_STRING("panelator screen source=boot state=failed reason=memory", buf);
+  l.state = PC_SCREEN_REFUSED;
+  l.reason = "config-depth";
+  pc_format_screen(buf, sizeof buf, &l);
+  TEST_ASSERT_EQUAL_STRING("panelator screen source=boot state=refused reason=config-depth", buf);
+  const char* depth = "panelator config scene=screen i=15 error=config-depth max=64";
+  TEST_ASSERT_EQUAL_INT((int)strlen(depth), pc_format_config_depth(buf, sizeof buf, "screen", 15));
+  TEST_ASSERT_EQUAL_STRING(depth, buf);
+  TEST_ASSERT_EQUAL_INT(-1, pc_format_config_depth(buf, strlen(depth), "screen", 15));
+  TEST_ASSERT_EQUAL_STRING("", buf);
   char tight[8];
   TEST_ASSERT_EQUAL_INT(-1, pc_format_screen(tight, sizeof tight, &l));
   TEST_ASSERT_EQUAL_STRING("", tight);

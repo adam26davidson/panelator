@@ -1,11 +1,15 @@
-import { spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { ActionLog } from "../src/actions/log.ts";
+import { writeLedger } from "../src/aws/book.ts";
 import { agentsDir } from "../src/config.ts";
-import { statePaths } from "../src/state/paths.ts";
+import { statePaths, type StatePaths } from "../src/state/paths.ts";
+import { ACCOUNT, fakeAwsCommand } from "./helpers/aws.ts";
 
 // Spec 088: the service entry point's configuration-error path (exit 78), run as systemd runs it.
 const bin = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "scheduler.ts");
@@ -168,11 +172,99 @@ describe("panelator-scheduler aws-check and aws while AWS is off (spec 173 AC-2,
   }, 120_000);
 });
 
+describe("panelator-scheduler commands on the bin's AWS context (spec 339 AC-2, AC-3, AC-4)", () => {
+  const reason = "aws sts get-caller-identity failed: An error occurred (ExpiredToken)";
+
+  /** A state directory with a cap of 100, an `aws` block with no console block, and the fake `aws` first on PATH. */
+  function world() {
+    const root = mkdtempSync(join(tmpdir(), "bin-aws-cmd-"));
+    const paths = statePaths(join(root, "state"));
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({
+      repo: "o/r", maintainer: "m", state_dir: paths.root,
+      app: { id: 1, installation_id: 1, private_key_path: join(root, "key.pem"), bot_login: "bot[bot]" },
+      credentials: { dir: join(root, "credentials") }, telegram: { credentials_path: join(root, "telegram.json") },
+      aws: { profile: "panelator-delivery", account_id: ACCOUNT, region: "us-east-2" },
+    }));
+    const fx = join(root, "fx");
+    const awsDir = join(root, "awsbin");
+    for (const dir of [fx, awsDir, dirname(paths.parameters), dirname(paths.notifySent), dirname(paths.awsLedger), dirname(paths.actionsLog)]) mkdirSync(dir, { recursive: true });
+    symlinkSync(fakeAwsCommand, join(awsDir, "aws"));
+    writeFileSync(join(fx, "identity.json"), JSON.stringify({ Account: ACCOUNT }));
+    writeFileSync(join(fx, "calls.log"), "");
+    writeFileSync(paths.parameters, JSON.stringify({ aws_cap_usd: { value: 100, mode: "locked", set_by: "maintainer", at: new Date().toISOString() } }));
+    const env: Record<string, string | undefined> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AWS_")));
+    Object.assign(env, { HOME: root, FAKE_AWS_DIR: fx, PATH: `${awsDir}:${process.env.PATH}` });
+    return {
+      paths, fx,
+      run: (...command: string[]) => spawnSync(process.execPath, [bin, ...command, "--config", config], { encoding: "utf8", timeout: 60_000, env }),
+      calls: () => readFileSync(join(fx, "calls.log"), "utf8").split("\n").filter(Boolean).map((l) => (JSON.parse(l) as string[]).slice(0, 2).join(" ")),
+    };
+  }
+
+  const lines = (file: string): Record<string, any>[] => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+
+  /** No `aws-access` notice was left; another notice, such as `aws-funds`, may be. */
+  function expectNoAccessNotice(paths: StatePaths) {
+    const log = lines(paths.serviceLog);
+    expect(log.filter((l) => l.kind === "aws-off" || l.kind === "aws-on")).toEqual([]);
+    expect(log.filter((l) => l.label === "aws-access")).toEqual([]);
+    const events = existsSync(paths.events) ? readdirSync(paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => lines(join(paths.events, f))) : [];
+    expect(events.filter((e) => e.kind === "maintainer.contact" && e.payload?.label === "aws-access")).toEqual([]);
+    const outbox = JSON.parse(read(paths.telegramOutbox) || "[]") as { identity: string }[];
+    expect(outbox.filter((e) => e.identity === "0:aws:aws-access")).toEqual([]);
+    expect(Object.keys(JSON.parse(read(paths.notifySent) || "{}"))).not.toContain("0:aws:aws-access");
+  }
+
+  it("AC-2: console deploy with AWS off prints the reason and leaves no aws-access notice", () => {
+    const w = world();
+    writeFileSync(join(w.fx, "fail-sts"), "");
+    const r = w.run("console", "deploy");
+    expect(r.status, r.stderr).toBe(1);
+    expect(r.stderr).toContain(`aws is off: ${reason}`);
+    expect(w.calls()).toEqual(["sts get-caller-identity"]);
+    expectNoAccessNotice(w.paths);
+  }, 90_000);
+
+  it("AC-3: action undo of an aws_scale with AWS off prints the reason, changes no reservation and leaves no notice", async () => {
+    const w = world();
+    writeFileSync(join(w.fx, "fail-sts"), "");
+    await writeLedger(w.paths, { reservations: [{
+      id: "res-1", what: "a scalable thing", expected_monthly_usd: 0.1, why: "a reservation for the test", by: "test", at: new Date().toISOString(), released_at: null,
+      scale: { kind: "lambda-concurrency", id: "panelator-thing", up: { expected_monthly_usd: 1, setting: { reserved_concurrency: 5 } }, down: { expected_monthly_usd: 0.1, setting: { reserved_concurrency: 0 } }, state: "down" },
+    }] });
+    const log = new ActionLog(w.paths.actionsLog, w.paths);
+    const undo = { kind: "aws_scale", args: { reservation_id: "res-1", direction: "up" } };
+    const row = await log.writePending({ agent: "infra-health", run_id: "run-1", kind: "aws_scale", args: { reservation_id: "res-1", direction: "down" }, why: "test", undo });
+    await log.settle(row.id, "applied");
+    const before = readFileSync(w.paths.awsLedger, "utf8");
+
+    const r = w.run("action", "undo", row.id);
+    expect(r.status, r.stderr).toBe(1);
+    expect(r.stderr).toContain(`aws: off: ${reason}`);
+    expect(readFileSync(w.paths.awsLedger, "utf8")).toBe(before);
+    expect(w.calls()).toEqual(["sts get-caller-identity"]);
+    expectNoAccessNotice(w.paths);
+  }, 90_000);
+
+  it("AC-4: a command that finds AWS on does not re-arm the service's notice", () => {
+    const w = world();
+    writeFileSync(join(w.fx, "fail-deploy"), "");
+    const sent = new Date(Date.now() - 10 * 60_000).toISOString();
+    writeFileSync(w.paths.notifySent, JSON.stringify({ "0:aws:aws-access": sent }));
+    const r = w.run("console", "deploy");
+    expect(r.status, r.stderr).toBe(1);
+    expect(w.calls()).toContain("cloudformation deploy");
+    expect(JSON.parse(readFileSync(w.paths.notifySent, "utf8"))["0:aws:aws-access"]).toBe(sent);
+    expect(lines(w.paths.serviceLog).filter((l) => l.kind === "aws-on" || l.kind === "aws-off")).toEqual([]);
+  }, 90_000);
+});
+
 describe("cred-exec for a provider: aws entry (spec 068 AC-1)", () => {
   const credExec = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "cred-exec.ts");
   const helpers = join(dirname(fileURLToPath(import.meta.url)), "helpers");
   async function world(opts: { aws?: boolean } = {}) {
-    const { symlinkSync, mkdirSync } = await import("node:fs");
     const { CredentialStore } = await import("../src/credentials/store.ts");
     const { defaultConfigPath } = await import("../src/config.ts");
     const root = mkdtempSync(join(tmpdir(), "credexec-aws-"));
@@ -255,6 +347,118 @@ describe("bin/scheduler.ts on a full state volume (spec 114 AC-6, AC-7)", () => 
     const gate = at("await waitForStateSpace(");
     expect(gate).toBeGreaterThan(at("registryActionsCheck(join(agentsRoot"));
     expect(gate).toBeGreaterThan(at("await telegramCredentials("));
-    for (const later of ["await initializeAgents(", "await actionLog.markStalePending(", "app.refreshTokenFile(", "await startTelegram("]) expect(gate, later).toBeLessThan(at(later));
+    for (const later of ["await initializeAgents(", "await actionLog.markStalePending(", "app.refreshTokenFile(", "await waitForGithub(", "await startTelegram("]) expect(gate, later).toBeLessThan(at(later));
   });
+});
+
+describe("bin/scheduler.ts starting while GitHub is unreachable (spec 351)", () => {
+  const helpers = join(dirname(fileURLToPath(import.meta.url)), "helpers");
+
+  function service(mode: string, extra: string[] = [], pausedFor?: number) {
+    const root = mkdtempSync(join(tmpdir(), "bin-gate-"));
+    const stateDir = join(root, "state");
+    mkdirSync(stateDir);
+    writeFileSync(join(root, "mode"), mode);
+    // A checkout on main with an https origin, and no other effect from git.
+    writeFileSync(join(root, "git"), '#!/bin/sh\ncase "$*" in *symbolic-ref*) echo main;; *"remote get-url"*) echo https://github.com/o/r.git;; esac\n', { mode: 0o755 });
+    // Nothing the service might start after `started` is the host's own.
+    for (const name of ["claude", "systemctl", "systemd-run", "systemd-inhibit"]) writeFileSync(join(root, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(join(root, "key.pem"), generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }));
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({
+      repo: "o/r", maintainer: "m", state_dir: stateDir,
+      app: { id: 1, installation_id: 1, private_key_path: join(root, "key.pem"), bot_login: "bot[bot]" },
+      credentials: { dir: join(root, "credentials") }, telegram: { credentials_path: join(root, "telegram.json") },
+      systemd: { scope: false, inhibit: false },
+    }));
+    const since = new Date(Date.now() - 3600_000).toISOString();
+    if (pausedFor !== undefined) writeFileSync(join(stateDir, "host.json"), JSON.stringify({ paused: { since, cause: "EAI_AGAIN", probes: 3, next_probe_at: new Date(Date.now() + pausedFor).toISOString(), notified: false }, last_seen_at: null, downtime: [], started_at: since }));
+    const child = spawn(process.execPath, ["--import", join(helpers, "github-preload.mjs"), bin, "--config", config, ...extra], { env: { ...process.env, HOME: root, PATH: `${root}:${process.env.PATH}`, PANELATOR_NET_DIR: root }, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (c) => { stderr += c; });
+    const exit = new Promise<{ code: number | null; signal: string | null }>((resolve) => child.on("close", (code, signal) => resolve({ code, signal })));
+    const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+    const records = (): Record<string, any>[] => read(join(stateDir, "log", "service.jsonl")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const kinds = () => records().map((r) => r.kind);
+    const requests = () => read(join(root, "requests")).split("\n").filter(Boolean);
+    const until = async (what: () => boolean) => {
+      const end = Date.now() + 20_000;
+      while (!what()) {
+        if (child.exitCode !== null || Date.now() > end) throw new Error(`not reached; exit ${child.exitCode}; ${stderr}; ${JSON.stringify(records())}`);
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    };
+    const state = () => JSON.parse(read(join(stateDir, "host.json")));
+    return { root, child, exit, records, kinds, requests, until, state, since, stderr: () => stderr, setMode: (m: string) => writeFileSync(join(root, "mode"), m) };
+  }
+
+  const stopped = async (s: ReturnType<typeof service>, signal: "SIGTERM" | "SIGINT") => {
+    const at = Date.now();
+    s.child.kill(signal);
+    expect(await s.exit).toEqual({ code: 0, signal: null });
+    expect(Date.now() - at).toBeLessThan(5_000);
+    expect(s.kinds()).not.toContain("started");
+    expect(s.kinds()).not.toContain("host-resumed");
+  };
+
+  it.each([["SIGTERM", []], ["SIGINT", ["--once"]]] as const)("waits visibly and exits 0 on %s during the backoff, keeping the pause", async (signal, extra) => {
+    const s = service("down", [...extra]);
+    try {
+      await s.until(() => s.kinds().includes("start-waiting"));
+      expect(s.records().find((r) => r.kind === "start-waiting")).toMatchObject({ operation: "host-probe", cause: "EAI_AGAIN", probes: 1 });
+      expect(s.kinds()).not.toContain("tick");
+      expect(s.requests()).toEqual(["HEAD github.com/"]);
+      await stopped(s, signal);
+      expect(s.state()).toMatchObject({ paused: { cause: "EAI_AGAIN" }, downtime: [] });
+    } finally { s.child.kill("SIGKILL"); }
+  }, 30_000);
+
+  it("exits 0 on a stop while a request is outstanding", async () => {
+    const s = service("hang");
+    try {
+      await s.until(() => s.requests().length > 0);
+      await stopped(s, "SIGTERM");
+    } finally { s.child.kill("SIGKILL"); }
+  }, 30_000);
+
+  it("resumes when GitHub answers: bootstrap, scope check, then one `started` with its predecessor", async () => {
+    const s = service("down", [], 8_000);
+    try {
+      await s.until(() => s.kinds().includes("start-waiting"));
+      expect(s.kinds()).not.toContain("started");
+      s.setMode("up");
+      await s.until(() => s.kinds().includes("started"));
+      const kinds = s.kinds();
+      expect(kinds.filter((k) => k === "started")).toHaveLength(1);
+      expect(kinds.indexOf("host-resumed")).toBeLessThan(kinds.indexOf("started"));
+      expect(s.records().filter((r) => r.kind === "contact-scope")).toEqual([]);
+      expect(s.records().find((r) => r.kind === "started")).toMatchObject({ previous: "unclean" });
+      const sent = s.requests();
+      const at = (request: string) => sent.indexOf(request);
+      const token = at("POST api.github.com/app/installations/1/access_tokens");
+      expect(token).toBeGreaterThan(-1);
+      expect(at("GET api.github.com/app")).toBeGreaterThan(token);
+      expect(at("GET api.github.com/app/installations")).toBeGreaterThan(at("GET api.github.com/app"));
+      expect(s.state().downtime).toContainEqual(expect.objectContaining({ reason: "host", from: s.since }));
+      expect(s.state().started_at).toBeDefined();
+    } finally { s.child.kill("SIGKILL"); }
+  }, 40_000);
+
+  it("a refused token is logged as a start failure and ends the process as before", async () => {
+    const s = service("deny");
+    try {
+      expect(await s.exit).toEqual({ code: 1, signal: null });
+      expect(s.records().filter((r) => r.kind === "start-failed")).toEqual([expect.objectContaining({ operation: "token", cause: "HTTP 401" })]);
+      expect(s.kinds()).not.toContain("started");
+      expect(s.kinds()).not.toContain("host-paused");
+    } finally { s.child.kill("SIGKILL"); }
+  }, 30_000);
+
+  it("--check-auth has no startup wait and adds no record", async () => {
+    const s = service("deny", ["--check-auth"]);
+    try {
+      expect((await s.exit).code).toBe(1);
+      for (const kind of ["start-waiting", "start-failed", "started", "host-paused"]) expect(s.kinds()).not.toContain(kind);
+    } finally { s.child.kill("SIGKILL"); }
+  }, 60_000);
 });

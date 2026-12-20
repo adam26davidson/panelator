@@ -10,6 +10,8 @@ import {emit} from '../src/standing/events.ts';
 import {eventsWake,runningUnits,DEBOUNCED_EVENTS,readAgentState,writeAgentState,type AgentState} from '../src/standing/state.ts';
 import {standingWorld,RATE_LIMITED} from './helpers/e2e-routes.ts';
 import {runStandingAgent} from '../src/standing/run.ts';
+import {applyAction,loadActionLevels,type ActionContext} from '../src/actions/index.ts';
+import {ActionLog} from '../src/actions/log.ts';
 type World=Awaited<ReturnType<typeof standingWorld>>;
 const idle=async(w:World)=>{for(let i=0;i<1000&&w.scheduler.active;i++)await new Promise(r=>setTimeout(r,25));expect(w.scheduler.active).toBe(0);};
 const tick=async(w:World)=>{await w.scheduler.tick();await idle(w);};
@@ -121,6 +123,17 @@ describe('the repair turn (spec 025 AC-3 to AC-6)',()=>{
   expect(w.notifications).toHaveLength(1);
   expect(w.notifications[0]).toMatchObject({issue:0,gate:'standing',label:'findings-filer:failed:result: invalid',text:expect.stringMatching(/^Standing agent findings-filer failed twice: /)});
   expect(w.clears).toEqual([]);
+ },30000);
+ it('a repair turn that reaches the cost bound settles the wake: nothing applied, no later retry (spec 325 AC-4)',async()=>{
+  const w=await standingWorld({[FILER]:[unknownShape,good,good]});
+  let n=0;
+  w.deps.adapterFor=()=>({...w.adapter,judge:(e:unknown[],exit:number|null,t:boolean)=>++n===2?{outcome:'bounds',reason:'max budget reached',apiErrorStatus:null,finalText:null}:w.adapter.judge(e,exit,t)});
+  await queue(w);await tick(w);await tick(w);
+  expect(filerRuns(w)).toHaveLength(2);
+  expect(await readAgentState(w.paths,FILER)).toMatchObject({failures:0,failed_runs:1,last_run:{outcome:'failed'},pending_events:[]});
+  expect(await readJsonLines<TriageEntry>(w.paths.findingsTriage)).toEqual([]);
+  expect(w.notifications).toEqual([expect.objectContaining({label:'findings-filer:failed:max budget reached'})]);
+  expect((await readJsonLines<{finding:{what:string;evidence:string}}>(w.paths.findingsQueue)).at(-1)?.finding).toMatchObject({what:'standing agent findings-filer failed without retry: max budget reached',evidence:expect.stringContaining('-repair; configured max_cost_usd')});
  },30000);
  it('a run that failed some other way gets no repair turn',async()=>{
   const w=await standingWorld({[FILER]:[undefined,good]});
@@ -313,5 +326,24 @@ describe('infra health over an unreadable state file (spec 132 AC-4)',()=>{
   expect(logs.filter(l=>l.kind==='standing-error')).toEqual([]);
   expect((await recorded()).map(e=>e.payload.outcome)).toEqual(['ok']);
   expect(readFileSync(file,'utf8')).toBe(NULS);
+ },30000);
+});
+
+describe('a shortened schedule starts the agent (spec 337 AC-7)',()=>{
+ it('the next tick runs it once and schedules from the run end',async()=>{
+  const AGENT='action-audit',DAY=86400000;
+  const w=await standingWorld({[AGENT]:[{summary:'all well'}]});
+  for(const name of Object.keys(w.registry).filter(n=>n!==AGENT))await writeAgentState(w.paths,name,{...(await readAgentState(w.paths,name))!,paused:true,paused_by:'maintainer'});
+  await w.parameters.setParameter(`schedule.${AGENT}`,'7d','maintainer');
+  const now=w.deps.now().getTime(),iso=(ms:number)=>new Date(ms).toISOString();
+  await writeAgentState(w.paths,AGENT,{last_run:{at:iso(now-2*DAY),run_id:'r',outcome:'ok'},next_run:iso(now+5*DAY),pending_events:[],paused:false,paused_by:null,failures:0});
+  await tick(w);expect(w.adapter.ran).toEqual([]);
+  const ctx:ActionContext={paths:w.paths,parameters:w.parameters,log:new ActionLog(w.paths.actionsLog,w.paths),levels:loadActionLevels(join(w.deps.agentsDir,'actions.yaml')),now:w.deps.now,gh:w.gh};
+  const applied=await applyAction(ctx,{agent:'maintainer',run_id:'cli',kind:'set_parameter',args:{name:`schedule.${AGENT}`,value:'1d'},why:'Run the audit every day from now on'},'maintainer');
+  expect(applied.status).toBe('applied');
+  expect((await readAgentState(w.paths,AGENT))?.next_run).toBe(iso(now-DAY));
+  await tick(w);expect(w.adapter.ran).toEqual([AGENT]);
+  expect(await readAgentState(w.paths,AGENT)).toMatchObject({last_run:{outcome:'ok'},next_run:iso(now+DAY)});
+  await tick(w);expect(w.adapter.ran).toEqual([AGENT]);
  },30000);
 });

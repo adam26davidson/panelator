@@ -133,7 +133,7 @@ none. A *closed-PR hold* is a `heldWork` entry (spec 040) with `pr` set to
 the closed PR's number; it has no `carried` field, so no rule of spec 053
 applies to it.
 
-- AC-1. **The abandonment records what it closed.** Given `abandon()` emits
+- AC-1. Amended by [284-dropped-work-and-earlier-answers-reach-the-next-run](../284-dropped-work-and-earlier-answers-reach-the-next-run/spec.md) AC-2: the fresh ledger is also written when dropped work is recorded, and carries it beside the closed PRs and an unrecorded answer. **The abandonment records what it closed.** Given `abandon()` emits
   one or more `close_pr` actions, then the abandoned state's `closedWork` is
   the incoming list with, for each closed PR, the entry on its branch
   replaced by (or added as) `{ pr, branch, head, patch: null, at: null }`,
@@ -200,7 +200,7 @@ applies to it.
   `origin/main`; the driver does not rebase it, the stage pushes it, and the
   PR's merge path (spec 024) rebases as for any PR. A hold whose head is
   reachable from `origin/main` is nothing to keep (spec 011 AC-5).
-- AC-4. **The stage is told.** Given a closed-PR hold kept by AC-3 and the
+- AC-4. Amended by [284-dropped-work-and-earlier-answers-reach-the-next-run](../284-dropped-work-and-earlier-answers-reach-the-next-run/spec.md) AC-3: with no hold kept, `held_work` also names the work the stale-branch cleanup dropped on the chain's branch, after the closed PR's pointer or alone, and the `{{held_work}}` line of the four stage files names that case. **The stage is told.** Given a closed-PR hold kept by AC-3 and the
   worktree's `HEAD` at its head, when the spec or design stage runs, then
   its `held_work` input names the branch, the head, whether it is on origin
   and the open PRs from it as spec 011 AC-4 says, and in place of the

@@ -39,19 +39,19 @@ to change once boards run it.
    truth.
 3. **JSON Schema draft 2020-12**, as `schemars` 1.x emits it and as the
    repository's Ajv already validates (`schemas/scheduler/`).
-4. **A relay message is one CBOR map with text keys equal to the JSON
+4. Amended by [ADR 0036](0036-image-assets-on-the-wire.md): an asset chunk's bytes are a CBOR byte string, base64url in the JSON form. **A relay message is one CBOR map with text keys equal to the JSON
    names**, internally tagged by a text member `type`, written with
    definite lengths, shortest heads, `type` first and then the fields in
    declaration order, and no tags or floats. A decoder accepts the members
    in any order and refuses trailing bytes. An unknown `type` is its own
    error, so a receiver can skip a family it does not know yet.
-5. **A placement's config travels to the board as text, its RFC 8785
+5. Amended by [ADR 0036](0036-image-assets-on-the-wire.md): an image reference in the config is replaced by the name, size and timing of its frames before the text is made. **A placement's config travels to the board as text, its RFC 8785
    form**, computed by the backend; in the screen config the web app edits
    it is a JSON object. ADR 0018 made those bytes what a widget reads, and
    producing them needs ECMAScript's number formatting, which the backend
    already has (the test host's `config::canonical`) and the firmware would
    otherwise have to write in C.
-6. **Unknown fields are refused** in every type (`additionalProperties:
+6. Amended by [ADR 0036](0036-image-assets-on-the-wire.md): the hello has an optional field, absent from firmware that knows no asset message. **Unknown fields are refused** in every type (`additionalProperties:
    false`). The fixtures and the hand-written decoders then agree on exactly
    one accepted shape; a later field is added by a spec that also says how
    older firmware, which states its version in the hello, is treated.

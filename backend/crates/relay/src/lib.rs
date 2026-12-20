@@ -14,6 +14,7 @@ pub(crate) mod cli;
 mod connection;
 pub mod events;
 pub mod push;
+pub mod reports;
 pub mod server;
 pub mod service;
 mod sha256;

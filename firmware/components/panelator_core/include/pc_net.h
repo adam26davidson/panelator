@@ -49,6 +49,10 @@ typedef enum { PC_NET_TRUST_CA = 0, PC_NET_TRUST_BUNDLE } pc_net_trust_t;
 
 pc_net_trust_t pc_net_trust(const pc_net_values_t* values);
 
+/* The filler's rate in force (spec 309 AC-14): the built rate only where the chain is verified against a written CA (the
+ * rig's stub), 0 where it is verified against the bundle, whose peer is a backend that refuses the filler. */
+uint32_t pc_net_up_rate(pc_net_trust_t trust, uint32_t built);
+
 /* url is filled when the status is ok. */
 pc_net_config_result_t pc_net_config_check(const pc_net_values_t* values, pc_net_url_t* url);
 
@@ -131,6 +135,10 @@ typedef struct {
 
 /* WiFi first, then a certificate refused, then a timeout, then the step. */
 pc_relay_error_t pc_relay_classify(const pc_failed_attempt_t* failed);
+
+/* Whether a UTC time in whole seconds is within a certificate's validity, both dates included (spec 247 AC-9). Each date
+ * is year, month, day, hour, minute, second in UTC. */
+bool pc_cert_dates_hold(const int32_t not_before[6], const int32_t not_after[6], int64_t unix_s);
 
 #ifdef __cplusplus
 }

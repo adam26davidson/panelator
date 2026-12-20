@@ -137,6 +137,8 @@ who assigns identifiers that every spec, ADR and issue body cites.
 
 ## 3. Acceptance criteria
 
+> Amended by [297-outside-pr-holds-no-issue-and-no-number](../297-outside-pr-holds-no-issue-and-no-number/spec.md) AC-3: an open pull request is a holder of the numbers it adds only when the App or the maintainer opened it.
+
 "Given" states use the fake harness, the mocked GitHub API and the recorded
 worlds of `tools/scheduler/test/helpers/e2e-routes.ts`, where it says so;
 otherwise the pure functions named in section 5 with fixture inputs.

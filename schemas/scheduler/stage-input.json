@@ -108,6 +108,9 @@
     "held_work": {
       "type": "string"
     },
+    "earlier_answers": {
+      "type": "string"
+    },
     "resume_tree": {
       "type": "string"
     },
@@ -127,6 +130,21 @@
       "type": "string"
     },
     "re_review": {
+      "type": "string"
+    },
+    "pr_files": {
+      "type": "string"
+    },
+    "pr_diff_path": {
+      "type": "string"
+    },
+    "listed_paths": {
+      "type": "string"
+    },
+    "sensitive_globs": {
+      "type": "string"
+    },
+    "cited_paths": {
       "type": "string"
     }
   }

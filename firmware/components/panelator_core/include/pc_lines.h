@@ -3,6 +3,7 @@
 #ifndef PANELATOR_PC_LINES_H
 #define PANELATOR_PC_LINES_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -85,6 +86,36 @@ int pc_format_frame(char* buf, size_t size, const char* scene, uint64_t tick, co
 int pc_format_conformance(char* buf, size_t size, const pc_conformance_line_t* line);
 /* result is overrun, returned or error. */
 int pc_format_budget(char* buf, size_t size, uint32_t budget_us, uint32_t ended_us, const char* result);
+
+/* The frame dump of a test image (spec 246 AC-3). The header line, then parts of at most PC_FRAME_DUMP_PART_BYTES bytes of
+ * the frame, each as standard base64 (at most 192 characters). setup is none, portal, code, claimed or reset; sha256 is
+ * 64 hex digits. */
+#define PC_FRAME_DUMP_PART_BYTES 144U
+typedef struct {
+  uint32_t id;
+  uint32_t width;
+  uint32_t height;
+  int64_t unix_ms;
+  int32_t offset_s;
+  const char* setup;
+  const char* sha256;
+  uint32_t parts;
+} pc_frame_dump_line_t;
+
+int pc_format_frame_dump(char* buf, size_t size, const pc_frame_dump_line_t* line);
+/* Part i (from 1) of the frame's len bytes: data holds that part's bytes, at most PC_FRAME_DUMP_PART_BYTES. */
+int pc_format_frame_dump_part(char* buf, size_t size, uint32_t id, uint32_t part, const uint8_t* data, size_t len);
+/* The number of parts a frame of len bytes takes. */
+uint32_t pc_frame_dump_parts(size_t len);
+/* state is busy or no-memory. */
+int pc_format_frame_dump_state(char* buf, size_t size, const char* state);
+
+/* The portal's diagnostic lines (spec 280 AC-3): free bytes only, never a name, a password or an address. */
+int pc_format_portal_diag_heap(char* buf, size_t size, uint32_t internal, uint32_t dma, uint32_t largest);
+/* The refused-allocation line (spec 294 AC-1): counts and sizes only, caps as 8 lower-case hex digits. */
+int pc_format_portal_diag_alloc(char* buf, size_t size, uint32_t refused, uint32_t min, uint32_t max, uint32_t caps);
+/* joined is true for client=joined and false for client=left. */
+int pc_format_portal_diag_client(char* buf, size_t size, bool joined, uint32_t aid, uint32_t stations);
 
 #ifdef __cplusplus
 }

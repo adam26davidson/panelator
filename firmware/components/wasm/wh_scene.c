@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "pc_compose.h"
+#include "pc_config_depth.h"
 #include "wh_internal.h"
 
 #define WASM_STACK_BYTES (16U * 1024U)
@@ -323,8 +324,20 @@ static bool make_layer(placement_t* placement) {
   return true;
 }
 
+bool wh_scene_config_too_deep(const wh_scene_def_t* def, size_t* index) {
+  for (size_t i = 0; i < def->count && i < WH_MAX_PLACEMENTS; i++) {
+    if (pc_config_too_deep(def->placements[i].config, def->placements[i].config_len)) {
+      if (index != NULL) {
+        *index = i;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 wh_scene_t* wh_scene_create(const wh_scene_def_t* def, const wh_scene_options_t* options) {
-  if (s_platform == NULL || def->count > WH_MAX_PLACEMENTS) {
+  if (s_platform == NULL || def->count > WH_MAX_PLACEMENTS || wh_scene_config_too_deep(def, NULL)) {
     return NULL;
   }
   wh_scene_t* scene = s_platform->alloc(s_platform->ctx, sizeof *scene);

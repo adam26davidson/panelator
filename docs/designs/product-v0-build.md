@@ -229,19 +229,24 @@ changed through the backend's API.
 - `specs/123-firmware-panel-driver/spec.md` (issue #429)
 - `specs/107-widget-abi-and-rust-sdk/spec.md` (issue #430)
 - `specs/128-firmware-wasm-runtime/spec.md` (issue #431)
+- `specs/327-runtime-startup-single-outcome/spec.md` (issue #707; a fix inside spec 128's startup diagnostics: create the live scene before reporting success and print only one runtime outcome, no new part of this design)
 - `specs/111-backend-workspace-and-relay-stub/spec.md` (issue #432)
 - `specs/182-firmware-relay-client/spec.md` (issue #433)
 - `specs/112-web-app-skeleton/spec.md` (issue #434)
 - `specs/115-simulator-engine/spec.md` (issue #435)
 - `specs/116-widget-abi-host-rules/spec.md` (issue #522; a correction to the ABI document of spec 107 and to its two hosts, no new part of this design)
+- `specs/316-config-nesting-depth/spec.md` (issue #681; one explicit config nesting-depth bound in the ABI, the three hosts and upstream validation, with shared boundary vectors; a correction inside the parts specs 116, 128, 210 and 224 cover, no new part of this design)
 - `specs/130-widget-abi-declared-memory-maximum/spec.md` (issue #536; a correction to the ABI document of spec 107 and to its three hosts, no new part of this design)
 - `specs/256-widget-abi-externref-only-at-the-boundary/spec.md` (issue #510; a correction to spec 107 AC-3 and the ABI document, no new part of this design)
 - `specs/274-scene-asset-size-bounds/spec.md` (issue #543; a correction to the ABI document of spec 107 and to its two hosts that read scenes: an asset's width, height and frame count get bounds, no new part of this design)
 - `specs/279-regeneration-filter-selects-only-the-golden-tests/spec.md` (issue #546; a correction to the golden tests of spec 107: the conformance README's regeneration command selects only the per-scene golden tests, and a test keeps it so, no new part of this design)
 - `specs/271-engine-declarations-on-each-placement-instance/spec.md` (issue #540; a correction to the browser engine of spec 115: the four declarations are called on each placement's instance before its `pn_init`, as the ABI document says, no new part of this design)
+- `specs/286-declarations-called-in-table-order/spec.md` (issue #1251; a correction to the ABI document of spec 107: it states the order in which a host calls the four declarations, the export table's, and a test in each of the three hosts holds it, no new part of this design)
+- `specs/287-host-build-generators-run-once/spec.md` (issue #1113; a check on the firmware host build of spec 106: every generator of `firmware/test/host/CMakeLists.txt` is carried by one target, or by one custom target the others depend on, as spec 247 AC-2 made the two table generators, and `check-host.sh` refuses a file that breaks this before the build, no new part of this design)
 - `specs/266-web-class-the-theme-cannot-serve-fails/spec.md` (issue #528; a check on the web app of spec 112: a class the cleared theme cannot serve fails the web tests, and zero is written `[0px]`, no new part of this design)
 - `specs/158-spec-128-check-host-mark-and-fps-wording/spec.md` (issue #682; a text correction to specs 106 and 128: spec 128's missing mark on spec 106 AC-6 and the wording of spec 128 AC-17, no new part of this design)
 - `specs/183-flip-wait-outside-the-frame/spec.md` (issue #659; a correction to the present path of spec 123: the DMA buffer flip waits beside the content loop, no new part of this design)
+- `specs/356-relay-reads-only-what-has-arrived/spec.md` (issue #875; a correction to the relay client of spec 182: the relay task takes only whole TLS records, so a late segment costs no up frame, and the status line gives its longest send and read, no new part of this design)
 - `specs/225-rig-relay-peer-in-milestone-2/spec.md` (issue #968; section 4 says that in milestone 2 the HIL rig's relay peer is the stub, so `firmware-screen-config` does not wait for the backend child; a text addition to this design, no new part of it)
 - `specs/227-wire-limits-are-the-boards/spec.md` (issue #986; the wire's limits of spec 210 become the board's, 16 placements and an encoded config push of at most 65536 bytes, ADR 0029; a correction inside the part spec 210 covers, no new part of this design)
 - `specs/237-screen-fallback-is-the-previous-screen/spec.md` (issue #1010; a screen whose scene cannot be created falls back to the screen that ran before it, from its kept bytes, as spec 224's build does, and spec 224 AC-9 is amended to say so; a correction inside the part spec 224 covers, no new part of this design)
@@ -264,44 +269,10 @@ changed through the backend's API.
 - `specs/248-web-board-timezone/spec.md` (issue #996)
 - `specs/249-editor-preview-in-board-timezone/spec.md` (issue #1091)
 - `specs/280-hil-portal-screen/spec.md` (issue #1220)
-- planned: portal-accepts-a-client
-  title: The board's setup access point accepts the rig's client: the cause `portal-screen` reports is corrected and the join becomes a required test
-  brief: Part 2 (README section 4). The spec stage first reads what `portal-screen`'s join attempt reported in the
-    dev-log of `hil-portal-screen` and in the `hil` check runs on `main` since, and writes the spec for the
-    cause shown; if the report still leaves two causes open, the spec adds the diagnostic that separates
-    them as its first criterion. Cause (a), the adapter: a setting the harness may make on `portal_if` alone
-    (band, channel width, power saving), or, where only a root or physical change helps (the driver's USB
-    mode parameter, a USB 2 port, another adapter), a capability question to the maintainer naming the one
-    action. Cause (b), the frame dump's own memory: less of it. Cause (c), the firmware's portal: the
-    internal RAM the image has with the portal up (firmware/sdkconfig.defaults, firmware/main/net.c,
-    firmware/main/provisioning/), so that the access point answers and serves a client, as spec 235 AC-6 and
-    AC-7 already ask; this is a correction of spec 235's build, marked on spec 235 only where a sentence of
-    it changes, and it changes nothing a person setting up a board sees, nor the content rate of spec 182
-    AC-14. The child adds the HIL test `portal-join` after `portal-screen`: the join is required, and
-    through `portal_if` the page answers 200 with the form of spec 246 AC-7 and `/generate_204` answers 302;
-    the harness leaves without submitting the form. The implementation PR's `hil` run passes with
-    `portal-join` passing, and the dev-log of part 1 gains the run. Any other defect it meets is a finding.
-    It leaves the form's submission and everything after it to `hil-claim-push-frame`.
-  after: specs/280-hil-portal-screen/spec.md
-  class: class:product
-- planned: hil-claim-push-frame
-  title: End-to-end on the rig: submit the portal's form, claim, push a screen with the clock, and compare the board's frame with the reference host's
-  brief: Part 3 (README section 4), and milestone 3's proof (product spec 13). From spec 246 as section 1 of
-    `specs/246-hil-provision-claim-push/README.md` names it, take over unchanged what the first two children did not: the build variable
-    `PANELATOR_EXTRA_CA_FILE` (AC-1) and the rig's CA with its command and per-run server certificate
-    (AC-2); the text reader, the backend runner, the new options of `cli.ts run` with the backend, test
-    host and clock module artifact, and the remaining entries of `tools/hil/board.json` (AC-4 c, f, g, h);
-    the test `provision-claim-push` (AC-5), which now starts from `portal-join`'s steps and goes on to the
-    form's submission (AC-7), the claim (AC-8) and the screen and its frame (AC-9); the unit tests, with
-    the rule that no published text holds a dump's data, the portal's password, a login link or the
-    database password (AC-10); the first full run written up in
-    `dev-logs/<date>-hil-provision-claim-push.md` (AC-11); and the documents (AC-12). The frame compared is
-    the frame dump's, the firmware's composed frame; no criterion asks for a check of light from a panel
-    (README section 2). A step that fails because of a defect outside this child's code is a finding with its
-    lines, and the spec says which earlier child or spec owns it. The spec lists every sensitive path
-    (`tools/hil/`, `.github/workflows/hil.yml`).
-  after: portal-accepts-a-client
-  class: class:product
+- `specs/294-portal-accepts-a-client/spec.md` (issue #1221)
+- `specs/309-hil-claim-push-frame/spec.md` (issue #1222)
+- `specs/312-panel-line-reports-the-real-clock/spec.md` (issue #660; a correction to the panel line and clock options of spec 123: the line reports the clock and refresh rate the panel really runs at, no new part of this design)
+- `specs/326-firmware-build-fresh-sdkconfig/spec.md` (issue #706; a build-correctness fix to the firmware entry point: both modes discard generated sdkconfig before reconfiguration so local builds use the current defaults and run overrides, without clearing unrelated caches)
 - planned: abi-fonts-and-host-animations
   title: Widget ABI 0.2: Unifont, truffle-shuffle and the host's scroll and fade
   brief: Milestone 4 (product spec 3.2, 3.3). Add to the ABI document, the Rust SDK, the Rust test host
@@ -312,14 +283,16 @@ changed through the backend's API.
     version rises. The spec states what a scrolled line and a Unifont line cost against the 5500 µs budget
     on the test host's counts. The device and the browser are `firmware-fonts-and-host-animations` and
     `simulator-fonts-animations-storage-and-logs`.
-  after: hil-claim-push-frame
+  after: specs/309-hil-claim-push-frame/spec.md
   class: class:product
 - planned: abi-widget-storage-and-logs
   title: Widget ABI: the per-placement key-value store and the log import
   brief: Milestone 4 (product spec 3.3). Add to the ABI document, the Rust SDK, the test host and the
     conformance scenes a small capped key-value store per placement (get, set, delete; the caps on key,
     value and total size are part of the ABI; values survive a reboot and are removed with the placement)
-    and a log import (one UTF-8 line with a level, capped in length and rate). The manifest's storage-use
+    and a log import (one UTF-8 line with a level, capped in length and rate; the levels and the length are
+    ones the relay's `widget_logs` carries, spec 348 AC-1: `debug`, `info`, `warn`, `error`, at most 256
+    bytes). The manifest's storage-use
     field of product spec 10 is checked against the store's cap. Scenes cover a full store, an oversized
     value and a log flood. The hosts are `firmware-widget-storage-logs-and-overruns` and
     `simulator-fonts-animations-storage-and-logs`.
@@ -336,17 +309,7 @@ changed through the backend's API.
     raised.
   after: abi-fonts-and-host-animations
   class: class:product
-- planned: backend-widget-reports
-  title: Backend: a board's widget log lines and widget errors reach the web app
-  brief: Milestone 4 (product spec 3.2, 3.3, 5.6). Define in the wire crate the board's report messages (a
-    placement's log lines, and a widget error such as disabled after repeated overruns, a trap or a failed
-    load) with schemas and fixtures. The relay accepts them only from the board that owns the placement,
-    keeps a short capped recent buffer per board and nothing longer (minimal retention), and offers the web
-    app an API to read them and to follow them live; this is the backend's first live channel to the
-    browser, and later children reuse it. A widget error stays until the next apply clears it. The board's
-    side is `firmware-widget-storage-logs-and-overruns`, the screens are `web-widget-logs-and-errors`.
-  after: hil-claim-push-frame
-  class: class:product
+- `specs/348-backend-widget-reports/spec.md` (issue #908)
 - planned: firmware-widget-storage-logs-and-overruns
   title: Firmware: the key-value store, widget logs, and a widget disabled after repeated overruns
   brief: Milestone 4 (product spec 3.2, 3.3). The device runtime implements `abi-widget-storage-and-logs`:
@@ -357,7 +320,7 @@ changed through the backend's API.
     so the web app can show it; an apply enables it again. Traps and failed loads are reported the same way.
     Host-side tests and HIL tests cover a reboot keeping the store and a looping widget being disabled while
     the others hold 60 Hz.
-  after: abi-widget-storage-and-logs, backend-widget-reports, firmware-fonts-and-host-animations
+  after: abi-widget-storage-and-logs, specs/348-backend-widget-reports/spec.md, firmware-fonts-and-host-animations
   class: class:product
 - planned: simulator-fonts-animations-storage-and-logs
   title: Simulator: the browser engine implements the fonts, host animations, key-value store and logs
@@ -377,31 +340,19 @@ changed through the backend's API.
     `backend-widget-reports`, followed live; and a visible error on the placement and on the board's entry
     in the list when the board reports a widget disabled after overruns, a trap or a failed load, with what
     the owner can do. Its UI design covers the panel and the error states at the three viewports.
-  after: backend-widget-reports, simulator-fonts-animations-storage-and-logs
+  after: specs/348-backend-widget-reports/spec.md, simulator-fonts-animations-storage-and-logs
   class: class:product
-- planned: backend-assets
-  title: Backend: uploaded images and gifs transcoded to raw frames, stored, and pushed to the board
-  brief: Milestone 4 (product spec 5.3, 4, 5.6). An upload API for images and gifs owned by a board; the
-    workers crate decodes them with the `image` crate and transcodes to raw RGB frame sequences at the size
-    of the placement that uses them (again when the placement is resized), with frame timing kept for gifs.
-    A 3 MB cap per transcoded asset and a per-board asset budget, both enforced and reported through the
-    API. Storage behind one interface with a filesystem store for tests and self-hosters and an S3 store for
-    the hosted instance. The asset push family in the wire crate with schemas and fixtures; the relay sends
-    the assets an applied screen names before its config push and again on reconnect when the board lacks
-    them, and tells the board which to drop. Delete-account and a released claim remove the board's assets.
-    The budget ladder's transcoding stop is `backend-shared-budget`.
-  after: hil-claim-push-frame
-  class: class:product
+- `specs/349-backend-assets/spec.md` (issue #912)
 - planned: firmware-assets
   title: Firmware: assets received over the relay, kept in LittleFS and blitted by name
   brief: Milestone 4 (product spec 5.3, 3, 4). A hand-written decoder for asset push tested against the
     fixtures of `backend-assets`; assets received in chunks, checked against their declared size and hash,
-    stored in LittleFS under the board's asset budget, and removed when no stored screen names them.
+    stored in LittleFS under the board's asset budget, and removed when the backend's drop names them.
     `draw_image` blits a stored asset's frame; a missing asset draws nothing, as the ABI says. An asset
     larger than the free space is refused with a report and the screen still applies. After a reboot with no
     backend the image widgets still draw (the offline rule). HIL tests push an asset, reboot offline and
     compare the frame.
-  after: backend-assets
+  after: specs/349-backend-assets/spec.md
   class: class:product
 - planned: web-assets-and-pickers
   title: Web app: the asset library with its budget, and the image, font and colour pickers
@@ -412,7 +363,7 @@ changed through the backend's API.
     draws the same transcoded frames the board gets, fetched from the backend. Its UI design covers the
     library and the three pickers at the three viewports. The transit and calendar pickers are
     `web-feed-pickers-and-integrations`.
-  after: backend-assets
+  after: specs/349-backend-assets/spec.md
   class: class:product
 - planned: builtin-text-widget
   title: Built-in widget: plain text

@@ -46,7 +46,7 @@ tools/scheduler/
   systemd/panelator-scheduler.service
   test/helpers/mock-github.ts   route-table fetch mock
   test/helpers/repo-pair.ts     bare origin + checkout (from plan 2's worktree test)
-  test/auth.test.ts, client.test.ts, fetch.test.ts, driver.test.ts, loop.test.ts, e2e.test.ts
+  test/auth.test.ts, client.test.ts, fetch.test.ts, driver.test.ts, loop.test.ts, e2e-1.test.ts
 .github/workflows/ci.yml   required check for the verify stage (prerequisite, see Task 1)
 dev-logs/2026-MM-DD-spec-001-ac29.md   written by hand in Task 10
 ```
@@ -1953,13 +1953,13 @@ git commit -m "scheduler: entry point with --check-auth and --once, systemd user
 ### Task 9: Recorded end-to-end test
 
 **Files:**
-- Test: `tools/scheduler/test/e2e.test.ts`
+- Test: `tools/scheduler/test/e2e-1.test.ts`
 
 **Interfaces:** consumes everything above. Asserts the label and comment sequence and the records written (spec section 16, "a recorded end-to-end test drives a full chain with the fake adapter and a mocked GitHub API").
 
 - [ ] **Step 1: Write the test**
 
-`tools/scheduler/test/e2e.test.ts`:
+`tools/scheduler/test/e2e-1.test.ts`:
 
 ```ts
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -2069,7 +2069,7 @@ describe("end to end: one issue through the whole chain with the fake adapter an
 
 - [ ] **Step 2: Run it**
 
-Run: `pnpm vitest run tools/scheduler/test/e2e.test.ts`
+Run: `pnpm vitest run tools/scheduler/test/e2e-1.test.ts`
 Expected: 1 passed. If the merge step reports the PR not mergeable, check that `pullRequest` returns `mergeable: true` from the mock route; if the worktree still exists, `removeWorktree` failed because the test's `repoPair` checkout is not the worktree's parent repo: the worktree was created from `pair.repo`, so `removeWorktree(deps.repoDir, ...)` must use the same path.
 
 - [ ] **Step 3: Run the full suite and typecheck, then commit**
@@ -2078,7 +2078,7 @@ Run: `pnpm test && pnpm -F @panelator/scheduler typecheck`
 Expected: all pass.
 
 ```bash
-git add tools/scheduler/test/e2e.test.ts
+git add tools/scheduler/test/e2e-1.test.ts
 git commit -m "scheduler: recorded end-to-end chain with the fake adapter and a mocked GitHub (spec section 16)"
 ```
 

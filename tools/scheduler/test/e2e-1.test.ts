@@ -87,7 +87,8 @@ describe("end to end: one issue through the whole chain with the fake adapter an
     const labels = new Set(["validated", "class:product"]);
     const comments: string[] = [];
     const labelLog: string[] = [];
-    const issue = () => ({ number: 7, title: "Thing", body: "Spec: specs/010-thing/spec.md", user: BOT, labels: [...labels].map((name) => ({ name })), created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-12T00:00:00Z" });
+    let state = "open";
+    const issue = () => ({ number: 7, title: "Thing", state, body: "Spec: specs/010-thing/spec.md", user: BOT, labels: [...labels].map((name) => ({ name })), created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-12T00:00:00Z" });
     const routes: Route[] = [
       { method: "GET", path: /^\/repos\/o\/r\/issues$/, reply: (_m, _b, url) => ({ body: [issue()], headers: pageLink(url, 1, 1) }) },
       { method: "POST", path: /^\/graphql$/, reply: () => ({ body: { data: { repository: { issues: { totalCount: 1 } } } } }) },
@@ -99,7 +100,8 @@ describe("end to end: one issue through the whole chain with the fake adapter an
       { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: [] }) },
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: { number: 9, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref: "issue-7", sha: SHA }, html_url: "u", mergeable: true, mergeable_state: "clean", merged: false, state: "open" } }) },
       { method: "GET", path: /^\/repos\/o\/r\/commits\/[0-9a-f]+\/check-runs$/, reply: () => ({ body: { total_count: 1, check_runs: [{ id: 1, name: "test", status: "completed", conclusion: "success" }] } }) },
-      { method: "PUT", path: /^\/repos\/o\/r\/pulls\/9\/merge$/, reply: () => ({ body: { merged: true, message: "ok" } }) },
+      // Spec 341 AC-2: GitHub closes the issue on the merge.
+      { method: "PUT", path: /^\/repos\/o\/r\/pulls\/9\/merge$/, reply: () => { state = "closed"; return { body: { merged: true, message: "ok" } }; } },
     ];
     const gh = mockGitHub(routes);
     const notifications: Notification[] = [];

@@ -7,10 +7,12 @@ The ESP-IDF project for the ESP32-S3-N16R8 (16 MB flash, 8 MB octal PSRAM), and 
 `firmware/scripts/build.sh` is the only way firmware is built. It runs `idf.py reconfigure build` inside the container image of `firmware/idf-image.txt` (ESP-IDF v5.5.6, pinned by tag and digest), with the repository mounted and as the calling user. It needs Docker.
 
 ```sh
-PANELATOR_COMMIT=$(git rev-parse HEAD) firmware/scripts/build.sh
+firmware/scripts/build.sh
 ```
 
-`PANELATOR_COMMIT` (40 hex digits) is the commit the image carries. Unset, CMake asks `git rev-parse HEAD` and appends `-dirty` when the work tree differs; inside a git worktree whose `.git` lies outside the mounted tree, set it yourself. The result is in `firmware/build/`: `panelator.bin`, `bootloader/bootloader.bin`, `partition_table/partition-table.bin` and `flasher_args.json`. To change the ESP-IDF version, change the one line of `idf-image.txt` in its own PR.
+`PANELATOR_COMMIT` (40 hex digits) is the commit the image carries; set, it is used as given. Unset or empty, `build.sh` reads `HEAD` with git on the host, in an ordinary checkout and in a linked worktree alike, and the image's commit ends in `-dirty` when tracked files differ from it. Where the host cannot read it (no git, or no `.git` at the repository root), CMake asks git inside the container and, failing that, stops with a message naming `PANELATOR_COMMIT`. The result is in `firmware/build/`: `panelator.bin`, `bootloader/bootloader.bin`, `partition_table/partition-table.bin` and `flasher_args.json`. To change the ESP-IDF version, change the one line of `idf-image.txt` in its own PR.
+
+The generated sdkconfig (`firmware/sdkconfig` in `interp`, `firmware/build/sdkconfig.aot` in `aot`) is a disposable output. `build.sh` removes it and regenerates it on every build, in both modes, from the current `sdkconfig.defaults` (in `aot` also `sdkconfig.defaults.aot`), the Kconfig definitions and this run's overrides (the `PANELATOR_*` variables this file describes), so a local build configures as a fresh checkout does. Do not edit it: an edit, `menuconfig`'s included, is lost at the next build. Compiler and dependency caches are kept.
 
 ## Board and panel configuration
 
@@ -27,15 +29,27 @@ The **Panelator panel** Kconfig menu holds the build configuration. Only `panel_
 | `PANEL_CHAIN` | 1 | panels side by side |
 | `PANEL_SCAN` | 32 | 1/32 scan; must be half the height |
 | `PANEL_DRIVER` | fm6126a | shiftreg, fm6124, fm6126a, icn2038s, mbi5124 or dp3246 |
-| `PANEL_CLOCK_HZ` | 8000000 | pixel clock choice: 8, 10, 16 or 20 MHz |
+| `PANEL_CLOCK_HZ` | 10000000 | requested pixel clock: 10, 16 or 20 MHz (see below) |
 | `PANEL_CLKPHASE` | n | clock edge |
 | `PANEL_LATCH_BLANKING` | 3 | clocks blanked around latch |
 | `PANEL_COLOR_DEPTH` | 8 | driver bits per channel |
-| `PANEL_MIN_REFRESH_HZ` | 60 | requested minimum DMA refresh |
+| `PANEL_MIN_REFRESH_HZ` | 75 | requested minimum DMA refresh |
 | `BOOT_BRIGHTNESS` | 15 | brightness, 0 to 255 |
 | `CONTENT_HZ` | 60 | content frames per second, 1 to 120 |
 
-For example, to build for 64×32 chain 1, set `CONFIG_PANELATOR_PANEL_WIDTH=64`, `CONFIG_PANELATOR_PANEL_HEIGHT=32`, `CONFIG_PANELATOR_PANEL_CHAIN=1` and `CONFIG_PANELATOR_PANEL_SCAN=16` in the build's `firmware/sdkconfig`, then use `build.sh`. A fresh build takes defaults from `sdkconfig.defaults`; an existing `sdkconfig` overrides those defaults. Change the HIL `board.json` expectations to match hardware actually attached. Zero dimensions, more than 65,536 framebuffer LEDs, unsupported scan, invalid brightness and content rate are refused by name, not silently misdriven. Other geometries must check their own power budget.
+The clock is a request. The library's S3 backend divides 160 MHz by a whole number, so the board runs:
+
+| Requested | Divider | Really runs at |
+|---|---|---|
+| 10 MHz | 16 | 10 MHz |
+| 16 MHz | 10 | 16 MHz |
+| 20 MHz | 7 | 22,857,142 Hz |
+
+The library repeats the sweeps of the higher bit planes less often until its own figure for the refresh rate reaches the minimum. At the default geometry, colour depth and clock, a minimum from 38 to 71 gives a 71 Hz refresh, whose flips do not fit a 60 Hz content period, 37 or less gives 37 Hz or less, and 72 to 128 gives 128 Hz.
+
+**The clock and the minimum belong together:** `sdkconfig.defaults` sets `CONFIG_PANELATOR_PANEL_CLOCK_10M=y` and `CONFIG_PANELATOR_PANEL_MIN_REFRESH_HZ=75`, and every build takes both current defaults. An old minimum of 60 beside the 10 MHz clock gives the 71 Hz schedule.
+
+For example, to build for 64×32 chain 1 as a local experiment, set `CONFIG_PANELATOR_PANEL_WIDTH=64`, `CONFIG_PANELATOR_PANEL_HEIGHT=32`, `CONFIG_PANELATOR_PANEL_CHAIN=1` and `CONFIG_PANELATOR_PANEL_SCAN=16` in `firmware/sdkconfig.defaults`, then use `build.sh`. These edits change the build's inputs: for CI to reproduce the image, they must be part of the source under test. Change the HIL `board.json` expectations to match hardware actually attached. Zero dimensions, more than 65,536 framebuffer LEDs, unsupported scan, invalid brightness and content rate are refused by name, not silently misdriven. Other geometries must check their own power budget.
 
 The component manager fetches `mrfaptastic/ESP32-HUB75-MatrixPanel-DMA`, release **3.1.3**, commit `4f0cb20b727cc5780857be44a80a8e2b379a0e45`, from the panel component's `idf_component.yml`. `dependencies.lock` is committed; fetched `managed_components/` is git-ignored. Adafruit GFX is disabled. `panel_hub75.cpp` alone knows the library: it copies RGB888 pixels into its back buffer and flips (see "The present path"); the library's S3 flip waits for safe DMA handover before returning the old front buffer for drawing. Two shadow buffers avoid re-encoding unchanged pixels. No content task is involved in DMA refresh; if rendering stalls, the last frame stays on the panel.
 
@@ -75,6 +89,8 @@ Once after the banner, when the render task actually runs, it prints:
 panelator panel board=<name> w=<n> h=<n> chain=<n> scan=<n> driver=<name> clk_hz=<n> depth=<n> refresh_hz=<n> brightness=<n> content_hz=<n> render_core=<n> net_core=<n>
 ```
 
+In this line `clk_hz` is the pixel clock the LCD peripheral is set to, read from its divider register, not the requested one (0 if the clock registers are not set as the firmware assumes). `refresh_hz` is the whole sweeps a second that follow from that clock and the bit schedule the library built (0 when `clk_hz` is 0). It is computed, not measured on the panel.
+
 Width and height describe one panel. Depth and refresh are reported by the driver; `render_core` is measured on the running task. On configuration, allocation or start failure, no render task starts and the line is instead:
 
 ```text
@@ -98,7 +114,7 @@ The board is a host of widget ABI 0.1 (`docs/widget-abi.md`). WAMR 2.4.6, pinned
 
 In `aot` the compiled code lies in PSRAM and runs through the instruction bus, whatever `PANELATOR_WASM_MEM` says. WAMR 2.4.6's ESP-IDF port does not do this correctly for the ESP32-S3 with ESP-IDF 5 (a wrong instruction-bus address, and a cache flush that disables the instruction cache the other core is running from), so `main/wasm/pn_aot_memory.c` replaces four of its functions at link time (`-Wl,--wrap`). A change of the WAMR pin must check whether the replacement is still needed. `aot` builds also compile WAMR with `-fno-strict-aliasing` (`CMakeLists.txt`): without it GCC drops most of the writes by which WAMR relocates the code's literal loads.
 
-Both images use the table of `firmware/partitions.csv` (spec 224 AC-1): `nvs` and `phy_init` where ESP-IDF's tables put them, one 3 MB `factory` app, and `storage` (LittleFS) as the last 4 MB of the 16 MB flash. `storage` sits last so that `firmware-ota` can lay two app slots and `otadata` in the 12 MB before it without moving what boards hold. A build directory from before a change to `sdkconfig.defaults` keeps its generated `sdkconfig`: delete `sdkconfig` and `build/sdkconfig.aot` to take the new defaults.
+Both images use the table of `firmware/partitions.csv` (spec 224 AC-1): `nvs` and `phy_init` where ESP-IDF's tables put them, one 3 MB `factory` app, and `storage` (LittleFS) as the last 4 MB of the 16 MB flash. `storage` sits last so that `firmware-ota` can lay two app slots and `otadata` in the 12 MB before it without moving what boards hold.
 
 ### The widget host and the platform table
 
@@ -108,7 +124,7 @@ The render task initialises and calls WAMR; it is a pthread, because WAMR's ESP-
 
 ### The live scene
 
-The live scene is what the board draws when it holds no screen (below): milestone 1's tests judge it unchanged. `PANELATOR_LIVE_SCENE` (default `spike`) names a file of `sdk/conformance/scenes/`; its placements, configs and assets are compiled in by `scripts/gen_tables.py` (configs in canonical form). To change what the board shows, change the option, or the scene file. The panel's size is the panel configuration's. `time_unix_ms` is the scene's `start_unix_ms` plus the time since the content loop started. `PANELATOR_CONTENT=pattern` draws the test pattern instead, for bringing up a panel.
+The live scene is what the board draws when it holds no screen (below): milestone 1's tests judge it unchanged. `PANELATOR_LIVE_SCENE` (default `spike`) names a file of `sdk/conformance/scenes/`; its placements, configs and assets are compiled in by `scripts/gen_tables.py` (configs in canonical form). To change what the board shows, change the option, or the scene file. The panel's size is the panel configuration's. The live scene reads the board's clock like every scene ("The board's time" below); its `start_unix_ms` and `utc_offset_s` are read only in the conformance run. `PANELATOR_CONTENT=pattern` draws the test pattern instead, for bringing up a panel.
 
 ### The budget
 
@@ -122,7 +138,7 @@ A module that recurses too deep traps, and its placement is in error `trap`. In 
 
 ### Conformance at boot
 
-With `PANELATOR_CONFORMANCE` (default on; turn it off in `menuconfig`) the board runs the eight scenes of the suite (the spike's four and the clock's four, `clock-default`, `clock-formats`, `clock-minimum` and `clock-zones`) off-screen before the content loop, with a 1 s guard on each call, prints the SHA-256 of every captured frame, then calls a module whose `pn_update` never returns and prints how soon it was ended. It delays the first live frame by the `ms=` it reports.
+With `PANELATOR_CONFORMANCE` (default on; to turn it off, set `CONFIG_PANELATOR_CONFORMANCE=n` in `sdkconfig.defaults`) the board runs the eight scenes of the suite (the spike's four and the clock's four, `clock-default`, `clock-formats`, `clock-minimum` and `clock-zones`) off-screen before the content loop, with a 1 s guard on each call, prints the SHA-256 of every captured frame, then calls a module whose `pn_update` never returns and prints how soon it was ended. It delays the first live frame by the `ms=` it reports.
 
 ## Networking (spec 182)
 
@@ -151,7 +167,7 @@ It takes the network's name and passphrase from the rig's network file (`tools/R
 
 ### The certificate
 
-With `ca` the server's chain is verified against `ca` only. Without it, against ESP-IDF's certificate bundle of common CAs (`esp_crt_bundle_attach`; `sdkconfig.defaults` selects the common list), which is what a hosted backend with a public certificate needs. Either way the URL's host must be among the certificate's subject alternative names, as a DNS name or an IP address; a certificate without alternative names is refused. There is no plaintext mode and no option that skips the check. Validity dates are not checked: the board has no clock yet, and against 1970 every certificate would be refused. The child that brings a clock decides about dates. The net line says which applies: `config=ok ... trust=<ca|bundle>`. The portal writes no `ca` and erases an old one.
+With `ca` the server's chain is verified against `ca` only. Without it, against ESP-IDF's certificate bundle of common CAs (`esp_crt_bundle_attach`; `sdkconfig.defaults` selects the common list), which is what a hosted backend with a public certificate needs. Either way the URL's host must be among the certificate's subject alternative names, as a DNS name or an IP address; a certificate without alternative names is refused. There is no plaintext mode and no option that skips the check. Validity dates are checked once the board's clock is set (spec 247 AC-9): after the first `time` message of a boot, every later connection attempt refuses a chain in which any certificate the verification is given, the server's and the anchor's included, has the clock's time outside `notBefore` to `notAfter` (both included), as the `cert` error. The first connection of a boot is verified without dates and stays up when the clock is set on it: before a `time` message the clock counts from 1970, and against 1970 every certificate would be refused. The check is the board's own, in the verification callbacks of `main/relay.c`; `MBEDTLS_HAVE_TIME_DATE` stays off. The net line says which applies: `config=ok ... trust=<ca|bundle>`. The portal writes no `ca` and erases an old one.
 
 ### Identity and the challenge (spec 235)
 
@@ -164,7 +180,7 @@ After its hello, the board answers each `challenge` of the backend with one `aut
 When the net line is `config=missing` or `config=invalid`, the board runs WiFi as access point and station: an access point `panelator-<4 hex>` (the last two bytes of its MAC), WPA2-Personal with a password of 8 symbols of the Crockford alphabet drawn at each start, at most 4 stations, at `192.168.4.1/24` with DHCP, one scan whose names (at most 20) feed the page. The line is `panelator portal state=up ssid=<name>`, or `state=failed step=<wifi|ap|dns|http>` after which the board renders as before. The password is only on the panel.
 
 - DNS (UDP 53) answers every standard query with one question: `A 192.168.4.1` with TTL 0, an empty answer for other types; malformed or oversized queries are dropped.
-- HTTP (TCP 80): `GET /` is the page (no script, at most 8192 bytes, everything repeated is HTML-escaped, the password never repeated); `POST /` with a form of at most 1024 bytes (larger is 413) is the submission; any other path or method is a 302 to `http://192.168.4.1/`, which opens the page on a phone's captive-portal check.
+- HTTP (TCP 80): `GET /` is the page (no script, at most 8192 bytes, everything repeated is HTML-escaped, the password never repeated); `POST /` with a form of at most 1024 bytes (larger is 413) is the submission; any other path or method is a 302 to `http://192.168.4.1/`, which opens the page on a phone's captive-portal check. Only a connection made to the access point's own address is served. The socket reports that address either as IPv4 or, since the image keeps lwIP's IPv6 and the server therefore listens on one dual-stack socket, as the IPv4-mapped `::ffff:192.168.4.1`; the open hook hands the family and the address bytes to the portable `pc_ap_serves` (`provisioning/pc_ap_addr.c`, spec 294 AC-11), which accepts both forms and refuses anything else.
 - The page asks for `ssid` (the scan's names offered), `pass` and `backend`. `backend` is `https://<host>[:<port>][<path>]` (the scheme may be left out); the board's relay URL is `wss://<host>[:<port>]<path>/relay`. It sits under `Advanced` and holds the image's default backend; with no default in the image it stands open, empty and required.
 - A valid submission is joined for at most 20 s while the access point stays up. On success `ssid`, `pass` and `url` are written to `net`, `ca` is erased, the page says so, and 3 s later the servers and the access point stop (`portal state=done`) and networking goes on with `config=ok` without a restart. Otherwise nothing is written: `portal state=join-failed reason=<wrong-password|not-found|timeout|other>` (the page says the same with the form again), or `state=save-failed`. A submission while one is joined answers 503. No line holds the entered network, password or address.
 - The image's default backend is the Kconfig string `PANELATOR_DEFAULT_BACKEND_URL` (empty by default; a public address, never a secret). `firmware/scripts/build.sh` takes it from the environment variable of the same name and refuses, before building, a value the page's rule refuses.
@@ -178,7 +194,7 @@ A portable function chooses, before each frame, the first of: `reset` (the butto
 
 ### Factory reset (spec 235)
 
-A `factory_reset` from the relay, or the button's hold, erases NVS namespaces `identity` and `net` and every file under `/storage` (the stored screen too), prints `panelator reset source=<relay|button> nvs=<ok|failed> storage=<ok|failed|none>` and restarts: at once from the relay, once the button is released from the button. A wipe that fails in part still restarts. `diag` and the rest of NVS are kept. The next boot makes a new key, has no stored screen and runs the portal.
+A `factory_reset` from the relay, or the button's hold, erases NVS namespaces `identity`, `net` and `time` and every file under `/storage` (the stored screen too), prints `panelator reset source=<relay|button> nvs=<ok|failed> storage=<ok|failed|none>` and restarts: at once from the relay, once the button is released from the button. A wipe that fails in part still restarts. `diag` and the rest of NVS are kept. The next boot makes a new key, has no stored screen and runs the portal.
 
 The button is `BOARD_RESET_BUTTON_GPIO` of the board definition (GPIO 0, the devkit's BOOT button, pressed low, internal pull-up for `devkit_carrier_a1`). It is read every 50 ms from when the content loop has started (not at boot, where BOOT held enters the ROM's download mode). Held 2 s: `button state=held` and the `reset` screen. Released before 10 s: `button state=released held_ms=<n>`, nothing wiped. Held 10 s: the wipe at once, `Release` on the panel, the restart on release.
 
@@ -188,7 +204,7 @@ The wait before attempt `n` is uniform in `[c/2, c]`, with `c = min(30 s, 1 s * 
 
 ### The traffic
 
-Up: the first frame of every connection is the hello (below). After it, filler: one binary frame, a CBOR byte string, `PANELATOR_RELAY_UP_RATE` times a second (0 to 100; default 0, so the default image sends nothing but messages, since the backend closes a connection on a frame that is no message; the rig's build sets 5, to keep judging rendering under milestone 1's load) with `PANELATOR_RELAY_UP_SIZE` bytes (0 to 4096, default 64). Down: a binary message of at most `PANELATOR_RELAY_MAX_DOWN` bytes (256 to 65536, default 65536; the receive buffer is allocated once from PSRAM) is counted, counted as malformed when it is not well-formed CBOR, and decoded (below). A larger one closes the connection with 1009, a text frame with 1003.
+Up: the first frame of every connection is the hello (below). After it, filler: one binary frame, a CBOR byte string, `PANELATOR_RELAY_UP_RATE` times a second (0 to 100; default 0, so the default image sends nothing but messages, since the backend closes a connection on a frame that is no message; the rig's build sets 5, to keep judging rendering under milestone 1's load) with `PANELATOR_RELAY_UP_SIZE` bytes (0 to 4096, default 64). The filler is sent only to a backend verified against a written `ca` (the rig's stub): on a connection trusted by the certificate bundle the rate in force is 0, whatever was built, and `up_rate` in the net line is the rate in force (spec 309 AC-14). Down: a binary message of at most `PANELATOR_RELAY_MAX_DOWN` bytes (256 to 65536, default 65536; the receive buffer is allocated once from PSRAM) is counted, counted as malformed when it is not well-formed CBOR, and decoded (below). A larger one closes the connection with 1009, a text frame with 1003.
 
 ### Lines and status fields
 
@@ -206,7 +222,10 @@ panelator identity state=<created|loaded|replaced> key=<16 hex>
 panelator identity state=failed
 panelator auth key=<16 hex> bytes=<n>
 panelator auth state=no-key
-panelator message type=<challenge|claim_code|claimed|factory_reset> state=refused reason=<kind>
+panelator message type=<challenge|claim_code|claimed|factory_reset|time> state=refused reason=<kind>
+panelator time unix_ms=<n> zone=<timezone> first=<1|0>
+panelator tz source=relay state=<stored|unchanged|store-failed|refused> zone=<timezone> utc_offset_s=<n>
+panelator tz source=boot state=<loaded|none|refused|failed> zone=<name|-> utc_offset_s=<n>
 panelator claim state=<code|claimed>
 panelator portal state=up ssid=<name>
 panelator portal state=failed step=<wifi|ap|dns|http>
@@ -218,7 +237,7 @@ panelator button state=released held_ms=<n>
 panelator reset source=<relay|button> nvs=<ok|failed> storage=<ok|failed|none>
 ```
 
-The status line gains at its end `setup=<none|portal|code|claimed|reset>` and `msg_refused=<n>`. `claim state=code` is printed for each `claim_code` and `claim state=claimed` for each `claimed`; `setup screen=` on every change of the choice, from one setup screen to another included. No line holds a private key, a nonce, a signature, a claim code, a board name, the portal's password or a network name, password or address entered in the portal.
+The status line gains at its end `setup=<none|portal|code|claimed|reset>` and `msg_refused=<n>`, then `clock=<unset|set> unix_s=<n> utc_offset_s=<n>` (spec 247 AC-10): the clock's state, its time in whole seconds and `time_utc_offset_s`'s value at that time. `claim state=code` is printed for each `claim_code` and `claim state=claimed` for each `claimed`; `setup screen=` on every change of the choice, from one setup screen to another included. No line holds a private key, a nonce, a signature, a claim code, a board name, the portal's password or a network name, password or address entered in the portal.
 
 The status line carries `net=<off|down|wifi|up> connects=<n> rx=<n> rx_bytes=<n> rx_malformed=<n> tx=<n> tx_bytes=<n> tx_skipped=<n>`, all counted since boot (followed by the fields of spec 224 and spec 235). No line holds the network's name, the passphrase, the CA or a frame's content; the WiFi driver's own log lines, which name the network, are off.
 
@@ -242,7 +261,8 @@ Core 0 and core 1 share the ESP32-S3's instruction cache, data cache and the bus
 | `ESP_WIFI_NVS_ENABLED=n`, `ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n` | joining writes no flash while the picture runs; the radio is calibrated at each boot |
 | `ESP_SYSTEM_EVENT_TASK_STACK_SIZE`, `ESP_MAIN_TASK_STACK_SIZE` | the long network lines |
 | `ESP_WIFI_IRAM_OPT=n`, `ESP_WIFI_RX_IRAM_OPT=n`, `HEAP_PLACE_FUNCTION_INTO_FLASH`, `FREERTOS_PLACE_FUNCTIONS_INTO_FLASH` | internal RAM is needed by the panel's DMA buffers and the render task's stack |
-| `ESP_WIFI_STATIC_RX_BUFFER_NUM`, `ESP_WIFI_RX_BA_WIN`, `ESP_WIFI_STATIC_TX_BUFFER_NUM`, `SPIRAM_TRY_ALLOCATE_WIFI_LWIP`, `MBEDTLS_EXTERNAL_MEM_ALLOC`, `SPIRAM_MALLOC_ALWAYSINTERNAL` | fewer or PSRAM buffers for WiFi, lwIP and mbedTLS, for the same reason |
+| `ESP_WIFI_STATIC_RX_BUFFER_NUM`, `ESP_WIFI_RX_BA_WIN`, `ESP_WIFI_STATIC_TX_BUFFER_NUM`, `SPIRAM_TRY_ALLOCATE_WIFI_LWIP`, `MBEDTLS_EXTERNAL_MEM_ALLOC` | fewer or PSRAM buffers for WiFi, lwIP and mbedTLS, for the same reason |
+| `SPIRAM_MALLOC_ALWAYSINTERNAL=0` (spec 294 AC-3) | a plain `malloc()` is taken from PSRAM first and from internal RAM only when PSRAM refuses. At 4096 every small allocation took internal RAM until it was full (19 bytes free with the portal up), and the WiFi driver's own requests for internal RAM, 128 to 336 bytes, were refused, so the access point answered no client. Requests that need internal RAM name it by capability and do not depend on the threshold |
 
 ### The tasks of core 1
 
@@ -264,7 +284,26 @@ Code on a sensitive path (`agents/sensitive-paths.txt`) gets the security review
 
 ## Host checks
 
-`firmware/scripts/check-host.sh` needs `cmake`, a C compiler, `clang-format-18` and `clang-tidy-18`. It runs clang-format over every `.c`, `.h`, `.cpp` and `.hpp` (outside `build/`, `third_party/` and `managed_components/`), builds `test/host/` with `-Wall -Wextra -Werror` and the address and undefined-behaviour sanitizers, runs clang-tidy over the portable components and their tests, and runs `ctest` (Unity, vendored under `test/host/third_party/unity/`). Logic goes in components that include no ESP-IDF header (`components/panelator_core/`), where this covers it; `main/` stays thin glue.
+`firmware/scripts/check-host.sh` needs `cmake`, a C compiler, `clang-tidy-18`, the Rust toolchain of `rust-toolchain.toml` (it builds the widgets and fixtures), Python 3 with venv support, and `clang-format` at exactly the release in `firmware/clang-format-version.txt`.
+
+Install that release into a virtual environment outside the tracked sources. From the repository root:
+
+```sh
+python3 -m venv "$HOME/.cache/panelator-clang-format"
+"$HOME/.cache/panelator-clang-format/bin/python" -m pip install "clang-format==$(cat firmware/clang-format-version.txt)"
+export PATH="$HOME/.cache/panelator-clang-format/bin:$PATH"
+firmware/scripts/check-host.sh
+```
+
+To format a file on purpose, in a shell with the same `PATH`:
+
+```sh
+firmware/scripts/clang-format.sh -i firmware/main/main.c
+```
+
+Two releases of the same major version, such as two 18.x patch releases, can format one file differently, so a local check could pass and CI fail. `firmware/scripts/clang-format.sh`, which the host check uses, therefore refuses any other release, including a system `clang-format-18`. On that error, run the commands above (they also replace a stale release in the environment) and check that `command -v clang-format` names the environment's binary. The check never downloads anything; installation is always this explicit step. CI installs from the same file. To move to another release, change `firmware/clang-format-version.txt`, reinstall, and let CI's `firmware-host` job validate the firmware's formatting with it.
+
+It runs clang-format over every `.c`, `.h`, `.cpp` and `.hpp` (outside `build/`, `third_party/` and `managed_components/`), checks the generators of `test/host/CMakeLists.txt` (every generated file is carried by at most one target, or by one custom target that every other target naming it depends on, so that a parallel build runs each generator once; spec 287), builds `test/host/` with `-Wall -Wextra -Werror` and the address and undefined-behaviour sanitizers, runs clang-tidy over the portable components and their tests, and runs `ctest` (Unity, vendored under `test/host/third_party/unity/`). Logic goes in components that include no ESP-IDF header (`components/panelator_core/`), where this covers it; `main/` stays thin glue.
 
 ## What the board prints
 
@@ -347,6 +386,33 @@ The board runs the screen the backend sends it, and keeps running it with no bac
 - **Boot.** After the conformance run and before the content loop the board loads the store, decodes and checks it as a push and shows its scene first: `panelator screen source=boot state=<applied|none|refused>`. It needs no WiFi, no relay and no network configuration: a board with a stored screen renders it for as long as it is powered (the offline rule). With no file, an invalid one or `storage state=failed` it draws the live scene.
 - **The built-in widgets** are the rows of `pn_builtins`, written by `scripts/gen_tables.py` from each widget's `manifest.json` (today `panelator/clock` 0.1.0): a placement names a widget by namespace, name and version, all of which must match. A placement no row matches is in error `missing`, draws nothing and the others run; its placement line says `detail=missing`. The build prints `panelator widget namespace=<ns> name=<name> version=<version> module=<name>` for each row.
 - **The lines:** `panelator hello bytes=<n> version=<v> w=<n> h=<n>` (once per connection, after the frame is sent), the storage, screen and widget lines above, and the status line's new last fields, in this order: `screen=<live|config|pattern>`, `pushes=<n>`, `push_refused=<n>`, `rx_unknown=<n>`.
-- **The time of day** is still the live scene's start time plus the time since the content loop started: no SNTP and no timezone setting yet, so the clock does not show the real time on a board.
+- **The time of day** is the board's clock ("The board's time" below), set from the relay's `time` message; there is no SNTP.
 - **The tests:** host tests `messages`, `screen_store` and `screen_scene` (decoder and encoder against the fixtures, the store with injected failures, the screen as a scene, the compositor and the clock's golden frames); on the rig `screen-hello`, `screen-apply`, `screen-repush`, `screen-refused` and `screen-offline` after `spike-load` (`tools/README.md`). The harness erases `storage` wherever it flashes, so every run starts with no stored screen.
 - **The provisioning tests (spec 235):** host tests `provisioning` (DNS reply, form reader, relay URL, page, the lines), `setup` (the choice, the screens, the button's state machine) and the codec's new variants in `messages`/`codec` against the fixtures; on the rig `identity-created`, `identity-kept`, `claim-code`, `reset-relay`, `claim-claimed` and `reset-button` after the screen tests (`tools/README.md`). The stub's `--challenge` options (`backend/crates/relay/README.md`) drive them.
+
+## The test image: build options, the frame dump and the portal's diagnostic lines (spec 280)
+
+Two variables of `build.sh`, read as `PANELATOR_RELAY_UP_RATE` is and refused before the build, naming the variable and the value, when they are neither unset, `0` nor `1`. `hil.yml`'s build job sets both to `1`; the default build sets neither, and its `sdkconfig` differs from before only by the lines `# CONFIG_PANELATOR_FRAME_DUMP is not set` and `# CONFIG_PANELATOR_PORTAL_DIAG is not set`.
+
+- `PANELATOR_FRAME_DUMP` turns on the Kconfig option `PANELATOR_FRAME_DUMP`.
+- `PANELATOR_PORTAL_DIAG` turns on the Kconfig option `PANELATOR_PORTAL_DIAG`.
+- `PANELATOR_EXTRA_CA_FILE` (spec 309 AC-1) is a path to one PEM CA certificate (`basicConstraints` CA true, at most 2048 bytes), refused before the build otherwise. The image's certificate bundle then holds ESP-IDF's common list and that certificate. `hil.yml` sets it to `tools/hil/rig-ca.pem`, so the test image (and the rig's last-good image) trusts the rig's own CA; no release is built with it. Unset or empty, the `sdkconfig` is unchanged.
+
+**The frame dump.** With the first option a task on core 0 (`main/frame_dump.c`) reads console lines. Given `panelator dump-frame`, the render task copies the next frame it presents into a PSRAM buffer (a copy only: no other call, no wait) and the task prints `panelator frame-dump id=<n> width=<w> height=<h> unix_ms=<ms> offset_s=<s> setup=<none|portal|code|claimed|reset> sha256=<64 hex> parts=<k>`, then `parts` lines `panelator frame-dump id=<n> part=<i> data=<base64>` of at most 192 characters (144 bytes of RGB, rows top to bottom). `unix_ms` and `offset_s` name the time the copied frame was drawn from, not the time of the copy: with the option, `wasm/pn_platform.c` records the last value its `time_unix_ms` and `time_utc_offset_s` functions returned to any placement since boot, and the render task reads the record in the frame it copies. A value no widget has asked for since boot is the platform's current one; both are 0 under a setup screen. A request while a dump prints is answered `panelator frame-dump state=busy`, a buffer that cannot be had `state=no-memory`; any other console line is ignored. The lines are formatted by `pc_format_frame_dump*` in `pc_lines.c` (host-tested). The task's stack and the dump's buffer are in PSRAM: with the stack in internal RAM the portal's access point had no memory to start. A dump may show the portal's password, the claim code and the board's name, as the panel does, which is why only the test image has it; without the option the image reads no console input and prints no such line.
+
+**The portal's diagnostic lines.** With the second option, and only while the board's access point is up in a boot that started the portal, the image prints, inside a window that opens when the portal's one scan has returned and closes when the board leaves access point mode (`main/portal_diag.c`, `main/net.c`):
+
+- `panelator portal-diag heap internal=<n> dma=<n> largest=<n>`, once when the window opens and once directly after every status line while it is open. `internal` is `heap_caps_get_free_size(MALLOC_CAP_INTERNAL)` less `heap_caps_get_free_size(MALLOC_CAP_RTCRAM)`, `dma` is `heap_caps_get_free_size(MALLOC_CAP_DMA)` and `largest` is `heap_caps_get_largest_free_block(MALLOC_CAP_DMA)`.
+- `panelator portal-diag alloc refused=<n> min=<bytes> max=<bytes> caps=<8 hex>`, directly after a heap line, given the heap refused at least one allocation since the previous such line (since boot, for the first); otherwise nothing. The record starts in the first statement of `app_main` and is fed by ESP-IDF's failed-allocation callback (`heap_caps_register_failed_alloc_callback`), so it holds requests the heap refused altogether: a request met from PSRAM after internal RAM refused is not one. It keeps four static words (count, smallest and largest size asked for, the capability flags or-ed together), touched under one lock by whatever asked (the callback prints, allocates and waits for nothing), and the printing task takes and clears them together. Nothing is registered without the option.
+- `panelator portal-diag client=<joined|left> aid=<n> stations=<n>` for each station the access point sees associate or leave (from the event handler `net.c` already registers; no address is printed).
+- The WiFi driver's own warning and error lines (`W (<ms>) wifi:…`, `E (<ms>) wifi:…`): the log level of the tag `wifi`, which `net.c` sets to none at start, is warning from the window's opening until the first time the station is given a network to try (the portal's form is submitted), and none for the rest of the boot. It is never raised in a boot whose net line is `config=ok` and never to info, so spec 182 AC-3 holds.
+
+The diagnostics create no task and no timer and allocate nothing from the heap. Both opening and periodic heap samples are printed by the existing status task: a task notification wakes its delay for the opening sample without moving the next periodic status deadline. The lines are formatted by `pc_format_portal_diag_*` in `pc_lines.c` (host-tested) and hold numbers and the two words only.
+
+## The board's time (spec 247)
+
+- **The clock.** `components/panelator_core/pc_clock.c`: until a `time` message arrives the board's wall clock is the monotonic timer (`esp_timer_get_time()`) divided by 1000, so `time_unix_ms` counts from 0 at boot; the clock is *unset*. A `time` message sets it to its `unix_ms` at the instant the relay task decoded it, and it runs on from there on the monotonic timer, through a lost connection, and is *set* for the rest of the boot. Each later `time` sets it again, forward or back. Every scene the board shows (a stored or pushed screen or the live scene) reads it; only the conformance run keeps its scenes' fixed values. Setting the clock never makes a widget call due or skips one, which stay on the monotonic timer and the tick. The clock is written by the relay task and read by the render and status tasks under a critical section that holds no call (`main/board_time.c`).
+- **The rule.** `time` carries the board's IANA zone name and its POSIX TZ rule (RFC 9636 section 3.3 form: `std offset [dst [offset] ,start[/time],end[/time]]`, `Jn`, `n` and `Mm.w.d` dates, times up to 167 hours). A portable parser and evaluator (`pc_tz.c`) give the offset in effect at any UTC time, tested on the host against the tz database's offsets for ten zones across their 2026 to 2028 transitions (`test/host/fixtures/tz-offsets.json`, which the backend's tests also check against its own tz module). A `dst` without transition rules is refused. `time_utc_offset_s` is the stored rule's offset at the clock's time (0 with no stored rule).
+- **The stored rule.** The relay task parses the rule of each `time` and keeps it, with its zone name, in NVS namespace `time` (keys `rule`, `zone`, written together and committed once). A rule that parses and equals the stored one with the same zone writes nothing (`tz source=relay state=unchanged`); a new one is stored (`stored`, or `store-failed` when NVS failed, the rule still in force until reset); one that does not parse leaves the stored rule in RAM and in NVS as it is (`refused`), and the time is still taken. At boot, before the content loop draws its first frame, the rule is read: `tz source=boot state=loaded|none|refused|failed`. The wipe erases namespace `time`.
+- **The lines** are `time unix_ms=<n> zone=<name> first=<1|0>` (`first=1` when the message set the clock for the first time in this boot), the two `tz` lines and the status fields above, all written by portable formatters (`pc_time_lines.c`) into the relay task's own line buffer; a `time` that does not decode is counted in `msg_refused` and printed as `message type=time state=refused reason=<kind>`, changes neither clock nor rule and never closes the connection.
+- **The tests.** On the rig, after `reset-button`: `time-set` (the board takes the time the stub sends with `--push-screen` and `--time`, the clock screen runs on it with the rule's offset), `time-rule` (a rule whose daylight time starts a minute ahead: the offset follows it, and the rule is loaded again after a reset with the clock unset) and `time-cert-dates` (with the clock set past the stub's certificate's `notAfter` every attempt is refused as `cert`; a reset makes the first connection acceptable; a valid certificate is accepted again). The stub's `--time` options are in `backend/crates/relay/README.md`; in milestone 2 the rig's peer is the stub.

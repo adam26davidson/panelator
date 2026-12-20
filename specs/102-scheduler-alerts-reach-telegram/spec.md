@@ -299,7 +299,7 @@ of them); a reply to one is handled by spec 099 AC-7.
   sensitive file only when this section names it or a directory above it;
   the plan still names each test file it changes. *(agent's call)* The files
   expected to change: `tools/scheduler/test/notify.test.ts` (AC-1, AC-2,
-  AC-3, AC-5, AC-6, AC-8); `tools/scheduler/test/e2e.test.ts` and
+  AC-3, AC-5, AC-6, AC-8); `tools/scheduler/test/e2e-8.test.ts` and
   `tools/scheduler/test/standing-wakes.test.ts`, where the standing runner's
   tests are (AC-7 and the standing clears), with their harness
   `tools/scheduler/test/helpers/e2e-routes.ts` (its notifier stub records

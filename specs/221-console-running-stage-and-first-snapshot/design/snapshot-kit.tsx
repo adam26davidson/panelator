@@ -216,7 +216,7 @@ function MetricTile({ m }: { m: (typeof METRICS)[number] }) {
   return (
     <a className="c-tile" href={`#history-${m.name}`}>
       <span className="label">{m.label}{Icon.chevron(16)}</span>
-      <span className="value">{m.fmt(last)}<small>{unit}</small></span>
+      <span className="value">{m.fmt(last as number)}<small>{unit}</small></span>
       <span className="c-sm c-muted">week of 3 Nov</span>
       <LineChart spark series={[{ name: m.name, values: m.values.slice(-8), color: "var(--color-series-1)" }]} weeks={[]} yMax={m.yMax} />
     </a>

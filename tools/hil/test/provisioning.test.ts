@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -8,7 +8,14 @@ import { parseAuth, parseButton, parseClaim, parseIdentity, parseMessage, parseP
 import { serveArgs } from "../src/relay-stub.ts";
 import type { SerialSession } from "../src/serial.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
-import { bootLines, config, FakeClock, FakeRelay, FakeSerial, KEY, NET, netStatus, network, networkLines, SHA } from "./fakes.ts";
+import { bootLines, config, FakeClock, FakeRelay, FakeSerial, KEY, NET, SERVER_CERT, netStatus, network, networkLines, SHA } from "./fakes.ts";
+
+/** A directory with the stub's server.pem, which the time tests read. */
+const certDir = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "hil-prov-"));
+  writeFileSync(join(dir, "server.pem"), SERVER_CERT);
+  return dir;
+};
 
 const NAMES = ["identity-created", "identity-kept", "claim-code", "reset-relay", "claim-claimed", "reset-button"];
 
@@ -51,7 +58,7 @@ async function run(lines: string[], o: Options = {}) {
     problem: null,
     host: NET.host,
     port: NET.port,
-    certDir: mkdtempSync(join(tmpdir(), "hil-prov-")),
+    certDir: certDir(),
     impostorDir: "/run/impostor",
   } satisfies BoardRelay;
   const outcomes: Record<string, TestOutcome> = {};
@@ -72,20 +79,20 @@ const STATUS_SETUP = /^panelator status .* setup=code/;
 
 describe("the six provisioning tests (spec 235 AC-20)", () => {
   it("run after the screen tests, in order, and all pass on a healthy board", async () => {
-    expect(suite.map((t) => t.name).slice(-7)).toEqual(["screen-offline", ...NAMES]);
+    expect(suite.map((t) => t.name).slice(-13, -6)).toEqual(["screen-offline", ...NAMES]);
     const { outcomes, relay, serial, writes } = await run(boot());
     expect(statuses(outcomes)).toEqual(Array(6).fill("pass"));
     // The stubs: challenge always, then the code, the reset, the name, the name with the pushed screen.
     const args = relay.stubs.map((s) => serveArgs(s.options).join(" "));
-    const prov = args.slice(-5);
+    const prov = args.slice(-10, -5);
     expect(prov.every((a) => a.includes("--challenge"))).toBe(true);
     expect(prov[1]).toContain(`--claim-code ${config.expected.provisioning.claim_code}`);
     expect(prov[2]).toContain("--factory-reset");
     expect(prov[3]).toContain('--claimed-name HIL board');
     expect(prov[4]).toContain("--push-screen");
-    // BOOT is held for 3 s then 11 s; the board's network is written once in the middle and once at the end.
-    expect(serial.holds).toEqual([3000, 11000]);
-    expect(writes).toEqual(["write", "write"]);
+    // BOOT is held for 3 s then 11 s, and 11 s again by portal-screen; the board's network is written once in the middle and once at the end.
+    expect(serial.holds).toEqual([3000, 11000, 11000]);
+    expect(writes).toEqual(["write", "write", "write", "write"]); // the third is time-set's, the fourth portal-screen's
   });
 
   it("identity-created fails with no created line, a wrong auth line, no auth event, an invalid or a mismatching one", async () => {

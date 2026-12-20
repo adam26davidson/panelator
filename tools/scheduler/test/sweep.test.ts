@@ -1,5 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeSync, existsSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fsp from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PREFIX } from "./helpers/test-tmpdir.ts";
@@ -10,10 +13,10 @@ import { writeClaim } from "../src/state/claims.ts";
 import { writeAgentState } from "../src/standing/state.ts";
 import { ActionLog } from "../src/actions/log.ts";
 import { applyAction, KINDS, loadActionLevels, registryActionsCheck, type ActionContext } from "../src/actions/index.ts";
-import { cargoTargets, HOLDER_WALK_MAX, holders, lastBuilt, newSweepMemory, readDiskSweep, staleLeftovers, sweepVolumes, TEST_ROOT_PREFIX, type SweepDeps } from "../src/service/sweep.ts";
+import { cargoTargets, HOLDER_WALK_MAX, HOLDER_WALK_MS, lastBuilt, measure, newSweepMemory, readDiskSweep, staleLeftovers, sweepVolumes, TEST_ROOT_PREFIX, type SweepDeps } from "../src/service/sweep.ts";
 import { readJsonLines } from "../src/filer/input.ts";
 import { StateFileError } from "../src/state/json-file.ts";
-import type { FreeSpace } from "../src/runner/host-space.ts";
+import { statfsFreeSpace, type FreeSpace } from "../src/runner/host-space.ts";
 
 const NOW = new Date("2026-11-14T12:00:00Z");
 const ago = (min: number): Date => new Date(NOW.getTime() - min * 60_000);
@@ -138,16 +141,168 @@ function require_rm(path: string): void {
 import { rmSync } from "node:fs";
 const execRm = (p: string): void => rmSync(p, { recursive: true, force: true });
 
-describe("holders", () => {
-  it("ranks direct entries by inode count and bounds the walk", async () => {
+const MIB = 2 ** 20;
+/** A file of random bytes, so no file system stores it smaller than it is. */
+const big = (path: string, size: number): string => {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, randomBytes(size));
+  return path;
+};
+/** The space allocated to `path` and everything under it. */
+const allocated = (path: string): number => {
+  const st = lstatSync(path);
+  return st.blocks * 512 + (st.isDirectory() ? readdirSync(path).reduce((sum, n) => sum + allocated(join(path, n)), 0) : 0);
+};
+const room: FreeSpace = { bytes: 20 * 2 ** 30, inodes: 1_000_000 };
+
+describe("measure (spec 323)", () => {
+  it("gives each holder its inodes and allocated bytes (AC-1)", async () => {
     const w = await world();
     put(join(w.tmp, "big"), 30); put(join(w.tmp, "small"), 2); put(join(w.tmp, "mid"), 10);
-    const h = await holders(w.tmp, w.deps);
-    expect(h.map((x) => x.name)).toEqual(["big", "mid", "small"]);
-    expect(h[0]).toMatchObject({ inodes: 31 });
+    const m = await measure(w.tmp, { ...room, inodes: 500 }, undefined, w.deps);
+    expect(m.holders.map((x) => x.name)).toEqual(["big", "mid", "small"]);
+    expect(m.holders[0]).toEqual({ name: "big", inodes: 31, bytes: allocated(join(w.tmp, "big")), mtime: lstatSync(join(w.tmp, "big")).mtime.toISOString() });
     expect(HOLDER_WALK_MAX).toBe(500_000);
-    put(join(w.paths.runs, "r1"), 5);
-    expect((await holders(w.paths.root, w.deps)).map((x) => x.name)[0]).toBe("runs");
+    expect(HOLDER_WALK_MS).toBe(45_000);
+  });
+
+  it("counts a sparse file by its blocks, a hard-linked file once, and follows no symlink (AC-1)", async () => {
+    const w = await world();
+    const outside = mkdtempSync(join(tmpdir(), "sweep-outside-"));
+    big(join(outside, "f"), MIB);
+    mkdirSync(join(w.tmp, "a"));
+    const fd = openSync(join(w.tmp, "a", "sparse"), "w"); ftruncateSync(fd, 512 * MIB); closeSync(fd);
+    big(join(w.tmp, "a", "one"), MIB);
+    mkdirSync(join(w.tmp, "b"));
+    linkSync(join(w.tmp, "a", "one"), join(w.tmp, "b", "two"));
+    symlinkSync(outside, join(w.tmp, "b", "link"));
+    const m = await measure(w.tmp, room, undefined, w.deps);
+    const total = m.holders.reduce((sum, h) => sum + h.bytes, 0);
+    expect(total).toBe(allocated(join(w.tmp, "a")) + allocated(join(w.tmp, "b")) - lstatSync(join(w.tmp, "a", "one")).blocks * 512);
+    expect(total).toBeLessThan(100 * MIB);
+    expect(m.holders.map((h) => h.inodes).sort()).toEqual([3, 3]);
+    expect(m.usage.walked_bytes).toBe(total);
+  });
+
+  it("marks what the entry bound or the time bound cut short or did not reach (AC-1)", async () => {
+    const w = await world();
+    put(join(w.paths.worktrees, "standing-a"), 6);
+    put(join(w.paths.runs, "r1"), 6);
+    const byEntries = await measure(w.paths.root, room, undefined, w.deps, 4);
+    expect(byEntries.usage.cut).toBe(true);
+    expect(byEntries.holders.find((h) => h.name === "worktrees")).toMatchObject({ inodes: 4, cut: true });
+    expect(byEntries.holders.find((h) => h.name === "runs")).toMatchObject({ inodes: 0, bytes: 0, cut: true });
+    expect(byEntries.largest).toEqual([expect.objectContaining({ name: "worktrees/standing-a", cut: true })]);
+    let t = 0;
+    const byTime = await measure(w.paths.root, room, undefined, { ...w.deps, clock: () => (t += 20_000) });
+    expect(byTime.usage.cut).toBe(true);
+    expect(byTime.holders.find((h) => h.name === "runs")).toMatchObject({ cut: true });
+    const whole = await measure(w.paths.root, room, undefined, w.deps);
+    expect(whole.usage.cut).toBeUndefined();
+    expect(whole.holders.every((h) => !h.cut)).toBe(true);
+  });
+
+  it("reads no directory queued before the time bound or the entry bound was reached (AC-1)", async () => {
+    const w = await world();
+    const runs = ["r1", "r2", "r3", "r4", "r5"].map((n) => put(join(w.paths.runs, n)));
+    const read: string[] = [];
+    const real = fsp.readdir;
+    const spy = vi.spyOn(fsp, "readdir").mockImplementation(((path: string, ...rest: []) => {
+      read.push(path);
+      return real(path, ...rest);
+    }) as typeof fsp.readdir);
+    syncBuiltinESMExports();
+    try {
+      // The time is up on the second look after `runs` was read: its entries are counted and queued by then.
+      let looks = 0;
+      const clock = () => (read.includes(w.paths.runs) && ++looks > 1 ? HOLDER_WALK_MS : 0);
+      const byTime = await measure(w.paths.root, room, undefined, { ...w.deps, clock });
+      expect(byTime.holders.find((h) => h.name === "runs")).toMatchObject({ inodes: 6, cut: true });
+      expect(byTime.largest!.map((p) => [p.name, p.cut]).sort()).toEqual(runs.map((_, i) => [`runs/r${i + 1}`, true]));
+      expect(read).toContain(w.paths.runs);
+      expect(read.filter((p) => runs.includes(p))).toEqual([]);
+      read.length = 0;
+      // `worktrees`, `runs` and its five entries.
+      const byEntries = await measure(w.paths.root, room, undefined, w.deps, 7);
+      expect(byEntries.holders.find((h) => h.name === "runs")).toMatchObject({ inodes: 6, cut: true });
+      expect(read).toContain(w.paths.runs);
+      expect(read.filter((p) => runs.includes(p))).toEqual([]);
+      read.length = 0;
+      await measure(w.paths.root, room, undefined, w.deps);
+      expect(read.filter((p) => runs.includes(p)).sort()).toEqual(runs);
+    } finally {
+      spy.mockRestore();
+      syncBuiltinESMExports();
+    }
+  });
+
+  it("ranks by inodes only when inodes are short, else by bytes (AC-2)", async () => {
+    const w = await world();
+    put(join(w.tmp, "many"), 40);
+    for (let i = 0; i < 40; i++) writeFileSync(join(w.tmp, "many", `f${i}`), "");
+    big(join(w.tmp, "large", "f"), 4 * MIB);
+    const lead = async (inodes: number | null) => (await measure(w.tmp, { bytes: 1, inodes }, undefined, w.deps)).holders[0].name;
+    expect(await lead(500)).toBe("many");
+    expect(await lead(1_000_000)).toBe("large");
+    expect(await lead(null)).toBe("large");
+  });
+
+  it("breaks the state directory down into parts with who holds them, and its largest files (AC-3)", async () => {
+    const w = await world();
+    const claim = (issue: number, run_id: string | null) => writeClaim(w.paths, { issue, state: initialChainState(issue), worktree: join(w.paths.worktrees, `issue-${issue}`), started_at: NOW.toISOString(), last_activity_at: NOW.toISOString(), run_id });
+    const wt = (name: string, size: number) => big(join(w.paths.worktrees, name, "f"), size);
+    await claim(1, "1-implement-1-x"); wt("issue-1", 9 * MIB);
+    await claim(2, null); writeFileSync(join(w.paths.paused, "2.json"), "{}"); wt("issue-2", 8 * MIB);
+    writeFileSync(join(w.paths.paused, "3.json"), "{}"); writeFileSync(join(w.paths.blocked, "3.json"), "{}"); wt("issue-3", 7 * MIB);
+    writeFileSync(join(w.paths.blocked, "4.json"), "not json"); wt("issue-4", 6 * MIB);
+    const target = cargoTarget(join(w.paths.worktrees, "issue-1", "backend"), 0);
+    big(join(target, "debug", "deps", "lib.rlib"), 10 * MIB);
+    const m = await measure(w.paths.root, room, undefined, w.deps);
+    expect(m.largest!.map((p) => [p.name, p.held])).toEqual([
+      ["worktrees/issue-1", "running"], ["worktrees/issue-1/backend/target", "running"], ["worktrees/issue-2", "claim"], ["worktrees/issue-3", "paused"], ["worktrees/issue-4", "blocked"],
+    ]);
+    expect(m.largest![0].bytes).toBe(allocated(join(w.paths.worktrees, "issue-1")));
+    expect(m.largest![1].bytes).toBe(allocated(target));
+    expect(m.files!.map((f) => f.name)).toEqual(["worktrees/issue-1/backend/target/debug/deps/lib.rlib", "worktrees/issue-1/f", "worktrees/issue-2/f", "worktrees/issue-3/f", "worktrees/issue-4/f"]);
+    expect(m.files![0].bytes).toBe(lstatSync(join(target, "debug", "deps", "lib.rlib")).blocks * 512);
+    expect(m.holders.map((h) => h.name)).toContain("claims");
+  });
+
+  it("holds an unparsable claim as a claim, a record-less worktree as none, and a run directory without held (AC-3)", async () => {
+    const w = await world();
+    big(join(w.paths.worktrees, "issue-5", "f"), 3 * MIB);
+    writeFileSync(join(w.paths.claims, "5.json"), "not json");
+    big(join(w.paths.worktrees, "issue-6", "f"), 2 * MIB);
+    big(join(w.paths.runs, "r1", "log"), MIB);
+    const m = await measure(w.paths.root, room, undefined, w.deps);
+    expect(m.largest!.map((p) => [p.name, p.held])).toEqual([["worktrees/issue-5", "claim"], ["worktrees/issue-6", "none"], ["runs/r1", undefined]]);
+    expect("held" in m.largest![2]).toBe(false);
+    const tmp = await measure(w.tmp, room, undefined, w.deps);
+    expect(tmp.largest).toBeUndefined();
+    expect(tmp.files).toBeUndefined();
+  });
+
+  it("reports the rest of the volume and the change since the previous measurement (AC-4)", async () => {
+    const w = await world();
+    big(join(w.tmp, "a", "f"), MIB);
+    const first = (await measure(w.tmp, { bytes: 5000, inodes: null, used: 100 * MIB }, undefined, w.deps)).usage;
+    const walked = allocated(join(w.tmp, "a"));
+    expect(first).toEqual({ at: NOW.toISOString(), free_bytes: 5000, walked_bytes: walked, used_bytes: 100 * MIB, elsewhere_bytes: 100 * MIB - walked });
+    big(join(w.tmp, "a", "g"), 2 * MIB);
+    const grown = allocated(join(w.tmp, "a")) - walked;
+    const next = (await measure(w.tmp, { bytes: 1000, inodes: null, used: 200 * MIB }, { ...first, at: "then" }, w.deps)).usage;
+    expect(next.change).toEqual({ since: "then", free_bytes: -4000, walked_bytes: grown, elsewhere_bytes: 100 * MIB - grown });
+    const bare = (await measure(w.tmp, { bytes: 1000, inodes: null }, first, w.deps)).usage;
+    expect(bare).not.toHaveProperty("used_bytes");
+    expect(bare).not.toHaveProperty("elsewhere_bytes");
+    expect(bare.change).not.toHaveProperty("elsewhere_bytes");
+    expect((await measure(w.tmp, { bytes: 1, inodes: null, used: 0 }, undefined, w.deps)).usage.elsewhere_bytes).toBe(0);
+    expect((await measure(w.tmp, room, first, w.deps, 1)).usage).not.toHaveProperty("change");
+    expect((await measure(w.tmp, room, { ...first, cut: true }, w.deps)).usage).not.toHaveProperty("change");
+  });
+
+  it("reads the bytes in use from the file system (AC-4)", async () => {
+    expect((await statfsFreeSpace(tmpdir())).used).toBeGreaterThan(0);
   });
 });
 
@@ -353,9 +508,97 @@ describe("sweepVolumes", () => {
     put(join(w.tmp, `${PREFIX}old`)); age(join(w.tmp, `${PREFIX}old`), 180);
     space = { ...ample(w), [w.tmp]: { bytes: 20 * 2 ** 30, inodes: 50_000 } };
     await w.step();
-    expect(w.logs.map((l) => l.kind)).toEqual(["disk-sweep-urgent", "disk-sweep"]);
+    expect(w.logs.map((l) => l.kind)).toEqual(["disk-sweep-urgent", "disk-sweep", "disk-sweep-holders"]);
     expect(w.notes).toEqual([]);
     expect(w.events).toEqual([]);
+  });
+
+  const short = (w: { tmp: string; paths: StatePaths }, free: Partial<FreeSpace> = {}): Space => ({ ...ample(w), [w.tmp]: { bytes: 2 ** 30, inodes: 1_000_000, ...free } });
+  const spellLines = (logs: Record<string, unknown>[]) => logs.filter((l) => l.kind === "disk-sweep-holders");
+
+  it("measures a low spell once, when it starts, and again for the next spell (spec 323 AC-5)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    put(join(w.tmp, "claude-1000"));
+    space = short(w);
+    for (let i = 0; i < 3; i++) { await w.step(); w.advance(60_000); }
+    expect(spellLines(w.logs)).toHaveLength(1);
+    expect(Object.keys(spellLines(w.logs)[0])).toEqual(["kind", "path", "free_bytes", "free_inodes", "usage", "holders"]);
+    expect((await readDiskSweep(w.paths))?.volumes[0]).toMatchObject({ low_since: NOW.toISOString(), holders: [{ name: "claude-1000" }], usage: { at: NOW.toISOString() } });
+    expect((await readDiskSweep(w.paths))?.volumes[1]).toMatchObject({ largest: [], files: expect.any(Array) });
+    expect(w.notes).toEqual([]);
+    expect(w.events).toEqual([]);
+    space = ample(w);
+    await w.step();
+    expect((await readDiskSweep(w.paths))?.volumes[0].low_since).toBeUndefined();
+    w.advance(60_000);
+    space = short(w);
+    await w.step();
+    expect(spellLines(w.logs)).toHaveLength(2);
+  });
+
+  it("does not start the spell again when disk-sweep.json cannot be written (spec 323 AC-5)", async () => {
+    const { installEnospc } = await import("./helpers/enospc-fs.mjs");
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    space = short(w);
+    const sw = installEnospc(w.paths.root);
+    try {
+      for (let i = 0; i < 3; i++) { await w.step().catch(() => {}); w.advance(60_000); }
+      expect(await readDiskSweep(w.paths)).toBeNull();
+      expect(spellLines(w.logs)).toHaveLength(1);
+    } finally { sw.restore(); }
+  });
+
+  it("writes no holders line when the alarm is raised on that tick, nor when the urgent sweep lifts the volume (spec 323 AC-5)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    space = short(w, { bytes: 100 * 2 ** 20 });
+    await w.step();
+    expect(w.logs.map((l) => l.kind)).toEqual(["disk-sweep-urgent", "disk-sweep-alarm"]);
+    const lifted = await tickWorld(() => space);
+    let reads = 0;
+    space = short(lifted);
+    const low = space[lifted.tmp];
+    Object.defineProperty(space, lifted.tmp, { get: () => (reads++ === 0 ? low : ample(lifted)[lifted.tmp]) });
+    await lifted.step();
+    expect(lifted.logs.map((l) => l.kind)).toEqual(["disk-sweep-urgent"]);
+    expect((await readDiskSweep(lifted.paths))?.volumes[0].low_since).toBeUndefined();
+  });
+
+  it("says where the bytes are in the alarm's line, event, message and finding, and removes nothing (spec 323 AC-6)", async () => {
+    const MiB = 2 ** 20, GiB = 2 ** 30;
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const on = (bytes: number, used: number): Space => ({ [w.tmp]: { bytes: 20 * GiB, inodes: 1_000_000 }, [w.paths.root]: { bytes, inodes: 1_000_000, used } });
+    space = on(20 * GiB, 100 * GiB);
+    await w.step();
+    const wt = w.worktree(7, false);
+    await writeClaim(w.paths, { issue: 7, state: initialChainState(7), worktree: wt, started_at: NOW.toISOString(), last_activity_at: NOW.toISOString(), run_id: "7-implement-1-x" });
+    const target = cargoTarget(join(wt, "backend"), 600);
+    big(join(target, "debug", "deps", "lib.rlib"), 8 * MiB);
+    big(join(w.paths.runs, "r1", "out.log"), 4 * MiB);
+    space = on(100 * MiB, 101 * GiB);
+    w.advance(60_000);
+    await w.step();
+    const line = w.logs.find((l) => l.kind === "disk-sweep-alarm") as Record<string, any>;
+    expect(Object.keys(line)).toEqual(["kind", "path", "free_bytes", "free_inodes", "removed", "usage", "holders", "largest", "files"]);
+    expect(line.removed).toBe(0);
+    expect(existsSync(target)).toBe(true);
+    const rise = GiB - line.usage.change.walked_bytes;
+    const evidence = JSON.parse(readFileSync(w.paths.findingsQueue, "utf8").trim()).finding.evidence as string;
+    for (const record of [line, w.events[0].payload as Record<string, any>]) {
+      expect(record.largest).toContainEqual(expect.objectContaining({ name: "worktrees/issue-7/backend/target", held: "running" }));
+      expect(record.files).toContainEqual(expect.objectContaining({ name: "runs/r1/out.log" }));
+      expect(record.usage.change).toMatchObject({ since: NOW.toISOString(), elsewhere_bytes: rise });
+    }
+    for (const text of [w.notes[0].text, evidence]) {
+      expect(text).toMatch(/`worktrees\/issue-7\/backend\/target` \(8 MiB, held: running\)/);
+      expect(text).toContain("`runs/r1/out.log` (4 MiB)");
+      expect(text).toContain("Used elsewhere on the volume: ");
+      expect(text).toContain(`elsewhere on the volume +${Math.floor(rise / MiB)} MiB.`);
+      expect(text).toContain(`Change since ${NOW.toISOString()}: free space -`);
+    }
   });
 
   it("judges a volume with no inodes on bytes only, and skips one whose space cannot be read", async () => {
@@ -365,6 +608,160 @@ describe("sweepVolumes", () => {
     await w.step();
     expect(w.logs).toEqual([{ kind: "host-space-unknown", path: w.paths.root, error: "no such volume" }]);
     expect(w.notes).toEqual([]);
+  });
+  const corrupt: [string, string][] = [
+    ["empty", ""], ["whitespace-only", " \n\t"], ["NUL-filled", "\u0000".repeat(64)], ["truncated", '{"last_at":'], ["non-object", "[1]"],
+  ];
+  const unreadable = (logs: Record<string, unknown>[]) => logs.filter((l) => l.kind === "state-file-unreadable");
+  const readError = async (paths: StatePaths): Promise<StateFileError> => readDiskSweep(paths).then(() => { throw new Error("readable"); }, (e) => e as StateFileError);
+  const root = (w: { tmp: string }, name: string, min?: number): string => {
+    const path = put(join(w.tmp, `${PREFIX}${name}`));
+    if (min !== undefined) age(path, min);
+    return path;
+  };
+
+  it.each(corrupt)("rebuilds a %s report on this tick and keeps the hourly interval (spec 328 AC-1, AC-2)", async (_name, text) => {
+    let space: Space = {};
+    const w = await tickWorld(() => space); space = ample(w);
+    const old = root(w, "old", 180), fresh = root(w, "fresh");
+    const standing = put(join(w.paths.worktrees, "standing-x")); age(standing, 600);
+    writeFileSync(w.paths.diskSweep, text);
+    const error = await readError(w.paths);
+    await w.step();
+    expect(unreadable(w.logs)).toEqual([{ kind: "state-file-unreadable", file: w.paths.diskSweep, error: error.message }]);
+    expect(w.logs.map((l) => l.kind)).toEqual(["state-file-unreadable", "disk-sweep", "disk-sweep"]);
+    const rows = await readJsonLines<{ status: string; kind: string; args: unknown }>(w.paths.actionsLog);
+    expect(rows.map((r) => [r.kind, r.status, r.args])).toEqual([w.tmp, w.paths.root].map((path) => ["sweep_volume", "applied", { path, age: "stale" }]));
+    expect([existsSync(old), existsSync(standing), existsSync(fresh)]).toEqual([false, false, true]);
+    const report = await readDiskSweep(w.paths);
+    expect(report?.last_at).toBe(NOW.toISOString());
+    expect(report?.volumes.map((v) => [v.path, v.free_bytes, v.free_inodes, v.removed])).toEqual([[w.tmp, 20 * 2 ** 30, 1_000_000, 1], [w.paths.root, 20 * 2 ** 30, 1_000_000, 1]]);
+    expect([w.notes, w.events, existsSync(w.paths.findingsQueue)]).toEqual([[], [], false]);
+    const later = root(w, "later", 180);
+    w.advance(60_000);
+    await w.step();
+    expect(existsSync(later)).toBe(true);
+    w.advance(3600_000);
+    await w.step();
+    expect(existsSync(later)).toBe(false);
+    expect(unreadable(w.logs)).toHaveLength(1);
+  });
+
+  it("logs nothing about a missing or readable report (spec 328 AC-1)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space); space = ample(w);
+    await w.step();
+    w.advance(60_000);
+    await w.step();
+    expect(w.logs).toEqual([]);
+    expect((await readDiskSweep(w.paths))?.last_at).toBe(NOW.toISOString());
+  });
+
+  it("still rejects an initial read error that is not a StateFileError (spec 328 AC-1)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space); space = ample(w);
+    const old = root(w, "old", 180);
+    Object.defineProperty(w.paths, "diskSweep", { get: () => { throw new TypeError("unrelated"); } });
+    await expect(w.step()).rejects.toThrow(new TypeError("unrelated"));
+    expect(existsSync(old)).toBe(true);
+    expect(w.logs).toEqual([]);
+  });
+
+  it("sweeps and alarms past a directory at the report path, and keeps the replacement error visible (spec 328 AC-4)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    space = { ...ample(w), [w.tmp]: { bytes: 20 * 2 ** 30, inodes: 500 } };
+    const old = root(w, "old", 180);
+    mkdirSync(w.paths.diskSweep);
+    const error = await readError(w.paths);
+    expect(error).toBeInstanceOf(StateFileError);
+    await expect(w.step()).rejects.toMatchObject({ code: expect.stringMatching(/^(EISDIR|ENOTEMPTY|EEXIST)$/) });
+    expect(unreadable(w.logs)).toEqual([{ kind: "state-file-unreadable", file: w.paths.diskSweep, error: error.message }]);
+    expect(existsSync(old)).toBe(false);
+    expect([w.notes.length, w.events.length]).toEqual([1, 1]);
+    expect(statSync(w.paths.diskSweep).isDirectory()).toBe(true);
+  });
+
+  it("sweeps urgently, alarms in order with current numbers, and does not repeat the alarm when the report is corrupted again (spec 328 AC-3)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const low: FreeSpace = { bytes: 20 * 2 ** 30, inodes: 500 };
+    let reads = 0;
+    space = { ...ample(w), [w.tmp]: low };
+    // The second read, after the urgent action, gives another number: it is the one judged and reported.
+    Object.defineProperty(space, w.tmp, { get: () => (reads++ === 0 ? low : { ...low, inodes: 600 }) });
+    const old = root(w, "old", 20);
+    const order: string[] = [];
+    let failEmit = true;
+    w.hook.notify = async () => { order.push("notify"); };
+    w.hook.emit = async () => {
+      order.push("alarm");
+      if (failEmit) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+    };
+    const push = w.logs.push.bind(w.logs);
+    w.logs.push = (...r) => {
+      if (r[0]!.kind === "disk-sweep-alarm") order.push(`log:${existsSync(w.paths.findingsQueue)}`);
+      return push(...r);
+    };
+    const queue = () => readFileSync(w.paths.findingsQueue, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    writeFileSync(w.paths.diskSweep, "");
+    await w.step();
+    expect(existsSync(old)).toBe(false);
+    expect(reads).toBe(2);
+    expect(order).toEqual(["notify", "log:false", "alarm"]);
+    expect(w.notes[0].text).toContain("600 free inodes");
+    expect(queue()).toHaveLength(1);
+    expect(queue()[0].finding.evidence).toContain("600 free inodes");
+    expect(w.logs.find((l) => l.kind === "disk-sweep-alarm")).toMatchObject({ path: w.tmp, free_inodes: 600 });
+    expect((await readDiskSweep(w.paths))?.volumes[0].episode).toEqual({ since: NOW.toISOString(), alarmed: true });
+
+    failEmit = false;
+    for (let i = 0; i < 2; i++) {
+      writeFileSync(w.paths.diskSweep, "\u0000".repeat(8));
+      w.advance(60_000);
+      await w.step();
+    }
+    expect(order).toEqual(["notify", "log:false", "alarm", "alarm"]);
+    expect(queue()).toHaveLength(1);
+    expect(w.events).toHaveLength(1);
+    expect(w.events[0].payload).toMatchObject({ kind: "disk_full", path: w.tmp, since: NOW.toISOString(), free_inodes: 600 });
+    expect((await readDiskSweep(w.paths))?.volumes[0].episode).toEqual({ since: NOW.toISOString(), alarmed: true });
+  });
+
+  it("keeps sweeping and alarming while the report cannot be replaced, then replaces it (spec 328 AC-4)", async () => {
+    const { installEnospc } = await import("./helpers/enospc-fs.mjs");
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    let inspected = 0;
+    const low: FreeSpace = { bytes: 20 * 2 ** 30, inodes: 500 };
+    space = { ...ample(w), [w.tmp]: low };
+    Object.defineProperty(space, w.tmp, { get: () => { inspected++; return low; } });
+    const corrupted = "\u0000".repeat(16);
+    writeFileSync(w.paths.diskSweep, corrupted);
+    const sw = installEnospc(w.paths.diskSweep + ".tmp");
+    w.hook.emit = async () => { if (sw.on) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" }); };
+    try {
+      for (let i = 0; i < 2; i++) {
+        const old = root(w, `old${i}`, 20);
+        const seen = inspected;
+        await expect(w.step()).rejects.toThrow("ENOSPC");
+        expect(inspected).toBeGreaterThan(seen);
+        expect(existsSync(old)).toBe(false);
+        expect(w.notes).toHaveLength(1);
+        expect(readFileSync(w.paths.diskSweep, "utf8")).toBe(corrupted);
+        w.advance(60_000);
+      }
+      expect(w.events).toEqual([]);
+      sw.on = false;
+      await w.step();
+      w.advance(60_000);
+      await w.step();
+    } finally { sw.restore(); }
+    expect((await readDiskSweep(w.paths))?.volumes[0].episode).toEqual({ since: NOW.toISOString(), alarmed: true });
+    expect(w.notes).toHaveLength(1);
+    expect(w.logs.filter((l) => l.kind === "disk-sweep-alarm")).toHaveLength(1);
+    expect(w.events).toHaveLength(1);
+    expect(readFileSync(w.paths.findingsQueue, "utf8").trim().split("\n")).toHaveLength(1);
   });
 });
 

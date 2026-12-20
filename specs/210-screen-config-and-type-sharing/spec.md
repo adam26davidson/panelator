@@ -122,7 +122,7 @@ problem it finds, not only the first.
   No directory of the crate is named `relay`, so the crate is not a
   sensitive path (`agents/sensitive-paths.txt`).
 
-- AC-2. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-1: a screen config holds at most 16 placements, and its encoded config push is at most 65536 bytes by AC-2 there. **The screen config.** The JSON value the web app edits and the
+- AC-2. Amended by [316-config-nesting-depth](../316-config-nesting-depth/spec.md) AC-6: screen validation also refuses a config past the ABI's explicit depth bound at its config JSON Pointer. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-1: a screen config holds at most 16 placements, and its encoded config push is at most 65536 bytes by AC-2 there. **The screen config.** The JSON value the web app edits and the
   backend stores is:
 
   | Field | Type and limits |
@@ -194,7 +194,7 @@ problem it finds, not only the first.
   bound. It does not compare the reference's namespace, name or version
   with the manifest's; finding the manifest is the caller's.
 
-- AC-6. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-1: `BackendMessage` also has `time`. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-1: `BoardMessage` also has `auth`, and `BackendMessage` also has `challenge`, `claim_code`, `claimed` and `factory_reset`. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-1: a config push holds at most 16 placements and encodes to at most 65536 bytes by AC-2 there, and `limit` covers both. **The relay messages.** There are two enums, one per direction,
+- AC-6. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-3: the hello may list the assets the board holds, `BoardMessage` also has `asset_result`, and `BackendMessage` also has `asset_begin`, `asset_chunk` and `asset_drop`. Amended by [348-backend-widget-reports](../348-backend-widget-reports/spec.md) AC-1: `BoardMessage` also has `widget_logs` and `widget_error`. Amended by [316-config-nesting-depth](../316-config-nesting-depth/spec.md) AC-6: board-screen config text past the explicit depth bound is a limit problem naming the config JSON Pointer. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-1: `BackendMessage` also has `time`. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-1: `BoardMessage` also has `auth`, and `BackendMessage` also has `challenge`, `claim_code`, `claimed` and `factory_reset`. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-1: a config push holds at most 16 placements and encodes to at most 65536 bytes by AC-2 there, and `limit` covers both. **The relay messages.** There are two enums, one per direction,
   each internally tagged by a text member `type` (ADR 0027):
 
   - `BoardMessage` (board to backend) has one variant, `hello`:
@@ -225,7 +225,7 @@ problem it finds, not only the first.
   large for its field's Rust type may be `shape` instead). A decoder
   accepts map members in any order.
 
-- AC-7. **A config's text and the config push.** Given a screen config,
+- AC-7. Amended by [316-config-nesting-depth](../316-config-nesting-depth/spec.md) AC-6: canonicalisation and conversion also refuse configs past the explicit depth bound. **A config's text and the config push.** Given a screen config,
   when `BoardScreen::from_screen_config` converts it, then the result has
   the same panel and the placements in the same order with the same fields,
   and each `config` is the RFC 8785 form of the placement's config object:

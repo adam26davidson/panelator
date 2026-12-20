@@ -59,6 +59,8 @@ export interface ProvisioningExpected {
   /** The claim code the stub sends (spec 232 AC-1's pattern) and the board name it sends. */
   claim_code: string;
   claimed_name: string;
+  /** The test account the end-to-end test signs in to (spec 309 AC-5). */
+  account: string;
   /** How long BOOT is held for the short press and for the reset. */
   hold_short_s: number;
   hold_long_s: number;
@@ -66,6 +68,10 @@ export interface ProvisioningExpected {
   held_min_ms: number;
   held_max_ms: number;
   held_tolerance_ms: number;
+  /** The rig's second WiFi interface, for the portal test (spec 280 AC-5). */
+  portal_if: string;
+  /** The least `largest` of any heap line with the portal up (spec 294 AC-3 c). */
+  portal_largest_min: number;
 }
 
 /** What counts as a link-degraded span (spec 276 AC-3). */
@@ -75,14 +81,23 @@ export interface LinkExpected {
   settle_s: number;
 }
 
+/** What the time tests expect (spec 247 AC-12): the zone and rule time-set has the stub send, and how far the board's clock may be from the host's. */
+export interface TimeExpected {
+  zone: string;
+  rule: string;
+  /** The offset of the rule, in seconds. */
+  utc_offset_s: number;
+  tolerance_s: number;
+}
+
 export type Mode = "interp" | "aot";
 
 export interface BoardConfig {
-  expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected; screens: ScreensExpected; provisioning: ProvisioningExpected; link: LinkExpected };
+  expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected; screens: ScreensExpected; provisioning: ProvisioningExpected; link: LinkExpected; time: TimeExpected };
   port_prefixes: string[];
   /** The spike measurement (spec 191 AC-7, AC-8). */
   spike: { window_s: number };
-  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number; auth: number; reset: number; link: number };
+  timeouts_s: { banner: number; status: number; soak: number; lock: number; download_mode: number; flash: number; panel: number; frame_rate: number; runtime: number; conformance: number; wifi: number; relay_connect: number; reconnect: number; liveness: number; screen_apply: number; auth: number; reset: number; link: number; frame_dump: number; portal: number; time: number; backend: number; claim: number };
 }
 
 export function loadConfig(path = new URL("../board.json", import.meta.url)): BoardConfig {

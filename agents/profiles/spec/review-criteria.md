@@ -58,3 +58,13 @@
     a spec is a finding, since a spec that needs one names its screens and gets the design stage. A
     `Domain:` line that avoids `web-ui` or `widget` for work in `web/`, `widgets/` or `sdk/` because the
     spec has no screen to name is a finding: such a spec says `Screens: none`.
+12. Each verification step that states a command's result gives one consistent with the completed
+    implementation tree the spec describes. Count the spec's own `## Children` bullet, the tests,
+    fixtures and helpers it requires (their literals and regular expressions included) and all its
+    acceptance criteria together; expect an absence search limited to source directories, counts
+    and hit lists with an explicit scope that line wrapping and descriptive mentions cannot change,
+    and check the assertions behind claimed pre-change test outcomes. A predicted empty result that
+    includes the absence test's own pattern, a count inflated by a `## Children` entry, or a passing
+    set contradicted by a required assertion is a finding under this criterion. Check it by reading
+    the head, the diff and the specified additions and tests: it needs no shell, and a command
+    report in the pull request's description is taken as a claim, not as proof.

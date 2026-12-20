@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "pc_tz.h"
+
 static bool is_digit(char c) {
   return c >= '0' && c <= '9';
 }
@@ -112,6 +114,10 @@ pc_net_trust_t pc_net_trust(const pc_net_values_t* values) {
   return values->ca == NULL ? PC_NET_TRUST_BUNDLE : PC_NET_TRUST_CA;
 }
 
+uint32_t pc_net_up_rate(pc_net_trust_t trust, uint32_t built) {
+  return trust == PC_NET_TRUST_CA ? built : 0U;
+}
+
 uint32_t pc_backoff_ceiling_ms(uint32_t n) {
   uint32_t ceiling = PC_BACKOFF_FIRST_MS;
   for (uint32_t i = 1; i < n && ceiling < PC_BACKOFF_MAX_MS; i++) {
@@ -185,4 +191,11 @@ pc_relay_error_t pc_relay_classify(const pc_failed_attempt_t* failed) {
     default:
       return PC_RELAY_ERR_TLS;
   }
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two dates of a certificate
+bool pc_cert_dates_hold(const int32_t not_before[6], const int32_t not_after[6], int64_t unix_s) {
+  const int64_t from = pc_unix_from_civil(not_before[0], not_before[1], not_before[2], not_before[3], not_before[4], not_before[5]);
+  const int64_t to = pc_unix_from_civil(not_after[0], not_after[1], not_after[2], not_after[3], not_after[4], not_after[5]);
+  return unix_s >= from && unix_s <= to;
 }

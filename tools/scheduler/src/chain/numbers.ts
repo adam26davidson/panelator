@@ -58,6 +58,8 @@ export interface NumberDeps {
   repoDir: string;
   paths: StatePaths;
   gh: Pick<GitHubClient, "openPullRequestsAddedFiles">;
+  /** Spec 297 AC-3: the logins whose open pull requests hold a number (the App and the maintainer). */
+  authors: string[];
   /** Test seam: the files on origin/main under specs/ and docs/decisions/. */
   mainFiles?: () => Promise<string[]>;
   listClaims: (p: StatePaths) => Promise<Claim[]>;
@@ -72,13 +74,13 @@ async function mainListing(repoDir: string): Promise<string[]> {
 }
 
 /**
- * Every number held by origin/main, by an open pull request (its added files; those of `exceptPrs` are the run's own),
+ * Every number held by origin/main, by an open pull request the App or the maintainer opened (spec 297 AC-3; its added files; those of `exceptPrs` are the run's own),
  * and by the reservation of every claim, paused record and blocked record other than `except`.
  */
 export async function holders(deps: NumberDeps, except: number, exceptPrs: number[] = []): Promise<Holder[]> {
   const out: Holder[] = [];
   for (const p of numberedPaths(await (deps.mainFiles ?? (() => mainListing(deps.repoDir)))())) out.push({ kind: p.kind, number: p.number, holder: p.path });
-  for (const pr of await deps.gh.openPullRequestsAddedFiles()) {
+  for (const pr of await deps.gh.openPullRequestsAddedFiles(deps.authors)) {
     if (exceptPrs.includes(pr.number)) continue;
     for (const p of numberedPaths(pr.added)) out.push({ kind: p.kind, number: p.number, holder: `PR #${pr.number}` });
   }

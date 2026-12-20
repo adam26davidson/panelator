@@ -143,7 +143,7 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   minutes old is also removed at any update of the book, so a
   crash between the decision and the start does not hold the estimate for the
   window; an entry with `confirmed` is never pruned this way, whatever its age.
-- AC-2. **The comparison counts them.** Given the conditions of spec 013
+- AC-2. Amended by [289-window-plan-keeps-a-margin](../289-window-plan-keeps-a-margin/spec.md) AC-1: the comparison needs only one eligible sample and uses the lowest eligible capacity with the maximum-cost candidate and in-flight estimates of AC-2. **The comparison counts them.** Given the conditions of spec 013
   AC-8 for a deferral check (a strong-tier Claude stage, planning on, an
   estimate, at least two remaining samples, not yet deferred in this
   window), when the launch is decided, then the stage is deferred when
@@ -168,7 +168,7 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   rule raised every sample below it). Example: samples $40, $41, $42, $44,
   $45 and a window closed without a limit at $91.86 give $41, $42, $44,
   $45, $91.86 (median $44; the old rule gave five times $91.86).
-- AC-4. **Old samples are dropped once.** The book gains
+- AC-4. Amended by [289-window-plan-keeps-a-margin](../289-window-plan-keeps-a-margin/spec.md) AC-3: planning starts with the first new eligible sample while rule-2 books retain their samples without another reset. **Old samples are dropped once.** The book gains
   `capacity_rule: 2`. Given a book on disk without it, when it is first
   updated after this spec is built, then its `capacity` is emptied, the
   field is written, and one `quota-capacity-reset` line is logged with the
@@ -191,7 +191,7 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   relaunched at the next tick under spec 190, retried on a fallback, failed
   or ok), then nothing is kept by this criterion and the existing rules for
   `resumeSession` apply.
-- AC-6. **It is resumed after the reset.** Given a claim whose
+- AC-6. Amended by [300-read-only-stages-have-no-shell](../300-read-only-stages-have-no-shell/spec.md) AC-7: a review's cut-resume prompt also carries one line naming the file that holds the pull request's diff. **It is resumed after the reset.** Given a claim whose
   `resumeSession` has `cut_run_id`, when the stage next starts:
   - if the book blocks the session's model with a limit of key `claude`
     (session or weekly), then no run starts and the stage waits to that

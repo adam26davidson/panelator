@@ -1,9 +1,11 @@
 // The sequence of a HIL run: the flashing run of spec 106 AC-12, the soak run of AC-15, the build-failed run of
 // AC-11, all under the board lock of AC-9. Hardware, clock, lock and files are injected.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LiveBoard, Log, type BoardRelay } from "./board.ts";
+import type { EndToEnd } from "./e2e.ts";
+import type { PortalRequests, RequestTarget, Run } from "./portal.ts";
 import type { BoardConfig, Mode } from "./config.ts";
 import { readFlasherArgs } from "./flasher-args.ts";
 import type { ExtraImage } from "./flasher.ts";
@@ -72,6 +74,12 @@ export interface RunDeps extends Hardware {
     /** Says whether the rig's host is on WiFi (spec 276 AC-6). */
     hostKind?: (host: string) => HostKind;
   };
+  /** The commands of the portal test (nmcli, the kernel's lines); the real ones when absent (spec 280 AC-5). */
+  commands?: Run;
+  /** The two requests of portal-join (spec 294 AC-5); the real ones when absent. */
+  requests?: (target: RequestTarget) => Promise<PortalRequests>;
+  /** What provision-claim-push reaches outside the board (spec 309 AC-5); absent, the test is skipped. */
+  e2e?: EndToEnd;
   /** Called with the finished result while the lock is still held. */
   writeResult: (result: HilResult) => void;
 }
@@ -122,7 +130,7 @@ interface Network {
   relay: BoardRelay;
   /** The NVS image to flash with the image under test; absent when nothing is to be written. */
   image?: ExtraImage;
-  /** Makes the image again, for a write in the middle of the run (spec 235 AC-19); absent when nothing is to be written. */
+  /** Writes the image file again, for a write in the middle of the run (spec 235 AC-19); absent when nothing is to be written. */
   makeImage?: () => Promise<ExtraImage>;
   cleanup(): void;
 }
@@ -149,6 +157,7 @@ async function prepareNetwork(deps: RunDeps, buildDir: string): Promise<Network 
     const file = readNetFile(netFilePath(network.env));
     dir = mkdtempSync(join(tmpdir(), "hil-net-")); // mode 0700
     relay.host = file.host;
+    relay.wifi = { ssid: file.ssid, psk: file.psk };
     relay.port = file.port;
     relay.certDir = join(dir, "certs");
     relay.impostorDir = join(dir, "impostor");
@@ -159,12 +168,16 @@ async function prepareNetwork(deps: RunDeps, buildDir: string): Promise<Network 
     const nvs = nvsPartition(readFileSync(join(buildDir, table)));
     const url = `wss://${file.host}:${file.port}${deps.config.expected.relay.path}`;
     const ca = readFileSync(join(relay.certDir, "ca.pem"), "utf8");
-    const work = dir;
-    const makeImage = async (): Promise<ExtraImage> => ({
-      offset: nvs.offset,
-      file: await writeNvsImage(network.nvs, work, { ssid: file.ssid, pass: file.psk, url, ca }, nvs.size),
-    });
-    return { relay, image: await makeImage(), makeImage, cleanup };
+    // Generated once, before the flash and before any serial reader runs. A write in the middle of the run (spec 235
+    // AC-19) writes the same bytes to the file again: the values have not changed, and on the rig docker did not create
+    // the generator's container while the reader's container was alive (hil run 50171268628: four calls, 60 s each).
+    const first = await writeNvsImage(network.nvs, dir, { ssid: file.ssid, pass: file.psk, url, ca }, nvs.size);
+    const bytes = readFileSync(first);
+    const makeImage = async (): Promise<ExtraImage> => {
+      writeFileSync(first, bytes, { mode: 0o600 });
+      return { offset: nvs.offset, file: first };
+    };
+    return { relay, image: { offset: nvs.offset, file: first }, makeImage, cleanup };
   } catch (e) {
     relay.problem = `no network configuration was written: ${e instanceof Error ? e.message : String(e)}`;
     return { relay, cleanup };
@@ -175,7 +188,10 @@ export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult>
   const log = new Log();
   // Read before anything runs: the board can name the rig's network in any run, a soak run included.
   const secrets = deps.network ? secretsOf(netFilePath(deps.network.env)) : { ssid: [], host: [], psk: [] };
-  const published = (r: HilResult): HilResult => redactResult(r, redactor(secrets, r.log));
+  const published = (r: HilResult): HilResult => {
+    const rigRedact = redactor(secrets, r.log);
+    return redactResult(r, (text) => log.redact(rigRedact(text)));
+  };
   const partial: Partial_ = { board: emptyBoard("ok") };
   let release: (() => void) | undefined;
   let result: HilResult;
@@ -322,8 +338,15 @@ async function flashing(
         if (!current.holdBoot) throw new Error("the serial reader cannot hold the BOOT button");
         await current.holdBoot(ms);
       };
-      const live = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode, reopen, { holdBoot, writeNetwork, ...(deps.network?.probe ? { probe: deps.network.probe } : {}) });
+      const writeLine = async (line: string): Promise<void> => {
+        if (!current.write) throw new Error("the serial reader cannot write to the board");
+        await current.write(line);
+      };
+      const live = new LiveBoard(session, deps.clock, log, input.sha, deps.config, input.mode, reopen, { holdBoot, writeNetwork, writeLine, ...(deps.network?.probe ? { probe: deps.network.probe } : {}) });
       live.relay = network?.relay;
+      if (deps.commands) live.commands = deps.commands;
+      if (deps.requests) live.requests = deps.requests;
+      if (deps.e2e) live.e2e = deps.e2e;
       board = live;
       for (const test of deps.tests ?? suite) {
         const [outcome, ms] = await timed(deps.clock, async () => {

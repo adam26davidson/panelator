@@ -159,7 +159,7 @@ reused, not written again.
   with the option is checked by AC-6, and what the option takes is stated
   by AC-11.
 
-- AC-3. **The portal's diagnostic lines.** With the Kconfig option
+- AC-3. Amended by [294-portal-accepts-a-client](../294-portal-accepts-a-client/spec.md) AC-1: the option also records the allocations the heap refuses and prints a fourth line, `panelator portal-diag alloc`, after a heap line. **The portal's diagnostic lines.** With the Kconfig option
   `PANELATOR_PORTAL_DIAG` (default off), and only while the board's access
   point is up in a boot that started the portal (spec 235 AC-6), the image
   prints the following. *The diagnostic window* opens when the portal's one
@@ -366,7 +366,7 @@ reused, not written again.
 
 **Tests and the write-up**
 
-- AC-9. **Unit tests with the harness's fakes,** run by `pnpm test`
+- AC-9. Amended by [294-portal-accepts-a-client](../294-portal-accepts-a-client/spec.md) AC-6: `portal-join` follows `portal-screen`, which is no longer the suite's last test. **Unit tests with the harness's fakes,** run by `pnpm test`
   (spec 246 AC-10's, for what this spec builds): the dump's reassembly and
   each of its errors; the QR reader on a committed `portal` frame; the
   portal driver's commands (the scan before the join, a network first
@@ -382,7 +382,7 @@ reused, not written again.
   password, the rig file's `psk` or a MAC address. The suite's order is
   spec 235's six tests, then `portal-screen`, last.
 
-- AC-10. **The workflow.** The `hil` workflow's build job runs
+- AC-10. Amended by [309-hil-claim-push-frame](../309-hil-claim-push-frame/spec.md) AC-5: the build job also passes the rig's CA file and uploads the end-to-end artifact, which the board job downloads and passes to the harness. **The workflow.** The `hil` workflow's build job runs
   `firmware/scripts/build.sh` with `PANELATOR_FRAME_DUMP=1` and
   `PANELATOR_PORTAL_DIAG=1`, and passes neither a CA file nor any new
   artifact; the board job is unchanged. A test of

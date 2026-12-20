@@ -10,6 +10,10 @@ if(DEFINED ENV{PANELATOR_COMMIT} AND NOT "$ENV{PANELATOR_COMMIT}" STREQUAL "")
     message(FATAL_ERROR "PANELATOR_COMMIT must be 40 hex digits, got ${_commit_len}")
   endif()
   set(PANELATOR_COMMIT "$ENV{PANELATOR_COMMIT}")
+  # build.sh sets this only beside a commit it read from git itself, never beside a caller's.
+  if("$ENV{PANELATOR_COMMIT_DIRTY}" STREQUAL "1")
+    string(APPEND PANELATOR_COMMIT "-dirty")
+  endif()
 else()
   execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}"
                   OUTPUT_VARIABLE _head OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _head_rc ERROR_QUIET)
@@ -25,11 +29,14 @@ else()
 endif()
 message(STATUS "panelator commit: ${PANELATOR_COMMIT}")
 
-# The execution mode (spec 128 AC-2): build.sh passes PANELATOR_WASM_MODE. aot has its own sdkconfig and defaults.
+# The execution mode (spec 128 AC-2): build.sh passes PANELATOR_WASM_MODE. Each mode names its own sdkconfig, so a cached path
+# from the other mode never wins; aot also has its own defaults.
 set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
 if("$ENV{PANELATOR_WASM_MODE}" STREQUAL "aot")
   list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults.aot")
   set(SDKCONFIG "${CMAKE_CURRENT_LIST_DIR}/build/sdkconfig.aot")
+else()
+  set(SDKCONFIG "${CMAKE_CURRENT_LIST_DIR}/sdkconfig")
 endif()
 
 # The live scene and budget of a measurement run (spec 191 AC-5), written by build.sh.

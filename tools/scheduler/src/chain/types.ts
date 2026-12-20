@@ -121,18 +121,22 @@ export interface ChainState {
   correctionRefused?: boolean;
   /** Spec 060 AC-4: the block's condition while blocked; `blocks` counts this issue's blocks and is kept in the ledger. */
   blocked: { on: BlockCondition | null; since: string | null; check: string | null; main_sha: string | null; blocks: number; /** Spec 125 AC-4: the paths of a block that ended by age; the next fix input names them. */ agedPaths?: string[] | null } | null;
-  /** Spec 011 AC-1, spec 040: the branch and head a stage left when its result carried a question, one entry per branch; an entry is kept until a PR is bound on its branch or the attempt is discarded. */
-  /** Spec 053: `carried` is the failure reason of an implement run that stopped before it finished; the entry is that run's work, not a question's hold. */
   /** Spec 065 AC-1, AC-2: the spec and ADR numbers the scheduler reserved for this chain's next runs; null when none. */
   reserved: { spec: number | null; adr: number | null };
+  /** Spec 011 AC-1, spec 040: the branch and head a stage left when its result carried a question, one entry per branch; an entry is kept until a PR is bound on its branch or the attempt is discarded.
+   * Spec 053: `carried` is the failure reason of an implement run that stopped before it finished; the entry is that run's work, not a question's hold. */
   heldWork: { branch: string; head: string; carried?: string; /** Spec 113: the closed PR whose work this hold carries. */ pr?: number }[];
   /** Spec 113: the PRs an abandonment closed, kept in the ledger for a retried chain. */
   closedWork: ClosedWork[];
+  /** Spec 284: the branches the stale-branch cleanup dropped, oldest first; kept in the ledger, never a hold. */
+  droppedWork: DroppedWork[];
   /** Spec 070 AC-5: how often this issue's own head bricked the test board; absent until it has; kept in the ledger. */
   board_bricks?: number;
 }
 
 /** Spec 113: a PR closed at abandonment; `patch` is the saved `closed-pr` patch's path and `at` the time the driver closed it. */
+/** Spec 284: a branch the cleanup dropped; `prs` are the open PRs it closed, `patch` the saved `stale-branch` patch's path. */
+export type DroppedWork = { branch: string; head: string; prs: number[]; patch: string | null; at: string };
 export type ClosedWork = { pr: number; branch: string; head: string; patch: string | null; at: string | null };
 
 export type ChainEvent =
@@ -160,6 +164,8 @@ export type ChainEvent =
       conflicts?: boolean;
       /** Spec 070 AC-3, AC-5: the board gate stops the chain; the rest of the event is not read. */
       firmware?: import("../firmware/gate.ts").FirmwareBlock;
+      /** Spec 293 AC-3: the branch was cut before main gained the HIL workflow; verify rebases it and goes again. */
+      firmwareBehind?: { path: string; main_sha: string };
       /** Spec 100 AC-7: on a pending result, the downtime (scheduler not running or paused) between `pendingSince` and `at`, which the six-hour bound does not count. */
       downtime_ms?: number }
   /** `specGate`: on the spec and design tracks, spec-present and the UI-design gate run again on origin/main after the merge (AC-4). */
@@ -192,6 +198,8 @@ export type Action =
   | { type: "delete_branch"; branch: string }
   /** Spec 031 AC-9: comments on the issue, then closes it. */
   | { type: "close_issue"; comment: string }
+  /** Spec 341: after an implementation merge, close the issue if the merge did not. */
+  | { type: "ensure_closed" }
   | { type: "finding"; stage: AgentStageName; finding: Finding }
   | { type: "pause"; question: Question; asking: AskingStage }
   | { type: "rerun_checks"; sha: string }

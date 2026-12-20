@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { finished } from "node:stream/promises";
 import { JsonlSplitter } from "../adapters/jsonl.ts";
 import { normalizeFilerResult } from "../filer/normalize.ts";
@@ -12,11 +12,14 @@ import type { StatePaths } from "../state/paths.ts";
 import { newRunId, runDir, writeUsageRecord, type TimeoutRecord, type UsageRecord } from "../state/runs.ts";
 import type { Harness, Profile, AgentDefinition, AgentStageName } from "../types.ts";
 import { renderStandingPrompt } from '../standing/registry.ts';
+import { META_PROMPT_MAX_BYTES, prepareMetaOverview } from "../reflection/meta-input.ts";
 import { stageEnv } from "./credentials.ts";
 import { writeShims } from "../credentials/shims.ts";
 import { validate } from "../schema/validate.ts";
 import { type CredentialEntry } from "../credentials/catalogue.ts";
 import { spawnBounded, type SpawnResult } from "./process.ts";
+import { rateLimited } from "./retry.ts";
+import type { PiJudgement } from "../adapters/pi.ts";
 import { linkProfileSkills } from "./skills.ts";
 import { noteRunStarted, observeRun, type Limit } from "../quota/book.ts";
 import { record } from "../events/store.ts";
@@ -60,6 +63,11 @@ export interface StageRequest {
   harness?: Harness;
   /** I2: the driver persists the run id in the claim before the run, so it supplies it here. */
   runId?: string;
+  /**
+   * Spec 300 AC-4: a review's pull request diff. When set, even to "", it is written to `pr.diff` in the run's directory
+   * before the harness starts, and the input and prompts name that file.
+   */
+  prDiff?: string;
 }
 
 export interface StageOutcome {
@@ -70,6 +78,8 @@ export interface StageOutcome {
   result: unknown | null;
   resultErrors: string[];
   judgement: Judgement;
+  /** Spec 344 AC-6: the process could not be spawned, so there was no child. */
+  neverStarted: boolean;
   /** Spec 053: the adapter's judgement was not ok before the result file was read (a bound, a timeout, a harness failure). */
   stopped: boolean;
   usage: UsageRecord;
@@ -113,18 +123,37 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
     ? [req.profile.instructions, req.profile.reviewCriteria].filter(Boolean).join("\n\n")
     : req.input.profile_instructions ?? "";
   const input: StageInput = { ...req.input, result_path: resultPath, profile_instructions: profileInstructions };
+  // Spec 300 AC-5: the runner alone names the diff file, as it does the result file.
+  const prDiffPath = req.prDiff === undefined ? undefined : join(dir, "pr.diff");
+  if (prDiffPath === undefined) delete input.pr_diff_path;
+  else {
+    input.pr_diff_path = prDiffPath;
+    await writeFile(prDiffPath, req.prDiff!);
+  }
   const iv = req.def.kind === 'standing' ? {ok:true as const} : validate("stage-input", input);
   if (!iv.ok) throw new Error(`stage input invalid: ${iv.errors.join("; ")}`);
+  // Spec 325 AC-1: a meta-reflection's first turn carries an overview of its input; the input is written as evidence
+  // files in this run's own directory, so a fallback or a fresh run names files it can read. A reply turn repeats none.
+  const meta = req.def.kind === 'standing' && req.def.name === 'meta-reflection' && req.def.input === 'reflection-input'
+    && !req.replyPrompt && !req.resume && !req.conversation;
+  const standingValues = meta
+    ? {
+      agent: req.standingInput?.agent, since: req.standingInput?.since,
+      events: await prepareMetaOverview(rec(req.standingInput?.events).input, resolve(dir), resolve(dir, "input.json")),
+    }
+    : req.standingInput;
   const prompt = req.replyPrompt ?? (req.resume?.cut
-    ? renderCutResumePrompt({ stage: req.def.name, mode: input.mode ?? 'work', result_path: resultPath, resume_tree: input.resume_tree })
+    ? renderCutResumePrompt({ stage: req.def.name, mode: input.mode ?? 'work', result_path: resultPath, resume_tree: input.resume_tree, pr_diff_path: prDiffPath })
     : req.resume || req.conversation
     ? renderReplyPrompt({
       answer: req.resume ? input.answer ?? '' : `${input.question ?? ''}\n\n${input.answer ?? ''}`,
-      mode: input.mode ?? 'work', result_path: resultPath, conversation: req.conversation, stage: req.def.name, resume_tree: input.resume_tree,
+      mode: input.mode ?? 'work', result_path: resultPath, conversation: req.conversation, stage: req.def.name, resume_tree: input.resume_tree, pr_diff_path: prDiffPath,
     })
     : req.def.kind === 'standing'
-      ? renderStandingPrompt(req.def.prompt, {...req.standingInput,result_path:resultPath,profile_instructions:profileInstructions}) + '\nIf no write tool is available, return the result JSON as your final response. Never post to GitHub or modify repository content.'
+      ? renderStandingPrompt(req.def.prompt, {...standingValues,result_path:resultPath,profile_instructions:profileInstructions}) + '\nIf no write tool is available, return the result JSON as your final response. Never post to GitHub or modify repository content.'
       : renderPrompt(req.def.prompt, input) + (input.answer && req.def.name !== 'question-check' ? `\n\n${FRESH_WITH_ANSWER_NOTE}\n${input.resume_tree ? `\n${input.resume_tree}\n` : ''}` : ''));
+  // Spec 325 AC-2: an oversized prompt starts no harness.
+  if (meta && Buffer.byteLength(prompt) > META_PROMPT_MAX_BYTES) throw new Error(`meta-reflection prompt is ${Buffer.byteLength(prompt)} bytes, over ${META_PROMPT_MAX_BYTES}`);
   await writeFile(join(dir, "prompt.md"), prompt);
   await writeFile(join(dir, "input.json"), JSON.stringify(req.standingInput ?? input, null, 2));
 
@@ -282,7 +311,9 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   };
   await writeUsageRecord(ctx.paths, usage);
   // Spec 013 AC-4, AC-8: the quota book sees every run; a book error never fails the run.
-  const limit = await observeRun(ctx.paths, { ...usage, harness: quotaHarness }, judgement, endedAt, ctx.sessionWindowMs, { what }).catch(() => null);
+  // Spec 344 AC-3: a provider-wide limit is keyed from its message, which a truncated stream's reason is not.
+  const limitReason = (judgement as PiJudgement).limitMessage ?? judgement.reason;
+  const limit = await observeRun(ctx.paths, { ...usage, harness: quotaHarness }, { ...judgement, reason: limitReason }, endedAt, ctx.sessionWindowMs, { what }).catch(() => null);
   // Spec 260 AC-8: every limit a run hits is an event.
   if (limit) {
     await record(ctx.paths, "quota.limit", endedAt, { key: limit.key, scope: limit.scope, resets_at: limit.resets_at, source: limit.source, stage: req.def.name, model },
@@ -299,7 +330,9 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   };
   await writeFile(join(dir, "outcome.json"), JSON.stringify(persisted, null, 2));
 
-  if(req.resume&&(judgement.outcome==='failed'||judgement.outcome==='ok')){
+  // Spec 344 AC-4, AC-6: a chain's resume that met a limit or never started is not a lost session: the driver judges it.
+  const unjudged = req.def.kind !== 'standing' && (spawned === null || rateLimited(judgement));
+  if(req.resume&&!unjudged&&(judgement.outcome==='failed'||judgement.outcome==='ok')){
     const turn=events.some(e=>['assistant','message_start','message_end'].includes(String(rec(e).type)));
     const init=events.some(e=>rec(e).type==='system'&&rec(e).subtype==='init'||['agent_start','message_start'].includes(String(rec(e).type)));
     const stderr=await readFile(join(dir,'stderr.log'),'utf8').catch(()=>'');
@@ -310,7 +343,7 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
       return runStage(ctx,{...req,resume:undefined,replyPrompt:undefined,runId:runId+'-fresh',resumeFallback:fallback,resumedSessionId:req.resume.sessionId});
     }
   }
-  return { sessionId:stageRun.sessionId,runId, outcome: judgement.outcome, reason, result, resultErrors, judgement, stopped, usage, findings, eventsPath, malformed, ioErrors: ioMessages, limit, hostRefusal };
+  return { sessionId:stageRun.sessionId,runId, outcome: judgement.outcome, reason, result, resultErrors, judgement, neverStarted: spawned === null, stopped, usage, findings, eventsPath, malformed, ioErrors: ioMessages, limit, hostRefusal };
 }
 
 /**

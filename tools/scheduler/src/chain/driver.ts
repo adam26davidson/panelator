@@ -34,6 +34,7 @@ import { buildSelectContext } from "../shortlist/fetch.ts";
 import { specPathFromIssueBody, trackFromIssueBody, withSpecPath } from "../spec/link.ts";
 import { correctionCheck, enterCorrectionTrack, leaveCorrectionTrack } from "./correction.ts";
 import { parseChildEntries, parseSpec } from "../spec/parse.ts";
+import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/plan-input.ts";
 import type { StageInput } from "../stages/prompt.ts";
 import { listClaims, removeClaim, writeClaim, type Claim } from "../state/claims.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
@@ -50,7 +51,7 @@ import { blockEndsWhen } from "../service/loop.ts";
 import { emptyTelegram, listPaused, writePaused, type PausedRecord } from "../state/paused.ts";
 import { savePatch } from "../state/patches.ts";
 import type { StatePaths } from "../state/paths.ts";
-import { answeredEntry, answeredForIssue, appendQuestionLog, type QuestionLogEntry } from "../state/questions.ts";
+import { answeredEntries, answeredEntry, answeredForIssue, appendQuestionLog, type QuestionLogEntry } from "../state/questions.ts";
 import { readJsonLines } from "../state/jsonl.ts";
 import type { TriageEntry } from "../filer/input.ts";
 import { rewriteLineage } from "../filer/lineage.ts";
@@ -59,8 +60,8 @@ import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, branchOf, heldOn, initialChainState, ledgerOf, transition } from "./machine.ts";
-import { HARNESS_AUTH, transientRun } from "./transient.ts";
+import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, addDroppedWork, branchOf, heldOn, initialChainState, ledgerOf, transition } from "./machine.ts";
+import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replySuffix, replyToRead } from "./reply-as-it-stands.ts";
 import type { CommentAsItStands } from "../github/types.ts";
@@ -259,6 +260,19 @@ async function addedLines(worktree: string): Promise<string[]> {
 const ids = (lines: string[], re: RegExp): number[] => [...new Set(lines.flatMap((l) => [...l.matchAll(re)].map((m) => Number(m[1]))))].sort((a, b) => a - b);
 const oneLine = (text: string) => text.replace(/\s*\n\s*/g, " ").trim();
 
+type Lineage = ReturnType<typeof rewriteLineage>;
+
+/** Spec 145 AC-6, spec 331 AC-1: the rewrite path that carries `entry` to the lineage's issue, or null when it is not inherited. */
+function inheritedVia(lineage: Lineage, entry: QuestionLogEntry): number[] | null {
+  const p = lineage.get(entry.issue);
+  if (!p) return null;
+  const answeredAt = Date.parse(entry.at);
+  const replaced = Date.parse(p.replacedAt);
+  return Number.isFinite(answeredAt) && Number.isFinite(replaced) && answeredAt <= replaced ? p.via : null;
+}
+
+const provenance = (from: number, via: number[]) => ` (asked on #${from}; rewritten as ${via.map((n) => `#${n}`).join(", then as ")})`;
+
 /**
  * Spec 145 AC-6: the one rule for a cited answer. It is verified for `issue` when the questions log has an `answered`
  * entry for it on `issue`, or on an issue the filer's rewrite rows show was replaced (directly or through rewrites)
@@ -274,12 +288,8 @@ async function citedAnswer(deps: DriverDeps, issue: number, id: number): Promise
   } catch {
     return null;
   }
-  const p = rewriteLineage(rows, issue).get(entry.issue);
-  if (!p) return null;
-  const answeredAt = Date.parse(entry.at);
-  const replaced = Date.parse(p.replacedAt);
-  if (!Number.isFinite(answeredAt) || !Number.isFinite(replaced) || answeredAt > replaced) return null;
-  return { entry, via: { from: entry.issue, issues: p.via } };
+  const via = inheritedVia(rewriteLineage(rows, issue), entry);
+  return via ? { entry, via: { from: entry.issue, issues: via } } : null;
 }
 
 /** AC-10, C7: every id the diff cites, verified only by an `answered` entry in the questions log for this issue or an issue it replaced by rewrite (spec 145). */
@@ -293,7 +303,7 @@ async function answeredQuestions(deps: DriverDeps, issue: number, worktree: stri
       lines.push(`#${id}: NOT verified; treat as no citation`);
       continue;
     }
-    const how = c.via ? ` (asked on #${c.via.from}; rewritten as ${c.via.issues.map((n) => `#${n}`).join(", then as ")})` : "";
+    const how = c.via ? provenance(c.via.from, c.via.issues) : "";
     let suffix = "";
     const reply = replyToRead(c.entry);
     if (reply !== null) {
@@ -345,7 +355,7 @@ async function addedDecisionFiles(worktree: string): Promise<string[]> {
   return (await addedFiles(worktree)).filter((f) => f.startsWith(DECISIONS));
 }
 
-const numberDeps = (deps: DriverDeps): NumberDeps => ({ repoDir: deps.repoDir, paths: deps.paths, gh: deps.gh, listClaims, listPaused, listBlocked });
+const numberDeps = (deps: DriverDeps): NumberDeps => ({ repoDir: deps.repoDir, paths: deps.paths, gh: deps.gh, authors: [deps.cfg.app.bot_login, deps.cfg.maintainer], listClaims, listPaused, listBlocked });
 /** The pull requests that are this chain's own, whose added numbers the chain does not collide with. */
 const ownPrs = (claim: Claim, ...more: (number | undefined)[]): number[] => [claim.state.pr?.number, claim.state.parkedPr?.number, ...more].filter((n): n is number => n !== undefined);
 
@@ -394,14 +404,27 @@ async function recordsAnswer(worktree: string, questionIds: number[], start: str
 }
 
 /**
- * C8, spec 062 AC-1: the issue's answered questions for the question check, split by the logged question's kind: decisions
+ * C8, spec 062 AC-1: the answered questions for the question check, split by the logged question's kind: decisions
  * (product, technical, or not logged) may settle the new question; capability answers are reported actions, which settle
  * one only if the action was carried out. Spec 121 AC-5: a question the check marked as a protected change is a decision
- * whatever its kind.
+ * whatever its kind. Spec 331: the issue's own entries and those its rewrite predecessors held when rewritten, in log
+ * order. Reads the log and `findings/triage.jsonl`; writes nothing.
  */
 async function issueAnswers(deps: DriverDeps, issue: number): Promise<{ answered: string; reported: string }> {
-  const entries = await answeredForIssue(deps.paths, issue);
-  const text = (e: (typeof entries)[number]) => `Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${oneLine(e.answer ?? "")}`;
+  const all = await answeredEntries(deps.paths);
+  let rows: TriageEntry[] = [];
+  try {
+    rows = await readJsonLines<TriageEntry>(deps.paths.findingsTriage);
+  } catch {
+    // an unreadable triage file establishes no lineage; the issue's own answers stand
+  }
+  const lineage = rewriteLineage(rows, issue);
+  const entries = all.flatMap((e) => {
+    if (e.issue === issue) return [{ ...e, from: "" }];
+    const via = inheritedVia(lineage, e);
+    return via ? [{ ...e, from: provenance(e.issue, via) }] : [];
+  });
+  const text = (e: (typeof entries)[number]) => `${e.from}: Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${oneLine(e.answer ?? "")}`;
   const isReported = (e: (typeof entries)[number]) => e.question?.kind === "capability" && e.question.protected_change !== true;
   const reported = entries.filter(isReported);
   const decisions = entries.filter((e) => !isReported(e));
@@ -410,9 +433,34 @@ async function issueAnswers(deps: DriverDeps, issue: number): Promise<{ answered
     return e.question?.kind === "product" || e.question?.kind === "technical" ? e.question.kind : "unknown";
   };
   return {
-    answered: decisions.length ? decisions.map((e) => `#${e.question_comment_id} (${kindOf(e)}): ${text(e)}`).join("\n") : "(none)",
-    reported: reported.length ? reported.map((e) => `#${e.question_comment_id} (capability, answered ${e.at}): ${text(e)}`).join("\n") : "(none)",
+    answered: decisions.length ? decisions.map((e) => `#${e.question_comment_id} (${kindOf(e)})${text(e)}`).join("\n") : "(none)",
+    reported: reported.length ? reported.map((e) => `#${e.question_comment_id} (capability, answered ${e.at})${text(e)}`).join("\n") : "(none)",
   };
+}
+
+/** Spec 284 AC-4: the longest answer given whole, and how many entries `earlier_answers` shows. */
+const EARLIER_ANSWER_MAX = 4000;
+const EARLIER_ANSWERS_SHOWN = 10;
+
+/**
+ * Spec 284 AC-4: the answered questions of this issue that the chain does not hold as its answer, oldest first, the newest
+ * ten, for a spec, design, plan or implement stage; undefined when there are none. An unreadable log throws.
+ */
+async function earlierAnswersText(deps: DriverDeps, state: ChainState, issue: number): Promise<string | undefined> {
+  if (!["spec", "design", "plan", "implement"].includes(state.stage)) return undefined;
+  const entries = (await answeredForIssue(deps.paths, issue)).filter((e) => e.question_comment_id === undefined || !state.answerQuestionIds.includes(e.question_comment_id));
+  if (!entries.length) return undefined;
+  const shown = entries.slice(-EARLIER_ANSWERS_SHOWN);
+  const lines = shown.map((e) => {
+    const kind = e.question ? `${e.question.kind}${e.question.protected_change === true ? ", protected change" : ""}` : "unknown";
+    const raw = e.answer ?? "";
+    const answer = raw.length > EARLIER_ANSWER_MAX
+      ? `${raw.slice(0, EARLIER_ANSWER_MAX)}${e.reply_comment_id !== undefined ? ` [cut; the rest is in reply comment #${e.reply_comment_id} on the issue]` : " [cut]"}`
+      : raw;
+    return `#${e.question_comment_id} (${kind}, answered ${e.at}): Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${answer}`;
+  });
+  const older = entries.length - shown.length;
+  return [...(older > 0 ? [`(${older} older answers are not shown; the issue's comments hold them.)`] : []), lines.join("\n\n")].join("\n");
 }
 
 /** The Parent: of the sub-design a split spec PR adds (a README.md beside the missing spec.md, a design under docs/designs/ with two children); null otherwise. */
@@ -472,7 +520,7 @@ function dropHeld(state: ChainState, branch: string): ChainState {
 async function heldWorkText(deps: DriverDeps, claim: Claim): Promise<string | undefined> {
   const held = heldOn(claim.state, branchOf(claim.state));
   // Never claim work the worktree does not hold: the preparation kept it, advanced it, or dropped it.
-  if (!held || (await worktreeHead(claim.worktree)) !== held.head) return closedWorkPointer(claim);
+  if (!held || (await worktreeHead(claim.worktree)) !== held.head) return unheldWorkText(claim);
   const pushed = await pushedBranch(claim.worktree, held.branch);
   const prs = await openPrsFrom(deps, claim.issue, held.branch);
   // A failed lookup is "unknown", never "not on origin" or "(none)": the stage must not open a second PR on a guess.
@@ -490,6 +538,24 @@ async function heldWorkText(deps: DriverDeps, claim: Claim): Promise<string | un
     `Open pull requests from it: ${open}.`,
     closing,
   ].join("\n");
+}
+
+/** Spec 284 AC-3: with no PR bound and no hold kept, the closed PR's pointer (spec 113), then the work the stale-branch cleanup dropped on this branch, newest first. */
+function unheldWorkText(claim: Claim): string | undefined {
+  const s = claim.state;
+  const pointer = closedWorkPointer(claim);
+  if (s.pr !== null || !["spec", "design", "plan", "implement"].includes(s.stage)) return pointer;
+  const dropped = s.droppedWork.filter((d) => d.branch === branchOf(s)).reverse();
+  if (!dropped.length) return pointer;
+  const lines = dropped.map((d) => {
+    const closed = d.prs.length ? ` It closed PR ${d.prs.map((n) => `#${n}`).join(", ")} from it; the commits stay on origin at ${d.prs.map((n) => `refs/pull/${n}/head`).join(", ")}.` : "";
+    const patch = d.patch ? ` Its commits are saved as a patch at ${d.patch} on this machine.` : " No patch of it was saved.";
+    return `An earlier run left ${d.branch} at ${d.head} on origin, and the scheduler's cleanup dropped it on ${d.at}.${closed}${patch}`;
+  });
+  const closing = branchOf(s) === `issue-${s.issue}`
+    ? "This is work of this issue from an attempt that failed or a chain that was abandoned. Read it as reference where your plan or task covers the same ground; the history says what failed."
+    : "This is work of this issue that no run was told to continue: a failed attempt's, or a chain that was abandoned. The history and the issue's comments say what failed. Read it, check it against the issue, its parent design and main as it is now, and reuse what holds instead of writing it again.";
+  return [...(pointer ? [pointer] : []), lines.join("\n"), closing].join("\n\n");
 }
 
 /** Spec 113 AC-4: with no PR bound and no hold kept, the earlier chain's closed PR on this branch is still pointed to. */
@@ -547,6 +613,7 @@ async function buildInput(
     answered_questions: answered,
     reported_actions: reported,
     held_work: claim.state.stage === "question-check" ? undefined : await heldWorkText(deps, claim),
+    earlier_answers: await earlierAnswersText(deps, s, claim.issue),
     mention_accounts: await mentionAccounts(deps.paths, deps.cfg),
     result_path: "", profile_instructions: "",
   };
@@ -608,6 +675,13 @@ async function dropStaleRemoteBranch(deps: DriverDeps, claim: Claim, branch: str
     deps.log({ kind: "warn", issue: claim.issue, msg: `open PRs from ${branch}: ${(e as Error).message}` });
     return [] as number[];
   });
+  // Spec 284 AC-1: what the cleanup drops is recorded in the state and the ledger before a PR is closed or the branch deleted.
+  if (saved !== null || prs.length) {
+    const head = (await gitOut(claim.worktree, "rev-parse", tracking)).trim();
+    claim.state.droppedWork = addDroppedWork(claim.state.droppedWork, { branch, head, prs: [...prs], patch: saved, at: deps.now().toISOString() });
+    await writeClaim(deps.paths, claim);
+    await writeLedger(deps.paths, claim.issue, ledgerOf(claim.state));
+  }
   for (const pr of prs) {
     await deps.gh.comment(pr, held === undefined
       ? `Closed by the scheduler: this PR is from a failed attempt at issue #${claim.issue}, which starts again from origin/main. Its commits are saved as a patch.`
@@ -683,7 +757,6 @@ async function dropStrayPr(deps: DriverDeps, claim: Claim, prNumber: number): Pr
   }
 }
 
-/** Whether `branch` exists on origin (a live lookup, not the tracking ref). */
 /** Whether `branch` exists on origin (a live lookup, not the tracking ref); null when the lookup failed. */
 async function pushedBranch(worktree: string, branch: string): Promise<boolean | null> {
   try {
@@ -1075,12 +1148,16 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   const primaryHarness = state.rescueRun ? harnessForModel(primaryModel) : def.harness;
   const tier = state.rescueRun ? "strong" : def.tier;
   let firstRun: { model: string; harness: Harness } | null = null;
+  /** Spec 306: the window plan moved the first run to its session route. */
+  let planMoved = false;
   if (!state.conversation && !state.resumeSession) {
     // A rescue is "one more attempt on the strongest available model" (design section 4; ADR 0003 amendment
     // 2026-11-17): it takes the model-limit fallback, never the stage's own fallback.
     const launch = await planLaunch(deps.paths, {
       what, stage, tier, harness: primaryHarness, model: primaryModel,
       fallback: state.rescueRun ? undefined : def.fallback, independent: state.rescueRun ? false : def.independent,
+      // Spec 306 AC-4: after a wrong-kind fallback (issue #467) a deferral waits for the window's end.
+      noSessionRoute: state.fallbackWrongKind,
     }, quota, deps.now(), deps.log);
     if (launch.kind === "run") decided.what = what;
     if (launch.kind === "wait") {
@@ -1094,7 +1171,8 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       return { type: "stage_failed", stage, reason: "quota: fallback returned a conversation turn before", postpone: true, until, quota: true };
     }
     if (launch.model !== primaryModel) {
-      deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: launch.model, key: launch.note?.key });
+      planMoved = launch.note?.cause === "window";
+      deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: launch.model, key: launch.note?.key, ...(planMoved ? { cause: "window", ...launch.note?.defer } : {}) });
       firstRun = { model: launch.model, harness: launch.harness };
     }
   }
@@ -1189,17 +1267,36 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       return postponed(`pr description: ${(e as Error).message}`, undefined, false);
     }
   }
+  // Spec 300 AC-4, AC-5: a review has no shell, so it is handed the diff. HEAD, not the claim's pushed head: the rebase
+  // above may have moved the worktree without pushing.
+  let prFiles: string | undefined;
+  let prDiff: string | undefined;
+  if (stage === "review" && state.pr && !state.conversation) {
+    try {
+      prFiles = await gitOut(claim.worktree, "diff", "--name-status", "origin/main...HEAD");
+      prDiff = await gitOut(claim.worktree, "diff", "origin/main...HEAD");
+    } catch (e) {
+      return postponed(`pr diff: ${(e as Error).message}`, undefined, false);
+    }
+  }
   // AC-10: review gets the diff's cited answers; C8: the question check gets the issue's answered questions.
   const checkAnswers = stage === "question-check" ? await issueAnswers(deps, claim.issue) : undefined;
   const answered = stage === "review" ? await answeredQuestions(deps, claim.issue, claim.worktree) : checkAnswers?.answered;
   const input = await buildInput(deps, claim, issue.title, issue.body, specText, ci, answered, checkAnswers?.reported);
+  // Spec 305 AC-1, AC-4: the plan alone gets the listed paths, from the spec text the scope gate is given.
+  if (stage === "plan") input.listed_paths = listedPathsText(specText, claim.worktree);
+  // Spec 307 AC-1, AC-4: the spec run alone gets what its issue cites.
+  if (stage === "spec") input.cited_paths = citedPathsText(issue.title, issue.body, claim.worktree);
+  // Spec 305 AC-2, spec 307 AC-2: the plan and the spec run get the globs the scope gate is given.
+  if (stage === "plan" || stage === "spec") input.sensitive_globs = sensitiveGlobsText(sensitiveGlobs);
   if (input.pr && prBody !== undefined) input.pr.body = prBody;
+  input.pr_files = prFiles;
   // Spec 228 AC-4, AC-5: a normal review of a pull request already reviewed gets the earlier record and the diff since.
   if (stage === "review" && !security && !state.conversation && state.pr) {
     const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile: profile?.name ?? "", rescue: state.rescueRun });
     if (rr.handed) {
       input.re_review = rr.text;
-      deps.log({ kind: "review-record", issue: claim.issue, handed: true, from_run_id: rr.from_run_id, reviewed_head: rr.reviewed_head, head: rr.head, paths: rr.paths, diff_chars: rr.diff_chars });
+      deps.log({ kind: "review-record", issue: claim.issue, handed: true, from_run_id: rr.from_run_id, reviewed_head: rr.reviewed_head, head: rr.head, paths: rr.paths, diff_chars: rr.diff_chars, criteria: rr.criteria, may_carry: rr.may_carry });
     } else deps.log({ kind: "review-record", issue: claim.issue, handed: false, reason: rr.reason });
   }
   // Spec 205 AC-2 to AC-4: every run of a resumed step carries the note (a resumed run, a turn, a fresh fallback run).
@@ -1226,7 +1323,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
           paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
           gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs,
         },
-        { def, input, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
+        { def, input, prDiff, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,
           resume:!fresh&&state.resumeSession&&sameHarness(h)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model,...(state.resumeSession.cut_run_id?{cut:true}:{})}:undefined }, 
       );
@@ -1254,6 +1351,16 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     throw Object.assign(new Error(`host refused every shell command in run ${r.runId}`), { code: DISK_FULL });
   };
   /**
+   * Spec 092 AC-3, spec 344 AC-5: an implement run with no PR bound keeps the commits of a step that moved HEAD. Reads
+   * and writes `claim.state`: the worktree's preparation may have replaced the state object (issue #1384).
+   */
+  const keepCommits = async (reason: string): Promise<void> => {
+    if (stage !== "implement" || claim.state.pr !== null || (await worktreeHead(claim.worktree)) === start || !(await commitsPatch(claim.worktree, "origin/main")).trim()) return;
+    const head = await holdWork(deps, claim, stage, reason);
+    const branch = `issue-${claim.issue}`;
+    claim.state.heldWork = [...claim.state.heldWork.filter((h) => h.branch !== branch), { branch, head, carried: reason }];
+  };
+  /**
    * Spec 092 AC-1 to AC-3 (and spec 118 AC-3 for a login that failed): a run whose harness could not reach the model API is no result of the work: undo, keep an implement
    * run's commits, log, and reject the step as a transient error (spec 015 AC-5's path).
    * Spec 165 AC-1: the run holds only when it moved HEAD from where it started; otherwise `heldWork` already says how
@@ -1264,17 +1371,25 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     if (cause === null) return;
     await undoRebase();
     const reason = r.reason ?? r.outcome;
-    if (stage === "implement" && state.pr === null && (await worktreeHead(claim.worktree)) !== start && (await commitsPatch(claim.worktree, "origin/main")).trim()) {
-      const head = await holdWork(deps, claim, stage, reason);
-      const branch = `issue-${claim.issue}`;
-      state.heldWork = [...state.heldWork.filter((h) => h.branch !== branch), { branch, head, carried: reason }];
-    }
+    await keepCommits(reason);
     deps.log({ kind: "stage-transient", issue: claim.issue, stage, attempt, run_id: r.runId, cause });
     await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
     // Spec 118 AC-3: no `status`, since a 4xx on the error would make `transientCause` call it genuine.
-    if (cause === HARNESS_AUTH) throw Object.assign(new Error(`run ${r.runId} could not authenticate the harness: ${reason}`), { code: HARNESS_AUTH });
+    // Spec 344 AC-6: the loop reads `neverStarted` from the rejection, whatever its cause.
+    const mark = r.neverStarted ? { neverStarted: true as const } : {};
+    if (cause === HARNESS_AUTH) throw Object.assign(new Error(`run ${r.runId} could not authenticate the harness: ${reason}`), { code: HARNESS_AUTH, ...mark });
     const status = r.judgement.apiErrorStatus;
-    throw Object.assign(new Error(`run ${r.runId} could not reach the model API: ${reason}`), status !== null && status >= 500 && status <= 599 ? { status } : {});
+    throw Object.assign(new Error(`run ${r.runId} could not reach the model API: ${reason}`), status !== null && status >= 500 && status <= 599 ? { status } : {}, mark);
+  };
+  /** Spec 344 AC-6: a run with no child process says nothing about the work: undo, log, reject. */
+  const rejectUnstarted = async (r: StageOutcome): Promise<void> => {
+    if (!r.neverStarted) return;
+    await undoRebase();
+    const reason = r.reason ?? r.outcome;
+    await keepCommits(reason);
+    deps.log({ kind: "stage-not-started", issue: claim.issue, stage, attempt, run_id: r.runId, reason });
+    await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
+    throw Object.assign(new Error(`run ${r.runId} did not start: ${reason}`), { code: HARNESS_START, neverStarted: true as const });
   };
   /**
    * Spec 260 AC-5: a chain run on Claude cut by a session limit keeps its session for the run after the reset; a run that
@@ -1291,7 +1406,10 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     : state.rescueRun ? await exec(deps.cfg.rescue_model, harnessForModel(deps.cfg.rescue_model), "rescue") : await exec(resumedModel ?? undefined);
   deps.log({ kind: "stage", issue: claim.issue, stage, attempt, outcome: out.outcome, reason: out.reason, run_id: out.runId, rescue: state.rescueRun || undefined, ...(firstRun ? { fallback: firstRun.model } : {}) });
   await rejectHostRefused(out);
-  if (!state.conversation) await rejectTransient(out);
+  if (!state.conversation) {
+    await rejectTransient(out);
+    await rejectUnstarted(out);
+  }
   if (out.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: out.runId, key: out.limit.key, scope: out.limit.scope, resets_at: out.limit.resets_at, source: out.limit.source });
   if(state.conversation){
     if((await worktreeHead(claim.worktree))!==start||(await uncommittedPatch(claim.worktree))!==beforePatch||(await gitOut(claim.worktree,'diff','--cached','--binary'))!==beforeIndex){
@@ -1303,6 +1421,9 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       return {type:'stage_failed',stage,reason:'conversation: worktree changed'};
     }
     await rejectTransient(out);
+    await rejectUnstarted(out);
+    // Spec 313 AC-1: a limit is no failed turn; the asking session stays for the turn after the reset.
+    if(rateLimited(out.judgement))return postponed(out.reason??out.outcome);
     state.resumeSession=null;
     return out.outcome==='ok'?{type:'stage_ok',stage,result:out.result} as ChainEvent:{type:'stage_failed',stage,reason:out.reason??out.outcome};
   }
@@ -1316,13 +1437,22 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     const retryDef: StageDefinition = state.rescueRun ? { ...def, tier: "strong", independent: false, fallback: undefined } : def;
     // One retry per tick. If a fallback also hits quota, let the next tick
     // launch the next available model instead of waiting for Fable to reset.
+    /** Spec 344 AC-4, AC-5: the postponement of a run that met a limit. */
+    const limited = async (at?: string): Promise<ChainEvent> => {
+      const reason = out.reason ?? out.outcome;
+      await keepCommits(reason);
+      return postponed(reason, at);
+    };
     const deferFallback = async (): Promise<ChainEvent> => {
+      // Spec 306 AC-5: no limit on the request's own model need stand behind a run the plan moved, so the next tick's
+      // launch decision reads the book with the new limit and decides.
+      if (planMoved && out.limit) return limited(deps.now().toISOString());
       if (out.limit && retryDef.fallback && !state.conversation && !resumeBefore) {
         const next = modelLimitFallback(await readBook(deps.paths), retryDef, quota, deps.now());
-        if (next && next !== out.usage.model) return postponed(out.reason ?? out.outcome, deps.now().toISOString());
+        if (next && next !== out.usage.model) return limited(deps.now().toISOString());
       }
       keepCut(out);
-      return postponed(out.reason ?? out.outcome);
+      return limited();
     };
     if (firstRun) {
       // Already on the fallback: only afterFallback judges it (AC-26).
@@ -1330,21 +1460,23 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     } else {
       const toModel = modelLimitFallback(await readBook(deps.paths), { ...retryDef, harness: primaryHarness, model: primaryModel }, quota, deps.now());
       const retry = retryDecision(retryDef, out.judgement, out.usage.cost_usd ?? 0, deps.cfg.retry_cost_limit_usd, toModel);
-      if (retry.kind === "postpone") { keepCut(out); return postponed(out.reason ?? out.outcome); }
+      if (retry.kind === "postpone") { keepCut(out); return limited(); }
       if (retry.kind === "relaunch") {
         if (state.fallbackWrongKind) {
           deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, reason: "fallback returned a conversation turn before; waiting for the primary" });
-          return postponed(out.reason ?? out.outcome);
+          return limited();
         }
-        // Spec 190 AC-1: over the cost cap there is no in-run retry; the next tick's launch decision moves the stage.
-        const until = deps.now().toISOString();
-        deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, until, reason: `run cost ${out.usage.cost_usd ?? 0} is over retry_cost_limit_usd ${deps.cfg.retry_cost_limit_usd}; relaunching on ${retry.model} at the next tick` });
-        return postponed(out.reason ?? out.outcome, until);
+        // Spec 190 AC-1, spec 344 AC-4: over the cost cap there is no in-run retry; the next tick's launch decision moves the
+        // stage. A limit the book does not hold (it could not be written) gives the tick nothing to read, so it waits.
+        const covered = blocking(await readBook(deps.paths), primaryHarness, primaryModel, deps.now());
+        const until = covered ? deps.now().toISOString() : await waitAfterLimit(deps.paths, primaryHarness, primaryModel, deps.now());
+        deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, until, reason: `run cost ${out.usage.cost_usd ?? 0} is over retry_cost_limit_usd ${deps.cfg.retry_cost_limit_usd}; ${covered ? `relaunching on ${retry.model} at the next tick` : "waiting, since the quota book holds no limit"}` });
+        return limited(until);
       }
       if (retry.kind === "fallback" && state.fallbackWrongKind) {
         // Issue #467: a fallback already returned a conversation turn for this stage; it is not run again before the reset.
         deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: out.limit?.key, reason: "fallback returned a conversation turn before; waiting for the primary" });
-        return postponed(out.reason ?? out.outcome);
+        return limited();
       }
       if (retry.kind === "fallback") {
         if (retry.model === toModel) deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: toModel, key: out.limit?.key });
@@ -1353,6 +1485,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
         deps.log({ kind: "stage", issue: claim.issue, stage, attempt, outcome: out.outcome, reason: out.reason, run_id: out.runId, rescue: state.rescueRun || undefined, fallback: retry.model });
         await rejectHostRefused(out);
         await rejectTransient(out);
+        await rejectUnstarted(out);
         if (out.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: out.runId, key: out.limit.key, scope: out.limit.scope, resets_at: out.limit.resets_at, source: out.limit.source });
         // Only afterFallback judges the fallback run (AC-26).
         if (out.outcome !== "ok" && afterFallback(retryDef, out.judgement).kind === "postpone") return deferFallback();
@@ -1427,8 +1560,9 @@ async function keepReviewRecord(deps: DriverDeps, claim: Claim, result: ReviewRe
   if (security || !state.pr || !("verdict" in result)) return null;
   const profile = pickProfile(deps, deps.stages.review, state, false)?.name ?? "";
   const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile, rescue: state.rescueRun });
-  const refused = rr.handed && claim.review_record ? (checkReReview(result, claim.review_record, rr.paths) ?? checkEarlierFindings(result, claim.review_record)) : null;
-  const next = refused === null ? buildRecord(result, { pr: state.pr.number, head_sha: state.pr.head_sha, profile, run_id: runId }) : null;
+  const previous = rr.handed && claim.review_record ? { record: claim.review_record, decisions: rr.decisions } : undefined;
+  const refused = previous ? (checkReReview(result, previous.record, previous.decisions) ?? checkEarlierFindings(result, previous.record)) : null;
+  const next = refused === null ? buildRecord(result, { pr: state.pr.number, head_sha: state.pr.head_sha, profile, run_id: runId }, previous) : null;
   if (next) claim.review_record = next;
   else delete claim.review_record;
   return refused;
@@ -1652,12 +1786,16 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   const files = await diffFilesAgainstBase(claim.worktree);
   const sensitive = isSensitive(files, readSensitiveGlobs(deps.agentsDir)).length > 0;
   const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns }) : null;
+  if (gate && "behind" in gate) {
+    deps.log({ kind: "hil-workflow-behind", issue: claim.issue, pr: pr.number, path: gate.path, main_sha: gate.main_sha });
+    return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmwareBehind: { path: gate.path, main_sha: gate.main_sha } };
+  }
   if (gate && "block" in gate) return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmware: gate };
   // Spec 276 AC-8: a result the rig's link spoiled is re-run by the chain itself; verify then waits for it, and no fix stage starts.
   if (gate && "hil" in gate && gate.hil === "pending" && gate.rerun !== undefined) {
     try {
       await deps.gh.rerunWorkflowRun(gate.rerun);
-      deps.log({ kind: "hil-rerun", issue: claim.issue, run_id: gate.rerun, cause: "rig" });
+      deps.log({ kind: "hil-rerun", issue: claim.issue, run_id: gate.rerun, cause: gate.cause ?? "rig" });
     } catch (e) {
       deps.log({ kind: "hil-rerun-error", issue: claim.issue, sha: pr.head_sha, error: (e as Error).message });
     }
@@ -1973,6 +2111,33 @@ async function rerunChecks(deps: DriverDeps, claim: Claim, sha: string): Promise
   }
 }
 
+/**
+ * Spec 341 AC-2, AC-3: the closing keyword in a PR description, which any later run may rewrite, is not relied on.
+ * The log record is written before the close, so a crash after the close cannot lose it.
+ */
+async function ensureClosed(deps: DriverDeps, claim: Claim): Promise<void> {
+  const issue = claim.issue;
+  const pr = claim.state.pr?.number;
+  if (!pr) {
+    deps.log({ kind: "warn", issue, msg: "ensure_closed without a PR" });
+    return;
+  }
+  if (!(await deps.gh.isIssueOpen(issue))) return;
+  // GitHub closes an issue a moment after the merge.
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms)));
+  await sleep(10_000);
+  if (!(await deps.gh.isIssueOpen(issue))) return;
+  deps.log({ kind: "issue-left-open", issue, pr });
+  await deps.gh.closeIssue(issue, "");
+  await appendFindings(deps.paths, { issue, stage: "merge", run_id: `merge-${pr}`, timestamp: deps.now().toISOString() }, [{
+    what: `PR #${pr} merged without closing issue #${issue}; the scheduler closed it`,
+    where: `issue #${issue}, PR #${pr}`,
+    evidence: `issue #${issue} was still open 10 seconds after the first read that followed the merge of PR #${pr}`,
+    noticed_how: "scheduler end of a merged chain",
+  }]);
+  await deps.gh.comment(issue, `PR #${pr} merged without closing this issue, so the scheduler closed it.`);
+}
+
 export async function applyActions(deps: DriverDeps, claim: Claim, actions: Action[]): Promise<StepStatus> {
   let status: StepStatus = "continue";
   if(claim.state.stage==='abandoned')await deps.emitEvent?.('issue_abandoned',{issue:claim.issue});
@@ -2017,13 +2182,20 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
           // but an answer not yet recorded on main is carried into the fresh ledger (Tm4).
           await archiveLedger(deps.paths, claim.issue, deps.now());
           // Spec 113 AC-1: the closed PRs' pointers are carried too, so the retried chain starts from their work.
-          if (claim.state.pendingAnswer || claim.state.closedWork.length) {
-            await writeLedger(deps.paths, claim.issue, { ...ledgerOf(initialChainState(claim.issue)), pendingAnswer: claim.state.pendingAnswer, closedWork: claim.state.closedWork });
+          // Spec 284 AC-2: so is the work the stale-branch cleanup dropped.
+          if (claim.state.pendingAnswer || claim.state.closedWork.length || claim.state.droppedWork.length) {
+            await writeLedger(deps.paths, claim.issue, ledgerOf({ ...initialChainState(claim.issue), pendingAnswer: claim.state.pendingAnswer, closedWork: claim.state.closedWork, droppedWork: claim.state.droppedWork }));
           }
         }
         await removeWorktree(deps.repoDir, claim.worktree).catch((e) => deps.log({ kind: "error", issue: claim.issue, error: `worktree remove: ${(e as Error).message}` }));
-        await removeClaim(deps.paths, claim.issue);
-        await record(deps.paths, "issue.released", deps.now(), { reason: claim.state.stage === "abandoned" ? "abandoned" : "done" }, { issue: claim.issue });
+        if (claim.state.stage === "abandoned") {
+          await removeClaim(deps.paths, claim.issue);
+          await record(deps.paths, "issue.released", deps.now(), { reason: "abandoned" }, { issue: claim.issue });
+        } else {
+          // Spec 341 AC-4: the event first, so a failed write keeps the claim and the next step records it.
+          await record(deps.paths, "issue.released", deps.now(), { reason: "done" }, { issue: claim.issue });
+          await removeClaim(deps.paths, claim.issue);
+        }
         status = "ended";
         break;
       case "wait":
@@ -2073,6 +2245,9 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
       }
       case "close_issue":
         await deps.gh.closeIssue(claim.issue, neutraliseMarkers(a.comment));
+        break;
+      case "ensure_closed":
+        await ensureClosed(deps, claim);
         break;
       case "rerun_checks":
         await rerunChecks(deps, claim, a.sha);
@@ -2152,7 +2327,7 @@ export async function recordTransition(deps: DriverDeps, issue: number, before: 
 
 /** Errors propagate to the caller; the service loop catches and logs them per chain. */
 export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Claim; status: StepStatus }> {
-  // An abandonment not yet finished: finish it, no transition (AC-5).
+  // An abandonment or the end of a merged chain not yet finished: finish it, no transition (AC-5; spec 341 AC-4).
   if (claim.pendingActions?.length) return applyPending(deps, claim);
   let event: ChainEvent;
   if (claim.pendingEvent) {
@@ -2180,7 +2355,9 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   const before = claim.state;
   const next = transition(before, event, { designRevisions: deps.cfg.bounds.design_revisions, boardBricks: deps.cfg.bounds.board_bricks });
   // Tm3: a transition that went through is progress: the count of consecutive chain errors starts again.
-  const state = next.state.chainFailures === null ? next.state : { ...next.state, chainFailures: null };
+  // Spec 344 AC-4: a quota postponement is no progress either way; the count stays as it was.
+  const quotaWait = event.type === "stage_failed" && event.postpone === true && event.quota === true;
+  const state = quotaWait || next.state.chainFailures === null ? next.state : { ...next.state, chainFailures: null };
   const actions = next.actions;
   // Spec 015 AC-10: the recorded run is the event's now.
   const { stageRun: _applied, ...rest } = claim;
@@ -2189,11 +2366,11 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   if (JSON.stringify(ledgerOf(before)) !== JSON.stringify(ledgerOf(state))) await writeLedger(deps.paths, claim.issue, ledgerOf(state));
   await logQuestion(deps, before, state, event);
   await recordTransition(deps, claim.issue, before, state, event.type, event);
-  if (state.stage === "abandoned") {
-    // AC-5: the whole action list is on disk before the first action, so a crash finishes it from where it stopped.
+  if (state.stage === "abandoned" || state.stage === "done") {
+    // AC-5, spec 341 AC-4: the whole action list is on disk before the first action, so a crash finishes it from where it stopped.
     claim = { ...claim, pendingActions: actions };
     await writeClaim(deps.paths, claim);
-    deps.log({ kind: "transition", issue: claim.issue, event: event.type, stage: state.stage, status: "abandoning" });
+    deps.log({ kind: "transition", issue: claim.issue, event: event.type, stage: state.stage, status: state.stage === "done" ? "ending" : "abandoning" });
     return applyPending(deps, claim);
   }
   const status = await applyActions(deps, claim, actions);
@@ -2202,9 +2379,10 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   return { claim, status };
 }
 
-export async function driveChain(deps: DriverDeps, claim: Claim, isStopping: () => boolean): Promise<Claim> {
+/** `isStopping` is asked before each step, with the claim that step would take, already saved (spec 345 AC-4). */
+export async function driveChain(deps: DriverDeps, claim: Claim, isStopping: (current: Claim) => boolean): Promise<Claim> {
   let current = claim;
-  while (!isStopping()) {
+  while (!isStopping(current)) {
     const r = await step(deps, current);
     current = r.claim;
     if (r.status !== "continue") break;

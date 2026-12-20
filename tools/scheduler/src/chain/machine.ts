@@ -1,7 +1,7 @@
 import { fixBound, fixLoopGate, MAX_CONFLICT_ROUNDS, readyGate, type ScopeResult } from "../gates/index.ts";
 import type { Finding, AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, SpecMode } from "../types.ts";
 import { checkRequest } from "./question.ts";
-import type { Action, BlockCondition, ChainEvent, ChainStage, ChainState, ClosedWork } from "./types.ts";
+import type { Action, BlockCondition, ChainEvent, ChainStage, ChainState, ClosedWork, DroppedWork } from "./types.ts";
 
 export const CLAIM_LABEL = "in-progress";
 export const ABANDONED_LABEL = "abandoned";
@@ -36,7 +36,6 @@ export const HISTORY_MAX_ENTRIES = 20;
 const ABANDON_COMMENT_HISTORY_MAX = 50_000;
 /** AC-14: a spec question of kind `other` is answered by the scheduler as if the check had said decide_yourself. */
 const KIND_OTHER_REASONING = "kind other is not a question for the maintainer";
-/** The ended stages (AC-27): nothing runs and liveness does not apply. */
 /** Stages a chain does not leave by itself; `liveness_expired` is invalid in them. */
 export const ENDED: ChainStage[] = ["done", "released", "abandoned", "paused", "blocked"];
 
@@ -55,8 +54,23 @@ export type LedgerCounts = Pick<
   rescueOn?: string | null;
   /** Spec 113: the PRs an abandonment closed, written only while there are any, so a retried chain starts from their work. */
   closedWork?: ClosedWork[];
+  /** Spec 284: the work the stale-branch cleanup dropped, written only while there is any. */
+  droppedWork?: DroppedWork[];
 };
 type LedgerSource = Omit<LedgerCounts, "pendingAnswer" | "chainFailures" | "chainErrors"> & Partial<LedgerCounts> & { blocked?: ChainState["blocked"] };
+
+/** Spec 284 AC-1: at most this many dropped entries are kept per branch. */
+export const MAX_DROPPED_WORK = 3;
+
+/** Spec 284 AC-1: adds a drop to the list, replacing an entry of the same branch and head, and keeps the newest three per branch. */
+export function addDroppedWork(list: DroppedWork[], entry: DroppedWork): DroppedWork[] {
+  const next = [...list.filter((d) => !(d.branch === entry.branch && d.head === entry.head)), entry];
+  const onBranch = next.filter((d) => d.branch === entry.branch);
+  const excess = onBranch.length - MAX_DROPPED_WORK;
+  if (excess <= 0) return next;
+  const drop = new Set(onBranch.slice(0, excess));
+  return next.filter((d) => !drop.has(d));
+}
 
 /** The ledger's fields of a state; a ledger written before T4 and C7 lacks the last three, which default. */
 export function ledgerOf(state: LedgerSource): LedgerCounts {
@@ -71,6 +85,7 @@ export function ledgerOf(state: LedgerSource): LedgerCounts {
     ...(state.incompleteRequests ? { incompleteRequests: state.incompleteRequests } : {}),
     ...(state.rescueOn ? { rescueOn: state.rescueOn } : {}),
     ...(state.closedWork?.length ? { closedWork: state.closedWork.map((c) => ({ ...c })) } : {}),
+    ...(state.droppedWork?.length ? { droppedWork: state.droppedWork.map((c) => ({ ...c, prs: [...c.prs] })) } : {}),
   };
 }
 
@@ -88,19 +103,19 @@ export function initialChainState(issue: number, specProblem: string | null = nu
     rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, askingAttempt: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
     pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false,
     chainFailures: null, chainErrors: 0, heldWork: [], checkRerun: null, unchangedWithoutVerdict: false, blocked: null, reserved: { spec: null, adr: null },
-    closedWork: [], correctionRefused: false,
+    closedWork: [], droppedWork: [], correctionRefused: false,
     ...(ledger ? seedFromLedger(ledger, issue, specProblem, designProblem) : {}),
   };
 }
 
 function seedFromLedger(ledger: LedgerSource, issue: number, specProblem: string | null, designProblem: string | null): Partial<ChainState> {
-  const { blocks, closedWork: closed, ...counts } = ledgerOf(ledger);
+  const { blocks, closedWork: closed, droppedWork: dropped, ...counts } = ledgerOf(ledger);
   const closedWork = closed ?? [];
   // Spec 113 AC-2: the closed PR's work on the first stage's branch is a hold, from the start the claim will take.
   const startBranch = specProblem ? `spec-${issue}` : designProblem && !ledger.pendingAnswer ? `design-${issue}` : null;
   const onStart = startBranch ? closedWork.find((c) => c.branch === startBranch) : undefined;
   return {
-    ...counts, closedWork, heldWork: onStart ? [{ branch: onStart.branch, head: onStart.head, pr: onStart.pr }] : [],
+    ...counts, closedWork, droppedWork: dropped ?? [], heldWork: onStart ? [{ branch: onStart.branch, head: onStart.head, pr: onStart.pr }] : [],
     history: ledger.history.slice(-HISTORY_MAX_ENTRIES).map(clip),
     ...(blocks ? { blocked: { on: null, since: null, check: null, main_sha: null, blocks } } : {}),
   };
@@ -115,9 +130,10 @@ export function normalizeChainState(raw: unknown): ChainState {
   const state = { ...initialChainState(rest.issue as number), ...rest } as ChainState;
   state.heldWork = normalizeHeld(rest.heldWork);
   if (!Array.isArray(rest.closedWork)) state.closedWork = [];
+  if (!Array.isArray(rest.droppedWork)) state.droppedWork = [];
   const conv = state.conversation;
   if (conv && typeof conv === "object" && conv.next && typeof conv.next === "object") {
-    state.conversation = { ...conv, next: { ...conv.next, heldWork: normalizeHeld((conv.next as { heldWork?: unknown }).heldWork), closedWork: Array.isArray((conv.next as { closedWork?: unknown }).closedWork) ? conv.next.closedWork : [] } };
+    state.conversation = { ...conv, next: { ...conv.next, heldWork: normalizeHeld((conv.next as { heldWork?: unknown }).heldWork), closedWork: Array.isArray((conv.next as { closedWork?: unknown }).closedWork) ? conv.next.closedWork : [], droppedWork: Array.isArray((conv.next as { droppedWork?: unknown }).droppedWork) ? conv.next.droppedWork : [] } };
   }
   return state;
 }
@@ -295,6 +311,8 @@ function escalate(state: ChainState, stuck: Stuck, reason: string, fixInput: str
   const dropPr: Partial<ChainState> = {
     pr: null, pendingFixInput: null, conflictPending: false, conflictRounds: 0, conflictRound: false, rescueRun: false, rescueOn: null, rescueFirstRun: false, decideInput: null, decidedQuestion: null, recordAnswer: false, securityPass: false,
     answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null, recordIds: [], recordKind: null,
+    // Spec 284 AC-2: the re-plan and the spec revision discard the issue PR's work by design, so the dropped work on issue-<n> goes.
+    droppedWork: s.droppedWork.filter((d) => d.branch !== `issue-${s.issue}`),
   };
   const close = (why: string): Action[] => (s.pr ? [{ type: "close_pr", pr: s.pr.number, branch: branchOf(s), comment: `${why}${clip(reason)}` }] : []);
   if (s.replans < MAX_REPLANS) {
@@ -544,8 +562,8 @@ function scopeOf(state: ChainState, event: { stage: string; scope?: ScopeResult 
 
 const violationList = (violations: string[]) => violations.map((v) => `- ${v}`).join("\n");
 
-/** Spec 024 AC-3: told what ending a conflict takes, since a rebase over a merge of main raises the conflicts it resolved. */
-const CONFLICT_GUIDANCE = "Resolving this means pushing a new head that contains origin/main. If this branch already holds a merge of main, merge origin/main into it rather than rebasing: a rebase would linearise past that merge and raise the conflicts it resolved again. Returning the head you started from does not end the conflict: the conflict fix runs again.";
+/** Spec 334 AC-1: every conflict fix merges origin/main, since only a head that builds on the PR's head takes a plain push. */
+const CONFLICT_GUIDANCE = "The scheduler's attempt to bring origin/main in stopped on this conflict and pushed nothing. Resolving it means pushing a new head that contains origin/main: merge origin/main into this branch, resolve the conflicts in the merge commit, and push with a plain `git push`. Do not rebase, whether or not the branch already holds a merge of main: a rebased head does not build on the pull request's head, so a plain push of it is rejected, and a force-push is forbidden. Returning the head you started from does not end the conflict: the conflict fix runs again.";
 
 /**
  * Spec 024 AC-3 as amended 2026-11-22: a fix that returns the head it started from did not resolve the conflict. It spends
@@ -745,7 +763,15 @@ function stageOk(state: ChainState, event: StageOk): Step {
         const worded = event.result.question;
         const sent = worded ? { ...ownQuestion(question), question: worded.question, options: worded.options, recommendation: worded.recommendation } : ownQuestion(question);
         // Spec 121 AC-2: the check's own field, never one inside its wording.
-        return pause(state, event.result.protected_change === true ? { ...sent, protected_change: true } : sent, askingStage);
+        const marked = event.result.protected_change === true;
+        // Spec 303 AC-2: the scheduler's own question, asked from verify, is not a stage's request to change a recorded
+        // decision, so its mark is not taken.
+        if (marked && askingStage === "verify") {
+          return pause(note(state, "the question check marked the scheduler's own question as a protected change; the mark is not taken, since the question asks for an action and its answer only starts verify's window again"), sent, askingStage);
+        }
+        // Spec 330: the pause, and the conversation an answer opens, carry the asking stage's attempt, not the check's.
+        const own = askingStage === "verify" ? state : { ...state, attempt: state.askingAttempt ?? state.attempt };
+        return pause(own, marked ? { ...sent, protected_change: true } : sent, askingStage);
       }
       return decideYourself({ ...state, attempt: state.askingAttempt ?? 1 }, askingStage, event.result.reasoning);
     }
@@ -854,6 +880,12 @@ function neverReported(pr: number, names: string): Question {
 
 function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "checks" }>, bounds: Bounds): Step {
   const checked = { ...state, sensitive: event.sensitive };
+  if (event.firmwareBehind) {
+    // Spec 293 AC-3: nothing is counted or blocked; the head is about to change.
+    const { path, main_sha } = event.firmwareBehind;
+    const s = note({ ...checked, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false }, `firmware gate: ${path} is on origin/main ${main_sha} and not on this branch, which was cut before main gained it; rebasing onto origin/main`);
+    return { state: s, actions: [{ type: "rebase_push" }, { type: "verify" }] };
+  }
   if (event.firmware) return firmwareBlock(checked, event.firmware, bounds);
   if (event.status === "pending") {
     const since = checked.pendingSince ?? event.at;
@@ -981,8 +1013,10 @@ function answered(state: ChainState, event: Extract<ChainEvent, { type: "answere
   const ids = [...state.answerQuestionIds, id];
   const answer = state.answer === null ? reply : `${state.answer}\n\n${reply}`;
   // Spec 121 AC-3: the answer to a question the check marked as asking to change a recorded maintainer decision is a
-  // decision whatever its kind, and routes as a product answer does.
-  const routed = question.protected_change === true ? "product" : question.kind;
+  // decision whatever its kind, and routes as a product answer does. Spec 303 AC-3: never for a question asked from
+  // verify, whose answer only starts verify's window again.
+  const marked = asking !== "verify" && question.protected_change === true;
+  const routed = marked ? "product" : question.kind;
   // TI1: a product or technical answer must be recorded, and so must a follow-up's answer while the decision it
   // completes is unrecorded. The kind that routes is the strongest of the answers still to record, not of answers
   // already recorded: a later capability answer on a spec PR is not a decision to record.
@@ -1003,7 +1037,7 @@ function answered(state: ChainState, event: Extract<ChainEvent, { type: "answere
     ...state, answer, answerQuestionId: id, answerQuestionIds: ids, answerKind: strongest(state.answerKind, routed), recordIds, recordKind,
     pendingAnswer, question: null, decideInput: null, decidedQuestion: null,
   };
-  const s = question.protected_change === true
+  const s = marked
     ? note(next, `question #${id} asked to change a protected statement: its answer is recorded in the document that holds the statement, and the spec PR that records it may edit a top design in full`)
     : next;
   if (asking === "spec") return resume(s, "spec", {}, s.specMode === "decide" ? "write" : undefined);
@@ -1082,7 +1116,8 @@ function chainError(state: ChainState, error: string): Step {
 }
 
 export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAULT_BOUNDS):Step {
- if(state.conversation&&(event.type==='stage_ok'||event.type==='stage_failed')){
+ // Spec 313 AC-2: a postponed turn is no failed turn; the ordinary rule waits, and the state keeps the conversation.
+ if(state.conversation&&(event.type==='stage_ok'||(event.type==='stage_failed'&&!event.postpone))){
   const c=state.conversation;
   const result=event.type==='stage_ok'?event.result as unknown as {conversation?:string;decision?:string;escalation?:Question}:null;
   if(result?.escalation&&isFollowUp(state,result.escalation))return pause({...state,conversation:null},ownQuestion(result.escalation),c.asking);
@@ -1097,7 +1132,7 @@ export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAU
   const asking=state.askingStage!;
   const action=next.actions.find(a=>a.type==='run_stage');
   if(!action||(action.type==='run_stage'&&action.stage!==asking)){
-   return {state:{...next.state,stage:asking,track:state.track,pr:state.pr,specMode:state.specMode,askingStage:asking,conversation:{asking,retried:false,next:{...next.state,resumeSession:null},actions:next.actions},resumeSession:state.resumeSession,timeoutRetries:0},actions:[{type:'run_stage',stage:asking,attempt:state.attempt,conversation:true}]};
+   return {state:{...next.state,stage:asking,track:state.track,pr:state.pr,specMode:state.specMode,attempt:state.attempt,askingStage:asking,conversation:{asking,retried:false,next:{...next.state,resumeSession:null},actions:next.actions},resumeSession:state.resumeSession,timeoutRetries:0},actions:[{type:'run_stage',stage:asking,attempt:state.attempt,conversation:true}]};
   }
  }
  // Issue #663: a postponed run failed nothing and spent nothing; the answer stays in the state for the run after the wait.
@@ -1199,6 +1234,9 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       break;
     case "waiting":
       if (event.type === "start" && state.resumeStage) {
+        // Spec 313 AC-3: a postponed turn runs again as the first try did; the work-mode entries below would change the
+        // state it is judged in (a rescue fix, the spec stage's answer and mode).
+        if (state.conversation) return { state: { ...state, stage: state.resumeStage, resumeStage: null }, actions: [{ type: "run_stage", stage: state.resumeStage, attempt: state.attempt, conversation: true }] };
         if (state.resumeStage === "spec") return toSpec(state, state.specMode ?? "write", { attempt: state.attempt });
         if (state.resumeStage === "design") return toDesign(state, { attempt: state.attempt });
         const extra = state.resumeStage === "fix" && state.pendingFixInput ? { fixInput: state.pendingFixInput }
@@ -1214,10 +1252,10 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
         if (event.status === "merged") {
           const gate = event.specGate ?? { ok: false as const, gate: "spec-present" as const, reason: "the post-merge spec gates did not run" };
           // Spec 113 AC-2: what merged supersedes the closed PRs' work on its branch.
-          const merged: ChainState = { ...state, closedWork: state.closedWork.filter((c) => c.branch !== branchOf(state)) };
+          const merged: ChainState = { ...state, closedWork: state.closedWork.filter((c) => c.branch !== branchOf(state)), droppedWork: state.droppedWork.filter((d) => d.branch !== branchOf(state)) };
           if (state.track === "spec") return specMerged(merged, gate);
           if (state.track === "design") return designMerged(merged, gate, bounds);
-          return { state: { ...merged, stage: "done", pendingAnswer: null, heldWork: [] }, actions: [{ type: "label", add: [], remove: [CLAIM_LABEL] }, { type: "done" }] };
+          return { state: { ...merged, stage: "done", pendingAnswer: null, heldWork: [] }, actions: [{ type: "ensure_closed" }, { type: "label", add: [], remove: [CLAIM_LABEL] }, { type: "done" }] };
         }
         return notMergeable(state, event.detail ?? "");
       }

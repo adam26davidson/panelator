@@ -166,8 +166,8 @@ the UI-design gate failing at the design-revision bound.
   oracle of the test is unchanged and passes on the design track. The
   "held work" block gains machine cases with holds on `issue-1` and
   `design-1`: the design stage's second failure (the rescue) leaves
-  `[issue-1]`; the rescued design stage's second failure (the spec
-  revision) leaves `[issue-1]`; a design PR merge with the UI-design gate
+  `[issue-1]`; the rescued design run's one failure (the spec revision: a
+  rescue run is not retried) leaves `[issue-1]`; a design PR merge with the UI-design gate
   failing at the design-revision bound leaves `[issue-1]`; with the spec
   revisions used, the abandonment leaves `[]`.
 - AC-5. **The merged PR hands back the issue branch's hold.** Given a hold
@@ -194,8 +194,8 @@ the UI-design gate failing at the design-revision bound.
      merges; plan's input carries `held_work` naming `issue-<n>` at
      implement's head; implement's worktree `HEAD` is that head and the PR
      it opens merges;
-  2. the same, except that the rescued design stage also fails twice; the
-     spec stage in `revise` mode returns `revised` with a PR whose spec
+  2. the same, except that the rescued design run also fails, once (a
+     rescue run is not retried); the spec stage in `revise` mode returns `revised` with a PR whose spec
      passes the UI-design gate on `main` (for instance with the added
      screen taken out of its `Screens:` line); it merges; plan's input and
      implement's run are as in chain 1.

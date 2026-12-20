@@ -1,18 +1,20 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
-import { applyResult, confirmBoardBack, markBricked, readBoard, sendBoardAlert } from "../src/firmware/board.ts";
+import { applyResult, confirmBoardBack, markBricked, readBoard } from "../src/firmware/board.ts";
+import { firmwareHold } from "../src/firmware/tick.ts";
 import { failureLines, parseHil, readHilReads, takeResult, type HilRead, type HilResult } from "../src/firmware/hil.ts";
 import { criteria } from "../src/firmware/promote.ts";
 import { derive, type FirmwareRelease } from "../src/firmware/releases.ts";
+import { defaultConfigPath, loadConfig } from "../src/config.ts";
 import { validate } from "../src/schema/validate.ts";
 import { isFirmwarePr, specNamesFirmware } from "../src/firmware/paths.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { hilResult, hilRun } from "./helpers/hil.ts";
-import { mockGitHub } from "./helpers/mock-github.ts";
+import { mockGitHub, pageLink, type Route } from "./helpers/mock-github.ts";
 
 async function world() {
   const paths = statePaths(mkdtempSync(join(tmpdir(), "fw-")));
@@ -31,16 +33,33 @@ describe("firmware paths (spec 070 AC-1, AC-5)", () => {
   });
 });
 
+describe("the deployed firmware.paths (spec 291 AC-3, AC-5)", () => {
+  const paths = loadConfig(defaultConfigPath).firmware!.paths;
+  const spec = (p: string) => `## Interfaces and files\n\n- \`${p}\`\n`;
+  const yes = ["tools/hil/src/run.ts", ".github/workflows/hil.yml", "backend/crates/relay/src/lib.rs", "backend/Cargo.lock"];
+  const no = ["tools/scheduler/src/config.ts", ".github/workflows/ci.yml", "backend/Cargo.toml", "backend/crates/api/src/lib.rs"];
+  it("makes a firmware PR of each of the five globs and of nothing else", () => {
+    for (const p of ["firmware/main/app_main.c", ...yes]) expect(isFirmwarePr([p], paths), p).toBe(true);
+    expect(isFirmwarePr([...no, "agents/scheduler.yaml"], paths)).toBe(false);
+  });
+  it("makes a spec naming the paths firmware work, and not the others", () => {
+    for (const p of [...yes, "tools/hil/"]) expect(specNamesFirmware(spec(p), paths), p).toBe(true);
+    for (const p of no) expect(specNamesFirmware(spec(p), paths), p).toBe(false);
+  });
+});
+
 describe("the board (spec 070 AC-4)", () => {
+  const evs = (p: { events: string }) => readdirSync(p.events).filter((f) => f.endsWith(".jsonl")).map((f) => readFileSync(`${p.events}/${f}`, "utf8")).join("");
+  const tm = (n: number) => new Date(at.getTime() + n * 60_000);
   it("follows results and never leaves bricked by one", async () => {
     const p = await world();
     expect((await readBoard(p)).status).toBe("unknown");
-    await applyResult(p, at, hilResult("absent"), who);
+    await applyResult(p, at, tm(1), hilResult("absent"), who);
     expect((await readBoard(p)).status).toBe("absent");
-    await applyResult(p, at, hilResult("pass"), who);
+    await applyResult(p, at, tm(2), hilResult("pass"), who);
     expect((await readBoard(p)).status).toBe("ok");
-    await applyResult(p, at, hilResult("bricked"), who);
-    for (const o of ["bricked", "pass", "fail", "absent"] as const) await applyResult(p, at, hilResult(o), who);
+    await applyResult(p, at, tm(3), hilResult("bricked"), who);
+    for (const [i, o] of (["bricked", "pass", "fail", "absent"] as const).entries()) await applyResult(p, at, tm(4 + i), hilResult(o), who);
     expect((await readBoard(p)).status).toBe("bricked");
     expect(await confirmBoardBack(p, at)).toEqual({ before: "bricked" });
     expect(await readBoard(p)).toMatchObject({ status: "ok", confirmed_by: "maintainer", confirmed_at: at.toISOString() });
@@ -48,28 +67,52 @@ describe("the board (spec 070 AC-4)", () => {
     await markBricked(p, at, "unplugged by hand");
     expect(await readBoard(p)).toMatchObject({ status: "bricked", reason: "unplugged by hand" });
   });
-
-  it("alerts once per change and reminds once after 24 hours (AC-7)", async () => {
+  it("leaves the file as it was for a stale result of each outcome (spec 295 AC-1)", async () => {
     const p = await world();
-    const sent: string[] = [];
-    const logs: Record<string, unknown>[] = [];
-    let now = at;
-    const d = { paths: p, repo: "o/r", now: () => now, log: (r: Record<string, unknown>) => void logs.push(r), telegram: { sendReply: async (t: string) => sent.push(t) } };
-    await sendBoardAlert(d);
-    expect(sent).toHaveLength(0);
-    await applyResult(p, at, hilResult("bricked"), who);
-    await sendBoardAlert(d);
-    await sendBoardAlert(d);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toContain("PR #5");
-    expect(sent[0]).toContain("https://github.com/o/r/runs/1");
-    expect(sent[0]!.endsWith("Firmware work waits until then; other work continues.")).toBe(true);
-    for (const hours of [25, 60]) {
-      now = new Date(at.getTime() + hours * 3_600_000);
-      await sendBoardAlert(d);
+    await applyResult(p, at, tm(10), hilResult("pass"), who);
+    const before = readFileSync(p.board, "utf8");
+    const events = evs(p).length;
+    for (const o of ["bricked", "absent", "pass", "fail", "rig"] as const) {
+      for (const t of [tm(10), tm(5)]) {
+        const r = await applyResult(p, tm(30), t, hilResult(o), who);
+        expect(r).toMatchObject({ stale: true, did: "none" });
+      }
     }
-    expect(sent).toHaveLength(2);
-    expect(logs.filter((l) => l.kind === "board-alert")).toHaveLength(2);
+    expect(readFileSync(p.board, "utf8")).toBe(before);
+    expect(evs(p).length).toBe(events);
+  });
+  it("moves only as_of for a newer result that agrees, and sets it for one that differs (spec 295 AC-1)", async () => {
+    const p = await world();
+    await applyResult(p, tm(1), tm(0), hilResult("absent"), who);
+    expect(await readBoard(p)).toMatchObject({ status: "absent", since: tm(1).toISOString(), as_of: tm(0).toISOString() });
+    const r = await applyResult(p, tm(9), tm(5), hilResult("absent"), { check_run_id: 99, pr: 7 });
+    expect(r).toMatchObject({ stale: false, did: "as_of" });
+    expect(await readBoard(p)).toMatchObject({ status: "absent", since: tm(1).toISOString(), as_of: tm(5).toISOString(), check_run_id: who.check_run_id, pr: who.pr });
+    await applyResult(p, tm(20), tm(15), hilResult("pass"), who);
+    expect(await readBoard(p)).toMatchObject({ status: "ok", since: tm(20).toISOString(), as_of: tm(15).toISOString() });
+  });
+  it("reads a board.json without as_of with its since, and no file with as_of null (spec 295 AC-1)", async () => {
+    const p = await world();
+    expect(await readBoard(p)).toMatchObject({ status: "unknown", as_of: null });
+    writeFileSync(p.board, JSON.stringify({ status: "ok", since: tm(3).toISOString(), reason: null, check_run_id: null, pr: null, confirmed_at: null, confirmed_by: null }));
+    expect((await readBoard(p)).as_of).toBe(tm(3).toISOString());
+    expect((await applyResult(p, tm(9), tm(2), hilResult("absent"), who)).stale).toBe(true);
+  });
+  it("ends on the later run's status whichever result is read first (spec 295 AC-3)", async () => {
+    for (const absentLater of [false, true]) {
+      for (const absentFirst of [false, true]) {
+        const p = await world();
+        const items = [
+          { o: "absent" as const, t: absentLater ? tm(2) : tm(1) },
+          { o: "pass" as const, t: absentLater ? tm(1) : tm(2) },
+        ];
+        const order = absentFirst ? items : [...items].reverse();
+        let n = 0;
+        for (const i of order) await applyResult(p, tm(10 + n++), i.t, hilResult(i.o), who);
+        expect((await readBoard(p)).status).toBe(absentLater ? "absent" : "ok");
+        if (!absentLater && !absentFirst) expect(evs(p).includes('"to":"absent"')).toBe(false);
+      }
+    }
   });
 });
 
@@ -106,6 +149,63 @@ describe("GitHub calls for firmware", () => {
     expect(gh.calls.at(-1)).toMatchObject({ method: "PATCH", body: { prerelease: false } });
     expect(gh.unmatched).toEqual([]);
   }, 20000);
+});
+
+describe("workflowRuns (spec 290 AC-1)", () => {
+  const run = (id: number, extra: Record<string, unknown> = {}) => ({ id, head_sha: `s${id}`, head_branch: "main", event: "push", status: "completed", run_attempt: 1, run_started_at: "t0", updated_at: "t1", ...extra });
+  const client = (routes: Route[]) => {
+    const gh = mockGitHub(routes);
+    return { gh, c: new GitHubClient(new Octokit({ auth: "x", request: { fetch: gh.fetch } }), "o/r") };
+  };
+  const pages = (all: ReturnType<typeof run>[]): Route => ({
+    method: "GET", path: /\/actions\/workflows\/([^/]+)\/runs$/,
+    reply: (_m, _b, url) => {
+      const page = Number(url.searchParams.get("page") ?? "1");
+      return { body: { total_count: all.length, workflow_runs: all.slice((page - 1) * 100, page * 100) }, headers: pageLink(url, page, Math.ceil(all.length / 100)) };
+    },
+  });
+
+  it("returns every run of more than 1,000, with the old one on the last page, and sends no search filter", async () => {
+    const all = Array.from({ length: 1150 }, (_, i) => run(i + 1));
+    const { gh, c } = client([pages(all)]);
+    const runs = await c.workflowRuns("hil.yml");
+    expect(runs).toHaveLength(1150);
+    expect(runs.some((r) => r.id === 1150)).toBe(true);
+    expect(gh.calls).toHaveLength(12);
+    for (const call of gh.calls) {
+      const u = new URL(call.url, "https://x");
+      expect(u.pathname).toBe("/repos/o/r/actions/workflows/hil.yml/runs");
+      expect([...u.searchParams.keys()].filter((k) => k !== "page")).toEqual(["per_page"]);
+      expect(u.searchParams.get("per_page")).toBe("100");
+    }
+  }, 20000);
+
+  it("uses the configured workflow name and returns all events and statuses with every field", async () => {
+    const all = [run(1, { event: "schedule", status: "queued" }), run(2, { event: "pull_request", head_branch: "x", status: "in_progress", run_attempt: 2 }), run(3, { event: "workflow_dispatch" })];
+    const { gh, c } = client([pages(all)]);
+    const runs = await c.workflowRuns("other.yml");
+    expect(gh.calls[0]!.url).toContain("/workflows/other.yml/runs");
+    expect(runs.map((r) => [r.event, r.status, r.run_attempt])).toEqual([["schedule", "queued", 1], ["pull_request", "in_progress", 2], ["workflow_dispatch", "completed", 1]]);
+    expect(runs[1]).toEqual({ id: 2, head_sha: "s2", head_branch: "x", event: "pull_request", status: "in_progress", run_attempt: 2, run_started_at: "t0", updated_at: "t1" });
+  });
+
+  it("returns [] for an empty listing and for a 404, and rejects when a later page fails", async () => {
+    expect(await client([pages([])]).c.workflowRuns("hil.yml")).toEqual([]);
+    expect(await client([{ method: "GET", path: /\/runs$/, reply: () => ({ status: 404, body: { message: "Not Found" } }) }]).c.workflowRuns("hil.yml")).toEqual([]);
+    const all = Array.from({ length: 250 }, (_, i) => run(i + 1));
+    const failing: Route = { method: "GET", path: /\/runs$/, reply: (m, b, url) => (url.searchParams.get("page") === "2" ? { status: 422, body: { message: "bad" } } : pages(all).reply(m, b, url)) };
+    await expect(client([failing]).c.workflowRuns("hil.yml")).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("lists named check runs across two pages", async () => {
+    const mk = (id: number) => ({ id, name: "hil", status: "completed", conclusion: "success", completed_at: "t", html_url: "u", output: { text: "x" } });
+    const all = Array.from({ length: 130 }, (_, i) => mk(i + 1));
+    const { c } = client([{ method: "GET", path: /\/check-runs$/, reply: (_m, _b, url) => {
+      const page = Number(url.searchParams.get("page") ?? "1");
+      return { body: { total_count: 130, check_runs: all.slice((page - 1) * 100, page * 100) }, headers: pageLink(url, page, 2) };
+    } }]);
+    expect(await c.checkRunsNamed("s", "hil")).toHaveLength(130);
+  });
 });
 
 describe("a soak's count is the largest one read for its image (spec 255 AC-5, AC-6)", () => {
@@ -160,12 +260,48 @@ describe("a soak's count is the largest one read for its image (spec 255 AC-5, A
     expect(validate("hil-result", { ...rig, tests: [{ ...rig.tests[0]!, cause: "rig" }] }).ok).toBe(false);
     expect(validate("hil-result", { ...rig, link: { ...link, host: "radio" } }).ok).toBe(false);
     const p = await world();
-    await applyResult(p, at, hilResult("pass"), who);
+    await applyResult(p, at, at, hilResult("pass"), who);
     await takeResult(p, at, hilRun(31, "rig", { link }), { sha: "a".repeat(40), pr: 5 });
     expect((await readHilReads(p))[0]).toMatchObject({ outcome: "rig", conclusion: "failure" });
     expect((await readBoard(p)).status).toBe("ok");
     // A rig result is not a pass: it keeps a soak from being clean.
     expect(derive(release(), [main, read(2, "soak", 6, 0)]).soak?.clean).toBe(true);
     expect(derive(release(), [main, { ...read(2, "soak", 6, 0), outcome: "rig" }]).soak?.clean).toBe(false);
+  });
+});
+
+describe("firmwareHold counts only trusted PRs on a branch of this repository (spec 297 AC-2)", () => {
+  const authors = ["app[bot]", "maint"];
+  const pr = (number: number, ref: string, login: string | null, head: number | null) => ({
+    number, user: login === null ? null : { login }, head: { ref, repo: head === null ? null : { id: head } }, base: { repo: { id: 1 } },
+  });
+  const prs = [
+    pr(101, "issue-1", "app[bot]", 1), pr(102, "spec-2", "app[bot]", 1), pr(103, "design-3", "app[bot]", 1), pr(104, "issue-4", "maint", 1),
+    pr(105, "issue-5", "stranger", 2), pr(106, "issue-6", "stranger", 1), pr(107, "issue-7", "maint", 2), pr(108, "issue-8", "app[bot]", null),
+    pr(109, "fix/9", "app[bot]", 1), pr(110, "issue-10", "app[bot]", 1),
+  ];
+  const served = () => {
+    const gh = mockGitHub([
+      { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: prs }) },
+      { method: "GET", path: /^\/repos\/o\/r\/pulls\/(\d+)\/files$/, reply: (_m, _b, u) => ({ body: [{ filename: u.pathname.includes("/pulls/110/") ? "web/a.ts" : "firmware/main/app_main.c", status: "modified" }] }) },
+    ]);
+    return { gh, c: new GitHubClient(new Octokit({ auth: "x", request: { fetch: gh.fetch } }), "o/r") };
+  };
+  for (const status of ["bricked", "absent"] as const) {
+    it(`holds exactly issues 1 to 4 while the board is ${status}`, async () => {
+      const paths = await world();
+      await markBricked(paths, new Date("2026-12-01T00:00:00Z"), "x");
+      if (status === "absent") writeFileSync(paths.board, JSON.stringify({ ...(await readBoard(paths)), status: "absent" }));
+      const { c, gh } = served();
+      const hold = await firmwareHold(paths, c, ["firmware/**"], authors);
+      expect([...hold!.issues].sort()).toEqual([1, 2, 3, 4]);
+      expect(gh.calls.map((x) => x.url).filter((u) => u.includes("/pulls/105/") || u.includes("/pulls/106/"))).toEqual([]);
+    });
+  }
+  it("returns undefined and lists nothing while the board is ok or unknown", async () => {
+    const paths = await world();
+    const { c, gh } = served();
+    expect(await firmwareHold(paths, c, ["firmware/**"], authors)).toBeUndefined();
+    expect(gh.calls).toEqual([]);
   });
 });

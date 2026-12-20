@@ -1,16 +1,17 @@
 import { rm } from "node:fs/promises";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadConfig, defaultConfigPath } from "../src/config.ts";
 import { confirmBoardBack, readBoard } from "../src/firmware/board.ts";
 import { demoteByHand } from "../src/firmware/promote.ts";
 import { readReleases } from "../src/firmware/releases.ts";
 import type { StageRun } from "../src/adapters/types.ts";
-import type { HilCheckRun } from "../src/github/types.ts";
+import type { HilCheckRun, WorkflowRun } from "../src/github/types.ts";
 import { listBlocked } from "../src/state/blocked.ts";
-import { APPROVE, PLAN, agents, expectSettled, recordWorlds, repoFiles, specOf } from "./helpers/e2e-chain.ts";
+import { APPROVE, PLAN, agents, expectSettled, kinds, recordWorlds, repoFiles, specOf } from "./helpers/e2e-chain.ts";
 import { chainWorld, type ChainWorld } from "./helpers/e2e-routes.ts";
-import { HIL_WORKFLOW, hilRoutes } from "./helpers/firmware.ts";
+import { HIL_WORKFLOW, hilRoutes, workflowRun } from "./helpers/firmware.ts";
 import { hilRun } from "./helpers/hil.ts";
 import { git } from "./helpers/repo-pair.ts";
 
@@ -20,20 +21,21 @@ recordWorlds("e2e-firmware");
 const FILE = "firmware/main/x.c";
 const FIRMWARE_PLAN = { ...PLAN, tasks: [{ id: "T1", description: "d", files: [FILE] }] };
 
-async function world(o: { workflow?: boolean; labels?: string[] } = {}) {
+async function world(o: { workflow?: boolean; labels?: string[]; mainGains?: Record<string, string> } = {}) {
   let w!: ChainWorld;
   const a = agents(() => w);
   const files = { ...repoFiles({ spec: specOf([FILE]) }), ...(o.workflow === false ? {} : { [HIL_WORKFLOW]: "name: hil\n" }) };
-  const results: Record<string, unknown[]> = { plan: [FIRMWARE_PLAN], implement: [a.implement(9, { [FILE]: "int x;\n" })], review: [APPROVE, APPROVE] };
+  const results: Record<string, unknown[]> = { plan: [FIRMWARE_PLAN], implement: [o.mainGains ? (run: StageRun) => { const r = a.implement(9, { [FILE]: "int x;\n" })(run); w.moveMain(o.mainGains!); return r; } : a.implement(9, { [FILE]: "int x;\n" })], review: [APPROVE, APPROVE] };
   w = await chainWorld({ files, ...(o.labels ? { labels: o.labels } : {}), results });
   w.cfg.firmware = loadConfig(defaultConfigPath).firmware;
   const sent: string[] = [];
   w.deps.telegram = { sendReply: async (t: string) => sent.push(t) } as never;
   const hil: { runs: (sha: string) => HilCheckRun[] } = { runs: () => [] };
+  const wruns: WorkflowRun[] = [];
   const releases: { tag_name: string; prerelease: boolean; draft: boolean; published_at: string }[] = [];
   const edits: unknown[] = [];
   w.gh.routes.unshift(
-    ...hilRoutes((sha) => hil.runs(sha)),
+    ...hilRoutes((sha) => hil.runs(sha), () => wruns),
     { method: "GET", path: /^\/repos\/o\/r\/releases$/, reply: () => ({ body: releases }) },
     { method: "GET", path: /^\/repos\/o\/r\/git\/ref\/tags\/.+$/, reply: () => ({ body: { object: { type: "commit", sha: git(w.pair.origin, "rev-parse", "main").trim() } } }) },
     { method: "GET", path: /^\/repos\/o\/r\/releases\/tags\/.+$/, reply: () => ({ body: { id: 9 } }) },
@@ -43,7 +45,7 @@ async function world(o: { workflow?: boolean; labels?: string[] } = {}) {
   const alerts = () => readFileSync(w.paths.serviceLog, "utf8").split("\n").filter((l) => l.includes('"board-alert"'));
   /** HIL runs on a PR's head only: main's head, which the release step reads, has none. */
   const onPr = (runs: () => HilCheckRun[]) => (sha: string) => (sha === git(w.pair.origin, "rev-parse", "main").trim() ? [] : runs());
-  return { w, results, onPr, hil, sent, releases, edits, rerun, alerts };
+  return { w, results, onPr, hil, wruns, sent, releases, edits, rerun, alerts };
 }
 
 describe("end to end: firmware (spec 070)", () => {
@@ -57,6 +59,21 @@ describe("end to end: firmware (spec 070)", () => {
     await w.tick();
     await expectSettled(w);
     expect(w.mergeRequests).toEqual([9]);
+  }, 120_000);
+
+  it("rebases a PR cut before main gained the HIL workflow, with no block (spec 293 AC-6)", async () => {
+    const { w, hil, onPr } = await world({ workflow: false, mainGains: { [HIL_WORKFLOW]: "name: hil\n" } });
+    hil.runs = onPr(() => [hilRun(11, "pass")]);
+    for (let n = 0; n < 6 && w.mergeRequests.length === 0; n++) {
+      await w.tick();
+      expect(await listBlocked(w.paths)).toEqual([]);
+      expect(() => readFileSync(w.paths.findingsQueue, "utf8")).toThrow();
+    }
+    await expectSettled(w);
+    expect(w.mergeRequests).toEqual([9]);
+    expect(kinds(w, "hil-workflow-behind")).toHaveLength(1);
+    // The ledger keeps `blocks` only once a block has been counted, so absent is 0.
+    expect(JSON.parse(readFileSync(join(w.paths.escalations, "7.json"), "utf8")).blocks ?? 0).toBe(0);
   }, 120_000);
 
   it("does not end the wait for the HIL workflow by age (spec 125 AC-2, AC-8)", async () => {
@@ -94,14 +111,18 @@ describe("end to end: firmware (spec 070)", () => {
     const info = await w.tick();
     expect(info.claimed).toEqual([8]);
     expect(w.mergeRequests).toEqual([10]);
-    expect(sent.filter((t) => t.startsWith("The test board is bricked"))).toHaveLength(1);
-    expect(alerts()).toHaveLength(1);
+    const told = w.notifications.filter((n) => n.gate === "firmware");
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ label: "board-bricked" });
+    expect(told[0]!.text.startsWith("The test board is bricked")).toBe(true);
+    expect(sent.filter((t) => t.startsWith("The test board is"))).toEqual([]);
+    expect(alerts()).toHaveLength(0);
     w.filed.length = 0;
   }, 120_000);
 
   it.each([["pass", [9]], ["bricked", []]] as const)("re-runs the HIL run after board back; a %s result then", async (second, merged) => {
     const { w, hil, onPr, rerun } = await world();
-    hil.runs = onPr(() => (rerun() ? [hilRun(11, "bricked"), hilRun(12, second)] : [hilRun(11, "bricked")]));
+    hil.runs = onPr(() => (rerun() ? [hilRun(11, "bricked"), hilRun(12, second, {}, "2099-01-01T00:00:00Z")] : [hilRun(11, "bricked")]));
     await w.tick();
     await confirmBoardBack(w.paths, new Date());
     await w.tick();
@@ -119,11 +140,28 @@ describe("end to end: firmware (spec 070)", () => {
     await w.tick();
     expect((await readBoard(w.paths)).status).toBe("absent");
     await rm(w.paths.firmwareListed, { force: true });
-    hil.runs = (sha) => (sha === git(w.pair.origin, "rev-parse", "main").trim() ? [hilRun(12, "pass", { kind: "soak" })] : [hilRun(11, "absent"), hilRun(13, "pass")]);
+    hil.runs = (sha) => (sha === git(w.pair.origin, "rev-parse", "main").trim() ? [hilRun(12, "pass", { kind: "soak" }, "2026-12-02T00:00:00Z")] : [hilRun(11, "absent"), hilRun(13, "pass", {}, "2026-12-02T00:00:00Z")]);
     await w.tick();
     expect((await readBoard(w.paths)).status).toBe("ok");
     await w.tick();
     expect(w.mergeRequests).toEqual([9]);
+  }, 120_000);
+
+  it("reads a soak result on a former main head, which clears an absent board", async () => {
+    const { w, hil, wruns } = await world();
+    const A = git(w.pair.origin, "rev-parse", "main").trim();
+    wruns.push(workflowRun(50, A, { status: "in_progress" }));
+    w.moveMain({ "docs/other.md": "other\n" });
+    hil.runs = (sha) => (sha === A ? [hilRun(21, "absent", { kind: "soak", sha: A })] : []);
+    wruns[0] = workflowRun(50, A);
+    await w.tick();
+    expect((await readBoard(w.paths)).status).toBe("absent");
+    await rm(w.paths.firmwareListed, { force: true });
+    w.moveMain({ "docs/other2.md": "other\n" });
+    wruns[0] = workflowRun(50, A, { run_attempt: 2, run_started_at: "2026-12-02T00:00:00Z", updated_at: "2026-12-02T01:00:00Z" });
+    hil.runs = (sha) => (sha === A ? [hilRun(21, "absent", { kind: "soak", sha: A }), hilRun(22, "pass", { kind: "soak", sha: A }, "2026-12-02T00:00:00Z")] : []);
+    await w.tick();
+    expect((await readBoard(w.paths)).status).toBe("ok");
   }, 120_000);
 
   it("records a beta release, promotes it after the soak, and demotes it for good", async () => {

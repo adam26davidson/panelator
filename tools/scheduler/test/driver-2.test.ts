@@ -11,7 +11,8 @@ import { writeLedger } from "../src/state/ledger.ts";
 import type { Action, ChainState } from "../src/chain/types.ts";
 import { writeBlocked } from "../src/state/blocked.ts";
 import { writePaused } from "../src/state/paused.ts";
-import { driveChain, step, type DriverDeps } from "../src/chain/driver.ts";
+import { CLOSING_KEYWORD, driveChain, step, type DriverDeps } from "../src/chain/driver.ts";
+import { openIndex } from "../src/events/index.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
 import { listClaims, readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
@@ -28,6 +29,9 @@ vi.mock("../src/chain/machine.ts", async (importOriginal) => {
   return { ...actual, transition: vi.fn(actual.transition) };
 });
 const lastEvent = () => vi.mocked(transition).mock.lastCall![1];
+
+/** Spec 334 AC-1's guidance, written out here so the test does not follow the code. */
+const CONFLICT_GUIDANCE_334 = "The scheduler's attempt to bring origin/main in stopped on this conflict and pushed nothing. Resolving it means pushing a new head that contains origin/main: merge origin/main into this branch, resolve the conflicts in the merge commit, and push with a plain `git push`. Do not rebase, whether or not the branch already holds a merge of main: a rebased head does not build on the pull request's head, so a plain push of it is rejected, and a force-push is forbidden. Returning the head you started from does not end the conflict: the conflict fix runs again.";
 
 describe("driveChain", () => {
   it("runs a full chain to done, applying labels and recording a merge (AC-1, AC-3, AC-14)", async () => {
@@ -104,9 +108,12 @@ describe("driveChain", () => {
 
   it("stops between stages when asked to stop (AC-31)", async () => {
     const { deps, claim } = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
-    let calls = 0;
-    const r = await driveChain(deps, claim, () => ++calls > 2);
+    // Spec 345 AC-4: each check sees the claim the next step would take, as it was saved.
+    const seen: string[] = [];
+    const r = await driveChain(deps, claim, (current) => { seen.push(current.state.stage); return seen.length > 2; });
+    expect(seen).toEqual(["claimed", "plan", "implement"]);
     expect(r.state.stage).toBe("implement");
+    expect((await listClaims(deps.paths))[0]?.state.stage).toBe("implement");
   }, 60_000);
 
   it("refuses an implement result whose head_sha is not the worktree HEAD and PR head, retrying then escalating (AC-10, AC-11; spec 006 AC-1)", async () => {
@@ -168,11 +175,18 @@ describe("driveChain", () => {
     expect(readFileSync(join(paths.root, "merges.jsonl"), "utf8")).toContain('"pr":9');
   }, 60_000);
 
-  it("runs one fix after a rebase conflict without rebasing again, and reaches verify (C1, AC-16)", async () => {
-    // The fix resolves the conflict by merging main; the next review runs on that head without a rebase (spec 024).
-    let wtPath = "";
-    const resolve = (run: StageRun) => { mergeMainResolved(run.worktree); return { head_sha: head(run.worktree), addressed: [] }; };
-    const { deps, claim, adapter, paths, sha } = await setup(() => ({ fix: [resolve], review: [approve] }), (sha) => ghRoutes(sha, { prs: { 9: { head: () => head(wtPath) } } }), (pair, wt) => { wtPath = wt; conflicting(pair, wt); });
+  it("runs one fix after a rebase conflict without rebasing again, and reaches verify (C1, AC-16; spec 334 AC-3)", async () => {
+    // The fix resolves the conflict by merging main and pushes plainly; the next review runs on that head (spec 024).
+    let originPath = "";
+    const remoteHead = () => git(originPath, "rev-parse", "refs/heads/issue-7").trim();
+    const resolve = (run: StageRun) => { mergeMainResolved(run.worktree); git(run.worktree, "push", "-q", "origin", "HEAD"); return { head_sha: head(run.worktree), addressed: [] }; };
+    const { deps, claim, adapter, paths, sha } = await setup(() => ({ fix: [resolve], review: [approve] }), (sha) => ghRoutes(sha, { prs: { 9: { head: remoteHead } } }), (pair, wt) => {
+      originPath = pair.origin;
+      conflicting(pair, wt);
+      git(wt, "push", "-q", "-u", "origin", "issue-7");
+    });
+    expect(remoteHead()).toBe(sha);
+    expect(git(originPath, "rev-list", "--merges", "--count", `main..${sha}`).trim()).toBe("0");
     const atReview: Claim = { ...claim, state: { ...claim.state, stage: "review", plan: plan as never, pr: { number: 9, head_sha: sha } } };
     let r = await step(deps, atReview);
     expect(r.claim.state.stage).toBe("fix");
@@ -184,12 +198,16 @@ describe("driveChain", () => {
     expect(r.claim.state.fixes).toBe(0);
     expect(r.claim.state.conflictRounds).toBe(1);
     const fixed = head(claim.worktree);
+    expect(remoteHead()).toBe(fixed);
+    expect(git(originPath, "rev-list", "--parents", "-n", "1", fixed).trim().split(" ")).toEqual([fixed, sha, git(originPath, "rev-parse", "main").trim()]);
     expect(r.claim.state.pr?.head_sha).toBe(fixed);
     expect((await steps(deps, r.claim, 2)).state.stage).toBe("merge");
     expect(head(claim.worktree)).toBe(fixed);
+    expect(adapter.ran).toEqual(["fix:claude-sonnet-5-5", "review:claude-opus-5-5"]);
     const fixRun = readdirSync(paths.runs).find((d) => d.startsWith("7-fix-"))!;
     const input = JSON.parse(readFileSync(join(paths.runs, fixRun, "input.json"), "utf8"));
     expect(input.fix_input).toMatch(/^Bring this branch up to date with origin\/main and resolve the conflicts before addressing the items below\.\norigin\/main conflicts with this branch:/);
+    expect(input.fix_input.endsWith(`\n\n${CONFLICT_GUIDANCE_334}`)).toBe(true);
   }, 60_000);
 
   it("starts plan from origin/main even when the worktree carries a stray commit (C1)", async () => {
@@ -463,6 +481,7 @@ describe("driver: escalation (spec 006 AC-1 to AC-5, AC-7)", () => {
     const c = at(claim, {
       stage: "fix", track: "spec", plan: plan as never, pr: { number: 12, head_sha: sha }, parkedPr: { number: 9, head_sha: issueSha },
       rescues: 1, replans: 1, specRevisions: 1, specRescues: 2, pendingFixInput: "Fix the spec PR.", history: ["review: @someone asked for x"],
+      droppedWork: [{ branch: "spec-7", head: "d".repeat(40), prs: [3], patch: "/p/x.patch", at: "2026-12-01T00:00:00.000Z" }],
     });
     await writeClaim(paths, c);
     const r = await step(deps, c);
@@ -491,6 +510,8 @@ describe("driver: escalation (spec 006 AC-1 to AC-5, AC-7)", () => {
       expect(existsSync(w.patch!)).toBe(true);
       expect(w.at).not.toBeNull();
     }
+    // Spec 284 AC-2: the work the cleanup dropped is carried into the fresh ledger beside the closed PRs, with fresh counts.
+    expect((fresh as unknown as { droppedWork: unknown }).droppedWork).toEqual([{ branch: "spec-7", head: "d".repeat(40), prs: [3], patch: "/p/x.patch", at: "2026-12-01T00:00:00.000Z" }]);
     expect(readdirSync(paths.escalations).some((f) => f.startsWith("7.abandoned-"))).toBe(true);
     expect(await listClaims(paths)).toEqual([]);
     const patches = readdirSync(paths.patches).filter((f) => f.includes("closed-pr")).map((f) => readFileSync(join(paths.patches, f), "utf8"));
@@ -1201,6 +1222,16 @@ describe("driver: a run that cannot reach the API waits out the outage (spec 092
       expect(w.logs.some((l) => l.kind === "stage-transient")).toBe(false);
     }, 60_000);
 
+    it("a rate-limited turn that changed the worktree is restored and fails, not postponed (spec 313 AC-1)", async () => {
+      const w = await turn(() => undefined);
+      w.deps.adapterFor = () => rateLimited({ plan: [(r: StageRun) => { writeFileSync(join(r.worktree, "a.txt"), "forbidden\n"); return undefined; }] });
+      writeFileSync(join(w.claim.worktree, "a.txt"), "kept\n");
+      const r = await step(w.deps, w.c);
+      expect(readFileSync(join(w.claim.worktree, "a.txt"), "utf8")).toBe("kept\n");
+      expect(r.claim.state).toMatchObject({ stage: "plan", conversation: { retried: true } });
+      expect(r.claim.state.resumeSession).toBeNull();
+    }, 60_000);
+
     it("a turn whose login failed rejects the step and does not spend the retry (spec 118 AC-3)", async () => {
       const w = await turn(() => undefined);
       w.deps.adapterFor = () => authFailed({ plan: [undefined] });
@@ -1612,6 +1643,34 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
     expect(inputOf(t.paths, "7-spec-2-").spec_number).toBe("011");
   }, 60_000);
 
+  it("an outside PR holds no number: a spec 999 and an ADR it adds change no reservation (spec 297 AC-3)", async () => {
+    const t = await env({ spec: [undefined] }, { openPrs: [{ number: 30, author: "stranger", added: ["specs/999-x/spec.md", "docs/decisions/0006-x.md"] }] });
+    await step(t.deps, t.specClaim);
+    expect(inputOf(t.paths, "7-spec-1-")).toMatchObject({ spec_number: "011", adr_number: "0006" });
+    expect(t.gh.calls.map((x) => x.url).filter((u) => u.includes("/pulls/30/files"))).toEqual([]);
+  }, 60_000);
+
+  it("an outside PR taking the reserved numbers replaces nothing, and the result passes (spec 297 AC-3)", async () => {
+    const t = await env({ spec: [specAt("011", { "docs/decisions/0006-mine.md": "adr\n" })] }, { openPrs: [{ number: 30, author: "stranger", added: ["specs/011-x/spec.md", "docs/decisions/0006-x.md"] }] });
+    const c: Claim = { ...t.specClaim, state: { ...t.specClaim.state, reserved: { spec: 11, adr: 6 } } };
+    await writeClaim(t.paths, c);
+    const r = await step(t.deps, c);
+    expect(inputOf(t.paths, "7-spec-1-")).toMatchObject({ spec_number: "011", adr_number: "0006" });
+    expect(t.reserved({})).toEqual([]);
+    expect(r.claim.state.history.join()).not.toMatch(/failed/);
+    expect(issuePatched(t.gh)).toBe(true);
+  }, 60_000);
+
+  it("a PR the maintainer or the App opened holds its number (spec 297 AC-3)", async () => {
+    for (const author of ["adam26davidson", "panelator-pipeline[bot]"]) {
+      const t = await env({ spec: [specAt("011")] }, { openPrs: [{ number: 30, author, added: ["specs/011-hand/spec.md"] }] });
+      const c: Claim = { ...t.specClaim, state: { ...t.specClaim.state, reserved: { spec: null, adr: null } } };
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-spec-1-").spec_number, author).toBe("012");
+    }
+  }, 120_000);
+
   it("names the holder of a spec or ADR number the branch adds: another PR, main or another claim's reservation (AC-3)", async () => {
     const cases: [string, Record<string, string>, string, { number: number; added: string[] }[]][] = [
       ["PR", { "docs/decisions/0006-mine.md": "a\n" }, "result: ADR 0006 is held by PR #30", [{ number: 30, added: ["docs/decisions/0006-other.md"] }]],
@@ -1631,7 +1690,7 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
     // The hand-made PR is not visible when the number is reserved: it opens while the stage runs.
     let open: { number: number; added: string[] }[] = [];
     const t = await env({ spec: [(run: StageRun) => { open.push({ number: 31, added: ["specs/011-hand/spec.md"] }); return specAt("011")(run); }] });
-    t.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: open.map((p) => ({ number: p.number })) }) },
+    t.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: open.map((p) => ({ number: p.number, user: { login: "adam26davidson" }, head: { ref: "hand", repo: { id: 1 } }, base: { repo: { id: 1 } } })) }) },
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/31\/files$/, reply: () => ({ body: [{ filename: "specs/011-hand/spec.md", status: "added" }] }) });
     const r = await step(t.deps, t.specClaim);
     expect(r.claim.state.history).toContain("spec attempt 1 failed: result: spec number 011 is held by PR #31");
@@ -1706,7 +1765,7 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
     expect(done.claim.state).toMatchObject({ stage: "verify", reserved: { spec: null, adr: null } });
 
     const held = await env({ implement: [adr("0006-mine.md")] }, { issueBody: "Spec: specs/010-thing/spec.md" });
-    held.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => ({ body: url.searchParams.has("head") ? [] : [{ number: 30 }] }) },
+    held.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => ({ body: url.searchParams.has("head") ? [] : [{ number: 30, user: { login: "adam26davidson" }, head: { ref: "hand", repo: { id: 1 } }, base: { repo: { id: 1 } } }] }) },
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/30\/files$/, reply: () => ({ body: [{ filename: "docs/decisions/0006-other.md", status: "added" }] }) });
     // Reserved 0007 past the other PR, so the 0006 the run takes is held.
     const failed = await step(held.deps, at(held.claim, { stage: "implement", plan: implPlan as never }));
@@ -1717,7 +1776,7 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
 
   it("counts the chain's own PR's added ADR when reserving for the fix stage (AC-2)", async () => {
     const t = await env({ fix: [(run: StageRun) => ({ head_sha: head(run.worktree), addressed: [] })] }, { issueBody: "Spec: specs/010-thing/spec.md" });
-    t.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => ({ body: url.searchParams.has("head") ? [] : [{ number: 9 }] }) },
+    t.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => ({ body: url.searchParams.has("head") ? [] : [{ number: 9, user: { login: "panelator-pipeline[bot]" }, head: { ref: "issue-7", repo: { id: 1 } }, base: { repo: { id: 1 } } }] }) },
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/9\/files$/, reply: () => ({ body: [{ filename: "docs/decisions/0006-mine.md", status: "added" }] }) });
     await step(t.deps, at(t.claim, { stage: "fix", plan: implPlan as never, pr: { number: 9, head_sha: t.sha }, pendingFixInput: "fix it" }));
     expect(inputOf(t.paths, "7-fix-1-").adr_number).toBe("0007");
@@ -2015,5 +2074,130 @@ describe("driver: a PR a mismatched implement result names on another branch (sp
     expect(r.claim.state.history).toContain("fix attempt 1 failed: result: pr mismatch");
     expect(writes(env.gh)).toEqual([]);
     expect(strayLogs(logs)).toEqual([]);
+  }, 60_000);
+});
+
+describe("driver: a chain that ends done leaves its issue closed (spec 341)", () => {
+  const merging = async (over: RouteOver = {}) => {
+    const t = await setup(() => ({}), (sha) => ghRoutes(sha, over));
+    const claim: Claim = { ...t.claim, state: { ...t.claim.state, stage: "merge", pr: { number: 9, head_sha: t.sha } } };
+    await writeClaim(t.paths, claim);
+    const sleeps: number[] = [];
+    const logs: Record<string, unknown>[] = [];
+    t.deps.sleep = async (ms) => { sleeps.push(ms); };
+    t.deps.log = (r) => { logs.push(r); };
+    return { ...t, claim, sleeps, logs, merges: watchMerges(t.deps, t.paths) };
+  };
+  const issueWrites = (gh: { calls: { method: string; url: string }[] }) => writes(gh).filter((w) => !w.startsWith("PUT "));
+  const patches = (gh: { calls: { method: string; url: string }[] }) => gh.calls.filter((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7");
+  const findings = (paths: { findingsQueue: string }) => {
+    try { return readFileSync(paths.findingsQueue, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; }
+  };
+  const released = (paths: Parameters<typeof watchMerges>[1]) => {
+    const db = openIndex(paths, { readOnly: true });
+    try { return (db.prepare("SELECT payload FROM events WHERE kind = 'issue.released'").all() as { payload: string }[]).map((r) => JSON.parse(r.payload)); } finally { db.close(); }
+  };
+  const UNLABEL = "DELETE /repos/o/r/issues/7/labels/in-progress";
+  const CLOSE = "PATCH /repos/o/r/issues/7";
+  const COMMENT = "POST /repos/o/r/issues/7/comments";
+
+  // `lagging` is how many reads of the state still say open, as GitHub closes an issue a moment after the merge.
+  it.each<[string, number, number[]]>([
+    ["closed at the first read", 0, []],
+    ["closed at the second read", 1, [10_000]],
+  ])("leaves an issue %s alone (AC-2)", async (_name, lagging, waits) => {
+    const t = await merging();
+    const read = t.deps.gh.isIssueOpen.bind(t.deps.gh);
+    let reads = 0;
+    vi.spyOn(t.deps.gh, "isIssueOpen").mockImplementation(async (n) => (reads++ < lagging ? true : read(n)));
+    const r = await step(t.deps, t.claim);
+    expect(r.status).toBe("ended");
+    expect(t.sleeps).toEqual(waits);
+    expect(issueWrites(t.gh)).toEqual([UNLABEL]);
+    expect(findings(t.paths)).toEqual([]);
+    expect(t.logs.filter((l) => l.kind === "issue-left-open")).toEqual([]);
+  }, 60_000);
+
+  it("closes an issue the merge left open and records it (AC-3)", async () => {
+    const t = await merging({ issueLeftOpen: true });
+    const r = await step(t.deps, t.claim);
+    expect(r.status).toBe("ended");
+    expect(t.sleeps).toEqual([10_000]);
+    expect(issueWrites(t.gh)).toEqual([CLOSE, COMMENT, UNLABEL]);
+    expect(patches(t.gh)[0]).toMatchObject({ body: { state: "closed" } });
+    expect(t.logs).toContainEqual({ kind: "issue-left-open", issue: 7, pr: 9 });
+    expect(findings(t.paths)).toEqual([expect.objectContaining({ issue: 7, stage: "merge", run_id: "merge-9", finding: expect.objectContaining({ what: expect.stringMatching(/#9 merged without closing issue #7/) }) })]);
+    const body = (t.gh.calls.find((c) => c.method === "POST" && c.url === "/repos/o/r/issues/7/comments")!.body as { body: string }).body;
+    expect(body).toMatch(/#9 merged without closing this issue/);
+    expect(body).not.toMatch(CLOSING_KEYWORD);
+    expect(released(t.paths)).toEqual([expect.objectContaining({ reason: "done" })]);
+    expect(await readClaim(t.paths, 7)).toBeNull();
+  }, 60_000);
+
+  it("finishes a failed close from the claim on disk, recording the merge once (AC-4)", async () => {
+    const t = await merging({ issueLeftOpen: true });
+    const close = t.deps.gh.closeIssue.bind(t.deps.gh);
+    vi.spyOn(t.deps.gh, "closeIssue").mockRejectedValueOnce(new Error("close boom")).mockImplementation(close);
+    await expect(step(t.deps, t.claim)).rejects.toThrow("close boom");
+    const onDisk = (await readClaim(t.paths, 7))!;
+    expect(onDisk.state.stage).toBe("done");
+    expect(onDisk.pendingActions).toEqual([{ type: "ensure_closed" }, { type: "label", add: [], remove: ["in-progress"] }, { type: "done" }]);
+    const r = await step(t.deps, onDisk);
+    expect(r.status).toBe("ended");
+    expect(patches(t.gh)).toHaveLength(1);
+    expect(await readClaim(t.paths, 7)).toBeNull();
+    expect(t.merges.stored()).toHaveLength(1);
+    expect(t.merges.emitted).toHaveLength(1);
+    expect(t.merges.jsonl()).toBe(1);
+    expect(t.gh.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+  }, 60_000);
+
+  it("does not repeat the close after a failed label removal (AC-4)", async () => {
+    const t = await merging({ issueLeftOpen: true });
+    const remove = t.deps.gh.removeLabel.bind(t.deps.gh);
+    vi.spyOn(t.deps.gh, "removeLabel").mockRejectedValueOnce(new Error("label boom")).mockImplementation(remove);
+    await expect(step(t.deps, t.claim)).rejects.toThrow("label boom");
+    const onDisk = (await readClaim(t.paths, 7))!;
+    expect(onDisk.pendingActions).toEqual([{ type: "label", add: [], remove: ["in-progress"] }, { type: "done" }]);
+    const r = await step(t.deps, onDisk);
+    expect(r.status).toBe("ended");
+    expect(issueWrites(t.gh)).toEqual([CLOSE, COMMENT, UNLABEL]);
+    expect(findings(t.paths)).toHaveLength(1);
+    expect(t.merges.stored()).toHaveLength(1);
+    expect(t.merges.jsonl()).toBe(1);
+    expect(t.gh.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+    expect(released(t.paths)).toEqual([expect.objectContaining({ reason: "done" })]);
+  }, 60_000);
+});
+
+describe("driver: a run that never started rejects the step (spec 344 AC-6)", () => {
+  async function unstarted(path: string) {
+    const t = await setup(() => ({}), undefined, prBehindMain);
+    const logs: Record<string, unknown>[] = [];
+    t.deps.log = (r) => { logs.push(r); };
+    const adapter = { ...t.adapter, buildCommand: (run: StageRun) => ({ ...t.adapter.buildCommand(run), argv: [path] }) };
+    t.deps.adapterFor = () => adapter;
+    return { ...t, logs };
+  }
+
+  it.each([
+    ["/nonexistent/pi", "HARNESS_START"],
+    ["/nonexistent/ENOSPC", "ENOSPC"],
+  ])("rejects a spawn error of %s as %s, counting nothing and undoing its rebase", async (path, cause) => {
+    const t = await unstarted(path);
+    const before = head(t.claim.worktree);
+    const c = at(t.claim, { stage: "review", pr: { number: 9, head_sha: t.sha }, attempt: 2, rescueRun: true, rescues: 1 });
+    await writeClaim(t.deps.paths, c);
+    const error = await step(t.deps, c).then(() => null, (e: unknown) => e as Error & { neverStarted?: boolean; code?: string });
+    expect(error).toMatchObject({ neverStarted: true });
+    expect(transientCause(error)).toBe(cause);
+    if (cause === "HARNESS_START") {
+      const line = t.logs.find((l) => l.kind === "stage-not-started")!;
+      expect(line).toMatchObject({ issue: 7, stage: "review", attempt: 2, reason: expect.stringContaining("spawn") });
+      expect(error!.message).toBe(`run ${line.run_id} did not start: ${line.reason}`);
+      expect(t.logs.some((l) => l.kind === "stage")).toBe(true);
+    }
+    expect(head(t.claim.worktree)).toBe(before);
+    expect((await readClaim(t.deps.paths, 7))!.state).toMatchObject({ stage: "review", attempt: 2, rescueRun: true, rescues: 1, history: [] });
   }, 60_000);
 });

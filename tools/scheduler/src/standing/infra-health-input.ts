@@ -1,4 +1,6 @@
 import type {StatePaths} from '../state/paths.ts';
+import {openIndex} from '../events/index.ts';
+import {readTickGaps,type TickGaps} from '../events/tick-gaps.ts';
 import {StateFileError} from '../state/json-file.ts';
 import {readJsonLines,readRecentJsonLines,type SkippedLines} from '../state/jsonl.ts';
 import type {LogEntry} from '../actions/log.ts';
@@ -38,6 +40,8 @@ const DAY_MS=86400000;
 const LOG_KINDS=(kind:unknown)=>typeof kind==='string'&&(['tick','started','stopped','resumed','tick-overran'].includes(kind)||kind.startsWith('disk-sweep')||kind==='jsonl-skipped-lines'||kind==='state-file-unreadable');
 /** Spec 181 AC-1 to AC-3: the caps that bound the service log's part of the input, whatever the tick rate. */
 const GROUP_MAX=20,GROUP_HEAD=5,LINE_MAX_BYTES=2048,GAP_FACTOR=2,ERRORS_MAX=20,ERROR_TEXT_MAX=300;
+/** Spec 323 AC-7: the two lines that carry a disk measurement are longer than other lines when their lists are full. */
+const SWEEP_LINE_MAX_BYTES=8192;
 type LogLine={at:string;kind?:unknown;previous?:unknown;errors?:unknown};
 export interface ServiceLogLine {at:string;kind?:unknown;previous?:unknown;errors?:unknown;kept?:string[];gap_ms?:number;cut?:{bytes:number;head:string}}
 export interface TickSummary {
@@ -45,10 +49,11 @@ export interface TickSummary {
  hours:{hour:string;ticks:number;with_errors:number;max_gap_ms:number}[];
  errors:{error:string;ticks:number;first_at:string;last_at:string}[];errors_other:number;
 }
-/** Spec 181 AC-2: a line over the size limit keeps its envelope and the head of its JSON. */
+/** Spec 181 AC-2 as amended by spec 323 AC-7: a line over its kind's size limit keeps its envelope and the head of its JSON. */
 function bounded(line:LogLine,added:{kept?:string[];gap_ms?:number}):ServiceLogLine {
  const json=JSON.stringify(line),bytes=Buffer.byteLength(json);
- return bytes<=LINE_MAX_BYTES?{...line,...added}:{at:line.at,kind:line.kind,...added,cut:{bytes,head:json.slice(0,LINE_MAX_BYTES)}};
+ const max=line.kind==='disk-sweep-holders'||line.kind==='disk-sweep-alarm'?SWEEP_LINE_MAX_BYTES:LINE_MAX_BYTES;
+ return bytes<=max?{...line,...added}:{at:line.at,kind:line.kind,...added,cut:{bytes,head:json.slice(0,max)}};
 }
 /**
  * Spec 181 AC-1 to AC-3: every line that is not a tick and the ticks that say something, each group capped, with the
@@ -110,6 +115,17 @@ function countRestarts(log:{kind?:unknown;previous?:unknown}[]) {
  for(const r of log)if(r.kind==='started')restarts[r.previous==='unclean'?'unclean':r.previous==='restart'?'self_update':'other']++;
  return restarts;
 }
+/** Spec 342 AC-8: the last 24 hours' tick gaps and idle windows; both null when the event index cannot be read. */
+async function gapsInput(paths:StatePaths,now:Date,log?:(rec:Record<string,unknown>)=>void):Promise<{[K in keyof TickGaps]:TickGaps[K]|null}> {
+ try{
+  const db=openIndex(paths,{readOnly:true,...(log?{log}:{})});
+  try{return await readTickGaps(paths,db,{from:new Date(now.getTime()-DAY_MS).toISOString(),to:now.toISOString()});}
+  finally{db.close();}
+ }catch(e){
+  log?.({kind:'error',error:`tick gaps: ${(e as Error).message}`});
+  return {tick_gaps:null,idle_windows:null};
+ }
+}
 export async function buildInfraHealthInput(d:{paths:StatePaths;pollIntervalS:number;freeSpace?:(path:string)=>Promise<FreeSpace>;log?:(rec:Record<string,unknown>)=>void;aws?:AwsContext},events:StandingEvent[],since:string|null,now:Date) {
  const read=d.freeSpace??statfsFreeSpace;
  const free_space:{path:string;free_bytes:number|null;free_inodes:number|null;error?:string}[]=[];
@@ -123,5 +139,5 @@ export async function buildInfraHealthInput(d:{paths:StatePaths;pollIntervalS:nu
  const window=(await readRecentJsonLines<LogLine>(d.paths.serviceLog,new Date(day).toISOString(),{log:d.log,onSkipped})).filter(r=>LOG_KINDS(r.kind));
  const actions=(await readJsonLines<LogEntry>(d.paths.actionsLog,{log:d.log,onSkipped})).filter(r=>Date.parse(r.at)>=week);
  const unreadable_files:UnreadableFile[]=[],report=reporter(unreadable_files,d.log),tryRead=tolerant(report);
- return {since,events,disk_sweep:await tryRead(()=>readDiskSweep(d.paths),null),free_space,agents:await listAgentStates(d.paths,(_agent,e)=>report(e)),...summariseLog(window,d.pollIntervalS),restarts:countRestarts(window),actions,aws:await awsInput(d.aws,tryRead),skipped_lines,unreadable_files};
+ return {since,events,disk_sweep:await tryRead(()=>readDiskSweep(d.paths),null),free_space,agents:await listAgentStates(d.paths,(_agent,e)=>report(e)),...summariseLog(window,d.pollIntervalS),restarts:countRestarts(window),actions,aws:await awsInput(d.aws,tryRead),skipped_lines,unreadable_files,...await gapsInput(d.paths,now,d.log)};
 }

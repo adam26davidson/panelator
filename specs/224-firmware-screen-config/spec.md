@@ -175,7 +175,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   `BoardScreen::validate` together: a message the Rust side refuses is
   refused here.
 
-- AC-4. Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-2: the host tests read the `time` fixtures again, through the board's decoder of `time`. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-2: the host tests leave out the `time` fixtures until `firmware-board-time` builds their decoder. **The decoder and the encoder are tested against the fixtures of
+- AC-4. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-4: the host tests leave out the fixtures of the asset messages and of a hello with `assets` until `firmware-assets` builds their code. Amended by [348-backend-widget-reports](../348-backend-widget-reports/spec.md) AC-2: the host tests leave out the `widget-logs` and `widget-error` fixtures until `firmware-widget-storage-logs-and-overruns` writes their encoders. Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-2: the host tests read the `time` fixtures again, through the board's decoder of `time`. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-2: the host tests leave out the `time` fixtures until `firmware-board-time` builds their decoder. **The decoder and the encoder are tested against the fixtures of
   `schemas/`.** A generator under `firmware/scripts/` turns the index, every
   `.cbor` file it lists and the `.json` twin of every accepted relay message
   into C tables when the host tests are built; nothing from
@@ -196,7 +196,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   seed) do too, none reading outside its buffer. These are the firmware's
   relay round-trip tests of product spec 13.
 
-- AC-5. **The hello.** A portable encoder writes `BoardMessage::hello` as
+- AC-5. Amended by [309-hil-claim-push-frame](../309-hil-claim-push-frame/spec.md) AC-14: the filler of a built rate above 0 is sent only given `trust=ca`. **The hello.** A portable encoder writes `BoardMessage::hello` as
   spec 210 AC-6 fixes the bytes: a map of three members in the order `type`,
   `firmware_version`, `panel` (`width`, then `height`), definite lengths,
   shortest heads. It returns 0, writing nothing, for a version that is not 1
@@ -235,7 +235,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
 
 **Applying a screen**
 
-- AC-7. **What the board checks beyond the decoder.** Given a decoded
+- AC-7. Amended by [316-config-nesting-depth](../316-config-nesting-depth/spec.md) AC-5: the board also refuses overdeep configs with reason config-depth and placement diagnostics before unchanged detection or replacing the running screen. **What the board checks beyond the decoder.** Given a decoded
   screen whose panel is not the board's panel, then it is refused with
   reason `panel` (a screen is laid out for one geometry; the board neither
   clips nor scales it, and the backend of spec 217 sends none). Given more

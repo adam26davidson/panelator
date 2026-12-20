@@ -103,7 +103,7 @@ depend on each other.
 
 ## 3. Acceptance criteria
 
-- AC-1. **The script and what it covers.** Given
+- AC-1. Amended by [298-design-stories-are-type-checked](../298-design-stories-are-type-checked/spec.md) AC-2: the script is `tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.designs.json`, whose second project type-checks the stories and kits under `specs/*/design/`, and `tsconfig.json` and its four globs stay as this criterion says. **The script and what it covers.** Given
   `tools/design-stage/package.json`, when its `scripts` are read, then
   `typecheck` is `tsc --noEmit -p tsconfig.json`, as on `main`, and the
   scripts `storybook`, `render`, `test` and `lint` are unchanged. The script
@@ -146,7 +146,7 @@ depend on each other.
   054 and 055 blocks beside it and the order assertion of
   `tools/hil/test/workflows.test.ts`, none of them changed), the scheduler
   typecheck, the design-stage lint and the new step pass.
-- AC-5. **The README names it.** Given `tools/README.md`, when the
+- AC-5. Amended by [298-design-stories-are-type-checked](../298-design-stories-are-type-checked/spec.md) AC-6: the bullet says the script type-checks the package's own files and, as a second project, the stories and kits under `specs/*/design/`. **The README names it.** Given `tools/README.md`, when the
   design-package bullet is read, then it says that
   `pnpm -F @panelator/design-stage typecheck` type-checks the package's own
   files (not the stories under `specs/*/design/`) and that CI runs it after

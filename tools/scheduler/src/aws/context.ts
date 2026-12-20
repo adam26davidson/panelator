@@ -17,11 +17,11 @@ export interface AwsContext {
   /** Wakes the standing agents subscribed to an event (`infra_alarm`). */
   emitEvent?: (event: string, payload: unknown) => Promise<void>;
   state: AwsState;
-  /** set for the maintainer's `aws-check` and `aws` commands: the identity is checked and reported on the terminal, not logged or notified (spec 173) */
+  /** set for every command of the bin: the identity is checked and reported on the terminal, not logged or notified (specs 173 and 339) */
   quietIdentity?: boolean;
 }
 
-/** The context the maintainer's `aws-check` and `aws` commands run with (spec 173 AC-2). */
+/** The context every command of the bin runs with (spec 173 AC-2, spec 339 AC-1). */
 export const commandContext = (ctx: AwsContext): AwsContext => ({ ...ctx, quietIdentity: true });
 
 /** In memory, per process: whether AWS is on and when the identity was last checked (spec 022 AC-2, spec 050 AC-5). */

@@ -58,8 +58,8 @@ describe("what the suite expects of the runtime (AC-15)", () => {
 
   it("passes every test on a healthy board", async () => {
     const outcomes = await run(boot());
-    // The five network tests, spike-load and the five screen tests and the six provisioning tests are skipped without a relay rig (network.test.ts runs them).
-    expect(Object.values(outcomes).map((o) => o.status)).toEqual([...Array<string>(7).fill("pass"), ...Array<string>(17).fill("skip")]);
+    // The five network tests, spike-load and the five screen tests , the six provisioning tests the three time tests , portal-screen, portal-join and provision-claim-push are skipped without a relay rig (network.test.ts runs them).
+    expect(Object.values(outcomes).map((o) => o.status)).toEqual([...Array<string>(7).fill("pass"), ...Array<string>(23).fill("skip")]);
   });
 });
 
@@ -71,6 +71,14 @@ describe("runtime-boot (AC-16)", () => {
     ["gibberish", "panelator runtime ???", /unparsable/],
   ])("fails on %s", async (_name, runtime, message) => {
     expect((await run(boot({ runtime })))["runtime-boot"]).toMatchObject(failing(message));
+  });
+
+  // Spec 327 AC-5: the first runtime line is the start's only one, so this boot fails here, not only at runtime-steady.
+  it("fails on a scene that could not be created, whatever runtime-steady finds", async () => {
+    const pattern = [status(SHA, 5), status(SHA, 10), status(SHA, 15)];
+    const outcomes = await run(boot({ runtime: "panelator runtime error=scene", placed: [], status: pattern }));
+    expect(outcomes["runtime-boot"]).toMatchObject(failing(/did not start.*error=scene/s));
+    expect(outcomes["runtime-steady"]).toMatchObject({ status: "skip" });
   });
 
   it("expects the mode given", async () => {

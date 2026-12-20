@@ -14,13 +14,14 @@ import { applyActions, CHARTER_REVERT_LINE, CLOSING_KEYWORD, designTop, step, ty
 import { agentsDir } from "../src/config.ts";
 import { readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { statePaths } from "../src/state/paths.ts";
-import { writeLedger } from "../src/state/ledger.ts";
+import { readLedger, writeLedger } from "../src/state/ledger.ts";
 import { appendQuestionLog } from "../src/state/questions.ts";
 import type { Question } from "../src/types.ts";
 import type { Route } from "./helpers/mock-github.ts";
 import { ParameterStore } from "../src/parameters/store.ts";
 import { loadParameterDefinitions } from "../src/parameters/definitions.ts";
 import { observeRun } from "../src/quota/book.ts";
+import { piAdapter } from "../src/adapters/pi.ts";
 import { validate } from "../src/schema/validate.ts";
 import { git, repoPair, withTopDesign } from "./helpers/repo-pair.ts";
 import { script, events, spec, type Scripted, type RouteOver, ghRoutes, setup, plan, settled, outside, approve, conflicting, steps, Q, at, writes, inputOf, commitIn, head, branchIn, ledgerFile, logEvents, onSpec7, prBehindMain, mergeMainResolved, strayBranch, deletingRoutes, strayComment, watchMerges } from "./helpers/driver-harness.ts";
@@ -174,7 +175,184 @@ describe("driver: a branch left on origin by a failed attempt (final review T2)"
     await step(t.deps, c);
     expect(t.adapter.heads).toEqual(["spec-7"]);
     expect(originHas(pair, "spec-7")).toBe(false);
+    // Spec 284 AC-1: a branch with nothing origin/main lacks and no open PR records nothing.
+    expect((await readClaim(t.paths, 7))!.state.droppedWork).toEqual([]);
+    expect((await readLedger(t.paths, 7))?.droppedWork).toBeUndefined();
   }, 60_000);
+
+  describe("spec 284: earlier_answers (AC-4)", () => {
+    const log = (paths: Parameters<typeof appendQuestionLog>[0], id: number, over: Record<string, unknown> = {}) => appendQuestionLog(paths, { issue: 7, at: `2026-12-0${(id % 9) + 1}T00:00:00Z`, event: "answered", asking_stage: "plan", question_comment_id: id, reply_comment_id: id + 1, answer: `answer ${id}`, question: { ...Q, question: `Question\n${id}?` }, ...over } as never);
+    it("lists the issue's answered questions that the chain does not hold, with kinds, cuts and the ten newest", async () => {
+      const t = await setup(() => ({ plan: [] }));
+      await log(t.paths, 100, { question: { ...Q, kind: "capability", question: "Which branch?" }, answer: "line one\nline two" });
+      await log(t.paths, 102, { question: { ...Q, kind: "technical" } });
+      await log(t.paths, 104, { question: undefined });
+      await log(t.paths, 106, { question: { ...Q, kind: "product", protected_change: true } });
+      await log(t.paths, 108, { answer: "x".repeat(4100) });
+      await log(t.paths, 110, { answer: "y".repeat(4100), reply_comment_id: undefined });
+      await log(t.paths, 112);
+      await appendQuestionLog(t.paths, { issue: 8, at: "2026-12-01T00:00:00Z", event: "answered", asking_stage: "plan", question_comment_id: 900, answer: "other issue" } as never);
+      const c = at(t.claim, { stage: "plan", answerQuestionIds: [112] });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      const text = inputOf(t.paths, "7-plan-").earlier_answers!;
+      expect(text).toContain("#100 (capability, answered 2026-12-02T00:00:00Z): Question: Which branch? Answer: line one\nline two");
+      expect(text).toContain("#102 (technical, answered ");
+      expect(text).toContain("#104 (unknown, answered ");
+      expect(text).toContain("Question: (not logged)");
+      expect(text).toContain("#106 (product, protected change, answered ");
+      expect(text).toContain("Question: Question 108? Answer: " + "x".repeat(4000) + " [cut; the rest is in reply comment #109 on the issue]");
+      expect(text).toContain("y".repeat(4000) + " [cut]");
+      expect(text).not.toContain("#112");
+      expect(text).not.toContain("#900");
+      expect(text.indexOf("#100")).toBeLessThan(text.indexOf("#102"));
+      expect(text).not.toContain("older answers");
+    }, 60_000);
+    it("gives the newest ten with a first line naming the older ones, and nothing to a fix", async () => {
+      const t = await setup(() => ({ plan: [], fix: [] }));
+      for (let i = 0; i < 11; i++) await log(t.paths, 200 + i * 2);
+      const c = at(t.claim, { stage: "plan" });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      const text = inputOf(t.paths, "7-plan-").earlier_answers!;
+      expect(text.split("\n")[0]).toBe("(1 older answers are not shown; the issue's comments hold them.)");
+      expect(text).not.toContain("#200 ");
+      expect(text).toContain("#202 ");
+      expect(text).toContain("#220 ");
+    }, 60_000);
+    it("is absent with no entry", async () => {
+      const t = await setup(() => ({ plan: [] }));
+      const c = at(t.claim, { stage: "plan" });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-plan-").earlier_answers).toBeUndefined();
+    }, 60_000);
+  });
+
+  describe("spec 284: the cleanup records what it drops (AC-1, AC-3)", () => {
+    const routesWith = (state: { pair?: ReturnType<typeof repoPair> }, prs: number[], over: Route[] = []) => (sha: string): Route[] => [
+      ...over,
+      { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => ({ body: url.searchParams.get("head") === "o:issue-7" && url.searchParams.get("state") === "open" ? prs.map((number) => ({ number })) : [] }) },
+      { method: "DELETE", path: /^\/repos\/o\/r\/git\/refs\/heads\/(.+)$/, reply: (m) => { git(state.pair!.origin, "update-ref", "-d", `refs/heads/${decodeURIComponent(m[1])}`); return { status: 204, body: null }; } },
+      ...ghRoutes(sha),
+    ];
+    const stale = (state: { pair?: ReturnType<typeof repoPair> }) => (p: ReturnType<typeof repoPair>) => { state.pair = p; leaveStaleBranch(p); };
+
+    it("records an entry with the PR, the head and the patch, and tells the stage in held_work", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const t = await setup(() => ({ implement: [] }), routesWith(state, [9]), stale(state));
+      const staleHead = git(state.pair!.origin, "rev-parse", "refs/heads/issue-7").trim();
+      const c = at(t.claim, { stage: "implement", plan: plan as never });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      const saved = readdirSync(t.paths.patches).filter((f) => f.includes("stale-branch"));
+      const entry = (await readClaim(t.paths, 7))!.state.droppedWork;
+      expect(entry).toHaveLength(1);
+      expect(entry[0]).toMatchObject({ branch: "issue-7", head: staleHead, prs: [9] });
+      expect(entry[0].patch).toContain(saved[0]);
+      expect((await readLedger(t.paths, 7))!.droppedWork).toEqual(entry);
+      const text = inputOf(t.paths, "7-implement-").held_work!;
+      expect(text).toContain(`An earlier run left issue-7 at ${staleHead} on origin, and the scheduler's cleanup dropped it on ${entry[0].at}. It closed PR #9 from it; the commits stay on origin at refs/pull/9/head. Its commits are saved as a patch at ${entry[0].patch} on this machine.`);
+      expect(text).toContain("This is work of this issue from an attempt that failed or a chain that was abandoned. Read it as reference where your plan or task covers the same ground; the history says what failed.");
+    }, 60_000);
+
+    it("records an entry with a patch and no PR, and says so when no patch was saved", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const t = await setup(() => ({ implement: [] }), routesWith(state, []), stale(state));
+      const c = at(t.claim, { stage: "implement", plan: plan as never });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      const [entry] = (await readClaim(t.paths, 7))!.state.droppedWork;
+      expect(entry).toMatchObject({ branch: "issue-7", prs: [] });
+      expect(entry.patch).toEqual(expect.stringContaining("stale-branch"));
+      expect(inputOf(t.paths, "7-implement-").held_work).not.toContain("It closed PR");
+    }, 60_000);
+
+    it("a failed lookup of the open PRs records prs: [] and a refused closing leaves the entry in the claim file and the ledger", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const t = await setup(() => ({ implement: [] }), routesWith(state, [9], [{ method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => url.searchParams.get("head") === "o:issue-7" ? { status: 500, body: { message: "boom" } } : { body: [] } }]), stale(state));
+      const c = at(t.claim, { stage: "implement", plan: plan as never });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect((await readClaim(t.paths, 7))!.state.droppedWork).toMatchObject([{ branch: "issue-7", prs: [] }]);
+
+      const state2: { pair?: ReturnType<typeof repoPair> } = {};
+      const refuse: Route = { method: "PATCH", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ status: 500, body: { message: "no" } }) };
+      const t2 = await setup(() => ({ implement: [] }), routesWith(state2, [9], [refuse]), stale(state2));
+      const c2 = at(t2.claim, { stage: "implement", plan: plan as never });
+      await writeClaim(t2.paths, c2);
+      await step(t2.deps, c2).catch(() => undefined);
+      expect((await readClaim(t2.paths, 7))!.state.droppedWork).toMatchObject([{ branch: "issue-7", prs: [9] }]);
+      expect((await readLedger(t2.paths, 7))!.droppedWork).toMatchObject([{ branch: "issue-7", prs: [9] }]);
+    }, 120_000);
+
+    it("names no dropped work of another branch, beside a PR bound, or beside a kept hold on the chain's branch", async () => {
+      const entry = (branch: string) => ({ branch, head: "a".repeat(40), prs: [9], patch: "/p", at: "2026-12-01T00:00:00.000Z" });
+      const t = await setup(() => ({ implement: [] }));
+      const c = at(t.claim, { stage: "implement", plan: plan as never, droppedWork: [entry("spec-7")] });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-implement-").held_work).toBeUndefined();
+
+      // A PR bound: the entry is on the chain's branch and is still not named.
+      const t2 = await setup(() => ({ implement: [] }));
+      const c2 = at(t2.claim, { stage: "implement", plan: plan as never, pr: { number: 12, head_sha: t2.sha }, droppedWork: [entry("issue-7")] });
+      await writeClaim(t2.paths, c2);
+      await step(t2.deps, c2);
+      expect(inputOf(t2.paths, "7-implement-").held_work).toBeUndefined();
+
+      // A hold kept at the worktree's HEAD: today's text, no dropped work.
+      const t3 = await setup(() => ({ implement: [] }));
+      const heldHead = head(t3.claim.worktree);
+      const c3 = at(t3.claim, { stage: "implement", plan: plan as never, heldWork: [{ branch: "issue-7", head: heldHead }], droppedWork: [entry("issue-7")] });
+      await writeClaim(t3.paths, c3);
+      await step(t3.deps, c3);
+      const kept = inputOf(t3.paths, "7-implement-").held_work!;
+      expect(kept).toContain(`Branch issue-7 is at ${heldHead}`);
+      expect(kept).not.toContain("An earlier run left");
+    }, 120_000);
+
+    it("tells a plan stage the issue-<n> closing line", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const t = await setup(() => ({ plan: [] }), routesWith(state, [9]), stale(state));
+      const c = at(t.claim, { stage: "plan" });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      const text = inputOf(t.paths, "7-plan-").held_work!;
+      expect(text).toContain("An earlier run left issue-7 at ");
+      expect(text).toContain("This is work of this issue from an attempt that failed or a chain that was abandoned.");
+    }, 60_000);
+
+    it("one entry after the same head is dropped twice, three entries after four drops of different heads (AC-1)", async () => {
+      const state: { pair?: ReturnType<typeof repoPair> } = {};
+      const t = await setup(() => ({ implement: [] }), routesWith(state, []), stale(state));
+      const scratch = join(state.pair!.root, "stale-clone");
+      let prior = [] as never[];
+      const heads: string[] = [];
+      const drop = async () => {
+        const c = at(t.claim, { stage: "implement", plan: plan as never, droppedWork: prior });
+        await writeClaim(t.paths, c);
+        await step(t.deps, c);
+        prior = (await readClaim(t.paths, 7))!.state.droppedWork as never[];
+      };
+      await drop();
+      heads.push(git(scratch, "rev-parse", "HEAD").trim());
+      expect(prior).toHaveLength(1);
+      git(scratch, "push", "-q", "origin", "issue-7");
+      await drop();
+      expect(prior).toHaveLength(1);
+      for (let i = 0; i < 3; i++) {
+        writeFileSync(join(scratch, `more-${i}.txt`), `${i}\n`);
+        git(scratch, "add", ".");
+        git(scratch, "commit", "-q", "-m", `more ${i}`);
+        heads.push(git(scratch, "rev-parse", "HEAD").trim());
+        git(scratch, "push", "-q", "origin", "issue-7");
+        await drop();
+      }
+      expect((prior as { head: string }[]).map((d) => d.head)).toEqual(heads.slice(1));
+      expect((await readLedger(t.paths, 7))!.droppedWork).toHaveLength(3);
+    }, 240_000);
+  });
 });
 describe("driver: quota (spec 013)", () => {
   const SESSION = "You've hit your session limit · resets 8:10am (Europe/Berlin)";
@@ -394,6 +572,80 @@ describe("driver: quota (spec 013)", () => {
     }, 60_000);
   });
 
+  describe("a conversation turn that meets a limit (spec 313 AC-1, AC-3)", () => {
+    const UNTIL = "2026-10-29T07:10:00.000Z";
+    const DECIDED = { conversation: "settled", decision: "Use the second.", findings: [] };
+    const question = (kind: Question["kind"]): Question => ({ kind, question: "Which layout?", options: [{ label: "second", cost: "none" }], recommendation: "second" });
+    const STAGES = [
+      { stage: "plan" as const, model: "claude-fable-5-2", kind: "product" as const },
+      { stage: "implement" as const, model: "claude-sonnet-5-5", kind: "technical" as const },
+    ];
+    type Harnessed = "fake" | "pi";
+
+    /** A claim in the turn that follows the answer of `stage`'s question, with the question in the log. */
+    async function turn(stage: "plan" | "implement", model: string, kind: Question["kind"], answers: unknown[], session: { harness: Harnessed } | null = { harness: "fake" }, retried = false) {
+      const w = await world({ [model]: answers }, "2026-10-29T02:58:53Z");
+      await appendQuestionLog(w.paths, { issue: 7, at: "2026-10-29T02:00:00Z", event: "answered", asking_stage: stage, question_comment_id: 1, question: question(kind), answer: "why not the second?" });
+      const resumeSession = { harness: "fake" as const, model, session_id: "asking-session", worktree: w.claim.worktree };
+      const paused = { ...w.claim.state, stage: "paused" as const, plan: plan as never, question: question(kind), askingStage: stage, resumeSession };
+      const state = transition(paused, { type: "answered", answer: "why not the second?", questionId: 1 }).state;
+      const S = session === null ? null : { ...resumeSession, harness: session.harness };
+      const c: Claim = { ...w.claim, state: { ...state, resumeSession: S, conversation: { ...state.conversation!, retried } } };
+      await writeClaim(w.paths, c);
+      return { ...w, c, S };
+    }
+    const prompts = (w: Awaited<ReturnType<typeof turn>>, stage: string) =>
+      readdirSync(w.paths.runs).filter((d) => d.startsWith(`7-${stage}-`)).sort().map((d) => readFileSync(join(w.paths.runs, d, "prompt.md"), "utf8"));
+    const toWaiting = (paths: ReturnType<typeof statePaths>) =>
+      readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown> }))
+        .find((e) => e.kind === "chain.transition" && e.payload.to === "waiting")?.payload;
+
+    for (const { stage, model, kind } of STAGES) {
+      it(`postpones the ${stage} turn to the reset and runs it again in the asking session`, async () => {
+        const w = await turn(stage, model, kind, [SESSION, DECIDED]);
+        expect(w.c.state.conversation).toBeTruthy();
+        let r = await step(w.deps, w.c);
+        expect(w.adapter.ran).toEqual([`${stage}:${model}`]);
+        expect(r.status).toBe("waiting");
+        expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: stage, postponedUntil: UNTIL, conversation: { retried: false } });
+        expect(r.claim.state.resumeSession).toEqual(w.S);
+        expect((await readClaim(w.paths, 7))!.state.resumeSession).toEqual(w.S);
+        expect(toWaiting(w.paths)).toMatchObject({ quota: true });
+
+        w.setNow("2026-10-29T05:00:00Z");
+        r = await step(w.deps, r.claim);
+        expect(w.adapter.ran).toHaveLength(1);
+
+        w.setNow("2026-10-29T07:11:00Z");
+        for (let i = 0; i < 3 && w.adapter.ran.length < 2; i++) r = await step(w.deps, r.claim);
+        expect(w.adapter.ran).toEqual([`${stage}:${model}`, `${stage}:${model}`]);
+        expect(w.adapter.resumes).toEqual(["asking-session", "asking-session"]);
+        const last = prompts(w, stage).at(-1)!;
+        expect(last).toContain("why not the second?");
+        expect(last).toContain("This is a conversation turn");
+        expect(last).not.toContain("stopped by a usage limit");
+        expect(r.claim.state).toMatchObject({ decision: "Use the second.", resumeSession: null });
+        expect(r.claim.state.conversation ?? null).toBeNull();
+      }, 60_000);
+    }
+
+    for (const [name, session] of [["without a session", null], ["with another harness's session", { harness: "pi" as const }]] as const) {
+      it(`postpones a fresh retried turn ${name} instead of settling it`, async () => {
+        const w = await turn("plan", "claude-fable-5-2", "product", [SESSION, DECIDED], session, true);
+        let r = await step(w.deps, w.c);
+        expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: UNTIL, conversation: { retried: true } });
+        expect(r.claim.state.resumeSession).toEqual(w.S);
+        w.setNow("2026-10-29T07:11:00Z");
+        for (let i = 0; i < 3 && w.adapter.ran.length < 2; i++) r = await step(w.deps, r.claim);
+        expect(w.adapter.resumes).toEqual([undefined, undefined]);
+        const last = prompts(w, "plan").at(-1)!;
+        expect(last).toContain("Which layout?");
+        expect(last).toContain("why not the second?");
+        expect(r.claim.state).toMatchObject({ decision: "Use the second." });
+      }, 60_000);
+    }
+  });
+
   describe("an answered resume that meets a limit (issue #467)", () => {
     const SETTLED = { conversation: "settled", decision: "The maintainer replied done.", findings: [] };
     const CAP: Question = { kind: "capability", question: "Can you renew the SSO login?", options: [{ label: "done", cost: "a login" }], recommendation: "done" };
@@ -569,6 +821,86 @@ describe("driver: quota (spec 013)", () => {
       await expect(step(refused.deps, claim2)).rejects.toMatchObject({ code: "ENOSPC" });
       expect(refused.adapter.resumes).toEqual([undefined]);
       expect((await readClaim(refused.paths, 7))?.state.resumeSession).toEqual(asking(refused.claim.worktree, "pi"));
+    }, 60_000);
+  });
+
+  describe("a limit never fails a stage (spec 344 AC-3 to AC-5)", () => {
+    const CHATGPT = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
+    const spent = { attempt: 2, rescues: 1, specRescues: 1, replans: 1, specRevisions: 1, chainFailures: { count: 2, last: "boom" } };
+    const NOW = "2026-10-29T02:58:53Z";
+    const RESET = "2026-10-29T07:10:00.000Z";
+
+    it.each([
+      ["no fallback", "claude-sonnet-5-5", { rescueRun: false }, true, RESET],
+      ["over the cost cap", "claude-sonnet-5-5", { rescueRun: false }, false, new Date(NOW).toISOString()],
+      ["a rescue", "claude-fable-5-2", { rescueRun: true }, false, RESET],
+    ])("postpones a limited primary run and spends nothing: %s", async (_name, model, patch, noFallback, until) => {
+      const w = await world({ [model]: [SESSION] }, NOW);
+      if (noFallback) delete w.deps.stages.implement.fallback;
+      w.deps.cfg = { ...w.deps.cfg, retry_cost_limit_usd: 0.1, rescue_model: "claude-fable-5-2" };
+      const c = at(w.claim, { stage: "implement", ...spent, ...patch });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.adapter.ran).toEqual([`implement:${model}`]);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "implement", postponedUntil: until, history: c.state.history, ...spent, ...patch });
+    }, 60_000);
+
+    it("waits 15 minutes over the cost cap when the book holds no covering limit", async () => {
+      const w = await world({ "claude-sonnet-5-5": [SESSION] }, NOW);
+      w.deps.cfg = { ...w.deps.cfg, retry_cost_limit_usd: 0.1 };
+      w.deps.adapterFor = () => ({ ...w.adapter, quotaHarness: "fake" as const });
+      const c = at(w.claim, { stage: "implement" });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T03:13:53.000Z" });
+    }, 60_000);
+
+    it("postpones when the in-run fallback meets ChatGPT's limit, records pi:openai once and keeps the commits", async () => {
+      const w = await world({ "claude-sonnet-5-5": [SESSION], "openai/gpt-6.1-sol": [CHATGPT] }, NOW);
+      const build = w.adapter.buildCommand;
+      let commits = 0;
+      w.adapter.buildCommand = (run) => { if (commits++ === 0) commitIn(run.worktree, { "a.txt": "partial\n" }, "partial"); return build(run); };
+      const pi = { ...w.adapter, quotaHarness: "pi" as const, judge: (...args: Parameters<Adapter["judge"]>) => ({ ...w.adapter.judge(...args), ...piAdapter.judge([{ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: CHATGPT } }, { type: "agent_end" }], 0, false) }) };
+      w.deps.adapterFor = (harness) => harness === "pi" ? pi : w.adapter;
+      const c = at(w.claim, { stage: "implement", ...spent });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.adapter.ran).toEqual(["implement:claude-sonnet-5-5", "implement:openai/gpt-6.1-sol"]);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: RESET, ...spent });
+      const kept = head(w.claim.worktree);
+      expect((await readClaim(w.paths, 7))!.state.heldWork).toEqual([{ branch: "issue-7", head: kept, carried: CHATGPT }]);
+      expect(w.logs.filter((l) => l.kind === "held-work")).toHaveLength(1);
+      expect(w.logs.filter((l) => l.kind === "quota-limit" && l.key === "pi:openai")).toHaveLength(1);
+      const events = readdirSync(w.paths.events).flatMap((f) => readFileSync(join(w.paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; payload: { key?: string } }));
+      expect(events.filter((e) => e.kind === "quota.limit" && e.payload.key === "pi:openai")).toHaveLength(1);
+      // After the reset the next run starts from the held head.
+      w.setNow("2026-10-29T07:11:00Z");
+      let next = r;
+      for (let i = 0; i < 2; i++) next = await step(w.deps, next.claim);
+      expect(w.adapter.ran).toHaveLength(3);
+      expect(w.logs.filter((l) => l.kind === "recovered-commits")).toEqual([]);
+    }, 60_000);
+
+    it("postpones a fallback the launch decision chose, and keeps no hold without commits", async () => {
+      const w = await world({ "openai/gpt-6.1-sol": [CHATGPT] }, NOW);
+      await observeRun(w.paths, { run_id: "x", issue: 9, stage: "implement", attempt: 1, outcome: "failed", harness: "claude", model: "claude-sonnet-5-5", cost_usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: NOW, ended_at: NOW, events_path: "" },
+        { outcome: "failed", reason: SESSION, apiErrorStatus: 429, finalText: null }, new Date(NOW));
+      const c = at(w.claim, { stage: "implement", ...spent });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.adapter.ran).toEqual(["implement:openai/gpt-6.1-sol"]);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: RESET, heldWork: [], ...spent });
+    }, 60_000);
+
+    it("launches an Astra stage under a Fable limit on Opus, not Sol, once ChatGPT is limited", async () => {
+      const w = await world({ "claude-fable-5-2": [FABLE], "openai/gpt-6.3-astra": [CHATGPT], "claude-opus-5-5": [plan] }, "2026-10-29T07:15:00Z");
+      const c = at(w.claim, { stage: "plan" });
+      await writeClaim(w.paths, c);
+      const waiting = await step(w.deps, c);
+      expect(waiting.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T07:15:00.000Z" });
+      const done = await step(w.deps, at(waiting.claim, { stage: "plan", postponedUntil: null }));
+      expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:openai/gpt-6.3-astra", "plan:claude-opus-5-5"]);
+      expect(done.claim.state.stage).toBe("implement");
     }, 60_000);
   });
 
@@ -883,28 +1215,130 @@ describe("driver: quota (spec 013)", () => {
     expect(w.logs.find((l) => l.kind === "quota-fallback")).toMatchObject({ from: "claude-fable-5-2", to: "openai/gpt-6.3-astra" });
   }, 60_000);
 
-  it("defers a strong stage to the window's end once, then runs it (AC-8)", async () => {
-    const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+  // Spec 289: one capacity sample ($22) and unequal plan costs (highest $6, median $4); $17.50 spent in the live window.
+  // The old rule (two samples, median estimate) would have launched: 17.50 + 4 <= 22.
+  async function lowSampleWorld(answers: Record<string, unknown[]> = { "claude-fable-5-2": [plan], "openai/gpt-6.3-astra": [plan] }) {
+    const w = await world(answers, "2026-10-29T03:00:00Z");
     const u = (over: Record<string, unknown>) => ({
       run_id: `u${Math.random()}`, issue: 1, stage: "plan", attempt: 1, outcome: "ok" as const, harness: "claude" as const, model: "claude-fable-5-2", cost_usd: 4, input_tokens: 0, output_tokens: 0,
       cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: "", ended_at: "", events_path: "", ...over,
     });
     const okJ = { outcome: "ok" as const, reason: null, apiErrorStatus: null, finalText: null };
-    for (const [start, reset] of [["2026-10-28T12:00:00Z", "6pm"], ["2026-10-28T18:00:00Z", "12am"]]) {
-      for (let i = 0; i < 5; i++) await observeRun(w.paths, u({ started_at: start }), okJ, new Date(start));
-      await observeRun(w.paths, u({ outcome: "failed", cost_usd: 0, started_at: start }), { outcome: "failed", reason: `You've hit your session limit · resets ${reset} (UTC)`, apiErrorStatus: 429, finalText: null }, new Date(start));
+    const start = "2026-10-28T18:00:00Z";
+    for (const cost of [4, 4, 4, 4, 6]) await observeRun(w.paths, u({ cost_usd: cost, started_at: start }), okJ, new Date(start));
+    await observeRun(w.paths, u({ outcome: "failed", cost_usd: 0, started_at: start }), { outcome: "failed", reason: "You've hit your session limit · resets 12am (UTC)", apiErrorStatus: 429, finalText: null }, new Date(start));
+    const live = "2026-10-29T00:01:00Z";
+    for (const cost of [4, 4, 4, 4, 1.5]) await observeRun(w.paths, u({ cost_usd: cost, started_at: live }), okJ, new Date(live));
+    return w;
+  }
+  const quotaDeferred = (paths: ReturnType<typeof statePaths>) =>
+    readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown>; issue?: number })).filter((e) => e.kind === "quota.deferred");
+
+  const readQuota = (paths: ReturnType<typeof statePaths>) => JSON.parse(readFileSync(paths.quota, "utf8"));
+
+  it("runs a strong stage the plan would defer on its fallback, without waiting (spec 306 AC-1, AC-5)", async () => {
+    const w = await lowSampleWorld();
+    const c = at(w.claim, { stage: "plan" });
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.adapter.ran).toEqual(["plan:openai/gpt-6.3-astra"]);
+    expect(r.claim.state.stage).toBe("implement");
+    expect(w.logs.filter((l) => l.kind === "quota-fallback")).toEqual([{ kind: "quota-fallback", issue: 7, stage: "plan", from: "claude-fable-5-2", to: "openai/gpt-6.3-astra", key: "claude", cause: "window", estimate: 6, in_flight: 0, spent: 17.5, capacity: 22 }]);
+    expect(w.logs.find((l) => l.kind === "stage")).toMatchObject({ fallback: "openai/gpt-6.3-astra", run_id: expect.stringMatching(/-fallback$/) });
+    expect(w.logs.find((l) => l.kind === "quota-defer")).toBeUndefined();
+    expect(quotaDeferred(w.paths)).toHaveLength(0);
+    const book = readQuota(w.paths);
+    expect(book.window.deferred).toBeUndefined();
+    expect(book.window.spent_usd).toBe(17.5);
+    expect(book.in_flight).toEqual({});
+  }, 60_000);
+
+  it("waits for the window's end, not the backoff, after a wrong-kind fallback (spec 306 AC-4)", async () => {
+    const w = await lowSampleWorld();
+    const c = at(w.claim, { stage: "plan", fallbackWrongKind: true });
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.adapter.ran).toEqual([]);
+    expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T05:01:00.000Z" });
+    expect(w.logs.find((l) => l.kind === "quota-defer")).toMatchObject({ issue: 7, stage: "plan", until: "2026-10-29T05:01:00.000Z" });
+    expect(quotaDeferred(w.paths)).toHaveLength(1);
+    expect(readQuota(w.paths).window.deferred).toEqual(["issue:7|plan"]);
+  }, 60_000);
+
+  it.each([
+    ["runs Sol at the next tick", [plan], "implement"],
+    ["waits when Sol is limited too", ["429"], "waiting"],
+  ])("postpones a routed Astra run cut on Astra to now, then %s (spec 306 AC-5)", async (_n, sol, stage) => {
+    const now = "2026-10-29T03:00:00.000Z";
+    const w = await lowSampleWorld({ "openai/gpt-6.3-astra": ["429"], "openai/gpt-6.1-sol": sol });
+    if (stage === "waiting") {
+      // Sol is limited before the next launch: by a limit of its own, as a run of another chain would leave it.
+      await observeRun(w.paths, {
+        run_id: "s", issue: 9, stage: "review", attempt: 1, outcome: "failed", harness: "pi", model: "openai/gpt-6.1-sol", cost_usd: 0, input_tokens: 0, output_tokens: 0,
+        cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: now, ended_at: now, events_path: "",
+      }, { outcome: "failed", reason: "429", apiErrorStatus: 429, finalText: null }, new Date(now));
     }
-    for (let i = 0; i < 5; i++) await observeRun(w.paths, u({ started_at: "2026-10-29T00:01:00Z" }), okJ, new Date("2026-10-29T00:01:00Z"));
+    const c = at(w.claim, { stage: "plan" });
+    await writeClaim(w.paths, c);
+    const cut = await step(w.deps, c);
+    expect(cut.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: now, attempt: 1, rescues: 0 });
+    const next = await step(w.deps, at(cut.claim, { stage: "plan", postponedUntil: null }));
+    expect(next.claim.state.stage).toBe(stage);
+    if (stage === "implement") expect(w.adapter.ran).toEqual(["plan:openai/gpt-6.3-astra", "plan:openai/gpt-6.1-sol"]);
+    else {
+      // Sol's backoff (03:15Z) lifts before Astra's and the window's end.
+      expect(w.adapter.ran).toEqual(["plan:openai/gpt-6.3-astra"]);
+      expect(next.claim.state.postponedUntil).toBe("2026-10-29T03:15:00.000Z");
+    }
+  }, 60_000);
+
+  it("postpones a routed run cut under a Fable limit to now, not to Fable's reset (spec 306 AC-5)", async () => {
+    const now = "2026-10-29T03:00:00.000Z";
+    const w = await lowSampleWorld({ "openai/gpt-6.1-sol": ["429"] });
+    w.deps.stages.plan.fallback = "openai/gpt-6.1-sol";
+    const book = readQuota(w.paths);
+    book.limits["claude:fable"] = { key: "claude:fable", scope: "model", resets_at: "2026-11-03T00:00:00.000Z", source: "stated", reason: "r", hit_at: now, run_id: "f" };
+    book.costs["plan|claude-opus-5-5"] = [6];
+    writeFileSync(w.paths.quota, JSON.stringify(book));
+    const c = at(w.claim, { stage: "plan" });
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.adapter.ran).toEqual(["plan:openai/gpt-6.1-sol"]);
+    expect(w.logs.find((l) => l.kind === "quota-fallback")).toMatchObject({ cause: "window", key: "claude" });
+    expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: now });
+  }, 60_000);
+
+  it("defers a strong stage without a fallback to the window's end once, against one sample and the highest recent cost, then runs it (AC-8, spec 289; spec 306 AC-3)", async () => {
+    const w = await lowSampleWorld();
+    delete w.deps.stages.plan.fallback;
+    expect(JSON.parse(readFileSync(w.paths.quota, "utf8")).capacity).toEqual([22]);
     const c = at(w.claim, { stage: "plan" });
     await writeClaim(w.paths, c);
     let r = await step(w.deps, c);
     expect(w.adapter.ran).toEqual([]);
     expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T05:01:00.000Z" });
-    expect(w.logs.find((l) => l.kind === "quota-defer")).toMatchObject({ issue: 7, stage: "plan", estimate: 4, spent: 20, capacity: 20, until: "2026-10-29T05:01:00.000Z" });
+    expect(w.logs.find((l) => l.kind === "quota-defer")).toMatchObject({ issue: 7, stage: "plan", estimate: 6, spent: 17.5, in_flight: 0, capacity: 22, until: "2026-10-29T05:01:00.000Z" });
+    const q = quotaDeferred(w.paths);
+    expect(q).toHaveLength(1);
+    expect(q[0]).toMatchObject({ issue: 7, payload: { cause: "window", stage: "plan", model: "claude-fable-5-2", key: "claude", scope: "session", estimate: 6, spent: 17.5, in_flight: 0, capacity: 22 } });
+    expect(Object.keys(q[0].payload).sort()).toEqual(["capacity", "cause", "estimate", "in_flight", "key", "model", "resets_at", "scope", "spent", "stage"]);
     // Started again before the end (a restart), it is not deferred a second time in the same window.
     r = await step(w.deps, at(r.claim, { stage: "plan", postponedUntil: null }));
     expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
     expect(r.claim.state.stage).toBe("implement");
+    expect(quotaDeferred(w.paths)).toHaveLength(1);
+  }, 60_000);
+
+  it("launches the same defer-worthy stage when quota.plan_windows is off (spec 289 AC-4)", async () => {
+    const w = await lowSampleWorld();
+    await w.deps.parameters!.setParameter("quota.plan_windows", false, "maintainer");
+    const c = at(w.claim, { stage: "plan" });
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+    expect(r.claim.state.stage).toBe("implement");
+    expect(w.logs.find((l) => l.kind === "quota-defer")).toBeUndefined();
+    expect(quotaDeferred(w.paths)).toHaveLength(0);
   }, 60_000);
 
   it("waits instead when the model-limit fallback parameter is off (AC-9)", async () => {
@@ -994,6 +1428,135 @@ describe("driver: questions (spec 006 AC-12, AC-13, AC-17)", () => {
     expect(input.answered_questions).toBe(["#701 (capability, protected change): Question: Q701? Answer: correct it", "#705 (product): Question: Q705? Answer: p"].join("\n"));
     expect(input.reported_actions).toBe("#703 (capability, answered 2026-10-20T02:00:00Z): Question: Q703? Answer: reclaim space");
   }, 60_000);
+
+  describe("answers inherited through the filer's rewrites (spec 331)", () => {
+    const T1 = "2026-11-01T00:00:00Z";
+    const T2 = "2026-11-02T00:00:00Z";
+    const rw = (from: number, to: number, at = T1, extra: Record<string, unknown> = {}) => ({ ref: `issue:${from}`, outcome: "rewrite", issue: to, at, ...extra });
+    const chain = [rw(103, 200), rw(200, 7, T2)];
+    /** Raw lines: some cases need values `appendQuestionLog` would refuse. */
+    const entry = (issue: number, id: number, over: Record<string, unknown> = {}) => ({
+      issue, at: "2026-10-20T00:00:00Z", event: "answered", asking_stage: "plan", question_comment_id: id, reply_comment_id: id + 1,
+      answer: `A${id}`, question: { ...Q, kind: "technical", question: `Q${id}?` }, ...over,
+    });
+    const writeLines = (path: string, rows: unknown[]) => {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, rows.map((r) => (typeof r === "string" ? r : JSON.stringify(r)) + "\n").join(""));
+    };
+    const triageRows = (rows: Record<string, unknown>[]) => rows.map((r) => ({ reason: "r", run_id: "x", ...r }));
+    const checked = async (log: unknown[] | null, triage: unknown[] | null, prepare: (paths: ReturnType<typeof statePaths>) => void = () => {}) => {
+      const t = await setup(() => ({ "question-check": [{ verdict: "send", reasoning: "x" }] }));
+      if (log) writeLines(t.paths.questionsLog, log);
+      if (triage) writeLines(t.paths.findingsTriage, triage);
+      prepare(t.paths);
+      const c = at(t.claim, { stage: "question-check", question: Q, askingStage: "plan" });
+      await writeClaim(t.paths, c);
+      const r = await step(t.deps, c);
+      const input = inputOf(t.paths, "7-question-check-");
+      const prompt = readFileSync(join(t.paths.runs, readdirSync(t.paths.runs).find((d) => d.startsWith("7-question-check-"))!, "prompt.md"), "utf8");
+      return { ...t, input, prompt, state: r.claim.state };
+    };
+
+    it("lists direct and transitive predecessors' answers in log order, split, with provenance, and copies nothing (AC-1, AC-3, AC-5)", async () => {
+      const via103 = "(asked on #103; rewritten as #200, then as #7)";
+      const via200 = "(asked on #200; rewritten as #7)";
+      const log = [
+        entry(103, 101, { at: T1, answer: "Lo\ncal", question: { ...Q, kind: "technical", question: "Where\n?" } }),
+        entry(7, 301),
+        entry(200, 201, { at: T2, question: { ...Q, kind: "product", question: "Q201?" } }),
+        entry(200, 202, { question: { ...Q, kind: "capability", question: "Access?" }, answer: "Done" }),
+        entry(103, 102, { question: undefined }),
+        entry(103, 104, { question: { ...Q, kind: "capability", question: "Q104?", protected_change: true } }),
+        entry(103, 105, { question: { ...Q, kind: "capability", question: "Q105?" } }),
+        entry(7, 302, { at: "2026-12-01T00:00:00Z", question: { ...Q, kind: "capability", question: "Q302?" } }),
+        entry(7, 303, { at: "not a time" }),
+      ];
+      const triage = triageRows(chain);
+      const t = await checked(log, triage);
+      const answered = [
+        `#101 (technical) ${via103}: Question: Where ? Answer: Lo cal`,
+        "#301 (technical): Question: Q301? Answer: A301",
+        `#201 (product) ${via200}: Question: Q201? Answer: A201`,
+        `#102 (unknown) ${via103}: Question: (not logged) Answer: A102`,
+        `#104 (capability, protected change) ${via103}: Question: Q104? Answer: A104`,
+        "#303 (technical): Question: Q303? Answer: A303",
+      ].join("\n");
+      const reported = [
+        `#202 (capability, answered 2026-10-20T00:00:00Z) ${via200}: Question: Access? Answer: Done`,
+        `#105 (capability, answered 2026-10-20T00:00:00Z) ${via103}: Question: Q105? Answer: A105`,
+        "#302 (capability, answered 2026-12-01T00:00:00Z): Question: Q302? Answer: A302",
+      ].join("\n");
+      expect(t.input.answered_questions).toBe(answered);
+      expect(t.input.reported_actions).toBe(reported);
+      expect(t.prompt).toContain(answered);
+      expect(t.prompt).toContain(reported);
+      const after = readFileSync(t.paths.questionsLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      expect(after.filter((e) => e.event === "answered")).toEqual(JSON.parse(JSON.stringify(log)));
+      expect(after.slice(log.length).every((e) => e.issue === 7)).toBe(true);
+      expect(readFileSync(t.paths.findingsTriage, "utf8")).toBe(triage.map((r) => JSON.stringify(r) + "\n").join(""));
+      expect(t.state).toMatchObject({ answer: null, answerQuestionId: null, answerQuestionIds: [], recordIds: [] });
+    }, 60_000);
+
+    it("excludes late, untimed, unrelated, successor and unanswered entries (AC-1, AC-2)", async () => {
+      const late = "2026-11-01T00:00:01Z";
+      const log = [
+        entry(103, 101, { at: late }),
+        entry(103, 102, { at: "not a time" }),
+        entry(200, 201, { at: "2026-11-02T00:00:01Z" }),
+        entry(8, 801),
+        entry(9, 901),
+        entry(103, 103, { event: "sent" }),
+        entry(300, 3001),
+        entry(400, 4001),
+        entry(200, 202, { at: late }),
+      ];
+      // #9 is a successor of #7; #300 was rewritten at a time that does not parse.
+      const t = await checked(log, triageRows([...chain, rw(7, 9), rw(300, 7, "nope")]));
+      expect(t.input.answered_questions).toBe("#202 (technical) (asked on #200; rewritten as #7): Question: Q202? Answer: A202");
+      expect(t.input.reported_actions).toBe("(none)");
+    }, 60_000);
+
+    it.each<[string, unknown[]]>([
+      ["non-rewrite outcomes", ["retry", "close", "escalate", "file", "defer"].map((outcome) => ({ ...rw(103, 7), outcome }))],
+      ["a failed row", [rw(103, 7, T1, { failed: true })]],
+      ["a malformed ref", [{ ...rw(103, 7), ref: "finding:103" }, { ...rw(103, 7), ref: "issue:x" }]],
+      ["a malformed issue number", [{ ...rw(103, 7), issue: "7" }]],
+      ["a self-rewrite", [rw(7, 7)]],
+      ["ambiguous successors", [rw(103, 7), rw(103, 8)]],
+      ["a cycle", [rw(103, 7), rw(7, 103)]],
+      ["torn and non-object lines", ['{"ref":"issue:103","outcome":"rewr', "null", "[1]"]],
+    ])("inherits nothing through %s (AC-2)", async (_name, rows) => {
+      const t = await checked([entry(103, 101), entry(7, 301)], rows);
+      expect(t.input.answered_questions).toBe("#301 (technical): Question: Q301? Answer: A301");
+      expect(t.input.reported_actions).toBe("(none)");
+    }, 60_000);
+
+    it("keeps the issue's own answers when the triage file is missing or unreadable (AC-2)", async () => {
+      const log = [entry(103, 101), entry(7, 301)];
+      for (const prepare of [() => {}, (p: ReturnType<typeof statePaths>) => { mkdirSync(p.findingsTriage, { recursive: true }); }]) {
+        const t = await checked(log, null, prepare);
+        expect(t.input.answered_questions).toBe("#301 (technical): Question: Q301? Answer: A301");
+        expect(t.input.reported_actions).toBe("(none)");
+      }
+    }, 120_000);
+
+    it("gives two empty lists with no questions log, and fails on one it cannot read (AC-2)", async () => {
+      const t = await checked(null, triageRows(chain));
+      expect(t.input.answered_questions).toBe("(none)");
+      expect(t.input.reported_actions).toBe("(none)");
+      await expect(checked(null, triageRows(chain), (p) => { mkdirSync(p.questionsLog, { recursive: true }); })).rejects.toThrow(/EISDIR/);
+    }, 120_000);
+
+    it("leaves a predecessor's answer out of a plan's earlier_answers (AC-5)", async () => {
+      const t = await setup(() => ({ plan: [] }));
+      writeLines(t.paths.questionsLog, [entry(103, 101)]);
+      writeLines(t.paths.findingsTriage, triageRows(chain));
+      const c = at(t.claim, { stage: "plan" });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(inputOf(t.paths, "7-plan-").earlier_answers).toBeUndefined();
+    }, 60_000);
+  });
 
   it("logs a follow-up as asked when it pauses without the check (T-minor 5)", async () => {
     const fu = { ...Q, follow_up: true, reply_quote: "Which store do you mean?" };
@@ -1764,6 +2327,24 @@ describe("driver: a stage that asks a question keeps its work (spec 011)", () =>
       expect(text).toContain("This chain's plan is new; read the earlier work as reference where the plan covers the same ground.");
     }, 60_000);
 
+    it("spec 284 AC-3: the pointer is followed by the dropped entries newest first and the closing line; a kept hold names none", async () => {
+      const t = await setup(() => ({ spec: [] }));
+      const d = (head: string, prs: number[], patch: string | null, at: string) => ({ branch: "spec-7", head, prs, patch, at });
+      const c = at(t.claim, { stage: "spec", track: "spec", specMode: "write", closedWork: [{ pr: 4, branch: "spec-7", head: "3".repeat(40), patch: null, at: "2026-11-20T10:00:00.000Z" }],
+        droppedWork: [d("1".repeat(40), [5, 6], "/p/a.patch", "2026-12-01T00:00:00.000Z"), d("2".repeat(40), [], null, "2026-12-02T00:00:00.000Z"), { ...d("9".repeat(40), [8], "/p/z", "2026-12-03T00:00:00.000Z"), branch: "design-7" }] });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      const text = inputOf(t.paths, "7-spec-").held_work!;
+      const parts = text.split("\n\n");
+      expect(parts[0]).toContain("The earlier chain's PR #4 (spec-7 at ");
+      expect(parts[1].split("\n")).toEqual([
+        `An earlier run left spec-7 at ${"2".repeat(40)} on origin, and the scheduler's cleanup dropped it on 2026-12-02T00:00:00.000Z. No patch of it was saved.`,
+        `An earlier run left spec-7 at ${"1".repeat(40)} on origin, and the scheduler's cleanup dropped it on 2026-12-01T00:00:00.000Z. It closed PR #5, #6 from it; the commits stay on origin at refs/pull/5/head, refs/pull/6/head. Its commits are saved as a patch at /p/a.patch on this machine.`,
+      ]);
+      expect(parts[2]).toBe("This is work of this issue that no run was told to continue: a failed attempt's, or a chain that was abandoned. The history and the issue's comments say what failed. Read it, check it against the issue, its parent design and main as it is now, and reuse what holds instead of writing it again.");
+      expect(text).not.toContain("design-7");
+    }, 60_000);
+
     it("a stage with a PR bound gets no pointer (AC-4)", async () => {
       const state: { pair?: ReturnType<typeof repoPair> } = {};
       const t = await setup(() => ({ fix: [] }), prRoutes(state), (p, wt) => {
@@ -1858,7 +2439,13 @@ describe("driver: a stage that asks a question keeps its work (spec 011)", () =>
       const logs = logsOf(t.deps);
       const c = specState(t, { heldWork: [{ branch: "spec-7", head: store.k, pr: 9 }], closedWork: [closed(store.k)] });
       await writeClaim(t.paths, c);
+      const pushedHead = originHead(state.pair!, "spec-7");
       const r = await step(t.deps, c);
+      // Spec 284 AC-1: the drop beside a kept hold is recorded in the claim and the ledger, and the stage is not told of it.
+      const recorded = [{ branch: "spec-7", head: pushedHead, prs: [12], patch: expect.stringContaining("stale-branch") }];
+      expect((await readClaim(t.paths, 7))!.state.droppedWork).toMatchObject(recorded);
+      expect((await readLedger(t.paths, 7))!.droppedWork).toMatchObject(recorded);
+      expect(inputOf(t.paths, "7-spec-").held_work).not.toContain("An earlier run left");
       expect(head(t.claim.worktree)).toBe(store.k);
       expect(branchIn(t.claim.worktree)).toBe("spec-7");
       expect(originHas(state.pair!, "spec-7")).toBe(false);
@@ -2351,7 +2938,8 @@ describe("driver: a rebase respects merged main (spec 024)", () => {
     const [input] = fixInputs(paths);
     expect(input).toMatch(/^Bring this branch up to date with origin\/main/);
     expect(input).not.toMatch(/rebase this branch|rebase onto/i);
-    expect(input).toMatch(/merge origin\/main into it rather than rebasing/);
+    expect(input).toContain("merge origin/main into this branch, resolve the conflicts in the merge commit, and push with a plain `git push`.");
+    expect(input).toContain("Do not rebase, whether or not the branch already holds a merge of main");
     expect(r.claim.state).toMatchObject({ stage: "verify", fixes: 0, conflictRounds: 1, conflictPending: false });
     expect((await steps(deps, r.claim, 2)).state.stage).toBe("merge");
     expect(adapter.ran).toEqual(["fix:claude-sonnet-5-5", "review:claude-opus-5-5"]);

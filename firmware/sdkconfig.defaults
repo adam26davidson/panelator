@@ -63,7 +63,12 @@ CONFIG_ESP_WIFI_RX_BA_WIN=6
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=6
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+# Plain malloc() goes to PSRAM first and to internal RAM only when PSRAM refuses (spec 294 AC-3). With 4096 here every
+# small allocation of lwIP, the portal's servers and the rest took internal RAM until none was left (19 bytes free with
+# the portal up), and the WiFi driver's own requests for internal RAM (128 to 336 bytes) were refused, so the access
+# point never answered a client. What must be internal asks for it by capability (the WiFi driver, DMA, task stacks, the
+# relay's frame buffers, the panel's buffers), and none of it depends on this threshold.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
 # The AES and SHA accelerators move data by DMA and take bounce buffers and descriptors from internal DMA memory on
 # each operation; with eight live layers about 13 KiB of internal RAM is left, those allocations failed ("esp-aes:
 # Failed to allocate memory", certificate checks failing) and the relay could not hold a connection (spec 191 AC-10).

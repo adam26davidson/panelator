@@ -3,22 +3,23 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TelegramClient } from "../src/telegram/client.ts";
 import { telegramChannel } from "../src/telegram/channel.ts";
-import { initialChainState } from "../src/chain/machine.ts";
 import { listPaused, writePaused } from "../src/state/paused.ts";
-import { writeClaim } from "../src/state/claims.ts";
+import { readClaim } from "../src/state/claims.ts";
 import { fakeTelegram } from "./helpers/fake-telegram.ts";
-import { ME, comment, readyClaim, record, routes, setup, settled, waitFor, waiting, type Drive } from "./helpers/loop-harness.ts";
+import { ME, comment, prClaim, readyClaim, record, routes, setup, settled, waitFor, waiting, type Drive } from "./helpers/loop-harness.ts";
 
 // Spec 199: a drive's end wakes the loop only when an answered question waits for a running slot.
 describe("wake on a drive's end (spec 199)", () => {
   it("AC-5: a chain that stays pending with Telegram present lets the loop sleep poll_interval_s", async () => {
-    let drives = 0;
-    const drive: Drive = async (_d, claim) => { drives++; return claim; };
-    const t = await setup(routes([]), 1, drive);
+    const inProgress = {
+      method: "GET", path: /^\/repos\/o\/r\/commits\/[0-9a-f]+\/check-runs$/,
+      reply: () => ({ body: { total_count: 1, check_runs: [{ id: 1, name: "test", status: "in_progress", conclusion: null }] } }),
+    };
+    const t = await setup([inProgress, ...routes([])], 1);
     const server = await fakeTelegram();
     try {
       t.deps.telegram = telegramChannel(new TelegramClient("secret", 42, server.url));
-      await readyClaim(t, 3);
+      const { pr } = await prClaim(t, 3);
       const { s, deps } = t;
       let ticks = 0;
       const realTick = s.tick.bind(s);
@@ -27,7 +28,9 @@ describe("wake on a drive's end (spec 199)", () => {
       deps.sleep = async (ms) => { if (!sleeps.length) sleeps.push({ ms, ticks, active: s.active }); s.stop("test"); };
       await s.run();
       expect(sleeps).toEqual([{ ms: deps.cfg.poll_interval_s * 1000, ticks: 1, active: 0 }]);
-      expect(drives).toBe(1);
+      expect(t.gh.calls.filter((c) => c.url.startsWith(`/repos/o/r/commits/${pr.head_sha}/check-runs`))).toHaveLength(1);
+      expect((await readClaim(t.paths, 3))?.state).toMatchObject({ stage: "verify", pr, pendingSince: deps.now().toISOString() });
+      expect(t.started).toEqual([]);
     } finally { await server.close(); }
   }, 30_000);
 

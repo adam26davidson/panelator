@@ -189,7 +189,7 @@ is the maintainer's answer to one.
   result with `protected_change: true` and any other verdict, then it
   validates and the field is ignored: the verdict is handled as today. A
   schema test asserts both and that a non-boolean value is rejected.
-- AC-2. **The question that pauses carries the check's word, and only the
+- AC-2. Amended by [303-protected-change-answer-on-capability-issue-and-verify](../303-protected-change-answer-on-capability-issue-and-verify/spec.md) AC-2: the scheduler's own question, asked from verify when a required check never reported, pauses without protected_change whatever the check returns. **The question that pauses carries the check's word, and only the
   check's.** `schemas/scheduler/question.json` gains an optional boolean
   property `protected_change`, and `Question` in
   `tools/scheduler/src/types.ts` the same optional field.
@@ -211,7 +211,7 @@ is the maintainer's answer to one.
   Machine tests assert the three cases; the test "on send, the check's
   question, options and recommendation are what pauses; the asking stage's
   kind stays" keeps passing unchanged.
-- AC-3. **A protected-change answer is a decision, and it is recorded as a
+- AC-3. Amended by [303-protected-change-answer-on-capability-issue-and-verify](../303-protected-change-answer-on-capability-issue-and-verify/spec.md) AC-3: an answer to a question asked from verify is never a protected-change answer; verify starts its window again and nothing is recorded. **A protected-change answer is a decision, and it is recorded as a
   product answer is.** Given a paused protected-change question of kind
   `capability`, `technical` or `product`, when the maintainer answers, then
   the chain treats the answer in every respect as spec 006 AC-18 treats the

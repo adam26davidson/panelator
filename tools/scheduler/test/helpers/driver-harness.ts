@@ -51,15 +51,21 @@ export function scriptedAdapter(results: Record<string, Scripted[]>): Adapter & 
 export interface PrOver { headRef?: string; head?: string | (() => string); body?: string; merged?: boolean; mergeable?: boolean; state?: "open" | "closed"; author?: string }
 /** The login of the App in agents/scheduler.yaml: the author of every PR a stage opens. */
 export const BOT = "panelator-pipeline[bot]";
-export interface RouteOver { openPrs?: { number: number; added: string[] }[]; checks?: unknown[]; mergeable?: boolean; merged?: boolean; issueLabels?: string[]; prHead?: string; headRef?: string; issueBody?: string; prs?: Record<number, PrOver>; replyComments?: Record<number, { author?: string; body: string; lastEditedAt?: string | null; editors?: (string | null)[]; fail?: boolean }> }
+export interface RouteOver { openPrs?: { number: number; added: string[]; author?: string; headRef?: string; fork?: boolean }[]; checks?: unknown[]; mergeable?: boolean; merged?: boolean; issueLabels?: string[]; prHead?: string; headRef?: string; issueBody?: string; prs?: Record<number, PrOver>; replyComments?: Record<number, { author?: string; body: string; lastEditedAt?: string | null; editors?: (string | null)[]; fail?: boolean }>;
+  /** Spec 341: issue 7 stays open after its implementation PR merges (by default GitHub closes it). */ issueLeftOpen?: boolean }
 
 export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
   const labels = [...["validated", "in-progress", "class:product"], ...(over.issueLabels ?? [])].map((name) => ({ name }));
   const prs: Record<number, PrOver> = { 9: { headRef: over.headRef ?? "issue-7", head: over.prHead ?? sha, merged: over.merged, mergeable: over.mergeable }, ...(over.prs ?? {}) };
   const checks = over.checks ?? [{ id: 1, name: "test", status: "completed", conclusion: "success" }];
   let commentId = 5000;
+  // Spec 341: a merged PR from issue-<n> closes the issue, whether it merged before this run (`merged`) or by the PUT below.
+  const implements7 = (n: number) => (prs[n]?.headRef ?? "issue-7").startsWith("issue-");
+  let implMerged = Object.entries(prs).some(([n, p]) => p.merged && implements7(Number(n)));
+  let patchedClosed = false;
+  const issueState = () => (patchedClosed || (implMerged && !over.issueLeftOpen) ? "closed" : "open");
   return [
-    { method: "GET", path: /^\/repos\/o\/r\/issues\/7$/, reply: () => ({ body: { number: 7, title: "Thing", body: over.issueBody ?? "Spec: specs/010-thing/spec.md", labels, updated_at: "2026-10-12T00:00:00Z" } }) },
+    { method: "GET", path: /^\/repos\/o\/r\/issues\/7$/, reply: () => ({ body: { number: 7, title: "Thing", body: over.issueBody ?? "Spec: specs/010-thing/spec.md", labels, state: issueState(), updated_at: "2026-10-12T00:00:00Z" } }) },
     { method: "GET", path: /^\/repos\/o\/r\/issues\/9$/, reply: () => ({ body: { number: 9, title: "PR", body: "", labels: [], updated_at: "2026-10-12T00:00:00Z" } }) },
     { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/(\d+)$/, reply: (m) => (over.replyComments?.[Number(m[1])]?.fail ? { status: 500, body: { message: "boom\nsecond" } } : { body: { id: Number(m[1]), node_id: `C_${m[1]}`, user: { login: "adam26davidson" }, body: "", created_at: "2026-10-20T00:00:00Z" } }) },
     {
@@ -69,7 +75,7 @@ export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
         return { body: { data: { node: { author: { login: c?.author ?? "adam26davidson" }, body: c?.body ?? "", lastEditedAt: c?.lastEditedAt ?? null, userContentEdits: { totalCount: editors.length, nodes: editors.map((e) => ({ editor: e === null ? null : { login: e }, deletedBy: null })) } } } } };
       },
     },
-    { method: "PATCH", path: /^\/repos\/o\/r\/issues\/7$/, reply: () => ({ body: {} }) },
+    { method: "PATCH", path: /^\/repos\/o\/r\/issues\/7$/, reply: (_m, b) => { if ((b as { state?: string }).state === "closed") patchedClosed = true; return { body: {} }; } },
     { method: "POST", path: /^\/repos\/o\/r\/issues\/\d+\/labels$/, reply: () => ({ body: [] }) },
     { method: "DELETE", path: /^\/repos\/o\/r\/issues\/\d+\/labels\/[^/]+$/, reply: () => ({ body: {} }) },
     { method: "POST", path: /^\/repos\/o\/r\/issues\/\d+\/comments$/, reply: () => ({ status: 201, body: { id: ++commentId, created_at: "2026-10-20T10:00:00Z" } }) },
@@ -80,13 +86,13 @@ export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
         return { body: { number: Number(m[1]), user: { login: pr.author ?? BOT }, base: { ref: "main" }, head: { ref: pr.headRef ?? "issue-7", sha: head }, html_url: "u", body: pr.body ?? "", mergeable: pr.mergeable ?? true, mergeable_state: "clean", merged: pr.merged ?? false, state: pr.state ?? (pr.merged ? "closed" : "open") } };
       },
     },
-    { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: (over.openPrs ?? []).map((p) => ({ number: p.number })) }) },
+    { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: (over.openPrs ?? []).map((p) => ({ number: p.number, user: { login: p.author ?? "adam26davidson" }, head: { ref: p.headRef ?? `hand-${p.number}`, repo: { id: p.fork ? 2 : 1 } }, base: { repo: { id: 1 } } })) }) },
     { method: "GET", path: /^\/repos\/o\/r\/pulls\/(\d+)\/files$/, reply: (m) => ({ body: (over.openPrs?.find((p) => p.number === Number(m[1]))?.added ?? []).map((filename) => ({ filename, status: "added" })) }) },
     { method: "PATCH", path: /^\/repos\/o\/r\/pulls\/\d+$/, reply: () => ({ body: {} }) },
     { method: "DELETE", path: /^\/repos\/o\/r\/git\/refs\/heads\/.+$/, reply: () => ({ status: 204, body: null }) },
     { method: "GET", path: /^\/repos\/o\/r\/commits\/[0-9a-f]+\/check-runs$/, reply: () => ({ body: { total_count: checks.length, check_runs: checks } }) },
     { method: "POST", path: /^\/repos\/o\/r\/check-runs\/\d+\/rerequest$/, reply: () => ({ status: 201, body: {} }) },
-    { method: "PUT", path: /^\/repos\/o\/r\/pulls\/\d+\/merge$/, reply: () => ({ body: { merged: true, message: "ok" } }) },
+    { method: "PUT", path: /^\/repos\/o\/r\/pulls\/(\d+)\/merge$/, reply: (m) => { if (implements7(Number(m[1]))) implMerged = true; return { body: { merged: true, message: "ok" } }; } },
   ];
 }
 

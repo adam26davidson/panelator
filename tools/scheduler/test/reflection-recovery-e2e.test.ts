@@ -1,5 +1,5 @@
-import { cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { standingWorld } from "./helpers/e2e-routes.ts";
 import { readAgentState, writeAgentState } from "../src/standing/state.ts";
@@ -79,6 +79,55 @@ describe("recorded reflection agents (spec 028)", () => {
     expect(events(w, "action").some((e) => e.payload.status === "refused")).toBe(true);
     expect(readFileSync(w.paths.findingsQueue, "utf8")).toContain("reflection action refused: set_parameter");
   }, 90_000);
+
+  it("meta's quota fallback that spends its cost bound is settled once, and the next scheduled run covers the period (spec 325)", async () => {
+    const tail = "THE-END-OF-THE-QUESTION";
+    const seen: { dir: string; overview: any }[] = [];
+    const run = (r: ReflectionResult) => (stage: { prompt: string; resultPath: string }) => {
+      const overview = JSON.parse(stage.prompt.split("\n").find((l) => l.startsWith('{"format"'))!);
+      for (const m of overview.manifest) expect(existsSync(m.type === "value" ? m.path : m.directory)).toBe(true);
+      expect(Buffer.byteLength(stage.prompt)).toBeLessThanOrEqual(128 * 1024);
+      seen.push({ dir: dirname(stage.resultPath), overview });
+      return r;
+    };
+    const w = await standingWorld({ "meta-reflection": [run(result([item(0)])), run(result([item(1)]))] });
+    await only(w, "meta-reflection");
+    let judged = 0;
+    const adapter = w.adapter;
+    w.deps.adapterFor = () => ({ ...adapter, judge: (e: unknown[], exit: number | null, t: boolean) => (++judged === 1 ? { outcome: "bounds", reason: "max budget reached", apiErrorStatus: null, finalText: null } : adapter.judge(e, exit, t)) });
+    await appendQuestionLog(w.paths, { issue: 9, at: "2026-10-01T00:00:00.000Z", event: "sent", asking_stage: "spec", question_comment_id: 55 }, `${"Which direction? ".repeat(30)}${tail}`);
+    writeFileSync(w.paths.quota, JSON.stringify({ capacity: [], capacity_rule: 2, seeded: true, backoff: {}, costs: {}, in_flight: {}, window: null,
+      limits: { "claude:fable": { key: "claude:fable", scope: "model", resets_at: "2026-11-05T00:00:00.000Z", source: "stated", reason: "limit", hit_at: "2026-10-31T00:00:00.000Z", run_id: "r" } } }));
+    w.setNow(new Date("2026-11-01T00:00:00Z"));
+    await tick(w);
+    expect(adapter.runs.map((r) => r.model)).toEqual(["claude-opus-5-5"]);
+    expect(seen[0]!.dir).toMatch(/-fallback$/);
+    expect(seen[0]!.overview.canonical_input_path).toBe(join(seen[0]!.dir, "input.json"));
+    expect(seen[0]!.overview.manifest.every((m: any) => (m.path ?? m.directory).startsWith(join(seen[0]!.dir, "evidence")))).toBe(true);
+    expect(JSON.stringify(seen[0]!.overview)).not.toContain(tail);
+    expect(inputOf(w, 0).open_questions[0].question).toContain(tail);
+    expect(w.issues).toEqual([]);
+    const failed = (await readAgentState(w.paths, "meta-reflection"))!;
+    expect(failed).toMatchObject({ failures: 0, failed_runs: 1, last_run: { outcome: "failed" }, reflection: { plan_key: expect.any(String) } });
+    expect(w.notifications).toEqual([expect.objectContaining({ label: "meta-reflection:failed:max budget reached", text: expect.stringContaining("failed without retry") })]);
+    expect(readFileSync(w.paths.findingsQueue, "utf8")).toContain("failed without retry: max budget reached");
+
+    w.setNow(new Date("2026-11-01T01:00:00Z"));
+    await tick(w);
+    expect(adapter.runs).toHaveLength(1);
+
+    w.setNow(new Date(Date.parse(failed.next_run!) + 60_000));
+    await tick(w);
+    expect(adapter.runs).toHaveLength(2);
+    expect(inputOf(w, 1).period.from).toBe(inputOf(w, 0).period.from);
+    expect(events(w, "reflection.plan").map((e) => e.payload.plan_key)).toEqual([failed.reflection!.plan_key]);
+    expect(filed(w)).toHaveLength(1);
+    expect(planIssue(w).body).toContain(tail);
+    const done = (await readAgentState(w.paths, "meta-reflection"))!;
+    expect(done).toMatchObject({ failures: 0, failed_runs: 0, last_run: { outcome: "ok" } });
+    expect(done.reflection).toBeUndefined();
+    expect(w.clears).toEqual([{ issue: 0, gate: "standing", labelPrefix: "meta-reflection:failed:" }, { issue: 0, gate: "infra", label: "meta-reflection:outage" }]);
+  }, 120_000);
 
   it("refuses and queues a level-2 action from delivery reflection", async () => {
     const w = await standingWorld({ "delivery-reflection": [result([], [{ kind: "set_parameter", args: { name: "system_work_share", value: 0.5 }, why: "Propose a reviewed parameter change" }])] });

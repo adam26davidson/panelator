@@ -186,7 +186,7 @@ AC-10 second sentence, AC-13)
   answer (or in `write` mode with it, when the spec is missing), and its spec
   PR must carry the mark; plan runs after it merges.
 
-  **Repeated chain errors.** Given the scheduler's driver fails on a chain
+  **Repeated chain errors.** Amended by [341-done-chain-closes-its-issue](../341-done-chain-closes-its-issue/spec.md) AC-4: the remaining actions of a chain that ends `done` are also work the driver must finish. Given the scheduler's driver fails on a chain
   three times in a row (`MAX_CHAIN_FAILURES`), then the claim is released
   with an issue comment quoting the last error (with no @-mention), one
   finding, a history entry and one notification, and the release is counted
@@ -621,6 +621,8 @@ AC-10 second sentence, AC-13)
   - a spec PR that touches the charter, never merged (AC-22).
 
 ## 4. Chain changes
+
+> Amended by [352-unchanged-head-merge-refusals](../352-unchanged-head-merge-refusals/spec.md) AC-2 to AC-4: the merge / not mergeable row uses a separate bounded wait retaining approvals when the clean rebase leaves the head unchanged, while moving rebases and real conflicts keep their existing route and conflict budget.
 
 > Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-3: a row "spec | `correction`, checks pass" appends the Spec: and Track: correction lines and enters plan with no spec PR.
 

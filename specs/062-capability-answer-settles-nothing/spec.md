@@ -150,7 +150,7 @@ unknown and it is listed as today); a *reported action* is one whose logged
 question has kind `capability`. `oneLine` is the driver's existing
 whitespace-collapsing helper.
 
-- AC-1. Amended by [121-protected-statement-answer-is-recorded](../121-protected-statement-answer-is-recorded/spec.md) AC-5: an answered question the check marked as a protected change is a decision whatever its kind, listed under answered_questions. **The check's input lists decisions and reported actions apart.**
+- AC-1. Amended by [331-question-check-inherits-rewrite-answers](../331-question-check-inherits-rewrite-answers/spec.md) AC-1: the question check also receives eligible answers from scheduler-recorded rewrite predecessors. Amended by [121-protected-statement-answer-is-recorded](../121-protected-statement-answer-is-recorded/spec.md) AC-5: an answered question the check marked as a protected change is a decision whatever its kind, listed under answered_questions. **The check's input lists decisions and reported actions apart.**
   Given a question check run for an issue, when the driver builds its
   input, then `answered_questions` holds the issue's decisions, oldest
   first, one line each: `#<id> (<kind>): Question: <oneLine question>
@@ -250,7 +250,7 @@ the check when a run does reach it.
 - `specs/006-no-human-stops/spec.md` AC-12: the mark of section 4 (AC-4).
 - Tests: `tools/scheduler/test/driver.test.ts` (AC-1),
   `tools/scheduler/test/stages.test.ts` (AC-2),
-  `tools/scheduler/test/e2e.test.ts` with the scripted results it needs in
+  `tools/scheduler/test/e2e-2.test.ts` with the scripted results it needs in
   `tools/scheduler/test/helpers/e2e-routes.ts` (AC-3).
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 
