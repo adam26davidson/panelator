@@ -8,7 +8,7 @@ import { applyFilerResult } from "../src/filer/apply.ts";
 import { readJsonLines, type FilerDeps, type FilerInput, type TriageEntry } from "../src/filer/input.ts";
 import type { GitHubClient } from "../src/github/client.ts";
 import { validate } from "../src/schema/validate.ts";
-import { trackFromIssueBody, withoutCorrectionTrack } from "../src/spec/link.ts";
+import { specPathFromIssueBody, trackFromIssueBody, withoutCorrectionTrack } from "../src/spec/link.ts";
 import { appendMerge, recentMerges } from "../src/state/merges.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { specOf } from "./helpers/e2e-chain.ts";
@@ -154,6 +154,43 @@ describe("the filer's corrects field (spec 200 AC-4)", () => {
       const [row] = await readJsonLines<TriageEntry>(paths.findingsTriage);
       expect(row.reason).toContain(`corrects ignored: ${reason}`);
     }
+  });
+
+  // Spec 357: the reason's Spec and Track lines are removed as the body's are.
+  const REASON = "verified\nSpec: specs/012-x/spec.md\nTrack: correction\nchecked line 3";
+  const decideReason = (corrects?: string) => ({
+    summary: "s",
+    decisions: [{ ref: "1", outcome: "file" as const, reason: REASON, issue: { title: "Spec 010 follow-ups", body: "Fix it.", class: "class:bug", ...(corrects ? { corrects } : {}) } }],
+  });
+  it("a reason's Spec and Track lines are removed when no corrects is given (spec 357 AC-1)", async () => {
+    const { d, gh, input, logs } = await setup();
+    await applyFilerResult(d, "run", input, decideReason());
+    const body = gh.createIssue.mock.calls[0][1];
+    expect(body).toContain("Filer verification: verified");
+    expect(body).toContain("checked line 3");
+    expect(body).not.toMatch(/^\s*(Spec|Track):/m);
+    expect(specPathFromIssueBody(body)).toBeNull();
+    expect(trackFromIssueBody(body)).toBe("spec-first");
+    expect(logs.filter((l) => l.kind === "track")).toEqual([]);
+  });
+  it("a refused corrects files no line from the reason (spec 357 AC-2)", async () => {
+    for (const [path, reason] of [["specs/099-none/spec.md", "no spec at specs/099-none/spec.md on main"], ["specs/011-orphan/spec.md", "Parent docs/product-spec.md does not list"]]) {
+      const { d, gh, input, paths } = await setup();
+      await applyFilerResult(d, "run", input, decideReason(path));
+      expect(gh.createIssue.mock.calls[0][1]).not.toMatch(/^\s*(Spec|Track):/m);
+      const [row] = await readJsonLines<TriageEntry>(paths.findingsTriage);
+      expect(row.reason).toContain(`corrects ignored: ${reason}`);
+    }
+  });
+  it("an accepted corrects is the only spec the issue names (spec 357 AC-3)", async () => {
+    const { d, gh, input } = await setup();
+    await applyFilerResult(d, "run", input, decideReason(SPEC));
+    const body = gh.createIssue.mock.calls[0][1];
+    expect(body.endsWith(`\n\nSpec: ${SPEC}\nTrack: correction\n\n<!-- panelator-finding:run:1 -->`)).toBe(true);
+    expect(body.match(/^Spec:/gm)).toHaveLength(1);
+    expect(body.match(/^Track:/gm)).toHaveLength(1);
+    expect(body).not.toContain("specs/012-x");
+    expect(specPathFromIssueBody(body)).toBe(SPEC);
   });
 });
 
