@@ -406,3 +406,15 @@ describe("issue(n) (spec 028 AC-6)", () => {
     expect((await c.issue(7))?.stateReason).toBeNull();
   });
 });
+
+describe("isIssueOpen (spec 341 AC-6)", () => {
+  it.each([["open", true], ["closed", false]])("answers %s with one GET of the issue and no timeline read", async (state, open) => {
+    const { c, gh } = client([{ method: "GET", path: /^\/repos\/o\/r\/issues\/7$/, reply: () => ({ body: { number: 7, state } }) }]);
+    expect(await c.isIssueOpen(7)).toBe(open);
+    expect(gh.calls.map((x) => `${x.method} ${x.url}`)).toEqual(["GET /repos/o/r/issues/7"]);
+  });
+  it("throws when the issue cannot be read", async () => {
+    const { c } = client([{ method: "GET", path: /^\/repos\/o\/r\/issues\/7$/, reply: () => ({ status: 404, body: { message: "Not Found" } }) }]);
+    await expect(c.isIssueOpen(7)).rejects.toThrow(/Not Found/);
+  });
+});

@@ -11,7 +11,8 @@ import { writeLedger } from "../src/state/ledger.ts";
 import type { Action, ChainState } from "../src/chain/types.ts";
 import { writeBlocked } from "../src/state/blocked.ts";
 import { writePaused } from "../src/state/paused.ts";
-import { driveChain, step, type DriverDeps } from "../src/chain/driver.ts";
+import { CLOSING_KEYWORD, driveChain, step, type DriverDeps } from "../src/chain/driver.ts";
+import { openIndex } from "../src/events/index.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
 import { listClaims, readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
@@ -2070,5 +2071,98 @@ describe("driver: a PR a mismatched implement result names on another branch (sp
     expect(r.claim.state.history).toContain("fix attempt 1 failed: result: pr mismatch");
     expect(writes(env.gh)).toEqual([]);
     expect(strayLogs(logs)).toEqual([]);
+  }, 60_000);
+});
+
+describe("driver: a chain that ends done leaves its issue closed (spec 341)", () => {
+  const merging = async (over: RouteOver = {}) => {
+    const t = await setup(() => ({}), (sha) => ghRoutes(sha, over));
+    const claim: Claim = { ...t.claim, state: { ...t.claim.state, stage: "merge", pr: { number: 9, head_sha: t.sha } } };
+    await writeClaim(t.paths, claim);
+    const sleeps: number[] = [];
+    const logs: Record<string, unknown>[] = [];
+    t.deps.sleep = async (ms) => { sleeps.push(ms); };
+    t.deps.log = (r) => { logs.push(r); };
+    return { ...t, claim, sleeps, logs, merges: watchMerges(t.deps, t.paths) };
+  };
+  const issueWrites = (gh: { calls: { method: string; url: string }[] }) => writes(gh).filter((w) => !w.startsWith("PUT "));
+  const patches = (gh: { calls: { method: string; url: string }[] }) => gh.calls.filter((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7");
+  const findings = (paths: { findingsQueue: string }) => {
+    try { return readFileSync(paths.findingsQueue, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; }
+  };
+  const released = (paths: Parameters<typeof watchMerges>[1]) => {
+    const db = openIndex(paths, { readOnly: true });
+    try { return (db.prepare("SELECT payload FROM events WHERE kind = 'issue.released'").all() as { payload: string }[]).map((r) => JSON.parse(r.payload)); } finally { db.close(); }
+  };
+  const UNLABEL = "DELETE /repos/o/r/issues/7/labels/in-progress";
+  const CLOSE = "PATCH /repos/o/r/issues/7";
+  const COMMENT = "POST /repos/o/r/issues/7/comments";
+
+  // `lagging` is how many reads of the state still say open, as GitHub closes an issue a moment after the merge.
+  it.each<[string, number, number[]]>([
+    ["closed at the first read", 0, []],
+    ["closed at the second read", 1, [10_000]],
+  ])("leaves an issue %s alone (AC-2)", async (_name, lagging, waits) => {
+    const t = await merging();
+    const read = t.deps.gh.isIssueOpen.bind(t.deps.gh);
+    let reads = 0;
+    vi.spyOn(t.deps.gh, "isIssueOpen").mockImplementation(async (n) => (reads++ < lagging ? true : read(n)));
+    const r = await step(t.deps, t.claim);
+    expect(r.status).toBe("ended");
+    expect(t.sleeps).toEqual(waits);
+    expect(issueWrites(t.gh)).toEqual([UNLABEL]);
+    expect(findings(t.paths)).toEqual([]);
+    expect(t.logs.filter((l) => l.kind === "issue-left-open")).toEqual([]);
+  }, 60_000);
+
+  it("closes an issue the merge left open and records it (AC-3)", async () => {
+    const t = await merging({ issueLeftOpen: true });
+    const r = await step(t.deps, t.claim);
+    expect(r.status).toBe("ended");
+    expect(t.sleeps).toEqual([10_000]);
+    expect(issueWrites(t.gh)).toEqual([CLOSE, COMMENT, UNLABEL]);
+    expect(patches(t.gh)[0]).toMatchObject({ body: { state: "closed" } });
+    expect(t.logs).toContainEqual({ kind: "issue-left-open", issue: 7, pr: 9 });
+    expect(findings(t.paths)).toEqual([expect.objectContaining({ issue: 7, stage: "merge", run_id: "merge-9", finding: expect.objectContaining({ what: expect.stringMatching(/#9 merged without closing issue #7/) }) })]);
+    const body = (t.gh.calls.find((c) => c.method === "POST" && c.url === "/repos/o/r/issues/7/comments")!.body as { body: string }).body;
+    expect(body).toMatch(/#9 merged without closing this issue/);
+    expect(body).not.toMatch(CLOSING_KEYWORD);
+    expect(released(t.paths)).toEqual([expect.objectContaining({ reason: "done" })]);
+    expect(await readClaim(t.paths, 7)).toBeNull();
+  }, 60_000);
+
+  it("finishes a failed close from the claim on disk, recording the merge once (AC-4)", async () => {
+    const t = await merging({ issueLeftOpen: true });
+    const close = t.deps.gh.closeIssue.bind(t.deps.gh);
+    vi.spyOn(t.deps.gh, "closeIssue").mockRejectedValueOnce(new Error("close boom")).mockImplementation(close);
+    await expect(step(t.deps, t.claim)).rejects.toThrow("close boom");
+    const onDisk = (await readClaim(t.paths, 7))!;
+    expect(onDisk.state.stage).toBe("done");
+    expect(onDisk.pendingActions).toEqual([{ type: "ensure_closed" }, { type: "label", add: [], remove: ["in-progress"] }, { type: "done" }]);
+    const r = await step(t.deps, onDisk);
+    expect(r.status).toBe("ended");
+    expect(patches(t.gh)).toHaveLength(1);
+    expect(await readClaim(t.paths, 7)).toBeNull();
+    expect(t.merges.stored()).toHaveLength(1);
+    expect(t.merges.emitted).toHaveLength(1);
+    expect(t.merges.jsonl()).toBe(1);
+    expect(t.gh.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+  }, 60_000);
+
+  it("does not repeat the close after a failed label removal (AC-4)", async () => {
+    const t = await merging({ issueLeftOpen: true });
+    const remove = t.deps.gh.removeLabel.bind(t.deps.gh);
+    vi.spyOn(t.deps.gh, "removeLabel").mockRejectedValueOnce(new Error("label boom")).mockImplementation(remove);
+    await expect(step(t.deps, t.claim)).rejects.toThrow("label boom");
+    const onDisk = (await readClaim(t.paths, 7))!;
+    expect(onDisk.pendingActions).toEqual([{ type: "label", add: [], remove: ["in-progress"] }, { type: "done" }]);
+    const r = await step(t.deps, onDisk);
+    expect(r.status).toBe("ended");
+    expect(issueWrites(t.gh)).toEqual([CLOSE, COMMENT, UNLABEL]);
+    expect(findings(t.paths)).toHaveLength(1);
+    expect(t.merges.stored()).toHaveLength(1);
+    expect(t.merges.jsonl()).toBe(1);
+    expect(t.gh.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+    expect(released(t.paths)).toEqual([expect.objectContaining({ reason: "done" })]);
   }, 60_000);
 });

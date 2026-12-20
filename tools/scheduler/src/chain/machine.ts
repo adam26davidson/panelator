@@ -1255,7 +1255,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
           const merged: ChainState = { ...state, closedWork: state.closedWork.filter((c) => c.branch !== branchOf(state)), droppedWork: state.droppedWork.filter((d) => d.branch !== branchOf(state)) };
           if (state.track === "spec") return specMerged(merged, gate);
           if (state.track === "design") return designMerged(merged, gate, bounds);
-          return { state: { ...merged, stage: "done", pendingAnswer: null, heldWork: [] }, actions: [{ type: "label", add: [], remove: [CLAIM_LABEL] }, { type: "done" }] };
+          return { state: { ...merged, stage: "done", pendingAnswer: null, heldWork: [] }, actions: [{ type: "ensure_closed" }, { type: "label", add: [], remove: [CLAIM_LABEL] }, { type: "done" }] };
         }
         return notMergeable(state, event.detail ?? "");
       }

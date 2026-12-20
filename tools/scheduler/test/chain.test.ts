@@ -146,8 +146,9 @@ describe("chain: happy path", () => {
     expect(r.actions).toEqual([{ type: "merge" }]);
     r = transition(r.state, { type: "merge_result", status: "merged" });
     expect(r.state.stage).toBe("done");
-    expect(r.actions).toContainEqual({ type: "label", add: [], remove: ["in-progress"] });
-    expect(r.actions).toContainEqual({ type: "done" });
+    // Spec 341 AC-1: the issue is checked first, so it is never open and without in-progress while the chain ends.
+    expect(r.actions).toEqual([{ type: "ensure_closed" }, { type: "label", add: [], remove: ["in-progress"] }, { type: "done" }]);
+    expect(r.state.pr).toEqual(pr3);
     expect(r.state.history).toEqual([]);
   });
 });
