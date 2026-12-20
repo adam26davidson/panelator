@@ -138,7 +138,7 @@ needs no ADR (design section 3, item 2).
   behaviour is unchanged by this spec (spec 022 AC-2, with spec 172 AC-1's
   re-arm once that is built): one `aws-off` line and one `aws-access`
   notification for the change to off, one `aws-on` line for the change back.
-- AC-2. **The commands use the quiet check.** Given the bin is run as
+- AC-2. Amended by [339-every-command-checks-aws-identity-quietly](../339-every-command-checks-aws-identity-quietly/spec.md) AC-1: the console, param, agent, action and contacts commands get the context with the flag too, and only the service gets it without. **The commands use the quiet check.** Given the bin is run as
   `panelator-scheduler aws-check`, `panelator-scheduler aws`,
   `panelator-scheduler aws --json` or `panelator-scheduler aws pull`, then the
   `AwsContext` passed to `awsCheck`, `awsStatus` or `awsPull` is the bin's

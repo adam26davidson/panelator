@@ -636,7 +636,7 @@ and AC-9; spec 030 section 2, fourth bullet; spec 064 AC-5)
   `actions` list and the maintainer's `panelator-scheduler action undo`
   reach the kind.
 
-  *(agent's call)* **The event and the wiring.** The `aws.reserve` payload in
+  *(agent's call)* **The event and the wiring.** Amended by [339-every-command-checks-aws-identity-quietly](../339-every-command-checks-aws-identity-quietly/spec.md) AC-1: the action command carries a copy of that AwsContext whose identity check is quiet. The `aws.reserve` payload in
   `schemas/scheduler/event.json` gains `scaled` in its `outcome` enum and an
   optional `direction` (`up` or `down`); the scaled event carries the
   reservation's `id`, `what`, `why` and `by`, the `expected_monthly_usd` now
