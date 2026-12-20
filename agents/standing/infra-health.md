@@ -26,7 +26,8 @@ the previous process ended, the action log of the last 7 days, `skipped_lines`: 
 held a line it skipped or recovered (`file`, `skipped`, `recovered`, `offsets`, and `lines` when the
 whole file was read), and `unreadable_files`: one entry (`file`, `error`) per JSON state file this build
 could not read; its part of the input is empty (`disk_sweep` or `aws.cost` null, no
-`aws.reservations`, no entry in the agents' state), which says nothing about the disk or the account:
+`aws.reservations`, no entry in the agents' state), which says nothing about the disk or the account.
+It also holds `tick_gaps` and `idle_windows` for the last 24 hours:
 {{events}}
 Parameters: {{parameters}}
 {{profile_instructions}}
@@ -46,6 +47,14 @@ Reading a silence in the service log. Read a silence from a `gap` tick (its `gap
 `slept_ms`; a `tick-overran` line is a tick that ran for `ms`; a silence ended by neither (a `stopped`
 line, a restart, or nothing yet) was not a suspend, which you state from the log rather than asking
 the maintainer to read the host's journal.
+
+Reading `tick_gaps` and `idle_windows`. `tick_gaps` lists the stretches in which no tick ran, with the
+claims held and the recorded `cause`, where null means none was recorded; `restarted.previous` `unclean`
+means the process ended with no recorded stop (a crash, a kill or a power loss). `idle_windows` lists those
+in which the scheduler ticked but no chain moved. A claim in `waiting` with `quota` true waited for a usage
+limit; one in `verify` waited for CI or the board; `runs` names a long run in flight; `samples.full` equal
+to `count` means every slot was taken. Read a silence's cause from the gap's `cause` where it has one. A
+whole field that is null could not be computed. Neither a gap nor an idle window is a finding by itself.
 
 Limits. Every action needs a `why` of at least 20 characters naming the evidence.
 - A failed `main` workflow (event `ci_failure_main`, any check but `yanked`): request `rerun_workflow`

@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { CLAIM_LABEL } from "../chain/machine.ts";
 import { readDeployRecord } from "../console/source.ts";
 import { openIndex } from "../events/index.ts";
+import { readTickGaps } from "../events/tick-gaps.ts";
 import { designTreeReport } from "../gates/index.ts";
 import type { GitHubClient } from "../github/client.ts";
 import { computeMetrics, recordSnapshot, weekStart } from "../metrics/compute.ts";
@@ -324,6 +325,8 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
       previous_plans: previous,
       open_bot_issues: issues.filter((i) => i.state === "open" && i.author === d.botLogin).map((i) => ({ number: i.number, title: i.title, labels: i.labels, age_days: Math.floor((now.getTime() - Date.parse(i.createdAt)) / DAY), pointed_by: pointedBy(i.number) })),
       findings_pending: { queued: pendingCount(queue, cursor, triage), triage_by_outcome: outcomes },
+      // Spec 342 AC-7: when no tick ran and when no chain moved, over the period (not the longer metrics history).
+      ...(await readTickGaps(d.paths, db, { from: f, to: t })),
     };
     if (def.name === "delivery-reflection") input.design_tree = await designTree(root, db, issues, d.botLogin, d.gh);
     if (def.name === "charter-reflection") {

@@ -242,6 +242,31 @@ describe("Scheduler.tick", () => {
     ]);
   }, 30_000);
 
+  it("ends a postponed claim with one stopped release when the stale claim is dropped (spec 342 AC-10)", async () => {
+    const { s, deps, paths, pair } = await setup(routes([], { 7: ["validated"] }));
+    await recordEvent(paths, "issue.claimed", deps.now(), {}, { issue: 7 });
+    await recordEvent(paths, "issue.released", deps.now(), { reason: "postponed" }, { issue: 7 });
+    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    const t = await s.tick();
+    expect(t.released).toEqual([7]);
+    expect(staleRows(paths)).toEqual([
+      ["issue.claimed", 7, {}],
+      ["issue.released", 7, { reason: "postponed" }],
+      ["issue.released", 7, { reason: "stopped" }],
+    ]);
+  }, 30_000);
+
+  it("records nothing when a done release follows the postponed one (spec 342 AC-10)", async () => {
+    const { s, deps, paths, pair } = await setup(routes([], { 7: ["validated"] }));
+    await recordEvent(paths, "issue.claimed", deps.now(), {}, { issue: 7 });
+    await recordEvent(paths, "issue.released", deps.now(), { reason: "postponed" }, { issue: 7 });
+    await recordEvent(paths, "issue.released", deps.now(), { reason: "done" }, { issue: 7 });
+    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    const t = await s.tick();
+    expect(t.released).toEqual([7]);
+    expect(staleRows(paths).map((r) => r[2])).toEqual([{}, { reason: "postponed" }, { reason: "done" }]);
+  }, 30_000);
+
   it("releases a claim with no run and no activity for the liveness window, saving a patch (AC-15)", async () => {
     const { s, deps, paths, pair, gh, setNow, notifications } = await setup(routes([]));
     const wt = join(pair.worktrees, "issue-7");
