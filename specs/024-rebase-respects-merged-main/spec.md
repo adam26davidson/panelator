@@ -98,7 +98,7 @@ mocked GitHub API, as in the worktree and driver tests.
   origin/main, and says that a branch already holding a merge of main takes
   another merge, not a rebase. An unchanged head with no
   conflict pending is an ordinary fix, as a fix may be told to change nothing.
-- AC-4. **No agent is told about a conflict that is gone.** Given a fix about
+- AC-4. Amended by [355-kept-commits-reach-the-pull-request](../355-kept-commits-reach-the-pull-request/spec.md) AC-1 to AC-3: when the worktree's head is ahead of the PR's remote head or of the head the claim records, the driver pushes what origin does not hold and, with no owed work, judges the head as a fix result instead of raising `conflict_gone`. **No agent is told about a conflict that is gone.** Given a fix about
   to run with `conflictPending` and no held work on the PR's branch, then the
   driver runs `rebaseOntoMain` after the sync. A conflict leaves the worktree as
   it was and the fix runs (001 C1). Otherwise any rebase it made is reset, `{
