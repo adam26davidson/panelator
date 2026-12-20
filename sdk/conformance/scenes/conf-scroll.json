@@ -1,0 +1,13 @@
+{
+  "abi": "0.2",
+  "panel": { "width": 128, "height": 64 },
+  "start_unix_ms": 1798757998000,
+  "utc_offset_s": 3600,
+  "ticks": [0, 1, 2, 3, 59, 60, 61, 90, 119, 600],
+  "assets": [],
+  "placements": [
+    { "module": "conf-motion", "x": 0, "y": 0, "width": 128, "height": 18, "z": 0, "opacity": 255, "config": {"text":"Grüße, 東京 12:34","content":[160,18],"scroll":[-30,0]}, "seed": 1 },
+    { "module": "conf-motion", "x": 0, "y": 22, "width": 60, "height": 42, "z": 0, "opacity": 255, "config": {"text":"上り 7","content":[60,64],"scroll":[0,-7]}, "seed": 2 },
+    { "module": "conf-motion", "x": 68, "y": 22, "width": 60, "height": 42, "z": 0, "opacity": 255, "config": {"text":"↘ ↖","scroll":[20,10],"scroll_at_60":[-20,-10]}, "seed": 3 }
+  ]
+}

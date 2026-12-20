@@ -1,0 +1,13 @@
+{
+  "scene": "conf-fonts",
+  "panel": {
+    "height": 64,
+    "width": 128
+  },
+  "frames": [
+    {
+      "tick": 0,
+      "sha256": "0fb0d7626c7c82f1b03913579a290fd4a1d89f930f787f82556ca3580a3193b6"
+    }
+  ]
+}

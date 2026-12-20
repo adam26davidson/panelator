@@ -1,0 +1,16 @@
+{
+  "abi": "0.2",
+  "panel": { "width": 128, "height": 64 },
+  "start_unix_ms": 1798757998000,
+  "utc_offset_s": 3600,
+  "ticks": [0, 1, 22, 44, 45, 59, 60, 61, 75, 89, 90],
+  "assets": [
+    { "name": "spike-image", "file": "spike-image.rgb", "width": 128, "height": 64, "frames": 1 }
+  ],
+  "placements": [
+    { "module": "spike-image", "x": 0, "y": 0, "width": 128, "height": 64, "z": 0, "opacity": 255, "config": {}, "seed": 1 },
+    { "module": "conf-motion", "x": 0, "y": 0, "width": 128, "height": 18, "z": 1, "opacity": 255, "config": {"text":"out 45, in 30","fade":[[0,45]],"fade_at_60":[[255,30]]}, "seed": 2 },
+    { "module": "conf-motion", "x": 0, "y": 23, "width": 128, "height": 18, "z": 1, "opacity": 128, "config": {"text":"in 90 at 128","fade":[[0,0],[255,90]]}, "seed": 3 },
+    { "module": "conf-motion", "x": 0, "y": 46, "width": 128, "height": 18, "z": 1, "opacity": 255, "config": {"text":"Grüße, 東京 12:34","content":[160,18],"scroll":[-30,0],"fade":[[0,90]]}, "seed": 4 }
+  ]
+}

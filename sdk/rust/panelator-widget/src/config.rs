@@ -36,7 +36,11 @@ pub fn str<'a>(doc: &[u8], key: &str, out: &'a mut [u8]) -> Option<&'a str> {
 /// The integer member `key` of the object `doc`. A number with a fraction or an exponent is not one.
 #[must_use]
 pub fn i64(doc: &[u8], key: &str) -> Option<i64> {
-    let at = find(doc, key)?;
+    int_at(doc, find(doc, key)?).map(|(v, _)| v)
+}
+
+/// The integer starting at `at`, and the index after it. It must be followed by a delimiter.
+fn int_at(doc: &[u8], at: usize) -> Option<(i64, usize)> {
     let mut i = at;
     let neg = doc.get(i) == Some(&b'-');
     if neg {
@@ -57,10 +61,71 @@ pub fn i64(doc: &[u8], key: &str) -> Option<i64> {
     }
     // The number must end here: a fraction, an exponent or a truncated document is not an integer.
     match doc.get(i)? {
-        b',' | b'}' | b' ' | b'\t' | b'\n' | b'\r' => {}
+        b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r' => {}
         _ => return None,
     }
-    if neg { Some(v) } else { v.checked_neg() }
+    Some((if neg { v } else { v.checked_neg()? }, i))
+}
+
+/// The array of integers at `at` (`[1, -2]`) written to `out`: the count and the index after the
+/// `]`. `None` when it is not an array of integers or holds more than `out` has room for.
+fn ints_at(doc: &[u8], at: usize, out: &mut [i64]) -> Option<(usize, usize)> {
+    if doc.get(at) != Some(&b'[') {
+        return None;
+    }
+    let mut i = skip_ws(doc, at + 1);
+    if doc.get(i) == Some(&b']') {
+        return Some((0, i + 1));
+    }
+    let mut n = 0;
+    loop {
+        let (v, end) = int_at(doc, i)?;
+        *out.get_mut(n)? = v;
+        n += 1;
+        i = skip_ws(doc, end);
+        match doc.get(i)? {
+            b',' => i = skip_ws(doc, i + 1),
+            b']' => return Some((n, i + 1)),
+            _ => return None,
+        }
+    }
+}
+
+/// The member `key`, an array of integers, written to the front of `out`; returns the count.
+/// `None` when the key is missing, the member is not an array of integers, or it holds more
+/// numbers than `out`.
+pub fn ints(doc: &[u8], key: &str, out: &mut [i64]) -> Option<usize> {
+    ints_at(doc, find(doc, key)?, out).map(|(n, _)| n)
+}
+
+/// The member `key`, an array of pairs of integers (`[[1, 2], [3, 4]]`), written to the front of
+/// `out`; returns the count. `None` when the key is missing, the member is not such an array, an
+/// element is not a pair, or there are more pairs than `out` has room for.
+pub fn pairs(doc: &[u8], key: &str, out: &mut [[i64; 2]]) -> Option<usize> {
+    let at = find(doc, key)?;
+    if doc.get(at) != Some(&b'[') {
+        return None;
+    }
+    let mut i = skip_ws(doc, at + 1);
+    if doc.get(i) == Some(&b']') {
+        return Some(0);
+    }
+    let mut n = 0;
+    loop {
+        let mut pair = [0i64; 2];
+        let (count, end) = ints_at(doc, i, &mut pair)?;
+        if count != 2 {
+            return None;
+        }
+        *out.get_mut(n)? = pair;
+        n += 1;
+        i = skip_ws(doc, end);
+        match doc.get(i)? {
+            b',' => i = skip_ws(doc, i + 1),
+            b']' => return Some(n),
+            _ => return None,
+        }
+    }
 }
 
 /// The boolean member `key` of the object `doc`.
@@ -329,6 +394,31 @@ mod tests {
             assert_eq!(i64(doc, "a"), None);
             assert_eq!(bool(doc, "a"), None);
         }
+    }
+
+    #[test]
+    fn arrays_of_integers_and_of_pairs() {
+        let doc = br#"{"c": [160, 18], "e": [], "f": [[0, 45], [ 255 , 30 ]], "x": [1, 2, 3], "s": "a", "bad": [1, "a"], "q": [[1], [2, 3]]}"#;
+        let mut v = [0i64; 2];
+        assert_eq!(ints(doc, "c", &mut v), Some(2));
+        assert_eq!(v, [160, 18]);
+        assert_eq!(ints(doc, "e", &mut v), Some(0));
+        assert_eq!(ints(doc, "x", &mut v), None, "more numbers than room");
+        assert_eq!(ints(doc, "s", &mut v), None);
+        assert_eq!(ints(doc, "bad", &mut v), None);
+        assert_eq!(ints(doc, "zz", &mut v), None);
+        let mut p = [[0i64; 2]; 4];
+        assert_eq!(pairs(doc, "f", &mut p), Some(2));
+        assert_eq!(&p[..2], [[0, 45], [255, 30]]);
+        assert_eq!(pairs(doc, "e", &mut p), Some(0));
+        assert_eq!(pairs(doc, "q", &mut p), None, "an element that is not a pair");
+        assert_eq!(pairs(doc, "c", &mut p), None, "integers are not pairs");
+        assert_eq!(pairs(doc, "zz", &mut p), None);
+        let mut one = [[0i64; 2]; 1];
+        assert_eq!(pairs(doc, "f", &mut one), None, "more pairs than room");
+        assert_eq!(pairs(br#"{"f": [[1, 2]"#, "f", &mut p), None, "truncated");
+        assert_eq!(pairs(br#"{"f": [[-1, 2],[3,-4]]}"#, "f", &mut p), Some(2));
+        assert_eq!(p[0], [-1, 2]);
     }
 
     #[test]
