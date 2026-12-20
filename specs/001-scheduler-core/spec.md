@@ -128,7 +128,7 @@ fake harness and a mocked GitHub API unless marked (real).
   conflicts, then the chain goes to fix with the conflict as input.
   (Amended by [spec 024](../024-rebase-respects-merged-main/spec.md) section
   4: a branch that holds main or a merge is not rebased.)
-- AC-17. Given the scheduler's own checkout is behind `origin/main`, when a
+- AC-17. Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-1: test-only scheduler paths no longer queue a restart. Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-2: ordinary relevant updates are batched before the phased handoff of AC-4 and AC-5, with the urgent exception in AC-6. Given the scheduler's own checkout is behind `origin/main`, when a
   poll starts, then it fast-forwards and, if `tools/scheduler/` changed,
   restarts itself after the current stages finish.
 
@@ -477,6 +477,8 @@ Cross-harness fallback: a standard-tier stage may name a pi model as
 `fallback`; a strong-tier stage may not (AC-25).
 
 ## 14. Service
+
+> Amended by [345-batched-scheduler-self-restarts](../345-batched-scheduler-self-restarts/spec.md) AC-2: ordinary self-updates use a fixed batch window and phased admission fence, with relevance and urgent exceptions in AC-1 and AC-6.
 
 A systemd user service, `panelator-scheduler.service`, `Restart=on-failure`,
 `WantedBy=default.target`. Each stage runs in a transient scope created with
