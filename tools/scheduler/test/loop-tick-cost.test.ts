@@ -39,7 +39,7 @@ describe("a waiting question or block costs no timelines (spec 343 AC-2)", () =>
     const h = await full();
     const main_sha = git(h.pair.repo, "rev-parse", "origin/main").trim();
     await writeBlocked(h.paths, {
-      issue: 7, state: { ...pausedState(), stage: "verify", question: undefined }, worktree: join(h.pair.worktrees, "issue-7"), since: "2026-10-12T11:00:00Z",
+      issue: 7, state: { ...pausedState(), stage: "verify", question: null }, worktree: join(h.pair.worktrees, "issue-7"), since: "2026-10-12T11:00:00Z",
       condition: { kind: "paths", paths: ["elsewhere.txt"], main_sha, source: "gate" }, pr: { number: 8, head_sha: "f".repeat(40) }, last_check: null,
     });
     for (let tick = 0; tick < 2; tick++) await h.s.tick();
