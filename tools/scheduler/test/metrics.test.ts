@@ -415,3 +415,18 @@ describe("the commands (AC-6)", () => {
     expect(readdirSync(p.events).filter((f) => f.endsWith(".jsonl")).length).toBeGreaterThan(0);
   }, 60_000);
 });
+
+describe("the event index serves an issue's events of one kind (spec 343 AC-6)", () => {
+  const NAMES = ["stage_minutes_plan", "stage_minutes_implement", "stage_minutes_verify", "stage_minutes_review", "stage_minutes_fix", "stage_minutes_spec", "postponed_hours", "quota_hours"];
+  it.each(NAMES)("%s searches events_kind_issue_at by kind and issue", async (name) => {
+    const p = statePaths(mkdtempSync(join(tmpdir(), "metrics-plan-")));
+    await ensureStateDirs(p);
+    const db = openIndex(p, { readOnly: true });
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${seeds[name]!.query}`).all({ from: "0000", to: "9999" }) as { detail: string }[]).map((r) => r.detail);
+    db.close();
+    const byIssue = plan.filter((d) => /^SEARCH [ex] .*issue=\?/.test(d));
+    expect(byIssue.length).toBeGreaterThan(0);
+    for (const d of byIssue) expect(d).toContain("events_kind_issue_at (kind=? AND issue=?");
+    expect(plan.filter((d) => d.includes("events_issue"))).toEqual([]);
+  });
+});

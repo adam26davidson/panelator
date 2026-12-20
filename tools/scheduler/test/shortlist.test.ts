@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { rankIssues, workOf } from "../src/shortlist/rank.ts";
-import { selectEligible } from "../src/shortlist/select.ts";
+import { preGate, selectEligible } from "../src/shortlist/select.ts";
 import { withTopDesign } from "./helpers/repo-pair.ts";
 import type { IssueData } from "../src/types.ts";
 
@@ -201,5 +201,30 @@ describe("selectEligible: UI design (spec 029 AC-1)", () => {
     const r = selectEligible([issue(1, { labels: ["validated", "needs-design-stage"] })], ctxFor([]));
     expect(r.eligible).toEqual([]);
     expect(r.designProblems.size).toBe(0);
+  });
+});
+
+describe("preGate: what is dropped before the authority gate (spec 343 AC-3)", () => {
+  const context = { appBot: BOT, maintainer: ME, labels, claimed: new Set([1]), readSpec: () => good, listDesign: () => [], firmwareHold: { issues: new Set([7]), paths: ["firmware/"] } };
+  const cases: [string, IssueData, "skip" | "assigned" | "gates"][] = [
+    ["claimed", issue(1), "skip"],
+    ["in progress", issue(2, { labels: ["validated", "in-progress"] }), "skip"],
+    ["blocked", issue(3, { labels: ["validated", "blocked"] }), "skip"],
+    ["abandoned", issue(4, { labels: ["validated", "abandoned"] }), "skip"],
+    ["needs-", issue(5, { labels: ["validated", "needs-decision"] }), "skip"],
+    ["assigned", issue(6, { assignees: ["someone"] }), "assigned"],
+    ["held for the board", issue(7), "skip"],
+    ["claimed and assigned", issue(1, { assignees: ["someone"] }), "skip"],
+    ["assigned and held", issue(7, { assignees: ["someone"] }), "assigned"],
+    ["ordinary", issue(8), "gates"],
+    ["another author without validated", issue(9, { author: "stranger", labels: [] }), "gates"],
+  ];
+  it.each(cases)("%s: agrees with selectEligible", (_name, i, expected) => {
+    const pre = preGate(i, context);
+    expect(typeof pre === "string" ? pre : pre.gate).toBe(expected);
+    const selected = selectEligible([i], context);
+    if (expected === "gates") expect(selected.decisions.map((d) => d.gate)).not.toContain("assigned");
+    if (expected === "gates") expect(selected.decisions).toHaveLength(1);
+    else expect(selected).toMatchObject({ eligible: [], decisions: typeof pre === "string" ? [] : [pre] });
   });
 });

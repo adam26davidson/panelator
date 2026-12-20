@@ -13,11 +13,12 @@ type Log = (rec: Record<string, unknown>) => void;
 
 const connect = (paths: StatePaths, readOnly = false) => new DatabaseSync(paths.eventsIndex, { timeout: BUSY_TIMEOUT_MS, readOnly });
 
+/** Created if absent on every open, so an index file written before an index existed gains it without a reload (spec 343 AC-5). */
 function createSchema(db: DatabaseSync): void {
   db.exec(`${EVENTS_TABLE_SQL};
     CREATE INDEX IF NOT EXISTS events_kind_at ON events(kind, at);
     CREATE INDEX IF NOT EXISTS events_issue ON events(issue);
-    CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);`);
+    CREATE INDEX IF NOT EXISTS events_kind_issue_at ON events(kind, issue, at);`);
 }
 
 function removeIndex(paths: StatePaths): void {
@@ -29,7 +30,7 @@ function removeIndex(paths: StatePaths): void {
 /** A lock that outlasted the busy timeout is the caller's I/O failure, not a damaged file. */
 const isBusy = (e: unknown) => [5, 6].includes((e as { errcode?: number }).errcode ?? 0) || /locked|busy/i.test((e as Error).message);
 
-/** Creates the tables, or drops and recreates them when they carry an older schema version, in one transaction. */
+/** Creates the tables and indexes, or drops and recreates them when they carry an older schema version, in one transaction. */
 function prepare(db: DatabaseSync): void {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -37,9 +38,9 @@ function prepare(db: DatabaseSync): void {
     const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string } | undefined;
     if (row?.value !== INDEX_SCHEMA_VERSION) {
       db.exec("DROP TABLE IF EXISTS events; DELETE FROM meta");
-      createSchema(db);
       db.prepare("INSERT INTO meta(key, value) VALUES ('schema_version', ?)").run(INDEX_SCHEMA_VERSION);
     }
+    createSchema(db);
     db.exec("COMMIT");
   } catch (e) {
     try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }

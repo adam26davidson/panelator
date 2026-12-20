@@ -253,7 +253,7 @@ describe("Scheduler liveness: a suspend inside the judging tick (spec 336)", () 
     expect(serviceKinds(t.h)).toEqual(["resumed", "tick", "tick-overran"]);
     expect(lines(t.h)).toEqual([
       { kind: "resumed", slept_ms: HOUR, during: "tick" },
-      { kind: "tick-overran", ms: 2 * MIN, started_at: "2026-10-12T12:00:00.000Z" },
+      { kind: "tick-overran", ms: 2 * MIN, started_at: "2026-10-12T12:00:00.000Z", steps: [{ step: "fetch", ms: 2 * MIN }] },
     ]);
   }, 30_000);
 
@@ -270,4 +270,64 @@ describe("Scheduler liveness: a suspend inside the judging tick (spec 336)", () 
       expect(released(t.h)).toEqual([expect.objectContaining({ issue: 7, idle_ms: 3 * HOUR, downtime_ms: slept })]);
     }, 30_000);
   }
+});
+
+describe("Scheduler.run: a slow tick names its slow steps (spec 343 AC-7)", () => {
+  /** A real tick on a harness whose monotonic clock only `pass` moves; the loop stops at its first sleep. */
+  async function world() {
+    const h = await setup(routes([]));
+    h.deps.cfg.poll_interval_s = 60;
+    let mono = 0;
+    const pass = (ms: number) => { mono += ms; h.setMono(mono); };
+    h.deps.sleep = async () => { h.s.stop("test"); };
+    return { h, pass };
+  }
+  const overrun = { kind: "tick-overran", ms: 2 * MIN, started_at: "2026-10-12T12:00:00.000Z" };
+
+  it("names the fetch that took two minutes, whatever a refused call does meanwhile", async () => {
+    const { h, pass } = await world();
+    const fetch = h.deps.fetchOrigin;
+    const refused: string[][] = [];
+    h.deps.fetchOrigin = async () => {
+      pass(2 * MIN);
+      refused.push((await h.s.tick()).errors);
+      await fetch();
+    };
+    h.allowErrors(/^tick already in progress$/);
+    await h.s.run();
+    expect(refused).toEqual([["tick already in progress"]]);
+    expect(lines(h)).toEqual([{ ...overrun, steps: [{ step: "fetch", ms: 2 * MIN }] }]);
+  }, 30_000);
+
+  it("names the steps of a tick that rejects", async () => {
+    const { h, pass } = await world();
+    vi.spyOn(h.deps.host!, "beginTick").mockImplementationOnce(async () => { pass(2 * MIN); throw new Error("tick failed"); });
+    await h.s.run();
+    expect(lines(h)).toEqual([{ ...overrun, steps: [{ step: "start", ms: 2 * MIN }] }]);
+  }, 30_000);
+
+  it("counts the snapshot build of a due console push in the end of the tick", async () => {
+    const { h, pass } = await world();
+    const { ConsolePusher } = await import("../src/console/push.ts");
+    const puts: string[] = [];
+    const pusher = new ConsolePusher({
+      cfg: { url: "https://c.example", credentials_path: "/none", github_client_id: "", push_min_s: 30, long_poll_s: 25 },
+      // A console that never answers: the tick must not wait for it.
+      fetch: (url) => { puts.push(url); return new Promise<Response>(() => {}); }, readKey: async () => "k", now: () => new Date("2026-10-12T12:00:00Z"), log: () => {},
+      build: async () => { pass(2 * MIN); return { generated_at: "x" }; },
+    });
+    h.deps.console = { pusher, view: { issues: new Map(), next: [] } };
+    expect(h.deps.cfg.firmware).toBeUndefined();
+    await h.s.run();
+    expect(lines(h)).toEqual([{ ...overrun, steps: [{ step: "end", ms: 2 * MIN }] }]);
+    await vi.waitFor(() => expect(puts).toEqual(["https://c.example/state"]));
+  }, 30_000);
+
+  it("counts the listing apart from the step that asked for it", async () => {
+    const { h, pass } = await world();
+    const list = h.deps.gh.listOpenIssues.bind(h.deps.gh);
+    h.deps.gh.listOpenIssues = async () => { pass(2 * MIN); return list(); };
+    await h.s.run();
+    expect(lines(h)).toEqual([{ ...overrun, steps: [{ step: "listing", ms: 2 * MIN }] }]);
+  }, 30_000);
 });

@@ -39,8 +39,12 @@ export class GitHubClient {
   }
 
   /** Full pagination, PRs dropped, count asserted against the GraphQL total (process-spec 6.4). */
+  /**
+   * The open issues without their label events (spec 343 AC-1): a timeline per open issue made every listing take
+   * minutes. The shortlist reads `labelEvents(n)` itself, only for the issues whose events decide something.
+   */
   async listOpenIssues(): Promise<IssueData[]> {
-    return this.listIssues({ state: "open" });
+    return this.listIssues({ state: "open", labelEvents: false });
   }
 
   /** The repository's issues in the given state(s), listed as listOpenIssues does (spec 031 AC-3). `labelEvents: false` skips the timeline call per issue, for callers that do not read it. */
