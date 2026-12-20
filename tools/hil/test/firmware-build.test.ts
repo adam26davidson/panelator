@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -66,6 +67,17 @@ let inputs: Pick<Boundary, "defaults" | "defaultsAot">;
 
 const at = (path: string) => join(checkout, path);
 
+/** The caller's environment without its build settings and without anything that redirects git. */
+const inheritedEnv = () =>
+  Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(PANELATOR|GIT)_/.test(name)));
+
+function git(cwd: string, ...args: string[]): string {
+  const identity = ["-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false"];
+  const result = spawnSync("git", [...identity, ...args], { cwd, encoding: "utf8", env: inheritedEnv() });
+  expect(result.status, result.stderr).toBe(0);
+  return result.stdout.trim();
+}
+
 function put(path: string, content: string): void {
   mkdirSync(dirname(at(path)), { recursive: true });
   writeFileSync(at(path), content);
@@ -77,7 +89,8 @@ function stub(path: string, body: string): void {
 }
 
 beforeEach(() => {
-  checkout = mkdtempSync(join(tmpdir(), "panelator-fw-build-"));
+  // One level down, so that a test can make the directory around the checkout a repository.
+  checkout = join(mkdtempSync(join(tmpdir(), "panelator-fw-build-")), "checkout");
   for (const path of ["firmware/scripts/build.sh", "firmware/idf-image.txt", "firmware/wamr-commit.txt"]) {
     mkdirSync(dirname(at(path)), { recursive: true });
     copyFileSync(join(repo, path), at(path));
@@ -115,17 +128,17 @@ fs.writeFileSync(root + "/boundary.json", JSON.stringify({
   chmodSync(at("bin/docker"), 0o755);
 });
 
-afterEach(() => rmSync(checkout, { recursive: true, force: true }));
+afterEach(() => rmSync(dirname(checkout), { recursive: true, force: true }));
 
 function run(mode: Mode, overrides: Record<string, string> = {}) {
   for (const path of ["boundary.json", "host.log"]) rmSync(at(path), { force: true });
   inputs = { defaults: readFileSync(at(DEFAULTS), "utf8"), defaultsAot: readFileSync(at(DEFAULTS_AOT), "utf8") };
-  // Nothing of the caller's build settings reaches the script.
-  const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("PANELATOR_"));
+  // Nothing of the caller's build settings reaches the script, which is run from outside the checkout.
   return spawnSync("bash", [at("firmware/scripts/build.sh")], {
+    cwd: tmpdir(),
     encoding: "utf8",
     env: {
-      ...Object.fromEntries(inherited),
+      ...inheritedEnv(),
       PATH: `${at("bin")}:${process.env.PATH}`,
       PANELATOR_WAMRC_DIR: at("wamrc-cache"),
       PANELATOR_WASM_MODE: mode,
@@ -278,5 +291,120 @@ describe("CMake selects each mode's configuration (spec 326 AC-2)", () => {
     ].map((line) => cmake.indexOf(line));
     expect(positions).not.toContain(-1);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  });
+});
+
+/** The commit settings of a build, as the container receives them. */
+const commitEnv = ({ args }: Boundary) => args.filter((arg) => arg.startsWith("PANELATOR_COMMIT"));
+
+const OTHER = "0123456789abcdef0123456789abcdef01234567";
+
+/** Commits the files of the checkout that the tests change, and returns the new HEAD. */
+function commitCheckout(): string {
+  git(checkout, "add", DEFAULTS, DEFAULTS_AOT, "firmware/idf-image.txt");
+  git(checkout, "commit", "-q", "-m", "checkout");
+  return git(checkout, "rev-parse", "HEAD");
+}
+
+describe("build.sh names the commit from the host's git (spec 106 AC-2)", () => {
+  let main: string;
+
+  beforeEach(() => (main = mkdtempSync(join(tmpdir(), "panelator-fw-main-"))));
+  afterEach(() => rmSync(main, { recursive: true, force: true }));
+
+  /** Makes the checkout a linked worktree, its git directory under another repository, outside the mount. */
+  function linkWorktree(): void {
+    git(main, "init", "-q");
+    git(main, "commit", "-q", "--allow-empty", "-m", "main");
+    git(main, "worktree", "add", "-q", "--no-checkout", "-b", "linked", join(main, "linked"));
+    renameSync(join(main, "linked", ".git"), at(".git"));
+    git(checkout, "worktree", "repair");
+  }
+
+  const layouts = { "an ordinary checkout": () => void git(checkout, "init", "-q"), "a linked worktree": linkWorktree };
+
+  for (const [layout, prepare] of Object.entries(layouts)) {
+    for (const mode of MODES) {
+      it(`${mode}, ${layout}: passes its own HEAD, marked dirty by staged and unstaged tracked changes`, () => {
+        prepare();
+        const head = commitCheckout();
+        const clean = [`PANELATOR_COMMIT=${head}`];
+        const dirty = [...clean, "PANELATOR_COMMIT_DIRTY=1"];
+        expect(commitEnv(build(mode))).toEqual(clean);
+        expect(commitEnv(build(mode, { PANELATOR_COMMIT: "" }))).toEqual(clean);
+        const seen = build(mode, { PANELATOR_COMMIT_DIRTY: "1" });
+        expect(commitEnv(seen)).toEqual(clean);
+        expect(seen.args.filter((arg) => arg.endsWith(":/work"))).toEqual([`${checkout}:/work`]);
+
+        put(DEFAULTS, "CONFIG_UNSTAGED=y\n");
+        expect(commitEnv(build(mode))).toEqual(dirty);
+        git(checkout, "add", DEFAULTS);
+        expect(commitEnv(build(mode))).toEqual(dirty);
+        expect(commitEnv(build(mode, { PANELATOR_COMMIT: OTHER }))).toEqual([`PANELATOR_COMMIT=${OTHER}`]);
+      });
+    }
+  }
+
+  it("has a HEAD in the linked worktree that is not the main repository's", () => {
+    linkWorktree();
+    expect(commitCheckout()).not.toBe(git(main, "rev-parse", "HEAD"));
+    expect(readFileSync(at(".git"), "utf8")).toContain(`gitdir: ${main}`);
+  });
+
+  for (const mode of MODES) {
+    it(`${mode}: passes no commit where git metadata is absent or broken, leaving CMake to decide`, () => {
+      expect(commitEnv(build(mode))).toEqual([]);
+      put(".git", `gitdir: ${join(main, "gone")}\n`);
+      expect(commitEnv(build(mode))).toEqual([]);
+    });
+  }
+
+  it("does not take the commit of a repository that only contains the sources", () => {
+    git(dirname(checkout), "init", "-q");
+    git(dirname(checkout), "commit", "-q", "--allow-empty", "-m", "around");
+    expect(commitEnv(build("interp"))).toEqual([]);
+  });
+});
+
+describe("CMake's commit string (spec 106 AC-2)", () => {
+  const cmake = readFileSync(join(repo, "firmware/CMakeLists.txt"), "utf8");
+  const start = cmake.indexOf("# The commit this image is built from");
+  const end = cmake.indexOf("\n", cmake.indexOf('message(STATUS "panelator commit:'));
+
+  /** Runs the commit block of CMakeLists.txt alone, in the checkout. */
+  function configure(env: Record<string, string>) {
+    expect(start).toBeGreaterThanOrEqual(0);
+    put("commit.cmake", cmake.slice(start, end));
+    return spawnSync("cmake", ["-P", at("commit.cmake")], { encoding: "utf8", env: { ...inheritedEnv(), ...env } });
+  }
+
+  const commitOf = (env: Record<string, string>) => {
+    const result = configure(env);
+    expect(result.status, result.stderr).toBe(0);
+    return /panelator commit: (.*)/.exec(result.stdout)?.[1];
+  };
+
+  it("takes the given commit, adding -dirty only when build.sh says so", () => {
+    expect(commitOf({ PANELATOR_COMMIT: OTHER })).toBe(OTHER);
+    expect(commitOf({ PANELATOR_COMMIT: OTHER, PANELATOR_COMMIT_DIRTY: "1" })).toBe(`${OTHER}-dirty`);
+  });
+
+  it("refuses a value that is not 40 hex digits, a -dirty suffix included", () => {
+    for (const value of [`${OTHER}-dirty`, OTHER.slice(1), OTHER.toUpperCase()]) {
+      const result = configure({ PANELATOR_COMMIT: value });
+      expect(result.status, value).not.toBe(0);
+      expect(result.stderr).toContain("PANELATOR_COMMIT must be");
+    }
+  });
+
+  it("asks git when no commit is given, and names PANELATOR_COMMIT when git cannot tell", () => {
+    const missing = configure({ PANELATOR_COMMIT: "" });
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toContain("set PANELATOR_COMMIT");
+    git(checkout, "init", "-q");
+    const head = commitCheckout();
+    expect(commitOf({})).toBe(head);
+    put(DEFAULTS, "CONFIG_UNSTAGED=y\n");
+    expect(commitOf({})).toBe(`${head}-dirty`);
   });
 });
