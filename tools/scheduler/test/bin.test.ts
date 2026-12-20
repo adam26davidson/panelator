@@ -1,11 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { ActionLog } from "../src/actions/log.ts";
+import { writeLedger } from "../src/aws/book.ts";
 import { agentsDir } from "../src/config.ts";
-import { statePaths } from "../src/state/paths.ts";
+import { statePaths, type StatePaths } from "../src/state/paths.ts";
+import { ACCOUNT, fakeAwsCommand } from "./helpers/aws.ts";
 
 // Spec 088: the service entry point's configuration-error path (exit 78), run as systemd runs it.
 const bin = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "scheduler.ts");
@@ -168,11 +171,99 @@ describe("panelator-scheduler aws-check and aws while AWS is off (spec 173 AC-2,
   }, 120_000);
 });
 
+describe("panelator-scheduler commands on the bin's AWS context (spec 339 AC-2, AC-3, AC-4)", () => {
+  const reason = "aws sts get-caller-identity failed: An error occurred (ExpiredToken)";
+
+  /** A state directory with a cap of 100, an `aws` block with no console block, and the fake `aws` first on PATH. */
+  function world() {
+    const root = mkdtempSync(join(tmpdir(), "bin-aws-cmd-"));
+    const paths = statePaths(join(root, "state"));
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({
+      repo: "o/r", maintainer: "m", state_dir: paths.root,
+      app: { id: 1, installation_id: 1, private_key_path: join(root, "key.pem"), bot_login: "bot[bot]" },
+      credentials: { dir: join(root, "credentials") }, telegram: { credentials_path: join(root, "telegram.json") },
+      aws: { profile: "panelator-delivery", account_id: ACCOUNT, region: "us-east-2" },
+    }));
+    const fx = join(root, "fx");
+    const awsDir = join(root, "awsbin");
+    for (const dir of [fx, awsDir, dirname(paths.parameters), dirname(paths.notifySent), dirname(paths.awsLedger), dirname(paths.actionsLog)]) mkdirSync(dir, { recursive: true });
+    symlinkSync(fakeAwsCommand, join(awsDir, "aws"));
+    writeFileSync(join(fx, "identity.json"), JSON.stringify({ Account: ACCOUNT }));
+    writeFileSync(join(fx, "calls.log"), "");
+    writeFileSync(paths.parameters, JSON.stringify({ aws_cap_usd: { value: 100, mode: "locked", set_by: "maintainer", at: new Date().toISOString() } }));
+    const env: Record<string, string | undefined> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AWS_")));
+    Object.assign(env, { HOME: root, FAKE_AWS_DIR: fx, PATH: `${awsDir}:${process.env.PATH}` });
+    return {
+      paths, fx,
+      run: (...command: string[]) => spawnSync(process.execPath, [bin, ...command, "--config", config], { encoding: "utf8", timeout: 60_000, env }),
+      calls: () => readFileSync(join(fx, "calls.log"), "utf8").split("\n").filter(Boolean).map((l) => (JSON.parse(l) as string[]).slice(0, 2).join(" ")),
+    };
+  }
+
+  const lines = (file: string): Record<string, any>[] => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+
+  /** No `aws-access` notice was left; another notice, such as `aws-funds`, may be. */
+  function expectNoAccessNotice(paths: StatePaths) {
+    const log = lines(paths.serviceLog);
+    expect(log.filter((l) => l.kind === "aws-off" || l.kind === "aws-on")).toEqual([]);
+    expect(log.filter((l) => l.label === "aws-access")).toEqual([]);
+    const events = existsSync(paths.events) ? readdirSync(paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => lines(join(paths.events, f))) : [];
+    expect(events.filter((e) => e.kind === "maintainer.contact" && e.payload?.label === "aws-access")).toEqual([]);
+    const outbox = JSON.parse(read(paths.telegramOutbox) || "[]") as { identity: string }[];
+    expect(outbox.filter((e) => e.identity === "0:aws:aws-access")).toEqual([]);
+    expect(Object.keys(JSON.parse(read(paths.notifySent) || "{}"))).not.toContain("0:aws:aws-access");
+  }
+
+  it("AC-2: console deploy with AWS off prints the reason and leaves no aws-access notice", () => {
+    const w = world();
+    writeFileSync(join(w.fx, "fail-sts"), "");
+    const r = w.run("console", "deploy");
+    expect(r.status, r.stderr).toBe(1);
+    expect(r.stderr).toContain(`aws is off: ${reason}`);
+    expect(w.calls()).toEqual(["sts get-caller-identity"]);
+    expectNoAccessNotice(w.paths);
+  }, 90_000);
+
+  it("AC-3: action undo of an aws_scale with AWS off prints the reason, changes no reservation and leaves no notice", async () => {
+    const w = world();
+    writeFileSync(join(w.fx, "fail-sts"), "");
+    await writeLedger(w.paths, { reservations: [{
+      id: "res-1", what: "a scalable thing", expected_monthly_usd: 0.1, why: "a reservation for the test", by: "test", at: new Date().toISOString(), released_at: null,
+      scale: { kind: "lambda-concurrency", id: "panelator-thing", up: { expected_monthly_usd: 1, setting: { reserved_concurrency: 5 } }, down: { expected_monthly_usd: 0.1, setting: { reserved_concurrency: 0 } }, state: "down" },
+    }] });
+    const log = new ActionLog(w.paths.actionsLog, w.paths);
+    const undo = { kind: "aws_scale", args: { reservation_id: "res-1", direction: "up" } };
+    const row = await log.writePending({ agent: "infra-health", run_id: "run-1", kind: "aws_scale", args: { reservation_id: "res-1", direction: "down" }, why: "test", undo });
+    await log.settle(row.id, "applied");
+    const before = readFileSync(w.paths.awsLedger, "utf8");
+
+    const r = w.run("action", "undo", row.id);
+    expect(r.status, r.stderr).toBe(1);
+    expect(r.stderr).toContain(`aws: off: ${reason}`);
+    expect(readFileSync(w.paths.awsLedger, "utf8")).toBe(before);
+    expect(w.calls()).toEqual(["sts get-caller-identity"]);
+    expectNoAccessNotice(w.paths);
+  }, 90_000);
+
+  it("AC-4: a command that finds AWS on does not re-arm the service's notice", () => {
+    const w = world();
+    writeFileSync(join(w.fx, "fail-deploy"), "");
+    const sent = new Date(Date.now() - 10 * 60_000).toISOString();
+    writeFileSync(w.paths.notifySent, JSON.stringify({ "0:aws:aws-access": sent }));
+    const r = w.run("console", "deploy");
+    expect(r.status, r.stderr).toBe(1);
+    expect(w.calls()).toContain("cloudformation deploy");
+    expect(JSON.parse(readFileSync(w.paths.notifySent, "utf8"))["0:aws:aws-access"]).toBe(sent);
+    expect(lines(w.paths.serviceLog).filter((l) => l.kind === "aws-on" || l.kind === "aws-off")).toEqual([]);
+  }, 90_000);
+});
+
 describe("cred-exec for a provider: aws entry (spec 068 AC-1)", () => {
   const credExec = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "cred-exec.ts");
   const helpers = join(dirname(fileURLToPath(import.meta.url)), "helpers");
   async function world(opts: { aws?: boolean } = {}) {
-    const { symlinkSync, mkdirSync } = await import("node:fs");
     const { CredentialStore } = await import("../src/credentials/store.ts");
     const { defaultConfigPath } = await import("../src/config.ts");
     const root = mkdtempSync(join(tmpdir(), "credexec-aws-"));
