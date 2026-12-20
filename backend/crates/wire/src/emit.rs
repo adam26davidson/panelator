@@ -1,13 +1,14 @@
 //! Builds every file of `schemas/product/` in memory (spec 210 AC-8, AC-9; spec 217 AC-13): the
-//! schemas of the four wire types and of the fourteen API bodies, the fixtures and their index.
+//! schemas of the four wire types and of the API bodies, the fixtures and their index.
 
 use schemars::{JsonSchema, schema_for};
 use serde::Serialize;
 
 use crate::api::{
-    Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList, BoardTimezone,
-    ClaimRequest, EmailLoginRequest, EmailVerifyRequest, FactoryResetResult, LoginMethods,
-    ScreenList, ScreenWrite, TimezoneList, TimezoneResult, WidgetList,
+    Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Board, BoardList, BoardLiveEvent,
+    BoardReports, BoardTimezone, ClaimRequest, EmailLoginRequest, EmailVerifyRequest,
+    FactoryResetResult, LoginMethods, ScreenList, ScreenWrite, TimezoneList, TimezoneResult,
+    WidgetList,
 };
 use crate::fixtures::{self, Expect};
 use crate::{BackendMessage, BoardMessage, ScreenConfig, WidgetManifest};
@@ -57,6 +58,10 @@ pub const API_BOARD_TIMEZONE_SCHEMA: &str = "api-board-timezone.schema.json";
 pub const API_TIMEZONE_RESULT_SCHEMA: &str = "api-timezone-result.schema.json";
 /// The schema of the list of zones.
 pub const API_TIMEZONE_LIST_SCHEMA: &str = "api-timezone-list.schema.json";
+/// The schema of a board's reports.
+pub const API_BOARD_REPORTS_SCHEMA: &str = "api-board-reports.schema.json";
+/// The schema of one event of a board's live stream.
+pub const API_BOARD_LIVE_EVENT_SCHEMA: &str = "api-board-live-event.schema.json";
 /// The schema of a failure.
 pub const API_ERROR_SCHEMA: &str = "api-error.schema.json";
 
@@ -111,6 +116,8 @@ pub fn files() -> Vec<File> {
         schema::<BoardTimezone>(API_BOARD_TIMEZONE_SCHEMA),
         schema::<TimezoneResult>(API_TIMEZONE_RESULT_SCHEMA),
         schema::<TimezoneList>(API_TIMEZONE_LIST_SCHEMA),
+        schema::<BoardReports>(API_BOARD_REPORTS_SCHEMA),
+        schema::<BoardLiveEvent>(API_BOARD_LIVE_EVENT_SCHEMA),
     ];
     let all = fixtures::all();
     let index: Vec<serde_json::Value> = all

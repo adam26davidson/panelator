@@ -1,6 +1,14 @@
 // Generated from schemas/product/ by tools/schema-types: do not edit. Regenerate with `pnpm -F @panelator/schema-types generate`.
 
 /**
+ * How much a log line matters.
+ */
+export type LogLevel = "debug" | "info" | "warn" | "error";
+/**
+ * Why a widget is not running.
+ */
+export type WidgetErrorKind = "overruns" | "trap" | "load" | "missing";
+/**
  * A message from a board to the backend.
  */
 export type BoardMessage =
@@ -23,6 +31,37 @@ export type BoardMessage =
        */
       signature: string;
       type: "auth";
+    }
+  | {
+      /**
+       * 1 to 16 lines, oldest first.
+       *
+       * @minItems 1
+       * @maxItems 16
+       */
+      lines: [LogLine, ...LogLine[]];
+      /**
+       * The SHA-256 of the config push frame of the running screen, 64 lower-case hex digits.
+       */
+      screen: string;
+      type: "widget_logs";
+    }
+  | {
+      /**
+       * The firmware's own word for the cause, empty when there is none: 0 to 64 bytes, each 0x20
+       * to 0x7e.
+       */
+      detail: string;
+      error: WidgetErrorKind;
+      /**
+       * The placement's id.
+       */
+      placement: string;
+      /**
+       * The SHA-256 of the config push frame of the running screen, 64 lower-case hex digits.
+       */
+      screen: string;
+      type: "widget_error";
     };
 /**
  * A message from the backend to a board.
@@ -75,6 +114,28 @@ export type BackendMessage =
  * How an account can sign in (spec 231 AC-13).
  */
 export type LoginKind = "email" | "google" | "github";
+/**
+ * The data of one event of `GET /api/v0/boards/{board}/live` (spec 348 AC-8, ADR 0034).
+ */
+export type BoardLiveEvent =
+  | {
+      reports: BoardReports;
+      type: "reports";
+    }
+  | {
+      /**
+       * The lines, oldest first.
+       */
+      lines: WidgetLogLine[];
+      type: "widget_logs";
+    }
+  | {
+      /**
+       * All of the board's errors now, ordered by placement id in byte order.
+       */
+      errors: WidgetErrorReport[];
+      type: "widget_errors";
+    };
 
 /**
  * A screen: the panel it is laid out for and its placements, in order.
@@ -252,6 +313,20 @@ export interface WidgetManifest {
    * The widget's version.
    */
   version: string;
+}
+/**
+ * One line a widget wrote.
+ */
+export interface LogLine {
+  level: LogLevel;
+  /**
+   * The placement's id.
+   */
+  placement: string;
+  /**
+   * The line: 0 to 256 bytes of UTF-8.
+   */
+  text: string;
 }
 /**
  * A placement as the board runs it.
@@ -639,4 +714,54 @@ export interface TimezoneList {
    * The zones.
    */
   zones: TimezoneZone[];
+}
+/**
+ * A widget of a board that has failed, until the next apply.
+ */
+export interface WidgetErrorReport {
+  /**
+   * The firmware's own word for the cause, empty when there is none.
+   */
+  detail: string;
+  error: WidgetErrorKind;
+  /**
+   * The placement's id.
+   */
+  placement: string;
+  /**
+   * When the backend received it, RFC 3339 in UTC.
+   */
+  reported_at: string;
+}
+/**
+ * One log line of a board's widget.
+ */
+export interface WidgetLogLine {
+  level: LogLevel;
+  /**
+   * The placement's id.
+   */
+  placement: string;
+  /**
+   * When the backend received it, RFC 3339 in UTC.
+   */
+  received_at: string;
+  /**
+   * The line.
+   */
+  text: string;
+}
+/**
+ * `GET /api/v0/boards/{board}/reports`: what a board's widgets reported (spec 348 AC-7). Kept in
+ * the backend's memory only.
+ */
+export interface BoardReports {
+  /**
+   * The widgets that are not running, ordered by placement id in byte order.
+   */
+  errors: WidgetErrorReport[];
+  /**
+   * The recent log lines, oldest first.
+   */
+  logs: WidgetLogLine[];
 }

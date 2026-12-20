@@ -59,9 +59,128 @@
         "public_key",
         "signature"
       ]
+    },
+    {
+      "description": "Log lines of the running screen's widgets (spec 348 AC-1).",
+      "type": "object",
+      "properties": {
+        "lines": {
+          "description": "1 to 16 lines, oldest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LogLine"
+          },
+          "maxItems": 16,
+          "minItems": 1
+        },
+        "screen": {
+          "description": "The SHA-256 of the config push frame of the running screen, 64 lower-case hex digits.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "type": {
+          "type": "string",
+          "const": "widget_logs"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "screen",
+        "lines"
+      ]
+    },
+    {
+      "description": "A widget of the running screen has failed.",
+      "type": "object",
+      "properties": {
+        "detail": {
+          "description": "The firmware's own word for the cause, empty when there is none: 0 to 64 bytes, each 0x20\nto 0x7e.",
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[ -~]*$"
+        },
+        "error": {
+          "description": "What failed.",
+          "$ref": "#/$defs/WidgetErrorKind"
+        },
+        "placement": {
+          "description": "The placement's id.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+        },
+        "screen": {
+          "description": "The SHA-256 of the config push frame of the running screen, 64 lower-case hex digits.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "type": {
+          "type": "string",
+          "const": "widget_error"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "screen",
+        "placement",
+        "error",
+        "detail"
+      ]
     }
   ],
   "$defs": {
+    "LogLevel": {
+      "description": "How much a log line matters.",
+      "oneOf": [
+        {
+          "description": "For the widget's author.",
+          "type": "string",
+          "const": "debug"
+        },
+        {
+          "description": "What happened.",
+          "type": "string",
+          "const": "info"
+        },
+        {
+          "description": "Something is not as it should be.",
+          "type": "string",
+          "const": "warn"
+        },
+        {
+          "description": "Something failed.",
+          "type": "string",
+          "const": "error"
+        }
+      ]
+    },
+    "LogLine": {
+      "description": "One line a widget wrote.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "description": "The line's level.",
+          "$ref": "#/$defs/LogLevel"
+        },
+        "placement": {
+          "description": "The placement's id.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+        },
+        "text": {
+          "description": "The line: 0 to 256 bytes of UTF-8.",
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "placement",
+        "level",
+        "text"
+      ]
+    },
     "Panel": {
       "description": "A panel's geometry in LEDs.",
       "type": "object",
@@ -85,6 +204,31 @@
       "required": [
         "width",
         "height"
+      ]
+    },
+    "WidgetErrorKind": {
+      "description": "Why a widget is not running.",
+      "oneOf": [
+        {
+          "description": "It used more time than its budget and was stopped, after repeated overruns or in its start.",
+          "type": "string",
+          "const": "overruns"
+        },
+        {
+          "description": "Its code trapped.",
+          "type": "string",
+          "const": "trap"
+        },
+        {
+          "description": "Its module could not be loaded or started.",
+          "type": "string",
+          "const": "load"
+        },
+        {
+          "description": "The board's firmware does not hold that widget and version.",
+          "type": "string",
+          "const": "missing"
+        }
       ]
     }
   }
