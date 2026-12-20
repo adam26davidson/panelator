@@ -10,6 +10,8 @@ import {emit} from '../src/standing/events.ts';
 import {eventsWake,runningUnits,DEBOUNCED_EVENTS,readAgentState,writeAgentState,type AgentState} from '../src/standing/state.ts';
 import {standingWorld,RATE_LIMITED} from './helpers/e2e-routes.ts';
 import {runStandingAgent} from '../src/standing/run.ts';
+import {applyAction,loadActionLevels,type ActionContext} from '../src/actions/index.ts';
+import {ActionLog} from '../src/actions/log.ts';
 type World=Awaited<ReturnType<typeof standingWorld>>;
 const idle=async(w:World)=>{for(let i=0;i<1000&&w.scheduler.active;i++)await new Promise(r=>setTimeout(r,25));expect(w.scheduler.active).toBe(0);};
 const tick=async(w:World)=>{await w.scheduler.tick();await idle(w);};
@@ -324,5 +326,24 @@ describe('infra health over an unreadable state file (spec 132 AC-4)',()=>{
   expect(logs.filter(l=>l.kind==='standing-error')).toEqual([]);
   expect((await recorded()).map(e=>e.payload.outcome)).toEqual(['ok']);
   expect(readFileSync(file,'utf8')).toBe(NULS);
+ },30000);
+});
+
+describe('a shortened schedule starts the agent (spec 337 AC-7)',()=>{
+ it('the next tick runs it once and schedules from the run end',async()=>{
+  const AGENT='action-audit',DAY=86400000;
+  const w=await standingWorld({[AGENT]:[{summary:'all well'}]});
+  for(const name of Object.keys(w.registry).filter(n=>n!==AGENT))await writeAgentState(w.paths,name,{...(await readAgentState(w.paths,name))!,paused:true,paused_by:'maintainer'});
+  await w.parameters.setParameter(`schedule.${AGENT}`,'7d','maintainer');
+  const now=w.deps.now().getTime(),iso=(ms:number)=>new Date(ms).toISOString();
+  await writeAgentState(w.paths,AGENT,{last_run:{at:iso(now-2*DAY),run_id:'r',outcome:'ok'},next_run:iso(now+5*DAY),pending_events:[],paused:false,paused_by:null,failures:0});
+  await tick(w);expect(w.adapter.ran).toEqual([]);
+  const ctx:ActionContext={paths:w.paths,parameters:w.parameters,log:new ActionLog(w.paths.actionsLog,w.paths),levels:loadActionLevels(join(w.deps.agentsDir,'actions.yaml')),now:w.deps.now,gh:w.gh};
+  const applied=await applyAction(ctx,{agent:'maintainer',run_id:'cli',kind:'set_parameter',args:{name:`schedule.${AGENT}`,value:'1d'},why:'Run the audit every day from now on'},'maintainer');
+  expect(applied.status).toBe('applied');
+  expect((await readAgentState(w.paths,AGENT))?.next_run).toBe(iso(now-DAY));
+  await tick(w);expect(w.adapter.ran).toEqual([AGENT]);
+  expect(await readAgentState(w.paths,AGENT)).toMatchObject({last_run:{outcome:'ok'},next_run:iso(now+DAY)});
+  await tick(w);expect(w.adapter.ran).toEqual([AGENT]);
  },30000);
 });
