@@ -209,7 +209,7 @@ connection is open. *A signed-in request* is spec 231's.
 
 **The sending**
 
-- AC-9. **When a board connects.** Given a board becomes connected, then
+- AC-9. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-16: when assets have to be sent first, `time` comes right after `claimed`, before them and the config push. **When a board connects.** Given a board becomes connected, then
   right after the frames it is sent on connecting (the frames of spec 232
   AC-6), the
   backend sends it one binary frame, the encoding of `time` with the

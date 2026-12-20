@@ -46,6 +46,9 @@ def b64url_bytes(text, length):
 RELAY_AUTH_PREFIXES = ("auth", "challenge", "claim-code", "claimed", "factory-reset")
 # Fixtures of the backend's `time` message (spec 233); read by the board's decoder (spec 247 AC-2).
 TIME_PREFIX = "time-"
+# The board's reports (spec 348 AC-2): the firmware has no encoder for them yet, and every other accepted board message
+# but `auth` is read as a hello. firmware-widget-storage-logs-and-overruns removes this exception.
+REPORT_PREFIXES = ("widget-logs", "widget-error")
 
 
 def rows(fixtures):
@@ -53,6 +56,8 @@ def rows(fixtures):
     result = []
     for entry in sorted(fixtures["entries"], key=lambda e: e["file"]):
         if entry["schema"] not in (BACKEND, BOARD) or not entry["file"].endswith(".cbor"):
+            continue
+        if entry["schema"] == BOARD and entry["file"].startswith(REPORT_PREFIXES):
             continue
         result.append(entry)
     return result

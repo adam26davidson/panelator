@@ -108,9 +108,12 @@ describe("driveChain", () => {
 
   it("stops between stages when asked to stop (AC-31)", async () => {
     const { deps, claim } = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
-    let calls = 0;
-    const r = await driveChain(deps, claim, () => ++calls > 2);
+    // Spec 345 AC-4: each check sees the claim the next step would take, as it was saved.
+    const seen: string[] = [];
+    const r = await driveChain(deps, claim, (current) => { seen.push(current.state.stage); return seen.length > 2; });
+    expect(seen).toEqual(["claimed", "plan", "implement"]);
     expect(r.state.stage).toBe("implement");
+    expect((await listClaims(deps.paths))[0]?.state.stage).toBe("implement");
   }, 60_000);
 
   it("refuses an implement result whose head_sha is not the worktree HEAD and PR head, retrying then escalating (AC-10, AC-11; spec 006 AC-1)", async () => {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { downtimeBetween, DOWNTIME_KEEP_MS, HostMonitor, PROBE_HOSTS, PROBE_TIMEOUT_MS, logStart, probeHost, readHostState, recordDowntime, recordStart, writeHostState } from "../src/service/host.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
+import { installEnospc } from "./helpers/enospc-fs.mjs";
 
 const GIB = 2 ** 30;
 let root: string;
@@ -506,5 +507,133 @@ describe("HostMonitor.recordStop (spec 162 AC-2)", () => {
     await m.beginTick();
     mkdirSync(`${paths.host}.tmp`);
     await expect(m.recordStop("restart")).rejects.toThrow(/EISDIR/);
+  });
+});
+
+describe("startup reuse of the monitor (spec 351 AC-2, AC-3, AC-4)", () => {
+  const T = Date.parse("2026-11-01T00:00:00Z");
+  const make = (extra: Partial<ConstructorParameters<typeof HostMonitor>[0]> = {}) => {
+    const clock = { t: T };
+    const log: Record<string, unknown>[] = [];
+    const notes: string[] = [];
+    const m = new HostMonitor({ paths: statePaths(root), now: () => new Date(clock.t), write: (r) => log.push(r), notifier: { notify: async (n) => { notes.push(n.text); } }, probe: async () => "EAI_AGAIN", ...extra });
+    return { m, clock, log, notes };
+  };
+
+  it("load restores a pause without a tick, and probe is not memoized", async () => {
+    const paused = { since: "2026-10-31T00:00:00.000Z", cause: "EAI_AGAIN", probes: 4, next_probe_at: "2026-11-01T00:05:00.000Z", notified: true };
+    await writeHostState(statePaths(root), { paused, last_seen_at: null, downtime: [] });
+    const probe = vi.fn(async () => null);
+    const { m } = make({ probe });
+    await m.load();
+    expect(m.paused).toEqual(paused);
+    await m.probe();
+    await m.probe();
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it("the startup notice says that startup resumes automatically; the running one is unchanged", async () => {
+    for (const startup of [true, false]) {
+      await writeHostState(statePaths(root), { paused: { since: new Date(T - 3 * 3600_000).toISOString(), cause: "EAI_AGAIN", probes: 4, next_probe_at: new Date(T).toISOString(), notified: false }, last_seen_at: null, downtime: [] });
+      const { m, notes } = make();
+      await m.load();
+      await m.noticeIfDue({ startup });
+      expect(notes).toHaveLength(1);
+      expect(notes[0]).toContain(startup ? "startup resumes automatically" : "and resumes by itself");
+      expect(notes[0]).toContain(startup ? "cannot start" : "is paused");
+    }
+  });
+
+  it("logStart through the monitor keeps the pending restart, the intervals and started_at for the first tick", async () => {
+    const paths = statePaths(root);
+    await writeHostState(paths, { paused: null, last_seen_at: null, downtime: [], started_at: "2026-10-30T00:00:00.000Z", restart_pending_since: "2026-10-31T23:00:00.000Z" });
+    const { m, log } = make();
+    await m.load();
+    const records: Record<string, unknown>[] = [];
+    await logStart(paths, new Date(T), (r) => records.push(r), m);
+    expect(records).toEqual([{ kind: "started", previous: "unclean" }]);
+    await m.beginTick();
+    await m.startupGap(60);
+    await m.markSeen();
+    expect(await readHostState(paths)).toMatchObject({ started_at: new Date(T).toISOString(), downtime: [{ reason: "restart" }] });
+    expect(log.filter((r) => r.kind === "downtime")).toHaveLength(1);
+  });
+
+  it("a start that cannot be saved for lack of space is kept and written by the next save", async () => {
+    const paths = statePaths(root);
+    const { m } = make();
+    await m.load();
+    const sw = installEnospc(root);
+    const records: Record<string, unknown>[] = [];
+    await logStart(paths, new Date(T), (r) => records.push(r), m);
+    expect(records).toEqual([{ kind: "started", previous: "none" }]);
+    sw.on = false;
+    await m.markSeen();
+    sw.restore();
+    expect((await readHostState(paths)).started_at).toBe(new Date(T).toISOString());
+  });
+
+  it("an unreadable state is `unknown` and is not replaced by the start", async () => {
+    const paths = statePaths(root);
+    writeFileSync(paths.host, "{");
+    const { m } = make();
+    await m.load();
+    const records: Record<string, unknown>[] = [];
+    await logStart(paths, new Date(T), (r) => records.push(r), m);
+    expect(records).toEqual([{ kind: "started", previous: "unknown", error: expect.any(String) }]);
+    expect(readFileSync(paths.host, "utf8")).toBe("{");
+  });
+
+  it("probeHost's requests are cancelled by the given signal", async () => {
+    const ac = new AbortController();
+    const fetch = (_u: string, init?: RequestInit) => new Promise<Response>((_r, reject) => { init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)); });
+    const probing = probeHost({ paths: statePaths(root), fetch: fetch as never, freeSpace: ok, signal: ac.signal });
+    setTimeout(() => ac.abort(), 10);
+    expect(await probing).toBe("AbortError");
+  });
+});
+
+describe("startup gaps exclude measured host time (spec 351 AC-6)", () => {
+  const at = (hms: string) => `2026-12-08T${hms}.000Z`;
+  const span = (from: string, to: string, reason: "host" | "restart" | "stopped" | "sleep" = "host") => ({ from: at(from), to: at(to), reason });
+  const run = async (state: Parameters<typeof writeHostState>[1], nowAt = "08:46:05") => {
+    const paths = statePaths(root);
+    await writeHostState(paths, state);
+    const log: Record<string, unknown>[] = [];
+    const m = new HostMonitor({ paths, now: () => new Date(at(nowAt)), write: (r) => log.push(r), notifier: { notify: async () => {} }, probe: async () => null });
+    await m.beginTick();
+    await m.startupGap(5);
+    await m.startupGap(5);
+    const saved = await readHostState(paths);
+    const added = saved.downtime.slice(state.downtime.length);
+    expect(log).toEqual(added.map((d) => ({ kind: "downtime", ...d, ms: Date.parse(d.to) - Date.parse(d.from) })));
+    expect(saved.restart_pending_since).toBeUndefined();
+    return { added, saved };
+  };
+  const state = (downtime: ReturnType<typeof span>[], extra: object = {}) => ({ paused: null, last_seen_at: at("08:19:00"), restart_pending_since: at("08:18:00"), downtime, ...extra });
+
+  it("the gap of 08:18 to 08:46:05 around a startup pause keeps both labels and the same union", async () => {
+    const { added, saved } = await run(state([span("08:19:20", "08:46:00")]));
+    expect(added).toEqual([
+      span("08:18:00", "08:19:20", "restart"), span("08:46:00", "08:46:05", "restart"),
+      span("08:19:00", "08:19:20", "stopped"), span("08:46:00", "08:46:05", "stopped"),
+    ]);
+    expect(downtimeBetween(saved.downtime, at("08:00:00"), at("09:00:00"))).toBe((28 * 60 + 5) * 1000);
+  });
+  it("merges overlapping and clips outlying host intervals, and leaves other reasons alone", async () => {
+    const before = [span("08:25:00", "08:35:00"), span("08:00:00", "08:18:30"), span("08:20:00", "08:30:00"), span("08:40:00", "09:00:00"), span("08:36:00", "08:37:00", "sleep")];
+    const { added } = await run(state(before, { last_seen_at: null }));
+    expect(added).toEqual([span("08:18:30", "08:20:00", "restart"), span("08:35:00", "08:40:00", "restart")]);
+  });
+  it("appends nothing for a candidate wholly inside a host interval, and still consumes the marker", async () => {
+    expect((await run(state([span("08:00:00", "08:50:00")]))).added).toEqual([]);
+  });
+  it("excludes the open pause from its start", async () => {
+    const paused = { since: at("08:20:00"), cause: "EAI_AGAIN", probes: 2, next_probe_at: at("09:00:00"), notified: false };
+    expect((await run(state([], { paused }))).added).toEqual([span("08:18:00", "08:20:00", "restart"), span("08:19:00", "08:20:00", "stopped")]);
+  });
+  it("with no host time records what spec 100 and spec 104 did, and nothing without a tick or a marker", async () => {
+    expect((await run(state([]))).added).toEqual([span("08:18:00", "08:46:05", "restart"), span("08:19:00", "08:46:05", "stopped")]);
+    expect((await run({ paused: null, last_seen_at: null, downtime: [] })).added).toEqual([]);
   });
 });

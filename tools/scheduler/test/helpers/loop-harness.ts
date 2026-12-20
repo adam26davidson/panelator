@@ -12,6 +12,9 @@ import { loadStageDefinitions } from "../../src/stages/definition.ts";
 import { listClaims, writeClaim } from "../../src/state/claims.ts";
 import { ensureStateDirs, statePaths } from "../../src/state/paths.ts";
 import { initialChainState } from "../../src/chain/machine.ts";
+import type { ChainState } from "../../src/chain/types.ts";
+import { ensureWorktree } from "../../src/runner/worktree.ts";
+import { commitIn } from "./driver-harness.ts";
 import { step } from "../../src/chain/driver.ts";
 import type { PausedRecord } from "../../src/state/paused.ts";
 import type { Question } from "../../src/types.ts";
@@ -47,7 +50,9 @@ export async function setup(rs: Route[], slots = 1, drive?: Drive, specFile = sp
   await ensureStateDirs(paths);
   // fallback after the caller's routes (first match wins): a tick that loads the registry may list check runs
   const mainChecks: Route = { method: "GET", path: /^\/repos\/o\/r\/commits\/[^/]+\/check-runs$/, reply: () => ({ body: { total_count: 1, check_runs: [{ id: 1, name: "test", status: "completed", conclusion: "success" }] } }) };
-  const gh = mockGitHub([...rs, mainChecks]);
+  // Spec 345 AC-6: the merged PR of a commit `updateMain` moved main to; its labels say what `updateMain` asked for.
+  const commitPulls: Route = { method: "GET", path: /^\/repos\/o\/r\/commits\/([^/]+)\/pulls$/, reply: (m) => ({ body: m[1]!.startsWith("unknown") ? [] : [{ number: 900, merged_at: "2026-10-12T11:00:00Z", head: { ref: "issue-900" }, body: "", labels: m[1]!.startsWith("urgent") ? [{ name: cfg.labels.stops_pipeline }] : [] }] }) };
+  const gh = mockGitHub([...rs, mainChecks, commitPulls]);
   const notifications: Notification[] = [];
   const started: number[] = [];
   let now = new Date("2026-10-12T12:00:00Z");
@@ -60,7 +65,8 @@ export async function setup(rs: Route[], slots = 1, drive?: Drive, specFile = sp
     cfg, paths, gh: new GitHubClient(new Octokit({ auth: "x", throttle: { enabled: false }, request: { fetch: gh.fetch } }), "o/r", { settleDelaysMs: [0, 0, 0] }),
     notifier: { notify: async (n) => { notifications.push(n); } },
     stages: loadStageDefinitions(join(agentsDir, "stages")), agentsDir, repoDir: pair.repo, binDir: join(pair.root, "bin"),
-    // the "chain" here is a stub: it records the issue and parks the claim in verify so the test controls time
+    // the "chain" here is a stub: it records the issue and returns, saving nothing, so the test controls time.
+    // A saved claim it stands in for is at an agent stage: a verify or merge claim takes a real step (spec 346).
     adapterFor: () => { throw new Error("not used"); }, systemdScope: false, now: () => now, log: () => {},
     fetchOrigin: async () => { git(pair.repo, "fetch", "-q", "origin"); },
     unitActive: async () => false, stopUnit: async () => {},
@@ -78,6 +84,19 @@ export async function setup(rs: Route[], slots = 1, drive?: Drive, specFile = sp
   const watch = (scheduler: Scheduler) => { const w = watchTickErrors(scheduler); onTestFinished(() => w.check()); return scheduler; };
   return { s, deps, gh, notifications, setProbe: (c: string | null) => { probeCause = c; }, setHarness: (c: string | null) => { harnessCause = c; }, harnessProbes, allowErrors: watcher.allow, watch, started, paths, pair, setNow: (d: Date) => { now = d; }, setMono: (m: number) => { mono = m; } };
 }
+
+/**
+ * Spec 345: every fast-forward from here moves main over one commit of `paths`, merged by a PR that is ordinary, stops
+ * the pipeline (`urgent`), or does not exist (`unknown`).
+ */
+export function updateMain(deps: SchedulerDeps, kind: "ordinary" | "urgent" | "unknown" = "ordinary", paths = ["tools/scheduler/src/x.ts"]) {
+  let n = 0;
+  deps.fastForward = async () => {
+    const sha = `${kind}-${++n}`;
+    return { moved: true, changedPaths: paths, before: "before", after: sha, commits: [{ sha, changedPaths: paths }] };
+  };
+}
+export const noUpdate = (deps: SchedulerDeps) => { deps.fastForward = async () => ({ moved: false, changedPaths: [] }); };
 
 export function claimedPayloads(paths: ReturnType<typeof statePaths>, issue: number): unknown[] {
   const db = openIndex(paths);
@@ -132,6 +151,18 @@ export const writeWaiting = (h: Harness, n: number, postponedUntil: string) =>
     issue: n, state: { ...initialChainState(n), stage: "waiting", resumeStage: "review", postponedUntil },
     worktree: join(h.pair.worktrees, `issue-${n}`), started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null,
   });
+/** Spec 346: a claim in verify or merge that the real driver can step: its worktree, one pushed commit and the PR head. */
+export async function prClaim(h: Harness, n: number, over: Partial<ChainState> = {}) {
+  const wt = await ensureWorktree(h.pair.repo, h.pair.worktrees, n);
+  const head_sha = commitIn(wt.path, { [`feature-${n}.txt`]: `${n}\n` }, `feature ${n}`);
+  git(wt.path, "push", "-q", "-u", "origin", `issue-${n}`);
+  const pr = { number: 100 + n, head_sha };
+  await writeClaim(h.paths, {
+    issue: n, state: { ...initialChainState(n), stage: "verify", pr, ...over }, worktree: wt.path,
+    started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null,
+  });
+  return { pr, worktree: wt.path };
+}
 export const rmClaim = async (h: Harness, n: number) => (await import("node:fs/promises")).unlink(join(h.paths.claims, `${n}.json`));
 export const holdingDrive = () => {
   const st = { release: () => {}, started: [] as number[] };
@@ -156,8 +187,9 @@ export const grantLog = () => {
   const drive: Drive = async (_d, claim) => { await hold(`chain:${claim.issue}`); return claim; };
   return { grants, hold, release, drive };
 };
+/** A claim at an agent stage, which the next grant of a running slot drives. */
 export const readyClaim = (h: Harness, n: number) =>
-  writeClaim(h.paths, { issue: n, state: { ...initialChainState(n), stage: "verify" }, worktree: join(h.pair.worktrees, `issue-${n}`), started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null });
+  writeClaim(h.paths, { issue: n, state: { ...initialChainState(n), stage: "implement" }, worktree: join(h.pair.worktrees, `issue-${n}`), started_at: h.deps.now().toISOString(), last_activity_at: h.deps.now().toISOString(), run_id: null });
 /** Registers the action-audit agent; `due` puts its next_run at now. The stub never updates its state, so it stays due after each run. */
 export async function withStanding(h: Harness, log: ReturnType<typeof grantLog>, due = true) {
   const { loadRegistry } = await import("../../src/standing/registry.ts");
@@ -191,7 +223,7 @@ export async function outageSetup(drive: Drive, listed: () => unknown[] = () => 
   const t = await setup(rs, 1, drive);
   const events: { event: string; payload: unknown }[] = [];
   t.deps.emitEvent = async (event, payload) => { events.push({ event, payload }); };
-  await writeClaim(t.paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(t.pair.worktrees, "issue-7"), started_at: t.deps.now().toISOString(), last_activity_at: t.deps.now().toISOString(), run_id: null });
+  await writeClaim(t.paths, { issue: 7, state: { ...initialChainState(7), stage: "implement" }, worktree: join(t.pair.worktrees, "issue-7"), started_at: t.deps.now().toISOString(), last_activity_at: t.deps.now().toISOString(), run_id: null });
   let now = t.deps.now();
   const advance = (s: number) => { now = new Date(now.getTime() + s * 1000); t.setNow(now); };
   return { ...t, events, advance, claim: async () => (await listClaims(t.paths))[0] };

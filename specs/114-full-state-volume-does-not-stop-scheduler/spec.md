@@ -348,7 +348,7 @@ is an error for which `transientCause` returns `ENOSPC` (spec 059 AC-1).
   full for three reads then room (one stderr line, one message, the
   returned record, the read times); a send that fails twice then succeeds
   (one delivered message); a read that throws (null).
-- AC-7. **A space failure during start is not a crash loop.** Given the
+- AC-7. Amended by [351-github-outage-during-scheduler-start](../351-github-outage-during-scheduler-start/spec.md) AC-1: the GitHub startup gate waits for a probe-confirmed host outage instead of letting that failure reach the exit handler. **A space failure during start is not a crash loop.** Given the
   service path of the bin, when any step after the gate and before the first tick
   rejects or throws with a space failure, then the process writes one stderr
   line `panelator-scheduler: state volume full during start: <message>` (no

@@ -246,6 +246,7 @@ changed through the backend's API.
 - `specs/266-web-class-the-theme-cannot-serve-fails/spec.md` (issue #528; a check on the web app of spec 112: a class the cleared theme cannot serve fails the web tests, and zero is written `[0px]`, no new part of this design)
 - `specs/158-spec-128-check-host-mark-and-fps-wording/spec.md` (issue #682; a text correction to specs 106 and 128: spec 128's missing mark on spec 106 AC-6 and the wording of spec 128 AC-17, no new part of this design)
 - `specs/183-flip-wait-outside-the-frame/spec.md` (issue #659; a correction to the present path of spec 123: the DMA buffer flip waits beside the content loop, no new part of this design)
+- `specs/356-relay-reads-only-what-has-arrived/spec.md` (issue #875; a correction to the relay client of spec 182: the relay task takes only whole TLS records, so a late segment costs no up frame, and the status line gives its longest send and read, no new part of this design)
 - `specs/225-rig-relay-peer-in-milestone-2/spec.md` (issue #968; section 4 says that in milestone 2 the HIL rig's relay peer is the stub, so `firmware-screen-config` does not wait for the backend child; a text addition to this design, no new part of it)
 - `specs/227-wire-limits-are-the-boards/spec.md` (issue #986; the wire's limits of spec 210 become the board's, 16 placements and an encoded config push of at most 65536 bytes, ADR 0029; a correction inside the part spec 210 covers, no new part of this design)
 - `specs/237-screen-fallback-is-the-previous-screen/spec.md` (issue #1010; a screen whose scene cannot be created falls back to the screen that ran before it, from its kept bytes, as spec 224's build does, and spec 224 AC-9 is amended to say so; a correction inside the part spec 224 covers, no new part of this design)
@@ -278,7 +279,9 @@ changed through the backend's API.
   brief: Milestone 4 (product spec 3.3). Add to the ABI document, the Rust SDK, the test host and the
     conformance scenes a small capped key-value store per placement (get, set, delete; the caps on key,
     value and total size are part of the ABI; values survive a reboot and are removed with the placement)
-    and a log import (one UTF-8 line with a level, capped in length and rate). The manifest's storage-use
+    and a log import (one UTF-8 line with a level, capped in length and rate; the levels and the length are
+    ones the relay's `widget_logs` carries, spec 348 AC-1: `debug`, `info`, `warn`, `error`, at most 256
+    bytes). The manifest's storage-use
     field of product spec 10 is checked against the store's cap. Scenes cover a full store, an oversized
     value and a log flood. The hosts are `firmware-widget-storage-logs-and-overruns` and
     `simulator-fonts-animations-storage-and-logs`.
@@ -295,17 +298,7 @@ changed through the backend's API.
     raised.
   after: specs/347-abi-fonts-and-host-animations/spec.md
   class: class:product
-- planned: backend-widget-reports
-  title: Backend: a board's widget log lines and widget errors reach the web app
-  brief: Milestone 4 (product spec 3.2, 3.3, 5.6). Define in the wire crate the board's report messages (a
-    placement's log lines, and a widget error such as disabled after repeated overruns, a trap or a failed
-    load) with schemas and fixtures. The relay accepts them only from the board that owns the placement,
-    keeps a short capped recent buffer per board and nothing longer (minimal retention), and offers the web
-    app an API to read them and to follow them live; this is the backend's first live channel to the
-    browser, and later children reuse it. A widget error stays until the next apply clears it. The board's
-    side is `firmware-widget-storage-logs-and-overruns`, the screens are `web-widget-logs-and-errors`.
-  after: specs/309-hil-claim-push-frame/spec.md
-  class: class:product
+- `specs/348-backend-widget-reports/spec.md` (issue #908)
 - planned: firmware-widget-storage-logs-and-overruns
   title: Firmware: the key-value store, widget logs, and a widget disabled after repeated overruns
   brief: Milestone 4 (product spec 3.2, 3.3). The device runtime implements `abi-widget-storage-and-logs`:
@@ -316,7 +309,7 @@ changed through the backend's API.
     so the web app can show it; an apply enables it again. Traps and failed loads are reported the same way.
     Host-side tests and HIL tests cover a reboot keeping the store and a looping widget being disabled while
     the others hold 60 Hz.
-  after: abi-widget-storage-and-logs, backend-widget-reports, firmware-fonts-and-host-animations
+  after: abi-widget-storage-and-logs, specs/348-backend-widget-reports/spec.md, firmware-fonts-and-host-animations
   class: class:product
 - planned: simulator-fonts-animations-storage-and-logs
   title: Simulator: the browser engine implements the fonts, host animations, key-value store and logs
@@ -336,31 +329,19 @@ changed through the backend's API.
     `backend-widget-reports`, followed live; and a visible error on the placement and on the board's entry
     in the list when the board reports a widget disabled after overruns, a trap or a failed load, with what
     the owner can do. Its UI design covers the panel and the error states at the three viewports.
-  after: backend-widget-reports, simulator-fonts-animations-storage-and-logs
+  after: specs/348-backend-widget-reports/spec.md, simulator-fonts-animations-storage-and-logs
   class: class:product
-- planned: backend-assets
-  title: Backend: uploaded images and gifs transcoded to raw frames, stored, and pushed to the board
-  brief: Milestone 4 (product spec 5.3, 4, 5.6). An upload API for images and gifs owned by a board; the
-    workers crate decodes them with the `image` crate and transcodes to raw RGB frame sequences at the size
-    of the placement that uses them (again when the placement is resized), with frame timing kept for gifs.
-    A 3 MB cap per transcoded asset and a per-board asset budget, both enforced and reported through the
-    API. Storage behind one interface with a filesystem store for tests and self-hosters and an S3 store for
-    the hosted instance. The asset push family in the wire crate with schemas and fixtures; the relay sends
-    the assets an applied screen names before its config push and again on reconnect when the board lacks
-    them, and tells the board which to drop. Delete-account and a released claim remove the board's assets.
-    The budget ladder's transcoding stop is `backend-shared-budget`.
-  after: specs/309-hil-claim-push-frame/spec.md
-  class: class:product
+- `specs/349-backend-assets/spec.md` (issue #912)
 - planned: firmware-assets
   title: Firmware: assets received over the relay, kept in LittleFS and blitted by name
   brief: Milestone 4 (product spec 5.3, 3, 4). A hand-written decoder for asset push tested against the
     fixtures of `backend-assets`; assets received in chunks, checked against their declared size and hash,
-    stored in LittleFS under the board's asset budget, and removed when no stored screen names them.
+    stored in LittleFS under the board's asset budget, and removed when the backend's drop names them.
     `draw_image` blits a stored asset's frame; a missing asset draws nothing, as the ABI says. An asset
     larger than the free space is refused with a report and the screen still applies. After a reboot with no
     backend the image widgets still draw (the offline rule). HIL tests push an asset, reboot offline and
     compare the frame.
-  after: backend-assets
+  after: specs/349-backend-assets/spec.md
   class: class:product
 - planned: web-assets-and-pickers
   title: Web app: the asset library with its budget, and the image, font and colour pickers
@@ -371,7 +352,7 @@ changed through the backend's API.
     draws the same transcoded frames the board gets, fetched from the backend. Its UI design covers the
     library and the three pickers at the three viewports. The transit and calendar pickers are
     `web-feed-pickers-and-integrations`.
-  after: backend-assets
+  after: specs/349-backend-assets/spec.md
   class: class:product
 - planned: builtin-text-widget
   title: Built-in widget: plain text

@@ -175,7 +175,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   `BoardScreen::validate` together: a message the Rust side refuses is
   refused here.
 
-- AC-4. Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-2: the host tests read the `time` fixtures again, through the board's decoder of `time`. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-2: the host tests leave out the `time` fixtures until `firmware-board-time` builds their decoder. **The decoder and the encoder are tested against the fixtures of
+- AC-4. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-4: the host tests leave out the fixtures of the asset messages and of a hello with `assets` until `firmware-assets` builds their code. Amended by [348-backend-widget-reports](../348-backend-widget-reports/spec.md) AC-2: the host tests leave out the `widget-logs` and `widget-error` fixtures until `firmware-widget-storage-logs-and-overruns` writes their encoders. Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-2: the host tests read the `time` fixtures again, through the board's decoder of `time`. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-2: the host tests leave out the `time` fixtures until `firmware-board-time` builds their decoder. **The decoder and the encoder are tested against the fixtures of
   `schemas/`.** A generator under `firmware/scripts/` turns the index, every
   `.cbor` file it lists and the `.json` twin of every accepted relay message
   into C tables when the host tests are built; nothing from

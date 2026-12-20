@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gen_fixture_tables import CaseError, c_text, generate  # noqa: E402
+from gen_fixture_tables import BOARD, CaseError, c_text, generate, rows  # noqa: E402
 
 REAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "schemas", "product", "fixtures")
 
@@ -114,6 +114,24 @@ class SceneCases(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaisesRegex(CaseError, "no-push.*no-such-stem"):
                 generate(REAL, self.write(d, [self.case(name="no-push", screen="no-such-stem")]))
+
+
+class Reports(unittest.TestCase):
+    """The board's reports (spec 348 AC-2) are left out until the firmware has their encoders."""
+
+    def test_a_report_gives_no_row(self):
+        entries = [
+            {"file": "widget-logs.cbor", "schema": BOARD, "expect": "accept", "value": "widget-logs.json"},
+            {"file": "widget-logs-no-lines.cbor", "schema": BOARD, "expect": "reject", "error": "limit"},
+            {"file": "widget-error-load.cbor", "schema": BOARD, "expect": "accept", "value": "widget-error-load.json"},
+            {"file": "widget-error-without-screen.cbor", "schema": BOARD, "expect": "reject", "error": "shape"},
+        ]
+        self.assertEqual(rows({"entries": entries}), [])
+
+    def test_the_real_index_still_gives_one_hello(self):
+        out = generate(REAL)
+        self.assertIn("fx_hello_count = 1;", out)
+        self.assertNotIn("bytes_widget", out)
 
 
 if __name__ == "__main__":

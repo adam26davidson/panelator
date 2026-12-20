@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { driveChain } from "../src/chain/driver.ts";
 import { initialChainState } from "../src/chain/machine.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
 import { Scheduler } from "../src/service/loop.ts";
@@ -14,16 +13,18 @@ import { issue, readyClaim, routes, setup, waitFor, type Drive } from "./helpers
 import type { Route } from "./helpers/mock-github.ts";
 import { git } from "./helpers/repo-pair.ts";
 
-// Spec 319: the 2026-12-05 fast ticks. Held verify claims whose required check is still running, driven by the real
-// driveChain under Scheduler.run, with every HTTP request counted at the mock fetch.
+// Spec 319: the 2026-12-05 fast ticks. Held verify claims whose required check is still running, stepped by the real
+// driver under Scheduler.run, with every HTTP request counted at the mock fetch. Since spec 346 such a claim takes one
+// awaited step a tick and never enters a drive; only an agent-stage claim is driven, here by a gated stub.
 // The request counts assume what these fixtures give: every listing is one page, and nothing is retried.
 
 const TICKS = 3;
 const SLEPT_AT = "2026-10-12T12:00:00.000Z"; // the harness's fixed clock
 const COMPANION = 5;
 
-type Scenario = { pending: number[]; companion: boolean; listed: unknown[] };
-/** Whether a pending drive's completion reaches the loop before it sleeps, or while its sleep is outstanding. */
+/** `companion`: an agent-stage claim whose drive is held for the whole life, or ends once every tick and starts again on the next. */
+type Scenario = { pending: number[]; companion: "held" | "ends-each-tick" | null; listed: unknown[] };
+/** Whether an agent drive's completion reaches the loop before it sleeps, or while its sleep is outstanding. */
 type Timing = "before-sleep" | "during-sleep";
 type Counts = Record<string, number>;
 
@@ -73,15 +74,15 @@ async function life(f: Fixture, scenario: Scenario, timing: Timing) {
   const held: (() => void)[] = [];
   const releaseDrives = () => { for (const open of held.splice(0)) open(); };
   const driven: number[] = [];
-  const drive: Drive = async (d, claim, isStopping) => {
-    if (claim.issue === COMPANION) { await companion; return claim; }
+  const drive: Drive = async (_d, claim) => {
+    // only the agent-stage claim is driven: a verify claim never takes a running slot
     driven.push(claim.issue);
-    const returned = await driveChain(d, claim, isStopping);
-    if (timing === "during-sleep") await new Promise<void>((r) => { held.push(r); });
-    return returned;
+    if (scenario.companion === "held") await companion;
+    else await new Promise<void>((r) => { held.push(r); });
+    return claim;
   };
   const s = f.watch(new Scheduler(f.deps, { driveChain: drive }));
-  const baseline = scenario.companion ? 1 : 0;
+  const baseline = scenario.companion === "held" ? 1 : 0;
 
   const wakes: ("stop" | "other")[] = [];
   let stopping = false;
@@ -96,11 +97,11 @@ async function life(f: Fixture, scenario: Scenario, timing: Timing) {
   let count = 0;
   let from = 0;
 
-  /** Closes a tick's measurement: its pending drives and their completion handlers have run. */
+  /** Closes a tick's measurement: the drives that end in this tick and their completion handlers have run. */
   const finishTick = async (tick: number) => {
     releaseDrives();
     // `count > tick`: a loop that was woken has already begun the next tick; the assertions below report it
-    await waitFor({ [`tick ${tick}: pending drives settled`]: () => { releaseDrives(); return s.active === baseline || count > tick; } });
+    await waitFor({ [`tick ${tick}: agent drives settled`]: () => { releaseDrives(); return s.active === baseline || count > tick; } });
     const calls = f.gh.calls.slice(from);
     perTick.push({ requests: calls.map(group), urls: calls.map((c) => c.url.split("?")[0]!) });
     for (const n of scenario.pending) {
@@ -155,7 +156,9 @@ function assertCadence(f: Fixture, scenario: Scenario, run: Life) {
   expect(run.earlyTicks).toEqual([]);
   expect(run.sleeps).toEqual([{ ms: interval, afterTick: 1 }, { ms: interval, afterTick: 2 }]);
   expect(run.ticks).toEqual(Array.from({ length: TICKS }, () => ({ claimed: [], released: [], errors: [] })));
-  expect(run.driven.toSorted()).toEqual(Array.from({ length: TICKS }, () => scenario.pending).flat().toSorted());
+  // a held drive starts once a life; one that ends each tick starts on every tick; a pending verify claim is never driven
+  const drives = scenario.companion === "held" ? 1 : scenario.companion === "ends-each-tick" ? TICKS : 0;
+  expect(run.driven).toEqual(Array.from({ length: drives }, () => COMPANION));
   for (const n of scenario.pending) {
     const transitions = run.logs.filter((r) => r.kind === "transition" && r.issue === n);
     expect(transitions).toEqual(Array.from({ length: TICKS }, () => ({ kind: "transition", issue: n, event: "checks", stage: "verify", status: "waiting" })));
@@ -180,39 +183,48 @@ const table = (counts: Counts) => ({ counts, total: Object.values(counts).reduce
 
 const SCENARIOS: { name: string; scenario: Scenario; startup: Counts; steady: Counts }[] = [
   {
-    name: "one pending chain and one active chain fill both slots",
-    scenario: { pending: [3], companion: true, listed: [] },
+    name: "one pending chain and one active chain",
+    scenario: { pending: [3], companion: "held", listed: [] },
     // start-up also reads the companion's issue twice, before it is running in this process
     startup: { [ISSUE]: 4, [CHECKS]: 1 },
     steady: { [ISSUE]: 2, [CHECKS]: 1 },
   },
   {
-    name: "two pending chains fill both slots",
-    scenario: { pending: [3, 4], companion: false, listed: [] },
+    name: "two pending chains",
+    scenario: { pending: [3, 4], companion: null, listed: [] },
     startup: { [ISSUE]: 4, [CHECKS]: 2 },
     steady: { [ISSUE]: 4, [CHECKS]: 2 },
   },
   {
     name: "one pending chain, a spare slot and one ineligible listed issue",
-    scenario: { pending: [3], companion: false, listed: [issue(8, ["class:product"])] },
+    scenario: { pending: [3], companion: null, listed: [issue(8, ["class:product"])] },
     startup: { [ISSUE]: 2, [CHECKS]: 1, [LIST]: 1, [GRAPHQL]: 1 },
     steady: { [ISSUE]: 2, [CHECKS]: 1, [LIST]: 1, [GRAPHQL]: 1 },
   },
 ];
 
-describe("pending drives keep the poll cadence (spec 319)", () => {
-  describe.each(SCENARIOS)("$name", ({ scenario, startup, steady }) => {
-    it.each<Timing>(["before-sleep", "during-sleep"])("AC-2, AC-3: completions %s, before and after a restart", async (timing) => {
-      const f = await fixture(scenario);
-      expect(await listPaused(f.paths)).toEqual([]);
-      expect(f.gh.calls).toEqual([]);
-      // the second life is a fresh Scheduler over the claims the first one saved
-      for (let restart = 0; restart < 2; restart++) {
-        const run = await life(f, scenario, timing);
-        assertCadence(f, scenario, run);
-        assertRequests(f, scenario, run, [table(startup), table(steady), table(steady)]);
-        for (const n of scenario.pending) expect((await readClaim(f.paths, n))?.state.pr).toEqual(f.prs.get(n));
-      }
-    }, 90_000);
-  });
+async function lives(scenario: Scenario, timing: Timing, expected: { startup: Counts; steady: Counts }) {
+  const f = await fixture(scenario);
+  expect(await listPaused(f.paths)).toEqual([]);
+  expect(f.gh.calls).toEqual([]);
+  // the second life is a fresh Scheduler over the claims the first one saved
+  for (let restart = 0; restart < 2; restart++) {
+    const run = await life(f, scenario, timing);
+    assertCadence(f, scenario, run);
+    assertRequests(f, scenario, run, [table(expected.startup), table(expected.steady), table(expected.steady)]);
+    for (const n of scenario.pending) expect((await readClaim(f.paths, n))?.state.pr).toEqual(f.prs.get(n));
+  }
+}
+
+describe("pending verify steps keep the poll cadence (spec 319)", () => {
+  // the steps are awaited by the tick, so there is no completion to time against the sleep
+  it.each(SCENARIOS)("AC-2, AC-3: $name, before and after a restart", async ({ scenario, startup, steady }) => {
+    await lives(scenario, "before-sleep", { startup, steady });
+  }, 90_000);
+
+  it.each<Timing>(["before-sleep", "during-sleep"])("an agent drive that ends %s, with no answer waiting, wakes nothing (spec 346 AC-7)", async (timing) => {
+    // the ending drive's claim is not running when the next tick reads it, so every tick reads its issue as at start-up
+    const counts: Counts = { [ISSUE]: 4, [CHECKS]: 1 };
+    await lives({ pending: [3], companion: "ends-each-tick", listed: [] }, timing, { startup: counts, steady: counts });
+  }, 90_000);
 });

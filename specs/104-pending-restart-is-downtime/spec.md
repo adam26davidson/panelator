@@ -59,7 +59,7 @@ the file and start from an empty host state, as for any schema growth.
   into `host.json`; a later call keeps the first value. A failed write is
   logged as an `error` line and does not stop the tick. Test: the field
   holds the first tick's time after a second tick an hour later.
-- AC-2. **The next process records it as downtime.** On the first tick of a
+- AC-2. Amended by [351-github-outage-during-scheduler-start](../351-github-outage-during-scheduler-start/spec.md) AC-6: measured host-pause time is subtracted before appending and logging the remaining restart fragments. **The next process records it as downtime.** On the first tick of a
   process, `startupGap` turns a `restart_pending_since` into a downtime
   interval `{ from: restart_pending_since, to: now, reason: "restart" }`
   with a `{ kind: "downtime", from, to, ms, reason: "restart" }` log line,

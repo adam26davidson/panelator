@@ -2379,9 +2379,10 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   return { claim, status };
 }
 
-export async function driveChain(deps: DriverDeps, claim: Claim, isStopping: () => boolean): Promise<Claim> {
+/** `isStopping` is asked before each step, with the claim that step would take, already saved (spec 345 AC-4). */
+export async function driveChain(deps: DriverDeps, claim: Claim, isStopping: (current: Claim) => boolean): Promise<Claim> {
   let current = claim;
-  while (!isStopping()) {
+  while (!isStopping(current)) {
     const r = await step(deps, current);
     current = r.claim;
     if (r.status !== "continue") break;

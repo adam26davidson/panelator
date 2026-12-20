@@ -26,8 +26,9 @@ export type DowntimeReason = "host" | "sleep" | "stopped" | "restart";
 export interface Downtime { from: string; to: string; reason: DowntimeReason }
 export interface Paused { since: string; cause: string; probes: number; next_probe_at: string; notified: boolean }
 /**
- * Spec 104: `restart_pending_since` is when this process's pending self-restart began; while it is pending the scheduler
- * resumes no claim, so the next process records the interval as `restart` downtime.
+ * Spec 104, spec 345 AC-7: `restart_pending_since` is when this process's pending self-restart first restricted what may
+ * start (the serving drain or the full drain, not the batching before them), so the next process records the interval from
+ * then as `restart` downtime.
  */
 export interface HostState {
   paused: Paused | null;
@@ -46,6 +47,8 @@ export interface ProbeDeps {
   fetch?: typeof fetch;
   freeSpace?: (path: string) => Promise<FreeSpace>;
   log?: (rec: Record<string, unknown>) => void;
+  /** Spec 351 AC-2: cancels the requests of a start that is stopped. */
+  signal?: AbortSignal;
 }
 
 /** AC-1: null when the host can work, else the cause label. */
@@ -58,7 +61,8 @@ export async function probeHost(deps: ProbeDeps): Promise<string | null> {
   const doFetch = deps.fetch ?? globalThis.fetch;
   for (const host of PROBE_HOSTS) {
     try {
-      await doFetch(`https://${host}/`, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+      const timeout = AbortSignal.timeout(PROBE_TIMEOUT_MS);
+      await doFetch(`https://${host}/`, { method: "HEAD", redirect: "manual", signal: deps.signal ? AbortSignal.any([deps.signal, timeout]) : timeout });
     } catch (e) {
       const code = (e as { code?: unknown }).code;
       return transientCause(e) ?? (typeof code === "string" ? code : failureCause(String((e as Error)?.message ?? e), null));
@@ -110,15 +114,37 @@ export async function recordStart(paths: StatePaths, now: Date): Promise<Previou
   return previousEnd(state);
 }
 
-/** Spec 162 AC-1: the `started` record of the service log; no failure here stops the start. */
-export async function logStart(paths: StatePaths, now: Date, write: (rec: Record<string, unknown>) => void): Promise<void> {
-  const end = await recordStart(paths, now).catch((e): PreviousEnd => ({ previous: "unknown", error: (e as Error).message }));
+/**
+ * Spec 162 AC-1: the `started` record of the service log; no failure here stops the start. Spec 351 AC-4: the service
+ * passes the monitor it goes on with, so that its cached state holds the start and nothing it has not saved is lost.
+ */
+export async function logStart(paths: StatePaths, now: Date, write: (rec: Record<string, unknown>) => void, monitor?: HostMonitor): Promise<void> {
+  const end = await (monitor ? monitor.recordStart(now) : recordStart(paths, now)).catch((e): PreviousEnd => ({ previous: "unknown", error: (e as Error).message }));
   write({ kind: "started", ...end });
 }
 
 function withDowntime(state: HostState, interval: Downtime, now: number): HostState {
   const kept = state.downtime.filter((d) => now - Date.parse(d.to) <= DOWNTIME_KEEP_MS);
   return { ...state, downtime: [...kept, interval] };
+}
+
+/** Spec 351 AC-6: the positive-length parts of [from, to] that no interval of `covered` holds. */
+function uncovered(from: string, to: string, covered: readonly { from: string; to: string }[]): { from: string; to: string; ms: number }[] {
+  const hi = Date.parse(to);
+  const parts: { from: string; to: string; ms: number }[] = [];
+  let at = Date.parse(from);
+  let atText = from;
+  const add = (end: number, endText: string) => { if (end > at) parts.push({ from: atText, to: endText, ms: end - at }); };
+  for (const c of [...covered].sort((x, y) => Date.parse(x.from) - Date.parse(y.from))) {
+    const a = Date.parse(c.from);
+    const b = Date.parse(c.to);
+    if (!(b > a) || b <= at || a >= hi) continue;
+    add(a, c.from);
+    at = b;
+    atText = c.to;
+  }
+  add(hi, to);
+  return parts;
 }
 
 /** AC-6: appends an interval to the downtime log, dropping entries older than DOWNTIME_KEEP_MS. */
@@ -164,7 +190,7 @@ const LOGIN_STEP = "Run `claude auth login` on the laptop as the user the schedu
 
 type NoticePart = "notify" | "log" | "finding" | "alarm" | "save";
 /** Spec 114 AC-4: what the notice of one pause has done, in memory, and the values its texts are built from. */
-interface NoticeState { since: string; due: Date; done: Set<NoticePart>; cause: string; probes: number; lastError: string; steps: string[] }
+interface NoticeState { startup: boolean; since: string; due: Date; done: Set<NoticePart>; cause: string; probes: number; lastError: string; steps: string[] }
 
 export class HostMonitor {
   #d: HostMonitorDeps;
@@ -178,6 +204,9 @@ export class HostMonitor {
   #queue: Promise<unknown> = Promise.resolve();
   #saveFailed = false;
   #notice: NoticeState | null = null;
+  /** Why the state file could not be read, and whether this monitor has written it since. */
+  #unreadable: string | null = null;
+  #wrote = false;
 
   constructor(deps: HostMonitorDeps) {
     this.#d = deps;
@@ -185,9 +214,19 @@ export class HostMonitor {
 
   async #state(): Promise<HostState> {
     return (this.#s ??= await readHostState(this.#d.paths).catch((e) => {
+      this.#unreadable = (e as Error).message;
       this.#d.write({ kind: "error", error: `host state: ${(e as Error).message}` });
       return emptyState();
     }));
+  }
+
+  /**
+   * The state to change and save at once: read after the await, so that a change saved in the meantime is kept
+   * (a restart mark set between two stages lands while a tick is saving).
+   */
+  async #current(): Promise<HostState> {
+    const loaded = await this.#state();
+    return this.#s ?? loaded;
   }
 
   /**
@@ -208,6 +247,7 @@ export class HostMonitor {
   /** Takes `next` as the state and writes it after the saves already queued. */
   #write(next: HostState): Promise<void> {
     this.#s = next;
+    this.#wrote = true;
     const p = this.#queue.then(() => writeHostState(this.#d.paths, next));
     this.#queue = p.catch(() => {});
     return p;
@@ -217,6 +257,25 @@ export class HostMonitor {
   async beginTick(): Promise<void> {
     await this.#state();
     this.#tick++;
+  }
+
+  /** Spec 351 AC-2: loads the state without starting a tick. */
+  async load(): Promise<void> {
+    await this.#state();
+  }
+
+  /** Spec 351 AC-1: a fresh probe, outside the tick's memo. */
+  probe(): Promise<string | null> {
+    return this.#d.probe();
+  }
+
+  /** Spec 162 AC-1 through this monitor's state (spec 351 AC-4): an unreadable file is not replaced just to say so. */
+  async recordStart(now: Date): Promise<PreviousEnd> {
+    const s = await this.#current();
+    if (this.#unreadable !== null && !this.#wrote) return { previous: "unknown", error: this.#unreadable };
+    const end: PreviousEnd = this.#unreadable === null ? previousEnd(s) : { previous: "unknown", error: this.#unreadable };
+    await this.#save({ ...s, started_at: now.toISOString() });
+    return end;
   }
 
   get paused(): Paused | null {
@@ -305,7 +364,7 @@ export class HostMonitor {
    * finding, the `infra_alarm`, the save of `notified`. Each part is tried again on each paused tick after a space
    * failure until it succeeds; a part that fails otherwise is logged and not retried.
    */
-  async noticeIfDue(): Promise<void> {
+  async noticeIfDue(opts: { startup?: boolean } = {}): Promise<void> {
     const s = await this.#state();
     const p = s.paused;
     if (!p) return;
@@ -315,7 +374,7 @@ export class HostMonitor {
       if (p.notified) return;
       const ms = now.getTime() - Date.parse(p.since);
       if (!(ms >= HOST_NOTICE_MS || p.cause === DISK_FULL || p.cause === HARNESS_AUTH)) return;
-      st = this.#notice = { since: p.since, due: now, done: new Set(), cause: p.cause, probes: p.probes, lastError: this.#lastError, steps: this.#d.renewSteps?.() ?? [] };
+      st = this.#notice = { startup: opts.startup === true, since: p.since, due: now, done: new Set(), cause: p.cause, probes: p.probes, lastError: this.#lastError, steps: this.#d.renewSteps?.() ?? [] };
     }
     await this.#runNotice(st, now, false);
   }
@@ -326,9 +385,11 @@ export class HostMonitor {
     const age = minutes >= 120 ? `${Math.floor(minutes / 60)} h` : `${minutes} min`;
     // Spec 118 AC-5: an ended login says what the maintainer does about it.
     const steps = st.steps.length ? st.steps : [LOGIN_STEP];
+    // Spec 351 AC-3: the same notice from a process that has not started says that its startup resumes.
+    const [state, subject, resumes] = st.startup ? ["cannot start", "Startup", "resumes automatically"] : ["is paused", "The scheduler", "resumes by itself"];
     const text = st.cause === HARNESS_AUTH
-      ? `The scheduler is paused: the Claude harness's login on the laptop has ended. The run reported: ${st.lastError.split("\n")[0]}\n${steps.map((x, i) => `${i + 1}. ${x}`).join("\n")}\nThe scheduler resumes by itself at its next probe after the sign-in, at most 30 minutes later. Nothing is counted against any issue meanwhile.`
-      : `The scheduler is paused: the host cannot work (${st.cause}). It has been paused for ${age} (since ${st.since}) and resumes by itself when the host probe passes. Nothing is counted against any issue meanwhile.`;
+      ? `The scheduler ${state}: the Claude harness's login on the laptop has ended. The run reported: ${st.lastError.split("\n")[0]}\n${steps.map((x, i) => `${i + 1}. ${x}`).join("\n")}\n${subject} ${resumes} at its next probe after the sign-in, at most 30 minutes later. Nothing is counted against any issue meanwhile.`
+      : `The scheduler ${state}: the host cannot work (${st.cause}). It has been paused for ${age} (since ${st.since}) and ${st.startup ? "startup " : ""}${resumes} when the host probe passes. Nothing is counted against any issue meanwhile.`;
     const alarmKind = st.cause === DISK_FULL ? "disk_full" : st.cause === HARNESS_AUTH ? "harness_auth" : "host_outage";
     const parts: [NoticePart, () => Promise<void>][] = [
       ["notify", async () => { await this.#d.notifier.notify({ issue: 0, gate: "infra", label: "host", text }); }],
@@ -373,14 +434,14 @@ export class HostMonitor {
 
   /** AC-6: a sleep the loop detected. */
   async recordSleep(sleptMs: number): Promise<void> {
-    const s = await this.#state();
+    const s = await this.#current();
     const now = this.#d.now();
     await this.#save(withDowntime(s, { from: new Date(now.getTime() - sleptMs).toISOString(), to: now.toISOString(), reason: "sleep" }, now.getTime()));
   }
 
-  /** Spec 104 AC-1: the moment a self-restart became pending, kept for the next process; a later call keeps the first. */
+  /** Spec 104 AC-1: the moment a self-restart first restricted admissions, kept for the next process; a later call keeps the first. */
   async markRestartPending(): Promise<void> {
-    const s = await this.#state();
+    const s = await this.#current();
     if (s.restart_pending_since) return;
     await this.#save({ ...s, restart_pending_since: this.#d.now().toISOString() });
   }
@@ -394,19 +455,23 @@ export class HostMonitor {
     this.#first = false;
     let s = await this.#state();
     const now = this.#d.now();
+    const to = now.toISOString();
+    // Spec 351 AC-6: time measured as a host pause, ended or open, is not also the restart's or the stop's.
+    const hostTime = [...s.downtime.filter((d) => d.reason === "host"), ...(s.paused ? [{ from: s.paused.since, to }] : [])];
+    const append = async (base: HostState, from: string, reason: "restart" | "stopped"): Promise<HostState> => {
+      const parts = uncovered(from, to, hostTime);
+      const next = parts.reduce((acc, p) => withDowntime(acc, { from: p.from, to: p.to, reason }, now.getTime()), base);
+      await this.#save(next);
+      for (const p of parts) this.#d.write({ kind: "downtime", from: p.from, to: p.to, ms: p.ms, reason });
+      return next;
+    };
     if (s.restart_pending_since) {
       const { restart_pending_since: from, ...rest } = s;
-      const ms = now.getTime() - Date.parse(from);
-      s = ms > 0 ? withDowntime(rest, { from, to: now.toISOString(), reason: "restart" }, now.getTime()) : rest;
-      await this.#save(s);
-      if (ms > 0) this.#d.write({ kind: "downtime", from, to: now.toISOString(), ms, reason: "restart" });
+      s = await append(rest, from, "restart");
     }
     if (!s.last_seen_at) return;
-    const ms = now.getTime() - Date.parse(s.last_seen_at);
-    if (ms <= 2 * pollIntervalS * 1000) return;
-    const interval: Downtime = { from: s.last_seen_at, to: now.toISOString(), reason: "stopped" };
-    await this.#save(withDowntime(s, interval, now.getTime()));
-    this.#d.write({ kind: "downtime", ...interval, ms, reason: "stopped" });
+    if (now.getTime() - Date.parse(s.last_seen_at) <= 2 * pollIntervalS * 1000) return;
+    await append(s, s.last_seen_at, "stopped");
   }
 
   /** Spec 162 AC-2: how this process stopped, for the next one. Every failure is thrown: the caller reports it. */
@@ -417,7 +482,7 @@ export class HostMonitor {
 
   /** AC-6: written at the end of every tick. */
   async markSeen(): Promise<void> {
-    const s = await this.#state();
+    const s = await this.#current();
     await this.#save({ ...s, last_seen_at: this.#d.now().toISOString() });
   }
 

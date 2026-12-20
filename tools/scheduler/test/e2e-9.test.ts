@@ -317,7 +317,7 @@ describe('requests, alerts and the credential check (spec 099 section 6)', () =>
       await w.tick();
       expect(seen('plan')).toEqual([base]);
       const entry = await press(w, server, 1);
-      expect(entry).toMatchObject({ outcome: 'approved', answer: `approved (recorded; you may @mention octo-cat on ${w.cfg.repo})` });
+      expect(entry).toMatchObject({ outcome: 'approved', answer: `approved (recorded; you may mention octo-cat on ${w.cfg.repo})` });
       expect(seen('implement')).toEqual([`${base}, \`@octo-cat\``]);
       expect(promptOf('7-implement-')).toContain(`${base}, \`@octo-cat\``);
       const { contactsCommand } = await import('../src/contacts/commands.ts');

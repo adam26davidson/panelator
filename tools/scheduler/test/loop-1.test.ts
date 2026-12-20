@@ -15,7 +15,7 @@ import { writeLedger } from "../src/state/ledger.ts";
 import { pageLink } from "./helpers/mock-github.ts";
 import { git } from "./helpers/repo-pair.ts";
 import { ghRoutes, impl, plan, scriptedAdapter } from "./helpers/driver-harness.ts";
-import { issue, routes, setup, claimedPayloads, staleRows, settled, serviceRecords, waitFor } from "./helpers/loop-harness.ts";
+import { issue, routes, setup, claimedPayloads, staleRows, settled, serviceRecords, waitFor, updateMain } from "./helpers/loop-harness.ts";
 
 /**
  * Spec 170: a claim in plan under the real driveChain, so the callback under test is the one the service loop passes.
@@ -309,7 +309,7 @@ describe("Scheduler.tick", () => {
 
   it("resumes a claim found on disk after a restart (AC-31)", async () => {
     const { s, deps, paths, pair, started } = await setup(routes([]));
-    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "implement" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     await s.tick();
     for (let w = 0; w < 800 && (started.length === 0 || s.active > 0); w++) await new Promise((r) => setTimeout(r, 25));
     expect(started).toEqual([7]);
@@ -317,7 +317,7 @@ describe("Scheduler.tick", () => {
 
   it("flags a restart when tools/scheduler changed on main (AC-17)", async () => {
     const { s, deps, started } = await setup(routes([]));
-    deps.fastForward = async () => ({ moved: true, changedPaths: ["tools/scheduler/src/x.ts"] });
+    updateMain(deps, "urgent");
     const t = await s.tick();
     expect(t.restartPending).toBe(true);
     expect(started).toEqual([-1]);
@@ -329,7 +329,7 @@ describe("Scheduler.tick", () => {
     let calls = 0;
     const { s, deps, paths, pair, gh } = await setup(routes([]), 1, async () => { calls++; throw new Error("boom"); });
     deps.log = (rec) => { if (rec.kind === "error") errors.push(rec); };
-    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "implement" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     for (let i = 1; i <= 3; i++) {
       const t = await s.tick();
       expect(t.released).toEqual([]);
@@ -351,13 +351,13 @@ describe("Scheduler.tick", () => {
     expect(readFileSync(paths.findingsQueue, "utf8")).toContain("chain released after repeated scheduler errors");
     const ledger = JSON.parse(readFileSync(join(paths.escalations, "7.json"), "utf8"));
     expect(ledger).toMatchObject({ chainErrors: 1, chainFailures: null });
-    expect(ledger.history.at(-1)).toBe("chain error in verify (counted): boom");
+    expect(ledger.history.at(-1)).toBe("chain error in implement (counted): boom");
   }, 30_000);
 
   it("keeps the failure count across a restart: a new Scheduler reads it from the claim (C7)", async () => {
     let calls = 0;
     const { deps, paths, pair, watch } = await setup(routes([]), 1, async () => { calls++; throw new Error("boom"); });
-    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "implement" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     for (let i = 0; i < 2; i++) {
       const s = watch(new Scheduler(deps, { driveChain: async () => { calls++; throw new Error(`boom ${i}`); } }));
       await s.tick();
@@ -434,7 +434,7 @@ describe("Scheduler.tick", () => {
 
   it("claims nothing once a restart is pending and requests the restart from the idle tick (review fix 2, AC-17)", async () => {
     const { s, deps, gh, started } = await setup(routes([issue(1)]));
-    deps.fastForward = async () => ({ moved: true, changedPaths: ["tools/scheduler/src/x.ts"] });
+    updateMain(deps, "urgent");
     const t = await s.tick();
     expect(t.restartPending).toBe(true);
     expect(t.claimed).toEqual([]);
@@ -444,7 +444,7 @@ describe("Scheduler.tick", () => {
 
   it("stops a drive at the next stage boundary once a restart is pending, requests the restart once, and the next process takes the chain up there (spec 170 AC-1, AC-2, AC-3, AC-5)", async () => {
     const h = await heldPlanRun();
-    h.deps.fastForward = async () => ({ moved: true, changedPaths: ["tools/scheduler/src/x.ts"] });
+    updateMain(h.deps, "urgent");
     const t = await h.s.tick();
     expect(t.restartPending).toBe(true);
     expect(h.started).toEqual([]);
@@ -453,7 +453,7 @@ describe("Scheduler.tick", () => {
     expect(h.stages()).toEqual(["plan"]);
     expect((await listClaims(h.paths))[0].state.stage).toBe("implement");
     expect(h.started).toEqual([-1]);
-    expect(h.handoffs()).toEqual([expect.objectContaining({ kind: "restart-handoff", issue: 7, stage: "implement" })]);
+    expect(h.handoffs()).toEqual([expect.objectContaining({ kind: "restart-handoff", issue: 7, stage: "implement", phase: "draining" })]);
 
     h.deps.fastForward = async () => ({ moved: false, changedPaths: [] });
     const next = h.watch(new Scheduler(h.deps, { driveChain }));
@@ -477,13 +477,13 @@ describe("Scheduler.tick", () => {
   it("writes no hand-off line for a drive that returns on a wait while a restart is pending (spec 170 AC-3, AC-6)", async () => {
     let finish = () => {};
     const { s, deps, paths, pair, started } = await setup(routes([]), 1, async (_d, claim, isStopping) => {
-      isStopping();
+      isStopping(claim);
       await new Promise<void>((r) => { finish = r; });
       return claim;
     });
-    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "verify" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
+    await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "implement" }, worktree: join(pair.worktrees, "issue-7"), started_at: deps.now().toISOString(), last_activity_at: deps.now().toISOString(), run_id: null });
     await s.tick();
-    deps.fastForward = async () => ({ moved: true, changedPaths: ["agents/stages/plan.md"] });
+    updateMain(deps, "urgent", ["agents/stages/plan.md"]);
     await s.tick();
     finish();
     await settled(s);

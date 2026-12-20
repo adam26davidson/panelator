@@ -6,7 +6,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Panel, Problem, ScreenConfig, WidgetManifest, timezone_problems};
+use crate::{
+    LogLevel, Panel, Problem, ScreenConfig, WidgetErrorKind, WidgetManifest, timezone_problems,
+};
 
 /// `GET /api/v0/boards`: every board, ordered by name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -288,6 +290,66 @@ pub struct TimezoneZone {
     /// The offset from UTC in seconds, east positive.
     #[schemars(schema_with = "utc_offset_schema")]
     pub utc_offset_s: i32,
+}
+
+/// `GET /api/v0/boards/{board}/reports`: what a board's widgets reported (spec 348 AC-7). Kept in
+/// the backend's memory only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoardReports {
+    /// The widgets that are not running, ordered by placement id in byte order.
+    pub errors: Vec<WidgetErrorReport>,
+    /// The recent log lines, oldest first.
+    pub logs: Vec<WidgetLogLine>,
+}
+
+/// A widget of a board that has failed, until the next apply.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WidgetErrorReport {
+    /// The placement's id.
+    pub placement: String,
+    /// What failed.
+    pub error: WidgetErrorKind,
+    /// The firmware's own word for the cause, empty when there is none.
+    pub detail: String,
+    /// When the backend received it, RFC 3339 in UTC.
+    pub reported_at: String,
+}
+
+/// One log line of a board's widget.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WidgetLogLine {
+    /// The placement's id.
+    pub placement: String,
+    /// The line's level.
+    pub level: LogLevel,
+    /// The line.
+    pub text: String,
+    /// When the backend received it, RFC 3339 in UTC.
+    pub received_at: String,
+}
+
+/// The data of one event of `GET /api/v0/boards/{board}/live` (spec 348 AC-8, ADR 0034).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BoardLiveEvent {
+    /// The whole state: first on every stream, and in place of what a slow client missed.
+    Reports {
+        /// What the board's widgets reported.
+        reports: BoardReports,
+    },
+    /// Lines just added.
+    WidgetLogs {
+        /// The lines, oldest first.
+        lines: Vec<WidgetLogLine>,
+    },
+    /// The board's errors changed.
+    WidgetErrors {
+        /// All of the board's errors now, ordered by placement id in byte order.
+        errors: Vec<WidgetErrorReport>,
+    },
 }
 
 /// The body of every failure.

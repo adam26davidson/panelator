@@ -7,10 +7,10 @@ The ESP-IDF project for the ESP32-S3-N16R8 (16 MB flash, 8 MB octal PSRAM), and 
 `firmware/scripts/build.sh` is the only way firmware is built. It runs `idf.py reconfigure build` inside the container image of `firmware/idf-image.txt` (ESP-IDF v5.5.6, pinned by tag and digest), with the repository mounted and as the calling user. It needs Docker.
 
 ```sh
-PANELATOR_COMMIT=$(git rev-parse HEAD) firmware/scripts/build.sh
+firmware/scripts/build.sh
 ```
 
-`PANELATOR_COMMIT` (40 hex digits) is the commit the image carries. Unset, CMake asks `git rev-parse HEAD` and appends `-dirty` when the work tree differs; inside a git worktree whose `.git` lies outside the mounted tree, set it yourself. The result is in `firmware/build/`: `panelator.bin`, `bootloader/bootloader.bin`, `partition_table/partition-table.bin` and `flasher_args.json`. To change the ESP-IDF version, change the one line of `idf-image.txt` in its own PR.
+`PANELATOR_COMMIT` (40 hex digits) is the commit the image carries; set, it is used as given. Unset or empty, `build.sh` reads `HEAD` with git on the host, in an ordinary checkout and in a linked worktree alike, and the image's commit ends in `-dirty` when tracked files differ from it. Where the host cannot read it (no git, or no `.git` at the repository root), CMake asks git inside the container and, failing that, stops with a message naming `PANELATOR_COMMIT`. The result is in `firmware/build/`: `panelator.bin`, `bootloader/bootloader.bin`, `partition_table/partition-table.bin` and `flasher_args.json`. To change the ESP-IDF version, change the one line of `idf-image.txt` in its own PR.
 
 The generated sdkconfig (`firmware/sdkconfig` in `interp`, `firmware/build/sdkconfig.aot` in `aot`) is a disposable output. `build.sh` removes it and regenerates it on every build, in both modes, from the current `sdkconfig.defaults` (in `aot` also `sdkconfig.defaults.aot`), the Kconfig definitions and this run's overrides (the `PANELATOR_*` variables this file describes), so a local build configures as a fresh checkout does. Do not edit it: an edit, `menuconfig`'s included, is lost at the next build. Compiler and dependency caches are kept.
 
