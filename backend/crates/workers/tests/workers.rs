@@ -135,6 +135,85 @@ fn contain_leaves_black_and_cover_crops() {
     assert_eq!(contained[..12], [0; 12]);
 }
 
+/// A picture whose rows are all `row`, a shade a pixel.
+fn shades(row: &[u8], h: u32) -> Vec<u8> {
+    let w = u32::try_from(row.len()).expect("a width");
+    png(RgbImage::from_fn(w, h, |x, _| Rgb([row[x as usize]; 3])))
+}
+
+/// The bytes of pixels of these shades.
+fn pixels(shades: &[u8]) -> Vec<u8> {
+    shades.iter().flat_map(|&c| [c; 3]).collect()
+}
+
+#[test]
+fn contain_and_cover_grow_by_the_nearest_pixel() {
+    let out = one(&shades(&[40, 200], 1), 4, 4, Fit::Contain);
+    let (black, row) = ([0; 4], [40, 40, 200, 200]);
+    assert_eq!(out, pixels(&[black, row, row, black].concat()));
+    // The two middle columns, each twice as wide.
+    let out = one(&shades(&[10, 40, 200, 250], 2), 4, 4, Fit::Cover);
+    assert_eq!(out, pixels(&row.repeat(4)));
+}
+
+#[test]
+fn a_picture_that_shrinks_is_scaled_with_the_triangle_filter() {
+    // At half the width the filter reaches two pixels each way. Of a, b, c, d the first pixel is
+    // (3a + 3b + c) / 7 and the second (b + 3c + 3d) / 7.
+    let row = [70, 0, 140, 210];
+    assert_eq!(
+        one(&shades(&row, 1), 2, 1, Fit::Stretch),
+        pixels(&[50, 150])
+    );
+    assert_eq!(
+        one(&shades(&row, 2), 2, 2, Fit::Contain),
+        pixels(&[50, 150, 0, 0])
+    );
+    // The part that is cut off has no share in the pixels.
+    let wide = [255, 255, 70, 0, 140, 210, 255, 255];
+    assert_eq!(one(&shades(&wide, 2), 2, 1, Fit::Cover), pixels(&[50, 150]));
+    // 8192 by 1, half black: an eighth of the filter's area lies beyond the middle.
+    let line = [[0; 4096], [210; 4096]].concat();
+    assert_eq!(
+        one(&shades(&line, 1), 4, 1, Fit::Stretch),
+        pixels(&[0, 26, 184, 210])
+    );
+}
+
+#[test]
+fn a_gifs_frames_are_whole_pictures_with_the_disposal_applied() {
+    use gif::DisposalMethod::{Background, Keep, Previous};
+    let part = |left: u16, shades: &[u8], dispose| {
+        let mut rgba: Vec<u8> = shades.iter().flat_map(|&c| [c, c, c, 255]).collect();
+        let width = u16::try_from(shades.len()).expect("a width");
+        let mut frame = gif::Frame::from_rgba(width, 1, &mut rgba);
+        frame.left = left;
+        frame.dispose = dispose;
+        frame.delay = 10;
+        frame
+    };
+    // The third frame shows what the second left: its own pixel, nothing, or the first frame's.
+    for (dispose, left) in [(Keep, 200), (Background, 0), (Previous, 80)] {
+        let mut data = Vec::new();
+        let mut encoder = gif::Encoder::new(&mut data, 3, 1, &[]).expect("an encoder");
+        for frame in [
+            part(0, &[40, 80, 120], Keep),
+            part(1, &[200], dispose),
+            part(0, &[250], Keep),
+        ] {
+            encoder.write_frame(&frame).expect("a frame");
+        }
+        drop(encoder);
+        let info = inspect(&data).expect("accepted");
+        assert_eq!((info.width, info.height, info.frames), (3, 1, 3));
+        assert_eq!(
+            one(&data, 3, 1, Fit::Stretch),
+            pixels(&[40, 80, 120, 40, 200, 120, 250, left, 120]),
+            "{dispose:?}"
+        );
+    }
+}
+
 #[test]
 fn transparency_is_drawn_over_black() {
     let half = RgbaImage::from_pixel(1, 1, Rgba([200, 100, 50, 128]));

@@ -194,8 +194,62 @@ async fn a_released_board_and_a_deleted_account_list_their_files(pool: PgPool) {
     store.delete_account(ACCOUNT).await.expect("delete");
     assert_eq!(
         store.due_keys().await.expect("due"),
-        ["a1", "a2", "f1", "f2"]
+        ["a2", "f2", "a1", "f1"],
+        "those listed last first"
     );
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn only_a_key_still_listed_is_discarded(pool: PgPool) {
+    let store = Store::from_pool(pool.clone());
+    let b = board(&store, &pool, 1).await;
+    // Recorded, whatever its caller was told.
+    upload(&store, b, "recorded").await;
+    store.list_key("not-recorded").await.expect("list");
+    store.list_key("another").await.expect("list");
+    store
+        .discard_keys(&["recorded".into(), "not-recorded".into()])
+        .await
+        .expect("discard");
+    assert_eq!(store.due_keys().await.expect("due"), ["not-recorded"]);
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn deleting_a_screen_locks_its_board_first(pool: PgPool) {
+    let store = Store::from_pool(pool.clone());
+    let b = board(&store, &pool, 1).await;
+    let s = screen(&store, b).await;
+    apply(&store, b, s, &[]).await.expect("apply");
+    // As an apply does: the board's row, then the screen's.
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::query("SELECT id FROM boards FOR UPDATE")
+        .execute(&mut *tx)
+        .await
+        .expect("the board");
+    let deleting = tokio::spawn({
+        let store = store.clone();
+        async move { store.delete_screen(b, s).await }
+    });
+    let waiting = "SELECT count(*) FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    while sqlx::query_scalar::<_, i64>(waiting)
+        .fetch_one(&pool)
+        .await
+        .expect("activity")
+        == 0
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    sqlx::query("SELECT id FROM screens FOR UPDATE NOWAIT")
+        .execute(&mut *tx)
+        .await
+        .expect("the delete does not hold the screen");
+    tx.commit().await.expect("commit");
+    deleting.await.expect("joins").expect("deleted");
+    assert!(matches!(
+        store.delete_screen(b, s).await,
+        Err(StoreError::NotFound)
+    ));
 }
 
 #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]

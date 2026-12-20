@@ -251,6 +251,7 @@ lacks. *Held* is what the hello listed, with what the connection sent and withou
   the next chunk: an asset it still names is finished, one it does not is abandoned. A failed read
   reads the applied screen again, and closes with 1011 when it still names the asset.
 - **Results (AC-18).** An `asset_result` keeps the connection open. One other than `stored` is
-  logged, the name is no longer held and the asset goes again with the next push that needs it. A
+  logged, the name is no longer held and the asset goes again with the next push that needs it; one
+  refused while it is still being sent is begun again by a newer apply that names it. A
   result for a name the connection was not sent is ignored. A board whose `hello` has no `assets` is
   sent no asset message.

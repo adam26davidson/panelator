@@ -191,16 +191,15 @@ impl AccountStore for ServerStore {
         let Some(keys) = keys else {
             return Ok(false);
         };
-        self.2.delete_due().await;
-        // After the commit: each connected board is sent `factory_reset` and closed; the others
-        // get it when they next connect.
-        for key in keys {
-            if self.1.release(&key)
-                && let Err(e) = self.0.reset_sent(&key).await
-            {
+        // After the commit, before anything that waits: each connected board is sent
+        // `factory_reset` and closed; the others get it when they next connect.
+        let sent: Vec<_> = keys.into_iter().filter(|key| self.1.release(key)).collect();
+        for key in sent {
+            if let Err(e) = self.0.reset_sent(&key).await {
                 tracing::warn!("recording a reset failed: {e}");
             }
         }
+        self.2.delete_due_briefly().await;
         Ok(true)
     }
 }

@@ -3,11 +3,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use panelator_assets::{AssetStore, new_key};
 use panelator_auth::SignedIn;
 use panelator_screens::{AssetRow, FramesRow, NewAsset, Resolved, Store, StoreError};
@@ -26,6 +28,12 @@ use crate::catalogue::ImageRef;
 
 /// The largest upload, in bytes (AC-8).
 pub const MAX_UPLOAD: usize = 10_485_760;
+
+/// The most files deleted at once.
+const DELETES_AT_ONCE: usize = 16;
+
+/// The longest a request waits for the deletion of files.
+const DELETE_WAIT: Duration = Duration::from_secs(5);
 
 /// The screen store, the file store when one is configured, and the workers.
 pub struct Assets {
@@ -86,22 +94,38 @@ impl Assets {
             Ok(keys) => keys,
             Err(e) => return tracing::warn!("reading the files to delete failed: {e}"),
         };
-        for key in keys {
-            if let Err(e) = files.delete(&key).await {
-                tracing::warn!("deleting a file failed: {e}");
-            } else if let Err(e) = self.db.unlist_key(&key).await {
-                tracing::warn!("removing a deleted file from the list failed: {e}");
-            }
+        futures_util::stream::iter(keys)
+            .for_each_concurrent(DELETES_AT_ONCE, async |key| {
+                if let Err(e) = files.delete(&key).await {
+                    tracing::warn!("deleting a file failed: {e}");
+                } else if let Err(e) = self.db.unlist_key(&key).await {
+                    tracing::warn!("removing a deleted file from the list failed: {e}");
+                }
+            })
+            .await;
+    }
+
+    /// [`Assets::delete_due`] for a request, which waits for it at most [`DELETE_WAIT`]: what is
+    /// left stays listed, for the hourly sweep. It comes after all else the request does.
+    pub async fn delete_due_briefly(&self) {
+        if tokio::time::timeout(DELETE_WAIT, self.delete_due())
+            .await
+            .is_err()
+        {
+            tracing::warn!("deleting files takes too long; the sweep deletes the rest");
         }
     }
 
-    /// Deletes files written for something that was not recorded.
+    /// Deletes files written for something that was not recorded. The database decides which those
+    /// are: a transaction whose commit gave an error may have recorded them all the same.
     async fn discard(&self, keys: &[String]) {
-        let Some(files) = &self.files else { return };
-        for key in keys {
-            if files.delete(key).await.is_ok() {
-                let _ = self.db.unlist_key(key).await;
-            }
+        if keys.is_empty() {
+            return;
+        }
+        match self.db.discard_keys(keys).await {
+            Ok(()) => self.delete_due_briefly().await,
+            // They stay listed for the hour they were given.
+            Err(e) => tracing::warn!("listing files to delete failed: {e}"),
         }
     }
 
@@ -239,7 +263,7 @@ pub(crate) async fn upload(
         .await;
     match added {
         Ok(row) => {
-            st.assets.delete_due().await;
+            st.assets.delete_due_briefly().await;
             Ok(json(StatusCode::CREATED, &asset_body(row)))
         }
         Err(e) => {
@@ -279,7 +303,7 @@ pub(crate) async fn delete(
 ) -> ApiResult<Response> {
     let board = st.store.board(account, id(&board)?).await?.id;
     st.store.delete_asset(board, id(&asset)?).await?;
-    st.assets.delete_due().await;
+    st.assets.delete_due_briefly().await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

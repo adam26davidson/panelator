@@ -128,6 +128,36 @@ async fn the_file_store() {
 }
 
 #[tokio::test]
+async fn a_write_cut_short_is_deleted_by_its_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FileStore::new(dir.path()).unwrap();
+    let files = || std::fs::read_dir(dir.path()).unwrap().count();
+    let key = new_key(Uuid::new_v4());
+    let mut cut = false;
+    // Drops the write after one more poll each time, until it was cut with its file begun.
+    for polls in 1..100 {
+        let mut put = store.put(&key, vec![7; 8 << 20]);
+        for _ in 0..polls {
+            let step =
+                std::future::poll_fn(|cx| std::task::Poll::Ready(put.as_mut().poll(cx).is_ready()));
+            assert!(!step.await, "the write ended before its file was seen");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        drop(put);
+        // What the blocking threads still do for it ends.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        if files() > 0 {
+            cut = true;
+            break;
+        }
+    }
+    assert!(cut);
+    assert!(store.read(&key, 0..1).await.is_err(), "not there whole");
+    store.delete(&key).await.unwrap();
+    assert_eq!(files(), 0);
+}
+
+#[tokio::test]
 async fn the_s3_store() {
     let (store, objects) = s3().await;
     behaves(&store).await;

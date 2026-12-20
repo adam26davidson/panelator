@@ -3,8 +3,9 @@
 Where uploads and their transcoded frames are stored (spec 349 AC-6): one trait, `AssetStore`
 (put a whole file, read a byte range, delete), with two stores.
 
-- `FileStore` keeps files under a directory. A file is written to a temporary name, synced and
-  renamed, so it is whole or absent. Board directories left empty are removed.
+- `FileStore` keeps files under a directory. A file is written to a temporary name
+  (`.partial-` and the key), synced and renamed, so it is whole or absent. Deleting a key also
+  deletes what a write that was cut short left under that name. Board directories left empty are removed.
 - `S3Store` keeps objects in an S3 bucket, or in another S3 server at an endpoint (plain `http`
   allowed). Credentials come from AWS's standard environment variables or the instance's role and
   are never logged.

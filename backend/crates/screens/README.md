@@ -85,4 +85,7 @@ hour ago and attempts past `expires_at` (AC-15).
 Uploads (`assets`), the applied screen's frames (`applied_frames`), the resolved applied config and
 the files to delete (`asset_trash`). A key is listed an hour ahead before its file is written and
 taken off in the transaction that records it; a trigger lists the file of every deleted row, cascades
-included. The server deletes the due files. Every writer locks the board's row first.
+included. The server deletes the due files. When the answer of a recording
+transaction is an error, `discard_keys` makes due only the keys still listed, since the transaction
+may have committed. A writer that locks a board's row and rows of its screens, uploads or frames
+locks the board's first.

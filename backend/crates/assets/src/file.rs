@@ -48,6 +48,14 @@ impl FileStore {
         }
     }
 
+    /// Where the bytes of `key`, already checked, are before the file is whole. It is found from the
+    /// key, so that deleting the key deletes what a write that was cut short left. A key holds no
+    /// dot, so no two keys share one.
+    fn partial(&self, key: &str) -> PathBuf {
+        self.root
+            .join(format!(".partial-{}", key.replace('/', ".")))
+    }
+
     async fn move_into_place(from: &Path, to: &Path) -> io::Result<()> {
         let parent = to.parent().unwrap_or(to);
         // A delete may remove the empty directory between its creation and the rename.
@@ -69,7 +77,7 @@ impl FileStore {
 impl AssetStore for FileStore {
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
         let path = self.path(key)?;
-        let temporary = self.root.join(format!(".partial-{}", Uuid::new_v4()));
+        let temporary = self.partial(key);
         let written = async {
             let mut file = fs::File::create(&temporary).await?;
             file.write_all(&bytes).await?;
@@ -100,11 +108,13 @@ impl AssetStore for FileStore {
 
     async fn delete(&self, key: &str) -> Result<(), StoreError> {
         let path = self.path(key)?;
-        match fs::remove_file(&path).await {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                return Err(error("cannot delete a file", &e));
+        for file in [&self.partial(key), &path] {
+            match fs::remove_file(file).await {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    return Err(error("cannot delete a file", &e));
+                }
+                _ => {}
             }
-            _ => {}
         }
         // Fails, and may, while the directory holds other files.
         if let Some(parent) = path.parent().filter(|p| *p != self.root) {

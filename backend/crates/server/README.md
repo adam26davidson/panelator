@@ -247,7 +247,8 @@ laid out for the hello's panel; after an apply, it is pushed again.
 
 `DELETE /api/v0/account` releases every board of the account in its transaction: the keys go into
 `released_keys`, the boards and their screens are deleted. After the commit each connected board is
-sent `factory_reset` and closed. The hourly sweep also deletes unclaimed boards not connected
+sent `factory_reset` and closed, and then the files of its images are deleted. A request waits at
+most 5 seconds for files to be deleted; the hourly sweep deletes the rest. The hourly sweep also deletes unclaimed boards not connected
 whose last hello is over 30 days old, and released keys whose reset was sent over 30 days ago.
 
 ## Tests

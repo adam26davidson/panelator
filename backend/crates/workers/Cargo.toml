@@ -12,6 +12,8 @@ image = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+# The encoder of `image` sets no frame's place or disposal.
+gif = "0.14"
 tokio = { workspace = true }
 
 [lints]

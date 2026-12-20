@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT key FROM asset_trash WHERE due_at <= now() ORDER BY key",
+  "query": "SELECT key FROM asset_trash WHERE due_at <= now() ORDER BY due_at DESC, key",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "5833c58f7f04a60f26177d679c4c23f42d41e8c02f4432a5da3dace16cf10188"
+  "hash": "8dc40391074068291ac89a2c58673aabcbe461d7379299c67dd7f3ef3d50e272"
 }

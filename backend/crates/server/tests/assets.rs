@@ -530,6 +530,65 @@ async fn storage_that_fails_changes_nothing(pool: PgPool) {
     rig.backend.stop().await;
 }
 
+/// A file store whose deletes never end.
+#[derive(Debug)]
+struct Stuck(FileStore);
+
+#[async_trait::async_trait]
+impl AssetStore for Stuck {
+    async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        self.0.put(key, bytes).await
+    }
+    async fn read(&self, key: &str, range: Range<u64>) -> Result<Vec<u8>, StoreError> {
+        self.0.read(key, range).await
+    }
+    async fn delete(&self, _key: &str) -> Result<(), StoreError> {
+        std::future::pending().await
+    }
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn a_board_is_told_before_files_are_deleted(pool: PgPool) {
+    let dir = catalogue();
+    let files = tempfile::tempdir().unwrap();
+    let store = Stuck(FileStore::new(files.path()).unwrap());
+    let backend = start_storing(pool.clone(), Some(dir.path()), &[], Some(Arc::new(store))).await;
+    let rig = rig_of(backend, pool).await;
+    let player = rig.board.player.clone();
+    let mut ws = connect_holding(rig.addr(), &player, 64, 32, Some(Vec::new())).await;
+    assert!(matches!(
+        next_message(&mut ws, WAIT).await,
+        Some(BackendMessage::Claimed(_))
+    ));
+    rig.uploaded(gif(1)).await;
+    let plain = rig.screen("plain", &[(8, 8, json!({}))]).await;
+    // A file is due, and its deletion hangs.
+    sqlx::query("DELETE FROM assets")
+        .execute(&rig.pool)
+        .await
+        .unwrap();
+
+    {
+        let mut apply = std::pin::pin!(rig.apply(&plain));
+        tokio::select! {
+            a = &mut apply => panic!("answered before the push: {}", a.body),
+            messages = until_push(&mut ws) => assert!(!messages.is_empty()),
+        }
+        assert_eq!(apply.await.status, 200);
+    }
+
+    let delete = request(rig.addr(), "DELETE", "/api/v0/account", &[], None);
+    let mut delete = std::pin::pin!(delete);
+    tokio::select! {
+        a = &mut delete => panic!("answered before the reset: {}", a.body),
+        m = next_message(&mut ws, WAIT) => {
+            assert!(matches!(m, Some(BackendMessage::FactoryReset)), "{m:?}");
+        }
+    }
+    assert_eq!(delete.await.status, 204);
+    rig.backend.stop().await;
+}
+
 #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
 async fn a_full_library_is_refused(pool: PgPool) {
     let (rig, _dir) = rig(pool).await;

@@ -681,16 +681,23 @@ impl Store {
     /// # Errors
     /// [`StoreError::NotFound`], or the database's failure.
     pub async fn delete_screen(&self, board: Uuid, screen: Uuid) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        // The board's row first, as an apply does: the foreign key's SET NULL updates it.
+        sqlx::query_scalar!("SELECT id FROM boards WHERE id = $1 FOR UPDATE", board)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(StoreError::NotFound)?;
         let done = sqlx::query!(
             "DELETE FROM screens WHERE id = $1 AND board_id = $2",
             screen,
             board
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
         if done.rows_affected() == 0 {
             return Err(StoreError::NotFound);
         }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -727,7 +734,7 @@ impl Store {
         resolved: Option<Resolved<'_>>,
     ) -> Result<OffsetDateTime> {
         let mut tx = self.pool.begin().await?;
-        // The board's row first, then the screen's: the order of every writer.
+        // The board's row first, then the screen's: the order of every writer that locks both.
         sqlx::query_scalar!("SELECT id FROM boards WHERE id = $1 FOR UPDATE", board)
             .fetch_optional(&mut *tx)
             .await?

@@ -1458,6 +1458,40 @@ async fn a_newer_apply_that_names_the_asset_finishes_it_and_time_goes_between() 
 }
 
 #[tokio::test]
+async fn an_asset_refused_while_it_is_sent_is_begun_again_by_a_newer_apply() {
+    let (store, gate, relay, client, mut ws) = stopped_mid_asset().await;
+    let refusal = BoardMessage::AssetResult(AssetResult {
+        name: "big".into(),
+        result: AssetOutcome::NoSpace,
+    });
+    send(&mut ws, encode(&refusal)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    apply_with(&store, 2, &[("big", 600_000)]);
+    assert!(relay.notify_applied(&client.public));
+    gate.add_permits(100);
+    let words = until(&mut ws, "push 2").await;
+    assert_eq!(words[..2], ["begin big", "chunk 0"]);
+    // Held now, as the second sending was not refused.
+    assert!(relay.notify_applied(&client.public));
+    assert_eq!(until(&mut ws, "push 2").await, ["push 2"]);
+}
+
+#[tokio::test]
+async fn an_asset_refused_while_it_is_sent_goes_again_with_a_later_apply() {
+    let (_store, gate, relay, client, mut ws) = stopped_mid_asset().await;
+    let refusal = BoardMessage::AssetResult(AssetResult {
+        name: "big".into(),
+        result: AssetOutcome::NoSpace,
+    });
+    send(&mut ws, encode(&refusal)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    gate.add_permits(100);
+    until(&mut ws, "push 1").await;
+    assert!(relay.notify_applied(&client.public));
+    assert_eq!(until(&mut ws, "push 1").await[0], "begin big");
+}
+
+#[tokio::test]
 async fn a_newer_apply_that_does_not_name_the_asset_abandons_it() {
     let (store, gate, relay, client, mut ws) = stopped_mid_asset().await;
     apply_with(&store, 2, &[("a", 3)]);

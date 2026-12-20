@@ -858,10 +858,13 @@ impl Writer {
             drop_after: Vec::new(),
         };
         if self.knows_assets {
-            for name in lock(&self.results).failed.drain() {
-                self.held.remove(&name);
+            let failed = std::mem::take(&mut lock(&self.results).failed);
+            for name in &failed {
+                self.held.remove(name);
             }
-            job.current = current.filter(|c| applied.frames.contains(&c.asset));
+            // An asset the board refused while it was being sent is begun again.
+            job.current = current
+                .filter(|c| applied.frames.contains(&c.asset) && !failed.contains(&c.asset.name));
             let mut total: u64 = self.held.values().map(|&b| u64::from(b)).sum();
             for asset in &applied.frames {
                 if !self.held.contains_key(&asset.name) {

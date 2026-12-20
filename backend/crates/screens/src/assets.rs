@@ -226,16 +226,33 @@ impl Store {
         Ok(())
     }
 
-    /// The keys whose files are to be deleted now.
+    /// Makes those of `keys` that are still listed due now. One that a transaction recorded is no
+    /// longer listed and is left alone, also when that transaction's answer was lost; one still
+    /// being decided is waited for.
+    ///
+    /// # Errors
+    /// The database's failure.
+    pub async fn discard_keys(&self, keys: &[String]) -> Result<()> {
+        sqlx::query!(
+            "UPDATE asset_trash SET due_at = now() WHERE key = ANY($1)",
+            keys
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The keys whose files are to be deleted now, those listed last first, so that a request
+    /// deletes its own files before what an earlier failure left.
     ///
     /// # Errors
     /// The database's failure.
     pub async fn due_keys(&self) -> Result<Vec<String>> {
-        Ok(
-            sqlx::query_scalar!("SELECT key FROM asset_trash WHERE due_at <= now() ORDER BY key")
-                .fetch_all(&self.pool)
-                .await?,
+        Ok(sqlx::query_scalar!(
+            "SELECT key FROM asset_trash WHERE due_at <= now() ORDER BY due_at DESC, key"
         )
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     /// Removes a key from the list, its file being deleted.

@@ -370,10 +370,10 @@ async fn apply(
             .apply(&apply, &current.config, &images, problems)
             .await?
     };
-    // The frames the screen no longer names.
-    st.assets.delete_due().await;
     let pushed = st.relay.notify_applied(&row.public_key);
     tracing::info!(board = %row.id, %screen, revision = request.revision, pushed, "screen applied");
+    // The frames the screen no longer names.
+    st.assets.delete_due_briefly().await;
     Ok(json(
         StatusCode::OK,
         &ApplyResult {
@@ -475,11 +475,11 @@ async fn factory_reset(
     let board = id(&board)?;
     let key = st.store.release(account, board).await?;
     let sent = st.relay.release(&key);
-    st.assets.delete_due().await;
     if sent && let Err(e) = st.store.reset_sent(&key).await {
         tracing::warn!(%board, "recording a reset failed: {e}");
     }
     tracing::info!(%board, sent, "board released");
+    st.assets.delete_due_briefly().await;
     Ok(json(StatusCode::OK, &FactoryResetResult { sent }))
 }
 
