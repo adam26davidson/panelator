@@ -196,6 +196,8 @@ shape and the same errors (AC-4).
 
 ## 6. Verification
 
+> Amended by [354-verification-results-match-the-completed-tree](../354-verification-results-match-the-completed-tree/spec.md) AC-3: the absence search covers only source and bin directories, excluding the absence test's own pattern.
+
 - `pnpm test` from the repository root passes, and `pnpm -F
   @panelator/scheduler typecheck` is clean, with the tests of section 5.
 - `grep -rn "validateSchema\|SPEC_099_SCHEMAS\|extraAjv" tools/scheduler`

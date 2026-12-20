@@ -246,6 +246,8 @@ what decides that a sensitive diff gets the security review.
 
 ## 5. Verification
 
+> Amended by [354-verification-results-match-the-completed-tree](../354-verification-results-match-the-completed-tree/spec.md) AC-5: the source-reversion experiment puts test (i) in the failing set because it needs the later stop's conflict output.
+
 - `pnpm test` from the repository root passes and
   `pnpm -F @panelator/scheduler typecheck` is clean.
 - Checked by hand once while implementing, not committed: with the source

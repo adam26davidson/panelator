@@ -169,6 +169,8 @@ This spec plans no change to:
 
 ## 5. Verification
 
+> Amended by [354-verification-results-match-the-completed-tree](../354-verification-results-match-the-completed-tree/spec.md) AC-4: the AC-1 reading checks are section-local and wrapping-independent, and the filename search does not match spec 100's Children bullet.
+
 - `pnpm test` from the repository root passes (AC-4). This is a
   documentation-only diff, so the implementation PR runs `pnpm test:docs`
   as `AGENTS.md` says, and CI's required `test` check runs the whole suite.
