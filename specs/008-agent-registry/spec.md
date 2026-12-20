@@ -171,7 +171,7 @@ records as chain stages.
 
 **Direct actions** (design section 6.2)
 
-- AC-8. **Actions are kinds defined in code.** `agents/actions.yaml` lists
+- AC-8. Amended by [337-schedule-change-moves-next-run](../337-schedule-change-moves-next-run/spec.md) AC-4: set_parameter on a schedule parameter also recomputes the agent's next_run, which its undo does not push back. **Actions are kinds defined in code.** `agents/actions.yaml` lists
   every action kind with `level` (`1` or `2`) and a one-line description; the
   kinds and their arguments, checks, effects and undos are code in
   `tools/scheduler/src/actions/`, and a kind in the file with no code, or
@@ -253,7 +253,7 @@ records as chain stages.
   command line of AC-17 (and the console, spec E); no agent result, prompt
   or stage definition can name an actor. A test asserts each refusal and
   that no action kind in `agents/actions.yaml` can change a mode.
-- AC-13. **Schedules are parameters.** Given a standing agent whose trigger
+- AC-13. Amended by [337-schedule-change-moves-next-run](../337-schedule-change-moves-next-run/spec.md) AC-1: setting the parameter's value also recomputes the agent's pending next_run, never to a later time. **Schedules are parameters.** Given a standing agent whose trigger
   has `schedule`, then `schedule.<name>` is a `duration` parameter whose
   default is the definition's interval, min `1h`, max `30d`, initial mode
   `auto`, and the agent's `next_run` is computed from the parameter's
