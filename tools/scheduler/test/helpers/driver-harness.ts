@@ -52,8 +52,7 @@ export interface PrOver { headRef?: string; head?: string | (() => string); body
 /** The login of the App in agents/scheduler.yaml: the author of every PR a stage opens. */
 export const BOT = "panelator-pipeline[bot]";
 export interface RouteOver { openPrs?: { number: number; added: string[]; author?: string; headRef?: string; fork?: boolean }[]; checks?: unknown[]; mergeable?: boolean; merged?: boolean; issueLabels?: string[]; prHead?: string; headRef?: string; issueBody?: string; prs?: Record<number, PrOver>; replyComments?: Record<number, { author?: string; body: string; lastEditedAt?: string | null; editors?: (string | null)[]; fail?: boolean }>;
-  /** Spec 341: issue 7 stays open after its implementation PR merges (by default GitHub closes it). */ issueLeftOpen?: boolean;
-  /** Spec 341: how many reads after the merge still find issue 7 open, as GitHub closes it a moment later. */ closesAfterReads?: number }
+  /** Spec 341: issue 7 stays open after its implementation PR merges (by default GitHub closes it). */ issueLeftOpen?: boolean }
 
 export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
   const labels = [...["validated", "in-progress", "class:product"], ...(over.issueLabels ?? [])].map((name) => ({ name }));
@@ -64,12 +63,7 @@ export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
   const implements7 = (n: number) => (prs[n]?.headRef ?? "issue-7").startsWith("issue-");
   let implMerged = Object.entries(prs).some(([n, p]) => p.merged && implements7(Number(n)));
   let patchedClosed = false;
-  let readsAfterMerge = 0;
-  const issueState = () => {
-    if (patchedClosed) return "closed";
-    if (!implMerged || over.issueLeftOpen) return "open";
-    return readsAfterMerge++ < (over.closesAfterReads ?? 0) ? "open" : "closed";
-  };
+  const issueState = () => (patchedClosed || (implMerged && !over.issueLeftOpen) ? "closed" : "open");
   return [
     { method: "GET", path: /^\/repos\/o\/r\/issues\/7$/, reply: () => ({ body: { number: 7, title: "Thing", body: over.issueBody ?? "Spec: specs/010-thing/spec.md", labels, state: issueState(), updated_at: "2026-10-12T00:00:00Z" } }) },
     { method: "GET", path: /^\/repos\/o\/r\/issues\/9$/, reply: () => ({ body: { number: 9, title: "PR", body: "", labels: [], updated_at: "2026-10-12T00:00:00Z" } }) },

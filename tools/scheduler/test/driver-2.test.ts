@@ -2098,11 +2098,15 @@ describe("driver: a chain that ends done leaves its issue closed (spec 341)", ()
   const CLOSE = "PATCH /repos/o/r/issues/7";
   const COMMENT = "POST /repos/o/r/issues/7/comments";
 
-  it.each<[string, RouteOver, number[]]>([
-    ["closed at the first read", {}, []],
-    ["closed at the second read", { closesAfterReads: 1 }, [10_000]],
-  ])("leaves an issue %s alone (AC-2)", async (_name, over, waits) => {
-    const t = await merging(over);
+  // `lagging` is how many reads of the state still say open, as GitHub closes an issue a moment after the merge.
+  it.each<[string, number, number[]]>([
+    ["closed at the first read", 0, []],
+    ["closed at the second read", 1, [10_000]],
+  ])("leaves an issue %s alone (AC-2)", async (_name, lagging, waits) => {
+    const t = await merging();
+    const read = t.deps.gh.isIssueOpen.bind(t.deps.gh);
+    let reads = 0;
+    vi.spyOn(t.deps.gh, "isIssueOpen").mockImplementation(async (n) => (reads++ < lagging ? true : read(n)));
     const r = await step(t.deps, t.claim);
     expect(r.status).toBe("ended");
     expect(t.sleeps).toEqual(waits);

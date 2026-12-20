@@ -2080,6 +2080,33 @@ async function rerunChecks(deps: DriverDeps, claim: Claim, sha: string): Promise
   }
 }
 
+/**
+ * Spec 341 AC-2, AC-3: the closing keyword in a PR description, which any later run may rewrite, is not relied on.
+ * The log record is written before the close, so a crash after the close cannot lose it.
+ */
+async function ensureClosed(deps: DriverDeps, claim: Claim): Promise<void> {
+  const issue = claim.issue;
+  const pr = claim.state.pr?.number;
+  if (!pr) {
+    deps.log({ kind: "warn", issue, msg: "ensure_closed without a PR" });
+    return;
+  }
+  if (!(await deps.gh.isIssueOpen(issue))) return;
+  // GitHub closes an issue a moment after the merge.
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms)));
+  await sleep(10_000);
+  if (!(await deps.gh.isIssueOpen(issue))) return;
+  deps.log({ kind: "issue-left-open", issue, pr });
+  await deps.gh.closeIssue(issue, "");
+  await appendFindings(deps.paths, { issue, stage: "merge", run_id: `merge-${pr}`, timestamp: deps.now().toISOString() }, [{
+    what: `PR #${pr} merged without closing issue #${issue}; the scheduler closed it`,
+    where: `issue #${issue}, PR #${pr}`,
+    evidence: `issue #${issue} was still open 10 seconds after the first read that followed the merge of PR #${pr}`,
+    noticed_how: "scheduler end of a merged chain",
+  }]);
+  await deps.gh.comment(issue, `PR #${pr} merged without closing this issue, so the scheduler closed it.`);
+}
+
 export async function applyActions(deps: DriverDeps, claim: Claim, actions: Action[]): Promise<StepStatus> {
   let status: StepStatus = "continue";
   if(claim.state.stage==='abandoned')await deps.emitEvent?.('issue_abandoned',{issue:claim.issue});
@@ -2130,8 +2157,14 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
           }
         }
         await removeWorktree(deps.repoDir, claim.worktree).catch((e) => deps.log({ kind: "error", issue: claim.issue, error: `worktree remove: ${(e as Error).message}` }));
-        await removeClaim(deps.paths, claim.issue);
-        await record(deps.paths, "issue.released", deps.now(), { reason: claim.state.stage === "abandoned" ? "abandoned" : "done" }, { issue: claim.issue });
+        if (claim.state.stage === "abandoned") {
+          await removeClaim(deps.paths, claim.issue);
+          await record(deps.paths, "issue.released", deps.now(), { reason: "abandoned" }, { issue: claim.issue });
+        } else {
+          // Spec 341 AC-4: the event first, so a failed write keeps the claim and the next step records it.
+          await record(deps.paths, "issue.released", deps.now(), { reason: "done" }, { issue: claim.issue });
+          await removeClaim(deps.paths, claim.issue);
+        }
         status = "ended";
         break;
       case "wait":
@@ -2181,6 +2214,9 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
       }
       case "close_issue":
         await deps.gh.closeIssue(claim.issue, neutraliseMarkers(a.comment));
+        break;
+      case "ensure_closed":
+        await ensureClosed(deps, claim);
         break;
       case "rerun_checks":
         await rerunChecks(deps, claim, a.sha);
@@ -2260,7 +2296,7 @@ export async function recordTransition(deps: DriverDeps, issue: number, before: 
 
 /** Errors propagate to the caller; the service loop catches and logs them per chain. */
 export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Claim; status: StepStatus }> {
-  // An abandonment not yet finished: finish it, no transition (AC-5).
+  // An abandonment or the end of a merged chain not yet finished: finish it, no transition (AC-5; spec 341 AC-4).
   if (claim.pendingActions?.length) return applyPending(deps, claim);
   let event: ChainEvent;
   if (claim.pendingEvent) {
@@ -2297,11 +2333,11 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   if (JSON.stringify(ledgerOf(before)) !== JSON.stringify(ledgerOf(state))) await writeLedger(deps.paths, claim.issue, ledgerOf(state));
   await logQuestion(deps, before, state, event);
   await recordTransition(deps, claim.issue, before, state, event.type, event);
-  if (state.stage === "abandoned") {
-    // AC-5: the whole action list is on disk before the first action, so a crash finishes it from where it stopped.
+  if (state.stage === "abandoned" || state.stage === "done") {
+    // AC-5, spec 341 AC-4: the whole action list is on disk before the first action, so a crash finishes it from where it stopped.
     claim = { ...claim, pendingActions: actions };
     await writeClaim(deps.paths, claim);
-    deps.log({ kind: "transition", issue: claim.issue, event: event.type, stage: state.stage, status: "abandoning" });
+    deps.log({ kind: "transition", issue: claim.issue, event: event.type, stage: state.stage, status: state.stage === "done" ? "ending" : "abandoning" });
     return applyPending(deps, claim);
   }
   const status = await applyActions(deps, claim, actions);
