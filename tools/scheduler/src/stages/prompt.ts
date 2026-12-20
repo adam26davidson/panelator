@@ -30,6 +30,8 @@ export interface StageInput {
   resume_tree?: string;
   /** Spec 228 AC-4: the earlier review's record and the diff since its head, for a re-review. */
   re_review?: string;
+  /** Spec 353 AC-5: the plan of an owed spec change: the kept PR, the objection, the earlier plan and the PR's files. */
+  spec_change?: string;
   /** Spec 300 AC-5: a review's changed files (`git diff --name-status`), and the file the runner wrote the diff to. */
   pr_files?: string;
   pr_diff_path?: string;
@@ -92,6 +94,7 @@ export function renderPrompt(template: string, input: StageInput): string {
     held_work: input.held_work ?? NONE,
     earlier_answers: input.earlier_answers ?? NONE,
     re_review: input.re_review ?? NONE,
+    spec_change: input.spec_change ?? NONE,
     pr_files: input.pr_files?.trim() ? input.pr_files.replace(/\n+$/, "") : NONE,
     pr_diff_path: input.pr_diff_path ?? NONE,
     listed_paths: input.listed_paths ?? NONE,

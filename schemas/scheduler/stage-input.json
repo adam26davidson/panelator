@@ -132,6 +132,9 @@
     "re_review": {
       "type": "string"
     },
+    "spec_change": {
+      "type": "string"
+    },
     "pr_files": {
       "type": "string"
     },
