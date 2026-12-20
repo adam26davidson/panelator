@@ -170,4 +170,31 @@ retried or skipped for them.
 
 ## Defects found by runs of this pull request
 
-None: run 50587000128 passed every test.
+Two later runs failed in tests that run before `provision-claim-push`, which was skipped in both. Run 50587000128 above
+passed every test. The defect is outside this spec's code (AC-10): nothing was corrected, relaxed, retried or skipped
+for it.
+
+**The board did not finish the reset button's wipe.** Owner: spec 235 (AC-12, AC-13).
+
+| Run | Head as the run built it | Test | What the run showed |
+| --- | --- | --- | --- |
+| 50591611746 | `268b3440133301acb26d585acb54bfaabf655030` | `portal-screen` | `no reset source=button nvs=ok storage=ok line within 60 s`; the next boot said `reset=panic` |
+| 50592547142 | `0debc15e290911e382234061725218d02b3019c5` | `reset-button` | `no reset source=button nvs=ok storage=ok line after the long hold within 60 s`; the boot line after the hold is in the part cut from the console, so its reset reason is not known |
+
+The board's lines, the same in both runs from the hold on (the identity's key differs):
+
+```
+panelator button state=held
+panelator setup screen=reset
+panelator screen source=boot state=none
+panelator identity state=created key=4524b3292ca699b2
+panelator net config=missing
+panelator portal state=up ssid=panelator-9ccd
+panelator setup screen=portal
+```
+
+The wipe's `panelator reset` line is missing between the hold and the next boot's lines. The failure is not new with
+this pull request: `hil` run 50513511950 of pull request #1351 (head `f89a087d`) failed `portal-screen` the same way,
+with `reset=panic`. The cause is not established. A likely one, read from the source and not tested, is that the button
+task's 4096-byte stack overflows: it and `wipe_all` each hold an 848-byte line buffer above the recursive removal of the
+storage.
