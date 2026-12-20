@@ -40,7 +40,7 @@ existing test of this path; none exists, and its implementation (PR #168)
 added none.
 
 One test does spawn the bin: the e2e test of the `action undo` command
-(`tools/scheduler/test/e2e.test.ts`, the standing-agents block) runs
+(`tools/scheduler/test/e2e-8.test.ts`, the standing-agents block) runs
 `bin/scheduler.ts action undo <id> --config <file>` and checks its JSON
 output. It runs against the repository's own `agents/` and exits through the
 command branch, so it never reaches `fail()`. The issue's grep for

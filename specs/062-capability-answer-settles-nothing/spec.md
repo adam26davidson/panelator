@@ -250,7 +250,7 @@ the check when a run does reach it.
 - `specs/006-no-human-stops/spec.md` AC-12: the mark of section 4 (AC-4).
 - Tests: `tools/scheduler/test/driver.test.ts` (AC-1),
   `tools/scheduler/test/stages.test.ts` (AC-2),
-  `tools/scheduler/test/e2e.test.ts` with the scripted results it needs in
+  `tools/scheduler/test/e2e-2.test.ts` with the scripted results it needs in
   `tools/scheduler/test/helpers/e2e-routes.ts` (AC-3).
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 

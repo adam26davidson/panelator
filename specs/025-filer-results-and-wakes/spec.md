@@ -232,7 +232,7 @@ scripted harness of `tools/scheduler/test/helpers/e2e-routes.ts`.
   decision and settles its copies.
 - `tools/scheduler/test/filer-results.test.ts`,
   `tools/scheduler/test/standing-wakes.test.ts`, and the spec 020 test in
-  `tools/scheduler/test/e2e.test.ts`.
+  `tools/scheduler/test/e2e-8.test.ts`.
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 - `specs/008-agent-registry/spec.md`, `specs/014-filer-batch-integrity/spec.md`,
   `specs/020-failure-finding-does-not-wake-its-agent/spec.md`: amendment notes.

@@ -240,7 +240,7 @@ transient run produces none, as spec 059's host-refused run does not.
 - Tests: `tools/scheduler/test/driver.test.ts` (AC-1 to AC-4: the
   rejection, its error's `transientCause`, the undone rebase, the held work,
   the kept `resumeSession`, no fallback, a 429 and the genuine cases
-  unchanged), `tools/scheduler/test/e2e.test.ts` (AC-5's alarm and AC-6).
+  unchanged), `tools/scheduler/test/e2e-7.test.ts` (AC-5's alarm and AC-6).
 - `specs/015-chain-keeps-its-work/spec.md` and
   `specs/045-standing-agent-waits-out-network-outage/spec.md` section 2: the
   marks of section 4.
