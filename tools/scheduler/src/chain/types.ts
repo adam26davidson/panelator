@@ -135,6 +135,11 @@ export interface ChainState {
   decideInput: string | null;
   /** An issue PR parked while a spec PR records an answer (AC-18). */
   parkedPr: { number: number; head_sha: string } | null;
+  /**
+   * Spec 353 AC-2: the spec change a review escalation owes the implementation PR `pr` (at `head_sha`), from the route's
+   * start until the fix that applies it succeeds. `planned`: the plan was updated for the merged revision.
+   */
+  specChange: { pr: number; head_sha: string; units: string[]; objection: string; planned: boolean } | null;
   pendingSince: string | null;
   checksRerun: boolean;
   /** Spec 060 AC-3: the PR head whose failed check was re-run once; a new head clears it. */
@@ -171,7 +176,8 @@ export type ChainEvent =
   /** Spec 060: `mainSha` is origin/main before the run; `outOfScope` the driver's judgement of a result's `out_of_scope` verdict. */
   | { type: "stage_ok"; stage: "fix"; result: FixOutcome; scope?: ScopeResult; head?: string; mainSha?: string; outOfScope?: { ok: true } | { ok: false; reason: string } }
   /** `security`: this run was the security review; `sensitive`: the reviewed diff touches a sensitive path (C5). */
-  | { type: "stage_ok"; stage: "review"; result: ReviewResult; security: boolean; sensitive?: boolean }
+  /** `ownSpec` (spec 353 AC-2), set when the result has `spec_change`: the issue has a `Spec:` line and is not on the correction track. */
+  | { type: "stage_ok"; stage: "review"; result: ReviewResult; security: boolean; sensitive?: boolean; ownSpec?: boolean }
   /** `scope`: the spec PR's scope check (AC-22), required for `revised`, absent for `question`. */
   | { type: "stage_ok"; stage: "spec"; result: SpecResult; scope?: ScopeResult; head?: string }
   /** `scope`: the design PR's scope check (spec 029 AC-2), required for `designed`, absent for `question`. */

@@ -677,3 +677,42 @@ describe("spec 284 droppedWork (AC-5)", () => {
     expect(validate("claim", claim({ ...s, droppedWork: [{ branch: "spec-7" }] })).ok).toBe(false);
   });
 });
+
+describe("spec 353 schemas", () => {
+  const question = (kind: string) => ({ kind, question: "AC-13 is disproved?", options: [{ label: "revise", cost: "a spec PR" }], recommendation: "revise" });
+  const review = (extra: Record<string, unknown>) => validate("review-result", { verdict: "escalate", findings_on_pr: [], declined_to_judge: [], escalation: question("other"), ...extra }).ok;
+
+  it("AC-1: review-result takes spec_change only on an escalation of kind other", () => {
+    expect(review({})).toBe(true);
+    expect(review({ spec_change: ["AC-13", "AC-14", "section 5", "section 4.2"] })).toBe(true);
+    for (const bad of [[], ["AC-1", "AC-1"], ["criterion 2"], ["AC-"], ["section"], ["section 4.2.1"], [3], "AC-1"]) {
+      expect(review({ spec_change: bad }), JSON.stringify(bad)).toBe(false);
+    }
+    for (const verdict of ["approve", "changes_requested"]) expect(review({ verdict, spec_change: ["AC-1"] }), verdict).toBe(false);
+    for (const kind of ["product", "technical", "capability"]) expect(review({ escalation: question(kind), spec_change: ["AC-1"] }), kind).toBe(false);
+    expect(validate("review-result", { verdict: "escalate", findings_on_pr: [], declined_to_judge: [], spec_change: ["AC-1"] }).ok).toBe(false);
+    expect(validate("review-result", { verdict: "approve", findings_on_pr: [], declined_to_judge: [], spec_change: ["AC-1"] }).ok).toBe(false);
+  });
+
+  it("AC-9: the claim takes specChange as null or the exact object, and a state without it", () => {
+    const claim = (state: unknown) => validate("claim", { issue: 7, state, worktree: "/w", started_at: "2026-12-20T00:00:00Z", last_activity_at: "2026-12-20T00:00:00Z", run_id: null }).ok;
+    const owed = { pr: 9, head_sha: "a".repeat(40), units: ["AC-1"], objection: "o", planned: false };
+    const s = initialChainState(7);
+    const { specChange: _s, ...old } = s;
+    expect(s.specChange).toBeNull();
+    expect(claim(old)).toBe(true);
+    expect(claim(s)).toBe(true);
+    expect(claim({ ...s, specChange: owed })).toBe(true);
+    for (const key of Object.keys(owed)) {
+      const { [key as keyof typeof owed]: _gone, ...rest } = owed;
+      expect(claim({ ...s, specChange: rest }), key).toBe(false);
+    }
+    expect(claim({ ...s, specChange: { ...owed, extra: 1 } })).toBe(false);
+  });
+
+  it("AC-5: stage-input takes spec_change as a string only", () => {
+    const base = { issue: { number: 1, title: "t", body: "b" }, spec: "s", result_path: "/r", profile_instructions: "p" };
+    expect(validate("stage-input", { ...base, spec_change: "PR #9" }).ok).toBe(true);
+    expect(validate("stage-input", { ...base, spec_change: {} }).ok).toBe(false);
+  });
+});

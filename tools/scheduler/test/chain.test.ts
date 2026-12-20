@@ -1346,6 +1346,7 @@ describe("chain: every event in every stage (AC-27)", () => {
     { type: "stage_ok", stage: "review", result: changes, security: true },
     { type: "stage_ok", stage: "review", result: { ...approve, verdict: "escalate", escalation: q }, security: false },
     { type: "stage_ok", stage: "review", result: { ...approve, verdict: "escalate", escalation: qOther }, security: false },
+    { type: "stage_ok", stage: "review", result: { ...approve, verdict: "escalate", escalation: qOther, spec_change: ["AC-1"] }, security: false, ownSpec: true },
     { type: "stage_ok", stage: "spec", result: revised, scope: { ok: true } },
     { type: "stage_ok", stage: "spec", result: revised, scope: scopeBad },
     { type: "stage_ok", stage: "spec", result: { verdict: "question", question: qProduct }, head: HEAD },
@@ -1414,6 +1415,9 @@ describe("chain: every event in every stage (AC-27)", () => {
     { timeoutRetries: 1 },
     // Spec 352: a refused merge being rebased, and one being waited on.
     ...(["recovering", "waiting"] as const).map((phase) => ({ refusal: { phase, pr: 3, head_sha: "b".repeat(40), main_sha: "m", mergeable_state: "dirty", detail: "d", count: 1, since: AT, next_poll_at: null } })),
+    // Spec 353: a spec change owed, before and after its plan.
+    { specChange: { pr: 3, head_sha: "b".repeat(40), units: ["AC-1"], objection: "o", planned: false }, specRevisions: 1 },
+    { specChange: { pr: 3, head_sha: "b".repeat(40), units: ["AC-1"], objection: "o", planned: true }, specRevisions: 1, parkedPr: pr3 },
   ];
 
   it("every event in every stage: valid pairs never throw, invalid pairs throw the invalid-event error, nothing waits on a human but paused (AC-27)", () => {
@@ -1505,6 +1509,15 @@ describe("chain: every event in every stage (AC-27)", () => {
                 const entry = event.head !== undefined ? [{ branch: "issue-1", head: event.head, carried: "stopped" }] : [];
                 expect(after, label).toEqual(rescue ? entry : [...kept, ...entry]);
                 if (entry.length) set++; else removed++;
+                continue;
+              }
+              // Spec 353: a plan question with the PR bound and a spec change owed holds nothing, and the route to the spec
+              // agent spends the revision without discarding anything.
+              const owedPlanQuestion = event.type === "stage_ok" && event.stage === "plan" && headOf(event) !== undefined && state.specChange !== null && state.pr !== null;
+              const specRoute = event.type === "stage_ok" && event.stage === "review" && event.result.spec_change !== undefined && r.state.stage === "spec";
+              if (owedPlanQuestion || specRoute) {
+                expect(after, label).toEqual(heldWork);
+                if (heldWork.length) carried++;
                 continue;
               }
               if (event.type === "stage_ok" && headOf(event) !== undefined && r.state.stage !== "abandoned" && r.state.stage !== "released") {
@@ -3344,5 +3357,21 @@ describe("spec 352: a refused merge keeps approvals of the unchanged head", () =
     const moved = transition(at(stage, { plan, pr: pr3, securityPass: true, approvals: approved().approvals, resumeSession: { harness: "claude", model: "m", session_id: "s", worktree: "/w" } }), { type: "head_moved", head_sha: n });
     expect(moved.actions).toEqual([{ type: "verify" }]);
     expect(moved.state).toMatchObject({ stage: "verify", securityPass: false, approvals: null, refusal: null, resumeSession: null, pr: { number: 3, head_sha: n } });
+  });
+});
+
+describe("spec 352 AC-5 with spec 353: a review that sends the spec back keeps no approvals", () => {
+  it("clears the approvals and the refusal episode of the parked PR's head", () => {
+    const head = "b".repeat(40);
+    const before: ChainState = {
+      ...initialChainState(1), stage: "review", pr: { number: 3, head_sha: head },
+      approvals: { pr: 3, head_sha: head, normal: true, security: false },
+      refusal: { phase: "retry", pr: 3, head_sha: head, main_sha: "m", mergeable_state: "dirty", detail: "d", count: 1, since: AT, next_poll_at: null },
+    };
+    const r = transition(before, { type: "stage_ok", stage: "review", security: false, ownSpec: true,
+      result: { verdict: "escalate", findings_on_pr: [], declined_to_judge: [], spec_change: ["AC-1"], escalation: { kind: "other", question: "q", options: [{ label: "a", cost: "b" }], recommendation: "a" } } });
+    expect(r.state.stage).toBe("spec");
+    expect(r.state.approvals).toBeNull();
+    expect(r.state.refusal).toBeNull();
   });
 });

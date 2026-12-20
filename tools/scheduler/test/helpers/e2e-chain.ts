@@ -47,7 +47,7 @@ export const CHANGES = { verdict: "changes_requested", findings_on_pr: [{ criter
 export const ask = (kind: Question["kind"], question: string): Question => ({
   kind, question, options: [{ label: "option 1", cost: "16 KB of RAM" }, { label: "option 2", cost: "a second flash partition" }], recommendation: "option 1",
 });
-export const ESCALATE = (q: Question) => ({ verdict: "escalate", findings_on_pr: [], declined_to_judge: [], escalation: q });
+export const ESCALATE = (q: Question, specChange?: string[]) => ({ verdict: "escalate", findings_on_pr: [], declined_to_judge: [], escalation: q, ...(specChange ? { spec_change: specChange } : {}) });
 export const SEND = { verdict: "send", reasoning: "a trade-off only the maintainer can weigh" };
 
 /** Stage scripts that do the agent's git work in the world `w()` (assigned once the world exists). */

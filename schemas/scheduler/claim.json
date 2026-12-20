@@ -384,6 +384,46 @@
             "null"
           ]
         },
+        "specChange": {
+          "description": "Spec 353 AC-2: the spec change a review escalation owes the parked or returned implementation PR.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "pr",
+                "head_sha",
+                "units",
+                "objection",
+                "planned"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "pr": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "head_sha": {
+                  "type": "string"
+                },
+                "units": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "objection": {
+                  "type": "string"
+                },
+                "planned": {
+                  "type": "boolean"
+                }
+              }
+            }
+          ]
+        },
         "parkedPr": {
           "oneOf": [
             {
