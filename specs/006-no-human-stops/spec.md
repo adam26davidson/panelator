@@ -622,6 +622,8 @@ AC-10 second sentence, AC-13)
 
 ## 4. Chain changes
 
+> Amended by [352-unchanged-head-merge-refusals](../352-unchanged-head-merge-refusals/spec.md) AC-2 to AC-4: the merge / not mergeable row uses a separate bounded wait retaining approvals when the clean rebase leaves the head unchanged, while moving rebases and real conflicts keep their existing route and conflict budget.
+
 > Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-3: a row "spec | `correction`, checks pass" appends the Spec: and Track: correction lines and enters plan with no spec PR.
 
 > Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-6: a row "plan, correction track | `spec_first`" sets the body to withoutCorrectionTrack(body), removing the Spec: and Track: lines, sets `correctionRefused` and enters the spec stage in `write` mode with the plan's reason.
