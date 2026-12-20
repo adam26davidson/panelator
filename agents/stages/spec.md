@@ -116,7 +116,12 @@ tests that pin a change, what may be returned as a question, or the correction t
   `*(agent's call)*`. Only a question of the kinds below may be returned as a `question`.
 - `revise`: earlier attempts kept failing, as the history shows ({{history}}). Change the
   spec so that the history stops failing: find where the spec is wrong, ambiguous or
-  unbuildable, and fix it there.
+  unbuildable, and fix it there. When the problem names the review of an implementation pull
+  request, judge the objection on its evidence and change the named units and whatever else in
+  the spec rests on them; leave the rest as it is. Do not weaken a criterion only because the
+  implementation fails to meet it. Leave the implementation pull request and its branch alone,
+  since the chain returns to it after the merge. When the spec is right as it stands, write into
+  the named unit what the review misread and why the unit holds, and return `revised`.
 - `decide`: you asked a question, and the question check returned it with this reasoning:
   {{decide_input}}. It is not a question for the maintainer. Pick an approach, write it
   into the spec with its reasoning, and return `revised`. Do not ask that question again,
