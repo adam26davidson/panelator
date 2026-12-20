@@ -103,7 +103,8 @@ Overrun: skip frame, then disable with visible error.
 ABI published.
 
 **R3.Q3 Fonts.** Options: bundled in each module; host font API.
-**Decision:** host API with Spleen, Unifont, truffle-shuffle; uploadable fonts
+**Decision:** host API with Spleen, Unifont, Unscii-8 in place of truffle-shuffle
+(maintainer answer, question #7885949179); uploadable fonts
 later; raw pixel drawing always allowed.
 
 **R3.Q4 Layout model.** Options: free pixel placement with z-order; grid

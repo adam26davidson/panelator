@@ -51,7 +51,8 @@ describe("the registered imports are the document's (AC-5)", () => {
 
   it("has the same names and signatures", () => {
     const table = read("docs/widget-abi.md").split("## Imports")[1]!.split("\n## ")[0]!;
-    const documented = [...table.matchAll(/^\| `panelator` \| `(\w+)` \|([^|]*)\|([^|]*)\|/gm)].map(([, name, params, result]) => {
+    // The board implements 0.1: the rows whose Since is at most that (spec 347 AC-10).
+    const documented = [...table.matchAll(/^\| `panelator` \| `(\w+)` \|([^|]*)\|([^|]*)\|[^|]*\| 0\.1 \|$/gm)].map(([, name, params, result]) => {
       const types = (cell: string) => [...cell.matchAll(/\bi(?:32|64)\b/g)].map((m) => valtype[m[0]]).join("");
       return `${name} (${types(params!)})${types(result!)}`;
     });

@@ -1,6 +1,6 @@
 # Widget ABI
 
-Version 0.1 (draft). This is the contract between a widget module and a host. A host (the
+Version 0.2 (draft). This is the contract between a widget module and a host. A host (the
 board's runtime, the browser engine, the Rust test host) and an SDK are written from this
 document and tested against the conformance suite in `sdk/conformance/`. The shape and its
 reasons are in [ADR 0017](decisions/0017-widget-abi-v0-shape.md),
@@ -15,15 +15,25 @@ is on integers; integer division rounds toward zero.
 
 ## Version
 
-The ABI version is `major.minor`; this document is **0.1**. A change that makes a conforming
+The ABI version is `major.minor`; this document is **0.2**. A change that makes a conforming
 module or host stop conforming bumps the major (product spec 3.4); an addition bumps the minor.
 A module states the version it was built for through the export `pn_abi_version` as
-`(major << 16) | minor`; for 0.1 that is `0x00000001`.
+`(major << 16) | minor`; for 0.1 that is `0x00000001` and for 0.2 `0x00000002`. Version 0.2 adds
+two host fonts (3 and 4), the layer's content and the host's scroll and fade of it; everything
+else is as in 0.1.
 
 A host loads a module only when the module's major equals the host's and the module's minor is
 not greater than the host's. Otherwise the load fails with an error naming both versions, and no
 export other than the four declarations (see Exports) has been called. How long a previous major
-stays supported is not part of 0.1.
+stays supported is not part of 0.2.
+
+**A module is served the version it states.** The last column of the import table, `Since`, is the
+minor in which a function was added. A host of 0.2 that loads a module stating 0.1 and importing a
+function whose `Since` is 0.2 fails the load after the declarations and before `pn_init`, with an
+error that names the function, the version the module states and the version the function is since.
+A module that states 0.1 is otherwise run as before: fonts 3 and 4 are unknown to it, so for them
+`draw_text` draws nothing and returns -1, `text_width` returns -1 and `font_height` returns -1,
+exactly as for any unknown font id. A module that states 0.2 may use everything.
 
 ## Module form and limits
 
@@ -87,24 +97,27 @@ Import module `panelator`. Every parameter and result is `i32` unless shown. A c
 `0xRRGGBBAA` in one `i32`. A string or buffer is a pointer and a length in bytes into the
 module's memory.
 
-| Module | Function | Parameters | Result | Meaning |
-|---|---|---|---|---|
-| `panelator` | `layer_width` | | `i32` | the layer's width |
-| `panelator` | `layer_height` | | `i32` | the layer's height |
-| `panelator` | `draw_fill` | `color: i32` | | set every pixel |
-| `panelator` | `draw_pixel` | `x: i32, y: i32, color: i32` | | set one pixel |
-| `panelator` | `draw_line` | `x0: i32, y0: i32, x1: i32, y1: i32, color: i32` | | Bresenham's line, both ends included |
-| `panelator` | `draw_rect` | `x: i32, y: i32, w: i32, h: i32, color: i32, filled: i32` | | a rectangle, filled or its one-pixel border |
-| `panelator` | `draw_circle` | `cx: i32, cy: i32, r: i32, color: i32, filled: i32` | | the midpoint circle, outlined or filled |
-| `panelator` | `draw_text` | `font: i32, x: i32, y: i32, ptr: i32, len: i32, color: i32` | `i32` | draw UTF-8 text in a host font, returns the advance |
-| `panelator` | `text_width` | `font: i32, ptr: i32, len: i32` | `i32` | the advance of a string without drawing |
-| `panelator` | `font_height` | `font: i32` | `i32` | the font's cell height |
-| `panelator` | `draw_image` | `name_ptr: i32, name_len: i32, frame: i32, x: i32, y: i32` | `i32` | blit a frame of a named asset |
-| `panelator` | `config_len` | | `i32` | the length of the placement's config in bytes |
-| `panelator` | `config_read` | `ptr: i32, cap: i32` | `i32` | copy the config's first bytes, returns the count |
-| `panelator` | `time_unix_ms` | | `i64` | milliseconds since the Unix epoch, UTC |
-| `panelator` | `time_utc_offset_s` | | `i32` | the timezone's offset east of UTC in seconds |
-| `panelator` | `random_u32` | | `i32` | 32 random bits |
+| Module | Function | Parameters | Result | Meaning | Since |
+|---|---|---|---|---|---|
+| `panelator` | `layer_width` | | `i32` | the layer's width | 0.1 |
+| `panelator` | `layer_height` | | `i32` | the layer's height | 0.1 |
+| `panelator` | `draw_fill` | `color: i32` | | set every pixel | 0.1 |
+| `panelator` | `draw_pixel` | `x: i32, y: i32, color: i32` | | set one pixel | 0.1 |
+| `panelator` | `draw_line` | `x0: i32, y0: i32, x1: i32, y1: i32, color: i32` | | Bresenham's line, both ends included | 0.1 |
+| `panelator` | `draw_rect` | `x: i32, y: i32, w: i32, h: i32, color: i32, filled: i32` | | a rectangle, filled or its one-pixel border | 0.1 |
+| `panelator` | `draw_circle` | `cx: i32, cy: i32, r: i32, color: i32, filled: i32` | | the midpoint circle, outlined or filled | 0.1 |
+| `panelator` | `draw_text` | `font: i32, x: i32, y: i32, ptr: i32, len: i32, color: i32` | `i32` | draw UTF-8 text in a host font, returns the advance | 0.1 |
+| `panelator` | `text_width` | `font: i32, ptr: i32, len: i32` | `i32` | the advance of a string without drawing | 0.1 |
+| `panelator` | `font_height` | `font: i32` | `i32` | the font's cell height | 0.1 |
+| `panelator` | `draw_image` | `name_ptr: i32, name_len: i32, frame: i32, x: i32, y: i32` | `i32` | blit a frame of a named asset | 0.1 |
+| `panelator` | `config_len` | | `i32` | the length of the placement's config in bytes | 0.1 |
+| `panelator` | `config_read` | `ptr: i32, cap: i32` | `i32` | copy the config's first bytes, returns the count | 0.1 |
+| `panelator` | `time_unix_ms` | | `i64` | milliseconds since the Unix epoch, UTC | 0.1 |
+| `panelator` | `time_utc_offset_s` | | `i32` | the timezone's offset east of UTC in seconds | 0.1 |
+| `panelator` | `random_u32` | | `i32` | 32 random bits | 0.1 |
+| `panelator` | `layer_content` | `width: i32, height: i32` | `i32` | give the layer a content of that size, returns 0, or -1 | 0.2 |
+| `panelator` | `layer_scroll` | `vx: i32, vy: i32` | | scroll the content, in pixels a second | 0.2 |
+| `panelator` | `layer_fade` | `level: i32, ticks: i32` | | fade the layer to a level over a number of ticks | 0.2 |
 
 A string or buffer argument is a pointer `ptr`, read as an unsigned 32-bit number, and a count `n`
 of bytes (`len`, `name_len` or `cap`). `size` is the length in bytes of the module's memory at the
@@ -181,6 +194,58 @@ Radius 3 outlined is 16 pixels: `(±3, 0)`, `(±3, ±1)`, `(±2, ±2)`, `(±1, �
 centre. Radius 4 filled has rows of 9, 9, 7, 7 and 3 pixels from the centre row outward. A filled
 circle sets every pixel between the outline's leftmost and rightmost pixel of each row.
 
+## The content, the scroll and the fade
+
+*Version 0.2.* The functions of this section have `Since` 0.2 in the import table. A module that
+states 0.1 cannot import them (see "Version").
+
+**The content.** What the draw calls write is the layer's *content*, a buffer of RGBA pixels that
+the host shows through the layer's window (below). A layer's content is at first as large as the
+layer, at position (0, 0) with speed (0, 0), so in a module that never calls the functions below
+the content *is* the layer, as in 0.1. `layer_content(width, height)` returns 0 and gives the layer
+a content of that size, every pixel `0x00000000`, at position (0, 0) and with speed (0, 0), also
+when the size is the one it had. It returns -1 and changes nothing (not the content, not the
+position, not the speed, not the level) unless each side is at least the layer's and at most 4096
+and the product `width * height` is at most the larger of 32768 and the layer's own number of
+pixels. Every draw call writes the content, clips to the content (not to the layer) and has a cost
+bounded by the content's size. `layer_width` and `layer_height` still return the layer's, which
+never changes. A 128 by 16 layer accepts 2048 by 16 and refuses 2049 by 16, 127 by 16 and 4097 by
+16; a 256 by 256 layer accepts 256 by 256 and refuses 257 by 256.
+
+**The scroll.** `layer_scroll(vx, vy)` sets the content's speed in pixels a second (60 ticks), each
+component clamped to -4096 to 4096. Positive is right and down. The two axes are independent: each
+has its own speed `v`, position `P` and tick `T`. At tick `t` the content's position on an axis,
+whose side is `c` (the content's width for x, its height for y), is
+
+```
+n = (abs(v) * (t - T)) / 60
+p = (P + sign(v) * n) mod c        the result in 0 to c - 1
+```
+
+where `T` is the tick of the call that last changed that axis's speed (0 in `pn_init`) and `P` the
+position at `T` under the speed before it. The layer's pixel `(i, j)` shows the content's pixel
+`((i - px) mod cw, (j - py) mod ch)`: the content wraps at its edges. On an axis whose (clamped)
+speed is the one already in force a call changes nothing, `T` and `P` stay, also when the other
+axis changes. So `layer_scroll(30, 7)` in `pn_init` followed by `layer_scroll(-30, 7)` at tick 10
+leaves y on its first anchor, and at tick 18 the content has moved 1 pixel right and 2 down.
+`(0, 0)` stops the content where it is. Drawing does not move it. The intermediates are 64-bit.
+With `vx = -30` set in `pn_init` the content has moved 0 pixels at ticks 0 and 1, 1 at tick 2 and 30
+at tick 60, and a widget that repeats the call in every update gives the same frames.
+
+**The fade.** A layer has a level, 255 at first. `layer_fade(level, ticks)` takes it from its value
+`F` at the tick `T` of the call to `level`, clamped to 0 to 255. With `k = t - T` the level at tick
+`t` is `level` when `ticks <= 0` or `k >= ticks`, and else `F + ((level - F) * k) / ticks`
+(integer division toward zero). A call with the same (clamped) `level` and the same `ticks` as the
+last call changes nothing. `layer_fade(0, 45)` in `pn_init` gives the levels 255, 250, 131, 6 and 0
+at ticks 0, 1, 22, 44 and 45. `layer_content` does not change the level.
+
+**The composition.** The composition of a tick (see "Stepping and composition") shows the window
+of the layer with the position and the level of that tick: `o = (opacity * level + 127) / 255` takes
+the place of `opacity` in its formula. With level 255 that is `opacity`, so a frame of a module that
+uses none of this does not change. The position and the level advance in every tick, also when no
+update is due: a module that returns 0 from `pn_update_hz` and asks for a scroll and a fade in
+`pn_init` is called once and its frames follow the rules above.
+
 ## Fonts and text
 
 `draw_text(font, x, y, ptr, len, color)` draws the UTF-8 string of `len` bytes at `ptr` with its
@@ -200,6 +265,42 @@ A code point with no glyph in the font, and each byte that is not part of a well
 sequence, draws nothing and advances by the font's bounding-box width (`FONTBOUNDINGBOX`, 5 and 8).
 Well-formed is as in RFC 3629 (no overlong forms, no surrogates, nothing above U+10FFFF). An
 unknown font id draws nothing and returns -1 (from `font_height` too).
+
+**Font 3, Unifont** *(version 0.2)*. The glyphs are the BDF file of GNU Unifont release 18.0.02,
+`sdk/conformance/fonts/unifont-18.0.02.bdf.gz` (gzip as the release distributes it), with the
+release's `OFL-1.1.txt` beside it as `LICENSE-unifont`; panelator uses the font under the SIL Open
+Font License 1.1. The rules above draw it unchanged: ascent 14, cell height 16, advance 8 or 16 by
+the glyph's `DWIDTH`, and an advance of 16 (the bounding box) for a code point with no glyph. It has
+57,086 glyphs, U+0000 to U+D7FF and U+F900 to U+FFFD without a gap, so control and format characters
+draw Unifont's picture of them (a widget removes them itself), and a code point beyond the Basic
+Multilingual Plane, an emoji for example, draws nothing and advances 16. One code point is one glyph
+in its own cell: there is no combining of marks, no ligature and no right-to-left order.
+`Grüße, 東京 12:34` is 136 wide.
+
+**Font 4, Unscii-8** *(version 0.2)*. The font is Unscii-8 version 2.1 by Viznut
+(<https://github.com/viznut/unscii>, commit `257b4dfeb50651510fe8b9cf4f151a148a4490e4`), in the
+unmodified `fontfiles/unscii-8.hex` as `sdk/conformance/fonts/unscii-8.hex`; the README of that
+commit, which holds the licence statement (public domain or CC-0, except for files this font does
+not use), is beside it as `LICENSE-unscii`. It stands in the place of the truffle-shuffle of
+product spec 3.3, whose licence forbids redistribution as a font. The format is a line for each
+glyph, `<code point>:<bits>`, both in hex. Sixteen digits are a glyph 8 wide and thirty-two one 16
+wide; either has eight rows, top to bottom, the most significant bit of a row leftmost. The glyph's
+top-left is at the pen and `y`, the cell height is 8 and the advance is the glyph's width. A code
+point with no glyph, and a byte that is not well-formed UTF-8, advances 8. The file has 3,191
+glyphs: ASCII, Latin-1 and Latin Extended-A, box drawing and blocks, and part of Greek, Cyrillic,
+the arrows and the symbols; no kana and no Han. `panelator 60 Hz` is 120 wide and `font_height(4)`
+is 8.
+
+**What text costs.** The counts are of glyph data, the times an estimate at 0.2 µs a glyph cell
+pixel from the spike measurement (`dev-logs/2026-12-09-runtime-spike-measurement.md`); they are not
+measurements on a board. A draw of `panelator 60 Hz` is 1,920 cell pixels (about 0.4 ms) in Spleen
+8x16 and in Unifont, and 960 (0.2 ms) in Unscii-8; `Grüße, 東京 12:34` in Unifont is 2,176
+(0.4 ms). A line costs what a Spleen 8x16 line of the same width costs. A content of 2,048 pixels
+full of Unifont is 32,768 cell pixels, about 6.6 ms, which is over the 5500 µs budget: text
+beyond about 1,700 pixels does not fit one call, and a widget draws a longer line over several
+updates. A scrolled line costs no call: the host moves it, and what remains is the composition
+that every layer pays (208 µs measured for an opaque 128 by 16 layer, about 450 µs when blended).
+Text that changes is drawn when it changes, not every tick.
 
 ## Assets
 
@@ -302,7 +403,9 @@ still sees the true tick. With `hz == 0` the only update of version 0.1 is the o
 Within a tick, due placements are updated in ascending z, ties by their order in the scene; all
 updates of a tick come before its composition.
 
-**Composition.** The panel's width and height are each 1 to 16384. The frame is the panel's width
+**Composition.** The position and the level of the layer at the tick (see "The content, the scroll
+and the fade") apply: the layer's window is what is composed, and `opacity` is replaced by `o` of
+that section. The panel's width and height are each 1 to 16384. The frame is the panel's width
 by height, RGB, 8 bits a channel, black. Layers are
 applied in ascending z, ties in scene order, each at its `(x, y)`, clipped to the panel. For a
 layer pixel with channels `s` and alpha `pa`, and the placement's `opacity` (0 to 255),
@@ -336,7 +439,9 @@ not fit as its default and never traps on a config.
 ## The conformance profile
 
 `sdk/conformance/` holds the scenes, fonts, assets and golden frames; its `README.md` says how a
-host uses them. A scene is a JSON file with: `abi` (`"0.1"`); `panel` (`width`, `height`);
+host uses them. A scene is a JSON file with: `abi` (`"0.1"` or `"0.2"`, the lowest version a host
+needs to run it; a host refuses a scene of a later version than its own, naming the field, and in
+the suite the value is the highest version its modules state); `panel` (`width`, `height`);
 `start_unix_ms`; `utc_offset_s`; `ticks`, the ascending list of ticks to capture; `assets` (each
 `name`, `file` relative to `sdk/conformance/assets/`, `width`, `height`, `frames`; the file's length
 is their product times 3); and `placements`, each with `module` (a module's name: the file `<name>.wasm`), `x`, `y`,
@@ -357,17 +462,25 @@ values for seed 1 are 270369, 67634689 and 2647435461; for seed 2, 540738, 13425
 for seed 3, 811107, 201886211 and 3025432647 (as `i32` they are the same bits).
 
 The suite's scenes are the four spike scenes `spike-clock`, `spike-scroll`, `spike-image` and
-`spike` (modules `spike-clock`, `spike-scroll` and `spike-image`) and the four clock scenes
-`clock-default`, `clock-minimum`, `clock-formats` and `clock-zones` (module `clock`): eight in all.
+`spike` (modules `spike-clock`, `spike-scroll` and `spike-image`), the four clock scenes
+`clock-default`, `clock-minimum`, `clock-formats` and `clock-zones` (module `clock`) and the three
+scenes of 0.2, `conf-fonts`, `conf-scroll` and `conf-fade` (modules `conf-text` and `conf-motion`,
+which are no product widgets): eleven in all. `conf-text` has rate 0 and draws the config's `text`
+in the font of id `font` at (0, 0), then a one-pixel line of the font's height at the returned
+advance. `conf-motion` has rate 1: in `pn_init` it sets the content size, draws the config's `text`
+in Unifont and a one-pixel border around the content, and asks for the config's scroll and fade;
+in the update at tick 60 it asks for the config's second scroll and fade, where given.
+`conf-fonts` shows four rows of text in fonts 3, 4 and 2; `conf-scroll` a line, a tall content and
+a layer-sized content moving; `conf-fade` fades over the image of `spike-image`. A host of 0.1 is
+not given a scene whose `abi` is `"0.2"`.
 
 A golden frame is a composed frame: `golden/<scene>/tick-<n>.png` (8-bit RGB PNG) and
 `golden/<scene>/frames.json` with the scene's name, the panel size and, per captured tick, the
 SHA-256 in hex of the frame's raw bytes (RGB, rows top to bottom). A host that cannot read PNG
 compares the hashes.
 
-## Not in 0.1
+## Not in 0.2
 
 Left to later versions of the ABI (product spec 3.2 and 3.3): data feeds and feed age, events,
-the key-value store, logging, host animations (scroll, fade), Unifont, truffle-shuffle and uploaded
-fonts, the overrun and inactive-screen rules, ABI range enforcement and how long a previous major
+the key-value store, logging, uploaded fonts, easing, loops and transitions, the overrun and inactive-screen rules, ABI range enforcement and how long a previous major
 is supported.

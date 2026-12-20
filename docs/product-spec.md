@@ -86,7 +86,11 @@ survives reboots; log to the web app; random.
 
 Absent by design: network, filesystem, other widgets, the framebuffer.
 
-Fonts: host-provided Spleen, Unifont and truffle-shuffle. Uploadable bitmap
+Fonts: host-provided Spleen, Unifont and a compact display font whose licence
+allows redistribution and modification in this public repository, in place of
+truffle-shuffle, whose licence forbids redistributing it as a font (maintainer
+answer, question #7885949179). That font is Unscii-8 *(agent's call,
+[spec 347](../specs/347-abi-fonts-and-host-animations/spec.md) AC-3)*. Uploadable bitmap
 fonts as board assets later. Widgets may draw raw pixels for their own glyphs.
 
 ### 3.4 ABI versioning
