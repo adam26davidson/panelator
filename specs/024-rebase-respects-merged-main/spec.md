@@ -66,7 +66,7 @@ mocked GitHub API, as in the worktree and driver tests.
   judges mergeability at the merge stage). A conflict returns `{ ok: false,
   conflict }` and the chain goes to fix as AC-16 says. A merge only on main's
   side does not count: a linear branch rebases as before.
-- AC-3. Amended 2026-11-22 by the maintainer's direction ("The merge conflict resolution should really just guard against a very strange scenario where there is a ton of stuff merging before the work in question gets a chance to merge [...] we could have a cap just in case but it could be something like 20."): every conflict round (a conflict fix that returns a new head,
+- AC-3. Amended by [334-conflict-fix-always-merges-main](../334-conflict-fix-always-merges-main/spec.md) AC-1: every conflict's fix input asks for a merge of origin/main and forbids a rebase, whether or not the branch already holds a merge of main. Amended 2026-11-22 by the maintainer's direction ("The merge conflict resolution should really just guard against a very strange scenario where there is a ton of stuff merging before the work in question gets a chance to merge [...] we could have a cap just in case but it could be something like 20."): every conflict round (a conflict fix that returns a new head,
   one that returns the head unchanged, and a conflict found gone, AC-4) adds one
   to the PR's `conflictRounds` and never to `fixes`. The unchanged head is no
   longer a failed fix: the conflict fix runs again with the retry input below,
