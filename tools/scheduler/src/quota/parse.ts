@@ -80,7 +80,8 @@ export function parseReset(text: string, zone: string, now: Date): Date | null {
 }
 
 /** Spec 344 AC-2: ChatGPT's subscription limit, as a sentence or as the error's code. */
-const CHATGPT_LIMIT = /subscription[ _]sharing[\s\S]*usage[ _]limit/i;
+// Each phrase is bounded by anything but a letter or digit: `_limit_reached` matches, `_limiter` does not.
+const CHATGPT_LIMIT = /(?<![a-z0-9])subscription[ _]sharing(?![a-z0-9])[\s\S]*?(?<![a-z0-9])usage[ _]limit(?![a-z0-9])/i;
 
 export function chatgptLimit(message: string | null): boolean {
   return message !== null && CHATGPT_LIMIT.test(message);

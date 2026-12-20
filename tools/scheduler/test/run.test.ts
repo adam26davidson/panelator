@@ -442,6 +442,21 @@ describe("the pi prompt on stdin (spec 344 AC-1)", () => {
   });
 });
 
+describe("ChatGPT's limit on a pi stream cut before agent_end (spec 344 AC-3)", () => {
+  it("records the subscription-wide limit and keeps the run's reason", async () => {
+    const { paths, ctx, req, root } = setup({});
+    const lines = readFileSync(join(import.meta.dirname, "fixtures", "streams", "pi-subscription-limit.jsonl"), "utf8").split("\n").slice(0, 2);
+    const eventsFile = join(root, "pi-events.jsonl");
+    writeFileSync(eventsFile, `${lines.join("\n")}\n`);
+    ctx.adapter = { ...piAdapter, buildCommand: (run) => ({ argv: [process.execPath, script, eventsFile, run.resultPath, "1", "0"], env: {} }) };
+    req.def = { ...planDef, harness: "pi", model: "openai/gpt-6.3-astra" };
+    await ensureStateDirs(paths);
+    const out = await runStage(ctx, req);
+    expect([out.outcome, out.reason]).toEqual(["failed", "no agent_end event"]);
+    expect(out.limit).toMatchObject({ key: "pi:openai", reason: expect.stringContaining("Subscription Sharing usage limit") });
+  });
+});
+
 describe("lastJsonObject (final review T1)", () => {
   it("finds the last object, skipping prose, nested braces and fences", () => {
     expect(lastJsonObject('text {"a": {"b": 1}} more')).toBe('{"a": {"b": 1}}');

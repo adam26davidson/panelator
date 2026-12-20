@@ -19,6 +19,7 @@ import { validate } from "../schema/validate.ts";
 import { type CredentialEntry } from "../credentials/catalogue.ts";
 import { spawnBounded, type SpawnResult } from "./process.ts";
 import { rateLimited } from "./retry.ts";
+import type { PiJudgement } from "../adapters/pi.ts";
 import { linkProfileSkills } from "./skills.ts";
 import { noteRunStarted, observeRun, type Limit } from "../quota/book.ts";
 import { record } from "../events/store.ts";
@@ -310,7 +311,9 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   };
   await writeUsageRecord(ctx.paths, usage);
   // Spec 013 AC-4, AC-8: the quota book sees every run; a book error never fails the run.
-  const limit = await observeRun(ctx.paths, { ...usage, harness: quotaHarness }, judgement, endedAt, ctx.sessionWindowMs, { what }).catch(() => null);
+  // Spec 344 AC-3: a provider-wide limit is keyed from its message, which a truncated stream's reason is not.
+  const limitReason = (judgement as PiJudgement).limitMessage ?? judgement.reason;
+  const limit = await observeRun(ctx.paths, { ...usage, harness: quotaHarness }, { ...judgement, reason: limitReason }, endedAt, ctx.sessionWindowMs, { what }).catch(() => null);
   // Spec 260 AC-8: every limit a run hits is an event.
   if (limit) {
     await record(ctx.paths, "quota.limit", endedAt, { key: limit.key, scope: limit.scope, resets_at: limit.resets_at, source: limit.source, stage: req.def.name, model },

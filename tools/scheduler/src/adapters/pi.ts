@@ -9,6 +9,11 @@ export interface PiStageRun extends StageRun {
   extensions?: string[];
 }
 
+export interface PiJudgement extends Judgement {
+  /** Spec 344 AC-3: ChatGPT's limit message, for the quota book when the run's reason is another one. */
+  limitMessage?: string;
+}
+
 /** I5: tools plan, review and the question check never get, whatever the profile allows. */
 const WRITE_TOOLS = ["edit", "write", "bash"];
 
@@ -63,10 +68,20 @@ function textOf(msg: Rec | null): string | null {
   return text || null;
 }
 
-function judge(events: unknown[], exitCode: number | null, timedOut: boolean): Judgement {
+function judge(events: unknown[], exitCode: number | null, timedOut: boolean): PiJudgement {
+  const errorMessage = errorOf(lastAssistant(events));
+  const judged = verdict(events, exitCode, timedOut);
+  return errorMessage && chatgptLimit(errorMessage) ? { ...judged, limitMessage: errorMessage } : judged;
+}
+
+function errorOf(msg: Rec | null): string | null {
+  return msg && typeof msg.errorMessage === "string" ? msg.errorMessage : null;
+}
+
+function verdict(events: unknown[], exitCode: number | null, timedOut: boolean): Judgement {
   const last = lastAssistant(events);
   const finalText = textOf(last);
-  const errorMessage = last && typeof last.errorMessage === "string" ? last.errorMessage : null;
+  const errorMessage = errorOf(last);
   const statusMatch = errorMessage ? /\((\d{3})\)/.exec(errorMessage) : null;
   // Spec 344 AC-2: ChatGPT's subscription limit names no status; it is a 429 whatever number the message holds.
   const apiErrorStatus = chatgptLimit(errorMessage) ? 429 : statusMatch ? Number(statusMatch[1]) : null;

@@ -113,6 +113,11 @@ describe("piAdapter.judge (AC-20)", () => {
     expect(piAdapter.judge(errored("subscription_sharing_usage_limit_reached (400)"), 0, false)).toMatchObject({ apiErrorStatus: 429 });
     expect(piAdapter.judge(errored("Usage limit of Subscription Sharing"), 0, false)).toMatchObject({ apiErrorStatus: null });
     expect(piAdapter.judge(errored("bad request (400)"), 0, false)).toMatchObject({ apiErrorStatus: 400 });
+    expect(piAdapter.judge(errored("subscription_sharing_usage_limiter_unavailable (503)"), 0, false)).toMatchObject({ apiErrorStatus: 503 });
+  });
+  it("keeps the limit message beside another reason when the stream is cut before agent_end (spec 344 AC-3)", async () => {
+    const cut = (await fx("pi-subscription-limit.jsonl")).slice(0, 2);
+    expect(piAdapter.judge(cut, 1, false)).toMatchObject({ outcome: "failed", reason: "no agent_end event", apiErrorStatus: 429, limitMessage: LIMIT });
   });
   it("never reads the model's own text", () => {
     const events = [{ type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: LIMIT }] } }, { type: "agent_end" }];
