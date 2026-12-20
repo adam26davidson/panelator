@@ -48,6 +48,8 @@ infra-health sweep at 14:28Z had to ask the maintainer to read journalctl.
 
 ## 2. Out of scope
 
+> Amended by [336-liveness-counts-a-suspend-in-its-tick](../336-liveness-counts-a-suspend-in-its-tick/spec.md) AC-1: a liveness check counts a suspend that landed earlier in its own tick, so the second bullet no longer holds.
+
 - A tick that never returns. It writes no line under this spec; a silence
   that is still going on, or that ends in a `stopped` or restart line with
   no `tick-overran`, remains to be read from the host's own logs. A watchdog
@@ -73,7 +75,7 @@ check before `tick()` is called (the first one: the reference taken when
 `run()` starts) to the check right after it returns, and the *sleep span*
 from there to the check after the sleep returns.
 
-- AC-1. **A suspend during a tick is reported when the tick returns.** Given
+- AC-1. Amended by [336-liveness-counts-a-suspend-in-its-tick](../336-liveness-counts-a-suspend-in-its-tick/spec.md) AC-1: a suspend that a liveness check inside the tick finds is reported there, and not again when the tick returns. **A suspend during a tick is reported when the tick returns.** Given
   `run()` with `interval` 60 000, when a `tick()` call during which the wall
   clock advances by 3 600 000 ms and the monotonic clock by 2 000 ms returns
   (or rejects), then before the loop sleeps the service log gains `{ kind:
@@ -88,7 +90,7 @@ from there to the check after the sleep returns.
   with `slept_ms` the wall advance less the monotonic advance over the sleep
   span, followed by `recordSleep(slept_ms)` and the token refresh, and the
   next tick runs at once as today (spec 001 AC-4).
-- AC-3. **The spans cover the loop without gap or overlap.** Each check reads
+- AC-3. Amended by [336-liveness-counts-a-suspend-in-its-tick](../336-liveness-counts-a-suspend-in-its-tick/spec.md) AC-4: a liveness check inside the tick also ends a span when it reports a suspend, and leaves the references as they were when it does not. **The spans cover the loop without gap or overlap.** Each check reads
   `wall()` and `mono()` once, compares them with the references the previous
   check set, and sets those readings as the new references before it awaits
   anything (the log write, `recordSleep`, the token refresh). So time spent
@@ -99,7 +101,7 @@ from there to the check after the sleep returns.
   and `during: "sleep"`, each with its own `slept_ms`; given a span whose
   wall advance less monotonic advance is at most `interval`, then that check
   writes nothing and calls neither `recordSleep` nor the token refresh.
-- AC-4. **A tick that runs past the interval is logged with its running
+- AC-4. Amended by [336-liveness-counts-a-suspend-in-its-tick](../336-liveness-counts-a-suspend-in-its-tick/spec.md) AC-5: the `resumed` line of a suspend found by a liveness check inside the tick precedes `tick-overran`. **A tick that runs past the interval is logged with its running
   time.** Given `run()`, when a `tick()` call returns (or rejects) after the
   monotonic clock advanced by more than `interval` since the call, then the
   service log gains `{ kind: "tick-overran", ms, started_at }`, where `ms` is
