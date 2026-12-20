@@ -125,6 +125,8 @@ const awsForCheck={config:cfg.aws,cli:(profile:string)=>awsCli({profile,region:c
 const awsContext:AwsContext={config:cfg.aws,paths,cli:cfg.aws?awsCli(cfg.aws):undefined,parameters,
  notifier,notifyHours:cfg.notify_rate_limit_hours,
  now:()=>new Date(),log:rec=>serviceLog.write(rec),emitEvent:(event,payload)=>emit(paths,registry,event,payload,new Date()),state:newAwsState()};
+// Specs 173 and 339: a command reports the identity on the terminal only; `awsContext` itself is the service's.
+const quietAwsContext=commandContext(awsContext);
 
 // Local administration works without service auth or the main-only checkout requirement.
 if(args[0]==='events'&&args[1]==='backfill') {
@@ -210,13 +212,13 @@ if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
   try {
     // Spec 129 AC-2: refused before any `aws` call and before reserving, rather than deploying without the domain.
     if(args[1]==='deploy'&&args.some(a=>/^--(domain|hosted-zone)(=|$)/.test(a)))throw new Error('a custom domain is not supported (spec 129, specs/129-console-deploy/spec.md); deploy without --domain and --hosted-zone');
-    if(args[1]==='destroy')await destroyConsole(awsContext);
+    if(args[1]==='destroy')await destroyConsole(quietAwsContext);
     else {
       const {execSync}=await import('node:child_process');
       const consoleDir=join(repoRoot,'console');
       const {consoleSource}=await import('../src/console/source.ts');
       const credentialsPath=cfg.console?.credentials_path??expandHome('~/.config/panelator/console.json');
-      await deployConsole({ctx:awsContext,maintainer:cfg.maintainer,clientId:flag('--client-id')??cfg.console?.github_client_id??'',credentialsPath,
+      await deployConsole({ctx:quietAwsContext,maintainer:cfg.maintainer,clientId:flag('--client-id')??cfg.console?.github_client_id??'',credentialsPath,
         templatePath:join(consoleDir,'infra','stack.yaml'),print:l=>console.log(l),
         build:async()=>{
           execSync('pnpm -F @panelator/console build',{cwd:repoRoot,stdio:'inherit'});
@@ -231,8 +233,7 @@ if(args[0]==='console'&&(args[1]==='deploy'||args[1]==='destroy')) {
 if(args[0]==='aws-check'||args[0]==='aws') {
   // Spec 022 AC-3, AC-10: the setup check, the book, and a forced pull; no GitHub and no service auth.
   try {
-    const ctx=commandContext(awsContext); // Spec 173: report the identity here only.
-    const out=args[0]==='aws-check'?await awsCheck(ctx):args[1]==='pull'?await awsPull(ctx):await awsStatus(ctx,has('--json'));
+    const out=args[0]==='aws-check'?await awsCheck(quietAwsContext):args[1]==='pull'?await awsPull(quietAwsContext):await awsStatus(quietAwsContext,has('--json'));
     for(const line of out.lines)console.log(line);
     process.exit(out.exitCode);
   }catch(e){console.error((e as Error).message);process.exit(1);}
@@ -240,7 +241,7 @@ if(args[0]==='aws-check'||args[0]==='aws') {
 if(['param','agent','action','cred','contacts','board','firmware'].includes(args[0])) {
   let client:GitHubClient|undefined;
   const remote=async()=>client??=new GitHubClient(createAppClient(cfg.app,await appPrivateKey(cfg,credStore)).octokit,cfg.repo);
-  const ctx={paths,parameters,log:actionLog,levels,now:()=>new Date(),aws:awsContext,gh:{rerunWorkflowRun:async(id:number)=>(await remote()).rerunWorkflowRun(id),cancelWorkflowRun:async(id:number)=>(await remote()).cancelWorkflowRun(id)},
+  const ctx={paths,parameters,log:actionLog,levels,now:()=>new Date(),aws:quietAwsContext,gh:{rerunWorkflowRun:async(id:number)=>(await remote()).rerunWorkflowRun(id),cancelWorkflowRun:async(id:number)=>(await remote()).cancelWorkflowRun(id)},
    credentials:{store:credStore,catalogue,probe:{store:credStore,app:cfg.app,now:()=>new Date(),aws:awsForCheck,console:cfg.console,shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")}},configPaths:{'github-app-key':cfg.app.private_key_path,'telegram-bot':cfg.telegram!.credentials_path}}};
   try {
     const [command,verb,name,value]=args;
