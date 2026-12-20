@@ -7,5 +7,6 @@ case "$1" in
   --leak) echo "$FAKE_SECRET" >&2; exit 2 ;;
   --env) if [ -n "${FAKE_SECRET+x}" ]; then echo "FAKE_SECRET=set"; else echo "FAKE_SECRET=unset"; fi; exit 0 ;;
   --echo-secret) echo "$FAKE_SECRET"; exit 0 ;;
+  --hang) echo "$$" > "$FAKECMD_PIDFILE"; echo "hanging $FAKE_SECRET" >&2; exec sleep 30 ;;
   *) echo "args: $*"; exit "${FAKECMD_EXIT:-0}" ;;
 esac

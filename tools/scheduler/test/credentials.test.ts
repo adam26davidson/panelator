@@ -405,7 +405,7 @@ describe("the claude-login credential (spec 118 AC-6)", () => {
 // ---- spec 099 AC-2: shims and cred-exec ----
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { writeShims } from "../src/credentials/shims.ts";
+import { runThroughShim, writeShims } from "../src/credentials/shims.ts";
 import { stageEnv } from "../src/runner/credentials.ts";
 import { buildCredentialCheckInput } from "../src/standing/credential-check-input.ts";
 
@@ -614,6 +614,33 @@ describe("command check (spec 185 AC-1 to AC-3)", () => {
     expect(await runCheck(u.entry, u.noShim)).toEqual({ status: "skipped", reason: "no shim options: command checks run only where the scheduler wires them" });
     expect(await last(u)).toBeNull();
   });
+});
+
+describe("the shim's timeout (spec 185 AC-1 steps 3 and 4)", () => {
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  it("kills the wrapped command that hangs and settles with its redacted output", async () => {
+    const t = await setup();
+    const pidFile = join(t.root, "pid");
+    const runDir = join(t.root, "run");
+    let pid = 0;
+    let deadline: NodeJS.Timeout | undefined;
+    process.env.FAKECMD_PIDFILE = pidFile;
+    try {
+      const run = runThroughShim(t.entry, ["fakecmd", "--hang"], { ...t.probe.shim!, runDir, timeoutMs: 5_000, redact: (s) => s.replaceAll(SECRET, "<secret>") });
+      // The command sleeps 30 s: a result this side of 15 s did not wait for it.
+      const result = await Promise.race([run, new Promise<"pending">((r) => (deadline = setTimeout(() => r("pending"), 15_000)))]);
+      expect(existsSync(pidFile)).toBe(true);
+      pid = Number(readFileSync(pidFile, "utf8"));
+      expect(result).toEqual({ code: null, output: "hanging <secret>" });
+      await expect.poll(() => alive(pid), { timeout: 3_000 }).toBe(false);
+    } finally {
+      clearTimeout(deadline);
+      delete process.env.FAKECMD_PIDFILE;
+      if (!pid && existsSync(pidFile)) pid = Number(readFileSync(pidFile, "utf8"));
+      if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+      await rm(t.root, { recursive: true, force: true });
+    }
+  }, 25_000);
 });
 
 describe("credential check input (spec 099 AC-12)", () => {
