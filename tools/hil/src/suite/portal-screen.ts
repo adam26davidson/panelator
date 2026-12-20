@@ -160,6 +160,8 @@ export async function reachPortal(
   entered?: (step: string) => void,
   /** Told each step's evidence as it is read: a line of the board's, or what stands for a frame dump (spec 309 AC-6). */
   observed: (step: string, text: string) => void = () => {},
+  /** Leaves (e), the check for secrets, to the caller, whose own steps place it (spec 309 AC-6 step 7). */
+  deferSecrets = false,
 ): Promise<PortalReached> {
   const { timeouts_s, expected } = board.config;
   const { provisioning: p } = expected;
@@ -231,7 +233,7 @@ export async function reachPortal(
   // The window opens when the portal's scan returns, so its first heap line may come before the portal's up line (spec 294).
   const heapAt = after < 0 ? -1 : board.lines().findIndex((l, i) => i >= banner && DIAG_HEAP_PATTERN.test(l));
   // (e) no secret in what has been printed.
-  await inStep("secret", () => checkSecrets(board, start, password));
+  if (!deferSecrets) await inStep("secret", () => checkSecrets(board, start, password));
   const evidence = [ready.at, long.at, reset.at, banner, identity.at, screen.at, missing.at, up.at].map((at) => publishable(board.lines()[at]!));
   return { name, password, upAt: up.at, heapAt, diag: heapAt >= 0, key: (identity.value as { key: string }).key, evidence, header: dump.header };
 }

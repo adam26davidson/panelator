@@ -7,7 +7,7 @@ import { BackendError, type Backend } from "../backend-runner.ts";
 import type { Board } from "../board.ts";
 import type { EndToEnd } from "../e2e.ts";
 import { readFrame } from "../frame.ts";
-import { parseAuth, parseClaim, parseDiagClient, parsePortal, parseScreen, parseSetup, SETUP_PATTERN } from "../lines.ts";
+import { parseAuth, parseClaim, parseDiagClient, parsePortal, parseScreen, parseSetup, parseStatus, SETUP_PATTERN, STATUS_PATTERN, type Status } from "../lines.ts";
 import { maskMacs } from "../portal.ts";
 import { difference } from "../png.ts";
 import { sceneFor, type ScreenConfig } from "../screen-scene.ts";
@@ -17,7 +17,7 @@ import type { HilTest, TestOutcome } from "./index.ts";
 import { recordOutcome } from "./network.ts";
 import { joinSteps, portalPages, StepError, type Facts } from "./portal-join.ts";
 import { checkSecrets, noDump, publishable, Secret, StepFailed } from "./portal-screen.ts";
-import { check, expectRead, results, statusWhere } from "./provisioning.ts";
+import { check, expectRead, results } from "./provisioning.ts";
 
 const NAME = "provision-claim-push";
 const QUOTED_LINES = 24;
@@ -65,6 +65,18 @@ async function lineBy<T>(board: Board, pattern: RegExp, read: (line: string) => 
   return (await expectRead(board, pattern, read, ok, from, seconds, what)).at;
 }
 
+/** The first status line from `from` on that `ok` accepts, among those that arrive by a deadline in board.now() time. */
+async function statusBy(board: Board, from: number, ok: (s: Status) => boolean, deadline: number, what: string): Promise<number> {
+  for (let next = from; ; ) {
+    const at = await lineIndex(board, STATUS_PATTERN, next, deadline);
+    check(at >= 0 && board.arrivedAt(at) <= deadline, `no status line says ${what}`);
+    const status = parseStatus(board.lines()[at]!);
+    check(status !== null, `unparsable status line: ${board.lines()[at]}`);
+    if (ok(status!)) return at;
+    next = at + 1;
+  }
+}
+
 const success = (status: number, what: string): void => check(status >= 200 && status < 300, `${what} answered ${status}`);
 
 function sessionCookie(headers: Record<string, string | string[] | undefined>): string {
@@ -110,7 +122,7 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
 
   // portal-join's steps, its two requests included.
   const step = (name: string): void => enter(board, t, name);
-  const joined = await joinSteps(board, start, t.facts, step, (at, text) => note(t, at, text));
+  const joined = await joinSteps(board, start, t.facts, step, (at, text) => note(t, at, text), true);
   t.leave = joined.held.leave;
   const { reached, deps } = joined;
   await board.drain();
@@ -186,7 +198,7 @@ async function body(board: Board, e2e: EndToEnd, start: number, t: Run_): Promis
   const none = await seen(lineBy(board, SETUP_PATTERN, parseSetup, (s) => s === "none", applyFrom, applyBy, "setup screen=none line"));
   // The board prints the two lines in either order; the status line must come after both.
   const after = Math.max(applied, none);
-  const status = await statusWhere(board, after, (s) => s.setup === "none" && s.screen === "config" && s.tx === 0, "setup=none screen=config tx=0");
+  const status = await statusBy(board, after, (s) => s.setup === "none" && s.screen === "config" && s.tx === 0, applyBy, `setup=none screen=config tx=0 within ${timeouts_s.screen_apply} s`);
   note(t, "screen", board.lines()[status]!);
 
   enter(board, t, "frame");
@@ -243,8 +255,6 @@ export const provisionClaimPush: HilTest = {
       }
       const step = e instanceof Secret ? "secret" : e instanceof StepError || e instanceof StepFailed ? e.step : t.step;
       failure = { step, text: e instanceof Error ? e.message : String(e), secret: e instanceof Secret };
-      // The shared portal steps check for secrets too: that failure has its own step and time as the last check's has.
-      if (step === "secret" && t.step !== step) enter(board, t, step);
       // What the board printed while the harness awaited something else, which often explains the failure.
       try {
         await board.drain();
@@ -263,8 +273,9 @@ export const provisionClaimPush: HilTest = {
       }
     };
     if (t.leave) await attempt("the connection to the access point", t.leave);
-    const lines = t.backend?.logLines() ?? t.startLines;
     if (t.backend) await attempt("the backend and its database", t.backend.stop);
+    // Read after the stop, whose own lines may explain its failure.
+    const lines = t.backend?.logLines() ?? t.startLines;
     await attempt("the certificate directory", () => e2e.cleanup());
     t.left.push(...t.facts.left);
     const name = `ssid=${t.facts.name ?? "unknown (not learned)"}`;

@@ -319,6 +319,54 @@ describe("the backend runner (AC-4)", () => {
     expect(f.spawned).toEqual([]);
   });
 
+  it("names a container an interrupted run left when its removal throws", async () => {
+    const f = fake({ stale: "old1\nold2\n" });
+    const run: Run = async (cmd, args, options) => {
+      if (args[0] === "rm" && args.at(-1) === "old1") throw new Error("timed out");
+      return f.run(cmd, args, options);
+    };
+    const error = (await startBackend(run, f.options, f.deps).catch((e: unknown) => e)) as BackendError;
+    expect(error.left).toEqual(["the container old1"]);
+    expect(f.rmd()).toEqual(["old2"]);
+    expect(f.spawned).toEqual([]);
+  });
+
+  it("does not take a listening event that arrives after the bound, during the last sleep", async () => {
+    const f = fake({ listening: false });
+    let t = 0;
+    let listen: (line: string) => void = () => {};
+    const spawn = f.deps.spawn!;
+    const error = (await startBackend(f.run, f.options, {
+      ...f.deps,
+      spawn: (cmd, args, env) => ({ ...spawn(cmd, args, env), onStdout: (cb) => void (listen = cb) }),
+      now: () => t,
+      sleep: async () => {
+        t = 120_001;
+        listen('{"event":"listening"}');
+      },
+    }).catch((e: unknown) => e)) as BackendError;
+    expect(error).toBeInstanceOf(BackendError);
+    expect(error.message).toMatch(/listening event within 120 s/);
+    expect(f.signals).toEqual(["SIGTERM"]);
+  });
+
+  it.each<[string, number, boolean]>([["on the bound", 5000, true], ["after the bound", 5001, false]])("judges a login link logged %s by when it arrived", async (_name, at, taken) => {
+    const f = fake();
+    let t = 0;
+    const backend = await startBackend(f.run, f.options, {
+      ...f.deps,
+      now: () => t,
+      sleep: async () => {
+        t = at;
+        f.log("WARN login link for hil@example.com: https://10.0.0.2:8443/login/email#token=TOK_2");
+      },
+    });
+    const token = backend.loginToken("hil@example.com", 5);
+    if (taken) expect(await token).toBe("TOK_2");
+    else await expect(token).rejects.toThrow("no login link within 5 s");
+    await backend.stop();
+  });
+
   it.each<[string, Fake, RegExp, string[]]>([
     ["Postgres never accepts connections", { ready: false }, /did not accept connections within 120 s/, []],
     ["listening never comes", { listening: false }, /listening event within 120 s/, ["SIGTERM"]],

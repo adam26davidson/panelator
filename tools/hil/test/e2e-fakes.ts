@@ -30,6 +30,8 @@ export interface E2eFakeOptions {
   applyLines?: string[];
   golden?: Frame;
   stopLeft?: string[];
+  /** What the backend logs while it is stopped. */
+  stopLines?: string[];
   cleanupLeft?: string[];
 }
 
@@ -70,7 +72,7 @@ export class FakeE2e implements EndToEnd {
     return {
       api: async (method, path, options = {}) => this.answer(method, path, options),
       loginToken: async () => TOKEN,
-      logLines: () => ["INFO backend ready"],
+      logLines: () => ["INFO backend ready", ...(this.log.includes("stop") ? (this.o.stopLines ?? []) : [])],
       stop: async () => {
         this.log.push("stop");
         return this.o.stopLeft ?? [];

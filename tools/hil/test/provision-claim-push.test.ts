@@ -198,14 +198,14 @@ describe("provision-claim-push (spec 309 AC-6)", () => {
     expect(message).toMatch(/^backend lines: INFO migrating$/m);
   });
 
-  it("fails at `secret`, timed and unquoted, when the password was printed before its QR code was read", async () => {
-    const { test, message } = await scenario({
+  it("fails at `secret`, after every other step, when the password was printed before its QR code was read", async () => {
+    const { e2e, test, message } = await scenario({
       boot: (lines) => lines.flatMap((l) => (l.startsWith("panelator portal state=up") ? [`panelator note ${PORTAL_PASSWORD}`, l] : [l])),
     });
     expect(test.status).toBe("fail");
     expect(message).toMatch(/^secret: .*portal's password/);
-    expect(message).toMatch(/^times: .* secret=\d+ ms cleanup=\d+ ms$/m);
-    expect(message).toMatch(/^lines: .*portal state=up/m);
+    expect(message).toMatch(/^times: .* not-tried=.* submit=.* frame=\d+ ms secret=\d+ ms cleanup=\d+ ms$/m);
+    expect(e2e!.submitted).toHaveLength(1);
     expect(message).not.toContain("panelator note");
   });
 
@@ -213,6 +213,26 @@ describe("provision-claim-push (spec 309 AC-6)", () => {
     const { test, message } = await scenario({ e2e: { submitLines: [`panelator portal state=done ${TOKEN} ${COOKIE_VALUE}`, savedLine()] } });
     expect(test.status, message).toBe("pass");
     expect(message).toMatch(/^step submit: panelator portal state=done <withheld> <secret> \| /m);
+  });
+
+  it("takes a qualifying status within screen_apply, however many others came first", async () => {
+    const [applied, none, status] = appliedLines();
+    const other = appliedLines(5)[2]!;
+    const { test, message } = await scenario({ e2e: { applyLines: [applied!, none!, other, other, other, other, status!] } });
+    expect(test.status, message).toBe("pass");
+  });
+
+  it("does not take a qualifying status that arrives after screen_apply", async () => {
+    const [applied, none, status] = appliedLines();
+    const { test, message } = await scenario({ e2e: { applyLines: [applied!, none!, gap(25_000), status!] } });
+    expect(test.status).toBe("fail");
+    expect(message).toMatch(/^screen: no status line says setup=none screen=config tx=0 within 20 s/);
+  });
+
+  it("quotes what the backend logged while its stop failed", async () => {
+    const { message } = await scenario({ e2e: { stopLeft: ["the backend process"], stopLines: ["ERROR shutdown stuck"] } });
+    expect(message).toMatch(/^cleanup: .*the backend process/);
+    expect(message).toMatch(/^backend lines: .*ERROR shutdown stuck$/m);
   });
 
   it("takes the two code lines in either order after the authentication", async () => {

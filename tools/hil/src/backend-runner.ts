@@ -171,6 +171,8 @@ export async function startBackend(run: Run, options: BackendOptions, deps: Back
   if (image === null) throw new BackendError(`no postgres image in ${options.composeFile}`, [], []);
 
   const stderr: string[] = [];
+  /** When each line of stderr arrived. */
+  const arrived: number[] = [];
   const logLines = (): string[] => stderr.filter((l) => !SENSITIVE.test(l) && !l.includes(password));
   let backend: Proc | undefined;
   let created = false;
@@ -221,8 +223,12 @@ export async function startBackend(run: Run, options: BackendOptions, deps: Back
     const stale = await run("docker", ["ps", "-a", "-q", "--filter", `label=${POSTGRES_LABEL}`], { timeoutMs: 60_000 });
     if (stale.code !== 0) throw new Error("docker could not list the containers");
     for (const id of stale.stdout.split("\n").map((l) => l.trim()).filter((l) => l !== "")) {
-      const removed = await run("docker", ["rm", "-f", "-v", id], { timeoutMs: 60_000 });
-      if (removed.code !== 0 && !/no such container/i.test(removed.stderr)) staleLeft.push(`the container ${id}`);
+      try {
+        const removed = await run("docker", ["rm", "-f", "-v", id], { timeoutMs: 60_000 });
+        if (removed.code !== 0 && !/no such container/i.test(removed.stderr)) staleLeft.push(`the container ${id}`);
+      } catch {
+        staleLeft.push(`the container ${id}`);
+      }
     }
     if (staleLeft.length > 0) throw new Error(`could not remove what an interrupted run left: ${staleLeft.join(", ")}`);
 
@@ -259,9 +265,9 @@ export async function startBackend(run: Run, options: BackendOptions, deps: Back
       ],
       { DATABASE_URL: `postgres://panelator:${password}@127.0.0.1:${port}/panelator` },
     );
-    let listening = false;
+    let listeningAt: number | undefined;
     backend.onStdout((line) => {
-      if (/"event":\s*"listening"/.test(line)) listening = true;
+      if (/"event":\s*"listening"/.test(line)) listeningAt ??= now();
     });
     backend.onStderr((line) => {
       const clean = line.replace(ANSI, "");
@@ -273,18 +279,24 @@ export async function startBackend(run: Run, options: BackendOptions, deps: Back
         if (token) register(token);
       }
       stderr.push(clean);
+      arrived.push(now());
     });
-    while (!listening) {
+    while (listeningAt === undefined) {
       if (await backend.exited(0)) throw new Error("the backend exited before its listening event");
       if (now() >= deadline) throw late("the backend did not print its listening event");
       await sleep(POLL_MS / 5);
     }
+    // The last sleep may have ended past the deadline, with an event that arrived after it.
+    if (listeningAt > deadline) throw late("the backend did not print its listening event");
     return {
       api: (method, path, o = {}) => api(options, { method, path, ...o }),
       async loginToken(address, seconds) {
         const until = now() + seconds * 1000;
         for (;;) {
-          for (const line of stderr.toReversed()) {
+          for (let i = stderr.length - 1; i >= 0; i--) {
+            const line = stderr[i]!;
+            // A link logged after the bound does not count, however late this looks.
+            if (arrived[i]! > until) continue;
             const m = line.includes(`login link for ${address}: `) ? /[#?&]token=([A-Za-z0-9_-]+)/.exec(line) : null;
             if (m) return m[1]!;
           }
