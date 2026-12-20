@@ -8,7 +8,7 @@ import { writeBlocked } from "../src/state/blocked.ts";
 import { listClaims, readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { writePaused } from "../src/state/paused.ts";
 import { commitIn, ghRoutes } from "./helpers/driver-harness.ts";
-import { dns, grantLog, issue, prClaim, readyClaim, record, rmClaim, routes, serviceRecords, settled, setup, type Drive, type Harness } from "./helpers/loop-harness.ts";
+import { dns, grantLog, issue, prClaim, readyClaim, record, rmClaim, routes, serviceRecords, settled, setup, waiting, type Drive, type Harness } from "./helpers/loop-harness.ts";
 import type { Route } from "./helpers/mock-github.ts";
 import { git } from "./helpers/repo-pair.ts";
 
@@ -181,10 +181,14 @@ describe("a merge claim advances while every slot is held (spec 346 AC-2, AC-6)"
     const gh = ghRoutes("", { prs: { 107: { headRef: "issue-7", head: () => pr.head ?? head, mergeable: pr.mergeable } } }).filter((r) => r.method !== "POST" || !String(r.path).includes("graphql"));
     const w = await world(1, { extra: gh });
     await readyClaim(w, 1);
-    const c = await prClaim(w, 7, { stage: "merge" });
-    head = c.pr.head_sha;
     await w.s.tick();
     await settled(w.s, 1);
+    // the only slot is held before the merge claim exists, so its step cannot run in a free one
+    const c = await prClaim(w, 7, { stage: "merge" });
+    head = c.pr.head_sha;
+    expect(w.s.active).toBe(1);
+    await w.s.tick();
+    expect(w.s.active).toBe(1);
     expect(w.log.grants).toEqual(["chain:1"]);
     const merges = () => w.gh.calls.filter((x) => x.method === "PUT" && x.url === "/repos/o/r/pulls/107/merge");
     return { ...w, merges, head };
@@ -214,6 +218,8 @@ describe("a merge claim advances while every slot is held (spec 346 AC-2, AC-6)"
     let head = "";
     const w = await world(1, { extra: ghRoutes("", { prs: { 12: { headRef: "spec-7", head: () => head } } }).filter((r) => r.method !== "POST" || !String(r.path).includes("graphql")) });
     await readyClaim(w, 1);
+    await w.s.tick();
+    await settled(w.s, 1);
     const wt = await ensureWorktree(w.pair.repo, w.pair.worktrees, 7);
     git(wt.path, "checkout", "-q", "-b", "spec-7");
     head = commitIn(wt.path, { "specs/010-thing/notes.md": "notes\n" }, "spec work");
@@ -224,9 +230,10 @@ describe("a merge claim advances while every slot is held (spec 346 AC-2, AC-6)"
       issue: 7, state: { ...initialChainState(7), stage: "merge", track: "spec", pr: { number: 12, head_sha: head } }, worktree: wt.path,
       started_at: w.deps.now().toISOString(), last_activity_at: w.deps.now().toISOString(), run_id: null,
     });
+    expect(w.s.active).toBe(1);
     await w.s.tick();
-    await settled(w.s, 1);
     expect((await readClaim(w.paths, 7))?.state).toMatchObject({ stage: "plan", track: "issue", pr: null });
+    expect(w.s.active).toBe(1);
     expect(w.log.grants).toEqual(["chain:1"]);
   }, 60_000);
 });
@@ -396,7 +403,18 @@ describe("failures and fences of the slot-free step (spec 346 AC-5, AC-6)", () =
     expect(w.reads(second.sha)).toBe(0);
   }, 60_000);
 
-  it("leaves the held count, refused claims and answered priority as before", async () => {
+  it("gives the free slot to an answered resume, not to the claim the step moved out of verify", async () => {
+    const w = await world(1, { listed: [waiting()] });
+    const c = await w.verify(3, "success");
+    await writePaused(w.paths, record({ phase: "resuming", answer: "Use the file store.", reply_comment_id: 501 }));
+    await w.s.tick();
+    await settled(w.s, 1);
+    expect(w.reads(c.sha)).toBe(1);
+    expect(await w.stage(3)).toBe("review");
+    expect(w.log.grants).toEqual(["chain:7"]);
+  }, 60_000);
+
+  it("leaves the held count and refused claims as before", async () => {
     const w = await world(1, { listed: [issue(9)] });
     await w.verify(3);
     const t = await w.s.tick();
