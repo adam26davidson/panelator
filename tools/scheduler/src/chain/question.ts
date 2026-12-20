@@ -92,9 +92,9 @@ export function actOnAnswer(request: { type: string } | undefined, answer: strin
 }
 
 export function approvedAnswer(party: string, channel: string, repo: string): string {
-  // Spec 175 AC-4: a mention is a channel the stage can use at once.
+  // Spec 175 AC-4: a mention is a channel the stage can use at once. No at-sign, so a quote notifies nobody (spec 350 AC-1).
   const name = channel === "github-mention" ? mentionName(party) : null;
-  if (name !== null) return `approved (recorded; you may @mention ${name} on ${repo})`;
+  if (name !== null) return `approved (recorded; you may mention ${name} on ${repo})`;
   return `approved (recorded; no channel can reach ${party} yet: a credential that can is a credential request)`;
 }
 
