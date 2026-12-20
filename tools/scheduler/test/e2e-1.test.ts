@@ -172,7 +172,7 @@ describe("end to end: a refused merge (spec 352)", () => {
     await w.tick();
     expect(w.mergeRequests).toEqual([9, 9]);
     expect(w.adapter.ran).toEqual(["plan", "implement", "review"]);
-    const events = readdirSync(w.paths.events).flatMap((f) => readFileSync(join(w.paths.events, f), "utf8").trim().split("\n")).map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown> });
+    const events = readdirSync(w.paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => readFileSync(join(w.paths.events, f), "utf8").trim().split("\n")).map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown> });
     expect(events.filter((e) => e.kind === "merge.refused").map((e) => e.payload)).toEqual([expect.objectContaining({ pr: 9, source: "merge_api", mergeable_state: "blocked", message: "Required status check is expected." })]);
     await expectSettled(w);
   }, 120_000);
