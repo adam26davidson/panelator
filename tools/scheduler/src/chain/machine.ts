@@ -1198,7 +1198,7 @@ function chainError(state: ChainState, error: string): Step {
 }
 
 /** Spec 352 AC-5: approvals and a refusal episode never outlive the PR and head they were made on. */
-function keyed(state: ChainState): ChainState {
+export function keyed(state: ChainState): ChainState {
   const off = (e: { pr: number; head_sha: string } | null | undefined) => !!e && (e.pr !== state.pr?.number || e.head_sha !== state.pr.head_sha);
   return off(state.approvals) || off(state.refusal)
     ? { ...state, approvals: off(state.approvals) ? null : state.approvals, refusal: off(state.refusal) ? null : state.refusal }

@@ -60,7 +60,7 @@ import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, addDroppedWork, branchOf, heldOn, initialChainState, ledgerOf, transition } from "./machine.ts";
+import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, transition } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replySuffix, replyToRead } from "./reply-as-it-stands.ts";
@@ -2330,6 +2330,8 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         if ("conflict" in r) claim.pendingEvent = { type: "rebase_conflict", detail: r.conflict };
         // Spec 352 AC-5: every sender leaves the chain in verify, so the moved head is bound in the state here, saved with it.
         else if ("moved_head" in r) claim.state = transition(claim.state, { type: "head_moved", head_sha: r.moved_head }).state;
+        // Spec 352 AC-4, AC-5: a pushed rebase is a new head; the old one's approvals and refusal clock end before the next step is chosen.
+        else claim.state = keyed(claim.state);
         break;
       }
       case "rerun_hil":

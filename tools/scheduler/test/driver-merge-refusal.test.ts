@@ -11,7 +11,7 @@ import { git, type repoPair, withTopDesign } from "./helpers/repo-pair.ts";
 // Spec 352: a refused merge against a real repo pair and a mocked GitHub.
 
 /** What GitHub says about PR #9, and what the merge PUT does; a test changes it between steps. */
-interface World { mergeable: boolean; mergeableState: string; refuse: "body" | "http" | null; merged: boolean; puts: string[] }
+interface World { mergeable: boolean; mergeableState: string; refuse: "body" | "http" | null; merged: boolean; puts: string[]; /** The required check has only started. */ pending?: boolean }
 
 async function chain(file = "feature.txt", reviews = 1) {
   const world: World = { mergeable: true, mergeableState: "blocked", refuse: "body", merged: false, puts: [] };
@@ -30,6 +30,8 @@ async function chain(file = "feature.txt", reviews = 1) {
         if (world.refuse === "http") return { status: 405, body: { message: "Required status check is expected." } };
         return { body: world.refuse === "body" ? { merged: false, message: "Base branch was modified" } : { merged: true, message: "ok" } };
       } },
+      { method: "GET", path: /^\/repos\/o\/r\/commits\/[0-9a-f]+\/check-runs$/, reply: () => ({ body: { total_count: 1, check_runs: [world.pending
+        ? { id: 1, name: "test", status: "in_progress", conclusion: null } : { id: 1, name: "test", status: "completed", conclusion: "success" }] } }) },
       ...ghRoutes(sha),
     ],
     (p) => { pair = p; },
@@ -117,6 +119,36 @@ describe("driver: a refused merge on an unchanged head (spec 352)", () => {
     expect(t.adapter.ran.filter((r) => r.startsWith("review"))).toHaveLength(2);
     expect(t.world.puts).toEqual([head, after]);
   }, 120_000);
+
+  it.each([["moves the head: the new head has its own clock", true], ["leaves the head: the old clock still runs", false]] as const)(
+    "a rebase after a block, with the refusal past six hours, %s (AC-4, AC-5)", async (_name, moves) => {
+      const t = await chain();
+      let c = await drive(t.deps, t.claim);
+      const head = t.originHead();
+      t.world.mergeableState = "clean";
+      t.later();
+      c = (await step(t.deps, c)).claim;
+      expect(c.state.refusal).toMatchObject({ phase: "retry", head_sha: head });
+
+      // The retry's verify blocked; the block ends seven hours later.
+      c = { ...c, state: { ...c.state, stage: "blocked", blocked: { on: { kind: "main_green", check: "test", main_sha: "0".repeat(40) }, since: null, check: null, main_sha: null, blocks: 1 } }, pendingEvent: { type: "unblocked", main_sha: "0".repeat(40) } };
+      if (moves) moveMain(t.pair);
+      t.world.pending = true;
+      t.later(7 * 3_600_000);
+      await t.deps.fetchOrigin();
+      c = (await step(t.deps, c)).claim;
+      const after = t.originHead();
+      expect(after !== head).toBe(moves);
+      expect(c.state).toMatchObject(moves
+        ? { stage: "verify", pr: { head_sha: after }, approvals: null, refusal: null }
+        : { stage: "verify", pr: { head_sha: head }, approvals: { head_sha: head }, refusal: { phase: "retry", head_sha: head } });
+      expect((await readClaim(t.paths, 7))!.state).toEqual(c.state);
+      const r = await step(t.deps, c);
+      if (moves) {
+        expect(r.status).toBe("waiting");
+        expect(r.claim.state).toMatchObject({ stage: "verify", rescues: 0, refusal: null });
+      } else expect(r.claim.state).toMatchObject({ stage: "fix", rescues: 1, refusal: null });
+    }, 120_000);
 
   it("a conflicting main goes to the conflict fix", async () => {
     const t = await chain();
