@@ -302,7 +302,7 @@ pub(crate) async fn frames(
     let mut params = query(&uri);
     let mut side = |name: &str| {
         let text = params.remove(name).unwrap_or_default();
-        let side: u32 = text
+        let side: i64 = text
             .parse()
             .map_err(|_| Failure::bad_request(format!("{name} must be an integer")))?;
         u16::try_from(side)
