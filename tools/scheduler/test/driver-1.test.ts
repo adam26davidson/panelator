@@ -2857,7 +2857,8 @@ describe("driver: a rebase respects merged main (spec 024)", () => {
     const [input] = fixInputs(paths);
     expect(input).toMatch(/^Bring this branch up to date with origin\/main/);
     expect(input).not.toMatch(/rebase this branch|rebase onto/i);
-    expect(input).toMatch(/merge origin\/main into it rather than rebasing/);
+    expect(input).toContain("merge origin/main into this branch, resolve the conflicts in the merge commit, and push with a plain `git push`.");
+    expect(input).toContain("Do not rebase, whether or not the branch already holds a merge of main");
     expect(r.claim.state).toMatchObject({ stage: "verify", fixes: 0, conflictRounds: 1, conflictPending: false });
     expect((await steps(deps, r.claim, 2)).state.stage).toBe("merge");
     expect(adapter.ran).toEqual(["fix:claude-sonnet-5-5", "review:claude-opus-5-5"]);
