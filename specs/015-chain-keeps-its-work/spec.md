@@ -229,7 +229,7 @@ claim is the record of its consecutive transient failures.
   - the same chain with a genuine error thrown three times: `chain_error`
     and a release, as today, with implement run once and its recorded
     result re-checked twice.
-- AC-13. Amended by [100-host-outage-pauses-scheduler](../100-host-outage-pauses-scheduler/spec.md) AC-2 and AC-8: a failure the host probe refuses is not recorded on the outage, the outage's age is its active age, and the finding names the passing probe. **An outage has a ceiling.** Given an outage whose `since` is 24
+- AC-13. Amended by [341-done-chain-closes-its-issue](../341-done-chain-closes-its-issue/spec.md) AC-4 and AC-5: the remaining actions of a chain that ends `done` are also work the claim must not drop, and the finding and the notification name them. Amended by [100-host-outage-pauses-scheduler](../100-host-outage-pauses-scheduler/spec.md) AC-2 and AC-8: a failure the host probe refuses is not recorded on the outage, the outage's age is its active age, and the finding names the passing probe. **An outage has a ceiling.** Given an outage whose `since` is 24
   hours or more (`OUTAGE_CEILING_MS`) before a transient failure, then the
   failure is recorded in `outage.past_ceiling: { since, failures }`. The
   outage's age is wall-clock time and counts a laptop asleep, so failures
