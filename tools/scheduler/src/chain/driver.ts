@@ -933,6 +933,23 @@ async function movedHead(claim: Claim): Promise<string | null> {
   return head === pr.head_sha ? null : head;
 }
 
+/**
+ * Spec 352 AC-5: after a sync, binds verify, review and the recovery rebase to the PR's head. Returns a moved remote head,
+ * which the caller reports first. The sync keeps a local branch that is ahead of the remote (held work, or the commits an
+ * external rewind removed), and that tree is not the PR's: its commits are saved as a patch and the tree is reset.
+ */
+async function toBoundHead(deps: DriverDeps, claim: Claim): Promise<string | null> {
+  const moved = await movedHead(claim);
+  const remote = `origin/${branchOf(claim.state)}`;
+  if (moved || !claim.state.pr || !(await refExists(claim.worktree, remote))) return moved;
+  const local = await worktreeHead(claim.worktree);
+  if (local === claim.state.pr.head_sha) return null;
+  const patch = await savePatch(deps.paths, claim.issue, await commitsPatch(claim.worktree, remote, local), deps.now(), "dropped");
+  await gitOut(claim.worktree, "reset", "-q", "--hard", remote);
+  deps.log({ kind: "worktree-synced", issue: claim.issue, pr: claim.state.pr.number, dropped: local, patch });
+  return null;
+}
+
 /** Spec 205: a path list from `from` to `to`: one backticked path per line, at most 50, then `and <k> more`. */
 async function pathList(worktree: string, from: string, to: string): Promise<string> {
   const paths = (await gitOut(worktree, "-c", "core.quotePath=false", "diff", "--name-only", from, to)).split("\n").filter(Boolean);
@@ -1198,7 +1215,8 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   const resumeTree = state.conversation || state.resumeSession ? await prepareResumedTree(deps, claim, stage) : undefined;
   if(!state.conversation&&!state.resumeSession)await syncWorktree(deps, claim);
   // Spec 352 AC-5: a moved head is verified before it is reviewed.
-  const moved = stage === "review" && !state.conversation ? await movedHead(claim) : null;
+  // A resumed review keeps the tree it was prepared with.
+  const moved = stage === "review" && !state.conversation ? await (state.resumeSession ? movedHead(claim) : toBoundHead(deps, claim)) : null;
   if (moved) return { type: "head_moved", head_sha: moved };
   // Spec 015 AC-1: the head before the driver's own rebase, to go back to when the run ends without a result.
   let beforeRebase: string | null = null;
@@ -1793,7 +1811,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   // R1: judge sensitivity on the pushed head (after head_moved the local copy is stale). Spec 352 AC-5: a head the sync
   // finds moved is bound before any check is read.
   await syncWorktree(deps, claim);
-  const moved = await movedHead(claim);
+  const moved = await toBoundHead(deps, claim);
   if (moved) return { type: "head_moved", head_sha: moved };
   // Spec 070 AC-2: the HIL check is the board gate's to judge, never one of the generic checks.
   const summary = await deps.gh.checks(pr.head_sha, deps.cfg.required_checks, fw?.hil_check);
@@ -1909,6 +1927,7 @@ async function refused(deps: DriverDeps, claim: Claim, info: PullRequestInfo, me
 async function refusalEvent(deps: DriverDeps, claim: Claim, refusal: Refusal): Promise<ChainEvent | null> {
   if (refusal.phase === "recovering") {
     const r = await rebasePush(deps, claim);
+    if ("moved_head" in r) return { type: "head_moved", head_sha: r.moved_head };
     return "conflict" in r ? { type: "rebase_conflict", detail: r.conflict } : { type: "refusal_rebased", ...r, at: deps.now().toISOString() };
   }
   const at = deps.now();
@@ -2069,10 +2088,12 @@ async function blockIssue(deps: DriverDeps, claim: Claim, a: Extract<Action, { t
  * pushed with a lease and becomes the PR's head. A conflict goes to the machine as spec 024's `rebase_conflict`.
  * Spec 097 AC-2: verify applies it too, to a PR that conflicts with main; a pushed head starts a new pending window.
  */
-async function rebasePush(deps: DriverDeps, claim: Claim): Promise<{ conflict: string } | { before: string; after: string; main_sha: string }> {
+async function rebasePush(deps: DriverDeps, claim: Claim): Promise<{ conflict: string } | { moved_head: string } | { before: string; after: string; main_sha: string }> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`rebase_push without a PR (issue ${claim.issue})`);
   await syncWorktree(deps, claim);
+  const moved = await toBoundHead(deps, claim);
+  if (moved) return { moved_head: moved };
   const before = await worktreeHead(claim.worktree);
   const main_sha = await originMain(deps);
   const rebase = await rebaseOntoMain(claim.worktree, "origin/main", botIdentity(deps));
@@ -2307,6 +2328,7 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
       case "rebase_push": {
         const r = await rebasePush(deps, claim);
         if ("conflict" in r) claim.pendingEvent = { type: "rebase_conflict", detail: r.conflict };
+        else if ("moved_head" in r) claim.pendingEvent = { type: "head_moved", head_sha: r.moved_head };
         break;
       }
       case "rerun_hil":

@@ -174,4 +174,60 @@ describe("driver: a refused merge on an unchanged head (spec 352)", () => {
     expect(t.adapter.ran.filter((r) => r.startsWith("review")).length).toBeGreaterThan(reviewsBefore);
     expect(t.world.puts).toEqual([head, head]);
   }, 120_000);
+
+  /** A commit on `from` pushed by hand to the PR's branch (`push` false: built only). */
+  function external(t: Awaited<ReturnType<typeof chain>>, from: string, files: Record<string, string>): string {
+    git(t.pair.repo, "fetch", "-q", "origin", "issue-7");
+    git(t.pair.repo, "checkout", "-q", "--detach", from);
+    commitIn(t.pair.repo, files, "external");
+    const sha = git(t.pair.repo, "rev-parse", "HEAD").trim();
+    git(t.pair.repo, "push", "-q", "-f", "origin", "HEAD:issue-7");
+    git(t.pair.repo, "checkout", "-q", "main");
+    return sha;
+  }
+  const rewind = (t: Awaited<ReturnType<typeof chain>>, sha: string) => git(t.pair.repo, "push", "-q", "-f", "origin", `${sha}:refs/heads/issue-7`);
+
+  it("a rewind the recovery rebase fetches drops the approvals, and pushing the approved head back revives nothing (AC-5)", async () => {
+    const t = await chain("feature.txt", 3);
+    let c = t.claim;
+    while (c.state.refusal?.phase !== "recovering") c = (await step(t.deps, c)).claim;
+    const head = t.originHead();
+    const older = git(t.pair.origin, "rev-parse", `${head}~1`).trim();
+    rewind(t, older);
+    c = (await step(t.deps, c)).claim;
+    expect(c.state).toMatchObject({ stage: "verify", approvals: null, refusal: null, pr: { head_sha: older } });
+    rewind(t, head);
+    const reviews = () => t.adapter.ran.filter((r) => r.startsWith("review")).length;
+    const before = reviews();
+    t.world.refuse = null;
+    c = await drive(t.deps, c);
+    expect(c.state.stage).toBe("done");
+    expect(reviews()).toBe(before + 1);
+  }, 120_000);
+
+  it("verifies and reviews the rewound head's own tree, not the commits the rewind removed (AC-5)", async () => {
+    const t = await chain("feature.txt", 3);
+    let c = await drive(t.deps, t.claim);
+    const approved = t.originHead();
+    // N adds a file that H, built on N, takes back.
+    const n = external(t, approved, { "extra.txt": "from N\n" });
+    git(t.pair.repo, "checkout", "-q", "--detach", n);
+    git(t.pair.repo, "rm", "-q", "extra.txt");
+    git(t.pair.repo, "commit", "-q", "-m", "revert");
+    const h = git(t.pair.repo, "rev-parse", "HEAD").trim();
+    git(t.pair.repo, "push", "-q", "origin", "HEAD:issue-7");
+    git(t.pair.repo, "checkout", "-q", "main");
+    t.later();
+    c = (await step(t.deps, c)).claim; // the poll sees H
+    while (c.state.stage !== "review") c = (await step(t.deps, c)).claim;
+    c = await drive(t.deps, c);
+    expect(c.state.pr?.head_sha).toBe(h);
+    rewind(t, n);
+    t.world.mergeableState = "clean";
+    t.later();
+    c = (await step(t.deps, c)).claim; // the poll sees N
+    expect(c.state).toMatchObject({ stage: "verify", approvals: null, pr: { head_sha: n } });
+    c = (await step(t.deps, c)).claim;
+    expect(git(c.worktree, "rev-parse", "HEAD").trim()).toBe(n);
+  }, 120_000);
 });
