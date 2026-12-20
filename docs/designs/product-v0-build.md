@@ -289,7 +289,9 @@ changed through the backend's API.
   brief: Milestone 4 (product spec 3.3). Add to the ABI document, the Rust SDK, the test host and the
     conformance scenes a small capped key-value store per placement (get, set, delete; the caps on key,
     value and total size are part of the ABI; values survive a reboot and are removed with the placement)
-    and a log import (one UTF-8 line with a level, capped in length and rate). The manifest's storage-use
+    and a log import (one UTF-8 line with a level, capped in length and rate; the levels and the length are
+    ones the relay's `widget_logs` carries, spec 348 AC-1: `debug`, `info`, `warn`, `error`, at most 256
+    bytes). The manifest's storage-use
     field of product spec 10 is checked against the store's cap. Scenes cover a full store, an oversized
     value and a log flood. The hosts are `firmware-widget-storage-logs-and-overruns` and
     `simulator-fonts-animations-storage-and-logs`.
@@ -306,17 +308,7 @@ changed through the backend's API.
     raised.
   after: abi-fonts-and-host-animations
   class: class:product
-- planned: backend-widget-reports
-  title: Backend: a board's widget log lines and widget errors reach the web app
-  brief: Milestone 4 (product spec 3.2, 3.3, 5.6). Define in the wire crate the board's report messages (a
-    placement's log lines, and a widget error such as disabled after repeated overruns, a trap or a failed
-    load) with schemas and fixtures. The relay accepts them only from the board that owns the placement,
-    keeps a short capped recent buffer per board and nothing longer (minimal retention), and offers the web
-    app an API to read them and to follow them live; this is the backend's first live channel to the
-    browser, and later children reuse it. A widget error stays until the next apply clears it. The board's
-    side is `firmware-widget-storage-logs-and-overruns`, the screens are `web-widget-logs-and-errors`.
-  after: specs/309-hil-claim-push-frame/spec.md
-  class: class:product
+- `specs/348-backend-widget-reports/spec.md` (issue #908)
 - planned: firmware-widget-storage-logs-and-overruns
   title: Firmware: the key-value store, widget logs, and a widget disabled after repeated overruns
   brief: Milestone 4 (product spec 3.2, 3.3). The device runtime implements `abi-widget-storage-and-logs`:
@@ -327,7 +319,7 @@ changed through the backend's API.
     so the web app can show it; an apply enables it again. Traps and failed loads are reported the same way.
     Host-side tests and HIL tests cover a reboot keeping the store and a looping widget being disabled while
     the others hold 60 Hz.
-  after: abi-widget-storage-and-logs, backend-widget-reports, firmware-fonts-and-host-animations
+  after: abi-widget-storage-and-logs, specs/348-backend-widget-reports/spec.md, firmware-fonts-and-host-animations
   class: class:product
 - planned: simulator-fonts-animations-storage-and-logs
   title: Simulator: the browser engine implements the fonts, host animations, key-value store and logs
@@ -347,7 +339,7 @@ changed through the backend's API.
     `backend-widget-reports`, followed live; and a visible error on the placement and on the board's entry
     in the list when the board reports a widget disabled after overruns, a trap or a failed load, with what
     the owner can do. Its UI design covers the panel and the error states at the three viewports.
-  after: backend-widget-reports, simulator-fonts-animations-storage-and-logs
+  after: specs/348-backend-widget-reports/spec.md, simulator-fonts-animations-storage-and-logs
   class: class:product
 - planned: backend-assets
   title: Backend: uploaded images and gifs transcoded to raw frames, stored, and pushed to the board
