@@ -239,6 +239,8 @@ Modules in `tools/scheduler/src/`, each with one purpose and its own tests:
 
 ## 5. The chain
 
+> Amended by [341-done-chain-closes-its-issue](../341-done-chain-closes-its-issue/spec.md) AC-1: in the row "merge | merged", the scheduler checks that the issue is closed before it removes the label, and closes it when the PR did not.
+
 One state machine per claimed issue. States and transitions are code; the
 table is the specification.
 

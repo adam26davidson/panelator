@@ -38,7 +38,7 @@ held work.
 
 ### What the suite has today (spec agent's reading, 2026-11-14)
 
-- `tools/scheduler/test/e2e.test.ts`, "end to end: the design stage (spec
+- `tools/scheduler/test/e2e-9.test.ts` (at 2be2212 still `e2e.test.ts`), "end to end: the design stage (spec
   029)", first test ("runs the design stage on design-7 for a UI spec
   without design/, reviews it with the design profile, fixes, merges, then
   plans (AC-1, AC-3, AC-4)", lines 1289 to 1322 on `main` at 2be2212): the
@@ -53,7 +53,7 @@ held work.
   `issue-1`; it asserts the hold is on the resulting `plan` state. It does
   not drive the driver's `delete_branch` action, `syncWorktree`, or the
   `held_work` text of the plan input.
-- The spec-track runs of spec 011 AC-10 and spec 040 AC-8 (e2e.test.ts lines
+- The spec-track runs of spec 011 AC-10 and spec 040 AC-8 (now in `tools/scheduler/test/e2e-4.test.ts`; at 2be2212 e2e.test.ts lines
   534 to 566 and 568 onward) drive the whole path for a spec merge whose gate
   passes: `inputsOf(w, "plan")[1].held_work` contains the held head and the
   resumed implement starts there. No run drives a spec merge whose UI-design
@@ -96,7 +96,7 @@ wrong (AC-3).
 "Given" states are the files on the implementation PR's branch and the test
 suite of `tools/scheduler/test/`. The *recorded run* is a new `it` block in
 the "end to end: the design stage (spec 029)" describe block of
-`tools/scheduler/test/e2e.test.ts`, built with `chainWorld`, `agents`,
+`tools/scheduler/test/e2e-9.test.ts`, built with `chainWorld`, `agents`,
 `asksAfterPushing` (or an equivalent that commits and pushes `issue-7` and
 returns a question) and the block's `design` helper. The *held head* is the
 commit implement pushes on `issue-7` before it asks.
@@ -181,7 +181,7 @@ No ADR: the change adds a test and decides nothing about the system.
 
 No schema, prompt or interface change. The implementation PR edits:
 
-- `tools/scheduler/test/e2e.test.ts`: one new `it` in the "end to end: the
+- `tools/scheduler/test/e2e-9.test.ts`: one new `it` in the "end to end: the
   design stage (spec 029)" block (AC-1, AC-2), after the first test; the
   block's `design` helper takes the screens to render (default `SCREENS`)
   so the new run renders the third screen (AC-4); `asksAfterPushing`,
@@ -211,9 +211,9 @@ sensitive path must be listed in the spec.
 
 - `pnpm test` from the repository root passes and
   `pnpm -F @panelator/scheduler typecheck` is clean (AC-5).
-- `grep -n "held_work" tools/scheduler/test/e2e.test.ts` prints, inside
+- `grep -n "held_work" tools/scheduler/test/e2e-9.test.ts` prints, inside
   the spec 029 block, an assertion on `inputsOf(w, "plan")[1].held_work`
-  (AC-2); `grep -c "it(" tools/scheduler/test/e2e.test.ts` is one more than
+  (AC-2); `grep -c "it(" tools/scheduler/test/e2e-9.test.ts` is one more than
   on `main` (AC-1, AC-4).
 - Mutation check, run once by the implementation and reported in the PR
   body: with `proceedToPlan` in `tools/scheduler/src/chain/machine.ts`

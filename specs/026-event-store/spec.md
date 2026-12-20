@@ -313,7 +313,7 @@ This spec adds nothing under `tools/scheduler/src/metrics/`,
 - `tools/scheduler/test/`: `tools/scheduler/test/events.test.ts` (envelope,
   append-only grep, the one-caller greps, every kind recorded across the recorded
   chains, index rebuild equality, busy timeout, racing loaders, backfill
-  idempotence), the recorded runs in `tools/scheduler/test/e2e.test.ts`, the mocked
+  idempotence), the recorded runs in the `tools/scheduler/test/e2e-*.test.ts` files, the mocked
   routes and event store wiring in `tools/scheduler/test/helpers/e2e-routes.ts`
   and, when a run needs them, `tools/scheduler/test/helpers/mock-github.ts`, and
   every existing test file of a module that gains a recording call, as its

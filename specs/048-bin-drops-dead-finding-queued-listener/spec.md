@@ -97,7 +97,7 @@ clearly right answer.
 ## 3. Acceptance criteria
 
 "Given" states are the files on the implementation PR's branch, read as
-text, and the test world of `tools/scheduler/test/e2e.test.ts` (the standing
+text, and the test world of `tools/scheduler/test/e2e-8.test.ts` (the standing
 world) where a criterion names it.
 
 - AC-1. **bin registers no `finding_queued` listener.** Given
@@ -126,7 +126,7 @@ world) where a criterion names it.
   `bin/scheduler.ts` nor a two-parameter wrapper that it passes. The
   `onFindingsQueued` call itself is as on `main`.
 - AC-4. **The spec 020 test that cites bin is reworded, not weakened.**
-  Given `tools/scheduler/test/e2e.test.ts`, then the test on `main` named
+  Given `tools/scheduler/test/e2e-8.test.ts`, then the test on `main` named
   "the exclusion holds with the service's two-parameter emitEvent, as
   bin/scheduler.ts supplies it (spec 020 AC-1, AC-2)" keeps its body and
   assertions, including the two-parameter `emitEvent` it injects, and its
@@ -137,7 +137,7 @@ world) where a criterion names it.
 - AC-5. **Nothing else moves.** Given the implementation PR's diff, then
   the only files it changes are `tools/scheduler/bin/scheduler.ts`,
   `tools/scheduler/src/service/loop.ts` and
-  `tools/scheduler/test/e2e.test.ts`; `tools/scheduler/src/state/findings.ts`,
+  `tools/scheduler/test/e2e-8.test.ts`; `tools/scheduler/src/state/findings.ts`,
   `tools/scheduler/src/standing/events.ts`, `tools/scheduler/src/standing/run.ts`
   and `tools/scheduler/src/chain/driver.ts` are unchanged; no text marked
   `(maintainer answer, question #<id>)` changes anywhere; and no gate,
@@ -146,7 +146,7 @@ world) where a criterion names it.
 - AC-6. **The test suite still passes.** Given the change, when `pnpm test`
   runs from the repository root and `pnpm -F @panelator/scheduler typecheck`
   runs, then both pass, including every spec 020 and spec 025 test in
-  `test/e2e.test.ts`, `test/standing.test.ts` and `test/standing-wakes.test.ts`.
+  `test/e2e-8.test.ts`, `test/standing.test.ts` and `test/standing-wakes.test.ts`.
 
 ## 4. Interfaces and files
 
@@ -167,7 +167,7 @@ three files:
   finding names) is honoured whatever `emitEvent` the service or a test
   supplied." The `deps.emitEvent ??=` default and the registration are
   unchanged (AC-3).
-- `tools/scheduler/test/e2e.test.ts`: the name and comment of the test
+- `tools/scheduler/test/e2e-8.test.ts`: the name and comment of the test
   named in AC-4 are reworded; for example "the exclusion holds whatever
   emitEvent a caller supplies, a two-parameter one included (spec 020 AC-1,
   AC-2)" with the comment "An injected emitEvent that never sees a third
@@ -198,10 +198,10 @@ listed in the spec.
   prints the definition in `src/state/findings.ts` and the one call in
   `src/service/loop.ts` only (AC-1).
 - `grep -n "bin/scheduler\|two-parameter wrapper" tools/scheduler/src/service/loop.ts`
-  prints nothing (AC-3); `grep -n "bin/scheduler.ts" tools/scheduler/test/e2e.test.ts`
+  prints nothing (AC-3); `grep -n "bin/scheduler.ts" tools/scheduler/test/e2e-8.test.ts`
   prints nothing (AC-4).
 - `git diff main --stat` lists the three files of section 4 and no other
-  (AC-5); `git diff main -- tools/scheduler/test/e2e.test.ts` shows changes
+  (AC-5); `git diff main -- tools/scheduler/test/e2e-8.test.ts` shows changes
   only to the `it(` line and the comment line of the one test (AC-4).
 - Live check after deploy: a standing agent's second failure still
   produces one `finding_queued` for every other subscriber and none for

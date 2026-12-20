@@ -44,7 +44,7 @@ chain outage alarm; `standing/run.ts`, the standing outage alarm;
 issue's answer) reach a subscriber. Spec 048 AC-2 says the existing tests
 cover that delivery. They do not: every test that asserts one of these events
 injects its own `emitEvent` stub and asserts on the stub
-(`test/e2e.test.ts`, the spec 045 AC-5 and spec 059 AC-6 tests;
+(`test/e2e-8.test.ts`, the spec 045 AC-5 test, and `test/e2e-3.test.ts`, the spec 059 AC-6 test;
 `test/loop.test.ts`, the capability close and `outageSetup` tests) or calls
 `emit` directly (`test/standing.test.ts`, `test/standing-wakes.test.ts`). The
 one exception is the spec 064 AC-7 sweep test in `test/e2e-sweep.test.ts`,
@@ -84,7 +84,7 @@ not branch on the event name.
 - The tests that keep their stubs: `test/loop.test.ts`'s capability close
   test (it asserts the events follow the close, which a state read cannot
   show) and its `outageSetup` tests (their world has no registry);
-  `test/e2e.test.ts`'s spec 020 two-parameter test (it must inject one);
+  `test/e2e-8.test.ts`'s spec 020 two-parameter test (it must inject one);
   `test/sweep.test.ts` (a unit of `sweepVolumes`, which takes `emitEvent` as
   a parameter).
 - Adding a `merge` or `maintainer_reply` subscriber to `agents/standing/`.
@@ -102,7 +102,7 @@ assigns nothing to `w.deps.emitEvent` at any point; the constructor has set it.
 
 - AC-1. **An abandonment reaches the filer through the default.** Given the
   chain world of the test `abandonment (spec 006 AC-28)` in
-  `test/e2e.test.ts`, which leaves `deps.emitEvent` to the constructor, when
+  `test/e2e-3.test.ts`, which leaves `deps.emitEvent` to the constructor, when
   the chain has settled, then the test asserts that `findings-filer`'s
   `pending_events` (read with `readAgentState`), filtered to `issue_abandoned`,
   equals one entry `{ event: "issue_abandoned", payload: { issue: 7 }, at:
@@ -169,7 +169,7 @@ assigns nothing to `w.deps.emitEvent` at any point; the constructor has set it.
   then after construction `deps.emitEvent` is that stub. Given deps with no
   `registry`, then after construction `deps.emitEvent` is `undefined`.
 - AC-6. **Nothing else changes.** Given the implementation PR's diff, then it
-  changes only `tools/scheduler/test/e2e.test.ts` and
+  changes only `tools/scheduler/test/e2e-2.test.ts`, `tools/scheduler/test/e2e-3.test.ts`, `tools/scheduler/test/e2e-8.test.ts` and
   `tools/scheduler/test/loop.test.ts`; `tools/scheduler/src/` and
   `tools/scheduler/bin/` are as on `main`; the tests listed in section 2 keep
   their stubs; and `pnpm test` and `pnpm -F @panelator/scheduler typecheck`
@@ -178,9 +178,9 @@ assigns nothing to `w.deps.emitEvent` at any point; the constructor has set it.
 ## 4. Interfaces and files
 
 No schema, config key, stage prompt, state file format, log kind or source
-change. The implementation PR edits two files:
+change. The implementation PR edits these files:
 
-- `tools/scheduler/test/e2e.test.ts`: the four tests of AC-1 to AC-4, each
+- `tools/scheduler/test/e2e-2.test.ts`, `tools/scheduler/test/e2e-3.test.ts` and `tools/scheduler/test/e2e-8.test.ts`: the four tests of AC-1 to AC-4, each
   citing `spec 094 AC-n` in its name or a comment. AC-2 and AC-3 drop their
   `emitted`/`events` stubs; AC-4 adds the `watcher` registration before the
   first tick (`writeAgentState` is already imported there).
@@ -213,7 +213,7 @@ listed in the spec.
   first case fails or AC-1's filtered list is empty; with the default removed
   (`deps.emitEvent` left undefined), AC-1 to AC-5 all fail.
 - `git diff main -- tools/scheduler/src tools/scheduler/bin` is empty (AC-6).
-- `grep -n "deps.emitEvent *=" tools/scheduler/test/e2e.test.ts` matches
+- `grep -n "deps.emitEvent *=" tools/scheduler/test/e2e-2.test.ts tools/scheduler/test/e2e-3.test.ts tools/scheduler/test/e2e-8.test.ts` matches
   only the spec 020 two-parameter test (AC-2, AC-3).
 
 ## 6. Open decisions

@@ -85,7 +85,7 @@ record as usual.
 ## 3. Acceptance criteria
 
 "Given" states use the fake harness, temporary state directories and the
-mocked GitHub client of `tools/scheduler/test/e2e.test.ts` (the standing
+mocked GitHub client of `tools/scheduler/test/e2e-8.test.ts` (the standing
 world) and `test/standing.test.ts`.
 
 - AC-1. Amended by [045-standing-agent-waits-out-network-outage](../045-standing-agent-waits-out-network-outage/spec.md) AC-2: a transient-outage postponement is not a failure either. Amended by [093-scheduler-failure-findings-name-their-cause](../093-scheduler-failure-findings-name-their-cause/spec.md) AC-1: the finding's `what` ends with `: <cause>`, a short label of the failure's cause. **The failure finding skips its own agent.** Given a standing agent
@@ -180,7 +180,7 @@ world) and `test/standing.test.ts`.
   (section 2).
 - `tools/scheduler/test/standing.test.ts`: `emit` with an excluded name
   delivers to every other subscriber and nothing else changes (AC-3, AC-4).
-- `tools/scheduler/test/e2e.test.ts`: beside "retries a failed standing run
+- `tools/scheduler/test/e2e-8.test.ts`: beside "retries a failed standing run
   once and then records one finding and notification": the findings filer
   fails twice, a tick before `next_run` starts nothing, and `next_run`
   passing or a foreign finding starts it with the failure record in its

@@ -297,7 +297,7 @@ exceptions.
   are the models).
 - `tools/scheduler/test/chain.test.ts`: AC-7 in the table-driven test of
   spec 006 AC-27, and the throw of AC-1.
-- `tools/scheduler/test/e2e.test.ts`: the chains of AC-10, built on the
+- `tools/scheduler/test/e2e-4.test.ts`: the chains of AC-10, built on the
   "capability question from implement" test; the fake implement commits and
   pushes before it escalates.
 - `tools/scheduler/test/state.test.ts` or `paused.test.ts`: AC-9.

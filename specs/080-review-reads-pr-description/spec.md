@@ -135,7 +135,7 @@ the cost of one request per review run.
   (`renderPrompt` throws on a placeholder it has no value for).
 - AC-9. **The suite passes.** Given the change, when `pnpm test` runs from
   the repository root, then it passes, including the recorded end-to-end
-  chain tests of `tools/scheduler/test/e2e.test.ts` (whose mock GitHub
+  chain tests of the `tools/scheduler/test/e2e-*.test.ts` files (whose mock GitHub
   already serves `GET /repos/o/r/pulls/{n}` with a body).
 
 ## 4. Interfaces and files

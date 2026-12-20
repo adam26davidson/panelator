@@ -380,7 +380,7 @@ entry ending in `/`): `tools/scheduler/src/reflection/`, `tools/scheduler/src/st
   write-only-under-state assertion, metric-change rationale, the complete `issues` list), the
   registry test over `agents/standing/`, `min_events` in
   `tools/scheduler/test/standing.test.ts`, the recorded runs of section 6 in
-  `tools/scheduler/test/e2e.test.ts`, the empty constant of spec 026 AC-2 in
+  `tools/scheduler/test/e2e-10.test.ts`, `tools/scheduler/test/reflection-e2e.test.ts` and `tools/scheduler/test/reflection-recovery-e2e.test.ts`, the empty constant of spec 026 AC-2 in
   `tools/scheduler/test/e2e-event-kinds.test.ts`, the routes for issue creation, comments, closing,
   body edit, marker search and issue state in `tools/scheduler/test/helpers/e2e-routes.ts`
   with the fake clock advanced between attempts, and

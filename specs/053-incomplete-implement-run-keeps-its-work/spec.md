@@ -209,7 +209,7 @@ Each is marked in that spec's text in this PR (spec 039).
   the throw of AC-1.
 - `tools/scheduler/test/driver.test.ts`: AC-1 and the preparation of AC-2 on
   the repo-pair setup (spec 011's held-work tests are the models).
-- `tools/scheduler/test/e2e.test.ts`: the chains of AC-5. The chain world's
+- `tools/scheduler/test/e2e-6.test.ts`: the chains of AC-5. The chain world's
   fake run may need a way to commit and then end with a non-zero exit or a
   timeout; the plan adds it to the test helpers if they lack one.
 - `tools/scheduler/test/state.test.ts` or `paused.test.ts`: AC-7.
