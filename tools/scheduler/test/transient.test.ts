@@ -203,3 +203,11 @@ describe("a run whose harness login failed (spec 118 AC-2)", () => {
     expect(transientCause(Object.assign(new Error("x"), { stderr: "HARNESS_AUTH" }))).toBeNull();
   });
 });
+
+describe("HARNESS_START (spec 344 AC-6)", () => {
+  it("is read from the error's code only, never from its message", () => {
+    expect(transientCause(Object.assign(new Error("run r did not start: spawn: spawn E2BIG"), { code: "HARNESS_START" }))).toBe("HARNESS_START");
+    expect(transientCause(new Error("HARNESS_START"))).toBeNull();
+    expect(transientCause(new Error("run r did not start: spawn: spawn E2BIG"))).toBeNull();
+  });
+});

@@ -6,6 +6,7 @@ import { fakeAdapter } from "../src/adapters/fake.ts";
 import { piAdapter } from "../src/adapters/pi.ts";
 import { claudeTimeoutDiagnosis } from "../src/adapters/claude.ts";
 import { validate } from "../src/schema/validate.ts";
+import { spawnBounded } from "../src/runner/process.ts";
 import { lastJsonObject, runStage, type RunnerContext, type StageRequest } from "../src/runner/run.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import type { StageDefinition } from "../src/types.ts";
@@ -318,6 +319,16 @@ describe("runStage", () => {
     expect(out.reason).toBe("result: invalid");
     expect(out.findings.queued).toBe(1);
   });
+  it("does not run a chain's resume again when it never started (spec 344 AC-6)", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    let calls = 0;
+    ctx.adapter = { ...ctx.adapter, buildCommand: () => { calls++; return { argv: ["/nonexistent-panelator-bin"], env: {} }; } };
+    req.resume = { sessionId: "old-session", harness: "fake", model: "m" };
+    req.input.answer = "done";
+    const out = await runStage(ctx, req);
+    expect([calls, out.neverStarted]).toEqual([1, true]);
+  });
   it("records a spawn failure as failed and still writes the usage record (AC-24)", async () => {
     const { paths, ctx, req } = setup({ result: goodPlan });
     await ensureStateDirs(paths);
@@ -329,6 +340,7 @@ describe("runStage", () => {
     expect(out.result).toBeNull();
     expect(existsSync(join(paths.runs, out.runId, "usage.json"))).toBe(true);
     const outcome = JSON.parse(readFileSync(join(paths.runs, out.runId, "outcome.json"), "utf8"));
+    expect(out.neverStarted).toBe(true);
     expect(typeof outcome.spawnError).toBe("string");
     expect(outcome.spawnError.length).toBeGreaterThan(0);
   });
@@ -412,6 +424,36 @@ describe("a read-only stage on pi delivers its result in the final text (final r
     const out = await runStage(ctx, req);
     expect(out.outcome).toBe("failed");
     expect(out.resultErrors).toEqual(["result file missing"]);
+  });
+});
+
+describe("the pi prompt on stdin (spec 344 AC-1)", () => {
+  it("gives a stand-in pi on the PATH every byte of a prompt over 128 KiB", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-stdin-"));
+    writeFileSync(join(dir, "pi"), "#!/usr/bin/env node\nprocess.stdin.pipe(process.stdout);\n");
+    chmodSync(join(dir, "pi"), 0o755);
+    const prompt = "@-é".repeat(60_000);
+    expect(Buffer.byteLength(prompt)).toBeGreaterThan(128 * 1024);
+    const cmd = piAdapter.buildCommand({ runId: "r", stage: "review", attempt: 1, issue: 7, prompt, model: "openai/gpt-6.1-sol", bounds: planDef.bounds, worktree: dir, sessionId: "s", resultPath: join(dir, "result.json"), profile: null });
+    const chunks: Buffer[] = [];
+    const out = await spawnBounded({ argv: cmd.argv, stdin: cmd.stdin, env: { ...cmd.env, PATH: `${dir}:${process.env.PATH}` }, cwd: dir, timeoutMs: 30_000, onStdoutChunk: (c) => chunks.push(c) });
+    expect(out.exitCode).toBe(0);
+    expect(Buffer.concat(chunks).equals(Buffer.from(prompt))).toBe(true);
+  });
+});
+
+describe("ChatGPT's limit on a pi stream cut before agent_end (spec 344 AC-3)", () => {
+  it("records the subscription-wide limit and keeps the run's reason", async () => {
+    const { paths, ctx, req, root } = setup({});
+    const lines = readFileSync(join(import.meta.dirname, "fixtures", "streams", "pi-subscription-limit.jsonl"), "utf8").split("\n").slice(0, 2);
+    const eventsFile = join(root, "pi-events.jsonl");
+    writeFileSync(eventsFile, `${lines.join("\n")}\n`);
+    ctx.adapter = { ...piAdapter, buildCommand: (run) => ({ argv: [process.execPath, script, eventsFile, run.resultPath, "1", "0"], env: {} }) };
+    req.def = { ...planDef, harness: "pi", model: "openai/gpt-6.3-astra" };
+    await ensureStateDirs(paths);
+    const out = await runStage(ctx, req);
+    expect([out.outcome, out.reason]).toEqual(["failed", "no agent_end event"]);
+    expect(out.limit).toMatchObject({ key: "pi:openai", reason: expect.stringContaining("Subscription Sharing usage limit") });
   });
 });
 

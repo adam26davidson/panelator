@@ -2166,3 +2166,35 @@ describe("driver: a chain that ends done leaves its issue closed (spec 341)", ()
     expect(released(t.paths)).toEqual([expect.objectContaining({ reason: "done" })]);
   }, 60_000);
 });
+
+describe("driver: a run that never started rejects the step (spec 344 AC-6)", () => {
+  async function unstarted(path: string) {
+    const t = await setup(() => ({}), undefined, prBehindMain);
+    const logs: Record<string, unknown>[] = [];
+    t.deps.log = (r) => { logs.push(r); };
+    const adapter = { ...t.adapter, buildCommand: (run: StageRun) => ({ ...t.adapter.buildCommand(run), argv: [path] }) };
+    t.deps.adapterFor = () => adapter;
+    return { ...t, logs };
+  }
+
+  it.each([
+    ["/nonexistent/pi", "HARNESS_START"],
+    ["/nonexistent/ENOSPC", "ENOSPC"],
+  ])("rejects a spawn error of %s as %s, counting nothing and undoing its rebase", async (path, cause) => {
+    const t = await unstarted(path);
+    const before = head(t.claim.worktree);
+    const c = at(t.claim, { stage: "review", pr: { number: 9, head_sha: t.sha }, attempt: 2, rescueRun: true, rescues: 1 });
+    await writeClaim(t.deps.paths, c);
+    const error = await step(t.deps, c).then(() => null, (e: unknown) => e as Error & { neverStarted?: boolean; code?: string });
+    expect(error).toMatchObject({ neverStarted: true });
+    expect(transientCause(error)).toBe(cause);
+    if (cause === "HARNESS_START") {
+      const line = t.logs.find((l) => l.kind === "stage-not-started")!;
+      expect(line).toMatchObject({ issue: 7, stage: "review", attempt: 2, reason: expect.stringContaining("spawn") });
+      expect(error!.message).toBe(`run ${line.run_id} did not start: ${line.reason}`);
+      expect(t.logs.some((l) => l.kind === "stage")).toBe(true);
+    }
+    expect(head(t.claim.worktree)).toBe(before);
+    expect((await readClaim(t.deps.paths, 7))!.state).toMatchObject({ stage: "review", attempt: 2, rescueRun: true, rescues: 1, history: [] });
+  }, 60_000);
+});

@@ -39,11 +39,13 @@ export function retryDecision(def: StageDefinition, judgement: Judgement, costSo
     }
     return { kind: "postpone" };
   }
-  if (!def.fallback || costSoFar > retryCostLimit) return { kind: "none" };
+  // Spec 344 AC-4: a limit never fails a stage: without a fallback it waits, over the cap the next tick decides.
+  if (!def.fallback) return { kind: "postpone" };
+  if (costSoFar > retryCostLimit) return { kind: "relaunch", model: def.fallback };
   return { kind: "fallback", model: def.fallback, harness: harnessForModel(def.fallback) };
 }
 
-/** AC-26: a strong-tier stage whose fallback run was also rate-limited is postponed. */
-export function afterFallback(def: StageDefinition, judgement: Judgement): { kind: "postpone" } | { kind: "none" } {
-  return rateLimited(judgement) && def.tier === "strong" ? { kind: "postpone" } : { kind: "none" };
+/** AC-26, spec 344 AC-4: a stage of either tier whose fallback run was also rate-limited is postponed. */
+export function afterFallback(_def: StageDefinition, judgement: Judgement): { kind: "postpone" } | { kind: "none" } {
+  return rateLimited(judgement) ? { kind: "postpone" } : { kind: "none" };
 }

@@ -94,6 +94,9 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   standing agent (`agent`) whose runs could not authenticate the Claude harness while the scheduler's
   harness probe did not confirm that the login has ended, so nothing is paused. The maintainer has been
   told and a finding is filed. An outage that continues past that alarm is a finding, not an action.
+- An `infra_alarm` of kind `harness_start_outage`: the outage alarm of one chain (`issue`) whose runs
+  could not be started. The maintainer has been told and a finding is filed. An outage that continues
+  past that alarm is a finding, not an action.
 - An `infra_alarm` of kind `aws_forecast_over_cap` (payload `{forecast_usd, cap_usd, actual_usd,
   reserved_usd, days_to_cap}`): the month's forecast is over the cap. Request `aws_scale {reservation_id,
   direction: "down"}` for the open reservations in `aws.reservations` whose `scale.state` is `up`,

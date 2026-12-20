@@ -16,6 +16,9 @@ export const DISK_FULL = "ENOSPC";
  */
 export const HARNESS_AUTH = "HARNESS_AUTH";
 
+/** Spec 344 AC-6: the label of a run whose process could not be spawned. Read from an error's `code` only. */
+export const HARNESS_START = "HARNESS_START";
+
 const CODES = new Set([
   "EAI_AGAIN", "ENOTFOUND", "ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "ETIMEDOUT", "EPIPE", "ENETUNREACH", "ENETDOWN", "EHOSTUNREACH",
   "ENOSPC", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT",
@@ -42,7 +45,7 @@ export function transientCause(error: unknown): string | null {
     if (typeof e !== "object") return null;
     const o = e as { code?: unknown; status?: unknown; message?: unknown; stderr?: unknown; cause?: unknown; name?: unknown };
     if (typeof o.status === "number" && o.status >= 400 && o.status <= 499) return null;
-    if (typeof o.code === "string" && (CODES.has(o.code) || o.code === HARNESS_AUTH)) return o.code;
+    if (typeof o.code === "string" && (CODES.has(o.code) || o.code === HARNESS_AUTH || o.code === HARNESS_START)) return o.code;
     if (typeof o.name === "string" && ABORT_NAMES.has(o.name)) return o.name;
     if (typeof o.status === "number" && o.status >= 500 && o.status <= 599) {
       // Octokit reports a fetch that never got a response as a 500 whose message is the cause's: name the cause when it is there.
