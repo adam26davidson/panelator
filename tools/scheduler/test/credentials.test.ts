@@ -77,7 +77,7 @@ describe("catalogue (AC-1, AC-8)", () => {
     expect(c["telegram-bot"].check).toEqual({ builtin: "telegram-get-me" });
     expect(c["aws-sso"].check).toBe("aws sts get-caller-identity");
     expect(c["aws-sso"]).toMatchObject({ provider: "aws", used_by: ["infra-health"], wrapper: { command: "aws", env: "AWS_PROFILE" }, expiry: { probe: "panelator-scheduler aws sso-expiry" }, renew: "manual" });
-    expect(c["aws-sso"].access).toEqual(["sts:GetCallerIdentity", "ce:GetCostAndUsage", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency", "cloudfront:GetDistributionConfig", "cloudfront:UpdateDistribution", "dynamodb:DescribeTable", "dynamodb:UpdateTable", "the statements of `console/infra/pipeline-policy.json` (deploying, checking and destroying the maintainer console, spec 129)"]);
+    expect(c["aws-sso"].access).toEqual(["sts:GetCallerIdentity", "ce:GetCostAndUsage", "lambda:PutFunctionConcurrency", "cloudfront:GetDistributionConfig", "cloudfront:UpdateDistribution", "dynamodb:UpdateTable", "the statements of `console/infra/pipeline-policy.json` (deploying, checking and destroying the maintainer console, spec 129)"]);
     expect(validate("credential-catalogue", parse(readFileSync(join(agentsDir, "credentials.yaml"), "utf8"))).ok).toBe(true);
     expect(c["github-app-key"].setup.at(-1) + c["github-app-key"].setup.join("")).toContain("cred set github-app-key <");
   });
@@ -868,7 +868,7 @@ describe("the aws_scale policy in tools/README.md (spec 143 AC-3)", () => {
   it("scopes Lambda and DynamoDB by name and CloudFront to the delivery account's distributions", () => {
     const readme = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "tools", "README.md");
     const text = readFileSync(readme, "utf8");
-    const start = text.indexOf("The six policy actions `aws_scale` needs");
+    const start = text.indexOf("The four policy actions `aws_scale` needs");
     expect(start).toBeGreaterThanOrEqual(0);
     const fence = text.indexOf("```json", start);
     expect(fence).toBeGreaterThan(start);
@@ -880,10 +880,8 @@ describe("the aws_scale policy in tools/README.md (spec 143 AC-3)", () => {
     expect(policy.Statement).toHaveLength(1);
     expect(policy.Statement[0]!.Action).toEqual([
       "lambda:PutFunctionConcurrency",
-      "lambda:DeleteFunctionConcurrency",
       "cloudfront:GetDistributionConfig",
       "cloudfront:UpdateDistribution",
-      "dynamodb:DescribeTable",
       "dynamodb:UpdateTable",
     ]);
     expect(policy.Statement[0]!.Resource).toEqual([
