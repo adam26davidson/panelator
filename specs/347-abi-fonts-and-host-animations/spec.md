@@ -215,13 +215,17 @@ draw calls write (AC-4).
   item's documentation says that it needs `Abi::V0_2`, and the README shows a
   line wider than its layer that scrolls with no further call.
   The clock's function `cell` (`widgets/clock/src/layout.rs`) matches every
-  `Font` by name, so the two new variants would stop it compiling. It gains
-  one arm for each, `Font::Unifont => (8, 16)` and `Font::Unscii8 => (8, 8)`,
-  the cell of an ASCII glyph in each, and nothing else of the clock changes:
-  it still chooses only fonts 1 and 2, states 0.1, and keeps its manifest,
-  its tests and its golden frames *(agent's call: explicit arms keep the
-  match exhaustive, so a later font is again a compile error there, where a
-  wildcard arm or `#[non_exhaustive]` would hide it)*.
+  `Font` by name, so the two new variants would stop it compiling. Its arm
+  `Font::Spleen8x16 => (8, 16)` becomes
+  `Font::Spleen8x16 | Font::Unifont => (8, 16)`, and it gains the arm
+  `Font::Unscii8 => (8, 8)`: each new font has the cell of its ASCII glyphs.
+  A separate arm for Unifont would have the body of the one for font 2, which
+  `clippy::match_same_arms` refuses under the lints of `sdk/rust/check.sh`.
+  Nothing else of the clock changes: it still chooses only fonts 1 and 2,
+  states 0.1, and keeps its manifest, its tests and its golden frames
+  *(agent's call: patterns that name every font keep the match exhaustive, so
+  a later font is again a compile error there, where a wildcard arm or
+  `#[non_exhaustive]` would hide it)*.
 - AC-10. **The other two hosts are left alone.** A scene's `abi` is `"0.1"`
   or `"0.2"`, the lowest version a host needs to run it, and a host refuses a
   scene of a later version. In the suite it equals the highest version its
@@ -317,8 +321,8 @@ pixel. The table takes 0.2.
   `sdk/rust/test-host/tests/scene.rs` (a 0.2 scene refused).
 - `sdk/rust/panelator-widget/`: AC-9. `sdk/rust/README.md`,
   `sdk/rust/build-widgets.sh` and `sdk/rust/check.sh`: the two modules.
-- `widgets/clock/src/layout.rs`: the two arms of `cell` (AC-9), and nothing
-  else of that crate.
+- `widgets/clock/src/layout.rs`: the change to the match in `cell` (AC-9),
+  and nothing else of that crate.
 - `widgets/conf-text/` and `widgets/conf-motion/` (new), with `Cargo.toml`
   and `Cargo.lock` at the repository root.
 - `backend/crates/wire/src/canonical.rs`: its test `conformance_scene_configs`
@@ -342,8 +346,8 @@ pixel. The table takes 0.2.
   board's version (AC-10).
 
 Nothing else changes in firmware/, web/, tools/ or the existing crates of
-widgets/. The searches for the clock's tests find none that the two arms
-change: widgets/clock/tests/scenes.rs and the tests in layout.rs use fonts 1
+widgets/. The searches for the clock's tests find none that the change to
+`cell` affects: widgets/clock/tests/scenes.rs and the tests in layout.rs use fonts 1
 and 2 only.
 
 ## 6. Verification
@@ -368,8 +372,9 @@ and 2 only.
   AC-13.
 - The review reads the list of changed files and finds no golden file of an
   existing scene in it and none of the four lists AC-10 names, and finds that
-  the diff's only change under widgets/clock/ is the two arms of AC-9 in
-  `cell`. The clock's own tests, unchanged, run in `sdk/rust/check.sh`.
+  the diff's only change under widgets/clock/ is in the match of `cell`, as
+  AC-9 writes it: `Font::Unifont` joined to the pattern of the arm for
+  `Font::Spleen8x16`, and the new arm for `Font::Unscii8`. The clock's own tests, unchanged, run in `sdk/rust/check.sh`.
 - The review reads `sdk/conformance/fonts/LICENSE-unscii` and finds the
   statement AC-3 quotes, and product spec 3.3 and the entry R3.Q3 as section 5
   says.
