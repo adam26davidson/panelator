@@ -9,7 +9,8 @@ AC-1, AC-2, AC-6, AC-7, AC-11, AC-12, AC-13, AC-14 and AC-16,
 carry marks. The three are built (issues #430, #435 and #431 closed), so the
 marks are plain and this spec's build carries out the amended text. The
 issue's title and text name truffle-shuffle; the maintainer's answer recorded
-in AC-3 replaces it, and product spec 3.3 says so from this PR on.
+in AC-3 replaces it, and product spec 3.3 says so once this spec is built
+(section 5).
 Class: product. Domain: widget.
 Parent: docs/designs/product-v0-build.md
 Derives from: [product spec](../../docs/product-spec.md) 3.2 (host
@@ -20,8 +21,8 @@ R3.Q1 (retained layers plus host animations) and R3.Q3 (fonts);
 
 ## 1. Goal
 
-A widget can draw text in any of the three host fonts the product spec
-names, and can ask the host to scroll or fade its layer, after which the
+A widget can draw text in any of three host fonts, Spleen, Unifont and the
+replacement for truffle-shuffle (AC-3), and can ask the host to scroll or fade its layer, after which the
 compositor moves it in every frame and the widget is not called. The ABI
 document fixes the exact pixels of both at every tick, the Rust SDK offers
 them, the Rust test host implements them, and scenes with golden frames in
@@ -304,6 +305,15 @@ pixel. The table takes 0.2.
   reads every scene and gains the new placements' expected text (AC-12).
 - `web/simulator/src/abi.test.ts`: the rows up to the engine's version
   (AC-10).
+- `docs/product-spec.md` (sensitive path): the Fonts paragraph of section
+  3.3 reads "Fonts: host-provided Spleen, Unifont and a compact display font
+  whose licence allows redistribution and modification in this public
+  repository, in place of truffle-shuffle, whose licence forbids
+  redistributing it as a font (maintainer answer, question #7885949179). That
+  font is Unscii-8 *(agent's call, spec 347 AC-3)*. Uploadable bitmap fonts
+  as board assets later. Widgets may draw raw pixels for their own glyphs.",
+  with "spec 347 AC-3" linking to this spec. The answer is what changes this
+  maintainer decision (AC-3).
 - `docs/design-tree.md` (sensitive path): the decision of entry R3.Q3 names
   Unscii-8 in place of truffle-shuffle, with the mark
   `(maintainer answer, question #7885949179)`. The entry is a recorded
@@ -330,7 +340,8 @@ widgets/.
 - The review reads the list of changed files and finds no golden file of an
   existing scene in it and none of the four lists AC-10 names.
 - The review reads `sdk/conformance/fonts/LICENSE-unscii` and finds the
-  statement AC-3 quotes, and the entry R3.Q3 as section 5 says.
+  statement AC-3 quotes, and product spec 3.3 and the entry R3.Q3 as section 5
+  says.
 - The implement stage opens the new PNGs and describes in the pull request
   what each shows.
 
