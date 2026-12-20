@@ -94,6 +94,8 @@ is the number of distinct issues among those claims and the running chains.
 
 ## 4. Interfaces and files
 
+> Amended by [346-verify-and-merge-without-running-slots](../346-verify-and-merge-without-running-slots/spec.md) AC-4: bounded verify and merge steps do not need a free running slot, while their claims remain held against new claims.
+
 - `tools/scheduler/src/service/loop.ts`: in `tick`, the free-slot count used
   for resumes (spec 006 AC-15) and for the shortlist's `ranked.slice(0,
   free)` is `slots` minus the held count defined in section 3 (claims on
