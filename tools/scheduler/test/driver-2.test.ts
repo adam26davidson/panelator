@@ -29,6 +29,9 @@ vi.mock("../src/chain/machine.ts", async (importOriginal) => {
 });
 const lastEvent = () => vi.mocked(transition).mock.lastCall![1];
 
+/** Spec 334 AC-1's guidance, written out here so the test does not follow the code. */
+const CONFLICT_GUIDANCE_334 = "The scheduler's attempt to bring origin/main in stopped on this conflict and pushed nothing. Resolving it means pushing a new head that contains origin/main: merge origin/main into this branch, resolve the conflicts in the merge commit, and push with a plain `git push`. Do not rebase, whether or not the branch already holds a merge of main: a rebased head does not build on the pull request's head, so a plain push of it is rejected, and a force-push is forbidden. Returning the head you started from does not end the conflict: the conflict fix runs again.";
+
 describe("driveChain", () => {
   it("runs a full chain to done, applying labels and recording a merge (AC-1, AC-3, AC-14)", async () => {
     const { deps, claim, gh, adapter, paths, sha } = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
@@ -168,11 +171,18 @@ describe("driveChain", () => {
     expect(readFileSync(join(paths.root, "merges.jsonl"), "utf8")).toContain('"pr":9');
   }, 60_000);
 
-  it("runs one fix after a rebase conflict without rebasing again, and reaches verify (C1, AC-16)", async () => {
-    // The fix resolves the conflict by merging main; the next review runs on that head without a rebase (spec 024).
-    let wtPath = "";
-    const resolve = (run: StageRun) => { mergeMainResolved(run.worktree); return { head_sha: head(run.worktree), addressed: [] }; };
-    const { deps, claim, adapter, paths, sha } = await setup(() => ({ fix: [resolve], review: [approve] }), (sha) => ghRoutes(sha, { prs: { 9: { head: () => head(wtPath) } } }), (pair, wt) => { wtPath = wt; conflicting(pair, wt); });
+  it("runs one fix after a rebase conflict without rebasing again, and reaches verify (C1, AC-16; spec 334 AC-3)", async () => {
+    // The fix resolves the conflict by merging main and pushes plainly; the next review runs on that head (spec 024).
+    let originPath = "";
+    const remoteHead = () => git(originPath, "rev-parse", "refs/heads/issue-7").trim();
+    const resolve = (run: StageRun) => { mergeMainResolved(run.worktree); git(run.worktree, "push", "-q", "origin", "HEAD"); return { head_sha: head(run.worktree), addressed: [] }; };
+    const { deps, claim, adapter, paths, sha } = await setup(() => ({ fix: [resolve], review: [approve] }), (sha) => ghRoutes(sha, { prs: { 9: { head: remoteHead } } }), (pair, wt) => {
+      originPath = pair.origin;
+      conflicting(pair, wt);
+      git(wt, "push", "-q", "-u", "origin", "issue-7");
+    });
+    expect(remoteHead()).toBe(sha);
+    expect(git(originPath, "rev-list", "--merges", "--count", `main..${sha}`).trim()).toBe("0");
     const atReview: Claim = { ...claim, state: { ...claim.state, stage: "review", plan: plan as never, pr: { number: 9, head_sha: sha } } };
     let r = await step(deps, atReview);
     expect(r.claim.state.stage).toBe("fix");
@@ -184,12 +194,16 @@ describe("driveChain", () => {
     expect(r.claim.state.fixes).toBe(0);
     expect(r.claim.state.conflictRounds).toBe(1);
     const fixed = head(claim.worktree);
+    expect(remoteHead()).toBe(fixed);
+    expect(git(originPath, "rev-list", "--parents", "-n", "1", fixed).trim().split(" ")).toEqual([fixed, sha, git(originPath, "rev-parse", "main").trim()]);
     expect(r.claim.state.pr?.head_sha).toBe(fixed);
     expect((await steps(deps, r.claim, 2)).state.stage).toBe("merge");
     expect(head(claim.worktree)).toBe(fixed);
+    expect(adapter.ran).toEqual(["fix:claude-sonnet-5-5", "review:claude-opus-5-5"]);
     const fixRun = readdirSync(paths.runs).find((d) => d.startsWith("7-fix-"))!;
     const input = JSON.parse(readFileSync(join(paths.runs, fixRun, "input.json"), "utf8"));
     expect(input.fix_input).toMatch(/^Bring this branch up to date with origin\/main and resolve the conflicts before addressing the items below\.\norigin\/main conflicts with this branch:/);
+    expect(input.fix_input.endsWith(`\n\n${CONFLICT_GUIDANCE_334}`)).toBe(true);
   }, 60_000);
 
   it("starts plan from origin/main even when the worktree carries a stray commit (C1)", async () => {
