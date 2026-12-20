@@ -1,6 +1,6 @@
 # panelator-widget
 
-The Rust SDK for panelator widgets, on [widget ABI 0.1](../../../docs/widget-abi.md). `no_std`,
+The Rust SDK for panelator widgets, on [widget ABI 0.2](../../../docs/widget-abi.md). `no_std`,
 no allocator, no dependencies. A widget crate built on it contains no `unsafe` and no `extern`
 block: the SDK holds the imports and `widget!` emits the exports and the panic handler.
 
@@ -39,8 +39,24 @@ impl Widget for Hello {
 panelator_widget::widget!(Hello);
 ```
 
+**ABI versions.** A widget states 0.1 unless it sets `const ABI: Abi = Abi::V0_2;` in its `Widget`
+impl. Version 0.2 adds `Font::Unifont` and `Font::Unscii8`, `layer::set_content_size(w, h)`,
+`layer::scroll(vx, vy)` and `layer::fade(level, ticks)`; each needs `Abi::V0_2`, and a host serves a
+module the version it states. The host scrolls and fades the layer's content in every frame with no
+widget call, so a line wider than its layer scrolls with no further call:
+
+```rust
+const ABI: Abi = Abi::V0_2;
+// in init(), the layer is 128 by 16:
+layer::set_content_size(256, 16).ok(); // a content twice as wide, cleared, scroll 0
+draw::text(Font::Unifont, 0, 0, "A line wider than the layer, ", Color::WHITE);
+layer::scroll(-30, 0); // 30 pixels a second to the left; it wraps at the content's edge
+layer::fade(0, 90); // and fades out over 1.5 s
+```
+
 Config is read as bytes and looked up by key: `config::read(&mut buf)` fills `buf`, then
-`config::str(&buf[..n], "text", &mut out)`, `config::i64(doc, key)` and `config::bool(doc, key)`.
+`config::str(&buf[..n], "text", &mut out)`, `config::i64(doc, key)` and `config::bool(doc, key)`, `config::ints(doc, key, &mut out)` (an array of integers) and
+`config::pairs(doc, key, &mut out)` (an array of integer pairs).
 Images are blitted by name (`image::blit`); the module never holds the bytes.
 
 `SIZE` is the declared size; a placement's layer may have any size the widget's manifest allows,

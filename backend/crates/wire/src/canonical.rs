@@ -190,7 +190,32 @@ mod tests {
                 panic!("no expected text for the clock placement {other:?}: add it to this test")
             }
         };
+        // The ABI 0.2 modules: keyed by scene file and index, in the canonical order of the members.
+        let conf = |scene: &str, index: usize| match (scene, index) {
+            ("conf-fonts.json", 0) => "{\"font\":3,\"text\":\"Grüße かな 東京\"}",
+            ("conf-fonts.json", 1) => "{\"font\":3,\"text\":\"[\\t] [\u{301}] [\u{1f600}]\"}",
+            ("conf-fonts.json", 2) => "{\"font\":4,\"text\":\"Abc 123 → ╔═╗\"}",
+            ("conf-fonts.json", 3) => "{\"font\":2,\"text\":\"Grüße かな 東京\"}",
+            ("conf-scroll.json", 0) => {
+                "{\"content\":[160,18],\"scroll\":[-30,0],\"text\":\"Grüße, 東京 12:34\"}"
+            }
+            ("conf-scroll.json", 1) => {
+                "{\"content\":[60,64],\"scroll\":[0,-7],\"text\":\"上り 7\"}"
+            }
+            ("conf-scroll.json", 2) => {
+                "{\"scroll\":[20,10],\"scroll_at_60\":[-20,-10],\"text\":\"↘ ↖\"}"
+            }
+            ("conf-fade.json", 1) => {
+                "{\"fade\":[[0,45]],\"fade_at_60\":[[255,30]],\"text\":\"out 45, in 30\"}"
+            }
+            ("conf-fade.json", 2) => "{\"fade\":[[0,0],[255,90]],\"text\":\"in 90 at 128\"}",
+            ("conf-fade.json", 3) => {
+                "{\"content\":[160,18],\"fade\":[[0,90]],\"scroll\":[-30,0],\"text\":\"Grüße, 東京 12:34\"}"
+            }
+            other => panic!("no expected text for the placement {other:?}: add it to this test"),
+        };
         let expected = |scene: &str, index: usize, module: &str| match module {
+            "conf-text" | "conf-motion" => conf(scene, index),
             "spike-clock" | "spike-image" => "{}",
             "spike-scroll" => r#"{"text":"panelator 60 Hz"}"#,
             "clock" => clock(scene, index),
@@ -219,7 +244,7 @@ mod tests {
                 seen += 1;
             }
         }
-        assert!(seen >= 18, "read {seen} placements");
+        assert!(seen >= 29, "read {seen} placements");
     }
 
     /// RFC 8785 section 3.2.3: sorting by UTF-16 code units.

@@ -411,7 +411,11 @@ mod tests {
         assert_eq!(pairs(doc, "f", &mut p), Some(2));
         assert_eq!(&p[..2], [[0, 45], [255, 30]]);
         assert_eq!(pairs(doc, "e", &mut p), Some(0));
-        assert_eq!(pairs(doc, "q", &mut p), None, "an element that is not a pair");
+        assert_eq!(
+            pairs(doc, "q", &mut p),
+            None,
+            "an element that is not a pair"
+        );
         assert_eq!(pairs(doc, "c", &mut p), None, "integers are not pairs");
         assert_eq!(pairs(doc, "zz", &mut p), None);
         let mut one = [[0i64; 2]; 1];

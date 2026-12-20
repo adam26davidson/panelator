@@ -172,7 +172,10 @@ fn the_scroll_moves_in_both_directions_wraps_and_clamps() {
     assert_eq!(scroll_at(60, 0, 120, 64, 32), (120 % 64, 0));
     // clamped to 4096: 4096 pixels in 60 ticks, which is 0 modulo 64
     assert_eq!(scroll_at(1_000_000, 0, 1, 64, 32), (4096 / 60 % 64, 0));
-    assert_eq!(scroll_at(i32::MAX, i32::MIN, 61, 64, 32), ((4096 * 61 / 60) % 64, 32 - (4096 * 61 / 60) % 32));
+    assert_eq!(
+        scroll_at(i32::MAX, i32::MIN, 61, 64, 32),
+        ((4096 * 61 / 60) % 64, 32 - (4096 * 61 / 60) % 32)
+    );
 }
 
 #[test]
@@ -188,7 +191,11 @@ fn a_change_of_speed_starts_from_the_position_it_had() {
     assert_eq!(marker_at(&i, 15), (5, 0));
     assert_eq!(marker_at(&i, 20), (0, 0));
     // (0, 0) stops it where it is
-    let mut j = instance(&module(1, &init, "(call $layer_scroll (i32.const 0) (i32.const 0))"), 64, 32);
+    let mut j = instance(
+        &module(1, &init, "(call $layer_scroll (i32.const 0) (i32.const 0))"),
+        64,
+        32,
+    );
     j.init(0, 0).unwrap();
     j.update(10, 0, 0).unwrap();
     assert_eq!(marker_at(&j, 500), (10, 0));
@@ -221,9 +228,16 @@ fn a_repeated_call_changes_nothing_and_each_axis_keeps_its_own_anchor() {
 
 #[test]
 fn the_fade_follows_the_levels_of_the_document() {
-    let mut i = instance(&module(1, "(call $layer_fade (i32.const 0) (i32.const 45))", ""), 8, 8);
+    let mut i = instance(
+        &module(1, "(call $layer_fade (i32.const 0) (i32.const 45))", ""),
+        8,
+        8,
+    );
     i.init(0, 0).unwrap();
-    let got: Vec<u32> = [0, 1, 22, 44, 45, 46, 1000].iter().map(|t| level(&i, *t)).collect();
+    let got: Vec<u32> = [0, 1, 22, 44, 45, 46, 1000]
+        .iter()
+        .map(|t| level(&i, *t))
+        .collect();
     assert_eq!(got, [255, 250, 131, 6, 0, 0, 0]);
 }
 
@@ -235,15 +249,27 @@ fn the_fade_clamps_and_a_duration_of_zero_or_less_is_at_once() {
         i.init(0, 0).unwrap();
         assert_eq!(level(&i, 100), want, "fade({level_arg}, {ticks})");
     }
-    let mut i = instance(&module(1, "(call $layer_fade (i32.const -5) (i32.const 4))", ""), 8, 8);
+    let mut i = instance(
+        &module(1, "(call $layer_fade (i32.const -5) (i32.const 4))", ""),
+        8,
+        8,
+    );
     i.init(0, 0).unwrap();
-    assert_eq!(level(&i, 2), 255 - 255 * 2 / 4, "clamped to 0 before the interpolation");
+    assert_eq!(
+        level(&i, 2),
+        255 - 255 * 2 / 4,
+        "clamped to 0 before the interpolation"
+    );
 }
 
 #[test]
 fn a_fade_begun_during_another_starts_from_its_current_level() {
     let update = "(call $layer_fade (i32.const 255) (i32.const 30))";
-    let mut i = instance(&module(1, "(call $layer_fade (i32.const 0) (i32.const 45))", update), 8, 8);
+    let mut i = instance(
+        &module(1, "(call $layer_fade (i32.const 0) (i32.const 45))", update),
+        8,
+        8,
+    );
     i.init(0, 0).unwrap();
     i.update(22, 0, 0).unwrap();
     assert_eq!(level(&i, 22), 131);
@@ -282,7 +308,11 @@ fn a_module_of_rate_zero_is_called_once_and_its_frames_follow_the_scroll_and_the
     let (scene, bytes) = scene(0, &init, "", 255, "[0, 1, 2, 60, 89, 90, 600]");
     let r = run(&scene, &mut |_| Ok(bytes.clone()), 10_000_000);
     assert!(r.error.is_none(), "{:?}", r.error);
-    assert_eq!(r.calls.iter().filter(|c| c.tick.is_some()).count(), 1, "one update");
+    assert_eq!(
+        r.calls.iter().filter(|c| c.tick.is_some()).count(),
+        1,
+        "one update"
+    );
     let frame = |t: u64| &r.frames.iter().find(|f| f.0 == t).unwrap().1;
     let px = |t: u64, x: usize| {
         let at = x * 3;
@@ -316,8 +346,14 @@ fn a_module_that_states_0_1_cannot_import_a_function_of_0_2() {
         ..Wat::default()
     };
     let e = common::err(&w);
-    assert!(e.contains("layer_scroll") && e.contains("0.2") && e.contains("0.1"), "{e}");
-    for (name, sig) in [("layer_content", "(param i32 i32) (result i32)"), ("layer_fade", "(param i32 i32)")] {
+    assert!(
+        e.contains("layer_scroll") && e.contains("0.2") && e.contains("0.1"),
+        "{e}"
+    );
+    for (name, sig) in [
+        ("layer_content", "(param i32 i32) (result i32)"),
+        ("layer_fade", "(param i32 i32)"),
+    ] {
         let w = Wat {
             version: 1,
             imports: format!(r#"(import "panelator" "{name}" (func {sig}))"#),
@@ -368,13 +404,25 @@ fn font_probe(version: i32, font: i32) -> Instance {
 fn fonts_3_and_4_are_unknown_to_a_module_that_states_0_1_and_known_to_one_that_states_0_2() {
     for font in [3, 4] {
         let old = font_probe(1, font);
-        assert_eq!(old.layer().get(30, 0), Some(u32::MAX), "draw_text returns -1");
-        assert_eq!(old.layer().get(31, 0), Some(u32::MAX), "text_width returns -1");
-        assert_eq!(old.layer().get(29, 0), Some(u32::MAX), "font_height returns -1");
+        assert_eq!(
+            old.layer().get(30, 0),
+            Some(u32::MAX),
+            "draw_text returns -1"
+        );
+        assert_eq!(
+            old.layer().get(31, 0),
+            Some(u32::MAX),
+            "text_width returns -1"
+        );
+        assert_eq!(
+            old.layer().get(29, 0),
+            Some(u32::MAX),
+            "font_height returns -1"
+        );
         let drawn = old.layer().pixels.iter().filter(|p| **p != 0).count();
         assert_eq!(drawn, 3, "nothing but the three results");
         let new = font_probe(2, font);
-        assert_eq!(new.layer().get(30, 0), Some(if font == 3 { 16 } else { 16 }));
+        assert_eq!(new.layer().get(30, 0), Some(16));
         assert_eq!(new.layer().get(29, 0), Some(if font == 3 { 16 } else { 8 }));
         assert!(new.layer().pixels.iter().filter(|p| **p != 0).count() > 3);
     }

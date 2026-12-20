@@ -372,7 +372,10 @@ fn the_document_the_host_and_the_sdk_name_the_same_imports_with_the_same_signatu
         .iter()
         .map(|f| (f.name.to_string(), signature(f)))
         .collect();
-    let mut since: Vec<(String, u32)> = IMPORTS.iter().map(|f| (f.name.to_string(), f.since)).collect();
+    let mut since: Vec<(String, u32)> = IMPORTS
+        .iter()
+        .map(|f| (f.name.to_string(), f.since))
+        .collect();
     let doc_rows = doc_import_signatures();
     assert_eq!(doc_rows.len(), 19);
     assert_eq!(doc_rows.iter().filter(|r| r.2 == 1).count(), 16);
@@ -388,7 +391,10 @@ fn the_document_the_host_and_the_sdk_name_the_same_imports_with_the_same_signatu
     doc_since.sort();
     assert_eq!(doc, host, "document against host");
     assert_eq!(sdk, host, "SDK against host");
-    assert_eq!(doc_since, since, "the Since column against the host's table");
+    assert_eq!(
+        doc_since, since,
+        "the Since column against the host's table"
+    );
     // The functions the host registers are exactly that list.
     let engine = wasmi::Engine::default();
     let mut linker = wasmi::Linker::<panelator_test_host::host::State>::new(&engine);

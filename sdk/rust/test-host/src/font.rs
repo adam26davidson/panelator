@@ -119,16 +119,16 @@ impl Font {
                 continue;
             };
             let bits = bits.trim();
-            let width = match bits.len() {
-                16 => 8,
-                32 => 16,
+            let (width, per_row) = match bits.len() {
+                16 => (8, 1),
+                32 => (16, 2),
                 _ => continue,
             };
             let (Ok(code), Ok(bytes)) = (u32::from_str_radix(code.trim(), 16), decode_hex(bits))
             else {
                 continue;
             };
-            let rows = bytes.chunks(width as usize / 8).map(<[u8]>::to_vec).collect();
+            let rows = bytes.chunks(per_row).map(<[u8]>::to_vec).collect();
             glyphs.insert(
                 code,
                 Glyph {

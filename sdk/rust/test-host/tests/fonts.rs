@@ -14,14 +14,19 @@ fn sha(name: &str) -> String {
     let bytes = std::fs::read(fonts_dir().join(name)).unwrap();
     Sha256::digest(&bytes)
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+        .fold(String::new(), |mut hex, b| {
+            use std::fmt::Write;
+            write!(hex, "{b:02x}").unwrap();
+            hex
+        })
 }
 
 #[test]
 fn the_font_files_are_the_ones_the_spec_names() {
     assert_eq!(
-        std::fs::metadata(fonts_dir().join("unifont-18.0.02.bdf.gz")).unwrap().len(),
+        std::fs::metadata(fonts_dir().join("unifont-18.0.02.bdf.gz"))
+            .unwrap()
+            .len(),
         1_259_280
     );
     assert_eq!(
@@ -33,7 +38,9 @@ fn the_font_files_are_the_ones_the_spec_names() {
         "869692af094c57fb7258c57fe26820c759319603321d0ffeb278de3651763ded"
     );
     assert_eq!(
-        std::fs::metadata(fonts_dir().join("unscii-8.hex")).unwrap().len(),
+        std::fs::metadata(fonts_dir().join("unscii-8.hex"))
+            .unwrap()
+            .len(),
         73_409
     );
     assert_eq!(
@@ -60,7 +67,11 @@ fn unifont_has_57086_glyphs_without_a_gap_in_the_basic_multilingual_plane() {
     for c in (0..=0xD7FF).chain(0xF900..=0xFFFD) {
         assert!(have.contains(&c), "U+{c:04X}");
     }
-    assert!(!have.iter().any(|c| *c > 0xFFFD || (0xD800..0xF900).contains(c)));
+    assert!(
+        !have
+            .iter()
+            .any(|c| *c > 0xFFFD || (0xD800..0xF900).contains(c))
+    );
 }
 
 #[test]
@@ -73,7 +84,10 @@ fn unifont_widths() {
     assert_eq!(text_width(f, "\u{1F600}".as_bytes()), 16);
     assert_eq!(text_width(f, &[0xFF]), 16);
     let mut set = 0;
-    assert_eq!(draw_text(f, 0, 0, "\u{1F600}".as_bytes(), |_, _| set += 1), 16);
+    assert_eq!(
+        draw_text(f, 0, 0, "\u{1F600}".as_bytes(), |_, _| set += 1),
+        16
+    );
     assert_eq!(set, 0);
 }
 
@@ -83,7 +97,11 @@ fn unscii_has_3191_glyphs_and_the_widths_of_the_spec() {
     assert_eq!(f.glyph_count(), 3191);
     assert_eq!((f.height, f.box_width), (8, 8));
     assert_eq!(text_width(f, b"panelator 60 Hz"), 120);
-    assert_eq!(text_width(f, "Grüße, 東京 12:34".as_bytes()), 120, "the Han characters advance 8");
+    assert_eq!(
+        text_width(f, "Grüße, 東京 12:34".as_bytes()),
+        120,
+        "the Han characters advance 8"
+    );
     assert_eq!(text_width(f, &[0xC0]), 8, "a byte that is not well-formed");
 }
 
@@ -100,7 +118,9 @@ fn hex_rows(code: u32) -> (usize, Vec<Vec<bool>>) {
     let rows = (0..8)
         .map(|r| {
             let v = u32::from_str_radix(&bits[r * digits..(r + 1) * digits], 16).unwrap();
-            (0..width).map(|c| v & (1 << (width - 1 - c)) != 0).collect()
+            (0..width)
+                .map(|c| v & (1 << (width - 1 - c)) != 0)
+                .collect()
         })
         .collect();
     (width, rows)
@@ -130,7 +150,9 @@ fn unscii_glyphs_are_drawn_top_left_at_the_pen_in_both_widths() {
                 row.iter()
                     .enumerate()
                     .filter(|(_, b)| **b)
-                    .map(move |(c, _)| (5 + i64::try_from(c).unwrap(), 3 + i64::try_from(r).unwrap()))
+                    .map(move |(c, _)| {
+                        (5 + i64::try_from(c).unwrap(), 3 + i64::try_from(r).unwrap())
+                    })
             })
             .collect();
         assert_eq!(got, want, "U+{code:04X}");
@@ -139,7 +161,9 @@ fn unscii_glyphs_are_drawn_top_left_at_the_pen_in_both_widths() {
 
 #[test]
 fn a_hex_line_that_is_not_well_formed_has_no_glyph() {
-    let f = Font::parse_hex("0041:0000000000000000\n0042:00\n0043:zz00000000000000\nnonsense\n0044:00000000000000000000000000000000\n");
+    let f = Font::parse_hex(
+        "0041:0000000000000000\n0042:00\n0043:zz00000000000000\nnonsense\n0044:00000000000000000000000000000000\n",
+    );
     assert_eq!(f.glyph_count(), 2);
     assert_eq!(text_width(&f, b"ABCD"), 8 + 8 + 8 + 16);
 }
@@ -147,8 +171,8 @@ fn a_hex_line_that_is_not_well_formed_has_no_glyph() {
 #[test]
 fn unifont_is_parsed_at_most_once() {
     let before = font::unifont_parses();
-    let a = unifont() as *const Font;
-    let b = unifont() as *const Font;
+    let a = std::ptr::from_ref::<Font>(unifont());
+    let b = std::ptr::from_ref::<Font>(unifont());
     assert_eq!(a, b);
     assert!(font::unifont_parses() - before <= 1);
     assert_eq!(font::unifont_parses(), 1);

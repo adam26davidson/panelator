@@ -366,7 +366,7 @@ fn check_since(module: &Module, minor: u32, version: u32) -> Result<(), LoadErro
 
 /// Calls the declaration `name`, which takes no host state and calls no import.
 fn declare(
-    instance: &wasmi::Instance,
+    instance: wasmi::Instance,
     store: &mut Store<State>,
     fuel: u64,
     name: &str,
@@ -555,8 +555,12 @@ pub fn register(linker: &mut Linker<State>) -> Result<Vec<&'static str>, Error> 
     reg!("layer_content", |mut c: Caller<'_, State>,
                            width: i32,
                            height: i32|
-     -> i32 { c.data_mut().set_content(width, height) });
-    reg!("layer_scroll", |mut c: Caller<'_, State>, vx: i32, vy: i32| {
+     -> i32 {
+        c.data_mut().set_content(width, height)
+    });
+    reg!("layer_scroll", |mut c: Caller<'_, State>,
+                          vx: i32,
+                          vy: i32| {
         let st = c.data_mut();
         let (cw, ch, tick) = (st.layer.width, st.layer.height, st.tick);
         st.motion.scroll(vx, vy, cw, ch, tick);
@@ -583,11 +587,8 @@ impl State {
 
     /// `layer_content`: 0 and a cleared content, or -1 and no change.
     fn set_content(&mut self, width: i32, height: i32) -> i32 {
-        let side = |v: i32, min: usize| {
-            usize::try_from(v)
-                .ok()
-                .filter(|v| (min..=4096).contains(v))
-        };
+        let side =
+            |v: i32, min: usize| usize::try_from(v).ok().filter(|v| (min..=4096).contains(v));
         let (Some(w), Some(h)) = (side(width, self.layer_w), side(height, self.layer_h)) else {
             return -1;
         };
@@ -669,7 +670,7 @@ impl Instance {
         let instance = linker
             .instantiate_and_start(&mut store, &module)
             .map_err(|e| bad("instantiate", e.to_string()))?;
-        let version = declare(&instance, &mut store, setup.fuel, "pn_abi_version")?.cast_unsigned();
+        let version = declare(instance, &mut store, setup.fuel, "pn_abi_version")?.cast_unsigned();
         let (major, minor) = (version >> 16, version & 0xFFFF);
         if major != abi::MAJOR || minor > abi::MINOR {
             return Err(bad(
@@ -683,15 +684,15 @@ impl Instance {
         }
         check_since(&module, minor, version)?;
         store.data_mut().minor = minor;
-        let hz = declare(&instance, &mut store, setup.fuel, "pn_update_hz")?;
+        let hz = declare(instance, &mut store, setup.fuel, "pn_update_hz")?;
         if !(0..=60).contains(&hz) {
             return Err(bad(
                 "declaration",
                 format!("pn_update_hz returned {hz}, expected 0 to 60"),
             ));
         }
-        let width = declare(&instance, &mut store, setup.fuel, "pn_width")?;
-        let height = declare(&instance, &mut store, setup.fuel, "pn_height")?;
+        let width = declare(instance, &mut store, setup.fuel, "pn_width")?;
+        let height = declare(instance, &mut store, setup.fuel, "pn_height")?;
         for (name, v) in [("pn_width", width), ("pn_height", height)] {
             if !(1..=4096).contains(&v) {
                 return Err(bad(
