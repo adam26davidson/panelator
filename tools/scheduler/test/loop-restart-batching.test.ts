@@ -1,5 +1,5 @@
 // Spec 345 AC-10: the batched self-update against the real loop, and the real driver wherever a chain goes through stages.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { driveChain } from "../src/chain/driver.ts";
@@ -11,7 +11,7 @@ import { listClaims, writeClaim, type Claim } from "../src/state/claims.ts";
 import { writePaused } from "../src/state/paused.ts";
 import { approve, ghRoutes, plan, scriptedAdapter, type Scripted } from "./helpers/driver-harness.ts";
 import {
-  answeredRoutes, grantLog, noUpdate, readyClaim, record, routes, serviceRecords, settled, setup, updateMain, waitFor, withStanding, type Drive, type Harness,
+  answeredRoutes, grantLog, issue, noUpdate, readyClaim, record, routes, serviceRecords, settled, setup, updateMain, waitFor, withStanding, type Drive, type Harness,
 } from "./helpers/loop-harness.ts";
 import { git } from "./helpers/repo-pair.ts";
 
@@ -101,6 +101,18 @@ describe("batching with a stub drive", () => {
     expect(h.started).toEqual([-1]);
   }, 60_000);
 
+  it("grants no new claim when the deadline passes during the shortlist's reads (AC-2, AC-4)", async () => {
+    const h = await setup(routes([issue(1)]));
+    updateMain(h.deps);
+    const list = h.deps.gh.listOpenIssues.bind(h.deps.gh);
+    h.deps.gh.listOpenIssues = async () => { at(h, 6 * HOUR); return list(); };
+    const tick = await h.s.tick();
+    expect(tick.claimed).toEqual([]);
+    expect(await listClaims(h.paths)).toEqual([]);
+    expect(tick.restart?.phase).toBe("draining");
+    expect(h.started).toEqual([-1]);
+  }, 60_000);
+
   it("holds writing claims back without giving up their slot to them, and drains fully once the admitted writer ends (AC-4, AC-5)", async () => {
     const g = gated();
     const h = await setup(routes([]), 2, g.drive);
@@ -112,7 +124,11 @@ describe("batching with a stub drive", () => {
     // Ahead of the ready claim in listing order, and fenced: the one free slot goes past it.
     await claimAt(h, 5, { stage: "plan" });
     await claimAt(h, 8, { stage: "merge" });
+    // Older than the liveness window: a serving drain judges no claim stalled and marks when it began (AC-7).
+    await claimAt(h, 6, { stage: "fix" }, { last_activity_at: new Date(START).toISOString() });
     const tick = await h.s.tick();
+    expect(tick.released).toEqual([]);
+    expect(JSON.parse(readFileSync(h.paths.host, "utf8")).restart_pending_since).toBe(h.deps.now().toISOString());
     expect(tick.restart).toMatchObject({ phase: "serving-drain", reason: "deadline" });
     expect(tick.restartPending).toBe(false);
     expect(g.ran).toEqual(["7:implement", "8:merge"]);
