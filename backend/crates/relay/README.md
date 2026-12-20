@@ -202,3 +202,23 @@ until the peer's close, the end of the TCP connection or one second (`close_wait
   `timeout`, `too_big`, `text_frame`, `shutdown`, `factory_reset` (the stub sent one and closed), `auth_failed` (no valid `auth`), `error`.
 
 No event or log line contains a frame's content or the private key.
+
+## Assets (spec 349)
+
+A board whose `hello` lists the `assets` it holds is sent the frames of its applied screen that it
+lacks. *Held* is what the hello listed, with what the connection sent and without what it dropped.
+
+- **What is sent (AC-16).** When every applied frames' name is held, the config push alone, as
+  before. Otherwise each missing asset in the order the screen names them (`asset_begin`, then
+  `asset_chunk`s of at most 16384 bytes), then the config push; on connecting, `time` goes right
+  after `claimed`, before them. Held names the screen does not use go in one `asset_drop`: after the
+  push when held and missing bytes together are within 3500000, before the first begin otherwise.
+  Where no push is sent (no applied screen, another panel), no asset message is either.
+- **While sending (AC-17).** Between chunks the waiting pings, `time`, `factory_reset` and close are
+  written. At most 262144 bytes of an asset are held for a connection. A newer apply is read before
+  the next chunk: an asset it still names is finished, one it does not is abandoned. A failed read
+  reads the applied screen again, and closes with 1011 when it still names the asset.
+- **Results (AC-18).** An `asset_result` keeps the connection open. One other than `stored` is
+  logged, the name is no longer held and the asset goes again with the next push that needs it. A
+  result for a name the connection was not sent is ignored. A board whose `hello` has no `assets` is
+  sent no asset message.
