@@ -200,8 +200,12 @@ shape and the same errors (AC-4).
 
 - `pnpm test` from the repository root passes, and `pnpm -F
   @panelator/scheduler typecheck` is clean, with the tests of section 5.
-- `grep -rn "validateSchema\|SPEC_099_SCHEMAS\|extraAjv" tools/scheduler`
-  prints nothing.
+- Reading check (review): no match for `validateSchema`, `SPEC_099_SCHEMAS` or
+  `extraAjv` is under `tools/scheduler/src/` or `tools/scheduler/bin/`.
+  `tools/scheduler/test/` is excluded, because the absence test's own regex
+  names those identifiers. That AC-3 test, in
+  `tools/scheduler/test/schema.test.ts`, runs in CI and checks the catalogue
+  source; this reading check covers the wider source directories.
 - Removing one name's file from the directory list in `loadSchemas` (as a
   local experiment, not committed: for example filtering out
   `contacts.json`) makes AC-2's test fail; adding a second `new Ajv2020(`
