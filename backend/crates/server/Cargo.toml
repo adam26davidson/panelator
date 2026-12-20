@@ -29,6 +29,9 @@ hyper-util = { workspace = true }
 jiff = { workspace = true }
 jiff-tzdb = { workspace = true }
 jsonschema = { workspace = true }
+panelator-assets = { workspace = true }
+panelator-workers = { workspace = true }
+sha2 = { workspace = true }
 panelator-auth = { workspace = true }
 panelator-relay = { path = "../relay", version = "0.1.0" }
 panelator-screens = { path = "../screens", version = "0.1.0" }
@@ -48,6 +51,8 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+async-trait = "0.1.89"
+image = { workspace = true }
 ring = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

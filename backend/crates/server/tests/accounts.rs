@@ -491,6 +491,7 @@ async fn the_sweep_runs_at_start_and_deletes_what_expired(pool: PgPool) {
     let task = tokio::spawn(sweep_forever(
         backend.store.clone(),
         backend.relay.clone(),
+        backend.assets.clone(),
         Arc::new(move || *clock.0.lock().unwrap()),
         Duration::from_millis(50),
     ));

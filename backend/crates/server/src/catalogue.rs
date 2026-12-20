@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use panelator_wire::{Panel, Problem, ScreenConfig, WidgetManifest, check_placement_size};
+use panelator_wire::{
+    ImageAsset, Panel, Problem, ScreenConfig, WidgetManifest, check_placement_size,
+};
 use serde_json::Value;
 
 /// A widget's namespace, name and version.
@@ -13,6 +15,51 @@ type Key = (String, String, String);
 struct Entry {
     manifest: WidgetManifest,
     config: jsonschema::Validator,
+    /// The image properties of its `config_schema` (spec 349 AC-14).
+    images: Vec<String>,
+}
+
+/// An image a placement's config names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageRef {
+    /// The placement's index.
+    pub placement: usize,
+    /// The property of its config.
+    pub property: String,
+    /// The reference.
+    pub reference: ImageAsset,
+}
+
+impl ImageRef {
+    /// The JSON Pointer of the property in a screen write.
+    #[must_use]
+    pub fn pointer(&self) -> String {
+        pointer(self.placement, &self.property)
+    }
+}
+
+fn pointer(placement: usize, property: &str) -> String {
+    let token = property.replace('~', "~0").replace('/', "~1");
+    format!("/config/placements/{placement}/config/{token}")
+}
+
+/// The top-level properties of `schema` whose picker is `image-asset`; none deeper counts.
+fn image_properties(schema: &Value) -> Vec<String> {
+    schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, p)| p.get("x-picker").and_then(Value::as_str) == Some("image-asset"))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// The reference a config value is, if it is one.
+fn image_asset(value: &Value) -> Option<ImageAsset> {
+    let reference: ImageAsset = serde_json::from_value(value.clone()).ok()?;
+    // A struct would also read from an array.
+    (value.is_object() && reference.validate().is_ok()).then_some(reference)
 }
 
 /// The manifests the backend loaded at start; it never changes while the process runs.
@@ -87,7 +134,15 @@ impl Catalogue {
                     key.0, key.1, key.2
                 )));
             }
-            entries.insert(key, Entry { manifest, config });
+            let images = image_properties(&schema);
+            entries.insert(
+                key,
+                Entry {
+                    manifest,
+                    config,
+                    images,
+                },
+            );
         }
         Ok(Self { entries })
     }
@@ -96,6 +151,27 @@ impl Catalogue {
     #[must_use]
     pub fn manifests(&self) -> Vec<WidgetManifest> {
         self.entries.values().map(|e| e.manifest.clone()).collect()
+    }
+
+    /// The images a screen's config names, in the order of its placements; a value that is not a
+    /// reference is left out, being a problem of [`Catalogue::check`].
+    #[must_use]
+    pub fn images(&self, config: &ScreenConfig) -> Vec<ImageRef> {
+        let mut images = Vec::new();
+        for (i, placement) in config.placements.iter().enumerate() {
+            let w = &placement.widget;
+            let key = (w.namespace.clone(), w.name.clone(), w.version.clone());
+            for property in self.entries.get(&key).into_iter().flat_map(|e| &e.images) {
+                if let Some(reference) = placement.config.get(property).and_then(image_asset) {
+                    images.push(ImageRef {
+                        placement: i,
+                        property: property.clone(),
+                        reference,
+                    });
+                }
+            }
+        }
+        images
     }
 
     /// Every problem of a screen write (AC-16): the name, `ScreenConfig::validate`, the panel
@@ -152,6 +228,15 @@ impl Catalogue {
                         .into_iter()
                         .map(|p| Problem::new(format!("{at}{}", p.pointer), p.message)),
                 );
+            }
+            for property in &entry.images {
+                let value = placement.config.get(property).filter(|v| !v.is_null());
+                if value.is_some_and(|v| image_asset(v).is_none()) {
+                    problems.push(Problem::new(
+                        pointer(i, property),
+                        "must be an image: an asset id and, if any, a fit",
+                    ));
+                }
             }
             let value = Value::Object(placement.config.clone());
             for error in entry.config.iter_errors(&value) {

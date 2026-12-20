@@ -91,9 +91,8 @@ fn geometry(w: u32, h: u32, tw: u32, th: u32, fit: Fit) -> (Rect, Rect) {
 fn flatten(picture: &RgbaImage) -> RgbImage {
     RgbImage::from_fn(picture.width(), picture.height(), |x, y| {
         let [r, g, b, a] = picture.get_pixel(x, y).0;
-        let over = |c: u8| {
-            u8::try_from((u16::from(c) * u16::from(a) + 127) / 255).unwrap_or(u8::MAX)
-        };
+        let over =
+            |c: u8| u8::try_from((u16::from(c) * u16::from(a) + 127) / 255).unwrap_or(u8::MAX);
         Rgb([over(r), over(g), over(b)])
     })
 }

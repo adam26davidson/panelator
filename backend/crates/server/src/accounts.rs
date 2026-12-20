@@ -1,6 +1,7 @@
 //! The server's side of the auth crate's [`AccountStore`] (spec 231 AC-1): the trait over the
 //! screen store's accounts module, and the hourly sweep (AC-15).
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use panelator_auth::{
@@ -12,10 +13,12 @@ use panelator_screens::{AccountRow, Store, StoreError};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::assets::Assets;
+
 /// The screen store, as the auth crate sees it, with the relay that sends a deleted account's
 /// connected boards `factory_reset` (spec 232 AC-12).
 #[derive(Clone)]
-pub struct ServerStore(pub Store, pub Relay);
+pub struct ServerStore(pub Store, pub Relay, pub Arc<Assets>);
 
 fn failure(e: &StoreError) -> StoreFailure {
     if matches!(e, StoreError::Unavailable(_)) {
@@ -188,6 +191,7 @@ impl AccountStore for ServerStore {
         let Some(keys) = keys else {
             return Ok(false);
         };
+        self.2.delete_due().await;
         // After the commit: each connected board is sent `factory_reset` and closed; the others
         // get it when they next connect.
         for key in keys {
@@ -202,7 +206,13 @@ impl AccountStore for ServerStore {
 }
 
 /// Deletes what AC-15 says to delete, now and then every `every`, until dropped or aborted.
-pub async fn sweep_forever(store: Store, relay: Relay, clock: Clock, every: Duration) {
+pub async fn sweep_forever(
+    store: Store,
+    relay: Relay,
+    assets: Arc<Assets>,
+    clock: Clock,
+    every: Duration,
+) {
     loop {
         match store.sweep(clock(), &relay.connected_keys()).await {
             Ok(s) if s.sessions + s.links + s.attempts + s.boards + s.released_keys > 0 => {
@@ -218,6 +228,9 @@ pub async fn sweep_forever(store: Store, relay: Relay, clock: Clock, every: Dura
             Ok(_) => {}
             Err(e) => tracing::warn!("the sweep of sign-in records failed: {e}"),
         }
+        // Files due: those of swept boards, of writes that never finished and of deletes that
+        // failed (spec 349 AC-7).
+        assets.delete_due().await;
         tokio::time::sleep(every).await;
     }
 }

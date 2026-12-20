@@ -11,9 +11,7 @@ use std::time::Duration;
 mod accounts;
 mod assets;
 pub use accounts::{AccountRow, AttemptRow, LinkOutcome, SessionRow, Swept};
-pub use assets::{
-    Applied, AssetRow, FramesRow, MAX_ASSETS, MAX_LIBRARY_BYTES, NewAsset, Resolved,
-};
+pub use assets::{Applied, AssetRow, FramesRow, MAX_ASSETS, MAX_LIBRARY_BYTES, NewAsset, Resolved};
 
 use panelator_wire::{Panel, ScreenConfig};
 use sqlx::postgres::{PgPool, PgPoolOptions};

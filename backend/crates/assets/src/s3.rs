@@ -107,4 +107,3 @@ impl AssetStore for S3Store {
         }
     }
 }
-

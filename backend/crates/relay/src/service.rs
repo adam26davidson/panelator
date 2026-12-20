@@ -848,7 +848,11 @@ impl Writer {
             for asset in &applied.frames {
                 if !self.held.contains_key(&asset.name) {
                     total += u64::from(asset.bytes);
-                    if job.current.as_ref().is_none_or(|c| c.asset.name != asset.name) {
+                    if job
+                        .current
+                        .as_ref()
+                        .is_none_or(|c| c.asset.name != asset.name)
+                    {
                         job.queue.push_back(asset.clone());
                     }
                 }

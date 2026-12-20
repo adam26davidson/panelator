@@ -2,11 +2,11 @@
 //! one listener, on the screen store; `panelator-backend health` asks a running one for its health.
 //!
 //! The API is behind a session (spec 231): a person signs in with an emailed link, Google or GitHub.
-//! Boards belong to no account until the board identity child: every signed-in account can read and
-//! change every screen, and anyone who can reach the address can connect as any board.
+//! A board belongs to the account that claimed it (spec 232), with its screens and images.
 
 pub mod accounts;
 pub mod api;
+pub mod assets;
 mod board_store;
 pub mod catalogue;
 pub mod health;
@@ -23,10 +23,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use accounts::ServerStore;
+use assets::Assets;
 use clap::{Parser, Subcommand, ValueEnum};
+use panelator_assets::{AssetStore, FileStore, S3Config, S3Store};
 use panelator_auth::{Auth, AuthConfig, Providers};
 use panelator_relay::service::{Relay, RelayConfig};
 use panelator_screens::Store;
+use panelator_workers::Workers;
 use tracing_subscriber::filter::LevelFilter;
 
 pub use board_store::RelayStore;
@@ -94,6 +97,67 @@ pub struct ServeArgs {
     log_level: Level,
     #[command(flatten)]
     login: login::LoginArgs,
+    #[command(flatten)]
+    assets: AssetArgs,
+}
+
+/// Where images are stored (spec 349 AC-6).
+#[allow(clippy::struct_field_names)] // the fields are the options' names
+#[derive(clap::Args, Debug, Clone)]
+pub struct AssetArgs {
+    /// Store uploads and frames under this directory.
+    #[arg(long, env = "PANELATOR_ASSET_DIR")]
+    asset_dir: Option<String>,
+    /// Store them in this S3 bucket, with AWS's standard credentials.
+    #[arg(long, env = "PANELATOR_ASSET_S3_BUCKET")]
+    asset_s3_bucket: Option<String>,
+    /// The bucket's region.
+    #[arg(long, env = "PANELATOR_ASSET_S3_REGION")]
+    asset_s3_region: Option<String>,
+    /// Another S3 server.
+    #[arg(long, env = "PANELATOR_ASSET_S3_ENDPOINT")]
+    asset_s3_endpoint: Option<String>,
+}
+
+impl AssetArgs {
+    /// The store the options name, `None` when they name none.
+    fn store(self) -> Result<Option<Arc<dyn AssetStore>>, String> {
+        let given = |v: Option<String>| v.filter(|v| !v.is_empty());
+        let (dir, bucket) = (given(self.asset_dir), given(self.asset_s3_bucket));
+        let region = given(self.asset_s3_region);
+        let endpoint = given(self.asset_s3_endpoint);
+        if dir.is_some() && bucket.is_some() {
+            return Err("--asset-dir and --asset-s3-bucket: give one, not both".into());
+        }
+        if bucket.is_none() && (region.is_some() || endpoint.is_some()) {
+            let option = if region.is_some() {
+                "--asset-s3-region"
+            } else {
+                "--asset-s3-endpoint"
+            };
+            return Err(format!("{option} needs --asset-s3-bucket"));
+        }
+        if let Some(bucket) = bucket {
+            let Some(region) = region else {
+                return Err("--asset-s3-bucket needs --asset-s3-region".into());
+            };
+            let store = S3Store::new(S3Config {
+                bucket,
+                region,
+                endpoint,
+                keys: None,
+            })
+            .map_err(|e| format!("--asset-s3-bucket: {e}"))?;
+            return Ok(Some(Arc::new(store)));
+        }
+        match dir {
+            Some(dir) => {
+                let store = FileStore::new(dir).map_err(|e| format!("--asset-dir: {e}"))?;
+                Ok(Some(Arc::new(store)))
+            }
+            None => Ok(None),
+        }
+    }
 }
 
 /// The options of `health` (AC-5).
@@ -194,6 +258,13 @@ async fn serve(args: ServeArgs) -> ExitCode {
         },
         None => catalogue::Catalogue::default(),
     };
+    let files = match args.assets.store() {
+        Ok(files) => files,
+        Err(e) => return fail(&e),
+    };
+    if files.is_none() {
+        tracing::warn!("no --asset-dir or --asset-s3-bucket: images cannot be uploaded or applied");
+    }
     let store = match Store::connect(&args.database_url, DATABASE_WAIT).await {
         Ok(s) => s,
         Err(e) => return fail(&format!("the database did not answer: {e}")),
@@ -207,8 +278,9 @@ async fn serve(args: ServeArgs) -> ExitCode {
         .map(|o| o.trim().to_owned())
         .filter(|o| !o.is_empty())
         .collect();
+    let assets = Arc::new(Assets::new(store.clone(), files, Workers::default()));
     let relay = Relay::new(
-        Arc::new(RelayStore(store.clone())),
+        Arc::new(RelayStore(store.clone(), assets.clone())),
         RelayConfig {
             max_boards: usize::from(args.max_boards),
             ..RelayConfig::default()
@@ -234,7 +306,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         );
     }
     let auth = Auth::new(
-        ServerStore(store.clone(), relay.clone()),
+        ServerStore(store.clone(), relay.clone(), assets.clone()),
         login.mailer,
         AuthConfig {
             public_url: login.public_url,
@@ -248,6 +320,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
     let sweeper = tokio::spawn(accounts::sweep_forever(
         store.clone(),
         relay.clone(),
+        assets.clone(),
         clock.clone(),
         SWEEP_EVERY,
     ));
@@ -265,6 +338,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         store,
         relay: relay.clone(),
         catalogue: Arc::new(catalogue),
+        assets,
         allowed_origins: Arc::new(allowed),
         clock,
         claim_misses: Arc::default(),

@@ -174,7 +174,10 @@ fn check_delays(frames: u16, delays: &[u16], problems: &mut Problems) {
     }
     let all: Vec<u16> = delays.iter().copied().cycle().take(count).collect();
     if shortest_delays(&all).len() != delays.len() && count > 1 {
-        problems.push("/delays_ms", "must be the shortest list that repeats to the delays");
+        problems.push(
+            "/delays_ms",
+            "must be the shortest list that repeats to the delays",
+        );
     }
 }
 
@@ -183,12 +186,7 @@ fn check_side(at: &str, side: u16, problems: &mut Problems) {
 }
 
 fn check_frames(frames: u16, problems: &mut Problems) {
-    problems.range(
-        "/frames",
-        i64::from(frames),
-        1,
-        i64::from(MAX_ASSET_FRAMES),
-    );
+    problems.range("/frames", i64::from(frames), 1, i64::from(MAX_ASSET_FRAMES));
 }
 
 impl ImageFrames {
@@ -329,8 +327,7 @@ impl AssetBegin {
         check_side("/width", self.width, &mut problems);
         check_side("/height", self.height, &mut problems);
         check_frames(self.frames, &mut problems);
-        let product =
-            u64::from(self.width) * u64::from(self.height) * 3 * u64::from(self.frames);
+        let product = u64::from(self.width) * u64::from(self.height) * 3 * u64::from(self.frames);
         if u64::from(self.bytes) != product || self.bytes > MAX_ASSET_BYTES {
             problems.push(
                 "/bytes",
@@ -357,7 +354,10 @@ pub struct AssetChunk {
     /// Where these bytes start in the asset.
     pub offset: u32,
     /// 1 to 16384 bytes: a CBOR byte string in a message, canonical base64url in JSON.
-    #[serde(serialize_with = "serialize_data", deserialize_with = "deserialize_data")]
+    #[serde(
+        serialize_with = "serialize_data",
+        deserialize_with = "deserialize_data"
+    )]
     #[schemars(schema_with = "data_schema")]
     pub data: Vec<u8>,
 }
