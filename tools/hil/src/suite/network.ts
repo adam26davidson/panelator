@@ -229,6 +229,14 @@ function statusFaults(board: Board, w: Window): Fault[] {
   if (rose("rx_malformed") !== 0) faults.push({ text: `rx_malformed rose by ${rose("rx_malformed")}` });
   if (rose("rx_bytes") !== framed(down_size) * rose("rx")) faults.push({ text: `rx_bytes rose by ${rose("rx_bytes")}, not ${framed(down_size)} a frame` });
   if (rose("tx") < least(up_rate)) faults.push({ text: `tx rose by ${rose("tx")}, at least ${Math.ceil(least(up_rate))}`, rate: true });
+  // Spec 356 AC-4: a read takes only what has arrived, so no link slows it, and neither fault is a rate fault.
+  const missing = (["relay_send_us_max", "relay_read_us_max"] as const).filter((f) => first[f] === undefined || second[f] === undefined);
+  const slot = 1_000_000 / up_rate;
+  if (missing.length > 0) {
+    faults.push({ text: `the window's status lines lack ${missing.join(", ")}` });
+  } else if (second.relay_read_us_max! >= slot) {
+    faults.push({ text: `a read held the relay task for ${second.relay_read_us_max} us, less than ${slot} allowed` });
+  }
   return faults;
 }
 
