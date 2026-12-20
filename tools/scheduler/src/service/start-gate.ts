@@ -1,7 +1,8 @@
 import { outageBackoffS, transientCause } from "../chain/transient.ts";
 import type { Notifier } from "../notify/types.ts";
+import type { TelegramChannel } from "../telegram/channel.ts";
 import { isSpaceFailure, MIN_FREE_BYTES, MIN_FREE_INODES, statfsFreeSpace, underWriteFloor, type FreeSpace } from "../runner/host-space.ts";
-import { HOST_NOTICE_MS, type HostMonitor } from "./host.ts";
+import { HOST_NOTICE_MS, PROBE_TIMEOUT_MS, type HostMonitor } from "./host.ts";
 
 /** Spec 114 AC-6: what a start that waited reports once it can write. */
 export interface StartWaited { since: string; waited_ms: number; free_bytes: number; free_inodes: number | null }
@@ -86,6 +87,21 @@ export function unhandledRejectionHandler(log: (rec: Record<string, unknown>) =>
   return (reason) => {
     if (!isSpaceFailure(reason)) throw reason;
     log({ kind: "error", error: `unhandled: ${reason instanceof Error ? reason.message : String(reason)}` });
+  };
+}
+
+/**
+ * Spec 351 AC-3: the channel a waiting start sends through. A send Telegram does not answer in time fails, so the
+ * notifier keeps the notice in its outbox and the wait goes on. The abandoned request may still arrive, and the
+ * notice is then sent again.
+ */
+export function withSendDeadline<C extends Pick<TelegramChannel, "sendReply">>(channel: C, ms: number = PROBE_TIMEOUT_MS): C {
+  return {
+    ...channel,
+    sendReply: (...args: Parameters<TelegramChannel["sendReply"]>) => new Promise<number>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("send timed out")), ms);
+      void channel.sendReply(...args).then(resolve, reject).finally(() => clearTimeout(t));
+    }),
   };
 }
 

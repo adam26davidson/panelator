@@ -2,7 +2,7 @@
 import {readBoard} from '../src/firmware/board.ts';
 import {readReleases} from '../src/firmware/releases.ts';
 import {startTelegram,telegramCheck} from '../src/service/telegram-start.ts';
-import {startFailureExit,unhandledRejectionHandler,waitForGithub,waitForStateSpace} from '../src/service/start-gate.ts';
+import {startFailureExit,unhandledRejectionHandler,waitForGithub,waitForStateSpace,withSendDeadline} from '../src/service/start-gate.ts';
 import {telegramCredentials} from '../src/telegram/credentials.ts';
 import {TelegramClient} from '../src/telegram/client.ts';
 import {appendFindings,onFindingsQueued} from '../src/state/findings.ts';
@@ -348,7 +348,8 @@ if (servicePath) {
   startupSignal = abort.signal;
   try {
     // AC-3: the notice's channel does not wait for the poller; startTelegram below says when Telegram is off.
-    attachedTelegram = await startTelegram(cfg, credStore, () => {}).catch(() => null);
+    const channel = await startTelegram(cfg, credStore, () => {}).catch(() => null);
+    attachedTelegram = channel && withSendDeadline(channel);
     ({ token, botLogin } = await waitForGithub({ monitor: host, token: () => app.refreshTokenFile(paths), botLogin: () => app.botLogin(), notifier, write: (rec) => serviceLog.write(rec), signal: abort.signal }));
   } catch (e) {
     if (abort.signal.aborted) process.exit(0);

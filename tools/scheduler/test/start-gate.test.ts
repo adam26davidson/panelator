@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { notifierChain } from "../src/notify/chain.ts";
 import { HostMonitor, readHostState, writeHostState, type Paused } from "../src/service/host.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
-import { startFailureExit, unhandledRejectionHandler, waitForGithub, waitForStateSpace } from "../src/service/start-gate.ts";
+import { startFailureExit, unhandledRejectionHandler, waitForGithub, waitForStateSpace, withSendDeadline } from "../src/service/start-gate.ts";
 import type { FreeSpace } from "../src/runner/host-space.ts";
 
 const MIB = 2 ** 20;
@@ -112,6 +112,8 @@ describe("waitForGithub (spec 351)", () => {
     botLogin?: (n: number) => Error | null;
     send?: (at: number) => boolean;
     telegram?: boolean;
+    /** Telegram takes the request and does not answer it while this holds. */
+    hangs?: (at: number) => boolean;
     signal?: AbortSignal;
     onSleep?: (at: number) => void;
   }
@@ -128,7 +130,8 @@ describe("waitForGithub (spec 351)", () => {
     const calls: { op: string; at: number }[] = [];
     const sleeps: number[] = [];
     const now = () => new Date(clock.t);
-    const channel = { sendReply: async (text: string) => { if (opts.send && !opts.send(at())) throw new Error("connection failed"); sent.push({ at: at(), text }); return sent.length; } };
+    const raw = { sendReply: async (text: string) => { if (opts.hangs?.(at())) await new Promise(() => {}); if (opts.send && !opts.send(at())) throw new Error("connection failed"); sent.push({ at: at(), text }); return sent.length; } };
+    const channel = withSendDeadline(raw, 5);
     const notifier = notifierChain({ paths, telegram: () => (opts.telegram === false ? null : channel as never), now, log: (r) => log.push(r), hours: 24, repeatHours: 24 });
     const monitor = new HostMonitor({
       paths, now, write: (r) => log.push(r), notifier,
@@ -307,6 +310,25 @@ describe("waitForGithub (spec 351)", () => {
         expect(w.sent[0].at).toBeGreaterThan(2 * HOUR);
         expect(w.sent[0].at).toBeLessThan(4 * HOUR);
       } else expect(readFileSync(w.paths.telegramOutbox, "utf8")).toContain("startup resumes");
+    });
+
+    it.each([["an earlier queued notice (flush)", true], ["an empty outbox (the notice itself)", false]])("a send Telegram never answers, with %s, does not hold up the alarm or the probes", async (_n, earlier) => {
+      await seed(pause({ since: new Date(T0 - 3 * HOUR).toISOString() }));
+      if (earlier) writeFileSync(statePaths(root).telegramOutbox, JSON.stringify([{ identity: "7:chain_error:x", issue: 7, gate: "chain_error", label: "x", text: "earlier notice", queued_at: new Date(T0 - HOUR).toISOString(), repeats: 1 }]));
+      let saved: boolean | undefined;
+      const w = world({ host: downFor(HOUR / 4), hangs: (at) => at < HOUR / 8, onSleep: () => { saved ??= JSON.parse(readFileSync(statePaths(root).host, "utf8")).paused?.notified === true; } });
+      await w.run();
+      expect(saved).toBe(true);
+      expect(w.findings()).toHaveLength(1);
+      expect(w.events).toHaveLength(1);
+      expect(w.kinds("host-paused-notice")).toHaveLength(1);
+      expect(w.probes.length).toBeGreaterThan(1);
+      expect(w.calls.map((c) => c.op)).toEqual(["token", "bot-login"]);
+      // The outbox kept what was not answered and sent it, oldest first, once Telegram answered.
+      const texts = w.sent.map((s) => s.text);
+      expect(texts).toHaveLength(earlier ? 2 : 1);
+      if (earlier) expect(texts[0]).toContain("earlier notice");
+      expect(texts.at(-1)).toContain("startup resumes automatically");
     });
 
     it("a finding that cannot be written for lack of space is tried again at the next wakeup", async () => {
