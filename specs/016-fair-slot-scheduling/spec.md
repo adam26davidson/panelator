@@ -83,6 +83,8 @@ are unchanged.
 
 ## 3. Acceptance criteria
 
+> Amended by [346-verify-and-merge-without-running-slots](../346-verify-and-merge-without-running-slots/spec.md) AC-4: the terms for running-slot admission and ready chains exclude the bounded verify and merge pass, which neither takes a turn nor removes a held claim.
+
 Terms. A *running slot* is free when the chains and standing agents running
 in the process number fewer than `slots`. *Held* is spec 009's count: the
 claims on disk whose issue has no paused record, plus any chain still
@@ -143,10 +145,12 @@ restart a due standing agent is granted first.
   file was written but whose `in-progress` label failed, then that claim
   still counts as held for the rest of the tick, and no further issue is
   claimed in its place on that tick.
-- AC-8. **Bounded.** In every case above the chains and standing agents
+- AC-8. Amended by [346-verify-and-merge-without-running-slots](../346-verify-and-merge-without-running-slots/spec.md) AC-4: the bound counts agent-capable chain drives and standing runs, not bounded verify and merge steps. **Bounded.** In every case above the chains and standing agents
   running in the process never exceed `slots`.
 
 ## 4. Interfaces and files
+
+> Amended by [346-verify-and-merge-without-running-slots](../346-verify-and-merge-without-running-slots/spec.md) AC-4: the awaited bounded verify and merge pass runs before ordinary slot grants without changing answered-resume priority, held admission or the turn.
 
 - `tools/scheduler/src/service/loop.ts`, `Scheduler.tick`: after liveness
   and the `chain_error` pass over the claims (which no longer stops at a

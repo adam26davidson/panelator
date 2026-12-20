@@ -114,7 +114,7 @@ slot is free (`if (!slotFree ...) return false`), and the next tick retries it.
   cannot resume the answer (the acknowledgement gate above) clears the flag.
   So a chain waiting on CI is driven at most once per tick of the regular
   cadence plus once per answer that was waiting for a slot.
-- AC-5. **A test drives a chain that stays pending with Telegram present.**
+- AC-5. Amended by [346-verify-and-merge-without-running-slots](../346-verify-and-merge-without-running-slots/spec.md) AC-7: the cadence test observes a real pending verify step and check read instead of fake-drive calls. **A test drives a chain that stays pending with Telegram present.**
   Given the loop harness of `tools/scheduler/test/helpers/loop-harness.ts`
   with `slots: 1`, a Telegram channel set on `deps.telegram`, one held claim
   in stage `verify`, a fake drive that counts its calls and returns the claim
