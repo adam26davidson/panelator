@@ -60,7 +60,7 @@ import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, addDroppedWork, branchOf, heldOn, initialChainState, ledgerOf, owesFixWork, transition } from "./machine.ts";
+import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, addDroppedWork, branchOf, heldOn, initialChainState, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replySuffix, replyToRead } from "./reply-as-it-stands.ts";
@@ -581,6 +581,12 @@ async function buildInput(
   const s = claim.state;
   const pr = s.pr ? { number: s.pr.number, head_sha: s.pr.head_sha, url: `https://github.com/${deps.cfg.repo}/pull/${s.pr.number}` } : undefined;
   let fixInput = s.pendingFixInput === null ? undefined : s.conflictPending ? `${CONFLICT_FIX_LINE}\n${s.pendingFixInput}` : s.pendingFixInput;
+  // Spec 353 AC-6: while a planned spec change is owed, every fix of the issue PR is told of it, after the input of the moment.
+  if (s.stage === "fix" && s.track === "issue" && s.specChange?.planned) {
+    const owed = specChangeFixText(s.specChange);
+    if (!fixInput?.includes(owed)) fixInput = fixInput === undefined ? owed : `${fixInput}\n\n${owed}`;
+  }
+  // Spec 006 AC-10: judged on the whole input, since the owed text carries the review's findings.
   if (fixInput?.includes(ROOT)) fixInput = `${CHARTER_REVERT_LINE}\n${fixInput}`;
   if (fixInput !== undefined && s.stage === "fix" && (s.track === "spec" || s.track === "design") && fixInput.includes("A required check failed:")) {
     fixInput = `${fixInput}\n\n${OUT_OF_SCOPE_PARAGRAPH}`;
@@ -904,7 +910,12 @@ async function syncWorktree(deps: DriverDeps, claim: Claim): Promise<void> {
   const current = (await gitOut(claim.worktree, "rev-parse", "--abbrev-ref", "HEAD")).trim();
   if (current !== branch) {
     if (!(await refExists(claim.worktree, remoteBranch))) throw new Error(`PR #${claim.state.pr.number}: ${remoteBranch} not found after fetch`);
-    await checkoutBranch(claim.worktree, branch, remoteBranch);
+    // Spec 353 AC-5: with a spec change owed, the fix's held commits are only on the local branch, which the spec stage
+    // left; a checkout from origin would discard them before the plan run could push them.
+    const held = claim.state.specChange ? heldOn(claim.state, branch) : null;
+    const local = `refs/heads/${branch}`;
+    const keep = held !== null && (await refExists(claim.worktree, held.head)) && (await refExists(claim.worktree, local)) && (await isAncestor(claim.worktree, held.head, local));
+    await checkoutBranch(claim.worktree, branch, keep ? local : remoteBranch);
     deps.log({ kind: "worktree-branch", issue: claim.issue, from: current, to: branch });
   }
   // A held head that builds on the remote head is ahead of it, so the sync keeps it (R1); one the remote diverged from is dropped.
@@ -927,6 +938,32 @@ async function recordDropped(deps: DriverDeps, claim: Claim, dropped: string, re
   const own = !rebased && !(await isAncestor(claim.worktree, dropped, "origin/main"));
   const saved = own ? await savePatch(deps.paths, claim.issue, await commitsPatch(claim.worktree, remoteBranch, dropped), deps.now(), "dropped") : null;
   deps.log({ kind: "worktree-synced", issue: claim.issue, pr: claim.state.pr!.number, dropped, patch: saved, rebased });
+}
+
+/**
+ * Spec 353 AC-5: a fix's held work that a plan run of an owed spec change finds: the plan cannot push, so it is pushed
+ * here with a plain push (no force, no lease), and the PR's recorded head follows. A refused push throws and keeps the hold.
+ */
+async function pushHeldForPlan(deps: DriverDeps, claim: Claim): Promise<void> {
+  const branch = branchOf(claim.state);
+  const pr = claim.state.pr;
+  if (!pr || !claim.state.specChange || !heldOn(claim.state, branch)) return;
+  const head = await worktreeHead(claim.worktree);
+  if (!(await isAncestor(claim.worktree, head, `origin/${branch}`))) await gitOut(claim.worktree, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+  claim.state = dropHeld({ ...claim.state, pr: { ...pr, head_sha: head } }, branch);
+  deps.log({ kind: "held-work-pushed", issue: claim.issue, branch, head });
+  await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
+}
+
+/** Spec 353 AC-5: what the plan run of an owed spec change is told; `files` is the PR's `git diff --name-status`. */
+function specChangePlanText(state: ChainState, files: string): string {
+  const { specChange, pr, plan } = state;
+  return [
+    `Pull request #${pr!.number} (head ${pr!.head_sha}) is kept: the issue's spec was revised and merged to answer the objection below, and the plan is updated for the same pull request.`,
+    `The objection:\n${specChange!.objection}`,
+    `The earlier plan:\n${JSON.stringify(plan, null, 2)}`,
+    `The files the pull request changes (\`git diff --name-status origin/main...HEAD\`):\n${files.trim() || "(none)"}`,
+  ].join("\n\n");
 }
 
 /** Spec 205: a path list from `from` to `to`: one backticked path per line, at most 50, then `and <k> more`. */
@@ -1130,7 +1167,7 @@ async function checkConflictGone(
 }
 
 async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentStageName, decided: { what: string | null }): Promise<ChainEvent | null> {
-  const state = claim.state;
+  let state = claim.state;
   // I2: never start a second run while the last one's scope is still alive.
   if (claim.run_id && deps.systemdScope && (await deps.unitActive(stageUnit(claim.run_id)))) {
     deps.log({ kind: "stage-still-running", issue: claim.issue, run_id: claim.run_id });
@@ -1225,6 +1262,9 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // Spec 205 AC-1: a resumed step fetches and fast-forwards a branch with no work of its own, and notes how its tree stands.
   const resumeTree = state.conversation || state.resumeSession ? await prepareResumedTree(deps, claim, stage) : undefined;
   if(!state.conversation&&!state.resumeSession)await syncWorktree(deps, claim);
+  if (stage === "plan" && !state.conversation && !state.resumeSession) await pushHeldForPlan(deps, claim);
+  // The preparation may have replaced the state object (a hold kept, advanced, dropped or pushed; issue #1384).
+  state = claim.state;
   // Spec 015 AC-1: the head before the driver's own rebase, to go back to when the run ends without a result.
   let beforeRebase: string | null = null;
   // The head the failed check ran on, when this fix's rebase moved it (spec 149 AC-1); the out-of-scope block's base comes from it.
@@ -1335,6 +1375,14 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   if (stage === "plan" || stage === "spec") input.sensitive_globs = sensitiveGlobsText(sensitiveGlobs);
   if (input.pr && prBody !== undefined) input.pr.body = prBody;
   input.pr_files = prFiles;
+  // Spec 353 AC-5: the plan of an owed spec change reads what the kept PR holds, on the tree the rebase above left.
+  if (stage === "plan" && state.specChange && state.pr) {
+    try {
+      input.spec_change = specChangePlanText(state, await gitOut(claim.worktree, "diff", "--name-status", "origin/main...HEAD"));
+    } catch (e) {
+      return postponed(`pr diff: ${(e as Error).message}`, undefined, false);
+    }
+  }
   // Spec 228 AC-4, AC-5: a normal review of a pull request already reviewed gets the earlier record and the diff since.
   if (stage === "review" && !security && !state.conversation && state.pr) {
     const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile: profile?.name ?? "", rescue: state.rescueRun });
@@ -1633,13 +1681,19 @@ async function stageEvent(deps: DriverDeps, claim: Claim, stage: AgentStageName,
         const impl = implementationProfiles(deps.agentsDir);
         if (!impl.includes(domain)) return { type: "stage_failed", stage: "plan", reason: `profile not available: ${domain} (implementation profiles: ${impl.join(", ")})` };
       }
-      if ("escalation" in plan && plan.escalation) return { type: "stage_ok", stage: "plan", result: plan, head: await holdWork(deps, claim, "plan") };
+      if ("escalation" in plan && plan.escalation) {
+        // Spec 353 AC-7: with a spec change owed and the PR bound, the PR is the work, as for a review.
+        if (claim.state.specChange && claim.state.pr) return { type: "stage_ok", stage: "plan", result: plan };
+        return { type: "stage_ok", stage: "plan", result: plan, head: await holdWork(deps, claim, "plan") };
+      }
       return { type: "stage_ok", stage: "plan", result: plan };
     }
     case "review": {
       const refused = await keepReviewRecord(deps, claim, result as ReviewResult, ctx.runId, security);
       if (refused !== null) return { type: "stage_failed", stage: "review", reason: refused };
-      return { type: "stage_ok", stage: "review", result: result as never, security, sensitive };
+      // Spec 353 AC-2: the machine cannot read the body; a spec of another issue (a correction) is not the route's to change.
+      const own = (result as ReviewResult).spec_change ? { ownSpec: specPathFromIssueBody(issueBody) !== null && trackFromIssueBody(issueBody) !== "correction" } : {};
+      return { type: "stage_ok", stage: "review", result: result as never, security, sensitive, ...own };
     }
     case "question-check":
       return { type: "stage_ok", stage: "question-check", result: result as never };

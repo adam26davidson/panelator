@@ -1,5 +1,5 @@
 import { fixBound, fixLoopGate, MAX_CONFLICT_ROUNDS, readyGate, type ScopeResult } from "../gates/index.ts";
-import type { Finding, AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, SpecMode } from "../types.ts";
+import type { Finding, AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, ReviewFinding, SpecMode } from "../types.ts";
 import { checkRequest } from "./question.ts";
 import type { Action, BlockCondition, ChainEvent, ChainStage, ChainState, ClosedWork, DroppedWork } from "./types.ts";
 
@@ -101,7 +101,7 @@ export function initialChainState(issue: number, specProblem: string | null = nu
     sensitive: false, pr: null, plan: null, pendingFixInput: null, postponedUntil: null, resumeStage: null, conflictPending: false, conflictRounds: 0, conflictRound: false, timeoutRetries: 0,
     track: "issue", rescues: 0, specRescues: 0, replans: 0, specRevisions: 0, designRevisions: 0, specAnswers: 0, decideReturns: 0, incompleteRequests: 0, history: [],
     rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, askingAttempt: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
-    pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false,
+    pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false, specChange: null,
     chainFailures: null, chainErrors: 0, heldWork: [], checkRerun: null, unchangedWithoutVerdict: false, blocked: null, reserved: { spec: null, adr: null },
     closedWork: [], droppedWork: [], correctionRefused: false,
     ...(ledger ? seedFromLedger(ledger, issue, specProblem, designProblem) : {}),
@@ -133,7 +133,7 @@ export function normalizeChainState(raw: unknown): ChainState {
   if (!Array.isArray(rest.droppedWork)) state.droppedWork = [];
   const conv = state.conversation;
   if (conv && typeof conv === "object" && conv.next && typeof conv.next === "object") {
-    state.conversation = { ...conv, next: { ...conv.next, heldWork: normalizeHeld((conv.next as { heldWork?: unknown }).heldWork), closedWork: Array.isArray((conv.next as { closedWork?: unknown }).closedWork) ? conv.next.closedWork : [], droppedWork: Array.isArray((conv.next as { droppedWork?: unknown }).droppedWork) ? conv.next.droppedWork : [] } };
+    state.conversation = { ...conv, next: { ...conv.next, specChange: conv.next.specChange ?? null, heldWork: normalizeHeld((conv.next as { heldWork?: unknown }).heldWork), closedWork: Array.isArray((conv.next as { closedWork?: unknown }).closedWork) ? conv.next.closedWork : [], droppedWork: Array.isArray((conv.next as { droppedWork?: unknown }).droppedWork) ? conv.next.droppedWork : [] } };
   }
   return state;
 }
@@ -217,9 +217,16 @@ function restorePending(s: ChainState): Partial<ChainState> {
   return { answer: p.text, answerQuestionIds: [...p.ids], answerQuestionId: p.ids[p.ids.length - 1], answerKind: p.kind, recordIds: [...p.ids], recordKind: p.kind };
 }
 
-/** Every entry into the spec stage goes through here and sets the spec track; an unrecorded answer comes along (T4). */
+/**
+ * Every entry into the spec stage goes through here and sets the spec track; an unrecorded answer comes along (T4).
+ * Spec 353 AC-7: leaving the issue track with a spec change owed parks the bound PR, and its plan is to be updated again.
+ */
 function toSpec(state: ChainState, mode: SpecMode, patch: Partial<ChainState> = {}): Step {
-  return run({ ...state, track: "spec", specMode: mode }, "spec", {}, { ...patch, ...restorePending({ ...state, ...patch }) });
+  const merged = { ...state, ...patch };
+  const owed: Partial<ChainState> = state.track === "issue" && merged.specChange
+    ? { specChange: { ...merged.specChange, planned: false }, ...(merged.pr ? { parkedPr: merged.pr, pr: null } : {}) }
+    : {};
+  return run({ ...state, track: "spec", specMode: mode }, "spec", {}, { ...patch, ...owed, ...restorePending(merged) });
 }
 
 /** Every entry into the design stage goes through here and sets the design track (spec 029 AC-1). */
@@ -310,7 +317,7 @@ function escalate(state: ChainState, stuck: Stuck, reason: string, fixInput: str
   // run and the answer it was applying (T-minor 3); an answer not yet recorded on main stays in `pendingAnswer` (T4).
   const dropPr: Partial<ChainState> = {
     pr: null, pendingFixInput: null, conflictPending: false, conflictRounds: 0, conflictRound: false, rescueRun: false, rescueOn: null, rescueFirstRun: false, decideInput: null, decidedQuestion: null, recordAnswer: false, securityPass: false,
-    answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null, recordIds: [], recordKind: null,
+    answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null, recordIds: [], recordKind: null, specChange: null,
     // Spec 284 AC-2: the re-plan and the spec revision discard the issue PR's work by design, so the dropped work on issue-<n> goes.
     droppedWork: s.droppedWork.filter((d) => d.branch !== `issue-${s.issue}`),
   };
@@ -398,7 +405,7 @@ function abandon(s: ChainState, stuck: Stuck): Step {
   if (s.pr) record(s.pr.number, branchOf(s), s.pr.head_sha);
   if (s.parkedPr) record(s.parkedPr.number, `issue-${s.issue}`, s.parkedPr.head_sha);
   return {
-    state: { ...s, stage: "abandoned", pr: null, parkedPr: null, rescueRun: false, rescueOn: null, rescueFirstRun: false, heldWork: [], closedWork },
+    state: { ...s, stage: "abandoned", pr: null, parkedPr: null, specChange: null, rescueRun: false, rescueOn: null, rescueFirstRun: false, heldWork: [], closedWork },
     actions: [
       ...closes,
       { type: "comment", text: abandonmentComment(s, closedWork) },
@@ -524,9 +531,12 @@ function ask(state: ChainState, stage: Stuck, asked: Question, head?: string): S
   return run({ ...state, rescueRun: false }, "question-check", {}, { question, askingStage: stage, askingAttempt: state.attempt, ...heldPatch(state, stage, head) });
 }
 
-/** AC-1: the work a stage left when its result carried a question; review and verify run with a PR bound and hold nothing. */
+/**
+ * AC-1: the work a stage left when its result carried a question; review and verify run with a PR bound and hold nothing,
+ * and so does a plan run of an owed spec change (spec 353 AC-7).
+ */
 function heldPatch(state: ChainState, stage: Stuck, head: string | undefined): Pick<ChainState, "heldWork"> | Record<string, never> {
-  if (stage === "review") return {};
+  if (stage === "review" || (stage === "plan" && state.specChange && state.pr)) return {};
   if (!head) throw new Error(`stage_ok of ${stage} without a head (issue ${state.issue})`);
   const branch = branchOf(state);
   const entry = { branch, head };
@@ -597,7 +607,9 @@ function toConflictFix(state: ChainState, fixInput: string, patch: Partial<Chain
 
 /** Spec 024 AC-4: whether a fix still owes work that runs even with no conflict left (spec 355 AC-3 reads it too). */
 export function owesFixWork(s: ChainState): boolean {
-  return s.recordAnswer || s.recordIds.length > 0 || s.answer !== null || s.decideInput !== null;
+  // Spec 353 AC-6: a planned spec change is owed work too; an unplanned one still needs its plan.
+  const plannedChange = s.track === "issue" && s.specChange?.planned === true;
+  return s.recordAnswer || s.recordIds.length > 0 || s.answer !== null || s.decideInput !== null || plannedChange;
 }
 
 /**
@@ -613,7 +625,10 @@ function conflictGone(state: ChainState): Step {
     // The round is already counted: this run's success spends no fix (it is part of the conflict round).
     return run(s, "fix", { fixInput: input }, { pendingFixInput: input, conflictRound: true });
   }
-  return { state: { ...s, stage: "verify", rescueRun: false, rescueFirstRun: false, conflictRound: false, pendingFixInput: null }, actions: [{ type: "verify" }] };
+  const cleared: ChainState = { ...s, rescueRun: false, rescueFirstRun: false, conflictRound: false, pendingFixInput: null };
+  // Spec 353 AC-6: an unplanned spec change needs its plan before the PR is verified.
+  if (s.track === "issue" && s.specChange) return run(cleared, "plan");
+  return { state: { ...cleared, stage: "verify" }, actions: [{ type: "verify" }] };
 }
 
 /**
@@ -643,6 +658,35 @@ function outOfScopeVerdict(
   return block(noted, { kind: "paths", paths: verdict.paths, main_sha: event.mainSha ?? "", source: "fix" }, verdict.cause);
 }
 
+/** Spec 353 AC-6: what a fix that applies an owed spec change is told; the driver adds it to the other fix inputs. */
+export function specChangeFixText(owed: NonNullable<ChainState["specChange"]>): string {
+  return `The spec of this issue was revised to answer the objection below; the revision is merged and the plan updated for it. Bring pull request #${owed.pr} to both the revised spec and the plan. Undo a change to a file the plan no longer lists. When the head already meets both, change nothing and return it.\n\n${owed.objection}`;
+}
+
+/**
+ * Spec 353 AC-2: a review escalation that only a change of the issue's own spec can settle keeps the implementation PR and
+ * sends the objection to the spec agent; null when a condition does not hold, and the ordinary rule applies (AC-3).
+ */
+function toSpecChange(state: ChainState, event: Extract<StageOk, { stage: "review" }>): Step | null {
+  const { spec_change: units, escalation, findings_on_pr } = event.result;
+  const pr = state.pr;
+  if (!units?.length || escalation?.kind !== "other" || !event.ownSpec || state.track !== "issue" || !pr || state.specRevisions >= MAX_SPEC_REVISIONS) return null;
+  const s = settle(state, "review");
+  const objection = [
+    escalationInput("Review", escalation),
+    `Units of the spec that must change: ${units.join(", ")}`,
+    ...(findings_on_pr.length ? [`Findings on the pull request:\n${findingList(findings_on_pr)}`] : []),
+  ].join("\n");
+  const problem = `The review of implementation pull request #${pr.number} (branch issue-${s.issue}, head ${pr.head_sha}) found that this issue's spec must change. The pull request stays open and the chain returns to it after the revised spec merges.\n\n${objection}`;
+  const noted = note(s, `review escalated: the spec must change (${units.join(", ")}): ${escalation.question}`);
+  return toSpec(noted, "revise", {
+    specChange: { pr: pr.number, head_sha: pr.head_sha, units: [...units], objection, planned: false },
+    specProblem: problem, securityPass: false, specRevisions: s.specRevisions + 1,
+  });
+}
+
+const findingList = (findings: ReviewFinding[]) => findings.map((f, i) => `${i}. [${f.criterion}] ${f.file}:${f.line} ${f.scenario}`).join("\n");
+
 function stageOk(state: ChainState, event: StageOk): Step {
   switch (event.stage) {
     case "plan": {
@@ -655,7 +699,14 @@ function stageOk(state: ChainState, event: StageOk): Step {
         return toSpec(note(s, problem), "write", { specProblem: problem, correctionRefused: true, plan: null });
       }
       const gate = readyGate(result);
-      if (gate.ok) return run({ ...s, plan: result }, "implement");
+      if (gate.ok) {
+        // Spec 353 AC-6: the PR exists, so a fix applies the revised spec and the updated plan to it.
+        if (s.specChange) {
+          const specChange = { ...s.specChange, planned: true };
+          return toFix({ ...s, plan: result, specChange }, specChangeFixText(specChange));
+        }
+        return run({ ...s, plan: result }, "implement");
+      }
       // AC-19: the first gap is answered by the spec stage; a gap after it is a bound hit.
       if (s.specAnswers < MAX_SPEC_ANSWERS) return toSpec(s, "answer", { specProblem: gate.reason, specAnswers: s.specAnswers + 1 });
       return escalate(s, "plan", `spec gap after an answered gap: ${gate.reason}`);
@@ -684,9 +735,12 @@ function stageOk(state: ChainState, event: StageOk): Step {
       const unverdicted = headUnchanged && state.track !== "issue" && (state.pendingFixInput?.startsWith("A required check failed:") ?? false)
         && !("out_of_scope" in result && result.out_of_scope !== undefined);
       if (unverdicted) state = note(state, "fix returned the head unchanged without a verdict");
+      // Spec 353 AC-6: the fix that applies the planned spec change settles it; another fix on the issue PR leaves the plan owed.
+      const owed = event.stage === "fix" && state.track === "issue" ? state.specChange : null;
       const done = {
         ...unholdIfBound(settle(state, event.stage)), pr, fixes, conflictRounds, conflictPending: false, conflictRound: false,
         checkRerun: headUnchanged ? state.checkRerun : null, unchangedWithoutVerdict: unverdicted,
+        ...(owed?.planned ? { specChange: null } : {}),
       };
       if (!scope.ok) {
         const text = `Diff touches files outside the plan's file scope:\n${violationList(scope.violations)}`;
@@ -694,6 +748,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
         if (state.scopeViolations >= 1) return escalate(noted, event.stage, "scope violated a second time", text);
         return toFix(noted, text, { scopeViolations: 1 });
       }
+      if (owed && !owed.planned) return run({ ...done, pendingFixInput: null }, "plan");
       return { state: { ...done, stage: "verify", pendingFixInput: null }, actions: [{ type: "verify" }] };
     }
     case "review": {
@@ -701,6 +756,8 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (r.verdict === "escalate") {
         // Section 4: the follow-up row comes first (T-minor 2); then kind other is a bound hit with a rescue fix (AC-8).
         if (r.escalation && isFollowUp(state, r.escalation)) return ask(state, "review", r.escalation);
+        const revise = toSpecChange(state, event);
+        if (revise) return revise;
         if (!r.escalation || r.escalation.kind === "other") {
           return escalate(settle(state, "review"), "fix", `review escalated: ${r.escalation?.question ?? "no escalation object"}`, escalationInput("Review", r.escalation));
         }
@@ -708,7 +765,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
       }
       const s = settle(state, "review");
       const sensitive = s.sensitive || event.sensitive === true;
-      const text = `Review requested changes:\n${r.findings_on_pr.map((f, i) => `${i}. [${f.criterion}] ${f.file}:${f.line} ${f.scenario}`).join("\n")}`;
+      const text = `Review requested changes:\n${findingList(r.findings_on_pr)}`;
       // AC-9: findings from either review on a sensitive diff go through the fix loop; the next round runs both reviews again.
       if (sensitive && r.findings_on_pr.length > 0) return toFix(note({ ...s, securityPass: false }, text), text);
       if (r.verdict !== "approve") return toFix(note({ ...s, securityPass: false }, text), text);
@@ -959,10 +1016,17 @@ function proceedToPlan(state: ChainState, fresh: Partial<ChainState>, after: (ne
   const rescueOn = state.rescueOn === `issue-${state.issue}` ? state.rescueOn : null;
   const base: ChainState = { ...state, ...fresh, designProblem: null, track: "issue", rescueOn };
   if (state.parkedPr) {
+    // Spec 353 AC-5: an owed spec change updates the plan for the same PR before any fix.
+    if (state.specChange) return after(toPlan({ ...base, pr: state.parkedPr, parkedPr: null }));
     return after(toFix({ ...base, pr: state.parkedPr, parkedPr: null },
       `Apply the maintainer's decision to ${state.answerQuestionIds.map((id) => `question #${id}`).join(", ")}, now recorded on main. Read it in the spec and the top designs, then change this PR to follow it.`));
   }
   return after(toPlan({ ...base, pr: null, plan: null }));
+}
+
+/** Spec 353 AC-5: with a spec change owed, a rescue on the issue branch outlasts the design run that comes before the plan. */
+function keptRescue(state: ChainState): Partial<ChainState> {
+  return state.specChange && state.rescueOn === `issue-${state.issue}` ? { rescueOn: state.rescueOn } : {};
 }
 
 /** AC-4: after a spec PR merges, spec-present and the UI-design gate ran again on origin/main. The chain is not done, except for a split (spec 031 AC-9, spec 075), which closes the issue and ends done. */
@@ -975,16 +1039,18 @@ function specMerged(state: ChainState, gate: PostMergeGate): Step {
   if (gate.gate === "spec-present") {
     // Spec 031 AC-9: a split. The stage wrote a sub-design with its children and a README.md pointer instead of a spec; its work now lives in the children's issues.
     if (gate.specDirReadme && gate.designTouched) {
+      // Spec 353 AC-8: the parked PR's work now belongs to the children; its commits are saved as it closes.
+      const closeParked: Action[] = state.parkedPr ? [{ type: "close_pr", pr: state.parkedPr.number, branch: `issue-${state.issue}`, comment: `Closed by the scheduler: the spec stage split this work into the design \`${gate.design ?? "docs/designs/"}\`, now merged.` }] : [];
       const comment = `The spec stage split this work into the design \`${gate.design ?? "docs/designs/"}\`, now merged. Its children are filed as issues by the scheduler from the design's \`## Children\` section, so this issue is closed.`;
       return {
-        state: { ...state, ...fresh, stage: "done", pr: null, heldWork: [] },
-        actions: [deleteBranch, { type: "close_issue", comment }, { type: "label", add: [], remove: [CLAIM_LABEL] }, { type: "done" }],
+        state: { ...state, ...fresh, stage: "done", pr: null, parkedPr: null, specChange: null, heldWork: [] },
+        actions: [deleteBranch, ...closeParked, { type: "close_issue", comment }, { type: "label", add: [], remove: [CLAIM_LABEL] }, { type: "done" }],
       };
     }
     return after(escalate({ ...state, pr: null, specProblem: gate.reason, specMode: "write" }, "spec", `spec-present failed after merge: ${gate.reason}`));
   }
   // Spec 029 AC-1: the UI design is missing on main, so the design stage runs with the gate's reason, on a fresh revision count.
-  return after(toDesign(note({ ...state, ...fresh, pr: null }, `spec merged, UI-design gate failed: ${gate.reason}`), { designProblem: gate.reason, designRevisions: 0 }));
+  return after(toDesign(note({ ...state, ...fresh, ...keptRescue(state), pr: null }, `spec merged, UI-design gate failed: ${gate.reason}`), { designProblem: gate.reason, designRevisions: 0 }));
 }
 
 /** Spec 029 AC-4: after a design PR merges the gates ran again on origin/main; a failing UI-design gate is another design run until the bound, then the spec agent revises. */
@@ -992,7 +1058,7 @@ function designMerged(state: ChainState, gate: PostMergeGate, bounds: Bounds): S
   const deleteBranch: Action = { type: "delete_branch", branch: branchOf(state) };
   const after = (next: Step): Step => ({ state: next.state, actions: [deleteBranch, ...next.actions] });
   if (gate.ok) return proceedToPlan(state, FRESH, after);
-  const merged: ChainState = { ...state, ...FRESH, pr: null };
+  const merged: ChainState = { ...state, ...FRESH, ...keptRescue(state), pr: null };
   if (gate.gate === "spec-present") {
     return after(escalate({ ...merged, specProblem: gate.reason, specMode: "write" }, "spec", `spec-present failed after the design merge: ${gate.reason}`));
   }

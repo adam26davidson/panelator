@@ -203,6 +203,8 @@ export interface ReviewResult {
   criteria?: CriterionEntry[];
   earlier_findings?: { finding: number; settled: boolean }[];
   escalation?: Question;
+  /** Spec 353 AC-1: the units of the issue's own spec that must change; only on an escalation of kind `other`. */
+  spec_change?: string[];
   findings?: Finding[];
 }
 

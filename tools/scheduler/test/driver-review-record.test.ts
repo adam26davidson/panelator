@@ -254,3 +254,17 @@ describe("driver: the review record (spec 228)", () => {
     expect(ev[1]).toMatchObject({ re_review: false, security: true, ...NULLS });
   }, 60_000);
 });
+
+// Spec 353 AC-10: the kept PR is reviewed fresh after the spec PR's review replaced the claim's record.
+describe("driver: the review of a returned PR is fresh (spec 353 AC-10)", () => {
+  it("is handed no earlier record, and a sensitive diff still gets the security review", async () => {
+    const w = await world(() => ({ review: [res([E("AC-1")]), res([E("AC-1")])] }), [{ "agents/note.md": "1\n" }, { "agents/note.md": "2\n" }]);
+    const first = await w.run(w.claim({ specRevisions: 1 }, w.rec({ pr: 8, profile: "spec", run_id: "7-review-of-the-spec-pr", verdict: "approve", findings_on_pr: [] })));
+    expect(inputOf(w.paths, "7-review-1-")).not.toHaveProperty("re_review");
+    expect(w.handed()).toContainEqual(expect.objectContaining({ handed: false }));
+    expect(first.claim.state).toMatchObject({ stage: "review", securityPass: true });
+    const second = await step(w.deps, first.claim);
+    expect(w.adapter.ran).toHaveLength(2);
+    expect(second.claim.state.stage).toBe("merge");
+  }, 60_000);
+});

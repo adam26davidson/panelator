@@ -874,3 +874,52 @@ describe("verification results account for the completed tree (spec 354)", () =>
     ]) expect(hits[0]).toContain(p);
   });
 });
+
+// Spec 353 AC-1, AC-4, AC-5: the three prompts of the spec-change route.
+describe("the prompts of a spec change (spec 353)", () => {
+  const read = (stage: string) => readFileSync(join(agentsDir, "stages", `${stage}.md`), "utf8").replace(/\s+/g, " ");
+
+  it("review.md shows spec_change and says when it is set (AC-1)", () => {
+    const t = read("review");
+    for (const part of [
+      '"spec_change": ["AC-3", "section 5"]',
+      "Set `spec_change` only on an escalation of kind `other` whose objection no change to the pull request can settle while the issue's own spec stands as written",
+      "a criterion that evidence disproves, that contradicts another criterion, or that cannot be met, or a section that leaves out a path the work needs",
+      "It lists the units of the spec that must change",
+      "the escalation's `question` says what is wrong with each and on what evidence",
+      "A pull request that fails a criterion which can be met is `changes_requested`, never a reason to change the spec",
+      "keeps the pull request and sends the objection to the spec agent",
+      "every other defect you see still goes in `findings_on_pr`, since the later fix receives it",
+      "with `criteria` as the sixth and `earlier_findings` as the seventh and `spec_change` as the eighth, and no others",
+      "unless `spec_change` is present, the chain then rescues the work",
+    ]) expect(t).toContain(part);
+  });
+
+  it("spec.md says how to revise after the review of an implementation pull request (AC-4)", () => {
+    const t = read("spec");
+    const bullet = t.slice(t.indexOf("- `revise`:"), t.indexOf("- `decide`:"));
+    for (const part of [
+      "When the problem names the review of an implementation pull request",
+      "judge the objection on its evidence and change the named units and whatever else in the spec rests on them; leave the rest as it is",
+      "Do not weaken a criterion only because the implementation fails to meet it",
+      "Leave the implementation pull request and its branch alone, since the chain returns to it after the merge",
+      "write into the named unit what the review misread and why the unit holds, and return `revised`",
+    ]) expect(bullet).toContain(part);
+  });
+
+  it("plan.md says what a plan with an owed spec change is (AC-5)", () => {
+    const t = read("plan");
+    for (const part of [
+      "the result is a whole plan that replaces the earlier one, changed only where the revised spec requires it",
+      "its tasks list every file the pull request keeps changing as well as any new one, because the scope gate judges the pull request's whole diff; a file left out is one the fix must put back as it is on `main`",
+      "each task says what is still to do, or that the pull request already does it",
+    ]) expect(t).toContain(part);
+    expect(t.split("{{spec_change}}")).toHaveLength(2);
+  });
+
+  it("renders {{spec_change}} present and absent (AC-5)", () => {
+    const input = { issue: { number: 7, title: "t", body: "b" }, spec: "s", result_path: "/r", profile_instructions: "p", mention_accounts: "a" };
+    expect(renderPrompt("[{{spec_change}}]", { ...input, spec_change: "PR #9 is kept" })).toBe("[PR #9 is kept]");
+    expect(renderPrompt("[{{spec_change}}]", input)).toBe("[(none)]");
+  });
+});

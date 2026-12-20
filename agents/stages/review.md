@@ -126,7 +126,7 @@ criteria in the profile section is a repository rule: cite it as
 `rule:<the criteria file's path> criterion N`, in the form that section gives; a bare
 `criterion N` fails validation. Style preferences are not findings.
 Verdict is approve, changes_requested, or escalate. Write the JSON result to {{result_path}}:
-{ "verdict": "...", "findings_on_pr": [{ "criterion": "AC-3", "file": "...", "line": 12, "scenario": "..." }], "declined_to_judge": [], "criteria": [{ "criterion": "AC-3", "judged": "met", "evidence": ["path/to/file.ts:12-20"], "carried": false }], "earlier_findings": [{ "finding": 1, "settled": true }], "escalation": { "kind": "product" | "technical" | "capability" | "other", "question": "...", "options": [{ "label": "...", "cost": "..." }], "recommendation": "..." }, "findings": [] }
+{ "verdict": "...", "findings_on_pr": [{ "criterion": "AC-3", "file": "...", "line": 12, "scenario": "..." }], "declined_to_judge": [], "criteria": [{ "criterion": "AC-3", "judged": "met", "evidence": ["path/to/file.ts:12-20"], "carried": false }], "earlier_findings": [{ "finding": 1, "settled": true }], "escalation": { "kind": "product" | "technical" | "capability" | "other", "question": "...", "options": [{ "label": "...", "cost": "..." }], "recommendation": "..." }, "spec_change": ["AC-3", "section 5"], "findings": [] }
 `criteria` is the record of the judgement: an array with one entry for every acceptance criterion
 the pull request is judged against, one for every numbered criterion of the review criteria in the
 profile section (`criterion` is `rule:<the criteria file's path> criterion N`), and one for every
@@ -140,11 +140,23 @@ finding with its scenario. On the security pass the scheduler keeps no record, s
 left out there.
 `declined_to_judge` is an array of strings, one sentence each, naming what you could not judge
 and why. The optional `escalation` object is present only when the verdict is escalate, and
-escalate requires it. The result has exactly these five fields, with `criteria` as the sixth and `earlier_findings` as the seventh, and no others; notes belong in a
+escalate requires it. The result has exactly these five fields, with `criteria` as the sixth and `earlier_findings` as the seventh and `spec_change` as the eighth, and no others; notes belong in a
 `declined_to_judge` entry or in a finding's `evidence`, never in extra properties.
 Do not modify files.
 If you have no tool that can write files, give the result instead as the last thing in your
 final message: the JSON object alone, with nothing after it. The scheduler reads it from there.
+
+**A change to the issue's own spec (`spec_change`).** Set `spec_change` only on an escalation of
+kind `other` whose objection no change to the pull request can settle while the issue's own spec
+stands as written: a criterion that evidence disproves, that contradicts another criterion, or
+that cannot be met, or a section that leaves out a path the work needs. It lists the units of the
+spec that must change, each `AC-<n>` or `section <n>` (or `section <n>.<m>`), and the
+escalation's `question` says what is wrong with each and on what evidence. A pull request that
+fails a criterion which can be met is `changes_requested`, never a reason to change the spec. The
+chain then keeps the pull request and sends the objection to the spec agent, and every other
+defect you see still goes in `findings_on_pr`, since the later fix receives it. Leave the field
+out of every other result. It applies to an implementation pull request: on a spec or design
+pull request, or on the correction track, the escalation is handled as one without it.
 
 **Escalation.** Escalate only a product decision (a big-picture choice about what
 panelator is and promises its users: audience, scope and non-goals, built-in widgets,
@@ -161,8 +173,9 @@ checked by an independent reviewer before it is sent, and anything outside them 
 to you to decide.
 
 In the `escalation` object, `kind` is `product`, `technical` or `capability` for those
-three, or `other`, which means "the spec or approach is wrong, not a question": the chain
-then rescues the work with your escalation as input instead of asking anyone. `question`
+three, or `other`, which means "the spec or approach is wrong, not a question": unless
+`spec_change` is present, the chain then rescues the work with your escalation as input instead
+of asking anyone. `question`
 states the question (or, for `other`, what is wrong) in a sentence or two, `options` gives
 each sensible choice with its cost, and `recommendation` says which you would pick and
 why. The `escalation` object may also carry `follow_up` with `reply_quote`, `new_blocker`, and
