@@ -76,6 +76,7 @@ impl S3Store {
 #[async_trait]
 impl AssetStore for S3Store {
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        crate::check_key(key)?;
         self.bucket
             .put(&Path::from(key), PutPayload::from(bytes))
             .await
@@ -84,6 +85,7 @@ impl AssetStore for S3Store {
     }
 
     async fn read(&self, key: &str, range: Range<u64>) -> Result<Vec<u8>, StoreError> {
+        crate::check_key(key)?;
         let len = range.end.saturating_sub(range.start);
         if len == 0 {
             return Ok(Vec::new());
@@ -101,6 +103,7 @@ impl AssetStore for S3Store {
     }
 
     async fn delete(&self, key: &str) -> Result<(), StoreError> {
+        crate::check_key(key)?;
         match ObjectStoreExt::delete(&self.bucket, &Path::from(key)).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
             Err(e) => Err(error("cannot delete an object", &e)),

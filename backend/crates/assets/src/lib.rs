@@ -36,6 +36,23 @@ pub trait AssetStore: fmt::Debug + Send + Sync {
     async fn delete(&self, key: &str) -> Result<(), StoreError>;
 }
 
+/// Refuses anything other than a server-generated board/UUID key.
+pub(crate) fn check_key(key: &str) -> Result<(), StoreError> {
+    let mut parts = key.split('/');
+    let valid_uuid = |text: Option<&str>| {
+        text.is_some_and(|s| Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s))
+    };
+    if parts.next() == Some("boards")
+        && valid_uuid(parts.next())
+        && valid_uuid(parts.next())
+        && parts.next().is_none()
+    {
+        Ok(())
+    } else {
+        Err(StoreError("invalid asset storage key".into()))
+    }
+}
+
 /// A new key for a file of a board: `boards/<board id>/<random UUID>`.
 #[must_use]
 pub fn new_key(board: Uuid) -> String {

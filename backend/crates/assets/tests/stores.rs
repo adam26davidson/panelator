@@ -128,6 +128,26 @@ async fn the_file_store() {
 }
 
 #[tokio::test]
+async fn deletion_finds_a_write_interrupted_before_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FileStore::new(dir.path()).unwrap();
+    let key = new_key(Uuid::new_v4());
+    let path = dir.path().join(&key);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // The durable trash key must identify even a partial write left by a process crash.
+    std::fs::write(path.with_extension("partial"), b"private image fragment").unwrap();
+    assert!(store.read(&key, 0..1).await.is_err());
+    store.delete(&key).await.unwrap();
+    assert!(!path.with_extension("partial").exists());
+    // Both names are cleaned even if publication happened before the crash.
+    store.put(&key, vec![1, 2, 3]).await.unwrap();
+    std::fs::write(path.with_extension("partial"), b"unfinished replacement").unwrap();
+    store.delete(&key).await.unwrap();
+    assert!(!path.exists());
+    assert!(!path.with_extension("partial").exists());
+}
+
+#[tokio::test]
 async fn the_s3_store() {
     let (store, objects) = s3().await;
     behaves(&store).await;

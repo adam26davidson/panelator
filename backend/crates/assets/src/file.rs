@@ -38,14 +38,8 @@ impl FileStore {
 
     /// The path of `key`, which must not leave the directory.
     fn path(&self, key: &str) -> Result<PathBuf, StoreError> {
-        let safe = key.split('/').all(|part| {
-            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        });
-        if safe {
-            Ok(self.root.join(key))
-        } else {
-            Err(StoreError(format!("not a key: {key:?}")))
-        }
+        crate::check_key(key)?;
+        Ok(self.root.join(key))
     }
 
     async fn move_into_place(from: &Path, to: &Path) -> io::Result<()> {
@@ -69,8 +63,11 @@ impl FileStore {
 impl AssetStore for FileStore {
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
         let path = self.path(key)?;
-        let temporary = self.root.join(format!(".partial-{}", Uuid::new_v4()));
+        // Staging is derived from the durable trash key, not another random UUID. Deletion
+        // finds it after cancellation or a crash even if the final file never existed.
+        let temporary = path.with_extension("partial");
         let written = async {
+            fs::create_dir_all(path.parent().unwrap_or(&self.root)).await?;
             let mut file = fs::File::create(&temporary).await?;
             file.write_all(&bytes).await?;
             file.sync_all().await?;
@@ -100,11 +97,16 @@ impl AssetStore for FileStore {
 
     async fn delete(&self, key: &str) -> Result<(), StoreError> {
         let path = self.path(key)?;
-        match fs::remove_file(&path).await {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                return Err(error("cannot delete a file", &e));
+        let mut failure = None;
+        for candidate in [path.with_extension("partial"), path.clone()] {
+            if let Err(e) = fs::remove_file(candidate).await
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                failure = Some(error("cannot delete a file", &e));
             }
-            _ => {}
+        }
+        if let Some(e) = failure {
+            return Err(e);
         }
         // Fails, and may, while the directory holds other files.
         if let Some(parent) = path.parent().filter(|p| *p != self.root) {
