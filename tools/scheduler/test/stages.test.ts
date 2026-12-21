@@ -467,6 +467,18 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     }
     expect(criteriaRaw).toMatch(/^11\. /m);
   });
+  it("spec.md, specs/README.md and the spec review criteria state how a landed design is changed (spec 360 AC-8)", () => {
+    const flat = (t: string) => t.replace(/\s+/g, " ");
+    const criteriaRaw = readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8");
+    const spec = flat(read("spec"));
+    const readme = flat(readFileSync(`${agentsDir}/../specs/README.md`, "utf8"));
+    for (const text of [spec, readme, flat(criteriaRaw)]) {
+      for (const p of ["ADR 0037", "type-only fix that the design type check needs"]) expect(text).toContain(p);
+    }
+    for (const text of [spec, readme]) expect(text).toContain("only when no render changes");
+    expect(flat(criteriaRaw)).toContain("says why every render there stays true");
+    expect(criteriaRaw).toMatch(/^13\. /m);
+  });
   it("spec.md, the spec profile and specs/README.md say a spec PR rewrites the siblings' after: and keeps the issue (spec 212 AC-3, AC-4)", () => {
     const flat = (t: string) => t.replace(/\s+/g, " ");
     const spec = flat(read("spec"));

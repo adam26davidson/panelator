@@ -9,6 +9,12 @@ package; the design package's renderer is the only way a PNG is made.
   tokens used: colours, type scale, spacing, radii, breakpoints). Every state the spec's UI design
   section names is a story variant of its screen. `flow.md` holds the flow between screens and the
   interaction notes. Use one token set throughout; the base tokens are `tools/design-stage/src/tokens.css`.
+- Revising a design already on `main` (the spec's UI design section names it; ADR 0037): read
+  that design first, import its kit and use its tokens. When the change is to something the kit
+  itself draws, copy the kit file into your `design/` and change the copy. `tokens.html` lists
+  only the tokens you add or change, and is left out when there are none. `flow.md` names the
+  design you revise and says what you replace and what you add. Never edit a file of the landed
+  design.
 - Viewports: every screen is rendered at `mobile` 390 by 844, `tablet` 820 by 1180 and `desktop`
   1440 by 900 CSS pixels at device scale 2.
 - Render after every story change, from the repository root, and again before any push:

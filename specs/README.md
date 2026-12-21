@@ -26,7 +26,14 @@ sees once it is built is as it was, or as a `design/` already on `main` shows
 it) writes `Screens: none` on that line and the reason below it, naming that
 `design/` where one applies; such a spec needs no `design/` and gets no design
 stage. The `Domain:` line says where the work lies, never another domain because
-the spec has no screen to name. The issue that carries a spec links it
+the spec has no screen to name. A design already on `main` is not edited to
+change what it draws: that change is a new spec, which names the changed
+screens on its own `Screens:` line, gets its own `design/` from the design
+stage, and marks the landed spec's UI design section (ADR 0037). An
+implementation may edit a landed design's sources only when no render changes
+and the spec names each file; a type-only fix that the design type check needs
+(spec 298) may instead be listed by the plan alone. The issue that carries a
+spec links it
 with a body line `Spec: specs/NNN-slug/spec.md`. A spec split into a sub-design
 keeps its directory with a `README.md` pointer and no `spec.md`, so its number
 is not reused.

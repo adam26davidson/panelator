@@ -350,6 +350,16 @@ which names that `design/` where the spec changes something a person sees; the s
 no flow, artifact list or component mapping, and the spec gets no `design/` and no design stage. A
 spec with any acceptance criterion that needs a design decision names its screens and gets the
 design stage.
+A spec that changes what a `design/` already on `main` draws needs a design
+decision, and that landed design is not edited (ADR 0037). The spec's own
+`Screens:` line names each changed screen, under a name no design on `main`
+uses; its UI design section names the landed design it revises; and it marks
+the landed spec's UI design section. A spec may have its implementation edit
+the sources of a landed design only when no render changes: it names each
+file in the interfaces and files section, says why every render there stays
+true, and changes no PNG there. A type-only fix that the design type check
+needs (spec 298) need not be named by the spec: the plan lists the file, and
+no render changes.
 
 **Who carries out a verification.** The plan, review and question-check stages have no shell:
 they have Read, Glob and Grep, and write nothing but their result file. Only the spec, design,

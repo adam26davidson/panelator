@@ -68,3 +68,11 @@
     set contradicted by a required assertion is a finding under this criterion. Check it by reading
     the head, the diff and the specified additions and tests: it needs no shell, and a command
     report in the pull request's description is taken as a claim, not as proof.
+13. A spec that changes what a `design/` already on `main` draws names the
+    changed screens on its own `Screens:` line, names the landed design it
+    revises, and marks that spec's UI design section; a plan to edit the
+    landed design instead is a finding (ADR 0037). A spec that has its
+    implementation edit a landed design's sources names each file, says why
+    every render there stays true, and changes no PNG there. A type-only fix
+    that the design type check needs (spec 298), listed by the plan alone,
+    is not a finding.

@@ -56,6 +56,24 @@ describe("profiles", () => {
       expect(p.instructions).toContain(s);
     }
   });
+  it("states that a change to a landed design is a new spec with its own design (spec 360 AC-8)", () => {
+    const flat = (t: string | undefined) => (t ?? "").replace(/\s+/g, " ");
+    for (const n of ["web-ui", "widget"]) {
+      const criteria = flat(resolveProfile(agentsDir, n).reviewCriteria);
+      for (const s of [
+        "changes nothing under the spec's own `design/`",
+        "no PNG there changes",
+        "a type-only fix that the design type check needs",
+        "is a new spec with its own `design/`",
+      ]) expect(criteria, n).toContain(s);
+      expect(criteria, n).not.toContain("is a design PR");
+    }
+    const webUi = resolveProfile(agentsDir, "web-ui");
+    for (const s of ["the spec's own `design/` governs what it draws", "with that of the design it revises"]) expect(flat(webUi.reviewCriteria)).toContain(s);
+    expect(flat(webUi.instructions)).toContain("is a new spec with its own `design/`");
+    expect(flat(webUi.instructions)).not.toContain("is a design PR");
+    expect(flat(resolveProfile(agentsDir, "design").instructions)).toContain("Never edit a file of the landed design");
+  });
   it("rejects credential_hook and a name outside the catalogue (spec 099 AC-1)", () => {
     const root = mkdtempSync(join(tmpdir(), "prof-"));
     mkdirSync(join(root, "profiles", "x"), { recursive: true });

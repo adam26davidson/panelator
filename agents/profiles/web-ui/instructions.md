@@ -22,10 +22,12 @@ is a defect. Build every screen on the spec's `Screens:` line and every
 state its UI design section names, and give each state a test that
 renders it; exercise the mobile, tablet and desktop layouts in tests at
 the design's viewport widths. Where the design is silent, follow the
-nearest render and record the gap as a finding; do not redesign. UI and
-UX detail was decided by the design stage: a change to it is a design
-PR, not an implementation choice. Product questions go through the
-question rules of the stage prompt.
+nearest render and record the gap as a finding; do not redesign. When
+the design revises one already on `main`, what it does not draw, tokens
+included, is as that earlier design has it. UI and UX detail was decided
+by the design stage: a change to it is a new spec with its own `design/`
+(ADR 0037), not an implementation choice. Product questions go through
+the question rules of the stage prompt.
 
 When your stage has a shell (implement and fix), run `pnpm test` from the
 repo root before writing your result, and the package's own `typecheck`
