@@ -61,6 +61,19 @@ const checkRecord = (file: string, css: string) => {
 };
 
 describe("the console's measurement record (spec 364)", () => {
+  it("mirrors the named metadata in app and kit without flattening the responsive rail width", () => {
+    for (const [file, css] of [[STYLES, read(STYLES)], [KIT, kitCss()]] as const) {
+      checkRecord(file, css);
+      expect(declarations(css).get("--rail-w"), file).toEqual(["208px", "240px"]);
+      expect(css, file).toMatch(/@media\s*\(min-width:\s*1200px\)\s*\{\s*\.c-root\s*\{\s*--rail-w:\s*240px;/);
+      for (const [condition, token] of [["min-width: 720px", "--bp-tablet"], ["min-width: 1200px", "--bp-desktop"], ["max-width: 1199px", "--bp-tablet-max"]]) {
+        expect(css, file).toContain(`${condition} -> ${token}`);
+      }
+      for (const name of Object.keys({ ...MEASUREMENTS, ...BREAKPOINTS })) {
+        expect(css, `${file} ${name} is metadata only`).not.toContain(`var(${name})`);
+      }
+    }
+  });
   it("explicitly declares and names each measurement and console breakpoint on the token page", () => {
     checkRecord(TOKENS_HTML, htmlRoot());
     expect(declarations(htmlRoot()).get("--rail-w")).toEqual(["208px"]);

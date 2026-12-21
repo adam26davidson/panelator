@@ -8,6 +8,23 @@ import type { ReactNode } from "react";
 
 const CSS = `
 .c-root {
+  /* Console overrides of inherited base breakpoint metadata (base defaults remain 820px/1440px).
+     min-width: 720px -> --bp-tablet; min-width: 1200px -> --bp-desktop;
+     max-width: 1199px -> --bp-tablet-max. Conditions use literals, never var(). */
+  --bp-tablet: 720px; --bp-desktop: 1200px; --bp-tablet-max: 1199px;
+  /* Existing fixed measurements, named without changing any rendered value. */
+  --size-1: 1px; --size-2: 2px; --size-3: 3px; --size-5: 5px;
+  --size-10: 10px; --size-18: 18px; --size-22: 22px; --size-30: 30px;
+  --size-36: 36px; --size-38: 38px; --size-40: 40px; --size-44: 44px;
+  --size-48: 48px; --size-50: 50px; --size-52: 52px; --size-56: 56px;
+  --size-60: 60px; --size-72: 72px; --size-120: 120px; --size-128: 128px;
+  --size-132: 132px; --size-140: 140px; --size-148: 148px; --size-150: 150px;
+  --size-168: 168px; --size-180: 180px; --size-200: 200px; --size-224: 224px;
+  --size-230: 230px; --size-300: 300px; --size-420: 420px; --size-440: 440px;
+  --size-480: 480px; --size-880: 880px; --size-1160: 1160px;
+  --text-page-mobile: 24px;
+  --radius-2: 2px; --radius-3: 3px; --radius-5: 5px;
+  --radius-pill: 999px; --radius-circle: 50%;
   --color-border: #d5d9e0;
   --color-track: #e3e7ed;
   --color-accent-soft: #e8f0fc;
