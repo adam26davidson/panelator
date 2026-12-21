@@ -19,6 +19,8 @@ section 9 ("Design first"); [charter](../../docs/charter.md) (UI design goes
 through a dedicated design stage with visual review);
 [029-design-stage](../029-design-stage/spec.md) AC-1 and AC-2 (when the stage
 runs, and the design PR's scope);
+[298-design-stories-are-type-checked](../298-design-stories-are-type-checked/spec.md)
+section 2 (the PR that breaks a story's types fixes it, which stays true);
 [215-console-colours-come-from-tokens](../215-console-colours-come-from-tokens/spec.md)
 section 4 (the source edit that changes no render);
 [273-ui-domain-spec-declares-no-screens](../273-ui-domain-spec-declares-no-screens/spec.md)
@@ -86,10 +88,11 @@ given in a block quote is word for word; its line breaks may differ.
     > 8. The PR edits nothing outside the plan's file scope (lockfiles and
     >    `schemas/` excepted) and changes nothing under the spec's own
     >    `design/`. It changes a file under another spec's `design/` only when
-    >    the spec names that file, no PNG there changes, and every render
-    >    there still shows what its story draws. A change to what a design on
-    >    `main` draws is a new spec with its own `design/`, made by the design
-    >    stage (ADR 0037).
+    >    the spec names that file, or when the plan lists it for a type-only
+    >    fix that the design type check needs (spec 298); in both cases no PNG
+    >    there changes, and every render there still shows what its story
+    >    draws. A change to what a design on `main` draws is a new spec with
+    >    its own `design/`, made by the design stage (ADR 0037).
 
   Every other line of the file is unchanged.
 - AC-2. **The web-ui instructions.** Given
@@ -128,7 +131,9 @@ given in a block quote is word for word; its line breaks may differ.
   > the landed spec's UI design section. A spec may have its implementation edit
   > the sources of a landed design only when no render changes: it names each
   > file in the interfaces and files section, says why every render there stays
-  > true, and changes no PNG there.
+  > true, and changes no PNG there. A type-only fix that the design type check
+  > needs (spec 298) need not be named by the spec: the plan lists the file, and
+  > no render changes.
 
   The rest of the file is unchanged, front matter included.
 - AC-6. **`specs/README.md`.** Given the file, then directly after the
@@ -139,7 +144,9 @@ given in a block quote is word for word; its line breaks may differ.
   > change is a new spec, which names the changed screens on its own `Screens:`
   > line, gets its own `design/` from the design stage, and marks the landed
   > spec's UI design section (ADR 0037). An implementation may edit a landed
-  > design's sources only when no render changes and the spec names each file.
+  > design's sources only when no render changes and the spec names each file; a
+  > type-only fix that the design type check needs (spec 298) may instead be
+  > listed by the plan alone.
 
 - AC-7. **The spec review.** Given `agents/profiles/spec/review-criteria.md`,
   then criteria 1 to 12 are unchanged and a criterion 13 follows them:
@@ -149,14 +156,17 @@ given in a block quote is word for word; its line breaks may differ.
   >     revises, and marks that spec's UI design section; a plan to edit the
   >     landed design instead is a finding (ADR 0037). A spec that has its
   >     implementation edit a landed design's sources names each file, says why
-  >     every render there stays true, and changes no PNG there.
+  >     every render there stays true, and changes no PNG there. A type-only fix
+  >     that the design type check needs (spec 298), listed by the plan alone,
+  >     is not a finding.
 
 - AC-8. **Tests hold the texts.** Given `pnpm test`, then, with every run of
   whitespace collapsed to one space:
   1. a test in `tools/scheduler/test/profiles.test.ts` asserts that the
      web-ui and widget review criteria each contain "changes nothing under the
-     spec's own `design/`", "no PNG there changes" and "is a new spec with its
-     own `design/`", and that neither contains "is a design PR"; that the
+     spec's own `design/`", "no PNG there changes", "a type-only
+     fix that the design type check needs" and "is a new spec with its own
+     `design/`", and that neither contains "is a design PR"; that the
      web-ui review criteria contain "the spec's own `design/` governs what it
      draws" and "with that of the design it revises"; that the web-ui
      instructions contain "is a new spec with its own `design/`" and not "is a
@@ -164,9 +174,9 @@ given in a block quote is word for word; its line breaks may differ.
      of the landed design";
   2. a test in `tools/scheduler/test/stages.test.ts` asserts that
      `agents/stages/spec.md`, `specs/README.md` and the spec review criteria
-     each contain "ADR 0037"; that the first two contain "only when no render
-     changes"; that the review criteria contain "says why every render there
-     stays true"; and that the review criteria, read with their line breaks,
+     each contain "ADR 0037" and "type-only fix that the design type check
+     needs"; that the first two contain "only when no render changes"; that
+     the review criteria contain "says why every render there stays true"; and that the review criteria, read with their line breaks,
      have a line starting `13. `.
 
   Both titles name spec 360. Both tests fail on the files as they are before

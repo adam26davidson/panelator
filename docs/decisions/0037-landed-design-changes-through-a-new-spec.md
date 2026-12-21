@@ -45,7 +45,11 @@ old copy.
 3. **An implementation PR may edit the sources of another spec's landed design
    only when no render changes.** The spec names each file and says why every
    render there stays true, and the PR changes no PNG there. Spec 215 (names
-   for colours) and spec 298 (types) are the examples.
+   for colours) and spec 298 (types) are the examples. A type-only fix that
+   the design type check needs is the one edit the spec need not name: the
+   plan lists the file, as spec 298 section 2 has it, and no render changes.
+   The spec cannot always name it, because the error may show only when the
+   implementation's change is type-checked.
 
 No gate, stage or track changes. Spec 360 writes the rule into the review
 criteria, the profiles, the spec prompt and `specs/README.md`.
