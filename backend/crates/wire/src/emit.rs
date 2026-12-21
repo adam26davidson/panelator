@@ -5,15 +5,13 @@ use schemars::{JsonSchema, schema_for};
 use serde::Serialize;
 
 use crate::api::{
-    Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Asset, AssetList, Board, BoardList, BoardLiveEvent,
-    BoardReports, BoardTimezone, ClaimRequest, EmailLoginRequest, EmailVerifyRequest,
-    FactoryResetResult, LoginMethods, ScreenList, ScreenWrite, TimezoneList, TimezoneResult,
-    WidgetList,
+    Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Asset, AssetList, Board,
+    BoardList, BoardLiveEvent, BoardReports, BoardTimezone, ClaimRequest, EmailLoginRequest,
+    EmailVerifyRequest, FactoryResetResult, LoginMethods, ScreenList, ScreenWrite, TimezoneList,
+    TimezoneResult, WidgetList,
 };
 use crate::fixtures::{self, Expect};
-use crate::{
-    BackendMessage, BoardMessage, ImageAsset, ImageFrames, ScreenConfig, WidgetManifest,
-};
+use crate::{BackendMessage, BoardMessage, ImageAsset, ImageFrames, ScreenConfig, WidgetManifest};
 
 /// The schema of the screen config.
 pub const SCREEN_CONFIG_SCHEMA: &str = "screen-config.schema.json";

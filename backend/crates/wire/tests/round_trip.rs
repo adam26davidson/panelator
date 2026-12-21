@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use panelator_wire::{
-    BackendMessage, BoardMessage, ImageAsset, ImageFrames, ScreenConfig, WidgetManifest, decode_backend_message,
-    decode_board_message, encode,
+    BackendMessage, BoardMessage, ImageAsset, ImageFrames, ScreenConfig, WidgetManifest,
+    decode_backend_message, decode_board_message, encode,
 };
 use serde_json::Value;
 
@@ -135,8 +135,8 @@ fn round_trip() {
 /// Parses and serialises a fixture of an API body (spec 217 AC-13).
 fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
     use panelator_wire::api::{
-        Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Asset, AssetList, Board, BoardList,
-        BoardLiveEvent, BoardReports, BoardTimezone, ClaimRequest, EmailLoginRequest,
+        Account, ApiError, AppliedScreen, ApplyRequest, ApplyResult, Asset, AssetList, Board,
+        BoardList, BoardLiveEvent, BoardReports, BoardTimezone, ClaimRequest, EmailLoginRequest,
         EmailVerifyRequest, FactoryResetResult, LoginMethods, Screen, ScreenList, ScreenWrite,
         TimezoneList, TimezoneResult, WidgetList,
     };
