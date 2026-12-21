@@ -209,7 +209,7 @@ chain's state machine, agents/ and tools/hil/ do not change.
 ## 6. Verification
 
 The implement stage runs `pnpm test:affected`, which runs the whole
-`pnpm test` for this diff because it touches schemas/ and `tools/README.md`.
+`pnpm test` for this diff because it touches schemas/.
 The suite has tests for:
 
 - a `rig` result whose first call is refused and second accepted: after the
