@@ -45,6 +45,7 @@ fn json_round_trip(schema: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
                 BoardMessage::Auth(auth) => auth.validate(),
                 BoardMessage::WidgetLogs(m) => m.validate(),
                 BoardMessage::WidgetError(m) => m.validate(),
+                BoardMessage::AssetResult(m) => m.validate(),
             }
             .map_err(|_| "validate".to_string())?;
             Ok(pretty(&v))
@@ -59,8 +60,23 @@ fn json_round_trip(schema: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
                 BackendMessage::Claimed(m) => m.validate(),
                 BackendMessage::FactoryReset => Ok(()),
                 BackendMessage::Time(m) => m.validate(),
+                BackendMessage::AssetBegin(m) => m.validate(),
+                BackendMessage::AssetChunk(m) => m.validate(),
+                BackendMessage::AssetDrop(m) => m.validate(),
             }
             .map_err(|_| "validate".to_string())?;
+            Ok(pretty(&v))
+        }
+        "image-asset.schema.json" => {
+            let v: panelator_wire::ImageAsset =
+                serde_json::from_str(text).map_err(|e| format!("parse: {e}"))?;
+            v.validate().map_err(|_| "validate".to_string())?;
+            Ok(pretty(&v))
+        }
+        "image-frames.schema.json" => {
+            let v: panelator_wire::ImageFrames =
+                serde_json::from_str(text).map_err(|e| format!("parse: {e}"))?;
+            v.validate().map_err(|_| "validate".to_string())?;
             Ok(pretty(&v))
         }
         other if other.starts_with("api-") => api_round_trip(other, text),
@@ -154,6 +170,8 @@ fn api_round_trip(schema: &str, text: &str) -> Result<Vec<u8>, String> {
         "api-factory-reset-result.schema.json" => go::<FactoryResetResult>(text),
         "api-board-reports.schema.json" => go::<BoardReports>(text),
         "api-board-live-event.schema.json" => go::<BoardLiveEvent>(text),
+        "api-asset.schema.json" => go::<panelator_wire::api::Asset>(text),
+        "api-asset-list.schema.json" => go::<panelator_wire::api::AssetList>(text),
         other => Err(format!("unknown schema {other}")),
     }
 }

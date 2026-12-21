@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImageAsset",
+  "description": "The value an image property of a stored config holds: an upload and how to fit it.",
+  "type": "object",
+  "properties": {
+    "asset": {
+      "description": "The upload's id: a UUID in its hyphenated lower-case form.",
+      "type": "string",
+      "maxLength": 36,
+      "minLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "fit": {
+      "description": "How the picture fills the placement; absent means `contain`. An explicit `null` is not a fit.",
+      "$ref": "#/$defs/Fit"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "asset"
+  ],
+  "$defs": {
+    "Fit": {
+      "description": "How a picture fills a placement.",
+      "oneOf": [
+        {
+          "description": "The whole picture, centred, the rest black.",
+          "type": "string",
+          "const": "contain"
+        },
+        {
+          "description": "The centred part of the picture that fills the placement.",
+          "type": "string",
+          "const": "cover"
+        },
+        {
+          "description": "The picture scaled to the placement's shape.",
+          "type": "string",
+          "const": "stretch"
+        }
+      ]
+    }
+  }
+}

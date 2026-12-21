@@ -162,6 +162,7 @@ async fn listens_and_stops_on_a_signal() {
         .await
         .unwrap();
     let hello = BoardMessage::Hello(Hello {
+        assets: None,
         firmware_version: "0.1.0".into(),
         panel: Panel {
             width: 8,

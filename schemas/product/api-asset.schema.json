@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Asset",
+  "description": "An upload as the API lists it (spec 349 AC-20).",
+  "type": "object",
+  "properties": {
+    "applied": {
+      "description": "Whether the board's applied screen names it.",
+      "type": "boolean"
+    },
+    "created_at": {
+      "description": "When it was uploaded, RFC 3339 in UTC.",
+      "type": "string"
+    },
+    "delays_ms": {
+      "description": "The frames' delays, as in `ImageFrames`: empty for one frame.",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0
+      }
+    },
+    "frames": {
+      "description": "The number of frames; 1 for a still image.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "height": {
+      "description": "The picture's height in pixels.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "id": {
+      "description": "The upload's id, a UUID.",
+      "type": "string"
+    },
+    "name": {
+      "description": "The name the owner gave it: 1 to 64 characters, no control character.",
+      "type": "string"
+    },
+    "width": {
+      "description": "The picture's width in pixels, after any EXIF orientation.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "width",
+    "height",
+    "frames",
+    "delays_ms",
+    "created_at",
+    "applied"
+  ]
+}

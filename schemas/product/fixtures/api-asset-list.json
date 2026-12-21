@@ -1,0 +1,22 @@
+{
+  "assets": [
+    {
+      "id": "6f1c1c2e-5a0b-4f0e-9d52-0c7a4f7f2b11",
+      "name": "party.gif",
+      "width": 120,
+      "height": 90,
+      "frames": 4,
+      "delays_ms": [
+        100,
+        200
+      ],
+      "created_at": "2026-12-10T09:30:00Z",
+      "applied": true
+    }
+  ],
+  "budget": {
+    "asset_bytes": 3000000,
+    "board_bytes": 3500000,
+    "used_bytes": 12288
+  }
+}

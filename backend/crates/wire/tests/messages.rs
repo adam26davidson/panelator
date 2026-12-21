@@ -9,6 +9,7 @@ use serde_json::json;
 
 fn hello() -> BoardMessage {
     BoardMessage::Hello(Hello {
+        assets: None,
         firmware_version: "1.0".into(),
         panel: Panel {
             width: 64,
@@ -144,6 +145,7 @@ fn error_kinds() {
 
     let limit = |version: &str, width: u16| match decode_board_message(&encode(
         &BoardMessage::Hello(Hello {
+            assets: None,
             firmware_version: version.into(),
             panel: Panel { width, height: 1 },
         }),

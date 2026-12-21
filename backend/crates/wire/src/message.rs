@@ -7,6 +7,10 @@ use ciborium::Value as Cbor;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::assets::{
+    ASSET_CHUNK_BYTES, ASSET_NAME_PATTERN, MAX_ASSET_BYTES, MAX_ASSET_FRAMES, MAX_HELD_ASSETS,
+    is_asset_name,
+};
 use crate::canonical::canonical_json;
 use crate::config_depth::{text_too_deep, too_deep};
 use crate::problem::{Problem, Problems};
@@ -27,6 +31,8 @@ pub enum BoardMessage {
     WidgetLogs(WidgetLogs),
     /// A widget of the running screen has failed.
     WidgetError(WidgetError),
+    /// The board's result for one asset it completed or refused (spec 349 AC-3).
+    AssetResult(AssetResult),
 }
 
 /// The base64url alphabet of RFC 4648 section 5.
@@ -158,6 +164,298 @@ pub struct Hello {
     pub firmware_version: String,
     /// The panel the board drives.
     pub panel: Panel,
+    /// The assets the board holds (spec 349 AC-3): at most 64 entries with distinct names. Absent
+    /// for a board that knows no assets: the backend then never sends an asset message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 64))]
+    pub assets: Option<Vec<HeldAsset>>,
+}
+
+/// One asset a board holds, as its hello lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HeldAsset {
+    /// The asset's name: 1 to 64 bytes matching `^[a-z0-9][a-z0-9-]{0,63}$`.
+    #[schemars(
+        length(min = 1, max = 64),
+        regex(pattern = r"^[a-z0-9][a-z0-9-]{0,63}$")
+    )]
+    pub name: String,
+    /// The size of its frames in bytes: 1 to 3000000.
+    #[schemars(range(min = 1, max = 3_000_000))]
+    pub bytes: u32,
+}
+
+/// What a board did with an asset (spec 349 AC-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetOutcome {
+    /// The asset is complete and kept.
+    Stored,
+    /// There is no room for it.
+    NoSpace,
+    /// The size or the hash is wrong.
+    Corrupt,
+    /// Any other failure.
+    Failed,
+}
+
+impl AssetOutcome {
+    /// The word used in JSON and CBOR.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stored => "stored",
+            Self::NoSpace => "no_space",
+            Self::Corrupt => "corrupt",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// A board's result for one asset: sent once for each asset it completed or refused (spec 349 AC-3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct AssetResult {
+    /// The asset's name.
+    #[schemars(
+        length(min = 1, max = 64),
+        regex(pattern = r"^[a-z0-9][a-z0-9-]{0,63}$")
+    )]
+    pub name: String,
+    /// What the board did.
+    pub result: AssetOutcome,
+}
+
+impl AssetResult {
+    /// Checks the name.
+    ///
+    /// # Errors
+    /// Every problem found.
+    pub fn validate(&self) -> Result<(), Vec<Problem>> {
+        let mut problems = Problems::default();
+        check_asset_name("/name", &self.name, &mut problems);
+        problems.finish()
+    }
+}
+
+fn check_asset_name(pointer: &str, name: &str, problems: &mut Problems) {
+    if !is_asset_name(name) {
+        problems.push(
+            pointer,
+            format!("must match {ASSET_NAME_PATTERN}, is {name:?}"),
+        );
+    }
+}
+
+/// The start of an asset (spec 349 AC-3). The contract `firmware-assets` builds to: the chunks after
+/// a begin are that asset's, in order from offset 0 with no gap, and the asset is complete when
+/// `bytes` have arrived. A new begin, a drop that names it, or the end of the connection discards an
+/// incomplete asset. The board sends one result for each asset completed or refused. It removes what
+/// a drop names. A name it already holds is replaced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct AssetBegin {
+    /// The asset's name.
+    #[schemars(
+        length(min = 1, max = 64),
+        regex(pattern = r"^[a-z0-9][a-z0-9-]{0,63}$")
+    )]
+    pub name: String,
+    /// A frame's width in pixels: 1 to 4096.
+    #[schemars(range(min = 1, max = 4096))]
+    pub width: u32,
+    /// A frame's height in pixels: 1 to 4096.
+    #[schemars(range(min = 1, max = 4096))]
+    pub height: u32,
+    /// The number of frames: 1 to 512.
+    #[schemars(range(min = 1, max = 512))]
+    pub frames: u32,
+    /// All the frames' bytes: `width * height * 3 * frames`, at most 3000000.
+    #[schemars(range(min = 1, max = 3_000_000))]
+    pub bytes: u32,
+    /// The SHA-256 of all the frames' bytes: canonical base64url, 43 characters.
+    #[schemars(
+        length(min = 43, max = 43),
+        regex(pattern = r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
+    )]
+    pub sha256: String,
+}
+
+impl AssetBegin {
+    /// Checks every limit of a begin.
+    ///
+    /// # Errors
+    /// Every problem found.
+    pub fn validate(&self) -> Result<(), Vec<Problem>> {
+        let mut problems = Problems::default();
+        check_asset_name("/name", &self.name, &mut problems);
+        problems.range("/width", i64::from(self.width), 1, 4096);
+        problems.range("/height", i64::from(self.height), 1, 4096);
+        problems.range(
+            "/frames",
+            i64::from(self.frames),
+            1,
+            MAX_ASSET_FRAMES as i64,
+        );
+        let product = u64::from(self.width) * u64::from(self.height) * 3 * u64::from(self.frames);
+        if u64::from(self.bytes) != product || product > MAX_ASSET_BYTES as u64 {
+            problems.push(
+                "/bytes",
+                format!(
+                    "must equal width * height * 3 * frames ({product}) and be at most {MAX_ASSET_BYTES}, is {}",
+                    self.bytes
+                ),
+            );
+        }
+        if canonical_b64(&self.sha256, 32).is_none() {
+            problems.push("/sha256", "must be canonical base64url of 32 bytes");
+        }
+        problems.finish()
+    }
+}
+
+/// Up to 16384 bytes of the asset begun last, from `offset`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct AssetChunk {
+    /// The offset of `data` in the asset's bytes.
+    #[schemars(range(min = 0, max = 3_000_000))]
+    pub offset: u32,
+    /// 1 to 16384 bytes: a CBOR byte string in a message, canonical base64url in JSON.
+    #[serde(with = "chunk_data")]
+    #[schemars(schema_with = "chunk_data_schema")]
+    pub data: Vec<u8>,
+}
+
+impl AssetChunk {
+    /// Checks the data's length and the offset.
+    ///
+    /// # Errors
+    /// Every problem found.
+    pub fn validate(&self) -> Result<(), Vec<Problem>> {
+        let mut problems = Problems::default();
+        if self.data.is_empty() || self.data.len() > ASSET_CHUNK_BYTES {
+            problems.push(
+                "/data",
+                format!(
+                    "must be 1 to {ASSET_CHUNK_BYTES} bytes, is {}",
+                    self.data.len()
+                ),
+            );
+        }
+        if self.offset as usize > MAX_ASSET_BYTES {
+            problems.push("/offset", format!("must be at most {MAX_ASSET_BYTES}"));
+        }
+        problems.finish()
+    }
+}
+
+fn chunk_data_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "description": "1 to 16384 bytes: a CBOR byte string in a message, canonical base64url in JSON.",
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 21846,
+        "pattern": "^[A-Za-z0-9_-]+$"
+    })
+}
+
+/// A chunk's bytes: a byte string in a binary format, canonical base64url in a text one.
+mod chunk_data {
+    use serde::{Deserialize, Deserializer, Serializer, de};
+
+    use super::{base64url, canonical_b64};
+
+    pub fn serialize<S: Serializer>(data: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        if s.is_human_readable() {
+            s.serialize_str(&base64url(data))
+        } else {
+            s.serialize_bytes(data)
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        if d.is_human_readable() {
+            let text = String::deserialize(d)?;
+            let len = text.len() / 4 * 3
+                + match text.len() % 4 {
+                    0 => 0,
+                    2 => 1,
+                    3 => 2,
+                    _ => return Err(de::Error::custom("not canonical base64url")),
+                };
+            canonical_b64(&text, len).ok_or_else(|| de::Error::custom("not canonical base64url"))
+        } else {
+            serde_bytes_vec(d)
+        }
+    }
+
+    fn serde_bytes_vec<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        struct V;
+        impl de::Visitor<'_> for V {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a byte string")
+            }
+            fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Vec<u8>, E> {
+                Ok(v.to_vec())
+            }
+            fn visit_byte_buf<E: de::Error>(self, v: Vec<u8>) -> Result<Vec<u8>, E> {
+                Ok(v)
+            }
+        }
+        d.deserialize_bytes(V)
+    }
+}
+
+/// The names of assets the board is to remove (spec 349 AC-3): 1 to 64, distinct.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct AssetDrop {
+    /// The names: 1 to 64 distinct asset names.
+    #[schemars(length(min = 1, max = 64), inner(length(min = 1, max = 64)))]
+    pub names: Vec<String>,
+}
+
+impl AssetDrop {
+    /// Checks the count, the names and that they are distinct.
+    ///
+    /// # Errors
+    /// Every problem found.
+    pub fn validate(&self) -> Result<(), Vec<Problem>> {
+        let mut problems = Problems::default();
+        let n = self.names.len();
+        if n == 0 || n > MAX_HELD_ASSETS {
+            problems.push(
+                "/names",
+                format!("must have 1 to {MAX_HELD_ASSETS} names, has {n}"),
+            );
+        }
+        distinct_names("/names", self.names.iter(), &mut problems);
+        problems.finish()
+    }
+}
+
+fn distinct_names<'a>(
+    pointer: &str,
+    names: impl Iterator<Item = &'a String>,
+    problems: &mut Problems,
+) {
+    let mut seen = std::collections::HashSet::new();
+    for (i, name) in names.enumerate() {
+        check_asset_name(&format!("{pointer}/{i}"), name, problems);
+        if !seen.insert(name.as_str()) {
+            problems.push(
+                format!("{pointer}/{i}"),
+                "must differ from the names before it",
+            );
+        }
+    }
 }
 
 impl Hello {
@@ -176,6 +474,25 @@ impl Hello {
             );
         }
         self.panel.check("/panel", &mut problems);
+        if let Some(assets) = &self.assets {
+            problems.items("/assets", assets.len(), MAX_HELD_ASSETS);
+            let mut seen = std::collections::HashSet::new();
+            for (i, a) in assets.iter().enumerate() {
+                check_asset_name(&format!("/assets/{i}/name"), &a.name, &mut problems);
+                if !(1..=MAX_ASSET_BYTES as u64).contains(&u64::from(a.bytes)) {
+                    problems.push(
+                        format!("/assets/{i}/bytes"),
+                        format!("must be an integer from 1 to {MAX_ASSET_BYTES}"),
+                    );
+                }
+                if !seen.insert(a.name.as_str()) {
+                    problems.push(
+                        format!("/assets/{i}/name"),
+                        "must differ from the names before it",
+                    );
+                }
+            }
+        }
         problems.finish()
     }
 }
@@ -196,6 +513,12 @@ pub enum BackendMessage {
     FactoryReset,
     /// The backend's time and the board's timezone (spec 233 AC-1).
     Time(Time),
+    /// The start of an asset (spec 349 AC-3).
+    AssetBegin(AssetBegin),
+    /// Bytes of the asset begun last.
+    AssetChunk(AssetChunk),
+    /// Assets the board is to remove.
+    AssetDrop(AssetDrop),
 }
 
 /// The longest zone name a `time` carries, in bytes.
@@ -669,6 +992,13 @@ impl<'a> Fields<'a> {
         }
     }
 
+    /// A member that may be absent.
+    pub(crate) fn take_optional(&mut self, name: &str) -> Option<(String, &'a Cbor)> {
+        let path = self.path(name);
+        let i = self.members.iter().position(|(n, _)| *n == name)?;
+        Some((path, self.members.remove(i).1))
+    }
+
     pub(crate) fn finish(self) -> Result<(), DecodeError> {
         match self.members.first() {
             None => Ok(()),
@@ -735,6 +1065,26 @@ fn placement(at: &str, value: &Cbor) -> Result<BoardPlacement, DecodeError> {
     Ok(placement)
 }
 
+fn held_assets((at, value): (String, &Cbor)) -> Result<Vec<HeldAsset>, DecodeError> {
+    let Cbor::Array(items) = value else {
+        return Err(shape(&at, "must be an array"));
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let at = format!("{at}/{i}");
+            let mut f = Fields::of(&at, v)?;
+            let held = HeldAsset {
+                name: f.text("name")?,
+                bytes: f.int("bytes", "an integer from 0 to 4294967295")?,
+            };
+            f.finish()?;
+            Ok(held)
+        })
+        .collect()
+}
+
 fn board_screen(at: &str, value: &Cbor) -> Result<BoardScreen, DecodeError> {
     let mut f = Fields::of(at, value)?;
     let (panel_at, panel_value) = f.take("panel")?;
@@ -765,9 +1115,12 @@ pub fn decode_board_message(bytes: &[u8]) -> Result<BoardMessage, DecodeError> {
         "hello" => {
             let firmware_version = f.text("firmware_version")?;
             let (panel_at, panel_value) = f.take("panel")?;
+            let panel = panel(&panel_at, panel_value)?;
+            let assets = f.take_optional("assets").map(held_assets).transpose()?;
             let hello = Hello {
                 firmware_version,
-                panel: panel(&panel_at, panel_value)?,
+                panel,
+                assets,
             };
             f.finish()?;
             hello.validate().map_err(DecodeError::Limit)?;
@@ -781,6 +1134,29 @@ pub fn decode_board_message(bytes: &[u8]) -> Result<BoardMessage, DecodeError> {
             f.finish()?;
             auth.validate().map_err(DecodeError::Limit)?;
             Ok(BoardMessage::Auth(auth))
+        }
+        "asset_result" => {
+            let result = AssetResult {
+                name: f.text("name")?,
+                result: {
+                    let word = f.text("result")?;
+                    match word.as_str() {
+                        "stored" => AssetOutcome::Stored,
+                        "no_space" => AssetOutcome::NoSpace,
+                        "corrupt" => AssetOutcome::Corrupt,
+                        "failed" => AssetOutcome::Failed,
+                        _ => {
+                            return Err(shape(
+                                "/result",
+                                "must be stored, no_space, corrupt or failed",
+                            ));
+                        }
+                    }
+                },
+            };
+            f.finish()?;
+            result.validate().map_err(DecodeError::Limit)?;
+            Ok(BoardMessage::AssetResult(result))
         }
         "widget_logs" => decode_widget_logs(f),
         "widget_error" => decode_widget_error(f),
@@ -839,6 +1215,51 @@ pub fn decode_backend_message(bytes: &[u8]) -> Result<BackendMessage, DecodeErro
         "factory_reset" => {
             f.finish()?;
             Ok(BackendMessage::FactoryReset)
+        }
+        "asset_begin" => {
+            let begin = AssetBegin {
+                name: f.text("name")?,
+                width: f.int("width", "an integer from 0 to 4294967295")?,
+                height: f.int("height", "an integer from 0 to 4294967295")?,
+                frames: f.int("frames", "an integer from 0 to 4294967295")?,
+                bytes: f.int("bytes", "an integer from 0 to 4294967295")?,
+                sha256: f.text("sha256")?,
+            };
+            f.finish()?;
+            begin.validate().map_err(DecodeError::Limit)?;
+            Ok(BackendMessage::AssetBegin(begin))
+        }
+        "asset_chunk" => {
+            let offset = f.int("offset", "an integer from 0 to 4294967295")?;
+            let (at, value) = f.take("data")?;
+            let Cbor::Bytes(data) = value else {
+                return Err(shape(&at, "must be a byte string"));
+            };
+            f.finish()?;
+            let chunk = AssetChunk {
+                offset,
+                data: data.clone(),
+            };
+            chunk.validate().map_err(DecodeError::Limit)?;
+            Ok(BackendMessage::AssetChunk(chunk))
+        }
+        "asset_drop" => {
+            let (at, value) = f.take("names")?;
+            let Cbor::Array(items) = value else {
+                return Err(shape(&at, "must be an array"));
+            };
+            let names = items
+                .iter()
+                .enumerate()
+                .map(|(i, v)| match v {
+                    Cbor::Text(t) => Ok(t.clone()),
+                    _ => Err(shape(&format!("{at}/{i}"), "must be text")),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            f.finish()?;
+            let drop = AssetDrop { names };
+            drop.validate().map_err(DecodeError::Limit)?;
+            Ok(BackendMessage::AssetDrop(drop))
         }
         "time" => {
             let time = Time {

@@ -1,6 +1,10 @@
 // Generated from schemas/product/ by tools/schema-types: do not edit. Regenerate with `pnpm -F @panelator/schema-types generate`.
 
 /**
+ * What a board did with an asset (spec 349 AC-3).
+ */
+export type AssetOutcome = "stored" | "no_space" | "corrupt" | "failed";
+/**
  * How much a log line matters.
  */
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -13,6 +17,13 @@ export type WidgetErrorKind = "overruns" | "trap" | "load" | "missing";
  */
 export type BoardMessage =
   | {
+      /**
+       * The assets the board holds (spec 349 AC-3): at most 64 entries with distinct names. Absent
+       * for a board that knows no assets: the backend then never sends an asset message.
+       *
+       * @maxItems 64
+       */
+      assets?: HeldAsset[] | null;
       /**
        * The firmware's version: 1 to 64 bytes, each 0x20 to 0x7e.
        */
@@ -87,6 +98,14 @@ export type BoardMessage =
        */
       screen: string;
       type: "widget_error";
+    }
+  | {
+      /**
+       * The asset's name.
+       */
+      name: string;
+      result: AssetOutcome;
+      type: "asset_result";
     };
 /**
  * A message from the backend to a board.
@@ -134,6 +153,54 @@ export type BackendMessage =
        * Milliseconds since 1970-01-01T00:00:00Z, leap seconds not counted: 0 to 2^53 - 1.
        */
       unix_ms: number;
+    }
+  | {
+      /**
+       * All the frames' bytes: `width * height * 3 * frames`, at most 3000000.
+       */
+      bytes: number;
+      /**
+       * The number of frames: 1 to 512.
+       */
+      frames: number;
+      /**
+       * A frame's height in pixels: 1 to 4096.
+       */
+      height: number;
+      /**
+       * The asset's name.
+       */
+      name: string;
+      /**
+       * The SHA-256 of all the frames' bytes: canonical base64url, 43 characters.
+       */
+      sha256: string;
+      type: "asset_begin";
+      /**
+       * A frame's width in pixels: 1 to 4096.
+       */
+      width: number;
+    }
+  | {
+      /**
+       * 1 to 16384 bytes: a CBOR byte string in a message, canonical base64url in JSON.
+       */
+      data: string;
+      /**
+       * The offset of `data` in the asset's bytes.
+       */
+      offset: number;
+      type: "asset_chunk";
+    }
+  | {
+      /**
+       * The names: 1 to 64 distinct asset names.
+       *
+       * @minItems 1
+       * @maxItems 64
+       */
+      names: [string, ...string[]];
+      type: "asset_drop";
     };
 /**
  * How an account can sign in (spec 231 AC-13).
@@ -161,6 +228,10 @@ export type BoardLiveEvent =
       errors: WidgetErrorReport[];
       type: "widget_errors";
     };
+/**
+ * How a picture fills a placement.
+ */
+export type Fit = "contain" | "cover" | "stretch";
 
 /**
  * A screen: the panel it is laid out for and its placements, in order.
@@ -338,6 +409,19 @@ export interface WidgetManifest {
    * The widget's version.
    */
   version: string;
+}
+/**
+ * One asset a board holds, as its hello lists it.
+ */
+export interface HeldAsset {
+  /**
+   * The size of its frames in bytes: 1 to 3000000.
+   */
+  bytes: number;
+  /**
+   * The asset's name: 1 to 64 bytes matching `^[a-z0-9][a-z0-9-]{0,63}$`.
+   */
+  name: string;
 }
 /**
  * A placement as the board runs it.
@@ -584,7 +668,8 @@ export interface ApiError {
   /**
    * The code: `bad_request`, `forbidden_origin`, `not_found`, `method_not_allowed`, `stale`,
    * `name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid`,
-   * `unavailable`, `unauthenticated`, `invalid_token` or `too_many_requests`.
+   * `unavailable`, `unauthenticated`, `invalid_token`, `too_many_requests`, `library_full`,
+   * `in_use` or `busy`.
    */
   error: string;
   /**
@@ -775,4 +860,106 @@ export interface BoardReports {
    * The recent log lines, oldest first.
    */
   logs: WidgetLogLine[];
+}
+/**
+ * An upload as the API lists it (spec 349 AC-20).
+ */
+export interface Asset {
+  /**
+   * Whether the board's applied screen names it.
+   */
+  applied: boolean;
+  /**
+   * When it was uploaded, RFC 3339 in UTC.
+   */
+  created_at: string;
+  /**
+   * The frames' delays, as in `ImageFrames`: empty for one frame.
+   */
+  delays_ms: number[];
+  /**
+   * The number of frames; 1 for a still image.
+   */
+  frames: number;
+  /**
+   * The picture's height in pixels.
+   */
+  height: number;
+  /**
+   * The upload's id, a UUID.
+   */
+  id: string;
+  /**
+   * The name the owner gave it: 1 to 64 characters, no control character.
+   */
+  name: string;
+  /**
+   * The picture's width in pixels, after any EXIF orientation.
+   */
+  width: number;
+}
+/**
+ * A board's asset budget (spec 349 AC-10).
+ */
+export interface AssetBudget {
+  /**
+   * The cap of one asset's frames, in bytes.
+   */
+  asset_bytes: number;
+  /**
+   * The budget of a board's applied frames together, in bytes.
+   */
+  board_bytes: number;
+  /**
+   * What the applied frames use now, in bytes.
+   */
+  used_bytes: number;
+}
+/**
+ * `GET /api/v0/boards/{board}/assets`: the board's uploads and its budget.
+ */
+export interface AssetList {
+  /**
+   * The assets by name, then by creation.
+   */
+  assets: Asset[];
+  budget: AssetBudget;
+}
+/**
+ * The value an image property of a stored config holds: an upload and how to fit it.
+ */
+export interface ImageAsset {
+  /**
+   * The upload's id: a UUID in its hyphenated lower-case form.
+   */
+  asset: string;
+  fit?: Fit;
+}
+/**
+ * The value the board's config holds in place of an [`ImageAsset`].
+ */
+export interface ImageFrames {
+  /**
+   * Empty for one frame; otherwise the shortest list such that frame `i` shows for
+   * `delays_ms[i mod length]` milliseconds, each 20 to 60000.
+   *
+   * @maxItems 512
+   */
+  delays_ms: number[];
+  /**
+   * The number of frames: 1 to 512.
+   */
+  frames: number;
+  /**
+   * A frame's height in pixels: 1 to 4096.
+   */
+  height: number;
+  /**
+   * The frames' name, `<asset>-<width>x<height>-<fit>`.
+   */
+  name: string;
+  /**
+   * A frame's width in pixels: 1 to 4096.
+   */
+  width: number;
 }

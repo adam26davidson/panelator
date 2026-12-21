@@ -135,6 +135,124 @@
         "timezone",
         "rule"
       ]
+    },
+    {
+      "description": "The start of an asset (spec 349 AC-3).",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "description": "All the frames' bytes: `width * height * 3 * frames`, at most 3000000.",
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 3000000,
+          "minimum": 1
+        },
+        "frames": {
+          "description": "The number of frames: 1 to 512.",
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 512,
+          "minimum": 1
+        },
+        "height": {
+          "description": "A frame's height in pixels: 1 to 4096.",
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 4096,
+          "minimum": 1
+        },
+        "name": {
+          "description": "The asset's name.",
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "sha256": {
+          "description": "The SHA-256 of all the frames' bytes: canonical base64url, 43 characters.",
+          "type": "string",
+          "maxLength": 43,
+          "minLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+        },
+        "type": {
+          "type": "string",
+          "const": "asset_begin"
+        },
+        "width": {
+          "description": "A frame's width in pixels: 1 to 4096.",
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 4096,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "name",
+        "width",
+        "height",
+        "frames",
+        "bytes",
+        "sha256"
+      ]
+    },
+    {
+      "description": "Bytes of the asset begun last.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "1 to 16384 bytes: a CBOR byte string in a message, canonical base64url in JSON.",
+          "type": "string",
+          "maxLength": 21846,
+          "minLength": 2,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "offset": {
+          "description": "The offset of `data` in the asset's bytes.",
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 3000000,
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "asset_chunk"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "offset",
+        "data"
+      ]
+    },
+    {
+      "description": "Assets the board is to remove.",
+      "type": "object",
+      "properties": {
+        "names": {
+          "description": "The names: 1 to 64 distinct asset names.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "maxItems": 64,
+          "minItems": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "asset_drop"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "names"
+      ]
     }
   ],
   "$defs": {

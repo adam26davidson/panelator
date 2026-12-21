@@ -49,6 +49,8 @@ TIME_PREFIX = "time-"
 # The board's reports (spec 348 AC-2): the firmware has no encoder for them yet, and every other accepted board message
 # but `auth` is read as a hello. firmware-widget-storage-logs-and-overruns removes this exception.
 REPORT_PREFIXES = ("widget-logs", "widget-error")
+# The firmware has no decoder for the asset messages yet (spec 349 AC-4); firmware-assets removes this.
+ASSET_PREFIXES = ("asset-", "hello-assets")
 
 
 def rows(fixtures):
@@ -58,6 +60,8 @@ def rows(fixtures):
         if entry["schema"] not in (BACKEND, BOARD) or not entry["file"].endswith(".cbor"):
             continue
         if entry["schema"] == BOARD and entry["file"].startswith(REPORT_PREFIXES):
+            continue
+        if entry["file"].startswith(ASSET_PREFIXES):
             continue
         result.append(entry)
     return result
