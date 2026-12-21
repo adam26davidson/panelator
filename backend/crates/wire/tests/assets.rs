@@ -41,7 +41,10 @@ fn frames_delays_are_the_shortest_list() {
     assert!(frames(4, vec![]).validate().is_err());
     assert!(frames(2, vec![19, 20]).validate().is_err());
     assert!(frames(2, vec![60001, 20]).validate().is_err());
-    assert!(frames(3, vec![100, 200, 100]).validate().is_err(), "[100, 200] gives it");
+    assert!(
+        frames(3, vec![100, 200, 100]).validate().is_err(),
+        "[100, 200] gives it"
+    );
     assert!(frames(3, vec![100, 200, 300]).validate().is_ok());
 }
 
@@ -69,7 +72,7 @@ fn a_begin_bytes_is_the_product() {
         ..begin(0)
     };
     assert!(big.validate().is_err());
-    assert!(MAX_ASSET_BYTES < 4096 * 4096 * 3);
+    const { assert!(MAX_ASSET_BYTES < 4096 * 4096 * 3) };
 }
 
 #[test]

@@ -48,6 +48,7 @@ impl Fit {
     }
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
 fn is_contain(fit: &Fit) -> bool {
     *fit == Fit::Contain
 }
@@ -174,7 +175,7 @@ impl ImageFrames {
             "/frames",
             i64::from(self.frames),
             1,
-            MAX_ASSET_FRAMES as i64,
+            i64::try_from(MAX_ASSET_FRAMES).unwrap_or(i64::MAX),
         );
         if self.bytes() > MAX_ASSET_BYTES as u64 {
             problems.push(
