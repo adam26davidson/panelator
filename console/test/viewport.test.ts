@@ -55,6 +55,47 @@ async function open(width: number, height: number, route: string, snap: ConsoleS
   return page;
 }
 
+// Spec 364: agreed transitions, independent of token metadata and the render widths.
+// Keep the inclusive 1199px upper bound; do not infer an exclusive 1200px rule.
+describe("landed console breakpoint boundaries", () => {
+  it.each([
+    { width: 719, tabs: true, rail: false },
+    { width: 720, tabs: false, rail: true },
+  ])(
+    "switches the shell at $width px",
+    async ({ width, tabs, rail }) => {
+      for (const route of ROUTES) {
+        const page = await open(width, 900, route);
+        try {
+          expect(await page.locator(".c-tabs").first().isVisible(), `${route} tabs at ${width}`).toBe(tabs);
+          expect(await page.locator(".c-rail").first().isVisible(), `${route} rail at ${width}`).toBe(rail);
+        } finally {
+          await page.close();
+        }
+      }
+    },
+    60_000,
+  );
+
+  it.each([
+    { width: 1199, headers: false },
+    { width: 1200, headers: true },
+  ])(
+    "switches Actions, Agents and Parameters headers at $width px",
+    async ({ width, headers }) => {
+      for (const route of ["/actions", "/agents", "/parameters"]) {
+        const page = await open(width, 900, route);
+        try {
+          expect(await page.locator(".c-thead").first().isVisible(), `${route} headers at ${width}`).toBe(headers);
+        } finally {
+          await page.close();
+        }
+      }
+    },
+    60_000,
+  );
+});
+
 describe.each(VIEWPORTS)("$name ($width px)", ({ width, height }) => {
   it("shows the tab bar below 720px and the rail from it, with no sideways scroll", async () => {
     for (const route of ROUTES) {
