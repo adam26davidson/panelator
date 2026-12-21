@@ -34,6 +34,48 @@ describe("profiles", () => {
       expect(p.instructions).toContain(s);
     }
   });
+  it("pins the implementable measurement contract for builders and reviewers (spec 364 AC-1)", () => {
+    const flat = (text: string | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
+    const p = resolveProfile(agentsDir, "web-ui");
+    const criterion = `5. The design's tokens are used throughout: the package's stylesheet
+      carries the token set of \`design/tokens.html\`, with that of the
+      design it revises when it revises one (or the base
+      \`tools/design-stage/src/tokens.css\` when neither added any), as the
+      same custom properties. Colours use token references. A fixed size
+      or radius uses a token reference or a literal exactly equal in value
+      and unit to a named measurement token; a negative offset may use the
+      negative of that token's value. Zero, CSS layout keywords, relative
+      percentage geometry, full-viewport sizing, grid fractions and unitless
+      ratios are structural values, not missing measurement tokens;
+      percentage radii still need a named radius token. In media-query
+      conditions, use literal thresholds matching the design's named
+      breakpoint tokens and documented bounds, not \`var()\`: CSS custom
+      properties cannot be substituted there. Review query direction and
+      bounds as well as numbers; render viewport widths are not breakpoints.
+      An unnamed measurement or a value outside this set is a defect.`;
+    const clarification = `Full-viewport sizing means 100vh/100vw, not arbitrary viewport-unit
+      measurements. Relative percentage geometry includes chart positions,
+      widths and transforms and skeleton widths; it does not exempt fixed
+      lengths. Unitless ratios include line-height and flex/grid proportions,
+      not React numbers that mean pixel dimensions. SVG viewBox coordinates,
+      paths and drawing-space geometry are not CSS measurements, but the
+      displayed width and height of an icon are. Colour keywords such as
+      \`transparent\` and \`currentColor\` retain their CSS meaning; a literal
+      colour is not allowed merely because it has a token's value.`;
+    const instructions = `Put the tokens into the package's stylesheet as the same custom
+      properties and use them throughout. Colours use token references.
+      Fixed sizes and radii may also use literals exactly equal in value and
+      unit to named measurement tokens, with negative offsets allowed;
+      media-query conditions use literal thresholds matching named breakpoint
+      tokens and documented bounds, never \`var()\`. Render widths are not
+      breakpoints. Criterion 5 defines structural values and SVG geometry;
+      a measurement outside the named set is a defect.`;
+    const criteria = p.reviewCriteria ?? "";
+    expect(flat(criteria.slice(criteria.indexOf("\n5. "), criteria.indexOf("\n6. ")))).toBe(flat(`${criterion} ${clarification}`));
+    const start = p.instructions.indexOf("Put the tokens into the");
+    const end = p.instructions.indexOf(" Build every screen", start);
+    expect(flat(p.instructions.slice(start, end))).toBe(flat(instructions));
+  });
   it("resolves firmware with the firmware review criteria (spec 109 AC-3)", () => {
     const p = resolveProfile(agentsDir, "firmware");
     expect(p.tools).toEqual(resolveProfile(agentsDir, "backend").tools);
