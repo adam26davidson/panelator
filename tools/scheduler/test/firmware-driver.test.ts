@@ -4,6 +4,8 @@ import { step } from "../src/chain/driver.ts";
 import { ledgerOf, transition, initialChainState, normalizeChainState } from "../src/chain/machine.ts";
 import { defaultConfigPath, loadConfig } from "../src/config.ts";
 import { confirmBoardBack, markBricked, readBoard } from "../src/firmware/board.ts";
+import { readHilReads, takeResult } from "../src/firmware/hil.ts";
+import * as hil from "../src/firmware/hil.ts";
 import type { HilCheckRun } from "../src/github/types.ts";
 import { validate } from "../src/schema/validate.ts";
 import { listBlocked } from "../src/state/blocked.ts";
@@ -235,7 +237,143 @@ describe("the board gate in verify (spec 070 AC-2, AC-3, AC-5, AC-6)", () => {
       expect(claim.state.stage).toBe("verify");
       expect(w.logs).toContainEqual({ kind: "hil-rerun-error", issue: 7, sha: claim.state.pr!.head_sha, error: "403 refused" });
       expect(w.logs.some((l) => l.kind === "hil-rerun")).toBe(false);
+      expect((await readHilReads(w.paths))[0]).not.toHaveProperty("rerun_at");
     }, 60_000);
+  });
+
+  describe("a re-run GitHub did not accept is asked for again (spec 361 AC-1 to AC-3)", () => {
+    type W = Awaited<ReturnType<typeof world>>;
+    const reruns = (w: W) => w.logs.filter((l) => l.kind === "hil-rerun");
+    const refusals = (w: W) => w.logs.filter((l) => l.kind === "hil-rerun-error");
+    const refuse = (w: W, message = "403 refused") => vi.spyOn(w.deps.gh, "rerunWorkflowRun").mockRejectedValue(new Error(message));
+    const resume = async (w: W, rec: Awaited<ReturnType<typeof listBlocked>>[number]) =>
+      once(w, { ...w.claim, state: rec.state, pendingEvent: { type: "unblocked", main_sha: "m" } });
+    const sevenHoursAgo = () => new Date(Date.now() - 7 * 3_600_000).toISOString();
+
+    it("asks at the next verify, records the acceptance, then asks no more and reaches review", async () => {
+      const w = await world(firmware);
+      const call = vi.spyOn(w.deps.gh, "rerunWorkflowRun").mockRejectedValueOnce(new Error("403 refused"));
+      w.runs.push(hilRun(11, "rig", { run_id: 611 }));
+      let claim = await once(w);
+      expect(refusals(w)).toHaveLength(1);
+      expect(reruns(w)).toEqual([]);
+      expect((await readHilReads(w.paths))[0]).not.toHaveProperty("rerun_at");
+      claim = await once(w, claim);
+      expect(reruns(w)).toEqual([{ kind: "hil-rerun", issue: 7, run_id: 611, cause: "rig" }]);
+      const entries = await readHilReads(w.paths);
+      expect(entries).toHaveLength(1);
+      expect(Date.parse(entries[0]!.rerun_at!)).not.toBeNaN();
+      claim = await once(w, claim);
+      expect(call).toHaveBeenCalledTimes(2);
+      expect(claim.state.stage).toBe("verify");
+      expect(claim.state.pendingFixInput ?? null).toBeNull();
+      expect(events(w.paths).filter((e) => e.kind === "hil.result")).toHaveLength(1);
+      w.runs.push(hilRun(12, "pass"));
+      expect((await once(w, claim)).state.stage).toBe("review");
+    }, 120_000);
+
+    it("does not count refusals against bounds.rig_reruns", async () => {
+      const w = await world(firmware);
+      const call = refuse(w);
+      w.runs.push(hilRun(11, "rig", { run_id: 611 }));
+      let claim = w.claim;
+      for (let i = 0; i < 5; i++) claim = await once(w, claim);
+      expect(call).toHaveBeenCalledTimes(5);
+      expect(claim.state.stage).toBe("verify");
+      expect((await readHilReads(w.paths)).filter((e) => e.outcome === "rig")).toHaveLength(1);
+    }, 120_000);
+
+    it("asks once for an entry written with no call after it, as a stop leaves it", async () => {
+      const w = await world(firmware);
+      w.runs.push(hilRun(11, "rig", { run_id: 611 }));
+      await takeResult(w.paths, new Date(), w.runs[0]!, { sha: w.claim.state.pr!.head_sha, pr: 9, issue: 7 });
+      const claim = await once(w, await once(w));
+      expect(claim.state.stage).toBe("verify");
+      expect(reruns(w)).toEqual([{ kind: "hil-rerun", issue: 7, run_id: 611, cause: "rig" }]);
+    }, 60_000);
+
+    it("asks after board back for a rig result first read while the board was held", async () => {
+      const w = await world(firmware);
+      const call = vi.spyOn(w.deps.gh, "rerunWorkflowRun");
+      await markBricked(w.paths, new Date(), "unplugged");
+      w.runs.push(hilRun(11, "rig", { run_id: 611 }, new Date(Date.now() - 60_000).toISOString()));
+      expect((await once(w)).state.stage).toBe("blocked");
+      expect(call).not.toHaveBeenCalled();
+      const [rec] = await listBlocked(w.paths);
+      await confirmBoardBack(w.paths, new Date());
+      const resumed = await resume(w, rec!);
+      expect(call).not.toHaveBeenCalled();
+      expect((await once(w, resumed)).state.stage).toBe("verify");
+      expect(reruns(w)).toEqual([{ kind: "hil-rerun", issue: 7, run_id: 611, cause: "rig" }]);
+    }, 120_000);
+
+    for (const outcome of ["bricked", "absent"] as const) {
+      it(`asks at verify after a refused ${outcome} re-run at the resume of a board block`, async () => {
+        const w = await world(firmware);
+        const call = vi.spyOn(w.deps.gh, "rerunWorkflowRun").mockRejectedValueOnce(new Error("403 refused"));
+        w.runs.push(hilRun(11, outcome, { run_id: 611 }));
+        expect((await once(w)).state.stage).toBe("blocked");
+        const [rec] = await listBlocked(w.paths);
+        const bricks = rec!.state.board_bricks;
+        await confirmBoardBack(w.paths, new Date());
+        const resumed = await resume(w, rec!);
+        expect(refusals(w)).toHaveLength(1);
+        expect((await readHilReads(w.paths))[0]).not.toHaveProperty("rerun_at");
+        let claim = await once(w, resumed);
+        expect(reruns(w)).toEqual([{ kind: "hil-rerun", issue: 7, run_id: 611, cause: "stale" }]);
+        claim = await once(w, claim);
+        expect(call).toHaveBeenCalledTimes(2);
+        expect(claim.state.stage).toBe("verify");
+        expect(claim.state.board_bricks).toBe(bricks);
+        expect((await readBoard(w.paths)).status).toBe("ok");
+        expect((await readHilReads(w.paths))[0]!.rerun_at).toBeDefined();
+      }, 120_000);
+    }
+
+    it("records an accepted re-run of the resume step, with no cause on its line", async () => {
+      const w = await world(firmware);
+      w.runs.push(hilRun(11, "absent", { run_id: 611 }));
+      await once(w);
+      const [rec] = await listBlocked(w.paths);
+      await confirmBoardBack(w.paths, new Date());
+      await resume(w, rec!);
+      expect(reruns(w)).toEqual([{ kind: "hil-rerun", issue: 7, run_id: 611 }]);
+      expect((await readHilReads(w.paths))[0]!.rerun_at).toBeDefined();
+    }, 60_000);
+
+    it("does not log a failed write of the acceptance as a refusal", async () => {
+      const w = await world(firmware);
+      const write = vi.spyOn(hil, "recordRerun").mockRejectedValueOnce(new Error("disk full"));
+      w.runs.push(hilRun(11, "rig", { run_id: 611 }));
+      await expect(once(w)).rejects.toThrow("disk full");
+      expect(refusals(w)).toEqual([]);
+      write.mockRestore();
+    }, 60_000);
+
+    it("names a refusal at the six-hour bound, to the fix stage and in the question", async () => {
+      const w = await world(firmware);
+      refuse(w, "403 the run is still in progress\nsecond line");
+      w.runs.push(hilRun(11, "rig", { run_id: 611 }));
+      const waiting = await once(w);
+      const aged = (c: Claim): Claim => ({ ...c, pendingActions: [], state: { ...c.state, pendingSince: sevenHoursAgo() } });
+      const name = "hil (its last result needs a re-run of workflow run 611, which was refused: 403 the run is still in progress)";
+      const fixing = await once(w, aged(waiting));
+      expect(fixing.state.stage).toBe("fix");
+      expect(fixing.state.pendingFixInput).toContain(name);
+      expect(fixing.state.pendingFixInput).not.toContain("second line");
+      const asking = await once(w, aged({ ...waiting, state: { ...waiting.state, checksRerun: true } }));
+      expect(asking.state.stage).toBe("question-check");
+      expect(JSON.stringify(asking)).toContain(name);
+    }, 120_000);
+
+    it("names the check alone at the six-hour bound after an accepted call", async () => {
+      const w = await world(firmware);
+      w.runs.push(hilRun(11, "rig", { run_id: 611 }));
+      const waiting = await once(w);
+      const fixing = await once(w, { ...waiting, pendingActions: [], state: { ...waiting.state, pendingSince: sevenHoursAgo() } });
+      expect(fixing.state.stage).toBe("fix");
+      expect(fixing.state.pendingFixInput).toMatch(/hil have been pending/);
+    }, 120_000);
   });
 });
 
