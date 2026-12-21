@@ -1,8 +1,9 @@
 import { existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, blocking, noteRunStarted, observeRun, planLaunch, quotaSummary, readBook, releaseInFlight, waitAfterLimit } from "../src/quota/book.ts";
+import { addModelSpend, compatibleMix, exceedsCapacity, recordObservation, retainObservations, selectCapacity, type CapacityObservation } from "../src/quota/capacity.ts";
 import { keyCovers, parseLimit, parseReset } from "../src/quota/parse.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import type { UsageRecord } from "../src/state/runs.ts";
@@ -193,7 +194,7 @@ describe("the quota book", () => {
       await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: hit }), limited(`You've hit your session limit · resets ${reset} (Europe/Berlin)`), at(hit));
     }
     let book = await readBook(paths);
-    expect(book.capacity).toEqual([40, 40]);
+    expect(book.capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 40], ["hit", 40]]);
     expect(book.window).toMatchObject({ start: "2026-10-29T02:10:00.000Z", end: "2026-10-29T07:10:00.000Z" });
     // A new window after the reset: $34 spent, review estimate $4, capacity $40: runs; at $37 spent: defers.
     const w = "2026-10-29T07:10:30Z";
@@ -258,22 +259,22 @@ describe("the quota book", () => {
     expect(weekly.resets_at).toBe("2026-11-05T08:10:00.000Z");
   });
 
-  it("recovers from a too-small capacity: a window that closes above it raises it, and tiny samples are ignored (AC-8)", async () => {
+  it("records higher safe spend separately from tiny hit guards, which remain ineligible (spec 363 AC-1/2)", async () => {
     const paths = setup(); await ensureStateDirs(paths);
     // Two windows hit the limit after $3 each (the maintainer's own use took the rest).
     for (const [start, reset] of [["2026-10-28T12:00:00Z", "6pm"], ["2026-10-28T18:00:00Z", "12am"]]) {
       await observeRun(paths, usage({ stage: "fix", model: "claude-sonnet-5-5", cost_usd: 3, started_at: start }), ok, at(start));
       await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: start }), limited(`You've hit your session limit · resets ${reset} (UTC)`), at(start));
     }
-    expect((await readBook(paths)).capacity).toEqual([3, 3]);
+    expect((await readBook(paths)).capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 3], ["hit", 3]]);
     // Samples below two review estimates ($4) are ignored: the review runs.
     await observeRun(paths, usage({ cost_usd: 4, started_at: "2026-10-29T00:01:00Z" }), ok, at("2026-10-29T00:01:00Z"));
     expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, at("2026-10-29T00:02:00Z"))).toMatchObject({ kind: "run" });
-    // That window spends $52 with no limit and closes; the next window's first run raises the samples to $52.
+    // That window spends $52 without a limit; the next window records its separate safe close.
     for (let i = 0; i < 12; i++) await observeRun(paths, usage({ cost_usd: 4, started_at: "2026-10-29T01:00:00Z" }), ok, at("2026-10-29T01:00:00Z"));
     await observeRun(paths, usage({ cost_usd: 1, started_at: "2026-10-29T05:01:00Z" }), ok, at("2026-10-29T05:01:00Z"));
-    // Spec 260 AC-3: the window replaces only the lowest sample.
-    expect((await readBook(paths)).capacity).toEqual([52, 3]);
+    // Spec 363: a close is independent safe evidence, never a replacement hit.
+    expect((await readBook(paths)).capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 3], ["hit", 3], ["closed", 52]]);
   });
 
   it("defers a stage at most once per window (AC-8)", async () => {
@@ -355,52 +356,76 @@ describe("the quota book", () => {
     expect((await readBook(paths)).in_flight).toEqual({});
   });
 
-  it("raises a window's sample on a later session limit and lets a window closed without one replace only the lowest (spec 260 AC-3)", async () => {
+  it("updates one dated hit by window identity, keeping its latest run and exact model snapshot (spec 363 AC-1)", async () => {
     const paths = setup(); await ensureStateDirs(paths);
     const start = "2026-10-29T00:00:00Z";
     await observeRun(paths, usage({ cost_usd: 40, started_at: start }), ok, at(start));
-    await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: start }), SESS("5am"), at(start));
-    expect((await readBook(paths)).capacity).toEqual([40]);
-    await observeRun(paths, usage({ outcome: "failed", cost_usd: 4, started_at: start }), SESS("5am"), at(start));
-    expect((await readBook(paths)).capacity).toEqual([44]);
-    // Five samples and a window closed at 91.86 without a limit.
-    const p2 = setup(); await ensureStateDirs(p2);
-    const { writeFileSync: w } = await import("node:fs");
-    w(p2.quota, JSON.stringify({ capacity: [45, 40, 42, 44, 41], capacity_rule: 2, window: { start, end: "2026-10-29T05:00:00Z", spent_usd: 91.86, sampled: false } }));
-    await observeRun(p2, usage({ started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
-    expect((await readBook(p2)).capacity).toEqual([45, 91.86, 42, 44, 41]);
+    await observeRun(paths, usage({ run_id: "first", outcome: "failed", cost_usd: 0, started_at: start }), SESS("5am"), at(start));
+    const first = (await readBook(paths)).capacity[0];
+    await observeRun(paths, usage({ run_id: "later", model: "claude-opus-5-5", outcome: "failed", cost_usd: 4, started_at: start }), SESS("5am"), at("2026-10-29T01:00:00Z"));
+    expect((await readBook(paths)).capacity).toEqual([{
+      kind: "hit", window_start: "2026-10-29T00:00:00.000Z", window_end: "2026-10-29T05:00:00.000Z",
+      observed_at: "2026-10-29T01:00:00.000Z", spent_usd: 44, run_id: "later",
+      model_spend_usd: { "claude-fable-5-2": 40, "claude-opus-5-5": 4 },
+    }]);
+    expect(first.spent_usd).toBe(40);
+    expect(first.model_spend_usd).toEqual({ "claude-fable-5-2": 40 });
+    await observeRun(paths, usage({ started_at: "2026-10-29T06:00:00Z", cost_usd: 44 }), ok, at("2026-10-29T06:00:00Z"));
+    await observeRun(paths, usage({ started_at: "2026-10-29T12:00:00Z", cost_usd: 0 }), ok, at("2026-10-29T12:00:00Z"));
+    const evidence = (await readBook(paths)).capacity;
+    expect(evidence.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 44], ["closed", 44]]);
+    expect(evidence[1]).toMatchObject({ observed_at: "2026-10-29T11:00:00.000Z", model_spend_usd: { "claude-fable-5-2": 44 } });
   });
 
-  it("keeps the samples chronological so the next sample drops the oldest (spec 260 AC-3)", async () => {
+  it("keeps six-decimal totals, exact model dollars and completion-order attribution, including failed and late work (spec 363 AC-1)", async () => {
     const paths = setup(); await ensureStateDirs(paths);
-    const start = "2026-10-29T00:00:00Z";
-    writeFileSync(paths.quota, JSON.stringify({ capacity: [45, 40, 41, 42, 44], capacity_rule: 2, window: { start, end: "2026-10-29T05:00:00Z", spent_usd: 46, sampled: false } }));
-    await observeRun(paths, usage({ started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
-    expect((await readBook(paths)).capacity).toEqual([45, 46, 41, 42, 44]);
-    await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: "2026-10-29T06:01:00Z" }), SESS("11am"), at("2026-10-29T06:01:00Z"));
-    expect((await readBook(paths)).capacity.slice(0, 4)).toEqual([46, 41, 42, 44]);
+    await observeRun(paths, usage({ started_at: "2026-10-29T00:00:00Z", cost_usd: 0.1234564 }), ok, at("2026-10-29T00:30:00Z"));
+    await observeRun(paths, usage({ started_at: "2026-10-29T06:00:00Z", model: "claude-opus-5-5", cost_usd: 1 }), ok, at("2026-10-29T06:30:00Z"));
+    // Finishing after the rollover, work begun in the previous window belongs to the live one as before.
+    await observeRun(paths, usage({ started_at: "2026-10-29T04:00:00Z", outcome: "failed", cost_usd: 2 }), { ...ok, outcome: "failed" }, at("2026-10-29T07:00:00Z"));
+    await observeRun(paths, usage({ run_id: "late-hit", started_at: "2026-10-29T03:00:00Z", outcome: "failed", cost_usd: 0 }), SESS("8am"), at("2026-10-29T07:30:00Z"));
+    const b = await readBook(paths);
+    expect(b.capacity).toMatchObject([
+      { kind: "closed", spent_usd: 0.123456, window_start: "2026-10-29T00:00:00.000Z", observed_at: "2026-10-29T05:00:00.000Z", model_spend_usd: { "claude-fable-5-2": 0.1234564 } },
+      { kind: "hit", spent_usd: 3, window_start: "2026-10-29T06:00:00.000Z", window_end: "2026-10-29T08:00:00.000Z", observed_at: "2026-10-29T07:30:00.000Z", model_spend_usd: { "claude-opus-5-5": 1, "claude-fable-5-2": 2 }, run_id: "late-hit" },
+    ]);
+    expect(b.costs["review|claude-fable-5-2"]).toEqual([0.1234564]);
+    for (const hour of [9, 15]) await observeRun(paths, usage({ started_at: `2026-10-29T${String(hour).padStart(2, "0")}:00:00Z`, cost_usd: 0 }), ok, at(`2026-10-29T${String(hour).padStart(2, "0")}:30:00Z`));
+    expect((await readBook(paths)).capacity).toHaveLength(2); // neither the hit window nor the empty window closes as safe
   });
 
-  it("drops capacity samples of the old rule once (spec 260 AC-4)", async () => {
+  it("never samples non-session/non-Claude limits or empty windows (spec 363 AC-1)", async () => {
+    for (const [harness, reason] of [["claude", FABLE], ["claude", "You've hit your weekly limit"], ["claude", "429"], ["pi", "You've hit your session limit"]] as const) {
+      const paths = setup(); await ensureStateDirs(paths);
+      await observeRun(paths, usage({ harness, outcome: "failed", cost_usd: 5 }), limited(reason), at("2026-10-29T03:00:00Z"));
+      expect((await readBook(paths)).capacity).toEqual([]);
+    }
+    const paths = setup(); await ensureStateDirs(paths);
+    await observeRun(paths, usage({ cost_usd: 0 }), ok, at("2026-10-29T03:00:00Z"));
+    await observeRun(paths, usage({ cost_usd: 0, started_at: "2026-10-29T08:00:00Z" }), ok, at("2026-10-29T08:00:00Z"));
+    expect((await readBook(paths)).capacity).toEqual([]);
+  });
+
+  it("migrates anonymous capacity only once without guessing evidence (spec 363 AC-4)", async () => {
     const paths = setup(); await ensureStateDirs(paths);
     writeFileSync(paths.quota, JSON.stringify({ capacity: [91.86, 91.86, 91.86, 91.86, 91.86], limits: {}, costs: {} }));
     const lines: Record<string, unknown>[] = [];
     await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, at("2026-10-29T06:00:00Z"), (r) => lines.push(r));
-    expect(lines).toEqual([{ kind: "quota-capacity-reset", dropped: [91.86, 91.86, 91.86, 91.86, 91.86] }]);
-    expect(await readBook(paths)).toMatchObject({ capacity: [], capacity_rule: 2 });
+    expect(lines).toEqual([{ kind: "quota-capacity-migrated", source_rule: 0, legacy_count: 5, rebuilt_hits: 0, rebuilt_closed: 0, skipped_records: 0 }]);
+    expect(await readBook(paths)).toMatchObject({ capacity: [], legacy_capacity: [91.86, 91.86, 91.86, 91.86, 91.86], capacity_rule: 3 });
     await observeRun(paths, usage({ cost_usd: 30, started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
     await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: "2026-10-29T06:00:00Z" }), SESS("11am"), at("2026-10-29T06:00:00Z"), undefined, { log: (r) => lines.push(r) });
-    expect((await readBook(paths)).capacity).toEqual([30]);
+    expect((await readBook(paths)).capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 30]]);
     expect(lines).toHaveLength(1);
   });
 
-  it("writes the capacity reset to the service log when the caller has no log (spec 260 AC-4)", async () => {
+  it("writes the migration diagnostic to the service log when the caller has no log (spec 363 AC-4)", async () => {
     const paths = setup(); await ensureStateDirs(paths);
     writeFileSync(paths.quota, JSON.stringify({ capacity: [91.86, 91.86], limits: {}, costs: {} }));
     await noteRunStarted(paths, { what: "issue:1", stage: "review", model: "claude-fable-5-2", started_at: "2026-10-29T06:00:00Z" });
     const lines = readFileSync(paths.serviceLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ kind: "quota-capacity-reset", dropped: [91.86, 91.86] });
+    expect(lines[0]).toMatchObject({ kind: "quota-capacity-migrated", source_rule: 0, legacy_count: 2, rebuilt_hits: 0, rebuilt_closed: 0, skipped_records: 0 });
   });
 
   it("records one quota.deferred event per wait decision, for a window deferral and for a limit (spec 260 AC-9)", async () => {
@@ -426,16 +451,50 @@ describe("the window plan (spec 289)", () => {
   const SESS = (reset: string) => limited(`You've hit your session limit · resets ${reset} (UTC)`);
   const events = (paths: ReturnType<typeof setup>) =>
     readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown> }));
-  async function book(o: { capacity: number[]; spent: number; costs?: Record<string, number[]>; in_flight?: Record<string, { model: string }>; rule?: boolean }) {
+  const hits = (amounts: number[]): CapacityObservation[] => amounts.map((spent_usd, i) => ({
+    kind: "hit", window_start: `2026-10-${24 + i}T00:00:00Z`, window_end: `2026-10-${24 + i}T05:00:00Z`,
+    observed_at: `2026-10-${24 + i}T04:00:00Z`, spent_usd, model_spend_usd: { [FM]: spent_usd }, run_id: `fixture-hit-${i}`,
+  }));
+  async function book(o: { capacity: number[]; spent: number; costs?: Record<string, number[]>; in_flight?: Record<string, { model: string }> }) {
     const paths = setup(); await ensureStateDirs(paths);
     writeFileSync(paths.quota, JSON.stringify({
-      capacity: o.capacity, ...(o.rule === false ? {} : { capacity_rule: 2 }), seeded: true, limits: {}, backoff: {},
-      costs: o.costs ?? {}, window: { ...WIN, spent_usd: o.spent },
+      capacity: hits(o.capacity), capacity_rule: 3, seeded: true, limits: {}, backoff: {},
+      costs: o.costs ?? {}, window: { ...WIN, spent_usd: o.spent, model_spend_usd: { [FM]: o.spent } },
       in_flight: Object.fromEntries(Object.entries(o.in_flight ?? {}).map(([k, v]) => [k, { ...v, started_at: T.toISOString(), confirmed: true }])),
     }));
     return paths;
   }
   const plan = (paths: ReturnType<typeof setup>, req: Partial<typeof strong> & { what?: string } = {}, params = DEFAULT_QUOTA_PARAMS) => planLaunch(paths, { ...strong, ...req }, params, T);
+
+  it("uses the decided model and standard-tier flight mix, reversibly, without price conversion (spec 363 AC-2/3)", async () => {
+    const opus = "claude-opus-5-5";
+    const evidence: CapacityObservation[] = [
+      { ...hits([45])[0], model_spend_usd: { [FM]: 45 } }, // raw hit protects even across the model change
+      ...[58, 51].map((spent_usd, i): CapacityObservation => ({ kind: "closed", spent_usd,
+        window_start: `2026-10-${25 + i}T00:00:00Z`, window_end: `2026-10-${25 + i}T05:00:00Z`,
+        observed_at: `2026-10-${25 + i}T05:00:00Z`, model_spend_usd: { [opus]: spent_usd } })),
+    ];
+    const mk = async (flightModel?: string, unknown = false, limitedFable = false) => {
+      const paths = await book({ capacity: [], spent: 40, costs: { [`review|${FM}`]: [12], [`review|${opus}`]: [12], [`implement|${FM}`]: [24], [`implement|${opus}`]: [24], "implement|openai/gpt-6.1-sol": [100] } });
+      const b = await readBook(paths);
+      b.capacity = evidence;
+      b.window!.model_spend_usd = unknown ? null : { [opus]: 40 };
+      if (flightModel) b.in_flight["issue:2|implement"] = { model: flightModel, started_at: T.toISOString(), confirmed: true };
+      if (limitedFable) b.limits["claude:fable"] = { key: "claude:fable", scope: "model", source: "stated", resets_at: WIN.end, hit_at: T.toISOString(), run_id: "model-hit", reason: "Fable limit" };
+      writeFileSync(paths.quota, JSON.stringify(b));
+      return paths;
+    };
+    expect(await plan(await mk(undefined, false, true))).toMatchObject({ kind: "run", model: opus, note: { key: "claude:fable" } });
+    // Fable returns: 12/52 > 20% changes the projected mix, not the calendar.
+    expect(await plan(await mk())).toMatchObject({ kind: "wait", defer: { capacity: 45, estimate: 12 } });
+    expect(await plan(await mk(), { model: opus })).toMatchObject({ kind: "run", model: opus });
+    expect(await plan(await mk(undefined, true), { model: opus })).toMatchObject({ kind: "wait", defer: { capacity: 45 } });
+    // A standard-tier flight contributes its full reservation to both the scalar and mix.
+    expect(await plan(await mk(FM), { model: opus })).toMatchObject({ kind: "wait", defer: { capacity: 45, in_flight: 24 } });
+    expect(await plan(await mk(opus), { model: opus })).toMatchObject({ kind: "wait", defer: { capacity: 58, in_flight: 24 } });
+    // A non-Claude entry cannot supply dollars to either reservation.
+    expect(await plan(await mk("openai/gpt-6.1-sol"), { model: opus })).toMatchObject({ kind: "run", model: opus });
+  });
 
   it("uses the lowest eligible sample, not the median (AC-1)", async () => {
     // estimate 4: the $7 sample is below $8 and ignored; capacity is 40.61, not 44.87.
@@ -515,14 +574,16 @@ describe("the window plan (spec 289)", () => {
     expect(q[0].payload.cause).toBe("limit");
   });
 
-  it("raises a lone low sample after a window closed above it without a limit (AC-4)", async () => {
+  it("records a lone higher close without raising the guard (spec 363 AC-2)", async () => {
     const paths = setup(); await ensureStateDirs(paths);
-    writeFileSync(paths.quota, JSON.stringify({ capacity: [20], capacity_rule: 2, window: { start: "2026-10-29T00:00:00Z", end: "2026-10-29T05:00:00Z", spent_usd: 25, sampled: false } }));
+    writeFileSync(paths.quota, JSON.stringify({ capacity: hits([20]), capacity_rule: 3, window: { start: "2026-10-29T00:00:00Z", end: "2026-10-29T05:00:00Z", spent_usd: 25, sampled: false, model_spend_usd: { [FM]: 25 } } }));
     await observeRun(paths, usage({ started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
-    expect((await readBook(paths)).capacity).toEqual([25]);
+    const b = await readBook(paths);
+    expect(b.capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 20], ["closed", 25]]);
+    expect(selectCapacity(b.capacity, T, 4, { [FM]: 1 })).toBe(20);
   });
 
-  it("keeps a rule-2 book whole and logs no reset (AC-3)", async () => {
+  it("keeps a rule-3 book whole and logs no migration (spec 363 AC-4)", async () => {
     const paths = await book({ capacity: [40.61, 49.13], spent: 10, costs: { [`review|${FM}`]: [3] } });
     const lines: Record<string, unknown>[] = [];
     await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, T, (r) => lines.push(r));
@@ -530,22 +591,22 @@ describe("the window plan (spec 289)", () => {
     await noteRunStarted(paths, { what: "issue:3", stage: "review", model: FM, started_at: T.toISOString() });
     expect(lines).toEqual([]);
     const b = await readBook(paths);
-    expect(b).toMatchObject({ capacity: [40.61, 49.13], capacity_rule: 2 });
+    expect(b).toMatchObject({ capacity: hits([40.61, 49.13]), capacity_rule: 3 });
     expect(b.costs[`review|${FM}`]).toEqual([3, 2]);
-    expect(existsSync(paths.serviceLog) ? readFileSync(paths.serviceLog, "utf8") : "").not.toContain("quota-capacity-reset");
+    expect(existsSync(paths.serviceLog) ? readFileSync(paths.serviceLog, "utf8") : "").not.toContain("quota-capacity-migrated");
   });
 
-  it("defers at once on the first sample after the old-rule reset, and not before it (AC-3)", async () => {
+  it("plans after the first real hit when migration has no historical evidence (spec 363 AC-4)", async () => {
     const paths = setup(); await ensureStateDirs(paths);
     writeFileSync(paths.quota, JSON.stringify({ capacity: [91.86, 91.86], limits: {}, costs: { [`review|${FM}`]: [4] } }));
     const s = "2026-10-29T06:00:00Z";
     await observeRun(paths, usage({ stage: "fix", cost_usd: 30, started_at: s }), ok, at(s));
-    expect(await readBook(paths)).toMatchObject({ capacity: [], capacity_rule: 2 });
+    expect(await readBook(paths)).toMatchObject({ capacity: [], legacy_capacity: [91.86, 91.86], capacity_rule: 3 });
     expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, at("2026-10-29T06:01:00Z"))).toMatchObject({ kind: "run" });
     await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: s }), SESS("11am"), at(s));
     await observeRun(paths, usage({ cost_usd: 3, started_at: "2026-10-29T11:01:00Z" }), ok, at("2026-10-29T11:01:00Z"));
     await observeRun(paths, usage({ stage: "fix", cost_usd: 25, started_at: "2026-10-29T11:02:00Z" }), ok, at("2026-10-29T11:02:00Z"));
-    expect((await readBook(paths)).capacity).toEqual([30]);
+    expect((await readBook(paths)).capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 30]]);
     expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, at("2026-10-29T11:03:00Z"))).toMatchObject({ kind: "wait", defer: { capacity: 30 } });
   });
 
@@ -691,5 +752,245 @@ describe("the window plan (spec 289)", () => {
       const paths = await full({ "claude:fable": WEEK }, { [`review|${OPUS}`]: [1] });
       expect(await go(paths, stages.review)).toEqual({ kind: "run", model: OPUS, harness: "claude", note: { kind: "quota-fallback", from: FM, key: "claude:fable" } });
     });
+  });
+});
+
+
+describe("spec 363 historical migration", () => {
+  const FM = "claude-fable-5-2";
+  const now = at("2026-11-02T06:00:00Z");
+  const ended = (id: string, start: string, end: string, cost: number, model = FM) => {
+    const r = usage({ run_id: id, started_at: start, ended_at: end, cost_usd: cost, model });
+    return { kind: "run.ended", at: end, run_id: id, payload: r };
+  };
+  const hit = (id: string, time: string, reset: string, extra = {}) => ({ kind: "quota.limit", at: time, run_id: id, payload: { key: "claude", scope: "session", source: "stated", resets_at: reset, ...extra } });
+  function history(paths: ReturnType<typeof setup>, records: unknown[], suffix = "") {
+    mkdirSync(paths.events, { recursive: true });
+    for (const month of ["2026-10", "2026-11"]) writeFileSync(join(paths.events, `${month}.jsonl`), records.filter((r) => (r as { at: string }).at.startsWith(month)).map((r) => JSON.stringify(r)).join("\n") + "\n" + suffix);
+  }
+  const records = () => [
+    ended("hit", "2026-10-31T23:00:00Z", "2026-10-31T23:30:00Z", 40),
+    hit("hit", "2026-10-31T23:30:00Z", "2026-11-01T04:00:00Z"),
+    ended("safe", "2026-11-01T04:01:00Z", "2026-11-01T05:00:00Z", 55),
+    ended("live", "2026-11-02T04:00:00Z", "2026-11-02T05:00:00Z", 37),
+  ];
+  const legacy = () => ({ capacity_rule: 2, capacity: [45, 50], limits: { "pi:openai": { key: "pi:openai", scope: "unknown", resets_at: "2026-11-02T09:00:00Z", source: "backoff", reason: "429", hit_at: "2026-11-02T05:30:00Z", run_id: "other" } }, backoff: { "pi:openai": 2 }, seeded: true,
+    costs: { [`review|${FM}`]: [4] }, in_flight: { "issue:2|fix": { model: FM, started_at: "2026-10-01T00:00:00Z", confirmed: true } },
+    window: { start: "2026-11-02T04:00:00.000Z", end: "2026-11-02T09:00:00.000Z", spent_usd: 37, sampled: false, deferred: ["issue:7|review"] } });
+
+  it("joins across months, deduplicates, preserves state and reconciles the live map once under the lock", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const old = legacy(); writeFileSync(paths.quota, JSON.stringify(old));
+    const rs = records(); history(paths, [...rs, ...rs, ended("future", "2026-11-03T00:00:00Z", "2026-11-03T01:00:00Z", 999)], "not json\n");
+    // Clockless release reconstructs with wall time, so use an explicit clock for this historical fixture.
+    const logs: Record<string, unknown>[] = [];
+    await observeRun(paths, usage({ harness: "pi", model: "other/m", cost_usd: 0 }), { ...ok, outcome: "failed" }, now, undefined, { log: (r) => logs.push(r), what: "other" });
+    let b = await readBook(paths);
+    expect(b).toMatchObject({ capacity_rule: 3, legacy_capacity: [45, 50], limits: old.limits, backoff: old.backoff, seeded: true, costs: old.costs,
+      window: { ...old.window, model_spend_usd: { [FM]: 37 } } });
+    expect(b.capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 40], ["closed", 55]]);
+    expect(b.capacity[0]).toMatchObject({ run_id: "hit", observed_at: "2026-10-31T23:30:00.000Z", window_end: "2026-11-01T04:00:00Z" });
+    expect(logs).toEqual([{ kind: "quota-capacity-migrated", source_rule: 2, legacy_count: 2, rebuilt_hits: 1, rebuilt_closed: 1, skipped_records: 2 }]);
+    await Promise.all([releaseInFlight(paths, { what: "absent", stage: "review" }), releaseInFlight(paths, { what: "absent2", stage: "review" })]);
+    b = await readBook(paths);
+    expect(b.capacity).toHaveLength(2);
+    expect(logs).toHaveLength(1);
+    expect(existsSync(paths.serviceLog)).toBe(false);
+    expect(readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").split("\n")).filter((l) => l.includes("quota.deferred"))).toEqual([]);
+  });
+
+  it("plans immediately from reconstructed hits, without waiting for another cut", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify(legacy()));
+    history(paths, records());
+    expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, now)).toMatchObject({ kind: "wait", defer: { capacity: 40, estimate: 4, spent: 37 } });
+    expect((await readBook(paths)).capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 40], ["closed", 55]]);
+  });
+
+  it("excludes the already-persisted current completion and applies its spend only once", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify(legacy()));
+    const current = ended("current", "2026-11-02T05:30:00Z", now.toISOString(), 3, "claude-opus-5-5");
+    history(paths, [...records(), current]);
+    await observeRun(paths, current.payload, ok, now);
+    const b = await readBook(paths);
+    expect(b.window).toMatchObject({ spent_usd: 40, model_spend_usd: { [FM]: 37, "claude-opus-5-5": 3 } });
+    expect(b.costs["review|claude-opus-5-5"]).toEqual([3]);
+    expect(b.capacity).toHaveLength(2);
+  });
+
+  it("marks an unreconciled live mix unknown and treats missing history as cold start", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const old = legacy(); writeFileSync(paths.quota, JSON.stringify(old));
+    await observeRun(paths, usage({ started_at: "2026-11-02T05:30:00Z", cost_usd: 2 }), ok, now);
+    const b = await readBook(paths);
+    expect(b).toMatchObject({ capacity_rule: 3, capacity: [], legacy_capacity: [45, 50], window: { spent_usd: 39, model_spend_usd: null } });
+  });
+
+  it("uses configured duration and one window of look-behind, ignores non-session scopes and backoff resets", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.parameters, JSON.stringify({ "quota.session_window": { value: "2h" } }));
+    writeFileSync(paths.quota, JSON.stringify({ capacity: [99], seeded: true }));
+    history(paths, [
+      ended("boundary", "2026-10-26T04:30:00Z", "2026-10-26T04:35:00Z", 10), // before seven days, inside look-behind
+      ended("later", "2026-10-26T05:30:00Z", "2026-10-26T06:00:00Z", 30),
+      hit("later", "2026-10-26T06:00:00Z", "2026-10-26T06:15:00Z", { source: "backoff" }),
+      ended("model", "2026-10-26T07:00:00Z", "2026-10-26T07:30:00Z", 5),
+      hit("model", "2026-10-26T07:30:00Z", "2026-10-26T08:00:00Z", { scope: "model", key: "claude:fable" }),
+      ended("next", "2026-10-26T09:01:00Z", "2026-10-26T09:30:00Z", 0),
+    ]);
+    // noteRunStarted has no supplied duration, so reads the stored one.
+    await noteRunStarted(paths, { what: "issue:1", stage: "review", model: FM, started_at: now.toISOString() });
+    const b = await readBook(paths);
+    expect(b.capacity).toMatchObject([
+      { kind: "hit", spent_usd: 40, window_start: "2026-10-26T04:30:00.000Z", window_end: "2026-10-26T06:30:00.000Z" },
+      { kind: "closed", spent_usd: 5, window_end: "2026-10-26T09:00:00.000Z" },
+    ]);
+  });
+
+  it("skips malformed/partial records with a diagnostic while keeping real hits and scope exclusions", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify(legacy()));
+    const badCost = ended("bad-cost", "2026-11-01T10:00:00Z", "2026-11-01T11:00:00Z", 1);
+    const badHarness = ended("bad-harness", "2026-11-01T10:00:00Z", "2026-11-01T11:00:00Z", 1);
+    const badStart = ended("bad-start", "2026-11-01T12:00:00Z", "2026-11-01T11:00:00Z", 1);
+    const negative = ended("negative", "2026-11-01T10:00:00Z", "2026-11-01T11:00:00Z", -1);
+    const mismatch = ended("mismatch", "2026-11-01T10:00:00Z", "2026-11-01T11:00:00Z", 1);
+    const rs = records();
+    history(paths, [
+      ...rs, ...rs,
+      { ...badCost, payload: { ...badCost.payload, cost_usd: "dollars" } }, badStart, negative,
+      { ...badHarness, payload: { ...badHarness.payload, harness: "invented" } },
+      { ...ended("bad-time", "2026-11-01T10:00:00Z", "2026-11-01T11:00:00Z", 1), at: "2026-11-01T12:00:00Z" },
+      hit("bad-scope", "2026-11-01T11:00:00Z", "2026-11-01T12:00:00Z", { scope: "invented" }),
+      { ...mismatch, run_id: "different" },
+      { kind: "run.ended", at: "2026-11-01T11:00:00Z", run_id: "no-payload" },
+      hit("bad-source", "2026-11-01T11:00:00Z", "2026-11-01T12:00:00Z", { source: "guessed" }),
+      hit("orphan", "2026-11-01T11:00:00Z", "2026-11-01T12:00:00Z"),
+      hit("safe", "2026-11-01T05:00:00Z", "2026-11-01T08:00:00Z", { scope: "weekly" }),
+      hit("live", "2026-11-02T05:00:00Z", "2026-11-02T08:00:00Z", { scope: "model", key: "claude:fable" }),
+      ended("future", "2026-11-03T00:00:00Z", "2026-11-03T01:00:00Z", 999),
+    ], "broken json\n");
+    const before = readdirSync(paths.events).map((f) => readFileSync(join(paths.events, f), "utf8"));
+    const logs: Record<string, unknown>[] = [];
+    await observeRun(paths, usage({ harness: "pi", cost_usd: 0 }), { ...ok, outcome: "failed" }, now, undefined, { log: (r) => logs.push(r) });
+    expect((await readBook(paths)).capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 40], ["closed", 55]]);
+    expect(logs).toEqual([{ kind: "quota-capacity-migrated", source_rule: 2, legacy_count: 2, rebuilt_hits: 1, rebuilt_closed: 1, skipped_records: 12 }]);
+    expect(readdirSync(paths.events).map((f) => readFileSync(join(paths.events, f), "utf8"))).toEqual(before);
+  });
+
+  it("serializes concurrent first updates and does not rebuild or log again on restart", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify(legacy())); history(paths, records());
+    const logs: Record<string, unknown>[] = [];
+    await Promise.all([1, 3].map((issue) => planLaunch(paths, { ...strong, what: `issue:${issue}` }, DEFAULT_QUOTA_PARAMS, now, (r) => logs.push(r))));
+    expect(logs.filter((r) => r.kind === "quota-capacity-migrated")).toHaveLength(1);
+    const before = await readBook(paths);
+    // Lose the source files after migration: restarts must keep their evidence.
+    history(paths, []);
+    await releaseInFlight(paths, { what: "absent", stage: "review" });
+    expect((await readBook(paths)).capacity).toEqual(before.capacity);
+    expect(existsSync(paths.serviceLog)).toBe(false);
+  });
+
+  it("uses wall time only for the clockless cutoff, retaining sampled/deferred live state and all flights", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const old = legacy();
+    writeFileSync(paths.quota, JSON.stringify({ ...old, window: { ...old.window, sampled: true, sample_usd: 37 } }));
+    history(paths, records());
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(now);
+    try { await releaseInFlight(paths, { what: "absent", stage: "review" }); }
+    finally { vi.useRealTimers(); }
+    const b = await readBook(paths);
+    expect(b.in_flight).toEqual(old.in_flight);
+    expect(b.window).toMatchObject({ ...old.window, sampled: true, sample_usd: 37, model_spend_usd: { [FM]: 37 } });
+    expect(b.capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 40], ["closed", 55]]);
+  });
+
+  it("clockless migration preserves confirmed and stale unconfirmed flights instead of pruning", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const old = legacy();
+    const flights = { ...old.in_flight, "issue:9|fix": { model: FM, started_at: "2026-10-01T00:00:00Z" } };
+    writeFileSync(paths.quota, JSON.stringify({ ...old, in_flight: flights }));
+    await releaseInFlight(paths, { what: "absent", stage: "review" });
+    expect((await readBook(paths)).in_flight).toEqual(flights);
+    expect((await readBook(paths)).window).toMatchObject(old.window);
+  });
+});
+
+// Synthetic evidence cases are independent of the historical replay.
+describe("spec 363 evidence policy", () => {
+  const now = at("2026-12-21T00:00:00Z");
+  const obs = <K extends "hit" | "closed">(kind: K, spent_usd: number, day: number, mix: Record<string, number> | null = { opus: 1 }): Extract<CapacityObservation, { kind: K }> => ({ kind, spent_usd, window_start: `2026-12-${day}T00:00:00Z`, window_end: `2026-12-${day}T05:00:00Z`, observed_at: `2026-12-${day}T05:00:00Z`, model_spend_usd: mix, ...(kind === "hit" ? { run_id: `hit-${day}` } : {}) }) as Extract<CapacityObservation, { kind: K }>;
+  const capacity = (xs: CapacityObservation[], estimate = 4, mix: Record<string, number> | null = { opus: 1 }) => selectCapacity(xs, now, estimate, mix);
+
+  it("needs a hit and two distinct strictly later higher compatible closes", () => {
+    const h = obs("hit", 45, 14), c = obs("closed", 58, 15), d = obs("closed", 51, 16);
+    expect(capacity([])).toBeNull();
+    expect(capacity([c, d])).toBeNull();
+    expect(capacity([h, c])).toBe(45);
+    expect(capacity([h, c, { ...c }])).toBe(45);
+    expect(capacity([h, c, d])).toBe(58);
+    expect(capacity([h, c, d, obs("hit", 48, 17)])).toBe(48);
+    expect(capacity([h, { ...c, observed_at: h.observed_at }, d])).toBe(45);
+    expect(capacity([h, obs("closed", 45, 15), d])).toBe(45);
+    expect(capacity([h, c, d], 25)).toBe(58); // filter AFTER promotion
+    expect(capacity([h, c], 25)).toBeNull();
+    expect(exceedsCapacity(50, 4, 4, 58)).toBe(false);
+    expect(exceedsCapacity(50.001, 4, 4, 58)).toBe(true);
+    expect(exceedsCapacity(100, 4, 4, null)).toBe(false);
+  });
+
+  it("pins seven days inclusive, future exclusion and raw guards across unknown/different mixes", () => {
+    const h = { ...obs("hit", 45, 14), observed_at: "2026-12-14T00:00:00Z" };
+    expect(capacity([h])).toBe(45);
+    expect(capacity([{ ...h, observed_at: "2026-12-13T23:59:59.999Z" }])).toBeNull();
+    expect(capacity([{ ...h, observed_at: "2026-12-21T00:00:00.001Z" }])).toBeNull();
+    const incompatible: (Record<string, number> | null)[] = [null, {}, { opus: 0 }, { opus: -1 }, { opus: Infinity }, { opus: NaN }, { fable: 1 }];
+    for (const mix of incompatible) {
+      expect(capacity([h, obs("closed", 58, 15), obs("closed", 51, 16)], 4, mix)).toBe(45);
+      expect(compatibleMix(mix, { opus: 1 })).toBe(false);
+    }
+    expect(compatibleMix({ opus: 80, fable: 20 }, { opus: 1 })).toBe(true);
+    expect(compatibleMix({ opus: 79.999, fable: 20.001 }, { opus: 1 })).toBe(false);
+    expect(compatibleMix({ "opus-v1": 1 }, { "opus-v2": 1 })).toBe(false);
+    expect(capacity([h, obs("closed", 58, 15, null), obs("closed", 51, 16)])).toBe(45);
+  });
+
+  it("orders updated versions by their observation time, then window start, identifying equivalent ISO instants as one window", () => {
+    const a = obs("hit", 40, 14), b = obs("hit", 41, 15);
+    const updated = { ...a, observed_at: "2026-12-16T05:00:00Z", spent_usd: 42, run_id: "updated" };
+    expect(retainObservations([a, b, updated]).map((o) => o.spent_usd)).toEqual([41, 42]);
+    const equivalent = { ...a, window_start: "2026-12-14T00:00:00.000Z", observed_at: "2026-12-16T05:00:00Z", spent_usd: 42, run_id: "equivalent" };
+    expect(recordObservation([a], equivalent)).toHaveLength(1);
+    expect(retainObservations([{ ...b, observed_at: a.observed_at }, a]).map((o) => o.spent_usd)).toEqual([40, 41]);
+    const tiedClose = obs("closed", 58, 15);
+    const sameWindow = { ...tiedClose, window_start: "2026-12-15T00:00:00.000Z" };
+    expect(capacity([a, tiedClose, sameWindow])).toBe(40);
+  });
+
+  it("does not use inherited object members as missing model shares and rejects missing attribution", () => {
+    expect(compatibleMix(undefined as never, { opus: 1 })).toBe(false);
+    expect(compatibleMix({ toString: 1 }, { opus: 1 })).toBe(false);
+    expect(compatibleMix({ constructor: 1 }, { constructor: 2 })).toBe(true);
+    expect(addModelSpend({}, "constructor", 3)).toEqual({ constructor: 3 });
+  });
+
+  it("retains five distinct windows of each kind, equal values independently and immutable maps", () => {
+    const h = obs("hit", 45, 14);
+    let xs = recordObservation([], h);
+    xs = recordObservation(xs, obs("hit", 45, 15));
+    xs = recordObservation(xs, { ...h, observed_at: "2026-12-14T06:00:00Z", run_id: "latest", spent_usd: 44 });
+    expect(xs.filter((o) => o.kind === "hit").map((o) => o.spent_usd)).toEqual([45, 45]);
+    expect(xs[0]).toMatchObject({ run_id: "latest", observed_at: "2026-12-14T06:00:00Z" });
+    h.model_spend_usd!.opus = 999;
+    expect(xs[0].model_spend_usd).toEqual({ opus: 1 });
+    for (let day = 14; day <= 20; day++) xs = recordObservation(xs, obs("closed", day, day));
+    expect(xs.filter((o) => o.kind === "hit")).toHaveLength(2);
+    expect(xs.filter((o) => o.kind === "closed").map((o) => o.spent_usd)).toEqual([16, 17, 18, 19, 20]);
+    expect(retainObservations([...xs].reverse())).toEqual(xs);
+    for (let day = 14; day <= 20; day++) xs = recordObservation(xs, obs("hit", day, day));
+    expect(xs.filter((o) => o.kind === "hit").map((o) => o.spent_usd)).toEqual([16, 17, 18, 19, 20]);
+    expect(xs.filter((o) => o.kind === "closed")).toHaveLength(5);
   });
 });

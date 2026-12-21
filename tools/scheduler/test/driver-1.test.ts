@@ -1236,6 +1236,46 @@ describe("driver: quota (spec 013)", () => {
 
   const readQuota = (paths: ReturnType<typeof statePaths>) => JSON.parse(readFileSync(paths.quota, "utf8"));
 
+  async function raisedGuardWorld(spent = 17.5) {
+    const w = await lowSampleWorld();
+    const b = readQuota(w.paths);
+    b.capacity = [
+      { kind: "hit", spent_usd: 22, window_start: "2026-10-26T00:00:00Z", window_end: "2026-10-26T05:00:00Z", observed_at: "2026-10-26T04:00:00Z", model_spend_usd: { "claude-fable-5-2": 22 }, run_id: "old-hit" },
+      ...[30, 26].map((spent_usd, i) => ({ kind: "closed", spent_usd, window_start: `2026-10-${27 + i}T00:00:00Z`, window_end: `2026-10-${27 + i}T05:00:00Z`, observed_at: `2026-10-${27 + i}T05:00:00Z`, model_spend_usd: { "claude-fable-5-2": spent_usd } })),
+    ];
+    b.window.spent_usd = spent;
+    b.window.model_spend_usd = { "claude-fable-5-2": spent };
+    writeFileSync(w.paths.quota, JSON.stringify(b));
+    return w;
+  }
+
+  it("launches on Claude when two later compatible windows raise the guard (spec 363 AC-5)", async () => {
+    const w = await raisedGuardWorld();
+    const c = at(w.claim, { stage: "plan" }); await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+    expect(r.claim.state.stage).toBe("implement");
+    expect(w.logs.filter((l) => ["quota-defer", "quota-fallback"].includes(String(l.kind)))).toEqual([]);
+    expect(quotaDeferred(w.paths)).toEqual([]);
+  }, 60_000);
+
+  it("keeps a raised guard in logs/events and waits for the nearer peer reset without consuming the exception (spec 363 AC-5)", async () => {
+    const w = await raisedGuardWorld(25);
+    const b = readQuota(w.paths);
+    for (const [model, reset] of [["openai/gpt-6.3-astra", "2026-10-29T04:00:00.000Z"], ["openai/gpt-6.1-sol", "2026-10-29T03:15:00.000Z"]]) {
+      const key = `pi:${model}`;
+      b.limits[key] = { key, scope: "unknown", resets_at: reset, source: "backoff", hit_at: "2026-10-29T03:00:00Z", reason: "429", run_id: key };
+    }
+    writeFileSync(w.paths.quota, JSON.stringify(b));
+    const c = at(w.claim, { stage: "plan" }); await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.adapter.ran).toEqual([]);
+    expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T03:15:00.000Z" });
+    expect(w.logs.find((l) => l.kind === "quota-defer")).toMatchObject({ capacity: 30, spent: 25, in_flight: 0, estimate: 6 });
+    expect(quotaDeferred(w.paths)).toMatchObject([{ payload: { cause: "window", capacity: 30, spent: 25, estimate: 6, resets_at: "2026-10-29T03:15:00.000Z" } }]);
+    expect(readQuota(w.paths).window.deferred).toBeUndefined();
+  }, 60_000);
+
   it("runs a strong stage the plan would defer on its fallback, without waiting (spec 306 AC-1, AC-5)", async () => {
     const w = await lowSampleWorld();
     const c = at(w.claim, { stage: "plan" });
@@ -1311,7 +1351,10 @@ describe("driver: quota (spec 013)", () => {
   it("defers a strong stage without a fallback to the window's end once, against one sample and the highest recent cost, then runs it (AC-8, spec 289; spec 306 AC-3)", async () => {
     const w = await lowSampleWorld();
     delete w.deps.stages.plan.fallback;
-    expect(JSON.parse(readFileSync(w.paths.quota, "utf8")).capacity).toEqual([22]);
+    expect(JSON.parse(readFileSync(w.paths.quota, "utf8")).capacity).toEqual([{
+      kind: "hit", window_start: "2026-10-28T18:00:00.000Z", window_end: "2026-10-28T23:00:00.000Z",
+      observed_at: "2026-10-28T18:00:00.000Z", spent_usd: 22, model_spend_usd: { "claude-fable-5-2": 22 }, run_id: expect.any(String),
+    }]);
     const c = at(w.claim, { stage: "plan" });
     await writeClaim(w.paths, c);
     let r = await step(w.deps, c);

@@ -1,3 +1,4 @@
+import { accumulateCompletion, addModelSpend, exceedsCapacity, reconstructEvidence, recordSessionHit, selectCapacity, type CapacityObservation, type EvidenceWindow } from "./capacity.ts";
 import { ServiceLog } from "../service/log.ts";
 import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -23,17 +24,7 @@ export interface Limit {
   hit_at: string;
   run_id: string;
 }
-export interface QuotaWindow {
-  start: string;
-  end: string;
-  spent_usd: number;
-  /** A session limit was hit in this window and its spend taken as a capacity sample. */
-  sampled: boolean;
-  /** `what|stage` already deferred in this window (AC-8: at most once each). */
-  deferred?: string[];
-  /** The capacity sample this window gave when a session limit was hit (spec 260 AC-3): raised by a later hit. */
-  sample_usd?: number;
-}
+export type QuotaWindow = EvidenceWindow;
 /** Spec 260 AC-1: a Claude run in flight, keyed `<what>|<stage>`. `confirmed` is set by the runner's write. */
 export interface InFlight {
   model: string;
@@ -46,14 +37,16 @@ export interface Book {
   backoff: Record<string, number>;
   /** The Claude session window (AC-8). */
   window: QuotaWindow | null;
-  /** Window spend at the moment a session limit was hit, last five; raised by windows that closed above them. */
-  capacity: number[];
+  /** Spec 363: dated hits and safe closes, five windows of each kind. */
+  capacity: CapacityObservation[];
+  /** Anonymous pre-rule-3 samples retained only for diagnosis. */
+  legacy_capacity?: number[];
   /** Cost of the last ten ok runs per `stage|model`. */
   costs: Record<string, number[]>;
   seeded: boolean;
   /** Spec 260 AC-1: Claude runs in flight. */
   in_flight: Record<string, InFlight>;
-  /** Spec 260 AC-4: 2 once the capacity samples were taken under the current rule. */
+  /** Spec 363 AC-4: 3 after typed evidence is reconstructed once. */
   capacity_rule?: number;
 }
 
@@ -61,11 +54,8 @@ export const BACKOFF_BASE_MS = 15 * 60_000;
 export const BACKOFF_MAX_MS = 4 * 3_600_000;
 /** AC-1: no quota wait is longer than this, whatever a message says. */
 export const MAX_WAIT_MS = 7 * 86_400_000;
-const CAPACITY_SAMPLES = 5;
 const COST_SAMPLES = 10;
-/** AC-8: a capacity sample below this many of the stage's estimate says nothing about the stage and is ignored. */
-const SAMPLE_MIN_ESTIMATES = 2;
-const CAPACITY_RULE = 2;
+const CAPACITY_RULE = 3;
 /** Spec 260 AC-1: an in-flight entry no runner write has confirmed is dropped after this long. */
 const UNCONFIRMED_MAX_MS = 10 * 60_000;
 
@@ -101,7 +91,7 @@ export async function readBook(paths: StatePaths): Promise<Book> {
   try {
     const { waiting: _dropped, ...rest } = JSON.parse(await readFile(paths.quota, "utf8"));
     const book: Book = { ...empty(), ...rest };
-    // Spec 260 AC-4: a book written before the rule has no `capacity_rule` (undefined marks it for `update`).
+    // An unversioned persisted book must still migrate on its first locked update.
     if (rest.capacity_rule === undefined) delete book.capacity_rule;
     return book;
   } catch (e) {
@@ -127,15 +117,34 @@ function prune(book: Book, now: Date): void {
 }
 
 /** `now` null skips the pruning (a caller with no clock of its own). */
-function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Promise<T> | T, log?: Log): Promise<T> {
+function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Promise<T> | T, log?: Log, migration: { sessionWindowMs?: number; excludeRunId?: string } = {}): Promise<T> {
   return withStateLock(paths.quota, async () => {
     const book = await readBook(paths);
     if (book.capacity_rule !== CAPACITY_RULE) {
-      // Spec 260 AC-4: samples taken under the old rule are dropped once.
-      // A caller with no log (the runner, a release) still leaves the line, in the service log file.
-      (log ?? ((r) => new ServiceLog(paths.serviceLog).write(r)))({ kind: "quota-capacity-reset", dropped: book.capacity });
-      book.capacity = [];
+      const sourceRule = book.capacity_rule ?? 0;
+      const legacy = book.capacity as unknown as number[];
+      let sessionWindowMs = migration.sessionWindowMs;
+      if (sessionWindowMs === undefined) {
+        try {
+          const stored = JSON.parse(await readFile(paths.parameters, "utf8"));
+          sessionWindowMs = parseDuration(stored["quota.session_window"].value);
+        } catch { /* Older/missing parameter stores use the existing default. */ }
+      }
+      if (!sessionWindowMs || !Number.isFinite(sessionWindowMs) || sessionWindowMs < 0) sessionWindowMs = DEFAULT_QUOTA_PARAMS.sessionWindowMs;
+      const rebuilt = await reconstructEvidence(paths.events, now ?? new Date(), sessionWindowMs, migration.excludeRunId);
+      book.legacy_capacity = [...legacy];
+      book.capacity = rebuilt.capacity;
+      if (book.window) {
+        const w = rebuilt.window;
+        book.window.model_spend_usd = w && Date.parse(w.start) === Date.parse(book.window.start) && Date.parse(w.end) === Date.parse(book.window.end) && w.spent_usd === book.window.spent_usd ? w.model_spend_usd ?? null : null;
+      }
       book.capacity_rule = CAPACITY_RULE;
+      // One diagnostic even on clockless runner/release updates. No historical events are emitted.
+      (log ?? ((r) => new ServiceLog(paths.serviceLog).write(r)))({
+        kind: "quota-capacity-migrated", source_rule: sourceRule, legacy_count: legacy.length,
+        rebuilt_hits: book.capacity.filter((o) => o.kind === "hit").length,
+        rebuilt_closed: book.capacity.filter((o) => o.kind === "closed").length, skipped_records: rebuilt.skipped,
+      });
     }
     if (now) prune(book, now);
     const out = await fn(book);
@@ -165,18 +174,6 @@ async function seed(paths: StatePaths, book: Book): Promise<void> {
   for (const r of records) if (r.outcome === "ok" && typeof r.cost_usd === "number") book.costs[`${r.stage}|${r.model}`] = push(book.costs[`${r.stage}|${r.model}`] ?? [], r.cost_usd, COST_SAMPLES);
 }
 
-/** Spec 260 AC-3: a window that closed without a session limit held at least its spend; it replaces the lowest sample when above it. */
-function closeWindow(book: Book): void {
-  const w = book.window;
-  if (!w || w.sampled || w.spent_usd <= 0 || !book.capacity.length) return;
-  const lowest = Math.min(...book.capacity);
-  if (w.spent_usd > lowest) {
-    const i = book.capacity.indexOf(lowest);
-    // In place: the list stays chronological, so `push` still drops the oldest sample.
-    book.capacity = book.capacity.map((c, j) => (j === i ? w.spent_usd : c));
-  }
-}
-
 const inFlightKey = (what: string, stage: string): string => `${what}|${stage}`;
 
 /** Spec 260 AC-1: the runner's write for a Claude run that starts: the entry is confirmed. */
@@ -204,16 +201,8 @@ function capReset(resetsAt: Date, scope: LimitScope, now: Date, sessionWindowMs:
 export function observeRun(paths: StatePaths, usage: UsageRecord, judgement: Judgement, now: Date, sessionWindowMs = DEFAULT_QUOTA_PARAMS.sessionWindowMs, opts: { log?: Log; what?: string } = {}): Promise<Limit | null> {
   return update(paths, now, async (book) => {
     await seed(paths, book);
-    const cost = usage.cost_usd ?? 0;
     delete book.in_flight[inFlightKey(opts.what ?? `issue:${usage.issue}`, usage.stage)];
-    if (usage.harness === "claude") {
-      const start = Date.parse(usage.started_at);
-      if (!book.window || start >= Date.parse(book.window.end)) {
-        closeWindow(book);
-        book.window = { start: new Date(start).toISOString(), end: new Date(start + sessionWindowMs).toISOString(), spent_usd: 0, sampled: false };
-      }
-      book.window.spent_usd = Math.round((book.window.spent_usd + cost) * 1e6) / 1e6;
-    }
+    if (usage.harness === "claude") accumulateCompletion(book, usage, sessionWindowMs);
     if (judgement.outcome === "ok") {
       if (typeof usage.cost_usd === "number") book.costs[`${usage.stage}|${usage.model}`] = push(book.costs[`${usage.stage}|${usage.model}`] ?? [], usage.cost_usd, COST_SAMPLES);
       // AC-3: a run that worked proves the limits covering its model have lifted.
@@ -243,20 +232,10 @@ export function observeRun(paths: StatePaths, usage: UsageRecord, judgement: Jud
     };
     book.limits[parsed.key] = limit;
     if (parsed.key === "claude" && parsed.scope === "session" && book.window) {
-      if (!book.window.sampled && book.window.spent_usd > 0) {
-        book.capacity = push(book.capacity, book.window.spent_usd, CAPACITY_SAMPLES);
-        book.window.sampled = true;
-        book.window.sample_usd = book.window.spent_usd;
-      } else if (book.window.sampled && book.window.sample_usd !== undefined) {
-        // Spec 260 AC-3: a later hit in the same window raises that window's sample to the spend then.
-        const i = book.capacity.lastIndexOf(book.window.sample_usd);
-        if (i >= 0 && book.window.spent_usd > book.window.sample_usd) book.capacity[i] = book.window.spent_usd;
-        book.window.sample_usd = Math.max(book.window.sample_usd, book.window.spent_usd);
-      }
-      if (source === "stated") book.window.end = limit.resets_at;
+      recordSessionHit(book, usage.run_id, now, source === "stated" ? limit.resets_at : undefined);
     }
     return limit;
-  }, opts.log);
+  }, opts.log, { sessionWindowMs, excludeRunId: usage.run_id });
 }
 
 /** The limit that blocks `model` on `harness` at `now` (the one that lifts last), or null. */
@@ -350,19 +329,22 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
   const once = `${req.what}|${req.stage}`;
   if (params.planWindows && req.tier === "strong" && harness === "claude" && w && Date.parse(w.end) > now.getTime() && estimates?.length && !w.deferred?.includes(once)) {
     const estimate = highest(estimates);
-    const samples = book.capacity.filter((c) => c >= SAMPLE_MIN_ESTIMATES * estimate);
-    // Spec 289 AC-1: one sample is enough, and the lowest one is the capacity.
-    if (samples.length >= 1) {
-      const capacity = Math.min(...samples);
-      // Spec 260 AC-2, spec 289 AC-2: every other Claude run in flight counts at the highest recent cost of its stage and model.
-      const own = inFlightKey(req.what, req.stage);
-      let inFlight = 0;
-      for (const [k, e] of Object.entries(book.in_flight)) {
-        if (k === own) continue;
-        const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
-        if (c?.length) inFlight += highest(c);
+    // Spec 289 AC-2 reservations are unchanged; spec 363 also groups them by decided model.
+    const own = inFlightKey(req.what, req.stage);
+    let inFlight = 0;
+    let projectedMix = addModelSpend(w.model_spend_usd ?? null, model, estimate);
+    for (const [k, e] of Object.entries(book.in_flight)) {
+      if (k === own || harnessOf(e.model) !== "claude") continue;
+      const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
+      if (c?.length) {
+        const reserved = highest(c);
+        inFlight += reserved;
+        projectedMix = addModelSpend(projectedMix, e.model, reserved);
       }
-      if (w.spent_usd + inFlight + estimate > capacity) {
+    }
+    const capacity = selectCapacity(book.capacity, now, estimate, projectedMix);
+    if (capacity !== null) {
+      if (exceedsCapacity(w.spent_usd, inFlight, estimate, capacity)) {
         const defer = { estimate, in_flight: inFlight, spent: w.spent_usd, capacity };
         const route = req.noSessionRoute ? { to: null, resets: [] } : sessionRoute(book, req, params, now, w.end);
         if (route.to) return { kind: "run", model: route.to, harness: harnessOf(route.to), note: { kind: "quota-fallback", from: req.model, key: "claude", cause: "window", defer } };
@@ -388,7 +370,7 @@ export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: 
     // Spec 260 AC-1: a run decision on Claude holds its estimate in flight until the runner or the caller's exit settles it.
     if (out.kind === "run" && out.harness === "claude") book.in_flight[inFlightKey(req.what, req.stage)] = { model: out.model, started_at: now.toISOString() };
     return out;
-  }, log);
+  }, log, { sessionWindowMs: params.sessionWindowMs });
   if (d.kind === "wait") {
     // Spec 260 AC-9: every launch wait is an event.
     const [kind, name] = [req.what.slice(0, req.what.indexOf(":")), req.what.slice(req.what.indexOf(":") + 1)];
