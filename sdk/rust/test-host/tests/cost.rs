@@ -82,3 +82,43 @@ fn a_content_of_2048_by_16_full_of_unifont_is_32768_cell_pixels() {
     i.update(1, 0, 0).unwrap();
     assert_eq!(i.last_call().glyphs, 0);
 }
+
+#[test]
+fn each_string_of_the_spec_cost_table_counts_its_cells() {
+    // Spec 347 section 4: (font, string, advance, glyphs, cell pixels). The row of the full
+    // content is the test above.
+    let rows = [
+        (2, "panelator 60 Hz", 120, 15, 1_920),
+        (3, "panelator 60 Hz", 120, 15, 1_920),
+        (4, "panelator 60 Hz", 120, 15, 960),
+        (3, "Grüße, 東京 12:34", 136, 15, 2_176),
+        (3, "東京駅 上り 3番線", 136, 10, 2_176),
+    ];
+    for (font, text, advance, glyphs, cells) in rows {
+        // pn_init draws the string once and traps unless the advance is the table's.
+        let w = Wat {
+            version: 2,
+            imports: r#"
+  (import "panelator" "draw_text" (func $draw_text (param i32 i32 i32 i32 i32 i32) (result i32)))"#
+                .into(),
+            data: format!(r#"(data (i32.const 0) "{text}")"#),
+            init: format!(
+                "(if (i32.ne (call $draw_text (i32.const {font}) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const {}) (i32.const -1)) (i32.const {advance})) (then unreachable))",
+                text.len()
+            ),
+            ..Wat::default()
+        };
+        let mut i = Instance::new(
+            &w.bytes(),
+            Setup {
+                width: 128,
+                height: 16,
+                ..Setup::minimal()
+            },
+        )
+        .unwrap();
+        i.init(0, 0).unwrap();
+        let c = i.last_call();
+        assert_eq!((c.glyphs, c.cells), (glyphs, cells), "font {font}: {text}");
+    }
+}

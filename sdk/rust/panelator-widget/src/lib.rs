@@ -205,8 +205,9 @@ pub mod layer {
     }
 }
 
-/// Drawing on the layer. A call sets the pixels it covers (nothing is blended) and clips to the
-/// layer; any coordinate or size is legal.
+/// Drawing on the layer's content, which is as large as the layer unless
+/// [`layer::set_content_size`] changed it. A call sets the pixels it covers (nothing is blended),
+/// takes content coordinates and clips to the content; any coordinate or size is legal.
 pub mod draw {
     use crate::{Color, Font, len_arg, ptr_arg, sys};
 
@@ -295,7 +296,7 @@ pub mod image {
         NoSuchFrame,
     }
 
-    /// Sets the layer's pixels from frame `frame` of the asset `name`, top-left at `(x, y)`, opaque.
+    /// Sets the content's pixels from frame `frame` of the asset `name`, top-left at `(x, y)`, opaque.
     ///
     /// # Errors
     /// [`Error::NoSuchAsset`] or [`Error::NoSuchFrame`]; nothing is drawn.

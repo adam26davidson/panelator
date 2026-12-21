@@ -139,14 +139,17 @@ The one exception is a negative `cap` of `config_read`, which names no buffer (s
 Each placement owns a layer of its own width and height: one RGBA pixel of 8 bits a channel per
 LED, every pixel `0x00000000` when the placement starts. A layer's width and height are each 1 to
 4096, the range of `pn_width` and `pn_height`. Nothing but the placement's own calls
-changes it, and it keeps its content between calls (retained layers, product spec 3.2).
+changes it, and it keeps what was drawn between calls (retained layers, product spec 3.2).
 
-A draw call **sets** the pixels it covers to the colour, alpha included; nothing is blended inside
-a layer. Coordinates are layer pixels: origin top-left, x to the right, y down. Every call clips
-to the layer, and any `i32` coordinate or size is legal. A call's cost MUST be bounded by the
-layer's size, not by its arguments: the pseudo-code below defines the *set of pixels*, and a host
-produces exactly that set by any method that does not overflow and does not walk pixels outside
-the layer (clip analytically).
+Draw calls write the layer's *content* (see "The content, the scroll and the fade"), which is as
+large as the layer unless `layer_content` (version 0.2) changed it. A draw call **sets** the pixels
+it covers to the colour, alpha included; nothing is blended inside the content. Coordinates are
+content pixels: origin top-left, x to the right, y down (while the content is the layer's size and
+has not been scrolled, these are the layer's own pixels). Every call clips to the content, and any
+`i32` coordinate or size is legal. A call's cost MUST be bounded by the content's size, not by its
+arguments: the pseudo-code below defines the *set of pixels*, and a host produces exactly that set
+by any method that does not overflow and does not walk pixels outside the content (clip
+analytically).
 
 The intermediate integers in the pseudo-code are **64-bit signed**; with 32-bit inputs none of
 them overflows.
@@ -304,7 +307,7 @@ Text that changes is drawn when it changes, not every tick.
 
 ## Assets
 
-`draw_image(name_ptr, name_len, frame, x, y)` sets the layer's pixels from frame `frame` (from 0)
+`draw_image(name_ptr, name_len, frame, x, y)` sets the content's pixels from frame `frame` (from 0)
 of the asset whose name is the UTF-8 string given, its top-left at `(x, y)`, each pixel with alpha
 255, clipped, and returns 0. It returns -1 and draws nothing when the host has no asset of that
 name, and -2 when the frame does not exist (negative or at least the frame count).
