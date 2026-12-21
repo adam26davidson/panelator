@@ -558,9 +558,10 @@ describe("hil.yml (AC-8)", () => {
     expect(harness).toContain('--scene "$SCENE"');
     expect(harness).toContain('--budget-us "$BUDGET_US"');
   });
-  it("has the concurrency group per pull request or commit, never cancelling", () => {
+  it("has the concurrency group per pull request or commit, and per run for a dispatch, never cancelling", () => {
     expect(wf.concurrency).toEqual({
-      group: "hil-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}",
+      group:
+        "hil-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_id) || '' }}",
       "cancel-in-progress": false,
     });
   });
