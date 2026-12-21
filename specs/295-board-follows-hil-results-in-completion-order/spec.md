@@ -146,7 +146,7 @@ time is not later than the board's `as_of` (AC-1).
   `absent` one is read first and the `ok` one second, then the board is
   `absent` after both. Read in the order of their times, each pair gives the
   same final status as read in the other order. A test asserts each.
-- AC-4. **A stale `bricked` or `absent` result on a PR's head is re-run,
+- AC-4. Amended by [361-refused-hil-rerun-is-tried-again](../361-refused-hil-rerun-is-tried-again/spec.md) AC-2: a later read of the same stale result asks for the re-run again as long as GitHub has not accepted one. **A stale `bricked` or `absent` result on a PR's head is re-run,
   not judged.** Given a firmware PR's chain at verify whose latest completed
   HIL check on the head has a `bricked` or `absent` result that this read is
   the first to read, the result is stale, and the board is not held, then
