@@ -299,7 +299,8 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
   screen write, then for each placement whose config has a value other than
   `null` for an image property, the value is an `ImageAsset`, or the write is
   `invalid` at `/config/placements/<i>/config/<property>`. A value whose
-  `fit` is `null` is not one (AC-2). This is beside the manifest's own schema. A write does not check that the asset exists,
+  `fit` is `null` is not one (AC-2). This is beside the manifest's own
+  schema. A write does not check that the asset exists,
   nor any size: it is a draft, and a deleted asset must not block other
   edits.
 
@@ -372,7 +373,8 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
   sent is ignored. A result may come before the asset's last chunk, since a
   board may refuse at the begin. Given such a result is not `stored`, then
   the relay may finish or abandon the asset's chunks, and in both cases the
-  name is not held afterwards, a newer apply in between included. Given a hello without `assets`, then no asset message is
+  name is not held afterwards, a newer apply in between included. Given a
+  hello without `assets`, then no asset message is
   ever sent on that connection, the frames on it are in today's order, and
   the config push still carries the resolved config. No log line holds an
   asset's bytes or the name its owner gave it.
