@@ -146,7 +146,7 @@ as spec 080 has it. What a reviewer cannot read it reports in
   blank line and `review-criteria.md`, as `tools/scheduler/src/runner/run.ts`
   joins them for every profile with criteria.
 
-- AC-2. **The instructions.** Given `agents/profiles/web-ui/instructions.md`,
+- AC-2. Amended by [360-landed-design-changes-through-a-new-spec](../360-landed-design-changes-through-a-new-spec/spec.md) AC-2: a change to UI or UX detail is a new spec with its own `design/`, and a design that revises one on `main` is read together with it. **The instructions.** Given `agents/profiles/web-ui/instructions.md`,
   when it is read, then it is this text, word for word (line breaks may
   differ):
 
@@ -191,7 +191,7 @@ as spec 080 has it. What a reviewer cannot read it reports in
   So spec 017 AC-3's guard test passes: the one sentence containing
   `pnpm test` contains `shell`, and no other sentence names the suite.
 
-- AC-3. **The review criteria.** Given
+- AC-3. Amended by [360-landed-design-changes-through-a-new-spec](../360-landed-design-changes-through-a-new-spec/spec.md) AC-1: a paragraph says how a design that revises another is read, criterion 5 counts the revised design's tokens, and criterion 8 says how a landed design changes. **The review criteria.** Given
   `agents/profiles/web-ui/review-criteria.md`, when it is read, then it is
   this text, word for word (line breaks may differ):
 
