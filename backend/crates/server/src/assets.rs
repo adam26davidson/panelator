@@ -180,52 +180,7 @@ impl Assets {
 }
 
 #[cfg(test)]
-mod cleanup_tests {
-    use super::*;
-
-    #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
-    async fn an_ambiguous_recording_error_cannot_delete_a_committed_file(pool: sqlx::PgPool) {
-        let db = Store::from_pool(pool);
-        let now = OffsetDateTime::now_utc();
-        let account = db
-            .sign_in_identity("google", "test", Some("a@x.y"), now, &[1; 32], now)
-            .await
-            .unwrap()
-            .unwrap();
-        let panel = Panel {
-            width: 64,
-            height: 32,
-        };
-        let key = [4; 65];
-        db.hello(&key, "1", &panel).await.unwrap();
-        let board = db.claim(account.id, &key, "b").await.unwrap().id;
-        let dir = tempfile::tempdir().unwrap();
-        let files = Arc::new(panelator_assets::FileStore::new(dir.path()).unwrap());
-        let assets = Assets::new(db.clone(), Some(files.clone()), Workers::default());
-        let committed = assets.write(board, vec![1, 2, 3]).await.unwrap();
-        db.add_asset(&NewAsset {
-            board,
-            name: "image".into(),
-            width: 1,
-            height: 1,
-            frames: 1,
-            delays_ms: Vec::new(),
-            file_bytes: 3,
-            key: committed.clone(),
-        })
-        .await
-        .unwrap();
-        let unfinished = assets.write(board, vec![9]).await.unwrap();
-        // Model the caller seeing an error after the database committed: discard has no
-        // knowledge of the outcome and must defer to the durable reservation.
-        assets
-            .discard(&[committed.clone(), unfinished.clone()])
-            .await;
-        assert_eq!(files.read(&committed, 0..3).await.unwrap(), [1, 2, 3]);
-        assert!(files.read(&unfinished, 0..1).await.is_err());
-        assert!(db.due_keys().await.unwrap().is_empty());
-    }
-}
+mod cleanup_tests;
 
 /// The query's parameters.
 fn query(uri: &Uri) -> HashMap<String, String> {
