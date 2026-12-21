@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { step } from "../src/chain/driver.ts";
 import { confirmBoardBack, markBricked, readBoard } from "../src/firmware/board.ts";
+import { readHilReads } from "../src/firmware/hil.ts";
 import type { HilCheckRun } from "../src/github/types.ts";
 import { listBlocked } from "../src/state/blocked.ts";
 import type { Claim } from "../src/state/claims.ts";
@@ -52,6 +53,34 @@ describe("a stale bricked or absent result at verify is re-run, not judged (spec
       expect(claim.state.stage).toBe("verify");
       expect(reruns(w)).toHaveLength(1);
       expect((await readLedger(w.paths, 7))?.board_bricks).toBeUndefined();
+      w.runs.push(hilRun(12, "pass", {}, t(60_000)));
+      expect((await once(w, claim)).state.stage).toBe("review");
+    }, 120_000);
+  }
+
+  for (const outcome of ["bricked", "absent"] as const) {
+    it(`asks again for a refused re-run of a stale ${outcome} result, and no more once accepted (spec 361 AC-2)`, async () => {
+      const w = await world();
+      const call = vi.spyOn(w.deps.gh, "rerunWorkflowRun").mockRejectedValueOnce(new Error("403 refused"));
+      await markBricked(w.paths, new Date(Date.now() - 120_000), "unplugged");
+      await confirmBoardBack(w.paths, new Date());
+      w.runs.push(hilRun(11, outcome, { run_id: 700 }, t(-60_000)));
+      let claim = await once(w);
+      expect(w.logs.filter((l) => l.kind === "hil-rerun")).toEqual([]);
+      expect((await readHilReads(w.paths))[0]).not.toHaveProperty("rerun_at");
+      claim = await once(w, claim);
+      expect(w.logs.filter((l) => l.kind === "hil-rerun")).toEqual([{ kind: "hil-rerun", issue: 7, run_id: 700, cause: "stale" }]);
+      expect(call.mock.calls).toEqual([[700], [700]]);
+      claim = await once(w, claim);
+      expect(call).toHaveBeenCalledTimes(2);
+      expect(claim.state.stage).toBe("verify");
+      expect(claim.state.board_bricks).toBeUndefined();
+      expect((await readLedger(w.paths, 7))?.board_bricks).toBeUndefined();
+      expect((await readBoard(w.paths)).status).toBe("ok");
+      const entries = await readHilReads(w.paths);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]!.rerun_at).toBeDefined();
+      expect(events(w.paths).filter((e) => e.kind === "hil.result")).toHaveLength(1);
       w.runs.push(hilRun(12, "pass", {}, t(60_000)));
       expect((await once(w, claim)).state.stage).toBe("review");
     }, 120_000);
