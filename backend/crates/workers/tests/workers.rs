@@ -155,6 +155,66 @@ fn a_gifs_frames_follow_each_other() {
     assert_eq!(first[0], [0, 0, 0]);
 }
 
+#[test]
+fn partial_gif_frames_apply_previous_and_background_disposal() {
+    use gif::{DisposalMethod, Encoder, Frame as GifFrame};
+    use std::borrow::Cow;
+
+    for (disposal, middle) in [
+        (DisposalMethod::Previous, [255, 0, 0]),
+        (DisposalMethod::Background, [0, 0, 0]),
+    ] {
+        let mut data = Vec::new();
+        let palette = [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255];
+        {
+            let mut encoder = Encoder::new(&mut data, 3, 1, &palette).unwrap();
+            for (left, pixels, dispose) in [
+                (0, vec![1, 1, 1], DisposalMethod::Keep),
+                (1, vec![2], disposal),
+                (2, vec![3], DisposalMethod::Keep),
+            ] {
+                let frame = GifFrame {
+                    left,
+                    top: 0,
+                    width: u16::try_from(pixels.len()).unwrap(),
+                    height: 1,
+                    delay: 2,
+                    dispose,
+                    transparent: Some(0),
+                    buffer: Cow::Owned(pixels),
+                    ..GifFrame::default()
+                };
+                encoder.write_frame(&frame).unwrap();
+            }
+        }
+        let out = one(&data, 3, 1, Fit::Stretch);
+        assert_eq!(&out[..9], &[255, 0, 0].repeat(3));
+        assert_eq!(&out[9..18], &[255, 0, 0, 0, 255, 0, 255, 0, 0]);
+        assert_eq!(&out[18..], &[[255, 0, 0], middle, [0, 0, 255]].concat());
+    }
+}
+
+#[test]
+fn each_fit_grows_with_nearest_and_shrinks_with_triangle() {
+    let source = png(RgbImage::from_fn(2, 1, |x, _| {
+        if x == 0 { Rgb([0; 3]) } else { Rgb([240; 3]) }
+    }));
+    for fit in [Fit::Contain, Fit::Cover, Fit::Stretch] {
+        assert_eq!(
+            one(&source, 4, 2, fit),
+            [vec![0; 6], vec![240; 6]].concat().repeat(2)
+        );
+        assert_eq!(
+            one(&source, 1, 1, fit),
+            if fit == Fit::Cover {
+                vec![0; 3]
+            } else {
+                vec![120; 3]
+            }
+        );
+    }
+}
+
 /// Starts a job that runs until its sender is used or dropped; reports when it began.
 fn held(
     workers: &Arc<Workers>,

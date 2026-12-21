@@ -12,6 +12,7 @@ image = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+gif = "0.14.2"
 tokio = { workspace = true }
 
 [lints]
