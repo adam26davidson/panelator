@@ -7,6 +7,7 @@
 //!   relay protocol.
 
 pub mod app;
+mod assets;
 pub mod cbor;
 pub mod certs;
 pub mod challenge;
@@ -17,6 +18,7 @@ pub mod push;
 pub mod reports;
 pub mod server;
 pub mod service;
+pub use assets::{Applied, AppliedFrames};
 mod sha256;
 pub mod tls;
 mod traffic;
