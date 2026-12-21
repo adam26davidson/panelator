@@ -51,6 +51,17 @@ const MEASUREMENTS: Record<string, string> = {
   "--radius-circle": "50%",
 };
 const BREAKPOINTS = { "--bp-tablet": "720px", "--bp-desktop": "1200px", "--bp-tablet-max": "1199px" };
+const BASE = "tools/design-stage/src/tokens.css";
+const withoutComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+const mediaConditions = (css: string) => [...withoutComments(css).matchAll(/@media\s+([^{}]+)\{/g)].map((m) => (m[1] ?? "").trim());
+const checkMedia = (source: string, css: string): string[] => {
+  const allowed = new Set([
+    "(min-width: 720px)", "(min-width: 1200px)", "(max-width: 1199px)",
+    "(min-width: 720px) and (max-width: 1199px)",
+  ]);
+  return mediaConditions(css).filter((condition) => !allowed.has(condition.replace(/\s+/g, " ")))
+    .map((condition) => `${source}: media condition ${condition} is outside the named direction/bounds`);
+};
 const tokenRows = () => [...read(TOKENS_HTML).matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => m[1] ?? "");
 
 const checkRecord = (file: string, css: string) => {
@@ -74,6 +85,37 @@ describe("the console's measurement record (spec 364)", () => {
       }
     }
   });
+  it("keeps base measurement definitions, with only the console breakpoint overrides", () => {
+    const base = declarations(read(BASE));
+    expect(base.get("--bp-tablet")).toEqual(["820px"]);
+    expect(base.get("--bp-desktop")).toEqual(["1440px"]);
+    for (const [file, css] of [[TOKENS_HTML, htmlRoot()], [STYLES, read(STYLES)], [KIT, kitCss()]] as const) {
+      const own = declarations(css);
+      // Kit intentionally inherits the base properties that it does not declare.
+      const effective = file === KIT ? new Map([...base, ...own]) : own;
+      for (const [name, values] of base) {
+        if (!values.every((value) => /^\d+(?:\.\d+)?(?:px|%)$/.test(value))) continue;
+        expect({ file, name, values: effective.get(name) }).toEqual({ file, name, values: name in BREAKPOINTS ? [BREAKPOINTS[name as keyof typeof BREAKPOINTS]] : values });
+      }
+    }
+  });
+
+  it("checks every real media condition, its direction and its conjunctions, not mapping comments", () => {
+    for (const [file, css, expectedCount] of [[STYLES, read(STYLES), 18], [KIT, kitCss(), 15]] as const) {
+      expect(mediaConditions(css), file).toHaveLength(expectedCount);
+      expect(checkMedia(file, css)).toEqual([]);
+      for (const condition of ["(min-width: 720px)", "(min-width: 1200px)", "(max-width: 1199px)", "(min-width: 720px) and (max-width: 1199px)"]) {
+        expect(mediaConditions(css), file).toContain(condition);
+      }
+    }
+  });
+
+  it.each(["(min-width: 820px)", "(max-width: 720px)", "(min-width: var(--bp-tablet))", "(min-width: 720px) or (max-width: 1199px)", "(width < 1200px)"])("rejects changed media condition %s with a source diagnostic", (condition) => {
+    expect(checkMedia("negative.css", `/* @media (min-width: 720px) {} */ @media ${condition} { .x { width: 8px; } }`)).toEqual([
+      `negative.css: media condition ${condition} is outside the named direction/bounds`,
+    ]);
+  });
+
   it("explicitly declares and names each measurement and console breakpoint on the token page", () => {
     checkRecord(TOKENS_HTML, htmlRoot());
     expect(declarations(htmlRoot()).get("--rail-w")).toEqual(["208px"]);
