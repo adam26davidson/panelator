@@ -1,8 +1,8 @@
 //! Uploads, applied frames and the files to delete (spec 349 AC-7, AC-8, AC-10, AC-15).
 
 use panelator_wire::ScreenConfig;
-use sqlx::PgConnection;
 use sqlx::types::Json;
+use sqlx::{PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -210,7 +210,78 @@ pub(crate) async fn replace_frames(
     Ok(())
 }
 
+/// Exclusive claim on a due trash key. Registration cannot race deletion: its `keep` must
+/// acquire this same row lock. Dropping the claim leaves the key queued for another sweep.
+pub struct TrashClaim {
+    key: String,
+    tx: Transaction<'static, Postgres>,
+}
+
+impl TrashClaim {
+    /// The file this claim authorizes deleting.
+    #[must_use]
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// Acknowledges a successful deletion in the claiming transaction.
+    ///
+    /// # Errors
+    /// The database's failure; in that case deletion remains safe to retry.
+    pub async fn acknowledge(mut self) -> Result<()> {
+        sqlx::query!("DELETE FROM asset_trash WHERE key = $1", self.key)
+            .execute(&mut *self.tx)
+            .await?;
+        self.tx.commit().await?;
+        Ok(())
+    }
+}
+
 impl Store {
+    /// Expedites only keys still listed. A recording transaction removes its reservation, so an
+    /// ambiguous commit error can never authorize deleting a successfully recorded file.
+    ///
+    /// # Errors
+    /// The database's failure.
+    pub async fn expedite_keys(&self, keys: &[String]) -> Result<()> {
+        sqlx::query!(
+            "UPDATE asset_trash SET due_at = now() WHERE key = ANY($1)",
+            keys
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Claims a due key without waiting on another deleter or a recording transaction.
+    ///
+    /// # Errors
+    /// The database's failure.
+    pub async fn claim_trash(&self, key: &str) -> Result<Option<TrashClaim>> {
+        let mut tx = self.pool.begin().await?;
+        let key = sqlx::query_scalar!(
+            "SELECT key FROM asset_trash WHERE key = $1 AND due_at <= now() FOR UPDATE SKIP LOCKED",
+            key
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        Ok(key.map(|key| TrashClaim { key, tx }))
+    }
+
+    /// Due files belonging to exactly these boards, not an instance-wide backlog.
+    ///
+    /// # Errors
+    /// The database's failure.
+    pub async fn due_board_keys(&self, boards: &[Uuid]) -> Result<Vec<String>> {
+        let prefixes: Vec<String> = boards.iter().map(|b| format!("boards/{b}/%")).collect();
+        Ok(sqlx::query_scalar!(
+            "SELECT key FROM asset_trash WHERE due_at <= now() AND key LIKE ANY($1) ORDER BY key",
+            &prefixes
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// Lists `key` as a file to delete in an hour: called before the file is written, so that a
     /// write that never finishes leaves no file unlisted.
     ///

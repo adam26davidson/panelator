@@ -86,3 +86,10 @@ Uploads (`assets`), the applied screen's frames (`applied_frames`), the resolved
 the files to delete (`asset_trash`). A key is listed an hour ahead before its file is written and
 taken off in the transaction that records it; a trigger lists the file of every deleted row, cascades
 included. The server deletes the due files. Every writer locks the board's row first.
+
+Cleanup claims a due trash row with `FOR UPDATE SKIP LOCKED` and holds that lock until deletion is
+acknowledged. Recording a file takes the same row lock; it cannot race a deleter. After a recording
+error (which can mean an ambiguous commit), only keys the database confirms are still listed are
+expedited. Never delete an object merely because the client observed a transaction error.
+Account deletion returns the deleted board ids with their public keys from the same transaction,
+so the server can notify every connection before cleaning only those boards' files.

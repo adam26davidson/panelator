@@ -54,6 +54,15 @@ pub struct AttemptRow {
     pub expires_at: OffsetDateTime,
 }
 
+/// A committed account deletion: reset these keys and clean only these boards' files.
+#[derive(Clone, Debug)]
+pub struct DeletedAccount {
+    /// Released board identities.
+    pub keys: Vec<BoardKey>,
+    /// Deleted board ids, used to scope post-commit file cleanup.
+    pub boards: Vec<Uuid>,
+}
+
 /// What a sweep deleted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Swept {
@@ -348,6 +357,17 @@ impl Store {
     /// # Errors
     /// The database's failure.
     pub async fn delete_account(&self, id: Uuid) -> Result<Option<Vec<BoardKey>>> {
+        Ok(self
+            .delete_account_with_assets(id)
+            .await?
+            .map(|deleted| deleted.keys))
+    }
+
+    /// Deletes an account and returns the board ids from the same transaction for bounded cleanup.
+    ///
+    /// # Errors
+    /// The database's failure.
+    pub async fn delete_account_with_assets(&self, id: Uuid) -> Result<Option<DeletedAccount>> {
         let mut tx = self.pool.begin().await?;
         let email = sqlx::query_scalar!("SELECT email FROM accounts WHERE id = $1 FOR UPDATE", id)
             .fetch_optional(&mut *tx)
@@ -357,12 +377,14 @@ impl Store {
         };
         // The boards go with their screens; only their keys stay, with no link to the account
         // (spec 232 AC-12).
-        let keys = sqlx::query_scalar!(
-            "DELETE FROM boards WHERE account_id = $1 RETURNING public_key",
+        let deleted = sqlx::query!(
+            "DELETE FROM boards WHERE account_id = $1 RETURNING id, public_key",
             id
         )
         .fetch_all(&mut *tx)
         .await?;
+        let boards = deleted.iter().map(|b| b.id).collect();
+        let keys: Vec<Vec<u8>> = deleted.into_iter().map(|b| b.public_key).collect();
         sqlx::query!(
             "INSERT INTO released_keys (public_key) SELECT unnest($1::bytea[])
              ON CONFLICT (public_key) DO NOTHING",
@@ -377,7 +399,10 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        Ok(Some(keys.into_iter().map(crate::key_of).collect()))
+        Ok(Some(DeletedAccount {
+            keys: keys.into_iter().map(crate::key_of).collect(),
+            boards,
+        }))
     }
 
     /// Deletes sessions past `expires_at`, login links made over an hour before `now`, attempts

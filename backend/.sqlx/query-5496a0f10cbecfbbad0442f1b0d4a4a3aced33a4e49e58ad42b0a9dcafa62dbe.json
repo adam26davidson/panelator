@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE asset_trash SET due_at = now() WHERE key = ANY($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5496a0f10cbecfbbad0442f1b0d4a4a3aced33a4e49e58ad42b0a9dcafa62dbe"
+}

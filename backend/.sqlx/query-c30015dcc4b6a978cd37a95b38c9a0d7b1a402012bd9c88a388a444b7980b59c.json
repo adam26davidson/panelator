@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM boards WHERE account_id = $1 RETURNING public_key",
+  "query": "DELETE FROM boards WHERE account_id = $1 RETURNING id, public_key",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "boards",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "public_key",
         "type_info": "Bytea",
         "origin": {
@@ -21,8 +32,9 @@
       ]
     },
     "nullable": [
+      false,
       false
     ]
   },
-  "hash": "ca8b161d39dfdad0bd6f1b755445f1a1d87d0d1f9b74c2b55eb4cc781d1e08b2"
+  "hash": "c30015dcc4b6a978cd37a95b38c9a0d7b1a402012bd9c88a388a444b7980b59c"
 }

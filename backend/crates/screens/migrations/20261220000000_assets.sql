@@ -28,9 +28,9 @@ CREATE TABLE applied_frames (
     PRIMARY KEY (board_id, name)
 );
 
--- The config the board is sent. NULL for a screen applied before this migration, which has no image:
--- the applied config is then read in its place.
+-- Existing screens have no image, so their original config is already resolved.
 ALTER TABLE boards ADD COLUMN applied_resolved jsonb;
+UPDATE boards SET applied_resolved = applied_config;
 
 -- A file to delete once due_at has passed. A key is listed before its file is written.
 CREATE TABLE asset_trash (

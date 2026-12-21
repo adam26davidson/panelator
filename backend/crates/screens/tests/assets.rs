@@ -199,6 +199,37 @@ async fn a_released_board_and_a_deleted_account_list_their_files(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn only_still_listed_keys_can_be_discarded_and_claims_are_exclusive(pool: PgPool) {
+    let store = Store::from_pool(pool.clone());
+    let b = board(&store, &pool, 1).await;
+    let committed = format!("boards/{b}/committed");
+    let unfinished = format!("boards/{b}/unfinished");
+    upload(&store, b, &committed).await;
+    store.list_key(&unfinished).await.unwrap();
+    store
+        .expedite_keys(&[committed.clone(), unfinished.clone()])
+        .await
+        .unwrap();
+    assert!(store.claim_trash(&committed).await.unwrap().is_none());
+    assert_eq!(
+        store.due_board_keys(&[b]).await.unwrap(),
+        std::slice::from_ref(&unfinished)
+    );
+    assert!(
+        store
+            .due_board_keys(&[Uuid::new_v4()])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let claim = store.claim_trash(&unfinished).await.unwrap().unwrap();
+    assert!(store.claim_trash(&unfinished).await.unwrap().is_none());
+    claim.acknowledge().await.unwrap();
+    assert!(store.due_keys().await.unwrap().is_empty());
+    assert_eq!(store.assets(b).await.unwrap().len(), 1);
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
 async fn two_uploads_cannot_both_pass_a_limit(pool: PgPool) {
     let store = Store::from_pool(pool.clone());
     for (n, count, bytes) in [(1, 31, 10), (2, 1, 67_108_864 - 15)] {
