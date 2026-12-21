@@ -94,6 +94,61 @@ describe("networking is on core 0 and trusts the configured CA only (AC-4, AC-5,
   });
 });
 
+/**
+ * The options that skip or weaken a TLS client's server verification (spec 182 AC-5), from the Kconfig files of the
+ * ESP-IDF that firmware/idf-image.txt pins (v5.5.6). ESP_TLS_INSECURE gates ESP_TLS_SKIP_SERVER_CERT_VERIFY; the
+ * mbedTLS one lets a client verify a certificate with no expected host name.
+ */
+const INSECURE_OPTIONS = [
+  "CONFIG_ESP_TLS_INSECURE",
+  "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY",
+  "CONFIG_MBEDTLS_ALLOW_WEAK_CERTIFICATE_VERIFICATION",
+];
+const SDKCONFIG_FILES = ["firmware/sdkconfig.defaults", "firmware/sdkconfig.defaults.aot"];
+
+/** The insecure options a sdkconfig text enables; comments, `=n` and `# ... is not set` lines enable nothing. */
+const enabledInsecure = (text: string): string[] =>
+  text
+    .split("\n")
+    .map((line) => /^\s*(CONFIG_[A-Za-z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line))
+    .filter((m): m is RegExpExecArray => m !== null && INSECURE_OPTIONS.includes(m[1]) && m[2] !== "n" && m[2] !== "")
+    .map((m) => m[1]);
+
+describe("no sdkconfig default turns server verification off (spec 182 AC-5)", () => {
+  it.each(SDKCONFIG_FILES)("%s enables no insecure option", (file) => {
+    expect(enabledInsecure(read(file))).toEqual([]);
+  });
+
+  it.each([
+    ["ESP_TLS_INSECURE", "CONFIG_ESP_TLS_INSECURE=y\n", ["CONFIG_ESP_TLS_INSECURE"]],
+    ["SKIP_SERVER_CERT_VERIFY", "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y\n", ["CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY"]],
+    [
+      "ALLOW_WEAK_CERTIFICATE_VERIFICATION",
+      "CONFIG_MBEDTLS_ALLOW_WEAK_CERTIFICATE_VERIFICATION=y\n",
+      ["CONFIG_MBEDTLS_ALLOW_WEAK_CERTIFICATE_VERIFICATION"],
+    ],
+    ["all of them", INSECURE_OPTIONS.map((option) => `${option}=y\n`).join(""), INSECURE_OPTIONS],
+    ["among safe lines", "CONFIG_A=y\n# note\n  CONFIG_ESP_TLS_INSECURE=y\nCONFIG_B=n\n", ["CONFIG_ESP_TLS_INSECURE"]],
+  ])("refuses %s", (_name, text, expected) => {
+    expect(enabledInsecure(text)).toEqual(expected);
+  });
+
+  it("each file is judged alone, so a dependency in the other file does not excuse the option", () => {
+    expect(enabledInsecure("CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y\n")).toHaveLength(1);
+    expect(enabledInsecure("CONFIG_ESP_TLS_INSECURE=y\n")).toHaveLength(1);
+  });
+
+  it.each([
+    "CONFIG_ESP_TLS_INSECURE=n\n",
+    "# CONFIG_ESP_TLS_INSECURE is not set\n",
+    "# CONFIG_ESP_TLS_INSECURE=y\n",
+    "CONFIG_ESP_TLS_INSECURE_EXTRA=y\nCONFIG_ESP_TLS_USING_MBEDTLS=y\n",
+    "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y\nCONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y\n",
+  ])("passes %j", (text) => {
+    expect(enabledInsecure(text)).toEqual([]);
+  });
+});
+
 describe("the filler's rate is read once, for the trust's rule (spec 309 AC-14)", () => {
   const sources = () => files().filter((f) => /\.(c|h|cpp)$/.test(f));
   const symbol = "CONFIG_PANELATOR_RELAY_UP_RATE";
