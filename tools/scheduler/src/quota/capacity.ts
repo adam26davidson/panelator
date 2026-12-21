@@ -63,6 +63,47 @@ export function selectCapacity(observations: CapacityObservation[], now: Date, e
   return guards.length ? Math.min(...guards) : null;
 }
 
+export interface EvidenceWindow {
+  start: string;
+  end: string;
+  spent_usd: number;
+  model_spend_usd?: ModelSpend;
+  sampled: boolean;
+  deferred?: string[];
+  /** Preserved on migration only; new observations are identified by window. */
+  sample_usd?: number;
+}
+export interface EvidenceBook { window: EvidenceWindow | null; capacity: CapacityObservation[] }
+
+/** Completion-order attribution, deliberately matching the existing live book. */
+export function accumulateCompletion(book: EvidenceBook, run: { started_at: string; model: string; cost_usd?: number }, sessionWindowMs: number): void {
+  const start = Date.parse(run.started_at);
+  if (!book.window || start >= Date.parse(book.window.end)) {
+    const w = book.window;
+    if (w && !w.sampled && w.spent_usd > 0) book.capacity = recordObservation(book.capacity, {
+      kind: "closed", window_start: w.start, window_end: w.end, observed_at: w.end,
+      spent_usd: w.spent_usd, model_spend_usd: w.model_spend_usd ?? null,
+    });
+    book.window = { start: new Date(start).toISOString(), end: new Date(start + sessionWindowMs).toISOString(), spent_usd: 0, sampled: false, model_spend_usd: {} };
+  }
+  const cost = run.cost_usd ?? 0;
+  book.window.spent_usd = Math.round((book.window.spent_usd + cost) * 1e6) / 1e6;
+  book.window.model_spend_usd = addModelSpend(book.window.model_spend_usd ?? null, run.model, cost);
+}
+
+export function recordSessionHit(book: EvidenceBook, runId: string, now: Date, statedReset?: string): void {
+  const w = book.window;
+  if (!w) return;
+  if (statedReset) w.end = statedReset;
+  // Even an empty hit must not later become a supposedly unhit close.
+  w.sampled = true;
+  if (w.spent_usd <= 0) return;
+  book.capacity = recordObservation(book.capacity, {
+    kind: "hit", window_start: w.start, window_end: w.end, observed_at: now.toISOString(),
+    spent_usd: w.spent_usd, model_spend_usd: w.model_spend_usd ?? null, run_id: runId,
+  });
+}
+
 /** The strict comparison is shared with the historical snapshot replay. */
 export function exceedsCapacity(spent: number, inFlight: number, estimate: number, capacity: number | null): boolean {
   return capacity !== null && spent + inFlight + estimate > capacity;

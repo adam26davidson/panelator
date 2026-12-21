@@ -194,7 +194,7 @@ describe("the quota book", () => {
       await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: hit }), limited(`You've hit your session limit · resets ${reset} (Europe/Berlin)`), at(hit));
     }
     let book = await readBook(paths);
-    expect(book.capacity).toEqual([40, 40]);
+    expect(book.capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 40], ["hit", 40]]);
     expect(book.window).toMatchObject({ start: "2026-10-29T02:10:00.000Z", end: "2026-10-29T07:10:00.000Z" });
     // A new window after the reset: $34 spent, review estimate $4, capacity $40: runs; at $37 spent: defers.
     const w = "2026-10-29T07:10:30Z";
@@ -266,15 +266,15 @@ describe("the quota book", () => {
       await observeRun(paths, usage({ stage: "fix", model: "claude-sonnet-5-5", cost_usd: 3, started_at: start }), ok, at(start));
       await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: start }), limited(`You've hit your session limit · resets ${reset} (UTC)`), at(start));
     }
-    expect((await readBook(paths)).capacity).toEqual([3, 3]);
+    expect((await readBook(paths)).capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 3], ["hit", 3]]);
     // Samples below two review estimates ($4) are ignored: the review runs.
     await observeRun(paths, usage({ cost_usd: 4, started_at: "2026-10-29T00:01:00Z" }), ok, at("2026-10-29T00:01:00Z"));
     expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, at("2026-10-29T00:02:00Z"))).toMatchObject({ kind: "run" });
     // That window spends $52 with no limit and closes; the next window's first run raises the samples to $52.
     for (let i = 0; i < 12; i++) await observeRun(paths, usage({ cost_usd: 4, started_at: "2026-10-29T01:00:00Z" }), ok, at("2026-10-29T01:00:00Z"));
     await observeRun(paths, usage({ cost_usd: 1, started_at: "2026-10-29T05:01:00Z" }), ok, at("2026-10-29T05:01:00Z"));
-    // Spec 260 AC-3: the window replaces only the lowest sample.
-    expect((await readBook(paths)).capacity).toEqual([52, 3]);
+    // Spec 363: a close is independent safe evidence, never a replacement hit.
+    expect((await readBook(paths)).capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 3], ["hit", 3], ["closed", 52]]);
   });
 
   it("defers a stage at most once per window (AC-8)", async () => {
@@ -356,30 +356,37 @@ describe("the quota book", () => {
     expect((await readBook(paths)).in_flight).toEqual({});
   });
 
-  it("raises a window's sample on a later session limit and lets a window closed without one replace only the lowest (spec 260 AC-3)", async () => {
+  it("updates one dated hit by window identity, keeping its latest run and exact model snapshot (spec 363 AC-1)", async () => {
     const paths = setup(); await ensureStateDirs(paths);
     const start = "2026-10-29T00:00:00Z";
     await observeRun(paths, usage({ cost_usd: 40, started_at: start }), ok, at(start));
-    await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: start }), SESS("5am"), at(start));
-    expect((await readBook(paths)).capacity).toEqual([40]);
-    await observeRun(paths, usage({ outcome: "failed", cost_usd: 4, started_at: start }), SESS("5am"), at(start));
-    expect((await readBook(paths)).capacity).toEqual([44]);
-    // Five samples and a window closed at 91.86 without a limit.
-    const p2 = setup(); await ensureStateDirs(p2);
-    const { writeFileSync: w } = await import("node:fs");
-    w(p2.quota, JSON.stringify({ capacity: [45, 40, 42, 44, 41], capacity_rule: 2, window: { start, end: "2026-10-29T05:00:00Z", spent_usd: 91.86, sampled: false } }));
-    await observeRun(p2, usage({ started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
-    expect((await readBook(p2)).capacity).toEqual([45, 91.86, 42, 44, 41]);
+    await observeRun(paths, usage({ run_id: "first", outcome: "failed", cost_usd: 0, started_at: start }), SESS("5am"), at(start));
+    const first = (await readBook(paths)).capacity[0];
+    await observeRun(paths, usage({ run_id: "later", model: "claude-opus-5-5", outcome: "failed", cost_usd: 4, started_at: start }), SESS("5am"), at("2026-10-29T01:00:00Z"));
+    expect((await readBook(paths)).capacity).toEqual([{
+      kind: "hit", window_start: "2026-10-29T00:00:00.000Z", window_end: "2026-10-29T05:00:00.000Z",
+      observed_at: "2026-10-29T01:00:00.000Z", spent_usd: 44, run_id: "later",
+      model_spend_usd: { "claude-fable-5-2": 40, "claude-opus-5-5": 4 },
+    }]);
+    expect(first.spent_usd).toBe(40);
+    expect(first.model_spend_usd).toEqual({ "claude-fable-5-2": 40 });
+    await observeRun(paths, usage({ started_at: "2026-10-29T06:00:00Z", cost_usd: 44 }), ok, at("2026-10-29T06:00:00Z"));
+    await observeRun(paths, usage({ started_at: "2026-10-29T12:00:00Z", cost_usd: 0 }), ok, at("2026-10-29T12:00:00Z"));
+    const evidence = (await readBook(paths)).capacity;
+    expect(evidence.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 44], ["closed", 44]]);
+    expect(evidence[1]).toMatchObject({ observed_at: "2026-10-29T11:00:00.000Z", model_spend_usd: { "claude-fable-5-2": 44 } });
   });
 
-  it("keeps the samples chronological so the next sample drops the oldest (spec 260 AC-3)", async () => {
+  it("never samples non-session/non-Claude limits or empty windows (spec 363 AC-1)", async () => {
+    for (const [harness, reason] of [["claude", FABLE], ["claude", "You've hit your weekly limit"], ["claude", "429"], ["pi", "You've hit your session limit"]] as const) {
+      const paths = setup(); await ensureStateDirs(paths);
+      await observeRun(paths, usage({ harness, outcome: "failed", cost_usd: 5 }), limited(reason), at("2026-10-29T03:00:00Z"));
+      expect((await readBook(paths)).capacity).toEqual([]);
+    }
     const paths = setup(); await ensureStateDirs(paths);
-    const start = "2026-10-29T00:00:00Z";
-    writeFileSync(paths.quota, JSON.stringify({ capacity: [45, 40, 41, 42, 44], capacity_rule: 2, window: { start, end: "2026-10-29T05:00:00Z", spent_usd: 46, sampled: false } }));
-    await observeRun(paths, usage({ started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
-    expect((await readBook(paths)).capacity).toEqual([45, 46, 41, 42, 44]);
-    await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: "2026-10-29T06:01:00Z" }), SESS("11am"), at("2026-10-29T06:01:00Z"));
-    expect((await readBook(paths)).capacity.slice(0, 4)).toEqual([46, 41, 42, 44]);
+    await observeRun(paths, usage({ cost_usd: 0 }), ok, at("2026-10-29T03:00:00Z"));
+    await observeRun(paths, usage({ cost_usd: 0, started_at: "2026-10-29T08:00:00Z" }), ok, at("2026-10-29T08:00:00Z"));
+    expect((await readBook(paths)).capacity).toEqual([]);
   });
 
   it("drops capacity samples of the old rule once (spec 260 AC-4)", async () => {
