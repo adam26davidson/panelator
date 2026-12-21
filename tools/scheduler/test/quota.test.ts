@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, blocking, noteRunStarted, observeRun, planLaunch, quotaSummary, readBook, releaseInFlight, waitAfterLimit } from "../src/quota/book.ts";
+import { compatibleMix, exceedsCapacity, recordObservation, retainObservations, selectCapacity, type CapacityObservation } from "../src/quota/capacity.ts";
 import { keyCovers, parseLimit, parseReset } from "../src/quota/parse.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import type { UsageRecord } from "../src/state/runs.ts";
@@ -691,5 +692,60 @@ describe("the window plan (spec 289)", () => {
       const paths = await full({ "claude:fable": WEEK }, { [`review|${OPUS}`]: [1] });
       expect(await go(paths, stages.review)).toEqual({ kind: "run", model: OPUS, harness: "claude", note: { kind: "quota-fallback", from: FM, key: "claude:fable" } });
     });
+  });
+});
+
+
+// Synthetic evidence cases are independent of the historical replay.
+describe("spec 363 evidence policy", () => {
+  const now = at("2026-12-21T00:00:00Z");
+  const obs = (kind: "hit" | "closed", spent_usd: number, day: number, mix: Record<string, number> | null = { opus: 1 }): CapacityObservation => ({ kind, spent_usd, window_start: `2026-12-${day}T00:00:00Z`, window_end: `2026-12-${day}T05:00:00Z`, observed_at: `2026-12-${day}T05:00:00Z`, model_spend_usd: mix, ...(kind === "hit" ? { run_id: `hit-${day}` } : {}) }) as CapacityObservation;
+  const capacity = (xs: CapacityObservation[], estimate = 4, mix: Record<string, number> | null = { opus: 1 }) => selectCapacity(xs, now, estimate, mix);
+
+  it("needs a hit and two distinct strictly later higher compatible closes", () => {
+    const h = obs("hit", 45, 14), c = obs("closed", 58, 15), d = obs("closed", 51, 16);
+    expect(capacity([])).toBeNull();
+    expect(capacity([c, d])).toBeNull();
+    expect(capacity([h, c])).toBe(45);
+    expect(capacity([h, c, { ...c }])).toBe(45);
+    expect(capacity([h, c, d])).toBe(58);
+    expect(capacity([h, c, d, obs("hit", 48, 17)])).toBe(48);
+    expect(capacity([h, { ...c, observed_at: h.observed_at }, d])).toBe(45);
+    expect(capacity([h, obs("closed", 45, 15), d])).toBe(45);
+    expect(capacity([h, c, d], 25)).toBe(58); // filter AFTER promotion
+    expect(capacity([h, c], 25)).toBeNull();
+    expect(exceedsCapacity(50, 4, 4, 58)).toBe(false);
+    expect(exceedsCapacity(50.001, 4, 4, 58)).toBe(true);
+    expect(exceedsCapacity(100, 4, 4, null)).toBe(false);
+  });
+
+  it("pins seven days inclusive, future exclusion and raw guards across unknown/different mixes", () => {
+    const h = { ...obs("hit", 45, 14), observed_at: "2026-12-14T00:00:00Z" };
+    expect(capacity([h])).toBe(45);
+    expect(capacity([{ ...h, observed_at: "2026-12-13T23:59:59.999Z" }])).toBeNull();
+    expect(capacity([{ ...h, observed_at: "2026-12-21T00:00:00.001Z" }])).toBeNull();
+    for (const mix of [null, {}, { opus: 0 }, { opus: -1 }, { opus: Infinity }, { opus: NaN }, { fable: 1 }]) {
+      expect(capacity([h, obs("closed", 58, 15), obs("closed", 51, 16)], 4, mix)).toBe(45);
+      expect(compatibleMix(mix, { opus: 1 })).toBe(false);
+    }
+    expect(compatibleMix({ opus: 80, fable: 20 }, { opus: 1 })).toBe(true);
+    expect(compatibleMix({ opus: 79.999, fable: 20.001 }, { opus: 1 })).toBe(false);
+    expect(compatibleMix({ "opus-v1": 1 }, { "opus-v2": 1 })).toBe(false);
+    expect(capacity([h, obs("closed", 58, 15, null), obs("closed", 51, 16)])).toBe(45);
+  });
+
+  it("retains five distinct windows of each kind, equal values independently and immutable maps", () => {
+    const h = obs("hit", 45, 14);
+    let xs = recordObservation([], h);
+    xs = recordObservation(xs, obs("hit", 45, 15));
+    xs = recordObservation(xs, { ...h, observed_at: "2026-12-14T06:00:00Z", run_id: "latest", spent_usd: 44 });
+    expect(xs.filter((o) => o.kind === "hit").map((o) => o.spent_usd)).toEqual([45, 45]);
+    expect(xs[0]).toMatchObject({ run_id: "latest", observed_at: "2026-12-14T06:00:00Z" });
+    h.model_spend_usd!.opus = 999;
+    expect(xs[0].model_spend_usd).toEqual({ opus: 1 });
+    for (let day = 14; day <= 20; day++) xs = recordObservation(xs, obs("closed", day, day));
+    expect(xs.filter((o) => o.kind === "hit")).toHaveLength(2);
+    expect(xs.filter((o) => o.kind === "closed").map((o) => o.spent_usd)).toEqual([16, 17, 18, 19, 20]);
+    expect(retainObservations([...xs].reverse())).toEqual(xs);
   });
 });
