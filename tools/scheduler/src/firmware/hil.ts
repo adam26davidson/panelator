@@ -25,6 +25,8 @@ export interface HilRead {
   check_run_id: number; sha: string; kind: HilResult["kind"] | null; conclusion: string | null; completed_at: string;
   outcome: HilResult["outcome"] | null; firmware_sha: string | null; resets: number | null;
   before_sha?: string | null; before_resets?: number | null;
+  /** Spec 361 AC-1: when GitHub accepted the chain's re-run of this result's workflow run; absent means none is known. */
+  rerun_at?: string;
 }
 
 export type ParsedHil = { ok: true; result: HilResult } | { ok: false; error: string };
@@ -52,16 +54,35 @@ export const latestRun = (runs: HilCheckRun[]): HilCheckRun | null => runs.reduc
 
 export const readHilReads = (p: StatePaths): Promise<HilRead[]> => readJson<HilRead[]>(p.firmwareHilRead, []);
 
+/** Validates the changed entry, then replaces the file. Call it under the `.take` lock. */
+async function writeEntries(p: StatePaths, entries: HilRead[], changed: HilRead): Promise<void> {
+  const v = validate("firmware-release", changed, "hil-read");
+  if (!v.ok) throw new Error(`invalid hil-read entry: ${v.errors.join("; ")}`);
+  await writeJson(p.firmwareHilRead, entries);
+}
+
+/** Spec 361 AC-1: records that GitHub accepted the re-run of a read result; no other field or entry changes. */
+export function recordRerun(p: StatePaths, checkRunId: number, at: Date): Promise<void> {
+  return withStateLock(p.firmwareHilRead + ".take", async () => {
+    const entries = await readHilReads(p).catch((e) => { throw new Error(`hil-read.json: ${(e as Error).message}`); });
+    const i = entries.findIndex((e) => e.check_run_id === checkRunId);
+    if (i < 0) throw new Error(`hil-read.json: no entry for check run ${checkRunId}`);
+    const entry: HilRead = { ...entries[i]!, rerun_at: at.toISOString() };
+    await writeEntries(p, entries.with(i, entry), entry);
+  });
+}
+
 /**
  * Reads one completed HIL check run. The first read applies the result to the board (before anything else), records
  * `hil.result` and appends its entry; a later read of the same run does none of these (`seen`).
  * With `apply: false` the first read leaves the board alone (AC-6: a result whose run is being re-run after the board came back).
  */
-export function takeResult(p: StatePaths, at: Date, run: HilCheckRun, ref: { sha: string; pr: number | null; issue?: number }, opts: { apply: boolean } = { apply: true }): Promise<{ parsed: ParsedHil; seen: boolean; applied: Applied | null }> {
+export function takeResult(p: StatePaths, at: Date, run: HilCheckRun, ref: { sha: string; pr: number | null; issue?: number }, opts: { apply: boolean } = { apply: true }): Promise<{ parsed: ParsedHil; seen: boolean; applied: Applied | null; rerun_at: string | null }> {
   return withStateLock(p.firmwareHilRead + ".take", async () => {
     const parsed = parseHil(run.output_text);
     const entries = await readHilReads(p).catch((e) => { throw new Error(`hil-read.json: ${(e as Error).message}`); });
-    if (entries.some((e) => e.check_run_id === run.id)) return { parsed, seen: true, applied: null };
+    const known = entries.find((e) => e.check_run_id === run.id);
+    if (known) return { parsed, seen: true, applied: null, rerun_at: known.rerun_at ?? null };
     const r = parsed.ok ? parsed.result : null;
     let applied: Applied | null = null;
     if (r) {
@@ -74,9 +95,7 @@ export function takeResult(p: StatePaths, at: Date, run: HilCheckRun, ref: { sha
       outcome: r?.outcome ?? null, firmware_sha: r?.board.firmware_sha ?? null, resets: r?.board.resets ?? null,
       before_sha: r?.before?.firmware_sha ?? null, before_resets: r?.before?.resets ?? null,
     };
-    const v = validate("firmware-release", entry, "hil-read");
-    if (!v.ok) throw new Error(`invalid hil-read entry: ${v.errors.join("; ")}`);
-    await writeJson(p.firmwareHilRead, [...entries, entry]);
-    return { parsed, seen: false, applied };
+    await writeEntries(p, [...entries, entry], entry);
+    return { parsed, seen: false, applied, rerun_at: null };
   });
 }

@@ -5,7 +5,7 @@ import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
 import { applyResult, confirmBoardBack, markBricked, readBoard } from "../src/firmware/board.ts";
 import { firmwareHold } from "../src/firmware/tick.ts";
-import { failureLines, parseHil, readHilReads, takeResult, type HilRead, type HilResult } from "../src/firmware/hil.ts";
+import { failureLines, parseHil, readHilReads, recordRerun, takeResult, type HilRead, type HilResult } from "../src/firmware/hil.ts";
 import { criteria } from "../src/firmware/promote.ts";
 import { derive, type FirmwareRelease } from "../src/firmware/releases.ts";
 import { defaultConfigPath, loadConfig } from "../src/config.ts";
@@ -128,6 +128,37 @@ describe("HIL results (spec 070 AC-2, AC-9)", () => {
     expect((await readBoard(p)).status).toBe("ok");
     await takeResult(p, at, { ...hilRun(8, "pass"), output_text: "nonsense" }, { sha: "a".repeat(40), pr: null });
     expect((await readHilReads(p))[1]).toMatchObject({ check_run_id: 8, kind: null, outcome: null, firmware_sha: null, resets: null });
+  });
+});
+
+describe("the accepted re-run in a hil-read entry (spec 361 AC-1)", () => {
+  const ref = { sha: "a".repeat(40), pr: 5 };
+
+  it("validates an entry with and without rerun_at, and rejects one that is not a string", async () => {
+    const p = await world();
+    await takeResult(p, at, hilRun(41, "rig"), ref);
+    const [entry] = await readHilReads(p);
+    expect(entry).not.toHaveProperty("rerun_at");
+    expect(validate("firmware-release", entry, "hil-read").ok).toBe(true);
+    expect(validate("firmware-release", { ...entry, rerun_at: at.toISOString() }, "hil-read").ok).toBe(true);
+    for (const rerun_at of [null, 1]) expect(validate("firmware-release", { ...entry, rerun_at }, "hil-read").ok).toBe(false);
+  });
+
+  it("returns it on a first and a later read, and writes only that entry's field", async () => {
+    const p = await world();
+    expect((await takeResult(p, at, hilRun(41, "rig"), ref)).rerun_at).toBeNull();
+    await takeResult(p, at, hilRun(42, "pass"), ref);
+    const before = await readHilReads(p);
+    const accepted = new Date("2026-12-02T03:04:05Z");
+    await recordRerun(p, 41, accepted);
+    expect(await readHilReads(p)).toEqual([{ ...before[0], rerun_at: accepted.toISOString() }, before[1]]);
+    expect(await takeResult(p, at, hilRun(41, "rig"), ref)).toMatchObject({ seen: true, rerun_at: accepted.toISOString() });
+    expect(await takeResult(p, at, hilRun(42, "pass"), ref)).toMatchObject({ seen: true, rerun_at: null });
+  });
+
+  it("fails on a check run that has no entry", async () => {
+    const p = await world();
+    await expect(recordRerun(p, 99, at)).rejects.toThrow("no entry for check run 99");
   });
 });
 

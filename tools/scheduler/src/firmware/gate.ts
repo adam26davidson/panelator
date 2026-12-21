@@ -15,10 +15,13 @@ export type FirmwareBlock =
 /** Spec 293 AC-3: the head lacks the workflow only because the branch was cut before main gained it; a rebase gives it the file. */
 export type FirmwareBehind = { behind: "workflow"; path: string; main_sha: string };
 
+/** The workflow run to re-run, and the check run whose `hil-read` entry records that GitHub accepted it. */
+export type HilRerun = { run_id: number; check_run_id: number };
+
 export type HilVerdict =
   | { hil: "pass" }
-  /** `rerun`: the workflow run to re-run, set once for a result the rig's link spoiled (spec 276 AC-8). */
-  | { hil: "pending"; rerun?: number; cause?: "rig" | "stale" }
+  /** `rerun`: set while a result needs a re-run that GitHub has not accepted (spec 361 AC-2). */
+  | { hil: "pending"; rerun?: HilRerun; cause?: "rig" | "stale" }
   | { hil: "failed"; id: number; log: string };
 
 export interface GateInput {
@@ -81,16 +84,17 @@ export async function boardGate(i: GateInput): Promise<FirmwareBlock | FirmwareB
   // Spec 295 AC-5: a brick counts against the PR only when applying its result turned a working board.
   const turned = !!read && !read.seen && outcome === "bricked" && read.applied?.did === "changed" && read.applied.to === "bricked" && (read.applied.from === "ok" || read.applied.from === "unknown");
   if (boardHeld(board)) return { block: "board", status: board.status, bricked: turned, main_sha: await i.mainSha() };
-  // Spec 295 AC-4: a bricked or absent result too old to change the board says nothing of it now: re-run it, once.
-  if (read && !read.seen && read.applied?.stale && read.parsed.ok && (outcome === "bricked" || outcome === "absent")) return { hil: "pending", rerun: read.parsed.result.run_id, cause: "stale" };
-  // A brick or absence already acted on, with the board back since: the re-run of AC-6 has yet to report.
-  if (!done || !read || (read.seen && (outcome === "bricked" || outcome === "absent"))) return { hil: "pending" };
+  if (!done || !read) return { hil: "pending" };
+  // Spec 361 AC-2: the re-run is asked for at every verify until GitHub accepted it, whoever read the result first.
+  const rerun = (run_id: number, cause: "rig" | "stale"): HilVerdict => (read.rerun_at === null ? { hil: "pending", rerun: { run_id, check_run_id: done.id }, cause } : { hil: "pending" });
+  // Spec 295 AC-4 and spec 070 AC-6: with the board not held, a bricked or absent result says nothing of it now.
+  if (read.parsed.ok && (outcome === "bricked" || outcome === "absent")) return rerun(read.parsed.result.run_id, "stale");
   if (done.conclusion === "success" && outcome === "pass") return { hil: "pass" };
   if (outcome === "rig" && read.parsed.ok) {
-    // Spec 276 AC-8: the rig's link spoiled the run. It is re-run, once per result, up to the bound; past it the check counts as failed.
+    // Spec 276 AC-8: the rig's link spoiled the run. It is re-run up to the bound of such results on the head; past it the check counts as failed.
     const bound = i.rigReruns ?? 3;
     const spoiled = (await readHilReads(i.paths)).filter((e) => e.sha === sha && e.outcome === "rig").length;
-    if (spoiled <= bound) return read.seen ? { hil: "pending" } : { hil: "pending", rerun: read.parsed.result.run_id, cause: "rig" };
+    if (spoiled <= bound) return rerun(read.parsed.result.run_id, "rig");
     return { hil: "failed", id: done.id, log: `the rig's link was degraded in ${spoiled} runs of this head; the failures below are not known to be the diff's\n${failureLines(read.parsed)}` };
   }
   return { hil: "failed", id: done.id, log: failureLines(read.parsed) };
@@ -101,12 +105,12 @@ export async function boardGate(i: GateInput): Promise<FirmwareBlock | FirmwareB
  * back, so that result says nothing of it now: it is marked read without being applied to the board (it may have
  * completed while the chain was blocked, read by nobody), and verify waits for the re-run's result.
  */
-export async function hilRunToRepeat(i: Pick<GateInput, "paths" | "gh" | "now" | "issue" | "pr">, check: string): Promise<number | null> {
+export async function hilRunToRepeat(i: Pick<GateInput, "paths" | "gh" | "now" | "issue" | "pr">, check: string): Promise<HilRerun | null> {
   const sha = i.pr.head_sha;
   const run = latestRun(await i.gh.checkRunsNamed(sha, check));
   if (run?.status !== "completed") return null;
   const parsed = parseHil(run.output_text);
   if (!parsed.ok || (parsed.result.outcome !== "bricked" && parsed.result.outcome !== "absent")) return null;
   await takeResult(i.paths, i.now(), run, { sha, pr: i.pr.number, issue: i.issue }, { apply: false });
-  return parsed.result.run_id;
+  return { run_id: parsed.result.run_id, check_run_id: run.id };
 }

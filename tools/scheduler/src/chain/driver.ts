@@ -45,7 +45,8 @@ import { appendMerge, recordMergeEvent } from "../state/merges.ts";
 import { record } from "../events/store.ts";
 import { recordChecks } from "../events/ci.ts";
 import { workflowRunId } from "../standing/events.ts";
-import { boardGate, hilRunToRepeat } from "../firmware/gate.ts";
+import { boardGate, hilRunToRepeat, type HilRerun } from "../firmware/gate.ts";
+import { recordRerun } from "../firmware/hil.ts";
 import { listBlocked, writeBlocked } from "../state/blocked.ts";
 import { blockEndsWhen } from "../service/loop.ts";
 import { emptyTelegram, listPaused, writePaused, type PausedRecord } from "../state/paused.ts";
@@ -1921,14 +1922,14 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmwareBehind: { path: gate.path, main_sha: gate.main_sha } };
   }
   if (gate && "block" in gate) return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmware: gate };
-  // Spec 276 AC-8: a result the rig's link spoiled is re-run by the chain itself; verify then waits for it, and no fix stage starts.
+  // Spec 276 AC-8, spec 361: a result that says nothing of the diff is re-run by the chain itself; verify then waits for it,
+  // and no fix stage starts.
+  let refused = "";
   if (gate && "hil" in gate && gate.hil === "pending" && gate.rerun !== undefined) {
-    try {
-      await deps.gh.rerunWorkflowRun(gate.rerun);
-      deps.log({ kind: "hil-rerun", issue: claim.issue, run_id: gate.rerun, cause: gate.cause ?? "rig" });
-    } catch (e) {
-      deps.log({ kind: "hil-rerun-error", issue: claim.issue, sha: pr.head_sha, error: (e as Error).message });
-    }
+    const { run_id } = gate.rerun;
+    const error = await askRerun(deps, claim, pr.head_sha, gate.rerun, gate.cause);
+    // Spec 361 AC-3: the six-hour bound prints the pending list, so it names the refusal.
+    if (error !== null) refused = ` (its last result needs a re-run of workflow run ${run_id}, which was refused: ${error.split("\n")[0]})`;
   }
   if (summary.status !== "failed" && gate?.hil === "failed") {
     return { type: "checks", status: "failed", log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: null };
@@ -1956,7 +1957,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     const pending = required.length
       ? required.filter((n) => summary.runs.find((r) => r.name === n)?.status !== "completed")
       : summary.runs.filter((r) => r.status !== "completed" && r.name !== fw?.hil_check).map((r) => r.name);
-    if (gate?.hil === "pending") pending.push(fw!.hil_check);
+    if (gate?.hil === "pending") pending.push(`${fw!.hil_check}${refused}`);
     // Spec 097 AC-1: a required check with no run may be a PR GitHub runs no workflow on, one that conflicts with main.
     // Only then is the PR read; `mergeable: null` (still computing) is not a conflict.
     const noRun = required.length ? required.some((n) => !summary.runs.some((r) => r.name === n)) : summary.runs.length === 0;
@@ -2221,18 +2222,35 @@ async function pushRebased(deps: DriverDeps, claim: Claim, lease: string, stage?
   return after;
 }
 
-/** Spec 070 AC-6: the chain's own step, not the `rerun_workflow` action kind. A refusal is logged; verify then waits for a run. */
+/**
+ * Spec 361 AC-1: asks GitHub for the re-run and records its acceptance; returns the refusal's message, or null. The write is
+ * outside the catch: a failed state write is not a refusal.
+ */
+async function askRerun(deps: DriverDeps, claim: Claim, head: string, rerun: HilRerun, cause?: "rig" | "stale"): Promise<string | null> {
+  try {
+    await deps.gh.rerunWorkflowRun(rerun.run_id);
+  } catch (e) {
+    const error = (e as Error).message;
+    deps.log({ kind: "hil-rerun-error", issue: claim.issue, sha: head, error });
+    return error;
+  }
+  deps.log({ kind: "hil-rerun", issue: claim.issue, run_id: rerun.run_id, ...(cause ? { cause } : {}) });
+  await recordRerun(deps.paths, rerun.check_run_id, deps.now());
+  return null;
+}
+
+/** Spec 070 AC-6: the chain's own step, not the `rerun_workflow` action kind. A refusal is logged; verify asks again (spec 361). */
 async function rerunHil(deps: DriverDeps, claim: Claim, head: string): Promise<void> {
   const fw = deps.cfg.firmware;
   if (!fw || claim.pendingEvent || claim.state.pr?.head_sha !== head) return;
+  let rerun: HilRerun | null;
   try {
-    const runId = await hilRunToRepeat({ paths: deps.paths, gh: deps.gh, now: deps.now, issue: claim.issue, pr: claim.state.pr }, fw.hil_check);
-    if (runId === null) return;
-    await deps.gh.rerunWorkflowRun(runId);
-    deps.log({ kind: "hil-rerun", issue: claim.issue, run_id: runId });
+    rerun = await hilRunToRepeat({ paths: deps.paths, gh: deps.gh, now: deps.now, issue: claim.issue, pr: claim.state.pr }, fw.hil_check);
   } catch (e) {
     deps.log({ kind: "hil-rerun-error", issue: claim.issue, sha: head, error: (e as Error).message });
+    return;
   }
+  if (rerun) await askRerun(deps, claim, head, rerun);
 }
 
 /** Spec 192 AC-17: cancel each pending check's workflow run, wait (bounded) for it to complete, re-run it once; refusals and errors are logged, never thrown. */

@@ -194,6 +194,9 @@
             "integer",
             "null"
           ]
+        },
+        "rerun_at": {
+          "type": "string"
         }
       }
     }
