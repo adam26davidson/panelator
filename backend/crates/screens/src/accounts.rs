@@ -348,6 +348,21 @@ impl Store {
     /// # Errors
     /// The database's failure.
     pub async fn delete_account(&self, id: Uuid) -> Result<Option<Vec<BoardKey>>> {
+        Ok(self
+            .delete_account_with_keys(id)
+            .await?
+            .map(|(boards, _)| boards))
+    }
+
+    /// [`Store::delete_account`], also giving the storage keys of the boards' uploads and frames,
+    /// made due by the same transaction (spec 349 AC-19).
+    ///
+    /// # Errors
+    /// The database's failure.
+    pub async fn delete_account_with_keys(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<(Vec<BoardKey>, Vec<String>)>> {
         let mut tx = self.pool.begin().await?;
         let email = sqlx::query_scalar!("SELECT email FROM accounts WHERE id = $1 FOR UPDATE", id)
             .fetch_optional(&mut *tx)
@@ -376,8 +391,9 @@ impl Store {
         sqlx::query!("DELETE FROM login_links WHERE email = $1", email)
             .execute(&mut *tx)
             .await?;
+        let files = crate::assets::own_keys(&mut tx).await?;
         tx.commit().await?;
-        Ok(Some(keys.into_iter().map(crate::key_of).collect()))
+        Ok(Some((keys.into_iter().map(crate::key_of).collect(), files)))
     }
 
     /// Deletes sessions past `expires_at`, login links made over an hour before `now`, attempts
