@@ -19,20 +19,22 @@ const CORROBORATING_WINDOWS = 2;
 
 /** Unknown attribution stays unknown; snapshots must never alias the live map. */
 export function addModelSpend(mix: ModelSpend, model: string, dollars: number): ModelSpend {
-  return mix === null ? null : { ...mix, [model]: (mix[model] ?? 0) + dollars };
+  return mix === null ? null : { ...mix, [model]: (Object.hasOwn(mix, model) ? mix[model] : 0) + dollars };
 }
 
 /** Replace by window identity, never by a matching spend. Keep each kind independently. */
 export function retainObservations(observations: CapacityObservation[]): CapacityObservation[] {
-  const ordered = [...observations].sort((a, b) => Date.parse(a.observed_at) - Date.parse(b.observed_at) || Date.parse(a.window_start) - Date.parse(b.window_start));
+  const compare = (a: CapacityObservation, b: CapacityObservation) => Date.parse(a.observed_at) - Date.parse(b.observed_at) || Date.parse(a.window_start) - Date.parse(b.window_start);
+  const ordered = [...observations].sort(compare);
   const unique = new Map<string, CapacityObservation>();
-  for (const o of ordered) unique.set(`${o.kind}|${o.window_start}`, { ...o, model_spend_usd: o.model_spend_usd === null ? null : { ...o.model_spend_usd } });
-  const all = [...unique.values()];
+  for (const o of ordered) unique.set(`${o.kind}|${Date.parse(o.window_start)}`, { ...o, model_spend_usd: o.model_spend_usd == null ? null : { ...o.model_spend_usd } });
+  // Replacing a Map value keeps its original insertion position, not its new date.
+  const all = [...unique.values()].sort(compare);
   return all.filter((o) => all.filter((p) => p.kind === o.kind).slice(-WINDOWS_PER_KIND).includes(o));
 }
 
 export function recordObservation(observations: CapacityObservation[], observation: CapacityObservation): CapacityObservation[] {
-  const previous = observations.find((o) => o.kind === observation.kind && o.window_start === observation.window_start);
+  const previous = observations.find((o) => o.kind === observation.kind && Date.parse(o.window_start) === Date.parse(observation.window_start));
   return retainObservations([...observations.filter((o) => o !== previous), { ...observation, spent_usd: Math.max(previous?.spent_usd ?? 0, observation.spent_usd) }]);
 }
 
@@ -42,7 +44,7 @@ export function freshObservation(o: CapacityObservation, now: Date): boolean {
 }
 
 function shares(mix: ModelSpend): Record<string, number> | null {
-  if (mix === null) return null;
+  if (!mix || typeof mix !== "object" || Array.isArray(mix)) return null;
   const values = Object.values(mix);
   if (values.some((v) => !Number.isFinite(v) || v < 0)) return null;
   const total = values.reduce((a, b) => a + b, 0);
@@ -53,14 +55,14 @@ function shares(mix: ModelSpend): Record<string, number> | null {
 export function compatibleMix(a: ModelSpend, b: ModelSpend): boolean {
   const x = shares(a), y = shares(b);
   if (!x || !y) return false;
-  const distance = [...new Set([...Object.keys(x), ...Object.keys(y)])].reduce((d, m) => d + Math.abs((x[m] ?? 0) - (y[m] ?? 0)), 0) / 2;
+  const distance = [...new Set([...Object.keys(x), ...Object.keys(y)])].reduce((d, m) => d + Math.abs((Object.hasOwn(x, m) ? x[m] : 0) - (Object.hasOwn(y, m) ? y[m] : 0)), 0) / 2;
   return distance <= MIX_DISTANCE + 1e-12;
 }
 
 export function selectCapacity(observations: CapacityObservation[], now: Date, estimate: number, projectedMix: ModelSpend): number | null {
   const recent = retainObservations(observations).filter((o) => freshObservation(o, now));
   const guards = recent.filter((h) => h.kind === "hit").map((h) => {
-    const safe = recent.filter((c) => c.kind === "closed" && c.window_start !== h.window_start && Date.parse(c.observed_at) > Date.parse(h.observed_at) && c.spent_usd > h.spent_usd && compatibleMix(c.model_spend_usd, projectedMix));
+    const safe = recent.filter((c) => c.kind === "closed" && Date.parse(c.window_start) !== Date.parse(h.window_start) && Date.parse(c.observed_at) > Date.parse(h.observed_at) && c.spent_usd > h.spent_usd && compatibleMix(c.model_spend_usd, projectedMix));
     return safe.length >= CORROBORATING_WINDOWS ? Math.max(...safe.map((c) => c.spent_usd)) : h.spent_usd;
   }).filter((guard) => guard >= 2 * estimate);
   return guards.length ? Math.min(...guards) : null;
@@ -146,12 +148,12 @@ export async function reconstructEvidence(eventsDir: string, now: Date, sessionW
       if (typeof runId !== "string" || !runId || (p.run_id !== undefined && p.run_id !== runId)) { skipped++; continue; }
       if (runId === excludeRunId) continue;
       if (e.kind === "run.ended") {
-        if (!validTime(p.started_at) || !validTime(p.ended_at) || Date.parse(p.started_at) > Date.parse(p.ended_at) || Date.parse(p.ended_at) > now.getTime() ||
-            typeof p.harness !== "string" || typeof p.model !== "string" || !p.model ||
+        if (!validTime(p.started_at) || !validTime(p.ended_at) || Date.parse(p.started_at) > Date.parse(p.ended_at) || Date.parse(p.ended_at) !== time ||
+            (p.harness !== "claude" && p.harness !== "pi") || typeof p.model !== "string" || !p.model ||
             !(p.cost_usd === null || (typeof p.cost_usd === "number" && Number.isFinite(p.cost_usd) && p.cost_usd >= 0))) { skipped++; continue; }
         if (!runs.has(runId)) runs.set(runId, { run_id: runId, started_at: p.started_at, ended_at: p.ended_at, harness: p.harness, model: p.model, cost_usd: p.cost_usd });
       } else {
-        if (typeof p.key !== "string" || typeof p.scope !== "string" || !validTime(p.resets_at) || (p.source !== "stated" && p.source !== "backoff")) { skipped++; continue; }
+        if (typeof p.key !== "string" || !p.key || typeof p.scope !== "string" || !["session", "weekly", "model", "unknown"].includes(p.scope) || !validTime(p.resets_at) || (p.source !== "stated" && p.source !== "backoff")) { skipped++; continue; }
         if (p.key !== "claude" || p.scope !== "session") continue;
         const l = { run_id: runId, at: e.at, key: p.key, scope: p.scope, source: p.source, resets_at: p.resets_at };
         const previous = limits.get(runId);

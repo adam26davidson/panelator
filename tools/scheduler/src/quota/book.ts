@@ -91,7 +91,7 @@ export async function readBook(paths: StatePaths): Promise<Book> {
   try {
     const { waiting: _dropped, ...rest } = JSON.parse(await readFile(paths.quota, "utf8"));
     const book: Book = { ...empty(), ...rest };
-    // Spec 260 AC-4: a book written before the rule has no `capacity_rule` (undefined marks it for `update`).
+    // An unversioned persisted book must still migrate on its first locked update.
     if (rest.capacity_rule === undefined) delete book.capacity_rule;
     return book;
   } catch (e) {
