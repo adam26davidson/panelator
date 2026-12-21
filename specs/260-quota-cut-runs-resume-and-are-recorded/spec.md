@@ -158,7 +158,7 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   `issue:430|review` on `claude-fable-5-2` with a median of $2.90 in flight,
   and the #429 spec with an estimate of $3.60: $47.38 > $45.00 and the spec
   is deferred; without the entry it is $44.48 and it would start.
-- AC-3. **Capacity samples.** Given a session limit hit in a window that
+- AC-3. Superseded by [363-window-capacity-keeps-its-evidence](../363-window-capacity-keeps-its-evidence/spec.md) AC-1: **Capacity samples.** Given a session limit hit in a window that
   already gave its sample (spec 013 AC-8), when a later run started in the
   same window ends on a session-scope 429, then that window's sample is
   raised to the window's spend then, so a sample includes the cost of every
@@ -168,7 +168,7 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   rule raised every sample below it). Example: samples $40, $41, $42, $44,
   $45 and a window closed without a limit at $91.86 give $41, $42, $44,
   $45, $91.86 (median $44; the old rule gave five times $91.86).
-- AC-4. Amended by [289-window-plan-keeps-a-margin](../289-window-plan-keeps-a-margin/spec.md) AC-3: planning starts with the first new eligible sample while rule-2 books retain their samples without another reset. **Old samples are dropped once.** The book gains
+- AC-4. Superseded by [363-window-capacity-keeps-its-evidence](../363-window-capacity-keeps-its-evidence/spec.md) AC-4: Amended by [289-window-plan-keeps-a-margin](../289-window-plan-keeps-a-margin/spec.md) AC-3: planning starts with the first new eligible sample while rule-2 books retain their samples without another reset. **Old samples are dropped once.** The book gains
   `capacity_rule: 2`. Given a book on disk without it, when it is first
   updated after this spec is built, then its `capacity` is emptied, the
   field is written, and one `quota-capacity-reset` line is logged with the
