@@ -90,7 +90,9 @@ The `firmware` block of `agents/scheduler.yaml` turns firmware handling on; with
 `firmware: off` once and does none of this. Its keys and defaults: `paths` (`["firmware/**"]`), `hil_check`
 (`hil`), `hil_workflow` (`hil.yml`), `release_tag_prefix` (`firmware-v`). `bounds.board_bricks` (2) is how often
 one issue's firmware may brick the board before the issue is abandoned. `bounds.rig_reruns` (3) is how often verify
-re-runs a HIL result of outcome `rig` (below) on one head before the check counts as failed (spec 276 AC-8). The block
+re-runs a HIL result of outcome `rig` (below) on one head before the check counts as failed (spec 276 AC-8). It counts
+the head's `rig` results, not the calls to GitHub: a re-run GitHub did not accept is asked for again at every verify,
+and refusals do not count against it (spec 361). The block
 is read at service start. The deployed `paths` is `["firmware/**", "tools/hil/**", ".github/workflows/hil.yml",
 "backend/crates/relay/**", "backend/Cargo.lock"]`, equal to the path filter of the `pull_request` and `push` triggers
 of `.github/workflows/hil.yml`; the test of spec 291 AC-2 (`tools/scheduler/test/config.test.ts`) fails when they
@@ -106,7 +108,9 @@ its HIL result and waits while the board is bricked or absent.
   recorded `superseded` and never promoted by the scheduler, also when the newer build was published as stable by
   hand. The scheduler promotes only at a tick that has just listed the releases and read the HIL results (every 600
   seconds).
-- **State.** `board.json` and `firmware/` in the state directory. Each tick's service-log line carries `board`
+- **State.** `board.json` and `firmware/` in the state directory. In `firmware/hil-read.json`, one entry per HIL
+  result read, `rerun_at` is the time GitHub accepted the chain's re-run of that result's workflow run; an entry
+  without it has no known acceptance, and verify asks again while the result needs a re-run (spec 361). Each tick's service-log line carries `board`
   and `firmware` (the stable tag, and what the next build waits on). `board.json` carries `as_of`, the time of the
   observation its status rests on (a HIL run's completion time, or the time of `board back` or `board bricked`); a HIL
   result whose run completed no later than it is still read and recorded but does not change the board (spec 295).
@@ -386,7 +390,7 @@ The relay tests judge the firmware by what crosses the rig's WiFi, which a slow 
 - **Configuration.** `tools/hil/board.json` has `expected.link` (`retrans_share` 0.02, `rtt_ms` 500, `settle_s` 3) and `timeouts_s.link` (120); the harness refuses a board.json without them (numbers; `retrans_share` above 0 and below 1, the others above 0). A span of the run is *link-degraded* when it has at least two samples of one connection and either `bytes_retrans` rose by more than `retrans_share` times the rise of `bytes_sent`, or a sample has `rtt_ms` at or above `rtt_ms`. The first values come from reasoning, not measurement; the `link` object of each result is what corrects them.
 - **The two tests.** `relay-traffic` passes over a window whose only faults are rate faults and whose span is link-degraded, and judges the next one, for at most `timeouts_s.link` seconds, then fails with `cause: "link"`. Two of its faults are not rate faults, so a degraded link excuses neither: `a read held the relay task for <n> us, less than <slot> allowed`, when the window's second status line has `relay_read_us_max` at or above one up slot of `expected.relay.up_rate` (200000 at 5 a second), and `the window's status lines lack <fields>`, when either of its lines has no `relay_send_us_max` or `relay_read_us_max` (spec 356 AC-4). The firmware's read takes only what has arrived, so a slow link does not lengthen it. `relay-reconnect` waits (at most `timeouts_s.link` seconds) for `settle_s` seconds that are not link-degraded before it sends the first SIGTERM, and a missing announced close in a link-degraded span fails with `cause: "link"`. Every other failure carries no cause.
 - **The result.** A test may carry `cause: "link"`; its summary line reads `<name>: fail [link] (<message>)`. The result of a run with a relay rig carries `link`: `{ samples, bytes_sent, bytes_retrans, rtt_ms_max, host, rssi }` (`host` is `wifi`, `wired` or `unknown`, read from `os.networkInterfaces()` and `/sys/class/net/<interface>/wireless` with no command; `rssi` that of the board's last `wifi state=up` line). When every failed test has `cause: "link"` the outcome is `rig`, not `fail`: the check concludes `failure` with the title `hil: rig`, stores no last-good image and flashes the last-good image back as a `fail` run does.
-- **The scheduler.** Verify re-runs the workflow run of a `rig` result (`hil-rerun` with `cause: "rig"` in the service log; a refusal is `hil-rerun-error`) up to `bounds.rig_reruns` times per head and waits for it; no fix stage starts. Past the bound the check counts as failed and the fix stage gets the failures with the first line `the rig's link was degraded in <n> runs of this head; the failures below are not known to be the diff's`. A `rig` run on `main` is not re-run and is not a pass for promotion or a clean soak.
+- **The scheduler.** Verify re-runs the workflow run of a `rig` result (`hil-rerun` with `cause: "rig"` in the service log; a refusal is `hil-rerun-error`) up to `bounds.rig_reruns` times per head and waits for it; no fix stage starts. A re-run GitHub did not accept is asked for again at every verify, and refusals do not count against `bounds.rig_reruns` (spec 361). Past the bound the check counts as failed and the fix stage gets the failures with the first line `the rig's link was degraded in <n> runs of this head; the failures below are not known to be the diff's`. A `rig` run on `main` is not re-run and is not a pass for promotion or a clean soak.
 
 ## HIL portal screen (spec 280)
 
