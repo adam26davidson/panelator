@@ -1,4 +1,4 @@
-import { accumulateCompletion, reconstructEvidence, recordSessionHit, type CapacityObservation, type EvidenceWindow } from "./capacity.ts";
+import { accumulateCompletion, addModelSpend, exceedsCapacity, reconstructEvidence, recordSessionHit, selectCapacity, type CapacityObservation, type EvidenceWindow } from "./capacity.ts";
 import { ServiceLog } from "../service/log.ts";
 import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -55,8 +55,6 @@ export const BACKOFF_MAX_MS = 4 * 3_600_000;
 /** AC-1: no quota wait is longer than this, whatever a message says. */
 export const MAX_WAIT_MS = 7 * 86_400_000;
 const COST_SAMPLES = 10;
-/** AC-8: a capacity sample below this many of the stage's estimate says nothing about the stage and is ignored. */
-const SAMPLE_MIN_ESTIMATES = 2;
 const CAPACITY_RULE = 3;
 /** Spec 260 AC-1: an in-flight entry no runner write has confirmed is dropped after this long. */
 const UNCONFIRMED_MAX_MS = 10 * 60_000;
@@ -331,19 +329,22 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
   const once = `${req.what}|${req.stage}`;
   if (params.planWindows && req.tier === "strong" && harness === "claude" && w && Date.parse(w.end) > now.getTime() && estimates?.length && !w.deferred?.includes(once)) {
     const estimate = highest(estimates);
-    const samples = book.capacity.filter((c) => c >= SAMPLE_MIN_ESTIMATES * estimate);
-    // Spec 289 AC-1: one sample is enough, and the lowest one is the capacity.
-    if (samples.length >= 1) {
-      const capacity = Math.min(...samples);
-      // Spec 260 AC-2, spec 289 AC-2: every other Claude run in flight counts at the highest recent cost of its stage and model.
-      const own = inFlightKey(req.what, req.stage);
-      let inFlight = 0;
-      for (const [k, e] of Object.entries(book.in_flight)) {
-        if (k === own) continue;
-        const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
-        if (c?.length) inFlight += highest(c);
+    // Spec 289 AC-2 reservations are unchanged; spec 363 also groups them by decided model.
+    const own = inFlightKey(req.what, req.stage);
+    let inFlight = 0;
+    let projectedMix = addModelSpend(w.model_spend_usd ?? null, model, estimate);
+    for (const [k, e] of Object.entries(book.in_flight)) {
+      if (k === own || harnessOf(e.model) !== "claude") continue;
+      const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
+      if (c?.length) {
+        const reserved = highest(c);
+        inFlight += reserved;
+        projectedMix = addModelSpend(projectedMix, e.model, reserved);
       }
-      if (w.spent_usd + inFlight + estimate > capacity) {
+    }
+    const capacity = selectCapacity(book.capacity, now, estimate, projectedMix);
+    if (capacity !== null) {
+      if (exceedsCapacity(w.spent_usd, inFlight, estimate, capacity)) {
         const defer = { estimate, in_flight: inFlight, spent: w.spent_usd, capacity };
         const route = req.noSessionRoute ? { to: null, resets: [] } : sessionRoute(book, req, params, now, w.end);
         if (route.to) return { kind: "run", model: route.to, harness: harnessOf(route.to), note: { kind: "quota-fallback", from: req.model, key: "claude", cause: "window", defer } };
