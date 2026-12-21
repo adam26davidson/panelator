@@ -435,7 +435,7 @@ describe('a standing agent the window plan defers (spec 306)',()=>{
   w.registry[AGENT]={...w.registry[AGENT]!,...patch} as never;
   const def=w.registry[AGENT]!;
   w.setNow(new Date('2026-10-01T02:00:00Z'));
-  writeFileSync(w.paths.quota,JSON.stringify({capacity:[22],capacity_rule:2,seeded:true,limits:{},backoff:{},costs:{[`${AGENT}|${def.model}`]:[6]},in_flight:{},window:{start:'2026-10-01T00:00:00.000Z',end:END,spent_usd:17.5,sampled:false}}));
+  writeFileSync(w.paths.quota,JSON.stringify({capacity:[{kind:'hit',window_start:'2026-09-30T00:00:00.000Z',window_end:'2026-09-30T05:00:00.000Z',observed_at:'2026-09-30T04:00:00.000Z',spent_usd:22,model_spend_usd:{[def.model]:22},run_id:'standing-fixture-hit'}],capacity_rule:3,seeded:true,limits:{},backoff:{},costs:{[`${AGENT}|${def.model}`]:[6]},in_flight:{},window:{start:'2026-10-01T00:00:00.000Z',end:END,spent_usd:17.5,sampled:false,model_spend_usd:{[def.model]:17.5}}}));
   const wake=async()=>runStandingAgent({...w.deps,parameters:w.parameters},def,(await readAgentState(w.paths,AGENT))!);
   const deferred=async()=>(await readJsonLines<{kind:string;payload:Record<string,unknown>}>(join(w.paths.events,'2026-10.jsonl'))).filter(e=>e.kind==='quota.deferred');
   return {w,logs,def,wake,deferred,state:async()=>(await readAgentState(w.paths,AGENT))!};
