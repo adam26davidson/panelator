@@ -66,7 +66,7 @@ another spec than the one at hand. A spec *revises* a landed design when
 something that design draws will look different once the spec is built. Text
 given in a block quote is word for word; its line breaks may differ.
 
-- AC-1. **The web-ui review criteria.** Given
+- AC-1. Amended by [364-console-breakpoints-and-measurements](../364-console-breakpoints-and-measurements/spec.md) AC-1: criterion 5 alone gains exact named measurement membership and literal named media-query bounds. **The web-ui review criteria.** Given
   `agents/profiles/web-ui/review-criteria.md`, then:
   - its opening paragraph is followed by this paragraph:
 
