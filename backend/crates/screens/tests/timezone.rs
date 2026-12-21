@@ -34,7 +34,12 @@ async fn account(pool: &PgPool, n: u128) -> Uuid {
 #[sqlx::test(migrations = false)]
 async fn a_board_before_and_after_the_migration_reads_utc(pool: PgPool) {
     let all = MIGRATOR.migrations.to_vec();
-    let (last, earlier) = all.split_last().expect("migrations");
+    // The timezone migration is the last but those after it (spec 349 adds the assets').
+    let at = all
+        .iter()
+        .position(|m| m.description.contains("board timezone"))
+        .expect("the timezone migration");
+    let (last, earlier) = (&all[at], &all[..at]);
     assert!(
         last.description.contains("board timezone"),
         "{}",

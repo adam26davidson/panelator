@@ -9,7 +9,12 @@
 use std::time::Duration;
 
 mod accounts;
+mod assets;
 pub use accounts::{AccountRow, AttemptRow, LinkOutcome, SessionRow, Swept};
+pub use assets::{
+    AssetListRow, AssetRow, FramesRow, FramesWrite, MAX_UPLOAD_BYTES, MAX_UPLOADS, NewAsset,
+    ResolvedApplied,
+};
 
 use panelator_wire::{Panel, ScreenConfig};
 use sqlx::postgres::{PgPool, PgPoolOptions};
@@ -38,8 +43,8 @@ pub enum HelloOutcome {
         id: Uuid,
         /// Its name when claimed.
         name: Option<String>,
-        /// Its applied config.
-        applied: Option<ScreenConfig>,
+        /// Its applied config, resolved, with the frames it names.
+        applied: Option<ResolvedApplied>,
         /// Its timezone, `UTC` until set (spec 233).
         timezone: String,
     },
@@ -61,6 +66,14 @@ pub enum StoreError {
     TooMany,
     /// The board's panel is no longer the one the screen was checked against.
     PanelChanged,
+    /// The board holds as many uploads, or as many bytes of them, as it may (spec 349 AC-8).
+    LibraryFull,
+    /// The applied screen names the upload.
+    InUse,
+    /// An upload an apply names is gone, given here.
+    AssetGone(Uuid),
+    /// Frames an apply meant to keep are no longer the board's applied frames.
+    FramesChanged,
     /// The database cannot be reached; nothing was changed.
     Unavailable(String),
     /// Any other database failure.
@@ -75,6 +88,10 @@ impl std::fmt::Display for StoreError {
             Self::NameTaken => f.write_str("another screen of the board has that name"),
             Self::TooMany => write!(f, "a board holds at most {MAX_SCREENS} screens"),
             Self::PanelChanged => f.write_str("the board's panel changed"),
+            Self::LibraryFull => f.write_str("the board's asset library is full"),
+            Self::InUse => f.write_str("the applied screen names the asset"),
+            Self::AssetGone(id) => write!(f, "the asset {id} is gone"),
+            Self::FramesChanged => f.write_str("the applied frames changed"),
             Self::Unavailable(e) => write!(f, "the database cannot be reached: {e}"),
             Self::Other(e) => write!(f, "database error: {e}"),
         }
@@ -250,7 +267,8 @@ impl Store {
                ON CONFLICT (public_key) DO UPDATE
                  SET firmware_version = EXCLUDED.firmware_version,
                      width = EXCLUDED.width, height = EXCLUDED.height, last_hello_at = now()
-               RETURNING id, name, timezone, applied_config AS "applied_config: Json<ScreenConfig>""#,
+               RETURNING id, name, timezone, applied_config AS "applied_config: Json<ScreenConfig>",
+                         applied_resolved AS "applied_resolved: Json<ScreenConfig>""#,
             Uuid::new_v4(),
             key.as_slice(),
             firmware_version,
@@ -261,12 +279,21 @@ impl Store {
         .await?;
         Ok(match row {
             None => HelloOutcome::Released,
-            Some(r) => HelloOutcome::Board {
-                id: r.id,
-                name: r.name,
-                applied: r.applied_config.map(|j| j.0),
-                timezone: r.timezone,
-            },
+            Some(r) => {
+                let applied = match r.applied_resolved.or(r.applied_config) {
+                    Some(config) => Some(ResolvedApplied {
+                        config: config.0,
+                        frames: self.applied_frames(r.id).await?,
+                    }),
+                    None => None,
+                };
+                HelloOutcome::Board {
+                    id: r.id,
+                    name: r.name,
+                    applied,
+                    timezone: r.timezone,
+                }
+            }
         })
     }
 
@@ -338,18 +365,30 @@ impl Store {
         Ok(())
     }
 
-    /// The applied config of the board with `key`, `None` when it has none or does not exist.
+    /// The resolved applied config of the board with `key` and the frames it names, `None` when
+    /// it has none or does not exist.
     ///
     /// # Errors
     /// The database's failure.
-    pub async fn applied_by_key(&self, key: &BoardKey) -> Result<Option<ScreenConfig>> {
-        let row = sqlx::query_scalar!(
-            r#"SELECT applied_config AS "applied_config: Json<ScreenConfig>" FROM boards WHERE public_key = $1"#,
+    pub async fn applied_by_key(&self, key: &BoardKey) -> Result<Option<ResolvedApplied>> {
+        let row = sqlx::query!(
+            r#"SELECT id, applied_config AS "applied_config: Json<ScreenConfig>",
+                      applied_resolved AS "applied_resolved: Json<ScreenConfig>"
+               FROM boards WHERE public_key = $1"#,
             key.as_slice()
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.flatten().map(|j| j.0))
+        let Some(r) = row else {
+            return Ok(None);
+        };
+        match r.applied_resolved.or(r.applied_config) {
+            Some(config) => Ok(Some(ResolvedApplied {
+                config: config.0,
+                frames: self.applied_frames(r.id).await?,
+            })),
+            None => Ok(None),
+        }
     }
 
     /// Claims the unclaimed board with `key` for `account` under `name`, in one statement that
@@ -394,6 +433,21 @@ impl Store {
     /// # Errors
     /// [`StoreError::NotFound`] for a board the account does not own, or the database's failure.
     pub async fn release(&self, account: Uuid, board: Uuid) -> Result<BoardKey> {
+        self.release_with_keys(account, board)
+            .await
+            .map(|(key, _)| key)
+    }
+
+    /// [`Store::release`], also giving the storage keys of the board's uploads and frames, made due
+    /// by the same transaction (spec 349 AC-19).
+    ///
+    /// # Errors
+    /// [`StoreError::NotFound`] for a board the account does not own, or the database's failure.
+    pub async fn release_with_keys(
+        &self,
+        account: Uuid,
+        board: Uuid,
+    ) -> Result<(BoardKey, Vec<String>)> {
         let mut tx = self.pool.begin().await?;
         let key = sqlx::query_scalar!(
             "DELETE FROM boards WHERE id = $1 AND account_id = $2 RETURNING public_key",
@@ -409,8 +463,9 @@ impl Store {
         )
         .execute(&mut *tx)
         .await?;
+        let keys = assets::own_keys(&mut tx).await?;
         tx.commit().await?;
-        Ok(key_of(key))
+        Ok((key_of(key), keys))
     }
 
     /// The boards of `account`, ordered by name.
@@ -639,16 +694,23 @@ impl Store {
     /// # Errors
     /// [`StoreError::NotFound`], or the database's failure.
     pub async fn delete_screen(&self, board: Uuid, screen: Uuid) -> Result<()> {
+        // The board's row first: the foreign key clears the applied screen on it (spec 349 AC-15).
+        let mut tx = self.pool.begin().await?;
+        sqlx::query_scalar!("SELECT id FROM boards WHERE id = $1 FOR UPDATE", board)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(StoreError::NotFound)?;
         let done = sqlx::query!(
             "DELETE FROM screens WHERE id = $1 AND board_id = $2",
             screen,
             board
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
         if done.rows_affected() == 0 {
             return Err(StoreError::NotFound);
         }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -666,39 +728,10 @@ impl Store {
         expected: u32,
         panel: &Panel,
     ) -> Result<OffsetDateTime> {
-        let mut tx = self.pool.begin().await?;
-        let current = sqlx::query_scalar!(
-            "SELECT revision FROM screens WHERE id = $1 AND board_id = $2 FOR UPDATE",
-            screen,
-            board
-        )
-        .fetch_optional(&mut *tx)
-        .await?
-        .map(revision)
-        .ok_or(StoreError::NotFound)?;
-        if current != expected {
-            return Err(StoreError::Stale(current));
-        }
-        let applied = sqlx::query_scalar!(
-            r#"UPDATE boards AS b
-               SET applied_config = s.config, applied_at = now(), applied_screen_id = s.id
-               FROM screens AS s
-               WHERE b.id = $1 AND s.id = $2 AND s.board_id = b.id AND s.revision = $3
-                 AND b.width = $4 AND b.height = $5
-               RETURNING b.applied_at AS "applied_at!""#,
-            board,
-            screen,
-            to_i32(expected),
-            i32::from(panel.width),
-            i32::from(panel.height),
-        )
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some(at) = applied {
-            tx.commit().await?;
-            return Ok(at);
-        }
-        Err(StoreError::PanelChanged)
+        let config = self.screen(board, screen).await?.config;
+        self.apply_resolved(board, screen, expected, panel, &config, &[])
+            .await
+            .map(|(at, _)| at)
     }
 
     /// A board's applied screen, `None` when it has none.
