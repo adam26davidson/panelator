@@ -39,6 +39,47 @@ const NEW_TOKENS: Record<string, string> = {
   "--color-danger-border": "#f4c1bc",
 };
 
+// Spec 364: metadata describes the landed measurements, not new layout choices.
+const SIZE_SCALE = [1, 2, 3, 5, 10, 18, 22, 30, 36, 38, 40, 44, 48, 50, 52, 56, 60, 72, 120, 128, 132, 140, 148, 150, 168, 180, 200, 224, 230, 300, 420, 440, 480, 880, 1160];
+const MEASUREMENTS: Record<string, string> = {
+  ...Object.fromEntries(SIZE_SCALE.map((n) => [`--size-${n}`, `${n}px`])),
+  "--text-page-mobile": "24px",
+  "--radius-2": "2px",
+  "--radius-3": "3px",
+  "--radius-5": "5px",
+  "--radius-pill": "999px",
+  "--radius-circle": "50%",
+};
+const BREAKPOINTS = { "--bp-tablet": "720px", "--bp-desktop": "1200px", "--bp-tablet-max": "1199px" };
+const tokenRows = () => [...read(TOKENS_HTML).matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => m[1] ?? "");
+
+const checkRecord = (file: string, css: string) => {
+  const decl = declarations(css);
+  for (const [name, value] of Object.entries({ ...MEASUREMENTS, ...BREAKPOINTS })) {
+    expect({ file, name, values: decl.get(name) }).toEqual({ file, name, values: [value] });
+  }
+};
+
+describe("the console's measurement record (spec 364)", () => {
+  it("explicitly declares and names each measurement and console breakpoint on the token page", () => {
+    checkRecord(TOKENS_HTML, htmlRoot());
+    expect(declarations(htmlRoot()).get("--rail-w")).toEqual(["208px"]);
+    for (const [name, value] of Object.entries({ ...MEASUREMENTS, ...BREAKPOINTS, "--rail-w": "208px" })) {
+      const rows = tokenRows().filter((row) => row.includes(`<code>${name}</code>`));
+      expect(rows, name).toHaveLength(1);
+      expect(rows[0], name).toContain(value);
+      expect(rows[0], name).toMatch(/<td>[^<]+<\/td>/);
+    }
+    const html = read(TOKENS_HTML);
+    for (const text of ["&lt; 720px", "720–1199px", "≥ 1200px", "Rendered at", "820 × 1180", "1440 × 900", "inclusive", "render sizes, not thresholds", "240px", "blocked-row", "waiting-message", "exact value and unit", "radius token"]) {
+      expect(html, text).toContain(text);
+    }
+    expect(tokenRows().find((row) => row.includes("--text-page-mobile"))).toContain("page title (mobile)");
+    expect(tokenRows().find((row) => row.includes("--radius-pill"))).toContain("pill");
+    expect(tokenRows().find((row) => row.includes("--size-44"))).toContain("tap target");
+  });
+});
+
 describe("the console's colours come from tokens (spec 215)", () => {
   it("has no colour literal outside a token declaration", () => {
     const stripped = (css: string) => css.replace(/--[\w-]+\s*:[^;]*;/g, "");

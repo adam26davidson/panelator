@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Console tokens (spec 051)</title>
 <style>
-  /* Base tokens of tools/design-stage/src/tokens.css, unchanged, plus the console's extensions below. */
+  /* Base visual tokens of tools/design-stage/src/tokens.css, unchanged, plus console extensions and breakpoint overrides below. */
   :root {
     --color-bg: #ffffff; --color-surface: #f6f7f9; --color-text: #14181f; --color-muted: #4a5360;
     --color-accent: #0b5fd6; --color-danger: #b42318; --color-ok: #067647;
@@ -14,6 +14,26 @@
     --text-sm: 14px; --text-base: 16px; --text-lg: 20px; --text-xl: 28px;
     --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px;
     --radius-sm: 6px; --radius-md: 12px; --radius-lg: 20px;
+
+    /* Console overrides of base breakpoint metadata (820px/1440px are base defaults).
+       min-width: 720px -> --bp-tablet; min-width: 1200px -> --bp-desktop;
+       max-width: 1199px -> --bp-tablet-max. Conditions use literals, never var(). */
+    --bp-tablet: 720px; --bp-desktop: 1200px; --bp-tablet-max: 1199px;
+
+    /* Existing fixed measurements, named without changing any rendered value. */
+    --size-1: 1px; --size-2: 2px; --size-3: 3px; --size-5: 5px;
+    --size-10: 10px; --size-18: 18px; --size-22: 22px; --size-30: 30px;
+    --size-36: 36px; --size-38: 38px; --size-40: 40px; --size-44: 44px;
+    --size-48: 48px; --size-50: 50px; --size-52: 52px; --size-56: 56px;
+    --size-60: 60px; --size-72: 72px; --size-120: 120px; --size-128: 128px;
+    --size-132: 132px; --size-140: 140px; --size-148: 148px; --size-150: 150px;
+    --size-168: 168px; --size-180: 180px; --size-200: 200px; --size-224: 224px;
+    --size-230: 230px; --size-300: 300px; --size-420: 420px; --size-440: 440px;
+    --size-480: 480px; --size-880: 880px; --size-1160: 1160px;
+    --text-page-mobile: 24px;
+    --radius-2: 2px; --radius-3: 3px; --radius-5: 5px;
+    --radius-pill: 999px; --radius-circle: 50%;
+    --rail-w: 208px;
 
     /* console extensions */
     --color-border: #d5d9e0; --color-track: #e3e7ed;
@@ -73,7 +93,7 @@ tokens, never a series colour. Status colours (ok, warn, danger) always come wit
   <tr><td><code>--text-sm</code></td><td>14px / 600 for labels</td><td>meta, badges, tabs, axes, notes; the smallest size used anywhere</td><td style="font-size:14px">Updated 18 s ago</td></tr>
   <tr><td><code>--text-base</code></td><td>16px / 400–600</td><td>body, list titles, inputs</td><td style="font-size:16px">Event store retention</td></tr>
   <tr><td><code>--text-lg</code></td><td>20px / 650</td><td>section and card titles, chart headline value</td><td style="font-size:20px;font-weight:650">Up next</td></tr>
-  <tr><td>page title (mobile)</td><td>24px / 700</td><td>h1 under 720px</td><td style="font-size:24px;font-weight:700">Parameters</td></tr>
+  <tr><td><code>--text-page-mobile</code> · page title (mobile)</td><td>24px / 700</td><td>h1 under 720px</td><td style="font-size:24px;font-weight:700">Parameters</td></tr>
   <tr><td><code>--text-xl</code></td><td>28px / 700</td><td>h1 from 720px, stat tile values</td><td style="font-size:28px;font-weight:700">2.4 days</td></tr>
   <tr><td><code>--font-mono</code></td><td>14–16px</td><td>parameter, agent and metric names</td><td><code>standing.event_debounce</code></td></tr>
 </table>
@@ -85,12 +105,69 @@ tokens, never a series colour. Status colours (ok, warn, danger) always come wit
   <tr><td><code>--space-1 … --space-8</code></td><td>4 · 8 · 12 · 16 · 24 · 32 px</td><td>16 page padding and card padding on mobile; 24 from 720px; 32–40 page padding on desktop</td></tr>
   <tr><td><code>--radius-sm</code></td><td>6px</td><td>buttons, inputs, notes, segmented controls</td></tr>
   <tr><td><code>--radius-md</code></td><td>12px</td><td>cards, tiles, banners</td></tr>
-  <tr><td>pill</td><td>999px</td><td>badges, freshness chip, counts</td></tr>
+  <tr><td><code>--radius-pill</code> · pill</td><td>999px</td><td>badges, freshness chip, counts</td></tr>
   <tr><td><code>--shadow-1</code></td><td>2 soft layers</td><td>cards and tiles only</td></tr>
-  <tr><td>tap target</td><td>44px minimum</td><td>every control on mobile; tabs 60px; question banner 56px</td></tr>
+  <tr><td><code>--size-44</code> · tap target</td><td>44px minimum</td><td>every control on mobile; tabs 60px; question banner 56px</td></tr>
+</table>
+
+<h2>Named fixed measurements</h2>
+<p>Measurement literals are admitted by exact value and unit membership in these named tokens and the base
+measurement tokens, not by incidental numbers in prose, samples, colours or shadows. A radius literal matches a
+radius token, not an unrelated width percentage. The scale inventories existing values; it does not prescribe new sizes.</p>
+<table>
+  <tr><th>Token</th><th>Value</th><th>Existing uses</th></tr>
+  <tr><td><code>--size-1</code></td><td>1px</td><td>borders, chart grid lines and shadows</td></tr>
+  <tr><td><code>--size-2</code></td><td>2px</td><td>tab gaps, badge padding, spinner border and focus offsets</td></tr>
+  <tr><td><code>--size-3</code></td><td>3px</td><td>tab indicator, focus outline, meter marker and segmented control gaps</td></tr>
+  <tr><td><code>--size-5</code></td><td>5px</td><td>existing meter and segment radius length</td></tr>
+  <tr><td><code>--size-10</code></td><td>10px</td><td>badge padding, stage segments and meter height</td></tr>
+  <tr><td><code>--size-18</code></td><td>18px</td><td>chart legend lines, icons and loading text</td></tr>
+  <tr><td><code>--size-22</code></td><td>22px</td><td>count dimensions, tab icon box and badge line height</td></tr>
+  <tr><td><code>--size-30</code></td><td>30px</td><td>question option number minimum width</td></tr>
+  <tr><td><code>--size-36</code></td><td>36px</td><td>spark chart height</td></tr>
+  <tr><td><code>--size-38</code></td><td>38px</td><td>chart axis label width</td></tr>
+  <tr><td><code>--size-40</code></td><td>40px</td><td>desktop page padding and loading placeholders</td></tr>
+  <tr><td><code>--size-48</code></td><td>48px</td><td>desktop bottom padding, empty-state icon and sign-in button</td></tr>
+  <tr><td><code>--size-50</code></td><td>50px</td><td>loading placeholders</td></tr>
+  <tr><td><code>--size-52</code></td><td>52px</td><td>up-next row minimum height</td></tr>
+  <tr><td><code>--size-56</code></td><td>56px</td><td>question banner, claims, segmented buttons and loading banner</td></tr>
+  <tr><td><code>--size-60</code></td><td>60px</td><td>tab minimum height</td></tr>
+  <tr><td><code>--size-72</code></td><td>72px</td><td>Parameters loading rows</td></tr>
+  <tr><td><code>--size-120</code></td><td>120px</td><td>input width and Agents table column</td></tr>
+  <tr><td><code>--size-128</code></td><td>128px</td><td>Actions result column</td></tr>
+  <tr><td><code>--size-132</code></td><td>132px</td><td>Actions time column</td></tr>
+  <tr><td><code>--size-140</code></td><td>140px</td><td>Actions actor column</td></tr>
+  <tr><td><code>--size-148</code></td><td>148px</td><td>stat tile minimum height</td></tr>
+  <tr><td><code>--size-150</code></td><td>150px</td><td>Agents actions column</td></tr>
+  <tr><td><code>--size-168</code></td><td>168px</td><td>chart height and Actions reason column</td></tr>
+  <tr><td><code>--size-180</code></td><td>180px</td><td>question loading button width</td></tr>
+  <tr><td><code>--size-200</code></td><td>200px</td><td>wide parameter inputs</td></tr>
+  <tr><td><code>--size-224</code></td><td>224px</td><td>blocked-row column in the later console addition (spec 314)</td></tr>
+  <tr><td><code>--size-230</code></td><td>230px</td><td>Parameters mode column</td></tr>
+  <tr><td><code>--size-300</code></td><td>300px</td><td>Home loading card</td></tr>
+  <tr><td><code>--size-420</code></td><td>420px</td><td>sign-in card maximum width</td></tr>
+  <tr><td><code>--size-440</code></td><td>440px</td><td>empty-state message maximum width</td></tr>
+  <tr><td><code>--size-480</code></td><td>480px</td><td>waiting-message limit in the later console addition (spec 221)</td></tr>
+  <tr><td><code>--size-880</code></td><td>880px</td><td>narrow content maximum width</td></tr>
+  <tr><td><code>--size-1160</code></td><td>1160px</td><td>content maximum width</td></tr>
+  <tr><td><code>--radius-2</code></td><td>2px</td><td>meter marker radius</td></tr>
+  <tr><td><code>--radius-3</code></td><td>3px</td><td>tab indicator radius</td></tr>
+  <tr><td><code>--radius-5</code></td><td>5px</td><td>meter, stage segment and segmented button radius</td></tr>
+  <tr><td><code>--radius-circle</code></td><td>50%</td><td>avatars, dots, spinners and chart points</td></tr>
+  <tr><td><code>--rail-w</code></td><td>208px default; 240px at min-width: 1200px</td><td>side rail width, retaining its existing desktop override</td></tr>
 </table>
 
 <h2>Breakpoints</h2>
+<p>Console overrides of the unchanged base defaults (820px/1440px): these named tokens describe layout thresholds.
+The Rendered at column gives render sizes, not thresholds: 820 × 1180 and 1440 × 900 do not set the breakpoints.
+The 1199px inclusive CSS upper bound is retained exactly, including fractional-width behavior; it is not inferred
+from render sizes. Media-query conditions use literal bounds because CSS custom properties cannot substitute there.</p>
+<table>
+  <tr><th>Token</th><th>Value</th><th>Meaning</th></tr>
+  <tr><td><code>--bp-tablet</code></td><td>720px</td><td>inclusive tablet lower bound; min-width: 720px</td></tr>
+  <tr><td><code>--bp-desktop</code></td><td>1200px</td><td>inclusive desktop lower bound; min-width: 1200px</td></tr>
+  <tr><td><code>--bp-tablet-max</code></td><td>1199px</td><td>retained inclusive upper bound for narrow/tablet-only rules; max-width: 1199px</td></tr>
+</table>
 <table>
   <tr><th>Name</th><th>Range</th><th>Rendered at</th><th>Layout</th></tr>
   <tr><td>mobile</td><td>&lt; 720px</td><td>390 × 844</td><td>one column, bottom tab bar (6 tabs), account button in the header</td></tr>
