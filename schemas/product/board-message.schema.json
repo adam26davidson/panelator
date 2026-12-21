@@ -7,6 +7,17 @@
       "description": "The first message of a connection.",
       "type": "object",
       "properties": {
+        "assets": {
+          "description": "The assets the board holds (spec 349 AC-3): at most 64 entries with distinct names. Absent\nfor a board that knows no assets: the backend then never sends an asset message.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/HeldAsset"
+          },
+          "maxItems": 64
+        },
         "firmware_version": {
           "description": "The firmware's version: 1 to 64 bytes, each 0x20 to 0x7e.",
           "type": "string",
@@ -150,9 +161,86 @@
         "error",
         "detail"
       ]
+    },
+    {
+      "description": "The board's result for one asset it completed or refused (spec 349 AC-3).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The asset's name.",
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "result": {
+          "description": "What the board did.",
+          "$ref": "#/$defs/AssetOutcome"
+        },
+        "type": {
+          "type": "string",
+          "const": "asset_result"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "name",
+        "result"
+      ]
     }
   ],
   "$defs": {
+    "AssetOutcome": {
+      "description": "What a board did with an asset (spec 349 AC-3).",
+      "oneOf": [
+        {
+          "description": "The asset is complete and kept.",
+          "type": "string",
+          "const": "stored"
+        },
+        {
+          "description": "There is no room for it.",
+          "type": "string",
+          "const": "no_space"
+        },
+        {
+          "description": "The size or the hash is wrong.",
+          "type": "string",
+          "const": "corrupt"
+        },
+        {
+          "description": "Any other failure.",
+          "type": "string",
+          "const": "failed"
+        }
+      ]
+    },
+    "HeldAsset": {
+      "description": "One asset a board holds, as its hello lists it.",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "description": "The size of its frames in bytes: 1 to 3000000.",
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 3000000,
+          "minimum": 1
+        },
+        "name": {
+          "description": "The asset's name: 1 to 64 bytes matching `^[a-z0-9][a-z0-9-]{0,63}$`.",
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "bytes"
+      ]
+    },
     "LogLevel": {
       "description": "How much a log line matters.",
       "oneOf": [

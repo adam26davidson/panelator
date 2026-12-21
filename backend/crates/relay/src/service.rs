@@ -620,9 +620,12 @@ async fn next_frame<T>(
 fn decode_hello(bytes: &[u8]) -> Result<Hello, u16> {
     match decode_board_message(bytes) {
         Ok(BoardMessage::Hello(hello)) => Ok(hello),
-        Ok(BoardMessage::Auth(_) | BoardMessage::WidgetLogs(_) | BoardMessage::WidgetError(_)) => {
-            Err(1008)
-        }
+        Ok(
+            BoardMessage::Auth(_)
+            | BoardMessage::WidgetLogs(_)
+            | BoardMessage::WidgetError(_)
+            | BoardMessage::AssetResult(_),
+        ) => Err(1008),
         Err(e) => {
             tracing::debug!("first frame refused: {}", e.kind());
             Err(1007)
@@ -633,7 +636,12 @@ fn decode_hello(bytes: &[u8]) -> Result<Hello, u16> {
 fn decode_auth(bytes: &[u8]) -> Result<Auth, u16> {
     match decode_board_message(bytes) {
         Ok(BoardMessage::Auth(auth)) => Ok(auth),
-        Ok(BoardMessage::Hello(_) | BoardMessage::WidgetLogs(_) | BoardMessage::WidgetError(_))
+        Ok(
+            BoardMessage::Hello(_)
+            | BoardMessage::WidgetLogs(_)
+            | BoardMessage::WidgetError(_)
+            | BoardMessage::AssetResult(_),
+        )
         | Err(DecodeError::UnknownType(_)) => Err(1008),
         Err(e) => {
             tracing::debug!("auth frame refused: {}", e.kind());

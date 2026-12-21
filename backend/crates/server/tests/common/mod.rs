@@ -403,6 +403,7 @@ pub async fn connect_as(addr: SocketAddr, player: &Player, width: u16, height: u
         .expect("connect")
         .0;
     let hello = BoardMessage::Hello(Hello {
+        assets: None,
         firmware_version: "0.4.1".into(),
         panel: Panel { width, height },
     });

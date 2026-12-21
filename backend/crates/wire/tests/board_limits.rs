@@ -59,3 +59,31 @@ fn relay_max_down_range_top_equals_the_wires() {
         "{file}: the range top is {found}, the wire's MAX_MESSAGE_BYTES is {MAX_MESSAGE_BYTES}"
     );
 }
+
+#[test]
+fn the_board_asset_budget_fits_the_storage_partition() {
+    let file = "../../../firmware/partitions.csv";
+    let text = read(file);
+    let size = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .find_map(|l| {
+            let cols: Vec<&str> = l.split(',').map(str::trim).collect();
+            (cols.first() == Some(&"storage")).then(|| cols.get(4).copied().unwrap_or(""))
+        })
+        .unwrap_or_else(|| panic!("{file}: no `storage` partition"));
+    let bytes = if let Some(m) = size.strip_suffix(['M', 'm']) {
+        m.parse::<usize>().map(|n| n * 1024 * 1024).ok()
+    } else if let Some(k) = size.strip_suffix(['K', 'k']) {
+        k.parse::<usize>().map(|n| n * 1024).ok()
+    } else if let Some(hex) = size.strip_prefix("0x") {
+        usize::from_str_radix(hex, 16).ok()
+    } else {
+        size.parse().ok()
+    }
+    .unwrap_or_else(|| panic!("{file}: the storage size {size:?} is not a number"));
+    assert!(
+        panelator_wire::BOARD_ASSET_BYTES + 524_288 <= bytes,
+        "BOARD_ASSET_BYTES plus 524288 does not fit the {bytes}-byte storage partition"
+    );
+}

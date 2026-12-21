@@ -57,6 +57,7 @@ fn config_at(x: u16) -> ScreenConfig {
 
 fn hello(width: u16, height: u16) -> Hello {
     Hello {
+        assets: None,
         firmware_version: "0.4.1".into(),
         panel: Panel { width, height },
     }

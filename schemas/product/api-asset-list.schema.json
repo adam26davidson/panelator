@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AssetList",
+  "description": "`GET /api/v0/boards/{board}/assets`: the board's uploads and its budget.",
+  "type": "object",
+  "properties": {
+    "assets": {
+      "description": "The assets by name, then by creation.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Asset"
+      }
+    },
+    "budget": {
+      "description": "The board's budget.",
+      "$ref": "#/$defs/AssetBudget"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "assets",
+    "budget"
+  ],
+  "$defs": {
+    "Asset": {
+      "description": "An upload as the API lists it (spec 349 AC-20).",
+      "type": "object",
+      "properties": {
+        "applied": {
+          "description": "Whether the board's applied screen names it.",
+          "type": "boolean"
+        },
+        "created_at": {
+          "description": "When it was uploaded, RFC 3339 in UTC.",
+          "type": "string"
+        },
+        "delays_ms": {
+          "description": "The frames' delays, as in `ImageFrames`: empty for one frame.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "frames": {
+          "description": "The number of frames; 1 for a still image.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "description": "The picture's height in pixels.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "id": {
+          "description": "The upload's id, a UUID.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name the owner gave it: 1 to 64 characters, no control character.",
+          "type": "string"
+        },
+        "width": {
+          "description": "The picture's width in pixels, after any EXIF orientation.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "width",
+        "height",
+        "frames",
+        "delays_ms",
+        "created_at",
+        "applied"
+      ]
+    },
+    "AssetBudget": {
+      "description": "A board's asset budget (spec 349 AC-10).",
+      "type": "object",
+      "properties": {
+        "asset_bytes": {
+          "description": "The cap of one asset's frames, in bytes.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "board_bytes": {
+          "description": "The budget of a board's applied frames together, in bytes.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "used_bytes": {
+          "description": "What the applied frames use now, in bytes.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "asset_bytes",
+        "board_bytes",
+        "used_bytes"
+      ]
+    }
+  }
+}

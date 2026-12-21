@@ -2,6 +2,9 @@
 // schemas/product/ (specs 210 and 217).
 export type {
   Account,
+  Asset,
+  AssetBudget,
+  AssetList,
   ApiError,
   AppliedScreen,
   ApplyRequest,
@@ -22,6 +25,10 @@ export type {
   EventDeclaration,
   FactoryResetResult,
   FeedDeclaration,
+  Fit,
+  HeldAsset,
+  ImageAsset,
+  ImageFrames,
   LoginKind,
   LoginMethods,
   LogLevel,
