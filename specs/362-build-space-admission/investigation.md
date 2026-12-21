@@ -1,7 +1,9 @@
 # Issue 1385: host-space investigation before the spec
 
-This is investigation evidence for the spec stage, not an implementation spec.
-Spec number 362 is reserved for this issue. No maintainer answer has been given.
+This is the investigation evidence behind [spec.md](spec.md). Everything from
+"Measurements read on 2026-12-21" to the end was written before the maintainer
+answered; the section "After the maintainer's answer" records what was measured
+afterwards.
 
 ## Measurements read on 2026-12-21 (UTC)
 
@@ -93,3 +95,26 @@ filesystem on resumption; do not treat today's measurements as permanent.
 The final spec will specify software admission independently of how the
 maintainer supplies capacity. No change to a recorded maintainer decision
 is proposed here.
+
+## After the maintainer's answer
+
+The maintainer chose the first option of question #7902388744: free space
+outside scheduler state until root has at least 10 GiB available. Read again
+on 2026-12-21 (UTC), without changing anything:
+
+- The sweep report of **22:05:27.646Z** has **26,250,149,888 bytes free**
+  (24.45 GiB) on the state directory's volume and 6,243,576 free inodes, with
+  5,674,491,904 bytes walked in scheduler state and 85,074,755,584 bytes used
+  elsewhere. Its change since 21:20:42.303Z is **+24,170,516,480 free bytes**
+  and **-24,174,583,808 bytes elsewhere**: the room came from outside the
+  state directory.
+- A direct `df -B1 /` at 22:20Z reported 26,246,885,376 bytes available.
+- The same report lists, on the temporary directory's volume (a tmpfs with
+  6,412,591,104 bytes free), a directory `panelator-912-target` of 6.57 GiB:
+  the Cargo output of one stage of issue 912, 5.6 GiB of it under `debug` and
+  1.1 GiB under `release`. It is the largest build output of one stage
+  measured so far and one of the two figures behind the 8 GiB reserve of
+  spec.md. The sweep's list does not hold it; spec.md leaves it out of scope
+  and the spec run reported it as a finding.
+- This spec's own worktree, with its dependencies installed and no Cargo
+  output, held 0.64 GiB.

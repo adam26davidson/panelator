@@ -165,7 +165,7 @@ root only).
   records: three refused `Bash` calls, label `ENOSPC`), on the same events
   with one `Bash` result replaced by command output (`null`), and on a run
   with no `Bash` call (`null`).
-- AC-3. Amended by [100-host-outage-pauses-scheduler](../100-host-outage-pauses-scheduler/spec.md) AC-2 and AC-5: when the host probe finds the space low the scheduler pauses with the notice at once; the claim's outage is recorded only when the probe passes. **The pre-flight check refuses a launch into a full volume.** Given
+- AC-3. Amended by [362-build-space-admission](../362-build-space-admission/spec.md) AC-1: a stage that builds is launched only when its volume also has room for what the build may write, and waits otherwise. Amended by [100-host-outage-pauses-scheduler](../100-host-outage-pauses-scheduler/spec.md) AC-2 and AC-5: when the host probe finds the space low the scheduler pauses with the notice at once; the claim's outage is recorded only when the probe passes. **The pre-flight check refuses a launch into a full volume.** Given
   a due stage whose quota check passes, when `runAgentStage` reaches the
   point before `syncWorktree` (before the worktree is fetched, reset or
   rebased), then it calls `checkHostSpace(paths, worktree)`; given any
