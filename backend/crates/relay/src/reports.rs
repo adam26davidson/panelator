@@ -401,7 +401,16 @@ mod tests {
         fn applied<'a>(
             &'a self,
             _: &'a BoardKey,
-        ) -> BoxFuture<'a, Result<Option<panelator_wire::ScreenConfig>, StoreError>> {
+        ) -> BoxFuture<'a, Result<Option<crate::service::Applied>, StoreError>> {
+            unimplemented!()
+        }
+        fn read_frames<'a>(
+            &'a self,
+            _: &'a BoardKey,
+            _: &'a str,
+            _: u64,
+            _: usize,
+        ) -> BoxFuture<'a, Result<Vec<u8>, StoreError>> {
             unimplemented!()
         }
     }

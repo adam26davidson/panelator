@@ -1908,6 +1908,24 @@ async fn a_newer_apply_that_does_not_name_the_asset_abandons_it() {
 }
 
 #[tokio::test]
+async fn an_early_refusal_survives_an_apply_retaining_the_asset() {
+    let (store, gate, relay, client, mut ws) = stopped_mid_asset().await;
+    send(&mut ws, encode(&BoardMessage::AssetResult(AssetResult {
+        name: "big".into(), result: AssetOutcome::NoSpace,
+    }))).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    apply_with(&store, 2, &[("big", 600_000)]);
+    assert!(relay.notify_applied(&client.public));
+    gate.add_permits(100);
+    until(&mut ws, "push 2").await;
+    assert!(relay.notify_applied(&client.public));
+    let words = until(&mut ws, "push 2").await;
+    assert_eq!(words.first().map(String::as_str), Some("begin big"));
+    // No tight retry loop on this push.
+    quiet(&mut ws).await;
+}
+
+#[tokio::test]
 async fn a_failed_read_goes_on_or_closes() {
     let (store, gate, _relay, _client, mut ws) = stopped_mid_asset().await;
     store.fail_reads.store(true, Ordering::SeqCst);

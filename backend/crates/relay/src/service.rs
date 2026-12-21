@@ -767,6 +767,7 @@ struct Job {
     current: Option<Sending>,
     queue: VecDeque<AssetFrames>,
     push: Bytes,
+    placements: Vec<String>,
     drop_after: Vec<String>,
 }
 
@@ -837,11 +838,14 @@ impl Writer {
             current: None,
             queue: VecDeque::new(),
             push,
+            placements: applied.config.placements.iter().map(|p| p.id.clone()).collect(),
             drop_after: Vec::new(),
         };
         if self.knows_assets {
-            for name in lock(&self.results).failed.drain() {
-                self.held.remove(&name);
+            // Keep a refusal until a new begin. In particular, replanning must not forget a
+            // refusal of the current transfer before its final chunk is written.
+            for name in &lock(&self.results).failed {
+                self.held.remove(name);
             }
             job.current = current.filter(|c| applied.frames.contains(&c.asset));
             let mut total: u64 = self.held.values().map(|&b| u64::from(b)).sum();
@@ -891,8 +895,9 @@ impl Writer {
             match self.send_chunk(&mut sending).await {
                 Ok(()) if sending.offset < sending.asset.bytes => job.current = Some(sending),
                 Ok(()) => {
-                    self.held
-                        .insert(sending.asset.name.clone(), sending.asset.bytes);
+                    if !lock(&self.results).failed.contains(&sending.asset.name) {
+                        self.held.insert(sending.asset.name.clone(), sending.asset.bytes);
+                    }
                 }
                 Err(Halt::Store(e)) => return self.read_failed(job, sending, e).await,
                 Err(halt) => return Err(halt),
@@ -920,6 +925,7 @@ impl Writer {
                 read_at: 0,
             });
         } else {
+            self.relay.pushing(&self.key, self.id, &self.push, &job.push, job.placements);
             self.send(job.push).await?;
             return self.send_drop(job.drop_after).await;
         }
