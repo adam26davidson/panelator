@@ -23,6 +23,10 @@ here); and [spec 233](../233-backend-board-time/spec.md) AC-9 (`time` comes
 before assets; AC-16 here). All six specs are built (issues #437, #439, #440,
 #442, #443 and #994 closed). Its wire choices are recorded in
 [ADR 0036](../../docs/decisions/0036-image-assets-on-the-wire.md).
+Revised 2026-12-22 after two implementations were reviewed: AC-2, AC-5, AC-6,
+AC-7, AC-9, AC-12, AC-14, AC-15, AC-18, AC-19 and AC-22 now say what those
+reviews found unsaid (section 5, "What the revision added"). No criterion
+asks less than before, and no other spec gains a mark.
 Class: product. Domain: backend (sensitive path: everything under
 `backend/crates/relay/`; section 4).
 Parent: docs/designs/product-v0-build.md
@@ -93,7 +97,9 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
   types with schemas, by the rules of spec 210 AC-1:
   - `ImageAsset`, the value a stored config holds: `asset` (a UUID in its
     hyphenated lower-case form) and `fit`, one of `contain`, `cover` and
-    `stretch`, absent meaning `contain`.
+    `stretch`, absent meaning `contain`. An explicit `null` is not a fit:
+    the type refuses it, and the schema and the generated TypeScript do not
+    allow it.
   - `ImageFrames`, the value the board's config holds in its place: `name`,
     `width`, `height`, `frames` (1 to 512) and `delays_ms`. `delays_ms` is
     empty for one frame. Otherwise it is the shortest list such that frame
@@ -143,14 +149,18 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
 
 - AC-5. **Two crates.** `backend/crates/workers/` (`panelator-workers`)
   decodes and transcodes with the `image` crate, built with only its PNG,
-  JPEG and GIF formats, and limits that work (AC-13). It knows no database,
+  JPEG and GIF formats, and limits that work (AC-13). AC-9's check of the
+  whole file may name the crates that `image` itself decodes those formats
+  with, and a checksum crate; no other decoder is added. It knows no database,
   HTTP or relay. `backend/crates/assets/` (`panelator-assets`) holds the
   storage interface and its two stores (AC-6). Every SQL statement and
   migration stays in the screens crate, and the server joins them.
 
 - AC-6. **Storage.** One trait stores a file under a key, reads a byte range
   of it, and deletes it; deleting a missing file succeeds. A file is there
-  whole or not at all. A key is `boards/<board id>/<random UUID>` and holds
+  whole or not at all. A write that is cut short, the process killed or the
+  request dropped, leaves nothing that deleting the same key does not remove.
+  A key is `boards/<board id>/<random UUID>` and holds
   nothing a user typed. `serve` takes:
 
   | Option | Environment | Meaning |
@@ -180,7 +190,20 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
     key on the list in the same transaction, to be deleted at once;
   - after each such transaction commits, the server deletes the files due and
     their entries. One that fails stays and is tried again by the hourly
-    sweep of spec 231 AC-15.
+    sweep of spec 231 AC-15;
+  - a file is deleted only through the list. Given the recording transaction
+    of an upload or an apply returns an error, its commit included, then the
+    request does not delete the new files itself, because the error does not
+    show that nothing was committed. It makes each of their keys due at once
+    where the key is still listed, and deletes what is due. A key the
+    transaction took off is no longer listed, so its file stays;
+  - deleting files holds back nothing a request owes. The relay is told first
+    (the notice of an apply, AC-19's `factory_reset`). A request then deletes
+    the keys its own transaction made due, before any other due key, and
+    spends at most 5 seconds on it; what is left stays listed;
+  - the hourly sweep has no such bound: it tries every key that is due, each
+    try limited in time, so that a key that fails or hangs keeps no later key
+    from its try.
 
   So a crash at any point leaves no file that is neither recorded nor listed.
 
@@ -212,6 +235,14 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
   pictures, its disposal rules applied. A delay of 10 ms or less is kept as
   100 ms, as browsers show it, and one over 60000 ms as 60000. A gif's loop
   count is ignored. A gif of one frame is a still image.
+
+  *To its end* means that the whole file is checked, not that an end marker
+  is there. A PNG is read chunk by chunk through `IEND`, each chunk's CRC
+  right. A JPEG's scans each hold all of their data: a file cut inside a scan
+  is refused, also when an end marker follows the cut. A GIF's blocks are
+  read through its trailer. A gif frame whose rectangle reaches outside the
+  gif's picture is `invalid`, found from the frame's header before any of its
+  pixels is decoded, so that the picture times the frames bounds the work.
 
 - AC-10. **List and delete.** `GET /api/v0/boards/{board}/assets` returns an
   `AssetList`: the assets by name, then by creation, and the board's budget
@@ -248,7 +279,11 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
   size outside that, or a result over `MAX_ASSET_BYTES`, is `invalid`, the
   second before anything is decoded. Applied frames are read from storage;
   others are made for the request and not stored. The bytes equal those an
-  apply at that size sends the board.
+  apply at that size sends the board. Given the read of applied frames fails,
+  then the applied frames are looked up again: when a newer apply has removed
+  them the frames are made for the request, and otherwise the answer is
+  `unavailable`. Frames that are still applied are never made anew for a
+  request.
 
 - AC-13. **The work is bounded.** Every decode and transcode goes through one
   entry of the workers crate, off the threads that serve requests. At most
@@ -263,8 +298,9 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
   an image property. A picker named anywhere deeper is not one. Given a
   screen write, then for each placement whose config has a value other than
   `null` for an image property, the value is an `ImageAsset`, or the write is
-  `invalid` at `/config/placements/<i>/config/<property>`. This is beside
-  the manifest's own schema. A write does not check that the asset exists,
+  `invalid` at `/config/placements/<i>/config/<property>`. A value whose
+  `fit` is `null` is not one (AC-2). This is beside the manifest's own
+  schema. A write does not check that the asset exists,
   nor any size: it is a draft, and a deleted asset must not block other
   edits.
 
@@ -291,6 +327,13 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
   storage fails, `unavailable`; in each the applied screen and its frames are
   as before. `GET .../applied` returns the config as written. A screen with
   no image applies as today, with storage off too.
+
+  Every transaction that writes a board's applied screen takes the board's
+  row before any screen's row: an apply, a release, and the delete of a
+  screen, which clears the applied screen through its foreign key. So given
+  the applied screen is applied again while it is deleted, then each request
+  gets an answer that spec 217 gives that route, as if one had run wholly
+  before the other, and neither gets `internal`.
 
 **The relay**
 
@@ -327,7 +370,11 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
   names the board, the asset name and the result, and the config push is sent
   all the same; the asset is sent again with the next push that needs it, on
   a later apply or connection. A result for a name this connection was not
-  sent is ignored. Given a hello without `assets`, then no asset message is
+  sent is ignored. A result may come before the asset's last chunk, since a
+  board may refuse at the begin. Given such a result is not `stored`, then
+  the relay may finish or abandon the asset's chunks, and in both cases the
+  name is not held afterwards, a newer apply in between included. Given a
+  hello without `assets`, then no asset message is
   ever sent on that connection, the frames on it are in today's order, and
   the config push still carries the resolved config. No log line holds an
   asset's bytes or the name its owner gave it.
@@ -337,9 +384,10 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
 - AC-19. **A released board's assets go.** Given a factory reset from the web
   (spec 232 AC-10) or a delete-account (spec 232 AC-12), then the same
   transaction removes the board's uploads and applied frames, and after the
-  commit their files are deleted (AC-7). With storage working, none of them
-  is in storage when the request is answered. With storage failing, the
-  release still succeeds and the sweep deletes them.
+  commit their files are deleted (AC-7). With storage answering in time, none
+  of them is in storage when the request is answered. With storage failing or
+  slow, the release still succeeds within AC-7's bound, the board's
+  `factory_reset` is not held back by it, and the sweep deletes them.
 
 - AC-20. **The API's types and codes.** `panelator_wire::api` gains `Asset`
   (`id`, `name`, `width`, `height`, `frames`, `delays_ms` as in AC-2,
@@ -363,23 +411,41 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
 
 - AC-22. **Tested where it is built.** By `cargo nextest run`, with no
   network beyond loopback and images made by the tests:
-  - wire: AC-1 to AC-4, the exact bytes of a chunk among them;
+  - wire: AC-1 to AC-4, the exact bytes of a chunk among them; an
+    `ImageAsset` whose `fit` is `null` refused;
   - workers: AC-9 with one file per rule, a header that claims a huge picture
-    and a gif cut short included; each fit of AC-11 with expected pixels, for
-    a picture that grows, one that shrinks and one 8192 by 1; each delay rule;
-    AC-13's two limits, with jobs the test holds open;
+    and a gif cut short included, and with them a PNG whose last CRC is
+    wrong, a JPEG cut inside a scan with an end marker put after the cut, and
+    a gif of a small picture with a frame that reaches outside it; a gif
+    whose second frame covers part of the picture, with its disposal applied;
+    each fit of AC-11 with expected pixels, each for a picture that grows and
+    for one of several colours that shrinks, so that the wrong filter gives
+    other bytes, and one 8192 by 1; each delay rule; AC-13's two limits, with
+    jobs the test holds open;
   - assets: one set of tests over both stores, S3 being a loopback server of
     the test's that keeps objects in memory and checks that each request is
-    signed;
+    signed; for the filesystem store, a write cut short and then the delete
+    of its key, after which the directory holds no file;
   - screens: AC-7's lists after an asset, a board and an account are deleted,
     and after a write that never finished; the library limits with two
-    uploads at once;
+    uploads at once; an apply and the delete of the applied screen at once,
+    neither failing with a deadlock (AC-15);
   - relay, with a store of the test's: each case of AC-16 with the frames in
     order, a drop before and after; AC-17's interleaving, a newer apply that
     keeps and one that abandons the asset, a failed read; AC-18, with a hello
-    that has no `assets` giving exactly today's frames;
-  - server: each route and code of AC-8, AC-10, AC-12, AC-14 and AC-15; an
-    upload refused before its body is read; and the whole path: upload a gif,
+    that has no `assets` giving exactly today's frames, and with a refusal
+    that comes in the middle of an asset and a newer apply after it, the
+    asset then sent again with the next push that needs it;
+  - server: each route and code of AC-8, AC-10, AC-12, AC-14 and AC-15; each
+    new route asked, by a second account and for a second board, for a board
+    and an asset that are not its own, `not_found` each time; an upload
+    refused before its body is read, one to another account's board among
+    them; a screen write whose `fit` is `null`; AC-7's rules with a store of
+    the test's: a recording transaction whose commit succeeds and reports an
+    error, the files kept; a request whose deletes hang, answered within its
+    bound and after the relay was told; a sweep in which the first due keys
+    hang and a later one is still deleted; AC-12 with applied frames that
+    cannot be read; and the whole path: upload a gif,
     apply, the board receives frames whose SHA-256 matches and equal AC-12's
     bytes, then the config; it reconnects holding them and gets only the
     config; the placement is resized and applied, the new frames come and the
@@ -410,7 +476,8 @@ the implementation PR gets the security review. No other path here is.
   `backend/crates/wire/tests/round_trip.rs` (the new schemas).
 - `backend/crates/workers/` and `backend/crates/assets/`: new (AC-5).
 - `backend/crates/screens/`: a new migration, the queries of AC-7 to AC-10
-  and AC-15, and the tests `backend/crates/screens/tests/store.rs`,
+  and AC-15, the delete of a screen in `backend/crates/screens/src/lib.rs`,
+  which takes the board's row first (AC-15), and the tests `backend/crates/screens/tests/store.rs`,
   `backend/crates/screens/tests/identity.rs` and
   `backend/crates/screens/tests/accounts.rs`, whose hello, apply, release and
   sweep results change shape. `backend/.sqlx/`: the query data.
@@ -466,6 +533,45 @@ The tests that assert 415 and 413 on the JSON routes stay true and stay.
 - **`x-picker` is an annotation.** JSON Schema ignores a keyword it does not
   know, so a manifest stays a valid schema. `web-assets-and-pickers` can use
   the same keyword for `font` and `color`.
+
+- **What the revision added (2026-12-22).** Two implementations of this spec
+  (pull requests #1433 and #1477) were each reviewed, and both reviews found
+  faults where the spec said too little. The revision states the rule each
+  finding asked for, so that the next build starts from it:
+  - AC-2 and AC-14: a `fit` of `null` was accepted;
+  - AC-5 and AC-9: "decodes to its end" was built as a search for an end
+    marker, and a gif frame larger than the gif's picture was decoded whole.
+    The check needs a strict JPEG decode and a CRC, which the `image` crate
+    does not offer by itself, so AC-5 allows the crates under it;
+  - AC-6 and AC-7: a write cut short left a temporary file no key named; a
+    failed commit deleted files the database had recorded; a request waited
+    on every due key of the instance before it told the relay; and a sweep
+    never got past keys that hang;
+  - AC-12: frames that were still applied and could not be read were made
+    anew, which hid that the relay could not read them either;
+  - AC-15: the apply took the board's row first and the delete of a screen
+    the screen's, so the two could deadlock and answer `internal`. Both
+    implementations had this fault;
+  - AC-18: a refusal that came before the last chunk was forgotten when a
+    newer apply came;
+  - AC-19: "storage working" did not say what a slow store means for a
+    request that must not wait on it;
+  - AC-22: the tests that would have caught each of these.
+- **The failed `hil` runs were not this spec's.** `hil` runs on every change
+  under the relay crate and on every change of the backend's lock file, so
+  this spec's build cannot avoid it. Its failures on both pull requests were
+  the test `portal-screen` (once `reset-button`) missing the board's reset
+  line, which also fails on `main` and on other pull requests (issue #1466),
+  and once a runner that had no disk space left (issue #1385). Nothing in
+  the spec causes them, and nothing in it changes for them.
+- **AC-13 bounds decoding, not the memory of requests that wait.** A waiting
+  upload holds its body, at most 10485760 bytes for at most 30 seconds. A
+  frames request or an apply that reads the stored file only once it has its
+  turn is better and is not required here.
+- **No Python bytecode is committed.** The directory of the firmware's
+  scripts has no ignore rule for the cache directory that running the
+  generator's test writes. The first implementation committed it and the
+  scope check refused the files. The implementation commits none of it.
 
 ## 6. Verification
 
