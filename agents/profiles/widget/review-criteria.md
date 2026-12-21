@@ -30,7 +30,13 @@ what you can read, and name what you could not judge in `declined_to_judge`.
 7. Tests: each acceptance criterion has a test, and the golden tests fail
    rather than skip when the modules are not built.
 8. The PR edits nothing outside the plan's file scope (lockfiles and
-   `schemas/` excepted) and changes nothing under the spec's `design/`.
+   `schemas/` excepted) and changes nothing under the spec's own
+   `design/`. It changes a file under another spec's `design/` only when
+   the spec names that file, or when the plan lists it for a type-only
+   fix that the design type check needs (spec 298); in both cases no PNG
+   there changes, and every render there still shows what its story
+   draws. A change to what a design on `main` draws is a new spec with
+   its own `design/`, made by the design stage (ADR 0037).
 
 Judge only against these criteria and the spec's acceptance criteria. Every
 finding cites the criterion, the widget or scene, and the file and line.

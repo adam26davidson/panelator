@@ -6,6 +6,10 @@ tests. You have no shell and render nothing; a screenshot or a measurement
 the PR description claims is a claim, not evidence. Judge from what you
 can read, and name what you could not judge in `declined_to_judge`.
 
+When the spec's design revises one already on `main`, read the two
+together: the spec's own `design/` governs what it draws, and everything
+it does not draw, tokens included, is as the earlier design has it.
+
 1. The implementation matches the design's renders at all three
    viewports: `mobile` 390x844, `tablet` 820x1180, `desktop` 1440x900.
    For every named screen and state, the components, their arrangement
@@ -22,8 +26,9 @@ can read, and name what you could not judge in `declined_to_judge`.
    using the design's tokens; a token pair the design already passed is
    not re-measured, a colour outside the set is checked.
 5. The design's tokens are used throughout: the package's stylesheet
-   carries the token set of `design/tokens.html` (or the base
-   `tools/design-stage/src/tokens.css` when the design added none) as the
+   carries the token set of `design/tokens.html`, with that of the
+   design it revises when it revises one (or the base
+   `tools/design-stage/src/tokens.css` when neither added any), as the
    same custom properties, and no component uses a literal colour, size,
    radius or breakpoint outside it.
 6. The navigation, transitions and interaction notes of `design/flow.md`
@@ -33,8 +38,13 @@ can read, and name what you could not judge in `declined_to_judge`.
    `pnpm-workspace.yaml`; a dependency outside the catalog is named in the
    spec's Interfaces section.
 8. The PR edits nothing outside the plan's file scope (lockfiles and
-   `schemas/` excepted) and changes nothing under the spec's `design/`: a
-   UI or UX change is a design PR.
+   `schemas/` excepted) and changes nothing under the spec's own
+   `design/`. It changes a file under another spec's `design/` only when
+   the spec names that file, or when the plan lists it for a type-only
+   fix that the design type check needs (spec 298); in both cases no PNG
+   there changes, and every render there still shows what its story
+   draws. A change to what a design on `main` draws is a new spec with
+   its own `design/`, made by the design stage (ADR 0037).
 
 Judge only against these criteria and the spec's acceptance criteria.
 Every finding cites the criterion, the screen and state, the viewport
