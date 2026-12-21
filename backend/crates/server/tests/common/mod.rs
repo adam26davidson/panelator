@@ -188,7 +188,15 @@ pub async fn start_storing(
     allowed: &[&str],
     files: Option<Arc<dyn AssetStore>>,
 ) -> Backend {
-    start_full(pool, catalogue, allowed, RelayConfig::default(), None, files).await
+    start_full(
+        pool,
+        catalogue,
+        allowed,
+        RelayConfig::default(),
+        None,
+        files,
+    )
+    .await
 }
 
 async fn start_full(

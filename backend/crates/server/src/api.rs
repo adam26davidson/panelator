@@ -370,9 +370,9 @@ async fn apply(
             .apply(&apply, &current.config, &images, problems)
             .await?
     };
-    // The frames the screen no longer names.
-    st.assets.delete_due().await;
     let pushed = st.relay.notify_applied(&row.public_key);
+    // Notify before awaiting storage, then clean only this board's obsolete frames.
+    st.assets.delete_boards(&[board]).await;
     tracing::info!(board = %row.id, %screen, revision = request.revision, pushed, "screen applied");
     Ok(json(
         StatusCode::OK,
@@ -473,14 +473,25 @@ async fn factory_reset(
     Path(board): Path<String>,
 ) -> ApiResult<Response> {
     let board = id(&board)?;
-    let key = st.store.release(account, board).await?;
-    let sent = st.relay.release(&key);
-    st.assets.delete_due().await;
-    if sent && let Err(e) = st.store.reset_sent(&key).await {
-        tracing::warn!(%board, "recording a reset failed: {e}");
-    }
-    tracing::info!(%board, sent, "board released");
-    Ok(json(StatusCode::OK, &FactoryResetResult { sent }))
+    // Finish the committed release and reset bookkeeping even if the request disappears.
+    tokio::spawn(async move {
+        let key = st.store.release(account, board).await?;
+        let sent = st.relay.release(&key);
+        if sent && let Err(e) = st.store.reset_sent(&key).await {
+            tracing::warn!(%board, "recording a reset failed: {e}");
+        }
+        st.assets.delete_boards(&[board]).await;
+        tracing::info!(%board, sent, "board released");
+        Ok(json(StatusCode::OK, &FactoryResetResult { sent }))
+    })
+    .await
+    .map_err(|_| {
+        Failure::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+            "release interrupted",
+        )
+    })?
 }
 
 /// `GET /api/v0/boards/{board}/reports` (spec 348 AC-7).

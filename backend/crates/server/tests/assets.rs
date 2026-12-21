@@ -530,6 +530,70 @@ async fn storage_that_fails_changes_nothing(pool: PgPool) {
     rig.backend.stop().await;
 }
 
+/// Deletions can hang, without delaying a board's reset or losing the durable trash entry.
+#[derive(Debug)]
+struct SlowDelete(
+    FileStore,
+    Arc<tokio::sync::Semaphore>,
+    Arc<tokio::sync::Notify>,
+);
+
+#[async_trait::async_trait]
+impl AssetStore for SlowDelete {
+    async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        self.0.put(key, bytes).await
+    }
+    async fn read(&self, key: &str, range: Range<u64>) -> Result<Vec<u8>, StoreError> {
+        self.0.read(key, range).await
+    }
+    async fn delete(&self, key: &str) -> Result<(), StoreError> {
+        self.2.notify_one();
+        let _permit = self.1.acquire().await.unwrap();
+        self.0.delete(key).await
+    }
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn account_reset_precedes_slow_cleanup_and_survives_http_cancellation(pool: PgPool) {
+    let dir = catalogue();
+    let files = tempfile::tempdir().unwrap();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let deleting = Arc::new(tokio::sync::Notify::new());
+    let store = SlowDelete(
+        FileStore::new(files.path()).unwrap(),
+        gate.clone(),
+        deleting.clone(),
+    );
+    let backend = start_storing(pool.clone(), Some(dir.path()), &[], Some(Arc::new(store))).await;
+    let mut rig = rig_of(backend, pool.clone()).await;
+    rig.uploaded(png()).await;
+    let addr = rig.addr();
+    let request =
+        tokio::spawn(async move { request(addr, "DELETE", "/api/v0/account", &[], None).await });
+    tokio::time::timeout(WAIT, deleting.notified())
+        .await
+        .unwrap();
+    // Cleanup is now blocked, but every board has already been told to reset.
+    let reset = next_message(&mut rig.board.ws, Duration::from_secs(1)).await;
+    assert!(matches!(reset, Some(BackendMessage::FactoryReset)));
+    request.abort();
+    let _ = request.await;
+    let sent: bool =
+        sqlx::query_scalar("SELECT reset_sent_at IS NOT NULL FROM released_keys LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(sent);
+    // Let the bounded cleanup timeout leave the key recoverable by the hourly sweep.
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    let due = rig.backend.store.due_keys().await.unwrap();
+    assert_eq!(due.len(), 1);
+    gate.add_permits(8);
+    rig.backend.assets.delete_due().await;
+    assert!(rig.backend.store.due_keys().await.unwrap().is_empty());
+    rig.backend.stop().await;
+}
+
 #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
 async fn a_full_library_is_refused(pool: PgPool) {
     let (rig, _dir) = rig(pool).await;

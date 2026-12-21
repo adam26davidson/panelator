@@ -3,6 +3,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::{StreamExt, stream};
 
 use axum::body::Body;
 use axum::extract::State;
@@ -86,22 +89,52 @@ impl Assets {
             Ok(keys) => keys,
             Err(e) => return tracing::warn!("reading the files to delete failed: {e}"),
         };
-        for key in keys {
-            if let Err(e) = files.delete(&key).await {
-                tracing::warn!("deleting a file failed: {e}");
-            } else if let Err(e) = self.db.unlist_key(&key).await {
-                tracing::warn!("removing a deleted file from the list failed: {e}");
-            }
+        self.delete_keys(files.as_ref(), keys).await;
+    }
+
+    /// A request only cleans its boards, never waits for the instance's unrelated backlog.
+    pub(crate) async fn delete_boards(&self, boards: &[Uuid]) {
+        let Some(files) = &self.files else { return };
+        match self.db.due_board_keys(boards).await {
+            Ok(keys) => self.delete_keys(files.as_ref(), keys).await,
+            Err(e) => tracing::warn!("reading the board's files to delete failed: {e}"),
         }
     }
 
-    /// Deletes files written for something that was not recorded.
+    async fn delete_keys(&self, files: &dyn AssetStore, keys: Vec<String>) {
+        let cleanup = stream::iter(keys).for_each_concurrent(8, |key| async move {
+            let deletion = async {
+                // Hold the row lock until the object is deleted and acknowledged. A recorder
+                // cannot take this reservation off the list while deletion is in flight.
+                let Some(claim) = self.db.claim_trash(&key).await? else {
+                    return Ok(());
+                };
+                if let Err(e) = files.delete(claim.key()).await {
+                    tracing::warn!("deleting a file failed: {e}");
+                    return Ok(());
+                }
+                claim.acknowledge().await
+            };
+            match tokio::time::timeout(Duration::from_secs(2), deletion).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => tracing::warn!("asset cleanup failed: {e}"),
+                Err(_) => tracing::warn!("asset cleanup timed out; the key stays queued"),
+            }
+        });
+        if tokio::time::timeout(Duration::from_secs(5), cleanup)
+            .await
+            .is_err()
+        {
+            tracing::warn!("asset cleanup deferred to the sweep");
+        }
+    }
+
+    /// After an ambiguous recording error, only the database can authorize deleting files.
     async fn discard(&self, keys: &[String]) {
         let Some(files) = &self.files else { return };
-        for key in keys {
-            if files.delete(key).await.is_ok() {
-                let _ = self.db.unlist_key(key).await;
-            }
+        match self.db.expedite_keys(keys).await {
+            Ok(()) => self.delete_keys(files.as_ref(), keys.to_vec()).await,
+            Err(e) => tracing::warn!("expediting unused files failed; left for the sweep: {e}"),
         }
     }
 
@@ -135,10 +168,62 @@ impl Assets {
             .await
             .map_err(|e| e.to_string())?
             .ok_or("no such frames")?;
+        let end = offset
+            .checked_add(u64::try_from(len).map_err(|_| "invalid range")?)
+            .filter(|end| *end <= u64::from(row.bytes))
+            .ok_or("invalid range")?;
         files
-            .read(&row.key, offset..offset + len as u64)
+            .read(&row.key, offset..end)
             .await
             .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+
+    #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+    async fn an_ambiguous_recording_error_cannot_delete_a_committed_file(pool: sqlx::PgPool) {
+        let db = Store::from_pool(pool);
+        let now = OffsetDateTime::now_utc();
+        let account = db
+            .sign_in_identity("google", "test", Some("a@x.y"), now, &[1; 32], now)
+            .await
+            .unwrap()
+            .unwrap();
+        let panel = Panel {
+            width: 64,
+            height: 32,
+        };
+        let key = [4; 65];
+        db.hello(&key, "1", &panel).await.unwrap();
+        let board = db.claim(account.id, &key, "b").await.unwrap().id;
+        let dir = tempfile::tempdir().unwrap();
+        let files = Arc::new(panelator_assets::FileStore::new(dir.path()).unwrap());
+        let assets = Assets::new(db.clone(), Some(files.clone()), Workers::default());
+        let committed = assets.write(board, vec![1, 2, 3]).await.unwrap();
+        db.add_asset(&NewAsset {
+            board,
+            name: "image".into(),
+            width: 1,
+            height: 1,
+            frames: 1,
+            delays_ms: Vec::new(),
+            file_bytes: 3,
+            key: committed.clone(),
+        })
+        .await
+        .unwrap();
+        let unfinished = assets.write(board, vec![9]).await.unwrap();
+        // Model the caller seeing an error after the database committed: discard has no
+        // knowledge of the outcome and must defer to the durable reservation.
+        assets
+            .discard(&[committed.clone(), unfinished.clone()])
+            .await;
+        assert_eq!(files.read(&committed, 0..3).await.unwrap(), [1, 2, 3]);
+        assert!(files.read(&unfinished, 0..1).await.is_err());
+        assert!(db.due_keys().await.unwrap().is_empty());
     }
 }
 
@@ -239,7 +324,7 @@ pub(crate) async fn upload(
         .await;
     match added {
         Ok(row) => {
-            st.assets.delete_due().await;
+            st.assets.delete_boards(&[board]).await;
             Ok(json(StatusCode::CREATED, &asset_body(row)))
         }
         Err(e) => {
@@ -279,7 +364,7 @@ pub(crate) async fn delete(
 ) -> ApiResult<Response> {
     let board = st.store.board(account, id(&board)?).await?.id;
     st.store.delete_asset(board, id(&asset)?).await?;
-    st.assets.delete_due().await;
+    st.assets.delete_boards(&[board]).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

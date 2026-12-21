@@ -187,21 +187,33 @@ impl AccountStore for ServerStore {
     }
 
     async fn delete_account(&self, id: Uuid) -> StoreResult<bool> {
-        let keys = self.0.delete_account(id).await.map_err(|e| failure(&e))?;
-        let Some(keys) = keys else {
-            return Ok(false);
-        };
-        self.2.delete_due().await;
-        // After the commit: each connected board is sent `factory_reset` and closed; the others
-        // get it when they next connect.
-        for key in keys {
-            if self.1.release(&key)
-                && let Err(e) = self.0.reset_sent(&key).await
-            {
-                tracing::warn!("recording a reset failed: {e}");
+        // Own the committed mutation through notification and bookkeeping even if HTTP is
+        // cancelled. No storage I/O may delay notification of any of the released boards.
+        let this = self.clone();
+        tokio::spawn(async move {
+            let deleted = this
+                .0
+                .delete_account_with_assets(id)
+                .await
+                .map_err(|e| failure(&e))?;
+            let Some(deleted) = deleted else {
+                return Ok(false);
+            };
+            let sent: Vec<_> = deleted
+                .keys
+                .iter()
+                .filter(|key| this.1.release(key))
+                .collect();
+            for key in sent {
+                if let Err(e) = this.0.reset_sent(key).await {
+                    tracing::warn!("recording a reset failed: {e}");
+                }
             }
-        }
-        Ok(true)
+            this.2.delete_boards(&deleted.boards).await;
+            Ok(true)
+        })
+        .await
+        .unwrap_or(Err(StoreFailure::Other))
     }
 }
 
