@@ -298,7 +298,7 @@ impl AssetBegin {
             "/frames",
             i64::from(self.frames),
             1,
-            MAX_ASSET_FRAMES as i64,
+            i64::try_from(MAX_ASSET_FRAMES).unwrap_or(i64::MAX),
         );
         let product = u64::from(self.width) * u64::from(self.height) * 3 * u64::from(self.frames);
         if u64::from(self.bytes) != product || product > MAX_ASSET_BYTES as u64 {
@@ -1169,6 +1169,7 @@ pub fn decode_board_message(bytes: &[u8]) -> Result<BoardMessage, DecodeError> {
 ///
 /// # Errors
 /// A [`DecodeError`] of the kind spec 210 AC-6 names.
+#[allow(clippy::too_many_lines)] // one arm per message
 pub fn decode_backend_message(bytes: &[u8]) -> Result<BackendMessage, DecodeError> {
     let value = item(bytes)?;
     let mut f = Fields::of("", &value)?;
