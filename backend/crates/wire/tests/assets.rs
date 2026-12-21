@@ -96,3 +96,17 @@ fn a_hello_lists_at_most_64_assets() {
     assert_eq!(hello(1, 0), "limit");
     assert_eq!(hello(1, 3_000_001), "limit");
 }
+
+#[test]
+fn an_explicit_null_fit_is_refused() {
+    use panelator_wire::ImageAsset;
+    let id = "6f1c1c2e-5a0b-4f0e-9d52-0c7a4f7f2b11";
+    let absent: ImageAsset = serde_json::from_str(&format!(r#"{{"asset":"{id}"}}"#)).unwrap();
+    assert_eq!(absent.fit, None);
+    let cover: ImageAsset =
+        serde_json::from_str(&format!(r#"{{"asset":"{id}","fit":"cover"}}"#)).unwrap();
+    assert!(cover.fit.is_some());
+    assert!(
+        serde_json::from_str::<ImageAsset>(&format!(r#"{{"asset":"{id}","fit":null}}"#)).is_err()
+    );
+}

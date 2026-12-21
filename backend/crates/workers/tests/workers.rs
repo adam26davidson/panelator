@@ -273,3 +273,39 @@ async fn a_long_wait_is_busy_and_a_gone_caller_keeps_the_place() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(workers.run(1, || ()).await, Ok(()));
 }
+
+#[test]
+fn a_damaged_tail_or_a_premature_end_is_refused() {
+    // The decoder stops after the pixels, so the checks must read the chunks after them.
+    let mut tail = png(solid(40, 40, [1, 2, 3]));
+    let last = tail.len() - 1;
+    tail[last] ^= 0xff;
+    refused(&tail, "to its end");
+    let mut middle = png(solid(40, 40, [1, 2, 3]));
+    middle[40] ^= 0x01;
+    refused(&middle, "to its end");
+    // A scan cut short that still ends with an end-of-image marker.
+    let noise = RgbImage::from_fn(96, 96, |x, y| {
+        Rgb([
+            (x * 37 + y * 11).to_le_bytes()[0],
+            (x * y).to_le_bytes()[0],
+            (x ^ y).to_le_bytes()[0],
+        ])
+    });
+    let jpeg = file(noise.into(), ImageFormat::Jpeg);
+    inspect(&jpeg).expect("the whole file is accepted");
+    let mut cut = jpeg[..jpeg.len() / 2].to_vec();
+    cut.extend([0xff, 0xd9]);
+    refused(&cut, "to its end");
+}
+
+#[test]
+fn a_gif_frame_outside_a_small_picture_is_refused_before_it_is_decoded() {
+    let mut data = gif(1, 1, &[100]);
+    let at = data
+        .windows(9)
+        .position(|w| w == [0x2c, 0, 0, 0, 0, 1, 0, 1, 0])
+        .expect("an image descriptor");
+    data[at + 5..at + 9].copy_from_slice(&[0x89, 0x13, 0x88, 0x13]);
+    refused(&data, "within its 1 by 1 picture");
+}

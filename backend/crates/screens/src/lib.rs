@@ -683,16 +683,24 @@ impl Store {
     /// # Errors
     /// [`StoreError::NotFound`], or the database's failure.
     pub async fn delete_screen(&self, board: Uuid, screen: Uuid) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        // The board's row first, as every writer does: deleting the applied screen sets the
+        // board's reference to it null, so a screen-first order could deadlock with an apply.
+        sqlx::query_scalar!("SELECT id FROM boards WHERE id = $1 FOR UPDATE", board)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(StoreError::NotFound)?;
         let done = sqlx::query!(
             "DELETE FROM screens WHERE id = $1 AND board_id = $2",
             screen,
             board
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
         if done.rows_affected() == 0 {
             return Err(StoreError::NotFound);
         }
+        tx.commit().await?;
         Ok(())
     }
 

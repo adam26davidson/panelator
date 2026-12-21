@@ -35,6 +35,8 @@ pub struct Assets {
     db: Store,
     files: Option<Arc<dyn AssetStore>>,
     workers: Workers,
+    /// How long the sweep gives one key, the wait for a database connection included.
+    sweep_key: Duration,
 }
 
 fn unavailable(message: &str) -> Failure {
@@ -67,12 +69,22 @@ fn frame_bytes(width: u16, height: u16, frames: u16) -> u64 {
     u64::from(width) * u64::from(height) * 3 * u64::from(frames)
 }
 
+/// How long a request waits for its own files' deletion.
+const REQUEST_CLEANUP: Duration = Duration::from_secs(5);
+/// How long a request gives one key.
+const REQUEST_KEY: Duration = Duration::from_secs(2);
+
 impl Assets {
     /// Assets over `db`, stored in `files`; without a store, uploads and frames answer
     /// `unavailable`.
     #[must_use]
     pub fn new(db: Store, files: Option<Arc<dyn AssetStore>>, workers: Workers) -> Self {
-        Self { db, files, workers }
+        Self {
+            db,
+            files,
+            workers,
+            sweep_key: Duration::from_secs(10),
+        }
     }
 
     fn files(&self) -> ApiResult<&dyn AssetStore> {
@@ -83,25 +95,39 @@ impl Assets {
 
     /// Deletes the files that are due and their entries. One that fails stays listed, for the
     /// hourly sweep; no failure reaches the caller (AC-7).
+    ///
+    /// This is the background sweep's cleanup: it works through the whole backlog, each key
+    /// bounded on its own, so a prefix of hanging keys cannot starve the ones after it.
     pub async fn delete_due(&self) {
         let Some(files) = &self.files else { return };
         let keys = match self.db.due_keys().await {
             Ok(keys) => keys,
             Err(e) => return tracing::warn!("reading the files to delete failed: {e}"),
         };
-        self.delete_keys(files.as_ref(), keys).await;
+        self.delete_keys(files.as_ref(), keys, self.sweep_key, None)
+            .await;
     }
 
     /// A request only cleans its boards, never waits for the instance's unrelated backlog.
     pub(crate) async fn delete_boards(&self, boards: &[Uuid]) {
         let Some(files) = &self.files else { return };
         match self.db.due_board_keys(boards).await {
-            Ok(keys) => self.delete_keys(files.as_ref(), keys).await,
+            Ok(keys) => {
+                self.delete_keys(files.as_ref(), keys, REQUEST_KEY, Some(REQUEST_CLEANUP))
+                    .await;
+            }
             Err(e) => tracing::warn!("reading the board's files to delete failed: {e}"),
         }
     }
 
-    async fn delete_keys(&self, files: &dyn AssetStore, keys: Vec<String>) {
+    /// Deletes `keys`; a request passes a total bound, the sweep none.
+    async fn delete_keys(
+        &self,
+        files: &dyn AssetStore,
+        keys: Vec<String>,
+        per_key: Duration,
+        total: Option<Duration>,
+    ) {
         let cleanup = stream::iter(keys).for_each_concurrent(8, |key| async move {
             let deletion = async {
                 // Hold the row lock until the object is deleted and acknowledged. A recorder
@@ -115,16 +141,16 @@ impl Assets {
                 }
                 claim.acknowledge().await
             };
-            match tokio::time::timeout(Duration::from_secs(2), deletion).await {
+            match tokio::time::timeout(per_key, deletion).await {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => tracing::warn!("asset cleanup failed: {e}"),
                 Err(_) => tracing::warn!("asset cleanup timed out; the key stays queued"),
             }
         });
-        if tokio::time::timeout(Duration::from_secs(5), cleanup)
-            .await
-            .is_err()
-        {
+        let Some(total) = total else {
+            return cleanup.await;
+        };
+        if tokio::time::timeout(total, cleanup).await.is_err() {
             tracing::warn!("asset cleanup deferred to the sweep");
         }
     }
@@ -133,7 +159,15 @@ impl Assets {
     async fn discard(&self, keys: &[String]) {
         let Some(files) = &self.files else { return };
         match self.db.expedite_keys(keys).await {
-            Ok(()) => self.delete_keys(files.as_ref(), keys.to_vec()).await,
+            Ok(()) => {
+                self.delete_keys(
+                    files.as_ref(),
+                    keys.to_vec(),
+                    REQUEST_KEY,
+                    Some(REQUEST_CLEANUP),
+                )
+                .await;
+            }
             Err(e) => tracing::warn!("expediting unused files failed; left for the sweep: {e}"),
         }
     }
@@ -373,8 +407,24 @@ pub(crate) async fn frames(
     let name = frames_name(&row.id.to_string(), width, height, fit);
     let applied = st.store.applied_frames(board).await?;
     let stored = match applied.iter().find(|f| f.name == name) {
-        // Frames dropped meanwhile are made again.
-        Some(f) => files.read(&f.key, 0..len).await.ok(),
+        Some(f) => match files.read(&f.key, 0..len).await {
+            Ok(bytes) => Some(bytes),
+            Err(e) => {
+                // Frames a newer apply dropped meanwhile are made again; frames still applied
+                // that cannot be read are a storage failure, as the relay sees them.
+                let again = st.store.applied_frames(board).await?;
+                match again.iter().find(|f| f.name == name) {
+                    None => None,
+                    Some(now) if now.key != f.key => Some(
+                        files
+                            .read(&now.key, 0..len)
+                            .await
+                            .map_err(|e| storage_failed(&e))?,
+                    ),
+                    Some(_) => return Err(storage_failed(&e)),
+                }
+            }
+        },
         None => None,
     };
     let bytes = if let Some(bytes) = stored {

@@ -622,3 +622,148 @@ async fn without_storage(pool: PgPool) {
     assert_eq!(rig.apply(&screen).await.status, 200);
     rig.backend.stop().await;
 }
+
+/// A second account with a board of its own: its cookie and the board's id.
+async fn stranger(rig: &Rig) -> (String, String) {
+    let cookie = rig.backend.sign_in("stranger@example.com").await;
+    let (mut other, code) = common::unclaimed(rig.addr(), &rig.backend.relay, 64, 32).await;
+    let claim = request_as(
+        rig.addr(),
+        "POST",
+        "/api/v0/boards/claim",
+        &[("cookie", &cookie)],
+        Some(serde_json::to_vec(&json!({ "code": code, "name": "theirs" })).unwrap()),
+    )
+    .await;
+    assert_eq!(claim.status, 201, "{}", claim.body);
+    assert!(matches!(
+        next_message(&mut other.ws, WAIT).await,
+        Some(BackendMessage::Claimed(_))
+    ));
+    let list = request_as(
+        rig.addr(),
+        "GET",
+        "/api/v0/boards",
+        &[("cookie", &cookie)],
+        None,
+    )
+    .await;
+    let id = list.body["boards"][0]["id"].as_str().unwrap().to_owned();
+    // Keep the board's connection open for the length of the test.
+    std::mem::forget(other);
+    (cookie, id)
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn another_accounts_boards_and_assets_are_not_found_on_every_route(pool: PgPool) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (rig, _dir) = rig(pool).await;
+    let a = rig.addr();
+    let asset = rig.uploaded(gif(2)).await;
+    let (cookie, theirs) = stranger(&rig).await;
+    let as_them =
+        |method: &'static str, path: String, kind: &'static str, body: Option<Vec<u8>>| {
+            let cookie = cookie.clone();
+            async move {
+                request_as(
+                    a,
+                    method,
+                    &path,
+                    &[("cookie", &cookie), ("content-type", kind)],
+                    body,
+                )
+                .await
+            }
+        };
+    // Another account's board: every route.
+    let mine = rig.path("");
+    for (method, path, body) in [
+        ("GET", format!("{mine}/assets"), None),
+        ("POST", format!("{mine}/assets?name=x"), Some(png())),
+        ("DELETE", format!("{mine}/assets/{asset}"), None),
+        (
+            "GET",
+            format!("{mine}/assets/{asset}/frames?width=4&height=4"),
+            None,
+        ),
+    ] {
+        let kind = if body.is_some() {
+            "image/png"
+        } else {
+            "application/json"
+        };
+        let answer = as_them(method, path.clone(), kind, body).await;
+        assert_eq!(error(&answer), (404, "not_found"), "{method} {path}");
+    }
+    // Its own board with the other board's asset.
+    let own = format!("/api/v0/boards/{theirs}");
+    for (method, path) in [
+        ("DELETE", format!("{own}/assets/{asset}")),
+        (
+            "GET",
+            format!("{own}/assets/{asset}/frames?width=4&height=4"),
+        ),
+    ] {
+        let answer = as_them(method, path.clone(), "application/json", None).await;
+        assert_eq!(error(&answer), (404, "not_found"), "{method} {path}");
+    }
+    assert_eq!(
+        as_them("GET", format!("{own}/assets"), "application/json", None)
+            .await
+            .body["assets"],
+        json!([])
+    );
+    // Nothing of the owner's changed.
+    assert_eq!(
+        rig.get("/assets").await.body["assets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(rig.files(), 1);
+
+    // An upload to a board of another account is refused before its body is read.
+    let mut tcp = tokio::net::TcpStream::connect(a).await.unwrap();
+    let head = format!(
+        "POST {mine}/assets?name=x HTTP/1.1\r\nhost: {a}\r\ncookie: {cookie}\r\n\
+         content-type: image/png\r\ncontent-length: 10000000\r\n\r\n"
+    );
+    tcp.write_all(head.as_bytes()).await.unwrap();
+    let mut answer = [0; 64];
+    let n = tokio::time::timeout(WAIT, tcp.read(&mut answer))
+        .await
+        .expect("an answer without the body")
+        .unwrap();
+    assert!(String::from_utf8_lossy(&answer[..n]).contains("404"));
+    rig.backend.stop().await;
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn applied_frames_that_cannot_be_read_are_a_storage_failure(pool: PgPool) {
+    let (rig, _dir) = rig(pool).await;
+    let asset = rig.uploaded(gif(2)).await;
+    let screen = rig.screen("s", &[(4, 4, image(&asset))]).await;
+    assert_eq!(rig.apply(&screen).await.status, 200);
+    let query = "/frames?width=4&height=4&fit=cover";
+    let path = format!("/assets/{asset}{query}");
+    assert_eq!(rig.get(&path).await.status, 200);
+    let board = rig.id.parse().unwrap();
+    let applied = rig.backend.store.applied_frames(board).await.unwrap();
+    assert_eq!(applied.len(), 1);
+    let file = rig
+        .backend
+        .asset_dir
+        .as_ref()
+        .unwrap()
+        .path()
+        .join(&applied[0].key);
+    std::fs::remove_file(file).unwrap();
+    // The frames are still applied, so the failure is reported, not made again.
+    let failed = rig.get(&path).await;
+    assert_eq!(error(&failed), (503, "unavailable"), "{}", failed.body);
+    // An unapplied size is still made for the request.
+    let other = format!("/assets/{asset}/frames?width=2&height=2");
+    assert_eq!(rig.get(&other).await.status, 200);
+    rig.backend.stop().await;
+}

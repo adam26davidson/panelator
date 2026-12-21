@@ -108,8 +108,18 @@ pub struct ImageAsset {
     ))]
     pub asset: String,
     /// How it is fitted; absent means `contain`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "fit_not_null"
+    )]
+    #[schemars(with = "Fit")]
     pub fit: Option<Fit>,
+}
+
+/// An absent `fit` is `None`; an explicit `null` is an error.
+fn fit_not_null<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Fit>, D::Error> {
+    Fit::deserialize(d).map(Some)
 }
 
 impl ImageAsset {

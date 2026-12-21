@@ -935,10 +935,7 @@ export interface ImageAsset {
    * The upload's id: a UUID in its hyphenated lower-case form.
    */
   asset: string;
-  /**
-   * How it is fitted; absent means `contain`.
-   */
-  fit?: Fit | null;
+  fit?: Fit;
 }
 /**
  * What the board's config holds in place of an [`ImageAsset`].

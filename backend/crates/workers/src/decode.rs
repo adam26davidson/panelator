@@ -70,53 +70,57 @@ fn check_size(width: u32, height: u32) -> Result<(), Invalid> {
     Ok(())
 }
 
-/// Whether a PNG has its `IEND` chunk: the decoder stops after the pixels.
+/// Whether a PNG is whole: its signature, every chunk with a correct checksum, an `IHDR` first and
+/// an `IEND` last. The pixel decoder stops after the pixels and never reads the chunks after them.
 fn png_complete(data: &[u8]) -> bool {
+    if data.get(..8) != Some(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        return false;
+    }
     let mut at = 8;
+    let mut first = true;
     while let Some(head) = data.get(at..at + 8) {
         let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
         let Some(end) = at.checked_add(12).and_then(|n| n.checked_add(len)) else {
             return false;
         };
-        if end > data.len() {
+        let Some(chunk) = data.get(at + 4..end - 4) else {
+            return false;
+        };
+        let Some(stored) = data.get(end - 4..end) else {
+            return false;
+        };
+        if crc32fast::hash(chunk).to_be_bytes() != stored {
             return false;
         }
-        if &head[4..] == b"IEND" {
-            return true;
+        let kind = &head[4..];
+        if first != (kind == b"IHDR") {
+            return false;
+        }
+        first = false;
+        if kind == b"IEND" {
+            return len == 0;
         }
         at = end;
     }
     false
 }
 
-/// Whether a JPEG has its end marker after its first scan: the decoder fills a cut picture.
+/// Whether a JPEG decodes without a fault to its end. The picture decoder of `image` fills in what
+/// a cut scan lacks, so the check decodes it again in strict mode.
 fn jpeg_complete(data: &[u8]) -> bool {
-    let mut at = 2;
-    while let Some(head) = data.get(at..at + 2) {
-        if head[0] != 0xff {
-            return false;
-        }
-        match head[1] {
-            0xff => at += 1,
-            0x01 | 0xd0..=0xd8 => at += 2,
-            marker => {
-                let Some(len) = data.get(at + 2..at + 4) else {
-                    return false;
-                };
-                at += 2 + usize::from(u16::from_be_bytes([len[0], len[1]]));
-                if marker == 0xda {
-                    return data
-                        .get(at..)
-                        .is_some_and(|rest| rest.windows(2).any(|w| w == [0xff, 0xd9]));
-                }
-            }
-        }
-    }
-    false
+    use zune_core::bytestream::ZCursor;
+    use zune_core::options::DecoderOptions;
+    let options = DecoderOptions::default().set_strict_mode(true);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
+    decoder.decode().is_ok()
 }
 
 /// Walks a gif's blocks to its trailer and counts its images, decoding no pixel.
-fn gif_images(data: &[u8]) -> Option<usize> {
+fn gif_images(data: &[u8], width: u32, height: u32) -> Result<usize, Invalid> {
+    gif_walk(data, width, height).unwrap_or_else(|| Err(truncated()))
+}
+
+fn gif_walk(data: &[u8], width: u32, height: u32) -> Option<Result<usize, Invalid>> {
     fn table(flags: u8) -> usize {
         if flags & 0x80 == 0 {
             0
@@ -137,10 +141,24 @@ fn gif_images(data: &[u8]) -> Option<usize> {
     let mut images = 0;
     loop {
         match *data.get(at)? {
-            0x3b => return Some(images),
+            0x3b => return Some(Ok(images)),
             0x21 => at = sub_blocks(data, at + 2)?,
             0x2c => {
                 images += 1;
+                // The decoder crops an image outside the picture after decoding all of it, so
+                // the bound on the work is the descriptor's, read before any pixel.
+                let field = |i: usize| -> Option<u32> {
+                    Some(u32::from(u16::from_le_bytes([
+                        *data.get(at + i)?,
+                        *data.get(at + i + 1)?,
+                    ])))
+                };
+                let (left, top, w, h) = (field(1)?, field(3)?, field(5)?, field(7)?);
+                if left + w > width || top + h > height {
+                    return Some(Err(Invalid(format!(
+                        "a gif's frames must lie within its {width} by {height} picture, one is {w} by {h} at {left},{top}"
+                    ))));
+                }
                 let flags = *data.get(at + 9)?;
                 at = sub_blocks(data, at + 10 + table(flags) + 1)?;
             }
@@ -207,7 +225,7 @@ pub(crate) fn frames(
             let mut decoder = GifDecoder::new(Cursor::new(data)).map_err(undecodable)?;
             let (width, height) = decoder.dimensions();
             check_size(width, height)?;
-            let count = gif_images(data).ok_or_else(truncated)?;
+            let count = gif_images(data, width, height)?;
             if count > MAX_FRAMES {
                 return Err(Invalid(format!(
                     "a gif must have at most {MAX_FRAMES} frames, has {count}"

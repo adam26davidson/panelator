@@ -255,3 +255,20 @@ async fn two_uploads_cannot_both_pass_a_limit(pool: PgPool) {
         );
     }
 }
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn deleting_the_applied_screen_and_applying_it_never_deadlock(pool: PgPool) {
+    let store = Store::from_pool(pool.clone());
+    let b = board(&store, &pool, 7).await;
+    for _ in 0..40 {
+        let s = screen(&store, b).await;
+        store.apply(b, s, 1, &PANEL).await.expect("applied");
+        let (applied, deleted) =
+            tokio::join!(store.apply(b, s, 1, &PANEL), store.delete_screen(b, s));
+        assert!(
+            matches!(applied, Ok(_) | Err(StoreError::NotFound)),
+            "{applied:?}"
+        );
+        assert!(deleted.is_ok(), "{deleted:?}");
+    }
+}

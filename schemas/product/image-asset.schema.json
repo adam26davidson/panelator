@@ -11,14 +11,7 @@
     },
     "fit": {
       "description": "How it is fitted; absent means `contain`.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Fit"
-        },
-        {
-          "type": "null"
-        }
-      ]
+      "$ref": "#/$defs/Fit"
     }
   },
   "additionalProperties": false,

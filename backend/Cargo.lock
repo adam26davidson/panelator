@@ -1951,9 +1951,12 @@ dependencies = [
 name = "panelator-workers"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "gif",
  "image",
  "tokio",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
