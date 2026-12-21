@@ -80,7 +80,7 @@ standard-tier work and launches exempt from planning can still meet a limit.
 
 ## 3. Acceptance criteria
 
-- AC-1. **One credible sample, lowest capacity.** Given a strong-tier launch
+- AC-1. Superseded by [363-window-capacity-keeps-its-evidence](../363-window-capacity-keeps-its-evidence/spec.md) AC-2: **One credible sample, lowest capacity.** Given a strong-tier launch
   whose decided harness is Claude, planning enabled, a live book window,
   a nonempty cost history for its stage and decided model, and its
   `<what>|<stage>` not already deferred in that window, when `decide`
@@ -110,7 +110,7 @@ standard-tier work and launches exempt from planning can still meet a limit.
   Seeding and normal observation retain the existing last-ten list and
   its ordering, not a stored maximum that could fail to age out.
 
-- AC-3. **No second learning blackout.** Given a book written under spec
+- AC-3. Superseded by [363-window-capacity-keeps-its-evidence](../363-window-capacity-keeps-its-evidence/spec.md) AC-4: **No second learning blackout.** Given a book written under spec
   260's `capacity_rule: 2`, when this change first updates it, then all
   valid capacity samples, costs and other book state are retained and no
   capacity reset is logged. Given a pre-rule-2 book, then spec 260 AC-4
@@ -120,7 +120,7 @@ standard-tier work and launches exempt from planning can still meet a limit.
   reading rule-2 books nor adopting the new comparison bumps the book's
   rule version or clears samples again.
 
-- AC-4. Amended by [306-deferred-stage-runs-on-its-fallback](../306-deferred-stage-runs-on-its-fallback/spec.md) AC-1: a launch the plan would defer runs on the model a known session limit would move it to, and is deferred as below only when that routing gives none (AC-3 there).
+- AC-4. Amended by [363-window-capacity-keeps-its-evidence](../363-window-capacity-keeps-its-evidence/spec.md) AC-2: unhit windows remain separate lower-bound observations and raise a hit guard only with later mix-compatible corroboration. Amended by [306-deferred-stage-runs-on-its-fallback](../306-deferred-stage-runs-on-its-fallback/spec.md) AC-1: a launch the plan would defer runs on the model a known session limit would move it to, and is deferred as below only when that routing gives none (AC-3 there).
   **Preserve the launch contract and recovery from low samples.**
   Given a launch eligible under AC-1 and AC-2 whose total exceeds capacity,
   when it is deferred, then it waits to the existing window end and records
