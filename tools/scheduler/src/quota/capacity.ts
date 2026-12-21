@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
 /** Spec 363: observations are evidence, not interchangeable dollar ceilings. */
 export type ModelSpend = Record<string, number> | null;
 interface Observation {
@@ -76,7 +79,7 @@ export interface EvidenceWindow {
 export interface EvidenceBook { window: EvidenceWindow | null; capacity: CapacityObservation[] }
 
 /** Completion-order attribution, deliberately matching the existing live book. */
-export function accumulateCompletion(book: EvidenceBook, run: { started_at: string; model: string; cost_usd?: number }, sessionWindowMs: number): void {
+export function accumulateCompletion(book: EvidenceBook, run: { started_at: string; model: string; cost_usd?: number | null }, sessionWindowMs: number): void {
   const start = Date.parse(run.started_at);
   if (!book.window || start >= Date.parse(book.window.end)) {
     const w = book.window;
@@ -102,6 +105,71 @@ export function recordSessionHit(book: EvidenceBook, runId: string, now: Date, s
     kind: "hit", window_start: w.start, window_end: w.end, observed_at: now.toISOString(),
     spent_usd: w.spent_usd, model_spend_usd: w.model_spend_usd ?? null, run_id: runId,
   });
+}
+
+/** Minimal validated historical records; no event publication or cost-history mutation. */
+interface HistoricalRun { run_id: string; started_at: string; ended_at: string; harness: string; model: string; cost_usd: number | null }
+interface HistoricalLimit { run_id: string; at: string; key: string; scope: string; source: string; resets_at: string }
+const validTime = (v: unknown): v is string => typeof v === "string" && Number.isFinite(Date.parse(v));
+const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** Read just the monthly files intersecting seven days plus one session of look-behind.
+ * Missing files are partial history, not a scheduling failure. The current completion
+ * is excluded: the caller applies it once, after migration, to the preserved book.
+ */
+export async function reconstructEvidence(eventsDir: string, now: Date, sessionWindowMs: number, excludeRunId?: string): Promise<EvidenceBook & { skipped: number }> {
+  const lower = now.getTime() - MAX_AGE_MS - sessionWindowMs;
+  const runs = new Map<string, HistoricalRun>();
+  const limits = new Map<string, HistoricalLimit>();
+  let skipped = 0;
+  const month = new Date(lower);
+  month.setUTCDate(1); month.setUTCHours(0, 0, 0, 0);
+  while (month.getTime() <= now.getTime()) {
+    let text: string;
+    try { text = await readFile(join(eventsDir, `${month.toISOString().slice(0, 7)}.jsonl`), "utf8"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") skipped++;
+      month.setUTCMonth(month.getUTCMonth() + 1);
+      continue;
+    }
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      let e: unknown;
+      try { e = JSON.parse(line); } catch { skipped++; continue; }
+      if (!object(e)) { skipped++; continue; }
+      if (e.kind !== "run.ended" && e.kind !== "quota.limit") continue;
+      if (!validTime(e.at) || !object(e.payload)) { skipped++; continue; }
+      const time = Date.parse(e.at);
+      if (time < lower || time > now.getTime()) continue;
+      const p = e.payload;
+      const runId = e.run_id ?? p.run_id;
+      if (typeof runId !== "string" || !runId || (p.run_id !== undefined && p.run_id !== runId)) { skipped++; continue; }
+      if (runId === excludeRunId) continue;
+      if (e.kind === "run.ended") {
+        if (!validTime(p.started_at) || !validTime(p.ended_at) || Date.parse(p.started_at) > Date.parse(p.ended_at) || Date.parse(p.ended_at) > now.getTime() ||
+            typeof p.harness !== "string" || typeof p.model !== "string" || !p.model ||
+            !(p.cost_usd === null || (typeof p.cost_usd === "number" && Number.isFinite(p.cost_usd) && p.cost_usd >= 0))) { skipped++; continue; }
+        if (!runs.has(runId)) runs.set(runId, { run_id: runId, started_at: p.started_at, ended_at: p.ended_at, harness: p.harness, model: p.model, cost_usd: p.cost_usd });
+      } else {
+        if (typeof p.key !== "string" || typeof p.scope !== "string" || !validTime(p.resets_at) || (p.source !== "stated" && p.source !== "backoff")) { skipped++; continue; }
+        if (p.key !== "claude" || p.scope !== "session") continue;
+        const l = { run_id: runId, at: e.at, key: p.key, scope: p.scope, source: p.source, resets_at: p.resets_at };
+        const previous = limits.get(runId);
+        if (!previous || Date.parse(l.at) > Date.parse(previous.at)) limits.set(runId, l);
+      }
+    }
+    month.setUTCMonth(month.getUTCMonth() + 1);
+  }
+  const book: EvidenceBook = { window: null, capacity: [] };
+  for (const r of [...runs.values()].sort((a, b) => Date.parse(a.ended_at) - Date.parse(b.ended_at))) {
+    if (r.harness !== "claude") continue;
+    accumulateCompletion(book, r, sessionWindowMs);
+    const l = limits.get(r.run_id);
+    if (l) recordSessionHit(book, r.run_id, new Date(l.at), l.source === "stated" ? l.resets_at : undefined);
+  }
+  for (const runId of limits.keys()) if (!runs.has(runId)) skipped++;
+  book.capacity = book.capacity.filter((o) => freshObservation(o, now));
+  return { ...book, skipped };
 }
 
 /** The strict comparison is shared with the historical snapshot replay. */

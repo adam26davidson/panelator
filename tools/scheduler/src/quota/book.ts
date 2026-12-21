@@ -1,4 +1,4 @@
-import { accumulateCompletion, recordSessionHit, type CapacityObservation, type EvidenceWindow } from "./capacity.ts";
+import { accumulateCompletion, reconstructEvidence, recordSessionHit, type CapacityObservation, type EvidenceWindow } from "./capacity.ts";
 import { ServiceLog } from "../service/log.ts";
 import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -57,7 +57,7 @@ export const MAX_WAIT_MS = 7 * 86_400_000;
 const COST_SAMPLES = 10;
 /** AC-8: a capacity sample below this many of the stage's estimate says nothing about the stage and is ignored. */
 const SAMPLE_MIN_ESTIMATES = 2;
-const CAPACITY_RULE = 2;
+const CAPACITY_RULE = 3;
 /** Spec 260 AC-1: an in-flight entry no runner write has confirmed is dropped after this long. */
 const UNCONFIRMED_MAX_MS = 10 * 60_000;
 
@@ -119,15 +119,34 @@ function prune(book: Book, now: Date): void {
 }
 
 /** `now` null skips the pruning (a caller with no clock of its own). */
-function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Promise<T> | T, log?: Log): Promise<T> {
+function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Promise<T> | T, log?: Log, migration: { sessionWindowMs?: number; excludeRunId?: string } = {}): Promise<T> {
   return withStateLock(paths.quota, async () => {
     const book = await readBook(paths);
     if (book.capacity_rule !== CAPACITY_RULE) {
-      // Spec 260 AC-4: samples taken under the old rule are dropped once.
-      // A caller with no log (the runner, a release) still leaves the line, in the service log file.
-      (log ?? ((r) => new ServiceLog(paths.serviceLog).write(r)))({ kind: "quota-capacity-reset", dropped: book.capacity });
-      book.capacity = [];
+      const sourceRule = book.capacity_rule ?? 0;
+      const legacy = book.capacity as unknown as number[];
+      let sessionWindowMs = migration.sessionWindowMs;
+      if (sessionWindowMs === undefined) {
+        try {
+          const stored = JSON.parse(await readFile(paths.parameters, "utf8"));
+          sessionWindowMs = parseDuration(stored["quota.session_window"].value);
+        } catch { /* Older/missing parameter stores use the existing default. */ }
+      }
+      if (!sessionWindowMs || !Number.isFinite(sessionWindowMs) || sessionWindowMs < 0) sessionWindowMs = DEFAULT_QUOTA_PARAMS.sessionWindowMs;
+      const rebuilt = await reconstructEvidence(paths.events, now ?? new Date(), sessionWindowMs, migration.excludeRunId);
+      book.legacy_capacity = [...legacy];
+      book.capacity = rebuilt.capacity;
+      if (book.window) {
+        const w = rebuilt.window;
+        book.window.model_spend_usd = w && Date.parse(w.start) === Date.parse(book.window.start) && Date.parse(w.end) === Date.parse(book.window.end) && w.spent_usd === book.window.spent_usd ? w.model_spend_usd ?? null : null;
+      }
       book.capacity_rule = CAPACITY_RULE;
+      // One diagnostic even on clockless runner/release updates. No historical events are emitted.
+      (log ?? ((r) => new ServiceLog(paths.serviceLog).write(r)))({
+        kind: "quota-capacity-migrated", source_rule: sourceRule, legacy_count: legacy.length,
+        rebuilt_hits: book.capacity.filter((o) => o.kind === "hit").length,
+        rebuilt_closed: book.capacity.filter((o) => o.kind === "closed").length, skipped_records: rebuilt.skipped,
+      });
     }
     if (now) prune(book, now);
     const out = await fn(book);
@@ -218,7 +237,7 @@ export function observeRun(paths: StatePaths, usage: UsageRecord, judgement: Jud
       recordSessionHit(book, usage.run_id, now, source === "stated" ? limit.resets_at : undefined);
     }
     return limit;
-  }, opts.log);
+  }, opts.log, { sessionWindowMs, excludeRunId: usage.run_id });
 }
 
 /** The limit that blocks `model` on `harness` at `now` (the one that lifts last), or null. */
@@ -350,7 +369,7 @@ export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: 
     // Spec 260 AC-1: a run decision on Claude holds its estimate in flight until the runner or the caller's exit settles it.
     if (out.kind === "run" && out.harness === "claude") book.in_flight[inFlightKey(req.what, req.stage)] = { model: out.model, started_at: now.toISOString() };
     return out;
-  }, log);
+  }, log, { sessionWindowMs: params.sessionWindowMs });
   if (d.kind === "wait") {
     // Spec 260 AC-9: every launch wait is an event.
     const [kind, name] = [req.what.slice(0, req.what.indexOf(":")), req.what.slice(req.what.indexOf(":") + 1)];

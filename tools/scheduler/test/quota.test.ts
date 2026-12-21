@@ -389,26 +389,26 @@ describe("the quota book", () => {
     expect((await readBook(paths)).capacity).toEqual([]);
   });
 
-  it("drops capacity samples of the old rule once (spec 260 AC-4)", async () => {
+  it("migrates anonymous capacity only once without guessing evidence (spec 363 AC-4)", async () => {
     const paths = setup(); await ensureStateDirs(paths);
     writeFileSync(paths.quota, JSON.stringify({ capacity: [91.86, 91.86, 91.86, 91.86, 91.86], limits: {}, costs: {} }));
     const lines: Record<string, unknown>[] = [];
     await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, at("2026-10-29T06:00:00Z"), (r) => lines.push(r));
-    expect(lines).toEqual([{ kind: "quota-capacity-reset", dropped: [91.86, 91.86, 91.86, 91.86, 91.86] }]);
-    expect(await readBook(paths)).toMatchObject({ capacity: [], capacity_rule: 2 });
+    expect(lines).toEqual([{ kind: "quota-capacity-migrated", source_rule: 0, legacy_count: 5, rebuilt_hits: 0, rebuilt_closed: 0, skipped_records: 0 }]);
+    expect(await readBook(paths)).toMatchObject({ capacity: [], legacy_capacity: [91.86, 91.86, 91.86, 91.86, 91.86], capacity_rule: 3 });
     await observeRun(paths, usage({ cost_usd: 30, started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
     await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: "2026-10-29T06:00:00Z" }), SESS("11am"), at("2026-10-29T06:00:00Z"), undefined, { log: (r) => lines.push(r) });
-    expect((await readBook(paths)).capacity).toEqual([30]);
+    expect((await readBook(paths)).capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 30]]);
     expect(lines).toHaveLength(1);
   });
 
-  it("writes the capacity reset to the service log when the caller has no log (spec 260 AC-4)", async () => {
+  it("writes the migration diagnostic to the service log when the caller has no log (spec 363 AC-4)", async () => {
     const paths = setup(); await ensureStateDirs(paths);
     writeFileSync(paths.quota, JSON.stringify({ capacity: [91.86, 91.86], limits: {}, costs: {} }));
     await noteRunStarted(paths, { what: "issue:1", stage: "review", model: "claude-fable-5-2", started_at: "2026-10-29T06:00:00Z" });
     const lines = readFileSync(paths.serviceLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ kind: "quota-capacity-reset", dropped: [91.86, 91.86] });
+    expect(lines[0]).toMatchObject({ kind: "quota-capacity-migrated", source_rule: 0, legacy_count: 2, rebuilt_hits: 0, rebuilt_closed: 0, skipped_records: 0 });
   });
 
   it("records one quota.deferred event per wait decision, for a window deferral and for a limit (spec 260 AC-9)", async () => {
@@ -702,6 +702,101 @@ describe("the window plan (spec 289)", () => {
   });
 });
 
+
+describe("spec 363 historical migration", () => {
+  const FM = "claude-fable-5-2";
+  const now = at("2026-11-02T06:00:00Z");
+  const ended = (id: string, start: string, end: string, cost: number, model = FM) => {
+    const r = usage({ run_id: id, started_at: start, ended_at: end, cost_usd: cost, model });
+    return { kind: "run.ended", at: end, run_id: id, payload: r };
+  };
+  const hit = (id: string, time: string, reset: string, extra = {}) => ({ kind: "quota.limit", at: time, run_id: id, payload: { key: "claude", scope: "session", source: "stated", resets_at: reset, ...extra } });
+  function history(paths: ReturnType<typeof setup>, records: unknown[], suffix = "") {
+    mkdirSync(paths.events, { recursive: true });
+    for (const month of ["2026-10", "2026-11"]) writeFileSync(join(paths.events, `${month}.jsonl`), records.filter((r) => (r as { at: string }).at.startsWith(month)).map((r) => JSON.stringify(r)).join("\n") + "\n" + suffix);
+  }
+  const records = () => [
+    ended("hit", "2026-10-31T23:00:00Z", "2026-10-31T23:30:00Z", 40),
+    hit("hit", "2026-10-31T23:30:00Z", "2026-11-01T04:00:00Z"),
+    ended("safe", "2026-11-01T04:01:00Z", "2026-11-01T05:00:00Z", 55),
+    ended("live", "2026-11-02T04:00:00Z", "2026-11-02T05:00:00Z", 37),
+  ];
+  const legacy = () => ({ capacity_rule: 2, capacity: [45, 50], limits: { other: { key: "other" } }, backoff: { other: 2 }, seeded: true,
+    costs: { [`review|${FM}`]: [4] }, in_flight: { "issue:2|fix": { model: FM, started_at: "2026-10-01T00:00:00Z", confirmed: true } },
+    window: { start: "2026-11-02T04:00:00.000Z", end: "2026-11-02T09:00:00.000Z", spent_usd: 37, sampled: false, deferred: ["issue:7|review"] } });
+
+  it("joins across months, deduplicates, preserves state and reconciles the live map once under the lock", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const old = legacy(); writeFileSync(paths.quota, JSON.stringify(old));
+    const rs = records(); history(paths, [...rs, ...rs, ended("future", "2026-11-03T00:00:00Z", "2026-11-03T01:00:00Z", 999)], "not json\n");
+    // Clockless release reconstructs with wall time, so use an explicit clock for this historical fixture.
+    const logs: Record<string, unknown>[] = [];
+    await observeRun(paths, usage({ harness: "pi", model: "other/m", cost_usd: 0 }), { ...ok, outcome: "failed" }, now, undefined, { log: (r) => logs.push(r), what: "other" });
+    let b = await readBook(paths);
+    expect(b).toMatchObject({ capacity_rule: 3, legacy_capacity: [45, 50], limits: old.limits, backoff: old.backoff, seeded: true, costs: old.costs,
+      window: { ...old.window, model_spend_usd: { [FM]: 37 } } });
+    expect(b.capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 40], ["closed", 55]]);
+    expect(b.capacity[0]).toMatchObject({ run_id: "hit", observed_at: "2026-10-31T23:30:00.000Z", window_end: "2026-11-01T04:00:00Z" });
+    expect(logs).toEqual([{ kind: "quota-capacity-migrated", source_rule: 2, legacy_count: 2, rebuilt_hits: 1, rebuilt_closed: 1, skipped_records: 2 }]);
+    await Promise.all([releaseInFlight(paths, { what: "absent", stage: "review" }), releaseInFlight(paths, { what: "absent2", stage: "review" })]);
+    b = await readBook(paths);
+    expect(b.capacity).toHaveLength(2);
+    expect(logs).toHaveLength(1);
+    expect(existsSync(paths.serviceLog)).toBe(false);
+    expect(readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").split("\n")).filter((l) => l.includes("quota.deferred"))).toEqual([]);
+  });
+
+  it("excludes the already-persisted current completion and applies its spend only once", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify(legacy()));
+    const current = ended("current", "2026-11-02T05:30:00Z", now.toISOString(), 3, "claude-opus-5-5");
+    history(paths, [...records(), current]);
+    await observeRun(paths, current.payload, ok, now);
+    const b = await readBook(paths);
+    expect(b.window).toMatchObject({ spent_usd: 40, model_spend_usd: { [FM]: 37, "claude-opus-5-5": 3 } });
+    expect(b.costs["review|claude-opus-5-5"]).toEqual([3]);
+    expect(b.capacity).toHaveLength(2);
+  });
+
+  it("marks an unreconciled live mix unknown and treats missing history as cold start", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const old = legacy(); writeFileSync(paths.quota, JSON.stringify(old));
+    await observeRun(paths, usage({ started_at: "2026-11-02T05:30:00Z", cost_usd: 2 }), ok, now);
+    const b = await readBook(paths);
+    expect(b).toMatchObject({ capacity_rule: 3, capacity: [], legacy_capacity: [45, 50], window: { spent_usd: 39, model_spend_usd: null } });
+  });
+
+  it("uses configured duration and one window of look-behind, ignores non-session scopes and backoff resets", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.parameters, JSON.stringify({ "quota.session_window": { value: "2h" } }));
+    writeFileSync(paths.quota, JSON.stringify({ capacity: [99], seeded: true }));
+    history(paths, [
+      ended("boundary", "2026-10-26T04:30:00Z", "2026-10-26T04:35:00Z", 10), // before seven days, inside look-behind
+      ended("later", "2026-10-26T05:30:00Z", "2026-10-26T06:00:00Z", 30),
+      hit("later", "2026-10-26T06:00:00Z", "2026-10-26T06:15:00Z", { source: "backoff" }),
+      ended("model", "2026-10-26T07:00:00Z", "2026-10-26T07:30:00Z", 5),
+      hit("model", "2026-10-26T07:30:00Z", "2026-10-26T08:00:00Z", { scope: "model", key: "claude:fable" }),
+      ended("next", "2026-10-26T09:01:00Z", "2026-10-26T09:30:00Z", 0),
+    ]);
+    // noteRunStarted has no supplied duration, so reads the stored one.
+    await noteRunStarted(paths, { what: "issue:1", stage: "review", model: FM, started_at: now.toISOString() });
+    const b = await readBook(paths);
+    expect(b.capacity).toMatchObject([
+      { kind: "hit", spent_usd: 40, window_start: "2026-10-26T04:30:00.000Z", window_end: "2026-10-26T06:30:00.000Z" },
+      { kind: "closed", spent_usd: 5, window_end: "2026-10-26T09:00:00.000Z" },
+    ]);
+  });
+
+  it("clockless migration preserves confirmed and stale unconfirmed flights instead of pruning", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const old = legacy();
+    const flights = { ...old.in_flight, "issue:9|fix": { model: FM, started_at: "2026-10-01T00:00:00Z" } };
+    writeFileSync(paths.quota, JSON.stringify({ ...old, in_flight: flights }));
+    await releaseInFlight(paths, { what: "absent", stage: "review" });
+    expect((await readBook(paths)).in_flight).toEqual(flights);
+    expect((await readBook(paths)).window).toMatchObject(old.window);
+  });
+});
 
 // Synthetic evidence cases are independent of the historical replay.
 describe("spec 363 evidence policy", () => {
