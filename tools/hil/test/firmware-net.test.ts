@@ -94,8 +94,16 @@ describe("networking is on core 0 and trusts the configured CA only (AC-4, AC-5,
   });
 });
 
-/** ESP-IDF v5.5 options that skip or weaken the TLS client's server verification (spec 182 AC-5): ESP_TLS_INSECURE gates ESP_TLS_SKIP_SERVER_CERT_VERIFY. */
-const INSECURE_OPTIONS = ["CONFIG_ESP_TLS_INSECURE", "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY"];
+/**
+ * The options that skip or weaken a TLS client's server verification (spec 182 AC-5), from the Kconfig files of the
+ * ESP-IDF that firmware/idf-image.txt pins (v5.5.6). ESP_TLS_INSECURE gates ESP_TLS_SKIP_SERVER_CERT_VERIFY; the
+ * mbedTLS one lets a client verify a certificate with no expected host name.
+ */
+const INSECURE_OPTIONS = [
+  "CONFIG_ESP_TLS_INSECURE",
+  "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY",
+  "CONFIG_MBEDTLS_ALLOW_WEAK_CERTIFICATE_VERIFICATION",
+];
 const SDKCONFIG_FILES = ["firmware/sdkconfig.defaults", "firmware/sdkconfig.defaults.aot"];
 
 /** The insecure options a sdkconfig text enables; comments, `=n` and `# ... is not set` lines enable nothing. */
@@ -114,7 +122,12 @@ describe("no sdkconfig default turns server verification off (spec 182 AC-5)", (
   it.each([
     ["ESP_TLS_INSECURE", "CONFIG_ESP_TLS_INSECURE=y\n", ["CONFIG_ESP_TLS_INSECURE"]],
     ["SKIP_SERVER_CERT_VERIFY", "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y\n", ["CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY"]],
-    ["both", "CONFIG_ESP_TLS_INSECURE=y\nCONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y\n", INSECURE_OPTIONS],
+    [
+      "ALLOW_WEAK_CERTIFICATE_VERIFICATION",
+      "CONFIG_MBEDTLS_ALLOW_WEAK_CERTIFICATE_VERIFICATION=y\n",
+      ["CONFIG_MBEDTLS_ALLOW_WEAK_CERTIFICATE_VERIFICATION"],
+    ],
+    ["all of them", INSECURE_OPTIONS.map((option) => `${option}=y\n`).join(""), INSECURE_OPTIONS],
     ["among safe lines", "CONFIG_A=y\n# note\n  CONFIG_ESP_TLS_INSECURE=y\nCONFIG_B=n\n", ["CONFIG_ESP_TLS_INSECURE"]],
   ])("refuses %s", (_name, text, expected) => {
     expect(enabledInsecure(text)).toEqual(expected);
