@@ -249,7 +249,9 @@ lacks. *Held* is what the hello listed, with what the connection sent and withou
 - **While sending (AC-17).** Between chunks the waiting pings, `time`, `factory_reset` and close are
   written. At most 262144 bytes of an asset are held for a connection. A newer apply is read before
   the next chunk: an asset it still names is finished, one it does not is abandoned. A failed read
-  reads the applied screen again, and closes with 1011 when it still names the asset.
+  reads the applied screen again, and closes with 1011 when it still names the asset. A pending
+  storage read is polled alongside controls, so it cannot hold up a reset or clock update. If an
+  abandoned partial transfer has no following begin, a drop discards its incomplete file.
 - **Results (AC-18).** An `asset_result` keeps the connection open. One other than `stored` is
   logged, the name is no longer held and the asset goes again with the next push that needs it. A
   result for a name the connection was not sent is ignored. A board whose `hello` has no `assets` is

@@ -135,9 +135,9 @@ pub fn system_clock() -> Clock {
     })
 }
 
-/// The most bytes of an asset held for a connection; the rest is read as it goes (spec 349
-/// AC-17).
-const READ_AHEAD: u32 = 262_144;
+/// Leave two chunks of the 262144-byte connection budget for chunk construction and CBOR
+/// encoding while a range is held. The rest is read as the transfer goes (spec 349 AC-17).
+const READ_AHEAD: u32 = 229_376;
 
 /// One asset's frames of an applied screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -673,7 +673,12 @@ async fn next_frame<T>(
 fn decode_hello(bytes: &[u8]) -> Result<Hello, u16> {
     match decode_board_message(bytes) {
         Ok(BoardMessage::Hello(hello)) => Ok(hello),
-        Ok(BoardMessage::Auth(_) | BoardMessage::WidgetLogs(_) | BoardMessage::WidgetError(_) | BoardMessage::AssetResult(_)) => Err(1008),
+        Ok(
+            BoardMessage::Auth(_)
+            | BoardMessage::WidgetLogs(_)
+            | BoardMessage::WidgetError(_)
+            | BoardMessage::AssetResult(_),
+        ) => Err(1008),
         Err(e) => {
             tracing::debug!("first frame refused: {}", e.kind());
             Err(1007)
@@ -684,7 +689,12 @@ fn decode_hello(bytes: &[u8]) -> Result<Hello, u16> {
 fn decode_auth(bytes: &[u8]) -> Result<Auth, u16> {
     match decode_board_message(bytes) {
         Ok(BoardMessage::Auth(auth)) => Ok(auth),
-        Ok(BoardMessage::Hello(_) | BoardMessage::WidgetLogs(_) | BoardMessage::WidgetError(_) | BoardMessage::AssetResult(_))
+        Ok(
+            BoardMessage::Hello(_)
+            | BoardMessage::WidgetLogs(_)
+            | BoardMessage::WidgetError(_)
+            | BoardMessage::AssetResult(_),
+        )
         | Err(DecodeError::UnknownType(_)) => Err(1008),
         Err(e) => {
             tracing::debug!("auth frame refused: {}", e.kind());
@@ -798,6 +808,8 @@ struct Writer {
     held: HashMap<String, u32>,
     results: SharedResults,
     job: Option<Job>,
+    /// A single bounded range read, polled alongside controls rather than awaited in a step.
+    reading: Option<BoxFuture<'static, Result<Vec<u8>, StoreError>>>,
 }
 
 impl Writer {
@@ -816,6 +828,9 @@ impl Writer {
         for names in names.chunks(MAX_HELD_ASSETS) {
             for name in names {
                 self.held.remove(name);
+                let mut results = lock(&self.results);
+                results.sent.remove(name);
+                results.failed.remove(name);
             }
             self.send_message(&BackendMessage::AssetDrop(AssetDrop {
                 names: names.to_vec(),
@@ -829,8 +844,12 @@ impl Writer {
     /// being sent when the screen still names it.
     fn plan(&mut self, applied: Option<Applied>) {
         let current = self.job.take().and_then(|job| job.current);
-        let Some(applied) = applied else { return };
+        let Some(applied) = applied else {
+            self.reading = None;
+            return;
+        };
         let Some(push) = push_frame(&self.board, &self.panel, Some(&applied.config)) else {
+            self.reading = None;
             return;
         };
         let mut job = Job {
@@ -838,7 +857,12 @@ impl Writer {
             current: None,
             queue: VecDeque::new(),
             push,
-            placements: applied.config.placements.iter().map(|p| p.id.clone()).collect(),
+            placements: applied
+                .config
+                .placements
+                .iter()
+                .map(|p| p.id.clone())
+                .collect(),
             drop_after: Vec::new(),
         };
         if self.knows_assets {
@@ -847,6 +871,10 @@ impl Writer {
             for name in &lock(&self.results).failed {
                 self.held.remove(name);
             }
+            let abandoned = current
+                .as_ref()
+                .filter(|c| !applied.frames.contains(&c.asset))
+                .map(|c| c.asset.name.clone());
             job.current = current.filter(|c| applied.frames.contains(&c.asset));
             let mut total: u64 = self.held.values().map(|&b| u64::from(b)).sum();
             for asset in &applied.frames {
@@ -873,15 +901,25 @@ impl Writer {
             } else {
                 job.drop_first = unused;
             }
+            // A new begin discards an abandoned partial asset. With no begin to send, name it
+            // in a drop so the board can free its incomplete file before running the new config.
+            if job.current.is_none()
+                && job.queue.is_empty()
+                && let Some(name) = abandoned
+            {
+                job.drop_first.push(name);
+            }
+            let mut results = lock(&self.results);
+            results
+                .sent
+                .retain(|name| applied.frames.iter().any(|a| &a.name == name));
+            let sent = results.sent.clone();
+            results.failed.retain(|name| sent.contains(name));
+        }
+        if job.current.is_none() {
+            self.reading = None;
         }
         self.job = Some(job);
-    }
-
-    /// Whether the job under way has an asset to send before its config push.
-    fn sends_assets(&self) -> bool {
-        self.job
-            .as_ref()
-            .is_some_and(|j| j.current.is_some() || !j.queue.is_empty())
     }
 
     /// Sends the next frame of the job, if any.
@@ -896,7 +934,8 @@ impl Writer {
                 Ok(()) if sending.offset < sending.asset.bytes => job.current = Some(sending),
                 Ok(()) => {
                     if !lock(&self.results).failed.contains(&sending.asset.name) {
-                        self.held.insert(sending.asset.name.clone(), sending.asset.bytes);
+                        self.held
+                            .insert(sending.asset.name.clone(), sending.asset.bytes);
                     }
                 }
                 Err(Halt::Store(e)) => return self.read_failed(job, sending, e).await,
@@ -925,7 +964,8 @@ impl Writer {
                 read_at: 0,
             });
         } else {
-            self.relay.pushing(&self.key, self.id, &self.push, &job.push, job.placements);
+            self.relay
+                .pushing(&self.key, self.id, &self.push, &job.push, job.placements);
             self.send(job.push).await?;
             return self.send_drop(job.drop_after).await;
         }
@@ -938,24 +978,17 @@ impl Writer {
         if sending.offset >= end {
             let len = (sending.asset.bytes - sending.offset).min(READ_AHEAD) as usize;
             sending.read = Vec::new();
-            let read = self
-                .relay
-                .inner
-                .store
-                .read_frames(
-                    &self.key,
-                    &sending.asset.name,
-                    u64::from(sending.offset),
-                    len,
-                )
-                .await
-                .map_err(Halt::Store)?;
-            if read.len() != len {
-                return Err(Halt::Store(StoreError("a short read".into())));
-            }
-            sending.read = read;
-            sending.read_at = sending.offset;
-            // A newer apply that arrived during the read is taken before the next chunk.
+            let store = self.relay.inner.store.clone();
+            let key = self.key;
+            let name = sending.asset.name.clone();
+            let offset = u64::from(sending.offset);
+            self.reading = Some(Box::pin(async move {
+                let bytes = store.read_frames(&key, &name, offset, len).await?;
+                if bytes.len() != len {
+                    return Err(StoreError("a short read".into()));
+                }
+                Ok(bytes)
+            }));
             return Ok(());
         }
         let from = (sending.offset - sending.read_at) as usize;
@@ -968,6 +1001,27 @@ impl Writer {
             .await?;
         sending.offset += u32::try_from(to - from).unwrap_or(u32::MAX);
         Ok(())
+    }
+
+    async fn read_complete(&mut self, result: Result<Vec<u8>, StoreError>) -> Result<(), Halt> {
+        self.reading = None;
+        let Some(mut job) = self.job.take() else {
+            return Ok(());
+        };
+        let Some(mut sending) = job.current.take() else {
+            self.job = Some(job);
+            return Ok(());
+        };
+        match result {
+            Ok(bytes) => {
+                sending.read = bytes;
+                sending.read_at = sending.offset;
+                job.current = Some(sending);
+                self.job = Some(job);
+                Ok(())
+            }
+            Err(e) => self.read_failed(job, sending, e).await,
+        }
     }
 
     /// After a failed read: when the applied screen no longer names the asset, goes on as for a
@@ -991,6 +1045,8 @@ impl Writer {
         if named {
             return Err(Halt::Store(error));
         }
+        let mut job = job;
+        job.current = Some(sending);
         self.job = Some(job);
         self.plan(applied);
         Ok(())
@@ -1010,6 +1066,7 @@ impl Writer {
     fn fail(&mut self, what: &str, e: &StoreError) {
         tracing::warn!(board = %self.board, "{what} failed, closing the connection: {e}");
         self.job = None;
+        self.reading = None;
         self.store_failed.notify_one();
     }
 
@@ -1021,7 +1078,7 @@ impl Writer {
         let mut failed = false;
         self.plan(initial);
         // The clock does not wait for images.
-        if self.sends_assets() {
+        if self.knows_assets {
             if !self.send_time(&last).await {
                 return;
             }
@@ -1089,7 +1146,17 @@ impl Writer {
                 _ = hour.tick(), if !failed => {
                     if !self.send_time(&last).await { return }
                 }
-                () = std::future::ready(()), if self.job.is_some() => {
+                result = async { self.reading.as_mut().expect("guarded read").await }, if self.reading.is_some() => {
+                    match self.read_complete(result).await {
+                        Ok(()) => {}
+                        Err(Halt::Gone) => return,
+                        Err(Halt::Store(e)) => {
+                            failed = true;
+                            self.fail("reading an asset", &e);
+                        }
+                    }
+                }
+                () = std::future::ready(()), if self.job.is_some() && self.reading.is_none() => {
                     match self.step().await {
                         Ok(()) => {}
                         Err(Halt::Gone) => return,
@@ -1256,6 +1323,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
                 .collect(),
             results: results.clone(),
             job: None,
+            reading: None,
         }
         .run(first_frame, initial, zone),
     );

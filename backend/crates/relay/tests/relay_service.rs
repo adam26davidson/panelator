@@ -17,9 +17,9 @@ use panelator_relay::service::{
     Relay, RelayConfig, StoreError, Welcome, Zone, signed_bytes, verify_auth,
 };
 use panelator_wire::{
-    AssetOutcome, AssetResult, HeldAsset,
-    Auth, BackendMessage, BoardMessage, Hello, LogLevel, LogLine, Panel, ScreenConfig, Time,
-    WidgetError, WidgetErrorKind, WidgetLogs, base64url, decode_backend_message, encode,
+    AssetOutcome, AssetResult, Auth, BackendMessage, BoardMessage, HeldAsset, Hello, LogLevel,
+    LogLine, Panel, ScreenConfig, Time, WidgetError, WidgetErrorKind, WidgetLogs, base64url,
+    decode_backend_message, encode,
 };
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
@@ -1795,7 +1795,7 @@ async fn missing_assets_go_before_the_push_and_held_ones_do_not() {
     quiet(&mut ws).await;
 
     let mut ws = holding(addr, &client, Some(&[("b", 19998), ("a", 3)])).await;
-    assert_eq!(until(&mut ws, "time").await, ["push 1", "time"]);
+    assert_eq!(until(&mut ws, "push 1").await, ["time", "push 1"]);
 }
 
 #[tokio::test]
@@ -1874,7 +1874,7 @@ async fn stopped_mid_asset() -> (Arc<TestStore>, Arc<Semaphore>, Relay, Client, 
     let (relay, addr) = start(store.clone(), fast()).await;
     let client = Client::generate();
     let mut ws = holding(addr, &client, Some(&[])).await;
-    until(&mut ws, "chunk 245760").await;
+    until(&mut ws, "chunk 212992").await;
     quiet(&mut ws).await;
     (store, gate, relay, client, ws)
 }
@@ -1887,7 +1887,7 @@ async fn a_newer_apply_that_names_the_asset_finishes_it_and_time_goes_between() 
     assert!(relay.notify_timezone(&client.public));
     gate.add_permits(100);
     let words = until(&mut ws, "push 2").await;
-    assert_eq!(words[..2], ["time", "chunk 262144"]);
+    assert_eq!(words[..2], ["time", "chunk 229376"]);
     assert_eq!(words.iter().filter(|w| *w == "begin big").count(), 0);
     assert_eq!(words[words.len() - 3..], ["begin a", "chunk 0", "push 2"]);
     let reads = store.reads.lock().unwrap();
@@ -1908,11 +1908,29 @@ async fn a_newer_apply_that_does_not_name_the_asset_abandons_it() {
 }
 
 #[tokio::test]
+async fn a_slow_asset_read_does_not_block_time_or_reset() {
+    let (_store, _gate, relay, client, mut ws) = stopped_mid_asset().await;
+    assert!(relay.notify_timezone(&client.public));
+    assert!(matches!(message(&mut ws).await, BackendMessage::Time(_)));
+    assert!(relay.release(&client.public));
+    assert!(matches!(
+        message(&mut ws).await,
+        BackendMessage::FactoryReset
+    ));
+    assert_eq!(close_code(&mut ws).await, 1000);
+}
+
+#[tokio::test]
 async fn an_early_refusal_survives_an_apply_retaining_the_asset() {
     let (store, gate, relay, client, mut ws) = stopped_mid_asset().await;
-    send(&mut ws, encode(&BoardMessage::AssetResult(AssetResult {
-        name: "big".into(), result: AssetOutcome::NoSpace,
-    }))).await;
+    send(
+        &mut ws,
+        encode(&BoardMessage::AssetResult(AssetResult {
+            name: "big".into(),
+            result: AssetOutcome::NoSpace,
+        })),
+    )
+    .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     apply_with(&store, 2, &[("big", 600_000)]);
     assert!(relay.notify_applied(&client.public));
@@ -1937,5 +1955,5 @@ async fn a_failed_read_goes_on_or_closes() {
     apply_with(&store, 2, &[]);
     store.files.lock().unwrap().remove("big");
     gate.add_permits(100);
-    assert_eq!(until(&mut ws, "push 2").await, ["push 2"]);
+    assert_eq!(until(&mut ws, "push 2").await, ["drop big", "push 2"]);
 }
