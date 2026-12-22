@@ -95,7 +95,7 @@ standard-tier work and launches exempt from planning can still meet a limit.
   survives the filter. With $35 spent, no other runs and estimate $6,
   a lone $40.61 sample defers, whereas the old two-sample rule did not.
 
-- AC-2. **Reserve a recent high cost for each run.** Given the existing
+- AC-2. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-4 and AC-5: the same estimates also protect outstanding stopper invocations not already counted in flight. **Reserve a recent high cost for each run.** Given the existing
   `costs[stage|model]` list of at most the last ten successful numeric costs,
   when a launch estimate or an in-flight estimate is needed for AC-1, then
   its estimate is the maximum of that list. Failed runs are not added;
@@ -120,7 +120,7 @@ standard-tier work and launches exempt from planning can still meet a limit.
   reading rule-2 books nor adopting the new comparison bumps the book's
   rule version or clears samples again.
 
-- AC-4. Amended by [363-window-capacity-keeps-its-evidence](../363-window-capacity-keeps-its-evidence/spec.md) AC-2: unhit windows remain separate lower-bound observations and raise a hit guard only with later mix-compatible corroboration. Amended by [306-deferred-stage-runs-on-its-fallback](../306-deferred-stage-runs-on-its-fallback/spec.md) AC-1: a launch the plan would defer runs on the model a known session limit would move it to, and is deferred as below only when that routing gives none (AC-3 there).
+- AC-4. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-6: the additional stopper-reservation hold is separate from ordinary window deferral and consumes no deferred key or quota event. Amended by [363-window-capacity-keeps-its-evidence](../363-window-capacity-keeps-its-evidence/spec.md) AC-2: unhit windows remain separate lower-bound observations and raise a hit guard only with later mix-compatible corroboration. Amended by [306-deferred-stage-runs-on-its-fallback](../306-deferred-stage-runs-on-its-fallback/spec.md) AC-1: a launch the plan would defer runs on the model a known session limit would move it to, and is deferred as below only when that routing gives none (AC-3 there).
   **Preserve the launch contract and recovery from low samples.**
   Given a launch eligible under AC-1 and AC-2 whose total exceeds capacity,
   when it is deferred, then it waits to the existing window end and records

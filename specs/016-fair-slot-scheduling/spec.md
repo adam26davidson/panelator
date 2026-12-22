@@ -83,6 +83,8 @@ are unchanged.
 
 ## 3. Acceptance criteria
 
+> Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-2 and AC-3: ready active-stopper launches precede ordinary answered resumes and turn grants, and event-subscribing standing agents other than infra health are held during the episode.
+
 > Amended by [346-verify-and-merge-without-running-slots](../346-verify-and-merge-without-running-slots/spec.md) AC-4: the terms for running-slot admission and ready chains exclude the bounded verify and merge pass, which neither takes a turn nor removes a held claim.
 
 Terms. A *running slot* is free when the chains and standing agents running
@@ -149,6 +151,8 @@ restart a due standing agent is granted first.
   running in the process never exceed `slots`.
 
 ## 4. Interfaces and files
+
+> Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-2 and AC-3: priority admission also applies at within-drive launch boundaries before ordinary turn-taking, with event-agent wakes retained while held.
 
 > Amended by [346-verify-and-merge-without-running-slots](../346-verify-and-merge-without-running-slots/spec.md) AC-4: the awaited bounded verify and merge pass runs before ordinary slot grants without changing answered-resume priority, held admission or the turn.
 
