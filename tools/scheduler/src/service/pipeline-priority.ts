@@ -37,9 +37,11 @@ export interface HeldRecord { candidate: string; reason: HoldReason }
 export interface PrioritySummary { kind: "priority"; known: boolean; stoppers: number[]; held: HeldRecord[] }
 
 export type LabelSnapshot = { ok: true; labelled: ReadonlySet<number> } | { ok: false; error: string };
-type LiveClaim = Pick<Claim, "issue" | "started_at"> & { state: Pick<Claim["state"], "stage">; pendingActions?: unknown[] };
+type LiveClaim = Pick<Claim, "issue" | "started_at"> & { state: Pick<Claim["state"], "stage">; pendingActions?: unknown[]; pendingEvent?: { type: string } | null };
 
-const nonterminal = (c: LiveClaim): boolean => !ENDED.includes(c.state.stage) && !c.pendingActions?.length;
+/** A claim restored from a paused or blocked record still has that stage, with the answered or unblocked event to apply: it is live. */
+const restored = (c: LiveClaim): boolean => c.pendingEvent?.type === "answered" || c.pendingEvent?.type === "unblocked";
+const nonterminal = (c: LiveClaim): boolean => (!ENDED.includes(c.state.stage) || restored(c)) && !c.pendingActions?.length;
 
 export class PipelinePriority implements PriorityAdmission {
   #labelled: ReadonlySet<number> | null = null;
@@ -77,6 +79,8 @@ export class PipelinePriority implements PriorityAdmission {
     this.#state.set(claim.issue, "unserved");
   }
 
+  /** Whether the latest successful snapshot labels this issue (also for an issue with no live claim). */
+  isLabelled(issue: number): boolean { return this.#labelled?.has(issue) ?? false; }
   known(): boolean { return this.#labelled !== null; }
   stoppers(): number[] { return [...this.#order]; }
   isStopper(issue: number | null): boolean { return issue !== null && this.#order.includes(issue); }
