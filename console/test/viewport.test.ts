@@ -9,9 +9,9 @@ import {
   blockedFive,
   blockedThree,
   fixAfterRedVerify,
-  LONG_PATH,
   implementFailed,
   implementPending,
+  LONG_PATH,
   noRunningStage,
   oneStage,
   snapshot,
@@ -238,7 +238,10 @@ type Measured = Awaited<ReturnType<typeof measureLabels>>;
 function expectFit(m: Measured, expected: string[], label: string) {
   expect(m.docOverflow, `${label} document overflow`).toBe(false);
   expect(m.cardOverflow, `${label} card overflow`).toBe(false);
-  expect(m.labels.map((l) => l.text), `${label} texts`).toEqual(expected);
+  expect(
+    m.labels.map((l) => l.text),
+    `${label} texts`,
+  ).toEqual(expected);
   m.labels.forEach((l, i) => {
     const t = `${label} ${expected[i]}`;
     expect(l.fontSize, `${t} size`).toBeGreaterThanOrEqual(14);
@@ -299,11 +302,15 @@ describe("stage labels fit (spec 369)", () => {
     }
   }
 
-  it.each([390, 820, 1440])("keeps the claim-stage caption with no running stage at %ipx", async (width) => {
-    const page = await open(width, 900, "/", noRunningStage);
-    const m = await measureLabels(page);
-    expect(await page.locator(".c-current .c-stage-caption").isVisible()).toBe(true);
-    if (width >= 720) expectFit(m, ["plan", "implement", "verify", "review", "fix", "merge"], `none ${width}`);
-    await page.close();
-  }, 60_000);
+  it.each([390, 820, 1440])(
+    "keeps the claim-stage caption with no running stage at %ipx",
+    async (width) => {
+      const page = await open(width, 900, "/", noRunningStage);
+      const m = await measureLabels(page);
+      expect(await page.locator(".c-current .c-stage-caption").isVisible()).toBe(true);
+      if (width >= 720) expectFit(m, ["plan", "implement", "verify", "review", "fix", "merge"], `none ${width}`);
+      await page.close();
+    },
+    60_000,
+  );
 });
