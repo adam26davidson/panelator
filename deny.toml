@@ -10,20 +10,20 @@ version = 2
 # A yank only warns in the required test check; the daily yanked workflow on main
 # (.github/workflows/yanked.yml, tools/check-yanked.sh) denies it (spec 220).
 yanked = "warn"
-# quick-xml 0.39 comes in through object_store 0.13 (the S3 store of spec 349, which needs ^0.39); 0.14 of
-# object_store would need quick-xml 0.42 but also pulls reqwest 0.13, aws-lc-sys (a C build) and a
-# CDLA-Permissive-2.0 root-certificate crate. Both advisories are about parsing untrusted XML. The S3 store parses
-# only the answers of the operator's own configured bucket (and only for list and multipart calls, which the
-# asset store makes no use of beyond put, ranged get and delete), so neither is reachable by a user.
-# Remove these entries when object_store is upgraded.
+# quick-xml 0.39 comes in through object_store 0.13, the S3 store of spec 349. The exception, its reach and the
+# way out are recorded in docs/decisions/0043-quick-xml-advisories-ignored-for-the-s3-store.md. The [bans]
+# section below lets no crate but object_store use quick-xml, so a later crate cannot parse untrusted XML
+# through it unnoticed. Remove these entries when object_store is upgraded.
 ignore = [
-  "RUSTSEC-2026-0194",
-  "RUSTSEC-2026-0195",
+  { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.39 via object_store, ADR 0043" },
+  { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.39 via object_store, ADR 0043" },
 ]
 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Only the S3 store may pull quick-xml in (ADR 0043).
+deny = [{ crate = "quick-xml", wrappers = ["object_store"] }]
 
 [sources]
 unknown-registry = "deny"

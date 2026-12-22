@@ -81,8 +81,13 @@ impl Pool {
         let (Ok(a), Ok(t)) = permits else {
             return Err(Error::Busy);
         };
-        let result = tokio::task::spawn_blocking(job).await;
-        drop((a, t));
+        // The permits move into the blocking task: a dropped caller does not stop the job, so the
+        // permits must last as long as the job does (AC-13).
+        let result = tokio::task::spawn_blocking(move || {
+            let _held = (a, t);
+            job()
+        })
+        .await;
         result.unwrap_or(Err(Error::Busy))
     }
 }

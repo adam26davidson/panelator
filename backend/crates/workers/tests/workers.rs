@@ -374,6 +374,37 @@ async fn the_pool_runs_two_at_once_and_one_per_account() {
     assert_eq!(pool.run("c", || Ok(7)).await, Ok(7));
 }
 
+#[tokio::test]
+async fn a_dropped_caller_keeps_its_permits_until_the_job_ends() {
+    let pool = Pool::new(PoolLimits {
+        total: 1,
+        per_account: 1,
+        wait: Duration::from_millis(300),
+    });
+    let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let p = pool.clone();
+    let caller = tokio::spawn(async move {
+        p.run("a", move || {
+            started_tx.send(()).unwrap();
+            let _ = release_rx.recv();
+            Ok(())
+        })
+        .await
+    });
+    tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
+        .await
+        .unwrap();
+    // The request is dropped while its decode still runs.
+    caller.abort();
+    let _ = caller.await;
+    assert_eq!(pool.run("b", || Ok(1)).await, Err(Error::Busy));
+    assert_eq!(pool.run("a", || Ok(1)).await, Err(Error::Busy));
+    release_tx.send(()).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(pool.run("b", || Ok(2)).await, Ok(2));
+}
+
 #[test]
 fn an_exif_orientation_is_applied() {
     // A 4x2 JPEG whose EXIF says "rotate 90" is 2x4.
