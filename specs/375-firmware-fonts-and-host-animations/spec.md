@@ -6,9 +6,17 @@ derived from it need no maintainer approval (delivery-system design section
 AC-4, AC-5, AC-6, AC-7, AC-8, AC-10, AC-12 and AC-14,
 [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-1 and
 [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md)
-AC-10, which carry marks. The three are built (issues #431, #440 and #905
+AC-10, which carry marks. It also amends
+[182-firmware-relay-client](../182-firmware-relay-client/spec.md) section 5's
+paragraph **The relay margin is 1.5 fps, measured**: instructions still run
+from PSRAM, but read-only data now stays in flash (AC-4); the earlier
+measurements remain historical, and the rendering rule and its margin stay
+unchanged. All four specs are built (issues #431, #440, #905 and #433
 closed), so the marks are plain and this spec's build carries out the amended
-text. The issue's text names truffle-shuffle; the third font is Unscii-8
+text. Revised 2026-12-22 in answer to the plan stage: AC-4's effective
+constant placement and same-container post-link check, their test fixtures,
+and the new configuration's measurement gates. The issue's text names
+truffle-shuffle; the third font is Unscii-8
 (spec 347 AC-3, product spec 3.3).
 Class: product. Domain: firmware (sensitive paths: the widget host and the
 HIL harness, section 4).
@@ -120,16 +128,56 @@ Definitions. *The document* is `docs/widget-abi.md`; *content*, *position*,
   every frame drawn with them are unchanged.
 - AC-4. **In flash, not in heap.** The tables of fonts 3 and 4 are `const`
   objects of static storage, linked into the image's read-only data and read
-  where they lie. The firmware allocates nothing for a font and copies no
-  table, at boot or in a draw. After linking, `firmware/scripts/build.sh`
-  reads the address of font 3's bitmap table from the ELF with the
-  toolchain's `nm` and fails, naming the symbol and the address, unless it
-  lies in the flash-mapped data range of the ESP32-S3 (0x3C000000 to
-  0x3DFFFFFF) *(agent's call: the address is the one fact that separates
-  flash from RAM, and the build that the HIL workflow runs is where it is
-  known)*. The dev-log gives the least `free_heap` and `free_psram` of the
-  `hil` run on this spec's head beside those of the latest `hil` run of
-  `main` before it.
+  in place from flash. Neither the firmware nor ESP-IDF copies a font table
+  into RAM at boot or in a draw; there is no font allocation. In
+  `firmware/sdkconfig.defaults`, `CONFIG_SPIRAM_RODATA=n` replaces `y`,
+  while `CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y`, 80 MHz PSRAM and the 64-byte
+  data cache lines stay. This applies in both modes: the image's read-only
+  data stays in flash, not only the new fonts; instruction fetching from
+  PSRAM is kept. No separate font partition or flashing step is added.
+  *(agent's call)* This is a reversible configuration change that meets the
+  issue's "in flash, not in heap" without a new partition, image format or
+  OTA obligation. Keeping `SPIRAM_RODATA` would copy about 1.75 MB of fonts
+  into PSRAM and reserve those pages from its heap, even though no widget
+  host allocation made the copy. A virtual address in 0x3C000000 to
+  0x3DFFFFFF distinguishes neither case: the flash and PSRAM mappings use
+  the same addresses. Spec 182 section 5's measurements describe its old
+  configuration, not evidence that the new configuration is fast enough;
+  AC-13 and AC-14 supply that evidence without changing its relay rule.
+
+  Given a linked image in either mode, then `firmware/scripts/build.sh`
+  runs `python3 scripts/check_font_storage.py` after `idf.py reconfigure
+  build`, in the **same** container call, whose final arguments become
+  `bash -euc 'idf.py reconfigure build; python3 scripts/check_font_storage.py'`.
+  The outer script keeps `exec docker run`, the pinned image, calling user,
+  mount, working directory and environment. There is no second Docker call
+  and no host toolchain requirement. The helper uses the image's Python 3
+  standard library and the IDF image's cross-toolchain `objdump`, selected
+  by `CMAKE_OBJDUMP` in `firmware/build/CMakeCache.txt`, with arguments
+  `-h -t build/panelator.elf`. It does not guess a toolchain prefix or use
+  the host's objdump. It reads the generated `firmware/sdkconfig` in
+  `interp`, or `firmware/build/sdkconfig.aot` in `aot`, selected by
+  `PANELATOR_WASM_MODE`; paths used inside the container are relative to its
+  firmware working directory. It requires `SPIRAM_RODATA` disabled and
+  `SPIRAM_FETCH_INSTRUCTIONS` enabled in that built configuration, not just
+  in defaults. The generator names the two bitmap symbols `k_bitmap_3` and
+  `k_bitmap_4`. The helper requires each to be present, nonempty and wholly
+  within the ELF's `.flash.rodata` section, whose flags must include
+  `ALLOC`, `LOAD`, `READONLY` and `DATA`. Missing inputs, symbols or tools,
+  malformed output, a failed tool or a failed assertion make the build fail
+  with the file and setting or symbol/section that failed. A failed `idf.py`
+  does not run the helper; a failed helper fails the container and build.
+  *(agent's call)* The section plus the effective configuration establishes
+  flash residence; the symbol's address alone cannot. Unit tests cover the
+  helper (including a PSRAM-copy configuration with identical virtual
+  addresses), and build-script tests cover the ordering and exit status.
+
+  The dev-log gives the least `free_heap` and `free_psram` of the `hil` run
+  on this spec's head beside those of the latest `hil` run of `main` before
+  it, with both commits and their constant-placement settings. It explains
+  that the new font bytes occupy flash, not PSRAM pages reserved at boot;
+  the measured memory delta also includes the other runtime changes, so it
+  is not asserted to equal the font byte count.
 - AC-5. **A 5 MB app partition.** In `firmware/partitions.csv` the `factory`
   partition's size is `5M`; `nvs`, `phy_init` and `storage` keep their
   offsets and sizes, so nothing a board holds moves. Font 3 adds about
@@ -257,8 +305,13 @@ full-panel layer, under `spike-load`'s conditions)
   with `host-scroll` (checks `hil-interp-host-still` and
   `hil-interp-host-scroll`). Each must conclude with `spike-load` passed:
   60 Hz held for the 120 s window with the relay's traffic flowing, no
-  overrun at the published budget, every placement drawing at its rate. A run
-  that does not report within 30 minutes is dispatched once more; a run that
+  overrun at the published budget, every placement drawing at its rate.
+  Both runs and the same commit's default-scene `hil` run use AC-4's
+  constants-in-flash setting. Their `spike-load` and relay-test passes,
+  with the existing thresholds unchanged, establish that this configuration
+  holds 60 Hz under the required traffic; the older PSRAM-constant
+  measurements do not establish that. A run that does not report within
+  30 minutes is dispatched once more; a run that
   fails for a reason that is not the rule is fixed and dispatched again;
   neither counts. From the two `spike-load` messages:
   - *a text call in each font*: for the placements of z 4 to 8, the most of
@@ -281,7 +334,15 @@ full-panel layer, under `spike-load`'s conditions)
   `PANELATOR_WIDGET_BUDGET_US` and `board.json`'s `budget_us` stay 5500 and
   `budget_slack_us` stays as it is. The numbers of record are those of two
   passing runs on the commit that also passes the `hil` check (the default
-  scene `spike`, with `spike-load` passed there too).
+  scene `spike`, with `spike-load` passed there too). The default-scene
+  `hil` run must also pass the existing relay tests and their rendering
+  rule. If reading constants from flash fails any of these requirements,
+  optimise and repeat the default-scene run and both measurement runs; a
+  failure blocks completion. Restoring `SPIRAM_RODATA`, copying the fonts
+  into RAM, adding a font partition, relaxing a relay or frame-rate
+  threshold, or raising the budget is not an optimisation within this spec.
+  *(agent's call)* These measured gates, not an assumption that flash is as
+  fast as PSRAM, decide whether the implementation is ready.
 - AC-15. **The record.** `dev-logs/<date>-firmware-fonts-and-host-animations.md`
   holds, for each run of AC-13 and for the `hil` run of the same commit, its
   URL, check name and conclusion, the runtime and conformance lines, the
@@ -295,9 +356,13 @@ full-panel layer, under `spike-load`'s conditions)
   a frame, the memory of a content (two buffers of 4 bytes a pixel, 256 KiB
   for the largest content of a layer of at most 32,768 pixels), that a scrolled or
   fading layer costs no call, and a link to the dev-log; its opening
-  paragraph names both dev-logs. Its budget, its other numbers and the spike's
-  tables are unchanged. In the document, the paragraph "What text costs"
-  gains one sentence that links `sdk/widget-budget.md` for the measured
+  paragraph names both dev-logs. The new section also records that fonts
+  stay in flash, instructions still run from PSRAM, and the measured memory
+  comparison of AC-4. The earlier spike tables and numbers stay unchanged;
+  a note identifies them as measurements with read-only data in PSRAM, not
+  measurements of the new default. Its budget is unchanged. In the document,
+  the paragraph "What text costs" gains one sentence that links
+  `sdk/widget-budget.md` for the measured
   numbers; nothing else in the document changes.
 - AC-16. **`firmware/README.md`.** "Widgets" says the board is a host of 0.2
   with nineteen imports; "The image carries Spleen" becomes the three fonts,
@@ -305,7 +370,13 @@ full-panel layer, under `spike-load`'s conditions)
   `sdk/conformance/fonts/`; the partition paragraph says 5 MB and why;
   "Conformance at boot" names the eleven scenes; the lines section gains the
   import line of AC-1; "The budget" says what AC-9 says; and the measurement
-  section names the two scenes and `text-cost`.
+  section names the two scenes and `text-cost`. "What traffic costs the
+  picture" and the networking settings table distinguish instructions
+  fetched from PSRAM from constants read in flash (`SPIRAM_RODATA` off),
+  retain the earlier numbers as historical measurements of the prior
+  configuration, and link the new dev-log for the current configuration.
+  The defaults' comments also describe that distinction and the 5 MB app
+  partition.
 
 ## 4. Interfaces and files
 
@@ -330,6 +401,13 @@ full-panel layer, under `spike-load`'s conditions)
 - `firmware/scripts/gen_fonts.py`, `firmware/scripts/test_gen_fonts.py`
   (new), `firmware/scripts/gen_tables.py`, `firmware/scripts/test_gen_tables.py`
   and `firmware/scripts/build.sh`: AC-2, AC-3, AC-4, AC-10.
+- `firmware/scripts/check_font_storage.py` and
+  `firmware/scripts/test_check_font_storage.py` (new): AC-4's post-link
+  check and its unit tests. The host CMake test list registers the latter
+  with CTest, as it does the generator tests.
+- `firmware/sdkconfig.defaults`: AC-4 disables read-only-data copying,
+  keeps instruction fetching from PSRAM, and corrects the placement and
+  partition comments (AC-16).
 - `firmware/partitions.csv`: AC-5.
 - `firmware/scenes/host-still.json` and `firmware/scenes/host-scroll.json`
   (new): AC-12.
@@ -345,8 +423,28 @@ full-panel layer, under `spike-load`'s conditions)
   eleven scenes of AC-10 in place of the eight; its
   `expect(frameLines()).toHaveLength(40)` becomes 62, since `frameLines()`
   reads every frames.json of the listed scenes, AC-10) and `tools/hil/test/fakes.ts`
-  (the fake conformance line says `scenes=11 frames=62`, AC-10). New: the static test of AC-12,
-  `tools/hil/test/host-scenes.test.ts`.
+  (the fake conformance line says `scenes=11 frames=62`, AC-10).
+  `tools/hil/test/firmware-wasm.test.ts` also gains assertions that the
+  common defaults disable read-only-data copying, keep instruction fetching
+  from PSRAM, and neither mode's later defaults override those settings
+  (AC-4).
+- `tools/hil/test/firmware-build.test.ts` (sensitive): its widget-build
+  stub also emits conf-text.wasm and conf-motion.wasm (AC-10), and its
+  fixture-assembly stub also emits text-cost.wasm (AC-11). Its final-command
+  assertions change from the bare idf.py arguments to AC-4's exact
+  `bash -euc` command. The Docker stub still records the pre-build boundary
+  (the generated configurations have been removed), then executes the shell
+  tail in the temporary firmware directory with stub idf.py and checker,
+  not real Docker. It checks one container call, idf.py before the checker,
+  both modes, success, a build failure that skips the checker, and a checker
+  failure that fails the script. It preserves the fresh-configuration,
+  overrides, commit, calling-user, mount and cache assertions.
+- `tools/hil/test/workflows.test.ts` (sensitive): keeps the
+  `exec docker run` and host-preparation-before-container assertions, and
+  adds the same-container post-link command and fail-fast ordering of AC-4.
+  The workflow files themselves do not change.
+- `tools/hil/test/host-scenes.test.ts` (new, sensitive): AC-12's static
+  scene assertions.
 - `tools/hil/src/` (sensitive): only if `spike-load`'s message or a line
   parser needs a change to carry AC-13's numbers; none is expected, since the
   message already gives them and the import line is read by no test.
@@ -357,15 +455,27 @@ The workflows under .github/ are not changed: the `hil` workflow's `scene`
 input already takes any scene name. Nothing changes in sdk/conformance/,
 sdk/rust/, widgets/, web/ or backend/.
 
-The searches for the tests that pin the amended criteria (spec 128, 224 and
-347 by number, the file names above, and the literals `3M`, `scenes=8`,
-`toHaveLength(16)`, `toHaveLength(40)` and the scene list) found the three files named under
-`tools/hil/test/`, the generator tests `firmware/scripts/test_gen_tables.py`
-and `firmware/scripts/test_check_generator_targets.py` (it names the
-generated font file, and changes only if that file's name does) and the host
-tests of `firmware/test/host/`. The hits in web/, backend/, sdk/ and
-widgets/ are the lists of the other two hosts and of the suite, which this
-spec does not change.
+The searches for the tests that pin the amended criteria (spec 128, 182,
+224 and 347 by number; the implementation file names; and the literals
+`3M`, `scenes=8`, `toHaveLength(16)`, `toHaveLength(40)`, the scene list,
+`SPIRAM_RODATA`, `SPIRAM_FETCH_INSTRUCTIONS` and `exec docker run`) found
+existing assertions to change or extend in the five tools/hil/test/ files
+named above:
+firmware-wasm.test.ts, runtime-suite.test.ts, fakes.ts,
+firmware-build.test.ts and workflows.test.ts. In the firmware scripts,
+`firmware/scripts/test_gen_tables.py` must also supply the added modules in
+its stub module maps for the eleven-scene generator (AC-10, AC-11).
+The test_check_generator_targets.py test names the generated font file; it
+needs no edit if that file's name stays. The host tests of
+`firmware/test/host/` cover the runtime criteria. The searches for the new
+constant-placement settings found no existing assertion that pins them;
+the new assertions are in firmware-wasm.test.ts and the helper's tests.
+The spec 182 hits in network.test.ts hold the unchanged relay rule and need
+no edit; firmware-net.test.ts holds affinities, allocation and trust
+settings that this spec does not change. The scheduler profile tests name
+files but do not assert their build command or these settings, so they
+need no edit. The other-host import-count assertions in web/ stay at 0.1;
+nothing in backend/, sdk/ or widgets/ needs a test change for these settings.
 
 ## 5. Verification
 
@@ -379,18 +489,35 @@ spec does not change.
   ticks; AC-9 with a module that sets a content, a scroll and a fade and then
   overruns, and with one that returns in time; AC-10's 62 hashes; AC-11's
   six layers. The generator tests cover AC-2's refusals and size and AC-10's
-  `abi` values.
+  `abi` values. CTest also runs the new font-generator tests and
+  `firmware/scripts/test_check_font_storage.py`. The storage-check tests
+  use generated-config fixtures for both modes and a stub tool producing
+  objdump output: flash read-only storage passes; enabled read-only-data
+  copying fails even with the same virtual addresses; disabled instruction
+  fetching, missing configuration, CMake tool selection or ELF,
+  absent/empty symbols, a writable or wrong section, a symbol outside its
+  section, malformed output, and a missing or failing tool fail with the
+  diagnostic AC-4 asks for. These tests need no ESP-IDF installation or
+  hardware.
 - **`pnpm test`** (CI's required `test` check) runs
   `tools/hil/test/firmware-wasm.test.ts` (nineteen imports, AC-1; `5M`,
-  AC-5), `tools/hil/test/runtime-suite.test.ts` (the eleven scenes and 62 frames, AC-10),
-  the harness tests with the fake line of AC-10, and the static test
-  of AC-12.
-- **The build** (the `build` job of the `hil` workflow, both modes when
-  dispatched): AC-4's address check and AC-5's fit; ESP-IDF's own size check
-  fails an image larger than the partition.
+  AC-5; the common and per-mode storage settings, AC-4),
+  `tools/hil/test/runtime-suite.test.ts` (the eleven scenes and 62 frames,
+  AC-10), the harness tests with the fake line of AC-10, and the static
+  test of AC-12. `tools/hil/test/firmware-build.test.ts` runs the real build
+  script with the expanded module stubs and exercises the same-container
+  post-link command's ordering and exit statuses in both modes (AC-4,
+  AC-10, AC-11); `tools/hil/test/workflows.test.ts` holds its invocation
+  shape and unchanged host preparation (AC-4).
+- **The build** (the `build` job of the `hil` workflow and CI's
+  `firmware-build` job, both modes): AC-4's check of the built configuration
+  and ELF section/symbols, inside the same container after linking, and
+  AC-5's fit; ESP-IDF's own size check fails an image larger than the
+  partition.
 - **On the board**: the `hil` check of the pull request's head concludes
-  `success` with `golden-frames` and `spike-load` passed (AC-10, AC-14); it
-  is among the conclusions the review is handed. The implement stage
+  `success` with `golden-frames`, `spike-load` and the existing relay tests
+  passed with constants in flash (AC-4, AC-10, AC-14); it is among the
+  conclusions the review is handed. The implement stage
   dispatches the two runs of AC-13 and one `aot` run of scene `spike` (check
   `hil-aot`, for AC-10 in that mode), and reports their URLs and conclusions
   in the dev-log and the pull request's description. The review reads that
@@ -400,7 +527,10 @@ spec does not change.
   `board.json`'s `budget_us` are unchanged in the diff (AC-14); that the
   list of changed files holds no file under sdk/conformance/, sdk/rust/,
   widgets/, web/ or backend/; and that the only change to the document is
-  AC-15's sentence.
+  AC-15's sentence. The review also reads AC-4's configuration and section
+  assertions, the build-test failure cases, and the dev-log's distinction
+  between the earlier PSRAM-constant measurements and these runs; it does
+  not infer flash residence from a virtual address or from a heap number.
 
 ## 6. Open decisions
 

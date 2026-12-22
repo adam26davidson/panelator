@@ -514,7 +514,7 @@ said in AC-16 to AC-18 here; spec 106's other criteria hold as written.
   the window `frame-rate` takes with WiFi joined and no server. WiFi's own
   cost is in every window; the dev-log of AC-19 sets the numbers beside
   spec 128's, measured without a network, for the spike to read.
-- **The relay margin is 1.5 fps, measured.** As first written, AC-14
+- **The relay margin is 1.5 fps, measured.** Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-4: instructions still run from PSRAM but read-only data stays in flash, with the measurements below historical and the unchanged rendering rule and margin validated by new HIL runs. As first written, AC-14
   allowed a relay window `panel.fps_tolerance` (0.5 fps) below the
   baseline, expecting traffic to cost nothing measurable. It costs
   something: the ESP32-S3's two cores share one instruction cache, one
