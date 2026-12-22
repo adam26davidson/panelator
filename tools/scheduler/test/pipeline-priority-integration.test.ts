@@ -11,6 +11,7 @@ import { initialChainState } from "../src/chain/machine.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
 import { listClaims, writeClaim } from "../src/state/claims.ts";
 import { plan, scriptedAdapter } from "./helpers/driver-harness.ts";
+import { ackRecorder, type PriorityHooks } from "./helpers/pipeline-priority-harness.ts";
 import { issue, routes, setup, settled, waitFor, type Drive } from "./helpers/loop-harness.ts";
 
 const STOP = "stops-pipeline";
@@ -20,15 +21,7 @@ let steps = 1;
 const oneStep: Drive = async (d, claim, isStopping) => {
   let n = 0;
   // Record each successful-spawn acknowledgement in memory, in order, on its way to the coordinator.
-  const base = d.priority;
-  const priority = base && {
-    mustHold: (i: number | null) => base.mustHold(i), childExited: (i: number) => base.childExited(i), stoppersFor: (i: number | null) => base.stoppersFor(i),
-    markReady: (i: number) => base.markReady(i), markNotReady: (i: number) => base.markNotReady(i), settleNotStarted: (i: number) => base.settleNotStarted(i),
-    beginLaunch: (i: number | null) => {
-      const g = base.beginLaunch(i);
-      return { started: () => { acks.push(`${claim.issue}:${claim.state.stage}`); g.started(); }, notStarted: () => g.notStarted() };
-    },
-  };
+  const priority = d.priority && ackRecorder(d.priority, () => `${claim.issue}:${claim.state.stage}`, (e) => acks.push(e));
   return driveChain({ ...d, ...(priority ? { priority: priority as never } : {}) }, claim, (c) => (n++ < steps ? isStopping(c) : true));
 };
 
@@ -153,11 +146,7 @@ describe("a sensitive stopper's review pair is served before an ordinary drive's
     const lastB = { v: "" };
     label("stopper", a.adapter, lastA);
     label("ordinary", b.adapter, lastB);
-    const tap = (base: ReturnType<typeof asOrdinary> | PipelinePriority, last: { v: string }) => ({
-      mustHold: (i: number | null) => base.mustHold(i), stoppersFor: (i: number | null) => base.stoppersFor(i), markReady: (i: number) => base.markReady(i),
-      markNotReady: (i: number) => base.markNotReady(i), settleNotStarted: (i: number) => base.settleNotStarted(i), childExited: (i: number) => base.childExited(i),
-      beginLaunch: (i: number | null) => { const g = base.beginLaunch(i); return { started: () => { rec.push(last.v); g.started(); }, notStarted: () => g.notStarted() }; },
-    });
+    const tap = (base: PriorityHooks, last: { v: string }) => ackRecorder(base, () => last.v, (e) => rec.push(e));
     a.deps.priority = tap(p, lastA) as never;
     b.deps.priority = tap(asOrdinary(p), lastB) as never;
     // the normal review's child has ended once the next review's preparation begins: start the ordinary step inside that window
