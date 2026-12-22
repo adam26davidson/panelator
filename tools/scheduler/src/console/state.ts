@@ -100,8 +100,8 @@ type Status = "done" | "running" | "pending" | "failed";
  * Spec 221: the claim's trail, every `chain.transition` of the issue from the chain's start (its newest transition
  * from `claimed`) on, in the store's order; empty without an index, when it cannot be read, or with no such transition.
  */
-function trailOf(db: DatabaseSync | null, issue: number): Transition[] {
-  if (!db) return [];
+function trailOf(db: DatabaseSync | null, issue: number): { trail: Transition[]; start?: string } {
+  if (!db) return { trail: [] };
   try {
     const rows = db.prepare("SELECT at, payload FROM events WHERE kind = 'chain.transition' AND issue = ? ORDER BY rowid").all(issue) as { at: string; payload: string }[];
     const all = rows.map((r) => {
@@ -109,10 +109,10 @@ function trailOf(db: DatabaseSync | null, issue: number): Transition[] {
       return { at: r.at, from: String(p.from ?? ""), to: String(p.to ?? "") };
     });
     const start = all.findLast((t) => t.from === "claimed");
-    if (!start) return [];
-    // The chain's start leads the trail, whatever its place among the kept transitions.
-    return [start, ...all.filter((t) => t !== start && Date.parse(t.at) >= Date.parse(start.at))];
-  } catch { return []; }
+    if (!start) return { trail: [] };
+    // The trail keeps the store's order (spec 221); the summary boundary is exposed beside it (spec 368).
+    return { trail: all.filter((t) => Date.parse(t.at) >= Date.parse(start.at)), start: start.at };
+  } catch { return { trail: [] }; }
 }
 
 /** Spec 221 AC-1: a stage before the running one, from the claim's trail and its runs since the chain's start. */
@@ -137,9 +137,9 @@ async function current(ctx: ConsoleStateContext, now: Date, usage: UsageRecord[]
   for (const c of claims) {
     const s = c.state;
     if (!WORKING.has(s.stage)) continue;
-    const trail = trailOf(db, c.issue);
+    const { trail, start } = trailOf(db, c.issue);
     // Spec 368: the summary start is the chain's start, else the claim's own start when history is unavailable.
-    const summaryStart = trail[0]?.at ?? c.started_at;
+    const summaryStart = start ?? c.started_at;
     const mine = usage.filter((u) => u.issue === c.issue && Date.parse(u.started_at) >= Date.parse(summaryStart))
       .sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at));
     const track = s.track === "issue" ? null : s.track;
