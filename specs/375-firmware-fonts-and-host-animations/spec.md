@@ -332,7 +332,9 @@ full-panel layer, under `spike-load`'s conditions)
   become nineteen at 0.2, AC-1; `3M` and the test's title become 5 MB,
   AC-5), `tools/hil/test/runtime-suite.test.ts` (its `toEqual` on
   `config.expected.runtime`, read from `tools/hil/board.json`, lists the
-  eleven scenes of AC-10 in place of the eight) and `tools/hil/test/fakes.ts`
+  eleven scenes of AC-10 in place of the eight; its
+  `expect(frameLines()).toHaveLength(40)` becomes 62, since `frameLines()`
+  reads every `frames.json` of the listed scenes, AC-10) and `tools/hil/test/fakes.ts`
   (the fake conformance line says `scenes=11 frames=62`, AC-10). New: the static test of AC-12,
   `tools/hil/test/host-scenes.test.ts`.
 - `tools/hil/src/` (sensitive): only if `spike-load`'s message or a line
@@ -347,7 +349,7 @@ sdk/rust/, widgets/, web/ or backend/.
 
 The searches for the tests that pin the amended criteria (spec 128, 224 and
 347 by number, the file names above, and the literals `3M`, `scenes=8`,
-`toHaveLength(16)` and the scene list) found the three files named under
+`toHaveLength(16)`, `toHaveLength(40)` and the scene list) found the three files named under
 `tools/hil/test/`, the generator tests `firmware/scripts/test_gen_tables.py`
 and `firmware/scripts/test_check_generator_targets.py` (it names the
 generated font file, and changes only if that file's name does) and the host
@@ -370,7 +372,7 @@ spec does not change.
   `abi` values.
 - **`pnpm test`** (CI's required `test` check) runs
   `tools/hil/test/firmware-wasm.test.ts` (nineteen imports, AC-1; `5M`,
-  AC-5), `tools/hil/test/runtime-suite.test.ts` (the eleven scenes, AC-10),
+  AC-5), `tools/hil/test/runtime-suite.test.ts` (the eleven scenes and 62 frames, AC-10),
   the harness tests with the fake line of AC-10, and the static test
   of AC-12.
 - **The build** (the `build` job of the `hil` workflow, both modes when
