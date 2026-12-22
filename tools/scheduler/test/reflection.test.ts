@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { agentsDir } from "../src/config.ts";
-import { openIndex } from "../src/events/index.ts";
 import { record, recordBackfillEvent } from "../src/events/store.ts";
 import { buildReflectionInput, timeline, type ReflectionDeps } from "../src/reflection/input.ts";
 import { loadMetricDefinitions } from "../src/metrics/definitions.ts";
