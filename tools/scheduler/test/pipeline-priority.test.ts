@@ -17,7 +17,7 @@ describe("PipelinePriority (spec 370 AC-1 to AC-3, AC-7)", () => {
 
   it("does not treat a claim in terminal cleanup as active", () => {
     const p = new PipelinePriority();
-    p.observe(ok(5, 6, 7), [claim(5, "2026-12-01T00:00:00Z", "done"), { ...claim(6, "2026-12-01T00:00:00Z"), pendingActions: [{}] }, claim(7, "2026-12-01T00:00:00Z", "abandoned")]);
+    p.observe(ok(5, 6, 7), [claim(5, "2026-12-01T00:00:00Z", "done"), ({ ...(claim(6, "2026-12-01T00:00:00Z") as object), pendingActions: [{}] } as never), claim(7, "2026-12-01T00:00:00Z", "abandoned")]);
     expect(p.stoppers()).toEqual([]);
   });
 

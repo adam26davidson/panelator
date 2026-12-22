@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { initialChainState } from "../src/chain/machine.ts";
+import { remainingInvocations, reservationFor, type Route } from "../src/quota/pipeline-reservation.ts";
+
+const def = (name: string, model = "claude-opus-5-5", extra = {}) => ({ name, kind: "agent", harness: "claude", model, tier: "strong", ...extra }) as never;
+const stages = Object.fromEntries(["spec", "design", "plan", "implement", "review", "fix"].map((n) => [n, def(n)])) as never;
+const same: Route = (r) => ({ model: r.model, harness: r.harness });
+const st = (patch: Record<string, unknown> = {}, specProblem: string | null = null, designProblem: string | null = null) => ({ ...initialChainState(884, specProblem, null, designProblem), ...patch }) as never;
+const list = (state: never, running = false, route: Route = same) =>
+  remainingInvocations({ state, running, stages, rescueModel: "claude-fable-5-2", route }).map((i) => (i.pass ? `${i.stage}:${i.pass}` : i.stage));
+
+describe("remainingInvocations (spec 370 AC-4)", () => {
+  it("counts a claimed chain with a missing spec from the spec stage (the #884 case)", () => {
+    expect(list(st({ stage: "claimed" }, "missing"))).toEqual(["spec", "review:normal", "review:security", "plan", "implement", "review:normal", "review:security"]);
+  });
+  it("starts a claimed design problem at design, or at spec in record mode with a pending answer", () => {
+    expect(list(st({ stage: "claimed" }, null, "ui"))).toEqual(["design", "review:normal", "review:security", "plan", "implement", "review:normal", "review:security"]);
+    expect(list(st({ stage: "claimed", pendingAnswer: {} }, null, "ui"))).toEqual(["spec", "review:normal", "review:security", "design", "review:normal", "review:security", "plan", "implement", "review:normal", "review:security"]);
+  });
+  it("routes a claimed chain with only a pending answer through spec record, otherwise plan", () => {
+    expect(list(st({ stage: "claimed", pendingAnswer: {} }))[0]).toBe("spec");
+    expect(list(st({ stage: "claimed" }))).toEqual(["plan", "implement", "review:normal", "review:security"]);
+  });
+  it("counts later stages from the current one", () => {
+    expect(list(st({ stage: "plan" }))).toEqual(["plan", "implement", "review:normal", "review:security"]);
+    expect(list(st({ stage: "implement" }))).toEqual(["implement", "review:normal", "review:security"]);
+  });
+  it("owes only the security pass in a security round, and drops a pass already approved for this head", () => {
+    const pr = { number: 5, head_sha: "h" };
+    expect(list(st({ stage: "review", track: "issue", pr, sensitive: true, securityPass: true }))).toEqual(["review:security"]);
+    expect(list(st({ stage: "review", track: "issue", pr, sensitive: true, approvals: { pr: 5, head_sha: "h", normal: true, security: false } }))).toEqual(["review:security"]);
+    expect(list(st({ stage: "review", track: "issue", pr, sensitive: false }))).toEqual(["review:normal"]);
+    expect(list(st({ stage: "review", track: "issue", pr, sensitive: true, approvals: { pr: 5, head_sha: "old", normal: true, security: true } }))).toEqual(["review:normal", "review:security"]);
+  });
+  it("keeps the later tracks after a spec-PR review, and nothing after the issue PR's merge", () => {
+    const pr = { number: 5, head_sha: "h" };
+    expect(list(st({ stage: "review", track: "spec", pr, sensitive: false }))).toEqual(["review:normal", "plan", "implement", "review:normal", "review:security"]);
+    expect(list(st({ stage: "merge", track: "issue", pr }))).toEqual([]);
+    expect(list(st({ stage: "verify", track: "issue", pr, sensitive: false }))).toEqual(["review:normal"]);
+  });
+  it("includes a fix or rescue only when already owed, on the rescue model", () => {
+    const inv = remainingInvocations({ state: st({ stage: "fix", track: "issue", rescueRun: true, pr: { number: 5, head_sha: "h" }, sensitive: false }), running: false, stages, rescueModel: "claude-fable-5-2", route: same });
+    expect(inv.map((i) => [i.stage, i.model])).toEqual([["fix", "claude-fable-5-2"], ["review", "claude-opus-5-5"]]);
+    expect(list(st({ stage: "implement" }))).not.toContain("fix");
+  });
+  it("uses the resumable session's model for an owed resumed run, and a waiting chain's resume stage", () => {
+    const inv = remainingInvocations({ state: st({ stage: "waiting", resumeStage: "implement", resumeSession: { harness: "claude", model: "claude-sonnet-5-5", session_id: "s", worktree: "/w" } }), running: false, stages, rescueModel: "r", route: same });
+    expect(inv[0]).toMatchObject({ stage: "implement", model: "claude-sonnet-5-5" });
+  });
+  it("applies the routing of a limited model, so a non-Claude route contributes no Claude dollars", () => {
+    const route: Route = (r) => (r.stage === "review" ? { model: "openai/gpt", harness: "pi" } : { model: r.model, harness: r.harness });
+    const inv = remainingInvocations({ state: st({ stage: "plan" }), running: false, stages, rescueModel: "r", route });
+    const r = reservationFor(inv, { "plan|claude-opus-5-5": [1, 2], "implement|claude-opus-5-5": [3], "review|claude-opus-5-5": [9] });
+    expect(r.total).toBe(5);
+  });
+});
+
+describe("reservationFor (spec 370 AC-4, AC-5)", () => {
+  const inv = (state: never, running = false) => remainingInvocations({ state, running, stages, rescueModel: "r", route: same });
+  const costs = { "review|claude-opus-5-5": [2, 4, 3], "implement|claude-opus-5-5": [6] };
+  it("prices the highest of the kept costs, counts both review passes, groups by model, and names unknown components", () => {
+    const r = reservationFor(inv(st({ stage: "implement" })), costs);
+    expect(r.total).toBe(6 + 4 + 4);
+    expect(r.byModel).toEqual({ "claude-opus-5-5": 14 });
+    expect(r.unknown).toEqual([]);
+    const partial = reservationFor(inv(st({ stage: "plan" })), costs);
+    expect(partial.unknown).toEqual(["plan|claude-opus-5-5"]);
+    expect(partial.total).toBe(14);
+  });
+  it("removes exactly the current invocation when its flight is in the book, not a later review sharing the key", () => {
+    const pr = { number: 5, head_sha: "h" };
+    const i = inv(st({ stage: "review", track: "issue", pr, sensitive: true }), true);
+    expect(reservationFor(i, costs, { inFlightStage: "review" }).total).toBe(4);
+    expect(reservationFor(i, costs).total).toBe(8);
+  });
+  it("does not reserve a second run for a kept successful stage run awaiting application", () => {
+    const i = inv(st({ stage: "implement" }));
+    expect(reservationFor(i, costs, { recordedStage: { stage: "implement" } }).total).toBe(8);
+  });
+});
