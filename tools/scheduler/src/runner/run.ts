@@ -41,6 +41,16 @@ export interface RunnerContext {
   gitIdentity?: { name: string; email: string };
   /** Spec 013 AC-8: `quota.session_window`; the default when unset. */
   sessionWindowMs?: number;
+  /**
+   * Spec 370 AC-2: the priority gate every invocation passes before its run directory is made. The grant is kept through
+   * preparation: `started` at the child's spawn, `release` on every exit (both idempotent).
+   */
+  launchGate?: LaunchGate;
+}
+
+export interface LaunchGrant { started(): void; release(): void }
+export interface LaunchGate {
+  admit(inv: { issue: number; stage: string; runId: string; standing: boolean }): Promise<LaunchGrant>;
 }
 
 export interface StageRequest {
@@ -98,6 +108,18 @@ export interface StageOutcome {
 const rec = (e: unknown): Record<string, unknown> => (typeof e === "object" && e !== null ? (e as Record<string, unknown>) : {});
 
 export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<StageOutcome> {
+  if (!ctx.launchGate) return runAdmitted(ctx, req, null);
+  // Spec 370 AC-2: admitted before the run directory exists; the recursive fresh run after a failed resume passes here again.
+  const startedAt = (ctx.now ?? (() => new Date()))();
+  const grant = await ctx.launchGate.admit({ issue: req.issue, stage: req.def.name, runId: req.runId ?? newRunId(req.issue, req.def.name, req.attempt, startedAt), standing: req.def.kind === "standing" });
+  try {
+    return await runAdmitted(ctx, req, grant);
+  } finally {
+    grant.release();
+  }
+}
+
+async function runAdmitted(ctx: RunnerContext, req: StageRequest, grant: LaunchGrant | null): Promise<StageOutcome> {
   // The adapter decides what runs, so it is the single source of the harness (skills link, AC-24 record).
   const harness: Harness = ctx.adapter.harness;
   if (req.harness !== undefined && req.harness !== harness && harness !== "fake") {
@@ -203,6 +225,7 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   try {
     try {
       spawned = await spawnBounded({
+        onSpawn: () => grant?.started(),
         argv: cmd.argv,
         stdin: cmd.stdin,
         env: { ...cmd.env, ...stageEnv(ctx.binDir, ctx.paths.root, ctx.gitIdentity, { actor: req.def.name, runId }, shimDir) },
@@ -340,6 +363,7 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
     if(!turn&&(!init||(namesSession&&judgement.outcome==='failed'))){
       const fallback=!init?'resume: no init event':'resume: session unavailable';
       await writeFile(join(dir,'outcome.json'),JSON.stringify({...persisted,resume_fallback:fallback},null,2));
+      grant?.release();
       return runStage(ctx,{...req,resume:undefined,replyPrompt:undefined,runId:runId+'-fresh',resumeFallback:fallback,resumedSessionId:req.resume.sessionId});
     }
   }

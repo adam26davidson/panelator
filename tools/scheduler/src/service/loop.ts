@@ -397,6 +397,8 @@ export class Scheduler {
       this.#advanceRestart();
       const first = checks++ === 0;
       if (this.#stopping) return true;
+      // Spec 370 AC-2: an ordinary drive yields at a stage boundary while a ready stopper has no running slot.
+      if (this.#priority.mustYield(claim.issue)) return true;
       if (!this.#restart.admits(current)) {
         if (!first) handoff = this.#restart.phase;
         return true;
@@ -406,7 +408,10 @@ export class Scheduler {
     };
     // In the active set before the drive asks for its first step.
     this.#active.set(claim.issue, Promise.resolve());
-    const run = this.#drive(d, claim, isStopping)
+    // Spec 370 AC-2: a stopper's launch decision is reserved until its child spawns or its drive ends without one.
+    if (this.#priority.labelled(claim.issue)) this.#priority.reserve(claim.issue);
+    const run = this.#drive({ ...d, launchGate: d.launchGate ?? this.#priority }, claim, isStopping)
+      .finally(() => this.#priority.served(claim.issue))
       .then((returned) => {
         if (handoff) d.serviceLog.write({ kind: "restart-handoff", issue: claim.issue, stage: returned.state.stage, phase: handoff });
       });
@@ -1195,6 +1200,8 @@ export class Scheduler {
         this.#resumeSink = null;
       }
 
+      /** Spec 370 AC-2: answered or resumed stoppers that found no running slot this tick. */
+      const stopperUnslotted: number[] = [];
       steps.enter("claim");
       // Spec 370 AC-2: ready stoppers (a claim a slot-free step advanced, an answered one, a resumed one) take a free slot
       // first, in stopper order; then the answered claims, then the resumed ones, as before (spec 016 AC-1 to AC-3).
@@ -1217,7 +1224,7 @@ export class Scheduler {
             continue;
           }
           if (this.active < slots && !this.#stopping && prio0.known) this.#start(claim);
-          else this.#answerAwaitsSlot = true;
+          else { this.#answerAwaitsSlot = true; if (isStopper(claim)) stopperUnslotted.push(claim.issue); }
         }
       }
 
@@ -1292,7 +1299,7 @@ export class Scheduler {
           this.#advanceRestart();
           if (!this.#restart.admitsNew) return false;
           d.inhibitor.acquire(`standing ${def.name}`);
-          const p = (d.runStanding ?? runStandingAgent)({ ...d, parameters: d.parameters! }, def, state)
+          const p = (d.runStanding ?? runStandingAgent)({ ...d, parameters: d.parameters!, launchGate: d.launchGate ?? this.#priority, priorityHold: async (x) => this.#priority.holdsStanding(x, this.#priority.state((await listClaims(d.paths)).filter(nonterminal))) }, def, state)
             .catch((e) => d.log({ kind: "standing-error", agent: def.name, error: String(e) }))
             .finally(async () => {
               this.#finishing.add(def.name);
@@ -1439,6 +1446,9 @@ export class Scheduler {
         if (!granted) break;
         this.#lastGrant = granted;
       }
+      // Spec 370 AC-2: the stoppers left ready without a slot; ordinary drives yield for them at their next boundary.
+      this.#priority.setReady([...stopperUnslotted, ...startable.filter((c) => this.#priority.labelled(c.issue)).map((c) => c.issue)].filter((n) => !this.#active.has(n)));
+      priorityHeld.push(...this.#priority.takeHeld());
       { const rec = this.#priority.summary(this.#priority.state((await listClaims(d.paths)).filter(nonterminal)), priorityHeld); if (rec) d.serviceLog.write(rec); }
       return info;
     } finally {

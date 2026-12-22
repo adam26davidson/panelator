@@ -368,6 +368,22 @@ describe('a stopper holds event-subscribing agents (spec 370 AC-3)',()=>{
   await tick(w);
   expect(filerRuns(w)).toHaveLength(1);
  },30000);
+ it('a stopper claimed while the run prepared holds it before its first harness invocation, with its work kept',async()=>{
+  const w=await standingWorld({[FILER]:[good]});
+  await queue(w);
+  const before=(await readAgentState(w.paths,FILER))!;
+  let hold:string|null='event-agent';
+  const run=()=>runStandingAgent({...w.deps,parameters:w.parameters,priorityHold:async()=>hold},w.registry[FILER]!,before);
+  await run();
+  expect(filerRuns(w)).toHaveLength(0);
+  const after=(await readAgentState(w.paths,FILER))!;
+  expect(after.pending_events).toEqual(before.pending_events);
+  expect({next_run:after.next_run,failures:after.failures,failed_runs:after.failed_runs,last_run:after.last_run,postponed_until:after.postponed_until,reflection:after.reflection,running:after.running})
+   .toEqual({next_run:before.next_run,failures:before.failures,failed_runs:before.failed_runs,last_run:before.last_run,postponed_until:before.postponed_until,reflection:before.reflection,running:undefined});
+  hold=null;
+  await run();
+  expect(filerRuns(w)).toHaveLength(1);
+ },30000);
  it('control: an ordinary claim holds nothing',async()=>{
   const w=await withClaim(['validated']);
   await queue(w);await tick(w);

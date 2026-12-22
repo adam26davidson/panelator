@@ -123,6 +123,8 @@ export interface DriverDeps {
   /** Spec 099 AC-5: what `runCheck` needs for a credential "Done". */
   checkContext?: CheckContext;
   adapterFor: (harness: Harness) => Adapter;
+  /** Spec 370 AC-2: the priority gate each harness invocation passes in the runner. */
+  launchGate?: import("../runner/run.ts").LaunchGate;
   systemdScope: boolean;
   /** Test seam: a stand-in for systemd-run; production leaves it unset. */
   systemdRunBin?: string;
@@ -1458,7 +1460,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       const out = await runStage(
         {
           paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
-          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs,
+          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, launchGate: deps.launchGate,
         },
         { def, input, prDiff, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,

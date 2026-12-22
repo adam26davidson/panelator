@@ -13,12 +13,21 @@ export interface PriorityState {
 export class PipelinePriority {
   #labels: Map<number, string[]> | null = null;
   #lastSummary = "";
+  /** Stoppers in order, as last computed by `state`. */
+  #order: number[] = [];
+  /** Stopper drives whose launch decision is in progress: started, but neither spawned nor ended (AC-2). */
+  #deciding = new Map<number, { done: Promise<void>; settle: () => void }>();
+  /** Stoppers with a ready launch that no running slot could take this tick (AC-2). */
+  #ready = new Set<number>();
+  #held: { what: string; reason: string }[] = [];
   readonly label: string;
   constructor(label: string) { this.label = label; }
 
   /** A successful complete listing replaces the snapshot; a failed one (null) keeps the previous. */
   observe(issues: { number: number; labels: string[] }[] | null): void {
     if (issues) this.#labels = new Map(issues.map((i) => [i.number, i.labels]));
+    // The tick that reads the labels recomputes the ready stoppers before it ends.
+    this.#ready.clear();
   }
 
   get known(): boolean { return this.#labels !== null; }
@@ -31,7 +40,66 @@ export class PipelinePriority {
       .filter((c) => labels.get(c.issue)?.includes(this.label))
       .sort((a, b) => a.started_at.localeCompare(b.started_at) || a.issue - b.issue)
       .map((c) => c.issue);
+    this.#order = stoppers;
     return { known: true, stoppers };
+  }
+
+  /** Whether the latest snapshot gives the issue the stops-pipeline label. */
+  labelled(issue: number): boolean { return this.#labels?.get(issue)?.includes(this.label) ?? false; }
+
+  /** AC-2: a stopper's drive has been started; its launch decision is in progress until `served`. */
+  reserve(issue: number): void {
+    this.#ready.delete(issue);
+    if (this.#deciding.has(issue)) return;
+    let settle = () => {};
+    const done = new Promise<void>((r) => { settle = r; });
+    this.#deciding.set(issue, { done, settle });
+  }
+
+  /** AC-2: the stopper's child spawned, or its drive established that nothing starts now. Idempotent. */
+  served(issue: number): void {
+    const d = this.#deciding.get(issue);
+    if (!d) return;
+    this.#deciding.delete(issue);
+    d.settle();
+  }
+
+  /** The launch decisions an invocation of `issue` waits for: every stopper's for ordinary work, the earlier stoppers' for a stopper (AC-2, AC-5). */
+  #ahead(issue: number): number[] {
+    const own = this.#order.indexOf(issue);
+    return [...this.#deciding.keys()].filter((n) => n !== issue && (own < 0 || (this.#order.indexOf(n) >= 0 && this.#order.indexOf(n) < own)));
+  }
+
+  /**
+   * AC-2: the runner's gate before a run directory is made. An invocation waits while a stopper ahead of it is still
+   * deciding its launch; its own grant keeps the stopper's reservation until the child spawns or the invocation exits.
+   */
+  async admit(inv: { issue: number; stage: string; runId: string; standing: boolean }): Promise<{ started(): void; release(): void }> {
+    let waited = false;
+    for (let ahead = this.#ahead(inv.issue); ahead.length; ahead = this.#ahead(inv.issue)) {
+      if (!waited) this.#held.push({ what: inv.standing ? inv.stage : `issue ${inv.issue} ${inv.stage}`, reason: "launch-order" });
+      waited = true;
+      await Promise.all(ahead.map((n) => this.#deciding.get(n)?.done));
+    }
+    const done = () => this.served(inv.issue);
+    return { started: done, release: done };
+  }
+
+  /** The ready stoppers no slot could take; an ordinary drive yields for them at its next stage boundary (AC-2). */
+  setReady(issues: number[]): void { this.#ready = new Set(issues); }
+
+  /** AC-2: whether the drive of `issue` yields before its next stage, for a ready stopper ahead of it that has no slot. */
+  mustYield(issue: number): boolean {
+    const own = this.#order.indexOf(issue);
+    const ahead = [...this.#ready].filter((n) => n !== issue && this.#order.includes(n) && (own < 0 || (this.#order.indexOf(n) >= 0 && this.#order.indexOf(n) < own)));
+    if (ahead.length) this.#held.push({ what: `issue ${issue}`, reason: "launch-order" });
+    return ahead.length > 0;
+  }
+
+  /** The launch-order holds recorded since the last call, for the tick's summary (AC-8). */
+  takeHeld(): { what: string; reason: string }[] {
+    const seen = new Set<string>();
+    return this.#held.splice(0).filter((h) => !seen.has(h.what) && seen.add(h.what));
   }
 
   /** The number of the claims' stoppers first; the order of the others is kept (AC-2). */

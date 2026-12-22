@@ -79,3 +79,20 @@ describe("spawnBounded", () => {
     expect(isProcessGroupAlive(r.pgid)).toBe(false);
   }, 20_000);
 });
+
+describe("the successful-spawn acknowledgement (spec 370 AC-2, AC-8)", () => {
+  it("acknowledges a spawned child exactly once", async () => {
+    let acks = 0;
+    const r = await spawnBounded({ argv: ["true"], env: {}, cwd: tmpdir(), timeoutMs: 10_000, onStdoutChunk: () => {}, onSpawn: () => { acks++; } });
+    expect(r.exitCode).toBe(0);
+    expect(acks).toBe(1);
+  });
+  it("never acknowledges a spawn error", async () => {
+    let acks = 0;
+    await expect(spawnBounded({ argv: ["/nonexistent/panelator-no-such-binary"], env: {}, cwd: tmpdir(), timeoutMs: 10_000, onStdoutChunk: () => {}, onSpawn: () => { acks++; } })).rejects.toThrow();
+    expect(acks).toBe(0);
+  });
+  it("control: a run without the callback is unchanged", async () => {
+    expect((await spawnBounded({ argv: ["true"], env: {}, cwd: tmpdir(), timeoutMs: 10_000, onStdoutChunk: () => {} })).exitCode).toBe(0);
+  });
+});

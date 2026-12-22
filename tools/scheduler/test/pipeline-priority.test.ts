@@ -57,3 +57,68 @@ describe("PipelinePriority (spec 370)", () => {
     expect(p.summary({ known: true, stoppers: [] }, [])).toBeNull();
   });
 });
+
+describe("launch decisions in progress (spec 370 AC-2)", () => {
+  const world = () => {
+    const p = new PipelinePriority("stops-pipeline");
+    p.observe([{ number: 5, labels: ["stops-pipeline"] }, { number: 6, labels: ["stops-pipeline"] }, { number: 3, labels: [] }]);
+    p.state([{ issue: 6, started_at: "2026-12-01T00:00:02Z" }, { issue: 5, started_at: "2026-12-01T00:00:01Z" }, { issue: 3, started_at: "2026-12-01T00:00:00Z" }]);
+    return p;
+  };
+  const inv = (issue: number) => ({ issue, stage: "implement", runId: `r${issue}`, standing: false });
+  const settled = async (pr: Promise<unknown>) => { let done = false; void pr.then(() => { done = true; }); await new Promise((r) => setTimeout(r, 5)); return done; };
+
+  it("an ordinary invocation waits until the stopper's child has spawned", async () => {
+    const p = world();
+    p.reserve(5);
+    const ordinary = p.admit(inv(3));
+    expect(await settled(ordinary)).toBe(false);
+    const own = await p.admit(inv(5)); // the stopper's own reservation is no barrier to it
+    expect(await settled(ordinary)).toBe(false); // admitted, still preparing: not served
+    own.started();
+    expect(await settled(ordinary)).toBe(true);
+    expect(p.takeHeld()).toEqual([{ what: "issue 3 implement", reason: "launch-order" }]);
+    expect(p.takeHeld()).toEqual([]);
+  });
+  it("a stopper's launch that cannot start now releases the waiting work", async () => {
+    const p = world();
+    p.reserve(5);
+    const ordinary = p.admit(inv(3));
+    (await p.admit(inv(5))).release(); // preparation or spawn failed
+    expect(await settled(ordinary)).toBe(true);
+    p.reserve(5);
+    const next = p.admit(inv(3));
+    p.served(5); // the drive ended without a launch
+    p.served(5);
+    expect(await settled(next)).toBe(true);
+  });
+  it("two stoppers: the later waits for the earlier, never the reverse", async () => {
+    const p = world();
+    p.reserve(6);
+    expect(await settled(p.admit(inv(5)))).toBe(true);
+    p.reserve(5);
+    const later = p.admit(inv(6));
+    expect(await settled(later)).toBe(false);
+    p.served(5);
+    expect(await settled(later)).toBe(true);
+  });
+  it("an ordinary drive yields at a boundary for a ready stopper without a slot, until the next label read", () => {
+    const p = world();
+    expect(p.mustYield(3)).toBe(false);
+    p.setReady([6]);
+    expect(p.mustYield(3)).toBe(true);
+    expect(p.mustYield(5)).toBe(false); // an earlier stopper does not yield to a later one
+    expect(p.mustYield(6)).toBe(false);
+    p.reserve(6); // started: no longer waiting for a slot
+    expect(p.mustYield(3)).toBe(false);
+    p.setReady([5]);
+    p.observe(null);
+    expect(p.mustYield(3)).toBe(false);
+  });
+  it("control: with no reservation every invocation is admitted at once", async () => {
+    const p = world();
+    expect(await settled(p.admit(inv(3)))).toBe(true);
+    expect(await settled(p.admit({ issue: 0, stage: "findings-filer", runId: "s", standing: true }))).toBe(true);
+    expect(p.takeHeld()).toEqual([]);
+  });
+});

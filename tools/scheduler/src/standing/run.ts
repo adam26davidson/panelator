@@ -35,7 +35,7 @@ import {applyReflectionResult,rankingOf,type ReflectionResult} from '../reflecti
 import type {MetricDefinition} from '../metrics/definitions.ts';
 import type {AwsContext} from '../aws/context.ts';
 const exec=promisify(execFile);
-export interface StandingDeps extends DriverDeps {aws?:AwsContext;parameters:ParameterStore;botLogin:string;metrics?:Record<string,MetricDefinition>;registry?:Record<string,StandingDefinition>;/** Whether startTelegram found credentials, including before the channel attaches. */scopeTelegramConfigured?:boolean;/** Spec 324 AC-3: `console check` against the configured console; absent means no check. */consoleCheck?:()=>Promise<CheckResult>}
+export interface StandingDeps extends DriverDeps {/** Spec 370 AC-3: the reason this agent must not launch now (an active stopper, unknown labels), else null. */priorityHold?:(def:StandingDefinition)=>Promise<string|null>;aws?:AwsContext;parameters:ParameterStore;botLogin:string;metrics?:Record<string,MetricDefinition>;registry?:Record<string,StandingDefinition>;/** Whether startTelegram found credentials, including before the channel attaches. */scopeTelegramConfigured?:boolean;/** Spec 324 AC-3: `console check` against the configured console; absent means no check. */consoleCheck?:()=>Promise<CheckResult>}
 /** The end of the agent's latest successful run: its state record, else its latest `ok` agent.run event (a failed pair of attempts leaves `last_run` failed). */
 function lastSuccess(d:StandingDeps,def:StandingDefinition,state:AgentState):string|null {
  if(state.last_run?.outcome==='ok')return state.last_run.at;
@@ -85,6 +85,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
  let tooLongBytes:number|null=null;
  // Spec 325 AC-4, AC-5: the run that ended on its cost bound; the same work under the same bound is not run again.
  let costStop:{runId:string;costUsd:number|null}|null=null;
+ let heldBy:string|null=null;
  try {
   await updateAgentState(d.paths,def.name,s=>{const next={...s,running:{run_id:moved?runId+'-fallback':runId,started_at:now.toISOString()}};delete next.postponed_until;return next;});
   // Spec 059 AC-3: no run is launched into a full volume; the error is classified below like any thrown around the run.
@@ -107,7 +108,10 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   // Standing agents have no write or GitHub tool, even when a profile normally supplies one.
   const safeProfile=profile?{...profile,tools:['Read','Glob','Grep'],credentials:[]}:null;
   const req={def,input:{} as StageInput,standingInput:{agent:def.name,events:input?{events:received,input}:received,since:state.last_run?.at??null,parameters},issue:0,attempt,worktree,profile:safeProfile,runId,credentials:entriesFor(d.catalogue,def.credentials)};
-  const context={paths:d.paths,adapter:d.adapterFor(def.harness),systemdScope:d.systemdScope,systemdRunBin:d.systemdRunBin,now:d.now,binDir:d.binDir,configPath:d.configPath,cataloguePath:d.cataloguePath,sessionWindowMs:quota.sessionWindowMs};
+  const context={paths:d.paths,adapter:d.adapterFor(def.harness),systemdScope:d.systemdScope,systemdRunBin:d.systemdRunBin,now:d.now,binDir:d.binDir,configPath:d.configPath,cataloguePath:d.cataloguePath,sessionWindowMs:quota.sessionWindowMs,launchGate:d.launchGate};
+  // Spec 370 AC-3: a stopper claimed while this run prepared holds it before its first harness invocation.
+  heldBy=await d.priorityHold?.(def)??null;
+  if(heldBy!==null)throw new Error(`held by pipeline priority: ${heldBy}`);
   const logLimit=(r:StageOutcome)=>{if(r.limit)d.log({kind:'quota-limit',agent:def.name,run_id:r.runId,key:r.limit.key,scope:r.limit.scope,resets_at:r.limit.resets_at,source:r.limit.source});};
   let ran={harness:moved?.harness??def.harness,model:moved?.model??def.model};
   let result=moved?await runStage({...context,adapter:d.adapterFor(moved.harness)},{...req,model:moved.model,harness:moved.harness,runId:runId+'-fallback'}):await runStage(context,req);
@@ -201,13 +205,21 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
  }catch(e){
   error=(e as Error).message;
   // Spec 045 AC-1: an error thrown around the run is transient when it names the network; a judged failure never reaches the classifier again.
-  if(postponedUntil===null&&transient===null&&!judged)transient=transientCause(e);
-  if(postponedUntil!==null)d.log({kind:'standing-postponed',agent:def.name,error});
+  if(heldBy===null&&postponedUntil===null&&transient===null&&!judged)transient=transientCause(e);
+  if(heldBy!==null){}
+  else if(postponedUntil!==null)d.log({kind:'standing-postponed',agent:def.name,error});
   else if(transient===null)d.log({kind:'standing-error',agent:def.name,error});
  }
  finally{
   if(created)await removeWorktree(d.repoDir,worktree).catch(e=>d.log({kind:'error',error:String(e)}));
   await updateAgentState(d.paths,def.name,s=>{const next={...s};delete next.running;return next;});
+ }
+ // Spec 370 AC-3, AC-6: a pre-launch priority hold is no run: no agent.run, and the wake, events, schedule, failures,
+ // reflection period and quota postponement are as they were before this grant.
+ if(heldBy!==null) {
+  d.log({kind:'standing-priority-hold',agent:def.name,reason:heldBy});
+  await updateAgentState(d.paths,def.name,s=>{const n={...s};if(state.postponed_until!==undefined)n.postponed_until=state.postponed_until;if(!state.reflection)delete n.reflection;return n;});
+  return;
  }
  // Spec 026 AC-2: every attempt that ran is recorded, the first failed one before the scheduler waits for the retry.
  await record(d.paths,'agent.run',d.now(),{outcome,summary:summary||error,events_received:received.length,actions:actionCount,findings:findingCount,attempt,...(outcome==='failed'?{error}:{})},{agent:def.name,run_id:runId});

@@ -173,6 +173,47 @@ describe("runStage", () => {
     expect(argv[argv.indexOf("--unit") + 1]).toMatch(/^panelator-stage-/);
   });
 
+  it("passes the launch gate before the run directory exists and acknowledges at the child's spawn (spec 370 AC-2)", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    const seen: string[] = [];
+    let open = () => {};
+    const barrier = new Promise<void>((r) => { open = r; });
+    ctx.launchGate = { admit: async (inv) => {
+      seen.push(`admit ${inv.issue} ${inv.stage} dir=${existsSync(join(paths.runs, inv.runId))}`);
+      await barrier;
+      return { started: () => seen.push("started"), release: () => seen.push("release") };
+    } };
+    const run = runStage(ctx, { ...req, runId: "gated-run" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seen).toEqual(["admit 7 plan dir=false"]);
+    expect(existsSync(join(paths.runs, "gated-run"))).toBe(false);
+    open();
+    expect((await run).outcome).toBe("ok");
+    expect(seen).toEqual(["admit 7 plan dir=false", "started", "release"]);
+  });
+  it("a spawn that fails sends no start acknowledgement and still returns the grant (spec 370 AC-2, AC-8)", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    const seen: string[] = [];
+    ctx.launchGate = { admit: async () => ({ started: () => seen.push("started"), release: () => seen.push("release") }) };
+    const adapter = ctx.adapter as ReturnType<typeof fakeAdapter>; const build = adapter.buildCommand.bind(adapter);
+    adapter.buildCommand = (run) => ({ ...build(run), argv: ["/nonexistent/panelator-no-such-binary"] });
+    const out = await runStage(ctx, req);
+    expect(out.neverStarted).toBe(true);
+    expect(seen).toEqual(["release"]);
+  });
+  it("the fresh run after a failed resume passes the gate again, once (spec 370 AC-2)", async () => {
+    const {paths,ctx,req,root}=setup({result:goodPlan});await ensureStateDirs(paths);
+    const adapter=ctx.adapter as ReturnType<typeof fakeAdapter>;const build=adapter.buildCommand.bind(adapter);const empty=join(root,'empty.jsonl');writeFileSync(empty,'');const good=adapter.opts.eventsFile;
+    adapter.buildCommand=run=>{adapter.opts.exitCode=run.resume?1:0;adapter.opts.eventsFile=run.resume?empty:good;return build(run);};
+    req.resume={sessionId:'old-session',harness:'fake',model:'m'};
+    const admitted:string[]=[];
+    ctx.launchGate={admit:async inv=>{admitted.push(`${inv.runId} dir=${existsSync(join(paths.runs,inv.runId))}`);return {started:()=>{},release:()=>{}};}};
+    const out=await runStage(ctx,{...req,runId:'resumed'});
+    expect(out.outcome).toBe('ok');
+    expect(admitted).toEqual(['resumed dir=false','resumed-fresh dir=false']);
+  });
   it("records a successful run: events, command, result, usage record, findings (AC-22, AC-24, AC-28)", async () => {
     const { paths, ctx, req } = setup({ result: goodPlan });
     await ensureStateDirs(paths);

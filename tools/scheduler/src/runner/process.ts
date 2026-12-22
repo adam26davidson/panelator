@@ -14,6 +14,8 @@ export interface SpawnOptions {
   killOnEvent?: () => boolean;
   /** Spec 245 AC-1: called before the first signal of a kill. */
   onKill?: (why: "timeout" | "event") => void;
+  /** Spec 370 AC-2: called once when the child has actually been spawned; never on a spawn error. */
+  onSpawn?: () => void;
 }
 
 export interface SpawnResult {
@@ -66,6 +68,7 @@ export function spawnBounded(o: SpawnOptions): Promise<SpawnResult> {
       child.stdin.on("error", () => {});
       child.stdin.end(o.stdin);
     }
+    child.once("spawn", () => o.onSpawn?.());
     const pgid = child.pid!;
     let timedOut = false;
     let killedByEvent = false;

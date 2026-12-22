@@ -15,7 +15,7 @@ import { writeLedger } from "../src/state/ledger.ts";
 import { pageLink } from "./helpers/mock-github.ts";
 import { git } from "./helpers/repo-pair.ts";
 import { ghRoutes, impl, plan, scriptedAdapter } from "./helpers/driver-harness.ts";
-import { issue, routes, setup, claimedPayloads, staleRows, settled, serviceRecords, waitFor, updateMain } from "./helpers/loop-harness.ts";
+import { type Drive, issue, routes, setup, claimedPayloads, staleRows, settled, serviceRecords, waitFor, updateMain } from "./helpers/loop-harness.ts";
 
 /**
  * Spec 170: a claim in plan under the real driveChain, so the callback under test is the one the service loop passes.
@@ -142,6 +142,77 @@ describe("Scheduler.tick", () => {
   it("claims a second issue once the stopper's label is gone, and records nothing held (spec 370 AC-1 control)", async () => {
     const { s } = await setup(routes([issue(2), issue(1, ["validated", "priority"])]), 2);
     expect((await s.tick()).claimed).toEqual([1, 2]);
+  }, 30_000);
+
+  it("an ordinary launch is not served until the stopper's child has spawned, however slow its preparation (spec 370 AC-2)", async () => {
+    const seen: string[] = [];
+    let open = () => {};
+    const barrier = new Promise<void>((r) => { open = r; });
+    const drive: Drive = async (d, claim) => {
+      const stopper = claim.issue === 2;
+      if (stopper) await barrier; // the stopper prepares slowly
+      const grant = await d.launchGate!.admit({ issue: claim.issue, stage: "implement", runId: `r${claim.issue}`, standing: false });
+      seen.push(`spawn ${claim.issue}`);
+      grant.started();
+      grant.release();
+      return { ...claim, state: { ...claim.state, stage: "verify" } };
+    };
+    const { s, pair, paths } = await setup(routes([issue(1, ["in-progress"]), issue(2, ["in-progress", "stops-pipeline"])]), 2, drive);
+    for (const [n, at] of [[1, "2026-10-12T10:00:00Z"], [2, "2026-10-12T11:00:00Z"]] as const) {
+      const wt = await ensureWorktree(pair.repo, pair.worktrees, n);
+      await writeClaim(paths, { issue: n, state: initialChainState(n), worktree: wt.path, started_at: at, last_activity_at: at, run_id: null, pendingEvent: { type: "answered", answer: "yes", questionId: n } });
+    }
+    await s.tick();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(seen).toEqual([]); // the ordinary drive is fast, and waits at the gate
+    open();
+    await waitFor({ both: () => seen.length === 2 });
+    expect(seen).toEqual(["spawn 2", "spawn 1"]);
+  }, 30_000);
+
+  it("a stopper's drive that ends without a launch releases the waiting ordinary launch (spec 370 AC-2)", async () => {
+    const seen: string[] = [];
+    const drive: Drive = async (d, claim) => {
+      if (claim.issue === 2) { await new Promise((r) => setTimeout(r, 30)); seen.push("stopper ended"); return claim; }
+      (await d.launchGate!.admit({ issue: claim.issue, stage: "implement", runId: "r1", standing: false })).started();
+      seen.push("spawn 1");
+      return { ...claim, state: { ...claim.state, stage: "verify" } };
+    };
+    const { s, pair, paths } = await setup(routes([issue(1, ["in-progress"]), issue(2, ["in-progress", "stops-pipeline"])]), 2, drive);
+    for (const [n, at] of [[1, "2026-10-12T10:00:00Z"], [2, "2026-10-12T11:00:00Z"]] as const) {
+      const wt = await ensureWorktree(pair.repo, pair.worktrees, n);
+      await writeClaim(paths, { issue: n, state: initialChainState(n), worktree: wt.path, started_at: at, last_activity_at: at, run_id: null, pendingEvent: { type: "answered", answer: "yes", questionId: n } });
+    }
+    await s.tick();
+    await waitFor({ both: () => seen.length === 2 });
+    expect(seen).toEqual(["stopper ended", "spawn 1"]);
+  }, 30_000);
+
+  it("an ordinary drive yields at its next stage boundary for a ready stopper that found no slot (spec 370 AC-2)", async () => {
+    const seen: string[] = [];
+    let open = () => {};
+    const barrier = new Promise<void>((r) => { open = r; });
+    const drive: Drive = async (_d, claim, isStopping) => {
+      seen.push(`drive ${claim.issue}`);
+      if (claim.issue === 1) { await barrier; seen.push(`boundary yields ${await isStopping!(claim)}`); }
+      return claim.issue === 1 ? claim : { ...claim, state: { ...claim.state, stage: "verify" } };
+    };
+    const { s, pair, paths } = await setup(routes([issue(1, ["in-progress"]), issue(2, ["in-progress", "stops-pipeline"])]), 1, drive);
+    const claimFor = async (n: number, at: string) => {
+      const wt = await ensureWorktree(pair.repo, pair.worktrees, n);
+      await writeClaim(paths, { issue: n, state: initialChainState(n), worktree: wt.path, started_at: at, last_activity_at: at, run_id: null, pendingEvent: { type: "answered", answer: "yes", questionId: n } });
+    };
+    await claimFor(1, "2026-10-12T10:00:00Z");
+    await s.tick();
+    expect(seen).toEqual(["drive 1"]);
+    await claimFor(2, "2026-10-12T11:00:00Z");
+    await s.tick(); // the only slot is taken: the stopper is ready and unserved
+    open();
+    await waitFor({ yielded: () => seen.length === 2 });
+    expect(seen[1]).toBe("boundary yields true");
+    await waitFor({ idle: () => s.active === 0 });
+    await s.tick();
+    expect(seen[2]).toBe("drive 2");
   }, 30_000);
 
   it("starts an answered stopper's claim before a lower-numbered ordinary answered claim with one slot (spec 370 AC-2)", async () => {
