@@ -253,6 +253,46 @@ export async function walkCount(root: string, budget: { left: number }): Promise
   return { count, cut: false };
 }
 
+/**
+ * Spec 362 AC-2: the bytes allocated to `root` and everything under it, counted as `measure` counts a holder's (a hard
+ * link once, no symbolic link followed, no other file system entered). Stops and reports `cut` after `max` entries.
+ * Throws when `root` itself cannot be read.
+ */
+export async function allocatedBytes(root: string, max = HOLDER_WALK_MAX): Promise<{ bytes: number; cut: boolean }> {
+  const top = await lstat(root);
+  const linked = new Set<string>();
+  let left = max;
+  let bytes = 0;
+  const add = (st: Stats): void => {
+    left--;
+    let b = st.blocks * 512;
+    if (!st.isDirectory() && st.nlink > 1) {
+      const key = `${st.dev}:${st.ino}`;
+      if (linked.has(key)) b = 0;
+      else linked.add(key);
+    }
+    bytes += b;
+  };
+  if (left <= 0) return { bytes, cut: true };
+  add(top);
+  const stack = top.isDirectory() ? [root] : [];
+  while (stack.length) {
+    const dir = stack.pop()!;
+    const names = await readdir(dir).catch(() => [] as string[]);
+    for (let i = 0; i < names.length; i += WALK_BATCH) {
+      const batch = names.slice(i, i + WALK_BATCH).map((n) => join(dir, n));
+      const stats = await Promise.all(batch.map((p) => lstat(p).catch(() => null)));
+      for (const [j, st] of stats.entries()) {
+        if (!st) continue;
+        if (left <= 0) return { bytes, cut: true };
+        add(st);
+        if (st.isDirectory() && st.dev === top.dev) stack.push(batch[j]);
+      }
+    }
+  }
+  return { bytes, cut: false };
+}
+
 export type MeasureDeps = ListDeps & {
   /** Monotonic milliseconds, for the walk's time bound. */
   clock?: () => number;
