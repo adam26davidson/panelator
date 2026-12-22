@@ -15,10 +15,14 @@ the component structure and copy of each screen and state, its renders
 the same three sizes for each state) are what each viewport looks like,
 `tokens.html` (extending `tools/design-stage/src/tokens.css`) is the one
 token set, and `flow.md` holds the navigation, the transitions, the
-interaction notes and the component mapping. Put the tokens into the
-package's stylesheet as the same custom properties and use them
-throughout; a literal colour, size, radius or breakpoint outside the set
-is a defect. Build every screen on the spec's `Screens:` line and every
+interaction notes and the component mapping. Put the tokens into the package's stylesheet as the same custom
+properties and use them throughout. Colours use token references.
+Fixed sizes and radii may also use literals exactly equal in value and
+unit to named measurement tokens, with negative offsets allowed;
+media-query conditions use literal thresholds matching named breakpoint
+tokens and documented bounds, never `var()`. Render widths are not
+breakpoints. Criterion 5 defines structural values and SVG geometry;
+a measurement outside the named set is a defect. Build every screen on the spec's `Screens:` line and every
 state its UI design section names, and give each state a test that
 renders it; exercise the mobile, tablet and desktop layouts in tests at
 the design's viewport widths. Where the design is silent, follow the

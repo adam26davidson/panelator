@@ -29,8 +29,28 @@ it does not draw, tokens included, is as the earlier design has it.
    carries the token set of `design/tokens.html`, with that of the
    design it revises when it revises one (or the base
    `tools/design-stage/src/tokens.css` when neither added any), as the
-   same custom properties, and no component uses a literal colour, size,
-   radius or breakpoint outside it.
+   same custom properties. Colours use token references. A fixed size
+   or radius uses a token reference or a literal exactly equal in value
+   and unit to a named measurement token; a negative offset may use the
+   negative of that token's value. Zero, CSS layout keywords, relative
+   percentage geometry, full-viewport sizing, grid fractions and unitless
+   ratios are structural values, not missing measurement tokens;
+   percentage radii still need a named radius token. In media-query
+   conditions, use literal thresholds matching the design's named
+   breakpoint tokens and documented bounds, not `var()`: CSS custom
+   properties cannot be substituted there. Review query direction and
+   bounds as well as numbers; render viewport widths are not breakpoints.
+   An unnamed measurement or a value outside this set is a defect.
+
+   Full-viewport sizing means 100vh/100vw, not arbitrary viewport-unit
+   measurements. Relative percentage geometry includes chart positions,
+   widths and transforms and skeleton widths; it does not exempt fixed
+   lengths. Unitless ratios include line-height and flex/grid proportions,
+   not React numbers that mean pixel dimensions. SVG viewBox coordinates,
+   paths and drawing-space geometry are not CSS measurements, but the
+   displayed width and height of an icon are. Colour keywords such as
+   `transparent` and `currentColor` retain their CSS meaning; a literal
+   colour is not allowed merely because it has a token's value.
 6. The navigation, transitions and interaction notes of `design/flow.md`
    are implemented, and every transition the spec names reaches the
    screen the design says.
