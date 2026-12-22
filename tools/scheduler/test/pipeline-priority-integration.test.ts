@@ -634,3 +634,95 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
     expect(w.windows[0].held8).toBeUndefined();
   }, 240_000);
 });
+
+// Spec 370 AC-8 I-3 (Scheduler-wired): a real resumed invocation of an ordinary chain fails in the way that selects the
+// runner's fresh fallback while a stopper's next launch is unserved. The fresh invocation is held before its directory exists
+// and persisted; the first scheduler's process is abandoned (its stopper drive never returns); a second Scheduler over the same
+// claims, usage and labels lets the stopper's child spawn, and the fresh child is acknowledged exactly once.
+describe("a held runner-owned fresh fallback survives a Scheduler restart (spec 370 AC-8 I-3; Scheduler-wired)", () => {
+  const BASE = ["validated", "in-progress", "class:product"];
+  it("persists the fresh invocation, never resumes or judges the predecessor again, and starts the fresh child once", async () => {
+    const { readdirSync, writeFileSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const labels8 = [...BASE, STOP];
+    const list = [issue(7, BASE), issue(8, labels8)];
+    const h = await setup(routes(list, { 7: BASE, 8: labels8 }), 2, oneStep);
+    h.allowErrors(/.*/);
+    acks.length = 0;
+    steps = 2; // two steps: the stopper's first launch and its next
+    const dir = h.paths.root;
+    const empty = join(dir, "empty.jsonl");
+    writeFileSync(empty, "");
+    const rel = (n: number) => join(dir, `release-${n}`);
+    const built: { issue: number; runId: string; resume: string | undefined }[] = [];
+    const lastRun = new Map<number, string>();
+    const adapter = scriptedAdapter({ plan: [plan, plan, plan, plan], implement: [plan, plan] });
+    const build = adapter.buildCommand.bind(adapter);
+    adapter.buildCommand = (run) => {
+      const cmd = build(run);
+      built.push({ issue: run.issue, runId: run.runId, resume: run.resume?.sessionId });
+      lastRun.set(run.issue, run.runId);
+      if (run.resume) { cmd.argv[2] = empty; cmd.argv[4] = "1"; }
+      // the child of the stopper's first launch, and the ordinary resume, run until the test releases them
+      const waits = run.issue === 8 && run.stage === "plan" ? rel(8) : run.resume ? rel(7) : null;
+      return waits ? { ...cmd, argv: ["bash", "-c", 'while [ ! -f "$0" ]; do sleep 0.02; done; exec "$@"', waits, ...cmd.argv] } : cmd;
+    };
+    h.deps.adapterFor = () => adapter;
+    // the stopper's second launch preparation hangs for the first process (it dies there); a later process's waits for the barrier
+    const gate = barriers();
+    gate.close(8);
+    let calls8 = 0; // reads of host space for issue 8 after its first child ended: the preparation of its next launch
+    let ended8 = false;
+    let restarted = false;
+    h.deps.freeSpace = async (path: string) => {
+      if (ended8 && !restarted && !/issue-7/.test(path)) { calls8++; await new Promise(() => {}); } // the first process dies here
+      if (restarted && /issue-8/.test(path)) { calls8++; await gate.wait(8); }
+      return { bytes: 20 * 2 ** 30, inodes: 1e6 };
+    };
+    for (const n of [7, 8]) {
+      const wt = await ensureWorktree(h.pair.repo, h.pair.worktrees, n);
+      await writeClaim(h.paths, { issue: n, state: { ...initialChainState(n), stage: "plan", ...(n === 7 ? { resumeSession: { harness: "fake", model: "claude-fable-5-2", session_id: "cut-session", worktree: wt.path, cut_run_id: "7-plan-1-20261029T025853" } } : {}) } as never, worktree: wt.path, started_at: `2026-10-12T1${n === 8 ? 0 : 1}:00:00Z`, last_activity_at: h.deps.now().toISOString(), run_id: null });
+    }
+    const ackOf = (n: number) => acks.filter((a) => a.startsWith(`${n}:`));
+    const planRuns = () => readdirSync(h.paths.runs).filter((d) => d.startsWith("7-plan-")).sort();
+    // tick 1: the stopper goes first; its first child is running (served). tick 2: the ordinary resume starts beside it.
+    await h.s.tick();
+    await waitFor({ "the stopper's first child spawned": () => ackOf(8).length === 1 });
+    await h.s.tick();
+    await waitFor({ "the ordinary resume spawned": () => ackOf(7).length === 1 && built.some((b) => b.issue === 7 && b.resume === "cut-session") });
+    // the stopper's child ends and its next launch begins preparing (unserved); then the resume fails and the fresh run is held
+    ended8 = true;
+    writeFileSync(rel(8), "");
+    await waitFor({ "the stopper's next launch is preparing": () => calls8 >= 1 });
+    writeFileSync(rel(7), "");
+    await waitFor({ "the fresh invocation is persisted": async () => (await claimsNow(h.paths)).find((c) => c.issue === 7)?.pending_invocation != null });
+    const held = (await claimsNow(h.paths)).find((c) => c.issue === 7)!;
+    expect(held.pending_invocation).toMatchObject({ kind: "fresh-after-resume", stage: "plan", resumed_session_id: "cut-session", fresh_prompt: true, run_id: `${lastRun.get(7)}-fresh` });
+    expect(held.pending_invocation!.reason).toBeTruthy();
+    expect(planRuns().some((d) => d.endsWith("-fresh"))).toBe(false); // held before its directory
+    const failedResume = planRuns();
+    expect(failedResume).toHaveLength(1);
+    expect(ackOf(7)).toHaveLength(1);
+    // the first process is gone (its stopper drive never returns). A second Scheduler over the same state:
+    steps = 1;
+    restarted = true;
+    calls8 = 0;
+    const s2 = h.watch(new Scheduler(h.deps, { driveChain: oneStep }));
+    await s2.tick();
+    await waitFor({ "the stopper is preparing in the new process": () => calls8 >= 1 });
+    expect(ackOf(7)).toHaveLength(1); // still held: its launch is unserved after the restart
+    expect(built.filter((b) => b.issue === 7 && b.resume === "cut-session")).toHaveLength(1);
+    gate.release(8);
+    // the stopper's launch decision is made (its next stage cannot start now and waits on the existing deferral): served
+    await waitFor({ "the stopper's launch decision is made": async () => (await claimsNow(h.paths)).find((c) => c.issue === 8)?.state.stage === "waiting" });
+    await s2.tick();
+    await waitFor({ "the fresh child spawned": () => ackOf(7).length === 2 });
+    // exactly once: one failed resume (never resumed again), one fresh run with the original session's prompt choice
+    expect(built.filter((b) => b.issue === 7 && b.resume === "cut-session")).toHaveLength(1);
+    expect(built.filter((b) => b.issue === 7 && b.runId.endsWith("-fresh"))).toHaveLength(1);
+    expect(planRuns().filter((d) => d.endsWith("-fresh"))).toHaveLength(1);
+    expect(planRuns().filter((d) => !d.endsWith("-fresh"))).toEqual(failedResume);
+    await settled(s2);
+    expect((await claimsNow(h.paths)).find((c) => c.issue === 7)?.pending_invocation).toBeUndefined();
+  }, 90_000);
+});
