@@ -360,6 +360,47 @@ fn a_store_is_one_placements_and_a_run_can_start_from_what_an_earlier_one_left()
 }
 
 #[test]
+fn a_run_hands_back_successful_store_changes_even_when_a_later_call_traps() {
+    use panelator_test_host::scene::{Scene, run};
+
+    let scene = Scene::from_json(
+        "trap",
+        r#"{
+        "abi":"0.3","panel":{"width":1,"height":1},"start_unix_ms":0,
+        "utc_offset_s":0,"ticks":[0],"assets":[],"placements":[{
+            "module":"m","x":0,"y":0,"width":1,"height":1,"z":0,
+            "opacity":255,"config":{},"seed":1,"store":{}
+        }]
+    }"#,
+        std::path::Path::new("."),
+    )
+    .unwrap();
+    let set = "(drop (call $kv_set (i32.const 0) (i32.const 1) (i32.const 64) (i32.const 9)))";
+    for (init, update) in [
+        (format!("{set} unreachable"), ""),
+        (set.to_string(), "unreachable"),
+    ] {
+        let wasm = Wat {
+            version: 3,
+            imports: IMPORTS.into(),
+            data: r#"(data (i32.const 0) "k") (data (i32.const 64) "panelator")"#.into(),
+            init,
+            update: update.into(),
+            ..Wat::default()
+        }
+        .bytes();
+        let r = run(&scene, &mut |_| Ok(wasm.clone()), 1_000_000);
+        assert!(r.error.is_some());
+        assert_eq!(
+            r.stores.len(),
+            1,
+            "the error must not discard the placement's store"
+        );
+        assert_eq!(r.stores[0][b"k".as_slice()], b"panelator");
+    }
+}
+
+#[test]
 fn log_checks_in_order_and_takes_from_the_allowance_only_when_it_takes() {
     let bad_utf8 = logc(1, 2000, 2);
     let mut calls = vec![

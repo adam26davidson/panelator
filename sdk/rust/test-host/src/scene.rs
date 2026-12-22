@@ -361,7 +361,8 @@ pub struct Run {
     pub error: Option<RunError>,
     /// Every call of `pn_init` and `pn_update`, in the order made.
     pub calls: Vec<CallRecord>,
-    /// Each placement's store when the run ended (empty when the run ended in an error).
+    /// Each placement's store when the run ended, including changes made before a trap or
+    /// overrun. Empty if loading failed before the run started.
     pub stores: Vec<KvStore>,
     /// The log: the lines the host took, in order, with the placement's index.
     pub log: Vec<(usize, LogLine)>,
@@ -493,6 +494,7 @@ pub fn run_from(
         run.log.extend(inst.take_log().into_iter().map(|l| (i, l)));
         if let Err(m) = result {
             run.error = Some(err(i, "pn_init", 0, m));
+            run.stores = instances.iter().map(|inst| inst.store().clone()).collect();
             return run;
         }
     }
@@ -517,6 +519,7 @@ pub fn run_from(
                     .extend(instances[i].take_log().into_iter().map(|l| (i, l)));
                 if let Err(m) = result {
                     run.error = Some(err(i, "pn_update", tick, m));
+                    run.stores = instances.iter().map(|inst| inst.store().clone()).collect();
                     return run;
                 }
             }
