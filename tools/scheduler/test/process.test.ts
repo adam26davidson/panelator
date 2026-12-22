@@ -78,4 +78,18 @@ describe("spawnBounded", () => {
     expect(r.signal).toBe("SIGKILL");
     expect(isProcessGroupAlive(r.pgid)).toBe(false);
   }, 20_000);
+
+  it("acknowledges a successful spawn once, before the child closes (spec 370 AC-2)", async () => {
+    const order: string[] = [];
+    const r = await spawnBounded({ argv: [process.execPath, script, eventsFile(), "-", "0"], env: {}, cwd: tmpdir(), timeoutMs: 10_000, onStdoutChunk: () => {}, onSpawn: () => order.push("spawn") });
+    order.push("close");
+    expect(r.exitCode).toBe(0);
+    expect(order).toEqual(["spawn", "close"]);
+  });
+
+  it("never acknowledges a spawn that fails (spec 370 AC-2)", async () => {
+    let acks = 0;
+    await expect(spawnBounded({ argv: ["/nonexistent/panelator-binary"], env: {}, cwd: tmpdir(), timeoutMs: 10_000, onStdoutChunk: () => {}, onSpawn: () => acks++ })).rejects.toThrow();
+    expect(acks).toBe(0);
+  });
 });
