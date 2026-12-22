@@ -115,7 +115,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
 
 **Storage**
 
-- AC-1. **A LittleFS partition, mounted at boot.** The build uses its own
+- AC-1. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-5: the `factory` app partition is 5 MB. **A LittleFS partition, mounted at boot.** The build uses its own
   partition table, `firmware/partitions.csv`: `nvs` and `phy_init` at the
   offsets and sizes of the table used until now, one `factory` app
   partition of 3 MB, and `storage` (type `data`, subtype `littlefs`) of 4 MB

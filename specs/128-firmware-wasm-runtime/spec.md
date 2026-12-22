@@ -144,7 +144,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   The host project builds it with WAMR for Linux in interpreter mode, under
   the sanitizers and clang-tidy as spec 106 AC-5 and AC-6 hold portable
   code; the device builds the same sources.
-- AC-4. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: the host also refuses, with the token `memory`, a module whose memory declares no maximum or one over 4 pages (in `aot` mode the build refuses it before compiling it). **Loading follows the document.** Given a module, the host loads it
+- AC-4. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-1: the host loads a module whose minor is at most 2, and refuses a module that states 0.1 and imports a function of 0.2. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: the host also refuses, with the token `memory`, a module whose memory declares no maximum or one over 4 pages (in `aot` mode the build refuses it before compiling it). **Loading follows the document.** Given a module, the host loads it
   only when: `pn_abi_version` has the host's major (0) and a minor of at
   most 1; every import is a function of the import table, from `panelator`,
   with the table's signature; the exports are exactly `memory` and the six
@@ -157,7 +157,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   with a token naming the rule (`version`, `import`, `export`, `start`,
   `memory`, `declaration`, `load`), and no export other than the four
   declarations has been called.
-- AC-5. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-10: the static test compares the rows whose `Since` is at most the board's version. **The sixteen imports.** The host registers exactly the functions of
+- AC-5. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-1: the host registers the nineteen imports of 0.2 and draws text in fonts 1 to 4, and the static test compares the rows up to 0.2. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-10: the static test compares the rows whose `Since` is at most the board's version. **The sixteen imports.** The host registers exactly the functions of
   the document's import table and implements each as the document says: the
   layer of RGBA, 8 bits a channel, transparent black at start, retained
   between calls; fill, pixel, line, rectangle and circle setting exactly
@@ -175,7 +175,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   part of it that an import calls with a module's arguments (the layer's
   drawing, text and image blit) is in
   `firmware/components/panelator_core/wasm/`.
-- AC-6. **Fonts and assets come from the suite's files.** The glyphs of
+- AC-6. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-2: the glyphs of fonts 3 and 4 are generated from the suite's Unifont and Unscii-8 files as well (AC-3). **Fonts and assets come from the suite's files.** The glyphs of
   fonts 1 and 2 are generated at build time from
   `sdk/conformance/fonts/spleen-5x8.bdf` and `spleen-8x16.bdf` by a
   generator in `firmware/scripts/` (Python's standard library only: the
@@ -183,7 +183,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   `spike-image` is the bytes of `sdk/conformance/assets/spike-image.rgb`.
   Nothing generated is committed. `firmware/README.md` names Spleen and its
   licence, which the image now carries.
-- AC-7. **Stepping and composition.** The host steps a scene tick by tick.
+- AC-7. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-8: the compositor shows the window of each layer's content at the position and the level of the frame's tick. **Stepping and composition.** The host steps a scene tick by tick.
   At tick `t`, a placement that last ran at tick `p` is due when it has not
   run yet, or when `hz > 0` and `(t * hz) / 60 != (p * hz) / 60`; for
   consecutive ticks that is the document's rule, and after ticks skipped by
@@ -195,7 +195,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   composes every tick whether or not a layer changed. A trap ends that
   placement only: state `error`, token `trap`, its layer no longer
   composed; the others run on.
-- AC-8. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-12: the default of `PANELATOR_WIDGET_BUDGET_US` becomes the published per-call budget, no longer a draft. **A call over its budget has that frame skipped** (product spec
+- AC-8. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-9: a call over its budget also has its changes to the content's size, the scroll and the fade discarded, and the fresh instance starts on the layer as it stands. Amended by [191-runtime-spike-measurement](../191-runtime-spike-measurement/spec.md) AC-12: the default of `PANELATOR_WIDGET_BUDGET_US` becomes the published per-call budget, no longer a draft. **A call over its budget has that frame skipped** (product spec
   3.2). In the live scene every call of `pn_update` has a budget of
   `PANELATOR_WIDGET_BUDGET_US` microseconds (default 4000) and every call of
   `pn_init`, which runs once for an instance, one of
@@ -231,7 +231,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   number generator. The modules are those `sdk/rust/build-widgets.sh`
   writes to `target/widgets/`, embedded unchanged (or their AOT files);
   none is committed.
-- AC-10. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-13: the run also covers the clock's four scenes. **The conformance run.** Given `PANELATOR_CONFORMANCE` is on
+- AC-10. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-10: the run covers the eleven scenes of the suite, the three of 0.2 included. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-13: the run also covers the clock's four scenes. **The conformance run.** Given `PANELATOR_CONFORMANCE` is on
   (default on; a child that ships images to users decides its default then),
   when the render task has printed the panel line and before the content
   loop starts, then it runs each of the four scenes as the document's
@@ -277,7 +277,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   Given the image does not fit ESP-IDF's default partition table, then
   `sdkconfig.defaults` selects ESP-IDF's stock large single-app table; no
   custom table is added.
-- AC-12. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-12: the image also embeds the built-in clock, and `build.sh` passes `PANELATOR_RELAY_UP_RATE` to the build. **`build.sh` builds what the image embeds.** Amending spec 106
+- AC-12. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-10: the image also embeds `conf-text`, `conf-motion` and the fixture `text-cost` (AC-11). Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-12: the image also embeds the built-in clock, and `build.sh` passes `PANELATOR_RELAY_UP_RATE` to the build. **`build.sh` builds what the image embeds.** Amending spec 106
   AC-1: before the container runs, `build.sh` runs
   `sdk/rust/build-widgets.sh` on the host (the toolchain of
   `rust-toolchain.toml`), assembles the fixture modules, and in `aot` mode
@@ -314,7 +314,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
 
 **Tests**
 
-- AC-14. Amended by [286-declarations-called-in-table-order](../286-declarations-called-in-table-order/spec.md) AC-4: item 7 gains the fixture `declaration-order` and the test that the four declarations are called in the order of the export table before `pn_init`. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: item 7 gains the fixtures listed there, and every fixture that is to load declares a maximum of at most 4 pages. **On the host, in CI.** Under `ctest` with the sanitizers:
+- AC-14. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-10: item 1 covers the eleven scenes and their 62 frames. Amended by [286-declarations-called-in-table-order](../286-declarations-called-in-table-order/spec.md) AC-4: item 7 gains the fixture `declaration-order` and the test that the four declarations are called in the order of the export table before `pn_init`. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: item 7 gains the fixtures listed there, and every fixture that is to load declares a maximum of at most 4 pages. **On the host, in CI.** Under `ctest` with the sanitizers:
   1. the four scenes of the suite, run by the widget host with the built
      modules, give for every captured tick the hash in
      `golden/<scene>/frames.json` (31 frames);

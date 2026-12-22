@@ -275,17 +275,7 @@ changed through the backend's API.
 - `specs/326-firmware-build-fresh-sdkconfig/spec.md` (issue #706; a build-correctness fix to the firmware entry point: both modes discard generated sdkconfig before reconfiguration so local builds use the current defaults and run overrides, without clearing unrelated caches)
 - `specs/347-abi-fonts-and-host-animations/spec.md` (issue #905)
 - `specs/374-abi-widget-storage-and-logs/spec.md` (issue #906)
-- planned: firmware-fonts-and-host-animations
-  title: Firmware: the three host fonts and the compositor's scroll and fade
-  brief: Milestone 4 (product spec 3.2, 3.3). The device runtime implements what
-    `abi-fonts-and-host-animations` added: the Unifont and Unscii-8 glyphs in the image (in flash, not in
-    heap; spec 347 AC-3 says why Unscii-8 replaces truffle-shuffle) and the scroll and fade the compositor
-    applies to a layer each frame. The conformance scenes of that ABI version pass on the board through the HIL suite. Measure a text call in each font and
-    a scrolled full-panel layer under `spike-load`'s conditions, write the numbers to `dev-logs/` and add
-    them to `sdk/widget-budget.md`; a call that cannot fit the budget is made faster here, the budget is not
-    raised.
-  after: specs/347-abi-fonts-and-host-animations/spec.md
-  class: class:product
+- `specs/375-firmware-fonts-and-host-animations/spec.md` (issue #907)
 - `specs/348-backend-widget-reports/spec.md` (issue #908)
 - planned: firmware-widget-storage-logs-and-overruns
   title: Firmware: the key-value store, widget logs, and a widget disabled after repeated overruns
@@ -297,7 +287,7 @@ changed through the backend's API.
     so the web app can show it; an apply enables it again. Traps and failed loads are reported the same way.
     Host-side tests and HIL tests cover a reboot keeping the store and a looping widget being disabled while
     the others hold 60 Hz.
-  after: specs/374-abi-widget-storage-and-logs/spec.md, specs/348-backend-widget-reports/spec.md, firmware-fonts-and-host-animations
+  after: specs/374-abi-widget-storage-and-logs/spec.md, specs/348-backend-widget-reports/spec.md, specs/375-firmware-fonts-and-host-animations/spec.md
   class: class:product
 - planned: simulator-fonts-animations-storage-and-logs
   title: Simulator: the browser engine implements the fonts, host animations, key-value store and logs
@@ -351,7 +341,7 @@ changed through the backend's API.
     frames, and its module in the firmware image beside the clock. Its UI design covers the widget at its
     default and minimum sizes in each font. The spec gives the widget's measured call time against the
     budget.
-  after: firmware-fonts-and-host-animations, simulator-fonts-animations-storage-and-logs, web-assets-and-pickers
+  after: specs/375-firmware-fonts-and-host-animations/spec.md, simulator-fonts-animations-storage-and-logs, web-assets-and-pickers
   class: class:product
 - planned: builtin-image-widget
   title: Built-in widget: image or gif
