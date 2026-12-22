@@ -36,6 +36,13 @@
    both reviews must approve, and that a sensitive path must be listed in the spec (security criterion 5
    names the current code). The protected decisions are those of security
    criterion 7; a verified answer is one the review input's cited-answers list marks verified.
+   One exception: a spec may plan adding globs to `agents/sensitive-paths.txt`, provided every existing line,
+   comments included, stays unchanged and in the same relative order (a new glob may sit between existing
+   lines, and new explanatory comments may accompany it). The exception does not allow removing, narrowing or
+   reordering an existing listed path, any weakening of the other means of enforcement, or any other change to
+   how the charter or a protected decision is enforced. It does not bypass criteria 9 and 10: the spec still
+   lists the sensitive implementation files, and the implementation still gets both reviews, the ordinary
+   review and the security review, and both must approve.
 8. When the PR adds or changes a design's `## Children`, the breakdown fits the design: every part of the
    design is covered by one child, no two children cover the same part, each planned child's brief is enough
    to write a spec from, and each `after:` is justified by the design.
