@@ -37,17 +37,16 @@ describe("PipelinePriority (spec 370)", () => {
     const ev = { input: "filer-input", trigger: { events: ["x"] } } as never;
     const infra = { input: "infra-health-input", trigger: { events: ["x"] } } as never;
     const sched = { input: "audit-input", trigger: { schedule: "daily" } } as never;
-    expect(p.holdsStanding(ev, st, true)).toBe("event-agent");
-    expect(p.holdsStanding(infra, st, true)).toBeNull();
-    expect(p.holdsStanding(sched, st, true)).toBeNull();
-    expect(p.holdsStanding(ev, { known: true, stoppers: [] }, true)).toBeNull();
+    expect(p.holdsStanding(ev, st)).toBe("event-agent");
+    expect(p.holdsStanding(infra, st)).toBeNull();
+    expect(p.holdsStanding(sched, st)).toBeNull();
+    expect(p.holdsStanding(ev, { known: true, stoppers: [] })).toBeNull();
   });
-  it("AC-7: unknown labels hold non-infra agents only while claims exist", () => {
+  it("AC-7: unknown labels hold every non-infra agent", () => {
     const p = new PipelinePriority(L);
     const st = { known: false, stoppers: [] };
     const sched = { input: "audit-input", trigger: {} } as never;
-    expect(p.holdsStanding(sched, st, true)).toBe("unknown-priority");
-    expect(p.holdsStanding(sched, st, false)).toBeNull();
+    expect(p.holdsStanding(sched, st)).toBe("unknown-priority");
   });
   it("AC-8: a summary is written once per changed decision", () => {
     const p = new PipelinePriority(L);

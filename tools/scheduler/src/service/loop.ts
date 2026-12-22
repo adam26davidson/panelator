@@ -174,6 +174,8 @@ const pendingWork = (c: Claim): { what: string; where: string } => {
 };
 /** `liveness_expired` is valid only in a stage the chain is still working in. */
 const expirable = (c: Claim): boolean => !carriesPending(c) && !ENDED.includes(c.state.stage);
+/** Spec 370 AC-1: a claim ending (done or abandoned, its cleanup possibly retried) is not an active stopper's. */
+const nonterminal = (c: Claim): boolean => !ENDED.includes(c.state.stage);
 
 /** Spec 029 AC-8: the label spec 006 AC-20 applied; no code path applies it any more, and parked issues lose it once. */
 const DESIGN_PARK_LABEL = "needs-design-stage";
@@ -1088,6 +1090,27 @@ export class Scheduler {
         const claim = await readClaim(d.paths, rec.issue);
         if (claim && !this.#active.has(rec.issue) && claim.pendingEvent?.type !== "unblocked") await removeClaim(d.paths, rec.issue);
       }
+      // Spec 370 AC-2, AC-7: the one shared label snapshot, read before liveness and every launch grant, full slots or not.
+      let issues: Awaited<ReturnType<typeof d.gh.listOpenIssues>> | null = null;
+      let listed = false;
+      const priorityHeld: { what: string; reason: string }[] = [];
+      const openIssues = async () => {
+        if (listed) return issues;
+        listed = true;
+        const caller = steps.enter("listing");
+        try {
+          issues = await d.gh.listOpenIssues();
+          this.#priority.observe(issues);
+          if (d.console) d.console.view.issues = new Map(issues.map((i) => [i.number, { title: i.title, class: i.labels.find((l) => l.startsWith("class:"))?.slice(6) ?? "" }]));
+        } catch (e) {
+          info.errors.push((e as Error).message);
+        } finally {
+          steps.enter(caller);
+        }
+        return issues;
+      };
+
+      if (!this.#restart.restricted) await openIssues();
       // Spec 104 AC-3, spec 345 AC-7: in either drain a claim may be held back from resuming, so none is judged stalled;
       // the next process counts the interval as downtime (spec 104 AC-2). Batching restricts nothing.
       this.#advanceRestart();
@@ -1133,25 +1156,6 @@ export class Scheduler {
       // A stop or a host pause that came during a step grants nothing more.
       if (this.#stopping || d.host!.paused) return info;
 
-      let issues: Awaited<ReturnType<typeof d.gh.listOpenIssues>> | null = null;
-      let listed = false;
-      const priorityHeld: { what: string; reason: string }[] = [];
-      const openIssues = async () => {
-        if (listed) return issues;
-        listed = true;
-        const caller = steps.enter("listing");
-        try {
-          issues = await d.gh.listOpenIssues();
-          this.#priority.observe(issues);
-          if (d.console) d.console.view.issues = new Map(issues.map((i) => [i.number, { title: i.title, class: i.labels.find((l) => l.startsWith("class:"))?.slice(6) ?? "" }]));
-        } catch (e) {
-          info.errors.push((e as Error).message);
-        } finally {
-          steps.enter(caller);
-        }
-        return issues;
-      };
-
       steps.enter("paused");
       // Spec 016 AC-1 to AC-3 (spec 006 AC-15): an answered question takes a free running slot before anything else.
       const paused = await listPaused(d.paths);
@@ -1171,8 +1175,8 @@ export class Scheduler {
       steps.enter("claim");
       // Like an answered paused issue, outside the turns below.
       // Spec 370 AC-2: an answered stopper takes its slot before ordinary answered work (labels from the last successful snapshot).
-      const prio0 = this.#priority.state(await listClaims(d.paths));
-      for (const claim of this.#priority.prefer(answeredClaims, prio0.stoppers)) { if (this.active < slots && !this.#stopping) this.#start(claim); else this.#answerAwaitsSlot = true; }
+      const prio0 = this.#priority.state((await listClaims(d.paths)).filter(nonterminal));
+      for (const claim of this.#priority.prefer(answeredClaims, prio0.stoppers)) { if (this.active < slots && !this.#stopping && prio0.known) this.#start(claim); else this.#answerAwaitsSlot = true; }
 
       steps.enter("blocked");
       // Spec 060 AC-7: after answered resumes, before standing agents and new claims.
@@ -1234,11 +1238,11 @@ export class Scheduler {
         }
       }
       // Spec 370 AC-3 and AC-7: event-subscribing agents (not infra health) wait out a stopper's episode, keeping their work.
-      if (dueStanding.length && held > 0) {
+      if (dueStanding.length) {
         await openIssues();
-        const st = this.#priority.state(await listClaims(d.paths));
+        const st = this.#priority.state((await listClaims(d.paths)).filter(nonterminal));
         for (let i = dueStanding.length - 1; i >= 0; i--) {
-          const why = this.#priority.holdsStanding(dueStanding[i]!.def, st, true);
+          const why = this.#priority.holdsStanding(dueStanding[i]!.def, st);
           if (why) { priorityHeld.push({ what: dueStanding[i]!.def.name, reason: why }); dueStanding.splice(i, 1); }
         }
       }
@@ -1317,7 +1321,9 @@ export class Scheduler {
       const grantChain = async (): Promise<boolean> => {
         steps.enter("claim");
         // Spec 370 AC-2: a stopper's claim is started before any other.
-        { const st = this.#priority.state(await listClaims(d.paths)); const ordered = this.#priority.prefer(startable, st.stoppers); startable.splice(0, startable.length, ...ordered); }
+        { const st = this.#priority.state((await listClaims(d.paths)).filter(nonterminal)); const ordered = this.#priority.prefer(startable, st.stoppers); startable.splice(0, startable.length, ...ordered); }
+        // Spec 370 AC-7: with the labels unknown no competing chain launches.
+        if (!this.#priority.known) { priorityHeld.push({ what: "chains", reason: "unknown-priority" }); return false; }
         // The drain may have begun since the claims were listed.
         for (let claim = startable.shift(); claim; claim = startable.shift()) {
           this.#advanceRestart();
@@ -1330,7 +1336,7 @@ export class Scheduler {
         if (held + this.#activeStanding.size >= slots) return false;
         // Spec 370 AC-1 and AC-7: no new claim during a stopper's episode, nor while the labels are unknown.
         const fence = async (): Promise<boolean> => {
-          const st = this.#priority.state(await listClaims(d.paths));
+          const st = this.#priority.state((await listClaims(d.paths)).filter(nonterminal));
           if (st.known && !st.stoppers.length) return false;
           priorityHeld.push({ what: "new-claim", reason: st.known ? "active-stopper" : "unknown-priority" });
           return true;
@@ -1386,7 +1392,7 @@ export class Scheduler {
       // kind whose turn it is passes the slot on when it has nothing ready.
       while (this.active < slots && !this.#stopping) {
         // Spec 370 AC-2: a ready stopper claim is served before a standing run, whatever the turn.
-        const stopperReady = startable.some((c) => this.#priority.state([c]).stoppers.length > 0);
+        const stopperReady = startable.some((c) => this.#priority.state([c].filter(nonterminal)).stoppers.length > 0);
         const order: ("standing" | "chain")[] = stopperReady || this.#lastGrant !== "chain" ? ["chain", "standing"] : ["standing", "chain"];
         let granted: "standing" | "chain" | null = null;
         for (const kind of order) {
@@ -1395,7 +1401,7 @@ export class Scheduler {
         if (!granted) break;
         this.#lastGrant = granted;
       }
-      { const rec = this.#priority.summary(this.#priority.state(await listClaims(d.paths)), priorityHeld); if (rec) d.serviceLog.write(rec); }
+      { const rec = this.#priority.summary(this.#priority.state((await listClaims(d.paths)).filter(nonterminal)), priorityHeld); if (rec) d.serviceLog.write(rec); }
       return info;
     } finally {
       steps.enter("end");

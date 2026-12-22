@@ -23,6 +23,7 @@ export class PipelinePriority {
 
   get known(): boolean { return this.#labels !== null; }
 
+  /** `claims` are the nonterminal ones: terminal cleanup keeps no episode alive (AC-1). */
   state(claims: Pick<Claim, "issue" | "started_at">[]): PriorityState {
     if (!this.#labels) return { known: false, stoppers: [] };
     const labels = this.#labels;
@@ -41,9 +42,9 @@ export class PipelinePriority {
   }
 
   /** AC-3 and AC-7: an event-subscribing standing agent (not infra health) waits for the episode; with the labels unknown, every non-infra agent does. */
-  holdsStanding(def: Pick<StandingDefinition, "input" | "trigger">, st: PriorityState, claimsExist: boolean): "event-agent" | "unknown-priority" | null {
+  holdsStanding(def: Pick<StandingDefinition, "input" | "trigger">, st: PriorityState): "event-agent" | "unknown-priority" | null {
     if (def.input === "infra-health-input") return null;
-    if (!st.known) return claimsExist ? "unknown-priority" : null;
+    if (!st.known) return "unknown-priority";
     return st.stoppers.length && (def.trigger.events?.length ?? 0) > 0 ? "event-agent" : null;
   }
 
