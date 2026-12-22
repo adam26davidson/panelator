@@ -46,6 +46,8 @@ export interface PriorityHold {
   reason: PriorityHoldReason;
   /** Milliseconds of earlier holds since the claim's last real activity. */
   accumulated_ms: number;
+  /** When the latest completed hold ended; accumulated time before the liveness anchor is not counted. */
+  closed_at?: string | null;
 }
 
 export interface PendingInvocation {
@@ -68,12 +70,12 @@ export function beginHold(claim: Claim, reason: PriorityHoldReason, now: Date): 
   return { ...claim, priority_hold: { held_since: now.toISOString(), reason, accumulated_ms: h?.accumulated_ms ?? 0 } };
 }
 
-/** End the current hold, folding its duration into the accumulated total. */
-export function endHold(claim: Claim, now: Date): Claim {
+/** End the current hold, folding its duration into the accumulated total, less `overlapMs` already excluded as host downtime. */
+export function endHold(claim: Claim, now: Date, overlapMs = 0): Claim {
   const h = claim.priority_hold;
   if (!h || h.held_since === null) return claim;
-  const add = Math.max(0, now.getTime() - Date.parse(h.held_since));
-  return { ...claim, priority_hold: { ...h, held_since: null, accumulated_ms: h.accumulated_ms + add } };
+  const add = Math.max(0, now.getTime() - Date.parse(h.held_since) - overlapMs);
+  return { ...claim, priority_hold: { ...h, held_since: null, accumulated_ms: h.accumulated_ms + add, closed_at: now.toISOString() } };
 }
 
 /** Real activity (an invocation that started, or a transition) clears the hold record. */
@@ -82,14 +84,17 @@ export function clearHold(claim: Claim): Claim {
   return rest;
 }
 
-/** Milliseconds of hold time after `since` (the last liveness anchor) up to `now`. */
-export function heldMs(claim: Claim, since: Date, now: Date): number {
+/**
+ * Milliseconds of hold time after `since` (the liveness anchor) up to `now`, not already excluded as host downtime:
+ * completed holds count only when one ended after the anchor, and `downtimeIn` removes the open hold's overlap.
+ */
+export function heldMs(claim: Claim, since: Date, now: Date, downtimeIn: (from: Date, to: Date) => number = () => 0): number {
   const h = claim.priority_hold;
   if (!h) return 0;
-  let ms = h.accumulated_ms;
+  let ms = h.closed_at === undefined || (h.closed_at !== null && Date.parse(h.closed_at) > since.getTime()) ? h.accumulated_ms : 0;
   if (h.held_since !== null) {
-    const from = Math.max(Date.parse(h.held_since), since.getTime());
-    ms += Math.max(0, now.getTime() - from);
+    const from = new Date(Math.max(Date.parse(h.held_since), since.getTime()));
+    ms += Math.max(0, now.getTime() - from.getTime() - downtimeIn(from, now));
   }
   return ms;
 }

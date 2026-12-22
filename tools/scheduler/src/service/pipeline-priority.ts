@@ -61,6 +61,9 @@ export class PipelinePriority implements PriorityAdmission {
     this.#rebuild(claims);
   }
 
+  /** The live claims changed (a step ended or advanced one): the active set follows, with the label knowledge as it was. */
+  reconcile(claims: readonly LiveClaim[]): void { this.#rebuild(claims); }
+
   /** The claims that ended are dropped even when the refresh failed. */
   #rebuild(claims: readonly LiveClaim[]): void {
     const labelled = this.#labelled ?? new Set<number>();

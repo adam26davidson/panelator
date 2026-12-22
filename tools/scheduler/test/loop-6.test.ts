@@ -12,6 +12,7 @@ import { openIndex } from "../src/events/index.ts";
 import { listClaims, readClaim, writeClaim } from "../src/state/claims.ts";
 import { statePaths } from "../src/state/paths.ts";
 import { initialChainState } from "../src/chain/machine.ts";
+import type { Claim } from "../src/state/claims.ts";
 import { applyActions } from "../src/chain/driver.ts";
 import { listBlocked, writeBlocked, type BlockedRecord } from "../src/state/blocked.ts";
 import { listPaused, writePaused } from "../src/state/paused.ts";
@@ -987,6 +988,62 @@ describe("Scheduler.tick: pipeline-stopping restart and liveness cases (spec 370
     };
     expect((await run(true))[0]).toBe(3);
     expect((await run(false))[0]).toBe(3);
+  }, 60_000);
+
+  it("after a restart, the labelled pending-answer claim's answer is applied and served before a lower-numbered ordinary claim and a due standing run (AC-2, AC-8)", async () => {
+    const run = async (label: boolean) => {
+      const seen: [number, string | undefined][] = [];
+      const log = grantLog();
+      const driveApplying = async (_d: unknown, claim: Claim) => {
+        seen.push([claim.issue, claim.pendingEvent?.type]);
+        await log.hold(`chain:${claim.issue}`);
+        // the driver's first step applies the event and saves the claim without it
+        const { pendingEvent: _applied, ...rest } = claim;
+        await writeClaim(h.paths, rest);
+        return rest;
+      };
+      const h = await setup(routes([issue(3, ["validated", "class:product", ...(label ? [STOP] : [])])], { 3: ["validated", "in-progress", ...(label ? [STOP] : [])], 2: ["validated", "in-progress"] }), 1, driveApplying);
+      await claimAt(h, 2, { started_at: "2026-10-12T10:00:00Z" });
+      await claimAt(h, 3, { pendingEvent: { type: "answered", answer: "Use the file store.", questionId: 5 } });
+      await withStanding(h, log, true);
+      // the old scheduler is discarded; a fresh one over the same claims, labels and due standing agent takes the slot
+      const fresh = h.watch(new Scheduler(h.deps, { driveChain: driveApplying }));
+      const t = await fresh.tick();
+      await settled(fresh, 1);
+      const grants = [...log.grants];
+      await log.release("chain:3", fresh);
+      const applied = (await readClaim(h.paths, 3))?.pendingEvent ?? null;
+      return { seen, grants, standing: t.standing, applied };
+    };
+    for (const label of [true, false]) {
+      const r = await run(label);
+      // the answered event reaches the first drive and is applied; the standing run and the lower-numbered claim wait for a slot
+      expect(r.seen[0]).toEqual([3, "answered"]);
+      expect(r.grants).toEqual(["chain:3"]);
+      expect(r.standing).toEqual([]);
+      expect(r.applied).toBeNull();
+    }
+  }, 60_000);
+
+  it("a restored labelled stopper fences new claims at once, though a later step of its restoration fails (AC-1)", async () => {
+    const run = async (label: boolean) => {
+      const labels = ["validated", "class:product", "needs-decision", ...(label ? [STOP] : [])];
+      const base = routes([issue(7, labels), issue(8, ["validated", "class:product", "priority"])], {}, { 7: [comment(500, BOT_LOGIN, "2026-10-12T08:00:00Z", "q"), comment(501, ME, "2026-10-12T09:00:00Z", "Use the file store.")] });
+      const h2 = await setup(base, 2, async (_d, claim) => claim);
+      h2.allowErrors(/label write failed/);
+      await writePaused(h2.paths, record());
+      const addLabels = h2.deps.gh.addLabels.bind(h2.deps.gh);
+      h2.deps.gh.addLabels = async (n, l) => { if (n === 7) throw new Error("label write failed"); return addLabels(n, l); };
+      const t = await h2.s.tick();
+      await settled(h2.s);
+      return { t, claim7: await readClaim(h2.paths, 7) };
+    };
+    const stopper = await run(true);
+    // the restoration's claim is on disk and failed afterwards: no ordinary issue is claimed during the episode
+    expect(stopper.claim7?.pendingEvent?.type).toBe("answered");
+    expect(stopper.t.claimed).not.toContain(8);
+    const control = await run(false);
+    expect(control.t.claimed).toContain(8);
   }, 60_000);
 
   it("a claim held behind a stopper past liveness_hours is not expired across a restart; an unheld idle claim still is (AC-6)", async () => {

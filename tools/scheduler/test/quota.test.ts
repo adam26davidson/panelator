@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, admitPinnedRun, blocking, noteRunStarted, observeRun, planLaunch, quotaSummary, readBook, releaseInFlight, waitAfterLimit } from "../src/quota/book.ts";
+import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, admitPinnedRun, blocking, headroomHeldNow, noteRunStarted, observeRun, planLaunch, quotaSummary, readBook, releaseInFlight, waitAfterLimit } from "../src/quota/book.ts";
 import { addModelSpend, compatibleMix, exceedsCapacity, recordObservation, retainObservations, selectCapacity, type CapacityObservation } from "../src/quota/capacity.ts";
 import { keyCovers, parseLimit, parseReset } from "../src/quota/parse.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
@@ -1106,5 +1106,15 @@ describe("pipeline-stopper headroom reservation (spec 370 AC-5, AC-6)", () => {
     const ok2 = await world({ costs: costs(6), flights: { "issue:2|fix": FM } });
     expect(await admitPinnedRun(ok2, req, FM, DEFAULT_QUOTA_PARAMS, T)).toEqual({ kind: "run" });
     expect((await readBook(ok2)).in_flight["issue:3|plan"]).toMatchObject({ model: FM });
+  });
+
+  it("reads the reservation without writing: headroomHeldNow says held, then free once a flight is gone, and the book is unchanged (AC-6)", async () => {
+    const flights = { "issue:2|fix": FM };
+    const req = { what: "issue:3", stage: "plan", tier: "strong" as const, harness: "claude" as const, model: FM, priority: ctx([884]) };
+    const held = await world({ costs: costs(8), flights });
+    const before = JSON.stringify(await readBook(held));
+    expect(await headroomHeldNow(held, req, FM, DEFAULT_QUOTA_PARAMS, T)).toBe(true);
+    expect(JSON.stringify(await readBook(held))).toBe(before);
+    expect(await headroomHeldNow(await world({ costs: costs(6), flights }), req, FM, DEFAULT_QUOTA_PARAMS, T)).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 // Spec 025: the repair turn and the debounce on finding_queued wakes, through the real runner and tick.
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {mkdtempSync,readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -376,5 +376,30 @@ describe('standing agents under a pipeline-stopping chain (spec 370 AC-3)',()=>{
   const unknown=new PipelinePriority();
   expect(unknown.standingHeld(w.registry['infra-health']!)).toBe(false);
   expect(unknown.standingHeld(w.registry[FILER]!)).toBe(true);
+ },30000);
+
+ it('rechecks the event-subscription hold at the first invocation: a stopper claimed while the run was preparing holds it, work retained',async()=>{
+  const w=await standingWorld({[FILER]:[good]});
+  await queue(w);
+  await emit(w.paths,w.registry,'finding_queued',{issue:7},w.deps.now());
+  const before=JSON.stringify((await readAgentState(w.paths,FILER))!);
+  const p=episode();p.beginLaunch(3).started();
+  // the early check (before preparation) sees no episode; the stopper is claimed and its child spawned before the first invocation
+  const held=vi.spyOn(p,'standingHeld').mockReturnValueOnce(false);
+  await runStandingAgent({...w.deps,parameters:w.parameters,pipelinePriority:p},w.registry[FILER]!,(await readAgentState(w.paths,FILER))!);
+  expect(held).toHaveBeenCalledTimes(2);
+  expect(filerRuns(w)).toHaveLength(0);
+  expect(JSON.stringify((await readAgentState(w.paths,FILER))!)).toBe(before);
+ },30000);
+ it('serves a known unserved stopper before infra health at its first invocation, though infra health is exempt from the event hold',async()=>{
+  const w=await standingWorld({});
+  const p=episode();
+  const order=vi.spyOn(p,'mustHold').mockReturnValueOnce(null).mockReturnValue('launch-order');
+  const infra=w.registry['infra-health']!;
+  const before=JSON.stringify((await readAgentState(w.paths,'infra-health'))!);
+  await runStandingAgent({...w.deps,parameters:w.parameters,pipelinePriority:p},infra,(await readAgentState(w.paths,'infra-health'))!);
+  expect(order).toHaveBeenCalledTimes(2);
+  expect(w.adapter.ran).toEqual([]);
+  expect(JSON.stringify((await readAgentState(w.paths,'infra-health'))!)).toBe(before);
  },30000);
 });
