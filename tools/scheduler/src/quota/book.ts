@@ -412,7 +412,8 @@ async function reservationHold(paths: StatePaths, book: Book, req: LaunchRequest
     // The run's cost is in `spent` once its usage record exists, but the claim keeps no `stageRun` until the driver has
     // judged it: that finished invocation is not reserved a second time (spec 370 AC-5).
     const ended = !flightKey && !c.stageRun && c.run_id !== null ? await readUsageRecord(paths, c.run_id).catch(() => null) : null;
-    const endedStage = ended && inv.length && inv[0]!.stage === ended.stage ? { stage: inv[0]!.stage } : null;
+    const endedAs = ended?.stage ?? (!flightKey && !c.stageRun && c.completed_run ? c.completed_run.stage : null);
+    const endedStage = endedAs && inv.length && inv[0]!.stage === endedAs ? { stage: inv[0]!.stage } : null;
     const r = reservationFor(inv, book.costs, {
       inFlightStage: flightKey ? flightKey.slice(flightKey.indexOf("|") + 1) : null,
       recordedStage: c.stageRun ? { stage: c.stageRun.stage, ...(c.stageRun.stage === "review" ? { pass: c.stageRun.security ? "security" as const : "normal" as const } : {}) } : endedStage,

@@ -1508,6 +1508,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     // A launch that goes ahead is real activity: the hold record and the owed invocation are consumed.
     delete claim.priority_hold;
     delete claim.pending_invocation;
+    delete claim.completed_run;
     const h = harness ?? def.harness;
     // I2: the real run id, persisted before the run, so a restart can find the run's scope unit. A rescue or a
     // fallback, or a run in the same second as an earlier one, gets its own id so no run record is overwritten.
@@ -1533,9 +1534,11 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
         const r=out.result as {escalation?:unknown;question?:unknown};
         if(r.escalation||r.question)claim.asking_session={harness:out.usage.harness,model:out.usage.model,session_id:out.sessionId,worktree:claim.worktree};
       }
+      if (out.outcome === "ok") claim.completed_run = { run_id: runId, stage };
       return out;
     } finally {
       // Persisted, not only in memory: a throw here or later in the step must not leave a run "in flight" on disk (AC-15).
+      // Spec 370 AC-5: an ok run is marked completed in this same write, so no decision reserves it again.
       claim.run_id = null;
       await writeClaim(deps.paths, { ...claim, run_id: null, last_activity_at: deps.now().toISOString() });
     }
@@ -2652,7 +2655,7 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   const state = quotaWait || next.state.chainFailures === null ? next.state : { ...next.state, chainFailures: null };
   const actions = next.actions;
   // Spec 015 AC-10: the recorded run is the event's now.
-  const { stageRun: _applied, priority_hold: _hold, pending_invocation: _owed, ...rest } = claim;
+  const { stageRun: _applied, priority_hold: _hold, pending_invocation: _owed, completed_run: _done, ...rest } = claim;
   claim = { ...rest, state, last_activity_at: deps.now().toISOString() };
   // AC-7: the ledger is written whenever a counter or the history changes, before any action.
   if (JSON.stringify(ledgerOf(before)) !== JSON.stringify(ledgerOf(state))) await writeLedger(deps.paths, claim.issue, ledgerOf(state));
