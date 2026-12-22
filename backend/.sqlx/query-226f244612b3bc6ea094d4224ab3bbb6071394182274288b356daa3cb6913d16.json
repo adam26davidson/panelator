@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM applied_frames WHERE board_id = $1 AND name <> ALL($2::text[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "226f244612b3bc6ea094d4224ab3bbb6071394182274288b356daa3cb6913d16"
+}

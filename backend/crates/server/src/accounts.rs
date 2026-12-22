@@ -15,7 +15,11 @@ use uuid::Uuid;
 /// The screen store, as the auth crate sees it, with the relay that sends a deleted account's
 /// connected boards `factory_reset` (spec 232 AC-12).
 #[derive(Clone)]
-pub struct ServerStore(pub Store, pub Relay);
+pub struct ServerStore(
+    pub Store,
+    pub Relay,
+    pub Option<std::sync::Arc<dyn panelator_assets::AssetStore>>,
+);
 
 fn failure(e: &StoreError) -> StoreFailure {
     if matches!(e, StoreError::Unavailable(_)) {
@@ -184,8 +188,12 @@ impl AccountStore for ServerStore {
     }
 
     async fn delete_account(&self, id: Uuid) -> StoreResult<bool> {
-        let keys = self.0.delete_account(id).await.map_err(|e| failure(&e))?;
-        let Some(keys) = keys else {
+        let released = self
+            .0
+            .delete_account_with_keys(id)
+            .await
+            .map_err(|e| failure(&e))?;
+        let Some((keys, files)) = released else {
             return Ok(false);
         };
         // After the commit: each connected board is sent `factory_reset` and closed; the others
@@ -197,12 +205,20 @@ impl AccountStore for ServerStore {
                 tracing::warn!("recording a reset failed: {e}");
             }
         }
+        // Then the boards' files, within the request's bound; the sweep deletes what is left.
+        crate::assets::delete_listed(&self.0, self.2.as_ref(), files).await;
         Ok(true)
     }
 }
 
 /// Deletes what AC-15 says to delete, now and then every `every`, until dropped or aborted.
-pub async fn sweep_forever(store: Store, relay: Relay, clock: Clock, every: Duration) {
+pub async fn sweep_forever(
+    store: Store,
+    relay: Relay,
+    files: Option<std::sync::Arc<dyn panelator_assets::AssetStore>>,
+    clock: Clock,
+    every: Duration,
+) {
     loop {
         match store.sweep(clock(), &relay.connected_keys()).await {
             Ok(s) if s.sessions + s.links + s.attempts + s.boards + s.released_keys > 0 => {
@@ -217,6 +233,9 @@ pub async fn sweep_forever(store: Store, relay: Relay, clock: Clock, every: Dura
             }
             Ok(_) => {}
             Err(e) => tracing::warn!("the sweep of sign-in records failed: {e}"),
+        }
+        if let Some(files) = &files {
+            crate::assets::sweep_files(&store, files).await;
         }
         tokio::time::sleep(every).await;
     }

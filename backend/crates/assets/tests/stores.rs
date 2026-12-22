@@ -1,4 +1,10 @@
-#![allow(clippy::too_many_lines, clippy::format_push_string, clippy::manual_split_once, clippy::redundant_closure_for_method_calls, clippy::useless_format)] // a test server
+#![allow(
+    clippy::too_many_lines,
+    clippy::format_push_string,
+    clippy::manual_split_once,
+    clippy::redundant_closure_for_method_calls,
+    clippy::useless_format
+)] // a test server
 //! One set of tests over both stores (spec 349 AC-6, AC-22); S3 is a loopback server of the test's
 //! that keeps objects in memory and checks that each request is signed.
 

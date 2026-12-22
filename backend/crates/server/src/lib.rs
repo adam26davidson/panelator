@@ -7,6 +7,7 @@
 
 pub mod accounts;
 pub mod api;
+pub mod assets;
 mod board_store;
 pub mod catalogue;
 pub mod health;
@@ -92,6 +93,18 @@ pub struct ServeArgs {
     /// trace, debug, info, warn or error.
     #[arg(long, env = "PANELATOR_LOG_LEVEL", value_enum, default_value = "info")]
     log_level: Level,
+    /// Keep asset files under this directory (spec 349 AC-6).
+    #[arg(long, env = "PANELATOR_ASSET_DIR")]
+    asset_dir: Option<String>,
+    /// Keep asset files in this S3 bucket.
+    #[arg(long, env = "PANELATOR_ASSET_S3_BUCKET")]
+    asset_s3_bucket: Option<String>,
+    /// The bucket's region; required with the bucket.
+    #[arg(long, env = "PANELATOR_ASSET_S3_REGION")]
+    asset_s3_region: Option<String>,
+    /// Another S3 server's URL; optional.
+    #[arg(long, env = "PANELATOR_ASSET_S3_ENDPOINT")]
+    asset_s3_endpoint: Option<String>,
     #[command(flatten)]
     login: login::LoginArgs,
 }
@@ -155,6 +168,48 @@ pub fn main_with_args(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     }
 }
 
+/// Opens the asset storage the options name (spec 349 AC-6): `Ok(None)` for none.
+async fn open_assets(
+    args: &ServeArgs,
+) -> Result<Option<Arc<dyn panelator_assets::AssetStore>>, String> {
+    let text = |v: &Option<String>| v.clone().filter(|v| !v.is_empty());
+    let (dir, bucket, region, endpoint) = (
+        text(&args.asset_dir),
+        text(&args.asset_s3_bucket),
+        text(&args.asset_s3_region),
+        text(&args.asset_s3_endpoint),
+    );
+    if dir.is_some() && bucket.is_some() {
+        return Err("--asset-dir and --asset-s3-bucket are alternatives: give one".into());
+    }
+    if bucket.is_some() && region.is_none() {
+        return Err("--asset-s3-bucket needs --asset-s3-region".into());
+    }
+    if bucket.is_none() && region.is_some() {
+        return Err("--asset-s3-region needs --asset-s3-bucket".into());
+    }
+    if bucket.is_none() && endpoint.is_some() {
+        return Err("--asset-s3-endpoint needs --asset-s3-bucket".into());
+    }
+    if let Some(dir) = dir {
+        let store = panelator_assets::FileStore::open(&dir)
+            .await
+            .map_err(|e| format!("--asset-dir {dir}: {e}"))?;
+        return Ok(Some(Arc::new(store)));
+    }
+    if let (Some(bucket), Some(region)) = (bucket, region) {
+        let store = panelator_assets::S3Store::new(&panelator_assets::S3Config {
+            bucket,
+            region,
+            endpoint,
+            credentials: None,
+        })
+        .map_err(|e| format!("--asset-s3-bucket: {e}"))?;
+        return Ok(Some(Arc::new(store)));
+    }
+    Ok(None)
+}
+
 fn fail(message: &str) -> ExitCode {
     tracing::error!("{message}");
     eprintln!("panelator-backend: {message}");
@@ -179,6 +234,15 @@ async fn serve(args: ServeArgs) -> ExitCode {
         Ok(l) => l,
         Err(e) => return fail(&e),
     };
+    let assets = match open_assets(&args).await {
+        Ok(a) => a,
+        Err(e) => return fail(&e),
+    };
+    if assets.is_none() {
+        tracing::warn!(
+            "no asset storage (--asset-dir or --asset-s3-bucket): uploads and screens that name an image answer unavailable"
+        );
+    }
     let tls = match (present(args.tls_cert), present(args.tls_key)) {
         (Some(cert), Some(key)) => match panelator_relay::tls::load_config(&cert, &key) {
             Ok(c) => Some(c),
@@ -208,7 +272,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         .filter(|o| !o.is_empty())
         .collect();
     let relay = Relay::new(
-        Arc::new(RelayStore(store.clone())),
+        Arc::new(RelayStore(store.clone(), assets.clone())),
         RelayConfig {
             max_boards: usize::from(args.max_boards),
             ..RelayConfig::default()
@@ -234,7 +298,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         );
     }
     let auth = Auth::new(
-        ServerStore(store.clone(), relay.clone()),
+        ServerStore(store.clone(), relay.clone(), assets.clone()),
         login.mailer,
         AuthConfig {
             public_url: login.public_url,
@@ -248,6 +312,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
     let sweeper = tokio::spawn(accounts::sweep_forever(
         store.clone(),
         relay.clone(),
+        assets.clone(),
         clock.clone(),
         SWEEP_EVERY,
     ));
@@ -268,6 +333,8 @@ async fn serve(args: ServeArgs) -> ExitCode {
         allowed_origins: Arc::new(allowed),
         clock,
         claim_misses: Arc::default(),
+        assets,
+        workers: panelator_workers::Pool::new(panelator_workers::PoolLimits::default()),
         opening: None,
     };
     let server = match listener::Server::bind(args.listen, tls, api::router(state, &auth)).await {
