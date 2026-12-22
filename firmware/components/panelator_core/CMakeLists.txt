@@ -9,8 +9,8 @@ idf_component_register(SRCS "panelator_core.c" "pc_panel.c" "pc_fb.c" "pc_pacing
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
   idf_build_get_property(python PYTHON)
   add_custom_command(OUTPUT "${fonts_c}"
-    COMMAND ${python} "${font_gen}" "${font_dir}/spleen-5x8.bdf" "${font_dir}/spleen-8x16.bdf" "${fonts_c}"
-    DEPENDS "${font_gen}" "${font_dir}/spleen-5x8.bdf" "${font_dir}/spleen-8x16.bdf"
+    COMMAND ${python} "${font_gen}" "${font_dir}/spleen-5x8.bdf" "${font_dir}/spleen-8x16.bdf" "${font_dir}/unifont-18.0.02.bdf.gz" "${font_dir}/unscii-8.hex" "${fonts_c}"
+    DEPENDS "${font_gen}" "${font_dir}/spleen-5x8.bdf" "${font_dir}/spleen-8x16.bdf" "${font_dir}/unifont-18.0.02.bdf.gz" "${font_dir}/unscii-8.hex"
     VERBATIM)
 endif()
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
