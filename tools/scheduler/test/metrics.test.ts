@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, closeSync, mkdirSync, openSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -488,7 +488,17 @@ describe("the commands (AC-6)", () => {
     const p = await fixtureState();
     const config = join(p.root, "cli-config.json");
     writeFileSync(config, JSON.stringify({ ...loadConfig(defaultConfigPath), state_dir: p.root }));
-    const run = (a: string[]) => execFileSync(process.execPath, [join(agentsDir, "..", "tools", "scheduler", "bin", "scheduler.ts"), ...a, "--config", config], { encoding: "utf8" });
+    // The command ends with process.exit, which cuts a piped stdout short once the report is large; a file is written synchronously.
+    const run = (a: string[]) => {
+      const out = join(p.root, "cli-out.txt");
+      const fd = openSync(out, "w");
+      try {
+        execFileSync(process.execPath, [join(agentsDir, "..", "tools", "scheduler", "bin", "scheduler.ts"), ...a, "--config", config], { stdio: ["ignore", fd, "pipe"] });
+      } finally {
+        closeSync(fd);
+      }
+      return readFileSync(out, "utf8");
+    };
     return { p, run: () => run(args), runOther: run };
   }
   it("prints the report as JSON, records one snapshot with --snapshot, and queries read-only", async () => {
