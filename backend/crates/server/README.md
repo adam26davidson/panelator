@@ -221,3 +221,25 @@ whose last hello is over 30 days old, and released keys whose reset was sent ove
 (claiming, ownership, factory reset and delete-account) and
 `tests/binary.rs` (the process: the listening line, start failures, TLS, the signalled stop and
 `health`) need `DATABASE_URL`; `backend/check.sh` provides one.
+
+## Uploaded images and gifs (spec 349)
+
+`src/assets.rs` serves the library of a board's owner under `/api/v0/boards/{board}/assets`:
+`GET` lists the uploads with the byte budget, `POST` takes the file as the raw body (the session and
+ownership are checked before the body is read; at most 3 000 000 bytes, 32 uploads and 64 MiB a
+board), `DELETE /assets/{asset}` removes one that no screen uses (`in_use` 409 otherwise) and
+`GET /assets/{asset}/frames` returns the frames last made for the applied screen. A widget property
+whose schema says `x-picker: "image-asset"` takes `{ "asset": <uuid>, "fit": "contain" | "cover" |
+"stretch" }`; the catalogue check refuses an unknown or foreign asset, a null `fit`, and more than 32
+assets on a screen. Applying a screen with an image checks every file whole (the strict decode of
+`panelator-workers`), transcodes it to the placement's size (a gif at most 512 frames and the frame
+budget of the board's limit, else 422 naming the numbers), stores the frames, then records the apply
+and the frames in one transaction, locking the board row before the screen row. A failed commit
+deletes the files it stored; files made due by an apply, a delete or a factory reset are removed in
+a bounded pass after the response, the rest by the periodic sweep, which pages through the store
+with no overall bound and skips a key that hangs. A busy pool answers `busy` 503 after 30 s.
+
+Storage is chosen by `--asset-dir` or `--asset-s3-bucket` with `--asset-s3-region` (and
+`--asset-s3-endpoint`), each also an `PANELATOR_ASSET_*` variable; a bad combination exits 2, and
+with none the routes answer `unavailable`. `tests/assets.rs` covers the routes, the checks, the
+whole path from upload to the board's reconnect and the storage faults.

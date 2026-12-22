@@ -1,5 +1,6 @@
 //! Image assets against a database, a storage and a test client playing the board (spec 349
 //! AC-7 to AC-15, AC-19, AC-22).
+#![allow(clippy::cast_possible_truncation, clippy::unused_async)]
 
 mod common;
 
@@ -12,7 +13,7 @@ use common::{
     Answer, Player, board, board_id, connect_holding, next_message, request, request_as, send_json,
     start_all,
 };
-use panelator_assets::{AssetStore, FileStore, Fault, MemoryStore, Op};
+use panelator_assets::{AssetStore, Fault, FileStore, MemoryStore, Op};
 use panelator_relay::service::RelayConfig;
 use panelator_wire::{BackendMessage, base64url};
 use panelator_workers::PoolLimits;
@@ -40,26 +41,35 @@ fn picture_dir() -> tempfile::TempDir {
     manifest["config_ui"] = Value::Null;
     let sub = dir.path().join("picture");
     std::fs::create_dir(&sub).unwrap();
-    std::fs::write(sub.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    std::fs::write(
+        sub.join("manifest.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
     dir
 }
 
 fn png(w: u32, h: u32) -> Vec<u8> {
     let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 9) as u8, (y * 5) as u8, 77]));
     let mut out = Vec::new();
-    img.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    img.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
     out
 }
 
 fn gif(w: u16, h: u16, frames: u16) -> Vec<u8> {
     let mut out = Vec::new();
     {
-        let mut enc = gif::Encoder::new(&mut out, w, h, &[255, 0, 0, 0, 255, 0, 0, 0, 255]).unwrap();
+        let mut enc =
+            gif::Encoder::new(&mut out, w, h, &[255, 0, 0, 0, 255, 0, 0, 0, 255]).unwrap();
         for i in 0..frames {
             let frame = gif::Frame {
                 width: w,
                 height: h,
-                buffer: std::borrow::Cow::Owned(vec![u8::try_from(i % 3).unwrap(); usize::from(w) * usize::from(h)]),
+                buffer: std::borrow::Cow::Owned(vec![
+                    u8::try_from(i % 3).unwrap();
+                    usize::from(w) * usize::from(h)
+                ]),
                 delay: 5 + (i % 2),
                 ..gif::Frame::default()
             };
@@ -83,9 +93,10 @@ async fn upload(addr: SocketAddr, board: &str, name: &str, kind: &str, body: Vec
 async fn raw(addr: SocketAddr, path: &str) -> (u16, Vec<u8>, String) {
     use http_body_util::{BodyExt, Full};
     let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
-    let (mut sender, conn) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tcp))
-        .await
-        .unwrap();
+    let (mut sender, conn) =
+        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tcp))
+            .await
+            .unwrap();
     tokio::spawn(conn);
     let cookie = request(addr, "GET", "/api/v0/account", &[], None).await;
     let _ = cookie;
@@ -103,7 +114,17 @@ async fn raw(addr: SocketAddr, path: &str) -> (u16, Vec<u8>, String) {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_owned();
-    (status, response.into_body().collect().await.unwrap().to_bytes().to_vec(), cache)
+    (
+        status,
+        response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+        cache,
+    )
 }
 
 async fn files_in(dir: &std::path::Path) -> usize {
@@ -170,26 +191,75 @@ async fn the_routes_codes_and_not_found(pool: PgPool) {
     // Types, names, bodies.
     assert_eq!(upload(a, &b, "x", "text/plain", vec![1]).await.status, 415);
     assert_eq!(upload(a, &b, "x", "image/png", vec![]).await.status, 422);
-    assert_eq!(upload(a, &b, "", "image/png", png(2, 2)).await.body["problems"][0]["pointer"], "/name");
-    assert_eq!(upload(a, &b, "bad%07name", "image/png", png(2, 2)).await.status, 422);
-    assert_eq!(upload(a, &b, "x", "image/png", b"nope".to_vec()).await.status, 422);
-    assert_eq!(upload(a, &b, "x", "image/png", vec![0; 10_485_761]).await.status, 413);
+    assert_eq!(
+        upload(a, &b, "", "image/png", png(2, 2)).await.body["problems"][0]["pointer"],
+        "/name"
+    );
+    assert_eq!(
+        upload(a, &b, "bad%07name", "image/png", png(2, 2))
+            .await
+            .status,
+        422
+    );
+    assert_eq!(
+        upload(a, &b, "x", "image/png", b"nope".to_vec())
+            .await
+            .status,
+        422
+    );
+    assert_eq!(
+        upload(a, &b, "x", "image/png", vec![0; 10_485_761])
+            .await
+            .status,
+        413
+    );
     // The JSON routes keep their type and size.
-    let r = request(a, "POST", &format!("/api/v0/boards/{b}/screens"), &[("content-type", "image/png")], Some(vec![1])).await;
+    let r = request(
+        a,
+        "POST",
+        &format!("/api/v0/boards/{b}/screens"),
+        &[("content-type", "image/png")],
+        Some(vec![1]),
+    )
+    .await;
     assert_eq!(r.status, 415);
 
     // The list, the budget, the frames.
     let list = request(a, "GET", &format!("/api/v0/boards/{b}/assets"), &[], None).await;
     assert_eq!(list.body["assets"].as_array().unwrap().len(), 1);
-    assert_eq!(list.body["budget"], json!({ "asset_bytes": 3_000_000, "board_bytes": 3_500_000, "used_bytes": 0 }));
-    let (status, bytes, cache) = raw(a, &format!("/api/v0/boards/{b}/assets/{asset}/frames?width=32&height=16")).await;
+    assert_eq!(
+        list.body["budget"],
+        json!({ "asset_bytes": 3_000_000, "board_bytes": 3_500_000, "used_bytes": 0 })
+    );
+    let (status, bytes, cache) = raw(
+        a,
+        &format!("/api/v0/boards/{b}/assets/{asset}/frames?width=32&height=16"),
+    )
+    .await;
     assert_eq!((status, bytes.len()), (200, 32 * 16 * 3 * 4));
     assert_eq!(cache, "private, max-age=31536000, immutable");
-    let (_, still, _) = raw(a, &format!("/api/v0/boards/{b}/assets/{asset}/frames?width=32&height=16&still=true")).await;
+    let (_, still, _) = raw(
+        a,
+        &format!("/api/v0/boards/{b}/assets/{asset}/frames?width=32&height=16&still=true"),
+    )
+    .await;
     assert_eq!(still.len(), 32 * 16 * 3);
     assert_eq!(&still[..], &bytes[..still.len()]);
-    for q in ["width=0&height=8", "width=5000&height=8", "width=8", "width=32&height=16&fit=bad", "width=4096&height=4096"] {
-        let r = request(a, "GET", &format!("/api/v0/boards/{b}/assets/{asset}/frames?{q}"), &[], None).await;
+    for q in [
+        "width=0&height=8",
+        "width=5000&height=8",
+        "width=8",
+        "width=32&height=16&fit=bad",
+        "width=4096&height=4096",
+    ] {
+        let r = request(
+            a,
+            "GET",
+            &format!("/api/v0/boards/{b}/assets/{asset}/frames?{q}"),
+            &[],
+            None,
+        )
+        .await;
         assert_eq!(r.status, 422, "{q}");
     }
 
@@ -198,33 +268,84 @@ async fn the_routes_codes_and_not_found(pool: PgPool) {
     let paths = [
         ("GET", format!("/api/v0/boards/{b}/assets")),
         ("DELETE", format!("/api/v0/boards/{b}/assets/{asset}")),
-        ("GET", format!("/api/v0/boards/{b}/assets/{asset}/frames?width=1&height=1")),
+        (
+            "GET",
+            format!("/api/v0/boards/{b}/assets/{asset}/frames?width=1&height=1"),
+        ),
     ];
     for (m, path) in &paths {
         let r = request(a, m, path, &[("cookie", &other)], None).await;
         assert_eq!(r.status, 404, "{m} {path}");
     }
-    let r = request(a, "POST", &format!("/api/v0/boards/{b}/assets?name=x"), &[("cookie", &other), ("content-type", "image/png")], Some(png(2, 2))).await;
+    let r = request(
+        a,
+        "POST",
+        &format!("/api/v0/boards/{b}/assets?name=x"),
+        &[("cookie", &other), ("content-type", "image/png")],
+        Some(png(2, 2)),
+    )
+    .await;
     assert_eq!(r.status, 404);
     let _second = board(a, &backend.relay, "Second", 64, 32).await;
     let b2 = board_id(a, "Second").await;
-    let r = request(a, "DELETE", &format!("/api/v0/boards/{b2}/assets/{asset}"), &[], None).await;
+    let r = request(
+        a,
+        "DELETE",
+        &format!("/api/v0/boards/{b2}/assets/{asset}"),
+        &[],
+        None,
+    )
+    .await;
     assert_eq!(r.status, 404, "an asset of another board");
-    let r = request(a, "GET", &format!("/api/v0/boards/{b2}/assets/{asset}/frames?width=1&height=1"), &[], None).await;
+    let r = request(
+        a,
+        "GET",
+        &format!("/api/v0/boards/{b2}/assets/{asset}/frames?width=1&height=1"),
+        &[],
+        None,
+    )
+    .await;
     assert_eq!(r.status, 404);
 
     // No session: refused before the body is read.
-    let r = request_as(a, "POST", &format!("/api/v0/boards/{b}/assets?name=x"), &[("content-type", "image/png")], Some(vec![0; 1000])).await;
+    let r = request_as(
+        a,
+        "POST",
+        &format!("/api/v0/boards/{b}/assets?name=x"),
+        &[("content-type", "image/png")],
+        Some(vec![0; 1000]),
+    )
+    .await;
     assert_eq!(r.status, 401);
 
     // Delete, then not found.
-    let r = request(a, "DELETE", &format!("/api/v0/boards/{b}/assets/{asset}"), &[], None).await;
+    let r = request(
+        a,
+        "DELETE",
+        &format!("/api/v0/boards/{b}/assets/{asset}"),
+        &[],
+        None,
+    )
+    .await;
     assert_eq!(r.status, 204);
-    assert!(store.keys().is_empty(), "the file was deleted through the list");
-    let r = request(a, "DELETE", &format!("/api/v0/boards/{b}/assets/{asset}"), &[], None).await;
+    assert!(
+        store.keys().is_empty(),
+        "the file was deleted through the list"
+    );
+    let r = request(
+        a,
+        "DELETE",
+        &format!("/api/v0/boards/{b}/assets/{asset}"),
+        &[],
+        None,
+    )
+    .await;
     assert_eq!(r.status, 404);
     // Nothing is left on the list.
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM asset_trash").fetch_one(&pool).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM asset_trash")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(left, 0);
     backend.stop().await;
 }
@@ -232,24 +353,57 @@ async fn the_routes_codes_and_not_found(pool: PgPool) {
 #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
 async fn without_storage_assets_answer_unavailable(pool: PgPool) {
     let dir = picture_dir();
-    let backend = start_all(pool, Some(dir.path()), &[], RelayConfig::default(), None, None, PoolLimits::default()).await;
+    let backend = start_all(
+        pool,
+        Some(dir.path()),
+        &[],
+        RelayConfig::default(),
+        None,
+        None,
+        PoolLimits::default(),
+    )
+    .await;
     let a = backend.addr;
     let _board = board(a, &backend.relay, "Kitchen", 64, 32).await;
     let b = board_id(a, "Kitchen").await;
     assert_eq!(upload(a, &b, "x", "image/png", png(2, 2)).await.status, 503);
     // A screen without an image applies as today.
-    let s = send_json(a, "POST", &format!("/api/v0/boards/{b}/screens"), &json!({
-        "name": "plain", "config": { "panel": { "width": 64, "height": 32 }, "placements": [] }
-    })).await;
+    let s = send_json(
+        a,
+        "POST",
+        &format!("/api/v0/boards/{b}/screens"),
+        &json!({
+            "name": "plain", "config": { "panel": { "width": 64, "height": 32 }, "placements": [] }
+        }),
+    )
+    .await;
     assert_eq!(s.status, 201, "{}", s.body);
     let sid = s.body["id"].as_str().unwrap();
-    let r = send_json(a, "POST", &format!("/api/v0/boards/{b}/screens/{sid}/apply"), &json!({ "revision": 1 })).await;
+    let r = send_json(
+        a,
+        "POST",
+        &format!("/api/v0/boards/{b}/screens/{sid}/apply"),
+        &json!({ "revision": 1 }),
+    )
+    .await;
     assert_eq!(r.status, 200, "{}", r.body);
     // A screen that names an image does not.
     let asset = "6f1c1c2e-5a0b-4f0e-9d52-0c7a4f7f2b11";
-    let s = send_json(a, "POST", &format!("/api/v0/boards/{b}/screens"), &screen_json(32, 16, asset, None)).await;
+    let s = send_json(
+        a,
+        "POST",
+        &format!("/api/v0/boards/{b}/screens"),
+        &screen_json(32, 16, asset, None),
+    )
+    .await;
     let sid = s.body["id"].as_str().unwrap();
-    let r = send_json(a, "POST", &format!("/api/v0/boards/{b}/screens/{sid}/apply"), &json!({ "revision": 1 })).await;
+    let r = send_json(
+        a,
+        "POST",
+        &format!("/api/v0/boards/{b}/screens/{sid}/apply"),
+        &json!({ "revision": 1 }),
+    )
+    .await;
     assert_eq!(r.status, 503, "{}", r.body);
     backend.stop().await;
 }
@@ -258,11 +412,25 @@ async fn without_storage_assets_answer_unavailable(pool: PgPool) {
 async fn a_write_checks_image_values_and_an_apply_checks_the_limits(pool: PgPool) {
     let dir = picture_dir();
     let store = Arc::new(MemoryStore::new());
-    let backend = start_all(pool, Some(dir.path()), &[], RelayConfig::default(), None, Some(store), PoolLimits::default()).await;
+    let backend = start_all(
+        pool,
+        Some(dir.path()),
+        &[],
+        RelayConfig::default(),
+        None,
+        Some(store),
+        PoolLimits::default(),
+    )
+    .await;
     let a = backend.addr;
     let _board = board(a, &backend.relay, "Kitchen", 64, 32).await;
     let b = board_id(a, "Kitchen").await;
-    let asset = upload(a, &b, "big.gif", "image/gif", gif(8, 8, 3)).await.body["id"].as_str().unwrap().to_owned();
+    let asset = upload(a, &b, "big.gif", "image/gif", gif(8, 8, 3))
+        .await
+        .body["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let uuid = "6f1c1c2e-5a0b-4f0e-9d52-0c7a4f7f2b11";
     let path = format!("/api/v0/boards/{b}/screens");
     // `fit: null`, a wrong value and a wrong shape are not image assets.
@@ -276,7 +444,10 @@ async fn a_write_checks_image_values_and_an_apply_checks_the_limits(pool: PgPool
         s["config"]["placements"][0]["config"]["image"] = bad;
         let r = send_json(a, "POST", &path, &s).await;
         assert_eq!(r.status, 422, "{}", r.body);
-        assert_eq!(r.body["problems"][0]["pointer"], "/config/placements/0/config/image");
+        assert_eq!(
+            r.body["problems"][0]["pointer"],
+            "/config/placements/0/config/image"
+        );
     }
     // A picker deeper is not an image property; a draft may name a missing asset.
     let mut s = screen_json(32, 16, uuid, Some("cover"));
@@ -288,7 +459,10 @@ async fn a_write_checks_image_values_and_an_apply_checks_the_limits(pool: PgPool
     let apply = format!("{path}/{sid}/apply");
     let r = send_json(a, "POST", &apply, &json!({ "revision": 1 })).await;
     assert_eq!(r.status, 422);
-    assert_eq!(r.body["problems"][0]["pointer"], "/config/placements/0/config/image");
+    assert_eq!(
+        r.body["problems"][0]["pointer"],
+        "/config/placements/0/config/image"
+    );
     // 500 frames at 64x32 are 3,072,000 bytes: over the cap, with the size and the most that fit.
     let many = upload(a, &b, "many.gif", "image/gif", gif(4, 4, 500)).await;
     assert_eq!(many.status, 201, "{}", many.body);
@@ -297,27 +471,50 @@ async fn a_write_checks_image_values_and_an_apply_checks_the_limits(pool: PgPool
     s["name"] = json!("cap");
     let r = send_json(a, "POST", &path, &s).await;
     let big = r.body["id"].as_str().unwrap().to_owned();
-    let r = send_json(a, "POST", &format!("{path}/{big}/apply"), &json!({ "revision": 1 })).await;
+    let r = send_json(
+        a,
+        "POST",
+        &format!("{path}/{big}/apply"),
+        &json!({ "revision": 1 }),
+    )
+    .await;
     assert_eq!(r.status, 422, "{}", r.body);
     let message = r.body["problems"][0]["message"].as_str().unwrap();
-    assert!(message.contains("3072000") && message.contains("488"), "{message}");
+    assert!(
+        message.contains("3072000") && message.contains("488"),
+        "{message}"
+    );
     // At 32x16 they are 768,000 bytes and the screen applies; the board's budget then holds.
     let mut s = screen_json(32, 16, &many, None);
     s["name"] = json!("fits");
     let r = send_json(a, "POST", &path, &s).await;
     let fits = r.body["id"].as_str().unwrap().to_owned();
-    let r = send_json(a, "POST", &format!("{path}/{fits}/apply"), &json!({ "revision": 1 })).await;
+    let r = send_json(
+        a,
+        "POST",
+        &format!("{path}/{fits}/apply"),
+        &json!({ "revision": 1 }),
+    )
+    .await;
     assert_eq!(r.status, 200, "{}", r.body);
     backend.stop().await;
 }
-
 
 #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
 async fn the_whole_path_of_a_gif(pool: PgPool) {
     let dir = picture_dir();
     let storage = tempfile::tempdir().unwrap();
     let files: Arc<dyn AssetStore> = Arc::new(FileStore::open(storage.path()).await.unwrap());
-    let backend = start_all(pool.clone(), Some(dir.path()), &[], RelayConfig::default(), None, Some(files), PoolLimits::default()).await;
+    let backend = start_all(
+        pool.clone(),
+        Some(dir.path()),
+        &[],
+        RelayConfig::default(),
+        None,
+        Some(files),
+        PoolLimits::default(),
+    )
+    .await;
     let a = backend.addr;
     let first = board(a, &backend.relay, "Kitchen", 64, 32).await;
     let player: Player = first.player.clone();
@@ -325,13 +522,22 @@ async fn the_whole_path_of_a_gif(pool: PgPool) {
     let b = board_id(a, "Kitchen").await;
     let up = upload(a, &b, "party.gif", "image/gif", gif(16, 8, 4)).await;
     let asset = up.body["id"].as_str().unwrap().to_owned();
-    let s = send_json(a, "POST", &format!("/api/v0/boards/{b}/screens"), &screen_json(32, 16, &asset, Some("cover"))).await;
+    let s = send_json(
+        a,
+        "POST",
+        &format!("/api/v0/boards/{b}/screens"),
+        &screen_json(32, 16, &asset, Some("cover")),
+    )
+    .await;
     let sid = s.body["id"].as_str().unwrap().to_owned();
     let apply = format!("/api/v0/boards/{b}/screens/{sid}/apply");
 
     // A board that holds nothing is sent the frames, then the config.
     let mut ws = connect_holding(a, &player, 64, 32, vec![]).await;
-    assert!(matches!(next_message(&mut ws, WAIT).await, Some(BackendMessage::Claimed(_))));
+    assert!(matches!(
+        next_message(&mut ws, WAIT).await,
+        Some(BackendMessage::Claimed(_))
+    ));
     let r = send_json(a, "POST", &apply, &json!({ "revision": 1 })).await;
     assert_eq!(r.status, 200, "{}", r.body);
     let Some(BackendMessage::AssetBegin(begin)) = next_message(&mut ws, WAIT).await else {
@@ -347,24 +553,54 @@ async fn the_whole_path_of_a_gif(pool: PgPool) {
         got.extend(c.data);
     }
     assert_eq!(base64url(Sha256::digest(&got).as_slice()), begin.sha256);
-    let (_, route, _) = raw(a, &format!("/api/v0/boards/{b}/assets/{asset}/frames?width=32&height=16&fit=cover")).await;
-    assert_eq!(got, route, "the frames the board got are the frames route's");
+    let (_, route, _) = raw(
+        a,
+        &format!("/api/v0/boards/{b}/assets/{asset}/frames?width=32&height=16&fit=cover"),
+    )
+    .await;
+    assert_eq!(
+        got, route,
+        "the frames the board got are the frames route's"
+    );
     let Some(BackendMessage::ConfigPush(push)) = next_message(&mut ws, WAIT).await else {
         panic!("the config");
     };
     let image = &push.screen.placements[0].config;
-    assert!(image.contains(&begin.name), "the board's config holds the frames: {image}");
-    assert_eq!(files_in(storage.path()).await, 2, "the upload and the frames");
+    assert!(
+        image.contains(&begin.name),
+        "the board's config holds the frames: {image}"
+    );
+    assert_eq!(
+        files_in(storage.path()).await,
+        2,
+        "the upload and the frames"
+    );
     // The asset is in use.
-    let r = request(a, "DELETE", &format!("/api/v0/boards/{b}/assets/{asset}"), &[], None).await;
+    let r = request(
+        a,
+        "DELETE",
+        &format!("/api/v0/boards/{b}/assets/{asset}"),
+        &[],
+        None,
+    )
+    .await;
     assert_eq!((r.status, r.body["error"].as_str()), (409, Some("in_use")));
     drop(ws);
 
     // It reconnects holding them and gets only the config.
-    let held = vec![panelator_wire::HeldAsset { name: begin.name.clone(), bytes: begin.bytes }];
+    let held = vec![panelator_wire::HeldAsset {
+        name: begin.name.clone(),
+        bytes: begin.bytes,
+    }];
     let mut ws = connect_holding(a, &player, 64, 32, held).await;
-    assert!(matches!(next_message(&mut ws, WAIT).await, Some(BackendMessage::Claimed(_))));
-    assert!(matches!(next_message(&mut ws, WAIT).await, Some(BackendMessage::ConfigPush(_))));
+    assert!(matches!(
+        next_message(&mut ws, WAIT).await,
+        Some(BackendMessage::Claimed(_))
+    ));
+    assert!(matches!(
+        next_message(&mut ws, WAIT).await,
+        Some(BackendMessage::ConfigPush(_))
+    ));
 
     // The placement is resized and applied: new frames come, the old are dropped.
     let put = send_json(a, "PUT", &format!("/api/v0/boards/{b}/screens/{sid}"), &{
@@ -387,19 +623,29 @@ async fn the_whole_path_of_a_gif(pool: PgPool) {
         };
         n += c.data.len();
     }
-    assert!(matches!(next_message(&mut ws, WAIT).await, Some(BackendMessage::ConfigPush(_))));
+    assert!(matches!(
+        next_message(&mut ws, WAIT).await,
+        Some(BackendMessage::ConfigPush(_))
+    ));
     let Some(BackendMessage::AssetDrop(drop)) = next_message(&mut ws, WAIT).await else {
         panic!("a drop");
     };
     assert_eq!(drop.names, vec![begin.name.clone()]);
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(files_in(storage.path()).await, 2, "the old frames' file is deleted");
+    assert_eq!(
+        files_in(storage.path()).await,
+        2,
+        "the old frames' file is deleted"
+    );
 
     // The account is deleted: the storage directory holds no file.
     let r = request(a, "DELETE", "/api/v0/account", &[], None).await;
     assert_eq!(r.status, 204);
     assert_eq!(files_in(storage.path()).await, 0);
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM asset_trash").fetch_one(&pool).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM asset_trash")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(left, 0);
     backend.stop().await;
 }
@@ -408,7 +654,16 @@ async fn the_whole_path_of_a_gif(pool: PgPool) {
 async fn a_failing_or_hanging_store_never_holds_back_a_request(pool: PgPool) {
     let dir = picture_dir();
     let store = Arc::new(MemoryStore::new());
-    let backend = start_all(pool.clone(), Some(dir.path()), &[], RelayConfig::default(), None, Some(store.clone()), PoolLimits::default()).await;
+    let backend = start_all(
+        pool.clone(),
+        Some(dir.path()),
+        &[],
+        RelayConfig::default(),
+        None,
+        Some(store.clone()),
+        PoolLimits::default(),
+    )
+    .await;
     let a = backend.addr;
     let _board = board(a, &backend.relay, "Kitchen", 64, 32).await;
     let b = board_id(a, "Kitchen").await;
@@ -417,21 +672,53 @@ async fn a_failing_or_hanging_store_never_holds_back_a_request(pool: PgPool) {
     // Deletes hang: the request is answered within its bound and the key stays listed.
     store.set(Op::Delete, Fault::Hang);
     let started = std::time::Instant::now();
-    let r = request(a, "DELETE", &format!("/api/v0/boards/{b}/assets/{asset}"), &[], None).await;
+    let r = request(
+        a,
+        "DELETE",
+        &format!("/api/v0/boards/{b}/assets/{asset}"),
+        &[],
+        None,
+    )
+    .await;
     assert_eq!(r.status, 204);
-    assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM asset_trash").fetch_one(&pool).await.unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM asset_trash")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(left, 1, "the key stays listed");
     // The sweep gets past a key that hangs to one that works.
     let other = panelator_assets::key(&b);
-    sqlx::query("INSERT INTO asset_trash (key, due_at) VALUES ($1, now())").bind(&other).execute(&pool).await.unwrap();
-    store.put(&other, bytes::Bytes::from_static(b"x")).await.unwrap();
-    let stuck: String = sqlx::query_scalar("SELECT key FROM asset_trash WHERE key <> $1").bind(&other).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO asset_trash (key, due_at) VALUES ($1, now())")
+        .bind(&other)
+        .execute(&pool)
+        .await
+        .unwrap();
+    store
+        .put(&other, bytes::Bytes::from_static(b"x"))
+        .await
+        .unwrap();
+    let stuck: String = sqlx::query_scalar("SELECT key FROM asset_trash WHERE key <> $1")
+        .bind(&other)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     store.hang_delete_of(&stuck);
     store.set(Op::Delete, Fault::None);
     let files: Arc<dyn AssetStore> = store.clone();
-    let swept = tokio::time::timeout(Duration::from_secs(30), panelator_backend::assets::sweep_files(&backend.store, &files)).await;
-    assert!(swept.is_err() || store.get(&other).is_none(), "the later key was tried");
+    let swept = tokio::time::timeout(
+        Duration::from_secs(30),
+        panelator_backend::assets::sweep_files(&backend.store, &files),
+    )
+    .await;
+    assert!(
+        swept.is_err() || store.get(&other).is_none(),
+        "the later key was tried"
+    );
     assert!(store.get(&other).is_none());
     // A failing storage on upload: unavailable, and nothing stays but a listed key.
     store.set(Op::Put, Fault::Fail);
