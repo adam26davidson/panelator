@@ -9,7 +9,15 @@
 
 /* The state a module's imports act on. */
 typedef struct {
-  pc_layer_t layer; /* the pixels a call draws into */
+  pc_layer_t layer; /* the content pixels a call draws into */
+  uint32_t window_width;
+  uint32_t window_height;
+  uint32_t abi;
+  uint64_t tick;
+  pc_motion_t motion;
+  /* A resized call owns a fresh pair until it commits or aborts. */
+  bool resized;
+  uint8_t* resized_scratch;
   const pc_asset_t* assets;
   size_t asset_count;
   const char* config;
@@ -34,6 +42,8 @@ bool wh_register_imports(void);
 void wh_finish_layer(wh_call_state_t* state);
 /* Whether an import of this name and function type is in the import table. */
 bool wh_import_known(const char* name, wasm_func_type_t type);
+/* First 0.2 import, if a module declaring an earlier version uses one. */
+const char* wh_later_import(wasm_module_t module, uint32_t abi);
 
 /* The signature of a function as one character per parameter, then ":" and the results: i32 is i, i64 is I. */
 bool wh_signature_is(wasm_func_type_t type, const char* expected);

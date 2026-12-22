@@ -7,6 +7,7 @@
 uint32_t host_random_calls = 0;
 uint32_t host_time_calls = 0;
 uint8_t* host_stack_floor = NULL;
+size_t host_refuse_alloc_size = 0;
 
 /* One alarm at a time: a thread that waits for the deadline or for the cancel, which joins it. */
 static struct {
@@ -63,7 +64,7 @@ static void alarm_cancel(void* ctx) {
 
 static void* host_alloc(void* ctx, size_t size) {
   (void)ctx;
-  return malloc(size);
+  return host_refuse_alloc_size != 0U && size == host_refuse_alloc_size ? NULL : malloc(size);
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the platform table's signature
