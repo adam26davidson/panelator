@@ -726,3 +726,310 @@ async fn a_failing_or_hanging_store_never_holds_back_a_request(pool: PgPool) {
     assert_eq!(r.status, 503);
     backend.stop().await;
 }
+
+async fn started(pool: PgPool, store: Arc<MemoryStore>) -> (common::Backend, tempfile::TempDir) {
+    let dir = picture_dir();
+    let backend = start_all(
+        pool,
+        Some(dir.path()),
+        &[],
+        RelayConfig::default(),
+        None,
+        Some(store),
+        PoolLimits::default(),
+    )
+    .await;
+    (backend, dir)
+}
+
+/// The status of a request whose head claims a large body that is never sent.
+async fn status_without_body(addr: SocketAddr, path: &str, cookie: Option<&str>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut head = format!(
+        "POST {path} HTTP/1.1\r\nhost: {addr}\r\ncontent-type: image/png\r\ncontent-length: 5000000\r\n"
+    );
+    if let Some(c) = cookie {
+        head.push_str("cookie: ");
+        head.push_str(c);
+        head.push_str("\r\n");
+    }
+    head.push_str("\r\n");
+    tcp.write_all(head.as_bytes()).await.unwrap();
+    let mut buf = vec![0u8; 64];
+    let n = tokio::time::timeout(WAIT, tcp.read(&mut buf))
+        .await
+        .expect("an answer without the body")
+        .unwrap();
+    String::from_utf8_lossy(&buf[..n])
+        .split(' ')
+        .nth(1)
+        .unwrap_or("")
+        .to_owned()
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn an_upload_is_refused_before_its_body_is_read(pool: PgPool) {
+    let store = Arc::new(MemoryStore::new());
+    let (backend, _dir) = started(pool, store).await;
+    let a = backend.addr;
+    let _board = board(a, &backend.relay, "Kitchen", 64, 32).await;
+    let b = board_id(a, "Kitchen").await;
+    let path = format!("/api/v0/boards/{b}/assets?name=x");
+    // No session, and a board of another account: answered while the body has not been sent.
+    assert_eq!(status_without_body(a, &path, None).await, "401");
+    let other = backend.sign_in("second@example.com").await;
+    assert_eq!(status_without_body(a, &path, Some(&other)).await, "404");
+    backend.stop().await;
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn the_library_is_full_at_32_assets_and_a_screen_over_the_budget_is_refused(pool: PgPool) {
+    let store = Arc::new(MemoryStore::new());
+    let (backend, _dir) = started(pool, store).await;
+    let a = backend.addr;
+    let _board = board(a, &backend.relay, "Kitchen", 64, 32).await;
+    let b = board_id(a, "Kitchen").await;
+    let mut ids = Vec::new();
+    for i in 0..2 {
+        let r = upload(a, &b, &format!("long{i}.gif"), "image/gif", gif(2, 2, 300)).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        ids.push(r.body["id"].as_str().unwrap().to_owned());
+    }
+    // Two assets of 300 frames at 64x32 are 1,843,200 bytes each: 3,686,400 over the budget.
+    let mut s = screen_json(64, 32, &ids[0], None);
+    let mut second = s["config"]["placements"][0].clone();
+    second["id"] = json!("pic2");
+    second["z"] = json!(1);
+    second["config"]["image"]["asset"] = json!(ids[1]);
+    s["config"]["placements"]
+        .as_array_mut()
+        .unwrap()
+        .push(second);
+    let path = format!("/api/v0/boards/{b}/screens");
+    let r = send_json(a, "POST", &path, &s).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let sid = r.body["id"].as_str().unwrap().to_owned();
+    let r = send_json(
+        a,
+        "POST",
+        &format!("{path}/{sid}/apply"),
+        &json!({ "revision": 1 }),
+    )
+    .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(r.body["problems"][0]["pointer"], "/config/placements");
+    let message = r.body["problems"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("3686400") && message.contains("3500000"),
+        "{message}"
+    );
+    // The library holds 32 assets.
+    for i in 2..32 {
+        let r = upload(a, &b, &format!("p{i}"), "image/png", png(2, 2)).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+    }
+    let r = upload(a, &b, "one-too-many", "image/png", png(2, 2)).await;
+    assert_eq!(
+        (r.status, r.body["error"].as_str()),
+        (409, Some("library_full"))
+    );
+    backend.stop().await;
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn applied_frames_that_cannot_be_read_are_not_made_again(pool: PgPool) {
+    let store = Arc::new(MemoryStore::new());
+    let (backend, _dir) = started(pool.clone(), store.clone()).await;
+    let a = backend.addr;
+    let _board = board(a, &backend.relay, "Kitchen", 64, 32).await;
+    let b = board_id(a, "Kitchen").await;
+    let asset = upload(a, &b, "one.png", "image/png", png(8, 8)).await.body["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let path = format!("/api/v0/boards/{b}/screens");
+    let s = send_json(a, "POST", &path, &screen_json(32, 16, &asset, None)).await;
+    let sid = s.body["id"].as_str().unwrap().to_owned();
+    let r = send_json(
+        a,
+        "POST",
+        &format!("{path}/{sid}/apply"),
+        &json!({ "revision": 1 }),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let frames = format!("/api/v0/boards/{b}/assets/{asset}/frames?width=32&height=16");
+    assert_eq!(raw(a, &frames).await.0, 200);
+    // The applied frames' file is gone while the original is readable: unavailable, not made anew.
+    let key: String = sqlx::query_scalar("SELECT key FROM applied_frames")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    store.delete(&key).await.unwrap();
+    let before = store.keys().len();
+    assert_eq!(raw(a, &frames).await.0, 503);
+    assert_eq!(
+        store.keys().len(),
+        before,
+        "nothing was stored for the request"
+    );
+    // A newer apply removes them: the frames are then made for the request.
+    let r = send_json(a, "PUT", &format!("{path}/{sid}"), &{
+        let mut s = screen_json(40, 20, &asset, None);
+        s["revision"] = json!(1);
+        s
+    })
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let rev = r.body["revision"].clone();
+    let r = send_json(
+        a,
+        "POST",
+        &format!("{path}/{sid}/apply"),
+        &json!({ "revision": rev }),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(raw(a, &frames).await.0, 200);
+    backend.stop().await;
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn a_recorded_key_is_not_listed_so_a_commit_error_keeps_its_file(pool: PgPool) {
+    let store = Arc::new(MemoryStore::new());
+    let (backend, _dir) = started(pool.clone(), store.clone()).await;
+    let a = backend.addr;
+    let _board = board(a, &backend.relay, "Kitchen", 64, 32).await;
+    let b = board_id(a, "Kitchen").await;
+    assert_eq!(
+        upload(a, &b, "one.png", "image/png", png(8, 8))
+            .await
+            .status,
+        201
+    );
+    let key: String = sqlx::query_scalar("SELECT key FROM assets")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    // What the request does after an error of its recording transaction, commit included: make its
+    // keys due where still listed. The transaction took this one off the list, so nothing is due
+    // and the file stays.
+    let due = backend
+        .store
+        .make_due(std::slice::from_ref(&key))
+        .await
+        .unwrap();
+    assert!(due.is_empty());
+    let files: Arc<dyn AssetStore> = store.clone();
+    panelator_backend::assets::sweep_files(&backend.store, &files).await;
+    assert!(store.get(&key).is_some());
+    // A key that is still listed (the transaction never committed) is made due and deleted.
+    let lost = panelator_assets::key(&b);
+    backend.store.reserve_key(&lost).await.unwrap();
+    store
+        .put(&lost, bytes::Bytes::from_static(b"x"))
+        .await
+        .unwrap();
+    assert_eq!(
+        backend
+            .store
+            .make_due(std::slice::from_ref(&lost))
+            .await
+            .unwrap(),
+        vec![lost.clone()]
+    );
+    panelator_backend::assets::sweep_files(&backend.store, &files).await;
+    assert!(store.get(&lost).is_none());
+    backend.stop().await;
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn a_release_tells_the_relay_before_its_files_hang_and_answers_within_its_bound(
+    pool: PgPool,
+) {
+    let store = Arc::new(MemoryStore::new());
+    let (backend, _dir) = started(pool.clone(), store.clone()).await;
+    let a = backend.addr;
+    let mut ws = board(a, &backend.relay, "Kitchen", 64, 32).await;
+    let b = board_id(a, "Kitchen").await;
+    assert_eq!(
+        upload(a, &b, "one.png", "image/png", png(8, 8))
+            .await
+            .status,
+        201
+    );
+    store.set(Op::Delete, Fault::Hang);
+    let started = std::time::Instant::now();
+    let reset = tokio::spawn(async move {
+        send_json(
+            a,
+            "POST",
+            &format!("/api/v0/boards/{b}/factory-reset"),
+            &json!(null),
+        )
+        .await
+    });
+    // The board is told while the deletes are still hanging.
+    assert_eq!(
+        next_message(&mut ws.ws, Duration::from_secs(2)).await,
+        Some(BackendMessage::FactoryReset)
+    );
+    assert!(!reset.is_finished(), "the request waits on its deletes");
+    let r = tokio::time::timeout(Duration::from_secs(8), reset)
+        .await
+        .expect("within the bound")
+        .unwrap();
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(started.elapsed() >= Duration::from_secs(4));
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM asset_trash")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 1, "the sweep deletes it later");
+    backend.stop().await;
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn the_sweep_gets_past_many_hanging_keys_to_a_later_one(pool: PgPool) {
+    let store = Arc::new(MemoryStore::new());
+    let (backend, _dir) = started(pool.clone(), store.clone()).await;
+    // Twelve keys that sort first and hang, then one that works.
+    for i in 0..12 {
+        let key = format!("boards/a/00000000-0000-0000-0000-0000000000{i:02}");
+        sqlx::query("INSERT INTO asset_trash (key, due_at) VALUES ($1, now())")
+            .bind(&key)
+            .execute(&pool)
+            .await
+            .unwrap();
+        store
+            .put(&key, bytes::Bytes::from_static(b"x"))
+            .await
+            .unwrap();
+        store.hang_delete_of(&key);
+    }
+    let ok = "boards/z/ffffffff-ffff-ffff-ffff-ffffffffffff";
+    sqlx::query("INSERT INTO asset_trash (key, due_at) VALUES ($1, now())")
+        .bind(ok)
+        .execute(&pool)
+        .await
+        .unwrap();
+    store
+        .put(ok, bytes::Bytes::from_static(b"x"))
+        .await
+        .unwrap();
+    let files: Arc<dyn AssetStore> = store.clone();
+    tokio::time::timeout(
+        Duration::from_secs(90),
+        panelator_backend::assets::sweep_files(&backend.store, &files),
+    )
+    .await
+    .expect("the sweep ends");
+    assert!(store.get(ok).is_none(), "the later key was deleted");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM asset_trash")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 12, "the hanging ones stay listed");
+    backend.stop().await;
+}

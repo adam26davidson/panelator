@@ -780,7 +780,7 @@ impl Writer {
             return false;
         }
         let plan = lock(state).plan(&applied.frames, &HashSet::new());
-        !plan.missing.is_empty() || plan.drop_first
+        !plan.missing.is_empty() || plan.drop_first || !plan.stale.is_empty()
     }
 
     async fn send_drop(&mut self, names: &[String]) -> bool {
@@ -805,6 +805,16 @@ impl Writer {
     /// the screen no longer uses (AC-16), with a newer apply or a refusal handled between chunks
     /// (AC-17, AC-18).
     async fn deliver(&mut self, applied: Option<Applied>) -> Delivery {
+        let out = self.deliver_inner(applied).await;
+        if let Some(state) = &self.assets {
+            let mut st = lock(state);
+            st.sending = None;
+            st.refused = false;
+        }
+        out
+    }
+
+    async fn deliver_inner(&mut self, applied: Option<Applied>) -> Delivery {
         let mut applied = applied;
         let mut gave_up: HashSet<String> = HashSet::new();
         let mut resume: Option<(String, u32)> = None;
@@ -836,6 +846,15 @@ impl Writer {
                     missing.insert(0, first);
                 } else {
                     resume = None;
+                }
+            }
+            if resume.is_none() {
+                // An asset left over from before the newer apply is abandoned; its refusal, if
+                // any, already removed the name from `held`.
+                if let Some(state) = &self.assets {
+                    let mut st = lock(state);
+                    st.sending = None;
+                    st.refused = false;
                 }
             }
             if drop_first && !self.send_drop(&stale).await {
@@ -909,7 +928,11 @@ impl Writer {
         let mut window: (u32, Bytes) = (0, Bytes::new());
         while offset < frames.bytes {
             if let Some(step) = self.between_chunks(frames, offset).await {
-                lock(&state).sending = None;
+                // A newer apply keeps `sending` and `refused`: a refusal that arrives while the
+                // screen is planned anew still belongs to this asset (AC-18).
+                if !matches!(step, Step::Newer(..)) {
+                    lock(&state).sending = None;
+                }
                 return step;
             }
             if lock(&state).refused {
@@ -928,8 +951,11 @@ impl Writer {
                 {
                     Ok(bytes) if !bytes.is_empty() => window = (offset, bytes),
                     other => {
-                        lock(&state).sending = None;
-                        return self.read_failed(frames, offset, other.err()).await;
+                        let step = self.read_failed(frames, offset, other.err()).await;
+                        if !matches!(step, Step::Newer(..)) {
+                            lock(&state).sending = None;
+                        }
+                        return step;
                     }
                 }
             }

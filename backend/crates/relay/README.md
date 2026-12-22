@@ -240,9 +240,12 @@ No event or log line contains a frame's content or the private key.
 A board whose hello carries `assets` (the names it holds) is sent the frames its applied screen
 names: after the first frame and `time`, each missing file as `asset_begin`, `asset_chunk`s of at
 most 16 KiB read from the store in 256 KiB windows, then the config push. A board that sent no
-`assets` is never sent a file. The board answers each with `asset_result`; `ok` marks it held, a
-refusal is not resent in the same connection (a mid-asset refusal survives a newer apply). A newer
+`assets` is never sent a file. The board answers each with `asset_result`: `stored` marks it
+held; `no_space`, `corrupt` and `failed` do not (a warning names the board, the asset and the result,
+and the config push is sent all the same), and the asset is sent again with the next push that needs
+it, on a later apply or connection. A refusal that comes before the last chunk is kept with the
+asset under way, so that a newer apply in between does not lose it. A newer
 apply during a transfer lets the current file finish or abandons it, then continues with the new
-plan; files the board holds and the new screen does not name are sent `asset_drop`, before the push
+plan; files the board holds and the new screen does not name are sent `asset_drop` (on connecting too, when nothing is missing), before the push
 when the push needs the room and after it otherwise. A store read that fails closes the connection
 with 1011. `tests/relay_service.rs` covers each.

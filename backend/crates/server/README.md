@@ -92,12 +92,16 @@ ids are lower-case hyphenated UUIDs; times are RFC 3339 in UTC. The body types a
 | `GET /api/v0/boards/{board}/timezone` | | 200 `BoardTimezone` `{ "timezone": "<zone name>" }`, `UTC` until set; 404 `not_found` (no such board, or not the account's) |
 | `PUT /api/v0/boards/{board}/timezone` | `BoardTimezone` | 200 `TimezoneResult` `{ timezone, sent }` (`sent` is `true` when `time` was handed to an open connection, `false` when the board gets it on its next connection); 400 `bad_request` (not a `BoardTimezone`), 404, 422 `invalid` (one problem at `/timezone`: not a zone of the tz database, names compared exactly), 503 `unavailable` |
 | `GET /api/v0/timezones` | | 200 `TimezoneList` `{ "zones": [{ name, utc_offset_s }] }`: every zone name the PUT accepts, once, in byte order, with its offset from UTC in seconds (east positive) at the time of the request |
+| `POST /api/v0/boards/{board}/assets?name=<name>` | the file itself, `Content-Type` `image/png`, `image/jpeg` or `image/gif`, at most 10485760 bytes | 201 `Asset`; 415, 413, 422 `invalid` (the name at `/name`, or the file by a rule of AC-9), 409 `library_full`, 503 `busy` or `unavailable` |
+| `GET /api/v0/boards/{board}/assets` | | 200 `AssetList` `{ assets, budget }` |
+| `DELETE /api/v0/boards/{board}/assets/{asset}` | | 204; 409 `in_use` when the applied screen names it |
+| `GET /api/v0/boards/{board}/assets/{asset}/frames?width&height&fit&still` | | 200 `application/octet-stream`, the raw RGB frames at that size, `Cache-Control: private, max-age=31536000, immutable`; 422 `invalid`, 503 `unavailable` or `busy` |
 | `GET /api/v0/widgets` | | 200 `WidgetList` `{ "widgets": [WidgetManifest] }` |
 | `GET /healthz` | | 200 `{ "status": "ok" }` when the store answers, else 503 |
 
 Every route under `/api/v0/` except those under `/api/v0/auth/` needs a signed-in request: a
 `panelator_session` cookie the backend accepts. Without one the answer is `unauthenticated` 401 and
-nothing is read or changed (the origin rule, 415 and 413 come first). `/healthz` and the relay
+nothing is read or changed (the origin rule, 415 and 413 come first, except on the upload route: there the origin rule, the session and the board's owner come first and the body is read only after them, AC-8 of spec 349). `/healthz` and the relay
 endpoint need no session.
 
 ### Accounts and login (spec 231)
@@ -146,6 +150,9 @@ for `invalid` and `revision` (the current one) for `stale`:
 | `stale` | 409 | the revision is not the screen's |
 | `name_taken` | 409 | another screen of the board has the name |
 | `too_many` | 409 | the board holds 32 screens |
+| `library_full` | 409 | the board holds 32 uploads, or their files together 67108864 bytes |
+| `in_use` | 409 | the applied screen names the asset being deleted |
+| `busy` | 503 | a decode waited 30 seconds for its turn; nothing changed |
 | `payload_too_large` | 413 | a body over 1 MiB |
 | `unsupported_media_type` | 415 | a body that is not `application/json` |
 | `invalid` | 422 | the write's or the apply's check failed |
@@ -225,19 +232,30 @@ whose last hello is over 30 days old, and released keys whose reset was sent ove
 ## Uploaded images and gifs (spec 349)
 
 `src/assets.rs` serves the library of a board's owner under `/api/v0/boards/{board}/assets`:
-`GET` lists the uploads with the byte budget, `POST` takes the file as the raw body (the session and
-ownership are checked before the body is read; at most 3 000 000 bytes, 32 uploads and 64 MiB a
-board), `DELETE /assets/{asset}` removes one that no screen uses (`in_use` 409 otherwise) and
-`GET /assets/{asset}/frames` returns the frames last made for the applied screen. A widget property
-whose schema says `x-picker: "image-asset"` takes `{ "asset": <uuid>, "fit": "contain" | "cover" |
-"stretch" }`; the catalogue check refuses an unknown or foreign asset, a null `fit`, and more than 32
-assets on a screen. Applying a screen with an image checks every file whole (the strict decode of
-`panelator-workers`), transcodes it to the placement's size (a gif at most 512 frames and the frame
-budget of the board's limit, else 422 naming the numbers), stores the frames, then records the apply
-and the frames in one transaction, locking the board row before the screen row. A failed commit
-deletes the files it stored; files made due by an apply, a delete or a factory reset are removed in
-a bounded pass after the response, the rest by the periodic sweep, which pages through the store
-with no overall bound and skips a key that hangs. A busy pool answers `busy` 503 after 30 s.
+`POST` takes the file as the raw body (the origin rule, the session and the board's owner are
+checked before the body is read, then the content type; at most 10 485 760 bytes; the file is
+checked whole by `panelator-workers`, a board holds at most 32 uploads and 64 MiB of files, else
+`library_full` 409), `GET` lists the uploads and the board's budget (`asset_bytes` 3 000 000 for one
+asset's frames, `board_bytes` 3 500 000 for the applied frames together, `used_bytes`),
+`DELETE /assets/{asset}` removes one unless the applied screen names it (`in_use` 409; a draft may
+still name a deleted asset) and `GET /assets/{asset}/frames` returns the frames at any size from 1
+to 4096 on a side: applied frames are read from storage, others are made for the request and not
+stored, a result over 3 000 000 bytes is `invalid`, and applied frames that cannot be read answer
+`unavailable` unless a newer apply has removed them. A widget property at the top level of a
+manifest's `config_schema` with `x-picker: "image-asset"` takes `{ "asset": <uuid>, "fit":
+"contain" | "cover" | "stretch" }` (`fit` absent means `contain`, `null` is refused); a screen write
+checks only that shape, not that the asset exists nor any size. Applying a screen with an image
+checks, before anything is transcoded, that each asset exists on the board, that its frames at the
+placement's size are within 3 000 000 bytes (the problem gives the size and the most frames that
+fit), and that the screen names at most 32 distinct frames within 3 500 000 bytes together; then it
+transcodes what the board lacks, stores it, and records the apply and exactly the frames it names in
+one transaction, locking the board row before the screen row. `stale`, `invalid`, `unavailable` and
+`busy` leave the applied screen as it was. A file is deleted only through the list of keys in the
+database: when the recording transaction returns an error (a failed commit included) the new keys
+are made due, not deleted at once, since the error does not show that nothing was committed. After a
+commit the relay is told first, then the request deletes the keys its own transaction made due
+for at most 5 seconds before the response; the hourly sweep tries every due key, each limited in
+time, and goes past one that fails or hangs. A busy pool answers `busy` 503 after 30 s.
 
 Storage is chosen by `--asset-dir` or `--asset-s3-bucket` with `--asset-s3-region` (and
 `--asset-s3-endpoint`), each also an `PANELATOR_ASSET_*` variable; a bad combination exits 2, and
