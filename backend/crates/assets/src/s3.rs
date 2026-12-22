@@ -131,14 +131,15 @@ fn authorization(
     payload_hash: &str,
     now: OffsetDateTime,
 ) -> String {
+    use std::fmt::Write;
     let (date, stamp) = amz_date(now);
     let names: Vec<&str> = headers.iter().map(|(n, _)| *n).collect();
     let signed = names.join(";");
     let mut canonical = format!("{method}\n{path}\n\n");
     for (n, v) in headers {
-        canonical.push_str(&format!("{n}:{}\n", v.trim()));
+        let _ = writeln!(canonical, "{n}:{}", v.trim());
     }
-    canonical.push_str(&format!("\n{signed}\n{payload_hash}"));
+    let _ = write!(canonical, "\n{signed}\n{payload_hash}");
     let scope = format!("{date}/{region}/s3/aws4_request");
     let to_sign = format!(
         "AWS4-HMAC-SHA256\n{stamp}\n{scope}\n{}",
@@ -278,13 +279,13 @@ impl S3Store {
                 return Ok(c.clone());
             }
         }
-        let c = self.from_role().await?;
+        let c = self.role_credentials().await?;
         *cached = Some(c.clone());
         Ok(c)
     }
 
-    /// The instance's role, through the metadata service (IMDSv2).
-    async fn from_role(&self) -> Result<Credentials, StoreError> {
+    /// The instance's role, through the metadata service (`IMDSv2`).
+    async fn role_credentials(&self) -> Result<Credentials, StoreError> {
         let no = || {
             failed(
                 "no S3 credentials: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY or use an instance role",
