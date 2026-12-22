@@ -6,13 +6,12 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Board, BoardRelay } from "../board.ts";
 import { readFrame, type Frame } from "../frame.ts";
-import { ASSET_DROP_PATTERN, ASSET_PATTERN, ASSETS_PATTERN, parseAsset, parseAssetDrop, parseAssets } from "../lines.ts";
+import { ASSET_DROP_PATTERN, ASSET_PATTERN, ASSETS_PATTERN, parseAsset, parseAssetDrop, parseAssets, parseScreen, SCREEN_PATTERN, type ScreenLine } from "../lines.ts";
 import type { Stub, StubEvent, StubOptions } from "../relay-stub.ts";
 import { lineIndex } from "./find.ts";
 import type { HilTest, TestOutcome } from "./index.ts";
 import { networkOutcome, recordOutcome } from "./network.ts";
 import { check, Failed } from "./provisioning.ts";
-import { expectScreen } from "./screens.ts";
 
 const QUOTED_LINES = 12;
 const QUOTED_EVENTS = 8;
@@ -25,6 +24,18 @@ export const NAME_B = "hil-asset-b";
 export const NAME_C = "hil-asset-c";
 /** B and C: each within the limit of one asset, together over the budget (3500000), B over 500000. */
 const BIG = { width: 1000, height: 600, frames: 1 };
+
+/** The index and line of the first screen line from `from` on with that source and state. */
+async function expectScreen(board: Board, from: number, seconds: number, source: ScreenLine["source"], state: ScreenLine["state"]): Promise<{ at: number; line: ScreenLine }> {
+  const deadline = board.now() + seconds * 1000;
+  for (let start = from; ; ) {
+    const at = await lineIndex(board, SCREEN_PATTERN, start, deadline);
+    check(at >= 0, `no screen source=${source} state=${state} line within ${seconds} s`);
+    const line = parseScreen(board.lines()[at]!);
+    if (line?.source === source && line.state === state) return { at, line };
+    start = at + 1;
+  }
+}
 
 interface Asset {
   name: string;
