@@ -78,7 +78,7 @@ export class PipelinePriority implements PriorityAdmission {
   mayClaimNew(): boolean { return this.known() && this.#order.length === 0; }
 
   /** An event-subscribing standing agent (not infra health) is held while a stopper is active or labels are unknown. */
-  standingHeld(def: { input?: string; trigger: { events?: string[] } }): boolean {
+  standingHeld(def: { input?: string; trigger: { schedule?: string; events?: string[] } }): boolean {
     if (!def.trigger.events?.length || def.input === "infra-health-input") return false;
     return !this.known() || this.#order.length > 0;
   }
