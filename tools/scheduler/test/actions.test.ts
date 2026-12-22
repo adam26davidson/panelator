@@ -262,3 +262,39 @@ describe('a schedule change moves next_run (spec 337)',()=>{
   expect(readFileSync(file,'utf8')).toBe(nuls);
  });
 });
+describe('rerun_workflow limits (spec 366 AC-1, AC-2)',()=>{
+ const setup=async()=>{
+  const paths=statePaths(await mkdtemp(join(tmpdir(),'actions-')));await ensureStateDirs(paths);
+  const log=new ActionLog(paths.actionsLog,paths),parameters=new ParameterStore(paths,loadParameterDefinitions('agents/parameters.yaml',{slots:1},{}));
+  const st={calls:0,fail:false,time:new Date('2026-12-10T12:00:00Z')};
+  const ctx:ActionContext={paths,log,parameters,levels:Object.fromEntries(Object.keys(KINDS).map(k=>[k,1])),now:()=>st.time,gh:{rerunWorkflowRun:async()=>{st.calls++;if(st.fail)throw new Error('Not Found');},cancelWorkflowRun:async()=>{}}};
+  const request=(run_id:unknown)=>applyAction(ctx,{agent:'infra-health',run_id:'run',kind:'rerun_workflow',args:{run_id},why:'The main workflow failed and needs a re-run'},Object.keys(KINDS));
+  return {st,log,request};
+ };
+ it('a failed request is not the day\'s re-run',async()=>{
+  const {st,request}=await setup();st.fail=true;
+  expect((await request(5)).status).toBe('failed');
+  st.fail=false;expect((await request(5)).status).toBe('applied');expect(st.calls).toBe(2);
+ });
+ it('refuses a third request after two failed ones',async()=>{
+  const {st,request}=await setup();st.fail=true;
+  expect((await request(5)).status).toBe('failed');expect((await request(5)).status).toBe('failed');
+  const third=await request(5);expect(third.status).toBe('refused');expect(third.reason).toBe('workflow rerun failed twice today');expect(st.calls).toBe(2);
+ });
+ it('an interrupted entry may have run',async()=>{
+  const {log,request}=await setup();
+  await log.writePending({agent:'infra-health',run_id:'run',kind:'rerun_workflow',args:{run_id:6},why:'The main workflow failed and needs a re-run',undo:null});
+  await log.markStalePending();
+  const r=await request(6);expect(r.status).toBe('refused');expect(r.reason).toBe('workflow already rerun today');
+ });
+ it('failed entries older than a day no longer count',async()=>{
+  const {st,request}=await setup();st.fail=true;
+  await request(8);await request(8);
+  st.time=new Date(st.time.getTime()+25*3600000);st.fail=false;st.calls=0;
+  expect((await request(8)).status).toBe('applied');expect(st.calls).toBe(1);
+ });
+ it('refuses a null run_id without calling GitHub',async()=>{
+  const {st,request}=await setup();
+  const r=await request(null);expect(r.status).toBe('refused');expect(r.reason).toBe('run_id must be positive integer');expect(st.calls).toBe(0);
+ });
+});

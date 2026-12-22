@@ -5,6 +5,7 @@
   "properties": {
     "tick_gaps": { "anyOf": [{ "$ref": "reflection-input.json#/$defs/tick_gaps" }, { "type": "null" }] },
     "idle_windows": { "anyOf": [{ "$ref": "reflection-input.json#/$defs/idle_windows" }, { "type": "null" }] },
+    "main_checks": { "anyOf": [{ "type": "null" }, { "type": "object", "required": ["sha", "checks"], "properties": { "sha": { "type": "string" }, "checks": { "type": "object", "additionalProperties": { "enum": ["failed", "passing", "pending"] } } } }] },
     "since": { "type": ["string", "null"] },
     "events": { "type": "array" },
     "disk_sweep": { "type": ["object", "null"] },
@@ -123,6 +124,6 @@
       }
     }
   },
-  "required": ["since", "events", "disk_sweep", "free_space", "agents", "service_log", "service_log_summary", "restarts", "actions", "aws", "skipped_lines", "unreadable_files", "tick_gaps", "idle_windows"],
+  "required": ["since", "events", "disk_sweep", "free_space", "agents", "service_log", "service_log_summary", "restarts", "actions", "aws", "skipped_lines", "unreadable_files", "tick_gaps", "idle_windows", "main_checks"],
   "additionalProperties": true
 }

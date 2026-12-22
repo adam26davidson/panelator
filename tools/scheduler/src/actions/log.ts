@@ -6,6 +6,7 @@ import {validate} from '../schema/validate.ts';
 import {readJsonLines} from '../state/jsonl.ts';
 import {ServiceLog} from '../service/log.ts';
 import {record} from '../events/store.ts';
+export const INTERRUPTED_REASON='interrupted before settlement';
 export interface Inverse {kind:string; args:Record<string,unknown>}
 export interface ActionRequest extends Inverse {agent:string; run_id:string; why:string}
 export interface LogEntry extends ActionRequest {id:string; at:string; status:'pending'|'applied'|'refused'|'failed'|'undone'; reason?:string; undo:Inverse|null; undoes?:string}
@@ -34,5 +35,5 @@ export class ActionLog {
   });
  }
  async markUndone(id:string):Promise<void> {await this.settle(id,'undone');}
- async markStalePending():Promise<void> {await withStateLock(this.path+'.operation',async()=>{for(const row of await this.list()) if(row.status==='pending')await this.settle(row.id,'failed','interrupted before settlement');});}
+ async markStalePending():Promise<void> {await withStateLock(this.path+'.operation',async()=>{for(const row of await this.list()) if(row.status==='pending')await this.settle(row.id,'failed',INTERRUPTED_REASON);});}
 }

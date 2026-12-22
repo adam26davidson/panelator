@@ -547,3 +547,39 @@ it("names the tick gaps and idle windows and how to read them, and no new findin
   const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
   for (const phrase of ["It also holds `tick_gaps` and `idle_windows` for the last 24 hours", "`cause`, where null means none was recorded", "`restarted.previous` `unclean`", "`waiting` with `quota` true waited for a usage limit", "`verify` waited for CI or the board", "`runs` names a long run in flight", "every slot was taken", "Read a silence's cause from the gap's `cause` where it has one", "A whole field that is null could not be computed", "Neither a gap nor an idle window is a finding by itself"]) expect(text).toContain(phrase);
 });
+
+const mainChecksInput = async (contents: string | null) => {
+  const root = mkdtempSync(join(tmpdir(), "ihi-mc-"));
+  const paths = statePaths(root);
+  await ensureStateDirs(paths);
+  if (contents !== null) writeFileSync(paths.mainChecks, contents);
+  const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, new Date("2026-12-10T12:00:00Z"));
+  rmSync(root, { recursive: true, force: true });
+  return input;
+};
+it("main_checks holds the watcher's reading of main (spec 366 AC-4)", async () => {
+  const input = await mainChecksInput('{"$sha":"abc","test":"failed","yanked":"passing"}');
+  expect(input.main_checks).toEqual({ sha: "abc", checks: { test: "failed", yanked: "passing" } });
+  expect(validate("infra-health-input", input)).toEqual({ ok: true });
+  const { main_checks: _omit, ...without } = input;
+  expect(validate("infra-health-input", without)).toMatchObject({ ok: false });
+});
+it("main_checks is null for no file, a file that is not JSON, or one without $sha (spec 366 AC-4)", async () => {
+  for (const contents of [null, "not json{", "[1]", '{"test":"failed"}']) {
+    const input = await mainChecksInput(contents);
+    expect(input.main_checks).toBeNull();
+    expect(validate("infra-health-input", input)).toEqual({ ok: true });
+  }
+});
+
+it("the prompt tells infra health about the workflow run id and failed requests (spec 366 AC-3)", () => {
+  const text = readFileSync(join(agentsDir, "standing", "infra-health.md"), "utf8").replace(/\s+/g, " ");
+  for (const phrase of [
+    "request `rerun_workflow` with the event's `run_id`, which is the workflow run's id",
+    "An event whose `run_id` is null names no workflow run",
+    "re-ran nothing, and is not that once",
+    "the scheduler refuses a third",
+    "When `run_id` is null, say in the finding that the event named no run.",
+    "`main_checks`",
+  ]) expect(text).toContain(phrase);
+});
