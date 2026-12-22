@@ -18,6 +18,10 @@ const WHITE: Color = Color(0xFFFF_FFFF);
 /// The width and height of a grid cell.
 const CELL: (i32, i32) = (24, 10);
 
+/// The most bytes of config the module reads, and so the size of the buffers its strings,
+/// values and copied bytes use: a string member cannot be longer than the document it is in.
+const DOC: usize = 2048;
+
 /// The widget.
 pub struct ConfStore;
 
@@ -164,14 +168,17 @@ impl Widget for ConfStore {
     const SIZE: (u16, u16) = (128, 64);
 
     fn init() -> Self {
-        let mut doc = [0u8; 2048];
-        let n = config::read(&mut doc[..config::len().min(2048)]);
+        let mut doc = [0u8; DOC];
+        let n = config::read(&mut doc[..config::len().min(DOC)]);
         let doc = &doc[..n];
         let mut cursor = Cursor::new(layer::size().0);
+        // A config is at most `DOC` bytes, so no string of it, unescaped, is longer than this.
+        let mut keys = [0u8; DOC];
+        let mut scratch = [0u8; DOC];
         let mut at = 0;
         while let Some((op, next)) = next_op(doc, at) {
             at = next;
-            run_op(op, &mut cursor);
+            run_op(op, &mut cursor, &mut keys, &mut scratch);
         }
         ConfStore
     }
@@ -179,12 +186,20 @@ impl Widget for ConfStore {
     fn update(&mut self, _tick: u64) {}
 }
 
-fn run_op(op: &[u8], cursor: &mut Cursor) {
+/// What one op did: the `i32` to draw and the bytes a `get` copied (the front of the scratch).
+#[derive(Debug, PartialEq, Eq)]
+struct Done {
+    result: i32,
+    copied: usize,
+}
+
+/// Carries out one op against the store. `None` when the op is not one this module can read: no
+/// `op` member, no `key`, a `set` with neither `text` nor `len` and `byte`, a `get` without `cap`.
+/// A string longer than the other buffers is not such a case: `kb` and `sb` hold any string of a
+/// config, so a long key or text reaches the host, which refuses it.
+fn exec(op: &[u8], kb: &mut [u8], sb: &mut [u8]) -> Option<Done> {
     let mut ob = [0u8; 8];
-    let mut kb = [0u8; 64];
-    let Some(kind) = config::str(op, "op", &mut ob) else {
-        return;
-    };
+    let kind = config::str(op, "op", &mut ob)?;
     if kind == "fill" {
         let mut ok = 0;
         for i in 0..small(op, "count", 100).unwrap_or(0) {
@@ -199,55 +214,61 @@ fn run_op(op: &[u8], cursor: &mut Cursor) {
                 ok += 1;
             }
         }
-        let (cell, _) = cursor.place(0);
-        number(cell, ok);
-        return;
+        return Some(Done {
+            result: ok,
+            copied: 0,
+        });
     }
-    let Some(key) = config::str(op, "key", &mut kb) else {
-        return;
-    };
+    let key = config::str(op, "key", kb)?;
     match kind {
         "set" => {
-            let mut tb = [0u8; 64];
-            let r = if let Some(t) = config::str(op, "text", &mut tb) {
+            let r = if let Some(t) = config::str(op, "text", sb) {
                 store::set(key, t.as_bytes())
             } else {
                 let (Some(len), Some(byte)) = (small(op, "len", 2048), small(op, "byte", 255))
                 else {
-                    return;
+                    return None;
                 };
-                let value = [u8::try_from(byte).unwrap_or(0); 2048];
-                store::set(key, &value[..len])
+                let value = &mut sb[..len];
+                value.fill(u8::try_from(byte).unwrap_or(0));
+                store::set(key, value)
             };
-            let (cell, _) = cursor.place(0);
-            number(cell, code(r, |()| 0));
+            Some(Done {
+                result: code(r, |()| 0),
+                copied: 0,
+            })
         }
-        "delete" => {
-            let r = code(store::delete(key), |()| 0);
-            let (cell, _) = cursor.place(0);
-            number(cell, r);
-        }
+        "delete" => Some(Done {
+            result: code(store::delete(key), |()| 0),
+            copied: 0,
+        }),
         "get" => {
-            let Some(cap) = small(op, "cap", 1024) else {
-                return;
-            };
-            let mut buf = [0u8; 1024];
-            let r = code(store::get(key, &mut buf[..cap]), |n| n);
-            let copied = usize::try_from(r).map_or(0, |n| n.min(cap));
-            let shown = core::str::from_utf8(&buf[..copied])
-                .ok()
-                .filter(|t| !t.is_empty());
-            let cells = shown.map_or(0, |t| {
-                let w = text::width(Font::Spleen5x8, t).max(0);
-                (w + CELL.0 - 1) / CELL.0
-            });
-            let (cell, at) = cursor.place(cells.min(cursor.columns));
-            number(cell, r);
-            if let (Some(t), Some(at)) = (shown, at) {
-                draw::text(Font::Spleen5x8, CELL.0 * at.0, CELL.1 * at.1, t, WHITE);
-            }
+            let cap = small(op, "cap", 1024)?;
+            let result = code(store::get(key, &mut sb[..cap]), |n| n);
+            Some(Done {
+                result,
+                copied: usize::try_from(result).map_or(0, |n| n.min(cap)),
+            })
         }
-        _ => {}
+        _ => None,
+    }
+}
+
+fn run_op(op: &[u8], cursor: &mut Cursor, kb: &mut [u8], sb: &mut [u8]) {
+    let Some(done) = exec(op, kb, sb) else {
+        return;
+    };
+    let shown = core::str::from_utf8(&sb[..done.copied])
+        .ok()
+        .filter(|t| !t.is_empty());
+    let cells = shown.map_or(0, |t| {
+        let w = text::width(Font::Spleen5x8, t).max(0);
+        (w + CELL.0 - 1) / CELL.0
+    });
+    let (cell, at) = cursor.place(cells.min(cursor.columns));
+    number(cell, done.result);
+    if let (Some(t), Some(at)) = (shown, at) {
+        draw::text(Font::Spleen5x8, CELL.0 * at.0, CELL.1 * at.1, t, WHITE);
     }
 }
 
@@ -324,5 +345,52 @@ mod tests {
         assert!(next_op(b"{}", 0).is_none());
         assert!(next_op(br#"{"ops":[]}"#, 0).is_none());
         assert!(next_op(br#"{"ops":[{"op":"get""#, 0).is_none());
+    }
+
+    fn run(op: &str) -> Option<Done> {
+        let (mut kb, mut sb) = ([0u8; DOC], [0u8; DOC]);
+        exec(op.as_bytes(), &mut kb, &mut sb)
+    }
+
+    #[test]
+    fn long_texts_and_keys_reach_the_host() {
+        panelator_widget::store::clear_host_store();
+        let t65 = "x".repeat(65);
+        let set = format!(r#"{{"key":"k","op":"set","text":"{t65}"}}"#);
+        assert_eq!(
+            run(&set),
+            Some(Done {
+                result: 0,
+                copied: 0
+            })
+        );
+        let get = r#"{"cap":0,"key":"k","op":"get"}"#;
+        assert_eq!(
+            run(get),
+            Some(Done {
+                result: 65,
+                copied: 0
+            })
+        );
+        // a text over the value cap is refused by the host, not skipped
+        let t1025 = "y".repeat(1025);
+        let set = format!(r#"{{"key":"big","op":"set","text":"{t1025}"}}"#);
+        assert_eq!(run(&set).map(|d| d.result), Some(-3));
+        // a 65-byte key reaches the host and is refused as not valid
+        let k65 = "z".repeat(65);
+        let set = format!(r#"{{"key":"{k65}","op":"set","text":"v"}}"#);
+        assert_eq!(run(&set).map(|d| d.result), Some(-2));
+    }
+
+    #[test]
+    fn an_absent_text_falls_back_to_len_and_byte_and_neither_is_skipped() {
+        panelator_widget::store::clear_host_store();
+        let set = r#"{"byte":97,"key":"a","len":70,"op":"set"}"#;
+        assert_eq!(run(set).map(|d| d.result), Some(0));
+        assert_eq!(
+            run(r#"{"cap":0,"key":"a","op":"get"}"#).map(|d| d.result),
+            Some(70)
+        );
+        assert_eq!(run(r#"{"key":"b","op":"set"}"#), None);
     }
 }
