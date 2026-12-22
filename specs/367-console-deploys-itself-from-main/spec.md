@@ -249,8 +249,10 @@ credential request from the fix's own spec when a permission is missing.
 **A worktree of its own** *(agent's call)*. The hand-run command builds in
 the checkout it is run from. The service's checkout is fast-forwarded on every
 tick, so a build there could mix two commits. A detached worktree at `C`
-cannot, and `pnpm-workspace.yaml`'s `verifyDepsBeforeRun: install` (ADR 0008)
-installs its dependencies before the first script. The sweep's list is closed
+cannot. A worktree has no `node_modules`, so the runner installs the
+dependencies itself, as a step of its own before the first script: `pnpm
+install --frozen-lockfile` (an argument array, in the worktree), so that
+nothing depends on `verifyDepsBeforeRun` (ADR 0008) to do it. The sweep's list is closed
 over issue and standing worktrees, so it never removes this one; AC-2 and AC-5
 remove it.
 
@@ -293,12 +295,17 @@ Commands, outbound calls and listeners (the security review's list):
   a rev-parse of the remote main branch and one of that commit's console
   directory, in the service's checkout on each tick; a detached worktree
   added and removed for each deploy; and the three calls of `consoleSource`
-  in the worktree. `pnpm`: the two build scripts, in the worktree. `aws`:
+  in the worktree. `pnpm`: in the worktree, `install --frozen-lockfile` first, which
+  runs the install and postinstall scripts of the packages the lockfile
+  pins, unattended and with the service's environment, then the two build
+  scripts. `aws`:
   only inside
   `deployConsole`, through the `AwsCli` of the service's `AwsContext`, as
   the command makes them; no `aws` process is spawned outside
   tools/scheduler/src/aws/.
-- Outbound calls: the `aws` calls of `deployConsole` are now also made by the
+- Outbound calls: the install's fetches of the locked packages from the npm
+  registry, once for each deploy (a failed install ends the attempt before
+  any build or `aws` call). The `aws` calls of `deployConsole` are now also made by the
   service, unattended, with the `aws-sso` profile it already uses. They need
   the statements of console/infra/pipeline-policy.json, which the maintainer
   granted for spec 129; no permission is added. The check's five requests to
