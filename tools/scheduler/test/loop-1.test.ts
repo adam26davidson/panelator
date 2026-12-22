@@ -144,6 +144,16 @@ describe("Scheduler.tick", () => {
     expect((await s.tick()).claimed).toEqual([1, 2]);
   }, 30_000);
 
+  it("starts an answered stopper's claim before a lower-numbered ordinary answered claim with one slot (spec 370 AC-2)", async () => {
+    const { s, started, pair, paths } = await setup(routes([issue(1, ["in-progress"]), issue(2, ["in-progress", "stops-pipeline"])]), 1);
+    for (const [n, at] of [[1, "2026-10-12T10:00:00Z"], [2, "2026-10-12T11:00:00Z"]] as const) {
+      const wt = await ensureWorktree(pair.repo, pair.worktrees, n);
+      await writeClaim(paths, { issue: n, state: initialChainState(n), worktree: wt.path, started_at: at, last_activity_at: at, run_id: null, pendingEvent: { type: "answered", answer: "yes", questionId: n } });
+    }
+    await s.tick();
+    expect(started).toEqual([2]);
+  }, 30_000);
+
   it("claims an issue whose spec is missing, to start at the spec stage, with no label but in-progress (spec 006 AC-19)", async () => {
     const bad = { ...issue(4), body: "Spec: specs/999-none/spec.md" };
     const { s, gh, paths, notifications } = await setup(routes([bad]));

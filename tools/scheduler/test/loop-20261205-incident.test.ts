@@ -184,14 +184,14 @@ const table = (counts: Counts) => ({ counts, total: Object.values(counts).reduce
 const SCENARIOS: { name: string; scenario: Scenario; startup: Counts; steady: Counts }[] = [
   {
     name: "one pending chain and one active chain",
-    scenario: { pending: [3], companion: "held", listed: [] },
+    scenario: { pending: [3], companion: "held", listed: [issue(3, ["in-progress"]), issue(5, ["in-progress", "stops-pipeline"])] },
     // start-up also reads the companion's issue twice, before it is running in this process; spec 370: every tick reads the one shared listing
     startup: { [ISSUE]: 4, [CHECKS]: 1, [LIST]: 1, [GRAPHQL]: 1 },
     steady: { [ISSUE]: 2, [CHECKS]: 1, [LIST]: 1, [GRAPHQL]: 1 },
   },
   {
     name: "two pending chains",
-    scenario: { pending: [3, 4], companion: null, listed: [] },
+    scenario: { pending: [3, 4], companion: null, listed: [issue(3, ["in-progress"]), issue(4, ["in-progress"])] },
     startup: { [ISSUE]: 4, [CHECKS]: 2, [LIST]: 1, [GRAPHQL]: 1 },
     steady: { [ISSUE]: 4, [CHECKS]: 2, [LIST]: 1, [GRAPHQL]: 1 },
   },

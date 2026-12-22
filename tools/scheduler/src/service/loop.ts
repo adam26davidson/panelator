@@ -813,7 +813,13 @@ export class Scheduler {
     await record(d.paths, "pause.ended", d.now(), { stage: rec.asking_stage, question_comment_id: questionId, reason: "answered" }, { issue: rec.issue });
     await record(d.paths, "issue.claimed", d.now(), {}, { issue: rec.issue });
     info.claimed.push(rec.issue);
-    this.#start(claim);
+    this.#launchResume(claim);
+  }
+
+  /** Spec 370 AC-2: a resumed claim waits in the tick's sink so a ready stopper is started before it. */
+  #resumeSink: Claim[] | null = null;
+  #launchResume(claim: Claim): void {
+    if (this.#resumeSink) this.#resumeSink.push(claim); else this.#start(claim);
   }
 
   /**
@@ -856,6 +862,8 @@ export class Scheduler {
         const heldNow = new Set([...(await listClaims(d.paths)).map((c) => c.issue), ...this.#active.keys()]).size + this.#activeStanding.size;
         this.#advanceRestart();
         if (heldNow >= slots || this.#restart.draining) continue;
+        // Spec 370 AC-7: with the labels unknown no competing chain is restored.
+        if (!this.#priority.known) continue;
         const head = execFileSync("git", ["rev-parse", "origin/main"], { cwd: d.repoDir, encoding: "utf8" }).trim();
         const by = cur.ended?.by;
         const now = d.now().toISOString();
@@ -868,7 +876,7 @@ export class Scheduler {
         d.serviceLog.write({ kind: "unblocked", issue: rec.issue, condition: rec.condition, main_sha: head, ended_at: cur.ended?.at ?? null, ...(by ? { by } : {}) });
         await record(d.paths, "issue.claimed", d.now(), {}, { issue: rec.issue });
         info.claimed.push(rec.issue);
-        this.#start(claim);
+        this.#launchResume(claim);
       } catch (e) {
         info.errors.push(`blocked ${rec.issue}: ${(e as Error).message}`);
       }
@@ -1110,7 +1118,8 @@ export class Scheduler {
         return issues;
       };
 
-      if (!this.#restart.restricted) await openIssues();
+      // Spec 370 AC-2: the serving drain still grants some launches, so its ticks read the labels too; the full drain grants none.
+      if (!this.#restart.draining) await openIssues();
       // Spec 104 AC-3, spec 345 AC-7: in either drain a claim may be held back from resuming, so none is judged stalled;
       // the next process counts the interval as downtime (spec 104 AC-2). Batching restricts nothing.
       this.#advanceRestart();
@@ -1156,6 +1165,9 @@ export class Scheduler {
       // A stop or a host pause that came during a step grants nothing more.
       if (this.#stopping || d.host!.paused) return info;
 
+      // Spec 370 AC-2: resumed continuations wait here until the ready stoppers have been started.
+      const resumes: Claim[] = [];
+      this.#resumeSink = resumes;
       steps.enter("paused");
       // Spec 016 AC-1 to AC-3 (spec 006 AC-15): an answered question takes a free running slot before anything else.
       const paused = await listPaused(d.paths);
@@ -1165,24 +1177,48 @@ export class Scheduler {
         for (const rec of paused) {
           if (this.#active.has(rec.issue) || this.#stopping || this.#restart.draining) continue;
           try {
-            await this.#handlePaused(rec, open.has(rec.issue), this.active < slots, info);
+            await this.#handlePaused(rec, open.has(rec.issue), this.active + resumes.length < slots, info);
           } catch (e) {
             info.errors.push(`paused ${rec.issue}: ${(e as Error).message}`);
           }
         }
       }
 
-      steps.enter("claim");
-      // Like an answered paused issue, outside the turns below.
-      // Spec 370 AC-2: an answered stopper takes its slot before ordinary answered work (labels from the last successful snapshot).
-      const prio0 = this.#priority.state((await listClaims(d.paths)).filter(nonterminal));
-      for (const claim of this.#priority.prefer(answeredClaims, prio0.stoppers)) { if (this.active < slots && !this.#stopping && prio0.known) this.#start(claim); else this.#answerAwaitsSlot = true; }
-
       steps.enter("blocked");
       // Spec 060 AC-7: after answered resumes, before standing agents and new claims.
-      if (fresh && (await listBlocked(d.paths)).length) {
-        const open = await openIssues();
-        await this.#handleBlocked(slots, open ? new Set(open.map((i) => i.number)) : null, removed, info);
+      try {
+        if (fresh && (await listBlocked(d.paths)).length) {
+          const open = await openIssues();
+          await this.#handleBlocked(slots, open ? new Set(open.map((i) => i.number)) : null, removed, info);
+        }
+      } finally {
+        this.#resumeSink = null;
+      }
+
+      steps.enter("claim");
+      // Spec 370 AC-2: ready stoppers (a claim a slot-free step advanced, an answered one, a resumed one) take a free slot
+      // first, in stopper order; then the answered claims, then the resumed ones, as before (spec 016 AC-1 to AC-3).
+      {
+        const prio0 = this.#priority.state((await listClaims(d.paths)).filter(nonterminal));
+        const isStopper = (c: Claim) => prio0.stoppers.includes(c.issue);
+        const pool = [...startable.filter(isStopper), ...answeredClaims.filter(isStopper), ...resumes.filter(isStopper)];
+        const ordered = [...this.#priority.prefer(pool, prio0.stoppers), ...answeredClaims.filter((c) => !isStopper(c)), ...resumes.filter((c) => !isStopper(c))];
+        const seen = new Set<number>();
+        for (const claim of ordered) {
+          if (seen.has(claim.issue)) continue;
+          seen.add(claim.issue);
+          if (startable.includes(claim)) {
+            // a stopper's claim that a slot-free step advanced is started here, ahead of the grant loop
+            if (!(this.active < slots && !this.#stopping && prio0.known)) continue;
+            startable.splice(startable.indexOf(claim), 1);
+            this.#advanceRestart();
+            if (!this.#restart.admits(claim)) continue;
+            this.#start(claim);
+            continue;
+          }
+          if (this.active < slots && !this.#stopping && prio0.known) this.#start(claim);
+          else this.#answerAwaitsSlot = true;
+        }
       }
 
       steps.enter("claims");
@@ -1250,6 +1286,8 @@ export class Scheduler {
         steps.enter("standing");
         for (let next = dueStanding.shift(); next; next = dueStanding.shift()) {
           const { def, state } = next;
+          // Spec 370 AC-3, AC-7: re-judged at each grant, since a stopper may have been claimed after the list was made; its work stays as it was.
+          { const why = this.#priority.holdsStanding(def, this.#priority.state((await listClaims(d.paths)).filter(nonterminal))); if (why) { priorityHeld.push({ what: def.name, reason: why }); continue; } }
           if (state.running && (await Promise.all(runningUnits(state.running.run_id).map((u) => d.unitActive(u)))).some(Boolean)) continue;
           this.#advanceRestart();
           if (!this.#restart.admitsNew) return false;
