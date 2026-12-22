@@ -11,8 +11,10 @@ import { initialChainState } from "../src/chain/machine.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
 import { listClaims, writeClaim } from "../src/state/claims.ts";
 import { plan, scriptedAdapter } from "./helpers/driver-harness.ts";
-import { ackRecorder, barriers, type PriorityHooks } from "./helpers/pipeline-priority-harness.ts";
-import { issue, routes, setup, settled, waitFor, type Drive } from "./helpers/loop-harness.ts";
+import { ackRecorder, barriers, schedulerDepsOver, type PriorityHooks } from "./helpers/pipeline-priority-harness.ts";
+import { issue, routes, setup, settled, waitFor, claimedPayloads, ME, BOT_LOGIN, comment, pausedState, record, type Drive } from "./helpers/loop-harness.ts";
+import { pageLink, type Route } from "./helpers/mock-github.ts";
+import { Scheduler } from "../src/service/loop.ts";
 
 const STOP = "stops-pipeline";
 /** One step of the real driver per claim: the plan run and its transition. */
@@ -454,4 +456,179 @@ describe("a persisted hold survives liveness and a restart (spec 370 AC-8 I-5; S
     await settled(h.s);
     expect((await listClaims(h.paths)).find((c) => c.issue === 7)).toBeUndefined();
   }, 60_000);
+});
+
+// Spec 370 AC-8 I-1 (Scheduler-wired): the production Scheduler ticks over one labelled stopper that starts from a MISSING spec
+// and runs its spec track (spec PR, normal and security review of a diff that changes the parent's Children, merge) and its
+// issue track (plan, implement, normal and security review of a sensitive diff, merge) through the real driver, runner and
+// spawn acknowledgement. It competes with a pre-existing ordinary chain, an answered paused ordinary issue and a due
+// event-subscribing standing agent, while an eligible unclaimed issue sits in the listing with spare capacity. Each
+// security-review preparation is a barrier inside which a Scheduler tick offers every competitor its launch.
+describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1; Scheduler-wired)", () => {
+  const FILE = "backend/x/auth/y.txt";
+  const PARENT = "docs/delivery-system-design.md";
+  const SPEC = "specs/010-thing/spec.md";
+  const parentBefore = "# Delivery system design\n\n## Children\n\n- `docs/designs/other.md`\n";
+  const parentAfter = `${parentBefore}- \`${SPEC}\`\n`;
+  const BASE = ["validated", "in-progress", "class:product"];
+  type Ack = { issue: number; stage: string; pass: string | null; run: string; branch: string; head: string };
+
+  const run = async (stopperLabelled: boolean) => {
+    const specText = spec.replace("Parent: docs/top.md", `Parent: ${PARENT}`).replace("- `schemas/thing.json`", `- \`${FILE}\``);
+    const lastBuilt = new Map<number, Ack>();
+    const acks: Ack[] = [];
+    const merges: { pr: number; head: string }[] = [];
+    let origin = "";
+    let merged12 = false;
+    let merged9 = false;
+    const labels7 = stopperLabelled ? [...BASE, STOP] : BASE;
+    const list = [issue(7, labels7), issue(8, BASE), issue(30, [...BASE, "needs-decision"]), issue(20, ["validated", "class:product"])];
+    const loopRoutes = routes(list, { 7: labels7, 8: BASE, 30: [...BASE, "needs-decision"], 20: ["validated", "class:product"] }, { 30: [comment(500, BOT_LOGIN, "2026-10-12T08:00:00Z", "q"), comment(501, ME, "2026-10-12T09:00:00Z", "Use the file store.")] });
+    const generic = loopRoutes.filter((r) => String(r.path) === String(/^\/repos\/o\/r\/issues\/(\d+)$/));
+    const rest = loopRoutes.filter((r) => !generic.includes(r) && r.method === "GET" || String(r.path) === String(/^\/graphql$/));
+    const a = await driverSetup(
+      () => ({
+        spec: [(r: StageRun) => {
+          commitIn(r.worktree, { [SPEC]: specText, [PARENT]: parentAfter }, "spec");
+          git(r.worktree, "push", "-q", "-u", "origin", "spec-7");
+          return { verdict: "revised", spec_path: SPEC, pr_number: 12, head_sha: git(r.worktree, "rev-parse", "HEAD").trim() };
+        }],
+        plan: [{ verdict: "ready", domain: "backend", tasks: [{ id: "T1", description: "d", files: [FILE] }] }, plan, plan],
+        implement: [(r: StageRun) => {
+          commitIn(r.worktree, { [FILE]: "work\n" }, "work");
+          git(r.worktree, "push", "-q", "-u", "origin", "issue-7");
+          return impl(git(r.worktree, "rev-parse", "HEAD").trim());
+        }],
+        review: [approve, approve, approve, approve],
+      }),
+      (sha) => {
+        const pr = (n: number, ref: string, isMerged: () => boolean): Route => ({
+          method: "GET", path: new RegExp(`^/repos/o/r/pulls/${n}$`),
+          reply: () => ({ body: { number: n, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref, sha: git(origin, "rev-parse", ref).trim() }, html_url: "u", body: "", mergeable: true, mergeable_state: "blocked", merged: isMerged(), state: isMerged() ? "closed" : "open" } }),
+        });
+        return [
+          pr(12, "spec-7", () => merged12), pr(9, "issue-7", () => merged9),
+          { method: "PUT", path: /^\/repos\/o\/r\/pulls\/12\/merge$/, reply: () => { merges.push({ pr: 12, head: git(origin, "rev-parse", "spec-7").trim() }); git(origin, "update-ref", "refs/heads/main", git(origin, "rev-parse", "spec-7").trim()); merged12 = true; return { body: { merged: true, message: "ok" } }; } },
+          { method: "PUT", path: /^\/repos\/o\/r\/pulls\/9\/merge$/, reply: () => { merges.push({ pr: 9, head: git(origin, "rev-parse", "issue-7").trim() }); merged9 = true; return { body: { merged: true, message: "ok" } }; } },
+          ...rest,
+          ...ghRoutes(sha, { issueLabels: stopperLabelled ? [STOP] : [] }),
+          ...generic,
+        ];
+      },
+      (pair) => { origin = pair.origin; },
+      { "a.txt": "a\n", [PARENT]: parentBefore },
+    );
+    // the same pairs, bound for the Scheduler: the real adapter script, the real gate on host space, a label of each run
+    const build = a.adapter.buildCommand.bind(a.adapter);
+    a.adapter.buildCommand = (r: StageRun) => {
+      lastBuilt.set(r.issue, { issue: r.issue, stage: r.stage, pass: r.profile?.name ?? null, run: r.runId, branch: git(r.worktree, "rev-parse", "--abbrev-ref", "HEAD").trim(), head: git(r.worktree, "rev-parse", "HEAD").trim() });
+      return build(r);
+    };
+    const deps = schedulerDepsOver(a.deps, a.pair, a.paths, 3);
+    // standing: an event-subscribing agent with a pending event, due now
+    const { loadRegistry } = await import("../src/standing/registry.ts");
+    const { EVENT_NAMES } = await import("../src/standing/events.ts");
+    const { registryActionsCheck } = await import("../src/actions/index.ts");
+    const { loadParameterDefinitions } = await import("../src/parameters/definitions.ts");
+    const { ParameterStore } = await import("../src/parameters/store.ts");
+    const { initializeAgents, readAgentState, writeAgentState } = await import("../src/standing/state.ts");
+    const { agentsDir } = await import("../src/config.ts");
+    const { join } = await import("node:path");
+    const all = loadRegistry(join(agentsDir, "standing"), EVENT_NAMES, registryActionsCheck(join(agentsDir, "actions.yaml")));
+    deps.registry = { "findings-filer": all["findings-filer"] };
+    deps.parameters = new ParameterStore(a.paths, loadParameterDefinitions(join(agentsDir, "parameters.yaml"), deps.cfg, deps.registry));
+    await initializeAgents(a.paths, deps.registry, deps.parameters, new Date());
+    const filer0 = (await readAgentState(a.paths, "findings-filer"))!;
+    await writeAgentState(a.paths, "findings-filer", { ...filer0, next_run: new Date(Date.now() + 86_400_000).toISOString(), pending_events: [{ event: "capability_answered", payload: {}, at: new Date().toISOString() }] });
+    const standingRuns: string[] = [];
+    deps.runStanding = async (_d, def) => { standingRuns.push(def.name); };
+    // the ordinary pre-existing chain and the answered paused issue
+    const wt8 = await ensureWorktree(a.pair.repo, a.pair.worktrees, 8);
+    await writeClaim(a.paths, { issue: 8, state: { ...initialChainState(8), stage: "plan" }, worktree: wt8.path, started_at: "2026-10-01T01:00:00Z", last_activity_at: new Date().toISOString(), run_id: null });
+    const { writePaused } = await import("../src/state/paused.ts");
+    const q = { ...record().question, kind: "capability" as const };
+    await writePaused(a.paths, record({ issue: 30, state: { ...pausedState(), ...initialChainState(30), stage: "paused", askingStage: "plan", question: q } as never, question: q, nonce: "nonce-30" }));
+    // the stopper starts from a missing spec
+    await writeClaim(a.paths, { ...a.claim, state: initialChainState(7, `${SPEC} not found on main`), started_at: "2026-10-01T00:00:00Z" });
+
+    const windows: { claims: number[]; held8: unknown; acksAt: number; standing: number; filerEvents: number; claimed20: number }[] = [];
+    let s!: Scheduler;
+    let inWindow = false;
+    let armed = false;
+    const baseFree = deps.freeSpace!;
+    deps.freeSpace = async (path: string) => {
+      if (armed && /issue-7/.test(path)) {
+        armed = false;
+        // a Scheduler tick while the stopper's security review is preparing: every competitor is offered its launch
+        inWindow = true;
+        await s.tick();
+        if (stopperLabelled) await waitFor({ "the ordinary claim's hold is recorded": async () => (await listClaims(a.paths)).find((c) => c.issue === 8)?.priority_hold?.held_since != null });
+        // control: with no label the same tick launches the competitors inside the barrier
+        else await waitFor({ "the competitors launched": () => acks.some((x) => x.issue === 8) && standingRuns.length > 0 });
+        await new Promise((r) => setImmediate(r));
+        windows.push({
+          claims: (await listClaims(a.paths)).map((c) => c.issue).sort(), held8: (await listClaims(a.paths)).find((c) => c.issue === 8)?.priority_hold,
+          acksAt: acks.filter((x) => x.issue !== 7).length, standing: standingRuns.length,
+          filerEvents: (await readAgentState(a.paths, "findings-filer"))!.pending_events.length, claimed20: claimedPayloads(a.paths, 20).length,
+        });
+        inWindow = false;
+      }
+      return baseFree(path);
+    };
+    const judge = a.adapter.judge.bind(a.adapter);
+    a.adapter.judge = (...args: Parameters<typeof judge>) => { const l = lastBuilt.get(7); if (l?.stage === "review" && l.pass !== "security") armed = true; return judge(...args); };
+    const stoppedAfterOne = (d: Parameters<Drive>[0], claim: Parameters<Drive>[1]) => { let n = 0; return driveChain(withAcks(d, claim.issue), claim, (c) => (n++ < 1 ? false : true) || c === undefined); };
+    function withAcks(d: Parameters<Drive>[0], issueNo: number) {
+      const priority = d.priority && ackRecorder(d.priority, () => "", () => { const l = lastBuilt.get(issueNo); if (l) acks.push({ ...l }); });
+      return { ...d, ...(priority ? { priority: priority as never } : {}) };
+    }
+    s = new Scheduler(deps, { driveChain: async (d, claim, stop) => (claim.issue === 7 ? driveChain(withAcks(d, 7), claim, stop) : stoppedAfterOne(d, claim)) });
+    return { a, s, deps, acks, merges, windows, standingRuns, list, origin: () => origin, readState: () => readAgentState(a.paths, "findings-filer"), inWindow: () => inWindow };
+  };
+
+  it("serves the stopper's two review pairs and both merges before any competitor, then lets the held work and a new claim go", async () => {
+    const w = await run(true);
+    await w.s.tick();
+    // the stopper's drive runs the whole journey; the ordinary competitors were offered launches at each barrier
+    await waitFor({ "the stopper's chain is done": async () => !(await listClaims(w.a.paths)).some((c) => c.issue === 7) }, 90_000);
+    await settled(w.s);
+    expect(w.merges.map((m) => m.pr)).toEqual([12, 9]);
+    const mine = w.acks.filter((x) => x.issue === 7);
+    expect(mine.map((x) => `${x.stage}${x.pass === "security" ? ":security" : ""}`)).toEqual(["spec", "review", "review:security", "plan", "implement", "review", "review:security"]);
+    expect(new Set(mine.map((x) => x.run)).size).toBe(mine.length); // distinct invocations
+    // each pair ran on, and approved, the head of the PR that merged right after it
+    const reviews = mine.filter((x) => x.stage === "review");
+    expect(reviews.slice(0, 2).map((x) => [x.branch, x.head])).toEqual([["spec-7", w.merges[0].head], ["spec-7", w.merges[0].head]]);
+    expect(reviews.slice(2).map((x) => [x.branch, x.head])).toEqual([["issue-7", w.merges[1].head], ["issue-7", w.merges[1].head]]);
+    // the barrier windows: both security-review preparations; competitors held, nothing spawned for them, a standing wake kept, no claim for 20
+    expect(w.windows).toHaveLength(2);
+    for (const win of w.windows) {
+      expect(win.held8).toMatchObject({ reason: "launch-order" });
+      expect(win.acksAt).toBe(0);
+      expect(win.standing).toBe(0);
+      expect(win.filerEvents).toBe(1);
+      expect(win.claimed20).toBe(0);
+      expect(win.claims).not.toContain(20);
+    }
+    expect((await listClaims(w.a.paths)).map((c) => c.issue)).not.toContain(20);
+    // after the episode: the held work goes and the unclaimed issue becomes claimable
+    for (let i = 0; i < 6 && (w.standingRuns.length === 0 || claimedPayloads(w.a.paths, 20).length === 0 || !w.acks.some((x) => x.issue === 8) ); i++) {
+      await w.s.tick();
+      await settled(w.s);
+    }
+    expect(w.standingRuns).toContain("findings-filer");
+    expect(w.acks.some((x) => x.issue === 8)).toBe(true);
+    expect(claimedPayloads(w.a.paths, 20).length).toBeGreaterThan(0);
+  }, 240_000);
+
+  it("ordinary control: with no label the competitors launch in the same tick", async () => {
+    const w = await run(false);
+    await w.s.tick();
+    await waitFor({ "the stopper's chain is done": async () => !(await listClaims(w.a.paths)).some((c) => c.issue === 7) }, 90_000);
+    await settled(w.s);
+    // the competitors launched inside the first security window, before the stopper's own security review
+    expect(w.windows[0].standing).toBeGreaterThan(0);
+    expect(w.windows[0].acksAt).toBeGreaterThan(0);
+    expect(w.windows[0].held8).toBeUndefined();
+  }, 240_000);
 });

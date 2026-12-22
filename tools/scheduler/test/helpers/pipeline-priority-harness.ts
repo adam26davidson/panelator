@@ -1,7 +1,15 @@
 // Spec 370 AC-8: shared fixture pieces for the priority integration suite. The recorder wraps the production
 // coordinator and forwards every call to it; it supplies no admission decision, transition or acknowledgement of its
 // own. It only notes, in order, the label of each successful-child-spawn acknowledgement the runner delivers.
+import { join } from "node:path";
+import type { DriverDeps } from "../../src/chain/driver.ts";
+import { agentsDir } from "../../src/config.ts";
+import { SleepInhibitor } from "../../src/service/inhibit.ts";
+import { ServiceLog } from "../../src/service/log.ts";
+import type { SchedulerDeps } from "../../src/service/loop.ts";
 import type { PipelinePriority } from "../../src/service/pipeline-priority.ts";
+import type { StatePaths } from "../../src/state/paths.ts";
+import { git } from "./repo-pair.ts";
 
 export type PriorityHooks = Pick<PipelinePriority, "mustHold" | "stoppersFor" | "markReady" | "markNotReady" | "settleNotStarted" | "childExited" | "beginLaunch">;
 
@@ -38,4 +46,15 @@ export function barriers() {
     release: (n: number) => { get(n).open(); },
     releaseAll: () => { for (const g of m.values()) g.open(); },
   };
+}
+
+/** The production Scheduler's dependencies over a driver-harness world: the same adapter, mocked GitHub, repository and state. */
+export function schedulerDepsOver(dd: DriverDeps, pair: { repo: string; root: string }, paths: StatePaths, slots: number): SchedulerDeps {
+  return {
+    ...dd, cfg: { ...dd.cfg, firmware: undefined, slots, poll_interval_s: 5 }, paths, agentsDir, repoDir: pair.repo, binDir: join(pair.root, "bin"),
+    botLogin: "panelator-pipeline[bot]", serviceLog: new ServiceLog(paths.serviceLog), inhibitor: new SleepInhibitor({ enabled: false }),
+    scanChildren: async () => {}, probeHost: async () => null, probeHarness: async () => null,
+    fastForward: async () => ({ moved: false, changedPaths: [] }), sleep: async () => {}, monotonic: () => 0, requestRestart: () => {},
+    fetchOrigin: async () => { git(pair.repo, "fetch", "-q", "origin"); },
+  } as SchedulerDeps;
 }
