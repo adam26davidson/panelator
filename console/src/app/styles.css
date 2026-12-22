@@ -635,9 +635,21 @@ body {
   font-weight: 600;
   color: var(--color-muted);
 }
+.c-progress {
+  display: grid;
+  gap: 6px var(--space-1);
+}
+.c-progress > .c-stages,
+.c-progress > .c-stage-labels {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.c-progress > .c-stage-caption {
+  grid-column: 1 / -1;
+}
 .c-stages {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .c-seg {
   height: 10px;
@@ -662,9 +674,13 @@ body {
 @media (min-width: 720px) {
   .c-stage-labels {
     display: grid;
-    gap: 4px;
+    gap: var(--space-1);
     font-size: var(--text-sm);
     color: var(--color-muted);
+    white-space: nowrap;
+  }
+  .c-stage-labels > :not(:last-child) {
+    padding-inline-end: var(--space-1);
   }
   .c-stage-labels .running {
     color: var(--color-accent);
