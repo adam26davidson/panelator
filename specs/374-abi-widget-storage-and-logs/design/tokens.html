@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ABI 0.3 conformance scene tokens (spec 374)</title>
+<style>
+  /* Base tokens of tools/design-stage/src/tokens.css, unchanged, plus this design's extensions below. */
+  :root {
+    --color-bg: #ffffff; --color-surface: #f6f7f9; --color-text: #14181f; --color-muted: #4a5360;
+    --color-accent: #0b5fd6; --color-danger: #b42318; --color-ok: #067647;
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --text-sm: 14px; --text-base: 16px; --text-lg: 20px; --text-xl: 28px;
+    --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px;
+    --radius-sm: 6px; --radius-md: 12px; --radius-lg: 20px;
+
+    /* page extensions (conf-kit.tsx), the same as spec 347's conf-kit.tsx */
+    --color-border: #d5d9e0; --color-stage: #000000; --color-stage-text: #e6e9ee; --color-stage-edge: #5b6573;
+
+    /* LED colours: what the two test modules draw. The ABI writes them 0xRRGGBBAA; all but transparent have alpha FF. */
+    --led-white: #ffffff; --led-amber: #ffb000; --led-cyan: #4fd8ff;
+  }
+  body { margin: 0; padding: 32px; font-family: var(--font-sans); color: var(--color-text); background: var(--color-surface); }
+  h1 { font-size: var(--text-xl); } h2 { font-size: var(--text-lg); margin-top: 32px; }
+  p { max-width: 70ch; }
+  table { border-collapse: collapse; background: var(--color-bg); font-size: var(--text-sm); }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--color-border); vertical-align: middle; }
+  .sw { width: 40px; height: 24px; border-radius: 6px; border: 1px solid var(--color-border); }
+  code { font-family: var(--font-mono); }
+</style>
+</head>
+<body>
+<h1>ABI 0.3 conformance scene tokens</h1>
+<p>One token set for the three screens in this directory. The <em>LED colours</em>, <em>LED type</em> and <em>LED
+spacing</em> are the design itself: the values <code>conf-store</code> and <code>conf-log</code> pass to the host, which
+the implementation takes from <code>flow.md</code>. The <em>page tokens</em> only dress the design sheets around the pixels
+(the base tokens of <code>tools/design-stage/src/tokens.css</code> and four extensions, as in spec 347's design); nothing on
+a panel uses them. The three LED colours are spec 347's white, amber and cyan, so the suite's scenes share one palette.</p>
+
+<h2>LED colours</h2>
+<table>
+<tr><th></th><th>Name</th><th>ABI value</th><th>Meaning</th><th>Used by</th><th>Contrast on black</th></tr>
+<tr><td><div class="sw" style="background:#000"></div></td><td>transparent</td><td><code>0x00000000</code></td><td>nothing drawn</td><td>both modules: the rest of the layer. conf-log with <code>burst</code>: the <code>draw_fill</code> before each redraw</td><td></td></tr>
+<tr><td><div class="sw" style="background:var(--led-cyan)"></div></td><td>cyan</td><td><code>0x4FD8FFFF</code></td><td>the host said yes</td><td>conf-store: a result of 0 or more, and a fill's count. conf-log: the number of lines taken</td><td>12.6</td></tr>
+<tr><td><div class="sw" style="background:var(--led-amber)"></div></td><td>amber</td><td><code>0xFFB000FF</code></td><td>the host said no</td><td>conf-store: a negative result. conf-log: the number of lines dropped</td><td>11.5</td></tr>
+<tr><td><div class="sw" style="background:var(--led-white)"></div></td><td>white</td><td><code>0xFFFFFFFF</code></td><td>text that is no result</td><td>conf-store: the bytes a get copied. conf-log: the labels <code>taken</code> and <code>dropped</code></td><td>21.0</td></tr>
+</table>
+<p>Cyan against amber is a blue against a yellow, the pair that stays apart for a reader who does not tell red from green,
+and every amber number of conf-store also starts with a minus sign.</p>
+
+<h2>LED type</h2>
+<table>
+<tr><th>ABI font</th><th>Face</th><th>Cell</th><th>Used by</th></tr>
+<tr><td>1</td><td>Spleen 5x8</td><td>5 wide, 8 high; a missing glyph advances 5</td><td>conf-store: every number and every copied text (spec 374 AC-13)</td></tr>
+<tr><td>2</td><td>Spleen 8x16</td><td>8 wide, 16 high; a missing glyph advances 8</td><td>conf-log: the labels and the numbers</td></tr>
+</table>
+
+<h2>LED spacing</h2>
+<p>The unit is one LED. conf-store's grid has cells 24 wide and 10 high from its layer's top-left: four characters of font 1
+(20) and 4 columns to the next cell, 8 rows of glyph and 2 to the next row. In conf-store-full the two placements are 8
+black columns apart. conf-log's lines are 16 rows apart, the height of font 2, its labels start at column 0 and its numbers
+at column 64; in conf-log-flood the two placements are 16 black rows apart. There are no radii on a panel.</p>
+
+<h2>Page colours</h2>
+<table>
+<tr><th></th><th>Token</th><th>Value</th><th>Use</th></tr>
+<tr><td><div class="sw" style="background:var(--color-surface)"></div></td><td><code>--color-surface</code></td><td>#f6f7f9</td><td>page background</td></tr>
+<tr><td><div class="sw" style="background:var(--color-bg)"></div></td><td><code>--color-bg</code></td><td>#ffffff</td><td>tables, the state chip, the scene file</td></tr>
+<tr><td><div class="sw" style="background:var(--color-text)"></div></td><td><code>--color-text</code></td><td>#14181f</td><td>text (16.6 to 1 on surface)</td></tr>
+<tr><td><div class="sw" style="background:var(--color-muted)"></div></td><td><code>--color-muted</code></td><td>#4a5360</td><td>notes (7.3 to 1 on surface)</td></tr>
+<tr><td><div class="sw" style="background:var(--color-border)"></div></td><td><code>--color-border</code></td><td>#d5d9e0</td><td>table, swatch and scene-file borders</td></tr>
+<tr><td><div class="sw" style="background:var(--color-stage)"></div></td><td><code>--color-stage</code></td><td>#000000</td><td>the black the pixels sit on</td></tr>
+<tr><td><div class="sw" style="background:var(--color-stage-text)"></div></td><td><code>--color-stage-text</code></td><td>#e6e9ee</td><td>captions on the stage (17.2 to 1)</td></tr>
+<tr><td><div class="sw" style="background:var(--color-stage-edge)"></div></td><td><code>--color-stage-edge</code></td><td>#5b6573</td><td>the one-pixel outline marking a frame's edge</td></tr>
+</table>
+
+<h2>Page type, spacing, radii</h2>
+<table>
+<tr><th>Token</th><th>Value</th><th>Use</th></tr>
+<tr><td><code>--text-sm</code></td><td>14px</td><td>notes, captions, mono values, the scene file (the smallest text)</td></tr>
+<tr><td><code>--text-base</code></td><td>16px</td><td>body, element names</td></tr>
+<tr><td><code>--text-lg</code></td><td>20px</td><td>section headings</td></tr>
+<tr><td><code>--text-xl</code></td><td>28px</td><td>the screen's name</td></tr>
+<tr><td><code>--font-sans</code>, <code>--font-mono</code></td><td>system stacks</td><td>prose; names, coordinates, configs and colour values</td></tr>
+<tr><td><code>--space-1</code> to <code>--space-8</code></td><td>4, 8, 12, 16, 24, 32px</td><td>gaps and padding</td></tr>
+<tr><td><code>--radius-sm</code>, <code>-md</code>, <code>-lg</code></td><td>6, 12, 20px</td><td>swatches; stage, tables and scene file; the state chip</td></tr>
+</table>
+
+<h2>Breakpoints and pixel scale</h2>
+<table>
+<tr><th>Viewport</th><th>Width</th><th>Frame width on the page</th><th>One LED of the 128-wide panel</th></tr>
+<tr><td>mobile</td><td>under 720px</td><td>320px</td><td>2.5px (5 device pixels)</td></tr>
+<tr><td>tablet</td><td>720px and up</td><td>768px</td><td>6px</td></tr>
+<tr><td>desktop</td><td>1200px and up</td><td>1024px</td><td>8px</td></tr>
+</table>
+<p>Every scale is a whole number of device pixels at device scale 2, so each LED is one flat square. From tablet up each
+table has one grid column per heading; on mobile each row stacks and every value carries its column's name.</p>
+</body>
+</html>
