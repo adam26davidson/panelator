@@ -179,9 +179,11 @@ After this spec:
   give one. The sweep would become 9,728 µs and two of them 19.5 ms, so the
   content loop could not hold 60 Hz with the present path of spec 183.
 - **The HIL suite needs no change.** `panel-boot` compares `refresh_hz` with a
-  minimum of 60 and does not judge `clk_hz`; 128 passes as 102 did. Should a
-  build fall to the 71 Hz schedule, `frame-rate` fails, because its flips take
-  longer than a content period. The panel lines in the harness's fixtures are
+  minimum of 60 and does not judge `clk_hz`; 128 passes as 102 did, and 71
+  passes it too, since it is above 60. `frame-rate` judges the strict speed
+  limits only when no placement line is on the console; with the default
+  widget content it does not judge them, and a fall to the 71 Hz schedule is
+  not caught by it. The panel lines in the harness's fixtures are
   sample input, and no assertion depends on their clock.
 
 ## 5. Interfaces and files
@@ -224,8 +226,11 @@ The implementation's file scope:
   of AC-1 guard it, and that the sweep is filled as AC-2 says. The firmware
   build compiles it with `-Werror`.
 - On the board: the `hil` check runs `panel-boot`, which fails if the
-  reported rate is 0 or below 60, and `frame-rate`, which fails if the
-  schedule no longer lets a flip fit the content period. The implement stage
+  reported rate is 0 or below 60 (so it does not catch 71 Hz), and
+  `frame-rate`, which judges the strict speed limits only when no placement
+  line is on the console; with the default widget content it fails only for
+  missing fields, frames that did not rise or fps above the content rate, so
+  it does not catch a fall to the 71 Hz schedule. The implement stage
   copies the panel line of that run into its dev-log; the expected values are
   those of AC-3. This is evidence from the console. No one looks at the
   panel, and nothing here claims that they did.
