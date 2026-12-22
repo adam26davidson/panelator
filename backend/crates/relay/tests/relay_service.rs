@@ -2157,6 +2157,40 @@ async fn time_and_a_release_are_written_between_two_chunks() {
     }
 }
 
+/// Spec 233 AC-10 with spec 349 AC-17: a timezone read between two chunks is the connection's
+/// zone from then on, so the hourly `time` after the asset does not go back to the hello's.
+#[tokio::test]
+async fn a_timezone_set_in_the_middle_of_an_asset_is_the_one_the_hourly_time_carries() {
+    let (store, gate) = gated();
+    let cfg = RelayConfig {
+        time_interval: Duration::from_millis(1000),
+        ..fast()
+    };
+    let (relay, addr) = start(store.clone(), cfg).await;
+    store.set_frames(3, &[(NAME_A, pattern(1, 602_112))]);
+    let client = Client::generate();
+    gate.add_permits(1);
+    let mut ws = handshake_with(addr, &client, assets_hello(&[])).await;
+    assert_eq!(seen(&mut ws).await, Seen::Claimed);
+    assert_eq!(time_of(&mut ws).await.timezone, "Europe/Berlin");
+    assert_eq!(seen(&mut ws).await, Seen::Begin(NAME_A.into()));
+    for _ in 0..16 {
+        let _ = seen(&mut ws).await;
+    }
+    // The writer waits for its next window; the zone changes meanwhile.
+    store.set_zone(kolkata());
+    assert!(relay.notify_timezone(&client.public));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    gate.add_permits(100);
+    assert_eq!(seen(&mut ws).await, Seen::Chunk(16 * 16384, 16384));
+    assert_eq!(time_of(&mut ws).await.timezone, "Asia/Kolkata");
+    assert_eq!(until_push(&mut ws).await.last(), Some(&Seen::Push(3)));
+    // The interval's tick comes with no further read of the zone: it carries the one last read.
+    let hourly = time_of(&mut ws).await;
+    assert_eq!(hourly.timezone, "Asia/Kolkata");
+    assert_eq!(hourly.rule, kolkata().rule);
+}
+
 #[tokio::test]
 async fn a_failed_read_goes_on_when_the_screen_no_longer_names_the_asset() {
     let (store, gate) = gated();

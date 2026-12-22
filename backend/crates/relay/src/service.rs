@@ -720,6 +720,10 @@ struct Writer {
     /// What the connection knows of the board's assets; `None` when the hello had no `assets` or
     /// the board is unclaimed, and then no asset message is ever sent (AC-18).
     assets: Option<Arc<Mutex<AssetState>>>,
+    /// The timezone last read for this connection, from the hello or for a `time` since. The
+    /// hourly `time` carries it, so every place that reads the zone, between two chunks of an
+    /// asset included, writes it here (spec 233 AC-10).
+    zone: Zone,
 }
 
 /// How a delivery of an applied screen ended.
@@ -1036,7 +1040,8 @@ impl Writer {
         if self.time.wanted.swap(false, Ordering::SeqCst) {
             match self.relay.inner.store.zone(&self.key).await {
                 Ok(zone) => {
-                    if !self.send_time(&zone).await {
+                    self.zone = zone;
+                    if !self.send_time().await {
                         return Some(Step::Gone);
                     }
                 }
@@ -1061,8 +1066,10 @@ impl Writer {
         None
     }
 
-    /// Writes `time` with `zone`, the clock read now, as the frame is encoded for writing.
-    async fn send_time(&mut self, zone: &Zone) -> bool {
+    /// Writes `time` with the zone last read, the clock read now, as the frame is encoded for
+    /// writing.
+    async fn send_time(&mut self) -> bool {
+        let zone = &self.zone;
         let frame = Bytes::from(encode(&BackendMessage::Time(Time {
             unix_ms: (self.relay.inner.clock)(),
             timezone: zone.timezone.clone(),
@@ -1072,15 +1079,14 @@ impl Writer {
         self.sink.send(Message::Binary(frame)).await.is_ok()
     }
 
-    async fn run(mut self, first: Bytes, initial: Option<Applied>, zone: Zone) {
+    async fn run(mut self, first: Bytes, initial: Option<Applied>) {
         if self.sink.send(Message::Binary(first)).await.is_err() {
             return;
         }
-        let mut last = zone;
         let mut failed = false;
         if self.has_asset_work(initial.as_ref()) {
             // `time` goes before the assets, so that the clock does not wait for images.
-            if !self.send_time(&last).await {
+            if !self.send_time().await {
                 return;
             }
             match self.deliver(initial).await {
@@ -1095,7 +1101,7 @@ impl Writer {
             if !self.send_push(initial.as_ref().map(|a| &a.config)).await {
                 return;
             }
-            if !self.send_time(&last).await {
+            if !self.send_time().await {
                 return;
             }
         }
@@ -1147,8 +1153,8 @@ impl Writer {
                     }
                     match self.relay.inner.store.zone(&self.key).await {
                         Ok(zone) => {
-                            last = zone;
-                            if !self.send_time(&last).await { return }
+                            self.zone = zone;
+                            if !self.send_time().await { return }
                         }
                         Err(e) => {
                             tracing::warn!(
@@ -1161,7 +1167,7 @@ impl Writer {
                     }
                 }
                 _ = hour.tick(), if !failed => {
-                    if !self.send_time(&last).await { return }
+                    if !self.send_time().await { return }
                 }
             }
         }
@@ -1321,8 +1327,9 @@ async fn run(relay: Relay, mut socket: WebSocket) {
             time,
             store_failed: store_failed.clone(),
             assets: assets.clone(),
+            zone,
         }
-        .run(first_frame, initial, zone),
+        .run(first_frame, initial),
     );
     let code = read_loop(
         &relay,
