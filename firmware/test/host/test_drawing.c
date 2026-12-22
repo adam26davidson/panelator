@@ -148,7 +148,7 @@ static void text_advances(void) {
     TEST_ASSERT_EQUAL_INT32((int32_t)(5 * cells), pc_text(&s_layer, 1, 0, 0, (const uint8_t*)rows[i].bytes, len, W));
     TEST_ASSERT_EQUAL_INT(0, count_set());
   }
-  TEST_ASSERT_EQUAL_INT32(-1, pc_text(&s_layer, 3, 0, 0, (const uint8_t*)"A", 1, W));
+  TEST_ASSERT_EQUAL_INT32(-1, pc_text(&s_layer, 5, 0, 0, (const uint8_t*)"A", 1, W));
   TEST_ASSERT_EQUAL_INT32(-1, pc_font_height(0));
   TEST_ASSERT_EQUAL_INT32(16, pc_font_height(2));
   (void)pc_text(&s_layer, 2, INT32_MAX, INT32_MIN, (const uint8_t*)"A", 1, W);
@@ -161,9 +161,17 @@ static void reference_text(pc_layer_t* layer, const pc_font_t* font, int64_t x, 
   int64_t pen = x;
   for (const char* c = text; *c != '\0'; c++) {
     const pc_glyph_t* glyph = NULL;
-    for (size_t i = 0; i < font->count; i++) {
-      if (font->glyphs[i].code == (uint32_t)(uint8_t)*c) {
-        glyph = &font->glyphs[i];
+    pc_glyph_t uniform;
+    if (font->uniform_index != NULL) {
+      const uint32_t entry = font->uniform_index[(uint8_t)*c];
+      const uint8_t width = (entry & 1U) != 0U ? 16U : 8U;
+      uniform = (pc_glyph_t){.offset = entry >> 1U, .advance = (int8_t)width, .width = width, .height = 16, .y_off = -2};
+      glyph = &uniform;
+    } else {
+      for (size_t i = 0; i < font->count; i++) {
+        if (font->glyphs[i].code == (uint32_t)(uint8_t)*c) {
+          glyph = &font->glyphs[i];
+        }
       }
     }
     if (glyph == NULL) {
@@ -189,7 +197,7 @@ static void text_sets_the_pixels_of_each_glyph_at_every_clipping_offset(void) {
   static uint8_t expected[SIDE * SIDE * 4];
   pc_layer_t reference = {.width = SIDE, .height = SIDE, .pixels = expected};
   const char* const text = "Ag9:|";
-  for (int32_t font = 1; font <= 2; font++) {
+  for (int32_t font = 1; font <= 4; font++) {
     for (int32_t y = -18; y <= SIDE + 1; y++) {
       for (int32_t x = -40; x <= SIDE + 1; x++) {
         memset(s_pixels, 0x11, sizeof s_pixels);
@@ -200,6 +208,30 @@ static void text_sets_the_pixels_of_each_glyph_at_every_clipping_offset(void) {
       }
     }
   }
+}
+
+static void the_new_font_cells_and_missing_glyphs(void) {
+  const uint8_t latin[] = "panelator 60 Hz";
+  const uint8_t mixed[] = "Grüße, 東京 12:34";
+  TEST_ASSERT_EQUAL_INT32(120, pc_text(NULL, 3, 0, 0, latin, sizeof latin - 1U, W));
+  TEST_ASSERT_EQUAL_INT32(120, pc_text(NULL, 4, 0, 0, latin, sizeof latin - 1U, W));
+  TEST_ASSERT_EQUAL_INT32(136, pc_text(NULL, 3, 0, 0, mixed, sizeof mixed - 1U, W));
+  TEST_ASSERT_EQUAL_INT32(120, pc_text(NULL, 4, 0, 0, mixed, sizeof mixed - 1U, W));
+  TEST_ASSERT_EQUAL_INT32(16, pc_font_height(3));
+  TEST_ASSERT_EQUAL_INT32(8, pc_font_height(4));
+  TEST_ASSERT_EQUAL_UINT32(57086, pc_fonts[2].count);
+  TEST_ASSERT_EQUAL_UINT32(3191, pc_fonts[3].count);
+  for (int32_t font = 3; font <= 4; font++) {
+    const uint8_t absent[] = "\xf0\x9f\x98\x80";
+    TEST_ASSERT_EQUAL_INT32(font == 3 ? 16 : 8, pc_text(&s_layer, font, 0, 0, absent, sizeof absent - 1U, W));
+    const uint8_t malformed[] = {0xC0, 0xAF, 0xED, 0xA0, 0x80};
+    TEST_ASSERT_EQUAL_INT32((font == 3 ? 16 : 8) * 5, pc_text(&s_layer, font, 0, 0, malformed, sizeof malformed, W));
+    TEST_ASSERT_EQUAL_INT(0, count_set());
+  }
+  /* The sparse font's one double-width glyph is U+0000, an empty cell. */
+  const uint8_t wide[] = {0};
+  TEST_ASSERT_EQUAL_INT32(16, pc_text(&s_layer, 4, 0, 0, wide, sizeof wide, W));
+  TEST_ASSERT_EQUAL_INT(0, count_set());
 }
 
 static uint32_t s_rand = 99U;
@@ -487,6 +519,7 @@ int main(void) {
   RUN_TEST(lines_and_rectangles);
   RUN_TEST(extreme_arguments_finish);
   RUN_TEST(text_advances);
+  RUN_TEST(the_new_font_cells_and_missing_glyphs);
   RUN_TEST(a_lazy_fill_draws_what_a_written_fill_draws);
   RUN_TEST(text_sets_the_pixels_of_each_glyph_at_every_clipping_offset);
   RUN_TEST(the_image_blit);
