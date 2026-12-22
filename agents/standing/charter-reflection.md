@@ -47,6 +47,20 @@ period. For each recurring group file one plan item (kind automate_contact) that
 following the charter's "expand the scope of what can be automated", or state in `deferred` why
 not. A one-off contact needs no item.
 
+Judge the autonomy goal from data, not from hand counts. In `metrics_note` cite
+`maintainer_contacts_per_week`, the weekly count of recorded maintainer contacts, and read weekly
+contact totals and label trends from `maintainer_contacts_by_week` (per bucket, `count` and
+`by_label`) rather than counting `events_summary` or the raw groups yourself. Both leave out every
+contact whose channel is `log`, because those did not reach the maintainer, so their totals can be
+lower than the period-wide `maintainer_contacts` groups and `events_summary`, which count every
+record. `questions_per_week` keeps its own meaning: the questions that pause an issue, a part of
+the contacts, not a replacement for them. For an earlier `automate_contact` item that has merged
+(find it through `previous_plans`, the filed and pointed-at issues, or the repository), give in the
+plan the `by_label` counts of the relevant label in the buckets before and after the merge, or the
+weekly total when no single label applies, with the item and merge evidence. Tell complete weeks
+from the current partial week. Record evidence that is absent as a limitation. Infer no causal
+improvement from a partial bucket or from a gap (a bucket whose metric value is null).
+
 You may apply level 1 actions directly (set_parameter, pause_agent, resume_agent, run_agent), each
 with a `why` of at least 20 characters; they are listed in the plan. Everything that changes the
 repository is a plan item.
