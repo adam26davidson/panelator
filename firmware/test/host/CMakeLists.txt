@@ -180,6 +180,7 @@ add_test(NAME check_generator_targets COMMAND ${Python3_EXECUTABLE} -B ${FIRMWAR
 
 add_executable(test_asset_store test_asset_store.c)
 target_link_libraries(test_asset_store PRIVATE panelator_core unity)
+target_compile_definitions(test_asset_store PRIVATE _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
 target_compile_options(test_asset_store PRIVATE ${OURS})
 add_test(NAME asset_store COMMAND test_asset_store)
 
