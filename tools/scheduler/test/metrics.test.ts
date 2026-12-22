@@ -26,8 +26,8 @@ async function fixtureState() {
 const range = { from: new Date(expected.from), to: new Date(expected.to) };
 
 describe("the seed set (AC-5, AC-6)", () => {
-  it("loads the twenty-five definitions of the repository", () => {
-    expect(Object.keys(seeds).sort()).toEqual(["chain_hours", "cost_per_merged_issue_usd", "eligible_to_claimed_days", "eligible_to_final_chain_days", "final_chain_hours", "issue_to_merge_days", "maintainer_wait_hours", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "postponed_hours", "questions_decide_yourself", "questions_per_week", "quota_hours", "review_rework_per_merge", "rework_per_merge", "scheduler_idle_hours", "stage_minutes_fix", "stage_minutes_implement", "stage_minutes_plan", "stage_minutes_review", "stage_minutes_spec", "stage_minutes_verify"]);
+  it("loads the twenty-six definitions of the repository", () => {
+    expect(Object.keys(seeds).sort()).toEqual(["chain_hours", "cost_per_merged_issue_usd", "eligible_to_claimed_days", "eligible_to_final_chain_days", "final_chain_hours", "issue_to_merge_days", "maintainer_contacts_per_week", "maintainer_wait_hours", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "postponed_hours", "questions_decide_yourself", "questions_per_week", "quota_hours", "review_rework_per_merge", "rework_per_merge", "scheduler_idle_hours", "stage_minutes_fix", "stage_minutes_implement", "stage_minutes_plan", "stage_minutes_review", "stage_minutes_spec", "stage_minutes_verify"]);
     expect(new Set(Object.values(seeds).map((d) => d.goal))).toEqual(new Set(["speed", "delivery", "quality", "spend", "autonomy"]));
   });
 
@@ -44,7 +44,7 @@ describe("the seed set (AC-5, AC-6)", () => {
         else expect(b.value, `${m.name} ${b.bucket}`).toBeCloseTo(want[i]!.value!, 6);
       });
     }
-    expect(report.metrics).toHaveLength(25);
+    expect(report.metrics).toHaveLength(26);
     db.close();
   });
 
@@ -504,12 +504,14 @@ describe("the commands (AC-6)", () => {
   it("prints the report as JSON, records one snapshot with --snapshot, and queries read-only", async () => {
     const { p, runOther } = await cli([]);
     const report = JSON.parse(runOther(["metrics", "--json", "--snapshot", "--weeks", "52"]));
-    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(25);
+    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(26);
     expect(validate("metrics-report", report)).toEqual({ ok: true });
     const rows = runOther(["events", "query", "SELECT count(*) AS c FROM events WHERE kind = 'metrics.snapshot'"]).trim().split("\n").map((l) => JSON.parse(l));
     expect(rows).toEqual([{ c: 2 }]); // the fixture's own snapshot and this one
     expect(runOther(["metrics", "--weeks", "4"])).toMatch(/metric\s+goal\s+status\s+week\s+value\s+n/);
     expect(JSON.parse(runOther(["metrics", "show", "merged_per_week"])).history[0].bucket).toBe("2026-09-14");
+    expect(report.metrics.map((m: { name: string }) => m.name)).toContain("maintainer_contacts_per_week");
+    expect(JSON.parse(runOther(["metrics", "show", "maintainer_contacts_per_week"])).history[0].bucket).toBe("2026-09-14");
     expect(() => runOther(["events", "query", "DELETE FROM events"])).toThrow();
     expect(() => runOther(["events", "query", "SELECT 1; SELECT 2"])).toThrow();
     expect(readdirSync(p.events).filter((f) => f.endsWith(".jsonl")).length).toBeGreaterThan(0);
@@ -528,5 +530,83 @@ describe("the event index serves an issue's events of one kind (spec 343 AC-6)",
     expect(byIssue.length).toBeGreaterThan(0);
     for (const d of byIssue) expect(d).toContain("events_kind_issue_at (kind=? AND issue=?");
     expect(plan.filter((d) => d.includes("events_issue"))).toEqual([]);
+  });
+});
+
+describe("maintainer_contacts_per_week (spec 372)", () => {
+  const NAME = "maintainer_contacts_per_week";
+  const KINDS = ["notification", "question", "reminder", "credential", "funds", "first_contact"];
+  async function fresh() {
+    const p = statePaths(mkdtempSync(join(tmpdir(), "contacts-")));
+    await ensureStateDirs(p);
+    return p;
+  }
+  const contact = (p: ReturnType<typeof statePaths>, at: string, over: Record<string, unknown> = {}, who: { issue?: number } = {}) =>
+    record(p, "maintainer.contact", at, { channel: "telegram", kind: "notification", label: "ci", text: "t", ...over }, who);
+  function buckets(p: ReturnType<typeof statePaths>, from: string, to: string, name = NAME) {
+    const db = openIndex(p, { readOnly: true });
+    const r = computeMetrics(db, seeds, { from: new Date(from), to: new Date(to), names: [name] });
+    db.close();
+    return r.metrics[0]!.buckets;
+  }
+  it("is an additional autonomy definition (AC-1)", () => {
+    const d = seeds[NAME]!;
+    expect(d).toMatchObject({ name: NAME, goal: "autonomy", unit: "contacts", direction: "lower" });
+    expect(d.rationale.length).toBeGreaterThanOrEqual(200);
+    expect(d).not.toHaveProperty("replaces");
+    expect(d).not.toHaveProperty("retired");
+    expect(seeds.questions_per_week).toBeDefined();
+  });
+
+  it("counts every non-log contact once, across kinds and channels (AC-2)", async () => {
+    const p = await fresh();
+    for (const [i, kind] of KINDS.entries()) {
+      await contact(p, `2026-12-08T0${i}:00:00.000Z`, { kind, channel: "telegram" }, { issue: 5 });
+      await contact(p, `2026-12-09T0${i}:00:00.000Z`, { kind, channel: "issue", label: "ci" }, { issue: 5 });
+      await contact(p, `2026-12-10T0${i}:00:00.000Z`, { kind, channel: "log" });
+    }
+    await contact(p, "2026-12-11T00:00:00.000Z", { label: "answer", kind: "question" }, { issue: 5 });
+    await record(p, "question", "2026-12-11T01:00:00.000Z", { event: "sent", issue: 5, at: "2026-12-11T01:00:00.000Z", asking_stage: "plan", question_comment_id: 1 } as never, { issue: 5 });
+    expect(buckets(p, "2026-12-07T00:00:00.000Z", "2026-12-14T00:00:00.000Z")).toEqual([{ bucket: "2026-12-07", value: 13, n: 13 }]);
+  });
+
+  it("includes :from, excludes :to and splits weeks at Monday 00:00 (AC-6)", async () => {
+    const p = await fresh();
+    await contact(p, "2026-12-07T00:00:00.000Z");
+    await contact(p, "2026-12-13T23:59:59.999Z");
+    await contact(p, "2026-12-14T00:00:00.000Z");
+    await contact(p, "2026-12-21T00:00:00.000Z");
+    expect(buckets(p, "2026-12-07T00:00:00.000Z", "2026-12-21T00:00:00.000Z")).toEqual([
+      { bucket: "2026-12-07", value: 2, n: 2 },
+      { bucket: "2026-12-14", value: 1, n: 1 },
+    ]);
+  });
+
+  it("leaves a week of only log contacts, or none, as a gap (AC-2)", async () => {
+    const p = await fresh();
+    await contact(p, "2026-12-08T00:00:00.000Z", { channel: "log" });
+    expect(buckets(p, "2026-12-07T00:00:00.000Z", "2026-12-21T00:00:00.000Z")).toEqual([
+      { bucket: "2026-12-07", value: null, n: 0 },
+      { bucket: "2026-12-14", value: null, n: 0 },
+    ]);
+  });
+
+  it("gives 30 and 26 for the synthetic history, with questions_per_week still 4 (AC-6)", async () => {
+    const p = await fresh();
+    for (let i = 0; i < 39; i++) await contact(p, `2026-12-${String(8 + (i % 3)).padStart(2, "0")}T${String(i % 24).padStart(2, "0")}:00:00.000Z`, { channel: i < 9 ? "log" : "telegram", label: i % 2 ? "a" : "b" });
+    for (let i = 0; i < 32; i++) await contact(p, `2026-12-1${5 + (i % 3)}T${String(i % 24).padStart(2, "0")}:00:00.000Z`, { channel: i < 6 ? "log" : "issue" });
+    for (let i = 0; i < 4; i++) await record(p, "question", `2026-12-15T0${i}:00:00.000Z`, { event: "sent", issue: 10 + i, at: `2026-12-15T0${i}:00:00.000Z`, asking_stage: "plan", question_comment_id: 100 + i } as never, { issue: 10 + i });
+    const b = buckets(p, "2026-12-07T00:00:00.000Z", "2026-12-21T00:00:00.000Z");
+    expect(b).toEqual([{ bucket: "2026-12-07", value: 30, n: 30 }, { bucket: "2026-12-14", value: 26, n: 26 }]);
+    expect(buckets(p, "2026-12-07T00:00:00.000Z", "2026-12-21T00:00:00.000Z", "questions_per_week")[1]).toEqual({ bucket: "2026-12-14", value: 4, n: 4 });
+  });
+
+  it("includes contacts before introduced and survives an index rebuild (AC-4)", async () => {
+    const p = await fresh();
+    await contact(p, "2026-10-27T00:00:00.000Z");
+    const first = buckets(p, "2026-10-26T00:00:00.000Z", "2026-11-02T00:00:00.000Z");
+    expect(first).toEqual([{ bucket: "2026-10-26", value: 1, n: 1 }]);
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(p.eventsIndex + suffix, { force: true });
+    expect(buckets(p, "2026-10-26T00:00:00.000Z", "2026-11-02T00:00:00.000Z")).toEqual(first);
   });
 });

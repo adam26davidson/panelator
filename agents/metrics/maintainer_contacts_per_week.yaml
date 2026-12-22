@@ -1,0 +1,16 @@
+name: maintainer_contacts_per_week
+goal: autonomy
+description: Non-log maintainer contacts recorded per week
+unit: contacts
+direction: lower
+introduced: 2026-12-22
+rationale: >-
+  The charter wants the maintainer needed only for decisions that are really theirs, so every message
+  that reaches the maintainer costs attention, whether it is a question, a block notice, a reminder, a
+  capability request or an advisory notice. questions_per_week counts only questions, which stop an
+  issue; other contacts do not stop work, so this metric stays beside it. Events whose channel is log
+  did not reach the maintainer and are left out, so the value is right whether or not those records are
+  ever removed. Weekly counts, by label in the charter input, show whether building an automate_contact
+  item reduced what the maintainer receives.
+query: |-
+  SELECT date(at, 'weekday 0', '-6 days') AS bucket, count(*) AS value, count(*) AS n FROM events WHERE kind = 'maintainer.contact' AND coalesce(json_extract(payload, '$.channel'), '') <> 'log' AND at >= :from AND at < :to GROUP BY bucket
