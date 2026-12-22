@@ -132,7 +132,11 @@ three entries of `CONSOLE_PARTS`.
     and returns its `console/dist` and `console/dist-api/lambda.zip`. Each
     script runs as a child process given an argument array, awaited without
     blocking the service's event loop (no `execSync`), with its output
-    captured and not written to the service's terminal;
+    captured and not written to the service's terminal. The dependency
+    install of section 4 runs the same way before them. The install has a
+    timeout of 10 minutes and each script one of 10 minutes; a child process
+    that passes its timeout is killed and the attempt fails with the timeout
+    as its reason;
   - removes the worktree when the attempt ends, whatever its outcome.
 
   Given `deployConsole` returns, then AC-3 follows. Given it throws, or the
@@ -172,7 +176,15 @@ three entries of `CONSOLE_PARTS`.
   appended twice for one console tree. No notification is sent.
 - AC-5. **One at a time, and across a restart.** At most one automatic deploy
   runs in a process. Given one is in flight, then the service does not exit
-  for a self-update restart until it has ended. Given the service is stopped
+  for a self-update restart until it has ended. The wait is finite: a deploy
+  is the install (10 minutes), two builds (10 minutes each), `deployConsole`
+  (its own bounds, 30 and 10 minutes for its waits, 60 seconds for each other
+  `aws` call), two checks and the 60 seconds between them, and a rollback made
+  of the same parts, and the service does not hold the exit for it longer than
+  3 hours in all. When that limit passes, the service stops holding the exit,
+  and the next process takes the path below (`interrupted`). A fix that
+  enters full draining (spec 345 AC-6) thus reaches the running service within
+  this envelope, which spec 345 AC-5 counts in its L as one more finite step. Given the service is stopped
   while one is in flight, then nothing more is written. The next process, on
   its first tick, removes a `console-deploy` worktree it finds, and rewrites a
   state it finds `running` as `failed` with the reason `interrupted`,
