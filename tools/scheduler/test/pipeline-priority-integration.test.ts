@@ -200,3 +200,138 @@ describe("a sensitive stopper's review pair is served before an ordinary drive's
     expect(w.rec.indexOf("ordinary:plan")).toBeLessThan(w.rec.indexOf("stopper:review:security"));
   }, 120_000);
 });
+
+// Spec 370 AC-8 I-1 (driver level): one labelled stopper that starts from a MISSING spec runs the spec track (spec write,
+// spec PR, normal and security review of a spec PR whose diff changes the parent design's Children section, merge) and
+// then the issue track (plan, implement, normal and security review of a sensitive diff, merge) through the real driver
+// and runner. An ordinary drive reaches its next invocation boundary in each security-review preparation window.
+describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1, driver level)", () => {
+  const FILE = "backend/x/auth/y.txt";
+  const PARENT = "docs/delivery-system-design.md"; // a top design, so a Children-only change is in the spec PR's scope and is sensitive
+  const SPEC = "specs/010-thing/spec.md";
+  const parentBefore = "# Delivery system design\n\n## Children\n\n- `docs/designs/other.md`\n";
+  const parentAfter = `${parentBefore}- \`${SPEC}\`\n`;
+  const asOrdinary = (p: PipelinePriority) => ({
+    mustHold: (i: number | null) => p.mustHold(i === 7 ? 8 : i), stoppersFor: (i: number | null) => p.stoppersFor(i === 7 ? 8 : i),
+    markReady: (i: number) => p.markReady(i === 7 ? 8 : i), markNotReady: (i: number) => p.markNotReady(i === 7 ? 8 : i), settleNotStarted: (i: number) => p.settleNotStarted(i === 7 ? 8 : i),
+    childExited: (i: number) => p.childExited(i === 7 ? 8 : i), beginLaunch: (i: number | null) => p.beginLaunch(i === 7 ? 8 : i),
+  });
+
+  const world = async (stopperLabelled: boolean) => {
+    const rec: string[] = [];
+    const merges: { pr: number; head: string; before: string[] }[] = [];
+    const heldWindows: { status: string; hold: unknown; ran: number }[] = [];
+    const p = new PipelinePriority();
+    let origin = "";
+    let merged12 = false;
+    let merged9 = false;
+    let window = false;
+    let ordinary: Awaited<ReturnType<typeof step>> | null = null;
+    const specText = spec.replace("Parent: docs/top.md", `Parent: ${PARENT}`).replace("- `schemas/thing.json`", `- \`${FILE}\``);
+    const a = await driverSetup(
+      () => ({
+        spec: [(r: StageRun) => {
+          commitIn(r.worktree, { [SPEC]: specText, [PARENT]: parentAfter }, "spec");
+          git(r.worktree, "push", "-q", "-u", "origin", "spec-7");
+          return { verdict: "revised", spec_path: SPEC, pr_number: 12, head_sha: git(r.worktree, "rev-parse", "HEAD").trim() };
+        }],
+        plan: [{ verdict: "ready", domain: "backend", tasks: [{ id: "T1", description: "d", files: [FILE] }] }],
+        implement: [(r: StageRun) => {
+          commitIn(r.worktree, { [FILE]: "work\n" }, "work");
+          git(r.worktree, "push", "-q", "-u", "origin", "issue-7");
+          return impl(git(r.worktree, "rev-parse", "HEAD").trim());
+        }],
+        review: [approve, approve, approve, approve],
+      }),
+      (sha) => {
+        const pr = (n: number, ref: string, isMerged: () => boolean) => ({
+          method: "GET" as const, path: new RegExp(`^/repos/o/r/pulls/${n}$`),
+          reply: () => ({ body: { number: n, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref, sha: git(origin, "rev-parse", ref).trim() }, html_url: "u", body: "", mergeable: true, mergeable_state: "blocked", merged: isMerged(), state: isMerged() ? "closed" : "open" } }),
+        });
+        return [
+          pr(12, "spec-7", () => merged12), pr(9, "issue-7", () => merged9),
+          { method: "PUT" as const, path: /^\/repos\/o\/r\/pulls\/12\/merge$/, reply: () => { merges.push({ pr: 12, head: git(origin, "rev-parse", "spec-7").trim(), before: [...rec] }); git(origin, "update-ref", "refs/heads/main", git(origin, "rev-parse", "spec-7").trim()); merged12 = true; return { body: { merged: true, message: "ok" } }; } },
+          { method: "PUT" as const, path: /^\/repos\/o\/r\/pulls\/9\/merge$/, reply: () => { merges.push({ pr: 9, head: git(origin, "rev-parse", "issue-7").trim(), before: [...rec] }); merged9 = true; return { body: { merged: true, message: "ok" } }; } },
+          // the issue's Spec: line exists from the start but the spec file is not on main
+          ...ghRoutes(sha),
+        ];
+      },
+      (pair) => { origin = pair.origin; },
+      { "a.txt": "a\n", [PARENT]: parentBefore },
+    );
+    const b = await driverSetup(() => ({ plan: [plan] }));
+    b.claim.state = { ...b.claim.state, stage: "plan" };
+    a.claim.state = initialChainState(7, `${SPEC} not found on main`);
+    const claims = [{ issue: 7, started_at: "2026-10-01T00:00:00Z", state: { stage: "spec" } }, { issue: 8, started_at: "2026-10-01T01:00:00Z", state: { stage: "plan" } }] as never[];
+    p.observe({ ok: true, labelled: new Set(stopperLabelled ? [7] : []) }, claims);
+
+    const label = (who: string, adapter: { buildCommand: (r: StageRun) => unknown }, last: { v: string }) => {
+      const build = adapter.buildCommand.bind(adapter);
+      adapter.buildCommand = (r: StageRun) => { last.v = `${who}:${r.stage}${r.profile?.name === "security" ? ":security" : ""}`; return build(r); };
+    };
+    const lastA = { v: "" };
+    const lastB = { v: "" };
+    label("stopper", a.adapter, lastA);
+    label("ordinary", b.adapter, lastB);
+    const tap = (base: ReturnType<typeof asOrdinary> | PipelinePriority, last: { v: string }) => ({
+      mustHold: (i: number | null) => base.mustHold(i), stoppersFor: (i: number | null) => base.stoppersFor(i), markReady: (i: number) => base.markReady(i),
+      markNotReady: (i: number) => base.markNotReady(i), settleNotStarted: (i: number) => base.settleNotStarted(i), childExited: (i: number) => base.childExited(i),
+      beginLaunch: (i: number | null) => { const g = base.beginLaunch(i); return { started: () => { rec.push(last.v); g.started(); }, notStarted: () => g.notStarted() }; },
+    });
+    a.deps.priority = tap(p, lastA) as never;
+    b.deps.priority = tap(asOrdinary(p), lastB) as never;
+    // Each normal review's child has ended once the security review's preparation begins: the ordinary drive reaches its
+    // next invocation boundary inside that window, and the stopper's preparation stays slow until it has been answered.
+    const baseFree = a.deps.freeSpace!;
+    a.deps.freeSpace = async (path: string) => {
+      if (window) {
+        window = false;
+        const ranBefore = b.adapter.ran.length;
+        ordinary = await step(b.deps, (ordinary?.claim ?? b.claim) as never);
+        heldWindows.push({ status: ordinary.status, hold: ordinary.claim.priority_hold, ran: b.adapter.ran.length - ranBefore });
+        rec.push(`ordinary-step:${ordinary.status}`);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return baseFree(path);
+    };
+    const judge = a.adapter.judge.bind(a.adapter);
+    a.adapter.judge = (...args: Parameters<typeof judge>) => { if (lastA.v === "stopper:review") window = true; return judge(...args); };
+    return { a, b, p, rec, merges, heldWindows, ordinary: () => ordinary, origin: () => origin };
+  };
+
+  it("serves the stopper's four reviews and both merges before any ordinary launch, holding the ordinary drive in each security window", async () => {
+    const w = await world(true);
+    const final = await driveChain(w.a.deps, w.a.claim, () => false);
+    expect(final.state.stage).toBe("done");
+    // four distinct acknowledged review invocations, in order, around the spec and issue tracks
+    expect(w.rec.filter((r) => r.startsWith("stopper:"))).toEqual([
+      "stopper:spec", "stopper:review", "stopper:review:security", "stopper:plan", "stopper:implement", "stopper:review", "stopper:review:security",
+    ]);
+    // each pair approved before its own merge: the merge of the spec PR follows exactly its pair, the issue PR's follows the second pair
+    expect(w.merges.map((m) => m.pr)).toEqual([12, 9]);
+    const stopperOnly = (r: string[]) => r.filter((x) => x.startsWith("stopper:"));
+    expect(stopperOnly(w.merges[0].before)).toEqual(["stopper:spec", "stopper:review", "stopper:review:security"]);
+    expect(stopperOnly(w.merges[1].before).slice(3)).toEqual(["stopper:plan", "stopper:implement", "stopper:review", "stopper:review:security"]);
+    expect(w.merges[0].head).toBe(git(w.origin(), "rev-parse", "spec-7").trim());
+    // the ordinary drive was held in both windows: no run, a launch-order hold, nothing spawned
+    expect(w.heldWindows).toHaveLength(2);
+    for (const h of w.heldWindows) expect(h).toMatchObject({ status: "waiting", hold: expect.objectContaining({ reason: "launch-order" }), ran: 0 });
+    expect(w.b.adapter.ran).toEqual([]);
+    expect(w.rec.filter((r) => r.startsWith("ordinary:"))).toEqual([]);
+    // the episode over, the held ordinary stage launches once
+    w.p.observe({ ok: true, labelled: new Set() }, []);
+    const next = await step(w.b.deps, w.ordinary()!.claim as never);
+    expect(w.b.adapter.ran).toHaveLength(1);
+    expect(next.claim.priority_hold).toBeUndefined();
+    expect(w.rec.at(-1)).toBe("ordinary:plan");
+  }, 180_000);
+
+  it("ordinary control: with no label the ordinary drive launches in the first security window", async () => {
+    const w = await world(false);
+    const final = await driveChain(w.a.deps, w.a.claim, () => false);
+    expect(final.state.stage).toBe("done");
+    expect(w.heldWindows[0]).toMatchObject({ ran: 1 });
+    expect(w.rec.indexOf("ordinary:plan")).toBeGreaterThan(w.rec.indexOf("stopper:review"));
+    expect(w.rec.indexOf("ordinary:plan")).toBeLessThan(w.rec.indexOf("stopper:review:security"));
+  }, 180_000);
+});
