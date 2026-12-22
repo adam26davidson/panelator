@@ -511,6 +511,73 @@ describe("driver: quota (spec 013)", () => {
       expect(r.claim.state.stage).toBe("implement");
     }, 60_000);
 
+    it("holds the runner's fresh run after a failed resume before its directory, and starts it exactly once after a restart, never the resume again (spec 370 AC-6, AC-8)", async () => {
+      const w = await world({ "claude-fable-5-2": [plan, plan] }, "2026-10-29T07:11:00Z");
+      const empty = join(w.paths.root, "empty.jsonl");
+      writeFileSync(empty, "");
+      const build = w.adapter.buildCommand.bind(w.adapter);
+      w.adapter.buildCommand = (run) => {
+        const cmd = build(run);
+        if (run.resume) { cmd.argv[2] = empty; cmd.argv[4] = "1"; }
+        return cmd;
+      };
+      let holding = true;
+      w.deps.priority = {
+        mustHold: () => (w.adapter.ran.length >= 1 && holding ? "launch-order" : null), beginLaunch: () => ({ started() {}, notStarted() {} }), childExited() {}, stoppersFor: () => [],
+        markReady() {}, markNotReady() {}, settleNotStarted() {},
+      };
+      const c = at(w.claim, { stage: "plan", resumeSession: cutSession(w.claim.worktree) });
+      await writeClaim(w.paths, c);
+      const r1 = await step(w.deps, c);
+      expect(r1.status).toBe("waiting");
+      expect(w.adapter.resumes).toEqual(["cut-session"]);
+      const planDirs = () => readdirSync(w.paths.runs).filter((d) => d.startsWith("7-plan-")).sort();
+      expect(planDirs().some((d) => d.endsWith("-fresh"))).toBe(false);
+      expect(r1.claim.state.stage).toBe("plan");
+      expect(r1.claim.pending_invocation).toMatchObject({ kind: "fresh-after-resume", stage: "plan" });
+      // a restart: the claim on disk carries the owed fresh invocation
+      const disk = (await readClaim(w.paths, 7))!;
+      expect(disk.pending_invocation?.kind).toBe("fresh-after-resume");
+      holding = false;
+      const r2 = await step(w.deps, disk);
+      expect(w.adapter.resumes).toEqual(["cut-session", undefined]);
+      expect(planDirs().filter((d) => d.endsWith("-fresh"))).toHaveLength(1);
+      expect(r2.claim.state.stage).toBe("implement");
+      expect(r2.claim.pending_invocation).toBeUndefined();
+      expect(r2.claim.priority_hold).toBeUndefined();
+    }, 60_000);
+
+    it("a hold on the stopper's reserved headroom ends before the reset when the stopper's stage completes, with no deferral and no quota event (spec 370 AC-5, AC-6, AC-8)", async () => {
+      const FM = "claude-fable-5-2";
+      const w = await world({ [FM]: [plan] }, "2026-10-29T06:14:39Z");
+      const hit = { kind: "hit", window_start: "2026-10-24T00:00:00Z", window_end: "2026-10-24T05:00:00Z", observed_at: "2026-10-24T04:00:00Z", spent_usd: 40, model_spend_usd: { [FM]: 40 }, run_id: "h0" };
+      writeFileSync(w.paths.quota, JSON.stringify({
+        capacity: [hit], capacity_rule: 3, seeded: true, limits: {}, backoff: {}, in_flight: {},
+        costs: { [`plan|${FM}`]: [8], [`implement|claude-sonnet-5-5`]: [12], [`review|claude-opus-5-5`]: [4] },
+        window: { start: "2026-10-29T02:00:00.000Z", end: "2026-10-29T07:00:00.000Z", sampled: false, spent_usd: 14, model_spend_usd: { [FM]: 14 } },
+      }));
+      const stopperAt = (stage: string) => writeClaim(w.paths, { issue: 884, state: { ...initialChainState(884), stage: stage as never, track: "issue", sensitive: true }, worktree: "/w", started_at: "2026-10-29T01:00:00Z", last_activity_at: "2026-10-29T01:00:00Z", run_id: null });
+      await stopperAt("implement");
+      w.deps.priority = { mustHold: () => null, beginLaunch: () => ({ started() {}, notStarted() {} }), childExited() {}, stoppersFor: () => [884], markReady() {}, markNotReady() {}, settleNotStarted() {} };
+      const c = at(w.claim, { stage: "plan" });
+      await writeClaim(w.paths, c);
+      // 14 spent + 8 candidate + 20 for the stopper's implement and two reviews: 42 > 40
+      const r1 = await step(w.deps, c);
+      expect(r1.status).toBe("waiting");
+      expect(w.adapter.ran).toEqual([]);
+      expect(r1.claim.priority_hold).toMatchObject({ reason: "reserved-headroom" });
+      expect(r1.claim.state.stage).toBe("plan");
+      expect(w.logs.find((l) => l.kind === "priority-reserved-headroom")).toMatchObject({ capacity: 40, reserved: 20, estimate: 8, spent: 14 });
+      expect(w.logs.some((l) => l.kind === "quota-defer" || l.kind === "quota-wait")).toBe(false);
+      expect(quotaEvents(w.paths).filter((e) => e.kind === "quota.deferred" || e.kind === "quota.limit")).toEqual([]);
+      // the stopper's stage completes (its chain is at verify: no agent cost remains): the same candidate runs, before the window's reset
+      await stopperAt("verify");
+      const r2 = await step(w.deps, r1.claim);
+      expect(w.adapter.ran).toEqual([`plan:${FM}`]);
+      expect(r2.claim.state.stage).toBe("implement");
+      expect(r2.claim.priority_hold).toBeUndefined();
+    }, 60_000);
+
     it("leaves no in-flight entry when the step throws after the launch decision (AC-1)", async () => {
       const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
       w.deps.freeSpace = async () => ({ bytes: 1, inodes: null });
