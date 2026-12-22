@@ -110,3 +110,4 @@ dropped. Section 2, 4 and 6 text moved with the criteria it served.
 - `specs/026-event-store/spec.md`
 - `specs/027-metrics/spec.md`
 - `specs/028-reflection-agents/spec.md`
+- `specs/372-maintainer-contacts-per-week/spec.md` (issue #1494; an additional autonomy metric counts non-log maintainer contact events, with weekly label counts for charter reflection's contact-automation assessment)

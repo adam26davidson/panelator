@@ -92,7 +92,7 @@ terms are used below:
 - An **abandonment** is an `issue.released` event whose `reason` is
   `abandoned`.
 
-- AC-1. **The two definitions ship, replace the old ones and run beside
+- AC-1. Amended by [372-maintainer-contacts-per-week](../372-maintainer-contacts-per-week/spec.md) AC-1: the additional contact metric increases the registry total and report-size assertions to twenty-six without changing the twenty merge-reading definitions. **The two definitions ship, replace the old ones and run beside
   them.** `agents/metrics/final_chain_hours.yaml` and
   `agents/metrics/eligible_to_final_chain_days.yaml` exist, each with
   `goal: speed`, `direction: lower`, `introduced` set to the date (UTC) of the
