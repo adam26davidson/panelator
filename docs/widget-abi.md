@@ -1,6 +1,6 @@
 # Widget ABI
 
-Version 0.2 (draft). This is the contract between a widget module and a host. A host (the
+Version 0.3 (draft). This is the contract between a widget module and a host. A host (the
 board's runtime, the browser engine, the Rust test host) and an SDK are written from this
 document and tested against the conformance suite in `sdk/conformance/`. The shape and its
 reasons are in [ADR 0017](decisions/0017-widget-abi-v0-shape.md),
@@ -15,25 +15,27 @@ is on integers; integer division rounds toward zero.
 
 ## Version
 
-The ABI version is `major.minor`; this document is **0.2**. A change that makes a conforming
+The ABI version is `major.minor`; this document is **0.3**. A change that makes a conforming
 module or host stop conforming bumps the major (product spec 3.4); an addition bumps the minor.
 A module states the version it was built for through the export `pn_abi_version` as
-`(major << 16) | minor`; for 0.1 that is `0x00000001` and for 0.2 `0x00000002`. Version 0.2 adds
-two host fonts (3 and 4), the layer's content and the host's scroll and fade of it; everything
-else is as in 0.1.
+`(major << 16) | minor`; for 0.1 that is `0x00000001`, for 0.2 `0x00000002` and for 0.3 `0x00000003`. Version 0.2 adds
+two host fonts (3 and 4), the layer's content and the host's scroll and fade of it. Version 0.3 adds
+the placement's key-value store and the log; everything else is as in 0.2.
 
 A host loads a module only when the module's major equals the host's and the module's minor is
 not greater than the host's. Otherwise the load fails with an error naming both versions, and no
 export other than the four declarations (see Exports) has been called. How long a previous major
-stays supported is not part of 0.2.
+stays supported is not part of 0.3.
 
 **A module is served the version it states.** The last column of the import table, `Since`, is the
-minor in which a function was added. A host of 0.2 that loads a module stating 0.1 and importing a
-function whose `Since` is 0.2 fails the load after the declarations and before `pn_init`, with an
-error that names the function, the version the module states and the version the function is since.
-A module that states 0.1 is otherwise run as before: fonts 3 and 4 are unknown to it, so for them
-`draw_text` draws nothing and returns -1, `text_width` returns -1 and `font_height` returns -1,
-exactly as for any unknown font id. A module that states 0.2 may use everything.
+minor in which a function was added. A host of 0.3 that loads a module stating 0.1 or 0.2 and
+importing a function whose `Since` is later than the version the module states fails the load after
+the declarations and before `pn_init`, with an error that names the function, the version the
+module states and the version the function is since (for example `kv_get`, a module that states
+0.2, and 0.3). The same holds for any two minors. A module that states 0.1 is otherwise run as
+before: fonts 3 and 4 are unknown to it, so for them `draw_text` draws nothing and returns -1,
+`text_width` returns -1 and `font_height` returns -1, exactly as for any unknown font id. A module
+that states 0.3 may use everything.
 
 ## Module form and limits
 
@@ -118,21 +120,27 @@ module's memory.
 | `panelator` | `layer_content` | `width: i32, height: i32` | `i32` | give the layer a content of that size, returns 0, or -1 | 0.2 |
 | `panelator` | `layer_scroll` | `vx: i32, vy: i32` | | scroll the content, in pixels a second | 0.2 |
 | `panelator` | `layer_fade` | `level: i32, ticks: i32` | | fade the layer to a level over a number of ticks | 0.2 |
+| `panelator` | `kv_get` | `key_ptr: i32, key_len: i32, ptr: i32, cap: i32` | `i32` | copy a value of the placement's store, returns its length, -1 or -2 | 0.3 |
+| `panelator` | `kv_set` | `key_ptr: i32, key_len: i32, ptr: i32, len: i32` | `i32` | set a value of the store, returns 0 or -2, -3, -4 | 0.3 |
+| `panelator` | `kv_delete` | `key_ptr: i32, key_len: i32` | `i32` | remove an entry of the store, returns 0, -1 or -2 | 0.3 |
+| `panelator` | `log` | `level: i32, ptr: i32, len: i32` | `i32` | write one line to the log, returns 0 or -1, -2, -3 | 0.3 |
 
 A string or buffer argument is a pointer `ptr`, read as an unsigned 32-bit number, and a count `n`
-of bytes (`len`, `name_len` or `cap`). `size` is the length in bytes of the module's memory at the
+of bytes (`len`, `name_len`, `key_len` or `cap`). `size` is the length in bytes of the module's memory at the
 time of the call, so after any `memory.grow` before it. The range lies inside the module's memory
 when `n >= 0` and `ptr + n <= size`, the sum taken without wrapping. Otherwise the call is a trap:
 it does not return and the placement's run ends in an error. Therefore:
 
-- a negative `len` or `name_len` (`draw_text`, `text_width`, `draw_image`) is a trap;
+- a negative `len`, `name_len` or `key_len` (`draw_text`, `text_width`, `draw_image`, `kv_get`,
+  `kv_set`, `kv_delete`, `log`) is a trap, and so is a negative `cap` of `kv_get`;
 - an empty range (`n == 0`) lies inside the memory when `ptr <= size` and is a trap when
   `ptr > size`, which is WebAssembly's own rule for `memory.copy` and `memory.fill`;
 - the check comes before everything else the import does: a call whose range is outside the memory
   traps whatever its other arguments are (an unknown font, a missing asset, a frame that does not
   exist) and draws nothing.
 
-The one exception is a negative `cap` of `config_read`, which names no buffer (see "Config").
+The one exception is a negative `cap` of `config_read`, which names no buffer (see "Config"); a
+negative `cap` of `kv_get` is a trap. The rule is called *the range rule* in the next two sections.
 
 ## The layer and the drawing rules
 
@@ -384,6 +392,90 @@ a scene with a config deeper than 64 refuses the scene before it calls any of it
 the placement and its config, the depth rule and the bound 64. It does not truncate the config and
 accepts no larger limit of its own. A config of depth 64 is accepted, subject to the other limits.
 
+## The key-value store
+
+*Version 0.3.* The functions `kv_get`, `kv_set` and `kv_delete` have `Since` 0.3.
+
+A *store* is a set of entries, each a key and a value, with no order. The caps are part of the ABI:
+
+| Cap | Value |
+|---|---|
+| a key | 1 to 32 bytes, each from `0x21` to `0x7E` (printable ASCII without the space) |
+| a value | 0 to 1024 bytes, any bytes |
+| a store's entries | at most 64 |
+| a store's size | at most 4096 bytes, the sum over its entries of the key's length plus the value's length |
+
+A key that breaks its rule is *not valid*. The range rule holds for every pointer and count of
+the three functions, and is checked before everything else.
+
+**`kv_get(key_ptr, key_len, ptr, cap)`.** The range rule holds for both ranges, the key's and the
+buffer's (`ptr`, `cap`), the whole buffer and not only the bytes copied; a negative `cap` is a
+trap, unlike `config_read`'s. Then: given a key that is not valid, it returns -2. Given a key with
+no entry, it returns -1. Otherwise it copies the value's first `min(cap, length)` bytes to `ptr`
+and returns the value's whole length, so a module learns a length with `cap` 0 and sees that a
+buffer was too small. Given a value `panelator` and `cap` 4, it returns 9 and the buffer holds
+`pane`.
+
+**`kv_set(key_ptr, key_len, ptr, len)`.** The range rule holds for both ranges. Then, in this
+order: given a key that is not valid, it returns -2; given `len` over 1024, -3; given a set after
+which the store would have more than 64 entries or more than 4096 bytes, counted with the key's
+earlier entry taken out, -4. Otherwise the entry of that key has the value, and it returns 0. A
+set that does not return 0 changes nothing: an earlier value of the key stays. Given a store of
+exactly 4096 bytes, a set that replaces a value with one of the same length returns 0, and one a
+byte longer returns -4. A value of 0 bytes is a value: its entry exists.
+
+**`kv_delete(key_ptr, key_len)`.** The range rule holds. Given a key that is not valid, it returns
+-2; given a key with no entry, -1; otherwise the entry is removed, its bytes and its place in the
+count are free at once, and it returns 0.
+
+**Whose store it is and how long it lasts.**
+
+- A store belongs to one placement and its widget. No call reaches another placement's store:
+  given two placements of one module, when the first sets a key, the second's `kv_get` of it
+  returns -1.
+- A set or delete that returned 0 holds for every later call of the placement at once. No store
+  call waits for a device's flash: a call's cost is bounded by the bytes of one key and one value.
+- The store survives a restart. A host keeps every set and delete that returned 0 across a
+  restart it carries out itself (an update, a reset it was asked for), and across a loss of power
+  or a crash that comes 60 seconds or more after the call. After an earlier loss the store is the
+  store as it was after one of the placement's calls, none older than the last one made 60
+  seconds or more before the loss: whole values only, never part of one, and never a value the
+  widget did not set. A host may keep values sooner.
+- The store is removed with the placement: when the placement is removed, or is given another
+  widget, the host removes its store, and a placement made later under the same name starts empty.
+  A change of the placement's config, size or position keeps it. What names a placement is the
+  host's: on a device, the screen and the placement's `id` of the screen config.
+- A placement whose store is empty, and a module that never calls the three functions, cost a host
+  nothing it must keep.
+
+## The log
+
+*Version 0.3.* The function `log` has `Since` 0.3.
+
+**`log(level, ptr, len)`: one line with a level.** `level` is 0 `debug`, 1 `info`, 2 `warn` or 3
+`error`. The text is at most 256 bytes of well-formed UTF-8 (as defined under "Fonts and text").
+The range rule holds for the text. Then, in this order: given another level, it returns -2; given
+`len` over 256, or text that is not well-formed, -3; given an allowance of 0 (below), -1.
+Otherwise the host takes the line and returns 0. In the line the host takes, each byte from `0x00`
+to `0x1F` and each `0x7F` is a space (`0x20`), so a line is one line; nothing else is changed, and
+an empty text is a line. A host cuts nothing: a text over 256 bytes is refused, and the SDK does
+the cutting. A return of 0 says the host took the line, not that anyone will read it: what a host
+does with a line it took (a board sends it when it is online and may drop it when it is not) is the
+host's.
+
+**The rate.** Each placement has an allowance of its own, 16 at first, the number of lines of one
+`widget_logs` message. A line that returns 0 takes 1 from it; a call that returns -1, -2 or -3
+takes nothing. At every tick `t > 0` that is a multiple of 60, before the tick's updates, an
+allowance below 16 gains 1. So a placement can write 16 lines at once and one line a second for as
+long as it likes, and what it writes takes nothing from another placement. Given a module at 60 Hz
+that calls `log` four times in every update and never in `pn_init`, the lines taken and the calls
+that returned -1, counted after the update of the tick, are:
+
+| Tick | 0 | 3 | 4 | 59 | 60 | 61 | 600 |
+|---|---|---|---|---|---|---|---|
+| taken | 4 | 16 | 16 | 16 | 17 | 17 | 26 |
+| returned -1 | 0 | 0 | 4 | 224 | 227 | 231 | 2378 |
+
 ## Time, timezone and random
 
 `time_unix_ms` is the current time in milliseconds since the Unix epoch, UTC.
@@ -422,13 +514,17 @@ what a board does on an overrun is a later part of the ABI.)
 ## The manifest
 
 A widget's manifest is a JSON file in the format of `schemas/product/widget-manifest.schema.json`,
-kept beside the module (the built-in clock's is `widgets/clock/manifest.json`). A host of 0.1 does
-not read it.
+kept beside the module (the built-in clock's is `widgets/clock/manifest.json`). No host reads it:
+the caps of the store and the log are the ABI's whatever a widget declared.
 
 A module and its manifest agree: the manifest's `abi` is the version `pn_abi_version` states
 (`major.minor`), its `update_hz` is `pn_update_hz`, and its `size.default` is `pn_width` by
-`pn_height`, so the declared size is the manifest's default size. `panelator-test-host manifest
-<manifest.json> <module.wasm>` checks these three and nothing else.
+`pn_height`, so the declared size is the manifest's default size. The manifest's `storage_bytes`
+(product spec 10's storage use) is the most the widget says its store will hold, counted as "The
+key-value store" counts, and it is what the permission sheet of product spec 9.1 shows. It is 0
+exactly when the module imports none of `kv_get`, `kv_set` and `kv_delete`, and never over 4096.
+`panelator-test-host manifest <manifest.json> <module.wasm>` checks these three fields and
+`storage_bytes` against the cap and against the module's imports, and nothing else.
 
 A placement's layer may have any size the manifest's `size` allows, from `min` to `max` (for a
 widget that is not `resizable`, the default size only). The module learns it from `layer_width`
@@ -442,18 +538,32 @@ not fit as its default and never traps on a config.
 ## The conformance profile
 
 `sdk/conformance/` holds the scenes, fonts, assets and golden frames; its `README.md` says how a
-host uses them. A scene is a JSON file with: `abi` (`"0.1"` or `"0.2"`, the lowest version a host
+host uses them. A scene is a JSON file with: `abi` (`"0.1"`, `"0.2"` or `"0.3"`, the lowest version a host
 needs to run it; a host refuses a scene of a later version than its own, naming the field, and in
 the suite the value is the highest version its modules state); `panel` (`width`, `height`);
 `start_unix_ms`; `utc_offset_s`; `ticks`, the ascending list of ticks to capture; `assets` (each
 `name`, `file` relative to `sdk/conformance/assets/`, `width`, `height`, `frames`; the file's length
 is their product times 3); and `placements`, each with `module` (a module's name: the file `<name>.wasm`), `x`, `y`,
-`width`, `height`, `z`, `opacity`, `config` (a JSON object) and `seed` (a non-zero 32-bit number).
-A host rejects a scene with an unknown or missing field, naming it. It refuses a scene whose
+`width`, `height`, `z`, `opacity`, `config` (a JSON object), `seed` (a non-zero 32-bit number) and, in a scene whose `abi` is
+`"0.3"` only, `store`. A host rejects a scene with an unknown or missing field, naming it. It refuses a scene whose
 `panel`'s or whose placement's `width` or `height` is outside the ranges above (1 to 16384 for the
 panel, 1 to 4096 for a placement), naming the field, and a scene with a `config` that is not a
 config, naming the placement. It refuses a scene with an asset whose `width`, `height` or
 `frames` is outside the bounds of "Assets", naming the asset. A placement is given its `config` in the canonical form of "Config".
+
+In a scene whose `abi` is `"0.3"` every placement has the field `store`, a JSON object: each
+member's name is a key and its value a string whose UTF-8 bytes are the value. It is what the
+placement's store holds when `pn_init` is called, as an earlier run left it; `{}` is an empty
+store. In a scene of an earlier `abi` the field is unknown and the scene is rejected, as for any
+unknown field. A host refuses a scene whose `store` breaks a cap of "The key-value store", or has a
+member that is not a string, naming the placement.
+
+Running a scene also gives its *log*: the lines the host took, in the order it took them, each with
+the tick (0 for `pn_init`), the placement's index in the scene, the level's name and the text. For
+a scene whose `abi` is `"0.3"` the golden directory holds it beside the frames, as
+`golden/<scene>/log.json`: `{ "scene": "<name>", "lines": [{ "tick": 0, "placement": 0, "level":
+"info", "text": "..." }] }`. The test host writes and compares it for such scenes only. A host that
+cannot show its lines to a test compares the frames alone.
 
 Running a scene: every placement is loaded, given a layer of its `width` by `height`, and `pn_init`
 is called in scene order; then for each tick from 0 to the last captured one, the due updates run
@@ -467,23 +577,30 @@ for seed 3, 811107, 201886211 and 3025432647 (as `i32` they are the same bits).
 The suite's scenes are the four spike scenes `spike-clock`, `spike-scroll`, `spike-image` and
 `spike` (modules `spike-clock`, `spike-scroll` and `spike-image`), the four clock scenes
 `clock-default`, `clock-minimum`, `clock-formats` and `clock-zones` (module `clock`) and the three
-scenes of 0.2, `conf-fonts`, `conf-scroll` and `conf-fade` (modules `conf-text` and `conf-motion`,
-which are no product widgets): eleven in all. `conf-text` has rate 0 and draws the config's `text`
+scenes of 0.2, `conf-fonts`, `conf-scroll` and `conf-fade` (modules `conf-text` and `conf-motion`)
+and the three scenes of 0.3, `conf-store-full`, `conf-store-oversize` and `conf-log-flood` (modules
+`conf-store` and `conf-log`), the modules being no product widgets: fourteen in all. `conf-text` has rate 0 and draws the config's `text`
 in the font of id `font` at (0, 0), then a one-pixel line of the font's height at the returned
 advance. `conf-motion` has rate 1: in `pn_init` it sets the content size, draws the config's `text`
 in Unifont and a one-pixel border around the content, and asks for the config's scroll and fade;
 in the update at tick 60 it asks for the config's second scroll and fade, where given.
 `conf-fonts` shows four rows of text in fonts 3, 4 and 2; `conf-scroll` a line, a tall content and
-a layer-sized content moving; `conf-fade` fades over the image of `spike-image`. A host of 0.1 is
-not given a scene whose `abi` is `"0.2"`.
+a layer-sized content moving; `conf-fade` fades over the image of `spike-image`. `conf-store` has rate 0: in `pn_init` it carries out the config's `ops` (`set`, `get`, `delete`
+and `fill`) in order and draws each result as a decimal number in a grid, and after the result of
+a `get` that copied bytes, those bytes. `conf-log` has rate 60: with the config's `burst` it calls
+`log` that many times in every update and draws the lines taken and dropped; with `probe` it
+writes seven lines in `pn_init` and draws how many were taken. `conf-store-full` shows a full
+store, `conf-store-oversize` an oversized value and the keys that are not valid, and
+`conf-log-flood` a flood of log lines against the allowance. A host is not given a scene whose
+`abi` is later than its own version.
 
 A golden frame is a composed frame: `golden/<scene>/tick-<n>.png` (8-bit RGB PNG) and
 `golden/<scene>/frames.json` with the scene's name, the panel size and, per captured tick, the
 SHA-256 in hex of the frame's raw bytes (RGB, rows top to bottom). A host that cannot read PNG
 compares the hashes.
 
-## Not in 0.2
+## Not in 0.3
 
 Left to later versions of the ABI (product spec 3.2 and 3.3): data feeds and feed age, events,
-the key-value store, logging, uploaded fonts, easing, loops and transitions, the overrun and inactive-screen rules, ABI range enforcement and how long a previous major
+uploaded fonts, easing, loops and transitions, the overrun and inactive-screen rules, ABI range enforcement and how long a previous major
 is supported.
