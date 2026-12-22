@@ -15,6 +15,7 @@ import { ackRecorder, barriers, schedulerDepsOver, type PriorityHooks } from "./
 import { issue, routes, setup, settled, waitFor, claimedPayloads, ME, BOT_LOGIN, comment, pausedState, record, type Drive } from "./helpers/loop-harness.ts";
 import { pageLink, type Route } from "./helpers/mock-github.ts";
 import { Scheduler } from "../src/service/loop.ts";
+import { openIndex } from "../src/events/index.ts";
 
 const STOP = "stops-pipeline";
 /** One step of the real driver per claim: the plan run and its transition. */
@@ -527,6 +528,9 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
       return build(r);
     };
     const deps = schedulerDepsOver(a.deps, a.pair, a.paths, 3);
+    let built0 = 0;
+    const build2 = a.adapter.buildCommand.bind(a.adapter);
+    a.adapter.buildCommand = (r: StageRun) => { if (r.issue === 0) built0++; return build2(r); };
     // standing: an event-subscribing agent with a pending event, due now
     const { loadRegistry } = await import("../src/standing/registry.ts");
     const { EVENT_NAMES } = await import("../src/standing/events.ts");
@@ -543,7 +547,9 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
     const filer0 = (await readAgentState(a.paths, "findings-filer"))!;
     await writeAgentState(a.paths, "findings-filer", { ...filer0, next_run: new Date(Date.now() + 86_400_000).toISOString(), pending_events: [{ event: "capability_answered", payload: {}, at: new Date().toISOString() }] });
     const standingRuns: string[] = [];
-    deps.runStanding = async (_d, def) => { standingRuns.push(def.name); };
+    // The REAL standing runner: the Scheduler's own grant reaches runStandingAgent, whose recheck, hold path and record handling run.
+    const { runStandingAgent } = await import("../src/standing/run.ts");
+    deps.runStanding = async (d, def, st) => { standingRuns.push(def.name); try { await runStandingAgent(d, def, st); } catch { /* a scripted adapter has no filer result; the runner's own failure path is under test elsewhere */ } };
     // the ordinary pre-existing chain and the answered paused issue
     const wt8 = await ensureWorktree(a.pair.repo, a.pair.worktrees, 8);
     await writeClaim(a.paths, { issue: 8, state: { ...initialChainState(8), stage: "plan" }, worktree: wt8.path, started_at: "2026-10-01T01:00:00Z", last_activity_at: new Date().toISOString(), run_id: null });
@@ -553,7 +559,8 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
     // the stopper starts from a missing spec
     await writeClaim(a.paths, { ...a.claim, state: initialChainState(7, `${SPEC} not found on main`), started_at: "2026-10-01T00:00:00Z" });
 
-    const windows: { claims: number[]; held8: unknown; acksAt: number; standing: number; filerEvents: number; claimed20: number }[] = [];
+    const windows: { claims: number[]; held8: unknown; acksAt: number; standing: number; filerEvents: number; claimed20: number; ordinaryDriveAcks?: number; ordinaryBuilt?: boolean; recheck?: { before: unknown; after: unknown } }[] = [];
+    let schedD: Parameters<NonNullable<Drive>>[0] | undefined;
     let s!: Scheduler;
     let inWindow = false;
     let armed = false;
@@ -568,7 +575,22 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
         // control: with no label the same tick launches the competitors inside the barrier
         else await waitFor({ "the competitors launched": () => acks.some((x) => x.issue === 8) && standingRuns.length > 0 });
         await new Promise((r) => setImmediate(r));
-        windows.push({
+        let ordinaryDriveAcks: number | undefined, ordinaryBuilt: boolean | undefined, recheck: { before: unknown; after: unknown } | undefined;
+        if (stopperLabelled && schedD) {
+          // An ordinary drive, the real driver with the production coordinator, reaches its next invocation boundary inside the window.
+          const c8 = (await claimsNow(a.paths)).find((c) => c.issue === 8)!;
+          const ackBefore = acks.filter((x) => x.issue === 8).length;
+          let n = 0;
+          await driveChain(withAcks(schedD, 8), c8, () => n++ >= 1);
+          ordinaryDriveAcks = acks.filter((x) => x.issue === 8).length - ackBefore;
+          ordinaryBuilt = lastBuilt.has(8);
+          // The standing runner's own recheck, with the Scheduler's coordinator: a stopper claimed after the tick-level grant holds the run before anything is written.
+          const def = deps.registry!["findings-filer"];
+          const before = (await readAgentState(a.paths, "findings-filer"))!;
+          await runStandingAgent({ ...deps, parameters: deps.parameters!, pipelinePriority: s.priority } as never, def, before);
+          recheck = { before, after: (await readAgentState(a.paths, "findings-filer"))! };
+        }
+        windows.push({ ordinaryDriveAcks, ordinaryBuilt, recheck,
           claims: (await claimsNow(a.paths)).map((c) => c.issue).sort(), held8: (await claimsNow(a.paths)).find((c) => c.issue === 8)?.priority_hold,
           acksAt: acks.filter((x) => x.issue !== 7).length, standing: standingRuns.length,
           filerEvents: (await readAgentState(a.paths, "findings-filer"))!.pending_events.length, claimed20: claimedPayloads(a.paths, 20).length,
@@ -584,8 +606,8 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
       const priority = d.priority && ackRecorder(d.priority, () => "", () => { const l = lastBuilt.get(issueNo); if (l) acks.push({ ...l }); });
       return { ...d, ...(priority ? { priority: priority as never } : {}) };
     }
-    s = new Scheduler(deps, { driveChain: async (d, claim, stop) => (claim.issue === 7 ? driveChain(withAcks(d, 7), claim, stop) : stoppedAfterOne(d, claim)) });
-    return { a, s, deps, acks, merges, windows, standingRuns, list, origin: () => origin, readState: () => readAgentState(a.paths, "findings-filer"), inWindow: () => inWindow };
+    s = new Scheduler(deps, { driveChain: async (d, claim, stop) => { schedD = d; return claim.issue === 7 ? driveChain(withAcks(d, 7), claim, stop) : stoppedAfterOne(d, claim); } });
+    return { a, s, deps, acks, merges, windows, standingRuns, built0: () => built0, list, origin: () => origin, readState: () => readAgentState(a.paths, "findings-filer"), inWindow: () => inWindow };
   };
 
   it("serves the stopper's two review pairs and both merges before any competitor, then lets the held work and a new claim go", async () => {
@@ -610,6 +632,12 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
       expect(win.standing).toBe(0);
       expect(win.filerEvents).toBe(1);
       expect(win.claimed20).toBe(0);
+      // the ordinary drive reached its launch boundary and was held by the coordinator: no child, no acknowledgement
+      expect(win.ordinaryDriveAcks).toBe(0);
+      expect(win.ordinaryBuilt).toBe(false);
+      // the real standing runner's recheck returned before writing: its record is exactly as it was (events, schedule, counters, no running mark)
+      expect(win.recheck!.after).toEqual(win.recheck!.before);
+      expect((win.recheck!.after as { running?: unknown }).running).toBeUndefined();
       expect(win.claims).not.toContain(20);
     }
     expect((await claimsNow(w.a.paths)).map((c) => c.issue)).not.toContain(20);
@@ -619,6 +647,8 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
       await settled(w.s);
     }
     expect(w.standingRuns).toContain("findings-filer");
+    // the real runner went on to launch it: it consumed the retained work and built a command for the agent (issue 0)
+    expect(w.built0()).toBeGreaterThan(0);
     expect(w.acks.some((x) => x.issue === 8)).toBe(true);
     expect(claimedPayloads(w.a.paths, 20).length).toBeGreaterThan(0);
   }, 240_000);
@@ -641,6 +671,7 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
 // claims, usage and labels lets the stopper's child spawn, and the fresh child is acknowledged exactly once.
 describe("a held runner-owned fresh fallback survives a Scheduler restart (spec 370 AC-8 I-3; Scheduler-wired)", () => {
   const BASE = ["validated", "in-progress", "class:product"];
+  const ANSWER = "Use the file store.";
   it("persists the fresh invocation, never resumes or judges the predecessor again, and starts the fresh child once", async () => {
     const { readdirSync, writeFileSync, readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
@@ -674,14 +705,20 @@ describe("a held runner-owned fresh fallback survives a Scheduler restart (spec 
     let calls8 = 0; // reads of host space for issue 8 after its first child ended: the preparation of its next launch
     let ended8 = false;
     let restarted = false;
+    let abortOld!: (e: Error) => void;
+    const parked = new Promise<never>((_, rej) => { abortOld = rej; });
+    parked.catch(() => {});
+    const judged: string[] = [];
+    const judge = adapter.judge.bind(adapter);
+    adapter.judge = (...args: Parameters<typeof judge>) => { judged.push("j"); return judge(...args); };
     h.deps.freeSpace = async (path: string) => {
-      if (ended8 && !restarted && !/issue-7/.test(path)) { calls8++; await new Promise(() => {}); } // the first process dies here
+      if (ended8 && !restarted && !/issue-7/.test(path)) { calls8++; await parked; } // the first process's stopper preparation waits here until it is quiesced
       if (restarted && /issue-8/.test(path)) { calls8++; await gate.wait(8); }
       return { bytes: 20 * 2 ** 30, inodes: 1e6 };
     };
     for (const n of [7, 8]) {
       const wt = await ensureWorktree(h.pair.repo, h.pair.worktrees, n);
-      await writeClaim(h.paths, { issue: n, state: { ...initialChainState(n), stage: "plan", ...(n === 7 ? { resumeSession: { harness: "fake", model: "claude-fable-5-2", session_id: "cut-session", worktree: wt.path, cut_run_id: "7-plan-1-20261029T025853" } } : {}) } as never, worktree: wt.path, started_at: `2026-10-12T1${n === 8 ? 0 : 1}:00:00Z`, last_activity_at: h.deps.now().toISOString(), run_id: null });
+      await writeClaim(h.paths, { issue: n, state: { ...initialChainState(n), stage: "plan", ...(n === 7 ? { answer: ANSWER, resumeSession: { harness: "fake", model: "claude-fable-5-2", session_id: "cut-session", worktree: wt.path, cut_run_id: "7-plan-1-20261029T025853" } } : {}) } as never, worktree: wt.path, started_at: `2026-10-12T1${n === 8 ? 0 : 1}:00:00Z`, last_activity_at: h.deps.now().toISOString(), run_id: null });
     }
     const ackOf = (n: number) => acks.filter((a) => a.startsWith(`${n}:`));
     const planRuns = () => readdirSync(h.paths.runs).filter((d) => d.startsWith("7-plan-")).sort();
@@ -702,8 +739,24 @@ describe("a held runner-owned fresh fallback survives a Scheduler restart (spec 
     expect(planRuns().some((d) => d.endsWith("-fresh"))).toBe(false); // held before its directory
     const failedResume = planRuns();
     expect(failedResume).toHaveLength(1);
+    // the failed resume's single usage record and outcome, as written, and its single judgement so far
+    const recordOf = (id: string) => ({ usage: readFileSync(join(h.paths.runs, id, "usage.json"), "utf8"), outcome: readFileSync(join(h.paths.runs, id, "outcome.json"), "utf8") });
+    const resumeRecords = recordOf(failedResume[0]);
+    const judgedBefore = judged.length;
+    const endedEvents = (id: string) => { const db = openIndex(h.paths, { readOnly: true }); try { return (db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'run.ended' AND run_id = ?").get(id) as { n: number }).n; } finally { db.close(); } };
+    expect(endedEvents(failedResume[0])).toBe(1);
     expect(ackOf(7)).toHaveLength(1);
-    // the first process is gone (its stopper drive never returns). A second Scheduler over the same state:
+    // Quiesce the first Scheduler: its parked stopper preparation fails (the process is gone), its drives end, nothing is left running.
+    // The persisted claims at the instant the process is gone: the stopper's claim is as the crash left it (its next launch unserved).
+    const atCrash8 = (await claimsNow(h.paths)).find((c) => c.issue === 8)!;
+    abortOld(new Error("old process gone"));
+    await settled(h.s);
+    // The dying process's own error handling moved the stopper's claim on; a crash would not have, so the claim file is the one at the crash.
+    await writeClaim(h.paths, atCrash8);
+    expect(ackOf(7)).toHaveLength(1); // quiescing started nothing
+    expect(planRuns().some((d) => d.endsWith("-fresh"))).toBe(false);
+    expect((await claimsNow(h.paths)).find((c) => c.issue === 7)?.pending_invocation).toMatchObject({ kind: "fresh-after-resume" }); // still persisted
+    // A second Scheduler over the same claims, usage and labels, with none of the first one's in-memory readiness or grants:
     steps = 1;
     restarted = true;
     calls8 = 0;
@@ -723,6 +776,21 @@ describe("a held runner-owned fresh fallback survives a Scheduler restart (spec 
     expect(planRuns().filter((d) => d.endsWith("-fresh"))).toHaveLength(1);
     expect(planRuns().filter((d) => !d.endsWith("-fresh"))).toEqual(failedResume);
     await settled(s2);
+    // the failed resume's usage record and outcome are exactly as before and it was judged once; it was neither resumed nor judged again
+    expect(recordOf(failedResume[0])).toEqual(resumeRecords);
+    expect(endedEvents(failedResume[0])).toBe(1);
+    expect(judgedBefore).toBe(2); // the stopper's first child and the failed resume, each once before the restart
+    // every child launched was judged exactly once
+    expect(judged.length).toBe(built.length);
+    // the invocation actually launched keeps the answer, the original session id, the fallback reason and the fresh prompt choice
+    const freshId = `${lastRun.get(7)}`;
+    const fresh = planRuns().find((d) => d.endsWith("-fresh"))!;
+    const freshUsage = JSON.parse(readFileSync(join(h.paths.runs, fresh, "usage.json"), "utf8"));
+    expect(freshUsage).toMatchObject({ resumed_session_id: "cut-session", resume_fallback: held.pending_invocation!.reason });
+    expect(freshId).toBe(fresh);
+    expect(JSON.parse(readFileSync(join(h.paths.runs, fresh, "input.json"), "utf8")).answer).toBe(ANSWER);
+    expect(readFileSync(join(h.paths.runs, fresh, "prompt.md"), "utf8")).not.toBe(readFileSync(join(h.paths.runs, failedResume[0], "prompt.md"), "utf8")); // the fresh prompt, not the resume's reply prompt
+    expect(built.filter((b) => b.runId === fresh)[0].resume).toBeUndefined();
     expect((await claimsNow(h.paths)).find((c) => c.issue === 7)?.pending_invocation).toBeUndefined();
   }, 90_000);
 });
@@ -734,7 +802,7 @@ describe("reserved headroom is released by a completed stopper stage before the 
   const BASE = ["validated", "in-progress", "class:product"];
   const FM = "claude-fable-5-2";
   it("holds on the stopper's inventory, then spawns after the stopper's stage completes, with no quota event", async () => {
-    const { writeFileSync } = await import("node:fs");
+    const { writeFileSync, readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { ParameterStore } = await import("../src/parameters/store.ts");
     const { loadParameterDefinitions } = await import("../src/parameters/definitions.ts");
@@ -762,6 +830,7 @@ describe("reserved headroom is released by a completed stopper stage before the 
       const cmd = build(run);
       return run.issue === 8 && run.stage === "plan" ? { ...cmd, argv: ["bash", "-c", 'while [ ! -f "$0" ]; do sleep 0.02; done; exec "$@"', rel, ...cmd.argv] } : cmd;
     };
+    adapter.quotaHarness = "claude"; // the book accumulates a completed run's cost on the Claude harness, as in production
     adapter.usage = () => ({ cost_usd: 1, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0 });
     h.deps.adapterFor = () => adapter;
     for (const n of [7, 8]) {
@@ -770,6 +839,11 @@ describe("reserved headroom is released by a completed stopper stage before the 
     }
     const quotaKinds = () => { const db = openIndex(h.paths, { readOnly: true }); try { return (db.prepare("SELECT kind FROM events WHERE kind IN ('quota.deferred','quota.limit')").all() as { kind: string }[]).map((r) => r.kind); } finally { db.close(); } };
     const claim7 = async () => (await claimsNow(h.paths)).find((c) => c.issue === 7);
+    const logged: Record<string, unknown>[] = [];
+    h.deps.log = (e: Record<string, unknown>) => { logged.push(e); };
+    const wakes: number[] = [];
+    h.s.wake = () => { wakes.push(1); };
+    const book = () => JSON.parse(readFileSync(h.paths.quota, "utf8"));
     // the stopper's plan child runs (served); the candidate is held on reserved headroom: 10 + 8 (in flight) + 8 + 16 > 40
     await h.s.tick();
     await waitFor({ "the stopper's plan child spawned": () => acks.includes("8:plan") });
@@ -778,9 +852,18 @@ describe("reserved headroom is released by a completed stopper stage before the 
     expect(acks.filter((a) => a.startsWith("7:"))).toEqual([]);
     expect(quotaKinds()).toEqual([]);
     expect((await claim7())?.state.stage).toBe("plan"); // not waiting, no deferral
+    // the hold decision's numbers: spent 10 + the stopper's plan in flight 8 + the candidate 8 + the stopper's later work (12 + 2 + 2) = 42 > capacity 40
+    const held = logged.filter((r) => r.kind === "priority-reserved-headroom" && r.issue === 7);
+    expect(held.length).toBeGreaterThan(0);
+    expect(held[0]).toMatchObject({ spent: 10, in_flight: 8, estimate: 8, capacity: 40, reserved: 16 });
+    expect(book().window.spent_usd).toBe(10);
     // the stopper's plan completes at a cost of 1; the stopper's next stage launches on the following tick
     writeFileSync(rel, "");
     await settled(h.s);
+    // the completed plan run is in `spent` exactly once (10 + its cost 1), and it is no longer in flight
+    expect(book().window.spent_usd).toBe(11);
+    expect(book().window.model_spend_usd[FM]).toBe(11);
+    expect(Object.keys(book().in_flight)).toEqual([]);
     // the stopper's plan is complete and its chain is at implement; the next normal tick serves its launch first
     await waitFor({ "the stopper is at implement": async () => (await claimsNow(h.paths)).find((c) => c.issue === 8)?.state.stage === "implement" });
     await h.s.tick();
@@ -793,6 +876,8 @@ describe("reserved headroom is released by a completed stopper stage before the 
     expect(quotaKinds()).toEqual([]);
     // the book's arithmetic: the completed plan run is spent once (10 + 1 per completed run), not doubled
     const q = JSON.parse((await import("node:fs")).readFileSync(h.paths.quota, "utf8"));
-    expect(q.window.spent_usd).toBeLessThanOrEqual(10 + 1 + 1 + 1);
+    // every launched run (each acknowledged once, each costing 1) is in `spent` once, and nothing else
+    expect(q.window.spent_usd).toBe(10 + acks.length);
+    expect(wakes).toEqual([]); // no priority-progress wake
   }, 90_000);
 });

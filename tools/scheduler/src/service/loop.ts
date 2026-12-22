@@ -265,6 +265,11 @@ export class Scheduler {
     if (!deps.cfg.firmware) deps.serviceLog.write({ kind: "firmware", state: "off" });
   }
 
+  /** Spec 370: the production coordinator, read-only for the integration suite (it reaches the standing runner's own recheck with it). */
+  get priority(): PipelinePriority {
+    return this.#priority;
+  }
+
   get active(): number {
     return this.#active.size + this.#activeStanding.size;
   }
