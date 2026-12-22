@@ -58,6 +58,7 @@ import type { SleepInhibitor } from "./inhibit.ts";
 import type { ServiceLog } from "./log.ts";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import type { StatePaths } from "../state/paths.ts";
+import type { ConsoleAutoDeploy } from "../console/auto-deploy.ts";
 import { awsTick, type AwsTickField } from "../aws/cost.ts";
 import type { ConsolePusher } from "../console/push.ts";
 import type { AwsContext } from "../aws/context.ts";
@@ -96,11 +97,16 @@ export interface SchedulerDeps extends DriverDeps {
   console?: { pusher: ConsolePusher; view: { issues: Map<number, { title: string; class: string }>; next: number[] } };
   /** Spec 324 AC-3: the console's check, handed to the standing run for the charter reflection's input. */
   consoleCheck?: StandingDeps["consoleCheck"];
+  /** Spec 367: the automatic console deploy; absent means no step. */
+  consoleAutoDeploy?: ConsoleAutoDeploy;
   /** Spec 100: the host probe the default monitor uses (null when the host can work, else the cause); test seam, bin supplies a monitor with the real probe. */
   probeHost?: () => Promise<string | null>;
   /** Spec 118 AC-4: the harness probe of the default monitor (null when a run can authenticate); test seam, passing when unset. */
   probeHarness?: () => Promise<string | null>;
 }
+
+/** Spec 367 AC-5: the self-update restart waits for a console deploy in flight at most this long. */
+export const CONSOLE_DEPLOY_HOLD_MS = 3 * 3600_000;
 
 /** Spec 060 AC-7: main's checks are read for a blocked record at most this often while main's head stays the same. */
 export const BLOCK_RECHECK_S = 1800;
@@ -262,6 +268,7 @@ export class Scheduler {
 
   stop(reason: string): void {
     this.#stopping = true;
+    this.#deps.consoleAutoDeploy?.stop();
     this.#stopReason = reason;
     this.wake();
   }
@@ -273,8 +280,24 @@ export class Scheduler {
     this.#restart.advance({ active: chains || wakes, writers: this.#writers.size > 0 || wakes });
   }
 
+  /** Spec 367 AC-5: a console deploy in flight holds the restart for at most CONSOLE_DEPLOY_HOLD_MS. */
+  #deployStartedAt: number | null = null;
+  #deployWatched: Promise<void> | null = null;
+  #deployHolds(): boolean {
+    const d = this.#deps;
+    const flight = d.consoleAutoDeploy?.inFlight ?? null;
+    if (!flight) { this.#deployStartedAt = null; return false; }
+    if (this.#deployWatched !== flight) {
+      this.#deployWatched = flight;
+      this.#deployStartedAt = d.now().getTime();
+      void flight.finally(() => { this.#advanceRestart(); this.#requestRestart(); });
+    }
+    return d.now().getTime() - (this.#deployStartedAt ?? 0) < CONSOLE_DEPLOY_HOLD_MS;
+  }
+
   /** Once per process, in the full drain with nothing running; a stop takes precedence over it. */
   #requestRestart(): void {
+    if (this.#deployHolds()) return;
     if (this.#restartRequested || this.#stopping || this.#ticking || !this.#restart.draining || this.active > 0) return;
     this.#restartRequested = true;
     this.#deps.requestRestart();
@@ -1161,6 +1184,12 @@ export class Scheduler {
       steps.enter("aws");
       // Spec 022: the identity, the due pull and the forecast, after the resumes and before the standing agents; a failure never stops the tick.
       if (d.aws) info.aws = await awsTick({ ...d.aws, emitEvent: d.emitEvent }).catch((e) => { info.errors.push(`aws: ${(e as Error).message}`); return { off: (e as Error).message }; });
+      // Spec 367 AC-1: the console's deploy decision, once per tick whose fetch succeeded; a deploy it starts is not awaited.
+      if (d.aws && d.consoleAutoDeploy && fresh) {
+        this.#advanceRestart();
+        await d.consoleAutoDeploy.tick({ stopping: () => this.#stopping, restartPhase: this.#restart.phase }).catch((e) => info.errors.push(`console deploy: ${(e as Error).message}`));
+        this.#deployHolds();
+      }
 
       steps.enter("firmware");
       // Spec 070 AC-8 to AC-10: the releases, the HIL results and promotion; a failure never stops the tick.
