@@ -8,7 +8,7 @@ import { keyCovers, parseLimit, parseReset } from "../src/quota/parse.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { writeClaim } from "../src/state/claims.ts";
 import { initialChainState } from "../src/chain/machine.ts";
-import type { UsageRecord } from "../src/state/runs.ts";
+import { writeUsageRecord, type UsageRecord } from "../src/state/runs.ts";
 
 const SESSION = "You've hit your session limit · resets 8:10am (Europe/Berlin)";
 const FABLE = "You've reached your Fable limit. Switch to another model, or manage usage credits at https://claude.ai/settings/usage?from=cc_cli_limit_message, to continue.";
@@ -1047,6 +1047,18 @@ describe("pipeline-stopper headroom reservation (spec 370 AC-5, AC-6)", () => {
     expect(withFlight).toMatchObject({ kind: "run" }); // 10 + 5 + 8 + 5 = 28 <= 40
     const both = await cand(await world({ costs: { ...c, [`plan|${FM}`]: [20] }, spent: 14, flights: { "issue:884|review": FM }, ...patch }));
     expect(both).toMatchObject({ kind: "hold", detail: { in_flight: 5, reserved: 5 } }); // 14 + 5 + 20 + 5 = 44 > 40: the security review is still reserved
+  });
+
+  it("does not reserve a stopper's finished invocation again between the run's end and the driver's stageRun write (AC-5)", async () => {
+    const patch = { stopperStage: "review", stopperPatch: { pr: { number: 5, head_sha: "h" } } };
+    const c = { ...costs(8), [`review|${FM}`]: [5], [`plan|${FM}`]: [20] };
+    // The normal review has ended: its cost is in spent, its flight is gone, the claim keeps run_id and no stageRun.
+    const paths = await world({ costs: c, spent: 14, ...patch });
+    await writeClaim(paths, { issue: 884, state: { ...initialChainState(884), stage: "review", track: "issue", sensitive: true, pr: { number: 5, head_sha: "h" } } as never, worktree: "/w", started_at: "2026-10-29T01:00:00Z", last_activity_at: "2026-10-29T01:00:00Z", run_id: "884-ended" });
+    await writeUsageRecord(paths, usage({ run_id: "884-ended", issue: 884, stage: "review" }));
+    expect(await cand(paths)).toMatchObject({ kind: "run" }); // 14 + 20 + 5 (security review only) = 39 <= 40
+    const control = await world({ costs: c, spent: 14, ...patch });
+    expect(await cand(control)).toMatchObject({ kind: "hold", detail: { reserved: 10 } }); // no usage record: both passes owed, 44 > 40
   });
 
   it("counts a standard-tier flight and reports unknown components without inventing a cost", async () => {

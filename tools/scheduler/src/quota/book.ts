@@ -11,7 +11,7 @@ import { record } from "../events/store.ts";
 import { listClaims } from "../state/claims.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { remainingInvocations, reservationFor, type Reservation } from "./pipeline-reservation.ts";
-import type { UsageRecord } from "../state/runs.ts";
+import { readUsageRecord, type UsageRecord } from "../state/runs.ts";
 import { ASTRA, STRONG_OPENAI_FALLBACK, type AgentStageName, type Harness, type StageDefinition, type Tier } from "../types.ts";
 import { JUST_RESET_WAIT_MS, keyCovers, parseLimit, type LimitScope } from "./parse.ts";
 
@@ -409,9 +409,13 @@ async function reservationHold(paths: StatePaths, book: Book, req: LaunchRequest
       },
     });
     const flightKey = Object.keys(book.in_flight).find((k) => k.startsWith(`issue:${issue}|`));
+    // The run's cost is in `spent` once its usage record exists, but the claim keeps no `stageRun` until the driver has
+    // judged it: that finished invocation is not reserved a second time (spec 370 AC-5).
+    const ended = !flightKey && !c.stageRun && c.run_id !== null ? await readUsageRecord(paths, c.run_id).catch(() => null) : null;
+    const endedStage = ended && inv.length && inv[0]!.stage === ended.stage ? { stage: inv[0]!.stage } : null;
     const r = reservationFor(inv, book.costs, {
       inFlightStage: flightKey ? flightKey.slice(flightKey.indexOf("|") + 1) : null,
-      recordedStage: c.stageRun ? { stage: c.stageRun.stage, ...(c.stageRun.stage === "review" ? { pass: c.stageRun.security ? "security" as const : "normal" as const } : {}) } : null,
+      recordedStage: c.stageRun ? { stage: c.stageRun.stage, ...(c.stageRun.stage === "review" ? { pass: c.stageRun.security ? "security" as const : "normal" as const } : {}) } : endedStage,
     });
     total.total += r.total;
     for (const [m, usd] of Object.entries(r.byModel)) total.byModel[m] = (total.byModel[m] ?? 0) + usd;

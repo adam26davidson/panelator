@@ -835,6 +835,8 @@ export class Scheduler {
     await record(d.paths, "pause.ended", d.now(), { stage: rec.asking_stage, question_comment_id: questionId, reason: "answered" }, { issue: rec.issue });
     await record(d.paths, "issue.claimed", d.now(), {}, { issue: rec.issue });
     info.claimed.push(rec.issue);
+    // Spec 370 AC-1: a restored labelled claim activates priority at once, as a new claim does.
+    this.#priority.claimWritten(claim, this.#priority.isLabelled(rec.issue));
     this.#start(claim);
   }
 
@@ -843,9 +845,11 @@ export class Scheduler {
    * records `block.ended` and writes `ended` when it first holds. A record that has ended becomes a claim again, with an
    * `unblocked` event for the chain's first step, when a slot is free (a blocked chain holds none).
    */
-  async #handleBlocked(slots: number, open: Set<number> | null, removed: Set<number>, info: TickInfo): Promise<void> {
+  async #handleBlocked(slots: number, open: Set<number> | null, removed: Set<number>, info: TickInfo, only: "stoppers" | "others" | "all" = "all"): Promise<void> {
     const d = this.#deps;
     for (const rec of await listBlocked(d.paths)) {
+      // Spec 370 AC-2: a stopper's unblocked continuation is served before ordinary work, so it is taken in its own pass.
+      if (only !== "all" && this.#priority.isLabelled(rec.issue) !== (only === "stoppers")) continue;
       // Spec 346: a chain a step of this tick blocked waits for a later tick.
       if (this.#active.has(rec.issue) || removed.has(rec.issue) || this.#stopping || this.#restart.draining) continue;
       try {
@@ -890,6 +894,7 @@ export class Scheduler {
         d.serviceLog.write({ kind: "unblocked", issue: rec.issue, condition: rec.condition, main_sha: head, ended_at: cur.ended?.at ?? null, ...(by ? { by } : {}) });
         await record(d.paths, "issue.claimed", d.now(), {}, { issue: rec.issue });
         info.claimed.push(rec.issue);
+        this.#priority.claimWritten(claim, this.#priority.isLabelled(rec.issue));
         this.#start(claim);
       } catch (e) {
         info.errors.push(`blocked ${rec.issue}: ${(e as Error).message}`);
@@ -1208,7 +1213,9 @@ export class Scheduler {
       if (paused.length && (await openIssues())) {
         const open = new Set(issues!.map((i) => i.number));
         this.#capabilityIssues = new Set(issues!.filter((i) => isCapabilityIssue(i, d.botLogin)).map((i) => i.number));
-        for (const rec of paused) {
+        // Spec 370 AC-2: an answered stopper is in the priority group, ahead of ordinary answered work.
+        const labelledFirst = [...paused].sort((a, b) => Number(this.#priority.isLabelled(b.issue)) - Number(this.#priority.isLabelled(a.issue)));
+        for (const rec of labelledFirst) {
           if (this.#active.has(rec.issue) || this.#stopping || this.#restart.draining) continue;
           try {
             await this.#handlePaused(rec, open.has(rec.issue), this.active < slots && this.#priority.mustHold(rec.issue) === null, info);
@@ -1216,6 +1223,12 @@ export class Scheduler {
             info.errors.push(`paused ${rec.issue}: ${(e as Error).message}`);
           }
         }
+      }
+
+      // Spec 370 AC-2: an unblocked stopper continuation comes before ordinary answered claims.
+      if (fresh && (await listBlocked(d.paths)).length) {
+        const open = await openIssues();
+        await this.#handleBlocked(slots, open ? new Set(open.map((i) => i.number)) : null, removed, info, "stoppers");
       }
 
       steps.enter("claim");
@@ -1230,7 +1243,7 @@ export class Scheduler {
       // Spec 060 AC-7: after answered resumes, before standing agents and new claims.
       if (fresh && (await listBlocked(d.paths)).length) {
         const open = await openIssues();
-        await this.#handleBlocked(slots, open ? new Set(open.map((i) => i.number)) : null, removed, info);
+        await this.#handleBlocked(slots, open ? new Set(open.map((i) => i.number)) : null, removed, info, "others");
       }
 
       steps.enter("claims");

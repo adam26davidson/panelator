@@ -442,6 +442,78 @@ describe("Scheduler.tick: a pipeline-stopping chain gets launch priority (spec 3
     expect(h.started).toEqual([7]);
   }, 30_000);
 
+  it("a paused stopper restored by its answer fences a second claim in the same two-slot tick; an ordinary paused issue does not (AC-1)", async () => {
+    const comments = { 7: [comment(500, BOT_LOGIN, "2026-10-12T08:00:00Z", "q"), comment(501, ME, "2026-10-12T09:00:00Z", "Use the file store.")] };
+    const control = await setup(routes([waiting(), issue(1), issue(2)], {}, comments), 2);
+    await writePaused(control.paths, record());
+    expect((await control.s.tick()).claimed).toEqual([7, 1]);
+    await settled(control.s);
+
+    const h = await setup(routes([waiting(["validated", "class:product", "needs-decision", STOP]), issue(1), issue(2)], {}, comments), 2);
+    await writePaused(h.paths, record());
+    const t = await h.s.tick();
+    await settled(h.s);
+    expect(t.claimed).toEqual([7]);
+    expect(existsSync(join(h.pair.worktrees, "issue-1"))).toBe(false);
+    expect(labelCalls(h.gh, 1)).toEqual([]);
+  }, 60_000);
+
+  it("resumes admission once the stopper label is removed from the listing (AC-1)", async () => {
+    const five = stopper(5);
+    const rs = routes([five, issue(1)], { 5: ["validated", "in-progress", STOP] });
+    const h = await setup(rs, 2);
+    await claimOf(h, 5);
+    expect((await h.s.tick()).claimed).toEqual([]);
+    await settled(h.s);
+    expect(existsSync(join(h.pair.worktrees, "issue-1"))).toBe(false);
+    five.labels = five.labels.filter((l) => l.name !== STOP);
+    const t = await h.s.tick();
+    await settled(h.s);
+    expect(t.claimed).toEqual([1]);
+  }, 60_000);
+
+  it("serves two stoppers in claim order, the earlier first (AC-2)", async () => {
+    const order: number[] = [];
+    const h = await setup(routes([stopper(8), stopper(3)], { 8: ["validated", "in-progress", STOP], 3: ["validated", "in-progress", STOP] }), 1, async (_d, claim) => { order.push(claim.issue); return { ...claim, state: { ...claim.state, stage: "verify" } }; });
+    await claimOf(h, 3, "2026-10-12T11:00:00Z");
+    await claimOf(h, 8, "2026-10-12T10:00:00Z");
+    await h.s.tick();
+    await settled(h.s);
+    expect(order[0]).toBe(8);
+  }, 30_000);
+
+  it("keeps protecting after a failed refresh that follows a successful one, and recovers (AC-7)", async () => {
+    let failing = false;
+    const rs = routes([stopper(5), issue(1)], { 5: ["validated", "in-progress", STOP] });
+    const list = rs.find((r) => r.method === "GET" && String(r.path) === String(/^\/repos\/o\/r\/issues$/))!;
+    rs.unshift({ method: "GET", path: /^\/repos\/o\/r\/issues$/, reply: (...a: Parameters<typeof list.reply>) => (failing ? { status: 500, body: { message: "down" } } : list.reply(...a)) });
+    const h = await setup(rs, 2, async (_d, claim) => { await new Promise(() => {}); return claim; });
+    h.allowErrors(/.*/);
+    await claimOf(h, 5);
+    await h.s.tick();
+    failing = true;
+    const t = await h.s.tick();
+    expect(t.claimed).toEqual([]);
+    expect(existsSync(join(h.pair.worktrees, "issue-1"))).toBe(false);
+    failing = false;
+    expect((await h.s.tick()).errors).toEqual([]);
+  }, 30_000);
+
+  it("a drive that yields on priority leaves the chain failure count alone; an ordinary return resets it (AC-6)", async () => {
+    const run = async (yields: boolean) => {
+      const h = await setup(routes([issue(4)], { 4: ["validated", "in-progress"] }), 1, async (_d, claim) => (yields
+        ? { ...claim, priority_hold: { held_since: h0.deps.now().toISOString(), reason: "launch-order" as const, accumulated_ms: 0 } }
+        : claim));
+      const h0 = h;
+      await writeClaim(h.paths, { issue: 4, state: { ...initialChainState(4), stage: "implement", chainFailures: { count: 1, last: "boom" } }, worktree: join(h.pair.worktrees, "issue-4"), started_at: "2026-10-12T11:00:00Z", last_activity_at: h.deps.now().toISOString(), run_id: null });
+      await h.s.tick();
+      await settled(h.s);
+      return (await readClaim(h.paths, 4))?.state.chainFailures?.count;
+    };
+    expect(await run(true)).toBe(1);
+    expect(await run(false)).toBeUndefined();
+  }, 60_000);
+
   it("does not expire a claim for time a priority hold kept it idle, and still expires an unheld one (AC-6)", async () => {
     const h = await setup(routes([stopper(3)], { 3: ["validated", "in-progress", STOP], 2: ["validated", "in-progress"], 4: ["validated", "in-progress"] }), 1, async (_d, claim) => { await new Promise(() => {}); return claim; });
     const old = "2026-10-12T05:00:00Z";
