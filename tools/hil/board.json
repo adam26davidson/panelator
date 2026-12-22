@@ -18,7 +18,7 @@
       "render_core": 1,
       "net_core": 0
     },
-    "runtime": { "placements": 3, "live_scene": "spike", "budget_us": 5500, "budget_slack_us": 1000, "scenes": ["spike-clock", "spike-scroll", "spike-image", "spike", "clock-default", "clock-formats", "clock-minimum", "clock-zones", "image-default", "image-minimum"] },
+    "runtime": { "placements": 3, "live_scene": "spike", "budget_us": 5500, "budget_slack_us": 1000, "scenes": ["spike-clock", "spike-scroll", "spike-image", "spike", "clock-default", "clock-formats", "clock-minimum", "clock-zones", "image-default", "image-minimum", "conf-fonts", "conf-scroll", "conf-fade"] },
     "screens": { "file": "clock.json", "module": "clock", "hz": 1, "calls_slack": 1, "narrower_by": 1 },
     "provisioning": { "claim_code": "ABCD-2345", "claimed_name": "HIL board", "account": "hil@example.com", "hold_short_s": 3, "hold_long_s": 11, "held_min_ms": 2000, "held_max_ms": 4000, "held_tolerance_ms": 250, "portal_if": "wlan1", "portal_largest_min": 2048 },
     "link": { "retrans_share": 0.02, "rtt_ms": 500, "settle_s": 3 },

@@ -108,7 +108,7 @@ class Depth(unittest.TestCase):
                     handle.write(b"x")
                 with open(os.path.join(tmp, "deep.json"), "w", encoding="utf-8") as handle:
                     handle.write(scene_text("{}", '{"a":%s,"a":1}' % nested("arrays", depth)))
-                names = ["spike-clock", "spike-scroll", "spike-image", "clock", "image"]
+                names = ["spike-clock", "spike-scroll", "spike-image", "clock", "image", "conf-text", "conf-motion"]
                 args = [sys.executable, "-B", os.path.join(here, "gen_tables.py"), "--conformance", root,
                         "--scenes", tmp, "--live", "deep", "--out", os.path.join(tmp, "t.c")]
                 args += [a for n in names for a in ("--module", f"{n}={wasm}")]
@@ -118,6 +118,22 @@ class Depth(unittest.TestCase):
 
 
 class Directories(unittest.TestCase):
+    def test_scene_abi_versions(self):
+        from gen_tables import scene_tables
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "scenes"))
+            path = os.path.join(tmp, "scenes", "version.json")
+            for version in ("0.1", "0.2", "0.3", "1.0", 2, None):
+                scene = json.loads(scene_text())
+                scene["abi"] = version
+                with open(path, "w", encoding="utf-8") as handle:
+                    json.dump(scene, handle)
+                if version in ("0.1", "0.2"):
+                    scene_tables([], tmp, "version", "version", {})
+                else:
+                    with self.assertRaisesRegex(SystemExit, "abi"):
+                        scene_tables([], tmp, "version", "version", {})
+
     def test_live_scene_resolution(self):
         with tempfile.TemporaryDirectory() as tmp:
             suite, mine = os.path.join(tmp, "suite"), os.path.join(tmp, "fw")
@@ -145,7 +161,7 @@ class Directories(unittest.TestCase):
             out = os.path.join(tmp, "t.c")
             args = [sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_tables.py"),
                     "--conformance", root, "--live", "spike", "--out", out]
-            names = ["spike-clock", "spike-scroll", "spike-image", "clock", "image"]
+            names = ["spike-clock", "spike-scroll", "spike-image", "clock", "image", "conf-text", "conf-motion"]
             modules = [a for n in names for a in ("--module", f"{n}={aot}")]
             for n in names:
                 with open(os.path.join(tmp, f"{n}.wasm"), "wb") as handle:
@@ -169,7 +185,7 @@ class Directories(unittest.TestCase):
             out = os.path.join(tmp, "t.c")
             args = [sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_tables.py"),
                     "--conformance", root, "--live", "spike", "--out", out]
-            modules = [a for n in ["spike-clock", "spike-scroll", "spike-image", "clock", "image"] for a in ("--module", f"{n}={wasm}")]
+            modules = [a for n in ["spike-clock", "spike-scroll", "spike-image", "clock", "image", "conf-text", "conf-motion"] for a in ("--module", f"{n}={wasm}")]
             subprocess.run(args + modules + ["--widget", f"clock={manifest}"], check=True)
             with open(out, encoding="utf-8") as handle:
                 text = handle.read()
@@ -185,7 +201,7 @@ class Directories(unittest.TestCase):
         manifests = {n: os.path.join(here, "..", "..", "widgets", n, "manifest.json") for n in ("clock", "image")}
         with tempfile.TemporaryDirectory() as tmp:
             # Modules of different lengths, so that a row tied to the wrong module fails.
-            lengths = {"spike-clock": 1, "spike-scroll": 2, "spike-image": 3, "clock": 11, "image": 22}
+            lengths = {"spike-clock": 1, "spike-scroll": 2, "spike-image": 3, "clock": 11, "image": 22, "conf-text": 5, "conf-motion": 6}
             modules = []
             for name, length in lengths.items():
                 path = os.path.join(tmp, f"{name}.wasm")
@@ -220,7 +236,7 @@ class Directories(unittest.TestCase):
             out = os.path.join(tmp, "t.c")
             args = [sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_tables.py"),
                     "--conformance", root, "--live", "spike", "--out", out]
-            modules = [a for n in ["spike-clock", "spike-scroll", "spike-image", "clock", "image"] for a in ("--module", f"{n}={wasm}")]
+            modules = [a for n in ["spike-clock", "spike-scroll", "spike-image", "clock", "image", "conf-text", "conf-motion"] for a in ("--module", f"{n}={wasm}")]
             subprocess.run(args + modules, check=True)
             with open(out, encoding="utf-8") as handle:
                 self.assertNotIn("panelator-test", handle.read())

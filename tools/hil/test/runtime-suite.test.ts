@@ -39,7 +39,7 @@ describe("what the suite expects of the runtime (AC-15)", () => {
   it("is configuration", () => {
     expect(config.expected.runtime).toEqual({
       placements: 3, live_scene: "spike", budget_us: 5500, budget_slack_us: 1000,
-      scenes: ["spike-clock", "spike-scroll", "spike-image", "spike", "clock-default", "clock-formats", "clock-minimum", "clock-zones", "image-default", "image-minimum"],
+      scenes: ["spike-clock", "spike-scroll", "spike-image", "spike", "clock-default", "clock-formats", "clock-minimum", "clock-zones", "image-default", "image-minimum", "conf-fonts", "conf-scroll", "conf-fade"],
     });
     expect(config.timeouts_s).toMatchObject({ runtime: 15, conformance: 120 });
   });
@@ -53,7 +53,7 @@ describe("what the suite expects of the runtime (AC-15)", () => {
       frame_us_avg: 9000, widgets_us_max: 2000, compose_us_max: 3000, overruns: 2, stopped: 1,
     });
     expect(parseStatus(status(SHA))).not.toHaveProperty("overruns");
-    expect(frameLines()).toHaveLength(50);
+    expect(frameLines()).toHaveLength(72);
   });
 
   it("passes every test on a healthy board", async () => {

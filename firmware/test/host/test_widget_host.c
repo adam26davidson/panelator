@@ -8,6 +8,7 @@
 #include "pc_compose.h"
 #include "pc_config_depth.h"
 #include "pc_lines.h"
+#include "pc_text.h"
 #include "pn_tables.h"
 #include "unity.h"
 #include "wh_range.h"
@@ -19,12 +20,12 @@ void setUp(void) {
 void tearDown(void) {
 }
 
-static char s_lines[64][256];
+static char s_lines[sizeof k_golden_lines / sizeof k_golden_lines[0] + 1U][256];
 static size_t s_count;
 
 static void collect(void* ctx, const char* line) {
   (void)ctx;
-  TEST_ASSERT_TRUE(s_count < 64U);
+  TEST_ASSERT_TRUE(s_count < sizeof s_lines / sizeof s_lines[0]);
   (void)snprintf(s_lines[s_count++], sizeof s_lines[0], "%s", line);
 }
 
@@ -32,14 +33,15 @@ static void the_suite_gives_the_golden_frames(void) {
   s_count = 0;
   wh_conformance_run(pn_conformance_scenes, pn_conformance_count, collect, NULL);
   const size_t golden = sizeof k_golden_lines / sizeof k_golden_lines[0];
-  TEST_ASSERT_EQUAL_UINT(50, golden);
+  TEST_ASSERT_EQUAL_UINT(72, golden);
   TEST_ASSERT_EQUAL_UINT(golden + 1U, s_count);
   for (size_t i = 0; i < golden; i++) {
     printf("%s\n", s_lines[i]);
     TEST_ASSERT_EQUAL_STRING(k_golden_lines[i], s_lines[i]);
   }
   printf("%s\n", s_lines[golden]);
-  TEST_ASSERT_EQUAL_INT(0, strncmp(s_lines[golden], "panelator conformance scenes=10 frames=50 errors=0 ms=", 54));
+  const char prefix[] = "panelator conformance scenes=13 frames=72 errors=0 ms=";
+  TEST_ASSERT_EQUAL_INT(0, strncmp(s_lines[golden], prefix, sizeof prefix - 1U));
 }
 
 static void the_range_rule(void) {
@@ -159,6 +161,40 @@ static void abi_02_isolation_and_transactional_content(void) {
   }
 }
 
+static void a_successful_layer_content_resets_the_content_and_the_motion(void) {
+  wh_placement_def_t placement = placement_of("motion-state");
+  placement.config = "C";
+  placement.config_len = 1;
+  wh_scene_t* scene = scene_of(&placement, 1);
+  wh_scene_step(scene, 0);
+  TEST_ASSERT_EQUAL_INT(WH_OK, wh_scene_state(scene, 0).error);
+  TEST_ASSERT_EQUAL_UINT32(0, wh_scene_state(scene, 0).overruns);
+  /* The 4 by 4 content, with its red pixel, is replaced by a transparent 8 by 4 one holding only the new blue pixel. */
+  uint8_t content[8 * 4 * 4] = {0};
+  const uint8_t blue[] = {0, 0, 255, 255};
+  memcpy(content + 12, blue, sizeof blue);
+  TEST_ASSERT_EQUAL_MEMORY(content, wh_scene_layer(scene, 0), sizeof content);
+  /* Position and speed are zero (init's scroll is gone) while init's fade goes on: tick 22 is level 131. */
+  uint8_t pixels[48];
+  uint8_t expected[48];
+  pc_fb_t fb = {.width = 4, .height = 4, .pixels = pixels};
+  pc_fb_t reference = {.width = 4, .height = 4, .pixels = expected};
+  const uint64_t ticks[] = {1, 22, 100};
+  for (size_t i = 0; i < 3; i++) {
+    wh_scene_step(scene, ticks[i]);
+    wh_scene_compose(scene, &fb);
+    const pc_compose_layer_t layer = {.rgba = content,
+                                      .width = 4,
+                                      .height = 4,
+                                      .opacity = ticks[i] >= 45U ? 0 : (uint8_t)(255 - 255 * ticks[i] / 45),
+                                      .content_width = 8,
+                                      .content_height = 4};
+    pc_compose(&reference, &layer, 1);
+    TEST_ASSERT_EQUAL_MEMORY(expected, pixels, sizeof pixels);
+  }
+  wh_scene_destroy(scene);
+}
+
 static void motion_uses_the_true_frame_tick_without_a_widget_call(void) {
   for (int overrun = 0; overrun <= 1; overrun++) {
     wh_placement_def_t placement = placement_of("motion-state");
@@ -222,6 +258,32 @@ static void replacement_init_keeps_the_motion_anchors(void) {
   }
   TEST_ASSERT_EQUAL_UINT32(4, wh_scene_state(scene, 0).overruns);
   wh_scene_destroy(scene);
+}
+
+static void text_cost_draws_the_six_measurement_configs(void) {
+  const int32_t fonts[] = {1, 1, 2, 3, 4, 3};
+  const char* const texts[] = {"", "panelator 60 Hz", "panelator 60 Hz", "panelator 60 Hz", "panelator 60 Hz", "Grüße, 東京 12:34"};
+  uint8_t expected[128 * 16 * 4];
+  for (size_t i = 0; i < 6; i++) {
+    char config[128];
+    const int size = snprintf(config, sizeof config, "{\"font\":%d,\"text\":\"%s\"}", fonts[i], texts[i]);
+    TEST_ASSERT_TRUE(size > 0 && (size_t)size < sizeof config);
+    wh_placement_def_t placement = placement_of("text-cost");
+    placement.width = 128;
+    placement.height = 16;
+    placement.config = config;
+    placement.config_len = (size_t)size;
+    wh_scene_t* scene = scene_of(&placement, 1);
+    wh_scene_step(scene, 0);
+    TEST_ASSERT_EQUAL_INT(WH_OK, wh_scene_state(scene, 0).error);
+    TEST_ASSERT_EQUAL_UINT32(1, wh_scene_state(scene, 0).hz);
+    pc_layer_t layer = {.width = 128, .height = 16, .pixels = expected};
+    pc_layer_fill(&layer, 0);
+    (void)pc_text(&layer, fonts[i], 0, 0, (const uint8_t*)texts[i], strlen(texts[i]), 0xFFFFFFFF);
+    pc_layer_materialize(&layer);
+    TEST_ASSERT_EQUAL_MEMORY(expected, wh_scene_layer(scene, 0), sizeof expected);
+    wh_scene_destroy(scene);
+  }
 }
 
 static void a_huge_initial_memory_is_refused_by_its_rule(void) {
@@ -566,8 +628,10 @@ int main(void) {
   RUN_TEST(a_refused_scene_is_reported_by_the_conformance_run);
   RUN_TEST(the_range_rule);
   RUN_TEST(abi_02_isolation_and_transactional_content);
+  RUN_TEST(a_successful_layer_content_resets_the_content_and_the_motion);
   RUN_TEST(motion_uses_the_true_frame_tick_without_a_widget_call);
   RUN_TEST(replacement_init_keeps_the_motion_anchors);
+  RUN_TEST(text_cost_draws_the_six_measurement_configs);
   RUN_TEST(each_rule_refuses_with_its_token);
   RUN_TEST(a_huge_initial_memory_is_refused_by_its_rule);
   RUN_TEST(a_memory_without_a_maximum_or_with_one_over_four_pages_is_refused);

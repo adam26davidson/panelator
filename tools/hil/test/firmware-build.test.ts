@@ -103,9 +103,9 @@ beforeEach(() => {
   stub(
     "sdk/rust/build-widgets.sh",
     `${log}\nmkdir -p "${checkout}/target/widgets"
-for w in spike-clock spike-scroll spike-image clock image; do : >"${checkout}/target/widgets/$w.wasm"; done`,
+for w in spike-clock spike-scroll spike-image clock image conf-text conf-motion; do : >"${checkout}/target/widgets/$w.wasm"; done`,
   );
-  stub("bin/cargo", `${log}\nmkdir -p "\${@: -1}"\n: >"\${@: -1}/overrun.wasm"`);
+  stub("bin/cargo", `${log}\nmkdir -p "\${@: -1}"\n: >"\${@: -1}/overrun.wasm"\n: >"\${@: -1}/text-cost.wasm"`);
   stub("firmware/scripts/build-wamrc.sh", log);
   stub("firmware/scripts/wasm/compile-aot.sh", log);
   stub("bin/idf.py", `echo idf >>"${checkout}/container.log"\nexit "\${PANELATOR_TEST_BUILD_STATUS:-0}"`);
