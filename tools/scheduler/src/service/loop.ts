@@ -4,12 +4,13 @@ import { setImmediate } from "node:timers/promises";
 import { applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
 import { CLAIM_LABEL, ENDED, HISTORY_ENTRY_MAX, NEEDS_DECISION_LABEL, initialChainState, ledgerOf, stuckOf as stuckStage, transition } from "../chain/machine.ts";
 import {emit} from '../standing/events.ts';
-import { quotaSummary } from "../quota/book.ts";
+import { quotaSummary, type ReservationHold } from "../quota/book.ts";
+import { remainingInvocations, type StopperInventory } from "../quota/pipeline-reservation.ts";
 import { appendFindings, onFindingsQueued } from "../state/findings.ts";
 import { livenessReleases } from "../events/liveness.ts";
 import { livenessGate, VALIDATED_LABEL } from "../gates/index.ts";
 import { ensureWorktree, uncommittedPatch } from "../runner/worktree.ts";
-import { PipelinePriority } from "./pipeline-priority.ts";
+import { PipelinePriority, type HeldLaunch } from "./pipeline-priority.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { boardHeld, readBoard } from "../firmware/board.ts";
 import { boardTick, firmwareHold, releaseTick } from "../firmware/tick.ts";
@@ -393,12 +394,15 @@ export class Scheduler {
     let handoff: string | null = null;
     // Spec 370 AC-6: whether launch order ended this drive, and when it first passed the gate.
     let yielded = false;
+    let stepped = false;
     let proceededAt: string | null = null;
     const isStopping = (current: Claim) => {
       // The step before this boundary is over.
       this.#writers.delete(claim.issue);
       this.#advanceRestart();
       const first = checks++ === 0;
+      // A boundary after the first follows a step that returned.
+      if (!first) stepped = true;
       if (this.#stopping) return true;
       // Spec 370 AC-2: an ordinary drive yields at a stage boundary while a ready stopper has no running slot.
       if (this.#priority.mustYield(claim.issue)) { yielded = true; return true; }
@@ -415,7 +419,18 @@ export class Scheduler {
     // Spec 370 AC-2: a stopper's launch decision is reserved until its child spawns or its drive ends without one.
     this.#priority.driveStarted(claim.issue);
     const yieldForPriority = (n: number) => { if (!this.#priority.mustYield(n)) return false; yielded = true; return true; };
-    const run = this.#drive({ ...d, launchGate: d.launchGate ?? this.#priority, yieldForPriority }, claim, isStopping)
+    // Spec 370 AC-4, AC-5: the owed work of the stoppers ahead of this chain, from their claims as they are now.
+    const priorityReserve = async (n: number): Promise<StopperInventory[]> => {
+      const live = (await listClaims(d.paths)).filter(nonterminal);
+      const ahead = this.#priority.reservedFor(n, this.#priority.peek(live).stoppers);
+      return ahead.filter((s) => s !== n).flatMap((s) => {
+        const c = live.find((x) => x.issue === s)!;
+        const invocations = remainingInvocations(c.state, d.stages, { rescueModel: d.cfg.rescue_model, kept: c.stageRun !== undefined });
+        return invocations.length ? [{ issue: s, invocations }] : [];
+      });
+    };
+    const onBudgetHold = (n: number, stage: string, hold: ReservationHold) => { yielded = true; this.#priority.noteBudgetHold(n, stage, hold); };
+    const run = this.#drive({ ...d, launchGate: d.launchGate ?? this.#priority, yieldForPriority, priorityReserve: d.priorityReserve ?? priorityReserve, onBudgetHold }, claim, isStopping)
       .finally(() => this.#priority.driveEnded(claim.issue))
       .then(async (returned) => {
         // Spec 370 AC-6: the hold's timing is kept in the claim, so liveness leaves it out, also after a restart. A
@@ -429,7 +444,9 @@ export class Scheduler {
         } catch (e) { d.log({ kind: "error", issue: claim.issue, error: `priority hold: ${(e as Error).message}` }); }
         if (handoff) d.serviceLog.write({ kind: "restart-handoff", issue: claim.issue, stage: returned.state.stage, phase: handoff });
       });
-    const p = this.#settle(claim, run)
+    // Spec 370 AC-6: a drive that yielded for priority before any step returned is no success: the chain failures and an
+    // outage stay as they were.
+    const p = this.#settle(claim, run, () => yielded && !stepped)
       .finally(async () => {
         this.#writers.delete(claim.issue);
         this.#finishing.add(claim.issue);
@@ -453,10 +470,10 @@ export class Scheduler {
    * The accounting of a drive or of a single step (spec 346 AC-5): a return resets the chain failures and ends an outage;
    * a throw is a transient outage or a counted chain failure. Never rejects.
    */
-  #settle(claim: Claim, run: Promise<void>): Promise<void> {
+  #settle(claim: Claim, run: Promise<void>, held: () => boolean = () => false): Promise<void> {
     const d = this.#deps;
     return run
-      .then(() => this.#countFailure(claim.issue, null, claim.outage))
+      .then(() => (held() ? undefined : this.#countFailure(claim.issue, null, claim.outage)))
       .catch(async (e) => {
         const message = String((e as Error)?.message ?? e);
         // Spec 015 AC-5: the network's failure is not the chain's; it postpones the chain and counts toward no bound.
@@ -1129,7 +1146,7 @@ export class Scheduler {
       // Spec 370 AC-2, AC-7: the one shared label snapshot, read before liveness and every launch grant, full slots or not.
       let issues: Awaited<ReturnType<typeof d.gh.listOpenIssues>> | null = null;
       let listed = false;
-      const priorityHeld: { what: string; reason: string }[] = [];
+      const priorityHeld: HeldLaunch[] = [];
       const openIssues = async () => {
         if (listed) return issues;
         listed = true;
@@ -1460,7 +1477,7 @@ export class Scheduler {
       // kind whose turn it is passes the slot on when it has nothing ready.
       while (this.active < slots && !this.#stopping) {
         // Spec 370 AC-2: a ready stopper claim is served before a standing run, whatever the turn.
-        const stopperReady = startable.some((c) => this.#priority.state([c].filter(nonterminal)).stoppers.length > 0);
+        const stopperReady = startable.some((c) => nonterminal(c) && this.#priority.labelled(c.issue));
         const order: ("standing" | "chain")[] = stopperReady || this.#lastGrant !== "chain" ? ["chain", "standing"] : ["standing", "chain"];
         let granted: "standing" | "chain" | null = null;
         for (const kind of order) {

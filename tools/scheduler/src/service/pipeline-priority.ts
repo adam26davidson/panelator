@@ -2,6 +2,7 @@
 // the latest successful issue-label snapshot; an unknown snapshot is never read as an empty one (AC-7).
 import type { Claim } from "../state/claims.ts";
 import type { StandingDefinition } from "../types.ts";
+import type { ReservationHold } from "../quota/book.ts";
 
 export interface PriorityState {
   /** False when no label snapshot has ever been read: competing agent work must wait (AC-7). */
@@ -9,6 +10,9 @@ export interface PriorityState {
   /** Active stopper issue numbers, ordered by claim start, then issue number (AC-1). */
   stoppers: number[];
 }
+
+/** AC-8: a held launch and why: launch order, event-agent holding, unknown priority state, or reserved headroom (with its budget). */
+export interface HeldLaunch { what: string; reason: string; budget?: ReservationHold }
 
 export class PipelinePriority {
   #labels: Map<number, string[]> | null = null;
@@ -21,7 +25,7 @@ export class PipelinePriority {
   #ready = new Set<number>();
   /** Issues whose drive is running: a stopper among them is deciding its next launch whenever none of its runs is live (AC-2). */
   #driving = new Set<number>();
-  #held: { what: string; reason: string }[] = [];
+  #held: HeldLaunch[] = [];
   readonly label: string;
   constructor(label: string) { this.label = label; }
 
@@ -35,14 +39,31 @@ export class PipelinePriority {
 
   /** `claims` are the nonterminal ones: terminal cleanup keeps no episode alive (AC-1). */
   state(claims: Pick<Claim, "issue" | "started_at">[]): PriorityState {
+    const st = this.peek(claims);
+    if (st.known) this.#order = st.stoppers;
+    return st;
+  }
+
+  /** `state` as a pure query: the coordinator's order is left as it is. Only a call with every nonterminal claim may set the order. */
+  peek(claims: Pick<Claim, "issue" | "started_at">[]): PriorityState {
     if (!this.#labels) return { known: false, stoppers: [] };
     const labels = this.#labels;
     const stoppers = claims
       .filter((c) => labels.get(c.issue)?.includes(this.label))
       .sort((a, b) => a.started_at.localeCompare(b.started_at) || a.issue - b.issue)
       .map((c) => c.issue);
-    this.#order = stoppers;
     return { known: true, stoppers };
+  }
+
+  /** AC-5: the stoppers whose owed work a launch of `issue` leaves headroom for: all for ordinary work, the earlier ones for a stopper. */
+  reservedFor(issue: number, stoppers: number[]): number[] {
+    const own = stoppers.indexOf(issue);
+    return own < 0 ? stoppers : stoppers.slice(0, own);
+  }
+
+  /** AC-8: a reserved-headroom hold, for the tick's summary. */
+  noteBudgetHold(issue: number, stage: string, budget: ReservationHold): void {
+    this.#held.push({ what: `issue ${issue} ${stage}`, reason: "reserved-headroom", budget });
   }
 
   /** Whether the latest snapshot gives the issue the stops-pipeline label. */
@@ -127,7 +148,7 @@ export class PipelinePriority {
   }
 
   /** The launch-order holds recorded since the last call, for the tick's summary (AC-8). */
-  takeHeld(): { what: string; reason: string }[] {
+  takeHeld(): HeldLaunch[] {
     const seen = new Set<string>();
     return this.#held.splice(0).filter((h) => !seen.has(h.what) && seen.add(h.what));
   }
@@ -147,7 +168,7 @@ export class PipelinePriority {
   }
 
   /** AC-8: one bounded summary per changed decision; null when it repeats the last. */
-  summary(st: PriorityState, held: { what: string; reason: string }[]): Record<string, unknown> | null {
+  summary(st: PriorityState, held: HeldLaunch[]): Record<string, unknown> | null {
     if (!st.stoppers.length && !held.length && st.known) { this.#lastSummary = ""; return null; }
     const rec = { kind: "pipeline-priority", known: st.known, stoppers: st.stoppers, held };
     const s = JSON.stringify(rec);

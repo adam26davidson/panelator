@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, blocking, noteRunStarted, observeRun, planLaunch, quotaSummary, readBook, releaseInFlight, waitAfterLimit } from "../src/quota/book.ts";
+import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, blocking, checkReservation, noteRunStarted, observeRun, planLaunch, planPriorityLaunch, quotaSummary, readBook, releaseInFlight, waitAfterLimit } from "../src/quota/book.ts";
 import { addModelSpend, compatibleMix, exceedsCapacity, recordObservation, retainObservations, selectCapacity, type CapacityObservation } from "../src/quota/capacity.ts";
 import { keyCovers, parseLimit, parseReset } from "../src/quota/parse.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
@@ -992,5 +992,61 @@ describe("spec 363 evidence policy", () => {
     for (let day = 14; day <= 20; day++) xs = recordObservation(xs, obs("hit", day, day));
     expect(xs.filter((o) => o.kind === "hit").map((o) => o.spent_usd)).toEqual([16, 17, 18, 19, 20]);
     expect(xs.filter((o) => o.kind === "closed")).toHaveLength(5);
+  });
+});
+
+describe("reserved headroom for a pipeline-stopping chain (spec 370 AC-5, AC-6)", () => {
+  const F = "claude-fable-5-2";
+  const review = (pass: "normal" | "security") => ({ stage: "review" as const, model: F, harness: "claude", pass });
+  /** Capacity $40 from two windows, then a live window with $10 spent; a review is estimated at $4. */
+  async function window10() {
+    const paths = setup(); await ensureStateDirs(paths);
+    for (const [start, hit, reset] of [["2026-10-28T21:10:00Z", "2026-10-28T22:31:00Z", "3:10am"], ["2026-10-29T02:10:00Z", "2026-10-29T02:58:00Z", "8:10am"]]) {
+      for (let i = 0; i < 9; i++) await observeRun(paths, usage({ started_at: new Date(Date.parse(start) + i * 60_000).toISOString(), cost_usd: 4 }), ok, at(start));
+      await observeRun(paths, usage({ outcome: "failed", cost_usd: 4, started_at: hit }), limited(`You've hit your session limit · resets ${reset} (Europe/Berlin)`), at(hit));
+    }
+    const w = "2026-10-29T07:10:30Z";
+    for (let i = 0; i < 5; i++) await observeRun(paths, usage({ stage: "implement", model: "claude-sonnet-5-5", cost_usd: 2, started_at: w }), ok, at(w));
+    return paths;
+  }
+  const now = at("2026-10-29T09:00:00Z");
+  const reviews = (n: number) => Array.from({ length: n }, (_, i) => review(i % 2 ? "security" : "normal"));
+
+  it("holds a strong-Claude run that would spend the stopper's headroom, admits at equality, and a hold consumes nothing", async () => {
+    const paths = await window10();
+    // Another chain's review in flight: $4.
+    await noteRunStarted(paths, { what: "issue:9", stage: "review", model: F, started_at: now.toISOString() });
+    // 10 spent + 4 in flight + 4 candidate + 24 reserved (six reviews, both passes counted apart) = 42 > 40.
+    const held = await planPriorityLaunch(paths, { ...strong, reserve: [{ issue: 50, invocations: reviews(6) }] }, DEFAULT_QUOTA_PARAMS, now);
+    expect(held).toMatchObject({ kind: "hold", hold: { window_end: "2026-10-29T12:10:30.000Z", spent: 10, in_flight: 4, estimate: 4, capacity: 40, reserved: 24, unknown: [] } });
+    expect((held as { hold: { known: unknown[] } }).hold.known).toHaveLength(6);
+    const book = await readBook(paths);
+    expect(Object.keys(book.in_flight)).toEqual(["issue:9|review"]);
+    expect(book.window?.deferred ?? []).toEqual([]);
+    expect(await checkReservation(paths, { ...strong, reserve: [{ issue: 50, invocations: reviews(6) }] }, DEFAULT_QUOTA_PARAMS, now)).toMatchObject({ reserved: 24 });
+    // Five reviews and a standard-tier implement ($2): 10 + 4 + 4 + 22 = 40: equality admits, and the flight is reserved.
+    const implement = { stage: "implement" as const, model: "claude-sonnet-5-5", harness: "claude" };
+    expect(await planPriorityLaunch(paths, { ...strong, reserve: [{ issue: 50, invocations: [...reviews(5), implement] }] }, DEFAULT_QUOTA_PARAMS, now)).toEqual({ kind: "run", model: F, harness: "claude" });
+    expect(Object.keys((await readBook(paths)).in_flight).sort()).toEqual(["issue:1|review", "issue:9|review"]);
+  });
+
+  it("does not count the stopper's own flight twice, names unknown histories, and leaves exempt launches alone", async () => {
+    const paths = await window10();
+    // The stopper's current review is in flight: exactly that invocation leaves its inventory; the later review stays.
+    await noteRunStarted(paths, { what: "issue:50", stage: "review", model: F, started_at: now.toISOString() });
+    const plan = { stage: "plan" as const, model: F, harness: "claude" };
+    const seven = [{ issue: 50, invocations: [...reviews(7), plan] }];
+    const held = await planPriorityLaunch(paths, { ...strong, reserve: seven }, DEFAULT_QUOTA_PARAMS, now);
+    // 10 + 4 (the flight) + 4 + 24 (six of the seven reviews) = 42; the plan has no history and reserves nothing.
+    expect(held).toMatchObject({ kind: "hold", hold: { in_flight: 4, reserved: 24, unknown: [{ issue: 50, stage: "plan", model: F }] } });
+    // Standard tier, planning off, a non-Claude harness, an unknown-only inventory and no reservation are not gated.
+    expect(await planPriorityLaunch(paths, { ...strong, tier: "standard", stage: "implement", model: "claude-sonnet-5-5", reserve: seven }, DEFAULT_QUOTA_PARAMS, now)).toMatchObject({ kind: "run" });
+    await releaseInFlight(paths, { what: "issue:1", stage: "implement" });
+    expect(await planPriorityLaunch(paths, { ...strong, reserve: seven }, { ...DEFAULT_QUOTA_PARAMS, planWindows: false }, now)).toMatchObject({ kind: "run" });
+    await releaseInFlight(paths, { what: "issue:1", stage: "review" });
+    expect(await checkReservation(paths, { ...strong, harness: "pi", model: "openai/x", reserve: seven }, DEFAULT_QUOTA_PARAMS, now)).toBeNull();
+    expect(await planPriorityLaunch(paths, { ...strong, reserve: [{ issue: 50, invocations: [plan] }] }, DEFAULT_QUOTA_PARAMS, now)).toMatchObject({ kind: "run" });
+    await releaseInFlight(paths, { what: "issue:1", stage: "review" });
+    expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, now)).toMatchObject({ kind: "run" });
   });
 });

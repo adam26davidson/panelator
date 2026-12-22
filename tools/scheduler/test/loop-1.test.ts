@@ -170,6 +170,32 @@ describe("Scheduler.tick", () => {
     expect(seen).toEqual(["spawn 2", "spawn 1"]);
   }, 30_000);
 
+  it("a drive that yields for priority before any step leaves the chain's failure count as it was; a drive that returns clears it (spec 370 AC-6)", async () => {
+    let open = () => {};
+    const barrier = new Promise<void>((r) => { open = r; });
+    let yields = true;
+    const drive: Drive = async (d, claim) => {
+      if (claim.issue === 2) { await barrier; return claim; }
+      if (yields && d.yieldForPriority!(claim.issue)) return claim;
+      return claim;
+    };
+    const { s, pair, paths } = await setup(routes([issue(1, ["in-progress"]), issue(2, ["in-progress", "stops-pipeline"])]), 2, drive);
+    for (const [n, at] of [[1, "2026-10-12T10:00:00Z"], [2, "2026-10-12T11:00:00Z"]] as const) {
+      const wt = await ensureWorktree(pair.repo, pair.worktrees, n);
+      const state = { ...initialChainState(n), stage: "implement" as const, ...(n === 1 ? { chainFailures: { count: 2, last: "boom" } } : {}) };
+      await writeClaim(paths, { issue: n, state, worktree: wt.path, started_at: at, last_activity_at: at, run_id: null });
+    }
+    await s.tick();
+    await waitFor({ yielded: () => s.active === 1 });
+    expect((await readClaim(paths, 1))!.state.chainFailures).toEqual({ count: 2, last: "boom" });
+    open();
+    await waitFor({ idle: () => s.active === 0 });
+    yields = false;
+    await s.tick();
+    await waitFor({ idle: () => s.active === 0 });
+    expect((await readClaim(paths, 1))!.state.chainFailures).toBeNull();
+  }, 30_000);
+
   it("a stopper's drive that ends without a launch releases the waiting ordinary launch (spec 370 AC-2)", async () => {
     const seen: string[] = [];
     const drive: Drive = async (d, claim) => {

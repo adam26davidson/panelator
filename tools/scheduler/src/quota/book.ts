@@ -12,6 +12,7 @@ import { listClaims } from "../state/claims.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { UsageRecord } from "../state/runs.ts";
 import { ASTRA, STRONG_OPENAI_FALLBACK, type Harness, type Tier } from "../types.ts";
+import { estimateReservation, type ReservationComponent, type StopperInventory } from "./pipeline-reservation.ts";
 import { JUST_RESET_WAIT_MS, keyCovers, parseLimit, type LimitScope } from "./parse.ts";
 
 /** Spec 013: the quota book, `quota.json` in the state directory. */
@@ -259,6 +260,16 @@ export interface LaunchRequest {
   independent?: boolean;
   /** Spec 306 AC-4: a launch the window plan defers may not take its session route: it waits for the window's end. */
   noSessionRoute?: boolean;
+  /**
+   * Spec 370 AC-5: the active stoppers whose owed work this launch leaves headroom for: every stopper for an ordinary
+   * chain, the earlier ones for a stopper, never the candidate's own chain.
+   */
+  reserve?: StopperInventory[];
+}
+/** Spec 370 AC-8: what a reserved-headroom hold was decided on. */
+export interface ReservationHold {
+  window_end: string; spent: number; in_flight: number; estimate: number; capacity: number; reserved: number;
+  known: ReservationComponent[]; unknown: ReservationComponent[];
 }
 type Defer = { estimate: number; in_flight: number; spent: number; capacity: number };
 /** `cause` and `defer` only on a launch the window plan moved (spec 306 AC-1). */
@@ -310,6 +321,45 @@ function sessionRoute(book: Book, req: LaunchRequest, params: QuotaParams, now: 
   return { to: null, resets };
 }
 
+/** Spec 289 AC-2: the other Claude runs in flight, each at its highest kept cost; spec 363: grouped by decided model with the candidate. */
+function otherFlights(book: Book, req: LaunchRequest, model: string, estimate: number): { inFlight: number; projectedMix: ReturnType<typeof addModelSpend> } {
+  const own = inFlightKey(req.what, req.stage);
+  let inFlight = 0;
+  let projectedMix = addModelSpend(book.window?.model_spend_usd ?? null, model, estimate);
+  for (const [k, e] of Object.entries(book.in_flight)) {
+    if (k === own || harnessOf(e.model) !== "claude") continue;
+    const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
+    if (c?.length) {
+      const reserved = highest(c);
+      inFlight += reserved;
+      projectedMix = addModelSpend(projectedMix, e.model, reserved);
+    }
+  }
+  return { inFlight, projectedMix };
+}
+
+/**
+ * Spec 370 AC-5: whether a strong-Claude run decided on `model` must leave the window to the stoppers' owed work:
+ * `spent + other_in_flight + candidate_estimate + stopper_remaining > capacity`. Null when it may run: planning off, no
+ * live window, no estimate for the candidate, nothing known to reserve, or no eligible capacity. The once-per-window
+ * deferral key is neither read nor written: this is no quota wait (AC-6).
+ */
+export function reservationHold(book: Book, req: LaunchRequest, model: string, harness: Harness, params: QuotaParams, now: Date): ReservationHold | null {
+  const w = book.window;
+  if (!req.reserve?.length || !params.planWindows || req.tier !== "strong" || harness !== "claude" || !w || Date.parse(w.end) <= now.getTime()) return null;
+  const estimates = book.costs[`${req.stage}|${model}`];
+  if (!estimates?.length) return null;
+  const estimate = highest(estimates);
+  const r = estimateReservation(book.costs, book.in_flight, req.reserve);
+  if (!r.known.length) return null;
+  const flights = otherFlights(book, req, model, estimate);
+  let mix = flights.projectedMix;
+  for (const [m, usd] of Object.entries(r.byModel)) mix = addModelSpend(mix, m, usd);
+  const capacity = selectCapacity(book.capacity, now, estimate, mix);
+  if (capacity === null || !exceedsCapacity(w.spent_usd, flights.inFlight + r.total, estimate, capacity)) return null;
+  return { window_end: w.end, spent: w.spent_usd, in_flight: flights.inFlight, estimate, capacity, reserved: r.total, known: r.known, unknown: r.unknown };
+}
+
 function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date): LaunchDecision {
   let model = req.model;
   let harness = req.harness;
@@ -330,18 +380,7 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
   if (params.planWindows && req.tier === "strong" && harness === "claude" && w && Date.parse(w.end) > now.getTime() && estimates?.length && !w.deferred?.includes(once)) {
     const estimate = highest(estimates);
     // Spec 289 AC-2 reservations are unchanged; spec 363 also groups them by decided model.
-    const own = inFlightKey(req.what, req.stage);
-    let inFlight = 0;
-    let projectedMix = addModelSpend(w.model_spend_usd ?? null, model, estimate);
-    for (const [k, e] of Object.entries(book.in_flight)) {
-      if (k === own || harnessOf(e.model) !== "claude") continue;
-      const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
-      if (c?.length) {
-        const reserved = highest(c);
-        inFlight += reserved;
-        projectedMix = addModelSpend(projectedMix, e.model, reserved);
-      }
-    }
+    const { inFlight, projectedMix } = otherFlights(book, req, model, estimate);
     const capacity = selectCapacity(book.capacity, now, estimate, projectedMix);
     if (capacity !== null) {
       if (exceedsCapacity(w.spent_usd, inFlight, estimate, capacity)) {
@@ -364,9 +403,26 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
 
 /** AC-6 to AC-9: the launch decision for one stage or agent run. */
 export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision> {
-  const d = await update(paths, now, async (book) => {
+  const d = await planPriorityLaunch(paths, { ...req, reserve: undefined }, params, now, log);
+  if (d.kind === "hold") throw new Error("a launch without a reservation cannot be held");
+  return d;
+}
+
+/**
+ * Spec 370 AC-5, AC-6: `planLaunch` with the stoppers' reservation. The ordinary decision is made first, on its own
+ * terms; a run it admits on strong Claude must then leave the reserved headroom. The test and the admitted flight are
+ * under the one book lock. A hold reserves no flight, records no event and uses no deferral key.
+ */
+export async function planPriorityLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision | { kind: "hold"; hold: ReservationHold }> {
+  const d = await update(paths, now, async (book): Promise<LaunchDecision | { kind: "hold"; hold: ReservationHold }> => {
     await seed(paths, book);
+    // The deferral keys are restored when the reservation holds the launch: a hold consumes nothing.
+    const deferred = book.window?.deferred ? [...book.window.deferred] : undefined;
     const out = decide(book, req, params, now);
+    if (out.kind === "run") {
+      const hold = reservationHold(book, req, out.model, out.harness, params, now);
+      if (hold) { if (book.window) book.window.deferred = deferred; return { kind: "hold", hold }; }
+    }
     // Spec 260 AC-1: a run decision on Claude holds its estimate in flight until the runner or the caller's exit settles it.
     if (out.kind === "run" && out.harness === "claude") book.in_flight[inFlightKey(req.what, req.stage)] = { model: out.model, started_at: now.toISOString() };
     return out;
@@ -379,6 +435,12 @@ export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: 
     }, kind === "issue" ? { issue: Number(name) } : { agent: name });
   }
   return d;
+}
+
+/** Spec 370 AC-5: the reservation test for a run that makes no launch decision (a resumed session, a conversation turn); it reserves no flight, as today. */
+export async function checkReservation(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date): Promise<ReservationHold | null> {
+  if (!req.reserve?.length) return null;
+  return reservationHold(await readBook(paths), req, req.model, req.harness, params, now);
 }
 
 /** AC-5, AC-7: when a run of `model` that hit 429 may start again: the blocking limit's reset, else a short backoff. */

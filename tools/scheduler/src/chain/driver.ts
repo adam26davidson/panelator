@@ -24,7 +24,7 @@ import { implementationProfiles, readSensitiveGlobs, resolveProfile } from "../p
 import { afterFallback, harnessForModel, rateLimited, retryDecision } from "../runner/retry.ts";
 import type { ParameterStore } from "../parameters/store.ts";
 import { BUILD_DEFER_S, isBuildDefer, isBuildStage, type BuildSpace } from "../runner/build-space.ts";
-import { blocking, modelLimitFallback, planLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit } from "../quota/book.ts";
+import { blocking, checkReservation, modelLimitFallback, planPriorityLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit } from "../quota/book.ts";
 import { OUTSIDE_CONVERSATION, runStage, type StageOutcome } from "../runner/run.ts";
 import { checkHostSpace, type FreeSpace } from "../runner/host-space.ts";
 import { DISK_FULL } from "./transient.ts";
@@ -130,6 +130,10 @@ export interface DriverDeps {
    * issue. The drive then yields with nothing reserved and its claim as it was. Only a drive supplies it.
    */
   yieldForPriority?: (issue: number) => boolean;
+  /** Spec 370 AC-4, AC-5: the owed work of the active stoppers a launch of `issue` leaves headroom for (never its own chain's). */
+  priorityReserve?: (issue: number) => Promise<import("../quota/pipeline-reservation.ts").StopperInventory[]>;
+  /** Spec 370 AC-6, AC-8: the reservation held this launch; the drive yields with nothing reserved. */
+  onBudgetHold?: (issue: number, stage: string, hold: import("../quota/book.ts").ReservationHold) => void;
   systemdScope: boolean;
   /** Test seam: a stand-in for systemd-run; production leaves it unset. */
   systemdRunBin?: string;
@@ -1263,15 +1267,29 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   let firstRun: { model: string; harness: Harness } | null = null;
   /** Spec 306: the window plan moved the first run to its session route. */
   let planMoved = false;
+  // Spec 370 AC-5: read before the book's lock; the test itself and the admitted flight are under it.
+  const reserve = (await deps.priorityReserve?.(claim.issue)) ?? [];
+  const budgetHeld = (hold: import("../quota/book.ts").ReservationHold): never => {
+    // AC-6: no run, no flight, no wait, no quota event, no fallback: the drive yields and is asked again next tick.
+    deps.log({ kind: "priority-budget-hold", issue: claim.issue, stage, ...hold });
+    deps.onBudgetHold?.(claim.issue, stage, hold);
+    throw new PriorityYield();
+  };
+  if (reserve.length && (state.conversation || state.resumeSession)) {
+    // A resumed or conversation run keeps its session's model and makes no launch decision; the reservation still applies.
+    const hold = await checkReservation(deps.paths, { what, stage, tier, harness: primaryHarness, model: primaryModel, reserve }, quota, deps.now());
+    if (hold) budgetHeld(hold);
+  }
   if (!state.conversation && !state.resumeSession) {
     // A rescue is "one more attempt on the strongest available model" (design section 4; ADR 0003 amendment
     // 2026-11-17): it takes the model-limit fallback, never the stage's own fallback.
-    const launch = await planLaunch(deps.paths, {
+    const launch = await planPriorityLaunch(deps.paths, {
       what, stage, tier, harness: primaryHarness, model: primaryModel,
       fallback: state.rescueRun ? undefined : def.fallback, independent: state.rescueRun ? false : def.independent,
       // Spec 306 AC-4: after a wrong-kind fallback (issue #467) a deferral waits for the window's end.
-      noSessionRoute: state.fallbackWrongKind,
+      noSessionRoute: state.fallbackWrongKind, reserve,
     }, quota, deps.now(), deps.log);
+    if (launch.kind === "hold") return budgetHeld(launch.hold);
     if (launch.kind === "run") decided.what = what;
     if (launch.kind === "wait") {
       deps.log({ kind: launch.defer ? "quota-defer" : "quota-wait", issue: claim.issue, stage, model: primaryModel, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer });
@@ -1461,13 +1479,20 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     const base = newRunId(claim.issue, stage, attempt, deps.now()) + (tag ? `-${tag}` : "");
     let runId = base;
     for (let n = 2; existsSync(runDir(deps.paths, runId)); n++) runId = `${base}-${n}`;
+    // Spec 370 AC-6: a launch that launch order holds does not wait at the runner's gate with its quota flight, build
+    // space and running slot: every invocation (the first, a retry, a fallback, the runner's fresh run after a failed
+    // resume) yields the drive instead, and the stage's `finally` returns what was reserved.
+    const held = async (): Promise<never> => { await undoRebase(); throw new PriorityYield(); };
+    const gate = deps.launchGate && deps.yieldForPriority
+      ? { admit: (inv: Parameters<NonNullable<DriverDeps["launchGate"]>["admit"]>[0]) => (deps.yieldForPriority!(claim.issue) ? held() : deps.launchGate!.admit(inv)) }
+      : deps.launchGate;
     claim.run_id = runId;
     await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
     try {
       const out = await runStage(
         {
           paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
-          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, launchGate: deps.launchGate,
+          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, launchGate: gate,
         },
         { def, input, prDiff, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,

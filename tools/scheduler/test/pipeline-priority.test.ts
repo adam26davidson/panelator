@@ -11,6 +11,28 @@ describe("PipelinePriority (spec 370)", () => {
     const st = p.state([claim(5, "2026-01-01T00:00:02Z"), claim(3, "2026-01-01T00:00:02Z"), claim(9, "2026-01-01T00:00:00Z")]);
     expect(st).toEqual({ known: true, stoppers: [3, 5] });
   });
+  it("AC-2: asking about one claim with peek leaves the stopper order, so an earlier deciding stopper still holds a later one", () => {
+    const p = new PipelinePriority(L);
+    p.observe([{ number: 1, labels: [L] }, { number: 2, labels: [L] }, { number: 3, labels: [] }]);
+    p.state([claim(1, "a"), claim(2, "b"), claim(3, "c")]);
+    p.driveStarted(1);
+    expect(p.peek([claim(2, "b")])).toEqual({ known: true, stoppers: [2] });
+    expect(p.peek([claim(3, "c")]).stoppers).toEqual([]);
+    expect(p.holds(2)).toBe(true);
+    expect(p.holds(3)).toBe(true);
+    expect(p.holds(1)).toBe(false);
+    expect(p.reservedFor(2, [1, 2])).toEqual([1]);
+    expect(p.reservedFor(3, [1, 2])).toEqual([1, 2]);
+    expect(p.reservedFor(1, [1, 2])).toEqual([]);
+  });
+  it("AC-8: a reserved-headroom hold carries its budget in the summary", () => {
+    const p = new PipelinePriority(L);
+    p.observe([{ number: 1, labels: [L] }]);
+    const budget = { window_end: "e", spent: 10, in_flight: 4, estimate: 8, capacity: 40, reserved: 20, known: [{ issue: 1, stage: "review", model: "m", usd: 20 }], unknown: [] };
+    p.noteBudgetHold(3, "implement", budget);
+    const rec = p.summary(p.state([claim(1, "a")]), p.takeHeld());
+    expect(rec).toMatchObject({ kind: "pipeline-priority", stoppers: [1], held: [{ what: "issue 3 implement", reason: "reserved-headroom", budget }] });
+  });
   it("a labelled issue with no live claim is not active", () => {
     const p = new PipelinePriority(L);
     p.observe([{ number: 5, labels: [L] }]);

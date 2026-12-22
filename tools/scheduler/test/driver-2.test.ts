@@ -35,6 +35,41 @@ const lastEvent = () => vi.mocked(transition).mock.lastCall![1];
 const CONFLICT_GUIDANCE_334 = "The scheduler's attempt to bring origin/main in stopped on this conflict and pushed nothing. Resolving it means pushing a new head that contains origin/main: merge origin/main into this branch, resolve the conflicts in the merge commit, and push with a plain `git push`. Do not rebase, whether or not the branch already holds a merge of main: a rebased head does not build on the pull request's head, so a plain push of it is rejected, and a force-push is forbidden. Returning the head you started from does not end the conflict: the conflict fix runs again.";
 
 describe("driveChain", () => {
+  it("a launch held after its reservations yields instead of waiting at the gate, and gives back its flight and run id (spec 370 AC-6)", async () => {
+    const { deps, claim, adapter, paths } = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
+    // Free when the stage asks before reserving, held when its invocation is about to start.
+    let asked = 0;
+    const admitted: string[] = [];
+    const launchGate = { admit: async (inv: { runId: string }) => { admitted.push(inv.runId); return { started: () => {}, release: () => {} }; } };
+    const held = await driveChain({ ...deps, launchGate, yieldForPriority: () => asked++ > 0 }, claim, () => false);
+    expect(asked).toBe(2);
+    expect(admitted).toEqual([]);
+    expect(adapter.ran).toEqual([]);
+    expect(held.state.stage).toBe("plan");
+    expect(held.state.attempt).toBe(1);
+    expect(held.run_id).toBeNull();
+    expect(readdirSync(paths.runs)).toEqual([]);
+    const book = existsSync(paths.quota) ? JSON.parse(readFileSync(paths.quota, "utf8")) as { in_flight?: Record<string, unknown> } : {};
+    expect(Object.keys(book.in_flight ?? {})).toEqual([]);
+    const again = held;
+    // Free again: the stage runs once.
+    await driveChain({ ...deps, launchGate, yieldForPriority: () => false }, again, (c) => c.state.stage !== again.state.stage);
+    expect(adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+    expect(adapter.ran).toHaveLength(1);
+    expect(admitted).toHaveLength(1);
+  }, 30_000);
+
+  it("asks for the stoppers' reservation of its own chain before the launch decision, and runs as ever with nothing reserved (spec 370 AC-5 control)", async () => {
+    const { deps, claim, adapter, paths } = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
+    const asked: number[] = [];
+    const held = await driveChain({ ...deps, priorityReserve: async (n) => { asked.push(n); return []; } }, claim, (c) => c.state.stage === "implement");
+    // With nothing reserved the stage runs as ever, and the reservation was asked for this chain.
+    expect(asked[0]).toBe(7);
+    expect(adapter.ran).toHaveLength(1);
+    expect(held.state.stage).not.toBe("waiting");
+    expect(readdirSync(paths.runs).length).toBeGreaterThan(0);
+  }, 30_000);
+
   it("yields before a held stage reserves anything, and the next drive runs that stage once with its budgets unchanged (spec 370 AC-2, AC-6)", async () => {
     const { deps, claim, adapter, paths } = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
     // Held from the second stage on: plan runs, implement is held before its quota flight and run directory.
