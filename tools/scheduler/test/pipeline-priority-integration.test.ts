@@ -579,8 +579,8 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
     };
     const judge = a.adapter.judge.bind(a.adapter);
     a.adapter.judge = (...args: Parameters<typeof judge>) => { const l = lastBuilt.get(7); if (l?.stage === "review" && l.pass !== "security") armed = true; return judge(...args); };
-    const stoppedAfterOne = (d: Parameters<Drive>[0], claim: Parameters<Drive>[1]) => { let n = 0; return driveChain(withAcks(d, claim.issue), claim, (c) => (n++ < 1 ? false : true) || c === undefined); };
-    function withAcks(d: Parameters<Drive>[0], issueNo: number) {
+    const stoppedAfterOne = (d: Parameters<NonNullable<Drive>>[0], claim: Parameters<NonNullable<Drive>>[1]) => { let n = 0; return driveChain(withAcks(d, claim.issue), claim, (c) => (n++ < 1 ? false : true) || c === undefined); };
+    function withAcks(d: Parameters<NonNullable<Drive>>[0], issueNo: number) {
       const priority = d.priority && ackRecorder(d.priority, () => "", () => { const l = lastBuilt.get(issueNo); if (l) acks.push({ ...l }); });
       return { ...d, ...(priority ? { priority: priority as never } : {}) };
     }
