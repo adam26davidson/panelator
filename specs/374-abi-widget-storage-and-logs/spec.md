@@ -282,7 +282,7 @@ write (AC-8).
 
   | Scene | Placements | Captured ticks |
   |---|---|---|
-  | `conf-store-full` | two of `conf-store`: the first with `store` `{"kept":"from an earlier run"}`, the second with `{}` | 0 |
+  | `conf-store-full` | two of `conf-store`: the first with `store` `{"kept":"from the prior run"}`, the second with `{}` | 0 |
   | `conf-store-oversize` | one of `conf-store`, `store` `{}` | 0 |
   | `conf-log-flood` | `conf-log` with `burst` 4; `conf-log` with `probe` | 0, 3, 4, 59, 60, 61, 600 |
 
