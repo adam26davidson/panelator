@@ -291,6 +291,8 @@ the generated types `BoardTimezone`, `TimezoneList`, `TimezoneZone` of
 
 ## 7. UI design
 
+> Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) section 7: the editor also shows a static line saying that the preview does not apply the board's per-call time budget, drawn in that spec's own design (`editor-preview-budget`); this design is not edited.
+
 Screens: editor-board-zone
 
 The design is spec 230's `editor` screen (its frame, regions and tokens)

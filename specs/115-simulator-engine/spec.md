@@ -147,7 +147,7 @@ are spec 112's.
 
 **The host**
 
-- AC-3. Amended by [271-engine-declarations-on-each-placement-instance](../271-engine-declarations-on-each-placement-instance/spec.md) AC-1: the engine also calls the four declarations on each placement's instance, each once, before that instance's `pn_init`. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: the load also fails when the memory declares no maximum or one over 4 pages. **Loading a module.** `loadModule(bytes)` returns a loaded module
+- AC-3. Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) AC-1: the engine's version is 0.3, and a module that imports a function added after the version it states is refused. Amended by [271-engine-declarations-on-each-placement-instance](../271-engine-declarations-on-each-placement-instance/spec.md) AC-1: the engine also calls the four declarations on each placement's instance, each once, before that instance's `pn_init`. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: the load also fails when the memory declares no maximum or one over 4 pages. **Loading a module.** `loadModule(bytes)` returns a loaded module
   with its four declarations, or fails with an error that names the rule
   and the offending import, export or value. The browser's API reports
   neither signatures nor memory limits, so the engine reads the module's
@@ -176,7 +176,7 @@ are spec 112's.
   with an error naming the limit once it is over 4 pages *(agent's call:
   stricter than the document for a module that grows past the limit and
   identical for every module that stays inside it; section 4)*.
-- AC-4. **The layer and the shape imports.** Each placement owns a layer of
+- AC-4. Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) AC-4: the draw calls write and clip to the layer's content, which `layer_content` may make larger than the layer. **The layer and the shape imports.** Each placement owns a layer of
   its own width and height, RGBA, every pixel `0x00000000` at the start,
   changed only by that placement's calls and kept between calls.
   `layer_width`, `layer_height`, `draw_fill`, `draw_pixel`, `draw_line`,
@@ -188,7 +188,7 @@ are spec 112's.
   `BigInt` or arithmetic it shows cannot leave the exact range of a
   double; no pixel is decided by a floating-point comparison. A call's
   cost is bounded by the layer's size, not by its arguments.
-- AC-5. **Text.** `draw_text`, `text_width` and `font_height` follow the
+- AC-5. Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) AC-3: fonts 3 and 4 are served to a module that states 0.2 or later, from the Unifont and Unscii-8 files the engine is given. **Text.** `draw_text`, `text_width` and `font_height` follow the
   document's "Fonts and text" with fonts 1 and 2. The engine is given the
   two BDF files as text and parses them itself (`ENCODING`, `DWIDTH`,
   `BBX`, `BITMAP`, `FONT_ASCENT`, `FONTBOUNDINGBOX`); it holds no font
@@ -212,7 +212,7 @@ are spec 112's.
   replaces the buffer. A string or buffer argument outside the memory is a
   trap: the import throws, the export call does not return, and the run
   ends (AC-7).
-- AC-7. Amended by [274-scene-asset-size-bounds](../274-scene-asset-size-bounds/spec.md) AC-6: `createScene` and `readScene` refuse an asset whose width, height or frame count is outside the document's bounds, before the length is compared. Amended by [271-engine-declarations-on-each-placement-instance](../271-engine-declarations-on-each-placement-instance/spec.md) AC-1: `createScene` also calls the four declarations on each placement's instance before any `pn_init`, and fails as spec 271 AC-2 and AC-3 say, with no tick, when one of them fails. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: no run ends on a memory limit, because the browser bounds the growth of every module that loads. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-4: a panel is 1 to 16384 a side and a placement 1 to 4096, and `createScene` and `readScene` refuse a scene outside them. **A scene: stepping and composition.** `createScene` takes a panel
+- AC-7. Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) AC-6: the composition shows the content's window at the tick's position with the tick's level applied to the opacity, and a scene takes fonts 3 and 4, a store for each placement and a log callback. Amended by [274-scene-asset-size-bounds](../274-scene-asset-size-bounds/spec.md) AC-6: `createScene` and `readScene` refuse an asset whose width, height or frame count is outside the document's bounds, before the length is compared. Amended by [271-engine-declarations-on-each-placement-instance](../271-engine-declarations-on-each-placement-instance/spec.md) AC-1: `createScene` also calls the four declarations on each placement's instance before any `pn_init`, and fails as spec 271 AC-2 and AC-3 say, with no tick, when one of them fails. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: no run ends on a memory limit, because the browser bounds the growth of every module that loads. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-4: a panel is 1 to 16384 a side and a placement 1 to 4096, and `createScene` and `readScene` refuse a scene outside them. **A scene: stepping and composition.** `createScene` takes a panel
   (`width`, `height`, each any positive integer), the two fonts, the
   assets (name, width, height, frame count, bytes; the length must be
   their product times 3), the placements (a loaded module, `x`, `y`,
@@ -236,7 +236,7 @@ are spec 112's.
   height or a chain length: given panels of 1 by 1, 96 by 16, 128 by 64
   and 200 by 3, then the frame has the panel's size and the layers are
   clipped to it.
-- AC-8. **The conformance profile.** `readScene(json)` reads a scene file
+- AC-8. Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) AC-11: a scene's `abi` may be `"0.1"`, `"0.2"` or `"0.3"`, a 0.3 scene's placements carry `store`, and `runConformance` takes fonts 3 and 4 and a log callback. **The conformance profile.** `readScene(json)` reads a scene file
   of the document's "The conformance profile" and rejects an unknown or
   missing field, naming it. `runConformance(scene, files)` (the caller
   supplies the bytes of each module by name, of each asset by file and of
@@ -275,7 +275,7 @@ are spec 112's.
 
 **The tests**
 
-- AC-11. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-13: the test also runs the clock's four scenes with `clock.wasm`. **Golden frames under Node.** The engine's `test` script runs
+- AC-11. Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) AC-13: the test runs the fourteen scenes of the suite and compares the log of the three scenes of 0.3. Amended by [216-first-builtin-widget](../216-first-builtin-widget/spec.md) AC-13: the test also runs the clock's four scenes with `clock.wasm`. **Golden frames under Node.** The engine's `test` script runs
   Vitest in the Node environment over `web/simulator/src/**/*.test.ts`.
   One test per scene of the suite (`spike-clock`, `spike-scroll`,
   `spike-image`, `spike`) runs `runConformance` on the modules and requires,
@@ -287,7 +287,7 @@ are spec 112's.
   RGB, not interlaced); no image dependency is added. The test also fails
   when `frames.json` lists a tick the scene does not capture or lacks one
   it does. Its output states the SHA-256 of each module file it ran.
-- AC-12. **Golden frames in Chromium.** A browser test of the app
+- AC-12. Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) AC-14: the browser test also runs the six scenes of 0.2 and 0.3, ten in all, and compares the log of the three scenes of 0.3. **Golden frames in Chromium.** A browser test of the app
   (`web/e2e/`, spec 112 AC-13) runs the same four scenes inside the page:
   the engine's source, built by Vite for the test, is loaded into a page
   of the preview server's origin, given the module, font, asset and scene
@@ -301,7 +301,7 @@ are spec 112's.
   nothing listens on a fixed port (spec 112 AC-15). How the built source
   reaches the page (Vite's build API into Playwright's output directory
   and `page.route`, or an equivalent) is the implementation's.
-- AC-13. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-10: the import table test compares the rows whose `Since` is at most the engine's version. Amended by [286-declarations-called-in-table-order](../286-declarations-called-in-table-order/spec.md) AC-5: the tests of the declarations' order listed there are added. Amended by [274-scene-asset-size-bounds](../274-scene-asset-size-bounds/spec.md) AC-7: the tests of an asset's bounds listed there are added. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: a memory with no declared maximum or one over 4 pages is among the load failures, and the growth cases are the two listed there. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-8: the tests of the memory ranges, the bounds and the config vectors listed there are added. **Unit tests of the host.** Beside the code, in the Node
+- AC-13. Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) AC-15: the import table test requires all twenty-three rows of the document's table, and the unit tests listed there are added. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-10: the import table test compares the rows whose `Since` is at most the engine's version. Amended by [286-declarations-called-in-table-order](../286-declarations-called-in-table-order/spec.md) AC-5: the tests of the declarations' order listed there are added. Amended by [274-scene-asset-size-bounds](../274-scene-asset-size-bounds/spec.md) AC-7: the tests of an asset's bounds listed there are added. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: a memory with no declared maximum or one over 4 pages is among the load failures, and the growth cases are the two listed there. Amended by [116-widget-abi-host-rules](../116-widget-abi-host-rules/spec.md) AC-8: the tests of the memory ranges, the bounds and the config vectors listed there are added. **Unit tests of the host.** Beside the code, in the Node
   environment, with small modules assembled as bytes by a test helper (no
   WAT toolchain is added). They cover:
   - each load failure of AC-3, by name, and the two growth cases;
@@ -444,7 +444,7 @@ are spec 112's.
   under `tools/scheduler/test/` that read `ci.yml` (Chromium installed
   before the suite, the lint after the install, the pnpm setup) hold
   after the move and are not changed.
-- AC-19. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: the engine's README names two known limits, growth no longer being one. **The READMEs.** `web/simulator/README.md` says, in under a page:
+- AC-19. Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) AC-20: the engine's README describes a host of 0.3 and says that overruns are not emulated, and one sentence of `sdk/conformance/README.md` changes. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-5: the engine's README names two known limits, growth no longer being one. **The READMEs.** `web/simulator/README.md` says, in under a page:
   what the engine is and that `docs/widget-abi.md` is its specification;
   its public functions; how a host test uses the suite; that it never
   writes golden files; and the three known limits (no fuel, no feature

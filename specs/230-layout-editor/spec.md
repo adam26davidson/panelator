@@ -519,6 +519,8 @@ Used as they are: the generated types of `web/src/shared/api/index.ts`
 
 ## 7. UI design
 
+> Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) section 7: the editor also shows a static line saying that the preview does not apply the board's per-call time budget, drawn in that spec's own design (`editor-preview-budget`); this design is not edited.
+
 Screens: boards, editor
 
 The design uses spec 112's frame and token set and spec 115's panel
