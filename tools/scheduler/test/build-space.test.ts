@@ -16,7 +16,7 @@ async function setup(free: number | Error, held: Record<string, number> = {}) {
   const paths = statePaths(mkdtempSync(join(tmpdir(), "panelator-test-bs-")));
   await ensureStateDirs(paths);
   const log: Record<string, unknown>[] = [];
-  const state = { free };
+  const state: { free: number | Error } = { free };
   const deps: BuildSpaceDeps = {
     paths,
     freeSpace: async () => {
@@ -76,7 +76,7 @@ describe("admit (spec 362 AC-1, AC-3)", () => {
     const t = await setup(BUILD_FLOOR_BYTES + BUILD_RESERVE_BYTES);
     expect((await t.bs.admit(1, "implement", "/wt/1")).admitted).toBe(true);
     t.bs.release(1);
-    t.state.free -= 1;
+    t.state.free = (t.state.free as number) - 1;
     const r = await t.bs.admit(1, "implement", "/wt/1");
     expect(r).toMatchObject({ admitted: false, need: BUILD_RESERVE_BYTES, reserved: 0, floor: BUILD_FLOOR_BYTES, running: [] });
   });
@@ -87,7 +87,7 @@ describe("admit (spec 362 AC-1, AC-3)", () => {
     const second = await t.bs.admit(2, "implement", "/wt/2");
     expect(second).toMatchObject({ admitted: true, reserved: 5 * GiB, running: [1] });
     t.bs.release(2);
-    t.state.free -= 1;
+    t.state.free = (t.state.free as number) - 1;
     expect((await t.bs.admit(2, "implement", "/wt/2")).admitted).toBe(false);
     t.bs.release(1);
     t.state.free = BUILD_FLOOR_BYTES + 8 * GiB;
