@@ -262,11 +262,21 @@ Not changed: `.github/workflows/ci.yml`, `sdk/rust/check.sh`,
 `backend/check.sh`, every `Cargo.toml`, `required_checks`, the
 `ci_failure_main` payload, `agents/actions.yaml`, and the findings filer.
 
-The mark this spec's PR writes: on
-[spec 064](../064-disk-sweep-and-infra-health/spec.md) AC-5, `Amended by
-[220-yanked-crate-warns-in-pr-checks](../220-yanked-crate-warns-in-pr-checks/spec.md)
-AC-6: a failed `yanked` check on `main` is not re-run and is a finding at
-once.`
+The marks this spec's PR writes, in the order of the status line:
+
+- On [spec 064](../064-disk-sweep-and-infra-health/spec.md) AC-5, `Amended by
+  [220-yanked-crate-warns-in-pr-checks](../220-yanked-crate-warns-in-pr-checks/spec.md)
+  AC-6: a failed `yanked` check on `main` is not re-run and is a finding at
+  once.`
+- On [spec 008](../008-agent-registry/spec.md) AC-4, `Amended by
+  [220-yanked-crate-warns-in-pr-checks](../220-yanked-crate-warns-in-pr-checks/spec.md)
+  AC-5: `ci_failure_main` is also emitted for a failed check named in
+  `watched_checks`, which no PR requires.`
+- On [spec 036](../036-main-checks-watcher-needs-subscriber/spec.md) AC-2,
+  `Amended by
+  [220-yanked-crate-warns-in-pr-checks](../220-yanked-crate-warns-in-pr-checks/spec.md)
+  AC-5: the watcher's read also covers the configured `watched_checks`, and a
+  failed watched check appends the event as a failed required check does.`
 
 ## 5. Verification
 
