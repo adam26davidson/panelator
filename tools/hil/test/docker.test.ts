@@ -24,7 +24,7 @@ export function tableWithStorage(): Buffer {
   return Buffer.concat([
     entry(1, 2, 0x9000, 0x6000, "nvs"),
     entry(1, 1, 0xf000, 0x1000, "phy_init"),
-    entry(0, 0, 0x10000, 0x300000, "factory"),
+    entry(0, 0, 0x10000, 0x500000, "factory"),
     entry(1, 0x83, 0xc00000, 0x400000, "storage"),
     Buffer.alloc(32, 0xff),
   ]);
