@@ -8,8 +8,10 @@
 //! ABI requires and the panic handler. This crate is the only one in the repository that contains
 //! `unsafe`: the calls to the host imports, and the one static a widget keeps its state in.
 //!
-//! Everything here is `no_std` and allocation-free. On the build machine's own target the imports
-//! are stand-ins that panic, so the pure parts (config readers, date arithmetic) can be unit tested.
+//! On wasm32 everything here is `no_std` and allocation-free. On the build machine's own target
+//! the store and log use thread-local, in-memory stand-ins backed by `std`; the other imports
+//! panic. This lets a widget's storage and logging logic, and pure parts such as config readers
+//! and date arithmetic, be unit tested without a WebAssembly host.
 
 #![cfg_attr(not(test), no_std)]
 
