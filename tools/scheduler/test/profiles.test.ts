@@ -269,7 +269,23 @@ describe("the charter and the maintainer's recorded decisions are protected (AC-
   it("has the spec review refuse a spec that plans to change the charter, a protected decision or their enforcement (final review C1c)", () => {
     const spec = resolveProfile(agentsDir, "spec").reviewCriteria!;
     expect(spec).toMatch(/plans no change to `docs\/charter\.md`, to a protected maintainer decision without a\s+verified maintainer answer, or to how either is enforced/);
-    expect(spec.replace(/\s+/g, " ")).toContain("whatever decides that a sensitive diff gets the security review, that both reviews must approve, and that a sensitive path must be listed in the spec");
+    const flat = spec.replace(/\s+/g, " ");
+    const start = flat.indexOf("7. The spec plans no change");
+    const end = flat.indexOf(" 8. When the PR adds or changes");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const c7 = flat.slice(start, end);
+    expect(c7).toContain("whatever decides that a sensitive diff gets the security review, that both reviews must approve, and that a sensitive path must be listed in the spec");
+    expect(c7).toContain("The protected decisions are those of security criterion 7");
+    expect(c7).toContain("a verified answer is one the review input's cited-answers list marks verified");
+    expect(c7).toContain("a spec may plan adding globs to `agents/sensitive-paths.txt`");
+    expect(c7).toContain("every existing line, comments included, stays unchanged and in the same relative order");
+    expect(c7).toContain("a new glob may sit between existing lines, and new explanatory comments may accompany it");
+    expect(c7).toContain("does not allow removing, narrowing or reordering an existing listed path");
+    expect(c7).toContain("any weakening of the other means of enforcement, or any other change to how the charter or a protected decision is enforced");
+    expect(c7).toContain("does not bypass criteria 9 and 10");
+    expect(c7).toContain("lists the sensitive implementation files");
+    expect(c7).toContain("both reviews, the ordinary review and the security review, and both must approve");
   });
   it("sends a finding back to the fix loop rather than to the maintainer", () => {
     const p = resolveProfile(agentsDir, "security");
