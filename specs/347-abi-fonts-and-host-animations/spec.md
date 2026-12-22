@@ -226,7 +226,7 @@ draw calls write (AC-4).
   *(agent's call: patterns that name every font keep the match exhaustive, so
   a later font is again a compile error there, where a wildcard arm or
   `#[non_exhaustive]` would hide it)*.
-- AC-10. **The other two hosts are left alone.** A scene's `abi` is `"0.1"`
+- AC-10. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-10: the board implements 0.2, its two lists name the eleven scenes, and its import test requires nineteen (AC-1). **The other two hosts are left alone.** A scene's `abi` is `"0.1"`
   or `"0.2"`, the lowest version a host needs to run it, and a host refuses a
   scene of a later version. In the suite it equals the highest version its
   modules state, which a test checks. The board and the browser engine name
