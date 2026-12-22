@@ -72,13 +72,13 @@ fake harness and a mocked GitHub API unless marked (real).
   starts A's first stage within one poll interval.
 - AC-2. Given A holds the only slot and A's chain is not finished, when polls
   continue, then B is not claimed, and no stage of B ever starts.
-- AC-3. Given a stage process exits, when the scheduler is between polls,
+- AC-3. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-2 and AC-6: the next invocation yields while a pipeline-stopper launch-order or reserved-headroom hold applies. Given a stage process exits, when the scheduler is between polls,
   then the next stage of that chain starts within 5 seconds without waiting
   for the poll.
 - AC-4. Given the laptop was asleep for longer than the poll interval, when
   it wakes, then the next poll runs within one interval and no claim or run
   is duplicated.
-- AC-5. Given `slots` is set to 2 in the config, when two issues are
+- AC-5. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-1: an active pipeline-stopping chain prevents further initial claims even with spare slots in the tick that claims it. Given `slots` is set to 2 in the config, when two issues are
   shortlisted, then both are claimed; when `slots` is 1, only one is.
 
 **Gates (section 8)**

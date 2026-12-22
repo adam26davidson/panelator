@@ -64,7 +64,7 @@ is the number of distinct issues among those claims and the running chains.
   claimed, receives no label and no comment, and no claim or worktree is
   created for it. Given ticks continue until `postponedUntil` has passed,
   then A's chain is started on that tick and B is still not claimed.
-- AC-2. **The slot is counted, not the running chain.** Given `slots: 2`,
+- AC-2. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-1: no new issue fills a spare slot while an active pipeline-stopping chain holds a claim. **The slot is counted, not the running chain.** Given `slots: 2`,
   one chain running and one claim in `waiting`, when a tick runs with two
   eligible issues shortlisted, then neither is claimed. Given `slots: 2`,
   one claim in `waiting` and no chain running, then exactly one issue is
@@ -80,7 +80,7 @@ is the number of distinct issues among those claims and the running chains.
   not resumed on that tick and its paused record is kept; given the
   `waiting` chain later ends and frees the slot, then P is resumed before
   any shortlisted issue (spec 006 AC-15 unchanged).
-- AC-5. **Over-held state drains without new claims.** Given `slots: 1` and
+- AC-5. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-2: ready pipeline-stopping launches precede ordinary agent launches regardless of claim listing order. **Over-held state drains without new claims.** Given `slots: 1` and
   three `waiting` claims whose `postponedUntil` has passed (the state the
   bug left), when ticks run, then one chain is started per free running
   slot, in the order the claims are listed, and no shortlisted issue is
