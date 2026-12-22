@@ -7,7 +7,7 @@ import { openIndex } from "../src/events/index.ts";
 import { savePatch } from "../src/state/patches.ts";
 import { initialChainState, ledgerOf } from "../src/chain/machine.ts";
 import { readLedger, writeLedger } from "../src/state/ledger.ts";
-import { beginHold, clearHold, endHold, heldMs, listClaims, owedInvocation, readClaim, removeClaim, touchClaim, writeClaim } from "../src/state/claims.ts";
+import { type Claim, beginHold, clearHold, endHold, heldMs, listClaims, owedInvocation, readClaim, removeClaim, touchClaim, writeClaim } from "../src/state/claims.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { newRunId, pruneUsage, runDir, writeUsageRecord, type UsageRecord } from "../src/state/runs.ts";
 import { readToken, writeToken } from "../src/state/token.ts";
@@ -333,5 +333,11 @@ describe("claim priority hold and pending invocation (spec 370 AC-6, AC-7)", () 
     expect(heldMs(second, t("2026-10-12T03:00:00Z"), t("2026-10-12T06:00:00Z"))).toBe(1.5 * 3600_000);
     // downtime inside the counted part is removed once
     expect(heldMs(second, t("2026-10-12T03:00:00Z"), t("2026-10-12T06:00:00Z"), (from, to) => (to.getTime() - from.getTime()) / 2)).toBe(0.75 * 3600_000);
+  });
+
+  it("keeps every hold since the activity anchor, however many there are (no count cap)", () => {
+    let c: Claim = base;
+    for (let k = 0; k < 40; k++) c = endHold(beginHold(c, "reserved-headroom", t(`2026-10-12T00:${String(k).padStart(2, "0")}:00Z`)), t(`2026-10-12T00:${String(k).padStart(2, "0")}:30Z`));
+    expect(heldMs(c, t("2026-10-11T00:00:00Z"), t("2026-10-12T02:00:00Z"))).toBe(40 * 30_000);
   });
 });

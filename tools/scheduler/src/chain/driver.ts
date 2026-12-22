@@ -1523,11 +1523,20 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     // Spec 370 AC-6: the hold record and the owed invocation are consumed, and activity recorded, only once a child has
     // actually spawned. An invocation the runner's gate still yields keeps both, and manufactures no activity.
     let started = !prio;
+    let startedWrite: Promise<void> = Promise.resolve();
     const prevCompleted = claim.completed_run;
     delete claim.completed_run;
     const execPriority: PriorityAdmission | undefined = runnerPriority ? {
       ...runnerPriority,
-      beginLaunch: (i) => { const g = runnerPriority.beginLaunch(i); return { started: () => { started = true; g.started(); }, notStarted: () => g.notStarted() }; },
+      beginLaunch: (i) => {
+        const g = runnerPriority.beginLaunch(i);
+        return { started: () => {
+          started = true; g.started();
+          // The owed invocation is consumed the moment its child spawns: persisted now, so a crash before the run's end
+          // cannot make a restart run the same run id (and directory) again.
+          if (claim.pending_invocation) { delete claim.pending_invocation; startedWrite = startedWrite.then(() => writeClaim(deps.paths, { ...claim })).catch(() => {}); }
+        }, notStarted: () => g.notStarted() };
+      },
     } : undefined;
     const h = harness ?? def.harness;
     // I2: the real run id, persisted before the run, so a restart can find the run's scope unit. A rescue or a
@@ -1560,6 +1569,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       // Persisted, not only in memory: a throw here or later in the step must not leave a run "in flight" on disk (AC-15).
       // Spec 370 AC-5: an ok run is marked completed in this same write, so no decision reserves it again.
       claim.run_id = null;
+      await startedWrite;
       if (started) {
         delete claim.priority_hold;
         delete claim.pending_invocation;

@@ -141,4 +141,10 @@ describe("reservationFor (spec 370 AC-4, AC-5)", () => {
     const pr = { number: 5, head_sha: "h" };
     expect(list(st({ stage: "waiting", resumeStage: "review", track: "issue", pr, sensitive: false }))).toEqual(["review:normal"]);
   });
+  it("routes a pending recordable answer through the machine's transition (spec record and its reviews first)", () => {
+    const q = { stage: "paused", askingStage: "plan", question: { question: "which?", kind: "product" } };
+    const inv = remainingInvocations({ state: st(q), running: false, stages, rescueModel: "m", route: same, pendingEvent: { type: "answered", answer: "A", questionId: 5 } as never }).map((i) => i.stage);
+    expect(inv[0]).toBe("spec");
+    expect(inv).toContain("review");
+  });
 });
