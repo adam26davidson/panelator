@@ -366,9 +366,12 @@ unchanged.
 
 ## 6. Verification
 
-- `pnpm test` runs the firmware's host tests and the generator's tests
-  (AC-2 to AC-10, AC-12, AC-13, AC-19) and the harness's own tests (AC-18's
-  comparison and the tests against the fakes).
+- `firmware/scripts/check-host.sh` passes: it builds the firmware's host
+  tests and runs them with the generator's tests under ctest (AC-2 to AC-10,
+  AC-12, AC-13, AC-19). CI runs it in the `firmware-host` job, part of the
+  required `test` check. `pnpm test` runs none of these.
+- `pnpm test` passes, with the harness's own tests (AC-18's comparison and
+  the tests against the fakes).
 - `backend/check.sh` in CI's required `test` check runs the stub's tests
   (AC-17) and the wire crate's limit test (AC-1).
 - The `hil` workflow runs on the implementation PR, since it touches
