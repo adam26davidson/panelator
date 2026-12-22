@@ -234,6 +234,69 @@ static void the_new_font_cells_and_missing_glyphs(void) {
   TEST_ASSERT_EQUAL_INT(0, count_set());
 }
 
+static void content_size_bounds(void) {
+  TEST_ASSERT_TRUE(pc_content_size(128, 16, 2048, 16));
+  TEST_ASSERT_FALSE(pc_content_size(128, 16, 2049, 16));
+  TEST_ASSERT_FALSE(pc_content_size(128, 16, 127, 16));
+  TEST_ASSERT_FALSE(pc_content_size(128, 16, 4097, 16));
+  TEST_ASSERT_TRUE(pc_content_size(256, 256, 256, 256));
+  TEST_ASSERT_FALSE(pc_content_size(256, 256, 257, 256));
+  TEST_ASSERT_FALSE(pc_content_size(1, 1, INT32_MIN, INT32_MAX));
+  TEST_ASSERT_FALSE(pc_content_size(1, 1, 0, 1));
+  TEST_ASSERT_FALSE(pc_content_size(1, 1, 4096, 4096));
+  TEST_ASSERT_TRUE(pc_content_size(4096, 4096, 4096, 4096));
+}
+
+static void scroll_anchors_and_fade_values(void) {
+  pc_motion_t motion;
+  pc_motion_init(&motion);
+  TEST_ASSERT_EQUAL_UINT8(255, pc_motion_level(&motion, 0));
+  pc_motion_scroll(&motion, -30, 0, 128, 64, 0);
+  TEST_ASSERT_EQUAL_UINT32(0, pc_scroll_position(&motion.x, 128, 0));
+  TEST_ASSERT_EQUAL_UINT32(0, pc_scroll_position(&motion.x, 128, 1));
+  TEST_ASSERT_EQUAL_UINT32(127, pc_scroll_position(&motion.x, 128, 2));
+  TEST_ASSERT_EQUAL_UINT32(98, pc_scroll_position(&motion.x, 128, 60));
+  pc_motion_scroll(&motion, -30, 0, 128, 64, 1);
+  TEST_ASSERT_EQUAL_UINT64(0, motion.x.tick);
+  pc_motion_init(&motion);
+  pc_motion_scroll(&motion, 30, 7, 128, 64, 0);
+  pc_motion_scroll(&motion, -30, 7, 128, 64, 10);
+  TEST_ASSERT_EQUAL_UINT64(0, motion.y.tick);
+  TEST_ASSERT_EQUAL_UINT32(1, pc_scroll_position(&motion.x, 128, 18));
+  TEST_ASSERT_EQUAL_UINT32(2, pc_scroll_position(&motion.y, 64, 18));
+  pc_motion_scroll(&motion, 0, 0, 128, 64, 18);
+  TEST_ASSERT_EQUAL_UINT32(1, pc_scroll_position(&motion.x, 128, 600));
+  TEST_ASSERT_EQUAL_UINT32(2, pc_scroll_position(&motion.y, 64, 600));
+  pc_motion_scroll(&motion, INT32_MIN, INT32_MAX, 128, 64, 600);
+  TEST_ASSERT_EQUAL_INT32(-4096, motion.x.speed);
+  TEST_ASSERT_EQUAL_INT32(4096, motion.y.speed);
+  TEST_ASSERT_EQUAL_UINT32(1, pc_scroll_position(&motion.x, 128, 660));
+  TEST_ASSERT_EQUAL_UINT32(2, pc_scroll_position(&motion.y, 64, 660));
+  TEST_ASSERT_LESS_THAN_UINT32(128, pc_scroll_position(&motion.x, 128, UINT64_MAX));
+  pc_motion_fade(&motion, 0, 45, 0);
+  const uint64_t ticks[] = {0, 1, 22, 44, 45};
+  const uint8_t levels[] = {255, 250, 131, 6, 0};
+  for (size_t i = 0; i < 5; i++) {
+    TEST_ASSERT_EQUAL_UINT8(levels[i], pc_motion_level(&motion, ticks[i]));
+  }
+  pc_motion_fade(&motion, -1, 45, 22); /* same clamped target and duration */
+  TEST_ASSERT_EQUAL_UINT64(0, motion.fade_tick);
+  pc_motion_fade(&motion, 255, 10, 22); /* interrupted fade */
+  TEST_ASSERT_EQUAL_UINT8(131, pc_motion_level(&motion, 22));
+  TEST_ASSERT_EQUAL_UINT8(193, pc_motion_level(&motion, 27));
+  TEST_ASSERT_EQUAL_UINT8(255, pc_motion_level(&motion, 32));
+  pc_motion_fade(&motion, 42, 0, 33);
+  TEST_ASSERT_EQUAL_UINT8(42, pc_motion_level(&motion, 33));
+  pc_motion_fade(&motion, INT32_MAX, -1, 34);
+  TEST_ASSERT_EQUAL_UINT8(255, pc_motion_level(&motion, 34));
+  pc_motion_fade(&motion, 0, INT32_MAX, 35);
+  pc_motion_reset_scroll(&motion);
+  TEST_ASSERT_EQUAL_INT32(0, motion.x.speed);
+  TEST_ASSERT_EQUAL_INT32(0, motion.y.speed);
+  TEST_ASSERT_EQUAL_UINT8(255, pc_motion_level(&motion, 35));
+  TEST_ASSERT_EQUAL_UINT8(0, pc_motion_level(&motion, UINT64_MAX));
+}
+
 static uint32_t s_rand = 99U;
 static int32_t rand_in(int32_t low, int32_t high) {
   s_rand = s_rand * 1103515245U + 12345U;
@@ -518,6 +581,8 @@ int main(void) {
   RUN_TEST(circles_match_the_midpoint_loop);
   RUN_TEST(lines_and_rectangles);
   RUN_TEST(extreme_arguments_finish);
+  RUN_TEST(content_size_bounds);
+  RUN_TEST(scroll_anchors_and_fade_values);
   RUN_TEST(text_advances);
   RUN_TEST(the_new_font_cells_and_missing_glyphs);
   RUN_TEST(a_lazy_fill_draws_what_a_written_fill_draws);
