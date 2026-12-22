@@ -314,7 +314,7 @@ describe("claim priority hold and pending invocation (spec 370 AC-6, AC-7)", () 
     expect(heldMs(held, t("2026-10-12T00:00:00Z"), t("2026-10-12T04:00:00Z"))).toBe(3 * 3600_000);
     expect(heldMs(held, t("2026-10-12T02:00:00Z"), t("2026-10-12T04:00:00Z"))).toBe(2 * 3600_000);
     const ended = endHold(held, t("2026-10-12T02:00:00Z"));
-    expect(ended.priority_hold).toEqual({ held_since: null, reason: "reserved-headroom", accumulated_ms: 3600_000, closed_at: "2026-10-12T02:00:00.000Z" });
+    expect(ended.priority_hold).toEqual({ held_since: null, reason: "reserved-headroom", accumulated_ms: 3600_000, closed_at: "2026-10-12T02:00:00.000Z", intervals: [{ from: "2026-10-12T01:00:00.000Z", to: "2026-10-12T02:00:00.000Z" }] });
     // A completed hold before a later liveness anchor is not counted; downtime inside a hold is not excluded twice.
     expect(heldMs(ended, t("2026-10-12T03:00:00Z"), t("2026-10-12T04:00:00Z"))).toBe(0);
     expect(heldMs(held, t("2026-10-12T00:00:00Z"), t("2026-10-12T04:00:00Z"), () => 2 * 3600_000)).toBe(3600_000);
@@ -322,5 +322,16 @@ describe("claim priority hold and pending invocation (spec 370 AC-6, AC-7)", () 
     const again = beginHold(ended, "launch-order", t("2026-10-12T03:00:00Z"));
     expect(heldMs(again, t("2026-10-12T00:00:00Z"), t("2026-10-12T04:00:00Z"))).toBe(2 * 3600_000);
     expect(clearHold(again).priority_hold).toBeUndefined();
+  });
+
+  it("clips a completed hold to the liveness interval, and keeps several holds apart", () => {
+    const first = endHold(beginHold(base, "launch-order", t("2026-10-12T01:00:00Z")), t("2026-10-12T04:00:00Z"));
+    // activity at 03:00: only 03:00-04:00 of the hold is after the anchor
+    expect(heldMs(first, t("2026-10-12T03:00:00Z"), t("2026-10-12T06:00:00Z"))).toBe(3600_000);
+    const second = endHold(beginHold(first, "reserved-headroom", t("2026-10-12T05:00:00Z")), t("2026-10-12T05:30:00Z"));
+    expect(heldMs(second, t("2026-10-12T00:00:00Z"), t("2026-10-12T06:00:00Z"))).toBe(3.5 * 3600_000);
+    expect(heldMs(second, t("2026-10-12T03:00:00Z"), t("2026-10-12T06:00:00Z"))).toBe(1.5 * 3600_000);
+    // downtime inside the counted part is removed once
+    expect(heldMs(second, t("2026-10-12T03:00:00Z"), t("2026-10-12T06:00:00Z"), (from, to) => (to.getTime() - from.getTime()) / 2)).toBe(0.75 * 3600_000);
   });
 });

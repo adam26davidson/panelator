@@ -1289,12 +1289,18 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   /** Spec 306: the window plan moved the first run to its session route. */
   let planMoved = false;
   /** Spec 370 AC-5: the stoppers ahead of this chain whose remaining work the window plan protects. */
-  const priorityCtx = prio && prio.stoppersFor(claim.issue).length ? { stoppers: prio.stoppersFor(claim.issue), stages: deps.stages, rescueModel: deps.cfg.rescue_model } : undefined;
+  const currentPriorityCtx = (): { stoppers: number[]; stages: typeof deps.stages; rescueModel: string } | undefined => {
+    const stoppers = prio ? prio.stoppersFor(claim.issue) : [];
+    return stoppers.length ? { stoppers, stages: deps.stages, rescueModel: deps.cfg.rescue_model } : undefined;
+  };
+  const priorityCtx = currentPriorityCtx();
   const logHeadroom = (d: Extract<Awaited<ReturnType<typeof admitPinnedRun>>, { kind: "hold" }>): void => deps.log({ kind: "priority-reserved-headroom", issue: claim.issue, stage, ...d.detail });
   /** Spec 370 AC-5: a fallback decided on strong Claude passes the extra headroom gate like an initial launch; routing is unchanged. */
   const fallbackHeld = async (model: string, harness: string): Promise<boolean> => {
-    if (!priorityCtx || harness !== "claude" || tier !== "strong") return false;
-    const gate = await admitPinnedRun(deps.paths, { what, stage, tier, harness: "claude", model, priority: priorityCtx }, model, quota, deps.now(), deps.log);
+    // The protection in force now, not the stage-start snapshot: a stopper may have been claimed while this stage ran.
+    const ctx = currentPriorityCtx();
+    if (!ctx || harness !== "claude" || tier !== "strong") return false;
+    const gate = await admitPinnedRun(deps.paths, { what, stage, tier, harness: "claude", model, priority: ctx }, model, quota, deps.now(), deps.log);
     if (gate.kind === "hold") { logHeadroom(gate); return true; }
     decided.what = what;
     return false;
@@ -1514,10 +1520,15 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     // Spec 370 AC-2: every invocation of the stage passes the coordinator before a run id or a directory exists.
     const gate = prio?.mustHold(claim.issue) ?? null;
     if (gate) throw new PriorityHold(gate);
-    // A launch that goes ahead is real activity: the hold record and the owed invocation are consumed.
-    delete claim.priority_hold;
-    delete claim.pending_invocation;
+    // Spec 370 AC-6: the hold record and the owed invocation are consumed, and activity recorded, only once a child has
+    // actually spawned. An invocation the runner's gate still yields keeps both, and manufactures no activity.
+    let started = !prio;
+    const prevCompleted = claim.completed_run;
     delete claim.completed_run;
+    const execPriority: PriorityAdmission | undefined = runnerPriority ? {
+      ...runnerPriority,
+      beginLaunch: (i) => { const g = runnerPriority.beginLaunch(i); return { started: () => { started = true; g.started(); }, notStarted: () => g.notStarted() }; },
+    } : undefined;
     const h = harness ?? def.harness;
     // I2: the real run id, persisted before the run, so a restart can find the run's scope unit. A rescue or a
     // fallback, or a run in the same second as an earlier one, gets its own id so no run record is overwritten.
@@ -1525,7 +1536,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     let runId = cont ? cont.runId : base;
     if (!cont) for (let n = 2; existsSync(runDir(deps.paths, runId)); n++) runId = `${base}-${n}`;
     claim.run_id = runId;
-    await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
+    await writeClaim(deps.paths, claim);
     try {
       const request: StageRequest = { def, input, prDiff, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,
@@ -1533,7 +1544,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       const out = await runStage(
         {
           paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
-          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, ...(runnerPriority ? { priority: runnerPriority } : {}),
+          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, ...(execPriority ? { priority: execPriority } : {}), freshHeld: async (r) => fallbackHeld(r.model ?? def.model, h),
         },
         cont ? freshRequest(request, cont) : request,
       );
@@ -1549,7 +1560,14 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       // Persisted, not only in memory: a throw here or later in the step must not leave a run "in flight" on disk (AC-15).
       // Spec 370 AC-5: an ok run is marked completed in this same write, so no decision reserves it again.
       claim.run_id = null;
-      await writeClaim(deps.paths, { ...claim, run_id: null, last_activity_at: deps.now().toISOString() });
+      if (started) {
+        delete claim.priority_hold;
+        delete claim.pending_invocation;
+        await writeClaim(deps.paths, { ...claim, run_id: null, last_activity_at: deps.now().toISOString() });
+      } else {
+        if (prevCompleted && !claim.completed_run) claim.completed_run = prevCompleted;
+        await writeClaim(deps.paths, claim);
+      }
     }
   };
 
@@ -2636,8 +2654,13 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
     claim = rest;
   } else {
     const stage = claim.state.stage;
-    // Spec 370: a step that launches no agent is no priority opportunity.
-    if (!AGENT_STAGES.includes(stage as AgentStageName)) deps.priority?.markNotReady(claim.issue);
+    // Spec 370: a step that launches no agent is no priority opportunity. A claimed chain, or a waiting one whose reset has
+    // passed, is about to launch its next agent: the opportunity stays reserved while the start transition prepares it, and
+    // is cleared below when the transition leads to no agent stage.
+    const until = stage === "waiting" ? claim.state.postponedUntil : null;
+    const launchesNext = stage === "claimed" || (stage === "waiting" && !(until && new Date(until) > deps.now()));
+    if (launchesNext) deps.priority?.markReady(claim.issue);
+    else if (!AGENT_STAGES.includes(stage as AgentStageName)) deps.priority?.markNotReady(claim.issue);
     if (ENDED.includes(stage)) return { claim, status: "ended" };
     if (stage === "claimed") event = { type: "start" };
     else if (stage === "waiting") {
@@ -2659,6 +2682,8 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
 
   const before = claim.state;
   const next = transition(before, event, { designRevisions: deps.cfg.bounds.design_revisions, boardBricks: deps.cfg.bounds.board_bricks });
+  // Spec 370: the ordinary decision established that no agent launch follows: the opportunity is served.
+  if (!AGENT_STAGES.includes(next.state.stage as AgentStageName)) deps.priority?.markNotReady(claim.issue);
   // Tm3: a transition that went through is progress: the count of consecutive chain errors starts again.
   // Spec 344 AC-4: a quota postponement is no progress either way; the count stays as it was.
   const quotaWait = (event.type === "stage_failed" && event.postpone === true && event.quota === true) || isBuildDefer(event);

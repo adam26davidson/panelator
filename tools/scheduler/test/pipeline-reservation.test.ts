@@ -3,7 +3,7 @@ import { initialChainState } from "../src/chain/machine.ts";
 import { remainingInvocations, reservationFor, type Route } from "../src/quota/pipeline-reservation.ts";
 
 const def = (name: string, model = "claude-opus-5-5", extra = {}) => ({ name, kind: "agent", harness: "claude", model, tier: "strong", ...extra }) as never;
-const stages = Object.fromEntries(["spec", "design", "plan", "implement", "review", "fix"].map((n) => [n, def(n)])) as never;
+const stages = Object.fromEntries(["spec", "design", "plan", "implement", "review", "fix", "question-check"].map((n) => [n, def(n)])) as never;
 const same: Route = (r) => ({ model: r.model, harness: r.harness });
 const st = (patch: Record<string, unknown> = {}, specProblem: string | null = null, designProblem: string | null = null) => ({ ...initialChainState(884, specProblem, null, designProblem), ...patch }) as never;
 const list = (state: never, running = false, route: Route = same) =>
@@ -108,5 +108,37 @@ describe("reservationFor (spec 370 AC-4, AC-5)", () => {
   it("does not reserve a second run for a kept successful stage run awaiting application", () => {
     const i = inv(st({ stage: "implement" }));
     expect(reservationFor(i, costs, { recordedStage: { stage: "implement" } }).total).toBe(8);
+  });
+
+  it("sends a plan with a spec change to the fix on the existing PR, and an unplanned one through plan and a second fix", () => {
+    const pr = { number: 5, head_sha: "h" };
+    const owed = { pr: 5, head_sha: "h", units: [], objection: "", planned: false };
+    expect(list(st({ stage: "plan", specChange: owed }))).toEqual(["plan", "fix", "review:normal", "review:security"]);
+    expect(list(st({ stage: "fix", track: "issue", pr, specChange: owed, sensitive: false }))).toEqual(["fix", "plan", "fix", "review:normal", "review:security"]);
+    expect(list(st({ stage: "fix", track: "issue", pr, specChange: { ...owed, planned: true }, sensitive: false }))).toEqual(["fix", "review:normal", "review:security"]);
+  });
+  it("prices a later parked-PR fix on the rescue model when a rescue is active on the issue branch", () => {
+    const route: Route = (r) => ({ model: r.model, harness: r.harness });
+    const s = st({ stage: "review", track: "spec", pr: { number: 5, head_sha: "h" }, sensitive: false, parkedPr: { number: 9, head_sha: "x" }, rescueOn: "issue-884" });
+    const fix = remainingInvocations({ state: s, running: false, stages, rescueModel: "claude-fable-5-2", route }).find((i) => i.stage === "fix");
+    expect(fix?.model).toBe("claude-fable-5-2");
+  });
+  it("lets a matching persisted continuation decide a rescued stage's model", () => {
+    const s = st({ stage: "implement", attempt: 1, rescueRun: true });
+    const first = remainingInvocations({ state: s, running: false, stages, rescueModel: "claude-fable-5-2", route: same, pending: { stage: "implement", attempt: 1, model: "claude-opus-5-5", harness: "claude" } })[0];
+    expect(first?.model).toBe("claude-opus-5-5");
+  });
+  it("inventories a current question check, and applies a persisted answered or unblocked event", () => {
+    expect(list(st({ stage: "question-check" }))).toEqual(["question-check"]);
+    const q = { stage: "paused", askingStage: "plan", question: {} };
+    const inv = (state: never, ev: { type: string } | null) => remainingInvocations({ state, running: false, stages, rescueModel: "m", route: same, pendingEvent: ev }).map((i) => i.stage);
+    expect(inv(st(q), null)).toEqual([]);
+    expect(inv(st(q), { type: "answered" })).toEqual(["plan", "implement", "review", "review"]);
+    const pr = { number: 5, head_sha: "h" };
+    expect(inv(st({ stage: "blocked", track: "issue", pr, sensitive: false }), { type: "unblocked" })).toEqual(["review", "review"]);
+  });
+  it("keeps a review's established sensitivity while it waits on quota", () => {
+    const pr = { number: 5, head_sha: "h" };
+    expect(list(st({ stage: "waiting", resumeStage: "review", track: "issue", pr, sensitive: false }))).toEqual(["review:normal"]);
   });
 });

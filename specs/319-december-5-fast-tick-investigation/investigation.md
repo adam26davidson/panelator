@@ -182,6 +182,7 @@ tick or outside a measured tick.
 | Two pending chains | steady | 4 | 2 | 1 | 1 | 0 | 8 |
 | One pending chain, spare slot, one ineligible listed issue | start-up | 2 | 1 | 1 | 1 | 0 | 5 |
 | One pending chain, spare slot, one ineligible listed issue | steady | 2 | 1 | 1 | 1 | 0 | 5 |
+| One pending chain, one companion whose drive ends each tick | every tick | 4 | 1 | 1 | 1 | 0 | 7 |
 
 Each pending claim costs one check-runs read and two reads of its issue
 (labels, then last activity) per tick. The start-up tick of the first fixture

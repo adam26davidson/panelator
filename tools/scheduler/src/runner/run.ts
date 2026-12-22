@@ -44,6 +44,8 @@ export interface RunnerContext {
   sessionWindowMs?: number;
   /** Spec 370: the pipeline-priority admission; without it a run is never held. */
   priority?: PriorityAdmission;
+  /** Spec 370 AC-5: the extra headroom gate for the runner-owned fresh run after a failed resume; true when it must be held. Records the fresh run in flight on admit. */
+  freshHeld?: (req: StageRequest) => Promise<boolean>;
 }
 
 export interface StageRequest {
@@ -390,6 +392,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
       await writeFile(join(dir,'outcome.json'),JSON.stringify({...persisted,resume_fallback:fallback},null,2));
       const cont: FreshContinuation = { runId: runId + '-fresh', resumeFallback: fallback, resumedSessionId: req.resume.sessionId };
       try {
+        if (ctx.freshHeld && !req.priorityExempt && await ctx.freshHeld(req)) throw new PriorityHold("reserved-headroom", cont);
         return await runStage(ctx, freshRequest(req, cont));
       } catch (e) {
         if (e instanceof PriorityHold && !e.continuation) throw new PriorityHold(e.reason, cont);
