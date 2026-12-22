@@ -374,3 +374,84 @@ describe("Scheduler.tick: fair slot scheduling (spec 016)", () => {
     expect(labelCalls(h.gh, 1)).toEqual([]);
   }, 60_000);
 });
+
+describe("Scheduler.tick: a pipeline-stopping chain gets launch priority (spec 370 AC-1, AC-2, AC-6, AC-7)", () => {
+  const STOP = "stops-pipeline";
+  const stopper = (n: number) => issue(n, ["validated", "class:product", STOP]);
+  const claimOf = async (h: Harness, n: number, started_at = "2026-10-12T11:00:00Z") =>
+    writeClaim(h.paths, { issue: n, state: { ...initialChainState(n), stage: "implement" }, worktree: join(h.pair.worktrees, `issue-${n}`), started_at, last_activity_at: h.deps.now().toISOString(), run_id: null });
+
+  it("claims the stopper and no second issue in the same two-slot tick; an ordinary pair is still claimed together (AC-1)", async () => {
+    const control = await setup(routes([issue(1), issue(2)]), 2);
+    expect((await control.s.tick()).claimed).toEqual([1, 2]);
+    await settled(control.s);
+
+    const h = await setup(routes([stopper(5), issue(1), issue(2)]), 2);
+    const t = await h.s.tick();
+    await settled(h.s);
+    expect(t.claimed).toEqual([5]);
+    expect((await listClaims(h.paths)).map((c) => c.issue)).toEqual([5]);
+    expect(existsSync(join(h.pair.worktrees, "issue-1"))).toBe(false);
+    expect(labelCalls(h.gh, 1)).toEqual([]);
+    // Still protected on the next tick, while the stopper's claim is on disk.
+    const t2 = await h.s.tick();
+    await settled(h.s);
+    expect(t2.claimed).toEqual([]);
+  }, 60_000);
+
+  it("starts a ready stopper claim before a lower-numbered ordinary claim, and the ordinary one once the stopper is served (AC-2)", async () => {
+    const order: number[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const h = await setup(routes([stopper(3)], { 3: ["validated", "in-progress", STOP] }), 1, async (_d, claim) => { order.push(claim.issue); await gate; return { ...claim, state: { ...claim.state, stage: "verify" } }; });
+    await claimOf(h, 2, "2026-10-12T10:00:00Z");
+    await claimOf(h, 3, "2026-10-12T11:00:00Z");
+    await h.s.tick();
+    release();
+    await settled(h.s);
+    expect(order).toEqual([3]);
+  }, 30_000);
+
+  it("is unchanged without a stopper label: the lower-numbered claim goes first (ordinary control)", async () => {
+    const order: number[] = [];
+    const h = await setup(routes([issue(3)], { 3: ["validated", "in-progress"] }), 1, async (_d, claim) => { order.push(claim.issue); return { ...claim, state: { ...claim.state, stage: "verify" } }; });
+    await claimOf(h, 2, "2026-10-12T10:00:00Z");
+    await claimOf(h, 3, "2026-10-12T11:00:00Z");
+    await h.s.tick();
+    await settled(h.s);
+    expect(order).toEqual([2]);
+  }, 30_000);
+
+  it("starts no chain and claims nothing while the issue listing has never succeeded, then recovers (AC-7)", async () => {
+    let failing = true;
+    const rs = routes([issue(1)]);
+    const list = rs.find((r) => r.method === "GET" && String(r.path) === String(/^\/repos\/o\/r\/issues$/))!;
+    rs.unshift({ method: "GET", path: /^\/repos\/o\/r\/issues$/, reply: (...a: Parameters<typeof list.reply>) => (failing ? { status: 500, body: { message: "down" } } : list.reply(...a)) });
+    const h = await setup(rs, 1);
+    h.allowErrors(/.*/);
+    await claimOf(h, 7);
+    const t1 = await h.s.tick();
+    await settled(h.s);
+    expect(t1.errors.length).toBeGreaterThan(0);
+    expect(t1.claimed).toEqual([]);
+    expect(h.started).toEqual([]);
+    failing = false;
+    const t2 = await h.s.tick();
+    await settled(h.s);
+    expect(t2.errors).toEqual([]);
+    expect(h.started).toEqual([7]);
+  }, 30_000);
+
+  it("does not expire a claim for time a priority hold kept it idle, and still expires an unheld one (AC-6)", async () => {
+    const h = await setup(routes([stopper(3)], { 3: ["validated", "in-progress", STOP], 2: ["validated", "in-progress"], 4: ["validated", "in-progress"] }), 1, async (_d, claim) => { await new Promise(() => {}); return claim; });
+    const old = "2026-10-12T05:00:00Z";
+    const mk = (n: number, extra: Partial<Claim> = {}) => writeClaim(h.paths, { issue: n, state: { ...initialChainState(n), stage: "implement" }, worktree: join(h.pair.worktrees, `issue-${n}`), started_at: old, last_activity_at: old, run_id: null, ...extra });
+    await mk(3, { started_at: "2026-10-12T04:00:00Z", last_activity_at: h.deps.now().toISOString() });
+    await mk(2, { priority_hold: { held_since: old, reason: "launch-order", accumulated_ms: 0 } });
+    await mk(4);
+    const t = await h.s.tick();
+    expect(t.released).toContain(4);
+    expect(t.released).not.toContain(2);
+    expect(t.released).not.toContain(3);
+  }, 30_000);
+});
